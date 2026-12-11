@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -106,7 +107,7 @@ func gateDecided() []authz.Action {
 // requester who uses no app.
 func TestEveryAppVerbIsHeldToTheRequestersApps(t *testing.T) {
 	t.Parallel()
-	authorize := Decide(authz.NoChart{})
+	authorize := Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	asked := &atomic.Int64{}
 	people := countedRequesters{of: map[string]iam.Principal{"mallory": mallory, "lena": lena}, asked: asked}
 	walked := 0
@@ -153,7 +154,7 @@ func TestEveryAppVerbIsHeldToTheRequestersApps(t *testing.T) {
 // the item for a requester who uses no app.
 func TestAnInToolDecisionIsHeldToTheCeiling(t *testing.T) {
 	t.Parallel()
-	authorize := Decide(authz.NoChart{})
+	authorize := Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	people := countedRequesters{of: map[string]iam.Principal{"mallory": mallory}, asked: &atomic.Int64{}}
 	ran := &atomic.Int64{}
 	// A row the gate leaves alone (no app), whose tool decides a Worklet verb
@@ -178,7 +179,7 @@ func TestAnInToolDecisionIsHeldToTheCeiling(t *testing.T) {
 // want of a seat.
 func TestAPlainBuiltinStillAnswersOutsideATurn(t *testing.T) {
 	t.Parallel()
-	authorize := Decide(authz.NoChart{})
+	authorize := Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	asked := &atomic.Int64{}
 	ran := &atomic.Int64{}
 	tool := gate(rowTool{name: string(authz.ActionWorkCreate), authorize: authorize, ran: ran}, authorize,
@@ -205,7 +206,7 @@ func TestAPlainBuiltinStillAnswersOutsideATurn(t *testing.T) {
 // times; compose it eagerly at the gate — the app-less call composes one.
 func TestOneCallComposesItsRequesterOnce(t *testing.T) {
 	t.Parallel()
-	authorize := Decide(authz.NoChart{})
+	authorize := Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	asked := &atomic.Int64{}
 	people := countedRequesters{of: map[string]iam.Principal{"lena": lena}, asked: asked}
 	invoke := func(tool tools.Callable) {
@@ -245,7 +246,7 @@ func TestOneCallComposesItsRequesterOnce(t *testing.T) {
 // the suspended requester is sent for an app they hold.
 func TestARequesterWhoMayNotActIsToldSoNotSentForAnApp(t *testing.T) {
 	t.Parallel()
-	authorize := Decide(authz.NoChart{})
+	authorize := Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	suspended := iam.Principal{Kind: iam.KindPerson, Seat: "sam", Stage: iam.StageSuspended,
 		Grants: slices.Clone(iam.Apps)}
 	people := countedRequesters{of: map[string]iam.Principal{"sam": suspended, "mallory": mallory},
@@ -300,7 +301,7 @@ func machine(login string, grants ...iam.Grant) iam.Principal {
 // refused.
 func TestATokensWorkUsesTheAppsItHolds(t *testing.T) {
 	t.Parallel()
-	authorize := Decide(authz.NoChart{})
+	authorize := Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	people := countedRequesters{asked: &atomic.Int64{}, of: map[string]iam.Principal{
 		"login:token:ci":  machine("token:ci", iam.GrantWorklet),
 		"login:token:ops": machine("token:ops", iam.GrantAdmin),
@@ -375,7 +376,7 @@ func TestATokensWorkUsesTheAppsItHolds(t *testing.T) {
 // that carried Worklet reads them.
 func TestACredentialIsBoundByTheNarrowerOfItsWriteAndThisNode(t *testing.T) {
 	t.Parallel()
-	authorize := Decide(authz.NoChart{})
+	authorize := Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	people := countedRequesters{asked: &atomic.Int64{}, of: map[string]iam.Principal{
 		"login:token:narrowed-here":  machine("token:narrowed-here", iam.GrantWorklet),
 		"login:token:narrowed-there": machine("token:narrowed-there", iam.GrantAdmin),

@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -27,7 +28,8 @@ import (
 func TestTheBrowserIsNeverReadThroughTheAssistant(t *testing.T) {
 	t.Parallel()
 	app := newApp(t, api.Options{Runtime: &fakeRuntime{state: api.RuntimeState{Posture: "serve"},
-		tails: launchingTails{}, controls: anyControls()}, Sources: queries.Sources{Sandbox: noExecutors{}}})
+		tails: launchingTails{}, controls: anyControls()},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: noExecutors{}}})
 	table, err := catalog.NewRouteTable(app.AssistantRoutes())
 	if err != nil {
 		t.Fatal(err)

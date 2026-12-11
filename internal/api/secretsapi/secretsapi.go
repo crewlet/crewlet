@@ -146,6 +146,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -271,6 +272,7 @@ type Service struct {
 	// guard decides every route and the reveal a GET asks for on top of
 	// its route. No chart: not one verb here asks a relation.
 	guard authz.Guard
+	clock fleettime.Clock
 }
 
 // Options wire the service.
@@ -324,6 +326,10 @@ type Options struct {
 	// nil is the request context's caller with no org chart, which is what
 	// the engine serves. A test refuses one action through it.
 	Guard authz.Guard
+
+	// Clock is the fleet's time every route is decided on, one reading per
+	// request ([authz.DecidedAt]). Required: the engine's FleetTime().
+	Clock fleettime.Clock
 }
 
 // Reactivator is the config surface as a secret write needs it: which paths
@@ -367,13 +373,17 @@ func New(opts Options) (*Service, error) {
 			"re-activates the revision that reads the value, or the running " +
 			"company goes on signing in with the old one (ADR-0070)")
 	}
+	if opts.Clock.IsZero() {
+		return nil, errors.New("secretsapi: Options.Clock is required: a route is decided on " +
+			"the fleet's time; pass the engine's FleetTime()")
+	}
 	now := opts.Now
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	guard := opts.Guard
 	if guard == nil {
-		guard = authz.ContextGuard(authz.NoChart{})
+		guard = authz.ContextGuard(authz.NoChart{}, opts.Clock)
 	}
 	return &Service{
 		store:     fleetsecrets.New(opts.Fleet, opts.Cipher),
@@ -385,6 +395,7 @@ func New(opts Options) (*Service, error) {
 		keyID:     opts.ActiveKeyID,
 		now:       now,
 		guard:     guard,
+		clock:     opts.Clock,
 	}, nil
 }
 
@@ -392,7 +403,7 @@ func New(opts Options) (*Service, error) {
 // [authz.Router] with the verb it is decided by. A route mounted without one
 // is refused here and fails the boot — see [authz.Router.Handle].
 func (s *Service) Routes(mux authz.Mux) error {
-	router := authz.NewRouter(mux, s.guard)
+	router := authz.NewRouter(mux, s.guard, s.clock)
 	var failures []error
 	mount := func(pattern string, a authz.Action, h http.HandlerFunc) {
 		if err := router.Handle(pattern, authz.Policy{Action: a}, h); err != nil {

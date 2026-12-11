@@ -24,7 +24,7 @@ type DatasetsSource struct {
 // context: the viewer's.
 func (a *App) mountDatasets(mux authz.Mux, src *DatasetsSource, chart authz.Chart) error {
 	surface, err := datasetsapi.New(datasetsapi.Options{
-		Boards: src.Boards, Chart: chart, Questions: a.queries, Data: src.Data,
+		Boards: src.Boards, Chart: chart, Clock: a.fleet, Questions: a.queries, Data: src.Data,
 		Agents: a.agentsOverview,
 	})
 	if err != nil {

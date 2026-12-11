@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -46,7 +47,7 @@ func TestAParkStretchIsReadOnceHoweverOftenItWasRenewed(t *testing.T) {
 	log := newPagedLog(rows)
 	log.payloads = payloads
 	reads := 0
-	s := Sources{Events: countingLog{pagedLog: log, reads: &reads}}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Events: countingLog{pagedLog: log, reads: &reads}}
 	spans, err := s.parkSpans(t.Context(), nil, since, now)
 	if err != nil {
 		t.Fatal(err)

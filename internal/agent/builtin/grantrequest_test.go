@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	_ "github.com/crewlet/crewlet/internal/cloudflare" // registers the vendor whose lane takes grants
 	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -357,9 +358,9 @@ func TestAPermissionIsAnsweredOnlyOnceItsAgentHoldsIt(t *testing.T) {
 // grantAdmin is an administrator, within the step-up window where fresh, through
 // a machine token where via names one.
 func grantAdmin(fresh bool, via string) context.Context {
-	reauth := time.Now().Add(-time.Minute)
+	reauth := fleettime.New(nil, nil).LapseIn(-time.Minute)
 	if fresh {
-		reauth = time.Now().Add(time.Hour)
+		reauth = fleettime.New(nil, nil).LapseIn(time.Hour)
 	}
 	if via == "" {
 		via = "session:browser"

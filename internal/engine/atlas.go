@@ -209,7 +209,7 @@ func (e *Engine) turnReadsAtlas(ctx context.Context, company *Company, handle st
 		return false
 	}
 	d := authz.DecideWithinApps(ctx, turnctx.SeatPrincipal(company.Org, seat), ceiling, authz.ActionAtlasGet,
-		authz.Object{Kind: authz.KindAtlasEntry}, orgchart.Of(company.Org), time.Now())
+		authz.Object{Kind: authz.KindAtlasEntry}, orgchart.Of(company.Org), e.FleetTime())
 	if d.Unknown() {
 		log.WarnContext(ctx, "atlas_turn_undecided", "seat", handle)
 		return false

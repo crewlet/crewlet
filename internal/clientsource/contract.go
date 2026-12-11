@@ -418,6 +418,8 @@ var contract = []Entry{
 	{"OperatorNoticesAnswer", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 	{"OperatorNoticeKind", ReadUnion, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 	{"OperatorNoticeSeverity", ReadUnion, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
+	{"WithheldFeature", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
+	{"FeatureKey", ReadUnion, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 
 	// vendortext.ts
 	{"VendorTextPart", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},

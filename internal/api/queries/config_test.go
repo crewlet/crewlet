@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
@@ -82,7 +83,7 @@ func configSurface(t *testing.T, docs ...string) (*configapi.Service, []string) 
 		}
 		ids = append(ids, id)
 	}
-	svc, err := configapi.New(configapi.Options{
+	svc, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil),
 		Store: db, Plane: plane, Cipher: cipher, Node: "core-1",
 		Secrets: fleetsecrets.New(plane, cipher), Grants: noGrants{},
 		Holders: func(context.Context, func(string) bool) (
@@ -106,7 +107,7 @@ func TestTheConfigQueryIsAdmins(t *testing.T) {
 	// admin must reach none of these.
 	surface, _ := configSurface(t, companyDoc)
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Config: surface})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface})
 
 	narrow := iam.WithPrincipal(t.Context(), iam.Principal{
 		ID: uuid.New(), Login: "token:reader", Kind: iam.KindMachine,
@@ -135,7 +136,7 @@ func TestTheConfigQueryIsAdmins(t *testing.T) {
 func TestTheEntityQueryAnswersWhatTheConfigRoomAsksFor(t *testing.T) {
 	t.Parallel()
 	surface, _ := configSurface(t, companyDoc)
-	sources := queries.Sources{Config: surface}
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface}
 
 	list := asMap(t, answer(t, sources, "config_entities",
 		map[string]any{"kind": configapi.EntityLLMProviders}))
@@ -162,7 +163,7 @@ func TestTheEntityQueryRefusesWhatItCannotAddress(t *testing.T) {
 	t.Parallel()
 	surface, _ := configSurface(t, companyDoc)
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Config: surface})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface})
 
 	for _, tc := range []struct {
 		name   string
@@ -192,7 +193,7 @@ func TestTheEntityQueryRefusesWhatItCannotAddress(t *testing.T) {
 func TestTheEntityQueryOnAnUnconfiguredNodeIsNullNotAnError(t *testing.T) {
 	t.Parallel()
 	surface, _ := configSurface(t)
-	got := answer(t, queries.Sources{Config: surface}, "config_entities",
+	got := answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface}, "config_entities",
 		map[string]any{"kind": configapi.EntityLLMProviders})
 	if got != nil {
 		t.Fatalf("an unconfigured node answered %v", got)
@@ -202,7 +203,7 @@ func TestTheEntityQueryOnAnUnconfiguredNodeIsNullNotAnError(t *testing.T) {
 func TestTheConfigQueryServesTheRedactedDocument(t *testing.T) {
 	t.Parallel()
 	surface, _ := configSurface(t, strings.Replace(companyDoc, `"${K}"`, `"sk-literal"`, 1))
-	body := asMap(t, answer(t, queries.Sources{Config: surface}, "config", nil))
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface}, "config", nil))
 	if body["name"] != "Acme" {
 		t.Fatalf("name = %v", body["name"])
 	}
@@ -219,7 +220,7 @@ func TestTheConfigQueryOnAnUnconfiguredNodeIsNullNotAnError(t *testing.T) {
 	// is a different thing to go and investigate.
 	surface, _ := configSurface(t)
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Config: surface})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface})
 	data, err := r.Answer(everyGrant(t), "config", nil)
 	if err != nil {
 		t.Fatalf("config: %v", err)
@@ -233,7 +234,7 @@ func TestTheAuditQueryListsRevisions(t *testing.T) {
 	t.Parallel()
 	surface, ids := configSurface(t, companyDoc,
 		strings.Replace(companyDoc, "name: Acme", "name: Acme Two", 1))
-	data := answer(t, queries.Sources{Config: surface}, "config_audit", nil)
+	data := answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface}, "config_audit", nil)
 	raw, err := json.Marshal(data)
 	if err != nil {
 		t.Fatal(err)
@@ -257,7 +258,7 @@ func TestTheDiffQueryComparesAgainstTheActive(t *testing.T) {
 	t.Parallel()
 	surface, ids := configSurface(t, companyDoc,
 		strings.Replace(companyDoc, "name: Acme", "name: Acme Two", 1))
-	body := asMap(t, answer(t, queries.Sources{Config: surface},
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface},
 		"config_diff", map[string]any{"revision_id": ids[0]}))
 
 	if body["to"] != ids[0] || body["from"] != ids[1] {
@@ -277,7 +278,7 @@ func TestADiffOfARevisionThatIsGoneIsNullNotAnError(t *testing.T) {
 	// one cell empty rather than fail the screen.
 	surface, _ := configSurface(t, companyDoc)
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Config: surface})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface})
 	data, err := r.Answer(everyGrant(t), "config_diff",
 		map[string]any{"revision_id": "00000000-0000-0000-0000-000000000000"})
 	if err != nil {
@@ -292,7 +293,7 @@ func TestTheDiffQueryNeedsARevision(t *testing.T) {
 	t.Parallel()
 	surface, _ := configSurface(t, companyDoc)
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Config: surface})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface})
 	if _, err := r.Answer(everyGrant(t), "config_diff", nil); err == nil {
 		t.Fatal("a diff query with no revision was answered")
 	}
@@ -338,7 +339,7 @@ func TestAConfigQuestionOnARevisionThisNodeCannotOpenSaysWhatFixesIt(t *testing.
 	}); err != nil {
 		t.Fatalf("activate: %v", err)
 	}
-	svc, err := configapi.New(configapi.Options{
+	svc, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil),
 		Store: db, Plane: plane, Cipher: keyring(), Node: "core-1",
 		Secrets: fleetsecrets.New(plane, keyring()), Grants: noGrants{},
 		Holders: func(context.Context, func(string) bool) (
@@ -351,7 +352,7 @@ func TestAConfigQuestionOnARevisionThisNodeCannotOpenSaysWhatFixesIt(t *testing.
 		t.Fatalf("configapi.New: %v", err)
 	}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Config: svc, Now: func() time.Time { return pinned }})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Config: svc, Now: func() time.Time { return pinned }})
 	for what, params := range map[string]map[string]any{
 		"config":          nil,
 		"config_entities": {"kind": configapi.EntityLLMProviders},

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,43 +13,43 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// A TOOL A ROUTED REQUEST CALLS IS DECIDED AT THE INSTANT ITS ROUTE WAS
-// ([authz.DecidedAt]), not at the gate's own clock. A person whose proof
-// lapses a nanosecond after the route decided is still admitted to a step-up
-// verb on the routed context once the proof has lapsed, and the SAME
-// principal on a context no route decided is refused for a stale proof.
+// A TOOL A ROUTED REQUEST CALLS IS DECIDED ON THE READING ITS ROUTE PINNED
+// ([authz.DecidedAt]), not on the gate's own clock. A person whose proof is
+// fresh when the route decides and lapsed the moment after is still admitted
+// to a step-up verb on the routed context, and the SAME principal on a
+// context no route decided is refused for a stale proof.
 //
-// Mutation: decide [builtin.Decide] at `time.Now()` again and the routed call
-// is refused step_up.
-func TestAToolGateDecidesARoutedRequestAtItsRoutesInstant(t *testing.T) {
+// Mutation: decide [builtin.Decide] on its own clock again and the routed
+// call is refused step_up.
+func TestAToolGateDecidesARoutedRequestOnItsRoutesReading(t *testing.T) {
 	t.Parallel()
-	gate := builtin.Decide(authz.NoChart{})
-	admin := func(reauth time.Time) iam.Principal {
-		return iam.Principal{
-			ID: uuid.Must(uuid.NewV7()), Kind: iam.KindPerson, Login: "jane.doe",
-			Seat: "jane", Stage: iam.StageActive,
-			Grants: []iam.Grant{iam.GrantAdmin}, ReauthAt: reauth,
-		}
+	t0 := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	var at atomic.Pointer[time.Time]
+	set := func(v time.Time) { at.Store(&v) }
+	set(t0)
+	clock := fleettime.New(func() time.Time { return *at.Load() }, nil)
+	gate := builtin.Decide(authz.NoChart{}, clock)
+	person := iam.Principal{
+		ID: uuid.Must(uuid.NewV7()), Kind: iam.KindPerson, Login: "jane.doe",
+		Seat: "jane", Stage: iam.StageActive,
+		Grants: []iam.Grant{iam.GrantAdmin}, ReauthAt: clock.Proved().Lapse(time.Hour),
 	}
-	var routed time.Time
-	var person iam.Principal
+	set(t0.Add(time.Hour - time.Second))
+	routed := false
 	var routedErr error
 	mux := http.NewServeMux()
-	router := authz.NewRouter(mux, func(r *http.Request, _ authz.Policy) authz.Decision {
-		routed = authz.DecidedAt(r.Context())
+	router := authz.NewRouter(mux, func(*http.Request, authz.Policy) authz.Decision {
 		return authz.Decision{Allowed: true, Reason: authz.ReasonEverybody}
-	})
+	}, clock)
 	err := router.Handle("POST /worklet/items", authz.Policy{Action: authz.ActionConfigWrite},
 		http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			person = admin(routed.Add(time.Nanosecond))
-			// UNTIL THE PROOF HAS LAPSED on the wall clock, which is
-			// the event the case is about rather than a bound on it.
-			for !time.Now().After(person.ReauthAt) {
-				time.Sleep(time.Microsecond)
-			}
+			routed = true
+			// THE MOMENT AFTER: the proof has lapsed on the gate's clock.
+			set(t0.Add(time.Hour + time.Second))
 			routedErr = gate(iam.WithPrincipal(r.Context(), person),
 				authz.ActionConfigWrite, authz.Object{})
 		}))
@@ -57,8 +58,8 @@ func TestAToolGateDecidesARoutedRequestAtItsRoutesInstant(t *testing.T) {
 	}
 	mux.ServeHTTP(httptest.NewRecorder(),
 		httptest.NewRequest(http.MethodPost, "/worklet/items", nil))
-	if routed.IsZero() {
-		t.Fatal("the route never decided the request, so nothing was asked")
+	if !routed {
+		t.Fatal("the route never reached its handler, so nothing was asked")
 	}
 	if routedErr != nil {
 		t.Errorf("a step-up verb asked of the tool gate on a request routed while "+
@@ -70,6 +71,6 @@ func TestAToolGateDecidesARoutedRequestAtItsRoutesInstant(t *testing.T) {
 	if !errors.As(unroutedErr, &refused) || refused.Decision.Reason != authz.ReasonStepUp {
 		t.Errorf("the same lapsed proof on a context no route decided = %v, want "+
 			"a refusal for a stale proof — without it this case cannot tell the "+
-			"route's instant from the gate's own", unroutedErr)
+			"route's reading from the gate's own", unroutedErr)
 	}
 }

@@ -119,6 +119,11 @@ export type ConfigRefusal =
        * whole document replaces where it is unsealed.
        */
       readonly revisionId?: string;
+      /**
+       * On `feature_withheld` (ADR-0209), the plan page to ask for the
+       * feature on, `want` set to it; absent where none is set.
+       */
+      readonly planPage?: string;
     };
 
 /**
@@ -376,6 +381,22 @@ export function classifyConfigRefusal(answer: ConfigAnswer): ConfigRefusal {
       derived: null,
       code,
       hint: text(body.hint),
+    };
+  }
+  // A FEATURE WHATEVER RUNS THE ENGINE WITHHOLDS, which no re-read changes
+  // (ADR-0209): a problem at the setting the draft took it up in, in the
+  // engine's words, with the plan page to ask for it on; never a race.
+  if (answer.status === 409 && code === "feature_withheld") {
+    const planPage = text(body.plan_page);
+    return {
+      kind: "problems",
+      problems: [
+        { path: text(body.path), segments: null, kind: code, message: said || refusedWithStatus },
+      ],
+      derived: null,
+      code,
+      hint: text(body.hint),
+      ...(planPage ? { planPage } : {}),
     };
   }
   // A REVISION THIS NODE CANNOT OPEN, which no re-read changes: a problem

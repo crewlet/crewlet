@@ -496,10 +496,16 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 	// unit, so only admin may replace a revision nobody can read, and a
 	// lead's write is refused for reaching outside what they lead.
 	if d.principal != nil {
-		if err := admit(ctx, *d.principal, b.prior, company, d.addressedCheck,
+		if err := admit(ctx, s.clock, *d.principal, b.prior, company, d.addressedCheck,
 			d.charter); err != nil {
 			return nil, err
 		}
+	}
+	// A FEATURE WHATEVER RUNS THE ENGINE WITHHOLDS, before anything is said
+	// about the draft: a problem in a setting the company may not take up
+	// is not the person's to fix (ADR-0209). Every draft, as the seat limit.
+	if err := s.admitWithheld(company, b.prior); err != nil {
+		return nil, err
 	}
 	derived := config.Derive(company)
 	invalid := d.rules(company, b.prior)

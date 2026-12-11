@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/dashspec"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/costlimit"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -61,6 +62,10 @@ type Options struct {
 	// through. REQUIRED; pass authz.NoChart to decide on grants alone.
 	Chart authz.Chart
 
+	// Clock is the fleet's time the request guard decides on, one reading
+	// per request ([authz.DecidedAt]). REQUIRED: the engine's FleetTime().
+	Clock fleettime.Clock
+
 	// Questions answers engine sources. REQUIRED.
 	Questions Questions
 
@@ -82,6 +87,7 @@ type Options struct {
 type Service struct {
 	boards    Boards
 	chart     authz.Chart
+	clock     fleettime.Clock
 	questions Questions
 	agents    func(ctx context.Context) (any, error)
 	data      Data
@@ -100,6 +106,9 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("datasetsapi: no boards: every dataset is read from its version's board")
 	case opts.Chart == nil:
 		return nil, errors.New("datasetsapi: no chart: pass authz.NoChart to decide on grants alone")
+	case opts.Clock.IsZero():
+		return nil, errors.New("datasetsapi: no clock: a route is decided on the fleet's time; " +
+			"pass the engine's FleetTime()")
 	case opts.Questions == nil:
 		return nil, errors.New("datasetsapi: no question registry: an engine dataset is answered by it")
 	case opts.Data == nil:
@@ -123,7 +132,7 @@ func New(opts Options) (*Service, error) {
 		now = time.Now
 	}
 	return &Service{
-		boards: opts.Boards, chart: opts.Chart, questions: opts.Questions, agents: opts.Agents,
+		boards: opts.Boards, chart: opts.Chart, clock: opts.Clock, questions: opts.Questions, agents: opts.Agents,
 		data: opts.Data, now: now,
 		budget: costlimit.New(costlimit.Rates{
 			PrincipalRate: artifacts.DatasetReadsPerViewerPerSecond, PrincipalBurst: artifacts.DatasetReadsViewerBurst,
@@ -142,7 +151,7 @@ func New(opts Options) (*Service, error) {
 // themselves are decided by the source's own question, as the viewer, exactly
 // as a board's dataset over it is.
 func (s *Service) Routes(mux authz.Mux) error {
-	router := authz.NewRouter(mux, authz.ContextGuard(s.chart))
+	router := authz.NewRouter(mux, authz.ContextGuard(s.chart, s.clock), s.clock)
 	pre := authz.Policy{Action: authz.ActionArtifactList, Object: func(*http.Request) authz.Object {
 		return authz.Object{Kind: authz.KindArtifact}
 	}}

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -128,7 +128,7 @@ func TestGrowthMediaReadsTheArtifactsFileExactly(t *testing.T) {
 	w.shareWith("mobile-lead")
 	for file, want := range map[string]string{"shots/phone-1.png": "\x89PNG phone one", "icon.png": "\x89PNG icon"} {
 		ref := "artifact:" + w.head.ID.String() + "/" + file
-		f, err := r.open(t.Context(), "mobile-lead", ref, 1<<20, time.Now())
+		f, err := r.open(t.Context(), "mobile-lead", ref, 1<<20, fleettime.New(nil, nil))
 		if err != nil {
 			t.Fatalf("%s: %v", file, err)
 		}
@@ -148,16 +148,16 @@ func TestGrowthMediaRefusesAnArtifactTheSeatMayNotRead(t *testing.T) {
 	t.Parallel()
 	r, w := newMediaReader(t)
 	ref := "artifact:" + w.head.ID.String() + "/shots/phone-1.png"
-	_, err := r.open(t.Context(), "mobile-lead", ref, 1<<20, time.Now())
+	_, err := r.open(t.Context(), "mobile-lead", ref, 1<<20, fleettime.New(nil, nil))
 	if !refusedAs(err, growth.RefusedNotFound) {
 		t.Fatalf("an artifact not shared with the seat answered %v", err)
 	}
 	other := "artifact:" + artifacts.ID(uuid.New()).String() + "/shots/phone-1.png"
-	_, unknown := r.open(t.Context(), "mobile-lead", other, 1<<20, time.Now())
+	_, unknown := r.open(t.Context(), "mobile-lead", other, 1<<20, fleettime.New(nil, nil))
 	if err.Error() != noArtifact(ref).Error() || unknown.Error() != noArtifact(other).Error() {
 		t.Errorf("a hidden artifact (%v) is told apart from a missing one (%v)", err, unknown)
 	}
-	if _, err := r.open(t.Context(), "nobody", ref, 1<<20, time.Now()); !refusedAs(err, growth.RefusedNotFound) {
+	if _, err := r.open(t.Context(), "nobody", ref, 1<<20, fleettime.New(nil, nil)); !refusedAs(err, growth.RefusedNotFound) {
 		t.Errorf("a handle that is no agent seat answered %v", err)
 	}
 }
@@ -182,7 +182,7 @@ func TestGrowthMediaRefusesWhatItCannotUpload(t *testing.T) {
 		{"artifact:" + id + "/../secret", 1 << 20, growth.RefusedInvalid},
 		{"artifact:" + id + "/shots/phone-1.png", 4, growth.RefusedInvalid},
 	} {
-		if _, err := r.open(t.Context(), "mobile-lead", tc.ref, tc.limit, time.Now()); !refusedAs(err, tc.kind) {
+		if _, err := r.open(t.Context(), "mobile-lead", tc.ref, tc.limit, fleettime.New(nil, nil)); !refusedAs(err, tc.kind) {
 			t.Errorf("%s (limit %d) answered %v, want a %s refusal", tc.ref, tc.limit, err, tc.kind)
 		}
 	}
@@ -195,7 +195,7 @@ func TestGrowthMediaRefusesATrashedArtifact(t *testing.T) {
 	w.shareWith("mobile-lead")
 	w.head.Status = artifactsdomain.StatusTrashed
 	_, err := r.open(t.Context(), "mobile-lead", "artifact:"+w.head.ID.String()+"/shots/phone-1.png", 1<<20,
-		time.Now())
+		fleettime.New(nil, nil))
 	if !refusedAs(err, growth.RefusedConflict) {
 		t.Fatalf("a trashed artifact answered %v", err)
 	}
@@ -219,23 +219,23 @@ func TestGrowthMediaIsHeldToWhoeverTheTurnWorksFor(t *testing.T) {
 		return out
 	}
 	stranger := bind(authz.Ceiling{Kind: authz.CeilingStranger}, nil)
-	if _, err := stranger.open(t.Context(), "mobile-lead", ref, 1<<20, time.Now()); !refusedAs(err,
+	if _, err := stranger.open(t.Context(), "mobile-lead", ref, 1<<20, fleettime.New(nil, nil)); !refusedAs(err,
 		growth.RefusedNotFound) {
 		t.Fatalf("a stranger's turn answered %v", err)
 	}
 	colleague := bind(authz.Ceiling{Kind: authz.CeilingRequester, Principal: iam.Principal{Kind: iam.KindSeat,
 		Seat: "mobile-lead", Stage: iam.StageActive, Grants: iam.Apps}}, nil)
-	if _, err := colleague.open(t.Context(), "mobile-lead", ref, 1<<20, time.Now()); err != nil {
+	if _, err := colleague.open(t.Context(), "mobile-lead", ref, 1<<20, fleettime.New(nil, nil)); err != nil {
 		t.Fatalf("a requester who may open the artifact answered %v", err)
 	}
 	unreadable := bind(authz.Ceiling{}, errors.New("directory down"))
-	if _, err := unreadable.open(t.Context(), "mobile-lead", ref, 1<<20, time.Now()); !refusedAs(err,
+	if _, err := unreadable.open(t.Context(), "mobile-lead", ref, 1<<20, fleettime.New(nil, nil)); !refusedAs(err,
 		growth.RefusedUnavailable) {
 		t.Fatalf("an unreadable ceiling answered %v", err)
 	}
 	gated := r
 	gated.ceiling = builtin.CallCeiling
-	if _, err := gated.open(builtin.OutsideAnyTurn(t.Context()), "mobile-lead", ref, 1<<20, time.Now()); err != nil {
+	if _, err := gated.open(builtin.OutsideAnyTurn(t.Context()), "mobile-lead", ref, 1<<20, fleettime.New(nil, nil)); err != nil {
 		t.Fatalf("a call outside any turn answered %v", err)
 	}
 }

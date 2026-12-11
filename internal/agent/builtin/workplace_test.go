@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/caveat"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -67,7 +68,7 @@ func placeTool(t *testing.T, spy *placeSpy,
 		},
 		// AN AUTHORIZER THAT DECIDES, because a nil one refuses every call
 		// before the tool runs and these cases are about the drop.
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		if tool.Name() == worklet.PlaceWorkItemTool {
 			return tool

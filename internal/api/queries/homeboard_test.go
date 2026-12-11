@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -44,7 +45,7 @@ func homeBoardOf(ctx context.Context, t *testing.T, s queries.Sources) map[strin
 func TestAPersonReadsTheirOwnHomeBoardUnderTheirSeat(t *testing.T) {
 	t.Parallel()
 	fleet := coordmemory.NewFleet()
-	s := queries.Sources{HomeBoards: fleet}
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), HomeBoards: fleet}
 	pm := iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.New(), Login: "pm.doe",
 		Kind: iam.KindPerson, Seat: "pm", Stage: iam.StageActive})
 	if got := homeBoardOf(pm, t, s); got["seat"] != "pm" || got["board"] != nil || got["revision"] != 0.0 {
@@ -79,7 +80,7 @@ func TestACredentialWithNoHumanSeatHasNoStoredHome(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s := queries.Sources{HomeBoards: fleet}
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), HomeBoards: fleet}
 	for name, ctx := range map[string]context.Context{
 		"a token": asGrants(t, "ci", iam.AllGrants...),
 		"an agent": iam.WithPrincipal(t.Context(), iam.Principal{Kind: iam.KindSeat, Seat: "agent-cto",
@@ -96,13 +97,13 @@ func TestACredentialWithNoHumanSeatHasNoStoredHome(t *testing.T) {
 func TestAnUnreadableHomeBoardIsUnavailableNotEmpty(t *testing.T) {
 	t.Parallel()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{HomeBoards: unreadableBoards{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), HomeBoards: unreadableBoards{}})
 	_, err := r.Answer(asSeat(t, "pm"), "home_board", nil)
 	if !errors.Is(err, queries.ErrUnavailable) {
 		t.Fatalf("an unreadable store answered %v, want ErrUnavailable", err)
 	}
 	bare := queries.NewRegistry()
-	queries.Register(bare, queries.Sources{})
+	queries.Register(bare, queries.Sources{FleetTime: fleettime.New(nil, nil)})
 	if slices.Contains(bare.Names(), "home_board") {
 		t.Fatal("home_board is registered on a node with no store to read it from")
 	}

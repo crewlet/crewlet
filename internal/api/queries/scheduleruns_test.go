@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
 )
@@ -78,7 +79,7 @@ func outcomesOf(t *testing.T, page any) map[string]map[string]any {
 func TestTheSchedulesRecentRunsSayWhatBecameOfEachFire(t *testing.T) {
 	t.Parallel()
 	db := scheduleHistory(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, company(t)),
 		Usage:   usage.Reader{Estate: db.Replicated()},
 	}, "schedules", nil))
@@ -122,7 +123,7 @@ func TestTheSchedulesRecentRunsSayWhatBecameOfEachFire(t *testing.T) {
 func TestOneSchedulesRunsSayWhatBecameOfEachFire(t *testing.T) {
 	t.Parallel()
 	db := scheduleHistory(t)
-	body := asMap(t, answer(t, queries.Sources{Usage: usage.Reader{Estate: db.Replicated()}}, "schedule_runs",
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Usage: usage.Reader{Estate: db.Replicated()}}, "schedule_runs",
 		map[string]any{"scope_type": "role", "scope_id": "ceo", "name": "standup"}))
 
 	runs := outcomesOf(t, body["runs"])
@@ -167,7 +168,7 @@ func TestOneSchedulesHistorySaysWhenItWasCut(t *testing.T) {
 					TraceID: fmt.Sprintf("trace-%d", i)})
 			}
 			applyUsage(t, db, r, 1)
-			body := asMap(t, answer(t, queries.Sources{Usage: usage.Reader{Estate: db.Replicated()}}, "schedule_runs",
+			body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Usage: usage.Reader{Estate: db.Replicated()}}, "schedule_runs",
 				map[string]any{"scope_type": "role", "scope_id": "ceo", "name": "heartbeat"}))
 			if got := len(rows(t, body["runs"])); got != queries.MaxScheduleRuns {
 				t.Errorf("%d runs, want a page of %d", got, queries.MaxScheduleRuns)
@@ -192,7 +193,7 @@ func (unreadable) Read(context.Context, func(*sql.Tx) error) error {
 // important part.
 func TestAnUnreadableHistoryDoesNotBlankTheSchedules(t *testing.T) {
 	t.Parallel()
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, company(t)),
 		Usage:   usage.Reader{Estate: unreadable{}},
 	}, "schedules", nil))
@@ -211,7 +212,7 @@ func TestAnUnreadableHistoryDoesNotBlankTheSchedules(t *testing.T) {
 // nothing.
 func TestAScheduleRunsReadStatesWhatItIsMissing(t *testing.T) {
 	t.Parallel()
-	src := queries.Sources{Usage: usage.Reader{Estate: openStore(t).Replicated()}}
+	src := queries.Sources{FleetTime: fleettime.New(nil, nil), Usage: usage.Reader{Estate: openStore(t).Replicated()}}
 	for _, params := range []map[string]any{
 		{"scope_id": "ceo", "name": "standup"},
 		{"scope_type": "role", "name": "standup"},

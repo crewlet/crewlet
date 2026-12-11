@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -32,7 +33,7 @@ func TestTheTimeNoNodeHeldASeatIsReadFromItsPlacements(t *testing.T) {
 		Owner: "node-b:1", TTL: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
-	s := Sources{Coord: backend, Events: stopLog{rows: map[string][]store.EventRecord{
+	s := Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, Events: stopLog{rows: map[string][]store.EventRecord{
 		types.SeatPlaced{}.EventType(): {
 			at(moved, from.Add(-24*time.Hour)), at(moved, from.Add(26*time.Hour)),
 			at(crashed, from.Add(-48*time.Hour)), at(crashed, from.Add(72*time.Hour)),

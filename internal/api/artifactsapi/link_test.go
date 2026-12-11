@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -315,7 +316,7 @@ func TestTheSurfaceRefusesToBeBuiltWithoutATracker(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, true)
 	_, err := artifactsapi.New(artifactsapi.Options{
-		Gate: artifactsapi.Gate{Heads: g.estate, Chart: chart{}, Limits: limits, Marks: g.marks,
+		Gate: artifactsapi.Gate{Clock: fleettime.New(nil, nil), Heads: g.estate, Chart: chart{}, Limits: limits, Marks: g.marks,
 			Roster: roster{}, ExternalBase: externalBase},
 		Reads: g.estate, Writes: g.writes, Objects: g.objects, Ready: g.ready,
 		Uploads: func() (artifactsapi.Pipeline, error) { return g.pipeline, nil },

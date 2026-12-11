@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -39,7 +40,7 @@ func colleagueSources(t *testing.T) queries.Sources {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	return queries.Sources{Company: companySource(t, cfg)}
+	return queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg)}
 }
 
 // resolveAs asks `colleague` as a caller holding exactly these grants.

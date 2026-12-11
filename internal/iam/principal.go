@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -132,9 +132,9 @@ type Principal struct {
 	// a different chart from the turn it is guarding.
 	Position string
 
-	// ReauthAt is the instant after which this principal's proof of
-	// identity is too old for a step-up gesture ([RecencyStepUp]), in UTC:
-	// the proof plus the step-up window in force (`sign_in.step_up_seconds`).
+	// ReauthAt is when this principal's proof of identity is too old for a
+	// step-up gesture ([RecencyStepUp]): the proof plus the window in force
+	// (`sign_in.step_up_seconds`), a [fleettime.Lapse] never honoured late.
 	//
 	// AN INSTANT RATHER THAN THE PROOF AND THE WINDOW, because the window
 	// is THIS NODE's setting and the node that composed the principal is
@@ -144,7 +144,7 @@ type Principal struct {
 	// ZERO IS NOT "NEVER" — see [Principal.Fresh]. A zero deadline read
 	// as "never expires" is a session somebody forgot to bound, which is
 	// the same failure the zero [Grant] would be.
-	ReauthAt time.Time
+	ReauthAt fleettime.Lapse
 
 	// Stage is how far through enrolment this principal is.
 	Stage Stage
@@ -187,29 +187,32 @@ func (p Principal) Can(g Grant) bool {
 	return g.Valid() && slices.Contains(Expand(p.Grants), g)
 }
 
-// Fresh reports whether this principal's proof of identity still holds at now.
+// Fresh reports whether this principal's proof of identity still holds on c,
+// held to [WindowClockErr] as every identity window's clock is: a wider
+// measure counts as none, so it never ends a step-up window early by more
+// than four caps, where the default cap could end a short one at once.
 //
 // A ZERO ReauthAt IS STALE, not eternal. The two readings are one keystroke
 // apart and only one of them fails safe: an unset deadline is a principal
 // nobody bounded, and reading that as "never expires" turns a field somebody
 // forgot to fill in into a session that outlives the company.
-func (p Principal) Fresh(now time.Time) bool {
-	return !p.ReauthAt.IsZero() && now.Before(p.ReauthAt)
+func (p Principal) Fresh(c fleettime.Clock) bool {
+	return !p.ReauthAt.IsZero() && !p.ReauthAt.Passed(c.WithinAtMost(WindowClockErr))
 }
 
 // Proved reports whether this principal's proof of identity is recent enough
-// for a gesture that asks for r, at now.
+// for a gesture that asks for r, on c.
 //
 // A RECENCY THIS BUILD CANNOT NAME IS NOT PROVED, which is the direction that
 // fails safe: a rule written by a newer peer and read here must not open a
 // door because this build did not know how recent the proof had to be. And
 // [RecencyAny] is proved by anybody, which is what signing in was for.
-func (p Principal) Proved(r Recency, now time.Time) bool {
+func (p Principal) Proved(r Recency, c fleettime.Clock) bool {
 	switch r {
 	case RecencyAny:
 		return true
 	case RecencyStepUp:
-		return p.Fresh(now)
+		return p.Fresh(c)
 	}
 	return false
 }

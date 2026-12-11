@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -98,7 +99,7 @@ func guarded(t *testing.T, r *signInRig) http.Handler {
 	if err != nil {
 		t.Fatalf("build the session arm: %v", err)
 	}
-	guard := auth.New(&b).WithSessions(arm)
+	guard := auth.New(&b, fleettime.New(nil, nil)).WithSessions(arm)
 	mux := http.NewServeMux()
 	r.svc.Routes(mux)
 	for _, route := range []string{"GET /iam/people", "POST /worklet/items"} {
@@ -261,7 +262,7 @@ func TestARequiredSecondFactorIsEnrolledBeforeAnythingElse(t *testing.T) {
 			if !starts[1].ProvedAt.Equal(starts[0].ProvedAt) {
 				t.Errorf("the replacement was proved at %s, want the restricted "+
 					"session's %s — the enrolment's code proves a seed, not a person",
-					starts[1].ProvedAt, starts[0].ProvedAt)
+					starts[1].ProvedAt.Shown(), starts[0].ProvedAt.Shown())
 			}
 			for _, route := range [][2]string{
 				{http.MethodGet, "/iam/people"}, {http.MethodPost, "/worklet/items"},

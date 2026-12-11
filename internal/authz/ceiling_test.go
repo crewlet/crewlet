@@ -51,7 +51,7 @@ func TestAnAgentNeverDisclosesToOrWritesForARequesterWhoCouldNot(t *testing.T) {
 		{"a ceiling nobody filled in", authz.Ceiling{}, authz.ActionArtifactRead, false},
 	} {
 		d := authz.DecideWithin(t.Context(), bot, c.ceiling, c.action, board, nimbus(),
-			decidedAt)
+			decidedOn)
 		if d.Unknown() || d.Allowed != c.admit {
 			t.Errorf("%s: decided %+v, want admitted=%v", c.name, d, c.admit)
 		}
@@ -113,7 +113,7 @@ func TestAnAgentsOwnEditsAreSteeredAndItsReadsAreNot(t *testing.T) {
 			stranger, false},
 	} {
 		d := authz.DecideWithin(t.Context(), bot, c.ceiling, c.action, c.object, nimbus(),
-			decidedAt)
+			decidedOn)
 		if d.Unknown() || d.Allowed != c.admit {
 			t.Errorf("%s: decided %+v, want admitted=%v", c.name, d, c.admit)
 		}
@@ -133,13 +133,13 @@ func TestTheCeilingOnlyNarrowsAndCannotTellIsNotNo(t *testing.T) {
 	bot := seat("ops-bot", iam.Apps...)
 	lead := requester(personLeading("cto", iam.Apps...))
 	d := authz.DecideWithin(t.Context(), bot, lead, authz.ActionArtifactTrash,
-		agentOwned("ops-bot"), nimbus(), decidedAt)
+		agentOwned("ops-bot"), nimbus(), decidedOn)
 	if d.Allowed || d.Reason != authz.ReasonSeatRefused {
 		t.Errorf("an agent trashing its own artifact for its lead decided %+v, want "+
 			"refused as a seat", d)
 	}
 	d = authz.DecideWithin(t.Context(), bot, lead, authz.ActionArtifactRead, artifact("jane"),
-		nimbus(), decidedAt)
+		nimbus(), decidedOn)
 	if !d.NotFound() {
 		t.Errorf("an agent reading what it holds no relation to decided %+v, want not "+
 			"found on its own rule", d)
@@ -151,7 +151,7 @@ func TestTheCeilingOnlyNarrowsAndCannotTellIsNotNo(t *testing.T) {
 		unitShare("sre", artifacts.RoleViewer))
 	behind := errors.New("behind")
 	d = authz.DecideWithin(t.Context(), bot, requester(personLeading("sre")),
-		authz.ActionArtifactRead, board, chart{err: behind}, decidedAt)
+		authz.ActionArtifactRead, board, chart{err: behind}, decidedOn)
 	if !errors.Is(d.Err, behind) {
 		t.Errorf("a requester the chart cannot place decided %+v, want unknown", d)
 	}

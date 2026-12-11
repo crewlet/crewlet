@@ -270,7 +270,7 @@ func (r *reposRig) deps() builtin.CodeDeps {
 	if requesters == nil {
 		requesters = noRequester{}
 	}
-	return builtin.CodeDeps{Code: r.host, Holder: r.host, Requesters: requesters, Chart: authz.NoChart{}}
+	return builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: r.host, Holder: r.host, Requesters: requesters, Chart: authz.NoChart{}}
 }
 
 // turn is a fresh turn of the seat handle, charged to item (nil for none).
@@ -645,7 +645,7 @@ func TestACheckoutNeedsGitlet(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rig := newReposRig(t, tc.doc, base)
-			_, err := rig.e.resolveRunRepos(t.Context(), builtin.CodeDeps{}, rig.turn(t, "swe", nil),
+			_, err := rig.e.resolveRunRepos(t.Context(), builtin.CodeDeps{Clock: fleettime.New(nil, nil)}, rig.turn(t, "swe", nil),
 				[]builtin.RepoRequest{{Repo: "web"}})
 			if err == nil || !strings.Contains(err.Error(), tc.says) {
 				t.Errorf("Launch answered %v, want a refusal saying %q", err, tc.says)

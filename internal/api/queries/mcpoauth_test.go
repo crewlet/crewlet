@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -98,7 +99,7 @@ func oauthSources(t *testing.T) queries.Sources {
 	linear.Expiry = &week
 	notion.Failure, notion.FailedAt = "the vendor refused to renew the sign-in: invalid_grant", &failedAt
 	stripe.Expiry = &past
-	return queries.Sources{
+	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Builtins:  catalogueOffer,
 		MCPGrants: grantsReader{grants: []coord.OAuthGrant{linear, moved, notion, stripe}},

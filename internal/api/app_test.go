@@ -34,6 +34,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -504,6 +505,11 @@ func withRequired(opts api.Options) api.Options {
 	if opts.AuthEvents == nil {
 		opts.AuthEvents = silentAudit{}
 	}
+	if opts.FleetTime.IsZero() {
+		// THE WALL, unmeasured, as the proofs the cases build are stamped
+		// on: the suite's fixed clock is the projection's, not a proof's.
+		opts.FleetTime = fleettime.New(nil, nil)
+	}
 	if opts.Inbox == nil {
 		opts.Inbox = &fakeInbox{}
 	}
@@ -633,7 +639,7 @@ func TestHealthCarriesTheEventPagingFloor(t *testing.T) {
 
 func TestAConfiguredNodeSaysSo(t *testing.T) {
 	t.Parallel()
-	a := newApp(t, api.Options{Sources: queries.Sources{Company: active(t)}})
+	a := newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)}})
 	_, body := get(t, a, "/health")
 	if body["status"] != api.StatusOK || body["configured"] != true {
 		t.Errorf("body = %v, want ok and configured", body)
@@ -646,7 +652,7 @@ func TestAConfiguredNodeSaysSo(t *testing.T) {
 func TestConfiguredFollowsTheLiveEpoch(t *testing.T) {
 	t.Parallel()
 	var current *config.Company
-	a := newApp(t, api.Options{Sources: queries.Sources{
+	a := newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: liveCompanySource(t, func() *config.Company { return current }),
 	}})
 	if a.Configured() {
@@ -694,7 +700,7 @@ func TestAnIdleNodeReportsItsZerosRatherThanOmittingThem(t *testing.T) {
 func TestANodeReportsWhatOnlyTheEngineCanKnow(t *testing.T) {
 	t.Parallel()
 	a := newApp(t, api.Options{
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 		Runtime: &fakeRuntime{state: api.RuntimeState{
 			InFlight: 3, Posture: "serve", AppliedEpoch: 41,
 			StartedAt: "2026-06-14T11:00:00Z", Seats: []string{"ceo", "cto"},
@@ -735,7 +741,7 @@ func TestAStrandedSeatIsReportedWithHowLongItHasBeenStranded(t *testing.T) {
 			Posture: "serve", Seats: []string{"ceo"},
 			Unproven: map[string]time.Duration{"ceo": 90 * time.Second},
 		}},
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 	})
 	_, body := get(t, a, "/health")
 
@@ -756,7 +762,7 @@ func TestAHealthyNodeReportsNoStrandedSeats(t *testing.T) {
 		Runtime: &fakeRuntime{state: api.RuntimeState{
 			Posture: "serve", Seats: []string{"ceo"},
 		}},
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 	})
 	_, body := get(t, a, "/health")
 	if _, present := body["unproven_seconds"]; present {
@@ -773,7 +779,7 @@ func TestAStalledDutyIsReportedWithHowFarBehindItIs(t *testing.T) {
 		Runtime: &fakeRuntime{state: api.RuntimeState{
 			Posture: "serve", Seats: []string{"ceo"}, StallLag: 31 * time.Second,
 		}},
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 	})
 	_, body := get(t, a, "/health")
 	if body["stall_lag_seconds"] != float64(31) {
@@ -791,7 +797,7 @@ func TestAHealthyNodeReportsNoStallLag(t *testing.T) {
 		Runtime: &fakeRuntime{state: api.RuntimeState{
 			Posture: "serve", Seats: []string{"ceo"},
 		}},
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 	})
 	_, body := get(t, a, "/health")
 	if _, present := body["stall_lag_seconds"]; present {
@@ -805,7 +811,7 @@ func TestHealthStaysOKThroughADrain(t *testing.T) {
 	// An orchestrator watching liveness must not SIGKILL a node that is
 	// finishing its in-flight turns.
 	a := newApp(t, api.Options{
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 		Runtime: &fakeRuntime{state: api.RuntimeState{
 			InFlight: 2, ShuttingDown: true, Posture: "serve",
 		}},
@@ -855,7 +861,7 @@ func TestADivergedPostureBecomesTheStatus(t *testing.T) {
 	// and "cannot apply epoch 41" call for opposite responses.
 	for _, posture := range []string{"shed", "stuck", "isolated"} {
 		a := newApp(t, api.Options{
-			Sources: queries.Sources{Company: active(t)},
+			Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 			Runtime: &fakeRuntime{state: api.RuntimeState{Posture: posture}},
 		})
 		if _, body := get(t, a, "/health"); body["status"] != posture {
@@ -865,7 +871,7 @@ func TestADivergedPostureBecomesTheStatus(t *testing.T) {
 	// And the two that are ordinary do NOT become a status.
 	for _, posture := range []string{"serve", "wait"} {
 		a := newApp(t, api.Options{
-			Sources: queries.Sources{Company: active(t)},
+			Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 			Runtime: &fakeRuntime{state: api.RuntimeState{Posture: posture}},
 		})
 		if _, body := get(t, a, "/health"); body["status"] != api.StatusOK {
@@ -904,7 +910,7 @@ func TestReadinessNeedsAConfiguredNode(t *testing.T) {
 	// it out of rotation is how a fleet avoids answering with a node that
 	// would only reject the delivery.
 	var current *config.Company
-	a := newApp(t, api.Options{Sources: queries.Sources{
+	a := newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: liveCompanySource(t, func() *config.Company { return current }),
 	}})
 	if status, body := get(t, a, "/ready"); status != http.StatusServiceUnavailable || body["ready"] != false {
@@ -922,7 +928,7 @@ func TestADrainLeavesRotationImmediately(t *testing.T) {
 	// a drain starts while still reporting itself alive for the minutes
 	// its turns need to finish.
 	a := newApp(t, api.Options{
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 		Runtime: &fakeRuntime{state: api.RuntimeState{ShuttingDown: true, Posture: "serve"}},
 	})
 	status, body := get(t, a, "/ready")
@@ -959,7 +965,7 @@ func TestARefusedReadinessNamesItsReason(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			sources := queries.Sources{Company: companySource(t, nil)}
+			sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, nil)}
 			if tc.configured {
 				sources.Company = active(t)
 			}
@@ -993,7 +999,7 @@ func TestOnlyShedAndStuckTakeANodeOutOfRotation(t *testing.T) {
 		"shed": false, "stuck": false,
 	} {
 		a := newApp(t, api.Options{
-			Sources: queries.Sources{Company: active(t)},
+			Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 			Runtime: &fakeRuntime{state: api.RuntimeState{Posture: posture}},
 		})
 		status, body := get(t, a, "/ready")
@@ -1017,7 +1023,7 @@ func TestTheProbesAreReachableWithoutAToken(t *testing.T) {
 	// An orchestrator has no token, and a liveness check that 401s is a
 	// liveness check that fails.
 	b := closedPosture()
-	a := newApp(t, api.Options{Bootstrap: &b, Sources: queries.Sources{Company: active(t)}})
+	a := newApp(t, api.Options{Bootstrap: &b, Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)}})
 
 	for _, path := range []string{"/health", "/ready"} {
 		rec := httptest.NewRecorder()
@@ -1091,7 +1097,7 @@ func TestTheNodeIDNamesTheProcessThatAnswered(t *testing.T) {
 	t.Parallel()
 	b := config.DefaultBootstrap()
 	b.Node.ID = "the-raw-field"
-	a := newApp(t, api.Options{Bootstrap: &b, Sources: queries.Sources{NodeID: "node-2"}})
+	a := newApp(t, api.Options{Bootstrap: &b, Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), NodeID: "node-2"}})
 
 	if _, body := get(t, a, "/health"); body["node"] != "node-2" {
 		t.Errorf("health node = %v, want the resolved node-2", body["node"])
@@ -1199,7 +1205,7 @@ func TestHealthNamesTheIdentityDutiesThisNodeArmed(t *testing.T) {
 				Runtime: &fakeRuntime{state: api.RuntimeState{
 					Posture: "serve", IdentityDuties: tc.armed,
 				}},
-				Sources: queries.Sources{Company: active(t)},
+				Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 			})
 			_, body := get(t, a, "/health")
 			got, ok := body["identity_duty_seconds"].(map[string]any)
@@ -1247,7 +1253,7 @@ func TestHealthSaysWhetherTheCompanyHasItsFirstPerson(t *testing.T) {
 			t.Parallel()
 			a := newApp(t, api.Options{
 				Runtime:  &fakeRuntime{state: api.RuntimeState{Posture: "serve"}},
-				Sources:  queries.Sources{Company: active(t)},
+				Sources:  queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 				Identity: tc.seam,
 			})
 			// NO CREDENTIAL: an unclaimed company has nobody to present one.

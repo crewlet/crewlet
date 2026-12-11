@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/authz"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -64,7 +65,7 @@ func (c *company) summaries() []string {
 // over serves the surface over a company that reads what the case says.
 func over(t *testing.T, c *company) http.Handler {
 	t.Helper()
-	return mounted(t, secretsapi.Options{
+	return mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
 		Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
 		Now: func() time.Time { return clock }, Config: c,
 	}, iam.AllGrants...)
@@ -330,16 +331,16 @@ func TestAReactivationAsksConfigWriteBeforeAnythingChanges(t *testing.T) {
 	t.Parallel()
 	c := &company{reads: map[string][]string{"ANTHROPIC_API_KEY": {"providers.llm.default.auth.api_key"}}}
 	fleet := coordmem.NewFleet()
-	opts := secretsapi.Options{Fleet: fleet, Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
+	opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet, Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
 		Now: func() time.Time { return clock }, Config: c,
 		Guard: func(r *http.Request, p authz.Policy) authz.Decision {
 			if p.Action == authz.ActionConfigWrite {
 				return authz.Decision{Allowed: false}
 			}
-			return authz.ContextGuard(authz.NoChart{})(r, p)
+			return authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil))(r, p)
 		}}
 	h := mounted(t, opts, iam.AllGrants...)
-	seeded := mounted(t, secretsapi.Options{Fleet: fleet, Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
+	seeded := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet, Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
 		Now: func() time.Time { return clock }}, iam.AllGrants...)
 	if code, body := call(t, seeded, http.MethodPut, "/secrets/ANTHROPIC_API_KEY", "sk-old"); code != http.StatusOK {
 		t.Fatalf("seed = %d %s", code, body)

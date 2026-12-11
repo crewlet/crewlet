@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/changefeed"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -621,7 +622,7 @@ func TestAParkCarriesWhatTheTurnWrote(t *testing.T) {
 	company := e.Company()
 	seat := company.Org.AgentSeatByHandle("swe")
 	turnContext := &turnctx.Turn{RunID: "run-code", Seat: seat, Org: company.Org}
-	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{
+	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{Fleet: fleettime.New(nil, nil),
 		Reply: turn.NoReply(), Launcher: launcherStub{}, Sessions: e.sessions,
 		Turn: runner.Turn{RunID: "run-code", Context: turnContext},
 	})

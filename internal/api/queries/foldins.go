@@ -71,7 +71,7 @@ func (s Sources) foldInFor(ctx context.Context, run sandbox.PendingRun, f sandbo
 	if err != nil {
 		return false, false, err
 	}
-	d := authz.Decide(authz.WithCheck(ctx), principal, a.Action, a.Object, s.Chart, s.clock())
+	d := authz.Decide(authz.WithCheck(ctx), principal, a.Action, a.Object, s.Chart, s.FleetTime)
 	if d.Unknown() {
 		return false, false, fmt.Errorf("%w: this node cannot decide yet whether the caller may answer a "+
 			"fold-in of %s's run: %w", ErrUnavailable, run.AgentHandle, d.Err)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -119,12 +120,16 @@ func nimbus() chart {
 // a proof fixed in 2026 would be stale against it.
 var decidedAt = time.Now()
 
+// decidedOn is the fleet clock every case here is decided on: one that reads
+// decidedAt, unmeasured, so a stamp made on it sits exactly there.
+var decidedOn = fleettime.New(func() time.Time { return decidedAt }, nil)
+
 // proved gives a principal a proof of identity a minute old: inside the
 // step-up window, so every case that is not about the step-up decides on its
 // rule alone — the step-up has cases of its own in recency_test.go.
 func proved(p iam.Principal) iam.Principal {
 	at := decidedAt.Add(-time.Minute)
-	p.ReauthAt = at.Add(time.Hour)
+	p.ReauthAt = fleettime.New(func() time.Time { return at }, nil).LapseIn(time.Hour)
 	return p
 }
 
@@ -729,7 +734,7 @@ func TestTheAuthorityTableDecidesEveryClass(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			d := authz.Decide(t.Context(), c.p, c.action, c.object, nimbus(), decidedAt)
+			d := authz.Decide(t.Context(), c.p, c.action, c.object, nimbus(), decidedOn)
 			if d.Unknown() {
 				t.Fatalf("decided UNKNOWN: %v", d.Err)
 			}
@@ -776,8 +781,8 @@ func TestFlippingTheChartInvertsEveryLeadAnswer(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			actor := seat(c.actor, iam.GrantWorklet)
-			was := authz.Decide(t.Context(), actor, c.action, c.object, nimbus(), decidedAt)
-			is := authz.Decide(t.Context(), actor, c.action, c.object, inverted, decidedAt)
+			was := authz.Decide(t.Context(), actor, c.action, c.object, nimbus(), decidedOn)
+			is := authz.Decide(t.Context(), actor, c.action, c.object, inverted, decidedOn)
 			if !was.Allowed {
 				t.Fatalf("the fixture does not allow this to begin with: %q", was.Reason)
 			}
@@ -819,7 +824,7 @@ func TestAChartReadErrorIsUnknownNotARefusal(t *testing.T) {
 			// A PERSON BOUND TO THEIR SEAT, holding every app: a seat would
 			// be refused the human-only rows before any chart is read.
 			d := authz.Decide(t.Context(), personLeading("cto", iam.Apps...), c.action,
-				c.object, chart{err: behind}, decidedAt)
+				c.object, chart{err: behind}, decidedOn)
 			if !d.Unknown() {
 				t.Fatalf("a chart that could not answer decided %v (%q), which "+
 					"a surface renders as a refusal", d.Allowed, d.Reason)
@@ -860,7 +865,7 @@ func TestTheAdminPathDecidesWithNoChartAtAll(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			d := authz.Decide(t.Context(), admin, c.action, c.object, authz.NoChart{}, decidedAt)
+			d := authz.Decide(t.Context(), admin, c.action, c.object, authz.NoChart{}, decidedOn)
 			if d.Unknown() {
 				t.Fatalf("the admin path asked a chart it does not need: %v", d.Err)
 			}
@@ -890,20 +895,20 @@ func TestTheSubtreesAdminPathIsAdmin(t *testing.T) {
 	want := []iam.Grant{iam.GrantAdmin}
 	for _, action := range []authz.Action{authz.ActionOrgWrite, authz.ActionOrgRead} {
 		refused := authz.Decide(t.Context(), personLeading("cto", iam.Apps...), action,
-			object, nimbus(), decidedAt)
+			object, nimbus(), decidedOn)
 		if refused.Allowed || !slices.Equal(refused.Grants, want) {
 			t.Errorf("%s: a lead refused a unit they do not lead: allowed %v "+
 				"naming %v, want a refusal naming %v", action, refused.Allowed,
 				refused.Grants, want)
 		}
 		admitted := authz.Decide(t.Context(), person("jane.doe", iam.GrantAdmin), action,
-			object, authz.NoChart{}, decidedAt)
+			object, authz.NoChart{}, decidedOn)
 		if admitted.Unknown() || !admitted.Allowed {
 			t.Errorf("%s: admin on a node with no chart: allowed %v, err %v — the "+
 				"admin path needs no chart", action, admitted.Allowed, admitted.Err)
 		}
 		blind := authz.Decide(t.Context(), personLeading("cto"), action, object,
-			chart{err: authz.ErrNoChart}, decidedAt)
+			chart{err: authz.ErrNoChart}, decidedOn)
 		if !blind.Unknown() {
 			t.Errorf("%s: a lead on a node that cannot read its chart decided "+
 				"%+v, want unknown", action, blind)
@@ -920,7 +925,7 @@ func TestAVerbWithNoRuleIsRefused(t *testing.T) {
 	t.Parallel()
 	d := authz.Decide(t.Context(), person("jane.doe", iam.GrantAdmin),
 		authz.Action("delete_the_company"), authz.Object{Kind: authz.KindCompany},
-		nimbus(), decidedAt)
+		nimbus(), decidedOn)
 	if d.Allowed {
 		t.Fatal("a verb this build has no rule for was allowed")
 	}
@@ -980,7 +985,7 @@ func refusalNamesItsCover(t *testing.T, holder func(...iam.Grant) iam.Principal,
 
 	t.Helper()
 	nobody := holder()
-	d := authz.Decide(t.Context(), nobody, a, object, chart{}, decidedAt)
+	d := authz.Decide(t.Context(), nobody, a, object, chart{}, decidedOn)
 	if d.Unknown() {
 		t.Fatalf("%s on %+v was undecidable against a chart that answers: %v",
 			a, object, d.Err)
@@ -990,7 +995,7 @@ func refusalNamesItsCover(t *testing.T, holder func(...iam.Grant) iam.Principal,
 	}
 	var admits []iam.Grant
 	for _, g := range iam.AllGrants {
-		got := authz.Decide(t.Context(), holder(g), a, object, chart{}, decidedAt)
+		got := authz.Decide(t.Context(), holder(g), a, object, chart{}, decidedOn)
 		if got.Allowed && got.Reason == authz.ReasonGrant {
 			admits = append(admits, g)
 		}
@@ -1075,7 +1080,7 @@ func TestANameNobodyResolvedIsDecidedBeforeTheDirectoryIsAsked(t *testing.T) {
 				login = c.p.Login
 			}
 			d := authz.Decide(t.Context(), c.p, c.action, unresolved(login),
-				c.chart, decidedAt)
+				c.chart, decidedOn)
 			if got := outcome(d); got != c.want {
 				t.Fatalf("decided %s (%+v), want %s", got, d, c.want)
 			}
@@ -1086,7 +1091,7 @@ func TestANameNobodyResolvedIsDecidedBeforeTheDirectoryIsAsked(t *testing.T) {
 			// reason and grants alike: anything else is the refusal
 			// saying whether the name was looked up.
 			onSeat := authz.Decide(t.Context(), c.p, c.action, resolvedTo("sre-2"),
-				nimbus(), decidedAt)
+				nimbus(), decidedOn)
 			if d.Reason != onSeat.Reason || !slices.Equal(d.Grants, onSeat.Grants) {
 				t.Errorf("refused before the lookup as %s %v, and on a seat they "+
 					"do not lead as %s %v — the two must be one answer",
@@ -1135,7 +1140,7 @@ func TestNoLoginOrSeatIsTheOwnerOfAnUnresolvedObject(t *testing.T) {
 				{"a person who leads nobody", personLeading("sre"), "refused",
 					authz.ReasonNotSelf},
 			} {
-				d := authz.Decide(t.Context(), c.p, action, unresolved, nimbus(), decidedAt)
+				d := authz.Decide(t.Context(), c.p, action, unresolved, nimbus(), decidedOn)
 				if got := outcome(d); got != c.want || d.Reason != c.reason {
 					t.Errorf("%s: decided %s as %s (%+v), want %s as %s",
 						c.name, got, d.Reason, d, c.want, c.reason)
@@ -1173,13 +1178,13 @@ func TestACallerWithoutTheAppIsRefusedBeforeAnythingIsRead(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			without := authz.Decide(t.Context(), personLeading("cto"), c.action,
-				c.object, nimbus(), decidedAt)
+				c.object, nimbus(), decidedOn)
 			if without.Unknown() || without.Allowed ||
 				!slices.Equal(without.Grants, []iam.Grant{c.app}) {
 				t.Errorf("without the app: %+v, want refused naming [%s]", without, c.app)
 			}
 			with := authz.Decide(t.Context(), personLeading("cto", c.app), c.action,
-				c.object, nimbus(), decidedAt)
+				c.object, nimbus(), decidedOn)
 			if !errors.Is(with.Err, authz.ErrUnresolved) {
 				t.Errorf("with the app: %+v, want told to resolve", with)
 			}
@@ -1233,7 +1238,7 @@ func TestReadingAndKeepingADayBothTakeWorklet(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			d := authz.Decide(t.Context(), c.p, c.action, c.object, nimbus(), decidedAt)
+			d := authz.Decide(t.Context(), c.p, c.action, c.object, nimbus(), decidedOn)
 			if d.Unknown() || d.Allowed != c.admit {
 				t.Fatalf("decided %+v, want admitted=%v", d, c.admit)
 			}

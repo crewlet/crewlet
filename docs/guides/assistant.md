@@ -190,6 +190,8 @@ The drawer's **Brief me on this page** row (or "Brief me on this decision", "thi
 
 Rounds are charged to the company's token budget windows like any spend, recorded under the operator stage and the asker's seat, so the [spend views](budgets-and-spend.md) show who used how much. `assistant.token_budget` adds a per-person ceiling per day, week or month on top of the company's, edited on Company › Budgets under **Ask Crewlet, per person**; a raised ceiling holds from the next question once the node has applied the revision, no restart. A question whose budget is spent is refused before its first round; a turn whose budget runs out stops before its next. Either way the drawer says whose ceiling it is (the person's or the company's), when its window resets, and that raising it clears it sooner; to a reader who may raise it, it offers **Open Ask Crewlet budget** (or **Open company budget**), opening that ceiling on Company › Budgets, and tells anybody else who can. A refused question goes back in the box, ready to resend; only the person's own question limit (`assistant_busy`) also holds the box until its wait passes, since a raised ceiling clears a spent budget at once.
 
+A company whatever runs the engine has [put on hold](operate.md#holding-the-company) asks Ask Crewlet nothing new: a question is refused `409 company_held`, naming the hold's reason, before any round, and the members read why on the notice the host writes beside the hold. A change approved or declined while the company is held is recorded, and the answer it was waiting on goes on once the hold is lifted, if that comes before the change would have expired.
+
 These limits are fixed, not configured:
 
 | Limit | Value | Why |

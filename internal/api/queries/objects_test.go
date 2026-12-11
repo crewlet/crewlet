@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 )
@@ -54,7 +55,7 @@ func fleetObjects(t *testing.T, records engine.CollectionRecords) map[string]any
 // fleetObjectsOf is [fleetObjects] on a node that agreed store at boot.
 func fleetObjectsOf(t *testing.T, records engine.CollectionRecords, store string) map[string]any {
 	t.Helper()
-	body := asMap(t, answer(t, queries.Sources{Coord: coordmemory.New(), NodeID: "data-a",
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: coordmemory.New(), NodeID: "data-a",
 		Objects: agreedOn{records: records, store: store}}, "fleet", nil))
 	objects, _ := body["objects"].(map[string]any)
 	if objects == nil {
@@ -162,7 +163,7 @@ func TestTheFleetShowsNoReportOfAnotherStore(t *testing.T) {
 // reporting a collector that never ran.
 func TestNoRecordReaderNoObjectsBlock(t *testing.T) {
 	t.Parallel()
-	body := asMap(t, answer(t, queries.Sources{Coord: coordmemory.New(), NodeID: "data-a"}, "fleet", nil))
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: coordmemory.New(), NodeID: "data-a"}, "fleet", nil))
 	if _, present := body["objects"]; present {
 		t.Error("a surface with no record reader reported an object store anyway")
 	}

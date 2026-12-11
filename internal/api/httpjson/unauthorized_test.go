@@ -204,6 +204,24 @@ func TestGrantCuresIsAuthzsAuthorityPartition(t *testing.T) {
 	}
 }
 
+// A WITHHELD FEATURE'S REFUSAL SENDS THE PERSON TO THE PLAN PAGE ONLY WHERE ONE
+// IS SET: without one, a sentence naming it would point at nothing.
+//
+// Mutation: drop the situated row, and the refusal carrying a page never says so.
+func TestAWithheldFeaturesRefusalNamesThePlanPageOnlyWhereOneIsSet(t *testing.T) {
+	t.Parallel()
+	linked := httpjson.Envelope(httpjson.CodeFeatureWithheld, httpjson.Detail{"feature": "audit_log",
+		httpjson.KeyPlanPage: "https://console.example.com/plan?want=audit_log"})
+	if said, _ := linked["message"].(string); !strings.Contains(said, "plan page") {
+		t.Errorf("a refusal carrying a plan page says %q, want it sent there", said)
+	}
+	bare := httpjson.Envelope(httpjson.CodeFeatureWithheld, httpjson.Detail{"feature": "audit_log"})
+	if said, _ := bare["message"].(string); strings.Contains(said, "plan page") ||
+		said != httpjson.CodeFeatureWithheld.Message() {
+		t.Errorf("a refusal with no plan page says %q, want the code's own sentence", said)
+	}
+}
+
 // A CONTROL REFUSAL'S SENTENCE IS TRUE FOR ITS DETAIL. browser_held names the
 // caller's own other take as theirs, and control_unavailable a holder that
 // serves no control as the holder's doing, not the box's; every other detail

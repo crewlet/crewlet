@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -1087,7 +1088,7 @@ func (g guarded) relaunched(t *testing.T) (*runner.Runner, runner.AgentRunReques
 		t.Fatalf("Register: %v", err)
 	}
 	if _, err := builtin.Register(reg, builtin.Deps{ToolSkills: registry,
-		Authorize: builtin.Decide(authz.NoChart{})}); err != nil {
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil))}); err != nil {
 		t.Fatalf("builtin.Register: %v", err)
 	}
 	role := &org.Role{Name: "CTO", DeclaredHandle: "cto"}

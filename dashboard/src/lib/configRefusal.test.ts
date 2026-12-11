@@ -5,7 +5,7 @@
  */
 
 import { expect, test } from "vitest";
-import type { ConfigRefusal } from "~/protocol/configAnswer.ts";
+import { classifyConfigRefusal, type ConfigRefusal } from "~/protocol/configAnswer.ts";
 import { configRefusalWords } from "./configRefusal.ts";
 
 const REREAD = "Reload to see the configuration as it is now.";
@@ -60,4 +60,27 @@ test("a problem's own words for a person are said in place of its line for an op
     hint: "The whole company is checked on every change.",
   };
   expect(configRefusalWords(refusal, REREAD).message).toBe(refusal.problems[0]!.said);
+});
+
+// A FEATURE THE COMPANY'S PLAN WITHHOLDS (ADR-0209) is said in the engine's
+// words and carries the plan page to ask for it on, with no reload: a re-read
+// meets the same refusal. Mutation: drop the plan page from the words, and the
+// status has no link.
+test("a withheld feature is said in the engine's words with its plan page, and no reload", () => {
+  const refusal = classifyConfigRefusal({
+    status: 409,
+    body: {
+      error: "feature_withheld",
+      message: "This feature is not part of this company's plan, so nothing was done.",
+      feature: "team_budgets",
+      path: "roles[1].token_budget",
+      plan_page: "https://console.example.com/plan?want=team_budgets",
+    },
+    fromEngine: true,
+  });
+  expect(configRefusalWords(refusal, REREAD)).toEqual({
+    message: "This feature is not part of this company's plan, so nothing was done.",
+    reload: false,
+    planPage: "https://console.example.com/plan?want=team_budgets",
+  });
 });

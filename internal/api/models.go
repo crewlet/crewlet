@@ -60,7 +60,6 @@ func ModelSources(s *queries.Sources, e *engine.Engine) {
 	s.Models = modelSource{e: e}
 	s.DeviceSignIns = e.Backends().Fleet
 	s.ModelChecks = e
-	s.FleetTime = e.FleetTime()
 	s.Catalogue = modelcatalog.New(modelcatalog.Options{})
 }
 

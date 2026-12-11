@@ -44,6 +44,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -138,7 +139,7 @@ func Of(run sandbox.PendingRun, company *config.Company, caller string) (Authori
 // step-up has lapsed may still answer, and is asked for a fresh one when they
 // press. An undecidable answer is the decision's own ([authz.Decision.Unknown]).
 func May(ctx context.Context, p iam.Principal, run sandbox.PendingRun, company *config.Company,
-	chart authz.Chart, now time.Time) (authz.Decision, error) {
+	chart authz.Chart, clock fleettime.Clock) (authz.Decision, error) {
 
 	// THE NAME THE ANSWER TOOL DECIDES THE SELF ARM BY: the caller's record
 	// ([iam.RecordOwner], the seat of a bound person), as [iam.ActorFor] names
@@ -147,7 +148,7 @@ func May(ctx context.Context, p iam.Principal, run sandbox.PendingRun, company *
 	if err != nil {
 		return authz.Decision{}, err
 	}
-	return authz.Decide(authz.WithCheck(ctx), p, a.Action, a.Object, chart, now), nil
+	return authz.Decide(authz.WithCheck(ctx), p, a.Action, a.Object, chart, clock), nil
 }
 
 // Waiting is where a parked run stands for one reader: whom it is put to, and

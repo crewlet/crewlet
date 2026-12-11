@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/usage"
 )
 
@@ -37,7 +38,7 @@ func TestAWeeksDaysAreReadDayByDay(t *testing.T) {
 	nothing := usage.TurnLedgerRow{Disposition: "started", Outcome: "nothing", Turns: 2, Input: 300}
 	moved := usage.TurnLedgerRow{Disposition: "started", Outcome: "moved", Turns: 5, Input: 1_000}
 	var asked []usage.SpendQuery
-	o := advisorObserver{s: Sources{Usage: dayUsage{asked: &asked, byDay: map[string][]usage.TurnLedgerRow{
+	o := advisorObserver{s: Sources{FleetTime: fleettime.New(nil, nil), Usage: dayUsage{asked: &asked, byDay: map[string][]usage.TurnLedgerRow{
 		"2030-01-07": {nothing, moved}, "2030-01-13": {moved},
 	}}}}
 	days, err := o.Days(t.Context(), from, monday)
@@ -53,7 +54,7 @@ func TestAWeeksDaysAreReadDayByDay(t *testing.T) {
 		t.Errorf("days = %+v", days)
 	}
 	asked = nil
-	down := advisorObserver{s: Sources{Usage: dayUsage{asked: &asked, err: errors.New("estate closed")}}}
+	down := advisorObserver{s: Sources{FleetTime: fleettime.New(nil, nil), Usage: dayUsage{asked: &asked, err: errors.New("estate closed")}}}
 	if days, err := down.Days(t.Context(), from, monday); err == nil {
 		t.Errorf("an unread ledger answered %+v, want a failure", days)
 	}
@@ -82,7 +83,7 @@ func TestAListOfReportsSaysEachWeeksHeadlineAndAReportItsDays(t *testing.T) {
 		{Week: "2030-W01", From: monday.AddDate(0, 0, -14), To: monday.AddDate(0, 0, -7),
 			Body: json.RawMessage(`{"metrics":[],"unread":[],"top":[],"summary":null}`)},
 	}}
-	s := Sources{Advisor: l}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Advisor: l}
 	got, err := s.advisorReports(t.Context(), FromMap(map[string]any{}))
 	if err != nil {
 		t.Fatal(err)

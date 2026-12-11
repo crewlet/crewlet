@@ -294,6 +294,7 @@ const WORDED_FOR_A_PERSON: ReadonlySet<ActErrorCode> = new Set<ActErrorCode>([
   "notes_spent",
   "not_running",
   "budget_exhausted",
+  "company_held",
   "unavailable",
   "internal_error",
   "invalid_input",

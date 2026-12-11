@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 )
@@ -57,7 +58,7 @@ func tokenGuard(t *testing.T, bindings auth.SeatBindings) *auth.Guard {
 	b.API.Auth.Tokens = []config.APIToken{{ID: "ops", Token: opsToken,
 		Grants: []iam.Grant{iam.GrantWorklet, iam.GrantDoclet}}}
 	b.API.Auth.Admin = iam.AdminServe
-	return auth.New(&b).BindSeats(bindings)
+	return auth.New(&b, fleettime.New(nil, nil)).BindSeats(bindings)
 }
 
 // asOps runs one request presenting the `ops` token.

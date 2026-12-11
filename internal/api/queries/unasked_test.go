@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/learning"
@@ -50,7 +51,7 @@ func answeredTranscripts(t *testing.T, s queries.Sources, what string,
 // that can answer every question on it.
 func TestSearchIsUnregisteredWithoutAnIndexAndTheBoardIsNot(t *testing.T) {
 	t.Parallel()
-	s := queries.Sources{Work: &stubWork{}}
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}}
 	if _, err := askNative(t, s, "work_search", map[string]any{"q": "billing"}); !errors.Is(
 		err, queries.ErrUnknown) {
 
@@ -67,7 +68,7 @@ func TestSearchIsUnregisteredWithoutAnIndexAndTheBoardIsNot(t *testing.T) {
 func TestAnIndexStillBuildingIsReportedRatherThanReturnedAsAFailure(t *testing.T) {
 	t.Parallel()
 	w := &stubWork{err: worklet.ErrIndexBuilding}
-	got := answeredMap(t, queries.Sources{Work: &stubWork{}, WorkSearch: w},
+	got := answeredMap(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}, WorkSearch: w},
 		"work_search", map[string]any{"q": "billing"})
 	switch {
 	case got["available"] != false:
@@ -92,7 +93,7 @@ func TestASearchThatFailedIsNotReportedAsBuilding(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("the store could not be reached")
 	w := &stubWork{err: sentinel}
-	_, err := askNative(t, queries.Sources{Work: &stubWork{}, WorkSearch: w},
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}, WorkSearch: w},
 		"work_search", map[string]any{"q": "billing"})
 	if !errors.Is(err, sentinel) {
 		t.Errorf("a failed search answered %v, want the failure", err)
@@ -104,7 +105,7 @@ func TestASearchThatFailedIsNotReportedAsBuilding(t *testing.T) {
 func TestSearchDefaultsToTheScreensPageRatherThanTheTools(t *testing.T) {
 	t.Parallel()
 	w := &stubWork{}
-	if _, err := askNative(t, queries.Sources{Work: &stubWork{}, WorkSearch: w},
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}, WorkSearch: w},
 		"work_search", map[string]any{"q": "  billing  "}); err != nil {
 
 		t.Fatalf("search: %v", err)
@@ -125,7 +126,7 @@ func TestSearchDefaultsToTheScreensPageRatherThanTheTools(t *testing.T) {
 func TestASearchWithNoPhraseIsTheProbe(t *testing.T) {
 	t.Parallel()
 	w := &stubWork{searchText: "untouched"}
-	if _, err := askNative(t, queries.Sources{Work: &stubWork{}, WorkSearch: w},
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}, WorkSearch: w},
 		"work_search", map[string]any{"q": "   ", "mode": "semantic"}); err != nil {
 		t.Fatalf("work_search with no phrase: %v, want the probe's answer", err)
 	}
@@ -167,7 +168,7 @@ func TestWorkSearchHonoursTheModeAndSaysWhatItServed(t *testing.T) {
 		if tc.asked != "" {
 			params["mode"] = tc.asked
 		}
-		got := answeredMap(t, queries.Sources{Work: &stubWork{}, WorkSearch: w},
+		got := answeredMap(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}, WorkSearch: w},
 			"work_search", params)
 		if w.searchMode != tc.want {
 			t.Errorf("mode %q reached the searcher as %q, want %q",
@@ -185,7 +186,7 @@ func TestWorkSearchHonoursTheModeAndSaysWhatItServed(t *testing.T) {
 			t.Errorf("modes = %#v", got["modes"])
 		}
 	}
-	_, err := askNative(t, queries.Sources{Work: &stubWork{}, WorkSearch: &stubWork{}},
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}, WorkSearch: &stubWork{}},
 		"work_search", map[string]any{"q": "billing", "mode": "meaning"})
 	if !errors.Is(err, queries.ErrBadParams) || !strings.Contains(err.Error(), "semantic") {
 		t.Errorf("an unknown mode answered %v, want a refusal naming the modes", err)
@@ -222,7 +223,7 @@ func TestTheRoutingReadCarriesTheCompanysOwnInboxHorizon(t *testing.T) {
 func TestWithNoCompanyTheRoutingReadStatesNoHorizon(t *testing.T) {
 	t.Parallel()
 	w := &stubWork{}
-	if _, err := askNative(t, queries.Sources{Work: w}, "work_routing",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_routing",
 		map[string]any{"record_id": "r-1"}); err != nil {
 
 		t.Fatalf("routing: %v", err)
@@ -235,7 +236,7 @@ func TestWithNoCompanyTheRoutingReadStatesNoHorizon(t *testing.T) {
 
 func TestARoutingReadWithNoRecordIsRefusedNamingTheParameter(t *testing.T) {
 	t.Parallel()
-	_, err := askNative(t, queries.Sources{Work: &stubWork{}}, "work_routing",
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}}, "work_routing",
 		map[string]any{"record_id": "  "})
 	if !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("a routing read with no record answered %v, want bad params", err)
@@ -301,7 +302,7 @@ func trailSources(t *testing.T, memory *stubMemory) queries.Sources {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	return queries.Sources{Company: companySource(t, cfg), Memory: memory, Chart: flatChart{}}
+	return queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg), Memory: memory, Chart: flatChart{}}
 }
 
 // A LEAD READS THEIR OWN SEATS' TRAIL, AND NO ONE ELSE'S (ADR-0033).

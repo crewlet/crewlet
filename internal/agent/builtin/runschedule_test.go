@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/schedule"
@@ -57,6 +58,7 @@ type manualRunner struct {
 	pub    *announced
 	asks   []schedule.ManualAsk
 	paused map[uuid.UUID]bool
+	held   bool
 }
 
 func (r *manualRunner) RunScheduleNow(ctx context.Context, ask schedule.ManualAsk) ([]schedule.ManualRun, error) {
@@ -112,6 +114,7 @@ func newScheduleRigAs(t *testing.T,
 	m, err := schedule.NewManual(schedule.ManualOptions{
 		Publisher: runner.pub, Ledger: schedule.NewMemoryLedger(),
 		Paused: func(seat uuid.UUID) (bool, error) { return runner.paused[seat], nil },
+		Held:   func() (bool, error) { return runner.held, nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +125,7 @@ func newScheduleRigAs(t *testing.T,
 			Runner: runner, Org: func() *org.Organization { return o }, Actor: actor,
 			Now: func() time.Time { return time.Date(2026, 11, 12, 14, 12, 0, 0, time.UTC) },
 		},
-		Authorize: builtin.Decide(scheduleLeads),
+		Authorize: builtin.Decide(scheduleLeads, fleettime.New(nil, nil)),
 	}) {
 		if tool.Name() == builtin.RunScheduleTool {
 			return &scheduleRig{runner: runner, tool: tool, o: o}
@@ -322,5 +325,21 @@ func TestACallWithNoPersonToActAsRunsNothingAndSaysWhy(t *testing.T) {
 	}
 	if len(rig.runner.asks)+len(keyed.runner.asks) != 0 {
 		t.Fatalf("asks = %+v and %+v, want none", rig.runner.asks, keyed.runner.asks)
+	}
+}
+
+// A RUN ON A HELD COMPANY IS REFUSED SAYING SO, never naming a resume: nobody
+// in the company paused a seat, and nobody in it can lift the hold.
+func TestARunOnAHeldCompanyIsRefusedNamingTheHold(t *testing.T) {
+	t.Parallel()
+	rig := newScheduleRig(t, "")
+	rig.runner.held = true
+	res, _ := rig.run(t, boundTo("jane"), "unit", "quality", "standup")
+	if tools.RefusalOf(res) != tools.RefusalCompanyHeld || !strings.Contains(res.Output, "holds it") ||
+		strings.Contains(res.Output, builtin.ResumeSeatTool) {
+		t.Fatalf("run on a held company = %+v, want a conflict naming the hold and no resume", res)
+	}
+	if got := rig.runner.pub.types(); len(got) != 0 {
+		t.Fatalf("published %v on a held company, want nothing", got)
 	}
 }

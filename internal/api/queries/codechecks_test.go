@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -49,7 +50,7 @@ func TestACheckLogAnswerIsImmutable(t *testing.T) {
 	named := checkLogArgs(map[string]any{"object": stubLogKey.String()})
 	var bodies []string
 	for _, stub := range []*stubCode{at(10, statelog.ReadStale), at(4711, statelog.ReadLinearizable)} {
-		answer, err := askNative(t, queries.Sources{Code: stub}, "code_check_log", named)
+		answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_check_log", named)
 		if err != nil {
 			t.Fatalf("a page naming its object: %v", err)
 		}
@@ -75,7 +76,7 @@ func TestACheckLogAnswerIsImmutable(t *testing.T) {
 			bodies[0], bodies[1])
 	}
 
-	answer, err := askNative(t, queries.Sources{Code: at(10, statelog.ReadStale)}, "code_check_log",
+	answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: at(10, statelog.ReadStale)}, "code_check_log",
 		checkLogArgs(nil))
 	if _, immutable := answer.(queries.Immutable); err != nil || immutable {
 		t.Errorf("a page naming no object answered (%T, %v), want a bare page: an attempt's log may be "+
@@ -84,7 +85,7 @@ func TestACheckLogAnswerIsImmutable(t *testing.T) {
 
 	replaced := objstore.KeyAt(time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC))
 	stub := at(10, statelog.ReadStale)
-	_, err = askNative(t, queries.Sources{Code: stub}, "code_check_log",
+	_, err = askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_check_log",
 		checkLogArgs(map[string]any{"object": replaced.String()}))
 	var nf *queries.NotFound
 	if !errors.As(err, &nf) || nf.Reason != queries.ReasonNoLog || !strings.Contains(nf.Detail, stubLogKey.String()) ||
@@ -96,14 +97,14 @@ func TestACheckLogAnswerIsImmutable(t *testing.T) {
 	// "é" IS TWO BYTES, the first at the page's last: the page ends before
 	// it and the next starts on it.
 	accented := &stubCode{logs: []byte("abcé" + strings.Repeat("x", 10))}
-	answer, err = askNative(t, queries.Sources{Code: accented}, "code_check_log",
+	answer, err = askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: accented}, "code_check_log",
 		checkLogArgs(map[string]any{"limit": "4"}))
 	page, ok := answer.(queries.CheckLogPage)
 	if err != nil || !ok || page.Text != "abc" || page.Next != 3 || page.Size != 15 || !utf8.ValidString(page.Text) {
 		t.Errorf("a page whose limit ends inside a character answered (%+v, %v), want \"abc\" and the next "+
 			"page at 3", answer, err)
 	}
-	answer, err = askNative(t, queries.Sources{Code: accented}, "code_check_log",
+	answer, err = askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: accented}, "code_check_log",
 		checkLogArgs(map[string]any{"offset": "3", "limit": "4"}))
 	if page, ok := answer.(queries.CheckLogPage); err != nil || !ok || page.Text != "éxx" || page.Next != 7 {
 		t.Errorf("the page after it answered (%+v, %v), want \"éxx\" and the next at 7", answer, err)
@@ -130,7 +131,7 @@ func TestAnAttemptIsNamedBesideItsBranch(t *testing.T) {
 			"an attempt of words": checkLogArgs(map[string]any{"attempt": "first"}),
 		} {
 			stub := &stubCode{}
-			if _, err := askNative(t, queries.Sources{Code: stub}, what, args); !errors.Is(err,
+			if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, what, args); !errors.Is(err,
 				queries.ErrBadParams) || len(stub.asked) != 0 {
 				t.Errorf("%s, %s: answered %v, the reader asked %d times; want bad_params before any read",
 					what, name, err, len(stub.asked))
@@ -138,7 +139,7 @@ func TestAnAttemptIsNamedBesideItsBranch(t *testing.T) {
 		}
 	}
 	stub := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_check_log", checkLogArgs(map[string]any{
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_check_log", checkLogArgs(map[string]any{
 		"limit": "262145"})); !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("a log page past %d bytes answered %v, want bad_params", queries.CheckLogPageBytes, err)
 	}
@@ -148,7 +149,7 @@ func TestAnAttemptIsNamedBesideItsBranch(t *testing.T) {
 		return gitlet.ReadAnswer{Check: c}, nil
 	}}
 	var nf *queries.NotFound
-	if _, err := askNative(t, queries.Sources{Code: passed}, "code_check_log", checkLogArgs(nil)); !errors.As(err,
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: passed}, "code_check_log", checkLogArgs(nil)); !errors.As(err,
 		&nf) || nf.Reason != queries.ReasonNoLog {
 		t.Errorf("a passed run's log answered %v, want not_found no_log", err)
 	}
@@ -166,7 +167,7 @@ func TestAnAttemptIsNamedBesideItsBranch(t *testing.T) {
 func TestAChecksListingNamesItsNarrowing(t *testing.T) {
 	t.Parallel()
 	stub := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_checks", map[string]any{"repo": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_checks", map[string]any{"repo": "web",
 		"change": "42", "name": "unit", "state": "failed", "oid": stubOID}); err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +177,7 @@ func TestAChecksListingNamesItsNarrowing(t *testing.T) {
 		t.Errorf("the reader was asked %+v of %q, want web's change 42 at %s, unit's failed attempts",
 			got.Checks, got.Repo, stubOID)
 	}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_checks", map[string]any{"repo": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_checks", map[string]any{"repo": "web",
 		"oid": stubOID, "target": "refs/heads/main", "latest": "true"}); err != nil {
 		t.Fatal(err)
 	}
@@ -185,19 +186,19 @@ func TestAChecksListingNamesItsNarrowing(t *testing.T) {
 		t.Errorf("the reader was asked %+v, want %s's checks for main at their latest attempts", got.Checks,
 			stubOID)
 	}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_checks", map[string]any{
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_checks", map[string]any{
 		"since": "2026-10-01T00:00:00Z", "until": "2026-10-02T00:00:00Z"}); err != nil || stub.last().Repo != "" ||
 		stub.last().Checks == nil || !stub.last().Checks.Since.Equal(time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)) ||
 		!stub.last().Checks.Until.Equal(time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("the window asked %+v (%v), want every repository's on 2026-10-01", stub.last(), err)
 	}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_checks", map[string]any{"standing": "failing",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_checks", map[string]any{"standing": "failing",
 		"since": "2026-10-01T00:00:00Z"}); err != nil || stub.last().Checks == nil ||
 		stub.last().Checks.Standing != gitlet.StandingFailing || stub.last().Repo != "" {
 		t.Errorf("a standing window asked %+v (%v), want every repository's in the failing-first order", stub.last(),
 			err)
 	}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_checks", map[string]any{"repo": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_checks", map[string]any{"repo": "web",
 		"standing": " "}); err != nil || stub.last().Checks != nil {
 		t.Errorf("an empty standing asked %+v (%v), want web's whole listing", stub.last().Checks, err)
 	}
@@ -208,7 +209,7 @@ func TestAChecksListingNamesItsNarrowing(t *testing.T) {
 		return gitlet.ReadAnswer{}, fmt.Errorf("%w: checks.standing: %q is not one of \"recent\" or \"failing\"",
 			gitlet.ErrInvalid, q.Checks.Standing)
 	}}
-	if _, err := askNative(t, queries.Sources{Code: refusing}, "code_checks", map[string]any{
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: refusing}, "code_checks", map[string]any{
 		"standing": "sideways"}); !errors.Is(err, queries.ErrBadParams) || len(refusing.asked) != 1 {
 		t.Errorf("an unknown order answered %v after %d asks, want the reader's refusal as bad_params",
 			err, len(refusing.asked))
@@ -220,7 +221,7 @@ func TestAChecksListingNamesItsNarrowing(t *testing.T) {
 		"a latest that is no boolean": {"repo": "web", "change": "42", "latest": "newest"},
 	} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_checks", args); !errors.Is(err,
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_checks", args); !errors.Is(err,
 			queries.ErrBadParams) || len(stub.asked) != 0 {
 			t.Errorf("%s answered %v, the reader asked %d times; want bad_params", name, err, len(stub.asked))
 		}
@@ -239,7 +240,7 @@ func TestCommitMarksAreTheReadersAnswer(t *testing.T) {
 		return gitlet.ReadAnswer{CommitMarks: marks, Level: q.Fresh.Level}, nil
 	}}
 	for _, commits := range []any{a + "," + b, []any{a, b}} {
-		answer, err := askNative(t, queries.Sources{Code: stub}, "code_commit_marks", map[string]any{
+		answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_commit_marks", map[string]any{
 			"name": "web", "commits": commits, "read_level": "linearizable"})
 		if err != nil {
 			t.Fatalf("the marks of %v: %v", commits, err)
@@ -257,12 +258,12 @@ func TestCommitMarksAreTheReadersAnswer(t *testing.T) {
 		}
 	}
 	none := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: none}, "code_commit_marks", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: none}, "code_commit_marks", map[string]any{"name": "web",
 		"commits": a, "read_level": "session"}); !errors.Is(err, queries.ErrBadParams) || len(none.asked) != 0 {
 		t.Errorf("a session read with no floor answered %v having read %d, want bad_params", err,
 			len(none.asked))
 	}
-	if _, err := askNative(t, queries.Sources{Code: none}, "code_commit_marks", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: none}, "code_commit_marks", map[string]any{"name": "web",
 		"commits": 7}); !errors.Is(err, queries.ErrBadParams) || len(none.asked) != 0 {
 		t.Errorf("commits given as a number answered %v having read %d, want bad_params", err, len(none.asked))
 	}

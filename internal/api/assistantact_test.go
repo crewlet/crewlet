@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -36,7 +37,7 @@ func actingAssistApp(t *testing.T) (*assistApp, *recordedAudit) {
 				Writer: func(builtin.Actor) builtin.WorkWriter { return auditWork{} },
 			}}, true
 		},
-		Authorize: builtin.Decide(authz.NoChart{}),
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 		Audit:     audit,
 	}))
 	if err != nil {

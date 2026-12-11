@@ -129,7 +129,7 @@ func TestASignOutEndsOnlyASessionStillLive(t *testing.T) {
 		return session.Identity{
 			Applied: ^uint64(0) >> 1, Generation: 2,
 			Session: session.LineageRow{Found: true, Epoch: 3,
-				ProvedAt: clock.Add(-2 * time.Hour)},
+				ProvedAt: fleettime.New(func() time.Time { return clock.Add(-2 * time.Hour) }, nil).Proved()},
 			Person: session.PersonRow{Found: true, Epoch: 3,
 				Stage: iam.StageActive, Login: r.estate.person.Login},
 		}
@@ -306,11 +306,12 @@ func TestEndingSomebodyElsesNamedSessionIsTheTablesToDecide(t *testing.T) {
 	const lineage = "0192f00d-0000-7000-8000-0000000000bb"
 	colleague := "0192f00d-0000-7000-8000-0000000000c0"
 	token := iam.MachineTokenName(uuid.Must(uuid.NewV7()).String())
-	fresh, stale := clock.Add(time.Hour), clock.Add(-time.Minute)
+	at := fleettime.New(func() time.Time { return clock }, nil)
+	fresh, stale := at.LapseIn(time.Hour), at.LapseIn(-time.Minute)
 	for _, tc := range []struct {
 		name   string
 		grants []iam.Grant
-		reauth time.Time
+		reauth fleettime.Lapse
 		via    string
 		own    bool
 		want   int

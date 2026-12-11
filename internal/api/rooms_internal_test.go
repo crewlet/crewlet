@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -54,7 +55,7 @@ func TestARoomIsJoinedByTheDatastoresOwnAdmission(t *testing.T) {
 			Status: artifactsdomain.StatusTrashed},
 	}}
 	marks := &roomMarks{}
-	access := roomAccess{gate: artifactsapi.Gate{Heads: heads, Chart: authz.NoChart{}, Marks: marks,
+	access := roomAccess{gate: artifactsapi.Gate{Clock: fleettime.New(nil, nil), Heads: heads, Chart: authz.NoChart{}, Marks: marks,
 		Limits: func() artifacts.Limits { return artifacts.Limits{} }}}
 	person := func(seat string) iam.Principal {
 		return iam.Principal{Kind: iam.KindPerson, Login: seat + "@example.com", Seat: seat,
@@ -80,7 +81,7 @@ func TestARoomIsJoinedByTheDatastoresOwnAdmission(t *testing.T) {
 		!errors.Is(err, artifactsdomain.ErrTrashed) {
 		t.Errorf("a reader of a binned artifact: standing %q, %v; want the trash", got, err)
 	}
-	broken := roomAccess{gate: artifactsapi.Gate{Heads: roomHeads{err: errors.New("the copy is behind")},
+	broken := roomAccess{gate: artifactsapi.Gate{Clock: fleettime.New(nil, nil), Heads: roomHeads{err: errors.New("the copy is behind")},
 		Chart: authz.NoChart{}}}
 	if got, err := broken.Standing(t.Context(), person("erin"), live); err == nil || got != "" {
 		t.Fatalf("a head this node could not read answered %q, %v; want undecidable", got, err)

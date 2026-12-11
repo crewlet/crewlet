@@ -248,7 +248,7 @@ const (
 // is read or written. A caller with no relation is answered exactly as an
 // unknown artifact.
 func (s *Service) Routes(mux authz.Mux) error {
-	router := authz.NewRouter(mux, authz.ContextGuard(s.gate.Chart))
+	router := authz.NewRouter(mux, authz.ContextGuard(s.gate.Chart, s.gate.Clock), s.gate.Clock)
 	pre := authz.Policy{Action: authz.ActionArtifactList, Object: func(*http.Request) authz.Object {
 		return authz.Object{Kind: authz.KindArtifact}
 	}}

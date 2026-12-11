@@ -30,7 +30,7 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 	now := func() time.Time { return time.Unix(1_700_000_000, 0).UTC() }
 	session := func(restricted bool) any {
 		return Session{V: DocumentVersion, Person: person, Epoch: 1,
-			AbsoluteExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour)), ProvedAt: now(),
+			AbsoluteExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour)), ProvedAt: fleettime.New(func() time.Time { return now() }, nil).Proved(),
 			EnrolmentOnly: restricted}
 	}
 	invitation := func(seat string) any {

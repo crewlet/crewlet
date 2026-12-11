@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -50,7 +51,7 @@ func TestASeatIsOfferedTheGrowthToolsItsLevelAllows(t *testing.T) {
 	chart := orgchart.Of(o)
 	reg := tools.NewRegistry()
 	product := &fakeAds{levels: map[string]growth.Level{"sre": growth.LevelRead}}
-	if _, err := builtin.Register(reg, builtin.Deps{Growth: builtin.GrowthDeps{
+	if _, err := builtin.Register(reg, builtin.Deps{Growth: builtin.GrowthDeps{Clock: fleettime.New(nil, nil),
 		Products: []builtin.GrowthProduct{product}, Requesters: healthRequesters(), Chart: chart,
 		Audit: &growthAudit{}}}); err != nil {
 		t.Fatal(err)
@@ -64,7 +65,7 @@ func TestASeatIsOfferedTheGrowthToolsItsLevelAllows(t *testing.T) {
 		{"sre", []string{growthOperateTool, growthSpendTool, growthAdminTool}},
 		{"dev", every},
 	} {
-		got := slices.DeleteFunc(builtin.Withheld(asSeat(c.seat), builtin.Decide(chart), snapshot),
+		got := slices.DeleteFunc(builtin.Withheld(asSeat(c.seat), builtin.Decide(chart, fleettime.New(nil, nil)), snapshot),
 			func(tool string) bool { return !slices.Contains(every, tool) })
 		if want := slices.Sorted(slices.Values(c.withheld)); !slices.Equal(got, want) {
 			t.Errorf("%s is withheld the growth tools %v, want %v", c.seat, got, want)
