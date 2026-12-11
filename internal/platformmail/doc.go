@@ -55,7 +55,7 @@
 //
 // # What is mailed
 //
-// Only invitations, the hook's one template. A password link (a created
-// person's first, a reset) has no template, so it stays a link its issuer
-// hands over.
+// Invitations, and a ready company export's link to the person who asked
+// for it (internal/companyexport). A password link (a created person's first,
+// a reset) has no template, so it stays a link its issuer hands over.
 package platformmail
