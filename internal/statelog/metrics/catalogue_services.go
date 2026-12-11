@@ -379,15 +379,19 @@ func serviceInstruments() []Instrument {
 			Attributes: []string{"outcome", "reason"},
 			Shows: "Launches of a conversation's next turn continuing its last " +
 				"turn's session, by the box they ran in: `outcome` `in_place`, " +
-				"the box the last turn left, kept where it ran, with no `reason`; `restored`, one " +
+				"the box the last turn left, kept where it ran, with no `reason`; " +
+				"`recreated`, that box with its container made again over its home " +
+				"(the runtime had lost it or refused its start); `restored`, one " +
 				"restored from its archived box; `fresh`, a new box on a fresh " +
 				"checkout, by `reason`: `not_kept`, `taken` (another turn took " +
-				"it first), `elsewhere` (kept on another node), `mismatch` (its " +
-				"harness, cell, image or setup changed), `evicted` (the node's " +
-				"kept-box budget or free disk), `aged` (past seven days) or " +
-				"`failed` (logged as `sandbox_kept_take_failed`). Mostly " +
-				"`evicted` is a node whose `kept_boxes_max_bytes` is too small for its " +
-				"conversations.",
+				"it first), `elsewhere` (kept on another node), `gone` (its home " +
+				"left this node's disk), `unknown_host` (no record here, and a " +
+				"node applying the executor log, mid rolling upgrade, reads no " +
+				"end naming the keeping node), `mismatch` (its harness, cell, " +
+				"image or setup changed), `evicted` (the node's kept-box budget " +
+				"or free disk), `aged` (past seven days) or `failed` (logged as " +
+				"`sandbox_kept_take_failed`). Mostly `evicted` is a node whose " +
+				"`kept_boxes_max_bytes` is too small for its conversations.",
 		},
 		{
 			Name: ExecutorKeptBoxesBytes, Kind: KindGauge, Unit: UnitBytes,

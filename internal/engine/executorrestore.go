@@ -591,7 +591,7 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 		return nil
 	case s.Basis.ContinuesBase():
 		return &sandbox.SessionContinuation{Base: true, Brief: s.Brief, Replaced: s.Replaced, Taken: s.Taken,
-			Elsewhere: s.Elsewhere, Told: s.Told, Handover: s.Handover}
+			Elsewhere: s.Elsewhere, Gone: s.Gone, Recreated: s.Recreated, Told: s.Told, Handover: s.Handover}
 	case !s.Basis.Continues():
 		return nil
 	}
@@ -619,7 +619,7 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 // and its published prompt then follow.
 func sessionDecision(d sandbox.LaunchDecision) runner.SessionDecision {
 	decided := runner.SessionDecision{Continues: d.Brief.Continues(), Kept: d.Kept, Base: d.Base,
-		InPlace: d.InPlace, Moved: d.Moved,
+		InPlace: d.InPlace, Recreated: d.Recreated, Moved: d.Moved,
 		NewBox: d.Brief == sandbox.BriefContinuedNewBox || d.Brief == sandbox.BriefContinuedConversation && !d.InPlace,
 		Exact:  d.Exact, Summarized: d.Summarized, Unheld: d.Unheld}
 	// A nil *BoxRefusal stays a nil reader, never one holding a nil pointer.

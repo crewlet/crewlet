@@ -281,6 +281,14 @@ type SessionPolicy struct {
 	// nodes cannot be read, a capture states none and its launch is weighed
 	// as one whose size is unknown, never deferred on an older applier.
 	PlainRead bool
+
+	// KeptOnRead says every node applying the executor log reads an end naming
+	// the node that kept its turn's box (executordomain.KeptOnEndVersion), read
+	// in the same pass: until then an end names none ([Coordinator.keptOn]),
+	// and a next turn finding no record of its box cannot tell one kept on
+	// another node from none kept ([executorkeep.BoxUnknownHost]). It lasts
+	// only a rolling upgrade.
+	KeptOnRead bool
 }
 
 // kept says a take under p keeps the kept bound: KeptBound, and never without

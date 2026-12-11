@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox/homecache"
 )
 
@@ -184,51 +185,120 @@ func dropLogins(layout boxLayout) error {
 	return nil
 }
 
-// TakeBox takes box id, kept by [Local.KeepBox], for spec's run, the next turn
-// of the conversation it was kept for: its container started, its run record
-// naming spec's turn (so its host's sweep asks that turn's row of it), seeded
-// with spec's logins as a new box is, and stamped alive. Its setup steps that
-// hold credentials are the caller's to run again.
-func (l *Local) TakeBox(ctx context.Context, id string, spec Spec) (Sandbox, error) {
-	layout, err := l.layout(id)
+// TakeBox takes kept's box, kept by [Local.KeepBox], for spec's run, the next
+// turn of the conversation it was kept for, from the state the runtime and the
+// node's disk say it is in, never from what the keep left (ADR-0204): its run
+// record naming spec's turn (so its host's sweep asks that turn's row of it),
+// seeded with spec's logins as a new box is, stamped alive, and its container
+// running again ([Local.restart]). The answer says which box that is:
+// [executorkeep.BoxInPlace], or [executorkeep.BoxRecreated] where its container
+// was made again. A box whose home is gone is [ErrBoxGone]. Its setup steps
+// that hold credentials are the caller's to run again.
+func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, executorkeep.BoxOutcome, error) {
+	layout, err := l.layout(kept.Box)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if info, serr := os.Stat(layout.root); serr != nil || !info.IsDir() {
-		return nil, boxGone{localErrorf("kept box %q is gone from this host", id)}
+	if !l.HoldsBox(kept.Box) {
+		return nil, "", boxGone{localErrorf("kept box %q's home is gone from this host", kept.Box)}
 	}
 	if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Placement: l.opts.Placement}); err != nil {
-		return nil, fmt.Errorf("sandbox: recording kept box %s's run: %w", id, err)
+		return nil, "", fmt.Errorf("sandbox: recording kept box %s's run: %w", kept.Box, err)
 	}
 	seeded := seedCredentials(ctx, layout, spec.CredentialFiles, spec.CredentialRules)
 	if err = recordCredentialMap(layout, seeded); err != nil {
-		localLog.Warn("local_sandbox_credential_map_unwritable", "sandbox_id", id, "error", err.Error())
+		localLog.Warn("local_sandbox_credential_map_unwritable", "sandbox_id", kept.Box, "error", err.Error())
 	}
 	touchAlive(layout)
 	if l.opts.Placement == Direct {
-		return &directBox{layout: layout, env: spec.Env, credentials: seeded}, nil
+		return &directBox{layout: layout, env: spec.Env, credentials: seeded}, executorkeep.BoxInPlace, nil
 	}
-	box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(id), env: spec.Env,
+	box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(kept.Box), env: spec.Env,
 		credentials: seeded}
-	res, err := runHost(ctx, l.cli.command(0, "start", box.container))
+	image := kept.ImageID
+	if image == "" {
+		image = l.opts.Image
+	}
+	outcome, err := l.restart(ctx, box, image)
+	if err != nil {
+		return nil, "", err
+	}
+	return box, outcome, nil
+}
+
+// restart runs a kept box's container again, by the state its runtime lists it
+// in: running, as found; paused, unpaused; stopped (the keep's own stop, a
+// node's reboot, a daemon's restart), started where the runtime kept it; and
+// gone, or refusing its start, made again from image over the box's home. The
+// home is a host directory bind-mounted at [DefaultHome] ([Local.runArgv]) and
+// holds the checkout, so a container made again keeps the turn's work: what
+// went with the old one is its writable layer, all the turn wrote outside the
+// home, and nothing it left running survives any of them.
+func (l *Local) restart(ctx context.Context, box *containerBox, image string) (executorkeep.BoxOutcome, error) {
+	state, err := box.state(ctx)
+	if err != nil {
+		return "", fmt.Errorf("sandbox: reading kept container %s's state: %w", box.container, err)
+	}
+	switch state {
+	case "running":
+		return executorkeep.BoxInPlace, nil
+	case "paused":
+		if err = runtimeCall(ctx, l.cli, "unpause", box.container); err != nil {
+			return "", fmt.Errorf("sandbox: unpausing kept container %s: %w", box.container, err)
+		}
+		return executorkeep.BoxInPlace, nil
+	case "":
+	default:
+		err = runtimeCall(ctx, l.cli, "start", box.container)
+		if err == nil {
+			return executorkeep.BoxInPlace, nil
+		}
+		localLog.Warn("local_sandbox_kept_start_refused", "sandbox_id", box.layout.id, "state", state,
+			"error", err.Error(), "detail", "its container is made again over its home")
+		if err = box.remove(ctx); err != nil {
+			return "", err
+		}
+	}
+	res, err := runHost(ctx, l.cli.command(0, l.runArgv(ctx, box.layout, box.container, image)...))
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
-	if err != nil {
-		return nil, fmt.Errorf("sandbox: starting kept container %s: %w", box.container, err)
+	if err == nil {
+		err = verifyMount(ctx, box, box.layout)
 	}
-	return box, nil
+	if err != nil {
+		// The box, and any container made, are its taker's to reclaim.
+		return "", fmt.Errorf("sandbox: making kept box %s's container again from image %s: %w",
+			box.layout.id, image, err)
+	}
+	localLog.Info("local_sandbox_kept_recreated", "sandbox_id", box.layout.id, "image", image,
+		"was", state)
+	return executorkeep.BoxRecreated, nil
 }
 
-// HoldsBox reports whether box id's directory is on this host: a kept box whose
-// directory is gone (a host rebuilt, a removal by hand) is taken by nobody.
+// runtimeCall runs the container runtime with args, an error for one that
+// could not run or exited non-zero, with its words.
+func runtimeCall(ctx context.Context, cli containerCLI, args ...string) error {
+	res, err := runHost(ctx, cli.command(0, args...))
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+	}
+	return err
+}
+
+// HoldsBox reports whether box id's home is on this host: a kept box whose home
+// is gone (a volume replaced or wiped, a removal by hand) is taken by nobody.
 func (l *Local) HoldsBox(id string) bool {
 	layout, err := l.layout(id)
 	if err != nil {
 		return false
 	}
-	info, err := os.Stat(layout.root)
-	return err == nil && info.IsDir()
+	for _, dir := range []string{layout.root, layout.home()} {
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 // FreeBytes is what the disk holding this backend's boxes has free for this

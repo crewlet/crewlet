@@ -9,14 +9,15 @@ import "testing"
 func TestEveryBoxOutcomeAndLossThisBuildNamesIsValid(t *testing.T) {
 	t.Parallel()
 	seen := map[string]bool{}
-	for _, o := range []BoxOutcome{BoxInPlace, BoxRestored, BoxFresh} {
+	for _, o := range []BoxOutcome{BoxInPlace, BoxRecreated, BoxRestored, BoxFresh} {
 		if !o.Valid() || seen[string(o)] {
 			t.Errorf("outcome %q: valid %v, said before %v", o, o.Valid(), seen[string(o)])
 		}
 		seen[string(o)] = true
 	}
 	seen = map[string]bool{}
-	for _, l := range []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxMismatch, BoxEvicted, BoxAged, BoxFailed} {
+	for _, l := range []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted,
+		BoxAged, BoxFailed} {
 		if !l.Valid() || seen[string(l)] {
 			t.Errorf("loss %q: valid %v, said before %v", l, l.Valid(), seen[string(l)])
 		}

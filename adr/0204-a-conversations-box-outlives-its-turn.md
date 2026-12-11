@@ -17,6 +17,11 @@
   - `internal/sandbox.TestANextTurnOnAnotherNodeIsToldItsBoxIsThere`
   - `internal/executordomain.TestARowSaysWhichNodeKeptItsTurnsBox`
   - `internal/sandbox.TestANextTurnWhoseSetupChangedStartsInANewBox`
+  - `internal/sandbox.TestAKeptBoxIsTakenFromTheStateItIsIn`
+  - `internal/sandbox.TestANextTurnIsToldWhatTheTakeFoundOfItsBox`
+  - `internal/sandbox.TestAnEndNamesItsKeepingNodeOnlyOnceEveryReaderReadsIt`
+  - `internal/engine.TestAnEndNamesItsKeepingNodeOnlyOnceEveryLogReaderReadsIt`
+  - `internal/agent/runner.TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave`
 - **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk
 - **Cost-when-tried:** a fresh box for every turn (#2213) left the continued session remembering tools, builds and uncommitted work its box no longer held
 - **Tag-status:** unreleased
@@ -35,7 +40,9 @@ each the fallback for the one before:
    the record, so one next turn continues in it and every other starts in a
    new box, told so. The turn's end on the executor log names the node that
    kept its box (`executorkeep.Ending.KeptOn`), so a next turn launched on
-   another node starts in a new box, told where its box is. A `kubernetes`
+   another node starts in a new box, told where its box is; written only once
+   every node applying the executor log reads it, so during a rolling upgrade
+   such a turn is told only that its box is new (`unknown_host`). A `kubernetes`
    box is kept only once its home is a
    PersistentVolumeClaim, opted into with a StorageClass.
 2. **Archived only when it has to move**: sealed to the object store when the
@@ -50,13 +57,28 @@ credentials again. **The session is always restored from its kept copy**, into
 a kept box too, over the box's own copy, so a turn continued in place and one
 restored elsewhere start from the same scrubbed, possibly trimmed, session.
 
+**The take reads the box's state, never what its keep left.** A reboot or a
+daemon restart between turns leaves the box stopped, and a runtime may lose or
+refuse its container, so the take asks the runtime and the node's disk: a
+running container goes on as found, a stopped one is started where the
+runtime kept it, and one the runtime no longer lists, or whose start it
+refuses, is made again from the recorded image (`recreated`). That is sound
+because a local cell's home is a host directory under `local.state_dir`,
+bind-mounted into the container, and holds the checkout: the container's
+writable layer holds only what the turn wrote outside its home, which is what
+a container made again loses, and the lead says so. A box whose home is gone
+from the disk is gone (`gone`), its record kept as that tombstone, and the
+launch starts in a new box, told so. Nothing a turn left running survives a
+keep, which always stops the box, and every lead says so.
+
 **Bounded:** a node's kept boxes hold at most
 `providers.sandbox.local.kept_boxes_max_bytes` together (32 GiB by default,
 about eight Go-build boxes or 38 checkout boxes; 0 keeps none, otherwise at
-least 5 GiB, one Go-build box), the longest idle evicted first, and are evicted while the box disk has less
-free space than one new box needs. A kept box is gone at the earliest of its
-seven-day age, the release of its session's row, a change of its seat's image
-or setup, and an eviction.
+least 5 GiB, one Go-build box), the longest idle evicted first, and are evicted
+while the box disk has less free space than one new box needs. A kept box is
+gone at the earliest of its seven-day age, the release of its session's row, a
+change of its seat's image or setup, its home leaving the disk, and an
+eviction.
 
 ## Why the obvious alternative is wrong
 

@@ -601,12 +601,11 @@ func (r *Runner) heldReading(ctx context.Context, basis SessionBasis, round roun
 // and which box it is in ([prompts.BuildNextTurn]; a schedule's words where the
 // conversation is one's, [notify.Scheduled]); then fresh, the launch's own
 // brief or reseed, whole ([prompts.CalledBefore]); and told, what that brief
-// left out, with the leads it opens with of its own (leads.go). Brief is for
-// the box that turn left, written only where this node keeps it
-// ([BaseBasis.Box]), Taken and Elsewhere for a new box where another turn took
-// it or another node keeps it ([BaseBasis.KeptOn]), Replaced for any other. The
-// base's turn, home and removed paths are the engine's record, defused under
-// the launching segment's token.
+// left out, with the leads it opens with of its own (leads.go). Brief and
+// Recreated are for the box that turn left, written only where this node keeps
+// it ([BaseBasis.Box]); Taken, Gone and Elsewhere for a new box ([BaseBasis.KeptOn]);
+// Replaced for any other. The base's turn, home and removed paths are the
+// engine's record, defused under the launching segment's token.
 func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.BriefTold) *SessionContinuation {
 	if !basis.ContinuesBase() {
 		return nil
@@ -623,19 +622,24 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 	fresh = strings.TrimSpace(fresh)
 	out := &SessionContinuation{Basis: basis, Replaced: prompts.BuildNextTurn(next) + "\n\n" + fresh, Told: told}
 	if kept := base.Box; kept != nil {
-		// THE BOX THAT TURN LEFT, kept here: the lead in it, the paths its
-		// scan removed defused as the box's own code named them, and the one
-		// for a new box where another turn takes it first.
+		// THE BOX THAT TURN LEFT, kept here: the lead in it, as kept or its
+		// container made again, the paths its scan removed defused as the box's
+		// own code named them; and the ones for a new box where another turn
+		// takes it first or its home is gone.
 		inPlace := next
 		inPlace.Box = prompts.NextBoxKept
 		for _, path := range kept.Removed {
 			inPlace.Removed = append(inPlace.Removed, provenance.Neutralise(b, path))
 		}
 		inPlace.RemovedMore = kept.RemovedMore
-		taken := next
-		taken.Box = prompts.NextBoxTaken
+		recreated := inPlace
+		recreated.Box = prompts.NextBoxRecreated
+		taken, gone := next, next
+		taken.Box, gone.Box = prompts.NextBoxTaken, prompts.NextBoxGone
 		out.Brief = prompts.BuildNextTurn(inPlace) + "\n\n" + fresh
+		out.Recreated = prompts.BuildNextTurn(recreated) + "\n\n" + fresh
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
+		out.Gone = prompts.BuildNextTurn(gone) + "\n\n" + fresh
 	}
 	if base.KeptOn != "" {
 		// KEPT ON ANOTHER NODE where the launch runs there: which node is
@@ -2052,12 +2056,16 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 		case d.Continues && d.Base && b.kept != nil:
 			handed = prompts.Prompt{Text: b.kept.Replaced}
 			switch {
+			case d.InPlace && d.Recreated:
+				handed = prompts.Prompt{Text: b.kept.Recreated}
 			case d.InPlace:
 				handed = prompts.Prompt{Text: b.kept.Brief}
 			case d.Moved == executorkeep.BoxTaken:
 				handed = prompts.Prompt{Text: b.kept.Taken}
 			case d.Moved == executorkeep.BoxElsewhere:
 				handed = prompts.Prompt{Text: b.kept.Elsewhere}
+			case d.Moved == executorkeep.BoxGone:
+				handed = prompts.Prompt{Text: b.kept.Gone}
 			}
 		case d.Continues && d.Kept && b.kept != nil:
 			holds, readHeld, brief, replaced := b.keptHolds, []BridgedCall(nil), b.kept.Brief, b.kept.Replaced

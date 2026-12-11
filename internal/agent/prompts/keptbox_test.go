@@ -6,17 +6,21 @@ import (
 )
 
 // A RUN IN THE BOX ITS LAST TURN LEFT IS TOLD ITS WORK IS THERE, and never that
-// its box is new or its checkout fresh; it is told each file the keep removed
-// for holding a credential, and how many more. A run in a new box whose last
-// box went on with another turn, or is kept on another node, is told that, then
-// everything a new box is. Mutation: tell the kept box the new-box section,
-// drop the removed paths, or tell a moved box nothing of it, and this goes red.
+// its box is new or its checkout fresh; that nothing it left running runs; each
+// file the keep removed for holding a credential, and how many more; and, where
+// its container was made again, that what it wrote outside its home is gone. A
+// run in a new box whose last box went on with another turn, is kept on another
+// node or is gone from this one is told that, then everything a new box is.
+// Mutation: tell the kept box the new-box section, drop the removed paths, say
+// a recreated box keeps its tools, or tell a moved box nothing of it, and this
+// goes red.
 func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 	t.Parallel()
 	kept := BuildNextTurn(NextTurn{BaseTurn: "t-1", Home: "/boxes/t-1/home", Box: NextBoxKept,
 		Removed: []string{"repo/.env", ".config/tool/(a name in it)"}, RemovedMore: 3})
 	for _, want := range []string{"in the box your last turn left", "uncommitted changes are as it left them",
-		"written again", "`repo/.env`", "`.config/tool/(a name in it)`", "and 3 more"} {
+		"written again", "`repo/.env`", "`.config/tool/(a name in it)`", "and 3 more",
+		"Nothing it left running is running", "tools and uncommitted changes"} {
 		if !strings.Contains(kept, want) {
 			t.Errorf("the kept box's lead lacks %q:\n%s", want, kept)
 		}
@@ -28,6 +32,25 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 	}
 	if clean := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxKept}); strings.Contains(clean, "removed") {
 		t.Errorf("a kept box the keep removed nothing from is told of removals:\n%s", clean)
+	}
+
+	recreated := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxRecreated, Removed: []string{"repo/.env"}})
+	for _, want := range []string{"in the box your last turn left", "uncommitted changes are as it left them",
+		"made again from the same image", "outside `$HOME`", "Nothing it left running is running", "`repo/.env`"} {
+		if !strings.Contains(recreated, want) {
+			t.Errorf("the recreated box's lead lacks %q:\n%s", want, recreated)
+		}
+	}
+	for _, never := range []string{"new box", "tools and uncommitted"} {
+		if strings.Contains(recreated, never) {
+			t.Errorf("the recreated box's lead says %q:\n%s", never, recreated)
+		}
+	}
+	gone := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxGone})
+	for _, want := range []string{"its files are gone from the node's disk", "You are in a new box"} {
+		if !strings.Contains(gone, want) {
+			t.Errorf("the gone box's lead lacks %q:\n%s", want, gone)
+		}
 	}
 
 	taken := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxTaken})

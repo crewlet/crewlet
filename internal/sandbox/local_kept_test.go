@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // writeHome writes rel under box's home with body.
@@ -82,9 +84,9 @@ func TestAKeptBoxHoldsNoCredentialItWasHanded(t *testing.T) {
 	}
 
 	next := Spec{TurnID: "t2", Placement: Direct, CredentialFiles: files, CredentialRules: testRules(files)}
-	taken, err := local.TakeBox(t.Context(), box.ID(), next)
-	if err != nil {
-		t.Fatalf("TakeBox: %v", err)
+	taken, outcome, err := local.TakeBox(t.Context(), KeptBox{Box: box.ID()}, next)
+	if err != nil || outcome != executorkeep.BoxInPlace {
+		t.Fatalf("TakeBox = %q, %v; want the box in place", outcome, err)
 	}
 	if got, err := os.ReadFile(filepath.Join(taken.Home(), ".claude", ".credentials.json")); err != nil ||
 		string(got) != `{"token":"rotated"}` {

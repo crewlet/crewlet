@@ -103,8 +103,15 @@ const plainBytesVersion = 14
 // keptOnVersion stamps an end naming the node that kept its turn's box
 // ([executorkeep.Ending.KeptOn]), which the apply keeps on the turn's row. An
 // older build retains it: applied without it, its row would not say where the
-// box is, and the next turn launched elsewhere would not be told.
+// box is, and the next turn launched elsewhere would not be told. Written only
+// once every node applying the log reads it (internal/engine's
+// executorMediaReaders, statelog.Readers), so a rolling upgrade defers no end.
 const keptOnVersion = 15
+
+// KeptOnEndVersion is what an end naming the node that kept its box is stamped
+// at, exported for the gate that writes the field only once every reader reads
+// it.
+const KeptOnEndVersion = keptOnVersion
 
 // PlainCaptureVersion is what a capture stating its plaintext is stamped at,
 // exported for the gate that writes the field only once every reader reads it.

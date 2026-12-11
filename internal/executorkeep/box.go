@@ -12,8 +12,13 @@ import "slices"
 type BoxOutcome string
 
 const (
-	// BoxInPlace is the box the last turn left, kept where it ran.
+	// BoxInPlace is the box the last turn left, kept where it ran, started
+	// again as it was stopped.
 	BoxInPlace BoxOutcome = "in_place"
+	// BoxRecreated is the box the last turn left, its container made again
+	// from its image over the home it kept, the container's own having gone:
+	// what the last turn wrote outside the home went with it.
+	BoxRecreated BoxOutcome = "recreated"
 	// BoxRestored is a box restored from the last turn's archived box.
 	BoxRestored BoxOutcome = "restored"
 	// BoxFresh is a new box on a fresh checkout.
@@ -21,7 +26,7 @@ const (
 )
 
 // BoxOutcomes are every outcome this build names.
-var BoxOutcomes = []BoxOutcome{BoxInPlace, BoxRestored, BoxFresh}
+var BoxOutcomes = []BoxOutcome{BoxInPlace, BoxRecreated, BoxRestored, BoxFresh}
 
 // Valid reports whether o is one this build names.
 func (o BoxOutcome) Valid() bool { return slices.Contains(BoxOutcomes, o) }
@@ -39,6 +44,13 @@ const (
 	BoxTaken BoxLoss = "taken"
 	// BoxElsewhere is when it is kept on another node than the one launching.
 	BoxElsewhere BoxLoss = "elsewhere"
+	// BoxGone is when it was kept here and its home is gone from the node's
+	// disk: a volume replaced or wiped, or a removal by hand.
+	BoxGone BoxLoss = "gone"
+	// BoxUnknownHost is when the launch cannot know where it is kept: while a
+	// node applying the executor log reads no end naming the keeping node, no
+	// end names it, so a launch here finding no record of it says so.
+	BoxUnknownHost BoxLoss = "unknown_host"
 	// BoxMismatch is when the launch's harness, cell, image or setup no longer
 	// match the box's, so the box was deleted.
 	BoxMismatch BoxLoss = "mismatch"
@@ -52,7 +64,8 @@ const (
 )
 
 // BoxLosses are every reason this build names.
-var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxMismatch, BoxEvicted, BoxAged, BoxFailed}
+var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
+	BoxFailed}
 
 // Valid reports whether l is one this build names.
 func (l BoxLoss) Valid() bool { return slices.Contains(BoxLosses, l) }

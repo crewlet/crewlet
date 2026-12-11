@@ -109,7 +109,7 @@ type KeptMeter interface {
 // box is kept by none.
 type boxKeeper interface {
 	KeepBox(ctx context.Context, id string, secrets []string) (KeptFacts, error)
-	TakeBox(ctx context.Context, id string, spec Spec) (Sandbox, error)
+	TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, executorkeep.BoxOutcome, error)
 	SetupKey(ctx context.Context, spec Spec, steps []SetupStep) (string, int, error)
 	HoldsBox(id string) bool
 	FreeBytes() (int64, error)
@@ -402,12 +402,13 @@ func (c *Coordinator) meterKept(ctx context.Context) {
 }
 
 // keptTake is what a next turn's launch made of the box its conversation's last
-// turn left: the box, its runner and how many of its setup steps it holds where
-// it took it, else why not.
+// turn left: the box, its runner and which box it is ([Local.TakeBox]) where it
+// took it, else why not.
 type keptTake struct {
-	box    Sandbox
-	runner Runner
-	reason executorkeep.BoxLoss
+	box     Sandbox
+	runner  Runner
+	outcome executorkeep.BoxOutcome
+	reason  executorkeep.BoxLoss
 }
 
 // takeKept takes the box the turn's base turn left, for a launch that continues
@@ -427,7 +428,7 @@ func (c *Coordinator) takeKept(ctx context.Context, m *Manager, req LaunchReques
 	took := c.takeKeptBox(ctx, m, req, opened, *want)
 	if c.kept.meter != nil {
 		if took.box != nil {
-			c.kept.meter.NextTurnBox(executorkeep.BoxInPlace, "")
+			c.kept.meter.NextTurnBox(took.outcome, "")
 		} else {
 			c.kept.meter.NextTurnBox(executorkeep.BoxFresh, took.reason)
 		}
@@ -467,8 +468,12 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	}
 	idx := slices.IndexFunc(records, func(r KeptBox) bool { return r.Turn == base })
 	if idx < 0 {
-		if on := opened.Base.Session.KeptOn; on != "" && on != c.node {
+		switch on := opened.Base.Session.KeptOn; {
+		case on != "" && on != c.node:
 			return keptTake{reason: executorkeep.BoxElsewhere}
+		case on == "" && !c.keptOnRead(ctx):
+			// NO END NAMES A KEEPING NODE while a log reader reads none.
+			return keptTake{reason: executorkeep.BoxUnknownHost}
 		}
 		return keptTake{reason: executorkeep.BoxUnkept}
 	}
@@ -497,7 +502,13 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	case !won:
 		return keptTake{reason: executorkeep.BoxTaken}
 	}
-	box, err := keeper.TakeBox(ctx, r.Box, req.Spec)
+	box, outcome, err := keeper.TakeBox(ctx, r, req.Spec)
+	if errors.Is(err, ErrBoxGone) {
+		log.WarnContext(ctx, "sandbox_kept_gone", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+			"error", err.Error(), "detail", "the launch starts in a new box")
+		c.dropKept(ctx, r, executorkeep.BoxGone)
+		return keptTake{reason: executorkeep.BoxGone}
+	}
 	var runner Runner
 	if err == nil {
 		runner, err = m.RunnerFor(req.Spec.Harness)
@@ -514,8 +525,8 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: executorkeep.BoxFailed}
 	}
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
-		"kept_turn", r.Turn, "kept_at", r.KeptAt)
-	return keptTake{box: box, runner: runner}
+		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))
+	return keptTake{box: box, runner: runner, outcome: outcome}
 }
 
 // keptOf is the record of the box turn left on this node, false for none: what
@@ -594,7 +605,7 @@ func (c *Coordinator) RunKeptWatch(ctx context.Context) {
 }
 
 // WatchKept is one pass of the node's watch over its kept boxes: a box whose
-// directory is gone is forgotten; a waiting box past [KeptBoxMaxAge], or whose
+// home is gone is recorded gone ([executorkeep.BoxGone]); a waiting box past [KeptBoxMaxAge], or whose
 // setup no longer matches its seat's newest launch here, is deleted; and a
 // box whose turn's row on the executor log no longer names a session (released
 // by the seat's budget, retention, absorption, retirement or the seat's
@@ -636,11 +647,16 @@ func (c *Coordinator) watchKept(ctx context.Context, r KeptBox) {
 		}
 		return
 	}
-	if r.Gone == "" && (keeper == nil || !keeper.HoldsBox(r.Box)) ||
-		r.Gone != "" && c.now().Sub(r.KeptAt) >= KeptBoxMaxAge {
-		// A BOX GONE BY HAND, or a tombstone no next turn read within the age a
-		// box is continued in.
+	if r.Gone == "" && keeper == nil || r.Gone != "" && c.now().Sub(r.KeptAt) >= KeptBoxMaxAge {
+		// A CELL THAT KEEPS NO BOX NOW, or a tombstone no next turn read within
+		// the age a box is continued in.
 		c.forgetKept(ctx, r.Box)
+		return
+	}
+	if r.Gone == "" && !keeper.HoldsBox(r.Box) {
+		// ITS HOME GONE (a volume replaced or wiped, a removal by hand): its
+		// next turn is told so.
+		c.dropKept(ctx, r, executorkeep.BoxGone)
 		return
 	}
 	if r.Gone == "" && c.now().Sub(r.BoxSince) >= KeptBoxMaxAge {
@@ -677,11 +693,25 @@ func (c *Coordinator) watchKept(ctx context.Context, r KeptBox) {
 // turn, "" where it keeps none or its record cannot be read: what run's end
 // names ([executorkeep.Ending.KeptOn]), so a next turn launched on another node
 // is told where the box is. An end whose ending another node finishes names
-// none, and that next turn is told nothing of the box.
+// none, nor one written while a log reader reads no such end
+// ([Coordinator.keptOnRead]), and that next turn is told nothing of the box.
 func (c *Coordinator) keptOn(ctx context.Context, run PendingRun) string {
 	r, found, err := c.keptOf(ctx, run.TurnID)
-	if err != nil || !found || !r.waiting() || r.Box != run.SandboxID {
+	if err != nil || !found || !r.waiting() || r.Box != run.SandboxID || !c.keptOnRead(ctx) {
 		return ""
 	}
 	return c.node
+}
+
+// keptOnRead says every node applying the executor log reads an end naming the
+// node that kept its box ([SessionPolicy.KeptOnRead]), read within
+// [MediaReadersRoom]; an answer not read is no.
+func (c *Coordinator) keptOnRead(ctx context.Context) bool {
+	if c.keep == nil {
+		return false
+	}
+	read, cancel := context.WithTimeout(ctx, MediaReadersRoom)
+	defer cancel()
+	policy, err := c.keep.Policy(read)
+	return err == nil && policy.KeptOnRead
 }

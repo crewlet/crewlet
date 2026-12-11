@@ -1066,16 +1066,26 @@ func checkoutsAgain(checkout string) string {
 }
 
 // keptBox is what a run continuing its conversation's last turn's session in
-// the box that turn left is told, in turn's word for a turn (internal/sandbox's keptbox.go): that its
-// checkout, tools and uncommitted changes are as that turn left them, that
-// the files written from credentials were written again, and each file the
-// engine removed for holding a credential, as the box's own code named it.
-func keptBox(turn string, removed []string, more int) string {
+// the box that turn left is told, in turn's word for a turn (internal/sandbox's
+// keptbox.go): that its checkout and uncommitted changes are as that turn left
+// them, its tools too unless its container was made again (recreated), which
+// keeps only its home; that nothing it left running runs, the box having been
+// stopped; that the files written from credentials were written again; and each
+// file the engine removed for holding a credential, as the box's own code
+// named it.
+func keptBox(turn string, recreated bool, removed []string, more int) string {
 	var w strings.Builder
 	w.WriteString("## This " + turn + " is in the box your last " + turn + " left\nYou are in the box your last " +
-		turn + " left:" +
-		" its checkout, tools and uncommitted changes are as it left them, and the files written from" +
-		" credentials were written again.")
+		turn + " left:")
+	if recreated {
+		w.WriteString(" its checkout and uncommitted changes are as it left them, but its container was made" +
+			" again from the same image over its home, so anything it installed or wrote outside `$HOME`" +
+			" is gone.")
+	} else {
+		w.WriteString(" its checkout, tools and uncommitted changes are as it left them.")
+	}
+	w.WriteString(" Nothing it left running is running: the box was stopped between " + turn + "s, so" +
+		" start again any server or watcher you need. The files written from credentials were written again.")
 	if len(removed) == 0 && more == 0 {
 		return w.String()
 	}
@@ -1152,16 +1162,22 @@ const (
 	NextBoxNew NextBox = ""
 	// NextBoxKept is the box the last turn left, kept where it ran.
 	NextBoxKept NextBox = "kept"
+	// NextBoxRecreated is the box the last turn left, its container made again
+	// over its home.
+	NextBoxRecreated NextBox = "recreated"
 	// NextBoxTaken is a new box, the one the last turn left having gone on
 	// with another conversation's turn.
 	NextBoxTaken NextBox = "taken"
 	// NextBoxElsewhere is a new box, the one the last turn left being kept on
 	// the node the seat ran on then.
 	NextBoxElsewhere NextBox = "elsewhere"
+	// NextBoxGone is a new box, the one the last turn left having been kept on
+	// this node with its home since gone from its disk.
+	NextBoxGone NextBox = "gone"
 )
 
 // NextBoxes are every box this build tells.
-var NextBoxes = []NextBox{NextBoxNew, NextBoxKept, NextBoxTaken, NextBoxElsewhere}
+var NextBoxes = []NextBox{NextBoxNew, NextBoxKept, NextBoxRecreated, NextBoxTaken, NextBoxElsewhere, NextBoxGone}
 
 // Valid reports whether b is one this build tells.
 func (b NextBox) Valid() bool { return slices.Contains(NextBoxes, b) }
@@ -1213,8 +1229,8 @@ func BuildNextTurn(m NextTurn) string {
 		"\n- **What you read above may be stale:** read it again before relying on it." +
 		"\n- **Tools you activated and skills you loaded above were set up anew for this " + said.turn +
 		":** activate or load them again before relying on them.")
-	if m.Box == NextBoxKept {
-		w.WriteString("\n\n" + keptBox(said.turn, m.Removed, m.RemovedMore))
+	if m.Box == NextBoxKept || m.Box == NextBoxRecreated {
+		w.WriteString("\n\n" + keptBox(said.turn, m.Box == NextBoxRecreated, m.Removed, m.RemovedMore))
 	} else {
 		w.WriteString("\n\n## This " + said.turn + " is in a new box\n")
 		switch m.Box {
@@ -1224,6 +1240,9 @@ func BuildNextTurn(m NextTurn) string {
 		case NextBoxElsewhere:
 			w.WriteString("The box your last " + said.turn + " left is kept on the node your seat ran on " +
 				"then, and this " + said.turn + " runs on another. ")
+		case NextBoxGone:
+			w.WriteString("The box your last " + said.turn + " left was kept on this node, but its files" +
+				" are gone from the node's disk. ")
 		}
 		w.WriteString("You are in a new box")
 		if m.Checkout == "" {

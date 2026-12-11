@@ -359,11 +359,12 @@ type SessionDecision struct {
 	// Base says the session is the one the conversation's last turn left
 	// ([SessionBasis.Base]) — never one whose skills this turn's guard holds,
 	// so the guard is armed empty; InPlace that it is continued in the box
-	// that turn left ([SessionContinuation.Brief]); and Moved why it is not,
-	// where the brief handed says so ([SessionContinuation.Taken],
-	// [SessionContinuation.Elsewhere]).
-	Base, InPlace bool
-	Moved         executorkeep.BoxLoss
+	// that turn left ([SessionContinuation.Brief]), Recreated that box's
+	// container made again ([SessionContinuation.Recreated]); and Moved why it
+	// is not, where the brief handed says so ([SessionContinuation.Taken],
+	// [SessionContinuation.Elsewhere], [SessionContinuation.Gone]).
+	Base, InPlace, Recreated bool
+	Moved                    executorkeep.BoxLoss
 
 	// Exact says the brief the launch handed is the one told by a reading
 	// of what the kept session holds ([SessionContinuation.Exact]): its
@@ -406,10 +407,11 @@ type SessionContinuation struct {
 	// and Replaced in any other — Brief and what a box that replaced that
 	// one changes (continued.go). Of a session the conversation's last turn
 	// left, Brief is for the box that turn left, kept where it ran, "" where
-	// none is kept on this node ([BaseBasis.Box]); Taken for a new box where
-	// another turn took that one first, and Elsewhere where another node keeps
-	// it ([BaseBasis.KeptOn]).
-	Brief, Replaced, Taken, Elsewhere string
+	// none is kept on this node ([BaseBasis.Box]), and Recreated for it with
+	// its container made again; Taken for a new box where another turn took
+	// that one first, Gone where its home is gone, and Elsewhere where another
+	// node keeps it ([BaseBasis.KeptOn]).
+	Brief, Replaced, Taken, Elsewhere, Recreated, Gone string
 
 	// Told is what Brief and Replaced told of the round the launch carries
 	// on, which is the same for both: the reads they counted without listing
