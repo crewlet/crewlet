@@ -55,12 +55,18 @@ func (w NodeWork) MemoryPools(memory int64) int64 {
 }
 
 // ReadingBudgetCeiling is the most a node running turns turns at once lets
-// its readings hold ([NodeWork.ReadingBudget]): a typical reading for each
-// turn, the collections it takes at once, and one at its bound beside them.
-// A JUDGEMENT: past it a reading only saves a re-read of its run later.
+// its readings hold where no box line counts its runs, or its memory is
+// unread ([NodeWork.ReadingBudget]): a typical reading for each turn and one
+// at its bound beside them. A JUDGEMENT: past it a reading only saves a
+// re-read of its run later.
 func ReadingBudgetCeiling(turns int) int64 {
-	return int64(max(1, turns))*ReadingTypicalBytes + ReadingAtBoundBytes
+	return int64(max(1, turns))*ReadingTypicalBytes + ReadingAtBoundBytes()
 }
+
+// ReadingsFloorBytes is the least a node hosting boxes keeps for its
+// readings: one at its bound and one typical beside it. A node whose memory
+// cannot hold it beside its other floors is refused at boot.
+func ReadingsFloorBytes() int64 { return ReadingAtBoundBytes() + ReadingTypicalBytes }
 
 // ReadingPoolBytes is what a budget of budget bytes adds to
 // [NodeWork.MemoryPools]: the budget with the heap's room
@@ -71,23 +77,33 @@ func ReadingPoolBytes(budget int64) int64 { return budget * limitHeadroomHalves 
 func ReadingBudgetIn(pool int64) int64 { return pool * 2 / limitHeadroomHalves }
 
 // ReadingTypicalBytes is what a typical reading is charged
-// (internal/sandbox's LiveFeeds): a Claude Code run of fifty thousand
-// requests, the heaviest runner's, 19.4 MiB measured
-// (BenchmarkACheckpointHeldBetweenReads, charged-B; the heap held 20.9),
-// rounded up, beside the host's text ([hostTextBytes]).
-const ReadingTypicalBytes int64 = 20<<20 + hostTextBytes
+// (internal/sandbox's LiveFeeds), its decoder's per-request state measured: a
+// Codex run of fifty thousand requests, the heaviest runner's, 10.1 MiB
+// (BenchmarkACheckpointHeldBetweenReads, charged-B; the heap it alone held
+// agrees), rounded up, beside the host's text ([hostTextBytes]).
+const ReadingTypicalBytes int64 = 11<<20 + hostTextBytes
 
-// ReadingAtBoundBytes is what a reading at its bound is charged: its one
-// redaction stream at the ceiling internal/redact's package doc states, about
-// 56 MiB of windows and edits where a text is markers end to end, with its
-// view's text not yet final ([writtenText], 1 MiB) and its decoder, 64 MiB
-// rounded up; its two views' text ([sandbox.LiveHoldBytes] each); and the
-// host's text. The ceiling, not the measure: the most measured is 30.1 MiB, a
-// last message near [sandbox.MaxFileBytes] of keys end to end
-// (BenchmarkACheckpointAtItsBounds, charged-B; the heap held 30.5), and
-// nothing shows no shape reaches the ceiling. It is the least budget a node
-// hosting boxes keeps, so one reading of any run fits.
-const ReadingAtBoundBytes int64 = 64<<20 + 2*sandbox.LiveHoldBytes + hostTextBytes
+// ReadingAtBoundBytes is what a reading at its bound is charged: the most its
+// text can hold at one moment between reads, every term a constant's, its
+// decoder's per-request state left to [ReadingTypicalBytes], measured. A
+// reading keeps one stream's text between reads, its event stream's once its
+// transcript spoke ([follower.hear]), the larger; no set of stage buffers,
+// which [NodeWork.MemoryPools] counts. Each term's partners and measure are
+// internal/nodebudget's table ("The readings' floor").
+func ReadingAtBoundBytes() int64 {
+	return int64(redact.StreamHeldBytes()+redact.LookBack) + // its redaction parked, its live text past settled
+		sandbox.MaxRunTextBytes + // the record's halves
+		3*sandbox.LiveHoldBytes + // the view: written, not final (twice keep), and shown
+		readingLineBytes + // the decoder's line buffers
+		hostTextBytes
+}
+
+// readingLineBytes is the most a reading's decoding holds in line buffers
+// between reads: entries pending and a long entry's chunk, each grown by
+// append to under twice [lineChunkBytes]; the line held and the reader's
+// buffer, [lineChunkBytes] each; a skipped line's head and tail, each under
+// twice its bound ([streamLines]).
+const readingLineBytes = 6*lineChunkBytes + 2*(skipHeadBytes+skipTailBytes)
 
 // hostTextBytes is the most the host keeps of the text a reading showed
 // (internal/sandbox's liveSnapshot), which its charge counts too.

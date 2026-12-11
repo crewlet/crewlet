@@ -14,8 +14,8 @@ import (
 // requests, its transcript well past what the record keeps, read to its end
 // and held. The figure is the heap the reading alone keeps alive
 // ([executor.HeldAlone]), beside what the reading says it holds (charged-B,
-// [sandbox.LiveReading.Held]); ReadingTypicalBytes (pools.go) cites Claude
-// Code's.
+// [sandbox.LiveReading.Held]); ReadingTypicalBytes (pools.go) cites the
+// heaviest runner's, Codex's.
 func BenchmarkACheckpointHeldBetweenReads(b *testing.B) {
 	for _, h := range executor.Registered() {
 		stream, ok := requestStreams[h.Name()]

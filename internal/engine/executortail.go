@@ -72,13 +72,13 @@ type readingMeter struct {
 func (m readingMeter) ReadingDropped() { m.metrics.Add(metrics.ExecutorReadingsDropped, 1, nil) }
 
 // readingBudget is the most bytes the readings of its runs hold at once
-// (nodebudget.Lines.ReadingBudget); before its lines are sized, the least
-// any node keeps, one reading at its bound (executor.ReadingAtBoundBytes).
+// (nodebudget.Lines.ReadingBudget); before its lines are sized, the floor
+// any node hosting boxes keeps (executor.ReadingsFloorBytes).
 func (e *Engine) readingBudget() int64 {
 	if b := e.readingsBudget.Load(); b > 0 {
 		return b
 	}
-	return executor.ReadingAtBoundBytes
+	return executor.ReadingsFloorBytes()
 }
 
 // runReadings is the node's readings as its waiter keeps them, nil where it

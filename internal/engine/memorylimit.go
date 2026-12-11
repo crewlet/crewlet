@@ -155,6 +155,10 @@ func liveAdvancesSaid(m nodememory.Memory, lines *nodebudget.Lines, atMost int, 
 	}
 	attrs := []any{"advances", n, "bounded_by", by, "at_most", atMost, "at_most_by", atMostBy,
 		"set_bytes", redact.StageSetBytes(), "memory", m.Bytes}
+	if lines != nil {
+		attrs = append(attrs, "reading_budget", lines.ReadingBudget, "readings", lines.Readings,
+			"readings_bounded_by", lines.ReadingsBy)
+	}
 	switch {
 	case lines == nil:
 		attrs = append(attrs, "detail", "the node's memory could not be read, so its live readings "+
