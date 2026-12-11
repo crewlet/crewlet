@@ -51,4 +51,13 @@
 // (internal/api/exportlink), never a URL. The record keeps the secret sealed
 // under the keyring, for the mail, and a verifier bound to the company and the
 // export, so a link opens only its own company's archive.
+//
+// # Agents' turns are whole
+//
+// Each phase record is exported with its payload (prompts, responses, tool
+// calls), which holds what the agent read and wrote, in the private rooms,
+// groups and direct conversations it took part in too: an administrator reads
+// the same records in the company's trail (authz.ActionAuditRead), so the
+// archive holds no more than one already reads. The manifest says so; the
+// rooms themselves are exported only where every seat may read them.
 package companyexport

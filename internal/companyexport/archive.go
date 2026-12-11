@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // FormatVersion is the archive layout's version, the manifest's `format`.
@@ -70,11 +72,15 @@ var leftOut = []LeftOut{
 	{"people's sign-in", "Passwords, second factors, sessions and invitations are the identity " +
 		"directory's and are never exported."},
 	{"private conversations", "Private rooms, groups and direct conversations, and each person's " +
-		"Ask Crewlet conversations, are their members' alone; an administrator does not read them either."},
+		"Ask Crewlet conversations, are their members' alone and are never exported as rooms. An agent's " +
+		"turns (history/) hold what it read and wrote, in the private rooms, groups and direct " +
+		"conversations it took part in too, as an administrator already reads them in its turns."},
 	{"executor sessions", "The harnesses' own transcripts of each turn are sealed for the seat that " +
 		"ran it, and reading one is an audited read."},
 	{"git repositories", "Clone them with git, or use `crewlet gitlet export`."},
-	{"older turns", "Each agent's turns are exported as far back as the event logs keep them, 30 days."},
+	{"older turns", fmt.Sprintf("Each agent's turns are exported as far back as the event logs keep "+
+		"them, %d days, read by each seat's handle today: a removed seat's turns, and a seat's under an "+
+		"earlier handle, are not exported.", store.EventHistory/(24*time.Hour))},
 }
 
 // Write streams an archive of sections to w as a zip, the manifest last.

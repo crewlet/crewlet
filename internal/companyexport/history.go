@@ -244,8 +244,10 @@ type historySection struct {
 }
 
 // HistorySection is `history/<handle>/turns.jsonl`: each agent seat's turns,
-// every phase's record, newest first, as long as the event logs keep them (30
-// days). A node that did not answer is named in the manifest's `left_out`.
+// every phase's record whole, newest first, as long as the event logs keep
+// them ([store.EventHistory]), read by today's handles. A node that did not
+// answer is named in the manifest's `left_out` (the package doc says why the
+// payloads are whole).
 func HistorySection(h History, company *config.Company) Section {
 	return &historySection{history: h, company: company}
 }

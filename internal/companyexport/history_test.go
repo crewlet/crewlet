@@ -1,9 +1,13 @@
 package companyexport
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -280,4 +285,93 @@ func TestEveryLiveArtifactIsExported(t *testing.T) {
 	if got[id.String()+"/files/index.html"] != "<p>hi</p>" || !strings.Contains(got[id.String()+"/artifact.json"], `"Home"`) {
 		t.Errorf("the artifacts exported are %v", got)
 	}
+}
+
+// unzipped is every file of an archive, read whole.
+func unzipped(t *testing.T, archive []byte) map[string]string {
+	t.Helper()
+	z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, f := range z.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[f.Name] = string(b)
+	}
+	return out
+}
+
+// AN AGENT'S TURNS ARE EXPORTED WHOLE, a turn a direct conversation woke and a
+// tool's answer carrying a private room's message among them, as an
+// administrator reads them in the company's trail; and the manifest says so,
+// rather than claim no private conversation reaches an archive.
+//
+// Mutations, each red: write a phase without its payload and the words are
+// gone; put back the manifest's old claim and it no longer says what turns hold.
+func TestAnAgentsTurnsAreWholeAndTheManifestSaysWhatTheyHold(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	release, _ := org.DeriveAgentID("Acme", "release")
+	phase, err := json.Marshal(types.AgentPhaseCompleted{
+		Trigger: types.Trigger{Type: "chat_message", Summary: "ada, in a direct conversation: the offer is 40k",
+			Origin: types.TriggerOrigin{Kind: types.OriginChatMessage, ID: "msg-dm", Reason: string(chatlet.ReasonDM)}},
+		ToolExecutions: []types.ToolExecution{{"tool": "chat_read", "result": "in #board (private): we close the office"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := fakeHistory{complete: true, rows: map[string][]store.EventRecord{release.String(): {
+		{ID: "e-1", Type: "agent_phase_completed", Time: time.Unix(0, 0), Payload: phase}}}}
+	var buf bytes.Buffer
+	m, err := Write(t.Context(), &buf, "Acme", "test", time.Now(), []Section{HistorySection(h, r.doc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns := unzipped(t, buf.Bytes())["history/release/turns.jsonl"]
+	for _, words := range []string{"the offer is 40k", "we close the office"} {
+		if !strings.Contains(turns, words) {
+			t.Errorf("the exported turn lost %q: %s", words, turns)
+		}
+	}
+	i := slices.IndexFunc(m.LeftOut, func(l LeftOut) bool { return l.What == "private conversations" })
+	if i < 0 || !strings.Contains(m.LeftOut[i].Why, "turns (history/) hold what it read and wrote, in the "+
+		"private rooms, groups and direct conversations it took part in too") {
+		t.Errorf("the manifest does not say what an agent's turns hold: %+v", m.LeftOut)
+	}
+}
+
+// HOW FAR BACK TURNS GO IS THE EVENT LOGS' OWN WINDOW ([store.EventHistory]),
+// in the manifest and in the operate guide's history row, so neither drifts
+// from the logs.
+//
+// Mutation: write another figure in the guide's row, and this fails.
+func TestHowFarBackTurnsGoIsTheEventLogsWindow(t *testing.T) {
+	t.Parallel()
+	days := fmt.Sprintf("%d days", store.EventHistory/(24*time.Hour))
+	i := slices.IndexFunc(leftOut, func(l LeftOut) bool { return l.What == "older turns" })
+	if i < 0 || !strings.Contains(leftOut[i].Why, ", "+days+",") {
+		t.Errorf("the manifest's older turns entry does not say %s: %+v", days, leftOut)
+	}
+	page, err := os.ReadFile("../../docs/guides/operate.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(page), "\n") {
+		if strings.HasPrefix(line, "| `history/<handle>/turns.jsonl` |") {
+			if !strings.Contains(line, "("+days+")") {
+				t.Errorf("the operate guide's history row does not say %s: %s", days, line)
+			}
+			return
+		}
+	}
+	t.Error("the operate guide has no history row")
 }
