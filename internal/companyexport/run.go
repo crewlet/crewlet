@@ -53,8 +53,8 @@ func (x *Exporter) Pass(ctx context.Context) {
 			x.fail(ctx, e, FailureNodeLost)
 		case e.State != coord.CompanyExportBuilding:
 			// A DOWNLOAD BEGUN AT THE LAST MOMENT finishes: the parts stay
-			// named for the longest read of one.
-			if now.After(e.ExpiresAt.Add(objstore.ReadBudget(PartBytes))) {
+			// named for the longest read of them all.
+			if now.After(e.ExpiresAt.Add(readGrace(e))) {
 				if _, err := x.o.Exports.DeleteCompanyExport(ctx, e); err != nil {
 					log.WarnContext(ctx, "company_export_unforgotten", "export", e.ID, "error", err.Error())
 				}
@@ -66,6 +66,18 @@ func (x *Exporter) Pass(ctx context.Context) {
 			x.takeUp(ctx, e, sections)
 		}
 	}
+}
+
+// readGrace is how long an expired export's record outlives its expiry: the
+// longest a download begun just before may still read, each part in turn
+// under its own objstore.ReadBudget, as concat reads them. None for an export
+// with no parts.
+func readGrace(e coord.CompanyExport) time.Duration {
+	var d time.Duration
+	for _, p := range e.Parts {
+		d += objstore.ReadBudget(p.Size)
+	}
+	return d
 }
 
 // claims judges whether each record's claim holds ([Exporter.holds]), and

@@ -22,10 +22,11 @@
 // # One at a time, and a bounded number
 //
 // A start creates the record one past the newest by compare-and-set, refused
-// while the newest is building ([ErrRunning]); past [Kept] the oldest ended
-// export is forgotten. Ended exports live [Lifetime], then the sweep forgets
-// them once the longest read of a part has passed, and the collector takes
-// their parts.
+// while the newest is building ([ErrRunning]); past [Kept] it expires the
+// oldest ended export at once. Ended exports live [Lifetime]. An expired one
+// is forgotten, and the collector takes its parts, once a download begun just
+// before it expired can have read every part in turn (each part's
+// objstore.ReadBudget): never while a download may still read it.
 //
 // # A build survives its node or fails visibly
 //

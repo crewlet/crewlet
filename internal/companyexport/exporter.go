@@ -24,8 +24,10 @@ const (
 	// Lifetime is how long an ended export's link and status stay: a week,
 	// long enough to fetch an archive mailed over a weekend.
 	Lifetime = 7 * 24 * time.Hour
-	// Kept is the most exports the company keeps; a start past it forgets
-	// the oldest ended one.
+	// Kept is the most live exports the company keeps; a start past it
+	// expires the oldest ended one. Three: a failed or repeated export never
+	// takes the last good archive's link away at once, and the store keeps
+	// at most three archives a new download may begin on.
 	Kept = 3
 	// ClaimHold is how long a build's claim holds without a renewal, and
 	// renewEvery how often the building node renews it: four renewals a
@@ -141,7 +143,7 @@ func New(o Options) (*Exporter, error) {
 
 // Start asks for an export by by ([coord.CompanyExportByOperate] or a
 // person's id), its link mailed to mailTo where that is set. A start while
-// one builds is [ErrRunning]; past [Kept] the oldest ended export is forgotten.
+// one builds is [ErrRunning]; past [Kept] the oldest ended export expires.
 func (x *Exporter) Start(ctx context.Context, by, mailTo string) (coord.CompanyExport, error) {
 	if x.o.Ready != nil {
 		why, err := x.o.Ready(ctx)
@@ -175,7 +177,7 @@ func (x *Exporter) Start(ctx context.Context, by, mailTo string) (coord.CompanyE
 		if !won {
 			continue // another start took the number: read again
 		}
-		x.forgetPast(ctx, append(all, stored))
+		x.expirePast(ctx, append(all, stored))
 		select {
 		case x.wake <- struct{}{}:
 		default:
@@ -197,15 +199,23 @@ func (x *Exporter) record(seq uint64, by, mailTo string) (coord.CompanyExport, e
 		Verifier: verifier(id, secret), RequestedAt: x.o.Now().UTC()}, nil
 }
 
-// forgetPast deletes the oldest ended exports past [Kept]; their links stop
-// working and the collector takes their parts.
-func (x *Exporter) forgetPast(ctx context.Context, all []coord.CompanyExport) {
+// expirePast expires the oldest ended exports past [Kept] at once: their
+// links stop working, a download already reading one finishes, and the sweep
+// forgets them as it does any expired export ([readGrace]).
+func (x *Exporter) expirePast(ctx context.Context, all []coord.CompanyExport) {
+	ctx = context.WithoutCancel(ctx)
+	now := x.o.Now().UTC()
 	for i := 0; len(all)-i > Kept; i++ {
-		if all[i].State == coord.CompanyExportBuilding {
+		e := all[i]
+		if e.State == coord.CompanyExportBuilding || !now.Before(e.ExpiresAt) {
 			continue
 		}
-		if _, err := x.o.Exports.DeleteCompanyExport(context.WithoutCancel(ctx), all[i]); err != nil {
-			log.WarnContext(ctx, "company_export_unforgotten", "export", all[i].ID, "error", err.Error())
+		e.ExpiresAt = now
+		if e.ExpiresAt.Before(e.EndedAt) { // ended on a clock ahead of this node's
+			e.ExpiresAt = e.EndedAt
+		}
+		if _, _, err := x.o.Exports.UpdateCompanyExport(ctx, e); err != nil {
+			log.WarnContext(ctx, "company_export_unexpired", "export", e.ID, "error", err.Error())
 		}
 	}
 }

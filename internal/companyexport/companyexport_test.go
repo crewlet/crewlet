@@ -490,26 +490,70 @@ func TestANodeThatStopsMidBuildHandsItToAPeer(t *testing.T) {
 	}
 }
 
-// PAST THE KEPT EXPORTS THE OLDEST ENDED ONE IS FORGOTTEN, so the company
-// keeps a bounded number.
+// PAST THE KEPT EXPORTS THE OLDEST ENDED ONE EXPIRES AT ONCE: its link stops
+// working, but its record (and so its parts) stays until a download already
+// reading it can have finished, then goes, so the company keeps a bounded
+// number.
+//
+// Mutation: forget the oldest at the start, and its record is gone while a
+// download may still read its parts.
 func TestTheCompanyKeepsABoundedNumberOfExports(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	x := r.node("node-a", "Acme")
 	var first coord.CompanyExport
 	for i := range Kept + 1 {
-		e, err := x.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
-		if err != nil {
-			t.Fatal(err)
-		}
+		e := r.start(t, x)
 		if i == 0 {
 			first = e
 		}
 		x.Pass(t.Context())
 	}
+	if _, err := x.Open(t.Context(), first.ID, r.secretOf(first.ID)); !errors.Is(err, ErrExpired) {
+		t.Errorf("the oldest export's link past the kept ones = %v; want it expired", err)
+	}
+	held, err := x.Find(t.Context(), first.ID)
+	if err != nil || len(held.Parts) == 0 {
+		t.Fatalf("the oldest export's record is %+v, %v; want it kept while a download may read it", held, err)
+	}
+	r.clock.advance(readGrace(held) + time.Second)
+	x.Pass(t.Context())
 	all, _ := r.fleet.ListCompanyExports(t.Context())
 	if len(all) != Kept || all[0].ID == first.ID {
 		t.Errorf("the company keeps %d exports, the oldest %v; want %d without the first", len(all), all[0].ID, Kept)
+	}
+}
+
+// AN EXPIRED RECORD OUTLIVES THE LONGEST DOWNLOAD OF ITS WHOLE ARCHIVE: a
+// download reads every part in turn, so the grace is every part's read
+// budget, not one part's.
+//
+// Mutation: forget an expired export one part's read budget after it
+// expired, and a three-part archive's record goes while a download reads it.
+func TestAnExpiredRecordOutlivesTheLongestDownloadOfItsArchive(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	ended := r.clock.now()
+	e := coord.CompanyExport{Seq: 1, ID: uuid.Must(uuid.NewV7()), State: coord.CompanyExportReady,
+		By: coord.CompanyExportByOperate, Sealed: "sealed", Verifier: strings.Repeat("ab", 32),
+		RequestedAt: ended, EndedAt: ended, ExpiresAt: ended, MailedAt: ended}
+	for i := range 3 {
+		e.Parts = append(e.Parts, objstore.Object{Key: objstore.KeyAt(ended.Add(time.Duration(i))),
+			Hash: objstore.Hash(strings.Repeat("0", 64)), Size: PartBytes})
+	}
+	if _, won, err := r.fleet.StartCompanyExport(t.Context(), e); err != nil || !won {
+		t.Fatalf("the record: %v %v", won, err)
+	}
+	r.clock.advance(objstore.ReadBudget(PartBytes) + time.Second)
+	x.Pass(t.Context())
+	if _, err := x.Find(t.Context(), e.ID); err != nil {
+		t.Fatalf("a three-part archive's record went one part's read after it expired: %v", err)
+	}
+	r.clock.advance(2 * objstore.ReadBudget(PartBytes))
+	x.Pass(t.Context())
+	if _, err := x.Find(t.Context(), e.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the record outlived every part's read: %v", err)
 	}
 }
 
