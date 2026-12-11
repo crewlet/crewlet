@@ -130,11 +130,6 @@ func (s *Service) GetAudit(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// withheldUnreadRetrySeconds is how long a caller waits on a node that has
-// not read the limits record yet: the health tick's five seconds, as a query
-// answers a coordination store it could not reach.
-const withheldUnreadRetrySeconds = 5
-
 // admitAuditLog reports whether the audit log may be read, answering the
 // refusal where it may not: `409 feature_withheld` while it is withheld, 503
 // before this node has read whether it is.
@@ -151,7 +146,7 @@ func (s *Service) admitAuditLog(w http.ResponseWriter, r *http.Request) bool {
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeFeatureWithheld, refused.Detail())
 	default:
 		log.WarnContext(r.Context(), "api_iam_audit_unread", "error", err)
-		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, withheldUnreadRetrySeconds,
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, coord.WithheldUnreadRetrySeconds,
 			httpjson.Detail{"detail": "this node has not yet read whether the audit log is " +
 				"part of this company's plan; ask again in a moment"})
 	}

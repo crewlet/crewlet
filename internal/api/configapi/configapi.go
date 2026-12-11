@@ -1204,7 +1204,7 @@ func (s *Service) refuseApply(w http.ResponseWriter, r *http.Request, err error)
 	case errors.As(err, &withheldUnread):
 		log.WarnContext(r.Context(), "config_withheld_unread", "feature", string(withheldUnread.Feature),
 			"error", withheldUnread.Err)
-		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, coord.WithheldUnreadRetrySeconds,
 			httpjson.Detail{"detail": "this node has not yet read whether the company's plan " +
 				"includes what this change takes up, so nothing was written. Try again in a moment"})
 	case errors.As(err, &tooLarge):

@@ -44,6 +44,11 @@ var Features = []Feature{FeatureApprovals, FeatureTeamBudgets, FeatureAuditLog, 
 // Valid reports whether f is one of [Features].
 func (f Feature) Valid() bool { return slices.Contains(Features, f) }
 
+// WithheldUnreadRetrySeconds is how long a caller waits on a node that has
+// not read the limits record yet: the health tick's five seconds, as a query
+// answers a coordination store it could not reach.
+const WithheldUnreadRetrySeconds = 5
+
 // MaxPlanPageBytes bounds the plan page as stored ([TextBytes]). A host's page
 // is its console's address and a company id, under a hundred bytes; a kibibyte
 // leaves room for a long host and a query and keeps the record a small value.
