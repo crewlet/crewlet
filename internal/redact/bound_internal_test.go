@@ -9,15 +9,17 @@ import (
 )
 
 // A KEYS' STAGE HOLDS A FULL LEAD AND DECIDES IT AT ITS END: its claims lie in
-// what it holds of the text, its input at its bound, and at most [MaxReach]
-// before it, kept by a word whose value reaches past its floor
-// ([claimsBound]). Built so, a claim every five bytes, or one with a seam
-// every six, alternately in each source, the stage holds every one in no more
-// than the index's term, and Close and a flush's decideHeld decide it all.
-// Close closes the claims first, so the stage meets the lead with no text to
-// come; its input refuses a byte past its bound, so no step more joins it.
+// what it holds of the text and at most [MaxReach] before it ([claimsBound]).
+// Its text never passes keysBytes and the hold: [feed.reserve] refuses a byte
+// past its bound, as [ErrStageBound], and Close hands it only the carried
+// piece, through the same feed, before [keyStage.close], which only steps. So
+// the bound counts no stage's step more, which would hold, counting what no
+// text reaches. Built so, a claim every five bytes, or with a seam every six,
+// in each source, the stage holds every one within the index's term, and
+// Close and a flush's decideHeld decide it all.
 //
-// Mutation: count the bound a hold, a stage's step or [MaxReach] short.
+// Mutation: count the bound a hold, a stage's step or [MaxReach] short; let
+// [feed.reserve] take a stage's step more.
 func TestAKeysStageHoldsAFullLeadAndDecidesItAtTheEnd(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -33,14 +35,19 @@ func TestAKeysStageHoldsAFullLeadAndDecidesItAtTheEnd(t *testing.T) {
 		if held, term := indexBytes(k), claimsIndexBytes(claimsCap); held > term {
 			t.Errorf("%s: the index takes %d bytes, past its term of %d", name, held, term)
 		}
-		if !refusesAByte(&k.in) {
-			t.Errorf("%s: the input took a byte past its bound of %d", name, k.in.bound)
+		most := keysBytes + holdBytes()
+		if !refusesAByte(&k.in) || k.in.held() > most {
+			t.Errorf("%s: the input holds %d bytes and took one more, past keysBytes and the hold, %d",
+				name, k.in.held(), most)
 		}
 		lead := k.arrived - k.floor
 		if c.end == "Close" {
 			k.close()
 		} else {
 			k.decideHeld()
+		}
+		if k.in.held() > most {
+			t.Errorf("%s: the input held %d bytes after deciding, past %d", name, k.in.held(), most)
 		}
 		if k.missed != nil || out.n != int64(lead) {
 			t.Errorf("%s: wrote %d of the lead's %d bytes and stopped with %v", name, out.n, lead, k.missed)
@@ -103,9 +110,10 @@ func indexBytes(k *keyStage) int {
 	return n
 }
 
-// refusesAByte reports whether f refuses a byte past what it holds.
+// refusesAByte reports whether f refuses a byte past what it holds as past
+// its bound, the refusal a stream answers as [ErrStageBound].
 func refusesAByte(f *feed) (refused bool) {
-	defer func() { refused = recover() != nil }()
+	defer func() { _, refused = recover().(*pastBound) }()
 	f.reserve(1)
 	return false
 }
