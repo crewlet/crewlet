@@ -659,7 +659,7 @@ func TestTheCompanyKeepsABoundedNumberOfExports(t *testing.T) {
 	if held.DownloadedAt.IsZero() {
 		t.Fatalf("premise: the oldest export's download left no stamp: %+v", held)
 	}
-	r.clock.advance(forgetAt(held).Sub(r.clock.now()) + time.Second)
+	r.clock.advance(readGrace(held) + 2*objstore.AssumedClockSkew + time.Second) // the rig's clock stood still since
 	x.Pass(t.Context())
 	all, _ := r.fleet.ListCompanyExports(t.Context())
 	if len(all) != Kept || all[0].ID == first.ID {
