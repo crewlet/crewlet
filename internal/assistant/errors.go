@@ -39,6 +39,10 @@ var (
 	// window the company's budget caps has no room. [BudgetRefused] carries
 	// the window.
 	ErrBudget = errors.New("assistant: the token budget refuses the turn")
+
+	// ErrHeld reports a question refused before any round because whatever
+	// runs the company holds it ([Held]).
+	ErrHeld = errors.New("assistant: the company is on hold")
 	// ErrInvalid reports a request the assistant refuses as written, naming
 	// the field.
 	ErrInvalid = errors.New("assistant: invalid")
@@ -103,6 +107,18 @@ func (e *NotAvailable) Error() string {
 
 // Unwrap makes [NotAvailable] errors.Is-comparable with [ErrNotAvailable].
 func (e *NotAvailable) Unwrap() error { return ErrNotAvailable }
+
+// Held is a turn refused because whatever runs the company holds it: no new
+// work starts until the hold is lifted (ADR-0205). It wraps [ErrHeld].
+type Held struct {
+	// Reason is the hold's reason, one of the notice kinds.
+	Reason string
+}
+
+func (e *Held) Error() string { return fmt.Sprintf("%s (%s)", ErrHeld, e.Reason) }
+
+// Unwrap makes [Held] errors.Is-comparable with [ErrHeld].
+func (e *Held) Unwrap() error { return ErrHeld }
 
 // BudgetRefused is a turn the company's windows refuse before its first
 // round. It wraps [ErrBudget].

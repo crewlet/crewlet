@@ -81,7 +81,7 @@ func (s *Service) lapse(ctx context.Context, owner uuid.UUID, row assistantdomai
 			own = append(own, p)
 		}
 	}
-	if !proposal.Lapsed(own, s.now()) {
+	if !proposal.Lapsed(own, s.now()) || s.waitsOnHold(own) {
 		return false, nil
 	}
 	w := expiryWrite(owner, row)

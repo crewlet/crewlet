@@ -159,8 +159,9 @@ func (s skipsUsage) ScheduleRuns(_ context.Context, q usage.ScheduleRunsQuery) (
 
 // A SCHEDULE'S SKIPPED RUNS ARE READ FROM THE DISPATCH LEDGER by why each was
 // skipped, a unit's schedule by its unit and a seat's by its handle; one whose
-// seat the chart no longer holds is left out. Mutation: read one outcome
-// alone, and the paused or the missed run is lost.
+// seat the chart no longer holds is left out, and a skip of a held company is
+// never read. Mutation: read one outcome alone, and the paused or the missed
+// run is lost; read skipped_held, and the hold counts as a pause.
 func TestASchedulesSkippedRunsAreReadByWhy(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2030, 1, 9, 12, 0, 0, 0, time.UTC)
@@ -170,6 +171,8 @@ func TestASchedulesSkippedRunsAreReadByWhy(t *testing.T) {
 	s := Sources{Usage: skipsUsage{runs: map[string][]usage.ScheduleRun{
 		"skipped_paused":  {run("unit", "eng", "standup", time.Hour), run("role", "gone-seat", "poll", 2*time.Hour)},
 		"skipped_catchup": {run("unit", "eng", "standup", 3*time.Hour), run("unit", "eng", "standup", 9*24*time.Hour)},
+		// A HELD COMPANY'S SKIPS are no seat's pause and nobody's to act on.
+		"skipped_held": {run("unit", "eng", "standup", 2*time.Hour), run("role", "gone-seat", "poll", time.Hour)},
 	}}}
 	got, err := s.scheduleSkips(t.Context(), now)
 	if err != nil {

@@ -546,7 +546,7 @@ var minuteCases = []testCase{
 		// answers false.
 		for _, outcome := range []schedule.Outcome{
 			schedule.OutcomeFired, schedule.OutcomeFiredManually, schedule.OutcomeSkippedPaused,
-			schedule.OutcomeSkippedCatchup,
+			schedule.OutcomeSkippedHeld, schedule.OutcomeSkippedCatchup,
 		} {
 			key := aKey()
 			key.FireLabel = "outcome-" + string(outcome)

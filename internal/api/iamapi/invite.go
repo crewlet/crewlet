@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
@@ -121,7 +122,7 @@ func (s *Service) PostInvite(w http.ResponseWriter, r *http.Request) {
 			"yourself (Crewlet doesn't send email).",
 	}
 	s.mailInvitation(r.Context(), body, platformmail.Invitation{ID: id, To: address, Link: link,
-		ExpiresAt: issued.ExpiresAt.Shown()})
+		ExpiresAt: issued.ExpiresAt.Shown(), Role: invitedAs(*in.Grants)})
 	s.answer(w, r, opID, invited, nil, http.StatusCreated, body)
 }
 
@@ -157,6 +158,15 @@ func (s *Service) mailInvitation(ctx context.Context, body map[string]any, inv p
 	body["mail"], body["mail_detail"] = "not_queued", why
 	body["detail"] = "Crewlet could not send this link by mail. It is shown only once: " +
 		"send it to the person yourself."
+}
+
+// invitedAs is the role an invitation's mail names: an administrator where
+// it confers `admin`, which holds every app, and a member otherwise.
+func invitedAs(grants []iam.Grant) platformmail.Role {
+	if slices.Contains(grants, iam.GrantAdmin) {
+		return platformmail.RoleAdmin
+	}
+	return platformmail.RoleMember
 }
 
 // linksPoint reports whether this node can build a link a person follows —

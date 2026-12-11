@@ -57,7 +57,8 @@ func TestAnInvitationsMailNamesTheCompanyAndTheInvitersSeat(t *testing.T) {
 		e := &Engine{platformMail: outbox}
 		e.epoch.current.Store(c)
 		inv := platformmail.Invitation{ID: "0192f4c8-0000-7000-8000-000000000001", To: "ada@example.com",
-			Link: "https://crewlet.example.com/dashboard#/invite/x.y", ExpiresAt: time.Now().Add(time.Hour)}
+			Link: "https://crewlet.example.com/dashboard#/invite/x.y", ExpiresAt: time.Now().Add(time.Hour),
+			Role: platformmail.RoleMember}
 		if err := e.MailInvitation(context.Background(), inv, c2.inviter); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
