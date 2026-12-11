@@ -37,7 +37,9 @@
 // the claim. Either way a node with workers takes the build up again
 // from the start, at most [MaxAttempts] builds, then the export fails as
 // node_lost. One nobody can build fails as timed_out at [BuildWithin]. Every
-// failure says why in one word on the record, which the status read answers.
+// failure says why in one word on the record, which the status read answers,
+// and names no part: nothing can download it, so what it stored is the
+// collector's at once rather than room held for a week.
 //
 // # Room
 //

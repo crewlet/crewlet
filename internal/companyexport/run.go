@@ -71,8 +71,11 @@ func (x *Exporter) Pass(ctx context.Context) {
 // readGrace is how long an expired export's record outlives its expiry: the
 // longest a download begun just before may still read, each part in turn
 // under its own objstore.ReadBudget, as concat reads them. None for an export
-// with no parts.
+// that is not ready, which nothing can download.
 func readGrace(e coord.CompanyExport) time.Duration {
+	if e.State != coord.CompanyExportReady {
+		return 0
+	}
 	var d time.Duration
 	for _, p := range e.Parts {
 		d += objstore.ReadBudget(p.Size)
@@ -193,7 +196,7 @@ func (x *Exporter) build(parent context.Context, e coord.CompanyExport, sections
 		_, err := Write(ctx, pw, x.o.Company(), x.o.EngineVersion, x.o.Now(), sections)
 		_ = pw.CloseWithError(err)
 	})
-	err := putParts(ctx, x.o.Objects, pr, PartBytes, coord.MaxCompanyExportParts, func(part objstore.Object) error {
+	err := putParts(ctx, x.o.Objects, pr, x.partBytes, coord.MaxCompanyExportParts, func(part objstore.Object) error {
 		// ADR-0206: a part is named only within objstore.RecordWithin of its
 		// key's minting, or the collector may have judged it already.
 		if x.o.Now().Sub(part.Key.Minted()) > objstore.RecordWithin {
@@ -265,7 +268,9 @@ func (x *Exporter) end(ctx context.Context, c *claimed, failure string, cause er
 		n.EndedAt, n.ExpiresAt = now, now.Add(Lifetime)
 		n.State = coord.CompanyExportReady
 		if failure != "" {
-			n.State, n.Failure = coord.CompanyExportFailed, failure
+			// NOTHING CAN DOWNLOAD A FAILED EXPORT: its parts are the
+			// collector's at once, never held a week against the store.
+			n.State, n.Failure, n.Parts = coord.CompanyExportFailed, failure, nil
 		}
 	})
 	if err != nil {

@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 )
 
@@ -16,11 +18,12 @@ import (
 // default `nats` bucket does: its use is used beside what it stores.
 type reserved struct {
 	objstore.Backend
-	used, max int64
+	used *atomic.Int64
+	max  int64
 }
 
 func (r reserved) Usage(ctx context.Context) (objstore.Usage, error) {
-	n := r.used
+	n := r.used.Load()
 	err := r.List(ctx, func(i objstore.Info) error {
 		n += i.Size
 		return nil
@@ -28,16 +31,33 @@ func (r reserved) Usage(ctx context.Context) (objstore.Usage, error) {
 	return objstore.Usage{Bytes: n, MaxBytes: r.max}, err
 }
 
-// reservedStore is a store of the rig's clock holding a reservation,
-// used beside what it stores.
-func (r *rig) reservedStore(t *testing.T, used, reservation int64) *objstore.Store {
+// reservedStore is a store of the rig's clock holding a reservation, used
+// beside what it stores; the second answer moves what else uses it.
+func (r *rig) reservedStore(t *testing.T, used, reservation int64) (*objstore.Store, *atomic.Int64) {
 	t.Helper()
-	store, err := objstore.NewStoreAt(reserved{Backend: memobj.NewAt(r.clock.now), used: used, max: reservation},
+	other := &atomic.Int64{}
+	other.Store(used)
+	store, err := objstore.NewStoreAt(reserved{Backend: memobj.NewAt(r.clock.now), used: other, max: reservation},
 		r.clock.now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return store
+	return store, other
+}
+
+// archiveSize is how many bytes the rig's archive takes, built once on a
+// store of its own.
+func archiveSize(t *testing.T) int64 {
+	t.Helper()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	e := r.start(t, x)
+	x.Pass(t.Context())
+	built, _ := x.Find(t.Context(), e.ID)
+	if built.State != coord.CompanyExportReady {
+		t.Fatalf("premise: the measuring export is %+v", built)
+	}
+	return built.Size()
 }
 
 func (r *rig) start(t *testing.T, x *Exporter) coord.CompanyExport {
@@ -106,12 +126,7 @@ func TestAnAbandonedExportFailsAndIsForgotten(t *testing.T) {
 // fails too.
 func TestAnExportTakesAReservedStoreToFourFifthsAndNoFurther(t *testing.T) {
 	t.Parallel()
-	measured := newRig(t)
-	x := measured.node("node-a", "Acme")
-	e := measured.start(t, x)
-	x.Pass(t.Context())
-	built, _ := x.Find(t.Context(), e.ID)
-	size := built.Size()
+	size := archiveSize(t)
 	var reservation int64 = 1 << 20
 	line := int64(RoomShare * float64(reservation))
 	for _, c := range []struct {
@@ -123,7 +138,7 @@ func TestAnExportTakesAReservedStoreToFourFifthsAndNoFurther(t *testing.T) {
 		{"an archive a byte past it", line - size + 1, FailureNoRoom},
 	} {
 		r := newRig(t)
-		r.store = r.reservedStore(t, c.used, reservation)
+		r.store, _ = r.reservedStore(t, c.used, reservation)
 		x := r.node("node-a", "Acme")
 		e := r.start(t, x)
 		x.Pass(t.Context())
@@ -132,6 +147,47 @@ func TestAnExportTakesAReservedStoreToFourFifthsAndNoFurther(t *testing.T) {
 			t.Errorf("%s (%d bytes, %d used of %d) is %s %q; want failure %q", c.name, size, c.used, reservation,
 				got.State, got.Failure, c.failure)
 		}
+	}
+}
+
+// A FAILED EXPORT FREES ITS ROOM AT THE NEXT COLLECTION: it names no part, so
+// what it stored before it failed is the collector's at once, and the next
+// export has the room it took.
+//
+// Mutation: keep a failed export's parts on its record, and the collection
+// frees nothing and the next export fails no_room too.
+func TestAFailedExportFreesItsRoomAtTheNextCollection(t *testing.T) {
+	t.Parallel()
+	size := archiveSize(t)
+	r := newRig(t)
+	var reservation int64 = 1 << 20
+	line := int64(RoomShare * float64(reservation))
+	store, other := r.reservedStore(t, line-size+1, reservation)
+	r.store = store
+	x := r.node("node-a", "Acme")
+	x.partBytes = size/2 + 1 // its first part fits, its second crosses the line
+	failed := r.start(t, x)
+	x.Pass(t.Context())
+	if got, _ := x.Find(t.Context(), failed.ID); got.Failure != FailureNoRoom || len(got.Parts) != 0 {
+		t.Fatalf("an export a byte past the line is %+v; want failed no_room, naming no part", got)
+	}
+	collector, err := collect.New(collect.Options{Store: store, Now: r.clock.now,
+		References: collect.References{collect.Records(coord.CompanyExportClass, func(ctx context.Context) (
+			[]objstore.Key, error) {
+			return coord.CompanyExportParts(ctx, r.fleet)
+		})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.clock.advance(collect.PendingGrace + time.Second)
+	if report, err := collector.Collect(t.Context()); err != nil || report.Deleted != 1 {
+		t.Fatalf("the collection after the failure = %+v, %v; want the stored part collected", report, err)
+	}
+	other.Store(line - size) // room for exactly one archive, once the failed one's part is gone
+	next := r.start(t, x)
+	x.Pass(t.Context())
+	if got, _ := x.Find(t.Context(), next.ID); got.State != coord.CompanyExportReady {
+		t.Errorf("the export after the collection is %s %q; want ready", got.State, got.Failure)
 	}
 }
 
@@ -147,7 +203,7 @@ func TestEachPartIsChargedTheRoomTheOnesBeforeItLeft(t *testing.T) {
 		err   error
 	}{{550, 3, nil}, {551, 2, ErrNoRoom}} {
 		r := newRig(t)
-		store := r.reservedStore(t, c.used, 1000)
+		store, _ := r.reservedStore(t, c.used, 1000)
 		var parts []objstore.Object
 		err := putParts(t.Context(), store, bytes.NewReader(content), 100, 3, func(o objstore.Object) error {
 			parts = append(parts, o)
