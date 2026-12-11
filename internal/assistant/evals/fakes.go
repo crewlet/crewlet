@@ -203,10 +203,18 @@ func (m Models) Unready(ctx context.Context) error {
 }
 
 // Budget hands every turn one meter, or none.
-type Budget struct{ M toolloop.BudgetMeter }
+type Budget struct {
+	M toolloop.BudgetMeter
+	// Err is what every meter is refused with, nil for none: a held company
+	// ([assistant.Held]) or a hold not read yet.
+	Err error
+}
 
 // Meter implements [assistant.Budget].
 func (b Budget) Meter(context.Context, iam.Principal) (toolloop.BudgetMeter, error) {
+	if b.Err != nil {
+		return nil, b.Err
+	}
 	return b.M, nil
 }
 
@@ -298,3 +306,55 @@ func (Metrics) Observe(string, time.Duration, metrics.Attrs) {}
 
 // Set implements [assistant.Metrics].
 func (Metrics) Set(string, float64, metrics.Attrs) {}
+
+// Hold is a company's hold a suite sets and lifts ([assistant.Hold]).
+type Hold struct {
+	mu     sync.Mutex
+	reason string
+	err    error
+	lifted chan struct{}
+}
+
+// Set holds the company for reason; "" lifts the hold, closing what a waiting
+// resume waits on.
+func (h *Hold) Set(reason string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case reason != "" && h.lifted == nil:
+		h.lifted = make(chan struct{})
+	case reason == "" && h.lifted != nil:
+		close(h.lifted)
+		h.lifted = nil
+	}
+	h.reason = reason
+}
+
+// Unread makes the hold one this node has not read, answering err.
+func (h *Hold) Unread(err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.err = err
+}
+
+// Held implements [assistant.Hold].
+func (h *Hold) Held() (string, bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.err != nil {
+		return "", false, h.err
+	}
+	return h.reason, h.reason != "", nil
+}
+
+// Lifted implements [assistant.Hold].
+func (h *Hold) Lifted() <-chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.lifted == nil {
+		done := make(chan struct{})
+		close(done)
+		return done
+	}
+	return h.lifted
+}
