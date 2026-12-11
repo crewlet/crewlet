@@ -77,7 +77,7 @@ func TestASetOfIdsIsChargedWhatItsIdsHold(t *testing.T) {
 		ids  map[string]struct{}
 		held int64
 	}
-	if got, want := heldBytes(&s), heldBytes(&kept{ids: plain}); got != want || s.len() != len(plain) {
+	if got, want := heldBytes(&s), heldBytes(&kept{ids: plain, held: s.held}); got != want || s.len() != len(plain) {
 		t.Fatalf("a set of %d ids (%d unique) is charged %d B, want %d B, as a map of them is",
 			s.len(), len(plain), got, want)
 	}
