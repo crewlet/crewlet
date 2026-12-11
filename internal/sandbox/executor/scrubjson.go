@@ -107,10 +107,17 @@ func (t *textScrub) Write(p []byte) (int, error) {
 	return n, redactionRefusal(err, t.out.err)
 }
 
+// textClosed, where an in-package test sets it, is told of each text's
+// close: the one call that decides what its redaction still holds.
+var textClosed func()
+
 // Close writes the rest of the text. An error of the redaction's own is
 // [errRedaction], wrapping what it answered; one its writer gave is that
 // error, as it came ([textOut]).
 func (t *textScrub) Close() error {
+	if textClosed != nil {
+		textClosed()
+	}
 	if err := t.values.Close(); err != nil {
 		return redactionRefusal(err, t.out.err)
 	}
