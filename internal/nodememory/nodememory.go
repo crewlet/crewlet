@@ -45,3 +45,15 @@ type Memory struct {
 	Bytes int64
 	From  string
 }
+
+// The sources of a machine's own memory, as [Memory.From] names them where
+// no limit above the node's process is less.
+const (
+	FromMemTotal  = "/proc/meminfo"
+	FromHWMemsize = "sysctl hw.memsize"
+)
+
+// Machines is whether m is the machine's own memory, not a limit set above
+// the node's process (a cgroup's, so its container's): what a node short of
+// memory is given more of.
+func (m Memory) Machines() bool { return m.From == FromMemTotal || m.From == FromHWMemsize }

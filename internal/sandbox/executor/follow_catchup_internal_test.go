@@ -146,8 +146,10 @@ func TestAReadingBehindWhenItsJobEndsStillFinishes(t *testing.T) {
 func TestAReadingShowingTheErrorStreamIsBehindByTheUnreadTranscript(t *testing.T) {
 	t.Parallel()
 	f, b, p := steppedReading(t)
-	events := strings.Repeat(`{"type":"crewlet.noise"}`+"\n", 6000)
-	b.Put(f.harness.Output(p).Stdout, events)
+	// Past what one read's share takes in its few looks, a buffer of
+	// [lineChunkBytes] each.
+	events := strings.Repeat(`{"type":"crewlet.noise"}`+"\n", 60000)
+	b.Put(f.runner.harness.Output(p).Stdout, events)
 	b.Put(p.Err(), "starting the run\n")
 	first, err := f.Read(t.Context(), b)
 	if err != nil {

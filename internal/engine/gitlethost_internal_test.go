@@ -211,10 +211,11 @@ func TestANodeKeepsTheExecutorsPoolsBeforeGitlet(t *testing.T) {
 		boot := testBootstrap(t)
 		boot.Node.Roles = roles
 		work := gitWork(boot.Profile("node-a"), &boot)
-		// At the sets of stage buffers the node kept.
+		// At the sets of stage buffers and the readings' budget the node kept.
 		if sets := e.stageSets.Load(); sets != nil {
 			work.LiveAdvances = sets.n
 		}
+		work.ReadingBudget = e.readingsBudget.Load()
 		return n.gitCache.BackgroundBudget(), work.MemoryPools(memory) * 10 / 9
 	}
 	seats, seatsPools := sized(nil, memory)

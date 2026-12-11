@@ -154,10 +154,11 @@ func TestAHermesStreamReadsAsItsAnswerCallsAndSpend(t *testing.T) {
 
 // A HERMES RUN ENDS ON ITS ROUND CAP ONLY WHERE BOTH SAY SO: Hermes's own
 // sentence as it exited 1, which the script turns into the cap's line, and
-// the record's last turn holding the cap's tool rounds. Either alone keeps the
-// run's own cause.
+// the record's last turn holding the cap's tool rounds, an earlier turn's
+// not among them. Either alone keeps the run's own cause.
 //
-// Mutation: read the cap off either signal alone, and a row goes red.
+// Mutation: read the cap off either signal alone, or count an earlier turn's
+// rounds toward the last's, and a row goes red.
 func TestAHermesRunEndsOnItsRoundCapOnlyWhereBothSay(t *testing.T) {
 	t.Parallel()
 	capLine := `{"type":"` + hermesCappedEvent + `","rounds":2}`
@@ -171,6 +172,9 @@ func TestAHermesRunEndsOnItsRoundCapOnlyWhereBothSay(t *testing.T) {
 		{"no summary", hermesStream(t, "stream-capped.jsonl", "requests-capped.jsonl", capLine), true, ""},
 		{"no cap line", hermesStream(t, "stream-capped.jsonl", "requests-capped.jsonl"), false, "iteration limit"},
 		{"no rounds", hermesStream(t, "stream-capped.jsonl", "", capLine), false, "iteration limit"},
+		{"an earlier turn's rounds", hermesStream(t, "stream-capped.jsonl", "requests-capped.jsonl",
+			`{"type":"`+hermesRequestEvent+`","line":{"turn_id":"later","tool_calls":0}}`, capLine),
+			false, "iteration limit"},
 	} {
 		res := (Hermes{}).Parse(c.stream)
 		if res.RoundCapped != c.want || res.Success {

@@ -6,6 +6,8 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // A running executor's live output, read from the node that reads its box
@@ -31,14 +33,6 @@ func (e *Engine) armExecutorTails(ctx context.Context) error {
 		return nil
 	}
 	pending := sandbox.NewCoordStore(e.backends.Fleet)
-	// THE READINGS OUTLIVE THE REQUESTS THAT START THEM and end in
-	// stopExecutorTails: a read of a box is shared by everybody watching the
-	// run and runs under its own budget.
-	// ITS SETS OF STAGE BUFFERS, made with its memory lines after this
-	// ([Engine.keepLiveAdvances]), so resolved per reading.
-	e.sandboxFeeds = sandbox.NewLiveFeeds(context.WithoutCancel(ctx), sandbox.LiveFeedsOptions{
-		Manager: e.sandboxManager, Sets: e.liveStageSets,
-	})
 	var q sandboxTailQueue
 	if e.backends.Queue != nil {
 		q = e.backends.Queue
@@ -49,6 +43,60 @@ func (e *Engine) armExecutorTails(ctx context.Context) error {
 	}
 	e.executorTails, e.stopTailServe = reader, stop
 	return nil
+}
+
+// buildRunReadings builds this node's readings of the runs its boxes host
+// ([sandbox.LiveFeeds]) wherever a fleet record exists, as the reader is:
+// each run's live view and the checkpoint its collection goes on from, which
+// its waiter advances and its coordinator takes. THE READINGS OUTLIVE THE
+// REQUESTS AND POLLS THAT START THEM and end in stopExecutorTails: a read of a
+// box is shared by everybody watching the run and runs under its own budget.
+// ITS SETS OF STAGE BUFFERS are made with its memory lines after this
+// ([Engine.keepLiveAdvances]), so resolved per reading.
+func (e *Engine) buildRunReadings(ctx context.Context) {
+	if e.backends == nil || e.backends.Fleet == nil {
+		return
+	}
+	e.sandboxFeeds = sandbox.NewLiveFeeds(context.WithoutCancel(ctx), sandbox.LiveFeedsOptions{
+		Manager: e.sandboxManager, Sets: e.liveStageSets, Budget: e.readingBudget,
+		PollInterval: e.sandboxPollInterval, Meter: readingMeter{metrics: e.metrics},
+	})
+}
+
+// readingMeter records the readings the node's budget let go into its
+// recorder ([sandbox.ReadingMeter]); a nil recorder records nothing.
+type readingMeter struct {
+	metrics *metrics.Recorder
+}
+
+func (m readingMeter) ReadingDropped() { m.metrics.Add(metrics.ExecutorReadingsDropped, 1, nil) }
+
+// readingBudget is the most bytes the readings of its runs hold at once
+// (nodebudget.Lines.ReadingBudget); before its lines are sized, the floor
+// any node hosting boxes keeps (executor.ReadingsFloorBytes).
+func (e *Engine) readingBudget() int64 {
+	if b := e.readingsBudget.Load(); b > 0 {
+		return b
+	}
+	return executor.ReadingsFloorBytes()
+}
+
+// runReadings is the node's readings as its waiter keeps them, nil where it
+// keeps none.
+func (e *Engine) runReadings() sandbox.RunReadings {
+	if e.sandboxFeeds == nil {
+		return nil
+	}
+	return e.sandboxFeeds
+}
+
+// readingTaker is the node's readings as its collections take them, nil where
+// it keeps none.
+func (e *Engine) readingTaker() sandbox.ReadingTaker {
+	if e.sandboxFeeds == nil {
+		return nil
+	}
+	return e.sandboxFeeds
 }
 
 // sandboxTailQueue is the broker a node asks a peer and answers one through.
