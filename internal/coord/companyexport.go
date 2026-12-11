@@ -160,14 +160,16 @@ func (e CompanyExport) Validate() error {
 
 // validateState holds each state to the fields it carries: a building export
 // has not ended or been mailed, a ready one names its parts, a failed one
-// says why, and an ended one expires after it ended.
+// says why, and an ended one expires no sooner than it ended (a start past
+// the exports kept expires the oldest at once).
 func (e CompanyExport) validateState() error {
 	building := e.State == CompanyExportBuilding
 	switch {
 	case building && (!e.EndedAt.IsZero() || !e.ExpiresAt.IsZero() || e.Failure != "" || !e.MailedAt.IsZero()):
 		return errors.New("coord: a building company export has not ended, expired, failed or been mailed")
-	case !building && (e.EndedAt.IsZero() || !e.ExpiresAt.After(e.EndedAt) || e.Holder != ""):
-		return errors.New("coord: an ended company export has when it ended, expires after that, " +
+	case !building && (e.EndedAt.IsZero() || e.ExpiresAt.IsZero() || e.ExpiresAt.Before(e.EndedAt) ||
+		e.Holder != ""):
+		return errors.New("coord: an ended company export has when it ended, expires no sooner, " +
 			"and no holder")
 	case e.State == CompanyExportReady && (len(e.Parts) == 0 || e.Failure != ""):
 		return errors.New("coord: a ready company export names its parts and no failure")

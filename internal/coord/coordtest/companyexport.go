@@ -244,9 +244,14 @@ var companyExportCases = []fleetCase{{
 				e.Holder, e.HeldUntil = "node-a", exportAsked
 				return e
 			}(),
-			"an export expiring as it ended": func() coord.CompanyExport {
+			"an export expiring before it ended": func() coord.CompanyExport {
 				e := ready
-				e.ExpiresAt = e.EndedAt
+				e.ExpiresAt = e.EndedAt.Add(-time.Second)
+				return e
+			}(),
+			"an ended export that never expires": func() coord.CompanyExport {
+				e := ready
+				e.ExpiresAt = time.Time{}
 				return e
 			}(),
 			"a failure in words": failed(func(e *coord.CompanyExport) { e.Failure = "It ran out of room" }),
