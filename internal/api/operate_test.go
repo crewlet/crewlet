@@ -600,9 +600,8 @@ integrations:
 	w := newOperateWorld(t, opts)
 	w.people.page = iamdomain.PeoplePage{People: []iamdomain.PersonRow{{ID: "p-1",
 		Kind: iam.KindPerson, Stage: iam.StageActive, Login: "jane.doe", UpdatedAt: clock}}}
-	// AN EXPORT TO A PERSON WHOSE ADDRESS AND LINK NO ANSWER MAY CARRY.
-	w.people.byAddress = map[string]iamdomain.Sighting{"jane.founder@example.com": adminAda}
-	started, err := exports.Start(t.Context(), coord.CompanyExportByOperate, "jane.founder@example.com")
+	// AN EXPORT WHOSE LINK NO ANSWER MAY CARRY.
+	started, err := exports.Start(t.Context(), coord.CompanyExportByOperate, adminAda.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -623,7 +622,8 @@ integrations:
 		}
 		for _, secret := range []string{operateCredential, digestOf(operateCredential),
 			fixtureToken, literal, "jane.doe", "Jane Founder", "jane.founder@example.com",
-			"U0JANEFOUNDER", "ops-bot@example.com", "acme-example.atlassian.net", linkSecret} {
+			"U0JANEFOUNDER", "ops-bot@example.com", "acme-example.atlassian.net", linkSecret,
+			"ada@example.com"} {
 			if strings.Contains(got.body, secret) {
 				t.Errorf("GET %s carries %q: %s", route.path, secret, got.body)
 			}

@@ -95,13 +95,24 @@ func newExporter(t *testing.T, mails bool) (*companyexport.Exporter, *exportMail
 		Company: func() string { return "Acme" }, ExternalURL: "https://acme.example.com", Node: "node-a",
 		Now: clk.now, Sections: func() []companyexport.Section { return []companyexport.Section{oneSection{}} }}
 	if mails {
-		o.Mail = mail
+		o.Mail, o.Recipients = mail, heldAddresses{adminAda.ID: "ada@example.com"}
 	}
 	x, err := companyexport.New(o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return x, mail, clk
+}
+
+// heldAddresses is the address the directory holds for each person an
+// export's link may go to.
+type heldAddresses map[string]string
+
+func (h heldAddresses) ExportRecipient(_ context.Context, person string) (string, error) {
+	if a, ok := h[person]; ok {
+		return a, nil
+	}
+	return "", companyexport.ErrNotRecipient
 }
 
 // adminAda is the company's administrator whose address an export names.
@@ -199,6 +210,25 @@ func TestAnOperateExportGoesOnlyToAnActiveAdministrator(t *testing.T) {
 	}
 	if len(applied) != 1 || applied[0].Recipient != adminAda.ID {
 		t.Errorf("the start's audit = %+v; want one applied export naming %s", applied, adminAda.ID)
+	}
+}
+
+// THE LINK GOES TO THE ADDRESS THE DIRECTORY HOLDS, never the request's own
+// spelling: an address the directory matches (case, a +tag) names the
+// administrator, and the mail goes where the directory says they read.
+//
+// Mutation: mail the request's mail_to, and the link goes to the +tag.
+func TestTheLinkGoesToTheAddressTheDirectoryHolds(t *testing.T) {
+	t.Parallel()
+	w := newExportWorld(t, true)
+	asJSON := http.Header{"Authorization": {"Bearer " + operateCredential}, "Content-Type": {"application/json"}}
+	if got := w.send(t, http.MethodPost, "/operate/v1/exports", `{"mail_to":"Ada+exports@Example.com"}`,
+		asJSON); got.status != http.StatusAccepted {
+		t.Fatalf("a start naming the administrator's tagged address = %d %s", got.status, got.body)
+	}
+	w.exports.Pass(t.Context())
+	if len(w.mail.sent) != 1 || w.mail.sent[0].To != "ada@example.com" {
+		t.Errorf("mailed %+v; want the link at the address the directory holds", w.mail.sent)
 	}
 }
 

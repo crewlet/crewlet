@@ -4,7 +4,8 @@
 // what it holds and what it leaves out and why. Whatever runs the engine asks
 // for one through the operate grant, naming an active administrator (the API
 // checks it); the archive's link is mailed to them through the platform mail
-// hook, and opens nothing else.
+// hook, at the address the directory holds when it goes, and opens nothing
+// else. One no longer an active administrator then fails the export.
 //
 // # Where it lives
 //

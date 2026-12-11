@@ -62,7 +62,7 @@ func archiveSize(t *testing.T) int64 {
 
 func (r *rig) start(t *testing.T, x *Exporter) coord.CompanyExport {
 	t.Helper()
-	e, err := x.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	e, err := x.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestNoExportStartsWhileTheFleetCannotKeepItsParts(t *testing.T) {
 	r := newRig(t)
 	x := r.node("node-a", "Acme")
 	x.o.Ready = func(context.Context) (string, error) { return "a rolling upgrade is under way", nil }
-	if _, err := x.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com"); !errors.Is(err, ErrNotYet) {
+	if _, err := x.Start(t.Context(), coord.CompanyExportByOperate, ada); !errors.Is(err, ErrNotYet) {
 		t.Fatalf("a start while the fleet cannot keep parts = %v; want ErrNotYet", err)
 	}
 	if all, _ := r.fleet.ListCompanyExports(t.Context()); len(all) != 0 {

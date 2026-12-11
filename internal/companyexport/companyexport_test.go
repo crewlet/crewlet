@@ -86,8 +86,34 @@ func (m *mailer) queued(id uuid.UUID) int {
 	return n
 }
 
-// rig is one company's fleet: its records, store and keyring, which every
-// node built on it shares.
+// directory is the people an export's link may go to, by id, and their
+// addresses; a person missing is one who no longer may.
+type directory struct {
+	mu      sync.Mutex
+	address map[string]string
+}
+
+func (d *directory) ExportRecipient(_ context.Context, person string) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if a, ok := d.address[person]; ok {
+		return a, nil
+	}
+	return "", ErrNotRecipient
+}
+
+// demote takes person off the people an export's link may go to.
+func (d *directory) demote(person string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.address, person)
+}
+
+// ada is the administrator the rig's exports are mailed to.
+const ada = "0193a2c8-0000-7000-8000-00000000ada0"
+
+// rig is one company's fleet: its records, store, keyring and directory,
+// which every node built on it shares.
 type rig struct {
 	t      *testing.T
 	fleet  *memory.Fleet
@@ -95,6 +121,7 @@ type rig struct {
 	cipher secrets.Cipher
 	clock  *clock
 	mail   *mailer
+	people *directory
 	doc    *config.Company
 }
 
@@ -114,7 +141,8 @@ func newRig(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &rig{t: t, fleet: memory.NewFleet(), store: store, cipher: cipher, clock: clk, mail: &mailer{}, doc: doc}
+	return &rig{t: t, fleet: memory.NewFleet(), store: store, cipher: cipher, clock: clk, mail: &mailer{},
+		people: &directory{address: map[string]string{ada: "ada@example.com"}}, doc: doc}
 }
 
 // node is one node of the rig's company, named node, building archives.
@@ -128,7 +156,8 @@ func (r *rig) nodeAhead(node, company string, skew time.Duration) *Exporter {
 	r.t.Helper()
 	x, err := New(Options{Exports: r.fleet, Objects: r.store, Cipher: r.cipher,
 		Company: func() string { return company }, ExternalURL: "https://acme.example.com", Mail: r.mail,
-		Node: node, EngineVersion: "test", Now: func() time.Time { return r.clock.now().Add(skew) },
+		Recipients: r.people, Node: node, EngineVersion: "test",
+		Now: func() time.Time { return r.clock.now().Add(skew) },
 		Sections: func() []Section {
 			return []Section{DocumentSection(r.doc, r.clock.now()), AgentsSection(r.doc, r.clock.now())}
 		}})
@@ -204,7 +233,7 @@ func TestNoSecretIsInAnArchive(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	x := r.node("node-a", "Acme")
-	e, err := x.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	e, err := x.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,16 +275,16 @@ func TestOneExportBuildsAtATime(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	a, b := r.node("node-a", "Acme"), r.node("node-b", "Acme")
-	first, err := a.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	first, err := a.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if held, err := b.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com"); !errors.Is(err, ErrRunning) ||
+	if held, err := b.Start(t.Context(), coord.CompanyExportByOperate, ada); !errors.Is(err, ErrRunning) ||
 		held.ID != first.ID {
 		t.Fatalf("a second start while one builds = %v, %v; want ErrRunning naming the first", held.ID, err)
 	}
 	a.Pass(t.Context())
-	if _, err := b.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com"); err != nil {
+	if _, err := b.Start(t.Context(), coord.CompanyExportByOperate, ada); err != nil {
 		t.Errorf("a start after the first ended = %v", err)
 	}
 }
@@ -266,7 +295,7 @@ func TestAnExpiredLinkRefuses(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	x := r.node("node-a", "Acme")
-	e, err := x.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	e, err := x.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +319,7 @@ func TestALinkForAnotherCompanyRefuses(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	acme := r.node("node-a", "Acme")
-	e, err := acme.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	e, err := acme.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +358,7 @@ func TestABuildANodeLeftIsTakenUpOrFailsVisibly(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	a, b := r.node("node-a", "Acme"), r.node("node-b", "Acme")
-	e, err := a.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	e, err := a.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +378,7 @@ func TestABuildANodeLeftIsTakenUpOrFailsVisibly(t *testing.T) {
 		t.Fatalf("after the claim lapsed the export is %+v; want it built by the peer", got)
 	}
 
-	second, err := a.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	second, err := a.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,6 +544,32 @@ func TestAnExportEndedWithoutAHookIsMailedByAPeer(t *testing.T) {
 	if got, _ := b.Find(t.Context(), e.ID); got.MailedAt.IsZero() || r.mail.queued(e.ID) != 1 {
 		t.Errorf("after the peer's passes: mailed at %v, %d queued; want it queued once and marked",
 			got.MailedAt, r.mail.queued(e.ID))
+	}
+}
+
+// A LINK GOES ONLY TO AN ADMINISTRATOR STILL ACTIVE WHEN IT IS MAILED, at
+// the address the directory holds then: one demoted while the archive was
+// built fails the export as recipient_not_admin, and nothing is mailed.
+//
+// Mutation: mail the recipient without asking the directory again, and the
+// demoted administrator is sent the link.
+func TestALinkGoesOnlyToAnAdministratorStillActiveWhenMailed(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	kept := r.start(t, x)
+	x.Pass(t.Context())
+	if r.mail.queued(kept.ID) != 1 || r.mail.sent[0].To != "ada@example.com" {
+		t.Fatalf("mailed %+v; want the link at the address the directory holds", r.mail.sent)
+	}
+	demoted := r.start(t, x)
+	r.people.demote(ada)
+	x.Pass(t.Context())
+	got, _ := x.Find(t.Context(), demoted.ID)
+	if got.Failure != FailureRecipient || len(got.Parts) != 0 || r.mail.queued(demoted.ID) != 0 {
+		t.Errorf("an export whose recipient was demoted is %s %q with %d parts, mailed %d times; "+
+			"want failed %s, nothing mailed", got.State, got.Failure, len(got.Parts), r.mail.queued(demoted.ID),
+			FailureRecipient)
 	}
 }
 

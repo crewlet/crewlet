@@ -20,11 +20,13 @@ import (
 // so no proxy log holds the secret.
 const LinkRoute = "/dashboard#/export/"
 
-// sealed is what an export's record holds sealed: who is told and the link's
-// secret, so the link can be mailed or shown once the archive is ready.
+// sealed is what an export's record holds sealed: the person the link is
+// mailed to, by id (never an address, which the directory holds and the mail
+// reads when it goes), and the link's secret, so the link can be mailed or
+// shown once the archive is ready.
 type sealed struct {
-	MailTo string `json:"mail_to,omitempty"`
-	Secret string `json:"secret"`
+	Recipient string `json:"recipient,omitempty"`
+	Secret    string `json:"secret"`
 }
 
 // newSecret is a link's secret: 32 random bytes, URL-safe base64.

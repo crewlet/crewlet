@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/platformmail"
@@ -56,6 +58,9 @@ const (
 	FailureNoRoom = "no_room"
 	// FailureLost is a ready archive whose parts the store no longer holds.
 	FailureLost = "lost"
+	// FailureRecipient is a ready archive whose recipient was no longer an
+	// active administrator when its link was to be mailed.
+	FailureRecipient = "recipient_not_admin"
 )
 
 // BuildWithin bounds an export from its ask to its archive: a part's key may
@@ -80,6 +85,25 @@ type Mailer interface {
 	QueueExportReady(ctx context.Context, e platformmail.ExportReady) error
 }
 
+// Recipients says where an export's link goes when it is mailed: the address
+// the identity directory holds for person while they [MayReceive] it, or
+// [ErrNotRecipient] where they no longer may. Read as the link goes, never
+// at the start, since the mail may go hours later.
+type Recipients interface {
+	ExportRecipient(ctx context.Context, person string) (string, error)
+}
+
+// ErrNotRecipient is a person an export's link may not go to: unknown,
+// removed, not active, or holding no admin.
+var ErrNotRecipient = errors.New("companyexport: the person is not an active administrator")
+
+// MayReceive reports whether a principal of kind, stage and grants may be
+// sent an export's link: an active person who holds admin, since the archive
+// is the whole company's work.
+func MayReceive(kind iam.Kind, stage iam.Stage, grants []iam.Grant) bool {
+	return kind == iam.KindPerson && stage == iam.StageActive && slices.Contains(grants, iam.GrantAdmin)
+}
+
 // Options builds an [Exporter].
 type Options struct {
 	// Exports is the company's export records. Required.
@@ -94,9 +118,10 @@ type Options struct {
 	Company func() string
 	// ExternalURL is api.external_url, every link's base. Required.
 	ExternalURL string
-	// Mail queues a ready export's link to the person who asked; nil where
-	// the node runs no mail hook.
-	Mail Mailer
+	// Mail queues a ready export's link to its recipient, and Recipients
+	// says where that is; both nil where the node runs no mail hook.
+	Mail       Mailer
+	Recipients Recipients
 	// Node is this node's id, what its claims name.
 	Node string
 	// Sections is what an archive holds, read on this node; nil, or a func
@@ -141,6 +166,9 @@ func New(o Options) (*Exporter, error) {
 		return nil, errors.New("companyexport: an exporter needs its records, store, cipher, company " +
 			"and api.external_url")
 	}
+	if o.Mail != nil && o.Recipients == nil {
+		return nil, errors.New("companyexport: an exporter that mails needs its recipients")
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -149,9 +177,10 @@ func New(o Options) (*Exporter, error) {
 }
 
 // Start asks for an export by by ([coord.CompanyExportByOperate] or a
-// person's id), its link mailed to mailTo where that is set. A start while
+// person's id), its link mailed to the person recipient names, by id, where
+// that is set ([Recipients] says where, when it goes). A start while
 // one builds is [ErrRunning]; past [Kept] the oldest ended export expires.
-func (x *Exporter) Start(ctx context.Context, by, mailTo string) (coord.CompanyExport, error) {
+func (x *Exporter) Start(ctx context.Context, by, recipient string) (coord.CompanyExport, error) {
 	if x.o.Ready != nil {
 		why, err := x.o.Ready(ctx)
 		if err != nil {
@@ -173,7 +202,7 @@ func (x *Exporter) Start(ctx context.Context, by, mailTo string) (coord.CompanyE
 			}
 			seq = all[n-1].Seq + 1
 		}
-		e, err := x.record(seq, by, mailTo)
+		e, err := x.record(seq, by, recipient)
 		if err != nil {
 			return coord.CompanyExport{}, err
 		}
@@ -195,10 +224,10 @@ func (x *Exporter) Start(ctx context.Context, by, mailTo string) (coord.CompanyE
 }
 
 // record is a new export's record, its secret minted and sealed.
-func (x *Exporter) record(seq uint64, by, mailTo string) (coord.CompanyExport, error) {
+func (x *Exporter) record(seq uint64, by, recipient string) (coord.CompanyExport, error) {
 	id := uuid.Must(uuid.NewV7())
 	secret := newSecret()
-	token, err := seal(x.o.Cipher, id, sealed{MailTo: mailTo, Secret: secret})
+	token, err := seal(x.o.Cipher, id, sealed{Recipient: recipient, Secret: secret})
 	if err != nil {
 		return coord.CompanyExport{}, err
 	}

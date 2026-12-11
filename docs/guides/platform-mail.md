@@ -9,7 +9,7 @@ Platform mail is off unless the node's Tier A sets `platform_mail`. The decision
 | Gesture | Mailed | Template |
 | --- | --- | --- |
 | `POST /iam/invitations` (an administrator's invitation, or the first person's from a Tier A token) | Yes, to the invited address | `invitation` |
-| `POST /operate/v1/exports` (a company export, once its archive is ready) | Yes, to the address the request names, an active administrator's | `export_ready` |
+| `POST /operate/v1/exports` (a company export, once its archive is ready) | Yes, to the address the identity directory holds for the administrator the request names, read when it is sent | `export_ready` |
 | `POST /iam/people` (a created person's first password link) | No | none yet |
 | `POST /iam/people/{id}/password-reset` | No | none yet |
 

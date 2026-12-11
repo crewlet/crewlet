@@ -58,7 +58,7 @@ const (
 	// widest record, every part named, stays inside a small value.
 	MaxCompanyExportParts = 64
 	// MaxCompanyExportSealedBytes bounds the sealed recipient and secret:
-	// an address and a secret, sealed, are under half of it.
+	// a person's id and a secret, sealed, are under half of it.
 	MaxCompanyExportSealedBytes = 1 << 10
 )
 
@@ -75,8 +75,9 @@ type CompanyExport struct {
 	Failure string             `json:"failure,omitempty"`
 	// By is who asked: [CompanyExportByOperate], or a person's id.
 	By string `json:"by"`
-	// Sealed is the recipient's address and the link's secret, sealed
-	// under the fleet keyring.
+	// Sealed is the recipient (a person's id; their address is the
+	// identity directory's) and the link's secret, sealed under the fleet
+	// keyring.
 	Sealed string `json:"sealed"`
 	// Verifier is the lowercase hex SHA-256 a presented link is held to,
 	// so the secret itself is never compared from the record.
