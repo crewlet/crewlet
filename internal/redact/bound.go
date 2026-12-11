@@ -47,10 +47,10 @@ func longestMarker() int {
 // blocks' reach) and a step past it, and while it waits on claims the text
 // every claims stage holds past its resume. An edit stands for a marker,
 // fifteen bytes of input at least, at its 40 bytes; a value, six bytes, at 16,
-// as many again while trimmed; a claim, five bytes (`pwd:` and a break), at
-// 96; the early windows, [earlyWindows] at 32 in each of two lists and at 16
-// in the list of what was written at each; and the room for the edits the
-// claims stages hand on ([handedEdits]).
+// as many again while trimmed; a claim ([claimsBound]); the early windows,
+// [earlyWindows] at 32 in each of two lists and at 16 in the list of what was
+// written at each; and the room for the edits the claims stages hand on
+// ([handedEdits]).
 func streamBound() (text, entries int) {
 	table := len(rules())
 	readers := 1
@@ -64,10 +64,34 @@ func streamBound() (text, entries int) {
 	lag := (table - 1 + 1) * (stageStep + pieceBytes + longestMarker())
 	text = (table+tracking)*streamWindow() + keys + lag + pieceBytes
 	edit := editBytes()
-	entries = tracking*streamWindow()*edit/15 + 2*2*16*((stageReach+8)/6+1) + (keys+stageStep)*96/5 + 2*32*earlyWindows + 16*earlyWindows +
+	_, claims := claimsBound()
+	entries = tracking*streamWindow()*edit/15 + 2*2*16*((stageReach+8)/6+1) + claims + 2*32*earlyWindows + 16*earlyWindows +
 		edit*handedEdits()
 	return text, entries
 }
+
+// claimsMost is the most claims the keys' stage holds ([keyStage.admit]), and
+// claimsCap what it reads, which a test lowers.
+func claimsMost() int {
+	most, _ := claimsBound()
+	return most
+}
+
+var claimsCap = claimsMost()
+
+// claimsBound is the most claims the keys' stage holds, and the bytes
+// [streamBound] counts them at: one for every five bytes (`pwd:` and a break)
+// of what lies behind where it reads and a step past it, each at 96, where
+// its index holds a word in 56 and a token in 12 ([claimList]).
+func claimsBound() (most, bytes int) {
+	held := keysBytes + stageStep
+	return held / 5, held * 96 / 5
+}
+
+// indexSpan is how far the keys' stage lets go past its index's origin
+// before it moves it ([keyStage.rebase]): a GiB, so a place it holds lies
+// within that and the claims' lag of it, far inside int32.
+const indexSpan = 1 << 30
 
 // handedEdits is the most edits the claims stages keep room for, which they
 // share ([ruleStage.hand]): those in a piece and a marker of output, each a

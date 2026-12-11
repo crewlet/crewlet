@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -39,10 +40,11 @@ func TestAnAWSSeparatorsClaimRunsOnAcrossAWindowsEndInsideAnEscapedBreak(t *test
 			st.putString(text)
 			st.took(nil)
 			st.close()
-			if len(src.words) == 0 {
+			if src.words.n == 0 {
 				t.Errorf("unit %q, pad %d: the stage claimed no key", unit, pad)
 			}
-			for _, w := range src.words {
+			for _, cw := range slices.Concat(src.words.chunks...) {
+				w := [2]int{int(cw.w[0]), int(cw.w[1])}
 				if sep, ok := want[w[0]]; !ok || sep != w[1] {
 					t.Errorf("unit %q, pad %d: the stage claimed the key at %d to %d, the whole text to %d (%v)",
 						unit, pad, w[0], w[1], sep, ok)

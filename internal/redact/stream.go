@@ -103,10 +103,17 @@ func (e *decidedEarly) Unwrap() error { return ErrDecidedEarly }
 
 // ErrStageBound is what a [Stream] answers, from the call that met it and
 // every later one, once a stage was put more than its input's bound
-// ([feed.reserve]): the stages' own geometry broken, never a text's doing.
-// What the stream wrote is then not [Secrets] of the text, so the caller must
-// neither keep nor show any of it, as with [ErrDecidedEarly].
+// ([feed.reserve]), the stages' own geometry broken, or its keys' stage was
+// handed more claims than it holds ([errClaimsBound]). What the stream wrote
+// is then not [Secrets] of the text, so the caller must neither keep nor show
+// any of it, as with [ErrDecidedEarly].
 var ErrStageBound = errors.New("redact: a stage's input ran past its bound")
+
+// errClaimsBound is [ErrStageBound] where the keys' stage was handed more
+// claims than it holds ([claimsMost]): it stops as on a miss
+// ([keyStage.admit]), so what the stream wrote is the text redacted up to the
+// last window it decided, and nothing past it.
+var errClaimsBound = fmt.Errorf("%w: the keys' stage was handed more claims than it holds", ErrStageBound)
 
 // pastBound is [ErrStageBound] with the put that ran past it: what
 // [feed.reserve] panics with, and the one panic a stream's methods turn into
@@ -441,10 +448,11 @@ func (s *Stream) written() int64 {
 }
 
 // stopOnMiss stops the stream where its keys' stage found a window it decided
-// early read a claim otherwise than it came: it writes nothing more, lets its
-// stages go, and answers [ErrDecidedEarly] from then on. Running on would buy
-// nothing, since what it wrote is wrong already and nothing reads the text
-// again to correct it.
+// early read a claim otherwise than it came, or was handed more claims than
+// it holds: it writes nothing more, lets its stages go, and answers
+// [ErrDecidedEarly] or [errClaimsBound] from then on. Running on would buy
+// nothing, since what it wrote is wrong or incomplete already and nothing
+// reads the text again to correct it.
 func (s *Stream) stopOnMiss() {
 	if s.p != nil && s.p.keys != nil && s.p.keys.missed != nil {
 		if s.err == nil {
@@ -1102,13 +1110,17 @@ type claimSource struct {
 	// every claim it makes that begins before it is here, and each one's
 	// end is too, or lies at it or past it where it is -1.
 	frontier int
-	tokens   [][2]int
-	// words are each password's or AWS secret's key, its separator's end,
-	// and its value's start and end, -1 while to come, its seams, its
-	// second range and that range's seams ([aValue]). A start of
-	// -1 stays so: only a word that names no value is claimed without one,
-	// and the window reads it past its end, as none ([keyStage.claimsIn]).
-	words [][12]int
+	// tokens and words are the claims the keys' stage holds, as an index reads
+	// them ([claimList]), each place an int32 from the stage's origin
+	// ([keyStage.rebase]): less than [indexSpan] past it, as the stage lets claims
+	// go, and the claims' lag, far inside int32 ([keyStage.view]). words are each
+	// password's or AWS secret's key, its separator's end, and its value's start
+	// and end, still to come ([openAt]) while so, its seams, its second range and
+	// that range's seams ([aValue]). A start still to come stays so: only a word
+	// that names no value is claimed without one, and the window reads it past its
+	// end, as none ([claims.password]).
+	tokens held[claimSpan[int32]]
+	words  held[claimWord[int32]]
 	// runs are the stretches of a key's last run each word's value was read
 	// past, beside the word's key ([claims.keyRuns]): the window that reads
 	// where that key begins writes them as blocks ([keyStage.runsIn]).
@@ -1121,9 +1133,10 @@ type claimSource struct {
 
 // token claims t, a token's stretch, its end -1 while to come.
 func (c *claimSource) token(t [2]int) {
-	c.keys.handed(c, t[0], t[1], false, 0, false)
-	if t[1] < 0 || t[1] > c.keys.floor {
-		c.tokens = append(c.tokens, t)
+	k := c.keys
+	k.handed(c, t[0], t[1], false, 0, false)
+	if (t[1] < 0 || t[1] > k.floor) && k.admit() {
+		c.tokens.add(spanOf([2]int32{k.place(t[0]), k.place(t[1])}, c.tokens.last()))
 	}
 }
 
@@ -1148,38 +1161,144 @@ func (c *claimSource) valued(k [3]int, start int, seams [6]int, also [2]int, run
 	if w[1] < 0 || w[3] < 0 {
 		end = -1
 	}
-	c.keys.handed(c, w[0], end, true, w[3], len(runs) > 0)
-	if w[3] < 0 || max(w[3], w[8]) > c.keys.floor {
-		c.words = append(c.words, w)
+	keys := c.keys
+	keys.handed(c, w[0], end, true, w[3], len(runs) > 0)
+	if (w[3] < 0 || max(w[3], w[8]) > keys.floor) && keys.admit() {
+		var at [12]int32
+		for i, v := range w {
+			at[i] = keys.place(v)
+		}
+		c.words.add(wordOf(at, c.words.last()))
 	}
 	for _, r := range runs {
 		c.runs = append(c.runs, [3]int{w[0], r[0], r[1]})
 	}
 }
 
-// endToken sets the end of the token claimed last, claimed while open.
+// endToken sets the end of the token claimed last, claimed while open. A
+// stage that stopped holds none it claimed since ([keyStage.admit]).
 func (c *claimSource) endToken(end int) {
-	t := &c.tokens[len(c.tokens)-1]
-	t[1] = end
-	c.keys.ended(c, end)
+	k := c.keys
+	if k.missed != nil {
+		return
+	}
+	t, prev := c.tokens.lastTwo()
+	at := t.at
+	at[1] = k.place(end)
+	*t = spanOf(at, prev)
+	k.ended(c, end)
 }
 
 // endWord sets the ends of the word claimed last, claimed while open: its
 // separator's, where sep is not -1, and its value's.
 func (c *claimSource) endWord(sep, end int) {
-	w := &c.words[len(c.words)-1]
-	if sep >= 0 {
-		w[1] = sep
+	k := c.keys
+	if k.missed != nil {
+		return
 	}
-	w[3] = end
-	c.keys.ended(c, end)
+	w, prev := c.words.lastTwo()
+	at := w.w
+	if sep >= 0 {
+		at[1] = k.place(sep)
+	}
+	at[3] = k.place(end)
+	*w = wordOf(at, prev)
+	k.ended(c, end)
 }
 
-// prune lets go of the claims that end at or before lo.
-func (c *claimSource) prune(lo int) {
-	c.tokens = slices.DeleteFunc(c.tokens, func(t [2]int) bool { return t[1] >= 0 && t[1] <= lo })
-	c.words = slices.DeleteFunc(c.words, func(w [12]int) bool { return w[3] >= 0 && max(w[3], w[8]) <= lo })
-	c.runs = slices.DeleteFunc(c.runs, func(r [3]int) bool { return r[0] < lo })
+// release lets go of the claims that end at or before floor, the oldest
+// first while they do: one that ends so behind one held reads in no window,
+// as a window reads only the claims that end past where it begins
+// ([claims.holds]), and goes with those before it.
+func (c *claimSource) release(floor int) {
+	k := c.keys
+	f := floor - c.keys.origin
+	n := c.tokens.dead(func(t *claimSpan[int32]) bool { return t.at[1] != openAt && int(t.at[1]) <= f })
+	m := c.words.dead(func(w *claimWord[int32]) bool {
+		return w.w[3] != openAt && int(max(w.w[3], w.w[8])) <= f
+	})
+	c.tokens.drop(n)
+	c.words.drop(m)
+	k.holding -= n + m
+	c.runs = slices.DeleteFunc(c.runs, func(r [3]int) bool { return r[0] < floor })
+}
+
+// held is a source's claims of one kind a keys' stage holds, the oldest first,
+// in chunks it never moves ([keyStage.view]): a claim goes into the last, and a
+// full last is followed by one with room for as many as it holds in all, eight
+// at least, so it holds a few chunks however many claims; a chunk goes once all
+// in it are let go of. n is how many it holds, room how many its chunks take,
+// and off how many the first had let go of.
+type held[T any] struct {
+	chunks       [][]T
+	n, room, off int
+}
+
+// add holds v.
+func (h *held[T]) add(v T) {
+	last := len(h.chunks) - 1
+	if last < 0 || len(h.chunks[last]) == cap(h.chunks[last]) {
+		size := max(8, h.n)
+		h.chunks = append(h.chunks, make([]T, 0, size))
+		h.room += size
+		last++
+	}
+	h.chunks[last] = append(h.chunks[last], v)
+	h.n++
+}
+
+// last is the claim held last, or nil.
+func (h *held[T]) last() *T {
+	v, _ := h.lastTwo()
+	return v
+}
+
+// lastTwo is the claim held last and the one before it, each or nil.
+func (h *held[T]) lastTwo() (last, prev *T) {
+	for i := len(h.chunks) - 1; i >= 0 && prev == nil; i-- {
+		for j := len(h.chunks[i]) - 1; j >= 0 && prev == nil; j-- {
+			if last == nil {
+				last = &h.chunks[i][j]
+			} else {
+				prev = &h.chunks[i][j]
+			}
+		}
+	}
+	return last, prev
+}
+
+// dead is how many of the claims held first gone answers true for, up to
+// the first it answers false for.
+func (h *held[T]) dead(gone func(*T) bool) int {
+	n := 0
+	for _, c := range h.chunks {
+		for i := range c {
+			if !gone(&c[i]) {
+				return n
+			}
+			n++
+		}
+	}
+	return n
+}
+
+// drop lets go of the first n claims held, and of each chunk that held only
+// those.
+func (h *held[T]) drop(n int) {
+	h.n -= n
+	for n > 0 {
+		c := h.chunks[0]
+		if n < len(c) {
+			h.chunks[0], h.off = c[n:], h.off+n
+			return
+		}
+		n -= len(c)
+		h.room -= cap(c) + h.off
+		h.chunks[0], h.chunks, h.off = nil, h.chunks[1:], 0
+	}
+	if h.n == 0 {
+		h.chunks, h.room, h.off = nil, 0, 0
+	}
 }
 
 // stageMode is what a rule's stage does with what it decides.
@@ -2306,8 +2425,14 @@ type keyStage struct {
 	// the cut of the next block reads where it ends ([claims.opensAlike]).
 	forgot int
 	wrote  [2]int
-	// missed is the miss the stage found, after which it decides nothing.
-	missed *decidedEarly
+	// missed is what stopped the stage, after which it decides nothing: the
+	// miss it found ([decidedEarly]), or [errClaimsBound].
+	missed error
+	// origin is where the places its claims hold count from, and holding
+	// how many it holds. added counts the claims it took and touched each
+	// time it wrote one, taking it or moving its origin ([held],
+	// [keyStage.rebase]), which a test reads.
+	origin, holding, added, touched int
 	// observe is told what the stage and its claims do, where a test sets
 	// it; nil in every stream.
 	observe *keyObserver
@@ -2326,6 +2451,9 @@ type keyObserver struct {
 	changed func(c *claimSource, place int)
 	wrote   func(block [2]int)
 	decided func(lo, hi int)
+	// read is told the claims a window read, as they stand before it writes
+	// ([keyStage.view]), and where the window begins.
+	read func(c *claims[int32], lo int)
 }
 
 // A WINDOW DECIDED EARLY IS CHECKED BY THE CLAIMS THAT COME AFTER IT. The keys'
@@ -2335,7 +2463,7 @@ type keyObserver struct {
 // it lies is a LATE change, the only kind that can concern such a window. Its
 // answers depend on the claims over its footprint alone, so a late change that
 // meets it is a MISS and the stream is refused ([ErrDecidedEarly]). A claim
-// the window read open read as running past it ([keyStage.claimsIn]), so its
+// the window read open read as running past it ([keyStage.view]), so its
 // end set inside the window is checked over the stretch from that end to where
 // the window read it to ([keyStage.ended]). One that meets none decided what
 // the whole text does, by induction over the windows in order.
@@ -2382,7 +2510,7 @@ func (k *keyStage) handed(c *claimSource, a, end int, word bool, value int, runs
 
 // ended checks the end e set on a claim against each window decided early that
 // it ends inside, kept in k.early as its start, end hi and footprint. The
-// window read the claim open, as running to one past hi ([keyStage.claimsIn]),
+// window read the claim open, as running to one past hi ([keyStage.view]),
 // so it is a miss where [e, hi+1), the stretch the claim was read to cover and
 // does not, meets the footprint ([claims.asked]). One the claim ends past read
 // it as the whole text does. Not from where the claim begins: before e the
@@ -2558,7 +2686,7 @@ func (k *keyStage) step() bool {
 	}
 	text := k.in.window(lo, hi)
 	armour := bytes.Contains(text[k.read-lo:min(len(text), readTo-lo+len(keyArmour)+64)], keyArmourBytes)
-	var c *claims
+	var c *claims[int32]
 	early := false
 	foot, starts := [2]int{len(text) + 1, -1}, [2]int{len(text) + 1, -1}
 	runs := k.runsIn(k.read, readTo)
@@ -2573,7 +2701,7 @@ func (k *keyStage) step() bool {
 		// a copy of the window, made only where it reads an armour or
 		// writes a block.
 		str := string(text)
-		c = k.claimsIn(str, lo)
+		c = k.view(str, lo)
 		if early {
 			k.decide(earlyWrite{lo + len(text), k.out.n})
 			c.footprint, c.begins = &foot, &starts
@@ -2598,6 +2726,9 @@ func (k *keyStage) step() bool {
 			}
 		}
 		k.pending = mergeSpans(append(k.pending, runs...))
+		if o := k.observe; o != nil && o.read != nil {
+			o.read(c, lo)
+		}
 	}
 	k.read = readTo
 	k.write(text, lo, writeTo, c)
@@ -2621,8 +2752,8 @@ func (k *keyStage) step() bool {
 // and is never written: no code reads one now, but the check stays at the one
 // place such a span would be written, since it would slice the text backwards
 // and panic the stage and the goroutine the stream runs in.
-func (k *keyStage) readArmours(text string, lo, readTo int, c *claims, early bool) {
-	r := keyReading{open: -1, forward: k.forwardIn(lo)}
+func (k *keyStage) readArmours(text string, lo, readTo int, c *claims[int32], early bool) {
+	r := keyReading[int32]{open: -1, forward: k.forwardIn(lo)}
 	for _, e := range k.closed {
 		r.closed = append(r.closed, e-lo)
 	}
@@ -2682,48 +2813,97 @@ func (k *keyStage) forwardIn(lo int) [][2]int {
 	return out
 }
 
-// claimsIn is what the rules claim in the window text, which begins at lo:
-// every claim that reaches into it, placed in it, its end at most one past the
-// window's where it is still to come, and a value that begins past the window
-// beginning at its end, so that it reads as a value, not as none.
-func (k *keyStage) claimsIn(text string, lo int) *claims {
-	hi := lo + len(text)
-	clip := func(end int) int {
-		if end < 0 || end > hi {
-			return hi + 1 - lo
-		}
-		return end - lo
-	}
-	c := &claims{text: text, read: true}
+// view is the claims over the window text, which begins at lo, read in place
+// ([claimList]): each that reaches into the window, an end still to come or
+// past it one past the window's, and a value beginning past it beginning at
+// its end, so it reads as a value ([claims.password]). ONE INDEX, NOT A COPY
+// FOR EACH WINDOW, which costs a window every claim held: a source hands its
+// claims in the order they begin ([ruleStage.apply]), so a list keeps the
+// furthest any so far reaches and a window asks by binary search
+// ([claims.covers]); chunks never move ([held]); places are int32 from an
+// origin that follows the floor ([keyStage.rebase]); and past [claimsMost]
+// the stage stops ([errClaimsBound]), as a claim let go of shows its value.
+func (k *keyStage) view(text string, lo int) *claims[int32] {
+	c := &claims[int32]{text: text, read: true, base: k.origin - lo, upTo: len(text) + 1}
 	for _, s := range k.sources {
-		for _, t := range s.tokens {
-			if (t[1] < 0 || t[1] > lo) && t[0] <= hi {
-				c.tokens = append(c.tokens, [2]int{t[0] - lo, clip(t[1])})
+		// A chunk whose first claim begins past the window holds none it
+		// reads.
+		for _, ts := range s.tokens.chunks {
+			if len(ts) == 0 || c.past(c.at(ts[0].at[0])) {
+				break
 			}
+			c.lists = append(c.lists, claimList[int32]{tokens: ts})
 		}
-		for _, w := range s.words {
-			if (w[3] < 0 || w[3] > lo) && w[0] <= hi {
-				start := clip(w[2])
-				if w[2] > hi && w[3] != w[2] {
-					start = len(text)
-				}
-				var seams [6]int
-				for i, seam := range [6]int{w[4], w[5], w[6], w[9], w[10], w[11]} {
-					if seam > lo && seam <= hi {
-						seams[i] = seam - lo
-					}
-				}
-				var also [2]int
-				if w[8] > lo && w[7] <= hi {
-					also = [2]int{max(w[7]-lo, 0), clip(w[8])}
-				}
-				c.passwords = append(c.passwords, [12]int{w[0] - lo, clip(w[1]), start, clip(w[3]), seams[0], seams[1], seams[2], also[0], also[1], seams[3], seams[4], seams[5]})
+		for _, ws := range s.words.chunks {
+			if len(ws) == 0 || c.past(c.at(ws[0].w[0])) {
+				break
 			}
+			c.lists = append(c.lists, claimList[int32]{words: ws})
 		}
 	}
-	c.tokens = mergeSpans(c.tokens)
-	c.build()
 	return c
+}
+
+// admit reports whether the stage holds one more claim, and stops it,
+// answering [errClaimsBound], where it holds [claimsMost] already: a claim
+// let go of would leave what it covers to pass unredacted.
+func (k *keyStage) admit() bool {
+	switch {
+	case k.missed != nil:
+		return false
+	case k.holding >= claimsCap:
+		k.missed = errClaimsBound
+		return false
+	}
+	k.holding++
+	k.added++
+	k.touched++
+	return true
+}
+
+// place is p, a place in the text, as the stage's index holds it, from its
+// origin: [openAt] for -1, still to come, and [indexSpan] before the origin
+// at the furthest, which no window reads apart from further.
+func (k *keyStage) place(p int) int32 {
+	if p < 0 {
+		return openAt
+	}
+	return int32(max(p-k.origin, -indexSpan))
+}
+
+// rebase moves the index's origin to the floor once the stage has let go of
+// [indexSpan] past it, so that no place it holds leaves int32 however far the
+// text runs: once in that span, every claim it holds then counted touched.
+func (k *keyStage) rebase() {
+	d := k.floor - k.origin
+	if d < indexSpan {
+		return
+	}
+	shift := func(v int32) int32 {
+		if v == openAt || v == runsOn {
+			return v
+		}
+		return int32(max(int(v)-d, -indexSpan))
+	}
+	for _, s := range k.sources {
+		for _, ts := range s.tokens.chunks {
+			for i := range ts {
+				t := &ts[i]
+				t.at[0], t.at[1], t.most = shift(t.at[0]), shift(t.at[1]), shift(t.most)
+			}
+		}
+		for _, ws := range s.words.chunks {
+			for i := range ws {
+				w := &ws[i]
+				for j := range w.w {
+					w.w[j] = shift(w.w[j])
+				}
+				w.named, w.most = shift(w.named), shift(w.most)
+			}
+		}
+		k.touched += s.tokens.n + s.words.n
+	}
+	k.origin = k.floor
 }
 
 // opening is where the line the first block still to be written begins on can
@@ -2757,7 +2937,7 @@ func (k *keyStage) final(writeTo int) (int, int) {
 // password key's line as the whole text's are ([claims.apartIn]), beside c,
 // the claims over the window, and every block read so far, and each piece
 // replaced by [keyMarker], a piece of the text at a time ([pieceBytes]).
-func (k *keyStage) write(text []byte, lo, writeTo int, c *claims) {
+func (k *keyStage) write(text []byte, lo, writeTo int, c *claims[int32]) {
 	writeTo, whole := k.final(writeTo)
 	var cut [][2]int
 	if whole > 0 {
@@ -2825,11 +3005,12 @@ func (k *keyStage) write(text []byte, lo, writeTo int, c *claims) {
 	k.in.release(k.floor)
 	keepFrom := k.floor
 	for _, s := range k.sources {
-		s.prune(k.floor)
-		for _, w := range s.words {
-			keepFrom = min(keepFrom, w[0])
+		s.release(k.floor)
+		if s.words.n > 0 {
+			keepFrom = min(keepFrom, k.origin+int(s.words.chunks[0][0].w[0]))
 		}
 	}
+	k.rebase()
 	if len(k.forward) > 1 {
 		last := k.forward[len(k.forward)-1]
 		k.forward = slices.DeleteFunc(k.forward[:len(k.forward)-1], func(f [2]int) bool {
