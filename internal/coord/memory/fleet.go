@@ -288,7 +288,7 @@ func stamp[B coord.StoreBucket](f *Fleet) coord.Stored[B] { return coord.StoredO
 func (f *Fleet) StoreClock(_ context.Context, bucket coord.BucketClock) (time.Time, error) {
 	switch bucket {
 	case coord.PositionsClock, coord.MailboxesClock, coord.DeliveriesClock, coord.ClaimsClock,
-		coord.SpendsClock:
+		coord.SpendsClock, coord.ChatReadsClock:
 		return f.storedNow(), nil
 	}
 	return time.Time{}, fmt.Errorf("coord/memory: no bucket keeps the %q clock", bucket)
@@ -443,7 +443,7 @@ func (f *Fleet) ReleaseSpend(_ context.Context, key string) error {
 
 // claimOn takes key in claims at the twin's instant now unless a claim there
 // still holds: each stamped at its own instant and judged on the twin's one
-// clock, as the KV judges a record on its bucket's (ADR-0208). A LAPSED claim
+// clock, as the KV judges a record on its bucket's (ADR-0209). A LAPSED claim
 // is re-claimable, which is what makes a deliberate replay work: the record is
 // not a tombstone, it is a window.
 //
@@ -1423,11 +1423,11 @@ func (f *Fleet) AdvanceChatRead(_ context.Context, handle string,
 	return cloneChatRead(merged), nil
 }
 
-// SetChatReadAbsence stamps or clears a record's seat's absence from the
-// company, reporting whether the seat has a record; one without is left
-// without. The rule is [coord.ChatReadState.WithAbsence], shared with the
-// real backend.
-func (f *Fleet) SetChatReadAbsence(_ context.Context, handle string, since time.Time) (bool, error) {
+// SetChatReadAbsence marks or clears a record's seat's absence from the
+// company, stamped as the bucket takes it, reporting whether the seat has a
+// record; one without is left without. The rule is [coord.Absence.Marked],
+// shared with the real backend.
+func (f *Fleet) SetChatReadAbsence(_ context.Context, handle string, absent bool) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/memory: stamp a person's chat absence needs a handle")
 	}
@@ -1437,7 +1437,9 @@ func (f *Fleet) SetChatReadAbsence(_ context.Context, handle string, since time.
 	if !ok {
 		return false, nil
 	}
-	if next, changed := stored.WithAbsence(since); changed {
+	if mark, changed := stored.Absence.Marked(absent); changed {
+		next := stored
+		next.Absence = mark.Resolved(stamp[coord.InChatReads](f))
 		// The flush's hold, for the flush's reason.
 		if _, err := coord.EncodeChatRead(handle, next); err != nil {
 			return false, err
@@ -1450,16 +1452,16 @@ func (f *Fleet) SetChatReadAbsence(_ context.Context, handle string, since time.
 	return true, nil
 }
 
-// ForgetChatRead removes a person's record if it has been stamped absent at or
-// before absentBy, reporting whether it did.
-func (f *Fleet) ForgetChatRead(_ context.Context, handle string, absentBy time.Time) (bool, error) {
+// ForgetChatRead removes a person's record if it has been marked absent for
+// grace or more on the twin's clock, reporting whether it did.
+func (f *Fleet) ForgetChatRead(_ context.Context, handle string, grace time.Duration) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/memory: forget a person's chat state needs a handle")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	stored, ok := f.chatReads[handle]
-	if !ok || !stored.AbsentBy(absentBy) {
+	if !ok || !stored.Absence.StoodFor(coord.StoreNowOn[coord.InChatReads](f.storedNow()), grace) {
 		return false, nil
 	}
 	delete(f.chatReads, handle)
@@ -1468,13 +1470,13 @@ func (f *Fleet) ForgetChatRead(_ context.Context, handle string, absentBy time.T
 }
 
 // ChatReaders lists every seat holding read state, in handle order, each with
-// its absence stamp.
+// its absence mark.
 func (f *Fleet) ChatReaders(_ context.Context) ([]coord.ChatReader, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	readers := make([]coord.ChatReader, 0, len(f.chatReads))
 	for handle, stored := range f.chatReads {
-		readers = append(readers, coord.ChatReader{Handle: handle, AbsentSince: stored.AbsentSince})
+		readers = append(readers, coord.ChatReader{Handle: handle, Absence: stored.Absence})
 	}
 	slices.SortFunc(readers, func(a, b coord.ChatReader) int { return cmp.Compare(a.Handle, b.Handle) })
 	return readers, nil

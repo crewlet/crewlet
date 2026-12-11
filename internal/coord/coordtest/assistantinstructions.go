@@ -64,34 +64,43 @@ var instructionsCases = []fleetCase{
 		}
 	}},
 
-	{name: "instructions are forgotten only once their seat is absent long enough, keeping the stamp across saves", fn: func(h *fleetHarness) {
-		at := h.now().Add(-time.Hour)
+	{name: "instructions are forgotten only once marked for the grace on the register's clock, keeping the mark across saves", fn: func(h *fleetHarness) {
 		first, _, saveErr := h.f.SaveSeatInstructions(h.ctx, "pm", json.RawMessage(someInstructions), h.now(), 0)
 		if saveErr != nil {
 			h.t.Fatal(saveErr)
 		}
-		if gone, err := h.f.ForgetSeatInstructions(h.ctx, "pm", h.now()); err != nil || gone {
-			h.t.Fatalf("unstamped instructions forgotten (%v, %v)", gone, err)
+		// NEVER FOUND MISSING: not even no grace forgets them.
+		if gone, err := h.f.ForgetSeatInstructions(h.ctx, "pm", 0); err != nil || gone {
+			h.t.Fatalf("unmarked instructions forgotten (%v, %v)", gone, err)
 		}
-		if exists, err := h.f.SetSeatInstructionsAbsence(h.ctx, "pm", at); err != nil || !exists {
+		if exists, err := h.f.SetSeatInstructionsAbsence(h.ctx, "pm", true); err != nil || !exists {
 			h.t.Fatalf("SetSeatInstructionsAbsence = (%v, %v)", exists, err)
 		}
-		_, stamped, _, _ := h.f.SeatInstructions(h.ctx, "pm")
-		if stamped <= first {
-			h.t.Fatalf("the stamp left the revision at %d", stamped)
+		_, marked, _, _ := h.f.SeatInstructions(h.ctx, "pm")
+		if marked <= first {
+			h.t.Fatalf("the mark left the revision at %d", marked)
 		}
-		if _, ok, err := h.f.SaveSeatInstructions(h.ctx, "pm", json.RawMessage(`{}`), h.now(), stamped); err != nil || !ok {
-			h.t.Fatalf("a save at the stamped revision = (%v, %v)", ok, err)
+		listed, listErr := h.f.SeatInstructionsOwners(h.ctx)
+		if listErr != nil || len(listed) != 1 || !listed[0].Absence.Absent || listed[0].Absence.Since.IsZero() {
+			h.t.Fatalf("owners read %v (%v), want pm absent since the register's stamp", listed, listErr)
+		}
+		h.jump(time.Hour - time.Minute)
+		if _, ok, err := h.f.SaveSeatInstructions(h.ctx, "pm", json.RawMessage(`{}`), h.now(), marked); err != nil || !ok {
+			h.t.Fatalf("a save at the marked revision = (%v, %v)", ok, err)
 		}
 		owners, listErr := h.f.SeatInstructionsOwners(h.ctx)
-		if want := []coord.SeatInstructionsOwner{{Handle: "pm", AbsentSince: at}}; listErr != nil || !slices.Equal(owners, want) {
-			h.t.Fatalf("owners read %v (%v), want %v", owners, listErr, want)
+		if want := []coord.SeatInstructionsOwner{{Handle: "pm", Absence: listed[0].Absence}}; listErr != nil ||
+			!slices.EqualFunc(owners, want, func(a, b coord.SeatInstructionsOwner) bool {
+				return a.Handle == b.Handle && a.Absence.Absent == b.Absence.Absent && a.Absence.Since.Equal(b.Absence.Since)
+			}) {
+			h.t.Fatalf("owners read %v (%v), want %v carried across the save", owners, listErr, want)
 		}
-		if gone, err := h.f.ForgetSeatInstructions(h.ctx, "pm", at.Add(-time.Second)); err != nil || gone {
-			h.t.Fatalf("instructions absent since after the bound forgotten (%v, %v)", gone, err)
+		if gone, err := h.f.ForgetSeatInstructions(h.ctx, "pm", time.Hour); err != nil || gone {
+			h.t.Fatalf("instructions marked a minute short of the grace forgotten (%v, %v)", gone, err)
 		}
-		if gone, err := h.f.ForgetSeatInstructions(h.ctx, "pm", at); err != nil || !gone {
-			h.t.Fatalf("instructions absent since the bound kept (%v, %v)", gone, err)
+		h.jump(time.Minute)
+		if gone, err := h.f.ForgetSeatInstructions(h.ctx, "pm", time.Hour); err != nil || !gone {
+			h.t.Fatalf("instructions marked for the grace kept (%v, %v)", gone, err)
 		}
 		if _, _, found, _ := h.f.SeatInstructions(h.ctx, "pm"); found {
 			h.t.Fatal("forgotten instructions still read")

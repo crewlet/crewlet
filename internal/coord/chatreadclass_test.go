@@ -12,7 +12,8 @@ import (
 )
 
 // widestChatRead is the widest read record a writer can make
-// (coordtest.WidestChatReadDelta), merged as a flush is and stamped absent.
+// (coordtest.WidestChatReadDelta), merged as a flush is and marked absent at
+// its widest stamp.
 func widestChatRead(t *testing.T) coord.ChatReadState {
 	t.Helper()
 	delta := coordtest.WidestChatReadDelta(widestInstant)
@@ -20,7 +21,8 @@ func widestChatRead(t *testing.T) coord.ChatReadState {
 	if err != nil {
 		t.Fatalf("merge the widest flush: %v", err)
 	}
-	state, _ = state.WithAbsence(widestInstant)
+	state.Absence = coord.Absence[coord.InChatReads]{Absent: true,
+		Since: coord.StoredOn[coord.InChatReads](widestInstant)}
 	for _, c := range []struct {
 		what    string
 		n, most int
@@ -41,7 +43,7 @@ func widestChatRead(t *testing.T) coord.ChatReadState {
 }
 
 // THE WIDEST CHAT READ RECORD FITS ITS BOUND, as both backends store it
-// (coord.EncodeChatRead), and is the 137,953 bytes MaxChatReadBytes states:
+// (coord.EncodeChatRead), and is the 137,967 bytes MaxChatReadBytes states:
 // every id held to the UUID Chatlet mints, nothing in the record is unbounded.
 //
 // Mutation: lower MaxChatReadBytes to 128 << 10, or raise MaxReaderMarks to
@@ -53,7 +55,7 @@ func TestTheWidestChatReadRecordFitsItsBound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store the widest record: %v, want it within %d bytes", err, coord.MaxChatReadBytes)
 	}
-	const stated = 137953
+	const stated = 137967
 	if len(stored) != stated {
 		t.Errorf("the widest record is stored as %d bytes; MaxChatReadBytes's arithmetic states %d",
 			len(stored), stated)

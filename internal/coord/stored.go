@@ -10,7 +10,7 @@ import (
 // proposes the write (nats-server's commitSingleMsg), and every replica keeps.
 // So it is judged only against that same bucket's clock read now ([StoreNow]),
 // exact while one leader stamps and judges and off by two members' disagreement
-// across a failover, ADR-0201's premise (ADR-0208). The bucket is the type
+// across a failover, ADR-0201's premise (ADR-0209). The bucket is the type
 // parameter: a stamp of one bucket judged against another's clock, or a raw
 // time.Time, does not compile.
 
@@ -29,6 +29,7 @@ const (
 	DeliveriesClock BucketClock = "deliveries"
 	ClaimsClock     BucketClock = "claims"
 	SpendsClock     BucketClock = "spends"
+	ChatReadsClock  BucketClock = "chat_reads"
 )
 
 type (
@@ -43,6 +44,8 @@ type (
 	InClaims struct{}
 	// InSpends is the [SpendClaims] registry's clock.
 	InSpends struct{}
+	// InChatReads is the [ChatReads] bucket's clock.
+	InChatReads struct{}
 )
 
 func (InPositions) storeClock() BucketClock  { return PositionsClock }
@@ -50,6 +53,7 @@ func (InMailboxes) storeClock() BucketClock  { return MailboxesClock }
 func (InDeliveries) storeClock() BucketClock { return DeliveriesClock }
 func (InClaims) storeClock() BucketClock     { return ClaimsClock }
 func (InSpends) storeClock() BucketClock     { return SpendsClock }
+func (InChatReads) storeClock() BucketClock  { return ChatReadsClock }
 
 // StoreClocks reads a bucket's clock now: its stream leader's, on coord/kv.
 // Callers read it through [ReadStoreNow], which keeps the reading typed.

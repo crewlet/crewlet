@@ -28,7 +28,7 @@ func ChatReadKey(handle string) string { return DocumentKey(ChatReadClass, handl
 // [EncodeChatRead]). Its widest holds 256 room and 256 thread cursors at an
 // int64's 19 digits, 256 muted, 256 every-message and 256 starred rooms, 256
 // saved messages and 256 thread marks unfollowed, each id a 36-byte UUID and
-// each instant UTC to the nanosecond: 137,953 bytes
+// each instant UTC to the nanosecond, and marked absent: 137,967 bytes
 // (TestTheWidestChatReadRecordFitsItsBound), 9.5 KB under the bound. At the
 // slowest link pace its read waits 5.7 s beyond the read term; nothing reads
 // it on a boot or a probe.

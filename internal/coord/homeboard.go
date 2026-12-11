@@ -27,8 +27,8 @@ import (
 const MaxHomeBoardBytes = 512 << 10
 
 // MaxHomeBoardRecordBytes bounds one board's record as stored: the board, kept
-// in its own bytes, and 256 for its two instants and field names, which take
-// 104. A save decides on a read of it, which crosses a leaf's link at the
+// in its own bytes, and 256 for its two instants, its absence mark and their
+// field names, which take 118. A save decides on a read of it, which crosses a leaf's link at the
 // slowest pace in 20 s.
 const MaxHomeBoardRecordBytes = MaxHomeBoardBytes + 256
 
@@ -75,29 +75,17 @@ type HomeBoard struct {
 	// UpdatedAt is when it was last saved: diagnostic, nothing branches on it.
 	UpdatedAt time.Time `json:"updated_at,omitzero"`
 
-	// AbsentSince is when the reconcile first found the seat missing from the
-	// company, zero while the company has it ([ChatReadState.AbsentSince]).
-	AbsentSince time.Time `json:"absent_since,omitzero"`
+	// Absence is the reconcile's mark on the board, on the positions
+	// register's clock ([ChatReadState.Absence]).
+	Absence[InPositions]
 }
-
-// WithAbsence is the board with its absence stamp set to since, and whether
-// that changed anything: [ChatReadState.WithAbsence]'s rule.
-func (b HomeBoard) WithAbsence(since time.Time) (HomeBoard, bool) {
-	stamp, changed := stampAbsence(b.AbsentSince, since)
-	b.AbsentSince = stamp
-	return b, changed
-}
-
-// AbsentBy reports whether the board was stamped absent at or before cutoff:
-// the one condition under which [HomeBoards.ForgetHomeBoard] removes it.
-func (b HomeBoard) AbsentBy(cutoff time.Time) bool { return absentBy(b.AbsentSince, cutoff) }
 
 // HomeBoardOwner is one seat holding a board, as the reconcile lists them.
 type HomeBoardOwner struct {
 	Handle string
 
-	// AbsentSince is [HomeBoard.AbsentSince].
-	AbsentSince time.Time
+	// Absence is [HomeBoard.Absence], its stamp resolved.
+	Absence Absence[InPositions]
 }
 
 // HomeBoards is the company's per-person Home boards, one record per human
@@ -115,10 +103,10 @@ type HomeBoards interface {
 		revision uint64) (uint64, bool, error)
 
 	// SetHomeBoardAbsence is [ChatReads.SetChatReadAbsence] for a board.
-	SetHomeBoardAbsence(ctx context.Context, handle string, since time.Time) (bool, error)
+	SetHomeBoardAbsence(ctx context.Context, handle string, absent bool) (bool, error)
 
 	// ForgetHomeBoard is [ChatReads.ForgetChatRead] for a board.
-	ForgetHomeBoard(ctx context.Context, handle string, absentBy time.Time) (bool, error)
+	ForgetHomeBoard(ctx context.Context, handle string, grace time.Duration) (bool, error)
 
 	// HomeBoardOwners is every seat holding a board, by handle, with its
 	// absence stamp. It raises rather than answer short ([ChatReads.ChatReaders]).
@@ -144,22 +132,38 @@ func HomeBoardHandle(key string) (string, bool) {
 	return segments[1], true
 }
 
-// stampAbsence is the one rule for a personal record's absence stamp: a
-// non-zero since keeps an earlier stamp, since the grace runs from the FIRST
-// sweep that saw the seat missing, and the zero instant clears it.
-func stampAbsence(held, since time.Time) (time.Time, bool) {
-	switch {
-	case since.IsZero() && held.IsZero():
-		return held, false
-	case since.IsZero():
-		return time.Time{}, true
-	case !held.IsZero():
-		return held, false
-	}
-	return since.UTC(), true
+// Absence is a personal record's absence mark, set by the first reconcile
+// sweep that finds its seat missing from the company and cleared by one that
+// finds it back. Since is the stamp of the revision that set it, resolved on
+// read and carried by every write after, so the grace runs on the record's
+// bucket's clock and no sweeper's (ADR-0209).
+type Absence[B StoreBucket] struct {
+	Absent bool      `json:"absent,omitempty"`
+	Since  Stored[B] `json:"absent_since,omitzero"`
 }
 
-// absentBy reports whether a stamp was set at or before cutoff.
-func absentBy(stamp, cutoff time.Time) bool {
-	return !stamp.IsZero() && !stamp.After(cutoff)
+// Marked is the mark set or cleared, and whether that changed anything. A
+// mark already set keeps its stamp: the grace runs from the FIRST sweep that
+// saw the seat missing, and restamping would restart it every tick.
+func (a Absence[B]) Marked(absent bool) (Absence[B], bool) {
+	if absent == a.Absent {
+		return a, false
+	}
+	return Absence[B]{Absent: absent}, true
+}
+
+// Resolved is the mark as read from a revision stamped at: a mark that
+// revision set, which carries no stamp, takes the revision's.
+func (a Absence[B]) Resolved(at Stored[B]) Absence[B] {
+	if a.Absent && a.Since.IsZero() {
+		a.Since = at
+	}
+	return a
+}
+
+// StoodFor reports whether the seat has been missing for grace or more on its
+// bucket's clock now: the one condition under which a forget removes the
+// record.
+func (a Absence[B]) StoodFor(now StoreNow[B], grace time.Duration) bool {
+	return a.Absent && a.Since.StoodFor(now, grace)
 }

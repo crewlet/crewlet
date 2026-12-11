@@ -126,6 +126,12 @@ func openFleetVia(t testing.TB, client jetstream.JetStream, reach Reach, prefix 
 	if err != nil {
 		t.Fatalf("OpenFleet: %v", err)
 	}
+	return jumpable(store, prefix)
+}
+
+// jumpable hands store the clock jump every handle on its prefix shares
+// ([FleetStore.JumpStoreClock]).
+func jumpable(store *FleetStore, prefix string) *FleetStore {
 	jump, _ := storeJumps.LoadOrStore(prefix, new(atomic.Int64))
 	store.jumped = jump.(*atomic.Int64)
 	return store

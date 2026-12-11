@@ -93,7 +93,7 @@ func TestAChatReadPurgeBoundToAStaleRevisionDoesNotFire(t *testing.T) {
 
 // A SEAT FOUND BACK WHILE ITS RECORD WAS BEING FORGOTTEN KEEPS EVERY CURSOR.
 //
-// The whole forget, with a peer's sweep clearing the stamp (the seat is back)
+// The whole forget, with a peer's sweep clearing the mark (the seat is back)
 // after this call judged the record absent and before its purge. The memory
 // twin checks and removes under one mutex and cannot stage that, so without
 // this case a purge that dropped its revision bound passes every conformance
@@ -102,21 +102,24 @@ func TestAForgetOvertakenByAReturnKeepsTheRecord(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f, _ := chatReadFleet(t, "returner")
-	if _, err := f.SetChatReadAbsence(ctx, "returner", chatReadAt0); err != nil {
+	if _, err := f.SetChatReadAbsence(ctx, "returner", true); err != nil {
 		t.Fatalf("SetChatReadAbsence: %v", err)
 	}
 	overtaken := &returnedMidForget{KeyValue: f.chatReads, back: func(ctx context.Context) error {
-		_, err := f.SetChatReadAbsence(ctx, "returner", time.Time{})
+		_, err := f.SetChatReadAbsence(ctx, "returner", false)
 		return err
 	}}
 	f.chatReads = overtaken
 
-	removed, err := f.ForgetChatRead(ctx, "returner", chatReadAt0.Add(48*time.Hour))
+	// Two days on the bucket's clock: the forget judges the mark past a
+	// day's grace and reaches its purge.
+	f.JumpStoreClock(48 * time.Hour)
+	removed, err := f.ForgetChatRead(ctx, "returner", 24*time.Hour)
 	if err != nil {
 		t.Fatalf("ForgetChatRead: %v", err)
 	}
 	if removed {
-		t.Fatal("the forget removed a record whose stamp a peer cleared after it " +
+		t.Fatal("the forget removed a record whose mark a peer cleared after it " +
 			"was judged: a seat restored to the chart lost every cursor")
 	}
 	if overtaken.purges != 1 {
@@ -127,9 +130,9 @@ func TestAForgetOvertakenByAReturnKeepsTheRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ChatRead: %v", err)
 	}
-	if len(state.Cursors) != 2 || !state.AbsentSince.IsZero() {
-		t.Fatalf("the record reads cursors %v absent since %v, want both cursors "+
-			"and the stamp the return cleared", state.Cursors, state.AbsentSince)
+	if len(state.Cursors) != 2 || state.Absent {
+		t.Fatalf("the record reads cursors %v absence %+v, want both cursors "+
+			"and the mark the return cleared", state.Cursors, state.Absence)
 	}
 }
 
@@ -216,8 +219,8 @@ func TestAReadStateWriteWhoseAnswerWasLostMayHaveLanded(t *testing.T) {
 		t.Parallel()
 		f, _ := chatReadFleet(t, "leaver")
 		f.chatReads = &answerLost{KeyValue: f.chatReads}
-		if _, err := f.SetChatReadAbsence(t.Context(), "leaver", chatReadAt0); !errors.Is(err, coord.ErrWriteUnknown) {
-			t.Fatalf("an absence stamp whose answer was lost = %v, want ErrWriteUnknown", err)
+		if _, err := f.SetChatReadAbsence(t.Context(), "leaver", true); !errors.Is(err, coord.ErrWriteUnknown) {
+			t.Fatalf("an absence mark whose answer was lost = %v, want ErrWriteUnknown", err)
 		}
 	})
 
@@ -225,11 +228,12 @@ func TestAReadStateWriteWhoseAnswerWasLostMayHaveLanded(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
 		f, _ := chatReadFleet(t, "leaver")
-		if _, err := f.SetChatReadAbsence(ctx, "leaver", chatReadAt0); err != nil {
+		if _, err := f.SetChatReadAbsence(ctx, "leaver", true); err != nil {
 			t.Fatalf("SetChatReadAbsence: %v", err)
 		}
 		f.chatReads = &answerLost{KeyValue: f.chatReads}
-		if _, err := f.ForgetChatRead(ctx, "leaver", chatReadAt0); !errors.Is(err, coord.ErrWriteUnknown) {
+		f.JumpStoreClock(48 * time.Hour)
+		if _, err := f.ForgetChatRead(ctx, "leaver", 24*time.Hour); !errors.Is(err, coord.ErrWriteUnknown) {
 			t.Fatalf("a forget whose answer was lost = %v, want ErrWriteUnknown", err)
 		}
 	})

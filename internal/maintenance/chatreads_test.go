@@ -36,18 +36,21 @@ func (c *clock) set(at time.Time) {
 }
 
 // readState is a company's chat read state, a roster and a worker sweeping
-// only the reconcile, on a clock the test moves.
+// only the reconcile, the worker's clock and the bucket's each moved by the
+// test.
 type readState struct {
-	t      *testing.T
-	fleet  *coordmem.Fleet
-	roster *roster
-	clock  *clock
-	w      *maintenance.Worker
+	t        *testing.T
+	fleet    *coordmem.Fleet
+	roster   *roster
+	clock    *clock
+	registry *clock
+	w        *maintenance.Worker
 }
 
 func newReadState(t *testing.T, records maintenance.ChatReadRecords, fleet *coordmem.Fleet) *readState {
 	t.Helper()
-	rs := &readState{t: t, fleet: fleet, roster: &roster{}, clock: &clock{at: base}}
+	rs := &readState{t: t, fleet: fleet, roster: &roster{}, clock: &clock{at: base}, registry: &clock{at: base}}
+	fleet.Clock = rs.registry.now
 	if records == nil {
 		records = fleet
 	}
@@ -82,10 +85,18 @@ func (rs *readState) read(handle string) {
 	}
 }
 
-// tick sweeps at an instant, reporting how many records it forgot.
+// tick sweeps at an instant on the worker's and the bucket's clocks alike,
+// reporting how many records it forgot.
 func (rs *readState) tick(at time.Time) (int64, error) {
 	rs.t.Helper()
-	rs.clock.set(at)
+	return rs.tickOn(at, 0)
+}
+
+// tickOn sweeps with the bucket's clock at at and the worker's skew from it.
+func (rs *readState) tickOn(at time.Time, skew time.Duration) (int64, error) {
+	rs.t.Helper()
+	rs.registry.set(at)
+	rs.clock.set(at.Add(skew))
 	swept, err := rs.w.Tick(context.Background())
 	return swept["chat_read_state"], err
 }
@@ -103,7 +114,7 @@ func (rs *readState) absentSince(handle string) (time.Time, bool) {
 	rs.t.Helper()
 	for _, r := range rs.readers() {
 		if r.Handle == handle {
-			return r.AbsentSince, true
+			return r.Absence.Since.Shown(), true
 		}
 	}
 	return time.Time{}, false
@@ -154,6 +165,55 @@ func TestASeatThatLeftIsForgottenAGraceAfterItsAbsenceIsSeen(t *testing.T) {
 	}
 }
 
+// A WORKER AN HOUR AHEAD OF THE BUCKET FORGETS NOTHING EARLY (ADR-0209): the
+// mark is the bucket's stamp and the grace runs on its clock, so no duty
+// holder's clock moves a forget, and one an hour behind delays none.
+//
+// Mutation: judge the mark against the worker's tick instant, or stamp it
+// with that instant, and this is red.
+func TestAWorkerAnHourAheadJudgesEveryMarkOnTheBucketsClock(t *testing.T) {
+	t.Parallel()
+	rs := newReadState(t, nil, coordmem.NewFleet())
+	rs.read("former")
+	rs.roster.set("ceo")
+	if _, err := rs.tickOn(base, time.Hour); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	if since, _ := rs.absentSince("former"); !since.Equal(base) {
+		t.Fatalf("a worker an hour ahead stamped former absent since %v, want the bucket's %v", since, base)
+	}
+	if forgot, err := rs.tickOn(base.Add(readGrace-time.Minute), time.Hour); err != nil || forgot != 0 {
+		t.Fatalf("a worker an hour ahead, a minute inside the grace, swept (%d, %v), want nothing", forgot, err)
+	}
+	if forgot, err := rs.tickOn(base.Add(readGrace), -time.Hour); err != nil || forgot != 1 {
+		t.Fatalf("a worker an hour behind, at the grace, swept (%d, %v), want former forgotten", forgot, err)
+	}
+}
+
+// A MARK ONE WORKER STAMPED IS JUDGED BY ANOTHER ON THE BUCKET'S CLOCK ALONE
+// (ADR-0210): a worker an hour behind sees the seat gone, one an hour ahead
+// sweeps a minute inside the grace, their clocks twice the assumed skew apart,
+// and nothing is forgotten; at the grace it is.
+//
+// Mutation: stamp the mark or judge it on the worker's own clock, and this is
+// red.
+func TestAMarkStampedByOneWorkerIsJudgedByAnotherOnTheBucketsClock(t *testing.T) {
+	t.Parallel()
+	rs := newReadState(t, nil, coordmem.NewFleet())
+	rs.read("former")
+	rs.roster.set("ceo")
+	if forgot, err := rs.tickOn(base, -time.Hour); err != nil || forgot != 0 {
+		t.Fatalf("the sweep an hour behind that saw the seat gone = (%d, %v), want nothing forgotten", forgot, err)
+	}
+	if forgot, err := rs.tickOn(base.Add(readGrace-time.Minute), time.Hour); err != nil || forgot != 0 {
+		t.Fatalf("a worker an hour ahead, a minute inside a grace one an hour behind began, swept (%d, %v), "+
+			"want nothing", forgot, err)
+	}
+	if forgot, err := rs.tickOn(base.Add(readGrace), time.Hour); err != nil || forgot != 1 {
+		t.Fatalf("a worker an hour ahead, at the grace, swept (%d, %v), want former forgotten", forgot, err)
+	}
+}
+
 // A SEAT RESTORED TO THE CHART INSIDE THE GRACE KEEPS EVERY CURSOR, and a
 // removal after that starts a new grace rather than resuming the old one.
 func TestASeatBackInTheCompanyInsideTheGraceKeepsItsRecord(t *testing.T) {
@@ -199,7 +259,7 @@ func TestAnUnknownChartJudgesNobody(t *testing.T) {
 	rs := newReadState(t, nil, fleet)
 	rs.read("ceo")
 	rs.read("former")
-	if _, err := fleet.SetChatReadAbsence(context.Background(), "former", base); err != nil {
+	if _, err := fleet.SetChatReadAbsence(context.Background(), "former", true); err != nil {
 		t.Fatalf("SetChatReadAbsence: %v", err)
 	}
 	long := base.Add(10 * readGrace)
@@ -212,9 +272,10 @@ func TestAnUnknownChartJudgesNobody(t *testing.T) {
 	if forgot, err := rs.tick(long); err != nil || forgot != 0 {
 		t.Fatalf("a company with no activation swept (%d, %v), want nothing and no fault", forgot, err)
 	}
-	want := []coord.ChatReader{{Handle: "ceo"}, {Handle: "former", AbsentSince: base}}
-	if got := rs.readers(); !slices.Equal(got, want) {
-		t.Fatalf("readers after sweeps of an unknown chart = %v, want them untouched, %v", got, want)
+	if got := rs.readers(); len(got) != 2 || got[0].Absence.Absent ||
+		!got[1].Absence.Absent || !got[1].Absence.Since.Equal(coord.StoredOn[coord.InChatReads](base)) {
+		t.Fatalf("readers after sweeps of an unknown chart = %v, want ceo present and former "+
+			"absent since %v, untouched", got, base)
 	}
 }
 
@@ -244,7 +305,7 @@ func TestAForgetAPeerOvertookIsNeitherCountedNorAFailure(t *testing.T) {
 	fleet := coordmem.NewFleet()
 	rs := newReadState(t, overtaken{fleet}, fleet)
 	rs.read("former")
-	if _, err := fleet.SetChatReadAbsence(context.Background(), "former", base); err != nil {
+	if _, err := fleet.SetChatReadAbsence(context.Background(), "former", true); err != nil {
 		t.Fatalf("SetChatReadAbsence: %v", err)
 	}
 	rs.roster.set("ceo")
@@ -257,19 +318,20 @@ func TestAForgetAPeerOvertookIsNeitherCountedNorAFailure(t *testing.T) {
 }
 
 // overtaken is the store with a peer's sweep landing just before every forget:
-// it finds the seat back and clears its stamp.
+// it finds the seat back and clears its mark.
 type overtaken struct{ *coordmem.Fleet }
 
-func (o overtaken) ForgetChatRead(ctx context.Context, handle string, absentBy time.Time) (bool, error) {
-	if _, err := o.Fleet.SetChatReadAbsence(ctx, handle, time.Time{}); err != nil {
+func (o overtaken) ForgetChatRead(ctx context.Context, handle string, grace time.Duration) (bool, error) {
+	if _, err := o.Fleet.SetChatReadAbsence(ctx, handle, false); err != nil {
 		return false, err
 	}
-	return o.Fleet.ForgetChatRead(ctx, handle, absentBy)
+	return o.Fleet.ForgetChatRead(ctx, handle, grace)
 }
 
-// THE JOB IS ONE FLEET JOB AT ITS GRACE, and a node missing either half
-// contributes nothing rather than a job that fails every tick.
-func TestTheChatReadJobIsOneFleetJobAtItsGrace(t *testing.T) {
+// THE JOB IS ONE FLEET JOB CARRYING ITS OWN HORIZON, since the store judges
+// the grace on the bucket's clock, and a node missing either half contributes
+// nothing rather than a job that fails every tick.
+func TestTheChatReadJobIsOneFleetJobCarryingItsGrace(t *testing.T) {
 	t.Parallel()
 	fleet := coordmem.NewFleet()
 	if jobs := maintenance.ChatReadJobs(nil, (&roster{}).humanSeats); len(jobs) != 0 {
@@ -283,11 +345,9 @@ func TestTheChatReadJobIsOneFleetJobAtItsGrace(t *testing.T) {
 		t.Fatalf("built %d jobs, want one", len(jobs))
 	}
 	j := jobs[0]
-	if j.Name != "chat_read_state" || j.Scope != maintenance.Fleet || j.Horizon == nil {
-		t.Fatalf("job = %q %q, want chat_read_state under the fleet duty, with a horizon", j.Name, j.Scope)
-	}
-	if got := j.Horizon(); got != readGrace {
-		t.Fatalf("the job's horizon is %v, want the grace, %v", got, readGrace)
+	if j.Name != "chat_read_state" || j.Scope != maintenance.Fleet || j.Horizon != nil {
+		t.Fatalf("job = %q %q, want chat_read_state under the fleet duty, carrying its own horizon",
+			j.Name, j.Scope)
 	}
 	// ONE ANSWER FOR THE UNDO WINDOW: a seat restored inside it gets its
 	// mailbox AND its rooms back, never one without the other.

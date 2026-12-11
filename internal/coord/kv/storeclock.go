@@ -37,6 +37,8 @@ func (f *FleetStore) clockedBucket(bucket coord.BucketClock) (jetstream.KeyValue
 		return f.claims, nil
 	case coord.SpendsClock:
 		return f.spends, nil
+	case coord.ChatReadsClock:
+		return f.chatReads, nil
 	}
 	return nil, fmt.Errorf("coord/kv: no bucket keeps the %q clock", bucket)
 }

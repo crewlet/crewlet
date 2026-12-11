@@ -36,7 +36,8 @@ func TestAPersonsReadStateCarriesNothingOfTheReconcile(t *testing.T) {
 	stamped := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	reads := chatReads{store: heldReads{state: coord.ChatReadState{
 		Cursors: map[string]int64{"c1": 7}, Muted: []string{"c2"},
-		Revision: 4, AbsentSince: stamped,
+		Revision: 4, Absence: coord.Absence[coord.InChatReads]{Absent: true,
+			Since: coord.StoredOn[coord.InChatReads](stamped)},
 	}}}
 	read, err := reads.ReadState(t.Context(), "jane-founder")
 	if err != nil {
@@ -50,8 +51,8 @@ func TestAPersonsReadStateCarriesNothingOfTheReconcile(t *testing.T) {
 	for name, state := range map[string]coord.ChatReadState{
 		"the listing's read": read, "the flush's answer": flushed,
 	} {
-		if !state.AbsentSince.IsZero() {
-			t.Errorf("%s carries the reconcile's absence stamp %s", name, state.AbsentSince)
+		if state.Absent || !state.Since.IsZero() {
+			t.Errorf("%s carries the reconcile's absence mark %+v", name, state.Absence)
 		}
 		if state.Cursors["c1"] != 7 || len(state.Muted) != 1 || state.Revision != 4 {
 			t.Errorf("%s lost the person's own state: %+v", name, state)

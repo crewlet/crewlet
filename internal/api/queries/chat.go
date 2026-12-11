@@ -334,7 +334,7 @@ func (s Sources) chatChannels(ctx context.Context, p Params) (any, error) {
 		ReadState: measured, DefaultPrivate: s.chatDefaultPrivate(),
 	}
 	if measured {
-		state.AbsentSince = time.Time{}
+		state.Absence = coord.Absence[coord.InChatReads]{}
 		out.Read = &coord.PersonChatRead{Handle: who, ChatReadState: state}
 	}
 	return out, nil
