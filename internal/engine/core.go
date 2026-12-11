@@ -357,6 +357,8 @@ func (c *core) openIAM(e *Engine, sl *stateLog, nodeID string) error {
 		// The limit whatever runs the engine set through its operate grant,
 		// read from the fleet's record at each invitation or create.
 		PeopleLimit: e.peopleLimit,
+		// Every link, invitation and token expiry it mints or judges.
+		Fleet: e.FleetTime(),
 	})
 	if err != nil {
 		return fmt.Errorf("engine: iam writer: %w", err)

@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -119,18 +118,18 @@ type SweepReport struct {
 }
 
 // PlanSweep resolves one tick's horizons against this node's rows, its
-// expiry bound on fleet, the engine's FleetTime().
+// expiry bound on the writer's [Writer.Fleet].
 //
 // ONE READ TRANSACTION, so the positions, the instant and the due set describe
 // one state rather than three.
-func (w *Writer) PlanSweep(ctx context.Context, horizons Horizons, fleet fleettime.Clock) (SweepPlan, error) {
+func (w *Writer) PlanSweep(ctx context.Context, horizons Horizons) (SweepPlan, error) {
 	if err := horizons.validate(); err != nil {
 		return SweepPlan{}, err
 	}
 	// THE CLOCK, READ ONCE, at the estate's millisecond resolution, so the
 	// comparison rounds as the record reads.
 	now := w.Now().UTC().Truncate(time.Millisecond)
-	passed := fleet.DeadlinesPassedBy().UTC().Truncate(time.Millisecond)
+	passed := w.Fleet.DeadlinesPassedBy().UTC().Truncate(time.Millisecond)
 	plan := SweepPlan{At: now, Expired: passed.Add(-SessionRowGrace)}
 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -289,11 +288,11 @@ func bucketDue(ctx context.Context, tx *sql.Tx, b Bucket, changes, sessions uint
 // kept is the deployment's decision, as Tier A's `api.audit` is. EVERY BUCKET
 // IS ATTEMPTED even when one fails: they are independent, and one unreachable
 // round must not stop the other sixty-three.
-func (w *Writer) Sweep(ctx context.Context, horizons Horizons, fleet fleettime.Clock) (SweepReport, error) {
+func (w *Writer) Sweep(ctx context.Context, horizons Horizons) (SweepReport, error) {
 	if err := w.mayOperate(OpSweep); err != nil {
 		return SweepReport{}, err
 	}
-	plan, err := w.PlanSweep(ctx, horizons, fleet)
+	plan, err := w.PlanSweep(ctx, horizons)
 	if err != nil {
 		return SweepReport{}, err
 	}

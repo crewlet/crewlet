@@ -63,6 +63,8 @@
 //     so a record or a wire body keeps its bytes across the retype.
 //   - Started.Age: the least time since a start, a duration read at the
 //     earliest edge, for a record or a window its holder keeps.
+//   - Deadline.Until: the least time left before a deadline, read at the
+//     earliest edge, for a local timer or a context that must not end first.
 //   - Clock.DeadlinesPassedBy and Clock.LapsesPassedBy: a query's bound for a
 //     column of one polarity, which a store compares where Passed cannot run.
 //     Each is the edge its type's Passed judges at, so a row is selected
@@ -70,10 +72,11 @@
 //
 // # What is deliberately absent
 //
-// No Sub or Add, and no Before or After but on a start: two stamps compare
-// only through a method naming both types ([Deadline.Sooner],
-// [Started.Deadline], [Started.After], [Started.Before]), which reads no
-// clock, and a stamp judges only against a [Clock]. A raw time.Time edge is
-// not exported either: a caller that needs one is a judge this package does
-// not yet name, and gets a method here rather than an escape.
+// No Sub or Add, and no Before or After but on a start or between two
+// deadlines: two stamps compare only through a method naming both types
+// ([Deadline.Sooner], [Deadline.After], [Started.Deadline], [Started.After],
+// [Started.Before]), which reads no clock, and a stamp judges only against a
+// [Clock]. A raw time.Time edge is not exported either: a caller that needs
+// one is a judge this package does not yet name, and gets a method here
+// rather than an escape.
 package fleettime

@@ -120,8 +120,8 @@ func TestAStartAnotherNodeStampedIsNeverAheadEarly(t *testing.T) {
 }
 
 // TWO STAMPS ORDER BY THEMSELVES, with no clock: a later start is After an
-// earlier, neither is After itself, and a start is Before a deadline after it
-// and not one at it.
+// earlier, neither is After itself, a start is Before a deadline after it and
+// not one at it, and a later deadline is After an earlier.
 func TestStampsOrderByThemselves(t *testing.T) {
 	t.Parallel()
 	at := func(d time.Duration) fleettime.Clock {
@@ -135,6 +135,35 @@ func TestStampsOrderByThemselves(t *testing.T) {
 	if !early.Before(early.Deadline(time.Nanosecond)) || early.Before(early.Deadline(0)) ||
 		early.Before(early.Deadline(-time.Second)) {
 		t.Error("Before does not hold a start strictly earlier than a deadline")
+	}
+	soon, later := at(0).DeadlineIn(time.Minute), at(0).DeadlineIn(time.Hour)
+	if !later.After(soon) || soon.After(later) || soon.After(soon) {
+		t.Errorf("Deadline.After: later>soon %v, soon>later %v, soon>soon %v; want true, false, false",
+			later.After(soon), soon.After(later), soon.After(soon))
+	}
+}
+
+// THE TIME LEFT BEFORE A DEADLINE ANOTHER NODE STAMPED NEVER ENDS IT EARLY: a
+// timer set for it at any true instant fires no sooner than the window's end,
+// and at most the two measures' bounds after it; zero once it has passed.
+func TestTheTimeLeftBeforeADeadlineNeverEndsItEarly(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		dl := p.stamp.at(t0).DeadlineIn(window)
+		late := 2 * (p.stamp.within + p.judge.within)
+		for _, set := range []time.Duration{0, window / 2, window - time.Nanosecond} {
+			left := dl.Until(p.judge.at(t0.Add(set)))
+			if fires := set + left; fires < window || fires > window+late {
+				t.Errorf("%+v stamped, %+v judged at %s: a timer of %s fires at %s, want within [%s, %s]",
+					p.stamp, p.judge, set, left, fires, window, window+late)
+			}
+		}
+		if left := dl.Until(p.judge.at(t0.Add(window + late))); left != 0 {
+			t.Errorf("%+v stamped, %+v judged: %s left once it surely passed", p.stamp, p.judge, left)
+		}
+	}
+	if left := (fleettime.Deadline{}).Until(fleettime.New(func() time.Time { return t0 }, nil)); left != 0 {
+		t.Errorf("the zero Deadline has %s left, want none", left)
 	}
 }
 

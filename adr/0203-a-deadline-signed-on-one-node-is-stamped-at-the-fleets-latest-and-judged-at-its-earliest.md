@@ -32,6 +32,13 @@
   - `internal/api/setupapi.TestASpentStateStaysUsedWhileAnyNodeStillOpensIt`
   - `internal/api/setupapi.TestAStatesClockCountsNoMeasureErringPastItsCap`
   - `internal/api/authapi.TestAFlightAnotherNodeBeganIsNeverLostEarly`
+  - `internal/fleettime.TestTheTimeLeftBeforeADeadlineNeverEndsItEarly`
+  - `internal/iam/credential.TestATokenAnotherNodeMintedIsNeverRefusedAsExpiredEarly`
+  - `internal/iamdomain.TestAResetLinkAnotherNodeIssuedNeverClosesEarly`
+  - `internal/iamdomain.TestAFirstPasswordLinkAnotherNodeMintedNeverClosesEarly`
+  - `internal/iamdomain.TestAnInvitationAnotherNodeIssuedNeverLapsesEarly`
+  - `internal/api/auth.TestAGrantNeverEndsBeforeTheSessionItWasCutFrom`
+  - `internal/api/stream.TestASocketsTimerNeverFiresBeforeTheFleetIsSurelyPastItsEnd`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -60,7 +67,11 @@ its type's `Passed` judges at (`Clock.DeadlinesPassedBy`,
 `Clock.LapsesPassedBy`).
 
 It covers a person's session (idle and absolute deadlines, and its row's
-standing: a session's name, a named sign-out, the sessions listing), an artifact's
+standing: a session's name, a named sign-out, the sessions listing; and the
+timer that ends a held connection at its end, armed for the time left at the
+earliest), an assistant grant cut to its session's ends, a machine token's
+expiry, a password reset link and a first password link, an invitation (its
+row and every SQL read of the open ones, bounded by `DeadlinesPassedBy`), an artifact's
 ticket and preview, an MCP server's OAuth sign-in (the state and the
 coordination record), a seat's Slack install link (the state, and its nonce's
 claims, held for `coord.MaxClaimTTL` with each side's bound capped at a

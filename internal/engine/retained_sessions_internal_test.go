@@ -144,7 +144,7 @@ func TestAMachineTokenIsVouchedForOnlyWhereNothingRetainedCoversItsOwner(t *test
 		if _, err := e.core.Load().iamWriter.MintToken(ctx, iamdomain.TokenMint{
 			PersonID: id, ID: tokens[i],
 			Verifier:  credential.TokenVerifier(tokens[i], secret),
-			ExpiresAt: time.Now().Add(credential.DefaultTokenLifetime),
+			ExpiresAt: e.FleetTime().DeadlineIn(credential.DefaultTokenLifetime),
 			OpID:      statelog.NewOpID(time.Now(), "mint"),
 			Reason:    "a pipeline's token",
 		}); err != nil {

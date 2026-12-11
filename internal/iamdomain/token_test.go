@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -29,7 +30,7 @@ func tokenOwner(t *testing.T, rig *writeRig, login string) string {
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Jane Doe", Email: login + "@example.com", Login: login,
 		Seat:          rig.vacantSeat(strings.ReplaceAll(login, ".", "-")),
-		LinkExpiresAt: firstLinkExpiry,
+		LinkExpiresAt: firstLinkDeadline,
 		Grants:        []iam.Grant{iam.GrantWorklet, iam.GrantDoclet},
 		OpID:          "op-enrol-" + person, Reason: "a hire",
 	}); err != nil {
@@ -56,7 +57,7 @@ func mintFor(t *testing.T, rig *writeRig, w *iamdomain.Writer,
 		in.OpID = "op-mint-" + in.ID
 	}
 	if in.ExpiresAt.IsZero() {
-		in.ExpiresAt = brokerAt.Add(credential.DefaultTokenLifetime)
+		in.ExpiresAt = fleettime.StoredDeadline(brokerAt.Add(credential.DefaultTokenLifetime))
 	}
 	in.Verifier = credential.TokenVerifier(in.ID, secret)
 	var minted iamdomain.TokenMinted
@@ -90,7 +91,7 @@ func checked(t *testing.T, rig *writeRig, token credential.Token) credential.Tok
 	if err != nil {
 		t.Fatalf("read the token: %v", err)
 	}
-	return credential.CheckToken(token, row, brokerAt, statelog.StallGrace)
+	return credential.CheckToken(token, row, fleetAt(brokerAt), statelog.StallGrace)
 }
 
 // A TOKEN IS MINTED FROM ITS OWNER'S CURRENT PERMISSIONS, AND VERIFIES.
@@ -151,9 +152,9 @@ func TestAMintRefusesWhatATokenMayNotCarry(t *testing.T) {
 			iamdomain.TokenMint{Grants: []iam.Grant{iam.GrantDoclet}},
 			iamdomain.ErrRefused},
 		{"an expiry already past", asOwner(rig, owner), iamdomain.TokenMint{
-			ExpiresAt: brokerAt.Add(-time.Minute)}, iamdomain.ErrInvalidToken},
+			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(-time.Minute))}, iamdomain.ErrInvalidToken},
 		{"an expiry past a year", asOwner(rig, owner), iamdomain.TokenMint{
-			ExpiresAt: brokerAt.Add(credential.MaxTokenLifetime + time.Hour)},
+			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(credential.MaxTokenLifetime + time.Hour))},
 			iamdomain.ErrInvalidToken},
 	} {
 		tc.in.PersonID = owner
@@ -521,7 +522,7 @@ func TestATokenMintedAdminCarriesWhatItsOwnerKeeps(t *testing.T) {
 	if err := rig.enrol(iamdomain.Creation{
 		PersonID: owner, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Ana Admin", Email: "ana@example.com", Login: "ana.admin",
-		Seat: rig.vacantSeat("ana-admin"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("ana-admin"), LinkExpiresAt: firstLinkDeadline,
 		Grants: []iam.Grant{iam.GrantAdmin},
 		OpID:   "op-enrol-" + owner, Reason: "a hire",
 	}); err != nil {
@@ -596,7 +597,7 @@ func TestATokenAskedForNothingCarriesWhatItsMinterMayConfer(t *testing.T) {
 	if err := rig.enrol(iamdomain.Creation{
 		PersonID: owner, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Ana Admin", Email: "ana@example.com", Login: "ana.admin",
-		Seat: rig.vacantSeat("ana-admin"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("ana-admin"), LinkExpiresAt: firstLinkDeadline,
 		Grants: []iam.Grant{iam.GrantAdmin},
 		OpID:   "op-enrol-" + owner, Reason: "a hire",
 	}); err != nil {

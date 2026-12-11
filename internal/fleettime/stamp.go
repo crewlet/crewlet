@@ -38,6 +38,22 @@ func (d Deadline) Sooner(other Deadline) Deadline {
 	return d
 }
 
+// After reports whether d is later than other, by the two stamps alone and
+// no clock: a requested deadline held to a ceiling another names. Two nodes'
+// stamps order within their measures' error.
+func (d Deadline) After(other Deadline) bool { return d.deadline.After(other.deadline) }
+
+// Until is the least time left before d passes on c, read at the earliest
+// the fleet's time can be, never negative: zero once [Deadline.Passed]. A
+// DOOR (package doc): a duration leaves here for a local timer or a context
+// that must not end before d does. Zero for the zero Deadline.
+func (d Deadline) Until(c Clock) time.Duration {
+	if d.deadline.IsZero() {
+		return 0
+	}
+	return max(d.deadline.Sub(c.earliest()), 0)
+}
+
 // IsZero reports the zero Deadline, as its time's IsZero does.
 func (d Deadline) IsZero() bool { return d.deadline.IsZero() }
 

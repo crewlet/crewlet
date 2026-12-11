@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
@@ -409,7 +410,7 @@ func TestAMaskOverAnUnsealedRevisionIsRefusedNamingTheField(t *testing.T) {
 func TestReplacingAnUnsealedRevisionKeepsEveryHeldSeat(t *testing.T) {
 	t.Parallel()
 	inviteSam := configapi.SeatHolder{Invitation: "018f3a9c-4d2e-7000-8000-00000000a5a1",
-		ExpiresAt: pinned.Add(6 * 24 * time.Hour)}
+		ExpiresAt: fleettime.StoredDeadline(pinned.Add(6 * 24 * time.Hour))}
 	held := func() map[string]configapi.SeatHolder {
 		return map[string]configapi.SeatHolder{
 			"jane": {Person: "p-jane", Kind: iam.KindPerson, Login: "jane.doe",
@@ -573,7 +574,7 @@ func TestOnlyAnAdminReplacesAnUnsealedRevision(t *testing.T) {
 func TestOnlyTheSeatsAWriteAskedAboutAreRefused(t *testing.T) {
 	t.Parallel()
 	everyBinding := func(o *configapi.Options) {
-		o.Holders = func(context.Context, func(string) bool, time.Time) (
+		o.Holders = func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 
 			return map[string]configapi.SeatHolder{

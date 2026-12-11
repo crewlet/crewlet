@@ -421,14 +421,14 @@ func (s *Service) presentedInvitation(w http.ResponseWriter, r *http.Request,
 		return iamdomain.InvitationRow{}, false
 	}
 	switch {
-	case (held.ID == "" || !held.Admits(secret) || held.Spent(s.now())) &&
+	case (held.ID == "" || !held.Admits(secret) || held.Spent(s.signer.Clock())) &&
 		!held.Vouched:
 		s.unvouched(w, r, "invitation", id)
 		return iamdomain.InvitationRow{}, false
 	case held.ID == "" || !held.Admits(secret):
 		s.refuseInvitation(w, r, adm, false)
 		return iamdomain.InvitationRow{}, false
-	case held.Spent(s.now()):
+	case held.Spent(s.signer.Clock()):
 		s.refuseInvitation(w, r, adm, true)
 		return iamdomain.InvitationRow{}, false
 	}

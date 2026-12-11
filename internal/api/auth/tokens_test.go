@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -64,7 +65,7 @@ func newMachineRig(t *testing.T) *machineRig {
 		row: credential.TokenRow{
 			Applied: 50, Found: true, IsToken: true,
 			Verifier:  credential.TokenVerifier(presented.ID, secret),
-			ExpiresAt: at.Add(24 * time.Hour),
+			ExpiresAt: fleettime.StoredDeadline(at.Add(24 * time.Hour)),
 			Grants:    []iam.Grant{iam.GrantWorklet, iam.GrantDoclet},
 			Epoch:     2,
 			Owner: credential.TokenOwner{
@@ -109,7 +110,8 @@ func (m *machineRig) guard(tr *trail) *auth.Guard {
 	b.API.Auth.Admin = m.admin
 	arm, err := auth.NewTokens(auth.TokensDeps{
 		Directory: m, Chart: m.chart,
-		Now: func() time.Time { return m.at },
+		Now:   func() time.Time { return m.at },
+		Fleet: fleettime.New(func() time.Time { return m.at }, nil),
 	})
 	if err != nil {
 		m.t.Fatalf("build the token arm: %v", err)
@@ -298,7 +300,7 @@ func TestATokenThisNodeKnowsIsNoGoodIsRefused(t *testing.T) {
 			return wrong.Value()
 		}},
 		{"revoked", func(m *machineRig) { m.row.RevokedAt = m.at.Add(-time.Minute) }, nil},
-		{"expired", func(m *machineRig) { m.row.ExpiresAt = m.at.Add(-time.Second) }, nil},
+		{"expired", func(m *machineRig) { m.row.ExpiresAt = fleettime.StoredDeadline(m.at.Add(-time.Second)) }, nil},
 		{"an owner signed out everywhere since", func(m *machineRig) {
 			m.row.Owner.Epoch = 3
 		}, nil},
@@ -524,14 +526,19 @@ func TestATokenIsOnlyAsGoodAsTheArmThatChecksIt(t *testing.T) {
 	}
 }
 
-// THE ARM REFUSES TO BE BUILT HALF-WIRED, naming which half.
-func TestTheTokenArmNeedsItsDirectoryAndItsChart(t *testing.T) {
+// THE ARM REFUSES TO BE BUILT HALF-WIRED, naming which half: a token's expiry
+// judged on no fleet time would read a wall clock that may run ahead.
+func TestTheTokenArmNeedsItsDirectoryChartAndFleetTime(t *testing.T) {
 	t.Parallel()
 	m := newMachineRig(t)
-	if _, err := auth.NewTokens(auth.TokensDeps{Chart: m.chart}); err == nil {
+	fleet := fleettime.New(func() time.Time { return m.at }, nil)
+	if _, err := auth.NewTokens(auth.TokensDeps{Chart: m.chart, Fleet: fleet}); err == nil {
 		t.Error("built with no directory")
 	}
-	if _, err := auth.NewTokens(auth.TokensDeps{Directory: m}); err == nil {
+	if _, err := auth.NewTokens(auth.TokensDeps{Directory: m, Fleet: fleet}); err == nil {
 		t.Error("built with no chart")
+	}
+	if _, err := auth.NewTokens(auth.TokensDeps{Directory: m, Chart: m.chart}); err == nil {
+		t.Error("built with no fleet time")
 	}
 }

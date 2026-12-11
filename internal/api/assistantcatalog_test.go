@@ -56,7 +56,7 @@ func everySurfaceApp(t *testing.T) *api.App {
 	// THE ASSISTANT IS MOUNTED ONLY BESIDE THE GRANTS ITS TURNS CARRY, and
 	// api.New refuses it without them.
 	keys := runtoken.OneKey("k1", "the every-surface fixture's key material")
-	delegations, err := auth.NewDelegations(keys, assistStanding{}, fleettime.New(nil, nil), nil)
+	delegations, err := auth.NewDelegations(keys, assistStanding{}, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatalf("auth.NewDelegations: %v", err)
 	}

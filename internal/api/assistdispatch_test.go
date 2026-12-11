@@ -108,7 +108,7 @@ func newAssistAppWith(t *testing.T, grants []iam.Grant, more func(*api.Options))
 			Login: "jane.doe", Seat: assistSeat, Grants: grants}}
 	out.cookie = &http.Cookie{Name: session.CookieName(out.b.API.ExternalBase()), Value: bearer}
 
-	out.d, err = auth.NewDelegations(out.keys, assistStanding{owner: out.person}, fleettime.New(now, nil), now)
+	out.d, err = auth.NewDelegations(out.keys, assistStanding{owner: out.person}, fleettime.New(now, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestTheDispatcherServesTheAPIsOwnHandler(t *testing.T) {
 	}
 
 	// A dispatcher over other delegations is a wiring mistake api.New refuses.
-	other, err := auth.NewDelegations(keys, assistStanding{owner: person}, fleettime.New(now, nil), now)
+	other, err := auth.NewDelegations(keys, assistStanding{owner: person}, fleettime.New(now, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

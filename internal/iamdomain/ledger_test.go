@@ -121,7 +121,7 @@ func TestARetriedMintHandsOutNoGrants(t *testing.T) {
 	credential := uuid.Must(uuid.NewV7()).String()
 	mint := iamdomain.TokenMint{
 		PersonID: machine, ID: credential, Verifier: "sha256:verifier",
-		Label: "release", ExpiresAt: brokerAt.Add(24 * time.Hour),
+		Label: "release", ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour)),
 		OpID: statelog.NewOpID(time.Now(), "credentials-mint"), Reason: "a token",
 	}
 	if err := rig.during(func() error {
@@ -234,7 +234,7 @@ func TestARetriedIssueOfACollectedInvitationIsAKeyAlreadyUsed(t *testing.T) {
 		Email: "lapsed@example.com", Grants: []iam.Grant{iam.GrantWorklet},
 		Seat: seat,
 		// LAPSED LONG BEFORE THE SWEEP BELOW RUNS, so the sweep collects it.
-		ExpiresAt: brokerAt.Add(168 * time.Hour),
+		ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 		OpID:      operationKey(), Reason: "onboarding",
 	}
 	issue := func() (iamdomain.InviteIssued, error) {
@@ -300,7 +300,7 @@ func TestEveryOperationAGestureDerivesCarriesItsMintInstant(t *testing.T) {
 	if err := rig.enrol(iamdomain.Creation{
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com", Login: "sarah.chen",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		OpID: key, Reason: "the joiner",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -365,7 +365,7 @@ func enrolSomebody(t *testing.T, rig *writeRig, login string) string {
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Some Body", Email: login + "@example.com", Login: login,
 		Seat:          rig.vacantSeat(strings.ReplaceAll(login, ".", "-")),
-		LinkExpiresAt: firstLinkExpiry, OpID: operationKey(), Reason: "a hire",
+		LinkExpiresAt: firstLinkDeadline, OpID: operationKey(), Reason: "a hire",
 	}); err != nil {
 		t.Fatalf("enrol %s: %v", login, err)
 	}

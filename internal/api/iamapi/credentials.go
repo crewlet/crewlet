@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -32,7 +33,7 @@ type credentialView struct {
 	Method    iamdomain.CredentialMethod `json:"method"`
 	Label     string                     `json:"label,omitempty"`
 	CreatedAt time.Time                  `json:"created_at,omitzero"`
-	ExpiresAt time.Time                  `json:"expires_at,omitzero"`
+	ExpiresAt fleettime.Deadline         `json:"expires_at,omitzero"`
 	RevokedAt time.Time                  `json:"revoked_at,omitzero"`
 	Revoked   bool                       `json:"revoked"`
 
@@ -60,14 +61,13 @@ func (s *Service) GetCredentials(w http.ResponseWriter, r *http.Request) {
 		s.unavailable(w, r, "read a person's credentials", err)
 		return
 	}
-	now := s.now()
 	out := make([]credentialView, 0, len(held))
 	for _, row := range held {
 		out = append(out, credentialView{
 			ID: row.ID, Person: row.PersonID, Method: row.Method,
 			Label: row.Label, CreatedAt: row.CreatedAt,
 			ExpiresAt: row.ExpiresAt, RevokedAt: row.RevokedAt,
-			Revoked: row.Revoked(now), Spent: row.Spent, Grants: row.Grants,
+			Revoked: row.Revoked(s.fleet), Spent: row.Spent, Grants: row.Grants,
 		})
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{"credentials": out})
@@ -215,7 +215,7 @@ func (s *Service) PostCredentials(w http.ResponseWriter, r *http.Request) {
 		Verifier:  credential.TokenVerifier(id, secret),
 		Label:     strings.TrimSpace(in.Label),
 		Grants:    in.Grants,
-		ExpiresAt: s.now().Add(lifetime),
+		ExpiresAt: s.fleet.DeadlineIn(lifetime),
 		// A FRESH OPERATION EVERY TIME, and never the caller's
 		// Idempotency-Key. The key makes a retry land ONCE, which for a
 		// mint would hand back the first attempt's record — whose secret
@@ -259,7 +259,7 @@ func (s *Service) PostCredentials(w http.ResponseWriter, r *http.Request) {
 		ID: id, Position: uint64(minted.Result.Position.Packed()), Secret: secret,
 	}
 	log.InfoContext(r.Context(), "iam_token_minted",
-		"person", owner, "credential", id, "expires_at", minted.ExpiresAt)
+		"person", owner, "credential", id, "expires_at", minted.ExpiresAt.Shown())
 	granted := make([]string, 0, len(minted.Grants))
 	for _, g := range minted.Grants {
 		granted = append(granted, string(g))
@@ -267,7 +267,7 @@ func (s *Service) PostCredentials(w http.ResponseWriter, r *http.Request) {
 	s.audit.Emit(r.Context(), types.IAMCredentialMinted{
 		Credential: id, Kind: types.CredentialToken, Owner: owner,
 		Grants:     granted,
-		ExpiresAt:  minted.ExpiresAt,
+		ExpiresAt:  minted.ExpiresAt.Shown(),
 		By:         iam.ActorFor(principal).Name,
 		OperatorID: iam.ActorFor(principal).OperatorID, Reason: reason,
 	})
