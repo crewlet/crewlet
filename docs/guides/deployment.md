@@ -115,7 +115,7 @@ hours of each other:
   That leaves twelve hours, and a collector's clock running further ahead of
   the writer's than that deletes an object a write still names.
 - Gitlet's `code-retention` duty removes a
-  [retired pack's](../concepts/object-store.md#live-retired-and-derived-references)
+  [retired pack's](../concepts/object-store.md#live-retired-derived-and-expendable-references)
   row once the instant the broker stamped on its retirement is a day old by the
   clock of the node holding the duty: two hours and thirty-nine minutes past
   the longest read of the largest pack, so a duty holder's clock running

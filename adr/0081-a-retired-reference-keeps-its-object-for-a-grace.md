@@ -12,10 +12,12 @@
   - `internal/objstore/collect.TestTheAuditAsksOnlyAfterRequiredReferences`
   - `internal/objstore/collect.TestADerivedReferenceIsKeptAndNeverAudited`
   - `internal/objstore/collect.TestAStoreMoveWalksTheRequiredAndDerivedTablesAlone`
+  - `internal/objstore/collect.TestAnExpendableReferenceKeepsItsObjectOnlyWhileItStands`
   - `internal/objstore/migrate.TestAStoreMoveCopiesADerivedObjectVerified`
   - `internal/objstore/migrate.TestADerivedObjectTheSourceCannotGiveBackHoldsNothingUp`
   - `internal/backup.TestABackupCarriesNoRetiredReference`
   - `internal/backup.TestABackupCarriesNoDerivedObject`
+  - `internal/backup.TestABackupCarriesNoExpendableObject`
   - `internal/backup.TestABackupRefusesADeclarationThatStatesNoStanding`
 - **Cost-when-tried:** the object store's page and four comments promised a grace from un-naming that the collector never gave — "the older copy goes a day after nothing names it" — so an operator could have planned a recovery from the bucket that was not there (corrected in ce9454996). The collector's grace is an UPLOAD's; before this record the only way to keep an object past its un-naming was to keep a live row naming it, which the audit checks and every backup carries
 - **Tag-status:** unreleased
@@ -152,3 +154,22 @@ layer, which one Gitlet node publishes and every other installs. For it, "the
 engine builds them again" is that record's rule: a Gitlet node whose layer is
 missing or damaged serves from the layers below it, and the repository's
 maintainer publishes a replacement.
+
+## Amendment — a fourth standing, `Expendable`, for a sealed box
+
+[ADR-0204](0204-a-conversations-box-outlives-its-turn.md) seals a
+conversation's box to the object store when its next turn lands on another
+node, or when the node needs the room, and names it by a row of
+`executor_box_archives`. Neither existing standing fits it. Losing one loses
+no data and nothing builds it again: the next turn starts in a new box, told
+why. It is also up to 1,280 MiB a box, so a store move copying it as a
+`Derived` object would cost gigabytes for conversations that may never
+resume. And `Retired` owes a sweep and a grace its rows do not need, since
+the executor log releases each row itself.
+
+So **`Expendable`** keeps its object from collection while a row names it, and
+does nothing else: the audit never asks after it, a backup never copies,
+counts or asks after it, and a store move leaves it behind. Like a derived
+row it owes no grace and its declaration no reviewed entry, because its
+reader goes on without it. The standings are the list `objstore.Standings`,
+and every refusal and every pass's walk names all four.

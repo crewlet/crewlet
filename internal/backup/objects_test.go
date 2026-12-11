@@ -81,17 +81,20 @@ func filesNaming(t *testing.T, db *store.DB, objects ...stored) {
 	}
 }
 
-// retiredRefs and derivedRefs declare test_retired_objects and
-// test_derived_objects, tables [naming] writes: one row per object, which
-// keeps the object from the collector and names nothing the company is owed —
-// a replaced object, or one the engine builds again (ADR-0081). No migration
-// creates either, so neither is ever in references.All; a case hands one to
+// retiredRefs, derivedRefs and expendableRefs declare test_retired_objects,
+// test_derived_objects and test_expendable_objects, tables [naming] writes: one
+// row per object, which keeps the object from the collector and names nothing
+// the company is owed — a replaced object, one the engine builds again, or one
+// a reader goes on without (ADR-0081). No migration creates any of them, so
+// none is ever in references.All; a case hands one to
 // the backup through [backup.SetReferenceTables].
 var (
 	retiredRefs = objstore.ReferenceTable{Domain: "tracker", Table: "test_retired_objects",
 		Key: "object", Hash: "hash", Size: "size", Owner: []string{"owner"}, Standing: objstore.Retired}
 	derivedRefs = objstore.ReferenceTable{Domain: "tracker", Table: "test_derived_objects",
 		Key: "object", Hash: "hash", Size: "size", Owner: []string{"owner"}, Standing: objstore.Derived}
+	expendableRefs = objstore.ReferenceTable{Domain: "tracker", Table: "test_expendable_objects",
+		Key: "object", Hash: "hash", Size: "size", Owner: []string{"owner"}, Standing: objstore.Expendable}
 )
 
 // naming creates ref's table in the replicated estate, indexed on its key as
@@ -145,6 +148,15 @@ func TestABackupCarriesNoRetiredReference(t *testing.T) {
 func TestABackupCarriesNoDerivedObject(t *testing.T) {
 	t.Parallel()
 	carriesNoObjectOf(t, derivedRefs)
+}
+
+// A BACKUP CARRIES NO EXPENDABLE OBJECT (ADR-0081). An expendable row names an
+// object a reader goes on without — a box sealed for a conversation's next
+// turn, gigabytes a restore would only start in a new box without — so the
+// backup neither copies it, asks after it nor records it lost.
+func TestABackupCarriesNoExpendableObject(t *testing.T) {
+	t.Parallel()
+	carriesNoObjectOf(t, expendableRefs)
 }
 
 // carriesNoObjectOf backs up a copy naming one live file and two objects only

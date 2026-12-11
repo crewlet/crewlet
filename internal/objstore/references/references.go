@@ -14,10 +14,10 @@
 // listed here fails the build, and so does a listed table the schema does not
 // have, or one whose key column no index leads with.
 //
-// # Required, retired and derived (ADR-0081)
+// # Required, retired, derived and expendable (ADR-0081)
 //
 // Every declaration states its STANDING ([objstore.Standing]), and the gate
-// below refuses one that states none of the three, and holds each entry's to
+// below refuses one that states none of the four, and holds each entry's to
 // a reviewed row naming why (TestEveryDeclarationStatesItsStanding). A
 // REQUIRED table's rows are live references: the object is part of something
 // the company holds, so the collector keeps it, the audit asks the store for
@@ -38,7 +38,12 @@
 // a move part over it for what each costs: a backup is taken again and again,
 // so carrying it would cost its bytes at every backup to spare a rebuild after
 // a rare restore, while a move is made once, and leaving it behind would have
-// every node of the moved fleet build it again.
+// every node of the moved fleet build it again. An EXPENDABLE table's rows keep
+// an object a reader goes on without — a box sealed for its conversation's next
+// turn, which starts in a new box if it is gone — from collection while they
+// stand, and do nothing else: never audited, carried by no backup, and left
+// behind by a store move, since copying gigabytes a conversation may never
+// resume costs more than the fresh box it spares.
 //
 // THE GRACE IS THE ROW'S LIFETIME, and bounding it is the declaring domain's
 // obligation: it deletes a retired row once its grace has passed, and the
@@ -55,11 +60,11 @@
 // that object ([objstore.ReadBudget]) by more than the clocks stamping and
 // sweeping a row can disagree.
 //
-// A DERIVED ROW OWES NO GRACE, and its declaration no entry: its domain owes
-// every reader of the object a way on without it — reading the rows again for
-// what replaced it, or building it — so it may delete a derived row the moment
-// it replaces what the row names, and the collector's next pass deletes the
-// object as it deletes anything nothing names.
+// A DERIVED OR EXPENDABLE ROW OWES NO GRACE, and its declaration no entry: its
+// domain owes every reader of the object a way on without it — reading the
+// rows again for what replaced it, building it, or starting without it — so it
+// may delete such a row the moment the row is done with, and the collector's
+// next pass deletes the object as it deletes anything nothing names.
 //
 // NO DEFAULT, because each is a silent failure: a live table read as retired
 // or derived is audited by nobody and accounted for by no backup; a retired or

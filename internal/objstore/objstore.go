@@ -96,9 +96,9 @@
 // Which objects SHOULD exist is not a list this package keeps: every row that
 // refers to an object names it, and the declared tables
 // (internal/objstore/references) are the whole inventory. Each declared table
-// is Required, Retired or Derived (ADR-0081): all three keep the objects their
-// rows name from collection, and only a Required table's are audited, and
-// copied, counted or asked after by a backup — a retired or derived object's
+// is Required, Retired, Derived or Expendable (ADR-0081): all four keep the
+// objects their rows name from collection, and only a Required table's are
+// audited, and copied, counted or asked after by a backup — any other's
 // bytes ride a `nats` backup's stream snapshot uncounted, like anything else
 // the bucket holds — while a store move copies a Required table's objects and
 // a Derived one's. The first Derived objects are a repository's published
@@ -128,6 +128,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -398,8 +399,10 @@ type ReferenceTable struct {
 	// their objects from collection for a grace ([Retired]), or derived ones
 	// naming objects the engine can build again, kept from collection while
 	// a row names them and copied by a store move, and nothing else
-	// ([Derived]). Stated by every declaration — see [Standing] for why there
-	// is no default.
+	// ([Derived]), or expendable ones naming objects a reader goes on
+	// without, kept from collection while a row names them and nothing else
+	// ([Expendable]). Stated by every declaration — see [Standing] for why
+	// there is no default.
 	Standing Standing
 
 	// Log is the stream of the state log whose applier writes the table —
@@ -412,8 +415,8 @@ type ReferenceTable struct {
 	// position — and a build that can read a deferred record applies it —
 	// so the objects the restored rows name include every object a record
 	// of either names. A Required table states both
-	// ([ReferenceTable.ValidateLog]); a Retired or Derived one may leave them
-	// empty, since no backup carries either (ADR-0081).
+	// ([ReferenceTable.ValidateLog]); any other may leave them empty, since no
+	// backup carries its objects (ADR-0081).
 	Log      string
 	Deferred string
 
@@ -467,10 +470,11 @@ func JoinOwner(owner ...string) string { return strings.Join(owner, "/") }
 // is owed, retired ones kept for a grace, or derived ones the engine can
 // build again (ADR-0081); every consumer reads its duties off this table:
 //
-//	Standing  Kept from collection  Audited  Carried by a backup  Copied by a store move  Declares a log
-//	Required  yes                   yes      yes                  yes                     yes
-//	Retired   yes, for its grace    no       no                   no                      no
-//	Derived   yes, while named      no       no                   yes                     no
+//	Standing    Kept from collection  Audited  Carried by a backup  Copied by a store move  Declares a log
+//	Required    yes                   yes      yes                  yes                     yes
+//	Retired     yes, for its grace    no       no                   no                      no
+//	Derived     yes, while named      no       no                   yes                     no
+//	Expendable  yes, while named      no       no                   no                      no
 //
 // A backup recurs and is rarely restored, so it skips rebuildable bytes; a
 // move is made once. NO DEFAULT: the zero value is refused
@@ -507,11 +511,23 @@ const (
 	// a read fails, so the domain may delete the row the moment it replaces
 	// what it names (internal/objstore/references).
 	Derived Standing = "derived"
+
+	// Expendable is a reference to an object nothing is owed and nothing
+	// builds again, which a reader goes on without: a box a conversation's
+	// last turn left, sealed for its next turn (ADR-0204). Kept from
+	// collection while a row names it, and nothing else: never audited, never
+	// carried by a backup, and left behind by a store move, after which the
+	// next turn starts in a new box, told why. Unlike Retired it owes no
+	// grace, since its domain bounds the row's life itself; unlike Derived no
+	// move copies it, since it is gigabytes a conversation may never resume.
+	Expendable Standing = "expendable"
 )
 
-// Valid reports whether s is [Required], [Retired] or [Derived] — never the
-// zero value.
-func (s Standing) Valid() bool { return s == Required || s == Retired || s == Derived }
+// Standings is every [Standing], in the order [Standing]'s table lists them.
+var Standings = []Standing{Required, Retired, Derived, Expendable}
+
+// Valid reports whether s is one of [Standings] — never the zero value.
+func (s Standing) Valid() bool { return slices.Contains(Standings, s) }
 
 // Validate refuses a declaration that cannot be read safely: no domain, no
 // owner, no standing, or a table or column spelled as anything but a plain
@@ -530,10 +546,13 @@ func (t ReferenceTable) Validate() error {
 			"(they are only kept from collection until its domain deletes the row) or "+
 			"objstore.Derived (an object the engine can build again: kept from "+
 			"collection while named, never audited, never copied, counted or asked "+
-			"after by a backup) — none is a default", t.Table)
+			"after by a backup) or objstore.Expendable (an object a reader goes on "+
+			"without: kept from collection while named and nothing else) — none is "+
+			"a default", t.Table)
 	case !t.Standing.Valid():
 		return fmt.Errorf("objstore: %s declares Standing %q, which is not "+
-			"objstore.Required, objstore.Retired or objstore.Derived", t.Table, t.Standing)
+			"objstore.Required, objstore.Retired, objstore.Derived or objstore.Expendable",
+			t.Table, t.Standing)
 	}
 	for _, name := range append([]string{t.Table, t.Key, t.Hash, t.Size}, t.Owner...) {
 		if !identifier.MatchString(name) {
@@ -546,8 +565,8 @@ func (t ReferenceTable) Validate() error {
 
 // ValidateLog refuses a Required declaration that does not say which log
 // writes it, where its domain keeps the records of it it could not apply, or
-// how one record of that log names its objects; a Retired or Derived one needs
-// none of them, since no backup carries either.
+// how one record of that log names its objects; no other standing needs any of
+// them, since no backup carries its objects.
 //
 // APART FROM [ReferenceTable.Validate], which every reader of a declaration
 // asks: the collector reads rows alone, never a log, and a table its suite
@@ -612,8 +631,8 @@ func (t ReferenceTable) DeferredRecordsAfter(n int) (string, error) {
 // the key column's index rather than a scan. A NULL key matches no IN list,
 // so a row naming no object is never an answer.
 //
-// ASKED OF EVERY DECLARED TABLE, whatever its standing: a retired or derived
-// row keeps its object from collection exactly as a live one does.
+// ASKED OF EVERY DECLARED TABLE, whatever its standing: a retired, derived or
+// expendable row keeps its object from collection exactly as a live one does.
 func (t ReferenceTable) ObjectsAmong(n int) (string, error) {
 	if n <= 0 {
 		return "", fmt.Errorf("objstore: a question about %d objects", n)
@@ -661,8 +680,8 @@ func (t ReferenceTable) ReferencesAfter(n int) (string, error) {
 // index rather than a read of the bytes it carried.
 //
 // ONLY FOR A TABLE A BACKUP CARRIES ([PassBackup] — a Required one), since a
-// backup is the one pass that asks it, and refused for a retired or derived
-// one, whose objects no backup carries: a consumer that asked it of one has
+// backup is the one pass that asks it, and refused for any other, whose
+// objects no backup carries: a consumer that asked it of one has
 // forgotten to leave the table out, and fails here.
 func (t ReferenceTable) ReferencesAmong(n int) (string, error) {
 	if n <= 0 {
