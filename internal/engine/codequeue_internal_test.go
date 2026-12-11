@@ -208,7 +208,7 @@ func TestAQueuedCloseIsDecidedWithinTheAppsOfWhomItsEnqueueWasMadeFor(t *testing
 		{"for a stranger", &types.WorkingFor{Kind: types.WorkingForStranger}, notClosed, nil},
 	} {
 		task := gitlethome.TaskClose{As: swe, WorkItem: item, WorkingFor: tc.madeFor}
-		actor, err := decideClose(t.Context(), r, chart, task, fleettime.New(nil, nil))
+		actor, err := decideClose(t.Context(), r, chart, task, func() fleettime.Clock { return fleettime.New(nil, nil) })
 		var refused *gitlethome.NotClosed
 		switch {
 		case tc.want == closed && err != nil:

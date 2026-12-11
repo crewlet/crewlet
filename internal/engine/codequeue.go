@@ -63,7 +63,7 @@ func (q queueCloser) CloseWorkItem(ctx context.Context, c gitlethome.TaskClose) 
 	// DECIDED BEFORE THIS NODE'S TRACKER IS ASKED FOR, off the chart and the
 	// directory: a close that will never be made is settled by whichever home
 	// decides it, and only one that may be made waits for a node with a tracker.
-	actor, err := decideClose(ctx, turnRequesters(q), ChartAuthorityOf(q.engine), c, q.engine.FleetTime())
+	actor, err := decideClose(ctx, turnRequesters(q), ChartAuthorityOf(q.engine), c, q.engine.FleetTime)
 	if err != nil {
 		return err
 	}
@@ -103,16 +103,17 @@ func (q queueCloser) CloseWorkItem(ctx context.Context, c gitlethome.TaskClose) 
 // enqueuer written for whom the enqueue was made for ([enqueuerActor] of c.As
 // and the row's carrier c.WorkingFor), held to [mayClose] as that very actor,
 // so the close is decided for the principal it is written as. A principal
-// bound to no seat is NotClosed.
+// bound to no seat is NotClosed. clock is read only for a close held to
+// mayClose: one refused before then reads no engine at all.
 func decideClose(ctx context.Context, r builtin.Requesters, chart authz.Chart, c gitlethome.TaskClose,
-	clock fleettime.Clock) (builtin.Actor, error) {
+	clock func() fleettime.Clock) (builtin.Actor, error) {
 
 	actor, err := enqueuerActor(c.As, c.WorkingFor)
 	if err != nil {
 		return builtin.Actor{}, &gitlethome.NotClosed{Why: "whoever queued the change acts as no seat, and " +
 			"nobody else closes the item in their name", Err: err}
 	}
-	if err := mayClose(ctx, r, chart, c.WorkItem, actor, clock); err != nil {
+	if err := mayClose(ctx, r, chart, c.WorkItem, actor, clock()); err != nil {
 		return builtin.Actor{}, err
 	}
 	return actor, nil
