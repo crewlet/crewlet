@@ -188,11 +188,38 @@ hours of each other:
   long the asker waits, which the node asked counts from the request's arrival
   on its own clock, time waiting for a free slot included, ending its work a
   reply's margin before; one whose wait ran out while it waited runs nothing.
-  It takes the
-  request only until the asker's deadline by its own clock, with no allowance,
-  so a node whose clock runs ahead of its asker's by more than the wait refuses
-  it: the estate's router asks the next data node, and a code search or a test
-  hears a node that did not answer.
+  It takes the request until the asker's deadline by the asker's clock and two
+  hours more by its own, so a node whose clock runs ahead of its asker's by
+  more than those two hours and the wait refuses it: the estate's router asks
+  the next data node, and a code search or a test hears a node that did not
+  answer.
+- A [note to a running turn](../concepts/agent-runtime.md#steering-a-running-turn)
+  sent before its executor launches is taken by the node running the turn
+  until the note's deadline, by the sending node's clock, and two hours more
+  by its own. A node whose clock runs ahead of the sender's by more than that
+  refuses every such note, and its sender is told the turn is unavailable.
+- Ask Crewlet's replay of a turn
+  [another node runs](../reference/api-endpoints.md#the-turns-stream), and a
+  stop of it, are taken by the running node until the request's deadline, by
+  the asking node's clock, and two hours more by its own. A replay carries how
+  long its asker waits, which the running node counts from the request's
+  arrival on its own clock to end its read. A running node whose clock runs
+  ahead of the asker's by more than the two hours refuses both: the stream
+  answers what the transcript holds, and a stop is answered unavailable.
+- The box bridge's relay of a seat's tool call, to the node holding the box's
+  session, takes the call's opening and each of its frames until their
+  deadline, by the sending node's clock, and two hours more by its own. A
+  holder whose clock runs ahead of the sender's by more than that refuses
+  them, and the sender hears a node that did not answer.
+- The live relay a data node with an out-of-service copy hears a sound peer's
+  appliers through is taken by that peer until the request's deadline, by the
+  asking node's clock, and two hours more by its own. A peer whose clock runs
+  ahead of the asking node's by more than that refuses it, and the asking node
+  hears a peer that did not answer.
+- A broker member's request to remove a voter is taken by the member asked
+  until its deadline, by the asking node's clock, and two hours more by its
+  own. A member whose clock runs ahead of the asking node's by more than that
+  refuses it, and the asking node hears a member that did not answer.
 - A person's stop of a run whose box is on another node's host is given up
   with nothing read once that host has been silent for the host grace by the
   clock of the node asking it, or once the stop is the host grace and two
@@ -301,7 +328,10 @@ stream. A node without the `data` role writes a clock row of its own to the
 same register on the same beat and is measured against that median, which its
 row never joins, so no number of such nodes outvotes the nodes holding the
 estate; it raises `clock_skew` about its own clock and leaves the member's to
-the data nodes. So while no node raises it, every node and that member keep
+the data nodes. Several rules above are judged on such a node: a box read, a
+note to a running turn, Ask Crewlet's replay and stop, the box bridge's relay
+and a watch of a seat's browser, each taken by whichever node runs the turn,
+the box or the seat. So while no node raises it, every node and that member keep
 within an hour of the fleet's clock, and any two of them — every member of an
 embedded broker among them — within two hours of each other, inside every
 margin above. Each node also keeps its offset from the fleet's clock with the
@@ -321,10 +351,17 @@ fleet](fleet.md#watching-a-fleet) says how to read the alarm across the nodes.
 
 A deadline one node signs and another judges is read on **fleet time** where
 the measure holds: a person's [session](../concepts/identity-and-access.md#the-session-cookie) (its idle
-and absolute deadlines, wherever its row's standing is read), an artifact's ticket and preview, an MCP server's
-OAuth sign-in (its state and its record) and a seat's
+and absolute deadlines, wherever its row's standing is read, and the timer that ends a live view held
+open on it), an assistant grant cut to them, a
+[machine token](../concepts/identity-and-access.md#machine-tokens-a-persons-own-and-a-service-accounts)'s
+expiry, a password reset link and a first password link, an invitation (in every read that asks whether it
+is still open, so it holds its seat as long), an artifact's ticket and preview, an MCP server's
+OAuth sign-in (its state and its record), a seat's
 [Slack install link](../integrations/slack.md#per-agent-access-from-the-agents-tab) (its state and the claims on
-its nonce). The signing node stamps the deadline at the latest the fleet's
+its nonce), a model's [device sign-in](../concepts/llm-backends.md#codex-signs-in-by-device-code) and
+[check](../reference/api-endpoints.md#post-llmproviderskeycheck) (each record's deadline and how long it answers), a GitHub App
+creation's link, and a sign-in through an OpenID Connect issuer while the browser is away at it (its ten
+minutes, and its start, refused only when it stands more than 60 seconds past the fleet's time). The signing node stamps the deadline at the latest the fleet's
 time can be (its clock less its offset, plus the most the measure can err
 by) and the judging node reads it at the earliest, so two clocks' errors make
 a deadline late by at most twice the sum of the two bounds and never early,
@@ -338,9 +375,12 @@ ends its reads. The reasoning is
 **Unmeasured, each side reads its own clock**, as before fleet time: the
 first beats after a node boots, while it cannot reach the register, or while
 its measure errs by more than an hour (a Slack install link: by more than
-3 minutes 45 seconds). Then a deadline is honoured late, or refused early, by
-the difference between the two raw clocks, and a signing node ahead of the
-fleet stamps a later expiry than it should.
+3 minutes 45 seconds; a session, an assistant grant, a machine token, a
+password link, an invitation and an artifact's ticket: by more than
+10 seconds, so each is honoured at most 40 seconds late, where a healthy
+measure errs by about a second). Then a deadline is honoured late, or refused
+early, by the difference between the two raw clocks, and a signing node ahead
+of the fleet stamps a later expiry than it should.
 
 ### The room the stream's volume needs
 
@@ -1002,13 +1042,29 @@ started in. A seat's box is `<box root>/boxes/<id>`.
 It holds the run's checkout, the harness's home with a copy of the
 entry's login, temporary files (`TMPDIR` and the harness's own temporary root
 point inside it) and whatever the run installs and builds, and is removed
-when its run ends ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
+when its run ends ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)),
+unless it is kept for its conversation's next turn ([A conversation's next turn
+continues in the box its last turn
+left](../concepts/code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
 
 Size the box root's volume for every box at once: one per
-seat whose executor is at work (one at a time per seat), and one per
+seat whose executor is at work (one at a time per seat), one per
 run parked on a person's question, which keeps its box until it resumes or its
 pause TTL passes (`role.sandbox.pause_ttl_seconds`, else
-`providers.sandbox.default_pause_ttl_seconds`, 1800 seconds unless set).
+`providers.sandbox.default_pause_ttl_seconds`, 1800 seconds unless set), and
+the kept boxes' budget, `providers.sandbox.local.kept_boxes_max_bytes` (32 GiB unless
+set, 0 to keep none), which the parked runs' boxes share: a park evicts kept
+boxes to fit, never the parked one. The default assumes a box volume of at least 64 GiB: room for the kept
+boxes beside a few working boxes of the largest measured size (a Go build's box
+held 4.08 GB at its turn's end). A container box's writable layer counts toward
+the budget but lives on the container runtime's own disk, so size that one too.
+
+**Encrypt the box root's volume.** A kept box is plaintext on disk, as a running
+box is: its checkout, what it built and its harness's session. The engine
+removes every file it wrote from a credential and every file holding a value it
+handed the run before it keeps a box, but what the run wrote from what it read
+stays. Put `state_dir`, and a container runtime's storage, on an encrypted
+volume (LUKS, or a cloud provider's encrypted disk).
 
 **On a read-only root filesystem, set `state_dir`.** A non-root engine with only a data volume, `/tmp` and its home writable (a hardened container) otherwise makes every box under its home. Give
 `state_dir` its own volume the engine's user can write, not the
@@ -1116,6 +1172,25 @@ leaves is for what no line counts: native fragmentation. `engine_memory_limit`
 logs the limit, the memory and where it was read, what git holds, everything
 held outside the runtime and the boxes' line.
 
+A node running seats keeps two more floors in its runtime's line beside the
+others: one **set of stage buffers** (38 MiB) for the reads of its
+[live readings](../concepts/code-sandbox.md#watching-a-run-live), and the
+**readings' floor** (126 MiB): one reading of a run at its bound and one
+typical ([The boxes' line](#the-boxes-line)). A node whose boxes run on its
+own host and whose memory cannot hold them beside its boxes' floor, or one
+whose boxes have memory of their own and whose memory cannot hold the engine's
+lines with them, is refused at boot, naming the shortfall. Past those floors
+it keeps more readings, 20 MiB each, and more sets, 38 MiB each, one of each
+in turn, each up to its own count (the readings one for each run it holds, the
+sets its turns and its cores): its boxes' line past its floor; on a Gitlet
+node, past the transfers its lanes were sized to and its background's floor,
+counted once the lanes are, so a node's default lanes are the same whatever it
+keeps past the floors; elsewhere past the engine's own share.
+`engine_live_advances` logs how many sets and what bounded them (`turns`,
+`cores` or `memory`; where memory did, the memory one more set and every set
+up to the cap would need), and the readings' budget, its readings and what
+bounded them (`runs`, `turns` or `memory`).
+
 Inside the limit, the payload answers a node builds for its peers (a read of
 a box, a history or memory page, an assistant replay, a live relay's batches,
 a bridged call's frame, a run's tail, a code search's part, a knowledge
@@ -1145,11 +1220,48 @@ the memory leaves, in this order of keeping:
    keeps for those holders on each core it serves;
 3. one run at that peak, the least a node running seats exists for;
 4. on a Gitlet node, Gitlet's 2 GiB for each core the rest backs whole, and never
-   less than the 512 MiB of the one transfer it always runs
+   less than the one transfer it always runs (224 MiB) and its background's
+   floor beside it (375 MiB), 599 MiB
    ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node));
-5. the boxes, everything left.
+5. the readings past their floor, 20 MiB each, and the live readings' sets of
+   stage buffers past the first, 38 MiB each, one of each in turn, each up to
+   its own count ([The engine's memory limit](#the-engines-memory-limit));
+6. the boxes, everything left.
 
 A node hosting no such runs keeps no line, and sizes everything as before.
+
+A node hosting boxes also keeps, in the runtime's line, a **reading** of each
+run its boxes hold: the run's live view and the point its collection goes on
+from rather than reading the run's event stream from its first byte
+([Watching a run live](../concepts/code-sandbox.md#watching-a-run-live)). Its readings share a **budget of bytes**: after each read a reading is
+charged what it then holds (its decoding, its redaction's stages and the text
+its views keep), measured, not a bound. The budget's floor is one reading at
+its bound, 64.1 MiB (its redaction parked at its stated ceiling with its live
+text past the settled point, beside the text its views and its line buffers
+keep; measured, the most is 16.6 MiB, a last message near the 32 MiB a stream
+line may hold that redaction turns into markers end to end), and a typical
+one, 11.75 MiB (measured 10.1 MiB, a Codex run of fifty thousand requests, the
+heaviest runner's): 75.8 MiB, 126 MiB of the runtime's line with the heap's
+room and the limit's tenth. Past the floor it keeps a typical reading for each
+further run it holds at once, of what is past its floors: with
+`node.max_box_runs` set, that many runs; unset, as many as its boxes' line
+holds at the lightest one-turn peak among its harnesses; with no such line
+(`container` boxes with a memory of their own), a reading for each turn it runs
+at once (`node.max_concurrent`), at most 440 MiB at the defaults, 734 MiB of
+the runtime's line, which such a node reaches from about 8 GiB (370 MiB at
+4 GiB). A node with a line of Claude Code runs keeps 88 MiB at 4 GiB, 276 MiB
+at 8 GiB and 652 MiB at 16 GiB. After
+each charge the readings least recently advanced are let go until the rest fit,
+and one that alone holds past the budget is let go itself, so the readings
+never hold more; each is counted on `crewlet.executor.readings.dropped` and
+logged as `sandbox_reading_dropped` with what it held, and that run's
+collection reads its event stream
+from the first byte, as it would with no reading: slower, never wrong. A
+capped run's reading goes last, demoted to its turn cap's count, which is never
+let go: it is charged about 76 bytes a request on a base of about 68 KB, so
+below a cap of about 162 000 requests a count is charged less than a typical
+reading. Counts alone past the budget raise `reading_counts_over_budget`: give
+the node more memory, or lower the caps.
 
 Each launch into such a cell waits, in arrival order, until its run fits in the
 line beside the runs already holding it, each weighed at the session it resumes.
@@ -1165,10 +1277,19 @@ waiting longest; a node whose launches keep waiting is the Advisor's
 cannot hold raises `box_line_short`, naming the largest session the line
 resumes and the memory to add ([Alarms](../reference/alarms.md)).
 
-A node whose memory cannot hold the engine's lines and one run (or the set line)
-does not start: its error names its memory, what the engine keeps, the runs and
-the harness, the shortfall and what to change (more memory, a lower
-`node.max_box_runs`, or fewer Gitlet processes). The line is sized once, from
+A node whose memory cannot hold the engine's lines, the readings' floor and
+the first set among them, and one run (or the set line) does not start; nor
+does one hosting boxes with no line of its own (`container` boxes with a
+memory of their own) whose memory cannot hold the engine's lines. On eight
+cores or fewer such a node needs 2 569 MiB with `data`, `ingress` and `seats`
+at the default `node.max_concurrent`, and 2 272 MiB running only seats at
+`node.max_concurrent` 8. Its error names its memory and what bound it (the
+container's or EngineClass's limit, `memory.max`, where that is the least,
+else the machine's own memory, MemTotal), what the engine keeps and
+the readings' floor among it, the runs and the harness, the shortfall, and
+what to change, each with the most that fits: more memory, a lower
+`node.max_concurrent`, a lower `node.max_box_runs` where it is set, or fewer
+Gitlet processes. The line is sized once, from
 the node's first company, as the git lanes are. A later revision whose
 harnesses no longer fit beside the engine's lines is refused; one that only
 needs more than the node kept is applied, and `node_box_memory_reserved_short`
@@ -2002,16 +2123,15 @@ Every figure above is of the memory the executor's pools, the answers in flight,
 [page cache](#the-page-cache) and the read lane leave: a Gitlet node keeps them first and sizes
 Gitlet by what is left
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), 107 MiB for the
-transcript reads its API answers and 1 943 MiB where it runs seats too, 284 MiB for the answers in flight, a
+transcript reads its API answers and 2 123 MiB where it runs seats too, and 38 MiB for each further set of stage buffers and 20 MiB for each further reading its memory backs past its floors, 284 MiB for the answers in flight, a
 sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
 running seats also holds its harness calls and boxes
 ([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools
-alone take it past its memory, and its Go memory limit sits below them: under
-concurrent load at the bounds expect GC pressure, then the out-of-memory killer.
-It still boots and serves, logging
-`code_cache_memory_short` once, but at the default `node.max_concurrent` give a
-node running seats beside Gitlet 4 GiB of memory or more in all, or run Gitlet
-on a node of its own.
+alone take it past its memory, leaving nothing for its background work's
+floor ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
+It is refused at boot: at the default `node.max_concurrent` give a node running
+seats beside Gitlet 4 GiB of memory or more in all, or run Gitlet on a node of
+its own.
 
 The node that publishes also holds:
 

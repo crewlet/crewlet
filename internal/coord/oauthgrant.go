@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -328,8 +329,8 @@ type OAuthSignIn struct {
 
 	// StartedAt is when it started and ExpiresAt when its state stops being
 	// accepted.
-	StartedAt time.Time `json:"started_at"`
-	ExpiresAt time.Time `json:"expires_at"`
+	StartedAt fleettime.Started  `json:"started_at"`
+	ExpiresAt fleettime.Deadline `json:"expires_at"`
 
 	// Sealed is what the callback needs to finish it and nobody else may
 	// read (the PKCE verifier, the client, the endpoints), sealed under the
@@ -390,10 +391,11 @@ const MaxOAuthSealedBytes = 48 << 10
 // read of it decides a callback a person waits on (ADR-0175).
 const MaxOAuthSignInBytes = MaxOAuthSealedBytes + 8<<10
 
-// Lapsed reports whether the record is past its lifetime at now: it expired
-// more than [SignInLinger] ago. A lapsed record is read as absent.
-func (s OAuthSignIn) Lapsed(now time.Time) bool {
-	return now.After(s.ExpiresAt.Add(SignInLinger))
+// Lapsed reports whether the record is past its lifetime on the fleet's
+// time: it expired more than [SignInLinger] ago. A lapsed record is read as
+// absent.
+func (s OAuthSignIn) Lapsed(fleet fleettime.Clock) bool {
+	return s.ExpiresAt.Plus(SignInLinger).Passed(fleet)
 }
 
 // OAuthSignIns is the fleet's record of the sign-ins in progress, by family.

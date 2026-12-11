@@ -306,6 +306,8 @@ const (
 	// resumed session the line cannot hold, and launches waiting for it.
 	KindBoxLineShort  Kind = "box_line_short"
 	KindBoxMemoryHeld Kind = "box_memory_held"
+	// KindReadingCountsOver is the node's: its capped runs' counts.
+	KindReadingCountsOver Kind = "reading_counts_over_budget"
 
 	// Gitlet's: a Gitlet node's own work, beside the logs', and the
 	// committer's on the data node that decides a repository's pushes.
@@ -613,6 +615,13 @@ type Reading struct {
 	BoxMemoryHeld     int
 	BoxMemoryHeldSeat string
 	BoxMemoryHeldFor  time.Duration
+
+	// ReadingCounts is how many capped runs' counts this node keeps apart
+	// from their readings, ReadingCountsHeld what they hold, and
+	// ReadingBudget the budget its readings of its runs are held to. Zero
+	// where it keeps none.
+	ReadingCounts                    int
+	ReadingCountsHeld, ReadingBudget int64
 
 	// CodeMaintenanceRefused is how many repositories this node's git cache
 	// cannot write a bitmap of: it (charged by the repository's objects, with
@@ -1885,6 +1894,29 @@ var table = []rule{
 			"memory_wait_since. See docs/concepts/code-sandbox.md, A launch waits for its node's memory.",
 	},
 	{
+		// Past the budget, not at it: the readings fit to the budget, so at it
+		// the node holds what it sized.
+		kind:  KindReadingCountsOver,
+		local: true,
+		title: "Counting agents' requests outgrows a server's memory",
+		person: "Counting the requests of agents with large request caps holds more memory than this " +
+			"server set aside. Give it more memory, or lower the caps.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("the counts of %d capped run(s) hold %s, past the %s budget of this node's "+
+					"readings of its runs", r.ReadingCounts, bytesHuman(r.ReadingCountsHeld),
+					bytesHuman(r.ReadingBudget)),
+				r.ReadingBudget > 0 && r.ReadingCountsHeld > r.ReadingBudget
+		},
+		remedy: "A capped run's request count is never let go while it runs: past the budget, the node " +
+			"lets go of its runs' readings and keeps each capped run's count alone, which is charged about " +
+			"76 bytes a request it counted on a base of about 68 KB, bounded by the run's cap. Give the node " +
+			"more memory (the readings' budget is sized with its memory lines) and restart it, or lower " +
+			"the round caps of the seats it runs (role.sandbox.max_turns, " +
+			"providers.sandbox.default_max_turns). Each crossing is counted on " +
+			"crewlet.executor.readings.counts_over_budget and logged as " +
+			"sandbox_reading_counts_over_budget. See docs/concepts/code-sandbox.md, What ends a run.",
+	},
+	{
 		// The threshold is the node's own budget, measured: the number that
 		// decides whether a bitmap is written (one past what is left is killed by
 		// the kernel every duty cycle). Silent at the budget, where a bitmap is
@@ -1923,31 +1955,34 @@ var table = []rule{
 			"its new limit within ten seconds, without a restart. Or, where " +
 			"gitlet.max_transfers is set, give it fewer transfers. What the node " +
 			"keeps is fixed when it boots: first the Go runtime's share for the " +
-			"executor's pools it runs (107 MiB of transcript reads, 1 943 MiB on " +
-			"a node running seats) and the answers in flight (284 MiB), the " +
-			"store's page cache (a sixteenth of its " +
-			"memory) and its read lane (128 MiB a core), and on a node whose boxes " +
+			"executor's pools it runs (107 MiB of transcript reads, 2 123 MiB on " +
+			"a node running seats, and 38 MiB for each further set of stage " +
+			"buffers and 20 MiB for each further reading its memory backs past " +
+			"its floors) and the answers in flight (284 MiB), the store's page " +
+			"cache (a sixteenth of its memory) and its read lane (128 MiB a " +
+			"core), and on a node whose boxes " +
 			"run harnesses on its host the line it keeps for them, at least one " +
 			"run, which takes what Gitlet's cores leave (docs/guides/deployment.md, " +
 			"The boxes' line), then of " +
 			"the memory they leave 224 MiB for every transfer its git " +
 			"lane admits, whatever it serves, and 896 MiB for each core its " +
-			"memory backs at 2 GiB a core. An unset gitlet.max_transfers is sized " +
-			"to that memory, no more than one for every 512 MiB, and leaves the " +
-			"background work 256 MiB for each backed core; a figure set by hand " +
-			"is kept as written, and leaves it nothing once its transfers' " +
-			"224 MiB each reach the memory less the cores' 896 MiB each: at as " +
-			"little as 56% of the transfers the memory holds at 224 MiB each, " +
-			"where the node has a core for every 2 GiB of it or more. A budget " +
-			"of zero clears when gitlet.max_transfers is lowered or unset, or when " +
-			"the node is given memory past what it keeps, in place or at a " +
-			"boot. A restart alone keeps the same lanes over the same memory, " +
-			"and clears it only where gitlet.max_transfers is unset and the memory " +
-			"was lowered after the node booted, since the lanes are then sized " +
-			"to what it has. A node whose boot logged `code_cache_memory_short` " +
-			"keeps more than its memory, so its budget is zero: give it the " +
-			"`memory_needed` that line names, 4 GiB or more in all where it runs " +
-			"seats beside Gitlet at the default node.max_concurrent. See " +
+			"memory backs at 2 GiB a core, less what keeps the background work its " +
+			"floor, 375 MiB (one compaction of a repository of 100 000 objects). " +
+			"An unset gitlet.max_transfers is sized to that memory, no more than " +
+			"one for every 512 MiB, and leaves the background work 256 MiB for " +
+			"each backed core, or the floor where that is more. A node that " +
+			"cannot keep the floor beside its lines and its transfers is refused " +
+			"at boot, a gitlet.max_transfers set by hand past the most that keep " +
+			"it naming that most, so a budget short of the floor is a memory " +
+			"lowered after the node booted: the serving share gives way first, and " +
+			"the budget falls short of the floor once the memory is less than the " +
+			"node's lines, its transfers' 224 MiB each and the floor, and to " +
+			"nothing once it is less than the lines and the transfers. The node " +
+			"then logs `code_cache_memory_short` once, naming the " +
+			"`memory_needed` that holds its floor. It clears when the node is " +
+			"given that memory back, in place or at a boot; a restart over the " +
+			"lowered memory sizes an unset gitlet.max_transfers to it, and refuses " +
+			"one set by hand that it no longer holds. See " +
 			"docs/concepts/gitlet.md.",
 	},
 	{

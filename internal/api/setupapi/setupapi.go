@@ -152,6 +152,7 @@ import (
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/expo"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleads"
@@ -301,6 +302,11 @@ type Options struct {
 
 	// Now is injectable so a test can pin a secret row's timestamp.
 	Now func() time.Time
+
+	// FleetTime is the fleet's time, which a GitHub App creation's state is
+	// stamped and judged on: the callback may land on another node (the
+	// engine's FleetTime).
+	FleetTime fleettime.Clock
 }
 
 // Service serves /setup.
@@ -331,6 +337,7 @@ type Service struct {
 	// ssh is [Options.SSH].
 	ssh     SSHAccess
 	clock   func() time.Time
+	fleet   fleettime.Clock
 	appFlow *AppFlow
 	// stepChecks is the node's budget for one requirement's check.
 	stepChecks *costlimit.Limiter
@@ -363,6 +370,7 @@ func New(opts Options) (*Service, error) {
 		{"SSHTests", opts.SSHTests == nil},
 		{"SSH", opts.SSH == nil},
 		{"WebhookBaseKey", opts.WebhookBaseKey == ""},
+		{"FleetTime", opts.FleetTime.IsZero()},
 	} {
 		if field.absent {
 			missing = append(missing, "Options."+field.name)
@@ -403,6 +411,7 @@ func New(opts Options) (*Service, error) {
 		slackApps:      opts.SlackApps,
 		consents:       opts.Consents,
 		clock:          now,
+		fleet:          opts.FleetTime,
 		stepChecks:     newStepCheckLimiter(now),
 		guard:          authz.ContextGuard(authz.NoChart{}),
 		writer: setup.Writer{

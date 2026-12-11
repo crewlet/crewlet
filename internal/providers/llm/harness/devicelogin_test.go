@@ -151,7 +151,6 @@ func TestADeviceSignInRelaysItsCodeOnceAndAnApprovalSignsIn(t *testing.T) {
 			t.Parallel()
 			p := deviceProvider(t, map[string]string{"FAKE_DEVICE_STREAM": stream, "FAKE_LOGIN_KEY": "k-device"})
 			var relayed codes
-			started := time.Now()
 			err := DeviceLogin(t.Context(), p, relayed.relay(func(DeviceCode) { approve(t, p) }))
 			if err != nil {
 				t.Fatalf("DeviceLogin: %v", err)
@@ -163,8 +162,8 @@ func TestADeviceSignInRelaysItsCodeOnceAndAnApprovalSignsIn(t *testing.T) {
 			if got[0].URL != "https://auth.openai.com/codex/device" || got[0].Code != "NJR6-SRA6K" {
 				t.Errorf("relayed %+v, want the address and the code the harness printed", got[0])
 			}
-			if life := got[0].ExpiresAt.Sub(started); life < 14*time.Minute || life > 16*time.Minute {
-				t.Errorf("the code expires %s after the start, want the 15 minutes the harness printed", life)
+			if got[0].Lifetime != 15*time.Minute {
+				t.Errorf("the code lives %s, want the 15 minutes the harness printed", got[0].Lifetime)
 			}
 			if creds := readCreds(t, p); creds != `{"token":"k-device"}` {
 				t.Errorf("the approved login is not the entry's: %q", creds)
@@ -198,8 +197,8 @@ func TestADeviceCodeThatLapsesStopsTheSignIn(t *testing.T) {
 	if took := time.Since(started); took > 10*time.Second {
 		t.Errorf("the lapsed sign-in took %s, want about the printed lifetime and the grace", took)
 	}
-	if got := relayed.all(); len(got) != 1 || got[0].ExpiresAt.Sub(started) > time.Second {
-		t.Errorf("relayed %+v, want one code expiring after the printed two (short) minutes", got)
+	if got := relayed.all(); len(got) != 1 || got[0].Lifetime != 2*timing.minute {
+		t.Errorf("relayed %+v, want one code living the printed two (short) minutes", got)
 	}
 	assertGone(t, pidFile)
 	if creds := readCreds(t, p); creds != "" {
@@ -229,6 +228,10 @@ func TestACodeRelayedAsTheWaitForItRunsOutIsNotExpired(t *testing.T) {
 		rearmed <- at
 		return nil
 	}
+	// A FROZEN CLOCK, so the lapse the code is read with is exactly its
+	// lifetime from this instant.
+	read := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	timing.now = func() time.Time { return read }
 	var relayed codes
 	var by time.Time
 	err := deviceLogin(t.Context(), p, relayed.relay(func(DeviceCode) {
@@ -243,7 +246,7 @@ func TestACodeRelayedAsTheWaitForItRunsOutIsNotExpired(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DeviceLogin: %v", err)
 	}
-	if got := relayed.all(); len(got) != 1 || !by.Equal(got[0].ExpiresAt.Add(timing.grace)) {
+	if got := relayed.all(); len(got) != 1 || !by.Equal(read.Add(got[0].Lifetime+timing.grace)) {
 		t.Errorf("relayed %+v and waited until %v, want one code waited for until its lapse and the grace",
 			got, by)
 	}

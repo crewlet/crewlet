@@ -68,7 +68,7 @@ type boxReads struct {
 func newBoxReads(ring recordseal.Keyring, node string, q queue.EventQueue,
 	host func() *sandbox.Coordinator, held signedask.Meter) (*boxReads, error) {
 	wire, err := signedask.New[sandbox.BoxReadRequest, sandbox.BoxReadReply](sandbox.BoxReadChannel, ring,
-		signedask.ClockAllowance(sandbox.BoxReadClockAllowance))
+		sandbox.BoxReadClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the box-read channel's envelopes: %w", err)
 	}
@@ -174,7 +174,7 @@ func (b *boxReads) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	// the queue before any wait for one of the registration's slots
 	// (queue.Arrived): every wait the read is counted for runs from here.
 	arrived := queue.Arrived(ctx)
-	admitted := b.wire.Admit(ctx, raw, b.taken, b.now())
+	admitted := b.wire.Admit(raw, b.taken, b.now())
 	switch admitted.Disposition {
 	case signedask.Admitted:
 	case signedask.Tampered:

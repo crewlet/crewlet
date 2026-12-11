@@ -236,6 +236,9 @@ var alarmMeaning = map[Kind]string{
 		"of the memory the node keeps for its boxes' harness runs, which other runs' boxes " +
 		"hold. It names how many wait and the seat waiting longest, and clears when no launch " +
 		"has waited that long.",
+	KindReadingCountsOver: "The request counts of this node's capped runs, each kept while its run " +
+		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
+		"how many, what they hold and the budget, and clears once they fit.",
 	KindClockSkew: "A clock stands further from the fleet's than the hour every rule " +
 		"comparing two machines' clocks assumes: this node's own, or the clock of the " +
 		"broker member leading the coordination store's position register, and the alarm " +

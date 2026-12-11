@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -441,7 +442,7 @@ type sessionAnswer struct {
 
 	// lifetime is the served session's absolute deadline, which no
 	// re-issue moves — see [Lifetime].
-	lifetime time.Time
+	lifetime fleettime.Deadline
 
 	// session is what the presented bearer says about when it ends besides
 	// its absolute deadline, for an assistant grant derived from it.

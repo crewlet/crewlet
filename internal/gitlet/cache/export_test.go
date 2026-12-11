@@ -344,11 +344,15 @@ func NodeMemoryUnreadable(c *Cache, err error) {
 	c.memSource = func() (nodememory.Memory, error) { return nodememory.Memory{}, err }
 }
 
-// SetMaintenanceBudget sets the node's memory to the reserve Open fixed plus
-// n, leaving background work a budget of n: what everything in flight is held
-// to together, and what no one step's charge may exceed. Between passes.
+// SetMaintenanceBudget sets the node's memory to what leaves background work a
+// budget of n beside the reserve Open fixed (its serving share given way
+// whole below MaintenanceFloor): what everything in flight is held to
+// together, and what no one step's charge may exceed. Between passes.
 func SetMaintenanceBudget(c *Cache, n int64) {
-	bytes := n + c.memReserve
+	bytes := c.memFixed + n
+	if n >= MaintenanceFloor() {
+		bytes += c.memServing
+	}
 	SetNodeMemory(c, bytes)
 	c.memMu.Lock()
 	c.memory = nodememory.Memory{Bytes: bytes, From: "the case"}
@@ -363,21 +367,27 @@ func MemoryReserve(transfers, cores int, memory, engine int64) int64 {
 	return memoryReserve(transfers, cores, memory, engine)
 }
 
-// MemoryNeeded is the least memory at and past which a node of transfers
-// transfers and cores read slots keeping engine(memory) beside Gitlet holds
-// what it keeps: what code_cache_memory_short names.
-func MemoryNeeded(transfers, cores int, engine func(memory int64) int64) int64 {
-	return memoryNeeded(transfers, cores, engine)
-}
-
 // ShortPoolsRemedy and ShortRemedy are what code_cache_memory_short says follows
 // and how to fix it: the engine's pools past what the node leaves the Go
 // runtime, or its git lanes past the rest.
 const ShortPoolsRemedy, ShortRemedy = shortPoolsRemedy, shortRemedy
 
-// MemoryReserved is what c keeps of the node's memory from background work,
-// as Open fixed it.
-func MemoryReserved(c *Cache) int64 { return c.memReserve }
+// MemoryFixed is what c keeps of its memory beside its background work
+// whatever the memory: the engine's lines and its transfers, which the serving
+// share is not.
+func MemoryFixed(c *Cache) int64 {
+	c.memMu.Lock()
+	defer c.memMu.Unlock()
+	return c.memFixed
+}
+
+// MemoryReserved is what c keeps of the node's memory from background work at
+// the memory it last read.
+func MemoryReserved(c *Cache) int64 {
+	c.memMu.Lock()
+	defer c.memMu.Unlock()
+	return c.reserveAt(c.memory.Bytes)
+}
 
 // BitmapCharge, IndexCharge, GraphCharge and FsckCharge are each step's
 // charge against the node's budget over repoID's current incarnation: its

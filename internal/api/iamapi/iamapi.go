@@ -98,6 +98,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -127,12 +128,12 @@ type Directory interface {
 	PersonByLogin(ctx context.Context, login string) (iamdomain.Sighting, error)
 
 	// SeatClaims is everybody bound to a seat and every OPEN invitation
-	// onto one, read in ONE snapshot and judged open at now — which the seat
+	// onto one, read in ONE snapshot and judged open on fleet — which the seat
 	// listing joins to the running company's human seats. One read because
 	// a redemption spends its invitation and binds its person in one record:
 	// read apart, a redemption landing between the two showed its seat as
 	// held by neither, a vacancy offered to the next administrator.
-	SeatClaims(ctx context.Context, now time.Time) (iamdomain.SeatClaims, error)
+	SeatClaims(ctx context.Context, fleet fleettime.Clock) (iamdomain.SeatClaims, error)
 
 	// Invitations is one page of the invitations this estate holds.
 	Invitations(ctx context.Context, q iamdomain.InvitationsQuery) (
@@ -306,23 +307,17 @@ type Options struct {
 	// Now is the clock, injectable so a case can pin an expiry.
 	Now func() time.Time
 
-	// Fleet is the fleet's time a session's liveness is judged at, its
-	// earliest, as the session's own standing is (ADR-0203); nil is Now.
-	Fleet Clock
+	// Fleet is the fleet's time every window this surface mints or judges is
+	// on: a session's liveness, and a reset link's, a first password link's,
+	// an invitation's and a token's expiry (ADR-0203), held to
+	// [iam.WindowClockErr]. Required: the engine's FleetTime().
+	Fleet fleettime.Clock
 
 	// Withheld refuses a use of a feature whatever runs the engine
 	// withholds (ADR-0209): the identity trail is the audit log's. Nil
 	// withholds none.
 	Withheld func(coord.Feature) error
 }
-
-// Clock is the fleet's time (coord.FleetTime), read at its earliest.
-type Clock interface{ Earliest() time.Time }
-
-// localClock is Now read as the fleet's time, for a service given none.
-type localClock func() time.Time
-
-func (c localClock) Earliest() time.Time { return c() }
 
 // Mailer queues an invitation's mail: the engine names the company and the
 // inviter as the chart does, and refuses (platformmail.ErrRefused,
@@ -347,7 +342,7 @@ type Service struct {
 	audit     Audit
 	mail      Mailer
 	now       func() time.Time
-	fleet     Clock
+	fleet     fleettime.Clock
 	withheld  func(coord.Feature) error
 }
 
@@ -379,6 +374,8 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("iamapi: this surface needs the company this " +
 			"node runs: /iam/seats lists its human seats, and an empty list " +
 			"would read as a company with none")
+	case opts.Fleet.IsZero():
+		return nil, errors.New("iamapi: Options.Fleet is unset; pass the engine's FleetTime()")
 	}
 	s := &Service{
 		directory: opts.Directory, authority: opts.Authority,
@@ -389,13 +386,10 @@ func New(opts Options) (*Service, error) {
 		audit:   opts.Audit,
 		mail:    opts.Mail,
 		now:     opts.Now,
-		fleet:   opts.Fleet, withheld: opts.Withheld,
+		fleet:   opts.Fleet.WithinAtMost(iam.WindowClockErr), withheld: opts.Withheld,
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }
-	}
-	if s.fleet == nil {
-		s.fleet = localClock(s.now)
 	}
 	return s, nil
 }

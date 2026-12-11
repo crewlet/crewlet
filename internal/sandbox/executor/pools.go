@@ -1,5 +1,12 @@
 package executor
 
+import (
+	"runtime"
+
+	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
 // NodeWork is what a node runs of this package's pools, which the engine says,
 // as it alone reads the node's roles. The zero value runs none.
 type NodeWork struct {
@@ -13,9 +20,18 @@ type NodeWork struct {
 	// once for its peers (the engine's boxReadsHeld): the base tier's count,
 	// on a node hosting boxes.
 	Turns, PeerReads int
+	// LiveAdvances is how many reads of its live readings redact at once, a
+	// set of stage buffers each, on a node hosting boxes: what the node's
+	// memory backs of [LiveAdvancesAtMost] (internal/nodebudget's Node.Of).
+	LiveAdvances int
 	// PersonReads is whether the node answers people's reads of transcripts,
 	// as its API does on a node serving ingress.
 	PersonReads bool
+	// ReadingBudget is the most bytes a node hosting boxes lets the readings
+	// of its runs hold at once (internal/sandbox's LiveFeeds), each its run's
+	// live view and the checkpoint its collection goes on from, charged what
+	// it holds: internal/nodebudget's, at most [ReadingBudgetCeiling].
+	ReadingBudget int64
 }
 
 // MemoryPools is the most w's pools hold at once on a node of memory bytes,
@@ -31,10 +47,74 @@ func (w NodeWork) MemoryPools(memory int64) int64 {
 		live += int64(w.Turns+w.PeerReads)*baseTierReadBytes +
 			SessionTakesAtOnce*takeBaseHeldBytes +
 			CollectionLargeReadsAtOnce*largeReadHeldBytes() +
-			HoldingsReadsAtOnce*threadChainHeldBytes
+			HoldingsReadsAtOnce*threadChainHeldBytes +
+			w.ReadingBudget +
+			int64(w.LiveAdvances)*liveAdvanceHeldBytes()
 	}
 	return live * limitHeadroomHalves / 2
 }
+
+// ReadingBudgetCeiling is the most a node running turns turns at once lets
+// its readings hold where no box line counts its runs, or its memory is
+// unread ([NodeWork.ReadingBudget]): a typical reading for each turn and one
+// at its bound beside them. A JUDGEMENT: past it a reading only saves a
+// re-read of its run later.
+func ReadingBudgetCeiling(turns int) int64 {
+	return int64(max(1, turns))*ReadingTypicalBytes + ReadingAtBoundBytes()
+}
+
+// ReadingsFloorBytes is the least a node hosting boxes keeps for its
+// readings: one at its bound and one typical beside it. A node whose memory
+// cannot hold it beside its other floors is refused at boot.
+func ReadingsFloorBytes() int64 { return ReadingAtBoundBytes() + ReadingTypicalBytes }
+
+// ReadingPoolBytes is what a budget of budget bytes adds to
+// [NodeWork.MemoryPools]: the budget with the heap's room
+// ([limitHeadroomHalves]).
+func ReadingPoolBytes(budget int64) int64 { return budget * limitHeadroomHalves / 2 }
+
+// ReadingBudgetIn is the most budget whose [ReadingPoolBytes] fits in pool.
+func ReadingBudgetIn(pool int64) int64 { return pool * 2 / limitHeadroomHalves }
+
+// ReadingTypicalBytes is what a typical reading is charged
+// (internal/sandbox's LiveFeeds), its decoder's per-request state measured: a
+// Codex run of fifty thousand requests, the heaviest runner's, 10.1 MiB
+// (BenchmarkACheckpointHeldBetweenReads, charged-B; the heap it alone held
+// agrees), rounded up, beside the host's text ([hostTextBytes]).
+const ReadingTypicalBytes int64 = 11<<20 + hostTextBytes
+
+// ReadingAtBoundBytes is what a reading at its bound is charged: the most its
+// text can hold at one moment between reads, every term a constant's, its
+// decoder's per-request state left to [ReadingTypicalBytes], measured. A
+// reading keeps one stream's text between reads, its event stream's once its
+// transcript spoke ([follower.hear]), the larger; no set of stage buffers,
+// which [NodeWork.MemoryPools] counts. Each term's partners and measure are
+// internal/nodebudget's table ("The readings' floor").
+func ReadingAtBoundBytes() int64 {
+	return int64(redact.StreamHeldBytes()+redact.LookBack) + // its redaction parked, its live text past settled
+		sandbox.MaxRunTextBytes + // the record's halves
+		3*sandbox.LiveHoldBytes + // the view: written, not final (twice keep), and shown
+		readingLineBytes + // the decoder's line buffers
+		hostTextBytes
+}
+
+// readingLineBytes is the most a reading's decoding holds in line buffers
+// between reads: entries pending and a long entry's chunk, each grown by
+// append to under twice [lineChunkBytes]; the line held and the reader's
+// buffer, [lineChunkBytes] each; a skipped line's head and tail, each under
+// twice its bound ([streamLines]).
+const readingLineBytes = 6*lineChunkBytes + 2*(skipHeadBytes+skipTailBytes)
+
+// hostTextBytes is the most the host keeps of the text a reading showed
+// (internal/sandbox's liveSnapshot), which its charge counts too.
+const hostTextBytes = sandbox.LiveHoldBytes + sandbox.MaxRunTextBytes
+
+// liveAdvanceHeldBytes is what a read of a live reading holds past what the
+// reading keeps: the set of stage buffers its redaction writes through
+// (redact.StageSetBytes), of which the node's readings take
+// [NodeWork.LiveAdvances] at most, each kept once filled. What a reading keeps between reads
+// (redact.Stream.Retained) is the reading's.
+func liveAdvanceHeldBytes() int64 { return int64(redact.StageSetBytes()) }
 
 // largeReadHeldBytes is what the large slot ([CollectionLargeReadsAtOnce])
 // adds at its worst: the larger of its holders' figures, never their sum. Each
@@ -79,3 +159,21 @@ func (w NodeWork) transcriptReads() int {
 // The scrub's slowest shape at 1.5, a string torn at its last line (183 s),
 // leaves internal/sandbox's SessionScrubWait 21 s.
 const limitHeadroomHalves = 3
+
+// LiveAdvancesAtMost is the most reads of a node of turns' live readings
+// redact at once, and what bounds it ("turns" or "cores"): its turns, at most
+// GOMAXPROCS, at least one. A read holding a set is CPU work, so holders past
+// the cores add memory, not throughput. The node's memory may bound it lower
+// (internal/nodebudget's Lines.LiveAdvances). GOMAXPROCS follows the
+// container's CPU limit; the engine reads this once, at boot, so a later
+// change of the runtime's leaves the sets where the budget counted them.
+func LiveAdvancesAtMost(turns int) (int, string) {
+	if cores := runtime.GOMAXPROCS(0); cores < turns {
+		return max(1, cores), "cores"
+	}
+	return max(1, turns), "turns"
+}
+
+// LiveAdvancePoolBytes is what one more set of stage buffers adds to
+// [NodeWork.MemoryPools]: the set with the heap's room under the limit.
+func LiveAdvancePoolBytes() int64 { return liveAdvanceHeldBytes() * limitHeadroomHalves / 2 }

@@ -188,7 +188,7 @@ func (s *Service) advanceLogout(ctx context.Context, p *pendingLogout) error {
 		}
 		p.end, p.atEnd = end, true
 	}
-	ending, vouched, err := s.directory.SessionsToSignOut(ctx, p.person, p.under, s.now(), p.end)
+	ending, vouched, err := s.directory.SessionsToSignOut(ctx, p.person, p.under, s.signer.Clock(), p.end)
 	switch {
 	case err != nil:
 		return err

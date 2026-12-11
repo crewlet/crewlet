@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -89,7 +90,7 @@ func newFleetKeyed(t *testing.T, leases *coordmemory.Backend, keys []runtoken.Ma
 		t.Cleanup(servers[i].Close)
 	}
 	for i := range n {
-		bridge := bridgeFor(t, mcpbridge.Options{Material: keys[i], BaseURL: servers[0].URL})
+		bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: keys[i], BaseURL: servers[0].URL})
 		muxes[i].Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())
 		muxes[i].Handle(mcpbridge.ServerPattern, bridge.Handler())
 		node := "node-" + string(rune('a'+i))

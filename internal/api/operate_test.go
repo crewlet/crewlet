@@ -89,17 +89,22 @@ func (f *fakeOperateNode) touched() bool {
 	return f.drains > 0 || len(f.stops) > 0
 }
 
-// fakeOperatePeople is a directory page a case states, or the error it answers.
+// fakeOperatePeople is a directory page and count a case states, or the
+// errors they answer.
 type fakeOperatePeople struct {
-	page  iamdomain.PeoplePage
-	err   error
-	asked []iamdomain.PeopleQuery
+	page     iamdomain.PeoplePage
+	err      error
+	asked    []iamdomain.PeopleQuery
+	count    int
+	countErr error
 }
 
 func (f *fakeOperatePeople) People(_ context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error) {
 	f.asked = append(f.asked, q)
 	return f.page, f.err
 }
+
+func (f *fakeOperatePeople) PeopleCount(context.Context) (int, error) { return f.count, f.countErr }
 
 // fakeOperateDocument is an active revision a case states.
 type fakeOperateDocument struct{}
@@ -180,6 +185,9 @@ func newOperateWorld(t *testing.T, opts api.Options) operateWorld {
 	if opts.Operate.Totals == nil {
 		opts.Operate.Totals = w.limits
 	}
+	if opts.Operate.Runs == nil {
+		opts.Operate.Runs = sandbox.NewCoordStore(w.limits)
+	}
 	if opts.Backup == nil {
 		opts.Backup = w.backup
 	}
@@ -223,6 +231,7 @@ var operatePaths = []struct{ method, path string }{
 	{http.MethodGet, "/operate/v1/integrations"},
 	{http.MethodGet, "/operate/v1/usage"},
 	{http.MethodGet, "/operate/v1/usage/totals"},
+	{http.MethodGet, "/operate/v1/gauges"},
 	{http.MethodGet, "/operate/v1/members"},
 	{http.MethodGet, "/operate/v1/schedule"},
 	{http.MethodPost, "/operate/v1/backup"},
@@ -396,7 +405,7 @@ func TestTheCapabilitiesNameTheServedVersions(t *testing.T) {
 	}
 	for _, want := range []api.OperateFeature{api.FeatureOperateBackup,
 		api.FeatureOperateMembers, api.FeatureOperateDrain, api.FeatureOperateUsageTotals,
-		api.FeatureOperateWithheld} {
+		api.FeatureOperateGauges, api.FeatureOperateWithheld} {
 		if !slices.Contains(doc.Features, want) {
 			t.Errorf("capabilities do not list %q: %v", want, doc.Features)
 		}

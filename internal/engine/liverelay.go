@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/inbox"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -49,6 +50,15 @@ func liveRelaySubject(node string) string {
 // presence frame or state-log record verifies as one.
 const liveRelayChannel = "live.relay"
 
+// liveRelayClockAllowance is how far the relay lets a follower's clock and its
+// server's stand apart: twice [objstore.AssumedClockSkew], the most two
+// machines differ before `clock_skew` is raised. A server admits an ask until
+// its deadline plus this by its own clock, and holds it no longer than
+// [liveRelayWait] on its own runtime clock. A copy inside the window reads the
+// server's ring and changes nothing, and its answer names the copy's id, which
+// no follower believes unless it sent it.
+const liveRelayClockAllowance = 2 * objstore.AssumedClockSkew
+
 // relayWire is the relay's envelopes: one per node, both halves, since a data
 // node both asks (as a follower) and answers (as a server).
 type relayWire = signedask.Channel[relayAsk, relayAnswer]
@@ -57,7 +67,7 @@ type relayWire = signedask.Channel[relayAsk, relayAnswer]
 // keyring is required on every node, so this fails only on a bootstrap
 // [config.Bootstrap.Validate] already refuses.
 func newRelayWire(ring recordseal.Keyring) (*relayWire, error) {
-	wire, err := signedask.New[relayAsk, relayAnswer](liveRelayChannel, ring)
+	wire, err := signedask.New[relayAsk, relayAnswer](liveRelayChannel, ring, liveRelayClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the live relay's envelopes: %w", err)
 	}
@@ -195,10 +205,6 @@ type relayAsk struct {
 
 // Binding is the ask's id and deadline ([signedask.Request]).
 func (a relayAsk) Binding() (string, time.Time) { return a.ID, a.Deadline }
-
-// Writes is false: the relay answers what the peer's appliers committed and
-// changes nothing (internal/signedask).
-func (a relayAsk) Writes() bool { return false }
 
 // relayAnswer is a server's answer: where it stands and every held batch after
 // the follower's ([relayedBatch]), or that it cannot answer for a domain the
@@ -498,7 +504,7 @@ const relayEnvelopeBytes = 4 << 10
 // ([signedask.Channel.Admit]); any other is answered unserved so its follower
 // moves on, bound to the ask's id only where the id is the fleet's to name.
 func (r *liveRelay) answerSealed(ctx context.Context, raw []byte, now time.Time) relayAnswer {
-	admitted := r.wire.Admit(ctx, raw, r.taken, now)
+	admitted := r.wire.Admit(raw, r.taken, now)
 	switch admitted.Disposition {
 	case signedask.Tampered:
 		// NOT THE FLEET'S: not even its id is believed. At ERROR: whoever
@@ -521,7 +527,7 @@ func (r *liveRelay) answerSealed(ctx context.Context, raw []byte, now time.Time)
 			"disposition", string(admitted.Disposition), "detail", admitted.Why)
 		return relayAnswer{Unserved: true, Detail: fmt.Sprintf(
 			"%s could not decode an ask the fleet signed: %s", r.self, admitted.Why)}
-	case signedask.Stale, signedask.Unrecorded:
+	case signedask.Stale:
 		log.WarnContext(ctx, "live_relay_ask_refused", "node", r.self,
 			"disposition", string(admitted.Disposition), "from", admitted.Request.From,
 			"detail", admitted.Why)

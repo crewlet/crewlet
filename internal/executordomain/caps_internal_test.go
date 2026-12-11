@@ -37,7 +37,7 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 		Delivered: true, DeliveredTo: worst(executorkeep.WordMaxBytes), Answer: worst(executorkeep.WordMaxBytes),
 		CompletedWork: worst(executorkeep.CompletedWorkMaxBytes), BlockedOn: worst(executorkeep.BlockedOnMaxBytes),
 		StoppedBy: worst(executorkeep.ActorMaxBytes), StopReason: worst(executorkeep.StopReasonMaxBytes),
-		Failure:  worst(executorkeep.FailureMaxBytes),
+		Failure: worst(executorkeep.FailureMaxBytes), KeptOn: worst(executorkeep.NodeIDMaxBytes),
 		Unkept:   &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 1 << 62, CaptureSeq: 1 << 62, Reason: worst(executorkeep.UnkeptReasonMaxBytes)},
 		WentOn:   true,
 		LastWord: &executorkeep.CapturePlace{LaunchSeq: 1 << 62, CaptureSeq: 1 << 62},

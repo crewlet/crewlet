@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objectives"
 )
@@ -54,7 +55,7 @@ func (g *rig) mintFor(p iam.Principal, expires time.Time) {
 	g.framer.mu.Lock()
 	defer g.framer.mu.Unlock()
 	g.framer.minted[frameURL] = artifacts.TicketClaims{Artifact: page, Version: 2,
-		Principal: iam.RecordOwner(p), Lineage: p.Via, Nonce: "bridge-nonce", Expires: expires}
+		Principal: iam.RecordOwner(p), Lineage: p.Via, Nonce: "bridge-nonce", Expires: fleettime.StoredDeadline(expires)}
 }
 
 func readyBody(url, outcome string, ms int64) string {

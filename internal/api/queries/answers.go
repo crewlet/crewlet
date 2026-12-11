@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/knowledge"
@@ -678,6 +679,11 @@ type Sources struct {
 	// ModelChecks is each model entry's latest check, as any node reads it.
 	// Nil leaves `llm_check` unregistered.
 	ModelChecks ModelChecks
+	// FleetTime is the fleet's time, which a device sign-in's lapse and a
+	// check's loss are judged on: another node wrote each (the engine's
+	// FleetTime). Required with either source; a zero Clock panics on its
+	// first judge.
+	FleetTime fleettime.Clock
 
 	// Catalogue is the model catalogue a model step suggests from. Nil
 	// leaves `llm_models` unregistered.

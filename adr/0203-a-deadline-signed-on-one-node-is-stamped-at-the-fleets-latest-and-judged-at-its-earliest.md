@@ -3,7 +3,18 @@
 - **Status:** accepted
 - **Authority:** `docs/guides/deployment.md`
 - **Enforced-by:**
-  - `internal/coord.TestFleetTimeBracketsTheFleetsClockOnlyWhileAMeasureBoundsIt`
+  - `internal/fleettime.TestAClockBracketsTheFleetsTimeOnlyWhileAMeasureBoundsIt`
+  - `internal/fleettime.TestADeadlineAnotherNodeStampedIsNeverPassedEarly`
+  - `internal/fleettime.TestALapseAnotherNodeStampedIsNeverHonouredLate`
+  - `internal/fleettime.TestAStartAnotherNodeStampedIsNeverAgedEarly`
+  - `internal/fleettime.TestAProofAnotherNodeStampedIsNeverFreshLate`
+  - `internal/fleettime.TestAStartAnotherNodeStampedIsNeverAheadEarly`
+  - `internal/fleettime.TestStampsOrderByThemselves`
+  - `internal/fleettime.TestTheCompilerRefusesAStampWherePolarityWouldBreak`
+  - `internal/fleettime.TestAZeroDeadlineHasPassed`
+  - `internal/fleettime.TestAQueryBoundSelectsExactlyTheStampsPassedWould`
+  - `internal/iamdomain.TestASessionAnotherNodeStampedIsNeverSweptEarly`
+  - `internal/runtoken.TestASignerWithNoClockIsRefused`
   - `internal/runtoken.TestATokenIsStampedAtTheLatestAndJudgedAtTheEarliest`
   - `internal/iam/session.TestADeadlineAnotherNodeSignedIsNeverReadAsPassedEarly`
   - `internal/artifactserve/ticket.TestATicketAnotherNodeMintedIsNeverExpiredEarly`
@@ -15,12 +26,36 @@
   - `internal/api/auth.TestASessionsStandingIsJudgedAtTheFleetsEarliest`
   - `internal/api/authapi.TestEndingANamedSessionJudgesItOnTheFleetsTime`
   - `internal/api/iamapi.TestASessionIsListedLiveOnTheFleetsTime`
+  - `internal/coord.TestADeviceSignInAnotherNodeStartedIsNeverLapsedEarly`
+  - `internal/coord.TestAModelCheckAnotherNodeRanIsNeverLostOrLapsedEarly`
+  - `internal/api/setupapi.TestAStateAnotherNodeMintedIsNeverRefusedEarly`
+  - `internal/api/setupapi.TestASpentStateStaysUsedWhileAnyNodeStillOpensIt`
+  - `internal/api/setupapi.TestAStatesClockCountsNoMeasureErringPastItsCap`
+  - `internal/api/authapi.TestAFlightAnotherNodeBeganIsNeverLostEarly`
+  - `internal/fleettime.TestTheTimeLeftBeforeADeadlineNeverEndsItEarly`
+  - `internal/iam/credential.TestATokenAnotherNodeMintedIsNeverRefusedAsExpiredEarly`
+  - `internal/iamdomain.TestAResetLinkAnotherNodeIssuedNeverClosesEarly`
+  - `internal/iamdomain.TestAFirstPasswordLinkAnotherNodeMintedNeverClosesEarly`
+  - `internal/iamdomain.TestAnInvitationAnotherNodeIssuedNeverLapsesEarly`
+  - `internal/iamdomain.TestAMintAskingTheLongestLifetimeStandsWhileTheMeasureMoves`
+  - `internal/iamdomain.TestAnIdentityWindowIsHonouredAtMostFourCapsLate`
+  - `internal/iamdomain.TestAMeasureWiderThanTheCapJudgesAnIdentityWindowOnTheRawClock`
+  - `internal/iam/credential.TestATokenIsJudgedOnTheRawClockPastTheMeasuresCap`
+  - `internal/iam/session.TestASessionIsJudgedOnTheRawClockPastTheMeasuresCap`
+  - `internal/api/auth.TestATokensLifetimeIsCarriedOnTheRawClockPastTheMeasuresCap`
+  - `internal/api/auth.TestAGrantIsCutOnTheRawClockPastTheMeasuresCap`
+  - `internal/api/iamapi.TestAnInvitationIsStampedOnTheRawClockPastTheMeasuresCap`
+  - `internal/artifactserve/ticket.TestATicketIsJudgedOnTheRawClockPastTheMeasuresCap`
+  - `internal/engine.TestAFounderSeedIsStampedOnTheRawClockPastTheMeasuresCap`
+  - `internal/engine.TestAHealthyMeasureIsWithinTheIdentityWindowsCap`
+  - `internal/api/auth.TestAGrantNeverEndsBeforeTheSessionItWasCutFrom`
+  - `internal/api/stream.TestASocketsTimerNeverFiresBeforeTheFleetIsSurelyPastItsEnd`
 - **Tag-status:** unreleased
 
 ## The decision
 
 **A deadline one node signs and another judges is read on fleet time as an
-interval** (`coord.FleetTime`, over ADR-0201's offset and its bound `within`):
+interval** (`internal/fleettime`, over ADR-0201's offset and its bound `within`):
 the signing node stamps at its **latest**, its clock less its offset plus
 `within`, and the judging node reads at its **earliest**, its clock less its
 offset less `within`. A deadline `L` is then honoured over
@@ -29,23 +64,62 @@ never early. The signer's bound rides inside the instant it stamps, so no
 token or record carries a new field (a run token stays `rt1`), and a rolling
 upgrade mixes builds freely.
 
+**The edge is the type's, never the caller's.** No raw edge leaves
+`internal/fleettime`; an instant leaves as one of four stamps, each minting
+and judging on the edges its promise needs, none converting to another nor
+comparing with a raw time: a `Deadline` promises its holder at least `L`
+(never early), a `Lapse` its grantor at most `L` (never late), a `Started` an
+age for its holder (never aged early) and a `Proved` one for its grantor
+(never fresh late). A zero `Deadline` or `Lapse` has passed, a zero `Started`
+is never older and a zero `Proved` never fresh. A zero `Clock` panics, and
+every holder of one refuses it unset at construction, so no judge falls back
+to a node's own clock. A query reads a column of one polarity against the edge
+its type's `Passed` judges at (`Clock.DeadlinesPassedBy`,
+`Clock.LapsesPassedBy`).
+
 It covers a person's session (idle and absolute deadlines, and its row's
-standing: a session's name, a named sign-out, the sessions listing), an artifact's
+standing: a session's name, a named sign-out, the sessions listing; and the
+timer that ends a held connection at its end, armed for the time left at the
+earliest), an assistant grant cut to its session's ends, a machine token's
+expiry (stamped once, in the mint's decide, from a lifetime held to its
+ceiling as a duration: a ceiling stamped beside it would be a second reading,
+which can refuse the longest lifetime), a password reset link and a first password link, an invitation (its
+row and every SQL read of the open ones, bounded by `DeadlinesPassedBy`), an artifact's
 ticket and preview, an MCP server's OAuth sign-in (the state and the
 coordination record), a seat's Slack install link (the state, and its nonce's
 claims, held for `coord.MaxClaimTTL` with each side's bound capped at a
 quarter of that less the link's life, so the spent claim outlives every
-honoured state), and a check's running attempt (its `StartedAt` stamped at
-the runner's latest, aged by the home's sweep at its earliest). A check box's
+honoured state), a check's running attempt (its `StartedAt` stamped at
+the runner's latest, aged by the home's sweep at its earliest), a model's
+device sign-in and check (each record's deadline and linger), a GitHub App
+creation's state (its spent claim held as the install link's is), and an
+OpenID Connect flight (aged at the earliest, its start refused as not yet
+stamped only past the latest plus `oidc.Skew`, each side's bound capped at a
+quarter of that skew). A check box's
 token is a backstop the attempt's row gates, so it is taken twice
 `objstore.AssumedClockSkew` past its expiry on the verifying node's own clock
 (`host.CheckTokenAllowance`): honest only because the row's ending is itself
 clock-safe.
 
+**The identity windows are capped at `iam.WindowClockErr` (10 s)**: a
+credential's (a reset or first password link, a machine token), an
+invitation's, a session's absolute and idle ends, and every end carried from
+them (an assistant grant, a live view's timer, an artifact frame's ticket).
+Each side's bound counts only up to it, so one is honoured at most 40 s late,
+where `objstore.AssumedClockSkew` per side would allow four hours, twice the
+raw clocks' two. A healthy measure errs by about a second across regions
+(two stamp-to-acks and the store clock's drift, ADR-0201); one wider is
+puts taking seconds, or a round trip someone on the path inflated to stretch
+a credential's life, and reads the raw clock instead. The cap is applied
+where each window's clock enters: `iamdomain.NewWriter` and every row
+predicate and SQL bound, `credential`'s expiry check, `session.New`,
+`auth.NewTokens` and `auth.NewDelegations`, `iamapi.New`, `ticket.New` and the
+founder seed.
+
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the
 register, or a measure erring past `objstore.AssumedClockSkew` (or past a
-tighter cap a window asks, `FleetTime.WithinAtMost`). Then a deadline is
+tighter cap a window asks, `fleettime.Clock.WithinAtMost`). Then a deadline is
 honoured late or refused early by the two raw clocks' difference, and an
 unmeasured signer ahead of the fleet stamps a later expiry than it should.
 

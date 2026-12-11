@@ -194,7 +194,7 @@ type fleet struct {
 
 func (f *fleet) ask(ctx context.Context, request []byte, each func([]byte) bool) error {
 	if w, err := codesearch.NewWire(fleetRing); err == nil {
-		asked := w.Admit(ctx, request, w.Guard(signedasktest.Uncounted), time.Now()).Request
+		asked := w.Admit(request, w.Guard(signedasktest.Uncounted), time.Now()).Request
 		f.versions, f.waits = append(f.versions, asked.Version), append(f.waits, asked.BudgetMS)
 	}
 	var replies [][]byte

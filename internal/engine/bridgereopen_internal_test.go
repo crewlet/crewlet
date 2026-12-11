@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -26,7 +27,7 @@ import (
 // the token, the box's half of the URL, is unchanged.
 func restartBridge(t *testing.T, e *Engine, endpoint string) string {
 	t.Helper()
-	fresh := bridgeFor(t, mcpbridge.Options{
+	fresh := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "http://unused.example",
 	})
 	mux := http.NewServeMux()

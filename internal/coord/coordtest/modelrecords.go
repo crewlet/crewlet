@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -26,8 +27,8 @@ func (h *fleetHarness) retry(entry string, mode coord.ModelRetryMode, at time.Ti
 func (h *fleetHarness) signIn(entry, node string) coord.DeviceSignIn {
 	return coord.DeviceSignIn{
 		ID: uuid.NewSHA1(uuid.NameSpaceURL, []byte(entry+node)), Entry: entry, Node: node,
-		Status: coord.DeviceStarting, StartedAt: h.now(), ExpiresAt: h.now().Add(15 * time.Minute),
-		By: "jane-doe", ByKind: iam.ActorHuman, OperatorID: sessionOf("jane-doe"),
+		Status: coord.DeviceStarting, By: "jane-doe", ByKind: iam.ActorHuman, OperatorID: sessionOf("jane-doe"),
+		StartedAt: fleetAt(h.now()).Started(), ExpiresAt: fleetAt(h.now()).DeadlineIn(15 * time.Minute),
 	}
 }
 
@@ -195,7 +196,7 @@ var deviceSignInCases = []fleetCase{{
 			"no node":    func(s *coord.DeviceSignIn) { s.Node = "" },
 			"no status":  func(s *coord.DeviceSignIn) { s.Status = "" },
 			"bad status": func(s *coord.DeviceSignIn) { s.Status = "waiting" },
-			"no expiry":  func(s *coord.DeviceSignIn) { s.ExpiresAt = time.Time{} },
+			"no expiry":  func(s *coord.DeviceSignIn) { s.ExpiresAt = fleettime.Deadline{} },
 			"no author":  func(s *coord.DeviceSignIn) { s.By = "" },
 			"no kind":    func(s *coord.DeviceSignIn) { s.ByKind = "" },
 		} {

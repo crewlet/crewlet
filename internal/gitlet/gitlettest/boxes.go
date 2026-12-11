@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -39,7 +40,7 @@ var boxKeyring = runtoken.Material{ActiveID: "k2", Keys: []runtoken.KeyMaterial{
 // node builds its own.
 func NewBoxTokens(t testing.TB) *host.BoxTokens {
 	t.Helper()
-	tokens, err := host.NewBoxTokens(boxKeyring, nil)
+	tokens, err := host.NewBoxTokens(boxKeyring, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatalf("gitlettest: box tokens over the fleet's keyring: %v", err)
 	}
@@ -50,7 +51,7 @@ func NewBoxTokens(t testing.TB) *host.BoxTokens {
 // each Gitlet node builds its own: a check token one mints, every node verifies.
 func NewCheckTokens(t testing.TB) *host.CheckTokens {
 	t.Helper()
-	tokens, err := host.NewCheckTokens(boxKeyring, nil)
+	tokens, err := host.NewCheckTokens(boxKeyring, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatalf("gitlettest: check tokens over the fleet's keyring: %v", err)
 	}

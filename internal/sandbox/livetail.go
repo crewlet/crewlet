@@ -317,7 +317,7 @@ func (r *TailReader) Tail(ctx context.Context, q TailQuery) (TailAnswer, error) 
 		// As [ServeTail] does: a stopped launch is never asked about again,
 		// so this node's reading of it (held only if it hosts the box) goes
 		// now, not on a sweep. Another host lets its own go on its clock
-		// ([liveIdle]).
+		// ([LiveFeeds.dropIdle]).
 		if r.Feeds != nil {
 			r.Feeds.Forget(q.TurnID, q.LaunchID)
 		}

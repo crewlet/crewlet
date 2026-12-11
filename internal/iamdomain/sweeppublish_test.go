@@ -1,6 +1,7 @@
 package iamdomain_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/store"
@@ -46,7 +48,7 @@ func TestTwoNodesWithSkewedClocksDeleteIdenticalRows(t *testing.T) {
 		// THE FIRST PASSWORD LINK OPEN PAST EVERY SWEEP HERE (they run at the wall
 		// clock): a lapsed link is a credential the sweep collects, making its
 		// bucket due for a reason no case names.
-		LinkExpiresAt: wall.Add(365 * 24 * time.Hour),
+		LinkExpiresAt: fleettime.StoredDeadline(wall.Add(365 * 24 * time.Hour)),
 		OpID:          "enrol-sarah", Reason: "the joiner",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -60,7 +62,7 @@ func TestTwoNodesWithSkewedClocksDeleteIdenticalRows(t *testing.T) {
 	var report iamdomain.SweepReport
 	if err := rig.during(func() error {
 		var err error
-		report, err = sweeper.Sweep(t.Context(), defaultHorizons)
+		report, err = sweepOn(t.Context(), sweeper, defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)
@@ -116,7 +118,7 @@ func TestABucketIsSweptOnlyOnceItIsASlackPastItsHorizon(t *testing.T) {
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
 		// Open past every sweep here, for the case above's reason.
-		LinkExpiresAt: wall.Add(365 * 24 * time.Hour),
+		LinkExpiresAt: fleettime.StoredDeadline(wall.Add(365 * 24 * time.Hour)),
 		OpID:          "enrol-sarah", Reason: "the joiner",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -131,7 +133,7 @@ func TestABucketIsSweptOnlyOnceItIsASlackPastItsHorizon(t *testing.T) {
 	early := rig.sweeper(wall.Add(defaultHorizons.Sessions + 12*time.Hour))
 	var report iamdomain.SweepReport
 	if err := rig.during(func() error {
-		report, err = early.Sweep(t.Context(), defaultHorizons)
+		report, err = sweepOn(t.Context(), early, defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)
@@ -151,7 +153,7 @@ func TestABucketIsSweptOnlyOnceItIsASlackPastItsHorizon(t *testing.T) {
 
 	late := rig.sweeper(wall.Add(defaultHorizons.Sessions + 25*time.Hour))
 	if err := rig.during(func() error {
-		report, err = late.Sweep(t.Context(), defaultHorizons)
+		report, err = sweepOn(t.Context(), late, defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)
@@ -182,12 +184,12 @@ func TestTheSweepIsAdmins(t *testing.T) {
 	// NARROWED to the apps: the rig's own party holds every permission,
 	// so the gate is exercised by saying which one is missing.
 	user := rig.writer.As(principalNamed("ana.user", iam.KindPerson, iam.Apps))
-	_, err := user.Sweep(t.Context(), defaultHorizons)
+	_, err := sweepOn(t.Context(), user, defaultHorizons)
 	if !errors.Is(err, iamdomain.ErrRefused) {
 		t.Fatalf("a party using every app swept the trail (err %v) — the "+
 			"deployment decides how long its own trail is kept", err)
 	}
-	if _, err := rig.sweeper(time.Now()).Sweep(t.Context(), defaultHorizons); err != nil {
+	if _, err := sweepOn(t.Context(), rig.sweeper(time.Now()), defaultHorizons); err != nil {
 		t.Fatalf("the deployment's own writer was refused: %v", err)
 	}
 }
@@ -209,11 +211,19 @@ func TestAZeroHorizonIsRefused(t *testing.T) {
 
 // --- helpers ---------------------------------------------------------------- //
 
-// sweeper is this rig's writer acting as the node, with its clock at `now`.
+// sweeper is this rig's writer acting as the node, with its clock at `now` and
+// its fleet's time there too, unmeasured: the instant the case set is both
+// edges.
 func (r *writeRig) sweeper(now time.Time) *iamdomain.Writer {
 	w := r.writer.As(principalNamed("node-a", iamdomain.NodeKind, []iam.Grant{iam.GrantAdmin}))
 	w.Now = func() time.Time { return now }
+	w.Fleet = fleetAt(now)
 	return w
+}
+
+// sweepOn is w's sweep on its own fleet's time.
+func sweepOn(ctx context.Context, w *iamdomain.Writer, h iamdomain.Horizons) (iamdomain.SweepReport, error) {
+	return w.Sweep(ctx, h)
 }
 
 // openSession opens one session for a person and applies it.
@@ -222,7 +232,7 @@ func (r *writeRig) openSession(person string, expires time.Time) string {
 	lineage := uuid.Must(uuid.NewV7()).String()
 	if err := r.during(func() error {
 		_, err := r.writer.OpenSession(r.t.Context(), iamdomain.SessionStart{
-			Lineage: lineage, Person: person, AbsoluteExpiresAt: expires,
+			Lineage: lineage, Person: person, AbsoluteExpiresAt: fleettime.StoredDeadline(expires),
 			OpID: "session:" + lineage,
 		})
 		return err
@@ -326,4 +336,55 @@ func countRows(t *testing.T, db store.ReplicatedHandle, query string) int {
 		t.Fatalf("count %q: %v", query, err)
 	}
 	return n
+}
+
+// A SESSION ANOTHER NODE STAMPED IS NEVER SWEPT EARLY: a sweeping node whose
+// clock runs forty minutes ahead of the fleet's, measured within two seconds,
+// collects a session whose absolute deadline another node stamped only once
+// the fleet's time, at its earliest, is the row grace and the slack past it.
+// On its own clock the row is forty minutes overdue, and still kept.
+//
+// Mutation: bound the sweep at the latest the fleet's time can be, or at the
+// node's own clock, and the first sweep collects the row two seconds early.
+func TestASessionAnotherNodeStampedIsNeverSweptEarly(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := uuid.Must(uuid.NewV7()).String()
+	wall := time.Now().UTC().Truncate(time.Second)
+	if err := rig.enrol(iamdomain.Creation{
+		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
+		Name: "Sarah Chen", Email: "sarah.chen@example.com",
+		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
+		// Open past every sweep here, for TestTwoNodesWithSkewedClocksDeleteIdenticalRows' reason.
+		LinkExpiresAt: fleettime.StoredDeadline(wall.Add(365 * 24 * time.Hour)),
+		OpID:          "enrol-sarah", Reason: "the joiner",
+	}); err != nil {
+		t.Fatalf("enrol: %v", err)
+	}
+	deadline := wall.Add(time.Hour)
+	lineage := rig.openSession(person, deadline)
+	const ahead, within = 40 * time.Minute, 2 * time.Second
+	sweepAt := func(fleet time.Time) string {
+		t.Helper()
+		raw := fleet.Add(ahead)
+		clock := fleettime.New(func() time.Time { return raw },
+			func() (time.Duration, time.Duration, bool) { return ahead, within, true })
+		if err := rig.during(func() error {
+			w := rig.sweeper(raw)
+			w.Fleet = clock
+			_, err := w.Sweep(t.Context(), defaultHorizons)
+			return err
+		}); err != nil {
+			t.Fatalf("Sweep: %v", err)
+		}
+		return strings.Join(columnOf(t, rig.db, `SELECT lineage FROM iam_sessions`), ",")
+	}
+	over := deadline.Add(iamdomain.SessionRowGrace + iamdomain.SweepSlack)
+	if held := sweepAt(over.Add(within - time.Second)); held != lineage {
+		t.Fatalf("a second short of the bound on the fleet's earliest time the sweep left %q, want %s kept",
+			held, lineage)
+	}
+	if held := sweepAt(over.Add(within + time.Minute)); held != "" {
+		t.Errorf("a minute past the bound on the fleet's earliest time the sweep kept %q", held)
+	}
 }

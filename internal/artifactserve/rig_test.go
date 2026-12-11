@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactserve"
 	"github.com/crewlet/crewlet/internal/artifactserve/ticket"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -414,7 +415,7 @@ func (r *rig) put(data []byte) objstore.Object {
 func (r *rig) build() {
 	r.t.Helper()
 	var err error
-	r.tickets, err = ticket.New(r.keyring, runtoken.LocalClock(r.clock.now))
+	r.tickets, err = ticket.New(r.keyring, fleettime.New(r.clock.now, nil))
 	if err != nil {
 		r.t.Fatalf("ticket.New: %v", err)
 	}

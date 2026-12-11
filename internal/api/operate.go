@@ -95,6 +95,7 @@ const (
 	FeatureOperateUsageTotals  OperateFeature = "operate.usage_totals"
 	FeatureOperateStorageLimit OperateFeature = "operate.storage_limit"
 	FeatureOperateNotices      OperateFeature = "operate.notices"
+	FeatureOperateGauges       OperateFeature = "operate.gauges"
 	FeatureOperateHold         OperateFeature = "operate.hold"
 	FeatureOperateWithheld     OperateFeature = "operate.withheld"
 )
@@ -106,7 +107,7 @@ var operateFeatures = []OperateFeature{
 	FeatureOperateIntegrations, FeatureOperateUsage, FeatureOperateMembers,
 	FeatureOperateSchedule, FeatureOperateBackup, FeatureOperateDrain,
 	FeatureOperateStopBoxes, FeatureOperateLimits, FeatureOperateUsageTotals, FeatureOperateStorageLimit,
-	FeatureOperateNotices, FeatureOperateHold, FeatureOperateWithheld,
+	FeatureOperateNotices, FeatureOperateGauges, FeatureOperateHold, FeatureOperateWithheld,
 }
 
 // CapabilitiesSchema is the capabilities document's own version. Fields are
@@ -141,7 +142,8 @@ type OperateSources struct {
 	// Document is the active revision, redacted
 	// ([configapi.Service.DocumentOf]).
 	Document operateDocument
-	// People pages the identity directory ([engine.Engine.People]).
+	// People pages and counts the identity directory ([engine.Engine.People],
+	// [engine.Engine.PeopleCount]).
 	People operatePeople
 	// Node drains this node and stops its boxes ([engine.Engine]).
 	Node operateNode
@@ -158,6 +160,9 @@ type OperateSources struct {
 	// box meters sum; nil lists them at zero, as a company with no
 	// kubernetes boxes counts.
 	Boxes coord.BoxMeters
+	// Runs is the fleet's record of its executors' runs
+	// ([sandbox.CoordStore]), which the gauges count turns running from.
+	Runs operateRuns
 }
 
 // operateDocument is the active company document and its revision, redacted.
@@ -165,9 +170,11 @@ type operateDocument interface {
 	DocumentOf(ctx context.Context) (*config.Company, store.Revision, error)
 }
 
-// operatePeople is one page of the identity directory.
+// operatePeople is one page of the identity directory, and its count of
+// people.
 type operatePeople interface {
 	People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error)
+	PeopleCount(ctx context.Context) (int, error)
 }
 
 // operateNode is the node's half of the operate writes.
@@ -190,6 +197,7 @@ func (s OperateSources) missing() []string {
 		{"Operate.Node", s.Node == nil},
 		{"Operate.Limits", s.Limits == nil},
 		{"Operate.Totals", s.Totals == nil},
+		{"Operate.Runs", s.Runs == nil},
 	} {
 		if field.absent {
 			names = append(names, "Options."+field.name)
@@ -298,6 +306,7 @@ func (a *App) operateV1(mount func(string, http.HandlerFunc)) {
 	mount("GET "+v+"integrations", a.serveOperateIntegrations)
 	mount("GET "+v+"usage", a.serveOperateUsage)
 	mount("GET "+v+"usage/totals", a.serveOperateUsageTotals)
+	mount("GET "+v+"gauges", a.serveOperateGauges)
 	mount("GET "+v+"members", a.serveOperateMembers)
 	mount("GET "+v+"schedule", a.serveOperateSchedule)
 	mount("POST "+v+"backup", a.serveOperateBackup)

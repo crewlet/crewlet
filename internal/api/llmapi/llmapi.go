@@ -84,6 +84,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
@@ -305,6 +306,9 @@ type Options struct {
 	Node string
 	// Now is injectable so a test can pin a row's timestamp.
 	Now func() time.Time
+	// FleetTime is the fleet's time, which a check's record is judged lost
+	// on: another node ran it (the engine's FleetTime).
+	FleetTime fleettime.Clock
 	// Guard decides each route's policy and every in-handler admission;
 	// nil is the request context's caller with no org chart, which is what
 	// the engine serves. A test records what was asked through it.
@@ -321,6 +325,7 @@ type Service struct {
 	audit   operator.AuditPublisher
 	node    string
 	now     func() time.Time
+	fleet   fleettime.Clock
 	guard   authz.Guard
 }
 
@@ -342,6 +347,9 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("llmapi: Options.Audit is required: every model gesture is audited")
 	case opts.Node == "":
 		return nil, errors.New("llmapi: Options.Node is required: every answer names the node that gave it")
+	case opts.FleetTime.IsZero():
+		return nil, errors.New("llmapi: Options.FleetTime is required: a check another node runs is judged " +
+			"lost on the fleet's time; pass the engine's FleetTime()")
 	}
 	now := opts.Now
 	if now == nil {
@@ -352,7 +360,8 @@ func New(opts Options) (*Service, error) {
 		guard = authz.ContextGuard(authz.NoChart{})
 	}
 	return &Service{engine: opts.Engine, config: opts.Config, secrets: opts.Secrets,
-		leases: opts.Leases, records: opts.Records, audit: opts.Audit, node: opts.Node, now: now, guard: guard}, nil
+		leases: opts.Leases, records: opts.Records, audit: opts.Audit, node: opts.Node, now: now,
+		fleet: opts.FleetTime, guard: guard}, nil
 }
 
 // Routes registers the surface on the API's mux, every route through

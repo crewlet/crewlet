@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactserve/ticket"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -64,10 +65,10 @@ type FrameRequest struct {
 	// every document request), so ending the credential ends the frame.
 	Lineage string
 
-	// Until is the instant the viewer's credential ends on its own (the
+	// Until is the deadline the viewer's credential ends at on its own (the
 	// session's absolute deadline, a machine token's expiry), or zero for a
 	// credential with none. A ticket never outlives it.
-	Until time.Time
+	Until fleettime.Deadline
 
 	// Head is the artifact as the API read it.
 	Head artifactsdomain.Head
@@ -99,7 +100,7 @@ type Frames struct {
 }
 
 // NewFrames builds the frame minter, on the ticket codec's clock: a frame's
-// expiry is the ticket's, so both read one instant ([ticket.Codec.Now]).
+// expiry is the ticket's, so both read one fleet time ([ticket.Codec.Clock]).
 func NewFrames(tickets *ticket.Codec, origins Origins) (*Frames, error) {
 	if tickets == nil {
 		return nil, errors.New("artifactserve: frames need the ticket codec")
@@ -109,6 +110,10 @@ func NewFrames(tickets *ticket.Codec, origins Origins) (*Frames, error) {
 	}
 	return &Frames{tickets: tickets, origins: origins}, nil
 }
+
+// Clock is the fleet's time the frames' tickets are stamped on, which a caller
+// stamping a [FrameRequest.Until] of its own mints it on.
+func (f *Frames) Clock() fleettime.Clock { return f.tickets.Clock() }
 
 // For mints one frame: a ticket for the viewer, the version and the grant, and
 // everything the dashboard sets on the iframe.
@@ -159,17 +164,16 @@ func (f *Frames) For(r FrameRequest) (artifacts.Frame, error) {
 	if owner == "" || strings.TrimSpace(r.Lineage) == "" {
 		return artifacts.Frame{}, fmt.Errorf("%w (record %q)", ErrNoLineage, owner)
 	}
-	now := f.tickets.Now()
 	lifetime := artifacts.TicketLifetime
 	if preview {
 		lifetime = artifacts.PreviewTicketLifetime
 	}
-	expires := now.Add(lifetime)
-	if !r.Until.IsZero() && r.Until.Before(expires) {
-		expires = r.Until
+	fleet := f.tickets.Clock()
+	expires := wholeSeconds(fleet.DeadlineIn(lifetime))
+	if !r.Until.IsZero() {
+		expires = expires.Sooner(wholeSeconds(r.Until))
 	}
-	expires = time.Unix(expires.Unix(), 0).UTC()
-	if !expires.After(now) {
+	if expires.Passed(fleet) {
 		return artifacts.Frame{}, ErrCredentialEnding
 	}
 	nonce, err := randomToken()
@@ -196,7 +200,7 @@ func (f *Frames) For(r FrameRequest) (artifacts.Frame, error) {
 		URL:       origin + ticketPath + token + "/" + escapePath(doc) + "#n=" + nonce,
 		Origin:    origin,
 		Version:   v.Number,
-		ExpiresAt: expires,
+		ExpiresAt: expires.Shown(),
 		Sandbox:   strings.Join(f.origins.Sandbox(), " "),
 		// EMPTY IN THIS RELEASE: no device capability is served, so the
 		// frame delegates no feature at all.
@@ -208,6 +212,14 @@ func (f *Frames) For(r FrameRequest) (artifacts.Frame, error) {
 		// nothing says so rather than leaving its host to guess.
 		Capabilities: canonicalGrant(r.Granted),
 	}, nil
+}
+
+// wholeSeconds is dl cut to the whole seconds a ticket's claims are signed in
+// (ticket.Mint), so what a frame answers is what its ticket carries.
+//
+//fleettime:decode
+func wholeSeconds(dl fleettime.Deadline) fleettime.Deadline {
+	return fleettime.StoredDeadline(time.Unix(dl.Shown().Unix(), 0))
 }
 
 // canonicalGrant is a grant in the canonical order, each capability once, and

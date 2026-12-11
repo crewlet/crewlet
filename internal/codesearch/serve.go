@@ -104,22 +104,26 @@ func (s *Server) Close() { s.taken.Close() }
 // Answer answers one sealed request: queue.AnswerFunc's shape, the function
 // the engine registers on topics.CodeSearch.
 //
-// IT CARRIES OUT ONLY WHAT IT ADMITS (signedask.Channel.Admit): a request the
+// IT CARRIES OUT ONLY WHAT IT ADMITS (signedask.Channel.AdmitTo): a request the
 // fleet did not sign, one past its deadline, one whose id it has taken and one
-// this build cannot read are answered with nothing — the asker hears a node
-// that did not answer — because each read is made AS THE ASKER THE REQUEST
-// NAMES, judged by this node's chart, so an unsigned request would let any
-// client of the broker read any repository as any seat in the company. One
-// signed under a key this node does not hold is answered Unverified, naming
-// the keys it holds, so the asker can say what to fix.
+// this build cannot read are answered with nothing (the asker hears a node
+// that did not answer), because each read is made AS THE ASKER THE REQUEST
+// NAMES, judged by this node's chart. A request that assigns this node nothing
+// is not addressed to it, so it keeps no id here. One signed under a key this
+// node does not hold is answered Unverified, naming the keys it holds, so the
+// asker can say what to fix.
 func (s *Server) Answer(ctx context.Context, sealed []byte) ([]byte, error) {
 	// THE REQUEST'S ARRIVAL at this process, stamped by the queue before any
 	// wait for a slot (queue.Arrived), on the runtime clock its reads are
 	// counted on; the node's own clock admits it.
 	arrived := queue.Arrived(ctx)
-	adm := s.wire.Admit(ctx, sealed, s.taken, s.now())
+	adm := s.wire.AdmitTo(sealed, s.taken, s.now(), func(req Request) bool {
+		return len(req.Assign[s.node]) > 0
+	})
 	switch adm.Disposition {
 	case signedask.Admitted:
+	case signedask.NotAddressed:
+		return nil, errNotAsked
 	case signedask.KeyUnknown:
 		if len(adm.Request.Assign[s.node]) == 0 {
 			return nil, errNotAsked
@@ -139,9 +143,6 @@ func (s *Server) Answer(ctx context.Context, sealed []byte) ([]byte, error) {
 			"protocol %d introduced", req.Version, ContextProtocol)
 	}
 	asked := req.Assign[s.node]
-	if len(asked) == 0 {
-		return nil, errNotAsked
-	}
 	due, nobody := signedask.Due(arrived, req.BudgetMS, time.Now())
 	if nobody != "" {
 		return nil, fmt.Errorf("codesearch: %s request refused: %s", signedask.Stale, nobody)

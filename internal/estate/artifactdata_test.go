@@ -139,7 +139,7 @@ func TestEveryDatastoreOperationCrossesWhole(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
 	l := &ledger{}
-	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
+	stop, err := Serve(t.Context(), f.start(t), ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: bootOf("data-d"), Local: l, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {

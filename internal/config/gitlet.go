@@ -31,7 +31,7 @@ type Gitlet struct {
 	// slot — and twice its MAINTENANCE lane's. Passed RAW to the pool,
 	// which is the one place its default is resolved
 	// (internal/gitlet/gitproc's Options.MaxProcesses).
-	MaxProcesses int `yaml:"max_processes,omitempty" json:"max_processes,omitempty" js:"min=0;max=1024" desc:"Git processes this node runs at once to answer reads, one core each, and half as many again for its caches' background maintenance; 0 is GOMAXPROCS."`
+	MaxProcesses int `yaml:"max_processes,omitempty" json:"max_processes,omitempty" js:"min=0;max=1024" desc:"Git processes this node runs at once to answer reads, one core each, and half as many again for its caches' background maintenance; 0 is the most of GOMAXPROCS whose read lane and transfers its memory holds beside its background work's floor, at least one. A figure past that most is refused, naming it."`
 
 	// MaxTransfers is the size of the pool's TRANSFER lane — the clones,
 	// fetches and pushes in flight — passed raw like MaxProcesses.

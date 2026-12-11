@@ -16,7 +16,10 @@
 //
 // The package imports no store, no broker and no clock (leaf_test.go holds it),
 // so internal/authz and internal/config, which import it, stay pure; a value
-// that needs the time is handed one by its caller.
+// that needs the time is handed one by its caller. A ticket's expiry is a
+// fleettime.Deadline, a value over the standard library and objstore's skew
+// bound: the claims name the promise they keep, and the caller's clock judges
+// it.
 //
 // One definition per shared shape is the point (one implementation of a shared
 // rule): the role ladder the authority table compares, the share an applier

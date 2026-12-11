@@ -666,7 +666,7 @@ func aRunningNodeBooted(t *testing.T, company string, opts Options,
 	}
 	opts.Bootstrap, opts.Company, opts.Backends = &b, cfg, back
 	RequireNodeGit(t, &b, cfg)
-	e, err := New(t.Context(), opts)
+	e, err := New(brokertest.GitletMemoryIn(t.Context()), opts)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

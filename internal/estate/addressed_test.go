@@ -27,7 +27,7 @@ func restartedFleet(t *testing.T, seen string) (*fleet, *fakeNode) {
 	f.nodes["data-a"] = node
 	f.placement.set(func(p *fakePlacement) { p.nodes = []string{"data-a"} })
 	f.placement.boot("data-a", seen)
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
+	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: "data-a:boot-2", Local: node, Seams: node.seams(),
 		Envelopes: fleetEnvelopes})
 	if err != nil {
@@ -95,7 +95,7 @@ func TestAWriteAskedOfARestartedNodeLandsOnceAtTheBootItNames(t *testing.T) {
 //
 // Mutations, each red: the replying node or the request id unchecked
 // (OpenReply's Answers check); another node's boot, a malformed one
-// (config.SplitIncarnation) or the one asked followed; followed again after a
+// (incarnation.Split) or the one asked followed; followed again after a
 // second restart; that restart, or the follow not sent, believed (unserved).
 func TestARestartReplyIsFollowedOnceAndOnlyToTheNodeAsked(t *testing.T) {
 	t.Parallel()
@@ -189,7 +189,7 @@ type restartingAsker struct {
 }
 
 func (a *restartingAsker) Ask(ctx context.Context, _ string, payload []byte, _ int) ([][]byte, error) {
-	req := opened(ctx, payload)
+	req := opened(payload)
 	a.mu.Lock()
 	a.to = append(a.to, req.To)
 	boot, follow := a.boot, len(a.to) > 1
@@ -217,13 +217,13 @@ func (a *restartingAsker) addressed() []string {
 // A REQUEST IS ADMITTED ONLY BY THE NODE IT NAMES, AS IT RUNS NOW: a copy of a
 // write delivered to a node it does not name, one naming that node's earlier
 // boot, one naming no node and one naming no well-formed boot each run nothing
-// there and take no id, in its guard or its file, each answering which it was:
+// there and take no id, each answering which it was:
 // the earlier boot's naming the boot that answered.
 //
 // Mutations, each red: the server admits with Admit (the target ignored: the
 // copy for data-b runs here); the target compared by node alone (the earlier
 // boot's runs); a request naming no node admitted; a malformed boot read as
-// this node's earlier boot (notAddressed's SplitIncarnation check).
+// this node's earlier boot (notAddressed's incarnation.Split check).
 func TestARequestIsTakenOnlyByTheNodeItNamesAsItRunsNow(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -239,8 +239,8 @@ func TestARequestIsTakenOnlyByTheNodeItNamesAsItRunsNow(t *testing.T) {
 	} {
 		f := newFleet(t)
 		node := &fakeNode{name: "data-a", units: chartOf("data-a")}
-		ledger, held := signedasktest.NewLedger(), &signedasktest.Held{}
-		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: ledger,
+		held := &signedasktest.Held{}
+		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
 			Held: held.Meter, Incarnation: bootOf("data-a"), Local: node, Seams: node.seams(),
 			Envelopes: fleetEnvelopes})
 		if err != nil {
@@ -260,8 +260,8 @@ func TestARequestIsTakenOnlyByTheNodeItNamesAsItRunsNow(t *testing.T) {
 		if wantBoot := map[bool]string{true: bootOf("data-a")}[tc.want == unservedRestarted]; rep.Boot != wantBoot {
 			t.Errorf("%s: the reply names the boot %q, want %q", name, rep.Boot, wantBoot)
 		}
-		if n, rose := ledger.Len(channelName), held.Taken(channelName); n != 0 || rose != 0 {
-			t.Errorf("%s: data-a's file keeps %d ids and its guard took %d, want none", name, n, rose)
+		if rose := held.Taken(channelName); rose != 0 {
+			t.Errorf("%s: data-a's guard took %d ids, want none", name, rose)
 		}
 		if node.askedFor("create") {
 			t.Errorf("%s: data-a ran a write that did not name it as it runs", name)
@@ -291,7 +291,7 @@ func TestAGitRequestNamesTheBootItsPlacementRead(t *testing.T) {
 		t.Fatal("the git read asked nobody")
 	}
 	for _, s := range sent {
-		admitted := fleetEnvelopes.admit(t.Context(), s.payload, fleetEnvelopes.guard(), time.Now(), "git-a:boot-7")
+		admitted := fleetEnvelopes.admit(s.payload, fleetEnvelopes.guard(), time.Now(), "git-a:boot-7")
 		if admitted.Disposition != signedask.Admitted {
 			t.Errorf("the git read asked of %s names %q, want git-a's boot as its placement read it",
 				s.subject, admitted.Request.To)

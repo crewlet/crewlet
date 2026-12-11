@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -128,7 +129,7 @@ func enrolForSessions(t *testing.T, rig *writeRig) string {
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "op-enrol-" + person,
+		LinkExpiresAt: firstLinkDeadline, OpID: "op-enrol-" + person,
 		Reason: "a hire",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -149,7 +150,7 @@ func signInAndValidate(t *testing.T, rig *writeRig, person string) session.Valid
 // from exactly what the writer answered.
 func openSession(t *testing.T, rig *writeRig, person string) (*session.Signer, string) {
 	t.Helper()
-	signer, err := session.New(session.Options{
+	signer, err := session.New(session.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.Material{ActiveID: "k1", Keys: []runtoken.KeyMaterial{
 			{ID: "k1", Material: "the-session-key-material"},
 		}},
@@ -164,7 +165,7 @@ func openSession(t *testing.T, rig *writeRig, person string) (*session.Signer, s
 		var err error
 		opened, err = rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 			Lineage: lineage.String(), Person: person,
-			AbsoluteExpiresAt: expires, OpID: "session:" + lineage.String(),
+			AbsoluteExpiresAt: fleettime.StoredDeadline(expires), OpID: "session:" + lineage.String(),
 		})
 		return err
 	}); err != nil {
@@ -175,7 +176,7 @@ func openSession(t *testing.T, rig *writeRig, person string) (*session.Signer, s
 		Lineage: lineage, Person: person,
 		Epoch: opened.Epoch, Generation: opened.Generation,
 		StartPosition: uint64(opened.Result.Position.Packed()),
-		SignedInAt:    time.Now().UTC(), AbsoluteExpiresAt: expires,
+		SignedInAt:    fleettime.StoredStarted(time.Now().UTC()), AbsoluteExpiresAt: fleettime.StoredDeadline(expires),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)
@@ -197,7 +198,7 @@ func TestASessionsProofIsReadBackAsItsOwnFact(t *testing.T) {
 	if err := rig.enrol(iamdomain.Creation{
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah@example.com", Login: "sarah.chen",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		OpID: "op-enrol", Reason: "a hire",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -215,7 +216,7 @@ func TestASessionsProofIsReadBackAsItsOwnFact(t *testing.T) {
 		if err := rig.draining(func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 				Lineage: lineage, Person: person, ProvedAt: tc.proved,
-				AbsoluteExpiresAt: time.Now().Add(time.Hour),
+				AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().Add(time.Hour)),
 				OpID:              "session:" + lineage,
 			})
 			return err

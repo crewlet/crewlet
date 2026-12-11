@@ -275,14 +275,14 @@ func (k signingCall) domains(t *testing.T, name string) []string {
 	ring := recordseal.OneKey("k1", "the channel walk's fleet key material")
 	switch k {
 	case twoWay:
-		channel, err := signedask.New[mcpCheckAsk, mcpCheckReply](name, ring)
+		channel, err := signedask.New[mcpCheckAsk, mcpCheckReply](name, ring, 0)
 		if err != nil {
 			t.Fatalf("a two-way channel named %q: %v", name, err)
 		}
 		request, reply := channel.Domains()
 		return []string{request, reply}
 	case oneWay:
-		wire, err := signedask.NewOneWay[presence.Frame](name, ring)
+		wire, err := signedask.NewOneWay[presence.Frame](name, ring, 0)
 		if err != nil {
 			t.Fatalf("a one-way channel named %q: %v", name, err)
 		}

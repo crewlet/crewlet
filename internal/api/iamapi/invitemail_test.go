@@ -61,7 +61,7 @@ func TestAnIssuedInvitationIsHandedToTheMailHook(t *testing.T) {
 	}
 	inv := mailer.handed[0]
 	if inv.ID != got.body["id"] || inv.To != "sarah@example.com" || inv.Link != got.body["url"] ||
-		inv.ExpiresAt != r.writer.invited.ExpiresAt {
+		!inv.ExpiresAt.Equal(r.writer.invited.ExpiresAt.Shown()) {
 		t.Errorf("the hook was handed %+v; want the issued invitation (answer %v)", inv, got.body)
 	}
 	if mailer.inviter[0].ID != alice {
@@ -72,6 +72,38 @@ func TestAnIssuedInvitationIsHandedToTheMailHook(t *testing.T) {
 	}
 	if detail, _ := got.body["detail"].(string); strings.Contains(detail, "doesn't send email") {
 		t.Errorf("the answer says %q while the link was mailed", detail)
+	}
+}
+
+// THE MAIL SAYS WHAT REDEEMING THE INVITATION MAKES THE PERSON: `admin` where
+// it confers the admin grant, `member` where it confers apps or nothing.
+//
+// Mutation: call every invitation a member, or read the role off the
+// inviter, and this fails.
+func TestAnInvitationsMailCarriesItsRole(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		grants []iam.Grant
+		want   platformmail.Role
+	}{
+		"admin":              {[]iam.Grant{iam.GrantAdmin}, platformmail.RoleAdmin},
+		"an app and admin":   {[]iam.Grant{iam.GrantWorklet, iam.GrantAdmin}, platformmail.RoleAdmin},
+		"every app":          {iam.Apps, platformmail.RoleMember},
+		"the overview alone": {[]iam.Grant{}, platformmail.RoleMember},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mailer := &recordingMailer{}
+			r := newRig(t, func(o *iamapi.Options) { o.Mail = mailer })
+			got := r.as(administrator(), http.MethodPost, "/iam/invitations",
+				map[string]any{"email": "sarah@example.com", "seat": "platform-lead", "grants": c.grants})
+			if got.status != http.StatusCreated {
+				t.Fatalf("status %d (body %v)", got.status, got.body)
+			}
+			if len(mailer.handed) != 1 || mailer.handed[0].Role != c.want {
+				t.Errorf("the hook was handed %+v; want one invitation as %s", mailer.handed, c.want)
+			}
+		})
 	}
 }
 

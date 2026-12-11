@@ -6,9 +6,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 )
 
@@ -27,16 +27,16 @@ func TestEveryLeaseThisBuildTakesNamesItselfWithinItsRecord(t *testing.T) {
 	t.Parallel()
 	node := strings.Repeat("n", coord.MaxNodeIDBytes)
 	widest := uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")
-	incarnation := config.NewIncarnation(node)
+	process := incarnation.New(node)
 	names := map[string]string{
 		"a seat":                 coord.SeatResource(widest),
 		"a node's presence":      coord.NodeResource(node),
-		"a taker":                coord.TakerResource(incarnation),
+		"a taker":                coord.TakerResource(process),
 		"a browser control":      coord.BrowserControlResource(widest),
 		"a capacity window":      coord.MaintenanceResource(strings.Repeat("S", coord.MaxStreamNameBytes)),
 		"a growth act":           growthActResource("write/search_console/" + strings.Repeat("p", 10<<10)),
 		"the object store raise": objectsRaiseClass.Resource(natsobj.Stream),
-		"an incarnation":         incarnation,
+		"an incarnation":         process,
 		"a node's hold":          node + "/" + widest.String(),
 		"a person's control":     coord.BrowserControlOwner{Person: widest, Credential: iam.SessionPrefix + widest.String(), Take: widest}.Key(),
 		"a preferred node":       node,

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/checkrun"
 )
@@ -21,7 +22,7 @@ func (f *fleet) claim(key gitlet.CheckKey, runner string, placement gitlet.Check
 	for _, named := range records {
 		res, err := f.d.Served().PublishChecks(f.t.Context(), gitlet.ChecksRequest{OpID: newOpID("code_check_claim"),
 			Started: &gitlet.CheckStarted{CheckKey: key, Runner: runner, Placement: placement, Box: named,
-				StartedAt: at}})
+				StartedAt: fleettime.StoredStarted(at)}})
 		if err != nil || res.Refusal != "" {
 			f.t.Fatalf("claim %s for %s naming box %q: (%+v, %v)", key.Name, runner, named, res, err)
 		}
@@ -32,7 +33,7 @@ func (f *fleet) claim(key gitlet.CheckKey, runner string, placement gitlet.Check
 // its clock now.
 func (f *fleet) sweeper(o checkrun.Order, now func() time.Time) *checkrun.Sweeper {
 	f.t.Helper()
-	s, err := checkrun.NewSweeper(checkrun.SweeperOptions{Estate: estate{f.d}, Order: o, Poll: checkrun.CheckPoll,
+	s, err := checkrun.NewSweeper(checkrun.SweeperOptions{Clock: fleettime.New(nil, nil), Estate: estate{f.d}, Order: o, Poll: checkrun.CheckPoll,
 		Now: now})
 	if err != nil {
 		f.t.Fatal(err)
@@ -90,12 +91,12 @@ func TestTheHomeSweepsOnlyARunnerThatIsGone(t *testing.T) {
 	}
 }
 
-// fleetAt is a node's fleet time: the earliest and the latest the fleet's
-// clock can read, its measure's error either side.
-type fleetAt struct{ earliest, latest time.Time }
-
-func (c fleetAt) Latest() time.Time   { return c.latest }
-func (c fleetAt) Earliest() time.Time { return c.earliest }
+// fleetAt is a node's fleet time reading at, its measure erring within either
+// side.
+func fleetAt(at time.Time, within time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at },
+		func() (time.Duration, time.Duration, bool) { return 0, within, true })
+}
 
 // A HOME AHEAD OF THE FLEET NEVER ENDS A LIVE CHECK EARLY: the runner stamps
 // its claim at the latest the fleet's time can be and the home ages it at the
@@ -116,7 +117,7 @@ func TestAHomeAheadOfTheFleetNeverEndsALiveCheckEarly(t *testing.T) {
 		s, err2 := checkrun.NewSweeper(checkrun.SweeperOptions{Estate: estate{f.d},
 			Order: &order{nodes: []string{"git-home", "git-a"}}, Poll: checkrun.CheckPoll,
 			Now:   func() time.Time { return t0.Add(at + 50*time.Minute) },
-			Clock: fleetAt{earliest: t0.Add(at - err), latest: t0.Add(at + err)}})
+			Clock: fleetAt(t0.Add(at), err)})
 		if err2 != nil {
 			t.Fatal(err2)
 		}

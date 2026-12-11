@@ -135,6 +135,9 @@ type scrubBounds struct {
 	// seen is where each reading counts the plaintext it read
 	// ([scrubBounds.counting]); nil counts none.
 	seen *plainSeen
+	// ended is why the scrub's take has ended, nil while it runs
+	// ([scrubBounds.stoppedBy]); nil itself never ends one.
+	ended func() error
 }
 
 // plainBounds is a scrub that reads at most plain bytes of plaintext in one
@@ -156,6 +159,41 @@ func (b scrubBounds) gatedBy(ctx context.Context, large *passBudget) scrubBounds
 func (b scrubBounds) remembering(use *memoUse) scrubBounds {
 	b.memo = use
 	return b
+}
+
+// stoppedBy is b ending each of its readings, the box's and the spool's, at
+// its next read once ctx has ended: a take's scrub, which the take's close
+// ends ([takenBody]). A box's stream that fails once closed does not stop it:
+// what the gzip reader has buffered still expands to text to redact.
+func (b scrubBounds) stoppedBy(ctx context.Context) scrubBounds {
+	b.ended = ctx.Err
+	return b
+}
+
+// readEnded is the error a reading under ended stops with: nil while its
+// take runs, else why it ended, wrapped.
+func readEnded(ended func() error) error {
+	if ended == nil {
+		return nil
+	}
+	if err := ended(); err != nil {
+		return fmt.Errorf("executor: the scrub's take has ended: %w", err)
+	}
+	return nil
+}
+
+// endingRead is a reader that stops at its next read once its scrub's take
+// has ended ([scrubBounds.stoppedBy]).
+type endingRead struct {
+	r     io.Reader
+	ended func() error
+}
+
+func (e endingRead) Read(buf []byte) (int, error) {
+	if err := readEnded(e.ended); err != nil {
+		return 0, err
+	}
+	return e.r.Read(buf)
 }
 
 // counting is b telling seen how much plaintext each of its readings read.
@@ -1036,6 +1074,7 @@ func scrubDocument(first io.Reader, reopen func() (io.ReadCloser, error), dst io
 	if err != nil {
 		return err
 	}
+	kept = endingRead{r: kept, ended: b.ended}
 	plan.media.paced(plan.spool.disk.n)
 	if err = plan.media.inlinePast(plan.spool.disk.n); err != nil {
 		return err
@@ -1091,6 +1130,7 @@ func scrubTar(first io.Reader, reopen func() (io.ReadCloser, error), dst io.Writ
 	if err != nil {
 		return err
 	}
+	kept = endingRead{r: kept, ended: b.ended}
 	plan.media.paced(plan.spool.disk.n)
 	if err = plan.media.inlinePast(plan.spool.disk.n); err != nil {
 		return err
@@ -1260,9 +1300,12 @@ func boundedPlain(r io.Reader, bound int64) io.Reader {
 	return &plainBound{r: r, left: bound, bound: bound}
 }
 
-// boundedPlain is r bounded at b's plaintext, each read counted where b counts.
+// boundedPlain is r bounded at b's plaintext, each read counted where b
+// counts, and ended where b is ([scrubBounds.stoppedBy]): every reading of the
+// box's archive, the first, each one again and a trimmed archive's, reads
+// through it.
 func (b scrubBounds) boundedPlain(r io.Reader) io.Reader {
-	return &plainBound{r: r, left: b.plain, bound: b.plain, seen: b.seen}
+	return &plainBound{r: r, left: b.plain, bound: b.plain, seen: b.seen, ended: b.ended}
 }
 
 // plainBound is [boundedPlain]'s reader.
@@ -1270,9 +1313,13 @@ type plainBound struct {
 	r           io.Reader
 	left, bound int64
 	seen        *plainSeen
+	ended       func() error
 }
 
 func (p *plainBound) Read(buf []byte) (int, error) {
+	if err := readEnded(p.ended); err != nil {
+		return 0, err
+	}
 	if p.left <= 0 {
 		// ONE BYTE MORE says whether the stream ends at the bound or goes
 		// past it.

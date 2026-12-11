@@ -98,7 +98,7 @@ func newRetryRecords() entryRecords[coord.ModelRetry, coord.ModelRetryUpdate] {
 func newSignInRecords() entryRecords[coord.DeviceSignIn, coord.DeviceSignInUpdate] {
 	return entryRecords[coord.DeviceSignIn, coord.DeviceSignInUpdate]{
 		stamp: func(v coord.DeviceSignIn, version uint64) coord.DeviceSignIn {
-			v.StartedAt, v.ExpiresAt, v.Version = v.StartedAt.UTC(), v.ExpiresAt.UTC(), version
+			v.Version = version
 			return v
 		},
 		update: func(v *coord.DeviceSignIn, entry string, current bool) coord.DeviceSignInUpdate {

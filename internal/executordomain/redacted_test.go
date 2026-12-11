@@ -66,7 +66,7 @@ func TestASessionsRowIsShownRedacted(t *testing.T) {
 				Loss: executorkeep.LossContextExhausted}},
 			NotContinued: []executorkeep.NotContinued{{Loss: executorkeep.LossTooLarge,
 				Instead: executorkeep.InsteadFresh, Detail: said}},
-			Summary: summary()},
+			Summary: summary(), KeptOn: "node-a"},
 		AskExcerpt: "fix the deploy with " + plantedToken,
 		Summary:    summary(),
 	}

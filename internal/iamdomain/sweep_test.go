@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -369,21 +370,21 @@ func TestASweepCollectsWhatWasSpent(t *testing.T) {
 		{V: iamdomain.DocumentVersion, ID: "revoked-long-ago",
 			Method: iamdomain.MethodToken, Verifier: "h1", RevokedAt: long},
 		{V: iamdomain.DocumentVersion, ID: "expired-long-ago",
-			Method: iamdomain.MethodToken, Verifier: "h2", ExpiresAt: long},
+			Method: iamdomain.MethodToken, Verifier: "h2", ExpiresAt: fleettime.StoredDeadline(long)},
 		{V: iamdomain.DocumentVersion, ID: "revoked-recently",
 			Method: iamdomain.MethodToken, Verifier: "h3", RevokedAt: recent},
 		{V: iamdomain.DocumentVersion, ID: "live-token",
 			Method: iamdomain.MethodToken, Verifier: "h4",
-			ExpiresAt: brokerAt.Add(30 * 24 * time.Hour)},
+			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(30 * 24 * time.Hour))},
 		{V: iamdomain.DocumentVersion, ID: "password",
 			Method: iamdomain.MethodPassword, Verifier: "argon"},
 		// A RESET LINK IS COLLECTED LIKE ANY OTHER CREDENTIAL: one past its
 		// day goes, one still good stays.
 		{V: iamdomain.DocumentVersion, ID: "reset-expired-long-ago",
-			Method: iamdomain.MethodReset, Verifier: "h6", ExpiresAt: long},
+			Method: iamdomain.MethodReset, Verifier: "h6", ExpiresAt: fleettime.StoredDeadline(long)},
 		{V: iamdomain.DocumentVersion, ID: "reset-live",
 			Method: iamdomain.MethodReset, Verifier: "h7",
-			ExpiresAt: brokerAt.Add(24 * time.Hour)},
+			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour))},
 	}
 	spent := func(t *testing.T) (*sweepRigT, string) {
 		t.Helper()
@@ -454,7 +455,7 @@ func TestASweepCollectsWhatWasSpent(t *testing.T) {
 		var report iamdomain.SweepReport
 		if err := rig.during(func() error {
 			var err error
-			report, err = rig.sweeper(brokerAt).Sweep(t.Context(), defaultHorizons)
+			report, err = sweepOn(t.Context(), rig.sweeper(brokerAt), defaultHorizons)
 			return err
 		}); err != nil {
 			t.Fatalf("Sweep: %v", err)
@@ -552,7 +553,7 @@ func TestTheSweepPublisherFindsABucketDueForWhatWasSpent(t *testing.T) {
 	var report iamdomain.SweepReport
 	if err := rig.during(func() error {
 		var err error
-		report, err = later.Sweep(t.Context(), defaultHorizons)
+		report, err = sweepOn(t.Context(), later, defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)
@@ -604,7 +605,7 @@ func TestTheSweepCollectsAnInvitationWithNoExpiry(t *testing.T) {
 	var report iamdomain.SweepReport
 	if err := rig.during(func() error {
 		var err error
-		report, err = rig.sweeper(brokerAt).Sweep(t.Context(), defaultHorizons)
+		report, err = sweepOn(t.Context(), rig.sweeper(brokerAt), defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)

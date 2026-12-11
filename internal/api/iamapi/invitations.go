@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
@@ -38,14 +39,14 @@ const (
 	invitationRedeemed invitationState = "redeemed"
 )
 
-// stateOf is one invitation's state at now — the predicates
+// stateOf is one invitation's state on fleet — the predicates
 // [iamdomain.InvitationRow.Spent] folds into one, redeemed told apart here for
 // an administrator, who is entitled to know whom it created.
-func stateOf(row iamdomain.InvitationRow, now time.Time) invitationState {
+func stateOf(row iamdomain.InvitationRow, fleet fleettime.Clock) invitationState {
 	switch {
 	case !row.RedeemedAt.IsZero():
 		return invitationRedeemed
-	case row.Spent(now):
+	case row.Spent(fleet):
 		return invitationExpired
 	}
 	return invitationOpen
@@ -72,9 +73,9 @@ type invitationView struct {
 	Grants    []iam.Grant `json:"grants"`
 	InvitedBy string      `json:"invited_by,omitempty"`
 
-	CreatedAt  time.Time `json:"created_at,omitzero"`
-	ExpiresAt  time.Time `json:"expires_at,omitzero"`
-	RedeemedAt time.Time `json:"redeemed_at,omitzero"`
+	CreatedAt  time.Time          `json:"created_at,omitzero"`
+	ExpiresAt  fleettime.Deadline `json:"expires_at,omitzero"`
+	RedeemedAt time.Time          `json:"redeemed_at,omitzero"`
 
 	// Person is who a redemption created, and empty until one did.
 	Person string `json:"person,omitempty"`
@@ -87,9 +88,8 @@ type invitationView struct {
 // this estate still holds as well.
 func (s *Service) GetInvitations(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	now := s.now()
 	q := iamdomain.InvitationsQuery{
-		After: query.Get("after"), All: query.Get("all") == "true", Now: now,
+		After: query.Get("after"), All: query.Get("all") == "true", Fleet: s.fleet,
 	}
 	if raw := query.Get("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)
@@ -111,7 +111,7 @@ func (s *Service) GetInvitations(w http.ResponseWriter, r *http.Request) {
 			ID: row.ID, Seat: row.Seat, Grants: row.Grants,
 			InvitedBy: row.InvitedBy, CreatedAt: row.CreatedAt,
 			ExpiresAt: row.ExpiresAt, RedeemedAt: row.RedeemedAt,
-			Person: row.Person, State: stateOf(row, now),
+			Person: row.Person, State: stateOf(row, s.fleet),
 		}
 		if view.Grants == nil {
 			view.Grants = []iam.Grant{}

@@ -121,7 +121,7 @@ func TestANodeHoldingNoDataReadsTheThreadThroughTheRouter(t *testing.T) {
 		return q
 	}
 	envelopes := routerEnvelopes(t)
-	stop, err := estate.Serve(t.Context(), started(), estate.ServerOptions{Taken: signedasktest.NewLedger(),
+	stop, err := estate.Serve(t.Context(), started(), estate.ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: testBoot("data-1"), Envelopes: envelopes,
 		Local: &servedEstate{backend: estate.Backend{Chat: answerer}},
 	})

@@ -31,7 +31,7 @@ func routedGrowthAudit(t *testing.T, served estate.LocalBackends) GrowthAudit {
 		return q
 	}
 	envelopes := routerEnvelopes(t)
-	stop, err := estate.Serve(t.Context(), started(), estate.ServerOptions{Taken: signedasktest.NewLedger(),
+	stop, err := estate.Serve(t.Context(), started(), estate.ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: testBoot("data-1"), Local: served, Envelopes: envelopes,
 	})
 	if err != nil {

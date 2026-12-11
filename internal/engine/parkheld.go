@@ -9,9 +9,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -135,7 +135,7 @@ func (p heldParks) parked(ctx context.Context, seat uuid.UUID) (bool, error) {
 // ask puts the question to owner, the incarnation holding seat, and reads its
 // answer.
 func (p heldParks) ask(ctx context.Context, owner string, seat uuid.UUID) (bool, error) {
-	node := config.IncarnationNode(owner)
+	node := incarnation.Node(owner)
 	raw, err := json.Marshal(heldParkAsk{Version: heldParkWireVersion, Owner: owner, Seat: seat.String()})
 	if err != nil {
 		return false, fmt.Errorf("engine: the park question for %s, which holds seat %s, could not be "+

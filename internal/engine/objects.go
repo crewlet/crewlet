@@ -261,7 +261,11 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 	if o.collectorStopped || o.collector != nil {
 		return nil
 	}
-	c, err := e.newCollector(o.store, refs)
+	records, err := e.exportRecords()
+	if err != nil {
+		return err
+	}
+	c, err := e.newCollector(o.store, append(slices.Clone(refs), records))
 	if err != nil {
 		return fmt.Errorf("engine: the object collector: %w", err)
 	}
@@ -276,6 +280,20 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 		o.counter = e.startStorageCount(ctx, refs)
 	}
 	return nil
+}
+
+// exportRecords is the collector's source over the company's export records
+// in the coordination store, whose parts no table names (ADR-0206). Refused on
+// a node holding no coordination store, where every part would read unnamed.
+func (e *Engine) exportRecords() (collect.Source, error) {
+	if e.backends == nil || e.backends.Fleet == nil {
+		return nil, errors.New("engine: the object collector reads the company's export records " +
+			"in the coordination store, and this node holds none")
+	}
+	fleet := e.backends.Fleet
+	return collect.Records(coord.CompanyExportClass, func(ctx context.Context) ([]objstore.Key, error) {
+		return coord.CompanyExportParts(ctx, fleet)
+	}), nil
 }
 
 // newCollector is the collector this engine runs over refs in store: the one

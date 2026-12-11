@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
@@ -49,7 +50,7 @@ func TestABatchSaysWhoseCredentialsItMoved(t *testing.T) {
 		{"a sign-in names nothing", func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 				Lineage: lineage, Person: person,
-				AbsoluteExpiresAt: brokerAt.Add(12 * time.Hour),
+				AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(12 * time.Hour)),
 				OpID:              "session:" + lineage,
 			})
 			return err

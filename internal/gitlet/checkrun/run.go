@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/gitletfault"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -75,7 +76,7 @@ const logContentType = "text/plain; charset=utf-8"
 // run is one claimed attempt, from its box to its ending, under the runner's
 // life. It records an ending on every path but two: the row ended by somebody
 // else, which needs none, and a fault the suites inject at the claim.
-func (r *Runner) run(c gitlet.RunnableCheck, claimed, stamped time.Time) {
+func (r *Runner) run(c gitlet.RunnableCheck, claimed time.Time, stamped fleettime.Started) {
 	ctx := r.life
 	if r.o.Faults != nil {
 		if err := r.o.Faults.Hit(ctx, gitletfault.CheckAfterClaim, 0); err != nil {
@@ -116,7 +117,7 @@ type attempt struct {
 	claimed time.Time
 	// stamped is the claim's StartedAt on the row, on the fleet's time: what a
 	// record repeating the claim names, never a deadline of this node's.
-	stamped time.Time
+	stamped fleettime.Started
 	// timeout is the check's own, held to the company's.
 	timeout time.Duration
 }

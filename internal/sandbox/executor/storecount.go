@@ -29,7 +29,7 @@ type storeCount struct {
 	most     sandbox.RequestCount
 }
 
-// Read implements [sandbox.Counter].
+// Read implements [boxCount].
 func (c *storeCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
 	n, ok, err := c.harness.storeRequests(ctx, box, PathsFor(box))
 	if err != nil || !ok {

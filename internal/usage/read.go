@@ -124,9 +124,9 @@ type SeatDay struct {
 	// day finished; zero when none did.
 	LastEndedAt time.Time
 
-	// Busy is the sum of the day's turn durations on this node, exact; and
-	// BusyMeasured false where the day was published by a build that did
-	// not measure it, so its busy time is unknown rather than none.
+	// Busy is the seat's busy time that day on this node, every turn
+	// segment's span inside the day, exact (ADR-0202); BusyMeasured false
+	// where a build that did not measure it published the day.
 	Busy         time.Duration
 	BusyMeasured bool
 
