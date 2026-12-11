@@ -2034,7 +2034,7 @@ func (s *ruleStage) carryValue(text []byte, lo, at, limit int, eof bool) int {
 		stopped = i < limit
 	} else {
 		for ; i < limit; i++ {
-			if valueStop(text, i) {
+			if valueStop(text, i, nil) {
 				stopped = true
 				break
 			}

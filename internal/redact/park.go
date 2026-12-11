@@ -19,9 +19,10 @@ import (
 type StageBuffers struct {
 	mu   sync.Mutex
 	free []*StageSet
-	// waiting are the takes waiting for a set, in the order they came: a set
-	// given back goes to the first ([StageBuffers.give]).
-	waiting []chan *StageSet
+	// waiting are the takes waiting for a set, in the order they came, and
+	// first those of [StageBuffers.TakeFirst]: a set given back goes to the
+	// first of first, else of waiting ([StageBuffers.give]).
+	waiting, first []chan *StageSet
 }
 
 // StageSet is one set of a stream's stage buffers, taken from its
@@ -54,6 +55,20 @@ func NewStageBuffers(n int) *StageBuffers {
 // another's: a set given back goes to the longest waiting, and a take finds
 // none free while any waits.
 func (b *StageBuffers) Take(ctx context.Context) (*StageSet, error) {
+	return b.take(ctx, &b.waiting)
+}
+
+// TakeFirst is [StageBuffers.Take] served before every take of Take's
+// waiting, in the order the takes of TakeFirst came among themselves: for a
+// read a deadline hangs on (a turn cap's count), which bounds how many such
+// reads wait and how many sets each takes, so the takes behind them still
+// meet a bound (internal/sandbox/executor's firstBatches).
+func (b *StageBuffers) TakeFirst(ctx context.Context) (*StageSet, error) {
+	return b.take(ctx, &b.first)
+}
+
+// take is a free set, or one waited for in line, a take of b's.
+func (b *StageBuffers) take(ctx context.Context, line *[]chan *StageSet) (*StageSet, error) {
 	b.mu.Lock()
 	if n := len(b.free); n > 0 {
 		set := b.free[n-1]
@@ -62,7 +77,7 @@ func (b *StageBuffers) Take(ctx context.Context) (*StageSet, error) {
 		return set, nil
 	}
 	got := make(chan *StageSet, 1)
-	b.waiting = append(b.waiting, got)
+	*line = append(*line, got)
 	b.mu.Unlock()
 	select {
 	case set := <-got:
@@ -71,23 +86,26 @@ func (b *StageBuffers) Take(ctx context.Context) (*StageSet, error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if i := slices.Index(b.waiting, got); i >= 0 {
-		b.waiting = slices.Delete(b.waiting, i, i+1)
+	if i := slices.Index(*line, got); i >= 0 {
+		*line = slices.Delete(*line, i, i+1)
 		return nil, fmt.Errorf("redact: waiting for a free set of stage buffers: %w", ctx.Err())
 	}
 	// Given a set as ctx ended: it is this take's.
 	return <-got, nil
 }
 
-// give hands set to the longest waiting take, or keeps it free.
+// give hands set to the longest waiting take of [StageBuffers.TakeFirst],
+// else of [StageBuffers.Take], or keeps it free.
 func (b *StageBuffers) give(set *StageSet) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.waiting) > 0 {
-		got := b.waiting[0]
-		b.waiting = slices.Delete(b.waiting, 0, 1)
-		got <- set
-		return
+	for _, line := range []*[]chan *StageSet{&b.first, &b.waiting} {
+		if len(*line) > 0 {
+			got := (*line)[0]
+			*line = slices.Delete(*line, 0, 1)
+			got <- set
+			return
+		}
 	}
 	b.free = append(b.free, set)
 }

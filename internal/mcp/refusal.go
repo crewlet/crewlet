@@ -133,6 +133,12 @@ const (
 	// sentence names the window and when it resets.
 	RefusalBudgetExhausted Refusal = "budget_exhausted"
 
+	// RefusalCompanyHeld — whatever runs the engine holds the company
+	// (ADR-0205), so a call that would start new work was not made.
+	// Nothing was spent. Only lifting the hold clears it, never a retry,
+	// and nobody in the company can lift it.
+	RefusalCompanyHeld Refusal = "company_held"
+
 	// RefusalStoreFull — the object store has no room for content the call
 	// would store, so it was not stored, and nothing was recorded. Nothing
 	// about the call was wrong and nothing in the node failed, which tells
@@ -175,7 +181,7 @@ var Refusals = []Refusal{
 	RefusalStaleVersion, RefusalConflict, RefusalNotReady, RefusalExists,
 	RefusalAlreadyAnswered, RefusalReassignmentBudget, RefusalInboxFull,
 	RefusalQuotaExceeded, RefusalNotesFull, RefusalNotesSpent,
-	RefusalNotRunning, RefusalBudgetExhausted,
+	RefusalNotRunning, RefusalBudgetExhausted, RefusalCompanyHeld,
 	RefusalStoreFull, RefusalUnavailable, RefusalInternalError, RefusalVendorForbidden,
 }
 

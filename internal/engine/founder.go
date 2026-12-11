@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -38,21 +39,24 @@ func (e *Engine) seedFounder(ctx context.Context, c *Company, run *followRun) {
 		// seeds it on its own publish.
 		return
 	}
-	e.issueFounderSeed(ctx, c, e.boot.API.Auth.Founder, writer, writer.Now, run)
+	e.issueFounderSeed(ctx, c, e.boot.API.Auth.Founder, writer, writer.Now, e.FleetTime(), run)
 }
 
 // issueFounderSeed is [Engine.seedFounder] for one seed, the zero seed
 // withdrawing every first-person invitation. Its two writes note a refusal for
 // now in run ([pendingInvitations]); a seam, so a refusal is tested against a
-// real directory.
+// real directory. The invitation's expiry is minted and judged on fleet, the
+// engine's FleetTime() held to [iam.WindowClockErr]; now dates only the seed's
+// id ([Engine.founderIDFresh]).
 func (e *Engine) issueFounderSeed(ctx context.Context, c *Company, seed config.FounderSeed,
-	invites invitationWriter, now func() time.Time, run *followRun) {
+	invites invitationWriter, now func() time.Time, fleet fleettime.Clock, run *followRun) {
 
 	if c == nil {
 		return
 	}
+	fleet = fleet.WithinAtMost(iam.WindowClockErr)
 	writer := pendingInvitations{invites: invites, run: run}
-	e.withdrawFounderSeeds(ctx, writer, now, seed.InvitationID)
+	e.withdrawFounderSeeds(ctx, writer, fleet, seed.InvitationID)
 	if seed.IsZero() {
 		return
 	}
@@ -71,13 +75,13 @@ func (e *Engine) issueFounderSeed(ctx context.Context, c *Company, seed config.F
 	}
 	issued, err := writer.Invite(ctx, iamdomain.InviteMint{
 		Email: seed.Email, Grants: []iam.Grant{iam.GrantAdmin}, Seat: seed.Seat,
-		ExpiresAt: now().Add(credential.EnrolmentLinkLifetime),
+		ExpiresAt: fleet.DeadlineIn(credential.EnrolmentLinkLifetime),
 		OpID:      seed.InvitationID, Reason: founderReason, Unclaimed: true,
 		Link: &iamdomain.InviteLink{ID: seed.InvitationID, Verifier: seed.InvitationSHA256},
 	})
 	switch {
 	case errors.Is(err, iamdomain.ErrClaimed):
-	case errors.Is(err, iamdomain.ErrOperationReused) && held.ID != "" && held.Spent(now()):
+	case errors.Is(err, iamdomain.ErrOperationReused) && held.ID != "" && held.Spent(fleet):
 		log.WarnContext(ctx, "founder_seed_spent", "invitation", seed.InvitationID,
 			"detail", "nobody is enrolled and the seeded invitation was used or has "+
 				"expired; set a new invitation in api.auth.founder and restart")
@@ -97,7 +101,7 @@ func (e *Engine) issueFounderSeed(ctx context.Context, c *Company, seed config.F
 				"restart asks again")
 	case !issued.Position.IsZero():
 		log.InfoContext(ctx, "founder_seed_issued", "invitation", issued.ID,
-			"seat", seed.Seat, "expires_at", issued.ExpiresAt, "outcome", issued.Outcome)
+			"seat", seed.Seat, "expires_at", issued.ExpiresAt.Shown(), "outcome", issued.Outcome)
 	}
 }
 
@@ -124,13 +128,13 @@ func (e *Engine) founderIDFresh(ctx context.Context, id string, now time.Time) b
 // longer names, keep aside, so a rotated or removed seed leaves no link that
 // still redeems as the company's first administrator.
 func (e *Engine) withdrawFounderSeeds(ctx context.Context, writer invitationWriter,
-	now func() time.Time, keep string) {
+	fleet fleettime.Clock, keep string) {
 
 	reader := e.IAM()
 	if reader == nil {
 		return
 	}
-	q := iamdomain.InvitationsQuery{Now: now()}
+	q := iamdomain.InvitationsQuery{Fleet: fleet}
 	for {
 		page, err := reader.Invitations(ctx, q)
 		if err != nil {

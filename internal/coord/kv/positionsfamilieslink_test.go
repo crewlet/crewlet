@@ -73,9 +73,9 @@ func putModelCheck(ctx context.Context, t *testing.T, member *kv.FleetStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC()
+	now := fleettime.New(nil, nil).Started()
 	c := coord.ModelCheck{ID: uuid.New(), Entry: "anthropic/claude", Node: "node-a", StartedAt: now,
-		Deadline: now.Add(time.Hour), EndedAt: now, Answer: answer, By: "jane-doe", ByKind: iam.ActorHuman}
+		Deadline: now.Deadline(time.Hour), EndedAt: now, Answer: answer, By: "jane-doe", ByKind: iam.ActorHuman}
 	if _, created, err := member.CreateModelCheck(ctx, c); err != nil || !created {
 		t.Fatalf("store a model check at its bound = %v, %v", created, err)
 	}

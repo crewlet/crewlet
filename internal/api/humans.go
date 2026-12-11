@@ -108,7 +108,7 @@ func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, 
 	}
 	// AND THE THIRD CREDENTIAL, a machine token the directory minted.
 	tokens, err := auth.NewTokens(auth.TokensDeps{
-		Directory: e, Chart: engine.SeatViewOf(e),
+		Directory: e, Chart: engine.SeatViewOf(e), Fleet: e.FleetTime(),
 	})
 	if err != nil {
 		return HumanSurfaces{}, fmt.Errorf("api: the machine-token arm: %w", err)
@@ -366,6 +366,9 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 	}
 	surface, err := iamapi.New(iamapi.Options{
 		Directory: reader, Fleet: e.FleetTime(),
+		// What whatever runs the engine withholds: the identity trail is
+		// the audit log's (ADR-0209).
+		Withheld: engine.WithheldFeatures(e),
 		// ONE WRITER PER CALLER. The node's own writer acts as the
 		// DEPLOYMENT, which is right for a bootstrap and wrong for
 		// everything here: a directory whose author field is the node

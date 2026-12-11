@@ -103,9 +103,10 @@
  * back than one page, and that is said as well.
  */
 
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useSearchTarget } from "~/app/searchTarget.ts";
 import {
+  Button,
   Callout,
   Card,
   EmptyValue,
@@ -122,7 +123,7 @@ import {
   useToast,
   downloadText,
 } from "@crewlethq/ui";
-import { SearchGlyph } from "@crewlethq/icons/glyphs";
+import { ArrowDownToLineGlyph, SearchGlyph } from "@crewlethq/icons/glyphs";
 
 import { href } from "~/app/router.tsx";
 import { useParam } from "~/app/router.tsx";
@@ -164,6 +165,7 @@ import { audienceName, useArtifactPeople } from "~/lib/artifacts/people.ts";
 import { historyOpTag, historyRefusalWords, historyWords } from "~/lib/artifacts/words.ts";
 import { itemPath, subjectItem } from "~/lib/work.ts";
 import { PageToolbar } from "~/app/frame/PageToolbar.tsx";
+import { useWithheld, WithheldNotice } from "~/components/WithheldNotice.tsx";
 
 /**
  * The window this screen offers.
@@ -735,7 +737,27 @@ export function WriterCell({ writer }: { writer: Writer }) {
  */
 const OPERATOR_KINDS = "operator,human";
 
+/**
+ * THE AUDIT LOG, OR THE NOTICE THAT IT IS WITHHELD (ADR-0209). Withheld, the
+ * screen reads none of its sources: the trail is refused, and the rest alone
+ * would be a partial log under the log's name. Every record is still written,
+ * so adding it to the plan shows the whole log. Asked first, so no source is
+ * read before the screen knows.
+ */
 export function Audit() {
+  const held = useWithheld("audit_log");
+  if (held === null) return <Skeleton variant="text" rows={6} label="Loading what was done" />;
+  if (held.withheld) {
+    return (
+      <WithheldNotice feature="audit_log" planPage={held.planPage}>
+        Every record is still kept, and the whole log is shown here once the plan includes it.
+      </WithheldNotice>
+    );
+  }
+  return <AuditTrail />;
+}
+
+function AuditTrail() {
   // `/` FOCUSES THIS SCREEN'S SEARCH rather than opening the palette over it.
   const searchBox = useRef<HTMLInputElement>(null);
   useSearchTarget(searchBox);
@@ -1212,6 +1234,10 @@ export function Audit() {
   const toast = useToast();
   const exportTitle =
     ordered.length === 0 ? "Nothing in this window to export" : "Every row in this window, as CSV";
+  // THE EXPORT WITHHELD (ADR-0209) is pressed as ever and answered with the
+  // notice: the engine serves no export, so the download is the one use.
+  const exportHeld = useWithheld("audit_export");
+  const [exportRefused, setExportRefused] = useState(false);
   usePageMenu([
     {
       key: "export",
@@ -1219,6 +1245,10 @@ export function Audit() {
       description: exportTitle,
       disabled: ordered.length === 0,
       onSelect: () => {
+        if (exportHeld?.withheld) {
+          setExportRefused(true);
+          return;
+        }
         const { started, name } = downloadText(auditCsv(ordered), AUDIT_CSV, CSV_MIME);
         if (started) toast.ok(`Download started: ${name}`);
         else toast.show({ variant: "warning", title: "The browser refused the download" });
@@ -1237,16 +1267,34 @@ export function Audit() {
             window's five choices, the bar's "…" and Ask, it was cut to a
             faded "Expo" under the menu at 390px. */}
         <span className="page-action-folds">
-          <DownloadButton
-            label="Export CSV"
-            filename={AUDIT_CSV}
-            mime={CSV_MIME}
-            text={() => auditCsv(ordered)}
-            disabled={ordered.length === 0}
-            title={exportTitle}
-          />
+          {exportHeld?.withheld ? (
+            <Button
+              variant="ghost"
+              size="small"
+              leadingIcon={<ArrowDownToLineGlyph />}
+              onClick={() => setExportRefused(true)}
+              disabled={ordered.length === 0}
+              title={exportTitle}
+            >
+              Export CSV
+            </Button>
+          ) : (
+            <DownloadButton
+              label="Export CSV"
+              filename={AUDIT_CSV}
+              mime={CSV_MIME}
+              text={() => auditCsv(ordered)}
+              disabled={ordered.length === 0}
+              title={exportTitle}
+            />
+          )}
         </span>
       </PageActions>
+      {exportRefused && exportHeld?.withheld && (
+        <WithheldNotice feature="audit_export" planPage={exportHeld.planPage}>
+          Every row stays readable here; downloading them is what the plan adds.
+        </WithheldNotice>
+      )}
 
       {/* ONE BAR, SIZED BY WHAT IT HOLDS. The Who field took the full width
           (the kit's default) and pushed "Everywhere" onto a line of its own
@@ -1309,6 +1357,7 @@ export function Audit() {
         // failing for different reasons must not pair one's code with a
         // second's grants.
         refusal={failed?.refusal ?? null}
+        featureWithheld={failed?.featureWithheld}
         loading={loading}
       >
         <Card padding="none">

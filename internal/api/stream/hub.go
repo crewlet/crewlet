@@ -747,6 +747,18 @@ type Envelope struct {
 	// operator acts, and could only poll both. Nil on every other frame,
 	// which omits both keys.
 	*Unavailable
+
+	// *Withheld is a `feature_withheld` frame's feature and plan page,
+	// FLATTENED beside `error` exactly as the REST envelope carries them
+	// (ADR-0209). Nil on every other frame, which omits both keys.
+	*Withheld
+}
+
+// Withheld is the feature a `feature_withheld` refusal names, and the plan
+// page to ask for it on, `want` set to it, absent where none is set.
+type Withheld struct {
+	Feature  string `json:"feature"`
+	PlanPage string `json:"plan_page,omitempty"`
 }
 
 // unavailable sets an `unavailable` frame's refusal, its hint and its words

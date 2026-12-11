@@ -160,7 +160,7 @@ type FeedPageChange struct {
 // FeedScheduleRun is one run of one schedule — or several in a row.
 //
 // A RUN IS A FIRE THE SCHEDULER DISPATCHED. Ticks it deliberately did not run
-// (`skipped_catchup`, `skipped_paused`) are not something the company did;
+// (`skipped_catchup`, `skipped_paused`, `skipped_held`) are not something the company did;
 // `schedule_runs` answers them, not the feed.
 //
 // CONSECUTIVE RUNS OF ONE SCHEDULE ARE ONE ROW: a sweep every ten minutes is

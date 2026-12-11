@@ -1878,7 +1878,7 @@ type openCodeEvents struct {
 	ended bool
 	// steps is each message a step_start or step_finish named: one model
 	// request each ([openCodeEvents.Requests]).
-	steps map[string]struct{}
+	steps idSet
 
 	// usage is the session's usage report, when the script printed one, and
 	// usageBefore the one a continued run's script printed before the run
@@ -1902,7 +1902,7 @@ type openCodeEvents struct {
 	// ([openCodeEvents.contextLine]): kept only while no live reading follows the
 	// stream, which never asks it and holds the decoder as long as somebody
 	// watches.
-	named map[string]bool
+	named idSet
 
 	// measured is the measure of the session's newest request as the pages
 	// of its message list read it, and why there is none where there is none;
@@ -1917,7 +1917,7 @@ type openCodeEvents struct {
 func (d *openCodeEvents) Entries(end bool) []string {
 	d.following = true
 	d.answers = nil
-	d.named = nil
+	d.named = idSet{}
 	d.plain.Reset()
 	return d.transcript.take(end)
 }
@@ -1942,10 +1942,7 @@ func (d *openCodeEvents) Line(line []byte) {
 		d.plainDropped = 0
 	}
 	if id := ev.Part.MessageID; id != "" && !d.following {
-		if d.named == nil {
-			d.named = map[string]bool{}
-		}
-		d.named[id] = true
+		d.named.add(id)
 	}
 	switch ev.Type {
 	case "step_start":
@@ -2063,7 +2060,7 @@ func (d *openCodeEvents) page(raw json.RawMessage) (int64, bool, bool, error) {
 			return err
 		}
 		if n, measured := measuredPrompt(m); measured {
-			figure, own = n, d.named[id]
+			figure, own = n, d.named.has(id)
 			return errFigureFound
 		}
 		return nil
@@ -2202,7 +2199,7 @@ func (d *openCodeEvents) Ended() bool { return d.ended }
 // 7 requests, a subagent's 3 among them), nor a compaction's summary
 // requests: THE TURN CAP'S COUNT is the larger of it and the count plugin's
 // record, which shows both ([OpenCode.countedRecords]).
-func (d *openCodeEvents) Requests() int { return len(d.steps) }
+func (d *openCodeEvents) Requests() int { return d.steps.len() }
 
 // InFlight implements [Decoder]: none, as OpenCode's own steps stops before
 // the next request (measured on 2.3.2: a cap of 3, 3 requests).
@@ -2213,10 +2210,7 @@ func (d *openCodeEvents) step(message string) {
 	if message == "" {
 		return
 	}
-	if d.steps == nil {
-		d.steps = map[string]struct{}{}
-	}
-	d.steps[message] = struct{}{}
+	d.steps.add(message)
 }
 
 func (d *openCodeEvents) Result() sandbox.Result {

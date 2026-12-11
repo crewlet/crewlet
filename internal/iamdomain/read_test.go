@@ -64,7 +64,7 @@ func TestAnAbsentLoginIsNobodyRatherThanAnError(t *testing.T) {
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", OpID: "op-1", Reason: "the joiner",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		Grants: []iam.Grant{iam.GrantWorklet},
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -150,7 +150,7 @@ func TestTheEstateSaysWhetherAnybodyIsEnrolled(t *testing.T) {
 		PersonID: uuid.Must(uuid.NewV7()).String(), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Name: "Sarah Chen",
 		Email: "sarah.chen@example.com", Login: "sarah.chen",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		OpID: "op-1", Reason: "the first person",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -186,7 +186,7 @@ func TestANamedSessionTheseRowsDoNotHoldIsNobodysOnlyWhereTheyHoldTheLog(t *test
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "enrol-sarah", Reason: "the joiner",
+		LinkExpiresAt: firstLinkDeadline, OpID: "enrol-sarah", Reason: "the joiner",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestOneResolveAnswersTheSessionAndThePersonTogether(t *testing.T) {
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", OpID: "op-1", Reason: "the joiner",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		Grants: []iam.Grant{iam.GrantWorklet},
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -323,7 +323,7 @@ func TestTheEstateSaysWhetherItEverUsedTheBlindKey(t *testing.T) {
 		PersonID: uuid.Must(uuid.NewV7()).String(), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Name: "Sarah Chen",
 		Email: "sarah.chen@example.com", Login: "sarah.chen",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		OpID: "enrol-person", Reason: "the joiner",
 	}); err != nil {
 		t.Fatalf("enrol a person: %v", err)

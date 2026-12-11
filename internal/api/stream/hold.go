@@ -103,7 +103,7 @@ func (s *Service) decideHeld(ctx context.Context, l *listener, cred credential,
 	opts HoldOptions) (e Ending) {
 
 	defer containPanic(ctx, "hold_decide", func() { e = undecided("") })
-	return holdDecided(ctx, l, cred, s.now, nil, recheckOf(opts.Recheck))
+	return holdDecided(ctx, l, cred, nil, recheckOf(opts.Recheck))
 }
 
 // recheckOf is what a hold keeps after each decision that keeps its principal:

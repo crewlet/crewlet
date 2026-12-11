@@ -11,9 +11,19 @@ import (
 
 // OperatorNotices is `operator_notices`: the notices whatever runs the engine
 // set on the company's limits record (coord.OperatorNotice) that are open now,
-// the most severe first. Everybody's: they are written for every member.
+// the most severe first, and the features it withholds, so a screen offering
+// one says so before it is used. Everybody's: they are written for every
+// member.
 type OperatorNotices struct {
-	Notices []coord.OperatorNotice `json:"notices"`
+	Notices  []coord.OperatorNotice `json:"notices"`
+	Withheld []WithheldFeature      `json:"withheld"`
+}
+
+// WithheldFeature is one feature the record withholds, with the plan page to
+// ask for it on (`want` set to it), absent where none is set (ADR-0209).
+type WithheldFeature struct {
+	Feature  coord.Feature `json:"feature"`
+	PlanPage string        `json:"plan_page,omitempty"`
 }
 
 // operatorNotices answers `operator_notices`. A record that cannot be read is
@@ -33,7 +43,11 @@ func (s Sources) operatorNotices(ctx context.Context, _ Params) (any, error) {
 	slices.SortStableFunc(open, func(a, b coord.OperatorNotice) int {
 		return cmp.Compare(noticeRank(b.Severity), noticeRank(a.Severity))
 	})
-	return OperatorNotices{Notices: open}, nil
+	withheld := make([]WithheldFeature, 0, len(limits.Withheld))
+	for _, f := range limits.Withheld {
+		withheld = append(withheld, WithheldFeature{Feature: f, PlanPage: coord.PlanLink(limits.PlanPage, f)})
+	}
+	return OperatorNotices{Notices: open, Withheld: withheld}, nil
 }
 
 // noticeRank orders severities from the least. One a later build wrote and

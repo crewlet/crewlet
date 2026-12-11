@@ -65,10 +65,10 @@ type FrameRequest struct {
 	// every document request), so ending the credential ends the frame.
 	Lineage string
 
-	// Until is the instant the viewer's credential ends on its own (the
+	// Until is the deadline the viewer's credential ends at on its own (the
 	// session's absolute deadline, a machine token's expiry), or zero for a
 	// credential with none. A ticket never outlives it.
-	Until time.Time
+	Until fleettime.Deadline
 
 	// Head is the artifact as the API read it.
 	Head artifactsdomain.Head
@@ -110,6 +110,10 @@ func NewFrames(tickets *ticket.Codec, origins Origins) (*Frames, error) {
 	}
 	return &Frames{tickets: tickets, origins: origins}, nil
 }
+
+// Clock is the fleet's time the frames' tickets are stamped on, which a caller
+// stamping a [FrameRequest.Until] of its own mints it on.
+func (f *Frames) Clock() fleettime.Clock { return f.tickets.Clock() }
 
 // For mints one frame: a ticket for the viewer, the version and the grant, and
 // everything the dashboard sets on the iframe.
@@ -167,7 +171,7 @@ func (f *Frames) For(r FrameRequest) (artifacts.Frame, error) {
 	fleet := f.tickets.Clock()
 	expires := wholeSeconds(fleet.DeadlineIn(lifetime))
 	if !r.Until.IsZero() {
-		expires = expires.Sooner(wholeSeconds(credentialEnd(r.Until)))
+		expires = expires.Sooner(wholeSeconds(r.Until))
 	}
 	if expires.Passed(fleet) {
 		return artifacts.Frame{}, ErrCredentialEnding
@@ -217,13 +221,6 @@ func (f *Frames) For(r FrameRequest) (artifacts.Frame, error) {
 func wholeSeconds(dl fleettime.Deadline) fleettime.Deadline {
 	return fleettime.StoredDeadline(time.Unix(dl.Shown().Unix(), 0))
 }
-
-// credentialEnd is the viewer's credential's own end as internal/api/auth
-// hands it over, a time it read back from the credential (a session's
-// bearer, a token's row): rebuilt as the deadline it was.
-//
-//fleettime:decode
-func credentialEnd(until time.Time) fleettime.Deadline { return fleettime.StoredDeadline(until) }
 
 // canonicalGrant is a grant in the canonical order, each capability once, and
 // an empty list rather than nil for none: the order the runtime element

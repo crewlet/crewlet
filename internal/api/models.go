@@ -46,6 +46,9 @@ func NewModelSurface(e *engine.Engine, config *configapi.Service, cipher secrets
 		Records: e.Backends().Fleet,
 		Audit:   audit,
 		Node:    e.Node().ID(),
+		// A check's record, written by the node running it, is judged lost
+		// on the fleet's time.
+		FleetTime: e.FleetTime(),
 	})
 }
 
@@ -57,6 +60,7 @@ func ModelSources(s *queries.Sources, e *engine.Engine) {
 	s.Models = modelSource{e: e}
 	s.DeviceSignIns = e.Backends().Fleet
 	s.ModelChecks = e
+	s.FleetTime = e.FleetTime()
 	s.Catalogue = modelcatalog.New(modelcatalog.Options{})
 }
 

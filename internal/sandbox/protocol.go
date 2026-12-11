@@ -416,6 +416,13 @@ type RunHandle struct {
 	// for a read for another node the wait it carried ([failureReadBy]); zero
 	// where nothing bounds it but [FailureReadWait].
 	FailureReadBy time.Time
+
+	// Reading is this node's live reading of the job ([LiveFeeds.Take]),
+	// MOVED into its collection, which goes on from the event stream it
+	// decoded rather than from the stream's first byte where the box still
+	// holds the file it read ([Runner.Collect]); nil reads from the first
+	// byte. Never persisted, and never read again once handed over.
+	Reading LiveReading
 }
 
 // Result is one launch's outcome.
@@ -1152,22 +1159,25 @@ type Runner interface {
 
 	// Collect reads the finished job's result out of the box, holding its
 	// weight of answers, the node's answer budget, while it reads (in a
-	// peer's box read, until the reply is written: [queue.Replying]).
+	// peer's box read, until the reply is written: [queue.Replying]); from
+	// the handle's reading where it holds one ([RunHandle.Reading]).
 	Collect(ctx context.Context, box Sandbox, handle RunHandle, answers *queue.AnswerBudget) (Result, error)
 
 	// Follow begins a LIVE READING of what a job says about itself, for a
-	// person watching the run ([LiveReading]): advanced a read at a time,
-	// each read adding what the job has written since, settled and
-	// redacted, without ending, pausing or otherwise touching the job. Safe
-	// on a job in any state: one that has finished says so, and one that
-	// has said nothing yet reads as nothing rather than as an error. Each
-	// read redacts through one of sets, the node's stage buffers for its
-	// live readings, waiting while none is free ([LiveFeedsOptions.Advances]).
+	// person watching the run and for its collection to go on from
+	// ([LiveReading]): advanced a read at a time, each read adding what the
+	// job has written since, settled and redacted, without ending, pausing
+	// or otherwise touching the job. Safe on a job in any state: one that
+	// has finished says so, and one that has said nothing yet reads as
+	// nothing rather than as an error. Each read redacts through one of
+	// sets, the node's stage buffers for its live readings, waiting while
+	// none is free ([LiveFeedsOptions.Sets]).
 	Follow(handle RunHandle, sets *redact.StageBuffers) LiveReading
 
 	// Count begins a LIVE COUNT of the model requests a running job shows
 	// ([Counter]), for the watch that ends a run past its turn cap
-	// ([Waiter.Watch]): its collection's count, read as the job writes it. Nil
+	// ([Waiter.Watch]): its collection's count, read as the job writes it, its
+	// event stream's off the node's reading of the run ([LiveFeeds.Count]). Nil
 	// for a runner with no live count, which its collection alone counts.
 	// Required, so no runner is left out of the watch unsaid.
 	Count(handle RunHandle) Counter

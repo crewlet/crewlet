@@ -604,16 +604,18 @@ func TestAStoppedLaunchsReadingIsLetGo(t *testing.T) {
 	}
 }
 
-// A READING NOBODY ASKS ABOUT IS LET GO ON ITS OWN CLOCK, with no request to
-// prompt it. In a fleet the host is never told a launch stopped: the node
-// serving the dashboard reads the run's record, answers `not_running` itself
-// and never asks the host again — and a viewer who closes the tab asks
-// nobody anything. Swept only inside a request, a quiet host would keep every
-// watched reading until the node stopped.
+// A READING NOBODY ASKS ABOUT OR ADVANCES IS LET GO ON ITS OWN CLOCK, with no
+// request to prompt it. In a fleet the host is never told a launch stopped:
+// the node serving the dashboard reads the run's record, answers
+// `not_running` itself and never asks the host again — and a viewer who
+// closes the tab asks nobody anything. The reading is its run's checkpoint
+// too, so it is kept while its waiter's polls could still advance it, and let
+// go [readingIdlePolls] polls after the last of them and the last request.
 //
 // Mutation: sweep only inside a request (drop the tick's drop), and the host
-// keeps the reading however long nobody asks.
-func TestAReadingNobodyAsksAboutIsLetGoOnItsOwnClock(t *testing.T) {
+// keeps the reading however long nobody asks; drop it at [liveIdle], and a
+// run whose viewer looked away loses its checkpoint.
+func TestAReadingNobodyAsksAboutOrAdvancesIsLetGoOnItsOwnClock(t *testing.T) {
 	t.Parallel()
 	rig := newTailRig(t)
 	rig.runner.Say(SourceTranscript, "working\n")
@@ -641,17 +643,19 @@ func TestAReadingNobodyAsksAboutIsLetGoOnItsOwnClock(t *testing.T) {
 			"so want the one it was asked for", readings(host))
 	}
 
-	// Within liveIdle of the last request, a tick keeps it.
-	clock.advance(liveIdle)
+	// Past liveIdle, and up to the last poll that could advance it, a tick
+	// keeps it.
+	idle := readingIdlePolls * DefaultPollInterval
+	clock.advance(idle)
 	sweepOnce(ticks, clock.now())
 	if readings(host) != 1 {
-		t.Fatalf("a reading asked about %v ago was dropped; want it kept for %v", liveIdle, liveIdle)
+		t.Fatalf("a reading asked about %v ago was dropped; want it kept for %v", idle, idle)
 	}
 	// Past it, the next tick lets it go — and nothing else had to ask.
 	clock.advance(time.Second)
 	sweepOnce(ticks, clock.now())
 	eventually(t, func() bool { return readings(host) == 0 }, "the host kept a reading nobody "+
-		"has asked about for longer than liveIdle")
+		"has asked about or advanced for longer than its waiter's polls could")
 }
 
 // sweepOnce hands a node's sweep one tick and waits for the sweep it starts to
@@ -889,7 +893,7 @@ func waitPastReuse(feeds *LiveFeeds) {
 	defer feeds.mu.Unlock()
 	for _, feed := range feeds.feeds {
 		feed.mu.Lock()
-		feed.readAt = feed.readAt.Add(-LiveReuse)
+		feed.readAt, feed.shownAt = feed.readAt.Add(-LiveReuse), feed.shownAt.Add(-LiveReuse)
 		feed.mu.Unlock()
 	}
 }

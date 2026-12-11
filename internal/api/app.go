@@ -1938,9 +1938,14 @@ func writeQueryError(w http.ResponseWriter, r *http.Request, what string, err er
 	var refusal *queries.Refusal
 	var revision *stream.RevisionError
 	var unserved *stream.Unserved
+	var withheld *coord.FeatureWithheldError
 	switch {
 	case errors.Is(err, queries.ErrUnknown):
 		httpjson.Fail(w, http.StatusNotFound, httpjson.CodeUnknownQuery)
+	case errors.As(err, &withheld):
+		// A FEATURE WHATEVER RUNS THE ENGINE WITHHOLDS (ADR-0209): 409, its
+		// feature and plan page, as every surface refuses one.
+		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeFeatureWithheld, withheld.Detail())
 	case errors.Is(err, queries.ErrUnauthenticated):
 		// 401: nobody is asking, so the remedy IS to present something —
 		// and the code is the one the guard gives the same caller, so a
