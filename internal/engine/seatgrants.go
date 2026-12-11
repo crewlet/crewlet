@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -67,10 +68,14 @@ func (e *Engine) publishGrantChanged(ctx context.Context, g grantEvent) {
 	}
 }
 
-// grantSetting is a grant as an event names it.
+// grantSetting is a grant as an event names it: its expiry as it was set, a
+// record never judged.
 func grantSetting(g seataccess.Grant) types.GrantSetting {
-	return types.GrantSetting{ID: g.ID, Permission: g.Permission, Scope: g.Scope, ExpiresAt: g.ExpiresAt,
-		Target: g.Target}
+	out := types.GrantSetting{ID: g.ID, Permission: g.Permission, Scope: g.Scope, Target: g.Target}
+	if g.ExpiresAt != nil {
+		out.ExpiresAt = g.ExpiresAt.Shown()
+	}
+	return out
 }
 
 // grantSettings is [grantSetting] over a list, nil for none.
@@ -178,9 +183,12 @@ func (d grantDesk) File(ctx context.Context, req seataccess.GrantRequest) error 
 		return err
 	}
 	d.e.publishGrantChanged(ctx, grantEvent{kind: req.Kind, lane: req.Lane, handle: req.Handle,
-		change: types.GrantRequested, grant: req.Grant(false, req.AskedAt), request: req.ID, at: req.AskedAt})
+		change: types.GrantRequested, grant: req.Grant(false, d.e.FleetTime()), request: req.ID, at: req.AskedAt})
 	return nil
 }
+
+// Fleet implements builtin.GrantDesk: the engine's fleet clock.
+func (d grantDesk) Fleet() fleettime.Clock { return d.e.FleetTime() }
 
 // Withdraw implements builtin.GrantDesk.
 func (d grantDesk) Withdraw(ctx context.Context, id string) error {
@@ -201,7 +209,7 @@ func (d grantDesk) Granted(ctx context.Context, handle, id string, permanent boo
 	if company == nil || company.Config == nil {
 		return false, errors.New("no company is active")
 	}
-	now := time.Now().UTC()
+	fleet := d.e.FleetTime()
 	for _, seat := range seataccess.SeatsOf(company.Config) {
 		if seat.Handle != handle {
 			continue
@@ -209,7 +217,7 @@ func (d grantDesk) Granted(ctx context.Context, handle, id string, permanent boo
 		for _, lane := range seataccess.GrantLanes() {
 			want, _ := seataccess.DesiredOf(seat.Role, lane)
 			for _, g := range want.Grants {
-				if g.Request == id && g.Live(now) && g.ExpiresAt.IsZero() == permanent {
+				if g.Request == id && g.Live(fleet) && (g.ExpiresAt == nil) == permanent {
 					return true, nil
 				}
 			}
@@ -258,15 +266,15 @@ func (d grantDesk) Declined(ctx context.Context, id, by string) error {
 	}
 	now := time.Now().UTC()
 	d.e.publishGrantChanged(ctx, grantEvent{kind: req.Kind, lane: req.Lane, handle: req.Handle,
-		change: types.GrantDeclined, grant: req.Grant(false, now), by: by, request: id, at: now})
+		change: types.GrantDeclined, grant: req.Grant(false, d.e.FleetTime()), by: by, request: id, at: now})
 	return nil
 }
 
-// LapsedGrants is every lapsed grant of the running company that no agent's
-// credential still holds, per the access ledger: what the sweep drops from the
-// document. One still held waits for the pass that removes it, so the document
-// never forgets a grant a token carries.
-func (e *Engine) LapsedGrants(ctx context.Context, now time.Time) ([]seataccess.GrantChange, error) {
+// LapsedGrants is every grant of the running company lapsed on the fleet's
+// time that no agent's credential still holds, per the access ledger: what the
+// sweep drops from the document. One still held waits for the pass that
+// removes it, so the document never forgets a grant a token carries.
+func (e *Engine) LapsedGrants(ctx context.Context) ([]seataccess.GrantChange, error) {
 	company := e.Company()
 	if company == nil {
 		return nil, nil
@@ -275,6 +283,7 @@ func (e *Engine) LapsedGrants(ctx context.Context, now time.Time) ([]seataccess.
 	if err != nil {
 		return nil, err
 	}
+	fleet := e.FleetTime()
 	var out []seataccess.GrantChange
 	for _, lane := range seataccess.GrantLanes() {
 		records, err := ledger.Records(ctx, lane.Kind())
@@ -286,7 +295,7 @@ func (e *Engine) LapsedGrants(ctx context.Context, now time.Time) ([]seataccess.
 			held := records[seat.Handle].Lanes[lane].Observed
 			var lapsed []seataccess.Grant
 			for _, g := range want.Grants {
-				if g.Live(now) || (held.Exists && slices.ContainsFunc(held.Grants, func(h seataccess.Grant) bool {
+				if g.Live(fleet) || (held.Exists && slices.ContainsFunc(held.Grants, func(h seataccess.Grant) bool {
 					return seataccess.GrantKey(h) == seataccess.GrantKey(g)
 				})) {
 					continue

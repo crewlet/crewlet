@@ -33,7 +33,8 @@
 //   - [Lapse] promises its GRANTOR at most L, never late: stamped at the
 //     earliest ([Clock.LapseIn]), passed once the latest reaches it
 //     ([Lapse.Passed]). What the grantor must stop honouring by a bound,
-//     such as a step-up proof's window ([Proved.Lapse]).
+//     such as a step-up proof's window ([Proved.Lapse]) or a seat grant's
+//     expiry.
 //   - [Started] counts an age for its holder, never early: stamped at the
 //     latest ([Clock.Started]), aged from the earliest ([Started.Older]), and
 //     refused as not yet stamped only past the latest ([Started.Ahead]). A

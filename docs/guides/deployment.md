@@ -370,7 +370,11 @@ however far either clock stands from the fleet's. A person's
 proof goes the other way: the node that took it stamps the instant at the earliest
 the fleet's time can be and every node judges its window at the latest, so the
 proof is honoured at most until its window ends, never late, and refused early by
-at most twice the sum of the two bounds. A check's
+at most twice the sum of the two bounds. An agent's
+[grant beside its level](../integrations/cloudflare.md#giving-one-agent-one-more-permission)
+goes the same way: its `expires_at` is minted at the earliest and judged at
+the latest, so a grant is honoured at most until that instant on the fleet's
+clock (never late), and leaves the credential a minute before it. A check's
 [running attempt](../concepts/gitlet.md#who-runs-a-check) is stamped and aged the same
 way, so a home whose clock runs ahead never ends a live check; a check box's
 own token is taken two hours past its expiry, since the attempt's row is what
@@ -383,8 +387,8 @@ measure errs by more than an hour (a Slack install link: by more than 3
 minutes 45 seconds; a session, an assistant grant, a machine token, a password
 link, an invitation and an artifact's ticket: by more than 10 seconds, so each
 is honoured at most 40 seconds late, where a healthy measure errs by about a
-second; a step-up proof likewise, so it is refused at most 40 seconds early,
-where an hour a side could end a short window at once). Then a deadline is
+second; a step-up proof and an agent's grant likewise, so each ends at most 40
+seconds early, where an hour a side could end a short window at once). Then a deadline is
 honoured late, or refused early, by the difference between the two raw clocks,
 and a signing node ahead of the fleet stamps a later expiry than it should.
 

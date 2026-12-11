@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -88,6 +89,7 @@ func (w *syncWorld) open() seataccess.OpenInput {
 func (w *syncWorld) syncWith(asks map[string]seataccess.Ask) seataccess.SyncReport {
 	w.t.Helper()
 	report, err := seataccess.Sync(w.t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(w.clock.now, nil),
 		Vendor: w.vendor, Ledger: w.ledger, Sink: w.sink, Pass: "test", By: "test",
 		Asks: asks, Now: w.clock.now, Open: w.open(),
 		OnDrift: func(_ context.Context, d seataccess.DriftRestored) { w.drift = append(w.drift, d) },

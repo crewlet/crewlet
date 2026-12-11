@@ -229,7 +229,7 @@ What Crewlet does:
 
 - **The catalogue is your grants lists.** A role can be granted on a project only where that project's grants list names it ([Prepare a project](#prepare-a-project-for-crewlet)), since the provisioner may change only roles its conditions list. Crewlet reads each listed role's title and permissions from Google and offers it where any prepared project lists it. A grant naming a project whose list lacks the role is refused, naming the role and the condition to add it to.
 - **A grant is a plain binding** of the role to the agent's account on its projects, one role per write, so exactly one condition allows each write.
-- **A grant never outlives its expiry:** a pass a minute before it lapses removes the binding; the level stays.
+- **A grant never outlives its expiry:** its `expires_at` is honoured at most until that instant on the [fleet's clock](../guides/deployment.md#signed-on-one-node-judged-on-another) (never late); a pass a minute before it lapses removes the binding; the level stays.
 - **A role holding any permission that is not a read needs a fresh sign-in**, as `operator` and `administer` do.
 
 ```yaml

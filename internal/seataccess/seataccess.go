@@ -49,7 +49,9 @@
 //
 //   - A seat's access is its level plus its live grants (ADR-0150): one
 //     vendor permission each beside the level, stored in the seat's block
-//     and saved as the level is, never applied past its expiry ([Grant]).
+//     and saved as the level is, never applied past its expiry on the
+//     fleet's time, at the latest edge (ADR-0203, iam.WindowClockErr),
+//     and off the credential [LapseLead] before it ([Grant]).
 //
 //   - On a lane whose vendor offers it, a seat may hold its own identity
 //     (ADR-0179): checked before it is kept and on every pass, the
@@ -279,7 +281,7 @@ type Desired struct {
 
 	// Grants are the seat's grants beside its level on a lane that takes
 	// them ([LaneSpec.Grants]), as the document stores them. A plan reads
-	// only the live ones ([LiveGrants]): the sync filters at its clock.
+	// only the live ones ([LiveGrants]): the sync filters on the fleet's time.
 	Grants []Grant `json:"grants,omitempty"`
 
 	// Identity is who signs the seat's calls on a lane whose vendor offers a

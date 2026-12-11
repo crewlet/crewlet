@@ -66,7 +66,7 @@ func sweepGrantsOnce(ctx context.Context, e *engine.Engine, cfg *configapi.Servi
 		}
 		return
 	}
-	lapsed, err := e.LapsedGrants(ctx, now)
+	lapsed, err := e.LapsedGrants(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "grant_sweep_failed", "error", err.Error(), "retry_in", grantSweep.String())
 		return
