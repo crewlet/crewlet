@@ -93,7 +93,7 @@ type invitedEstate struct{ *estate }
 func (invitedEstate) InvitationByID(context.Context, string) (iamdomain.InvitationRow, error) {
 	return iamdomain.InvitationRow{
 		ID: invitationID, Blind: "email:dana@example.com", InvitedBy: "founder",
-		Seat: "eng-lead", ExpiresAt: clock.Add(time.Hour), Sealed: "sealed-address",
+		Seat: "eng-lead", ExpiresAt: fleettime.StoredDeadline(clock.Add(time.Hour)), Sealed: "sealed-address",
 		Grants:   []iam.Grant{iam.GrantWorklet},
 		Verifier: iamdomain.InvitationVerifier(invitationSecret), Vouched: true,
 	}, nil

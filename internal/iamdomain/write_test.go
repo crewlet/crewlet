@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -209,6 +210,7 @@ func newWriteRigWith(t *testing.T,
 		// case about the permission gate narrows it with [iamdomain.Writer.As].
 		Grants: iam.AllGrants,
 		Now:    func() time.Time { return brokerAt },
+		Fleet:  fleetAt(brokerAt),
 	})
 	if err != nil {
 		t.Fatalf("build the writer: %v", err)
@@ -223,6 +225,7 @@ func newWriteRigWith(t *testing.T,
 		// AS THE ENGINE GIVES IT: admin, and nothing a row could add.
 		Grants: []iam.Grant{iam.GrantAdmin},
 		Now:    func() time.Time { return brokerAt },
+		Fleet:  fleetAt(brokerAt),
 	}
 	node, err := iamdomain.NewWriter(nodeDeps)
 	if err != nil {
@@ -535,6 +538,9 @@ func (r *writeRig) create(in iamdomain.Creation) (iamdomain.Created, error) {
 // first password link, by the rig writer's clock.
 var firstLinkExpiry = brokerAt.Add(credential.EnrolmentLinkLifetime)
 
+// firstLinkDeadline is [firstLinkExpiry] as the deadline a creation carries.
+var firstLinkDeadline = fleettime.StoredDeadline(firstLinkExpiry)
+
 // vacantSeat puts one HUMAN seat in the running company and answers its handle:
 // the seat a person's create, an invitation or a move names. Every person holds
 // one (ADR-0032), so every case that creates a person asks for one here.
@@ -834,7 +840,7 @@ func TestTwoEnrolmentsOnOneAddressYieldOneWinner(t *testing.T) {
 				PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 				Name: "Sarah Chen", Email: address,
 				Login: fmt.Sprintf("sarah.chen%d", i), Seat: seat,
-				LinkExpiresAt: firstLinkExpiry,
+				LinkExpiresAt: firstLinkDeadline,
 				OpID:          fmt.Sprintf("op-%d", i),
 				Reason:        "the joiner",
 			})
@@ -881,7 +887,7 @@ func TestTakingAHeldAddressNamesWhoHoldsIt(t *testing.T) {
 		PersonID: first, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "op-1",
+		LinkExpiresAt: firstLinkDeadline, OpID: "op-1",
 	}); err != nil {
 		t.Fatalf("the first enrolment: %v", err)
 	}
@@ -892,7 +898,7 @@ func TestTakingAHeldAddressNamesWhoHoldsIt(t *testing.T) {
 		Kind:     iam.KindPerson, Stage: iam.StageActive,
 		Name: "Someone Else", Email: "Sarah.Chen+jira@Example.COM",
 		Login: "someone.else", Seat: rig.vacantSeat("someone-else"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "op-2",
+		LinkExpiresAt: firstLinkDeadline, OpID: "op-2",
 	})
 	if err == nil {
 		t.Fatal("a second enrolment on a held address landed — and it reached " +
@@ -918,7 +924,7 @@ func TestAnEnrolmentWritesOnePersonWhoseValuesAreSealed(t *testing.T) {
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "op-1", Reason: "the joiner",
+		LinkExpiresAt: firstLinkDeadline, OpID: "op-1", Reason: "the joiner",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
 	}
@@ -967,7 +973,7 @@ func TestARemovalLeavesATombstone(t *testing.T) {
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "op-1",
+		LinkExpiresAt: firstLinkDeadline, OpID: "op-1",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
 	}
@@ -1031,7 +1037,7 @@ func TestInvalidatingEverySessionMovesOneRowAndNobodysEpoch(t *testing.T) {
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "op-1",
+		LinkExpiresAt: firstLinkDeadline, OpID: "op-1",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
 	}
@@ -1347,7 +1353,7 @@ func administrativeGestures(ctx context.Context,
 		"invite": func(w *iamdomain.Writer) error {
 			_, err := w.Invite(ctx, iamdomain.InviteMint{
 				Email: "y@example.com", Grants: []iam.Grant{iam.GrantWorklet},
-				Seat: "nowhere", ExpiresAt: brokerAt.Add(time.Hour),
+				Seat: "nowhere", ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)),
 				OpID: operationKey(), Reason: "onboarding",
 			})
 			return err
@@ -1527,7 +1533,7 @@ func TestAnUnknownGrantMayBeRemovedButNotAdded(t *testing.T) {
 		Name: "Dana Okafor", Email: "dana@example.com", Login: "dana.sre",
 		Seat:   rig.vacantSeat("dana-okafor"),
 		Grants: []iam.Grant{iam.GrantWorklet},
-		OpID:   operationKey(), Reason: "a hire", LinkExpiresAt: firstLinkExpiry,
+		OpID:   operationKey(), Reason: "a hire", LinkExpiresAt: firstLinkDeadline,
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
 	}
@@ -1566,7 +1572,7 @@ func TestTwoInvitationsToOneAddressYieldOneWinner(t *testing.T) {
 			Email:     "sarah@example.com",
 			Grants:    []iam.Grant{iam.GrantWorklet},
 			Seat:      rig.vacantSeat(seat),
-			ExpiresAt: brokerAt.Add(168 * time.Hour),
+			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 			OpID:      op, Reason: "onboarding",
 		})
 		return err
@@ -1607,7 +1613,7 @@ func TestTwoInvitationsToOneSeatYieldOneWinner(t *testing.T) {
 			var err error
 			issued, err = rig.writer.Invite(rig.t.Context(), iamdomain.InviteMint{
 				Email: address, Grants: []iam.Grant{iam.GrantWorklet},
-				Seat: seat, ExpiresAt: brokerAt.Add(168 * time.Hour),
+				Seat: seat, ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 				OpID: operationKey(), Reason: "onboarding",
 			})
 			return err
@@ -1713,7 +1719,7 @@ func TestAMachineEnrolsWithNoAddressAndAPersonMayNot(t *testing.T) {
 				PersonID: "018f3a9c-0000-7000-8000-0000000000f4",
 				Kind:     iam.KindPerson, Stage: iam.StageActive, Email: "   ",
 				Login: "dana.sre", Seat: rig.vacantSeat("sre-desk"),
-				LinkExpiresAt: firstLinkExpiry, OpID: "op-blank-person",
+				LinkExpiresAt: firstLinkDeadline, OpID: "op-blank-person",
 				Reason: "a hire",
 			})
 			return err
@@ -1729,7 +1735,7 @@ func TestAMachineEnrolsWithNoAddressAndAPersonMayNot(t *testing.T) {
 		{"an invitation", func() error {
 			_, err := rig.writer.Invite(rig.t.Context(), iamdomain.InviteMint{
 				Email: "  ", Seat: rig.vacantSeat("sre-desk"),
-				ExpiresAt: brokerAt.Add(time.Hour), OpID: operationKey(),
+				ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)), OpID: operationKey(),
 				Reason: "onboarding",
 			})
 			return err
@@ -1774,17 +1780,17 @@ func TestAnEnrolmentOutOfBoundsPublishesNothing(t *testing.T) {
 			e.Name = strings.Repeat("x", iamdomain.MaxName+1)
 		}},
 		{"a first password link already aged out", func(e *iamdomain.Creation) {
-			e.LinkExpiresAt = brokerAt
+			e.LinkExpiresAt = fleettime.StoredDeadline(brokerAt)
 		}},
 		{"a first password link that never ages out", func(e *iamdomain.Creation) {
-			e.LinkExpiresAt = time.Time{}
+			e.LinkExpiresAt = fleettime.Deadline{}
 		}},
 	} {
 		in := iamdomain.Creation{
 			PersonID: fmt.Sprintf("018f3a9c-0000-7000-8000-0000000004a%d", i),
 			Kind:     iam.KindPerson, Stage: iam.StageActive,
 			Name: "Sarah Chen", Email: "sarah.chen@example.com",
-			Login: "sarah.chen", Seat: seat, LinkExpiresAt: firstLinkExpiry,
+			Login: "sarah.chen", Seat: seat, LinkExpiresAt: firstLinkDeadline,
 			OpID: fmt.Sprintf("op-bounds-%d", i), Reason: "a hire",
 		}
 		tc.mutate(&in)
@@ -1805,7 +1811,7 @@ func TestAnEnrolmentOutOfBoundsPublishesNothing(t *testing.T) {
 		PersonID: "018f3a9c-0000-7000-8000-0000000004b1",
 		Kind:     iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
-		Login: "sarah.chen", Seat: seat, LinkExpiresAt: firstLinkExpiry,
+		Login: "sarah.chen", Seat: seat, LinkExpiresAt: firstLinkDeadline,
 		OpID: "op-bounds-ok", Reason: "a hire",
 	}); err != nil {
 		t.Fatalf("the corrected enrolment was refused: %v", err)

@@ -305,12 +305,12 @@ func TestAFounderSeedRefusedForNowIsIssuedOnItsNextRun(t *testing.T) {
 	invites := stepInvites{invites: writer, stepWrites: writes, answered: map[string]error{}}
 	runTwice := func(seed config.FounderSeed) {
 		run := &followRun{}
-		e.issueFounderSeed(t.Context(), e.Company(), seed, invites, writer.Now, run)
+		e.issueFounderSeed(t.Context(), e.Company(), seed, invites, writer.Now, e.FleetTime(), run)
 		if run.refused == nil {
 			t.Fatalf("the first run noted no refusal for now (%v)", writes.attempts)
 		}
 		run.refused = nil
-		e.issueFounderSeed(t.Context(), e.Company(), seed, invites, writer.Now, run)
+		e.issueFounderSeed(t.Context(), e.Company(), seed, invites, writer.Now, e.FleetTime(), run)
 		if run.refused != nil {
 			t.Errorf("the second run was refused for now: %v", run.refused)
 		}

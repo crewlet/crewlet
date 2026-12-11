@@ -101,3 +101,49 @@ func TestADeadlineAnotherNodeSignedIsNeverReadAsPassedEarly(t *testing.T) {
 		}
 	}
 }
+
+// A MEASURE WIDER THAN THE CAP COUNTS AS NONE: a session of an hour, judged at
+// its start by a node two hours ahead, measured exactly but to within a
+// nanosecond more than [iam.WindowClockErr], reads ended on the raw clock; at
+// the cap the measure corrects it and the session stands.
+//
+// Mutation: build the signer on the clock as handed, and this is red.
+func TestASessionIsJudgedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
+	t.Parallel()
+	fleet := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	const ahead = 2 * time.Hour
+	limits := func() session.Limits { return session.Limits{Lifetime: time.Hour, Idle: ahead} }
+	signer, err := session.New(session.Options{Material: keyring(), Limits: limits,
+		Clock: fleettime.New(func() time.Time { return fleet }, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedIn := signer.Clock().Started()
+	cookie, err := signer.Mint(session.Mint{
+		Lineage: uuid.Must(uuid.NewV7()), Person: personID, Epoch: 3, Generation: 1, StartPosition: startPos,
+		SignedInAt: signedIn, AbsoluteExpiresAt: signedIn.Deadline(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := &directory{identity: session.Identity{
+		Applied: startPos, Generation: 1,
+		Session: session.LineageRow{Found: true, Epoch: 3},
+		Person:  session.PersonRow{Found: true, Epoch: 3, Stage: iam.StageActive, Login: "sarah.chen"},
+	}}
+	for _, tc := range []struct {
+		within time.Duration
+		want   session.Row
+	}{{iam.WindowClockErr, session.RowValid}, {iam.WindowClockErr + time.Nanosecond, session.RowEnded}} {
+		judge, err := session.New(session.Options{Material: keyring(), Limits: limits,
+			Clock: fleettime.New(func() time.Time { return fleet.Add(ahead) },
+				func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := judge.Validate(t.Context(), dir, cookie); got.Row != tc.want {
+			t.Errorf("a session at its start, judged on a measure within %s, is %s (%s), want %s",
+				tc.within, got.Row, got.Detail, tc.want)
+		}
+	}
+}

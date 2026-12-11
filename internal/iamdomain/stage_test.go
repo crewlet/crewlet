@@ -162,7 +162,7 @@ func enrolSarah(t *testing.T, rig *writeRig, id string) {
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", OpID: "op-" + id, Reason: "the joiner",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		Grants: []iam.Grant{iam.GrantWorklet, iam.GrantDoclet},
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)

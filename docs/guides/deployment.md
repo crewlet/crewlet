@@ -351,7 +351,11 @@ fleet](fleet.md#watching-a-fleet) says how to read the alarm across the nodes.
 
 A deadline one node signs and another judges is read on **fleet time** where
 the measure holds: a person's [session](../concepts/identity-and-access.md#the-session-cookie) (its idle
-and absolute deadlines, wherever its row's standing is read), an artifact's ticket and preview, an MCP server's
+and absolute deadlines, wherever its row's standing is read, and the timer that ends a live view held
+open on it), an assistant grant cut to them, a
+[machine token](../concepts/identity-and-access.md#machine-tokens-a-persons-own-and-a-service-accounts)'s
+expiry, a password reset link and a first password link, an invitation (in every read that asks whether it
+is still open, so it holds its seat as long), an artifact's ticket and preview, an MCP server's
 OAuth sign-in (its state and its record), a seat's
 [Slack install link](../integrations/slack.md#per-agent-access-from-the-agents-tab) (its state and the claims on
 its nonce), a model's [device sign-in](../concepts/llm-backends.md#codex-signs-in-by-device-code) and
@@ -371,9 +375,12 @@ ends its reads. The reasoning is
 **Unmeasured, each side reads its own clock**, as before fleet time: the
 first beats after a node boots, while it cannot reach the register, or while
 its measure errs by more than an hour (a Slack install link: by more than
-3 minutes 45 seconds). Then a deadline is honoured late, or refused early, by
-the difference between the two raw clocks, and a signing node ahead of the
-fleet stamps a later expiry than it should.
+3 minutes 45 seconds; a session, an assistant grant, a machine token, a
+password link, an invitation and an artifact's ticket: by more than
+10 seconds, so each is honoured at most 40 seconds late, where a healthy
+measure errs by about a second). Then a deadline is honoured late, or refused
+early, by the difference between the two raw clocks, and a signing node ahead
+of the fleet stamps a later expiry than it should.
 
 ### The room the stream's volume needs
 

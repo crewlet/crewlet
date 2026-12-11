@@ -127,12 +127,12 @@ type Directory interface {
 	PersonByLogin(ctx context.Context, login string) (iamdomain.Sighting, error)
 
 	// SeatClaims is everybody bound to a seat and every OPEN invitation
-	// onto one, read in ONE snapshot and judged open at now — which the seat
+	// onto one, read in ONE snapshot and judged open on fleet — which the seat
 	// listing joins to the running company's human seats. One read because
 	// a redemption spends its invitation and binds its person in one record:
 	// read apart, a redemption landing between the two showed its seat as
 	// held by neither, a vacancy offered to the next administrator.
-	SeatClaims(ctx context.Context, now time.Time) (iamdomain.SeatClaims, error)
+	SeatClaims(ctx context.Context, fleet fleettime.Clock) (iamdomain.SeatClaims, error)
 
 	// Invitations is one page of the invitations this estate holds.
 	Invitations(ctx context.Context, q iamdomain.InvitationsQuery) (
@@ -306,9 +306,10 @@ type Options struct {
 	// Now is the clock, injectable so a case can pin an expiry.
 	Now func() time.Time
 
-	// Fleet is the fleet's time a session's liveness is judged on, as the
-	// session's own standing is (ADR-0203). Required: the engine's
-	// FleetTime().
+	// Fleet is the fleet's time every window this surface mints or judges is
+	// on: a session's liveness, and a reset link's, a first password link's,
+	// an invitation's and a token's expiry (ADR-0203), held to
+	// [iam.WindowClockErr]. Required: the engine's FleetTime().
 	Fleet fleettime.Clock
 }
 
@@ -378,7 +379,7 @@ func New(opts Options) (*Service, error) {
 		audit:   opts.Audit,
 		mail:    opts.Mail,
 		now:     opts.Now,
-		fleet:   opts.Fleet,
+		fleet:   opts.Fleet.WithinAtMost(iam.WindowClockErr),
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }

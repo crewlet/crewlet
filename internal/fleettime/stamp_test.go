@@ -138,6 +138,30 @@ func TestStampsOrderByThemselves(t *testing.T) {
 	}
 }
 
+// THE TIME LEFT BEFORE A DEADLINE ANOTHER NODE STAMPED NEVER ENDS IT EARLY: a
+// timer set for it at any true instant fires no sooner than the window's end,
+// and at most the two measures' bounds after it; zero once it has passed.
+func TestTheTimeLeftBeforeADeadlineNeverEndsItEarly(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		dl := p.stamp.at(t0).DeadlineIn(window)
+		late := 2 * (p.stamp.within + p.judge.within)
+		for _, set := range []time.Duration{0, window / 2, window - time.Nanosecond} {
+			left := dl.Until(p.judge.at(t0.Add(set)))
+			if fires := set + left; fires < window || fires > window+late {
+				t.Errorf("%+v stamped, %+v judged at %s: a timer of %s fires at %s, want within [%s, %s]",
+					p.stamp, p.judge, set, left, fires, window, window+late)
+			}
+		}
+		if left := dl.Until(p.judge.at(t0.Add(window + late))); left != 0 {
+			t.Errorf("%+v stamped, %+v judged: %s left once it surely passed", p.stamp, p.judge, left)
+		}
+	}
+	if left := (fleettime.Deadline{}).Until(fleettime.New(func() time.Time { return t0 }, nil)); left != 0 {
+		t.Errorf("the zero Deadline has %s left, want none", left)
+	}
+}
+
 // A PROOF ANOTHER NODE STAMPED IS NEVER FRESH LATE: stale at its window's end,
 // fresh until the bounds short of it.
 func TestAProofAnotherNodeStampedIsNeverFreshLate(t *testing.T) {

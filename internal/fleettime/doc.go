@@ -63,6 +63,8 @@
 //     so a record or a wire body keeps its bytes across the retype.
 //   - Started.Age: the least time since a start, a duration read at the
 //     earliest edge, for a record or a window its holder keeps.
+//   - Deadline.Until: the least time left before a deadline, read at the
+//     earliest edge, for a local timer or a context that must not end first.
 //   - Clock.DeadlinesPassedBy and Clock.LapsesPassedBy: a query's bound for a
 //     column of one polarity, which a store compares where Passed cannot run.
 //     Each is the edge its type's Passed judges at, so a row is selected
