@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/mcp"
 )
 
@@ -295,7 +296,7 @@ mcp_servers:
 		t.Fatal(err)
 	}
 	surface, _ := configSurface(t, doc)
-	s, _ := withHistory(t, queries.Sources{Coord: coordmemory.New(), NodeStatuses: coordmemory.NewFleet(), Company: companySource(t, cfg),
+	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: coordmemory.New(), NodeStatuses: coordmemory.NewFleet(), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})
 	got, err := s.MCPServer(t.Context(), "tracker")
 	if err != nil {

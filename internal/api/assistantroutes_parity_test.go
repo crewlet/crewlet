@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -68,7 +69,7 @@ func TestEveryGuardedRouteAdmitsTheAssistantAsItsPerson(t *testing.T) {
 	neverRefused := 0
 	for name, grants := range people {
 		keyboard := iam.Principal{ID: uuid.New(), Login: "jo.park", Kind: iam.KindPerson,
-			Seat: "cto", Stage: iam.StageActive, Grants: grants, ReauthAt: now.Add(time.Hour)}
+			Seat: "cto", Stage: iam.StageActive, Grants: grants, ReauthAt: fleettime.New(func() time.Time { return now }, nil).LapseIn(time.Hour)}
 		admitted := 0
 		for _, route := range routes {
 			if route.Action == "" {
@@ -95,8 +96,8 @@ func TestEveryGuardedRouteAdmitsTheAssistantAsItsPerson(t *testing.T) {
 			}
 			assisted := keyboard
 			assisted.Via, assisted.AssistScope = iam.AssistName(uuid.Must(uuid.NewV7())), scope
-			want := authz.Decide(t.Context(), keyboard, policy.Action, object, authz.NoChart{}, now)
-			got := authz.Decide(t.Context(), assisted, policy.Action, object, authz.NoChart{}, now)
+			want := authz.Decide(t.Context(), keyboard, policy.Action, object, authz.NoChart{}, fleettime.New(func() time.Time { return now }, nil))
+			got := authz.Decide(t.Context(), assisted, policy.Action, object, authz.NoChart{}, fleettime.New(func() time.Time { return now }, nil))
 			if class, _ := authz.AssistOf(policy.Action); class == authz.AssistNever {
 				if got.Allowed || (got.Reason != authz.ReasonAssistRefused && !got.NotFound() &&
 					got.Reason != authz.ReasonSeatOnly) {

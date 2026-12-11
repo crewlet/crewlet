@@ -168,7 +168,7 @@ func TestAnInBoxContinuationIsJudgedByItsCollectionsCount(t *testing.T) {
 			c, seat := executorCompany(t)
 			recorder := &probingRecorder{basis: runner.SessionBasis{
 				Window: claudeWindowOf("claude-sonnet-4-5")}}
-			r, err := c.RunnerFor(t.Context(), seat.Handle(), tools.NewRegistry(), RunnerInput{
+			r, err := c.RunnerFor(t.Context(), seat.Handle(), tools.NewRegistry(), RunnerInput{Fleet: fleettime.New(nil, nil),
 				Task: "fix the failing test", Reply: turn.ToolReply(""), Launcher: recorder,
 				Sessions: testSessions(t),
 				Resume: runnerResume(resumeInput{
@@ -234,7 +234,7 @@ func TestACapturedSessionIsJudgedByItsCapturesCount(t *testing.T) {
 				t.Fatalf("Get: %v", err)
 			}
 			recorder := &probingRecorder{basis: k.l.ProbeSession(k.ctx)}
-			r, err := c.RunnerFor(k.ctx, seat.Handle(), tools.NewRegistry(), RunnerInput{
+			r, err := c.RunnerFor(k.ctx, seat.Handle(), tools.NewRegistry(), RunnerInput{Fleet: fleettime.New(nil, nil),
 				Task: "fix the failing test", Reply: turn.ToolReply(""), Launcher: recorder,
 				Sessions: testSessions(t),
 				Resume: runnerResume(resumeInput{Run: row, State: execstate.State{Version: execstate.Version, Round: 1},

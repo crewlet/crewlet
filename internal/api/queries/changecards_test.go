@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 )
 
@@ -24,7 +25,7 @@ func TestAChangesListingAsksForCardsOnlyWhereItsCallerNamesThem(t *testing.T) {
 		{"no cards, spelled out", map[string]any{"repo": "web", "cards": "false"}, false},
 	} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_changes", tc.args); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_changes", tc.args); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if got := stub.last(); got.Kind != gitlet.ReadChanges || got.Cards != tc.want {
@@ -33,7 +34,7 @@ func TestAChangesListingAsksForCardsOnlyWhereItsCallerNamesThem(t *testing.T) {
 		}
 	}
 	stub := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_changes",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_changes",
 		map[string]any{"repo": "web", "cards": "yes"}); !errors.Is(err, queries.ErrBadParams) || len(stub.asked) != 0 {
 		t.Errorf("cards=yes: answered %v having asked the reader %d times, want bad_params before it", err,
 			len(stub.asked))

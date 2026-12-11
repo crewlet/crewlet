@@ -103,11 +103,16 @@
 // implements ([Chart]), and every other input is a value a test can write down. A rule
 // exercised only through a running engine is a rule nobody re-reads.
 //
-// THE INSTANT IS AN ARGUMENT TOO, for the same reason. Some verbs ask how
+// THE CLOCK IS AN ARGUMENT TOO, for the same reason. Some verbs ask how
 // RECENTLY the principal proved who they are — see below — and a Decide that
 // read the clock itself could not be asked about a proof forty minutes old
-// without waiting forty minutes. The caller passes when it is deciding; an
-// HTTP guard passes the request's own instant.
+// without waiting forty minutes. The caller passes the fleet's time it decides
+// on (a [fleettime.Clock], ADR-0203), whose latest edge judges the proof's
+// ceiling, so no node honours a proof past its window. A route pins ONE reading
+// of its surface's clock ([fleettime.Clock.Pinned], NewRouter's required clock) and every
+// check of the request is judged on it ([DecidedAt]): a proof the route found
+// fresh is not found stale a body read later. A call no route decided is judged
+// on one reading of its caller's own clock, never the wall's.
 //
 // # How recently somebody proved who they are
 //

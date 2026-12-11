@@ -79,6 +79,18 @@ func (l Lapse) Passed(c Clock) bool {
 	return l.lapse.IsZero() || !c.latest().Before(l.lapse)
 }
 
+// Sooner is whichever of l and other passes first, a zero one first of all:
+// the lapse that keeps both promises.
+func (l Lapse) Sooner(other Lapse) Lapse {
+	switch {
+	case l.lapse.IsZero(), other.lapse.IsZero():
+		return Lapse{}
+	case other.lapse.Before(l.lapse):
+		return other
+	}
+	return l
+}
+
 // IsZero reports the zero Lapse, as its time's IsZero does.
 func (l Lapse) IsZero() bool { return l.lapse.IsZero() }
 
@@ -171,6 +183,17 @@ type Proved struct{ proved time.Time }
 // latest the fleet's time can be. The zero Proved never is.
 func (p Proved) Fresh(c Clock, d time.Duration) bool {
 	return !p.proved.IsZero() && c.latest().Before(p.proved.Add(d))
+}
+
+// Lapse is d after p: the end of a window counted from a proof, which its
+// grantor stops honouring once the latest reaches it ([Lapse.Passed]), so
+// judged as [Proved.Fresh] judges p. The zero Proved's is the zero Lapse,
+// passed.
+func (p Proved) Lapse(d time.Duration) Lapse {
+	if p.proved.IsZero() {
+		return Lapse{}
+	}
+	return Lapse{lapse: p.proved.Add(d)}
 }
 
 // IsZero reports the zero Proved, as its time's IsZero does.

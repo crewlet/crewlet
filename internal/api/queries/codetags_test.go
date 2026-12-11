@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -23,7 +24,7 @@ func TestATagsQuestionReadsItsRepositoryAndIsNeverImmutable(t *testing.T) {
 		}
 	}
 	stub := &stubCode{answer: detail(version), git: stamping}
-	answer, err := askNative(t, queries.Sources{Code: stub}, "code_tags", map[string]any{"name": "web",
+	answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_tags", map[string]any{"name": "web",
 		"limit": "3", "cursor": "d:5:dg"})
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +46,7 @@ func TestATagsQuestionReadsItsRepositoryAndIsNeverImmutable(t *testing.T) {
 	}
 
 	none := &stubCode{answer: detail(statelog.Position{}), git: stamping}
-	if _, err := askNative(t, queries.Sources{Code: none}, "code_tags", map[string]any{"name": "web"}); err != nil {
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: none}, "code_tags", map[string]any{"name": "web"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := none.read[0].Fresh; !got.Floor("CREWLET_CODE_LOG").IsZero() {
@@ -54,14 +55,14 @@ func TestATagsQuestionReadsItsRepositoryAndIsNeverImmutable(t *testing.T) {
 
 	for _, limit := range []string{"x", "-1"} {
 		refused := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: refused}, "code_tags", map[string]any{"name": "web",
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: refused}, "code_tags", map[string]any{"name": "web",
 			"limit": limit}); !errors.Is(err, queries.ErrBadParams) || len(refused.asked)+len(refused.read) != 0 {
 			t.Errorf("limit %q answered %v having read %d, want bad_params and nothing read", limit, err,
 				len(refused.asked)+len(refused.read))
 		}
 	}
 	past := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: past}, "code_tags", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: past}, "code_tags", map[string]any{"name": "web",
 		"limit": "101"}); !errors.Is(err, queries.ErrBadParams) || len(past.read) != 0 {
 		t.Errorf("limit 101 answered %v, want bad_params from the node's validation", err)
 	}
@@ -86,7 +87,7 @@ func TestACommitNamesItsTags(t *testing.T) {
 				return gitlet.GitAnswer{Kind: q.Kind, Tagged: tagged,
 					Log: &gitlet.LogAnswer{Commits: []gitlet.LogCommit{{OID: q.Log.Rev}}}}, nil
 			}}
-		answer, err := askNative(t, queries.Sources{Code: stub}, "code_commit", map[string]any{"name": "web",
+		answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_commit", map[string]any{"name": "web",
 			"sha": whole})
 		if err != nil {
 			t.Fatal(err)

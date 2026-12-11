@@ -389,7 +389,7 @@ func (s artifactsAnswers) usage(ctx context.Context, _ Params) (any, error) {
 		return nil, err
 	}
 	d := authz.Decide(ctx, asking, authz.ActionArtifactUsage,
-		authz.Object{Kind: authz.KindArtifact}, s.Gate.Chart, s.now())
+		authz.Object{Kind: authz.KindArtifact}, s.Gate.Chart, s.Gate.Clock)
 	switch {
 	case d.Unknown():
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, d.Err)
@@ -415,7 +415,7 @@ func (s artifactsAnswers) trail(ctx context.Context, p Params) (any, error) {
 		return nil, err
 	}
 	d := authz.Decide(ctx, asking, authz.ActionAuditRead,
-		authz.Object{Kind: authz.KindCompany}, s.Gate.Chart, s.now())
+		authz.Object{Kind: authz.KindCompany}, s.Gate.Chart, s.Gate.Clock)
 	switch {
 	case d.Unknown():
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, d.Err)

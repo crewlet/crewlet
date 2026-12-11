@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -30,7 +31,7 @@ func TestTheWorkAnswersCutTheirDayOnTheCompanysClock(t *testing.T) {
 	current := company
 	now := time.Date(2026, time.September, 24, 6, 30, 0, 0, time.UTC)
 	work := &stubWork{}
-	sources := queries.Sources{
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: func() (*config.Company, *org.Organization) { return companySource(t, current)() },
 		Work:    work,
 		Now:     func() time.Time { return now },

@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
@@ -690,7 +691,7 @@ func TestAFileIsRemovedByItsProjectsLeadOnly(t *testing.T) {
 			files, objects := newFakeFiles(), newFakeObjects()
 			reg := tools.NewRegistry()
 			if _, err := builtin.Register(reg, builtin.Deps{
-				Work: fileDeps(files, objects), Authorize: builtin.Decide(c.chart),
+				Work: fileDeps(files, objects), Authorize: builtin.Decide(c.chart, fleettime.New(nil, nil)),
 			}); err != nil {
 				t.Fatalf("register: %v", err)
 			}

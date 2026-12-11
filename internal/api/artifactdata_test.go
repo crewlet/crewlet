@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -102,7 +103,7 @@ func (dataStore) Configure(context.Context, artifactdata.Call, artifacts.ID, []a
 // every route answers through the API's own guard.
 func TestTheDatastoresRoutesAndQuestionsShareOneMux(t *testing.T) {
 	t.Parallel()
-	gate := artifactsapi.Gate{Heads: dataHeads{}, Chart: authz.NoChart{}, Marks: apiArtifacts{},
+	gate := artifactsapi.Gate{Clock: fleettime.New(nil, nil), Heads: dataHeads{}, Chart: authz.NoChart{}, Marks: apiArtifacts{},
 		Limits: func() artifacts.Limits { return artifacts.Limits{DataBytes: 1, DataStoreBytes: 1} }}
 	surface, err := artifactdataapi.New(artifactdataapi.Options{Gate: gate, Data: dataStore{}, Versions: dataHeads{},
 		Names: func(handle string) string { return handle }})
@@ -112,7 +113,7 @@ func TestTheDatastoresRoutesAndQuestionsShareOneMux(t *testing.T) {
 	a := newApp(t, api.Options{
 		Runtime:      &fakeRuntime{},
 		ArtifactData: surface,
-		Sources:      queries.Sources{ArtifactData: &queries.ArtifactDataSource{Gate: gate, Reads: dataStore{}}},
+		Sources:      queries.Sources{FleetTime: fleettime.New(nil, nil), ArtifactData: &queries.ArtifactDataSource{Gate: gate, Reads: dataStore{}}},
 	})
 	base := "/artifacts/" + dataSheet.String() + "/data"
 	for _, tc := range []struct {

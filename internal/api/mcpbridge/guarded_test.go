@@ -63,7 +63,7 @@ func TestABridgedCallActsAsTheRunsSeatBehindTheGuard(t *testing.T) {
 			b := config.DefaultBootstrap()
 			b.API.Host = "127.0.0.1"
 			b.API.Auth.Admin = iam.AdminServe
-			guard := auth.New(&b)
+			guard := auth.New(&b, fleettime.New(nil, nil))
 			if tc.dev != "" {
 				dev, err := auth.NewDevPrincipal(tc.dev, &b)
 				if err != nil {
@@ -83,7 +83,7 @@ func TestABridgedCallActsAsTheRunsSeatBehindTheGuard(t *testing.T) {
 
 			reg := tools.NewRegistry()
 			if _, err := builtin.Register(reg, builtin.Deps{
-				Authorize: builtin.Decide(authz.NoChart{}),
+				Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 			}); err != nil {
 				t.Fatalf("Register: %v", err)
 			}

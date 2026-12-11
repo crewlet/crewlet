@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -287,7 +288,7 @@ func orgReaders(t *testing.T, company *config.Company) *api.App {
 	)
 	return newApp(t, api.Options{
 		Bootstrap: &b,
-		Sources:   queries.Sources{Company: companySource(t, company)},
+		Sources:   queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company)},
 	})
 }
 
@@ -838,7 +839,7 @@ func TestTheOrgProjectionDoesNotAliasTheCompany(t *testing.T) {
 	}
 	company := fresh()
 	a := newApp(t, api.Options{
-		Sources: queries.Sources{Company: companySource(t, company)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company)},
 	})
 
 	projection := projectionOf(t, a, adminReader)
@@ -894,7 +895,7 @@ func TestTheOrgProjectionCarriesTheCompanysClock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a := newApp(t, api.Options{
-				Sources: queries.Sources{Company: companySource(t, tc.company)},
+				Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, tc.company)},
 			})
 			if got := projectionOf(t, a, reader).Timezone; got != tc.want {
 				t.Errorf("the projection's clock is %q, want %q", got, tc.want)
@@ -903,7 +904,7 @@ func TestTheOrgProjectionCarriesTheCompanysClock(t *testing.T) {
 	}
 
 	a := newApp(t, api.Options{
-		Sources: queries.Sources{Company: companySource(t, nil)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, nil)},
 	})
 	body, err := json.Marshal(stream.ShapeFor(a.Stream().Org(), reader))
 	if err != nil {
@@ -1021,7 +1022,7 @@ func TestTheOrgProjectionNamesTheServicesAwaitingARestart(t *testing.T) {
 			b := config.DefaultBootstrap()
 			authorize(&b, config.APIToken{ID: "reader", Token: orgReaderToken, Grants: []iam.Grant{}})
 			company := &config.Company{Name: "Acme"}
-			a := newApp(t, api.Options{Bootstrap: &b, Sources: queries.Sources{
+			a := newApp(t, api.Options{Bootstrap: &b, Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 				Company: companySource(t, company),
 				AwaitingRestart: func(c *config.Company) []string {
 					if c != company {
@@ -1066,7 +1067,7 @@ func TestTheOrgProjectionNamesTheServicesAwaitingARestart(t *testing.T) {
 func TestTheOrgServicesAreTheBackendsClosedSets(t *testing.T) {
 	t.Parallel()
 	for _, b := range config.TrackerBackends {
-		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{
+		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 			Company: companySource(t, &config.Company{Name: "Acme",
 				Tracker: config.Tracker{Backend: b},
 				Integrations: config.Integrations{Jira: func() *config.Jira {
@@ -1081,7 +1082,7 @@ func TestTheOrgServicesAreTheBackendsClosedSets(t *testing.T) {
 		}
 	}
 	for _, b := range config.KnowledgeBackends {
-		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{
+		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 			Company: companySource(t, &config.Company{Name: "Acme",
 				Knowledge: config.Knowledge{Backend: b},
 				Integrations: config.Integrations{Confluence: func() *config.Confluence {
@@ -1097,7 +1098,7 @@ func TestTheOrgServicesAreTheBackendsClosedSets(t *testing.T) {
 	}
 	// UNSET IS NONE, the one git host a company names without naming it.
 	for _, b := range append([]config.CodeBackend{""}, config.CodeBackends...) {
-		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{
+		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 			Company: companySource(t, &config.Company{Name: "Acme", Code: config.Code{Backend: b}}),
 		}}), overviewReader)
 		want := b
@@ -1109,7 +1110,7 @@ func TestTheOrgServicesAreTheBackendsClosedSets(t *testing.T) {
 		}
 	}
 	for _, b := range config.ChatBackends {
-		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{
+		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 			Company: companySource(t, &config.Company{Name: "Acme",
 				Chat: config.Chat{Backend: b},
 				Integrations: config.Integrations{Slack: func() *config.Slack {
@@ -1169,7 +1170,7 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 		}},
 	}
 	a := newApp(t, api.Options{
-		Sources: queries.Sources{Company: companySource(t, company)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company)},
 	})
 	// THE FIXTURE CREDENTIAL IS AN ADMIN'S, so GET /org is the admin's
 	// shape.
@@ -1260,7 +1261,7 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 	// rather than an empty one.
 	bare := &config.Company{Name: "Acme", Roles: []config.Role{{Name: "CTO"}}}
 	b := newApp(t, api.Options{
-		Sources: queries.Sources{Company: companySource(t, bare)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, bare)},
 	})
 	if seat := orgOf(t, b).Roles[0]; seat.LLM != nil || !slices.Equal(seat.ToolSources, []string{"builtin"}) {
 		t.Errorf("with no provider and no server, the seat carries %v and %v; want no chain and only the builtins",
@@ -1283,7 +1284,7 @@ func TestTheOrgProjectionPublishesHowEachAgentIsDrawn(t *testing.T) {
 		},
 	}
 	a := newApp(t, api.Options{
-		Sources: queries.Sources{Company: companySource(t, company)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company)},
 	})
 	got := orgOf(t, a)
 	for i, want := range []*api.OrgAvatar{

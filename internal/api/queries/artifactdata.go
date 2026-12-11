@@ -253,7 +253,7 @@ func (s artifactData) usage(ctx context.Context, _ Params) (any, error) {
 		return nil, err
 	}
 	d := authz.Decide(ctx, principal, authz.ActionArtifactUsage, authz.Object{Kind: authz.KindArtifact},
-		s.Gate.Chart, s.now())
+		s.Gate.Chart, s.Gate.Clock)
 	switch {
 	case d.Unknown():
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, d.Err)

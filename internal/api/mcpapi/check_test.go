@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
@@ -118,7 +119,7 @@ func checkSurface(t *testing.T, checker mcpapi.Checker, drafts mcpapi.DraftCheck
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return company },
+	svc, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return company },
 		Registry: &fakeRegistry{}, Detail: noDetail, Restarter: &fakeRestarter{}, Checker: checker,
 		Drafts: drafts, Values: valueStore(t), SignIns: &fakeSignIns{}, Audit: audit})
 	if err != nil {
@@ -148,7 +149,7 @@ func send(t *testing.T, svc *mcpapi.Service, as iam.Principal, path, body string
 // proved is an admin whose proof is d old: a step-up's window is an hour.
 func proved(d time.Duration) iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson, Stage: iam.StageActive,
-		Grants: iam.AllGrants, ReauthAt: time.Now().Add(-d).Add(time.Hour)}
+		Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour - d)}
 }
 
 // keysOf is a JSON object's keys, sorted.
@@ -366,7 +367,7 @@ func TestAnAddressIsCheckedOnlyByWhoMayMakeTheEngineDialIt(t *testing.T) {
 // run a server through the engine, and nothing else can.
 func TestASurfaceNeedsAChecker(t *testing.T) {
 	t.Parallel()
-	if _, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return nil },
+	if _, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return nil },
 		Detail: noDetail, Restarter: &fakeRestarter{}, Audit: &recordedAudit{}}); err == nil {
 		t.Error("a surface with no checker was built")
 	}

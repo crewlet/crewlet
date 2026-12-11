@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
@@ -99,7 +100,7 @@ func answerSurface(t *testing.T, model *countedModel, budget *companyWindows) *o
 		Halves:    fixed(operator.Halves{Knowledge: oneRunbook{}}),
 		Org:       company,
 		Answer:    builtin.AnswerDeps{Models: model, Budget: budget},
-		Authorize: builtin.Decide(leadsNobody{}),
+		Authorize: builtin.Decide(leadsNobody{}, fleettime.New(nil, nil)),
 	})
 }
 
@@ -303,7 +304,7 @@ func TestAnAnswerNoWaitGetsIsNotAnsweredComeBack(t *testing.T) {
 			Halves:    fixed(operator.Halves{Knowledge: oneRunbook{}}),
 			Org:       company,
 			Answer:    builtin.AnswerDeps{Models: c.model, Budget: &companyWindows{}},
-			Authorize: builtin.Decide(leadsNobody{}),
+			Authorize: builtin.Decide(leadsNobody{}, fleettime.New(nil, nil)),
 		}))
 		status, answer, header := actAnswer(t, h, builtin.AnswerKnowledgeTool, askBody())
 		if status != http.StatusServiceUnavailable ||
@@ -340,7 +341,7 @@ func TestAModelAtItsLimitAnswersTheWaitAndTheModelsRemedy(t *testing.T) {
 		Halves:    fixed(operator.Halves{Knowledge: oneRunbook{}}),
 		Org:       company,
 		Answer:    builtin.AnswerDeps{Models: failingModel{err: limit}, Budget: &companyWindows{}},
-		Authorize: builtin.Decide(leadsNobody{}),
+		Authorize: builtin.Decide(leadsNobody{}, fleettime.New(nil, nil)),
 	}))
 	status, answer, header := actAnswer(t, h, builtin.AnswerKnowledgeTool, askBody())
 	if status != http.StatusServiceUnavailable ||

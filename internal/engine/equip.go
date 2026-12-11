@@ -80,7 +80,7 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// are cloned into its lease and an apply does not rebuild the clone, so a
 	// decision holding this epoch's chart would refuse a seat its own work
 	// after a reorganisation. [ChartAuthorityOf] asks the engine each time.
-	deps.Authorize = builtin.Decide(ChartAuthorityOf(e))
+	deps.Authorize = builtin.Decide(ChartAuthorityOf(e), e.FleetTime())
 	// AND WHO EACH TURN ACTS FOR, bound by the gate to every call in a turn
 	// somebody woke: each app verb is held to the apps that somebody uses
 	// (ADR-0109). Left out, a seat would use every app for anybody.

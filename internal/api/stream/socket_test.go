@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -36,7 +37,7 @@ type socketFixture struct {
 
 func newSocket(t *testing.T, authOpts func(*config.APIAuth), query stream.Query) *socketFixture {
 	t.Helper()
-	return newSocketWith(t, authOpts, query, stream.Options{})
+	return newSocketWith(t, authOpts, query, stream.Options{Fleet: fleettime.New(nil, nil)})
 }
 
 // newSocketWith is newSocket for a case whose subject is the SERVICE — its
@@ -72,7 +73,7 @@ func newSocketWith(t *testing.T, authOpts func(*config.APIAuth), query stream.Qu
 	// dial from Go sends no Origin at all, which is how a non-browser
 	// client reaches this path and what every other case here does.
 	b.API.ExternalURL = fixtureOrigin
-	guard := auth.New(&b)
+	guard := auth.New(&b, fleettime.New(nil, nil))
 	svc := buildService(t, opts)
 
 	srv := httptest.NewServer(stream.Handler(guard, auth.NewCSRF(&b), svc, query, nil))
@@ -1250,8 +1251,8 @@ func TestAPrincipalWhoseStageMayNotActIsRefusedTheSocket(t *testing.T) {
 		Grants: []iam.Grant{iam.GrantAdmin}}}
 	b.API.Auth.Admin = iam.AdminServe
 	b.API.ExternalURL = fixtureOrigin
-	handler := stream.Handler(auth.New(&b), auth.NewCSRF(&b),
-		buildService(t, stream.Options{}), nil, nil)
+	handler := stream.Handler(auth.New(&b, fleettime.New(nil, nil)), auth.NewCSRF(&b),
+		buildService(t, stream.Options{Fleet: fleettime.New(nil, nil)}), nil, nil)
 
 	for _, stage := range []iam.Stage{iam.StageActive, iam.StageSuspended,
 		iam.StageRetired} {

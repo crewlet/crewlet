@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -635,10 +636,11 @@ type accessChanges struct {
 }
 
 // newAccessChanges is the per-answer reader for the caller in ctx.
-func newAccessChanges(ctx context.Context, reviews AccessReviews) *accessChanges {
+// own is the surface's fleet clock, the reading taken when no route pinned one.
+func newAccessChanges(ctx context.Context, reviews AccessReviews, own fleettime.Clock) *accessChanges {
 	principal, how := iam.From(ctx)
 	detailed := how == iam.Resolved && authz.Decide(ctx, principal, authz.ActionSetupRead,
-		authz.Object{}, authz.NoChart{}, authz.DecidedAt(ctx)).Allowed
+		authz.Object{}, authz.NoChart{}, authz.DecidedAt(ctx, own)).Allowed
 	return &accessChanges{reviews: reviews, detailed: detailed, read: map[string]*accessreview.Pending{}}
 }
 
@@ -698,7 +700,7 @@ func (s Sources) decisions(ctx context.Context, p Params) (any, error) {
 	total, capped, unread := 0, false, false
 	var oldest *time.Time
 	// A QUESTION ASKED BEFORE AN UNREVIEWED ACCESS CHANGE SAYS SO (ADR-0111).
-	changes := newAccessChanges(ctx, s.Access)
+	changes := newAccessChanges(ctx, s.Access, s.FleetTime)
 	older := func(at time.Time) {
 		if oldest == nil || at.Before(*oldest) {
 			oldest = &at

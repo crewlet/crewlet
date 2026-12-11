@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
@@ -495,7 +496,7 @@ func TestAnApprovalAtTheDecisionRunsOnlyTheExactCall(t *testing.T) {
 	call := func(servers *fakeServers, a *sandbox.HeldAct, cmd, in string) (tools.Result, bool) {
 		t.Helper()
 		reg := tools.NewRegistry()
-		if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Servers: servers,
+		if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil), Servers: servers,
 			Requesters: healthRequesters(), Chart: chart}}); err != nil {
 			t.Fatal(err)
 		}

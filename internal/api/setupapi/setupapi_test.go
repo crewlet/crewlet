@@ -284,7 +284,7 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 	fleet := coordmemory.NewFleet()
 	gate := &gatedPlane{Plane: fleet}
 	f := configFixture{db: db, cipher: testCipher(t), plane: gate, gate: gate}
-	cfg, err := configapi.New(configapi.Options{
+	cfg, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil),
 		Store: db, Plane: f.plane, Cipher: f.cipher, Secrets: fleetsecrets.New(fleet, f.cipher), Grants: noGrants{},
 		Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
@@ -522,7 +522,7 @@ func (s *surface) as(req *http.Request) *http.Request {
 	return req.WithContext(iam.WithPrincipal(req.Context(), iam.Principal{
 		ID: uuid.NewSHA1(auth.TokenNamespace, []byte("ops")), Login: iam.TokenLogin("ops"),
 		Kind: iam.KindMachine, Stage: iam.StageActive, Grants: grants,
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	}))
 }
 
@@ -2362,7 +2362,7 @@ func TestASetupWriteThroughATokenIsItsOwners(t *testing.T) {
 	s.caller = &iam.Principal{
 		ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.AllGrants, Via: pat,
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	}
 	want := iam.Actor{Name: "jane.doe", Kind: iam.ActorOperator, OperatorID: pat}
 

@@ -38,12 +38,12 @@ func TestSeatOnlyHumanOnlyAndSeatedAreCheckedBeforeTheClass(t *testing.T) {
 				// a person the class refuses, one without the app, is still
 				// told the verb is an agent's, naming no permission; and a
 				// seat is admitted exactly where it holds the app.
-				stranger := authz.Decide(t.Context(), person("jane.doe"), a, object, nimbus(), decidedAt)
+				stranger := authz.Decide(t.Context(), person("jane.doe"), a, object, nimbus(), decidedOn)
 				if stranger.Allowed || stranger.Reason != authz.ReasonSeatOnly || len(stranger.Grants) != 0 {
 					t.Errorf("%s: a person without %s decided %+v, want refused as seat-only "+
 						"naming nothing", a, app, stranger)
 				}
-				without := authz.Decide(t.Context(), caller, a, object, nimbus(), decidedAt)
+				without := authz.Decide(t.Context(), caller, a, object, nimbus(), decidedOn)
 				if without.Allowed || !slices.Equal(without.Grants, []iam.Grant{app}) {
 					t.Errorf("%s: a seat without %s decided %+v, want refused naming it", a, app, without)
 				}
@@ -64,12 +64,12 @@ func TestSeatOnlyHumanOnlyAndSeatedAreCheckedBeforeTheClass(t *testing.T) {
 					"who must be refused seat_only naming nothing", a, class)
 			}
 			if d := authz.Decide(t.Context(), caller, a, object, nimbus(),
-				decidedAt); !d.Allowed {
+				decidedOn); !d.Allowed {
 				t.Errorf("%s: a seat holding %v decided %+v, want admitted: a seat-only "+
 					"verb asks no permission beyond the app its row names", a, caller.Grants, d)
 			}
 			d := authz.Decide(t.Context(), person("jane.doe", iam.GrantAdmin), a,
-				object, nimbus(), decidedAt)
+				object, nimbus(), decidedOn)
 			if d.Allowed || d.Reason != authz.ReasonSeatOnly || len(d.Grants) != 0 {
 				t.Errorf("%s: a person holding admin decided %+v, want refused "+
 					"as seat-only naming nothing", a, d)
@@ -78,7 +78,7 @@ func TestSeatOnlyHumanOnlyAndSeatedAreCheckedBeforeTheClass(t *testing.T) {
 		if only, _ := authz.HumanOnlyOf(a); only {
 			humanOnly++
 			d := authz.Decide(t.Context(), seat("cto", iam.GrantAdmin), a, object,
-				nimbus(), decidedAt)
+				nimbus(), decidedOn)
 			if d.Allowed || d.Reason != authz.ReasonSeatRefused || len(d.Grants) != 0 {
 				t.Errorf("%s: a seat holding admin decided %+v, want refused as a "+
 					"seat naming nothing", a, d)
@@ -94,7 +94,7 @@ func TestSeatOnlyHumanOnlyAndSeatedAreCheckedBeforeTheClass(t *testing.T) {
 				refused = authz.Object{Kind: authz.KindArtifact, Owner: "someone.else",
 					Shares: []artifacts.Share{seatShare("sam", artifacts.RoleViewer)}}
 			}
-			d = authz.Decide(t.Context(), seat("sam"), a, refused, nimbus(), decidedAt)
+			d = authz.Decide(t.Context(), seat("sam"), a, refused, nimbus(), decidedOn)
 			if d.Allowed || d.Reason != authz.ReasonSeatRefused || len(d.Grants) != 0 {
 				t.Errorf("%s: a seat the class refuses decided %+v, want refused as a "+
 					"seat naming nothing", a, d)
@@ -110,7 +110,7 @@ func TestSeatOnlyHumanOnlyAndSeatedAreCheckedBeforeTheClass(t *testing.T) {
 				person("lee.nobody"),
 			} {
 				d := authz.Decide(t.Context(), unseated, a, everythingAbout(unseated),
-					nimbus(), decidedAt)
+					nimbus(), decidedOn)
 				if d.Allowed || d.Reason != authz.ReasonUnseated || len(d.Grants) != 0 {
 					t.Errorf("%s: %s acting as no seat decided %+v, want refused as "+
 						"unseated naming nothing", a, unseated.Login, d)
@@ -121,7 +121,7 @@ func TestSeatOnlyHumanOnlyAndSeatedAreCheckedBeforeTheClass(t *testing.T) {
 				seat("sre"), seat("cto", iam.GrantAdmin),
 			} {
 				d := authz.Decide(t.Context(), bound, a, everythingAbout(bound),
-					nimbus(), decidedAt)
+					nimbus(), decidedOn)
 				if d.Reason == authz.ReasonUnseated {
 					t.Errorf("%s: %s acts as the seat %q and was refused as "+
 						"unseated", a, bound.Login, bound.Seat)

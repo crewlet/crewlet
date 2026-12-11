@@ -5,6 +5,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
 
@@ -42,7 +43,7 @@ units:
         handle: site-reliability
         llm: zulu
 `)
-	seats := queries.Sources{Company: companySource(t, cfg)}.Seats()
+	seats := queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg)}.Seats()
 	organization, err := cfg.Organization()
 	if err != nil {
 		t.Fatalf("organization: %v", err)

@@ -464,7 +464,7 @@ func (s *Service) mayChangeProof(w http.ResponseWriter, r *http.Request) (iam.Pr
 	}
 	d := authz.Decide(r.Context(), principal, authz.ActionCredentialProof,
 		authz.Object{Kind: authz.KindPerson, Owner: principal.ID.String()},
-		authz.NoChart{}, s.now())
+		authz.NoChart{}, s.signer.Clock())
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, authz.Policy{}, d)
 		return iam.Principal{}, false

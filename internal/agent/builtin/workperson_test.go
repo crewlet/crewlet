@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -46,7 +47,7 @@ func TestASeatNeverReordersSomebodyElsesQueue(t *testing.T) {
 						return builtin.Actor{Handle: "ops", Kind: tc.kind}, nil
 					},
 				},
-				Authorize: builtin.Decide(chartLeads),
+				Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 			}) {
 				if err := reg.Register(tool, tools.OriginBuiltin); err != nil {
 					t.Fatalf("register %s: %v", tool.Name(), err)
@@ -127,7 +128,7 @@ func operatorRegistry(t *testing.T, trk *fakeTracker, person builtin.PersonWrite
 				return builtin.Actor{Handle: "ops", Kind: worklet.AuthorOperator}, nil
 			},
 		},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		if err := reg.Register(tool, tools.OriginBuiltin); err != nil {
 			t.Fatalf("register %s: %v", tool.Name(), err)
@@ -340,7 +341,7 @@ func personSurface(t *testing.T, trk *fakeTracker, person *personSpy,
 			},
 			Actor: actor,
 		},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		// With the hints the operator surface serves, or the annotation
 		// case below asserts nothing.

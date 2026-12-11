@@ -25,6 +25,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -52,7 +53,7 @@ func cipherFor(t *testing.T, ids ...string) secrets.Cipher {
 func surface(t *testing.T, cipher secrets.Cipher, keyID string) (http.Handler, coord.Fleet) {
 	t.Helper()
 	fleet := coordmem.NewFleet()
-	return mounted(t, secretsapi.Options{
+	return mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
 		Fleet: fleet, Cipher: cipher, ActiveKeyID: keyID,
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...), fleet
@@ -68,7 +69,7 @@ func mounted(t *testing.T, opts secretsapi.Options, grants ...iam.Grant) http.Ha
 		ID:    uuid.NewSHA1(auth.TokenNamespace, []byte("ops")),
 		Login: iam.TokenLogin("ops"), Kind: iam.KindMachine,
 		Stage: iam.StageActive, Grants: grants,
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	})
 }
 
@@ -258,11 +259,11 @@ func TestWithoutAKeyringTheSurfaceIsRefused(t *testing.T) {
 		opts  secretsapi.Options
 		field string
 	}{
-		{"no keyring", secretsapi.Options{Fleet: coordmem.NewFleet(),
+		{"no keyring", secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(),
 			ActiveKeyID: "k1"}, "Options.Cipher"},
-		{"no active key", secretsapi.Options{Fleet: coordmem.NewFleet(),
+		{"no active key", secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(),
 			Cipher: cipherFor(t, "k1")}, "Options.ActiveKeyID"},
-		{"no config surface", secretsapi.Options{Fleet: coordmem.NewFleet(),
+		{"no config surface", secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(),
 			Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1"}, "Options.Config"},
 	} {
 		svc, err := secretsapi.New(c.opts)
@@ -337,13 +338,13 @@ func TestAnOversizedValueIsRefused(t *testing.T) {
 func TestRekeyMovesTheStaleRowsAndNamesThem(t *testing.T) {
 	t.Parallel()
 	fleet := coordmem.NewFleet()
-	old := mounted(t, secretsapi.Options{
+	old := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
 		Fleet: fleet, Cipher: cipherFor(t, "k1", "k2"), ActiveKeyID: "k1",
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...)
 	call(t, old, http.MethodPut, "/secrets/A", "one")
 
-	h := mounted(t, secretsapi.Options{
+	h := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
 		Fleet: fleet, Cipher: cipherFor(t, "k2", "k1"), ActiveKeyID: "k2",
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...)
@@ -373,7 +374,7 @@ func TestTheEnginesOwnKeysAreUnreachableHere(t *testing.T) {
 			Kind: string(iam.ActorSystem)}, secrets.SourceIAM, clock); err != nil || !created {
 		t.Fatalf("seed the engine key: (%v, %v)", created, err)
 	}
-	h := mounted(t, secretsapi.Options{
+	h := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
 		Fleet: fleet, Cipher: cipherFor(t, "k1", "k2"), ActiveKeyID: "k1",
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...)
@@ -407,7 +408,7 @@ func TestTheEnginesOwnKeysAreUnreachableHere(t *testing.T) {
 			"engine key counted", code, body)
 	}
 
-	rotated := mounted(t, secretsapi.Options{
+	rotated := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
 		Fleet: fleet, Cipher: cipherFor(t, "k2", "k1"), ActiveKeyID: "k2",
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...)
@@ -444,7 +445,7 @@ func (f *fakeIdentity) Reseal(context.Context) (iamdomain.ResealReport, error) {
 // first case fails.
 func TestAListingCountsTheAssistantsSealedValues(t *testing.T) {
 	t.Parallel()
-	opts := secretsapi.Options{Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
+	opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
 		ActiveKeyID: "k1", Now: func() time.Time { return clock },
 		Assistant: fakeAssistant{assistantdomain.SealedCount{
 			Values: secrets.KeyCounts{"k0": 4, "k1": 2}}}}
@@ -476,7 +477,7 @@ func (f fakeAssistant) SealedKeys(context.Context) (assistantdomain.SealedCount,
 // listing and the first case fails.
 func TestAListingCountsTheExecutorSessionsSealedValues(t *testing.T) {
 	t.Parallel()
-	opts := secretsapi.Options{Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
+	opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
 		ActiveKeyID: "k1", Now: func() time.Time { return clock },
 		Executor: fakeExecutor{executordomain.SealedCount{
 			Values: secrets.KeyCounts{"k0": 3, "k1": 5}}}}
@@ -514,7 +515,7 @@ func (f fakeExecutor) SealedKeys(context.Context) (executordomain.SealedCount, e
 func TestARekeyMovesTheIdentityEstateToo(t *testing.T) {
 	t.Parallel()
 	opts := func(identity secretsapi.Identity) secretsapi.Options {
-		return secretsapi.Options{
+		return secretsapi.Options{Clock: fleettime.New(nil, nil),
 			Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
 			ActiveKeyID: "k1", Identity: identity,
 			Now: func() time.Time { return clock },
@@ -609,7 +610,7 @@ func TestASecretNamedRekeyIsStillReachable(t *testing.T) {
 // unregistered /secrets answering 404 would look like a deliberate answer.
 func TestWithoutAFleetTheSurfaceIsRefused(t *testing.T) {
 	t.Parallel()
-	svc, err := secretsapi.New(secretsapi.Options{Cipher: cipherFor(t, "k1")})
+	svc, err := secretsapi.New(secretsapi.Options{Clock: fleettime.New(nil, nil), Cipher: cipherFor(t, "k1")})
 	if err == nil {
 		t.Fatalf("no fleet built a secrets surface: %v", svc)
 	}
@@ -704,13 +705,13 @@ func TestAWriteThatNamesItsProvenanceIsRefused(t *testing.T) {
 func TestAPersonsTokenIsRecordedBesideThePerson(t *testing.T) {
 	t.Parallel()
 	const pat = "pat:0192f00d-0000-7000-8000-00000000000a"
-	h := mountedAs(t, secretsapi.Options{
+	h := mountedAs(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
 		Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
 		Now: func() time.Time { return clock },
 	}, iam.Principal{
 		ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.AllGrants, Via: pat,
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	})
 	code, written := call(t, h, http.MethodPut, "/secrets/A", "v")
 	if code != http.StatusOK {
@@ -822,7 +823,7 @@ func TestEveryRouteTakesTheGrantItsVerbNames(t *testing.T) {
 			t.Parallel()
 			build := func(grants ...iam.Grant) http.Handler {
 				fleet := coordmem.NewFleet()
-				opts := secretsapi.Options{Fleet: fleet, Cipher: cipherFor(t, "k1"),
+				opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet, Cipher: cipherFor(t, "k1"),
 					ActiveKeyID: "k1", Now: func() time.Time { return clock }}
 				seed := mounted(t, opts, iam.AllGrants...)
 				if code, body := call(t, seed, http.MethodPut, "/secrets/A", "one"); code != http.StatusOK {
@@ -861,7 +862,7 @@ func TestEveryRouteTakesTheGrantItsVerbNames(t *testing.T) {
 // refused the value — before the name is looked up.
 func TestARefusedRevealIsTheSameForANameThatDoesNotExist(t *testing.T) {
 	t.Parallel()
-	opts := secretsapi.Options{Fleet: coordmem.NewFleet(),
+	opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(),
 		Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
 		Now: func() time.Time { return clock }}
 	if code, body := call(t, mounted(t, opts, iam.AllGrants...),
@@ -873,12 +874,12 @@ func TestARefusedRevealIsTheSameForANameThatDoesNotExist(t *testing.T) {
 			ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 			Stage: iam.StageActive, Grants: iam.AllGrants,
 			Via:      "pat:0192f00d-0000-7000-8000-00000000000b",
-			ReauthAt: time.Now().Add(time.Hour),
+			ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 		},
 		"an admin whose proof is stale": {
 			ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 			Stage: iam.StageActive, Grants: iam.AllGrants,
-			ReauthAt: time.Now().Add(-time.Hour),
+			ReauthAt: fleettime.New(nil, nil).LapseIn(-time.Hour),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -922,7 +923,7 @@ func TestARefusedRevealIsTheSameForANameThatDoesNotExist(t *testing.T) {
 // here, and each must carry its code AND the vocabulary's sentence for it.
 func TestEveryRefusalHereIsTheEnginesEnvelope(t *testing.T) {
 	t.Parallel()
-	sealed := mounted(t, secretsapi.Options{
+	sealed := mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
 		Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...)
@@ -991,7 +992,7 @@ func (f *fakeAccess) Reseal(context.Context) (accessdomain.ResealReport, error) 
 func TestARekeyMovesTheAccessLogsCommandsToo(t *testing.T) {
 	t.Parallel()
 	opts := func(access secretsapi.Access) secretsapi.Options {
-		return secretsapi.Options{Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
+		return secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: coordmem.NewFleet(), Cipher: cipherFor(t, "k1"),
 			ActiveKeyID: "k1", Access: access, Now: func() time.Time { return clock }}
 	}
 	moved := &fakeAccess{report: accessdomain.ResealReport{Commands: 2}}

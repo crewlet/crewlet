@@ -24,6 +24,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
@@ -224,14 +225,14 @@ func healthRequesters() requesters {
 // healthFleet is fleet_health's deps over leases, wired as every surface wires
 // them: with the requester ceiling, without which no fleet_health is served.
 func healthFleet(leases builtin.LeaseLister, chart authz.Chart) builtin.HealthDeps {
-	return builtin.HealthDeps{Leases: leases, Self: "node-a", Requesters: healthRequesters(), Chart: chart}
+	return builtin.HealthDeps{Clock: fleettime.New(nil, nil), Leases: leases, Self: "node-a", Requesters: healthRequesters(), Chart: chart}
 }
 
 // healthCode is the code tools' deps code_status reads through, wired as every
 // surface wires them: Gitlet, the request's principal as caller, and the
 // requester ceiling, without which no code read (so no code_status) is served.
 func healthCode(host builtin.CodeReader, chart authz.Chart) builtin.CodeDeps {
-	return builtin.CodeDeps{Code: host, Actor: builtin.PrincipalActor, Chart: chart,
+	return builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: host, Actor: builtin.PrincipalActor, Chart: chart,
 		Requesters: healthRequesters()}
 }
 
@@ -295,7 +296,7 @@ func callTool(ctx context.Context, t *testing.T, tool tools.Callable, args map[s
 func healthTools(deps builtin.HealthDeps, chart authz.Chart) map[string]tools.Callable {
 	out := map[string]tools.Callable{}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
-		Health: deps, Authorize: builtin.Decide(chart),
+		Health: deps, Authorize: builtin.Decide(chart, fleettime.New(nil, nil)),
 	}) {
 		out[tool.Name()] = tool
 	}
@@ -315,7 +316,7 @@ func seatHealthTools(t *testing.T, deps builtin.HealthDeps, chart authz.Chart) m
 	}
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{Health: deps, Requesters: composer,
-		Authorize: builtin.Decide(chart)}); err != nil {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	out := map[string]tools.Callable{}
@@ -446,7 +447,7 @@ func TestTheHealthToolsReportOnlyTheTablesVerdicts(t *testing.T) {
 		Coverage: coverage,
 	}}
 	repos := &grantHost{repos: map[string]gitlet.RepoRef{"site": {ID: siteID, Name: "site"}}}
-	catalogue = healthTools(builtin.HealthDeps{Status: asker, Code: healthCode(repos, chart)}, chart)
+	catalogue = healthTools(builtin.HealthDeps{Clock: fleettime.New(nil, nil), Status: asker, Code: healthCode(repos, chart)}, chart)
 	status2 := healthAnswer(t, callTool(asAdmin(), t, catalogue[builtin.CodeStatusTool], nil))
 	if got := keysOf(t, status2); !slices.Equal(got, []string{"coverage", "hot", "nodes"}) {
 		t.Errorf("code_status answered the keys %v, want only coverage, hot and nodes", got)
@@ -547,11 +548,11 @@ func TestASeatGrantAdmitsOnlyItsGrantedSeats(t *testing.T) {
 	backend := heldBackend()
 	node(t, backend, "node-a", nil, &coord.NodeStatus{AlarmsEvaluated: true})
 	deps := fullDeps(t)
-	deps.Authorize = builtin.Decide(chart)
+	deps.Authorize = builtin.Decide(chart, fleettime.New(nil, nil))
 	deps.Health = healthFleet(backend, chart)
 	// THE SSH TOOLS' OWN GRANTS, and a delegate's, are their own tests':
 	// this chart grants none.
-	deps.SSH = builtin.SSHDeps{}
+	deps.SSH = builtin.SSHDeps{Clock: fleettime.New(nil, nil)}
 	deps.Delegated = builtin.DelegatedDeps{}
 	deps.Health.Status, deps.Health.Code = &statusAsker{}, deps.Code
 	deps.Requesters = deps.Health.Requesters
@@ -621,7 +622,7 @@ func TestASeatGrantAdmitsOnlyItsGrantedSeats(t *testing.T) {
 	// A CHART THAT CANNOT ANSWER WITHHOLDS NOTHING IT WOULD HAVE TO READ: the
 	// call decides it again, and hiding a tool from a seat that holds it is
 	// the wrong silence — a human-only builtin aside, which no chart decides.
-	if got := builtin.Withheld(asSeat("sre"), builtin.Decide(authz.NoChart{}), snapshot); !slices.Equal(got,
+	if got := builtin.Withheld(asSeat("sre"), builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)), snapshot); !slices.Equal(got,
 		humanOnly) {
 		t.Errorf("a node with no chart withholds %v, want the human-only %v alone", got, humanOnly)
 	}
@@ -660,7 +661,7 @@ func TestACodeStatusAnswerIsHeldToTheSeatsRepositoryGrant(t *testing.T) {
 		refused: map[string]bool{"vault": true},
 	}
 	_, chart := healthChart(t)
-	tool := healthTools(builtin.HealthDeps{Status: asker, Code: healthCode(repos, chart)},
+	tool := healthTools(builtin.HealthDeps{Clock: fleettime.New(nil, nil), Status: asker, Code: healthCode(repos, chart)},
 		chart)[builtin.CodeStatusTool]
 
 	hotOf := func(answer map[string]any) []string {
@@ -768,7 +769,7 @@ func TestACodeStatusJudgementEndsAtItsFirstFailedRead(t *testing.T) {
 		report, _ := manyHotRepos(3, 2*cache.HotRepos)
 		stalled := &stalledGrants{failing: "repo-000"}
 		_, chart := healthChart(t)
-		tool, ok := healthTools(builtin.HealthDeps{Status: &statusAsker{report: report},
+		tool, ok := healthTools(builtin.HealthDeps{Clock: fleettime.New(nil, nil), Status: &statusAsker{report: report},
 			Code: healthCode(stalled, chart)}, chart)[builtin.CodeStatusTool].(tools.SeatCallable)
 		if !ok {
 			t.Fatal("code_status is not seat-callable")
@@ -837,7 +838,7 @@ func TestACodeStatusAnswerCostsTheReadsItAnswers(t *testing.T) {
 	const above = 7
 	grants := &grantHost{repos: repos, refused: refused}
 	_, chart := healthChart(t)
-	tool := healthTools(builtin.HealthDeps{Status: &statusAsker{report: report},
+	tool := healthTools(builtin.HealthDeps{Clock: fleettime.New(nil, nil), Status: &statusAsker{report: report},
 		Code: healthCode(grants, chart)}, chart)[builtin.CodeStatusTool]
 	answer := healthAnswer(t, callTool(asSeat("sre"), t, tool, nil))
 
@@ -892,7 +893,7 @@ func TestACodeStatusAnswerCostsTheReadsItAnswers(t *testing.T) {
 // Gitlet alone → red.
 func TestTheHealthToolsAreOneList(t *testing.T) {
 	t.Parallel()
-	deps := builtin.HealthDeps{Leases: coordmem.New(), Requesters: codeRequesters(), Chart: chartLeads,
+	deps := builtin.HealthDeps{Clock: fleettime.New(nil, nil), Leases: coordmem.New(), Requesters: codeRequesters(), Chart: chartLeads,
 		Status: &statusAsker{}, Code: codeDeps(&grantHost{})}
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, gated(builtin.Deps{Health: deps})); err != nil {
@@ -900,7 +901,7 @@ func TestTheHealthToolsAreOneList(t *testing.T) {
 	}
 	catalogue := map[string]tools.Callable{}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{Health: deps,
-		Authorize: builtin.Decide(authz.NoChart{})}) {
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil))}) {
 		catalogue[tool.Name()] = tool
 	}
 	for _, name := range builtin.HealthToolNames() {
@@ -921,7 +922,7 @@ func TestTheHealthToolsAreOneList(t *testing.T) {
 			t.Errorf("%s is annotated %+v, want a proven, idempotent read", name, a)
 		}
 	}
-	if got := builtin.HealthTools(builtin.HealthDeps{}); len(got) != 0 {
+	if got := builtin.HealthTools(builtin.HealthDeps{Clock: fleettime.New(nil, nil)}); len(got) != 0 {
 		t.Errorf("deps reaching nothing serve %d health tools, want none", len(got))
 	}
 	fleetServed := func(deps builtin.HealthDeps) bool {
@@ -932,7 +933,7 @@ func TestTheHealthToolsAreOneList(t *testing.T) {
 		}
 		return false
 	}
-	if !fleetServed(builtin.HealthDeps{Leases: deps.Leases, Requesters: deps.Requesters, Chart: deps.Chart}) {
+	if !fleetServed(builtin.HealthDeps{Clock: fleettime.New(nil, nil), Leases: deps.Leases, Requesters: deps.Requesters, Chart: deps.Chart}) {
 		t.Fatalf("fleet_health is not served over the leases and the ceiling's halves, so this case proves nothing")
 	}
 	for name, half := range map[string]builtin.HealthDeps{
@@ -946,7 +947,7 @@ func TestTheHealthToolsAreOneList(t *testing.T) {
 		}
 	}
 	served := func(code builtin.CodeDeps) bool {
-		for _, tool := range builtin.HealthTools(builtin.HealthDeps{Status: &statusAsker{}, Code: code}) {
+		for _, tool := range builtin.HealthTools(builtin.HealthDeps{Clock: fleettime.New(nil, nil), Status: &statusAsker{}, Code: code}) {
 			if tool.Name() == builtin.CodeStatusTool {
 				return true
 			}
@@ -1008,7 +1009,7 @@ func TestACodeStatusInATurnSomebodyWokeIsHeldToTheirGrantToo(t *testing.T) {
 			refused: map[string]bool{"vault": true},
 			above:   map[string]bool{"infra": true},
 		}}
-		tool := seatHealthTools(t, builtin.HealthDeps{Status: s.asker, Code: healthCode(s.repos, chart)},
+		tool := seatHealthTools(t, builtin.HealthDeps{Clock: fleettime.New(nil, nil), Status: s.asker, Code: healthCode(s.repos, chart)},
 			chart)[builtin.CodeStatusTool]
 		seated, ok := tool.(tools.SeatCallable)
 		if !ok {
@@ -1413,7 +1414,7 @@ func TestAGitFleetPastOneAnswerIsPagedNeverRefused(t *testing.T) {
 	_, chart := healthChart(t)
 	repos := &grantHost{repos: map[string]gitlet.RepoRef{"site": {ID: siteID, Name: "site"}}}
 	asker := &statusAsker{report: report}
-	tool := healthTools(builtin.HealthDeps{Status: asker, Code: healthCode(repos, chart)},
+	tool := healthTools(builtin.HealthDeps{Clock: fleettime.New(nil, nil), Status: asker, Code: healthCode(repos, chart)},
 		chart)[builtin.CodeStatusTool]
 
 	// question is the one question a call with args asks the Gitlet nodes.

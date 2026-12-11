@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -142,10 +143,10 @@ func TestAChatDestructionIsAdminsAndARecentProofs(t *testing.T) {
 	staleAdmin := person("cy", iam.GrantAdmin)
 	agent := iam.Principal{ID: uuid.New(), Login: "sre", Seat: "sre",
 		Kind: iam.KindSeat, Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	token := iam.Principal{ID: uuid.New(), Login: "token:ops", Kind: iam.KindMachine,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	cutoff := time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339)
 	erasePath, eraseBody := eraseOf("2", []string{"m-1", "m-2"}, "a credential was pasted")
 	requests := map[string]struct {
@@ -221,7 +222,7 @@ func TestAChatDestructionIsMadeAsItsPrincipal(t *testing.T) {
 	t.Parallel()
 	token := iam.Principal{ID: uuid.New(), Login: "token:ops", Kind: iam.KindMachine,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	for who, tc := range map[string]struct {
 		principal iam.Principal
 		name      string
@@ -498,7 +499,7 @@ func TestChatsRoutesAreAbsentWhereChatIsNotTheEngines(t *testing.T) {
 	r := newRig(t, chart{})
 	halves := r.halves()
 	halves.ChatStore = nil
-	svc, err := workapi.New(workapi.Options{
+	svc, err := workapi.New(workapi.Options{Clock: fleettime.New(nil, nil),
 		Chart: chart{}, Halves: serving(halves),
 		Operator: r.operator(chart{}, serving(halves)), Audit: r.audit,
 	})

@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/version"
 )
@@ -154,7 +155,7 @@ func TestTheDevPrincipalResolvesARequestThatPresentedNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewDevPrincipal: %v", err)
 	}
-	g := auth.New(&b).WithDevPrincipal(dev)
+	g := auth.New(&b, fleettime.New(nil, nil)).WithDevPrincipal(dev)
 
 	var seen iam.Principal
 	var how iam.Resolution
@@ -253,7 +254,7 @@ func TestTheDevPrincipalCarriesAdminOnlyWhereTheNodeServesIt(t *testing.T) {
 		}
 		var seen iam.Principal
 		how := iam.Unknown
-		handler := auth.New(&b).WithDevPrincipal(dev).Middleware(
+		handler := auth.New(&b, fleettime.New(nil, nil)).WithDevPrincipal(dev).Middleware(
 			http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				seen, how = iam.From(r.Context())
 			}))
@@ -279,7 +280,7 @@ func TestWithoutTheFlagAnUnauthenticatedRequestIsStillRefused(t *testing.T) {
 	b.API.Auth.Tokens = []config.APIToken{
 		{ID: "founder", Token: "a-real-credential-long-enough"},
 	}
-	g := auth.New(&b).WithDevPrincipal(nil)
+	g := auth.New(&b, fleettime.New(nil, nil)).WithDevPrincipal(nil)
 	res, _ := serve(t, g, http.MethodGet, "/events", "")
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Errorf("status = %d without the flag, want 401", res.StatusCode)

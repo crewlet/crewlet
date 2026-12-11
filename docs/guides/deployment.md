@@ -365,7 +365,12 @@ minutes, and its start, refused only when it stands more than 60 seconds past th
 time can be (its clock less its offset, plus the most the measure can err
 by) and the judging node reads it at the earliest, so two clocks' errors make
 a deadline late by at most twice the sum of the two bounds and never early,
-however far either clock stands from the fleet's. A check's
+however far either clock stands from the fleet's. A person's
+[step-up](../concepts/identity-and-access.md#some-gestures-ask-how-recently-you-proved-who-you-are)
+proof goes the other way: the node that took it stamps the instant at the earliest
+the fleet's time can be and every node judges its window at the latest, so the
+proof is honoured at most until its window ends, never late, and refused early by
+at most twice the sum of the two bounds. A check's
 [running attempt](../concepts/gitlet.md#who-runs-a-check) is stamped and aged the same
 way, so a home whose clock runs ahead never ends a live check; a check box's
 own token is taken two hours past its expiry, since the attempt's row is what
@@ -378,7 +383,8 @@ its measure errs by more than an hour (a Slack install link: by more than
 3 minutes 45 seconds; a session, an assistant grant, a machine token, a
 password link, an invitation and an artifact's ticket: by more than
 10 seconds, so each is honoured at most 40 seconds late, where a healthy
-measure errs by about a second). Then a deadline is honoured late, or refused
+measure errs by about a second; a step-up proof likewise, so it is refused at
+most 40 seconds early, where an hour a side could end a short window at once). Then a deadline is honoured late, or refused
 early, by the difference between the two raw clocks, and a signing node ahead
 of the fleet stamps a later expiry than it should.
 

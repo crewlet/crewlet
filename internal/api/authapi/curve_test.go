@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 )
@@ -96,7 +97,7 @@ func TestAStepUpsPasswordMeetsTheSameCurve(t *testing.T) {
 		req = req.WithContext(iam.WithPrincipal(req.Context(), iam.Principal{
 			ID:    uuid.MustParse(r.estate.person.ID),
 			Login: r.estate.person.Login, Kind: iam.KindPerson,
-			Stage: iam.StageActive, ReauthAt: clock.Add(time.Hour),
+			Stage: iam.StageActive, ReauthAt: fleettime.New(func() time.Time { return clock }, nil).LapseIn(time.Hour),
 		}))
 		rec := httptest.NewRecorder()
 		mux := http.NewServeMux()

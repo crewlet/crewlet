@@ -679,10 +679,10 @@ type Sources struct {
 	// ModelChecks is each model entry's latest check, as any node reads it.
 	// Nil leaves `llm_check` unregistered.
 	ModelChecks ModelChecks
-	// FleetTime is the fleet's time, which a device sign-in's lapse and a
-	// check's loss are judged on: another node wrote each (the engine's
-	// FleetTime). Required with either source; a zero Clock panics on its
-	// first judge.
+	// FleetTime is the fleet's time, which a device sign-in's lapse, a
+	// check's loss and a caller's step-up proof are judged on: another node
+	// wrote each (the engine's FleetTime). internal/api fills it from its
+	// required Options.FleetTime; a zero Clock panics on its first judge.
 	FleetTime fleettime.Clock
 
 	// Catalogue is the model catalogue a model step suggests from. Nil
@@ -1431,7 +1431,7 @@ func (s Sources) reach(ctx context.Context, handle string) livestate.Reach {
 	case handle != "":
 		r.Body = authz.Decide(ctx, principal, authz.ActionSeatTrailRead,
 			authz.Object{Kind: authz.KindPerson, Owner: handle}, s.Chart,
-			s.clock()).Allowed
+			s.FleetTime).Allowed
 	}
 	return r
 }

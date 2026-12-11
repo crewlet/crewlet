@@ -117,13 +117,12 @@ func (m *machineRig) guard(tr *trail) *auth.Guard {
 	}
 	arm, err := auth.NewTokens(auth.TokensDeps{
 		Directory: m, Chart: m.chart,
-		Now:   func() time.Time { return m.at },
 		Fleet: fleet,
 	})
 	if err != nil {
 		m.t.Fatalf("build the token arm: %v", err)
 	}
-	g := auth.New(&b).WithTokens(arm)
+	g := auth.New(&b, fleettime.New(nil, nil)).WithTokens(arm)
 	if tr != nil {
 		g = g.WithAudit(tr)
 	}
@@ -252,9 +251,9 @@ func TestAMachineTokenIsSteppedUpAndSaysItIsAToken(t *testing.T) {
 		t.Fatalf("the token resolved %v (status %d)", got.how, got.status)
 	}
 	p := got.principal
-	if !p.Proved(iam.RecencyStepUp, m.at) {
+	if !p.Proved(iam.RecencyStepUp, fleettime.New(func() time.Time { return m.at }, nil)) {
 		t.Errorf("a machine token is stale for step_up: deadline %s at %s",
-			p.ReauthAt, m.at)
+			p.ReauthAt.Shown(), m.at)
 	}
 	ctx := iam.WithPrincipal(t.Context(), p)
 	if id, fromToken := auth.PresentedToken(ctx); !fromToken || id != m.presented.ID {
@@ -271,7 +270,7 @@ func TestAMachineTokenIsSteppedUpAndSaysItIsAToken(t *testing.T) {
 		for _, owner := range []string{p.ID.String(), p.Login} {
 			d := authz.Decide(t.Context(), p, a, authz.Object{
 				Kind: authz.KindPerson, Owner: owner, Author: owner,
-			}, authz.NoChart{}, m.at)
+			}, authz.NoChart{}, fleettime.New(func() time.Time { return m.at }, nil))
 			spared := presence == authz.PresenceRequiredForOthers &&
 				d.Reason == authz.ReasonSelf
 			if d.Allowed && !spared {
@@ -482,7 +481,7 @@ func TestATokensWriteIsAttributedToTheToken(t *testing.T) {
 	b := config.Bootstrap{}
 	b.API.Auth.Tokens = []config.APIToken{{ID: "ops", Token: "ops-token-value-long-enough-26",
 		Grants: []iam.Grant{iam.GrantWorklet}}}
-	got, _ := present(t, auth.New(&b), http.MethodGet, "/agents",
+	got, _ := present(t, auth.New(&b, fleettime.New(nil, nil)), http.MethodGet, "/agents",
 		"ops-token-value-long-enough-26")
 	by := auth.AttributionOf(iam.WithPrincipal(t.Context(), got.principal))
 	if got.how != iam.Resolved || got.principal.Via != "" ||
@@ -526,7 +525,7 @@ func TestATokenIsOnlyAsGoodAsTheArmThatChecksIt(t *testing.T) {
 	m := newMachineRig(t)
 	b := config.DefaultBootstrap()
 	b.API.Auth.Admin = iam.AdminServe
-	got, _ := present(t, auth.New(&b), http.MethodGet, "/agents",
+	got, _ := present(t, auth.New(&b, fleettime.New(nil, nil)), http.MethodGet, "/agents",
 		m.presented.Value())
 	if got.status != http.StatusUnauthorized {
 		t.Errorf("a node with no token arm answered %d, want 401", got.status)
@@ -547,6 +546,34 @@ func TestTheTokenArmNeedsItsDirectoryChartAndFleetTime(t *testing.T) {
 	}
 	if _, err := auth.NewTokens(auth.TokensDeps{Directory: m, Chart: m.chart}); err == nil {
 		t.Error("built with no fleet time")
+	}
+}
+
+// A TIER A TOKEN PROVES ITSELF ON THE CAPPED CLOCK: the guard stamps the
+// proof a token presented here makes on the fleet's time held to
+// [iam.WindowClockErr], so on a node two hours ahead measured to within a
+// nanosecond more, the proof is the raw clock's and the step-up window runs
+// whole from it; at the cap, from the fleet's earliest.
+//
+// Mutation: build the guard on the clock as handed, and this is red.
+func TestATierATokensProofIsStampedOnTheCappedClock(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	const ahead, value = 2 * time.Hour, "ops-token-value-long-enough-26"
+	b := config.Bootstrap{}
+	b.API.Auth.Tokens = []config.APIToken{{ID: "ops", Token: value, Grants: []iam.Grant{iam.GrantWorklet}}}
+	for _, tc := range []struct {
+		within, proved time.Duration
+	}{{iam.WindowClockErr, -iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, ahead}} {
+		fleet := fleettime.New(func() time.Time { return at.Add(ahead) },
+			func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })
+		got, _ := present(t, auth.New(&b, fleet), http.MethodGet, "/agents", value)
+		want := fleettime.New(func() time.Time { return at.Add(tc.proved) }, nil).Proved().
+			Lapse(config.DefaultStepUp)
+		if got.how != iam.Resolved || !got.principal.ReauthAt.Equal(want) {
+			t.Errorf("on a measure within %s the token resolved %v with its proof good until %s, "+
+				"want %s", tc.within, got.how, got.principal.ReauthAt.Shown(), want.Shown())
+		}
 	}
 }
 

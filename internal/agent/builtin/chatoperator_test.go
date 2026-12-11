@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -89,7 +90,7 @@ func operatorChat(t *testing.T, f *fakeChat, cursors builtin.ChatCursors,
 	deps.Now = func() time.Time { return time.Date(2026, 10, 8, 9, 0, 0, 0, time.UTC) }
 	out := map[string]tools.Callable{}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
-		Chat: deps, Authorize: builtin.Decide(chatChart{}),
+		Chat: deps, Authorize: builtin.Decide(chatChart{}, fleettime.New(nil, nil)),
 	}) {
 		out[tool.Name()] = tool
 	}

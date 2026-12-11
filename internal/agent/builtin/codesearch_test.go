@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/codeindex"
 	"github.com/crewlet/crewlet/internal/codesearch"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -244,7 +245,7 @@ func codeTool(t *testing.T, deps builtin.CodeDeps, name string) tools.Callable {
 	t.Helper()
 	deps.Actor = builtin.PrincipalActor
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{Code: deps,
-		Authorize: builtin.Decide(chartLeads)}) {
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))}) {
 		if tool.Name() == name {
 			return tool
 		}

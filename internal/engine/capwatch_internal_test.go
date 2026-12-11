@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -24,7 +25,7 @@ func TestACappedRunIsWatchedFromTheMomentItsTurnParks(t *testing.T) {
 	rig := rigRuns(t, e, nil)
 	company := e.Company()
 	seat := company.Org.AgentSeatByHandle("swe")
-	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{
+	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{Fleet: fleettime.New(nil, nil),
 		Reply: turn.NoReply(), Launcher: launcherStub{}, Sessions: e.sessions,
 		Turn: runner.Turn{RunID: "run-code", Context: &turnctx.Turn{RunID: "run-code", Seat: seat,
 			Org: company.Org}},

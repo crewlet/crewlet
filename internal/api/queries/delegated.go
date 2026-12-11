@@ -52,7 +52,7 @@ func (s Sources) delegatedDecisions(ctx context.Context, p Params) (any, error) 
 	}
 	company := s.currentDelegation()
 	d := authz.Decide(ctx, asking, authz.ActionDelegatedRead,
-		authz.Object{Kind: authz.KindCompany, Named: company.EscalationPeople()}, s.Chart, s.clock())
+		authz.Object{Kind: authz.KindCompany, Named: company.EscalationPeople()}, s.Chart, s.FleetTime)
 	switch {
 	case d.Unknown():
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, d.Err)

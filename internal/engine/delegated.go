@@ -228,7 +228,8 @@ func (s sshServers) MayApprove(ctx context.Context, seat string) (bool, error) {
 		return false, nil
 	}
 	d := authz.Decide(authz.WithCheck(ctx), p, authz.ActionSSHOperateApprove,
-		authz.Object{Kind: authz.KindPerson, Named: c.Config.SSHMayApprove()}, ChartAuthorityOf(s.engine), time.Now())
+		authz.Object{Kind: authz.KindPerson, Named: c.Config.SSHMayApprove()}, ChartAuthorityOf(s.engine),
+		s.engine.FleetTime())
 	if d.Err != nil {
 		return false, d.Err
 	}
@@ -823,6 +824,6 @@ func (e *Engine) ApprovesAct(ctx context.Context, kind delegated.Kind) bool {
 		return false
 	}
 	d := authz.Decide(ctx, p, authz.ActionSSHOperateApprove,
-		authz.Object{Kind: authz.KindPerson, Named: c.Config.SSHMayApprove()}, ChartAuthorityOf(e), time.Now())
+		authz.Object{Kind: authz.KindPerson, Named: c.Config.SSHMayApprove()}, ChartAuthorityOf(e), e.FleetTime())
 	return d.Err == nil && d.Allowed
 }

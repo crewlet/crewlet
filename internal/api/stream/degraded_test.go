@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // readUntil reads frames until one of kinds arrives, and reports what it
@@ -51,7 +52,7 @@ func TestTheDegradedEnvelopeHoldsTheSocketOpen(t *testing.T) {
 			ran <- struct{}{}
 			return map[string]any{"answered": true}, nil
 		},
-		stream.Options{
+		stream.Options{Fleet: fleettime.New(nil, nil),
 			// The node posture the health body carries (`shed`) is what
 			// api.framePosture maps onto the frame posture; here the
 			// mapping is stated directly, because the mapping's own
@@ -157,7 +158,7 @@ func TestAServingNodeAnswersTheSameSocket(t *testing.T) {
 			ran <- struct{}{}
 			return map[string]any{"answered": true}, nil
 		},
-		stream.Options{
+		stream.Options{Fleet: fleettime.New(nil, nil),
 			Health:  func() stream.Health { return health{Status: "ok"} },
 			Posture: func(stream.Health) stream.FramePosture { return stream.FrameLive },
 		})
@@ -197,7 +198,7 @@ func TestAPostureChangeReachesAnAlreadyOpenSocket(t *testing.T) {
 	serving := "ok"
 	status.Store(&serving)
 
-	f := newSocketWith(t, nil, nil, stream.Options{
+	f := newSocketWith(t, nil, nil, stream.Options{Fleet: fleettime.New(nil, nil),
 		Health: func() stream.Health { return health{Status: *status.Load()} },
 		Posture: func(h stream.Health) stream.FramePosture {
 			if h.NodeStatus() == "ok" {

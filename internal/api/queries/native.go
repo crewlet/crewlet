@@ -399,7 +399,7 @@ func (s Sources) workItem(ctx context.Context, p Params) (any, error) {
 func (s Sources) mayReadItem(ctx context.Context, principal iam.Principal,
 	object authz.Object) (unread bool, err error) {
 
-	d := authz.Decide(ctx, principal, authz.ActionWorkRead, object, s.Chart, s.clock())
+	d := authz.Decide(ctx, principal, authz.ActionWorkRead, object, s.Chart, s.FleetTime)
 	switch {
 	case object.Unresolved && errors.Is(d.Err, authz.ErrUnresolved):
 		return true, nil

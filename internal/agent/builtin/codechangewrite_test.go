@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -495,7 +496,7 @@ func TestAnUnboundTokenCannotOpenAChange(t *testing.T) {
 		actor.WorkSince, _ = statelog.OpMintedAt(key)
 		return actor, err
 	}
-	operator := builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)}
+	operator := builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))}
 	for _, name := range builtin.ChangeWrites() {
 		args, _ := holdingCall(name)
 		args["repo"] = "site"
@@ -552,7 +553,7 @@ func TestEveryChangeWriteStaysInsideTheOpIDBound(t *testing.T) {
 	host, writer := scratchHost(0), &codeWrites{}
 	deps := writeDeps(host, writer)
 	deps.Actor = builtin.PrincipalActor
-	operator := builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)}
+	operator := builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))}
 	for _, name := range builtin.ChangeWrites() {
 		args, _ := holdingCall(name)
 		got, err := operatorToolOver(t, operator, name).CallForTurn(asBoundPerson(), nil, args)

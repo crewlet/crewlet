@@ -131,6 +131,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -206,6 +207,8 @@ type Service struct {
 	// lost race name as the one node holding the revision they stored.
 	node string
 	now  func() time.Time
+	// clock is the fleet's time a write is decided on ([Options.Clock]).
+	clock fleettime.Clock
 	// raises is which agent seats a write raises ([Options.Raises]).
 	raises Raises
 
@@ -344,6 +347,11 @@ type Options struct {
 	// Now is injectable so a test can pin the revision timestamps.
 	Now func() time.Time
 
+	// Clock is the fleet's time a caller's step-up proof is judged on
+	// (ADR-0203): every route's one reading ([authz.DecidedAt]), and this
+	// live clock where no route decided. Required: the engine's FleetTime().
+	Clock fleettime.Clock
+
 	// Raises is which agent seats a write raises to an administration
 	// grant at a vendor (raise.go): the engine's, which reads each vendor's
 	// offer. Nil judges with no vendor asked, failing closed: every turn-on
@@ -403,6 +411,9 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("configapi: Options.Secrets is required: removing an " +
 			"MCP server deletes the stored values only it read, and those live in " +
 			"the fleet's credential store")
+	case opts.Clock.IsZero():
+		return nil, errors.New("configapi: Options.Clock is required: a step-up proof is " +
+			"judged on the fleet's time; pass the engine's FleetTime()")
 	}
 	now := opts.Now
 	if now == nil {
@@ -410,7 +421,7 @@ func New(opts Options) (*Service, error) {
 	}
 	s := &Service{
 		configs: opts.Store.Configs(), plane: opts.Plane,
-		cipher: opts.Cipher, holders: opts.Holders, queue: opts.Queue, now: now,
+		cipher: opts.Cipher, holders: opts.Holders, queue: opts.Queue, now: now, clock: opts.Clock,
 		writers:        config.APIAuth{CompanyWriters: slices.Clone(opts.CompanyWriters)},
 		tierWarnings:   opts.TierWarnings,
 		signInLimits:   opts.SignInLimits,
@@ -435,7 +446,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	routes := http.NewServeMux()
 	// Within, so the table this surface is mounted on keeps each route's
 	// verb although it holds only the two prefixes below.
-	router := authz.NewRouter(authz.Within(routes, mux), authz.ContextGuard(authz.NoChart{}))
+	router := authz.NewRouter(authz.Within(routes, mux), authz.ContextGuard(authz.NoChart{}, s.clock), s.clock)
 	var failures []error
 	mount := func(pattern string, a authz.Action, h http.HandlerFunc) {
 		if err := router.Handle(pattern, authz.Policy{Action: a}, h); err != nil {
@@ -1537,7 +1548,7 @@ func (s *Service) mayImport(w http.ResponseWriter, r *http.Request) bool {
 	}
 	policy := authz.Policy{Action: authz.ActionConfigWrite}
 	d := authz.Decide(r.Context(), *p, policy.Action,
-		authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, s.now())
+		authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, s.clock)
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, policy, d)
 		return false

@@ -5,9 +5,9 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -77,9 +77,9 @@ func (s Standing) Elevated(need artifacts.Role) bool {
 // ([Decision.Elevated]) is acted on with that decision's standing (owner), not
 // this one.
 func StandingOn(ctx context.Context, p iam.Principal, o Object, chart Chart,
-	now time.Time) (Standing, error) {
+	clock fleettime.Clock) (Standing, error) {
 
-	d := Decide(ctx, p, ActionArtifactRead, o, chart, now)
+	d := Decide(ctx, p, ActionArtifactRead, o, chart, clock)
 	switch {
 	case d.Unknown():
 		return Standing{}, d.Err

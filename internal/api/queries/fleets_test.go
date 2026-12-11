@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -69,7 +70,7 @@ func llmFleetSources(t *testing.T, backend coord.Backend, edit func(*config.Comp
 	if edit != nil {
 		edit(cfg)
 	}
-	return queries.Sources{Coord: backend, NodeStatuses: recordsOf(backend),
+	return queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend),
 		Company: companySource(t, cfg), NodeID: "node-a", Models: fakeModels{}}
 }
 
