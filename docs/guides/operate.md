@@ -38,7 +38,7 @@ The routes are versioned by path, `/operate/v1/...`. An engine serves its curren
   "features": ["operate.health", "operate.revision", "operate.fleet", "operate.integrations",
                "operate.usage", "operate.members", "operate.schedule", "operate.backup",
                "operate.drain", "operate.stop_boxes", "operate.limits", "operate.usage_totals",
-               "operate.storage_limit", "operate.notices"]
+               "operate.storage_limit", "operate.notices", "operate.export"]
 }
 ```
 
@@ -62,6 +62,9 @@ Every route below needs the grant. What it reads is how the company runs; what i
 | `POST /operate/v1/drain` | `202 {"draining": true}` at once, and the node begins the drain SIGTERM begins: it takes no new work, lets running turns finish and hands its seats back, while it keeps serving. One way: only a restart ends it. `/ready` and the health read say how far it has got. Asked again, it answers the same. |
 | `GET /operate/v1/limits` | The company's [limits](#limits): `max_people`, `max_agent_seats`, `max_storage_bytes` (each `null` where none is set), `storage_counts_backups`, `notices` (every [notice](#notices) the record holds, ended ones included), `version` (0 before any is set) and `set_at`; and `storage`, the last count of what the company stores (`bytes`, `backup_bytes`, `counted_at`), absent before the first count or where it cannot be read. |
 | `PUT /operate/v1/limits` | Replaces the limits: `{"max_people": n or null, "max_agent_seats": n or null, "max_storage_bytes": n or null, "storage_counts_backups": true or false, "notices": [...], "version": v}`, at the `version` last read. `max_storage_bytes` and `storage_counts_backups` left out keep what the record holds, so a caller written before them never lifts the storage limit; `notices` left out keeps the notices the record holds, and `[]` or `null` clears them; `storage` is never written. A write that read an older version is `409 stale_version` naming the one that holds; a `max_people` below 1, a people or seat limit past 1,000,000, a `max_storage_bytes` below 0 or past 2^50 (a pebibyte), or a notice no member could be shown is `400 invalid`. Answers the limits as stored, and is recorded on the runtime audit as `set_limits`, each notice by its `id`. |
+| `POST /operate/v1/exports` | `{"mail_to": "<address>"}`: an [export](#exporting-the-company) of the company, its link mailed to that address, the person who asked. `202` with the export as `GET` answers it. `409 export_running` (naming the export) while one builds; `409 exports_unavailable`, saying why, where this node makes none (no `api.external_url` or no [`platform_mail`](platform-mail.md)) or none may start yet. |
+| `GET /operate/v1/exports` | `exports`: every export the company keeps, oldest first. |
+| `GET /operate/v1/exports/{id}` | One export: `id`, `state` (`building`, `ready`, `failed`, or `expired` once past `expires_at`), `failure` (why one failed), `requested_at`, `ended_at`, `expires_at` and `size_bytes`. Never its link. |
 | `POST /operate/v1/stop-boxes` | Ends every running executor box of the seats this node holds: `seats`, the seats stopped, and `failed`, those it could not stop yet (ask again). It pauses no seat, so a seat's next turn may start a box again; after a drain, none does. A seat held by another node is that node's to stop. |
 
 A write is recorded as `operate`, of kind `operator`: a name no login can take, so nothing a person, token or service account did is ever filed under it. A drain, a stop of every box and a limits write each leave an `operator_acted` record on the runtime audit (transport `operate`, the caller's `remote` address, and for a stop the `count` of seats), and a backup its `backup_requested` record.
@@ -136,6 +139,28 @@ Where the limits do not reach:
 - **A node of an earlier build** enforces none of them; in a fleet mid-upgrade, only nodes running this build refuse.
 - **Writes outside the API**: an offline `crewlet config import` and the company a node boots with are not held to the seat limit.
 - **A restore** brings back the limits the backup held: set them again after restoring.
+
+## Exporting the company
+
+An export is one zip archive of the company, for the person who asked to take its data out. Whatever runs the engine starts one with `POST /operate/v1/exports`, naming that person's address; once the archive is built, the engine mails its link through the [platform mail hook](platform-mail.md#templates) (`export_ready`). The link opens the archive and nothing else, and no operate answer carries it.
+
+| Path | Holds |
+|---|---|
+| `manifest.json` | Written last: `format` (1), `company`, `created_at`, `engine_version`, each section's `path`, `files` and `bytes`, and `left_out`, what the archive never holds and why. |
+| `company/company.yaml` | The company document as `crewlet config export -redact` writes it: every credential masked. |
+| `agents/<handle>/agent.yaml`, `instructions.md` | Each agent seat's block of the document, masked, and what reaches its prompt (goal, backstory, responsibilities, guidelines). |
+| `pages/<container>/<id>.md` | Every live page, its title as the heading. |
+| `files/<project>/<path>` | Every project's files, each checked against its recorded SHA-256 as it is copied. |
+
+**Never in an archive:** the secret store and every credential, the keyring, people's passwords, factors and sessions, private rooms and direct conversations, each person's Ask Crewlet conversations, the harnesses' session transcripts, and git repositories (clone them, or use `crewlet gitlet export`).
+
+- **One at a time, three kept.** A start while one builds is `409 export_running`. Past three, the oldest that ended is forgotten and its link stops working.
+- **Built on a data node, served by any.** The archive is cut into parts of at most 1 GiB in the [object store](../concepts/object-store.md#named-by-a-jobs-record), at most 64. A node that stops mid-build loses its claim within two minutes and another node with `workers` builds it again from the start, three builds at most, then the export fails as `node_lost`. A build not ended twelve hours after the ask fails as `timed_out`.
+- **Room.** An export never counts against the [storage limit](#limits). On the `nats` object store, a part that would take the bucket past four fifths of its reservation fails the export as `no_room`; past 64 GiB it fails as `too_large`.
+- **A week.** A link works for seven days after its archive is ready; then it answers `410` and the export is forgotten once the longest download of a part has passed. A [move to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket) leaves the parts behind: the link then fails the export as `lost`.
+- **During a rolling upgrade** no export starts (`409 exports_unavailable`) until the object collector has run a pass on a build that keeps an export's parts; an older build's collector would delete them a day after they were stored.
+
+The link is `<api.external_url>/dashboard#/export/<id>.<secret>`. Its screen reads the export with the secret in a header and downloads the archive as a form post, so no URL ever holds the secret; [`/export/{id}`](../concepts/architecture.md) serves both.
 
 ## Refusals
 

@@ -36,6 +36,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/compact"
+	"github.com/crewlet/crewlet/internal/companyexport"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
@@ -804,6 +805,10 @@ type Engine struct {
 	// platformMail is the outbox the engine's own mail goes through
 	// (ADR-0189); nil where Tier A sets no `platform_mail`.
 	platformMail *platformmail.Outbox
+	// exports is the company's exporter, nil where this node makes none
+	// (companyexport.go), and endExports stops its loop.
+	exports    *companyexport.Exporter
+	endExports func()
 	// endPlatformMail stops the sender [Engine.startPlatformMail] started.
 	endPlatformMail func()
 
@@ -2069,6 +2074,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err := e.startObjects(); err != nil {
 		return nil, err
 	}
+	//nolint:govet // shadow: scoped to this block; see .golangci.yml
+	if err := e.buildExports(opts.Bootstrap); err != nil {
+		return nil, err
+	}
 
 	// The core runtime, on every data node and before anything derived from a
 	// company: the state log for every registered domain, the node gate and the
@@ -2679,6 +2688,8 @@ func (e *Engine) Start(ctx context.Context) error {
 	e.startIssueSender(ctx)
 	// The platform mail sender, on every node that sets it (platformmail.go).
 	e.startPlatformMail(ctx)
+	// The company's exports: builds taken up and expired ones forgotten.
+	e.startExports(ctx)
 	// The claim gate's watch, after the host's first pass: it asks the host to
 	// sweep again once a refused pass can be answered, and before the host runs
 	// there is none to have been refused. Detached like the host (admission.go).
@@ -3300,6 +3311,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// spent none of the allowance the later give-backs are owed.
 	e.runSteers.waitSettles()
 	e.stopIssueSender()
+	e.stopExports()
 	e.stopPlatformMail()
 	// Then the core, last thing standing (see stopNative above).
 	e.stopCore()

@@ -147,7 +147,7 @@ var unguardedExact = map[string]struct{}{
 // ([artifacts.LinkPrefix], ADR-0200), which decides nothing and opens the
 // artifact's page, whose own reads are guarded.
 var unguardedPrefixes = slices.Concat(publicPrefixes, []string{
-	"/static/", AuthInvitePrefix, AuthResetPrefix, OperatePrefix, artifacts.LinkPrefix,
+	"/static/", AuthInvitePrefix, AuthResetPrefix, ExportPrefix, OperatePrefix, artifacts.LinkPrefix,
 })
 
 // OperatePrefix is the operate surface: the routes whatever runs this engine
@@ -249,6 +249,11 @@ const (
 	// spend — exempt for the invitation's reason: holding the link is the
 	// credential, its secret in a header or a body and never in a path.
 	AuthResetPrefix = "/auth/reset/"
+
+	// ExportPrefix is a company export's link: its status read and its
+	// archive, exempt for the invitation's reason, holding the link is the
+	// credential, its secret in a header or a form and never in a path.
+	ExportPrefix = "/export/"
 
 	// PathDashboard is the dashboard's shell: the page every screen is a
 	// fragment route of, and so the page a link a person follows points

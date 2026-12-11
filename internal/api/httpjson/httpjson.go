@@ -745,6 +745,18 @@ const (
 	// CodeBackupLimit is an operate backup refused because its directory holds
 	// as many as Tier A's operate.backup_limit allows. 409.
 	CodeBackupLimit Code = "backup_limit"
+	// CodeExportRunning is a company export asked for while one is being
+	// built. 409, naming it.
+	CodeExportRunning Code = "export_running"
+	// CodeExportNotReady is an export's link followed before its archive is
+	// ready, or after its build failed. 409.
+	CodeExportNotReady Code = "export_not_ready"
+	// CodeExportExpired is an export's link followed after it expired. 410.
+	CodeExportExpired Code = "export_expired"
+	// CodeExportsUnavailable is an export asked for on a node that cannot
+	// make one: no api.external_url, no object store, or, through the
+	// operate grant, no platform_mail to send the link by. 409.
+	CodeExportsUnavailable Code = "exports_unavailable"
 	// CodeRecordUnreadable is a backup refused because a log it replays holds a
 	// record a newer build wrote. 409: a node running that build takes the backup.
 	CodeRecordUnreadable Code = "record_unreadable"
@@ -1400,6 +1412,13 @@ var codes = map[Code]string{
 		"within it first.",
 	CodeBackupLimit: "The directory operate backups are written under already " +
 		"holds as many as it may. Move one away or remove it, then take this one.",
+	CodeExportRunning: "An export of this company is already being built. Ask " +
+		"again once it is ready.",
+	CodeExportNotReady: "This export's archive is not ready: it is still being " +
+		"built, or its build failed. Ask for a new export if it failed.",
+	CodeExportExpired: "This export's link has expired. Ask for a new export.",
+	CodeExportsUnavailable: "This engine cannot make an export as it is set up. " +
+		"The detail says which setting is missing.",
 	CodeRecordUnreadable: "The backup was refused because a log it replays " +
 		"holds a record a newer build wrote, which this node's build cannot " +
 		"read. Take the backup from a node running that build, or from this " +

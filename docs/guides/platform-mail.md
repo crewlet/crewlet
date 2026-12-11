@@ -9,6 +9,7 @@ Platform mail is off unless the node's Tier A sets `platform_mail`. The decision
 | Gesture | Mailed | Template |
 | --- | --- | --- |
 | `POST /iam/invitations` (an administrator's invitation, or the first person's from a Tier A token) | Yes, to the invited address | `invitation` |
+| `POST /operate/v1/exports` (a company export, once its archive is ready) | Yes, to the address the request names | `export_ready` |
 | `POST /iam/people` (a created person's first password link) | No | none yet |
 | `POST /iam/people/{id}/password-reset` | No | none yet |
 
@@ -52,7 +53,7 @@ Crewlet-Signature: t=1764755400,k=6f1c0a9e2b7d4c3a8e5f1b2c3d4e5f60,v1=f40984e6e0
 | Member | Rule |
 | --- | --- |
 | `version` | `1`. |
-| `idempotency_key` | 1 to 128 characters of `A-Z a-z 0-9 . _ : -`, picked once per mail and sent on every attempt. An invitation's is `inv-` and its id, so issuing it again under the same `Idempotency-Key` is one mail. |
+| `idempotency_key` | 1 to 128 characters of `A-Z a-z 0-9 . _ : -`, picked once per mail and sent on every attempt. An invitation's is `inv-` and its id, so issuing it again under the same `Idempotency-Key` is one mail; an export's is `exp-` and its id. |
 | `template` | One of the templates below. |
 | `to` | One address in printable ASCII, without a display name or spaces, at most 254 bytes. |
 | `fields` | Exactly the template's fields. |
@@ -77,6 +78,10 @@ header = "Crewlet-Signature: t=" <t> ",k=" <key_id> ",v1=" <v1>
 | | `inviter_name` | The name the org chart gives the issuer's seat, or the company's name for an issuer that holds no seat (a Tier A token, a service account). Plain text, 1 to 100 characters. |
 | | `link` | The invitation's link: `https`, on the default port, built on `api.external_url`, only the characters RFC 3986 allows in a URI. At most 2,048 bytes. |
 | | `expires_at` | When the link stops working: RFC 3339 in UTC, at most 30 days ahead. |
+| `export_ready` | `company_name` | As the invitation's. |
+| | `link` | The export's link, as the invitation's link is held. |
+| | `expires_at` | When the link stops working, a week after the archive was ready. Required. |
+| | `size_bytes` | The archive's size in bytes, decimal digits. |
 
 **Plain text** is text a mail client cannot turn into markup or into a link:
 
@@ -103,7 +108,7 @@ An invitation's mail is queued before the invitation's answer is sent, in the co
 - **Attempts.** The node that queued a mail makes the first attempt at once. A failed attempt waits 5 seconds, doubling to 5 minutes, with a fifth of jitter, or the hook's `Retry-After` where that is longer, up to the same 5 minutes. Each attempt is claimed by one node, and a node that stops mid-attempt hands the mail on within about a minute.
 - **One refusal per backlog.** An attempt the hook could not take (a `429`, a `503`, no answer) holds that node's other attempts off the hook for the same wait, so a backlog after an outage meets one `429` rather than one per mail, and is sent once the wait has passed. Each node holds its own attempts: a fleet's sweeping nodes ask once each.
 - **Duplicates.** An attempt whose answer was lost is sent again with the same `idempotency_key`; a hook answers it `200`.
-- **Giving up.** A mail still unsent when its link expires (an invitation's, a week after it was issued) is dropped and `platform_mail_expired` is logged.
+- **Giving up.** A mail still unsent when its link expires (an invitation's, a week after it was issued; an export's, a week after its archive was ready) is dropped and `platform_mail_expired` is logged.
 - **The bound.** At most 1,000 mails wait at once, counted after each write: of two mails racing for the last place, neither is kept past it. Past that, an invitation is issued with `mail: not_queued` and its link is the issuer's to send.
 - **Without the block.** A mail past its deadline that no outbox dropped (a fleet that removed `platform_mail` while it waited) is dropped by the maintenance sweep an hour later.
 

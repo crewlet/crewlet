@@ -190,6 +190,10 @@ type collectionReport struct {
 	Node    string         `json:"node"`
 	Backend string         `json:"backend_sha256"`
 	Status  collect.Status `json:"status"`
+	// ReadsExports is whether the build that ran the pass keeps the objects
+	// a company export's record names (ADR-0206): no export starts until a
+	// pass says so, since an older build's collector deletes its parts.
+	ReadsExports bool `json:"reads_exports,omitempty"`
 }
 
 // maxCollectionWordsBytes is the most each sentence a collection report keeps
@@ -210,7 +214,7 @@ const (
 // findings' counts, as it does past [collect.MissingShown].
 func encodeCollection(node, identity string, status collect.Status) ([]byte, error) {
 	sum := sha256.Sum256([]byte(identity))
-	r := collectionReport{Node: node, Backend: hex.EncodeToString(sum[:]), Status: status}
+	r := collectionReport{Node: node, Backend: hex.EncodeToString(sum[:]), Status: status, ReadsExports: true}
 	c, a := &r.Status.Collect, &r.Status.Audit
 	for _, words := range []*string{&c.Skipped, &c.SweepError, &c.Error, &a.Error} {
 		*words = coord.FitText(*words, maxCollectionWordsBytes)
@@ -261,13 +265,9 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 	if o.collectorStopped || o.collector != nil {
 		return nil
 	}
-	records, err := e.exportRecords()
+	c, err := e.dutyCollector(o.store, refs)
 	if err != nil {
 		return err
-	}
-	c, err := e.newCollector(o.store, append(slices.Clone(refs), records))
-	if err != nil {
-		return fmt.Errorf("engine: the object collector: %w", err)
 	}
 	duty := newCollectorDuty(c, copiesNamedBy(refs), e.workerGiveBack(objectCollectorDuty))
 	o.duty.Store(duty)
@@ -280,6 +280,20 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 		o.counter = e.startStorageCount(ctx, refs)
 	}
 	return nil
+}
+
+// dutyCollector is the collector the duty runs over store: refs, the declared
+// tables, and the company export records beside them (ADR-0206).
+func (e *Engine) dutyCollector(store *objstore.Store, refs collect.References) (*collect.Collector, error) {
+	records, err := e.exportRecords()
+	if err != nil {
+		return nil, err
+	}
+	c, err := e.newCollector(store, append(slices.Clone(refs), records))
+	if err != nil {
+		return nil, fmt.Errorf("engine: the object collector: %w", err)
+	}
+	return c, nil
 }
 
 // exportRecords is the collector's source over the company's export records
@@ -737,7 +751,7 @@ func ObjectCollection(ctx context.Context, records CollectionRecords, store stri
 	if sum := sha256.Sum256([]byte(store)); r.Backend != hex.EncodeToString(sum[:]) {
 		return CollectionReport{}, false, nil
 	}
-	return CollectionReport{Node: r.Node, Backend: store, Status: r.Status}, true, nil
+	return CollectionReport{Node: r.Node, Backend: store, Status: r.Status, ReadsExports: r.ReadsExports}, true, nil
 }
 
 // ObjectCollection is the collector's last report on the object store this
@@ -756,7 +770,8 @@ type CollectionRecords interface {
 // CollectionReport is the collector's last report ([collectionReport]), its
 // Backend the reader's own store, whose digest the record names.
 type CollectionReport struct {
-	Node    string
-	Backend string
-	Status  collect.Status
+	Node         string
+	Backend      string
+	Status       collect.Status
+	ReadsExports bool
 }

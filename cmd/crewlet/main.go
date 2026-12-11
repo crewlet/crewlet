@@ -2278,6 +2278,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	}
 	opts.Models = modelSurface
 	api.ModelSources(&opts.Sources, e)
+	// The company's exports, where this node makes them; left unset, not a
+	// nil exporter, so the routes say none are made here.
+	if exports := e.Exports(); exports != nil {
+		opts.Exports = exports
+	}
 	app, err := api.New(opts) //nolint:contextcheck // see the paragraph above the options
 	if err == nil {
 		err = assistantSvc.bindRoutes(app)
