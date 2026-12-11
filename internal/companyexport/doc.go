@@ -52,8 +52,9 @@
 // `<api.external_url>/dashboard#/export/<id>.<secret>`: the secret in the
 // fragment, sent on by the dashboard in a header or a form field
 // (internal/api/exportlink), never a URL. The record keeps the secret sealed
-// under the keyring, for the mail, and a verifier bound to the company and the
-// export, so a link opens only its own company's archive.
+// under the keyring, for the mail, and a verifier bound to the export. The
+// records are the company's own, so a link opens only its company's archive,
+// and a rename of the company leaves every link working.
 //
 // Every node that makes exports runs the loop, and each with a mail hook
 // queues a ready export's link that no node mailed yet and marks its record:

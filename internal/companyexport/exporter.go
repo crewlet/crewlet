@@ -194,7 +194,7 @@ func (x *Exporter) record(seq uint64, by, mailTo string) (coord.CompanyExport, e
 		return coord.CompanyExport{}, err
 	}
 	return coord.CompanyExport{Seq: seq, ID: id, State: coord.CompanyExportBuilding, By: by, Sealed: token,
-		Verifier: verifier(x.o.Company(), id, secret), RequestedAt: x.o.Now().UTC()}, nil
+		Verifier: verifier(id, secret), RequestedAt: x.o.Now().UTC()}, nil
 }
 
 // forgetPast deletes the oldest ended exports past [Kept]; their links stop
@@ -256,7 +256,7 @@ func (x *Exporter) Admit(ctx context.Context, id uuid.UUID, secret string) (coor
 	if err != nil {
 		return coord.CompanyExport{}, err
 	}
-	if !admits(e.Verifier, x.o.Company(), e.ID, secret) {
+	if !admits(e.Verifier, e.ID, secret) {
 		return coord.CompanyExport{}, ErrNotFound
 	}
 	switch {

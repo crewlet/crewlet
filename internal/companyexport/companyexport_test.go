@@ -283,8 +283,9 @@ func TestAnExpiredLinkRefuses(t *testing.T) {
 	}
 }
 
-// A LINK FOR ANOTHER COMPANY REFUSES, as does a wrong secret: each is an
-// absent export, so a guess learns nothing.
+// A LINK OPENS ONLY ITS OWN COMPANY'S EXPORT, and a wrong secret refuses:
+// each is an absent export, so a guess learns nothing. Another company's
+// records never hold it.
 func TestALinkForAnotherCompanyRefuses(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -295,12 +296,29 @@ func TestALinkForAnotherCompanyRefuses(t *testing.T) {
 	}
 	r.fetch(acme, e)
 	secret := r.secretOf(e.ID)
-	other := r.node("node-a", "Globex")
+	other := newRig(t).node("node-a", "Globex")
 	if _, err := other.Open(t.Context(), e.ID, secret); !errors.Is(err, ErrNotFound) {
 		t.Errorf("another company's link opened here: %v", err)
 	}
 	if _, err := acme.Open(t.Context(), e.ID, secret+"x"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a wrong secret opened the archive: %v", err)
+	}
+}
+
+// A RENAME KEEPS EVERY LINK WORKING: the link is bound to its export, never
+// to the company's name.
+//
+// Mutation: bind the verifier to the company's name, and the renamed
+// company's node refuses the link.
+func TestARenameKeepsEveryLinkWorking(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	e := r.start(t, x)
+	r.fetch(x, e)
+	renamed := r.node("node-a", "Acme Robotics")
+	if _, err := renamed.Open(t.Context(), e.ID, r.secretOf(e.ID)); err != nil {
+		t.Errorf("a link after the company's rename = %v; want its archive", err)
 	}
 }
 

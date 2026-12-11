@@ -34,16 +34,17 @@ func newSecret() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// verifier is what a presented secret is held to: bound to the company and
-// the export, so a link opens only its own company's archive.
-func verifier(company string, id uuid.UUID, secret string) string {
-	sum := sha256.Sum256([]byte("crewlet/company-export/v1\x00" + company + "\x00" + id.String() + "\x00" + secret))
+// verifier is what a presented secret is held to, bound to the export. Not
+// to the company's name, which a rename changes: the records are the
+// company's own (its coordination store), so a link never reaches another's.
+func verifier(id uuid.UUID, secret string) string {
+	sum := sha256.Sum256([]byte("crewlet/company-export/v1\x00" + id.String() + "\x00" + secret))
 	return hex.EncodeToString(sum[:])
 }
 
 // admits reports whether secret is the export's, in constant time.
-func admits(want, company string, id uuid.UUID, secret string) bool {
-	got := verifier(company, id, secret)
+func admits(want string, id uuid.UUID, secret string) bool {
+	got := verifier(id, secret)
 	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
