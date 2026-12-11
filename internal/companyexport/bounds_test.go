@@ -1,6 +1,7 @@
 package companyexport
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -11,15 +12,32 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 )
 
-// reserved is a store backend holding a byte reservation, as the default
-// `nats` bucket does, used up to used.
+// reserved is a store backend holding a byte reservation of max, as the
+// default `nats` bucket does: its use is used beside what it stores.
 type reserved struct {
 	objstore.Backend
 	used, max int64
 }
 
-func (r reserved) Usage(context.Context) (objstore.Usage, error) {
-	return objstore.Usage{Bytes: r.used, MaxBytes: r.max}, nil
+func (r reserved) Usage(ctx context.Context) (objstore.Usage, error) {
+	n := r.used
+	err := r.List(ctx, func(i objstore.Info) error {
+		n += i.Size
+		return nil
+	})
+	return objstore.Usage{Bytes: n, MaxBytes: r.max}, err
+}
+
+// reservedStore is a store of the rig's clock holding a reservation,
+// used beside what it stores.
+func (r *rig) reservedStore(t *testing.T, used, reservation int64) *objstore.Store {
+	t.Helper()
+	store, err := objstore.NewStoreAt(reserved{Backend: memobj.NewAt(r.clock.now), used: used, max: reservation},
+		r.clock.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
 }
 
 func (r *rig) start(t *testing.T, x *Exporter) coord.CompanyExport {
@@ -80,21 +98,65 @@ func TestAnAbandonedExportFailsAndIsForgotten(t *testing.T) {
 	}
 }
 
-// AN EXPORT NEVER FILLS A RESERVED STORE: a part that would take the bucket
-// past RoomShare fails the export as no_room before it is stored.
-func TestAnExportNeverFillsAReservedStore(t *testing.T) {
+// AN EXPORT TAKES A RESERVED STORE TO FOUR FIFTHS AND NO FURTHER: an
+// archive that leaves the bucket at the RoomShare line is built, and one a
+// byte past it fails as no_room, counted by the bytes it streams.
+//
+// Mutation: charge each part its whole PartBytes, and the archive that fits
+// fails too.
+func TestAnExportTakesAReservedStoreToFourFifthsAndNoFurther(t *testing.T) {
 	t.Parallel()
-	r := newRig(t)
-	store, err := objstore.NewStoreAt(reserved{Backend: memobj.NewAt(r.clock.now), used: 790, max: 1000}, r.clock.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.store = store
-	x := r.node("node-a", "Acme")
-	e := r.start(t, x)
+	measured := newRig(t)
+	x := measured.node("node-a", "Acme")
+	e := measured.start(t, x)
 	x.Pass(t.Context())
-	if got, _ := x.Find(t.Context(), e.ID); got.State != coord.CompanyExportFailed || got.Failure != FailureNoRoom {
-		t.Errorf("an export into a nearly full bucket is %+v; want failed, no_room", got)
+	built, _ := x.Find(t.Context(), e.ID)
+	size := built.Size()
+	var reservation int64 = 1 << 20
+	line := int64(RoomShare * float64(reservation))
+	for _, c := range []struct {
+		name    string
+		used    int64
+		failure string
+	}{
+		{"an archive that reaches the line", line - size, ""},
+		{"an archive a byte past it", line - size + 1, FailureNoRoom},
+	} {
+		r := newRig(t)
+		r.store = r.reservedStore(t, c.used, reservation)
+		x := r.node("node-a", "Acme")
+		e := r.start(t, x)
+		x.Pass(t.Context())
+		got, _ := x.Find(t.Context(), e.ID)
+		if got.Failure != c.failure || (c.failure == "") != (got.State == coord.CompanyExportReady) {
+			t.Errorf("%s (%d bytes, %d used of %d) is %s %q; want failure %q", c.name, size, c.used, reservation,
+				got.State, got.Failure, c.failure)
+		}
+	}
+}
+
+// A PART IS CHARGED THE ROOM ITS EXPORT'S EARLIER PARTS LEFT: the store's use
+// as each part begins holds those before it, so an archive of three parts
+// fits only where all three do.
+func TestEachPartIsChargedTheRoomTheOnesBeforeItLeft(t *testing.T) {
+	t.Parallel()
+	content := bytes.Repeat([]byte("0123456789"), 25) // 250 bytes: parts of 100, 100, 50
+	for _, c := range []struct {
+		used  int64
+		parts int
+		err   error
+	}{{550, 3, nil}, {551, 2, ErrNoRoom}} {
+		r := newRig(t)
+		store := r.reservedStore(t, c.used, 1000)
+		var parts []objstore.Object
+		err := putParts(t.Context(), store, bytes.NewReader(content), 100, 3, func(o objstore.Object) error {
+			parts = append(parts, o)
+			return nil
+		})
+		if !errors.Is(err, c.err) || len(parts) != c.parts {
+			t.Errorf("250 bytes into 1000 reserved, %d used: %d parts, %v; want %d, %v", c.used, len(parts), err,
+				c.parts, c.err)
+		}
 	}
 }
 

@@ -41,9 +41,9 @@
 //
 // An export never counts against the company's storage limit, so a company at
 // its limit can still take its data out. On a store with a byte reservation
-// (the default `nats` bucket) a part that would take the bucket past
-// [RoomShare] fails the export as no_room rather than fill the bucket every
-// upload needs. A store move leaves the parts behind; the link then fails the
+// (the default `nats` bucket) the byte that would take the bucket past
+// [RoomShare], counted as the archive streams, fails the export as no_room
+// rather than fill the bucket every upload needs. A store move leaves the parts behind; the link then fails the
 // export as lost rather than serve part of an archive.
 //
 // # The link

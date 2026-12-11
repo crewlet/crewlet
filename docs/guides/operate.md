@@ -207,7 +207,7 @@ An export is one zip archive of the company, for the person who asked to take it
 
 - **One at a time, three kept.** A start while one builds is `409 export_running`. Past three, the oldest that ended is forgotten and its link stops working.
 - **Built on a data node, served by any.** The archive is cut into parts of at most 1 GiB in the [object store](../concepts/object-store.md#named-by-a-jobs-record), at most 64. A node that stops mid-build hands it back, and one that dies loses its claim within two minutes; another node with `workers` then builds it again from the start, three builds that died at most, then the export fails as `node_lost`. A build not ended twelve hours after the ask fails as `timed_out`.
-- **Room.** An export never counts against the [storage limit](#limits). On the `nats` object store, a part that would take the bucket past four fifths of its reservation fails the export as `no_room`; past 64 GiB it fails as `too_large`.
+- **Room.** An export never counts against the [storage limit](#limits). On the `nats` object store, an archive whose bytes would take the bucket past four fifths of its reservation fails as `no_room`, counted as it is stored; past 64 GiB it fails as `too_large`.
 - **A week.** A link works for seven days after its archive is ready; then it answers `410` and the export is forgotten once the longest download of a part has passed. A [move to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket) leaves the parts behind: the link then fails the export as `lost`.
 - **During a rolling upgrade** no export starts (`409 exports_unavailable`) until the object collector has run a pass on a build that keeps an export's parts; an older build's collector would delete them a day after they were stored.
 
