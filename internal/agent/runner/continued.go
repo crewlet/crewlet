@@ -603,7 +603,9 @@ func (r *Runner) heldReading(ctx context.Context, basis SessionBasis, round roun
 // brief or reseed, whole ([prompts.CalledBefore]); and told, what that brief
 // left out, with the leads it opens with of its own (leads.go). Brief and
 // Recreated are for the box that turn left, written only where this node keeps
-// it ([BaseBasis.Box]); Taken, Gone and Elsewhere for a new box ([BaseBasis.KeptOn]);
+// it ([BaseBasis.Box]); Restored for its home restored into a new box, only
+// where the log names it sealed ([BaseBasis.Sealed]); Taken, Gone and Elsewhere
+// for a new box ([BaseBasis.KeptOn]);
 // Replaced for any other. The base's turn, home and removed paths are the
 // engine's record, defused under the launching segment's token.
 func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.BriefTold) *SessionContinuation {
@@ -640,6 +642,23 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		out.Recreated = prompts.BuildNextTurn(recreated) + "\n\n" + fresh
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Gone = prompts.BuildNextTurn(gone) + "\n\n" + fresh
+	}
+	if sealed := base.Sealed; sealed != nil {
+		// ITS HOME SEALED TO MOVE: the lead in a new box it is restored into,
+		// with the paths its scan removed as the box's own code named them;
+		// and the ones for a new box where another turn takes it first or its
+		// home cannot be read back.
+		restored := next
+		restored.Box = prompts.NextBoxRestored
+		for _, path := range sealed.LeftOut {
+			restored.Removed = append(restored.Removed, provenance.Neutralise(b, path))
+		}
+		restored.RemovedMore = sealed.LeftOutMore
+		out.Restored = prompts.BuildNextTurn(restored) + "\n\n" + fresh
+		taken, unsealed := next, next
+		taken.Box, unsealed.Box = prompts.NextBoxTaken, prompts.NextBoxUnsealed
+		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
+		out.Unsealed = prompts.BuildNextTurn(unsealed) + "\n\n" + fresh
 	}
 	if base.KeptOn != "" {
 		// KEPT ON ANOTHER NODE where the launch runs there: which node is
@@ -2056,6 +2075,8 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 		case d.Continues && d.Base && b.kept != nil:
 			handed = prompts.Prompt{Text: b.kept.Replaced}
 			switch {
+			case d.InPlace && d.Restored:
+				handed = prompts.Prompt{Text: b.kept.Restored}
 			case d.InPlace && d.Recreated:
 				handed = prompts.Prompt{Text: b.kept.Recreated}
 			case d.InPlace:
@@ -2066,6 +2087,8 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Elsewhere}
 			case d.Moved == executorkeep.BoxGone:
 				handed = prompts.Prompt{Text: b.kept.Gone}
+			case d.Moved == executorkeep.BoxArchiveMissing:
+				handed = prompts.Prompt{Text: b.kept.Unsealed}
 			}
 		case d.Continues && d.Kept && b.kept != nil:
 			holds, readHeld, brief, replaced := b.keptHolds, []BridgedCall(nil), b.kept.Brief, b.kept.Replaced
