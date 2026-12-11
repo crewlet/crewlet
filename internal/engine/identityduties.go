@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/schedule"
@@ -136,7 +137,7 @@ func (e *Engine) identityDutiesFor(boot *config.Bootstrap) []identityDuty {
 
 	return []identityDuty{
 		duty(identitySweepDuty, IdentitySweepInterval, func(ctx context.Context) {
-			sweepPass(ctx, writer, horizons)
+			sweepPass(ctx, writer, horizons, e.FleetTime())
 		}),
 	}
 }
@@ -177,8 +178,8 @@ func mine(ctx context.Context, duty identityDuty) bool {
 }
 
 // sweepPass publishes one tick of the retention sweep.
-func sweepPass(ctx context.Context, writer *iamdomain.Writer, horizons iamdomain.Horizons) {
-	report, err := writer.Sweep(ctx, horizons)
+func sweepPass(ctx context.Context, writer *iamdomain.Writer, horizons iamdomain.Horizons, fleet fleettime.Clock) {
+	report, err := writer.Sweep(ctx, horizons, fleet)
 	if err != nil {
 		identityLog.WarnContext(ctx, "iam_sweep_failed", "error", err.Error(),
 			"published", len(report.Published), "unknown", len(report.Unknown))

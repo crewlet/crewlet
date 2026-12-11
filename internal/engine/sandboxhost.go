@@ -68,7 +68,7 @@ type boxReads struct {
 func newBoxReads(ring recordseal.Keyring, node string, q queue.EventQueue,
 	host func() *sandbox.Coordinator, held signedask.Meter) (*boxReads, error) {
 	wire, err := signedask.New[sandbox.BoxReadRequest, sandbox.BoxReadReply](sandbox.BoxReadChannel, ring,
-		signedask.ClockAllowance(sandbox.BoxReadClockAllowance))
+		sandbox.BoxReadClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the box-read channel's envelopes: %w", err)
 	}

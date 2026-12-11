@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -154,7 +155,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	case "CheckStarted.Required":
 		op, payload = gitlet.OpCheckStarted, gitlet.CheckStarted{CheckKey: gitlet.CheckKey{RepoID: repo,
 			OID: oidOf("B"), Target: mainRef, Name: "lint", Attempt: 1}, Placement: gitlet.PlacementExternal,
-			StartedAt: suiteAt, Required: true}
+			StartedAt: fleettime.StoredStarted(suiteAt), Required: true}
 		subject, scope = gitlet.ChecksSubject(repo), gitlet.Scope{gitlet.ChecksPath(repo)}
 	case "CheckFinished.Required":
 		op, payload = gitlet.OpCheckFinished, gitlet.CheckFinished{CheckKey: gitlet.CheckKey{RepoID: repo,

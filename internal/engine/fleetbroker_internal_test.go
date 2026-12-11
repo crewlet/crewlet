@@ -20,6 +20,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -31,6 +32,11 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
+
+// twoClocks is how far two nodes' clocks may stand apart while neither raises
+// clock_skew, each objstore.AssumedClockSkew off the fleet's: the allowance a
+// channel must give them, held here apart from the channel's own constant.
+const twoClocks = 2 * objstore.AssumedClockSkew
 
 // brokerRing is the keyring every node of a broker case's fleet holds.
 var brokerRing = recordseal.OneKey("k1", "the fleet broker cases' fleet key material")
@@ -1126,7 +1132,7 @@ func TestABrokerRequestToAnEarlierBootRunsNothingAndTheBootItNamesIsAsked(t *tes
 //
 // Mutations, each red: the replying node or the request id unchecked
 // (OpenReply's Answers check); another node's boot or a malformed one
-// (config.SplitIncarnation) followed; followed again after a second restart;
+// (incarnation.Split) followed; followed again after a second restart;
 // that restart believed; the follow not sent reported as never sent.
 func TestABrokerRestartReplyIsFollowedOnceAndOnlyToTheMemberAsked(t *testing.T) {
 	t.Parallel()
@@ -1429,4 +1435,44 @@ func (q *answeredQueue) codesFor(op string) []string {
 		}
 	}
 	return codes
+}
+
+// A MEMBER ADMITS A BROKER REQUEST UNTIL ITS DEADLINE PLUS THE CHANNEL'S
+// ALLOWANCE FOR TWO CLOCKS, by its own clock: a member whose clock stands
+// ahead of the asking node's by up to twice objstore.AssumedClockSkew answers
+// the group, and one further ahead refuses the request as stale.
+//
+// Mutation: build the channel with no allowance, red.
+func TestABrokerRequestIsAdmittedUntilItsDeadlinePlusTheChannelsAllowance(t *testing.T) {
+	t.Parallel()
+	fleet := newBrokerFleet(t)
+	node := fleet.node(t, member("node-a", placement.RoleData), &fakeMember{group: groupOf("node-a", "node-b")})
+	wire := mustBrokerWire(t, brokerRing)
+	for name, tc := range map[string]struct {
+		past    time.Duration // the member's clock, past the request's deadline
+		answers bool
+	}{
+		"a nanosecond inside the allowance": {past: twoClocks - time.Nanosecond, answers: true},
+		"at the allowance":                  {past: twoClocks},
+	} {
+		taken, err := wire.KeptGuard(t.Context(), signedasktest.NewLedger(), time.Now(), signedasktest.Uncounted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := brokerRequest{ID: signedask.NewID(), Deadline: time.Now().Add(time.Minute),
+			Member: testBoot("node-a"), Op: brokerOpGroup, From: "leaf-1"}
+		raw, err := wire.SealRequest(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := node.answerBroker(t.Context(), raw, taken, req.Deadline.Add(tc.past))
+		switch {
+		case tc.answers && (reply.Code != "" || reply.Group == nil || reply.Request != req.ID):
+			t.Errorf("%s: a group read %v past its deadline by the member's clock answered %+v, want "+
+				"the group, bound to the request", name, tc.past, reply)
+		case !tc.answers && (reply.Code != brokerCodeStale || reply.Group != nil):
+			t.Errorf("%s: a group read %v past its deadline by the member's clock answered %+v, want "+
+				"it refused as stale", name, tc.past, reply)
+		}
+	}
 }

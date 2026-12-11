@@ -1932,22 +1932,23 @@ var table = []rule{
 			"The boxes' line), then of " +
 			"the memory they leave 224 MiB for every transfer its git " +
 			"lane admits, whatever it serves, and 896 MiB for each core its " +
-			"memory backs at 2 GiB a core. An unset gitlet.max_transfers is sized " +
-			"to that memory, no more than one for every 512 MiB, and leaves the " +
-			"background work 256 MiB for each backed core; a figure set by hand " +
-			"is kept as written, and leaves it nothing once its transfers' " +
-			"224 MiB each reach the memory less the cores' 896 MiB each: at as " +
-			"little as 56% of the transfers the memory holds at 224 MiB each, " +
-			"where the node has a core for every 2 GiB of it or more. A budget " +
-			"of zero clears when gitlet.max_transfers is lowered or unset, or when " +
-			"the node is given memory past what it keeps, in place or at a " +
-			"boot. A restart alone keeps the same lanes over the same memory, " +
-			"and clears it only where gitlet.max_transfers is unset and the memory " +
-			"was lowered after the node booted, since the lanes are then sized " +
-			"to what it has. A node whose boot logged `code_cache_memory_short` " +
-			"keeps more than its memory, so its budget is zero: give it the " +
-			"`memory_needed` that line names, 4 GiB or more in all where it runs " +
-			"seats beside Gitlet at the default node.max_concurrent. See " +
+			"memory backs at 2 GiB a core, less what keeps the background work its " +
+			"floor, 375 MiB (one compaction of a repository of 100 000 objects). " +
+			"An unset gitlet.max_transfers is sized to that memory, no more than " +
+			"one for every 512 MiB, and leaves the background work 256 MiB for " +
+			"each backed core, or the floor where that is more. A node that " +
+			"cannot keep the floor beside its lines and its transfers is refused " +
+			"at boot, a gitlet.max_transfers set by hand past the most that keep " +
+			"it naming that most, so a budget short of the floor is a memory " +
+			"lowered after the node booted: the serving share gives way first, and " +
+			"the budget falls short of the floor once the memory is less than the " +
+			"node's lines, its transfers' 224 MiB each and the floor, and to " +
+			"nothing once it is less than the lines and the transfers. The node " +
+			"then logs `code_cache_memory_short` once, naming the " +
+			"`memory_needed` that holds its floor. It clears when the node is " +
+			"given that memory back, in place or at a boot; a restart over the " +
+			"lowered memory sizes an unset gitlet.max_transfers to it, and refuses " +
+			"one set by hand that it no longer holds. See " +
 			"docs/concepts/gitlet.md.",
 	},
 	{

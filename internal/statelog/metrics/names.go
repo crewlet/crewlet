@@ -251,6 +251,12 @@ const (
 	AuxiliaryDeclined = "crewlet.auxiliary.declined"
 )
 
+// THE CONFIG APPLY'S FOLLOW STEPS a refusal for now keeps pending, which
+// internal/engine re-runs on the reconciler's tick (followpending.go).
+const (
+	FollowStepsPending = "crewlet.config_apply.follow_steps.pending"
+)
+
 // A TURN'S PREFETCH, which internal/agent/prefetch renders and internal/engine
 // records once per turn.
 const (
@@ -266,8 +272,10 @@ const (
 )
 
 // TWO PROCESSES UNDER ONE NODE ID, as an asker meets them: internal/estate's
-// router and internal/engine's fleet broker record these.
+// router, internal/engine's fleet broker and internal/assistant/live's stop
+// record these.
 const (
-	BrokerDuplicateBoots = "crewlet.broker.duplicate_boots"
-	EstateDuplicateBoots = "crewlet.estate.duplicate_boots"
+	AssistantDuplicateBoots = "crewlet.assistant.duplicate_boots"
+	BrokerDuplicateBoots    = "crewlet.broker.duplicate_boots"
+	EstateDuplicateBoots    = "crewlet.estate.duplicate_boots"
 )

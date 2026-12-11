@@ -72,6 +72,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -167,8 +168,8 @@ func HostPrefixed(externalURL string) bool {
 // the dashboard's reader), never on the cookie, whose bytes move at every
 // re-issue ([ReissueAfter]). Emptying the cache here held the response while
 // the browser scanned its whole cache for this origin (crbug.com/40233601).
-func Issue(w http.ResponseWriter, externalURL, bearer string, expires time.Time) {
-	http.SetCookie(w, bearerCookie(externalURL, bearer, expires))
+func Issue(w http.ResponseWriter, externalURL, bearer string, expires fleettime.Deadline) {
+	http.SetCookie(w, bearerCookie(externalURL, bearer, expires.Shown()))
 }
 
 // End ends the session in a browser under every name a bearer can be held
@@ -346,13 +347,13 @@ type Options struct {
 	// fleet is REFUSED — see the package doc.
 	Material runtoken.Material
 
-	// Clock is the fleet's time (nil: the wall clock). Every instant a
+	// Clock is the fleet's time, required: the engine's FleetTime(). Every instant a
 	// bearer carries was written on another node, so it is stamped at the
 	// latest the fleet's time can be and judged at the earliest: an idle
 	// deadline is never read as passed early, and honoured late by the two
 	// nodes' measured errors alone (ADR-0203). WALL CLOCK, NOT MONOTONIC: a
 	// monotonic reading's epoch is per-boot.
-	Clock runtoken.Clock
+	Clock fleettime.Clock
 
 	// Limits are the company's lifetime and idle limits as this node holds
 	// them, read on every mint, re-issue and validation. Nil is the engine's
@@ -368,7 +369,7 @@ type Options struct {
 type Signer struct {
 	activeTag string
 	keys      map[string][]byte
-	clock     runtoken.Clock
+	clock     fleettime.Clock
 	limits    func() Limits
 }
 
@@ -380,15 +381,15 @@ func New(opts Options) (*Signer, error) {
 			"`secrets.active_key_id` to it: %w",
 			ErrNoKeyring, errNoActiveKey(opts.Material))
 	}
+	if opts.Clock.IsZero() {
+		return nil, errors.New("session: Options.Clock is unset; pass the engine's FleetTime()")
+	}
 	s := &Signer{keys: map[string][]byte{}, clock: opts.Clock, limits: opts.Limits}
 	if s.limits == nil {
 		s.limits = func() Limits {
 			p := config.DefaultSignInPolicy()
 			return Limits{Lifetime: p.SessionLifetime, Idle: p.IdleTimeout}
 		}
-	}
-	if s.clock == nil {
-		s.clock = runtoken.LocalClock(time.Now)
 	}
 	for _, key := range opts.Material.Keys {
 		tag := runtoken.KeyTag(SigningDomain, key.ID)

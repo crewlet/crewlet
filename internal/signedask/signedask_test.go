@@ -37,7 +37,7 @@ var fleetRing = recordseal.OneKey("k1", "the signed-ask suite's fleet key materi
 
 func channel(t *testing.T, name string, ring recordseal.Keyring) *Channel[ask, answer] {
 	t.Helper()
-	c, err := New[ask, answer](name, ring)
+	c, err := New[ask, answer](name, ring, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,10 +263,10 @@ func TestEveryChannelSignsInDomainsOfItsOwn(t *testing.T) {
 // they are built rather than one request at a time on every peer.
 func TestAChannelThatCannotSignIsNotBuilt(t *testing.T) {
 	t.Parallel()
-	if _, err := New[ask, answer]("", fleetRing); err == nil {
+	if _, err := New[ask, answer]("", fleetRing, 0); err == nil {
 		t.Error("a channel with no name was built")
 	}
-	if _, err := New[ask, answer]("test.channel", recordseal.Keyring{}); !errors.Is(err, recordseal.ErrUnsigned) {
+	if _, err := New[ask, answer]("test.channel", recordseal.Keyring{}, 0); !errors.Is(err, recordseal.ErrUnsigned) {
 		t.Errorf("a channel over an empty keyring = %v, want %v", err, recordseal.ErrUnsigned)
 	}
 }
@@ -313,7 +313,7 @@ func TestTheGuardForgetsAnIDOnlyOnceItsChannelWouldRefuseIt(t *testing.T) {
 func TestARequestIsTakenOnceUntilItsDeadlinePlusItsChannelsAllowance(t *testing.T) {
 	t.Parallel()
 	const apart = time.Hour
-	c, err := New[ask, answer]("test.channel", fleetRing, ClockAllowance(apart))
+	c, err := New[ask, answer]("test.channel", fleetRing, apart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ func TestARequestIsTakenOnceUntilItsDeadlinePlusItsChannelsAllowance(t *testing.
 			"that dropped): no bucket was dropped, so the replay above proved nothing", held)
 	}
 
-	if _, err := New[ask, answer]("test.channel", fleetRing, ClockAllowance(-time.Second)); err == nil {
+	if _, err := New[ask, answer]("test.channel", fleetRing, -time.Second); err == nil {
 		t.Error("a channel allowing two clocks a negative distance was built")
 	}
 }

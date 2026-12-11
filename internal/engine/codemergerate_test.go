@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	gitlethome "github.com/crewlet/crewlet/internal/gitlet/home"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -121,7 +122,7 @@ func TestTheMergeRateAlarmBorrowsTheQueuesCapacity(t *testing.T) {
 	b := gitletNodeBootstrap(t, nil)
 	engine.RequireNodeGit(t, b, parsedCompany(t, gitCompany))
 	queue := &behindQueue{}
-	e, err := engine.New(t.Context(), engine.WithHomeSeams(engine.Options{
+	e, err := engine.New(brokertest.GitletMemoryIn(t.Context()), engine.WithHomeSeams(engine.Options{
 		Bootstrap: b, Company: parsedCompany(t, gitCompany),
 		ActivatedAt: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 		GitHook:     gitlettest.HookCommand(t),

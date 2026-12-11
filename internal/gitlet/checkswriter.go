@@ -880,7 +880,7 @@ func decideStarted(s CheckStarted, d checksDecision, held bool, named func(Check
 		return d.refuse(CheckRefusalClaimed, fmt.Sprintf("%s has ended %s", named(s.CheckKey), row.State)), nil
 	case row.State == CheckStateRunning && !sameClaim(*row, s):
 		return d.refuse(CheckRefusalClaimed, fmt.Sprintf("%s is held by runner %s, claimed at %s",
-			named(s.CheckKey), row.Runner, row.StartedAt.Format(time.RFC3339Nano))), nil
+			named(s.CheckKey), row.Runner, row.StartedAt.Shown().Format(time.RFC3339Nano))), nil
 	case row.State == CheckStateRunning:
 		// THE HOLDER'S OWN: its claim again, or its record naming its box.
 		switch {
@@ -909,7 +909,7 @@ func decideStarted(s CheckStarted, d checksDecision, held bool, named func(Check
 // the join keys claims by. Compared in the runner's nanoseconds, the holder's
 // own record naming its box would read as another's claim and be refused.
 func sameClaim(row CheckRow, s CheckStarted) bool {
-	return row.Runner == s.Runner && store.EncodeTime(row.StartedAt) == store.EncodeTime(s.StartedAt)
+	return row.Runner == s.Runner && store.EncodeTime(row.StartedAt.Shown()) == store.EncodeTime(s.StartedAt.Shown())
 }
 
 // decideFinished is an ending: answered unchanged from the row where the join

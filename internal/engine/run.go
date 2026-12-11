@@ -55,6 +55,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	personinbox "github.com/crewlet/crewlet/internal/inbox" // a PERSON'S, apart from the seat's (internal/agent/inbox)
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/learning"
@@ -63,6 +64,7 @@ import (
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/observe"
@@ -455,6 +457,9 @@ type Engine struct {
 	// which it guards, refuses an apply once a drain has begun.
 	applying sync.Mutex
 	stopped  bool
+	// followPending is the follow steps a refusal for now keeps pending, in
+	// the pass's order, which applying also guards ([pendingStep]).
+	followPending []*pendingStep
 
 	// watchdog ends this process when the seat host's heartbeat stops turning
 	// past the lease TTL. On the engine, not the seat host, for
@@ -574,14 +579,22 @@ type Engine struct {
 	// outside this package's tests) reads the node's disk ([Engine.cacheVolume]).
 	cacheDisk *cacheVolume
 
+	// gitCores is Options.gitCores, kept likewise: 0 (every engine built
+	// outside this package's tests) sizes an unset gitlet.max_processes by
+	// runtime.GOMAXPROCS (gitproc.Options.Cores).
+	gitCores int
+
 	// sizedByTheMachine is the reason [SizedByTheMachine] put on the context
 	// New was given, kept likewise: "" holds Gitlet in a test to declared
 	// figures ([Engine.undeclaredCodeCache]).
 	sizedByTheMachine string
 
-	// gitMemory is Options.gitMemory, kept likewise: zero has the git pool
-	// read the node's own memory ([Engine.buildGitletHost]).
-	gitMemory int64
+	// gitMemory is how nodememory.Declare, on the context New was given, has
+	// the git pool read the node's memory, kept likewise: its lanes and the
+	// code cache's background work are sized by it ([Engine.buildGitletHost]);
+	// nil reads the node's own, which a test binary refuses
+	// ([Engine.undeclaredCodeCache]).
+	gitMemory nodememory.Reader
 
 	// setMemoryLimit is Options.setMemoryLimit, kept likewise ([Engine.limitMemory]).
 	setMemoryLimit func(int64) int64
@@ -1433,10 +1446,10 @@ type Options struct {
 	// free space.
 	cacheDisk *cacheVolume
 
-	// gitMemory is the memory, in bytes, the git pool sizes its lanes by and
-	// the code cache budgets its background work from in place of the node's
-	// own ([gitproc.Options.Memory]), zero for the node's own.
-	gitMemory int64
+	// gitCores is the cores an unset gitlet.max_processes is sized by in
+	// place of runtime.GOMAXPROCS, 0 for those, so a case about a node of
+	// many cores is not decided by the machine's.
+	gitCores int
 
 	// setMemoryLimit is what sets the runtime's memory limit in place of
 	// debug.SetMemoryLimit, so a case reads the limit its node would set; nil
@@ -1611,10 +1624,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: secrets keyring: %w", err)
 	}
+	// Every token below is on the fleet's time, the engine's FleetTime()
+	// before the engine is built: its offset is the clock's the beat measures.
+	fleetTime := newFleetClock()
+	onFleetTime := fleetTime.clock(time.Now)
 	bridge := opts.Bridge
 	if bridge == nil {
 		if bridge, err = mcpbridge.Build(boxURLs.Bridge.URL, material,
-			opts.BoxHostURL); err != nil {
+			opts.BoxHostURL, onFleetTime); err != nil {
 			return nil, fmt.Errorf("engine: tool bridge: %w", err)
 		}
 	}
@@ -1622,7 +1639,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	otel := opts.OtelReceiver
 	if otel == nil {
 		otel, err = sandbox.BuildOtelReceiver(getenv(environ),
-			material, opts.BoxHostURL)
+			material, opts.BoxHostURL, onFleetTime)
 		if err != nil {
 			return nil, fmt.Errorf("engine: sandbox telemetry: %w", err)
 		}
@@ -1631,14 +1648,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// receiver's and the bridge's, in a domain of its own and built here for
 	// their reason: the launching node mints it and whichever Gitlet node its
 	// box dials verifies it. Built on every node whatever its roles.
-	boxTokens, err := host.NewBoxTokens(material, nil)
+	boxTokens, err := host.NewBoxTokens(material, onFleetTime)
 	if err != nil {
 		return nil, fmt.Errorf("engine: box tokens: %w", err)
 	}
 	// A check's box's, likewise. EVERY node verifies it, Gitlet built or not:
 	// a box route on a node serving none of it tells a box why only once its
 	// token verifies (api.CodeSurface.VerifyBox).
-	checkTokens, err := host.NewCheckTokens(material, nil)
+	checkTokens, err := host.NewCheckTokens(material, onFleetTime)
 	if err != nil {
 		return nil, fmt.Errorf("engine: check tokens: %w", err)
 	}
@@ -1657,7 +1674,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
-	incarnation := config.NewIncarnation(nodeID)
+	process := incarnation.New(nodeID)
 	steers, err := newSteerDesk(nodeID, records, idsHeld(opts.Metrics))
 	if err != nil {
 		return nil, err
@@ -1719,7 +1736,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 
 	e := &Engine{
-		fleetTime: newFleetClock(),
+		fleetTime: fleetTime,
 		cloudIDs:  atlassian.NewCloudIDs(atlassian.CloudIDOptions{}),
 		boot:      opts.Bootstrap,
 		environ:   environ,
@@ -1767,8 +1784,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryRefresh:    opts.DirectoryRefresh,
 		gitHookArgv:         slices.Clone(opts.GitHook),
 		cacheDisk:           opts.cacheDisk,
+		gitCores:            opts.gitCores,
 		sizedByTheMachine:   sizedByTheMachine(ctx),
-		gitMemory:           opts.gitMemory,
+		gitMemory:           nodememory.Declared(ctx),
 		setMemoryLimit:      opts.setMemoryLimit,
 		compactorEstate:     opts.compactorEstate,
 		homeSeams:           opts.homeSeams,
@@ -1791,7 +1809,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		deadLetterLedger:    newDeadLetterLedger(backends.Queue, backends.Fleet),
 		objectives:          newObjectives(opts.Metrics),
 		mode:                mode,
-		incarnation:         incarnation,
+		incarnation:         process,
 		id:                  nodeID,
 		boxOwner:            fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
 		startedAt:           time.Now().UTC(),
@@ -2071,7 +2089,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 	// After the logs, so a raise of the bucket is weighed against every
 	// reservation they hold and never takes one a log being created needed.
-	e.raiseObjectsAtBoot(ctx, opts.Bootstrap, incarnation)
+	e.raiseObjectsAtBoot(ctx, opts.Bootstrap, process)
 	// The boundary: above is what this node holds, recovered; below is what its
 	// company configures ([Options.Recovered]). Logged because a deployment
 	// sizes its startup probe by the time from the process's first line to this
@@ -3377,6 +3395,10 @@ func (e *Engine) StallLag() time.Duration {
 // Node exposes this process's participation in the fleet, for the operator
 // surfaces that report which seats it holds.
 func (e *Engine) Node() *node.Node { return e.node }
+
+// Incarnation is this process: the node's id and its boot, the owner of its
+// presence lease (incarnation.New).
+func (e *Engine) Incarnation() string { return e.incarnation }
 
 // Backends exposes the infrastructure this engine runs on, for the API `crewlet
 // run` serves beside it in one process: they share one broker and one store,

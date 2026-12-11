@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -1395,7 +1396,7 @@ func countersOf(ctx context.Context, tx *sql.Tx, personID string) (Counters, err
 type SessionStart struct {
 	Lineage           string
 	Person            string
-	AbsoluteExpiresAt time.Time
+	AbsoluteExpiresAt fleettime.Deadline
 	OpID              string
 
 	// ProvedAt is when the holder proved who they are, or zero for a session

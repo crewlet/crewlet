@@ -102,7 +102,8 @@ func TestAWholeArchiveWhoseTextTheBoxGotWrongFallsBackToTheTrimmedOne(t *testing
 // back's word) until the take's deadline.
 //
 // Mutation: open the trimmed archive under the take's context, and the close
-// waits on the stalled open.
+// waits on the stalled open; close without waiting for the stall, and the
+// close is caught proving nothing.
 func TestATakeClosedWhileTheBoxStallsItsTrimmedArchiveEndsAtOnce(t *testing.T) {
 	t.Parallel()
 	pack := packedWholeOf(t, wordyBeforeCompaction(t))
@@ -124,10 +125,14 @@ func TestATakeClosedWhileTheBoxStallsItsTrimmedArchiveEndsAtOnce(t *testing.T) {
 	if err != nil || taken.Body == nil || taken.Fallback == nil {
 		t.Fatalf("the take: %+v, %v", taken, err)
 	}
+	// THE TAKE'S OWN PROGRESS, never the wall clock, decides when it reached
+	// the open: its whole archive's scrub is CPU work that a loaded shard
+	// under -race can stretch past any bound, so the case waits for the stall
+	// or for the take ending without it.
 	select {
 	case <-box.cutStalled:
-	case <-time.After(10 * time.Second): //fixedwait:liveness
-		t.Fatal("the take never opened the trimmed archive")
+	case <-taken.Body.(*takenBody).done:
+		t.Fatal("the take ended without opening the trimmed archive")
 	}
 	closed := make(chan struct{})
 	go func() {
@@ -139,6 +144,11 @@ func TestATakeClosedWhileTheBoxStallsItsTrimmedArchiveEndsAtOnce(t *testing.T) {
 	case <-closed:
 	case <-time.After(10 * time.Second): //fixedwait:liveness
 		t.Fatal("the take's close waited on the box's stalled open of the trimmed archive")
+	}
+	select {
+	case <-box.cutStalled:
+	default:
+		t.Fatal("the take was closed before it opened the trimmed archive, so its close proved nothing")
 	}
 }
 

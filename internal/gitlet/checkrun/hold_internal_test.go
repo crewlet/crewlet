@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -87,7 +88,7 @@ func kubeChecks() *config.Company {
 // company, run straight from its box (attempt.run), no walk around it.
 func heldAttempt(t *testing.T, cell *fullCell, estate Estate, company *config.Company) (*Runner, *attempt) {
 	t.Helper()
-	r, err := New(Options{NodeID: "node-1", Estate: estate, Order: unused{}, Tokens: unused{},
+	r, err := New(Options{Clock: fleettime.New(nil, nil), NodeID: "node-1", Estate: estate, Order: unused{}, Tokens: unused{},
 		Boxes:   func() (Boxes, bool) { return cell, true },
 		Company: func() (Company, bool) { return Company{Config: company}, true },
 		GitBase: "https://git.example.com/box/git", CodeBase: "https://read.example.com/box/gitlet", Slots: 2})

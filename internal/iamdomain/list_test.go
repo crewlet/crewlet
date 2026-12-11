@@ -71,7 +71,7 @@ func TestACounterThatEndsASessionOrATokenEndsItInTheListingToo(t *testing.T) {
 			why := map[string]string{}
 			endedAt := map[string]time.Time{}
 			for _, s := range sessions {
-				listed[s.Lineage] = s.Live(wall)
+				listed[s.Lineage] = s.Live(fleetAt(wall))
 				why[s.Lineage] = s.EndedWhy
 				endedAt[s.Lineage] = s.EndedAt
 			}
@@ -100,7 +100,7 @@ func TestACounterThatEndsASessionOrATokenEndsItInTheListingToo(t *testing.T) {
 						"want %v", lineage, live, ok, want)
 				}
 				_, standing, err := reader.SessionStanding(t.Context(), lineage,
-					wall, end)
+					fleetAt(wall), end)
 				if err != nil || standing != want {
 					t.Errorf("a named sign-out of the session %s reads it "+
 						"live=%v (%v), want %v — the listing and the sign-out "+

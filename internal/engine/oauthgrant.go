@@ -264,11 +264,11 @@ func (e *Engine) startSignIn(ctx context.Context, st signInStart, by iam.Actor) 
 		return SignInStarted{}, err
 	}
 	fam := st.kind.family()
-	// AT THE FLEET'S LATEST, as the state is: the callback's node judges both.
-	now := e.FleetTime().Latest()
+	// ON THE FLEET'S TIME, as the state is: the callback's node judges both.
+	started := e.FleetTime().Started()
 	record := coord.OAuthSignIn{
 		ID: uuid.New(), Name: st.name, Status: coord.OAuthSignInPending,
-		StartedAt: now, ExpiresAt: now.Add(SignInTTL),
+		StartedAt: started, ExpiresAt: started.Deadline(SignInTTL),
 		By: by.Name, ByKind: by.Kind, OperatorID: by.OperatorID,
 	}
 	sealed, err := json.Marshal(signInSealed{Verifier: key.Verifier, Client: st.client,
@@ -431,7 +431,7 @@ func (e *Engine) signInByID(ctx context.Context, fam coord.GrantFamily, id uuid.
 		return coord.OAuthSignIn{}, fmt.Errorf("engine: read the sign-ins: %w", err)
 	}
 	for _, s := range all {
-		if s.ID == id && !s.Lapsed(e.FleetTime().Earliest()) {
+		if s.ID == id && !s.Lapsed(e.FleetTime()) {
 			return s, nil
 		}
 	}
@@ -585,7 +585,7 @@ func (e *Engine) spendSignIn(ctx context.Context, fam coord.GrantFamily, name st
 			Reason: "this engine could not confirm the sign-in was unused",
 			Remedy: "Go back and approve it again in a moment"}
 	case !found || held.ID != id || held.Status != coord.OAuthSignInPending ||
-		e.FleetTime().Earliest().After(held.ExpiresAt):
+		held.ExpiresAt.Passed(e.FleetTime()):
 		return coord.OAuthSignIn{}, refusedState
 	}
 	held.Status = coord.OAuthSignInCompleting

@@ -518,7 +518,7 @@ func (s *Sessions) resolve(w http.ResponseWriter, r *http.Request,
 			s.reissue(w, v)
 			return sessionAnswer{how: iam.Resolved, presented: true, tierA: &entry,
 				via:      iam.SessionName(v.Bearer.Lineage.String()),
-				lifetime: v.Ends.Absolute, session: presentedOf(v)}
+				lifetime: v.Ends.Absolute.Shown(), session: presentedOf(v)}
 		}
 	}
 
@@ -564,7 +564,7 @@ func (s *Sessions) resolve(w http.ResponseWriter, r *http.Request,
 	}
 	return sessionAnswer{
 		principal: s.principal(v, binding, admin, proof), how: iam.Resolved,
-		refusal: refusal, presented: true, lifetime: v.Ends.Absolute,
+		refusal: refusal, presented: true, lifetime: v.Ends.Absolute.Shown(),
 		session: presentedOf(v),
 	}
 }
@@ -576,7 +576,7 @@ func (s *Sessions) resolve(w http.ResponseWriter, r *http.Request,
 // later, so a grant bounded by the presented one never outlives the cookie the
 // browser actually held.
 func presentedOf(v session.Validation) presentedSession {
-	return presentedSession{idle: v.Ends.Idle, enrolmentOnly: v.EnrolmentOnly(),
+	return presentedSession{idle: v.Ends.Idle.Shown(), enrolmentOnly: v.EnrolmentOnly(),
 		issuer: v.Bearer.Issuer}
 }
 

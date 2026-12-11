@@ -41,7 +41,7 @@ var (
 )
 
 func mustSteerWire(ring recordseal.Keyring) *signedask.Channel[steer.Request, steer.Reply] {
-	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel, ring)
+	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel, ring, steer.ClockAllowance)
 	if err != nil {
 		panic(err)
 	}

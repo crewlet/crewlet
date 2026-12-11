@@ -105,7 +105,7 @@ func TestTheNodeFileHoldsOnlyTheWritesInsideTheirWindows(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
 	t.Cleanup(func() { _ = db.Close() })
-	c, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken)
+	c, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestTheNodeFileHoldsOnlyTheWritesInsideTheirWindows(t *testing.T) {
 func TestAWriteTheNodeFileRefusesIsUnrecorded(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
-	c, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken)
+	c, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestAScratchNodeFileStartsNoGuard(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{Scratch: true})
 	t.Cleanup(func() { _ = db.Close() })
-	c, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken)
+	c, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +408,7 @@ func TestAKeepWhoseAskerHasGoneBeforeItJoinsWritesNothing(t *testing.T) {
 func TestAWriteWhoseAskerLeftTheLineWritesNothing(t *testing.T) {
 	t.Parallel()
 	db, hold, first := heldAtTheFirstCommit(t, filepath.Join(t.TempDir(), "node.db"), "test.taken", nil)
-	c, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken)
+	c, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +563,7 @@ func TestACommitThatFailsAdmitsNoneOfItsBatch(t *testing.T) {
 	disk := errors.New("injected: the disk refused the commit")
 	fault := storetest.FailCommitAfter(1, disk)
 	db, hold, first := heldAtTheFirstCommit(t, filepath.Join(t.TempDir(), "node.db"), "test.taken", fault.Wrap)
-	c, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken)
+	c, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -645,7 +645,7 @@ func TestNoWriteIsAdmittedWhoseIDIsNotOnTheDisk(t *testing.T) {
 			t.Parallel()
 			path := filepath.Join(t.TempDir(), "node.db")
 			db, hold, first := heldAtTheFirstCommit(t, path, "test.taken", c.fault.Wrap)
-			ch, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken)
+			ch, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

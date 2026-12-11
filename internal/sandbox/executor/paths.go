@@ -855,9 +855,9 @@
 // readings from disk.
 // On two cores of the build machine:
 //
-//	one string to the bound:   16.2 s a scrub, held 17.8 MiB (256 MiB from 28 MiB)
-//	a million short lines:     22.1 s a scrub, held 1.4 MiB (160 MiB from 19 MiB)
-//	tiny definitions:          21.2 to 21.9 s a scrub, held 17.4 MiB (256 MiB from 0.5 MiB)
+//	one string to the bound:   16.2 s a scrub, held 18.9 MiB (256 MiB from 28 MiB)
+//	a million short lines:     22.1 s a scrub, held 1.7 MiB (160 MiB from 19 MiB)
+//	tiny definitions:          21.2 to 21.9 s a scrub, held 17.6 MiB (256 MiB from 0.5 MiB)
 //	a string of `pwd=x `:      136 s a scrub
 //	a file of `pwd=x` lines:   123 s a scrub
 //	`pwd=` lines, torn:        183 s a scrub

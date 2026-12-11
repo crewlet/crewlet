@@ -454,7 +454,7 @@ func TestASweepCollectsWhatWasSpent(t *testing.T) {
 		var report iamdomain.SweepReport
 		if err := rig.during(func() error {
 			var err error
-			report, err = rig.sweeper(brokerAt).Sweep(t.Context(), defaultHorizons)
+			report, err = sweepOn(t.Context(), rig.sweeper(brokerAt), defaultHorizons)
 			return err
 		}); err != nil {
 			t.Fatalf("Sweep: %v", err)
@@ -552,7 +552,7 @@ func TestTheSweepPublisherFindsABucketDueForWhatWasSpent(t *testing.T) {
 	var report iamdomain.SweepReport
 	if err := rig.during(func() error {
 		var err error
-		report, err = later.Sweep(t.Context(), defaultHorizons)
+		report, err = sweepOn(t.Context(), later, defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)
@@ -604,7 +604,7 @@ func TestTheSweepCollectsAnInvitationWithNoExpiry(t *testing.T) {
 	var report iamdomain.SweepReport
 	if err := rig.during(func() error {
 		var err error
-		report, err = rig.sweeper(brokerAt).Sweep(t.Context(), defaultHorizons)
+		report, err = sweepOn(t.Context(), rig.sweeper(brokerAt), defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)

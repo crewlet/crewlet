@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -1086,7 +1087,7 @@ func BenchmarkApplyACheckRecord(b *testing.B) {
 				subject, scope := ChecksSubject(repo), Scope{ChecksPath(repo)}
 				e.apply(rec(b, subject, OpCheckQueued, scope, queued))
 				claim := rec(b, subject, OpCheckStarted, scope, CheckStarted{CheckKey: key, Runner: "node-a",
-					Placement: PlacementContainer, StartedAt: applyClock})
+					Placement: PlacementContainer, StartedAt: fleettime.StoredStarted(applyClock)})
 				if arm.claim {
 					e.applyTimed(b, a, claim, 1)
 					continue

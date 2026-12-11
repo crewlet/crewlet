@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
@@ -201,7 +202,7 @@ func TestASuspensionEndsTheSessionsItCutsOff(t *testing.T) {
 	if err := rig.draining(func() error {
 		_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person,
-			AbsoluteExpiresAt: time.Now().UTC().Add(time.Hour),
+			AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
 			ProvedAt:          time.Now().UTC(), OpID: "session:" + lineage,
 		})
 		return err
@@ -216,7 +217,7 @@ func TestASuspensionEndsTheSessionsItCutsOff(t *testing.T) {
 		if err != nil || len(listed) != 1 {
 			t.Fatalf("the listing holds %+v (%v), want the one session", listed, err)
 		}
-		return listed[0].Live(time.Now())
+		return listed[0].Live(fleettime.New(nil, nil))
 	}
 	if !live() {
 		t.Fatal("the session is not live before the suspension")

@@ -188,11 +188,38 @@ hours of each other:
   long the asker waits, which the node asked counts from the request's arrival
   on its own clock, time waiting for a free slot included, ending its work a
   reply's margin before; one whose wait ran out while it waited runs nothing.
-  It takes the
-  request only until the asker's deadline by its own clock, with no allowance,
-  so a node whose clock runs ahead of its asker's by more than the wait refuses
-  it: the estate's router asks the next data node, and a code search or a test
-  hears a node that did not answer.
+  It takes the request until the asker's deadline by the asker's clock and two
+  hours more by its own, so a node whose clock runs ahead of its asker's by
+  more than those two hours and the wait refuses it: the estate's router asks
+  the next data node, and a code search or a test hears a node that did not
+  answer.
+- A [note to a running turn](../concepts/agent-runtime.md#steering-a-running-turn)
+  sent before its executor launches is taken by the node running the turn
+  until the note's deadline, by the sending node's clock, and two hours more
+  by its own. A node whose clock runs ahead of the sender's by more than that
+  refuses every such note, and its sender is told the turn is unavailable.
+- Ask Crewlet's replay of a turn
+  [another node runs](../reference/api-endpoints.md#the-turns-stream), and a
+  stop of it, are taken by the running node until the request's deadline, by
+  the asking node's clock, and two hours more by its own. A replay carries how
+  long its asker waits, which the running node counts from the request's
+  arrival on its own clock to end its read. A running node whose clock runs
+  ahead of the asker's by more than the two hours refuses both: the stream
+  answers what the transcript holds, and a stop is answered unavailable.
+- The box bridge's relay of a seat's tool call, to the node holding the box's
+  session, takes the call's opening and each of its frames until their
+  deadline, by the sending node's clock, and two hours more by its own. A
+  holder whose clock runs ahead of the sender's by more than that refuses
+  them, and the sender hears a node that did not answer.
+- The live relay a data node with an out-of-service copy hears a sound peer's
+  appliers through is taken by that peer until the request's deadline, by the
+  asking node's clock, and two hours more by its own. A peer whose clock runs
+  ahead of the asking node's by more than that refuses it, and the asking node
+  hears a peer that did not answer.
+- A broker member's request to remove a voter is taken by the member asked
+  until its deadline, by the asking node's clock, and two hours more by its
+  own. A member whose clock runs ahead of the asking node's by more than that
+  refuses it, and the asking node hears a member that did not answer.
 - A person's stop of a run whose box is on another node's host is given up
   with nothing read once that host has been silent for the host grace by the
   clock of the node asking it, or once the stop is the host grace and two
@@ -301,7 +328,10 @@ stream. A node without the `data` role writes a clock row of its own to the
 same register on the same beat and is measured against that median, which its
 row never joins, so no number of such nodes outvotes the nodes holding the
 estate; it raises `clock_skew` about its own clock and leaves the member's to
-the data nodes. So while no node raises it, every node and that member keep
+the data nodes. Several rules above are judged on such a node: a box read, a
+note to a running turn, Ask Crewlet's replay and stop, the box bridge's relay
+and a watch of a seat's browser, each taken by whichever node runs the turn,
+the box or the seat. So while no node raises it, every node and that member keep
 within an hour of the fleet's clock, and any two of them — every member of an
 embedded broker among them — within two hours of each other, inside every
 margin above. Each node also keeps its offset from the fleet's clock with the
@@ -2021,12 +2051,11 @@ transcript reads its API answers and 1 943 MiB where it runs seats too, 284 MiB 
 sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
 running seats also holds its harness calls and boxes
 ([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools
-alone take it past its memory, and its Go memory limit sits below them: under
-concurrent load at the bounds expect GC pressure, then the out-of-memory killer.
-It still boots and serves, logging
-`code_cache_memory_short` once, but at the default `node.max_concurrent` give a
-node running seats beside Gitlet 4 GiB of memory or more in all, or run Gitlet
-on a node of its own.
+alone take it past its memory, leaving nothing for its background work's
+floor ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
+It is refused at boot: at the default `node.max_concurrent` give a node running
+seats beside Gitlet 4 GiB of memory or more in all, or run Gitlet on a node of
+its own.
 
 The node that publishes also holds:
 

@@ -1527,7 +1527,8 @@ store:
 #   max_processes: 0                #   git processes run at once to answer
                                     #   reads, one core each, and half as many
                                     #   again for background maintenance; 0 is
-                                    #   one a core
+                                    #   one a core, no more than the memory
+                                    #   holds
 #   max_transfers: 0                #   clones, fetches and pushes served at
                                     #   once; 0 is four a process slot and no
                                     #   more than one per 512 MiB of the memory

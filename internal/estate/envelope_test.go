@@ -432,13 +432,14 @@ func serveOver(t *testing.T, f *fleet, node *fakeNode, file signedask.Ledger) qu
 	return stop
 }
 
-// A REQUEST NOBODY IS WAITING FOR RUNS NOTHING: one whose deadline had passed
-// when it arrived, one that names no deadline or no id, and one carrying a wait
-// that is no duration — none of which the fleet's own router sends, and each of
-// which is how a replay would outlive the window a node remembers ids for. The
-// wait a request carries is counted from its arrival, so a request that
-// carries its asker's whole wait is still refused once its deadline, which
-// binds it, has passed.
+// A REQUEST NOBODY IS WAITING FOR RUNS NOTHING: one whose deadline and the
+// channel's allowance for two clocks had passed when it arrived, one that
+// names no deadline or no id, and one carrying a wait that is no duration,
+// none of which the fleet's own router sends, and each of which is how a
+// replay would outlive the window a node remembers ids for. The wait a request
+// carries is counted from its arrival, so a request that carries its asker's
+// whole wait is still refused once its deadline and the allowance, which bind
+// it, have passed.
 //
 // Mutation: serve a carried wait that is no duration as a moment's, and that
 // write runs, red.
@@ -449,8 +450,8 @@ func TestARequestNobodyIsWaitingForRunsNothing(t *testing.T) {
 		Args: json.RawMessage(`{"OpID":"op-late","Task":{"Project":"ENG"}}`)}
 	whole := signedask.WaitMS(time.Minute)
 	for name, req := range map[string]request{
-		"past its deadline": {ID: "r-late", To: bootOf("data-a"), Op: write.Op, Actor: write.Actor, Args: write.Args,
-			Deadline: time.Now().Add(-time.Second), BudgetMS: whole},
+		"past its deadline and the allowance": {ID: "r-late", To: bootOf("data-a"), Op: write.Op, Actor: write.Actor,
+			Args: write.Args, Deadline: time.Now().Add(-clockAllowance - time.Second), BudgetMS: whole},
 		"no deadline": {ID: "r-open", To: bootOf("data-a"), Op: write.Op, Actor: write.Actor, Args: write.Args, BudgetMS: whole},
 		"no id": {To: bootOf("data-a"), Op: write.Op, Actor: write.Actor, Args: write.Args,
 			Deadline: time.Now().Add(time.Minute), BudgetMS: whole},

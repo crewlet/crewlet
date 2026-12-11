@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
@@ -328,10 +329,10 @@ const otelBoxEndpointVar = "OTEL_EXPORTER_OTLP_ENDPOINT"
 // hostURL (loopback, [OtelReceiverOptions.HostURL]; "" for none) is taken ONLY
 // WHERE THIS NODE FORWARDS ([OtelUpstreamEndpointVar] set): on a node that
 // drops, it would turn on exports that go nowhere and pull boxes off a fleet
-// address ([OtelReceiverURLVar]) that forwards. With neither, it builds none.
-// [ParseBoxURL] refuses an undialable address. Its endpoints live [OtelTokenTTL].
+// address ([OtelReceiverURLVar]) that forwards. With neither, it builds none;
+// [ParseBoxURL] refuses an undialable address. Tokens live [OtelTokenTTL].
 func BuildOtelReceiver(env func(string) string, material runtoken.Material,
-	hostURL string,
+	hostURL string, clock fleettime.Clock,
 ) (*OtelReceiver, error) {
 	if env == nil {
 		return nil, nil
@@ -349,7 +350,7 @@ func BuildOtelReceiver(env func(string) string, material runtoken.Material,
 		return nil, nil
 	}
 	tokens, err := NewOtelTokens(OtelTokenOptions{
-		Domain: OtelKeyDomain, Material: material,
+		Domain: OtelKeyDomain, Material: material, Clock: clock,
 	})
 	if err != nil {
 		return nil, err

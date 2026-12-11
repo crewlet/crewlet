@@ -660,8 +660,9 @@ func widestGrant() coord.OAuthGrant {
 func widestSignIn() coord.OAuthSignIn {
 	return coord.OAuthSignIn{ID: uuid.MustParse("01938a6e-7a3e-7cd1-9b2a-0f1e2d3c4b5c"),
 		Name: plain(coord.MaxGrantNameBytes), Status: coord.OAuthSignInCompleting,
-		Detail: escaped(coord.MaxGrantWords), StartedAt: widestAt, ExpiresAt: widestAt.Add(time.Hour),
-		Sealed: plain(coord.MaxOAuthSealedBytes), By: plain(coord.MaxActorBytes), ByKind: iam.ActorOperator,
+		Detail: escaped(coord.MaxGrantWords), StartedAt: fleetAt(widestAt).Started(),
+		ExpiresAt: fleetAt(widestAt).DeadlineIn(time.Hour),
+		Sealed:    plain(coord.MaxOAuthSealedBytes), By: plain(coord.MaxActorBytes), ByKind: iam.ActorOperator,
 		OperatorID: plain(coord.MaxActorBytes)}
 }
 

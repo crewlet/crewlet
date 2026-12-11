@@ -244,14 +244,15 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	defer layout.Release()
 
 	// 2. GIT, the node's own: the pool resolves its lanes once (code_git_ready),
-	// sized by the node's memory ([Options.gitMemory] in this package's tests)
+	// sized by the node's memory (as a test declares it: [Engine.gitMemory])
 	// less what this node keeps beside Gitlet: its memory lines
-	// ([Engine.budgetNode]), which its runtime's memory limit reads too.
+	// ([Engine.budgetNode]), which its runtime's memory limit reads too, and
+	// its background work's floor, which an unset gitlet.max_processes leaves.
 	budget := e.budgetNode(boot)
 	pool, err := gitproc.New(ctx, gitproc.Options{
-		MaxProcesses: boot.Gitlet.MaxProcesses, MaxTransfers: boot.Gitlet.MaxTransfers, Memory: e.gitMemory,
-		Reserve: func(memory int64, reads int) int64 { return budget.Of(memory, reads).Kept() },
-		Home:    layout.Home, Metrics: e.metrics,
+		MaxProcesses: boot.Gitlet.MaxProcesses, MaxTransfers: boot.Gitlet.MaxTransfers, ReadMemory: e.gitMemory,
+		Reserve:    func(memory int64, reads int) int64 { return budget.Of(memory, reads).Kept() },
+		Background: cache.MaintenanceFloor(), Cores: e.gitCores, Home: layout.Home, Metrics: e.metrics,
 	})
 	if err != nil {
 		return gitletHostParts{}, fmt.Errorf("engine: this node has the %q role and the "+
@@ -466,9 +467,11 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	// WHAT THE NODE HOLDS OUTSIDE THIS PROCESS, which the runtime's memory
 	// limit leaves it ([Engine.limitMemory]): each admitted transfer, the
 	// background budget the cache opened with, and the lines it kept.
+	transfers := pool.Slots(gitproc.ClassTransfer)
 	memory := gitletMemory{memory: pool.Memory(),
-		git:   int64(pool.Slots(gitproc.ClassTransfer))*gitproc.TransferMemory + c.BackgroundBudget(),
-		lines: budget.Of(pool.Memory().Bytes, pool.Slots(gitproc.ClassRead))}
+		git:       int64(transfers)*gitproc.TransferMemory + c.BackgroundBudget(),
+		transfers: transfers, lines: budget.Of(pool.Memory().Bytes, pool.Slots(gitproc.ClassRead)),
+		needed: cache.MemoryNeeded(transfers, pool.ReservedAt), held: pool.ProcessesHeld()}
 	return gitletHostParts{host: h, reads: reads, previews: previews, cache: c, size: size, compactor: compactor,
 		home: homeLoop, mirrors: mirrors, checks: checks, withdrawStatus: withdraw, withdrawSearch: withdrawSearch,
 		memory: memory}, nil

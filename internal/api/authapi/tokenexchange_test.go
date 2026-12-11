@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -721,7 +722,7 @@ type sessionDirectory struct {
 }
 
 func (d sessionDirectory) SessionStanding(_ context.Context, lineage string,
-	_ time.Time) (string, bool, error) {
+	_ fleettime.Clock) (string, bool, error) {
 
 	d.estate.mu.Lock()
 	defer d.estate.mu.Unlock()

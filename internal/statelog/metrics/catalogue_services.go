@@ -568,6 +568,17 @@ func serviceInstruments() []Instrument {
 				"The budget is an engine constant: report it with both readings.",
 		},
 		{
+			Name: FollowStepsPending, Kind: KindGauge, Unit: UnitCount,
+			Attributes: nil,
+			Shows: "Steps of the last config apply on this node (the tracker's " +
+				"roster and projects, the knowledge containers, the unit and " +
+				"auto-join rooms, the founder's invitation) whose write the " +
+				"state log refused for now and the reconciler's tick runs " +
+				"again until it lands. Above zero through a broker stall is " +
+				"expected; above zero for long is a stall that has not " +
+				"cleared, which the `follow_step_pending` line names.",
+		},
+		{
 			Name: QueueAnswerHeldBytes, Kind: KindGauge, Unit: UnitBytes,
 			Attributes: nil,
 			Shows: "Bytes of the node's answer budget (256 MiB) its payload " +
@@ -611,6 +622,17 @@ func serviceInstruments() []Instrument {
 				"two live processes running as one member's node id, by " +
 				"`member`, as `crewlet.estate.duplicate_boots` counts them for " +
 				"the estate. The `fleet_broker_duplicate_boots` line names both " +
+				"boots, once per pair. Above zero is a misconfiguration: stop " +
+				"one of the two processes.",
+		},
+		{
+			Name: AssistantDuplicateBoots, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"node"},
+			Shows: "Ask Crewlet stops this node asked whose answers showed two " +
+				"live processes running as one node id, by `node`, as " +
+				"`crewlet.estate.duplicate_boots` counts them for the estate. " +
+				"Whether the turn stopped is unknown, so the stop is answered " +
+				"unavailable. The `assistant_duplicate_boots` line names both " +
 				"boots, once per pair. Above zero is a misconfiguration: stop " +
 				"one of the two processes.",
 		},

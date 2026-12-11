@@ -283,8 +283,8 @@ const BoxReadAnswerShare = answerShare
 const BoxReadChannel = "sandbox.box_read"
 
 // BoxReadClockAllowance is how far apart the box-read channel allows the two
-// nodes' clocks to stand (internal/signedask's ClockAllowance): the most any
-// two machines stand apart while no node raises `clock_skew`
+// nodes' clocks to stand (the allowance internal/signedask's New takes): the
+// most any two machines stand apart while no node raises `clock_skew`
 // ([objstore.AssumedClockSkew], twice). A host ahead of its asker by up to that
 // still takes the read, whose length the request's wait sets on the host's
 // clock ([BoxReadRequest.BudgetMS]); past it the operator must fix the clock.

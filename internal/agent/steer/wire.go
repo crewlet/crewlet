@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 )
 
 // The wire a note crosses to reach the node running its turn.
@@ -39,6 +40,16 @@ const WireVersion = 1
 // the running node lacks is [Reply.Unverified], so the person hears the note
 // was not taken.
 const Channel = "seat.steer"
+
+// ClockAllowance is how far the steer wire lets the asking node's clock and the
+// running node's stand apart: twice [objstore.AssumedClockSkew], the most two
+// machines differ before `clock_skew` is raised. The running node admits a
+// note until its deadline plus this by its own clock; the offer is a handoff in
+// memory, bounded by nothing else. A copy inside the window is refused by the
+// guard at the process that took it, a restarted desk holds no turn to offer
+// it to ([Request.Writes]), and a note filed on a run's record is kept once
+// by its NoteID.
+const ClockAllowance = 2 * objstore.AssumedClockSkew
 
 // Request asks the node running a turn to hand it one note.
 //

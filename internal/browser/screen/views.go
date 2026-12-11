@@ -70,7 +70,7 @@ type ViewServerOptions struct {
 	// Node is this node's id, whose view subject the server answers.
 	Node string
 	// Owner is this process's incarnation, the one a seat's lease names
-	// (config.NewIncarnation): a request naming another is answered moved.
+	// (incarnation.New): a request naming another is answered moved.
 	Owner    string
 	Broker   Server
 	Wires    *Wires

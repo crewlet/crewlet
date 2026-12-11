@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -37,7 +38,7 @@ func (assistChart) Seat(_ context.Context, handle string) (session.Seat, bool, e
 // assistStanding says the one session is live and whose it is.
 type assistStanding struct{ owner string }
 
-func (s assistStanding) SessionStanding(context.Context, string, time.Time) (string, bool, error) {
+func (s assistStanding) SessionStanding(context.Context, string, fleettime.Clock) (string, bool, error) {
 	return s.owner, true, nil
 }
 
@@ -78,7 +79,7 @@ func newAssistAppWith(t *testing.T, grants []iam.Grant, more func(*api.Options))
 	authorize(&out.b, config.APIToken{ID: "fixture", Token: fixtureToken})
 	out.b.API.ExternalURL = "http://127.0.0.1:8080"
 	now := func() time.Time { return clock }
-	signer, err := session.New(session.Options{Material: out.keys, Clock: runtoken.LocalClock(now)})
+	signer, err := session.New(session.Options{Material: out.keys, Clock: fleettime.New(now, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func newAssistAppWith(t *testing.T, grants []iam.Grant, more func(*api.Options))
 	}
 	out.person = uuid.Must(uuid.NewV7()).String()
 	bearer, err := signer.Mint(session.Mint{Lineage: lineage, Person: out.person, Epoch: 1,
-		Generation: 1, StartPosition: 1, SignedInAt: clock, AbsoluteExpiresAt: clock.Add(8 * time.Hour)})
+		Generation: 1, StartPosition: 1, SignedInAt: fleettime.StoredStarted(clock), AbsoluteExpiresAt: fleettime.StoredDeadline(clock.Add(8 * time.Hour))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +108,7 @@ func newAssistAppWith(t *testing.T, grants []iam.Grant, more func(*api.Options))
 			Login: "jane.doe", Seat: assistSeat, Grants: grants}}
 	out.cookie = &http.Cookie{Name: session.CookieName(out.b.API.ExternalBase()), Value: bearer}
 
-	out.d, err = auth.NewDelegations(out.keys, assistStanding{owner: out.person}, now)
+	out.d, err = auth.NewDelegations(out.keys, assistStanding{owner: out.person}, fleettime.New(now, nil), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +208,7 @@ func TestTheDispatcherServesTheAPIsOwnHandler(t *testing.T) {
 	}
 
 	// A dispatcher over other delegations is a wiring mistake api.New refuses.
-	other, err := auth.NewDelegations(keys, assistStanding{owner: person}, now)
+	other, err := auth.NewDelegations(keys, assistStanding{owner: person}, fleettime.New(now, nil), now)
 	if err != nil {
 		t.Fatal(err)
 	}
