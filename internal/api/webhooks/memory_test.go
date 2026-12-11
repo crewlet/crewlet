@@ -20,6 +20,8 @@ func rememberingEdge(t *testing.T) (*edge, *coordmemory.Fleet, *time.Time) {
 	t.Helper()
 	memory := coordmemory.NewFleet()
 	clock := pinned
+	// ONE CLOCK for the edge and the memory it stamps, as a case reads both.
+	memory.Clock = func() time.Time { return clock }
 	e := newEdge(t, func(o *webhooks.Options) {
 		o.Deliveries = memory
 		o.Now = func() time.Time { return clock }
@@ -96,7 +98,7 @@ func TestADeliveryAnotherRequestHoldsAndNobodyTookIsAnswered503(t *testing.T) {
 		t.Fatalf("answered %d with Retry-After %q, want 503 and 300: %s",
 			res.Code, res.Header().Get("Retry-After"), res.Body)
 	}
-	if err := memory.RememberDelivery(t.Context(), key, pinned); err != nil {
+	if err := memory.RememberDelivery(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
 	if res := e.post(t, "/webhooks/github", issueBody, githubDelivery(issueBody, "gh-secret")); res.Code != http.StatusOK {
@@ -134,7 +136,7 @@ func TestASlackAppsDeliveryIsRemembered(t *testing.T) {
 		t.Fatalf("the delivery answered %d", got)
 	}
 	at, ok, err := memory.DeliveryTaken(t.Context(), redeliver.AppKey("slack", "ceo"))
-	if err != nil || !ok || !at.Equal(pinned) {
+	if err != nil || !ok || !at.Equal(coord.StoredOn[coord.InDeliveries](pinned)) {
 		t.Fatalf("the app's delivery read (%v, %v, %v), want remembered at %v", at, ok, err, pinned)
 	}
 }
@@ -142,8 +144,8 @@ func TestASlackAppsDeliveryIsRemembered(t *testing.T) {
 // unreadableMemory is a delivery memory whose reads fail.
 type unreadableMemory struct{ *coordmemory.Fleet }
 
-func (unreadableMemory) DeliveryTaken(context.Context, string) (time.Time, bool, error) {
-	return time.Time{}, false, errors.New("broker unreachable")
+func (unreadableMemory) DeliveryTaken(context.Context, string) (coord.Stored[coord.InDeliveries], bool, error) {
+	return coord.Stored[coord.InDeliveries]{}, false, errors.New("broker unreachable")
 }
 
 // AN UNREADABLE MEMORY READS AS NOT TAKEN, like the claim: refusing every

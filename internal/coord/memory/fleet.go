@@ -192,7 +192,7 @@ type Fleet struct {
 	issueReports entryRecords[coord.IssueReport, coord.IssueReport]
 	// taken is the delivery memory, when each delivery was last taken, by
 	// key; edge is the edge's serving record ([coord.Deliveries]).
-	taken map[string]time.Time
+	taken map[string]coord.Stored[coord.InDeliveries]
 	edge  coord.EdgeRecord
 	// insightRecords are the operating insights the company shares, by class and week.
 	insightRecords entryRecords[coord.InsightRecord, coord.InsightRecord]
@@ -345,7 +345,7 @@ func NewFleet() *Fleet {
 		checks:            newCheckRecords(),
 		sshTests:          newSSHTestRecords(),
 		issueReports:      newIssueReportRecords(),
-		taken:             map[string]time.Time{},
+		taken:             map[string]coord.Stored[coord.InDeliveries]{},
 		insightRecords:    newInsightRecords(),
 		platformMail:      newPlatformMail(),
 		oauth:             newGrantFamilies(),

@@ -115,6 +115,15 @@ func (s Stored[B]) Until(now StoreNow[B], d time.Duration) time.Duration {
 // ordered by the stamps alone.
 func (s Stored[B]) Before(o Stored[B]) bool { return s.at.Before(o.at) }
 
+// Since is how long after o s was stamped: both on one bucket's clock, so the
+// span is that clock's own. Zero where either is zero.
+func (s Stored[B]) Since(o Stored[B]) time.Duration {
+	if s.at.IsZero() || o.at.IsZero() {
+		return 0
+	}
+	return s.at.Sub(o.at)
+}
+
 // IsZero reports the zero Stored, so a field tagged `omitzero` is omitted as a
 // time.Time was.
 func (s Stored[B]) IsZero() bool { return s.at.IsZero() }

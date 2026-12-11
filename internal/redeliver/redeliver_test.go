@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,6 +18,20 @@ import (
 )
 
 var t0 = time.Date(2026, 3, 14, 12, 0, 0, 0, time.UTC)
+
+// onRegistry is a delivery memory whose clock a case sets, and set moves it.
+func onRegistry(at time.Time) (*coordmemory.Fleet, func(time.Time)) {
+	var registry atomic.Int64
+	registry.Store(at.UnixNano())
+	store := coordmemory.NewFleet()
+	store.Clock = func() time.Time { return time.Unix(0, registry.Load()).UTC() }
+	return store, func(at time.Time) { registry.Store(at.UnixNano()) }
+}
+
+// taken is the memory's stamp of an instant it took a write at.
+func taken(at time.Time) coord.Stored[coord.InDeliveries] {
+	return coord.StoredOn[coord.InDeliveries](at)
+}
 
 // THE MEMORY OUTLASTS EVERY WINDOW A VENDOR REDELIVERS IN: a record that
 // lapsed first would take a redelivery for a new delivery.
@@ -109,7 +124,7 @@ func (f *fakeTarget) Redeliver(ctx context.Context, failure redeliver.Failure) e
 		return err
 	}
 	if f.takes != nil {
-		return f.takes.RememberDelivery(ctx, failure.Key, time.Now())
+		return f.takes.RememberDelivery(ctx, failure.Key)
 	}
 	return nil
 }
@@ -147,7 +162,7 @@ func catchUp(t *testing.T, store *coordmemory.Fleet, targets ...redeliver.Target
 		t.Fatal(err)
 	}
 	if rec.Version == 0 {
-		seed := coord.EdgeRecord{ServedAt: remembering, RememberedSince: remembering}
+		seed := coord.EdgeRecord{RememberedSince: taken(remembering)}
 		if _, _, err := store.MarkEdgeServing(t.Context(), seed); err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +187,7 @@ func drainOne(t *testing.T, store *coordmemory.Fleet, target redeliver.Target) r
 func TestADrainSkipsWhatTheFleetTookAndWhatWasAskedForMaxAsksTimes(t *testing.T) {
 	t.Parallel()
 	store := coordmemory.NewFleet()
-	if err := store.RememberDelivery(t.Context(), "github|taken", t0); err != nil {
+	if err := store.RememberDelivery(t.Context(), "github|taken"); err != nil {
 		t.Fatal(err)
 	}
 	spent := redeliver.Failure{Key: "github|spent", Attempt: 9, At: t0, Asked: redeliver.MaxAsks}
@@ -293,62 +308,78 @@ func TestTheSecondRoundAsksAgainOnceAClaimsLifeHasPassed(t *testing.T) {
 	})
 }
 
-// AN HOUR WITH NO NODE SERVING IS RECORDED ONCE, AND A SHORTER GAP NEVER.
+// AN HOUR WITH NO NODE SERVING IS RECORDED ONCE, AND A SHORTER GAP NEVER,
+// each counted on the delivery memory's clock (ADR-0208): every beat moves
+// the record, whichever node writes it, since no node's clock enters it.
+//
+// Mutation: stamp the absence's start or end on a node's clock, or skip a
+// beat a later stamp already passed, and this is red.
 func TestABeatAfterAnHourWithNoNodeServingRecordsTheAbsence(t *testing.T) {
 	t.Parallel()
-	store := coordmemory.NewFleet()
+	store, set := onRegistry(t0)
 	ctx := t.Context()
 	short := t0.Add(59 * time.Minute)
 	for _, at := range []time.Time{t0, short} {
-		if err := redeliver.Beat(ctx, store, at); err != nil {
+		set(at)
+		if err := redeliver.Beat(ctx, store); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if rec, _ := store.EdgeServing(ctx); rec.Away() || !rec.ServedAt.Equal(short) {
-		t.Fatalf("after a 59-minute gap the record is %+v, want served at %v and no absence", rec, short)
+	if rec, _ := store.EdgeServing(ctx); rec.Away() || !rec.StoredAt.Equal(taken(short)) {
+		t.Fatalf("after a 59-minute gap the record is %+v, want stamped at %v and no absence", rec, short)
 	}
-	back := short.Add(coord.EdgeAwayThreshold)
-	if err := redeliver.Beat(ctx, store, back); err != nil {
+	back := short.Add(61 * time.Minute)
+	set(back)
+	if err := redeliver.Beat(ctx, store); err != nil {
 		t.Fatal(err)
 	}
 	rec, _ := store.EdgeServing(ctx)
-	if !rec.Away() || !rec.AwayFrom.Equal(short) || !rec.AwayUntil.Equal(back) {
-		t.Fatalf("after an hour's gap the record is %+v, want an absence from %v to %v", rec, short, back)
+	if !rec.Away() || !rec.AwayFrom.Equal(taken(short)) || !rec.AwayUntil.Equal(taken(back)) {
+		t.Fatalf("after a 61-minute gap the record is %+v, want an absence from %v to %v", rec, short, back)
 	}
-	if err := redeliver.Beat(ctx, store, back.Add(time.Minute)); err != nil {
+	set(back.Add(time.Minute))
+	if err := redeliver.Beat(ctx, store); err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := store.EdgeServing(ctx); !again.AwayFrom.Equal(short) || !again.AwayUntil.Equal(back) {
-		t.Fatalf("a later beat moved the absence to %v..%v", again.AwayFrom, again.AwayUntil)
+	again, _ := store.EdgeServing(ctx)
+	if !again.AwayFrom.Equal(taken(short)) || !again.AwayUntil.Equal(taken(back)) ||
+		!again.StoredAt.Equal(taken(back.Add(time.Minute))) {
+		t.Fatalf("a later beat left %+v, want the absence %v..%v kept and the record moved", again, short, back)
 	}
 }
 
-// AN APP IS QUIET WHEN IT TOOK NOTHING SINCE THE EDGE CAME BACK.
+// AN APP IS QUIET WHEN IT TOOK NOTHING SINCE THE EDGE CAME BACK, the edge's
+// absence and the app's delivery both stamped by the delivery memory, so they
+// compare on its one clock (ADR-0208).
 func TestQuietAppsNamesTheAppsThatTookNothingSinceTheEdgeReturned(t *testing.T) {
 	t.Parallel()
-	store := coordmemory.NewFleet()
+	store, set := onRegistry(t0)
 	ctx := t.Context()
+	remember := func(handle string, at time.Time) {
+		set(at)
+		if err := store.RememberDelivery(ctx, redeliver.AppKey("slack", handle)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remember("before", t0)
 	back := t0.Add(2 * time.Hour)
 	for _, at := range []time.Time{t0, back} {
-		if err := redeliver.Beat(ctx, store, at); err != nil {
+		set(at)
+		if err := redeliver.Beat(ctx, store); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for handle, at := range map[string]time.Time{"before": t0, "after": back.Add(time.Minute)} {
-		if err := store.RememberDelivery(ctx, redeliver.AppKey("slack", handle), at); err != nil {
-			t.Fatal(err)
-		}
-	}
-	now := back.Add(time.Hour)
-	_, quiet, err := redeliver.QuietApps(ctx, store, store, "slack", []string{"after", "before", "never"}, now)
+	remember("after", back.Add(time.Minute))
+	set(back.Add(time.Hour))
+	_, quiet, err := redeliver.QuietApps(ctx, store, store, "slack", []string{"after", "before", "never"})
 	if err != nil || !slices.Equal(quiet, []string{"before", "never"}) {
 		t.Fatalf("QuietApps = %v, %v, want before and never", quiet, err)
 	}
-	if _, quiet, _ := redeliver.QuietApps(ctx, coordmemory.NewFleet(), store, "slack", []string{"never"}, now); quiet != nil {
+	if _, quiet, _ := redeliver.QuietApps(ctx, coordmemory.NewFleet(), store, "slack", []string{"never"}); quiet != nil {
 		t.Fatalf("with no absence recorded, %v read as quiet", quiet)
 	}
-	late := back.Add(coord.DeliveryRetention)
-	if _, quiet, _ := redeliver.QuietApps(ctx, store, store, "slack", []string{"never"}, late); quiet != nil {
+	set(back.Add(coord.DeliveryRetention))
+	if _, quiet, _ := redeliver.QuietApps(ctx, store, store, "slack", []string{"never"}); quiet != nil {
 		t.Fatalf("a retention after the absence, when quiet reads as idle, %v read as quiet", quiet)
 	}
 }

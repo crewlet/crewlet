@@ -48,7 +48,7 @@ func TestARoundWithNoRecordOfTheMemoryAsksForNothingOlderThanItself(t *testing.T
 		if got := target.asks(); len(got) != 0 {
 			t.Fatalf("with no record of the memory, a round asked for %v", got)
 		}
-		began := coord.EdgeRecord{ServedAt: failed, RememberedSince: failed.Add(-time.Hour)}
+		began := coord.EdgeRecord{RememberedSince: taken(failed.Add(-time.Hour))}
 		if _, _, err := store.MarkEdgeServing(t.Context(), began); err != nil {
 			t.Fatal(err)
 		}
@@ -59,30 +59,29 @@ func TestARoundWithNoRecordOfTheMemoryAsksForNothingOlderThanItself(t *testing.T
 	})
 }
 
-// THE MEMORY'S START IS WRITTEN ONCE, WITH THE RECORD: later beats keep it,
-// and a record that was lost starts it again.
+// THE MEMORY'S START IS WRITTEN ONCE, WITH THE RECORD: the memory stamps the
+// first revision, later beats carry it, and a record that was lost starts it
+// again.
 func TestABeatRecordsWhenTheMemoryBeganOnceAndAgainAfterALoss(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := coordmemory.NewFleet()
+	store, set := onRegistry(t0)
 	for _, at := range []time.Time{t0, t0.Add(time.Minute), t0.Add(3 * time.Hour)} {
-		if err := redeliver.Beat(ctx, store, at); err != nil {
+		set(at)
+		if err := redeliver.Beat(ctx, store); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if rec, _ := store.EdgeServing(ctx); !rec.RememberedSince.Equal(t0) {
+	if rec, _ := store.EdgeServing(ctx); !rec.RememberedSince.Equal(taken(t0)) {
 		t.Fatalf("after three beats the memory began at %v, want the first beat's %v", rec.RememberedSince, t0)
 	}
-	lost := coordmemory.NewFleet()
-	if _, _, err := lost.MarkEdgeServing(ctx, coord.EdgeRecord{ServedAt: t0}); err != nil {
-		t.Fatal(err)
-	}
 	later := t0.Add(5 * time.Hour)
-	if err := redeliver.Beat(ctx, lost, later); err != nil {
+	lost, _ := onRegistry(later)
+	if err := redeliver.Beat(ctx, lost); err != nil {
 		t.Fatal(err)
 	}
-	if rec, _ := lost.EdgeServing(ctx); !rec.RememberedSince.Equal(later) {
-		t.Fatalf("a record holding no start reads %v after a beat, want %v", rec.RememberedSince, later)
+	if rec, _ := lost.EdgeServing(ctx); !rec.RememberedSince.Equal(taken(later)) {
+		t.Fatalf("a lost record's first beat began the memory at %v, want %v", rec.RememberedSince, later)
 	}
 }
 
