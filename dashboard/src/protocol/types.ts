@@ -6043,6 +6043,12 @@ export interface Frame {
    *  answer. Never omitted there — and waited out, through
    *  `unavailableRetryMs`, by everything that asks again. */
   retry_after?: number;
+  /** On a `feature_withheld` error frame: the feature whatever runs the engine
+   *  withholds from the company (ADR-0209). Absent on every other frame. */
+  feature?: string;
+  /** On a `feature_withheld` error frame: the plan page to ask for it on,
+   *  `want` set to it; absent where none is set, and on every other frame. */
+  plan_page?: string;
   /** On an `artifact_join` error frame: the artifact whose room was refused
    *  (with the join's `id`) or withdrawn (with no `id`, because the reader's
    *  access narrowed while they were in it). Absent on every other frame: a

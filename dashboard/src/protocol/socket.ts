@@ -173,6 +173,7 @@ const QUERY_ERROR_CODES: Record<QueryErrorCode, true> = {
   unreadable_fleet_revision: true,
   unsealed_fleet_revision: true,
   unknown_seal_revision: true,
+  feature_withheld: true,
   timeout: true,
   closed: true,
 };
@@ -200,6 +201,16 @@ export function queryErrorCode(value: string | null | undefined): QueryErrorCode
  * rule and the grants that would have admitted the reader; on `unavailable`,
  * the state log's refusal and whether, and when, asking again can change it.
  */
+/**
+ * A feature whatever runs the engine withholds from the company, as a
+ * `feature_withheld` frame names it (ADR-0209), and the plan page to ask for
+ * it on, `want` set to it; null where none is set.
+ */
+export interface WithheldRefusal {
+  readonly feature: string;
+  readonly planPage: string | null;
+}
+
 export class QueryError extends Error {
   /**
    * The refusal behind the code, or null — for a frame that is neither a
@@ -216,16 +227,20 @@ export class QueryError extends Error {
    * message. An `unavailable` answer's words are its {@link LogRefusal}'s.
    */
   readonly detail: string | null;
+  /** On `feature_withheld`, the feature and its plan page; null everywhere else. */
+  readonly withheld: WithheldRefusal | null;
 
   constructor(
     code: string,
     refusal: QueryRefusal | LogRefusal | null = null,
     detail: string | null = null,
+    withheld: WithheldRefusal | null = null,
   ) {
     super(code);
     this.name = "QueryError";
     this.refusal = refusal;
     this.detail = detail;
+    this.withheld = withheld;
   }
 }
 
@@ -282,6 +297,15 @@ function framedDetail(msg: Frame): string | null {
     msg.detail !== ""
     ? msg.detail
     : null;
+}
+
+/** The feature a `feature_withheld` frame names, with its plan page; null on any other. */
+function withheldOf(msg: Frame): WithheldRefusal | null {
+  if (msg.error !== "feature_withheld" || typeof msg.feature !== "string") return null;
+  return {
+    feature: msg.feature,
+    planPage: typeof msg.plan_page === "string" && msg.plan_page !== "" ? msg.plan_page : null,
+  };
 }
 
 /**
@@ -1360,7 +1384,14 @@ export class LiveSocket {
         }
         // An error frame always carries a code. One that does not is still
         // a failure nobody explained, which is what `query_failed` means.
-        this.settle(msg.id, msg.error || "query_failed", null, refusalOf(msg), framedDetail(msg));
+        this.settle(
+          msg.id,
+          msg.error || "query_failed",
+          null,
+          refusalOf(msg),
+          framedDetail(msg),
+          withheldOf(msg),
+        );
         break;
       case "pong":
         break;
@@ -1416,13 +1447,14 @@ export class LiveSocket {
     data: unknown,
     refusal: QueryRefusal | LogRefusal | null = null,
     detail: string | null = null,
+    withheld: WithheldRefusal | null = null,
   ): void {
     if (id === undefined) return;
     const entry = this.inflight.get(id);
     if (!entry) return;
     this.inflight.delete(id);
     clearTimeout(entry.timer);
-    if (error) entry.reject(new QueryError(error, refusal, detail));
+    if (error) entry.reject(new QueryError(error, refusal, detail, withheld));
     else entry.resolve(data);
   }
 

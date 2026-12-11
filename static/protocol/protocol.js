@@ -2719,6 +2719,7 @@ var QUERY_ERROR_CODES = {
 	unreadable_fleet_revision: true,
 	unsealed_fleet_revision: true,
 	unknown_seal_revision: true,
+	feature_withheld: true,
 	timeout: true,
 	closed: true
 };
@@ -2735,15 +2736,6 @@ var QUERY_ERROR_CODES = {
 function queryErrorCode(value) {
 	return value && Object.hasOwn(QUERY_ERROR_CODES, value) ? value : null;
 }
-/**
-* A query the engine refused, with what its error frame said beyond the code.
-*
-* AN ERROR WHOSE MESSAGE IS THE CODE, so every caller that reads a refusal by
-* [queryErrorCode] of its message keeps working, and a TYPE beside it for what
-* the text of an error is no place to carry: the refusal — on AUTHORITY, the
-* rule and the grants that would have admitted the reader; on `unavailable`,
-* the state log's refusal and whether, and when, asking again can change it.
-*/
 var QueryError = class extends Error {
 	/**
 	* The refusal behind the code, or null — for a frame that is neither a
@@ -2760,11 +2752,14 @@ var QueryError = class extends Error {
 	* message. An `unavailable` answer's words are its {@link LogRefusal}'s.
 	*/
 	detail;
-	constructor(code, refusal = null, detail = null) {
+	/** On `feature_withheld`, the feature and its plan page; null everywhere else. */
+	withheld;
+	constructor(code, refusal = null, detail = null, withheld = null) {
 		super(code);
 		this.name = "QueryError";
 		this.refusal = refusal;
 		this.detail = detail;
+		this.withheld = withheld;
 	}
 };
 /**
@@ -2812,6 +2807,14 @@ var DETAILED_QUERY_ERRORS = /* @__PURE__ */ new Set([
 function framedDetail(msg) {
 	const code = queryErrorCode(msg.error);
 	return code !== null && DETAILED_QUERY_ERRORS.has(code) && typeof msg.detail === "string" && msg.detail !== "" ? msg.detail : null;
+}
+/** The feature a `feature_withheld` frame names, with its plan page; null on any other. */
+function withheldOf(msg) {
+	if (msg.error !== "feature_withheld" || typeof msg.feature !== "string") return null;
+	return {
+		feature: msg.feature,
+		planPage: typeof msg.plan_page === "string" && msg.plan_page !== "" ? msg.plan_page : null
+	};
 }
 /**
 * The refusal an error frame carries, or null — for a frame that is neither a
@@ -3680,7 +3683,7 @@ var LiveSocket = class {
 					this.joinRefused(msg);
 					break;
 				}
-				this.settle(msg.id, msg.error || "query_failed", null, refusalOf$1(msg), framedDetail(msg));
+				this.settle(msg.id, msg.error || "query_failed", null, refusalOf$1(msg), framedDetail(msg), withheldOf(msg));
 				break;
 			case "pong": break;
 			default: this.store.noteUnknownPush(msg.kind);
@@ -3714,13 +3717,13 @@ var LiveSocket = class {
 			});
 		}
 	}
-	settle(id, error, data, refusal = null, detail = null) {
+	settle(id, error, data, refusal = null, detail = null, withheld = null) {
 		if (id === void 0) return;
 		const entry = this.inflight.get(id);
 		if (!entry) return;
 		this.inflight.delete(id);
 		clearTimeout(entry.timer);
-		if (error) entry.reject(new QueryError(error, refusal, detail));
+		if (error) entry.reject(new QueryError(error, refusal, detail, withheld));
 		else entry.resolve(data);
 	}
 	failInflight(reason) {
