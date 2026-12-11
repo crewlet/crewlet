@@ -305,6 +305,7 @@ const (
 	rateSuffix         = "_rate"
 	windowsSuffix      = "_counter_windows"
 	claimsSuffix       = "_claims"
+	spendsSuffix       = "_spends"
 	ledgerSuffix       = "_ledger"
 	statusSuffix       = "_status"
 	configSuffix       = "_config"
@@ -346,6 +347,11 @@ type FleetConfig struct {
 	// age ([coord.MaxClaimTTL] in every deployment). Each claim lapses at the
 	// TTL its record carries; the age only reaps the lapsed.
 	MaxClaimTTL time.Duration
+
+	// MaxSpendClaimTTL is the spends bucket's age, the longest spend claim
+	// it holds. Zero takes [coord.MaxSpendClaimTTL]: shorter lets a spent
+	// setup state open again while a node still honours it.
+	MaxSpendClaimTTL time.Duration
 
 	// LedgerRetention is how long a turn completion is remembered.
 	LedgerRetention time.Duration
@@ -422,11 +428,15 @@ func (c *FleetConfig) normalize() error {
 	if c.DeliveryRetention == 0 {
 		c.DeliveryRetention = coord.DeliveryRetention
 	}
+	if c.MaxSpendClaimTTL == 0 {
+		c.MaxSpendClaimTTL = coord.MaxSpendClaimTTL
+	}
 	required := []struct {
 		name  string
 		value time.Duration
 	}{
 		{"MaxRateWindow", c.MaxRateWindow}, {"MaxClaimTTL", c.MaxClaimTTL},
+		{"MaxSpendClaimTTL", c.MaxSpendClaimTTL},
 		{"LedgerRetention", c.LedgerRetention}, {"FireRetention", c.FireRetention},
 		{"FollowRetention", c.FollowRetention},
 		{"RebaseRetention", c.RebaseRetention},
@@ -460,6 +470,7 @@ type FleetStore struct {
 	rate         jetstream.KeyValue
 	windows      jetstream.KeyValue
 	claims       jetstream.KeyValue
+	spends       jetstream.KeyValue
 	ledger       jetstream.KeyValue
 	status       jetstream.KeyValue
 	config       jetstream.KeyValue
@@ -518,6 +529,9 @@ type FleetStore struct {
 	// no age, which reaps nothing and so caps nothing.
 	maxClaim time.Duration
 
+	// maxSpend is [FleetStore.maxClaim]'s twin for the spends bucket.
+	maxSpend time.Duration
+
 	// The read-modify-write records, each COALESCED PER KEY ([writeLines]):
 	// one compare-and-swap decides every write this node has in flight on a
 	// key, so its contenders are nodes, not calls (casline.go).
@@ -529,8 +543,8 @@ type FleetStore struct {
 	// Node-wide round-trip estimates ([roundTrip]) of the buckets whose
 	// compare-and-swap loops are not coalesced ([casRetry]); positionTrips is
 	// the positions register's (feed marks, MCP checks and restarts).
-	claimTrips, custodyTrips, objectTrips, followTrips, runTrips, chatReadTrips roundTrip
-	positionTrips, nodeStatusTrips                                              roundTrip
+	claimTrips, spendTrips, custodyTrips, objectTrips, followTrips, runTrips, chatReadTrips roundTrip
+	positionTrips, nodeStatusTrips                                                          roundTrip
 
 	// jumped, set only by this package's tests, is how far every handle on one
 	// store has moved the clock [FleetStore.StoreClock] reads forward
@@ -595,7 +609,7 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 		decode: decodeChannelRecord, encode: encodeChannel,
 		reading: "read the channel", decoding: "decode the channel",
 	}
-	var claimFacts, rateFacts bucketFacts
+	var claimFacts, spendFacts, rateFacts bucketFacts
 	for _, bucket := range []struct {
 		into     *jetstream.KeyValue
 		suffix   string
@@ -614,6 +628,10 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 			"Crewlet inbound-delivery claims; each record carries its own TTL, and the " +
 				"bucket age is the longest claim's",
 			cfg.MaxClaimTTL, claimHolding},
+		{&store.spends, spendsSuffix,
+			"Crewlet one-time setup states issued and spent; each record carries its own TTL, and " +
+				"the bucket age is the longest spend claim's",
+			cfg.MaxSpendClaimTTL, claimHolding},
 		{&store.deliveries, deliveriesSuffix,
 			"Crewlet webhook deliveries taken, by the vendor's delivery id; the bucket TTL outlasts the " +
 				"longest window a vendor redelivers in",
@@ -680,6 +698,8 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 		switch bucket.into {
 		case &store.claims:
 			claimFacts = facts
+		case &store.spends:
+			spendFacts = facts
 		case &store.rate:
 			rateFacts = facts
 		}
@@ -692,12 +712,14 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 	// FORCE (read back by openBucket) would be reaped live and its delivery
 	// replayed, so Claim refuses one ([coord.ErrTTLTooLong]).
 	store.maxClaim = claimFacts.age
+	store.maxSpend = spendFacts.age
 	// So is the rate bucket's: one created with a shorter age keeps it, so a
 	// wider window is refused rather than reaped mid-window.
 	store.maxRateWindow = min(cfg.MaxRateWindow, rateFacts.age/rateBucketFactor)
 
 	log.DebugContext(ctx, "coord_kv_fleet_open", "prefix", cfg.BucketPrefix,
 		"max_rate_window", cfg.MaxRateWindow, "max_claim_ttl", store.maxClaim,
+		"max_spend_claim_ttl", store.maxSpend,
 		"ledger_retention", cfg.LedgerRetention,
 		"budget_retention", cfg.BudgetRetention,
 		"status_freshness", cfg.StatusFreshness)
@@ -928,6 +950,16 @@ func mustEncodeClaim(record claimRecord) []byte {
 // Release drops a claim.
 func (f *FleetStore) Release(ctx context.Context, key string) error {
 	return release(ctx, f.claims, key)
+}
+
+// ClaimSpend records a setup state's key in the spends bucket ([claimIn]).
+func (f *FleetStore) ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	return claimIn[coord.InSpends](ctx, f, f.spends, &f.spendTrips, f.maxSpend, "spends", key, ttl)
+}
+
+// ReleaseSpend drops a spend claim.
+func (f *FleetStore) ReleaseSpend(ctx context.Context, key string) error {
+	return release(ctx, f.spends, key)
 }
 
 // release drops key's claim from kv. Purged: the marker ages out with the

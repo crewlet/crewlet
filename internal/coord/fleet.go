@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -34,10 +35,10 @@ import (
 //
 // Each is a bucket's age, not a per-call TTL, because that is all a KV backend
 // can enforce (internal/coord/kv's package doc), so it is fixed at creation and
-// a longer ask is refused, never clamped. The exception is the claim TTL,
-// [ClaimTTL]: a TTL in the claim's own record, bounded by the claims bucket's
-// age, [MaxClaimTTL]. [SetupOnceRetention] is no bucket's: it sizes a
-// setup state's life, under that age.
+// a longer ask is refused, never clamped. A claim's TTL ([ClaimTTL]) is in its
+// own record, bounded by its bucket's age, [MaxClaimTTL] or for a spend claim
+// [MaxSpendClaimTTL]. [SetupOnceRetention] is no bucket's: it sizes a setup
+// state's life, under that age.
 //
 // Each is sized from the cadence of the subsystem that reads it. A backend
 // takes them as configuration, never a default: a bucket created with the
@@ -96,16 +97,26 @@ const (
 	MaxClaimTTL = 30 * time.Minute
 
 	// SetupOnceRetention is how long a setup-callback state stays valid:
-	// internal/api/setupapi's manifestTTL IS this constant. It only sizes the
-	// state's life. Its spent [Claims] claim is held for [MaxClaimTTL], so the
-	// record that stops a second presentation outlives every node's reading of
-	// the state by the room between the two (setupapi's stateClockErr).
+	// internal/api/setupapi's manifestTTL IS this constant, and a Slack
+	// install link lives as long. It only sizes the state's life; its spent
+	// claim is a [SpendClaims] one, held for [MaxSpendClaimTTL].
 	//
 	// Fifteen minutes spans the task (a GitHub round trip and two clicks); the
 	// vendor bounds it above: GitHub expires a manifest conversion's one-time
-	// code at an hour. Held under [MaxClaimTTL] by coordtest's retention
-	// guard, because that room is the clock error a state is judged within.
+	// code at an hour.
 	SetupOnceRetention = 15 * time.Minute
+
+	// MaxSpendClaimTTL is the longest TTL a [SpendClaims] claim may ask for,
+	// and so the spends bucket's age: a setup state's life, plus the most the
+	// minting and the spending node may each err judging either end of it
+	// (iam.WindowClockErr apiece, 4w), plus the most the bucket's own clock
+	// may jump across a failover (twice objstore.AssumedClockSkew, ADR-0201).
+	// A spent marker must outlive every instant any node still honours its
+	// state whoever leads the bucket, since a replay it lets through is a
+	// second install; one kept two hours longer costs an unread record.
+	// Its own bucket, not [MaxClaimTTL] raised: callers size claims by that
+	// constant, and an adopted claims bucket would refuse the longer ones.
+	MaxSpendClaimTTL = SetupOnceRetention + 4*iam.WindowClockErr + 2*objstore.AssumedClockSkew
 
 	// LedgerRetention is how long a turn completion is remembered. It has
 	// to outlast both the queue's redelivery horizon and the scheduler's
@@ -274,7 +285,7 @@ type Counter interface {
 // and a setup flow's one-shot callback state.
 //
 // A claim lapses `ttl` after the instant the store took it, judged on the
-// store's own clock (ADR-0208), so no caller's clock decides it. A per-key
+// store's own clock (ADR-0209), so no caller's clock decides it. A per-key
 // store TTL cannot do it: a KV's is create-only and an update clears it
 // (internal/coord/kv's package doc). The bucket's age is the ceiling,
 // [MaxClaimTTL]; a longer ask is an error, and reaping removes only records
@@ -298,6 +309,22 @@ type Claims interface {
 	// Release drops a claim, so a deliberate replay of the same delivery
 	// is not suppressed by the first attempt's own record.
 	Release(ctx context.Context, key string) error
+}
+
+// SpendClaims records that a one-time setup state was issued and spent: a
+// GitHub App manifest's state, a Slack install link's nonce. A [Claims] claim
+// in a bucket of its own, aged [MaxSpendClaimTTL], so a spent marker outlives
+// its state on any bucket leader. FAILS CLOSED, unlike [Claims]: a caller
+// that cannot learn whether a state was spent refuses it.
+type SpendClaims interface {
+	// ClaimSpend records key and reports whether THIS caller was first; it
+	// lapses ttl after the store took it, on the spends bucket's clock. A ttl
+	// beyond [MaxSpendClaimTTL] wraps [ErrTTLTooLong]; an empty key is an
+	// error.
+	ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error)
+
+	// ReleaseSpend drops a spend claim this caller made and must not keep.
+	ReleaseSpend(ctx context.Context, key string) error
 }
 
 // Ledger is the fleet's record of work already done, behind the
@@ -1688,6 +1715,7 @@ type ActivationBodies interface {
 type Fleet interface {
 	Counter
 	Claims
+	SpendClaims
 	Ledger
 	SeenMarks
 	Budgets

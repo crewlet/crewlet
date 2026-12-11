@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -261,30 +263,32 @@ func TestAStateAnotherNodeMintedIsNeverRefusedEarly(t *testing.T) {
 
 // erringAt is a node's fleet time when the fleet's true time is *at: its
 // clock runs skew from the fleet's, and its measure errs by err within
-// [stateClockErr], the most a state's clock counts.
+// iam.WindowClockErr, the most a state's clock counts.
 func erringAt(at *time.Time, skew, err time.Duration) (func() time.Time, fleettime.Clock) {
 	now := func() time.Time { return at.Add(skew) }
 	return now, fleettime.New(now, func() (time.Duration, time.Duration, bool) {
-		return skew - err, stateClockErr, true
+		return skew - err, iam.WindowClockErr, true
 	})
 }
 
 // A SPENT STATE STAYS USED WHILE ANY NODE STILL OPENS IT. Spent at its mint on
 // a node whose measure errs ahead by the whole cap, so the state is stamped
-// late and its claim early, it is presented again on a node erring behind by
-// the whole cap just past [manifestTTL] on the claim's own measure: that node
-// still opens the state, so only the claim held for [stateClaimAge] answers
-// it used (ADR-0203).
+// late, it is presented again on a node erring behind by the whole cap, after
+// the spends bucket's clock jumped twice the assumed skew ahead across a
+// failover: that node still opens the state, so only the claim held for
+// [stateClaimAge] answers it used (ADR-0203, ADR-0208).
 //
-// Mutation: hold the claim for manifestTTL, and the replay is reopened.
+// Mutation: hold the claim for manifestTTL, or coord.MaxClaimTTL, and the
+// replay is reopened.
 func TestASpentStateStaysUsedWhileAnyNodeStillOpensIt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	cipher := ring(t, map[string][]byte{"k1": freshKey(t)}, "k1")
 	claims := coordmemory.NewFleet()
 	truth := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
-	aheadNow, aheadFleet := erringAt(&truth, 90*time.Second, stateClockErr)
-	behindNow, behindFleet := erringAt(&truth, -4*time.Minute, -stateClockErr)
+	claims.Clock = func() time.Time { return truth }
+	aheadNow, aheadFleet := erringAt(&truth, 90*time.Second, iam.WindowClockErr)
+	behindNow, behindFleet := erringAt(&truth, -4*time.Minute, -iam.WindowClockErr)
 	minter := newAppFlow(&Service{clock: aheadNow, fleet: aheadFleet}, cipher, claims)
 	replay := newAppFlow(&Service{clock: behindNow, fleet: behindFleet}, cipher, claims)
 
@@ -295,7 +299,8 @@ func TestASpentStateStaysUsedWhileAnyNodeStillOpensIt(t *testing.T) {
 	if used, err := minter.spend(ctx, state); err != nil || used {
 		t.Fatalf("the first spend answered used=%v, %v; want unused", used, err)
 	}
-	truth = truth.Add(manifestTTL + 2*stateClockErr + time.Second)
+	truth = truth.Add(manifestTTL + 4*iam.WindowClockErr - time.Second)
+	claims.JumpStoreClock(2 * objstore.AssumedClockSkew)
 	if _, err := replay.openState(state); err != nil {
 		t.Fatalf("the node erring behind refused the state (%v); the replay this "+
 			"holds off has to be one that still opens", err)
@@ -306,12 +311,13 @@ func TestASpentStateStaysUsedWhileAnyNodeStillOpensIt(t *testing.T) {
 	}
 	if !used {
 		t.Errorf("a state spent at its mint was reopened %v later on a node erring "+
-			"%v behind, while that node still opens it: a replay", manifestTTL+
-			2*stateClockErr+time.Second, stateClockErr)
+			"%v behind, the spends bucket's clock %v ahead, while that node still "+
+			"opens it: a replay", manifestTTL+4*iam.WindowClockErr-time.Second,
+			iam.WindowClockErr, 2*objstore.AssumedClockSkew)
 	}
 }
 
-// A STATE'S CLOCK COUNTS NO MEASURE ERRING PAST [stateClockErr]: the spent
+// A STATE'S CLOCK COUNTS NO MEASURE ERRING PAST iam.WindowClockErr: the spent
 // claim outlives the state only within that bound, so a node whose measure
 // errs by more stamps the state on its own clock, as an unmeasured node does.
 //
@@ -323,7 +329,7 @@ func TestAStatesClockCountsNoMeasureErringPastItsCap(t *testing.T) {
 	skew := 2 * time.Minute
 	now := func() time.Time { return truth.Add(skew) }
 	fleet := fleettime.New(now, func() (time.Duration, time.Duration, bool) {
-		return skew, stateClockErr + time.Second, true
+		return skew, iam.WindowClockErr + time.Second, true
 	})
 	flow := flowOn(cipher, now, fleet)
 	state, err := flow.mintState("sre-lead", began)
@@ -337,5 +343,16 @@ func TestAStatesClockCountsNoMeasureErringPastItsCap(t *testing.T) {
 	if own := fleettime.StoredDeadline(now().Add(manifestTTL)); !opened.ExpiresAt.Equal(own) {
 		t.Errorf("a state minted on a measure erring %v past the cap lapses at %v, "+
 			"want %v on the node's own clock", time.Second, opened.ExpiresAt.Shown(), own.Shown())
+	}
+}
+
+// A STATE'S SPENT CLAIM FITS THE SPENDS BUCKET: its age is the longest spend
+// claim it keeps, and a longer one is refused, so every callback would be
+// refused. Mutation: lower coord.MaxSpendClaimTTL below stateClaimAge.
+func TestAStatesSpentClaimFitsTheSpendsBucket(t *testing.T) {
+	t.Parallel()
+	if stateClaimAge > coord.MaxSpendClaimTTL {
+		t.Errorf("a state's spent claim is held %v, past the spends bucket's age "+
+			"coord.MaxSpendClaimTTL %v, which refuses it", stateClaimAge, coord.MaxSpendClaimTTL)
 	}
 }

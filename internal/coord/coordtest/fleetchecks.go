@@ -23,6 +23,10 @@ import (
 //     the other side (a lost race answered as an outage), visible only on a
 //     replicated substrate, so it must be carried to a cluster.
 
+// ClaimFunc is one of a fleet's claim verbs: [coord.Fleet]'s Claim or its
+// ClaimSpend.
+type ClaimFunc func(ctx context.Context, key string, ttl time.Duration) (bool, error)
+
 // CheckClaimLapsesAtItsOwnTTL verifies that a delivery claim lapses its own
 // TTL after the store took it, on the store's clock (ADR-0208), and that a
 // lapsed claim is taken over by exactly one caller.
@@ -35,7 +39,7 @@ import (
 // lapses on jumps alone, X early for a jump of X (ADR-0201's premise), and a
 // backend judging on its caller's clock cannot pass. A takeover claims for
 // the long TTL, which outlasts every later jump wherever it is stamped.
-func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, f coord.Fleet, jump func(time.Duration)) []error {
+func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, claim ClaimFunc, jump func(time.Duration)) []error {
 	const (
 		short = "gitlab|lapsing"
 		long  = "pickup|seat|alice"
@@ -44,15 +48,12 @@ func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, f coord.Fleet, jump func(t
 		inside = 10 * time.Second
 	)
 	shortTTL, longTTL := time.Minute, 3*time.Minute
-	claim := func(key string, ttl time.Duration) (bool, error) {
-		return f.Claim(ctx, key, ttl)
-	}
 	var errs []error
 	for _, first := range []struct {
 		key string
 		ttl time.Duration
 	}{{short, shortTTL}, {long, longTTL}} {
-		if failed := landed(claim(first.key, first.ttl)).as(
+		if failed := landed(claim(ctx, first.key, first.ttl)).as(
 			fmt.Sprintf("the first Claim of %q", first.key)); len(failed) > 0 {
 			return failed
 		}
@@ -60,7 +61,7 @@ func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, f coord.Fleet, jump func(t
 	// STILL HELD inside its own ttl, which is what stops this passing
 	// against a backend that claims nothing at all.
 	jump(shortTTL - inside)
-	if again, err := claim(short, shortTTL); err != nil {
+	if again, err := claim(ctx, short, shortTTL); err != nil {
 		errs = append(errs, fmt.Errorf("a claim of %q inside its ttl: %w", short, err))
 	} else if again {
 		errs = append(errs, fmt.Errorf("a second caller claimed %q %v before its "+
@@ -68,7 +69,7 @@ func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, f coord.Fleet, jump func(t
 	}
 	// LAPSED AT ITS OWN TTL, and taken over once.
 	jump(inside + time.Second)
-	switch took, err := claim(short, longTTL); {
+	switch took, err := claim(ctx, short, longTTL); {
 	case err != nil:
 		errs = append(errs, fmt.Errorf("a claim of %q past its ttl: %w", short, err))
 	case !took:
@@ -76,7 +77,7 @@ func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, f coord.Fleet, jump func(t
 			"ttl on the store's clock: a claim held for longer than it asked "+
 			"swallows the replay its ttl was sized to let through", short, shortTTL))
 	default:
-		if twice, err := claim(short, longTTL); err != nil {
+		if twice, err := claim(ctx, short, longTTL); err != nil {
 			errs = append(errs, fmt.Errorf("a second takeover of %q: %w", short, err))
 		} else if twice {
 			errs = append(errs, fmt.Errorf("a lapsed claim of %q was taken over by two "+
@@ -88,7 +89,7 @@ func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, f coord.Fleet, jump func(t
 	// asked for longer — until its own.
 	for _, by := range []time.Duration{0, longTTL - inside - (shortTTL + time.Second)} {
 		jump(by)
-		if again, err := claim(long, longTTL); err != nil {
+		if again, err := claim(ctx, long, longTTL); err != nil {
 			errs = append(errs, fmt.Errorf("a claim of %q inside its ttl: %w", long, err))
 		} else if again {
 			errs = append(errs, fmt.Errorf("%q, claimed for %v, was taken again inside "+
@@ -97,7 +98,7 @@ func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, f coord.Fleet, jump func(t
 		}
 	}
 	jump(inside + time.Second)
-	if took, err := claim(long, longTTL); err != nil {
+	if took, err := claim(ctx, long, longTTL); err != nil {
 		errs = append(errs, fmt.Errorf("a claim of %q past its ttl: %w", long, err))
 	} else if !took {
 		errs = append(errs, fmt.Errorf("%q was still claimed a second past its own %v ttl",

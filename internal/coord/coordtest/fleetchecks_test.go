@@ -96,7 +96,7 @@ func TestTheSuiteCatchesAClaimThatDoesNotLapseAtItsOwnTTL(t *testing.T) {
 
 	// THE CONTROL: the twin as it is.
 	twin := memory.NewFleet()
-	if errs := coordtest.CheckClaimLapsesAtItsOwnTTL(ctx, twin, twin.JumpStoreClock); len(errs) != 0 {
+	if errs := coordtest.CheckClaimLapsesAtItsOwnTTL(ctx, twin.Claim, twin.JumpStoreClock); len(errs) != 0 {
 		t.Fatalf("the check objected to a correct twin, so it is measuring itself: %v", errs)
 	}
 
@@ -114,7 +114,7 @@ func TestTheSuiteCatchesAClaimThatDoesNotLapseAtItsOwnTTL(t *testing.T) {
 	} {
 		lying := &oneHorizon{wholeFleet: memory.NewFleet(), horizon: c.horizon,
 			made: map[string]time.Duration{}}
-		errs := coordtest.CheckClaimLapsesAtItsOwnTTL(ctx, lying, lying.jump)
+		errs := coordtest.CheckClaimLapsesAtItsOwnTTL(ctx, lying.Claim, lying.jump)
 		if len(errs) == 0 {
 			t.Errorf("%s: the check passed a store that keeps every claim for %v "+
 				"whatever its ttl", c.name, c.horizon)
@@ -126,7 +126,7 @@ func TestTheSuiteCatchesAClaimThatDoesNotLapseAtItsOwnTTL(t *testing.T) {
 	}
 
 	puts := &everyTakeover{wholeFleet: memory.NewFleet(), until: map[string]time.Duration{}}
-	errs := coordtest.CheckClaimLapsesAtItsOwnTTL(ctx, puts, puts.jump)
+	errs := coordtest.CheckClaimLapsesAtItsOwnTTL(ctx, puts.Claim, puts.jump)
 	if !containing(errs, "taken over by two callers") {
 		t.Errorf("a store whose takeover every caller wins came back %v, want the "+
 			"double takeover named", errs)

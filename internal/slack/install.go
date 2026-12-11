@@ -10,8 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -33,17 +34,15 @@ import (
 // Slack and one click, with room for a person to read the approval page.
 const InstallTTL = 15 * time.Minute
 
-// claimAge is how long a link's nonce claims are held: the claims bucket's
-// whole age, so a spent nonce outlives every state still honoured past
-// [InstallTTL] by the two nodes' clock errors ([installClockErr]).
-const claimAge = coord.MaxClaimTTL
-
-// installClockErr is the most a measure may err by and still correct an
-// install's clock. A state is honoured until the minter's latest plus
-// [InstallTTL], and its spent claim, stamped and judged at the earliest,
-// until the spender's earliest plus [claimAge]; the claim outlives the state
-// while 2(w_mint + w_spend) stays within claimAge - InstallTTL (ADR-0203).
-const installClockErr = (claimAge - InstallTTL) / 4
+// claimAge is how long a link's nonce claims are held. A state is honoured
+// until the minter's latest plus [InstallTTL], read on each node's clock
+// corrected within iam.WindowClockErr, and the claims are judged on the spends
+// bucket's clock, which a failover may move twice objstore.AssumedClockSkew
+// ahead (ADR-0201, ADR-0209): so the issued claim outlives the state by
+// 2(w_mint + w_spend) and that jump, and every landing a node honours finds it.
+// The spent claim, taken later, lapses later: a replay finds the spend or, past
+// both, no issue. Held within coord.MaxSpendClaimTTL, by a test.
+const claimAge = InstallTTL + 4*iam.WindowClockErr + 2*objstore.AssumedClockSkew
 
 // installDomain separates install states from every other token the keyring
 // signs, so a per-run token never opens as an install state.
@@ -53,15 +52,15 @@ const installDomain = "slack-install"
 // nonce holds it, and it is not a separator the signer's grammar reserves.
 const stateSep = "~"
 
-// Claims records nonces, first claim wins. The fleet's coord.Claims
+// Claims records nonces, first claim wins. The fleet's coord.SpendClaims
 // satisfies it.
 //
 // A nonce is recorded when the link is minted and spent on completion, so a
 // link from a log or browser history cannot be presented twice on any node. A
 // registry that cannot answer refuses: this is an authorization check.
 type Claims interface {
-	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
-	Release(ctx context.Context, key string) error
+	ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error)
+	ReleaseSpend(ctx context.Context, key string) error
 }
 
 // InstallOptions build an [Installs].
@@ -112,7 +111,7 @@ func NewInstalls(opts InstallOptions) (*Installs, error) {
 	case opts.Clock.IsZero():
 		return nil, errors.New("slack: InstallOptions.Clock is unset; pass the engine's FleetTime()")
 	}
-	opts.Clock = opts.Clock.WithinAtMost(installClockErr)
+	opts.Clock = opts.Clock.WithinAtMost(iam.WindowClockErr)
 	if opts.Admin == nil {
 		opts.Admin = NewAdmin(nil)
 	}
@@ -192,7 +191,7 @@ func (i *Installs) Link(ctx context.Context, handle, appID string) (string, erro
 	// fleet never handed out is still refused at the landing. And after the
 	// state is minted, so a subject the signer refuses records no nonce: a
 	// state not recorded is one never handed out.
-	first, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), claimAge)
+	first, err := i.opts.Claims.ClaimSpend(ctx, issuedKey(nonce), claimAge)
 	if err != nil {
 		return "", registryDown("this engine could not record the install link", err)
 	}
@@ -260,19 +259,19 @@ func (i *Installs) open(state string) (handle, appID, nonce string, ok bool) {
 // minted, and must not have been spent. FAILS CLOSED on a registry that
 // cannot answer.
 func (i *Installs) spend(ctx context.Context, nonce string) error {
-	unissued, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), claimAge)
+	unissued, err := i.opts.Claims.ClaimSpend(ctx, issuedKey(nonce), claimAge)
 	if err != nil {
 		return registryDown(unusedUnconfirmed, err)
 	}
 	if unissued {
 		// THIS CLAIM JUST MADE THE RECORD, so the fleet never minted
 		// the link. It is released again so it stands for nothing.
-		if releaseErr := i.opts.Claims.Release(ctx, issuedKey(nonce)); releaseErr != nil {
+		if releaseErr := i.opts.Claims.ReleaseSpend(ctx, issuedKey(nonce)); releaseErr != nil {
 			return registryDown(unusedUnconfirmed, releaseErr)
 		}
 		return refusedLink
 	}
-	first, err := i.opts.Claims.Claim(ctx, spentKey(nonce), claimAge)
+	first, err := i.opts.Claims.ClaimSpend(ctx, spentKey(nonce), claimAge)
 	if err != nil {
 		return registryDown(unusedUnconfirmed, err)
 	}

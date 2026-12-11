@@ -24,8 +24,8 @@ import (
 // map would not:
 //
 //   - Expiry of a claim's TTL from its own stamp on the twin's clock, so a
-//     lapsed claim is gone unswept; refused beyond [coord.MaxClaimTTL] as the
-//     KV's bucket refuses it.
+//     lapsed claim is gone unswept; refused beyond [coord.MaxClaimTTL] (a
+//     spend claim [coord.MaxSpendClaimTTL]) as the KV's buckets refuse it.
 //   - A monotonic activation epoch surviving every write: it is a fencing
 //     token, and a restarted counter would reissue a number.
 //   - A rate window keyed by its start instant, so callers in one window share
@@ -43,6 +43,7 @@ type Fleet struct {
 
 	windows   map[windowKey]int
 	claims    map[string]claimEntry[coord.InClaims]
+	spends    map[string]claimEntry[coord.InSpends]
 	worked    map[string]workedEntry
 	applies   map[string]coord.NodeApply
 	budgets   map[string]coord.Tally
@@ -298,6 +299,7 @@ func NewFleet() *Fleet {
 	return &Fleet{
 		windows:           map[windowKey]int{},
 		claims:            map[string]claimEntry[coord.InClaims]{},
+		spends:            map[string]claimEntry[coord.InSpends]{},
 		worked:            map[string]workedEntry{},
 		applies:           map[string]coord.NodeApply{},
 		budgets:           map[string]coord.Tally{},
@@ -411,6 +413,32 @@ func (f *Fleet) Claim(_ context.Context, key string, ttl time.Duration) (bool, e
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return claimOn(f.claims, key, ttl, f.storedNow()), nil
+}
+
+// ClaimSpend records a setup state's key among the spend claims, as Claim
+// does among the claims, refused beyond [coord.MaxSpendClaimTTL].
+func (f *Fleet) ClaimSpend(_ context.Context, key string, ttl time.Duration) (bool, error) {
+	if key == "" {
+		return false, errors.New("coord/memory: a spend claim needs a key")
+	}
+	if ttl <= 0 {
+		return false, errors.New("coord/memory: a spend claim needs a positive ttl")
+	}
+	if ttl > coord.MaxSpendClaimTTL {
+		return false, fmt.Errorf("coord/memory: a %v spend claim exceeds coord.MaxSpendClaimTTL (%v): %w",
+			ttl, coord.MaxSpendClaimTTL, coord.ErrTTLTooLong)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return claimOn(f.spends, key, ttl, f.storedNow()), nil
+}
+
+// ReleaseSpend drops a spend claim.
+func (f *Fleet) ReleaseSpend(_ context.Context, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.spends, key)
+	return nil
 }
 
 // claimOn takes key in claims at the twin's instant now unless a claim there

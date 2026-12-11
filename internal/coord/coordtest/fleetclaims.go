@@ -231,7 +231,7 @@ var claimCases = []fleetCase{{
 	// judged on its caller's clock could not pass it.
 	name: "a claim lapses at its own ttl and can then be taken again once",
 	fn: func(h *fleetHarness) {
-		h.report(CheckClaimLapsesAtItsOwnTTL(h.ctx, h.f, h.jump))
+		h.report(CheckClaimLapsesAtItsOwnTTL(h.ctx, h.f.Claim, h.jump))
 	},
 }, {
 	// REFUSED, never clamped: a claim the store cannot keep for as long as
@@ -291,6 +291,63 @@ var claimCases = []fleetCase{{
 		}
 		if winners != 1 {
 			h.t.Fatalf("%d callers claimed one delivery, want exactly 1", winners)
+		}
+	},
+}}
+
+// ---- the spend claims ---------------------------------------------------- //
+
+var spendClaimCases = []fleetCase{{
+	// A SPEND CLAIM LAPSES AT ITS OWN TTL, on the spends bucket's clock, as a
+	// delivery claim does on the claims bucket's.
+	name: "a spend claim lapses at its own ttl and can then be taken again once",
+	fn: func(h *fleetHarness) {
+		h.report(CheckClaimLapsesAtItsOwnTTL(h.ctx, h.f.ClaimSpend, h.jump))
+	},
+}, {
+	// HELD FOR THE WHOLE LIFE A SETUP STATE'S RECORD NEEDS, and refused past
+	// it rather than clamped: a spent marker the store cannot keep for as
+	// long as asked lets a spent link open again.
+	name: "a spend claim as long as the spends bucket's age is held, a longer one refused",
+	fn: func(h *fleetHarness) {
+		if won, err := h.f.ClaimSpend(h.ctx, "slack-install|spent", coord.MaxSpendClaimTTL); err != nil || !won {
+			h.t.Fatalf("ClaimSpend(coord.MaxSpendClaimTTL) = (%v, %v), want a win", won, err)
+		}
+		h.jump(coord.MaxSpendClaimTTL - time.Minute)
+		if won, err := h.f.ClaimSpend(h.ctx, "slack-install|spent", coord.MaxSpendClaimTTL); err != nil || won {
+			h.t.Fatalf("a second ClaimSpend inside the spends bucket's age = (%v, %v), want it held", won, err)
+		}
+		won, err := h.f.ClaimSpend(h.ctx, "slack-install|forever", 1000*time.Hour)
+		if !errors.Is(err, coord.ErrTTLTooLong) || won {
+			h.t.Fatalf("ClaimSpend(1000h) = (%v, %v), want an error wrapping coord.ErrTTLTooLong", won, err)
+		}
+	},
+}, {
+	// APART FROM THE DELIVERY CLAIMS: one key in both is two records, so a
+	// webhook's dedupe never reads as a spent link, nor the reverse.
+	name: "a spend claim and a delivery claim of one key are apart",
+	fn: func(h *fleetHarness) {
+		if !h.claim("github-app-state:abc", time.Minute) {
+			h.t.Fatal("the delivery claim was refused")
+		}
+		if won, err := h.f.ClaimSpend(h.ctx, "github-app-state:abc", time.Minute); err != nil || !won {
+			h.t.Fatalf("ClaimSpend of a key only the claims hold = (%v, %v), want a win", won, err)
+		}
+	},
+}, {
+	name: "a released spend claim can be made again, and an unnamed one is an error",
+	fn: func(h *fleetHarness) {
+		if won, err := h.f.ClaimSpend(h.ctx, "slack-install|issued", time.Minute); err != nil || !won {
+			h.t.Fatalf("ClaimSpend = (%v, %v), want a win", won, err)
+		}
+		if err := h.f.ReleaseSpend(h.ctx, "slack-install|issued"); err != nil {
+			h.t.Fatalf("ReleaseSpend: %v", err)
+		}
+		if won, err := h.f.ClaimSpend(h.ctx, "slack-install|issued", time.Minute); err != nil || !won {
+			h.t.Fatalf("ClaimSpend after ReleaseSpend = (%v, %v), want a win", won, err)
+		}
+		if won, err := h.f.ClaimSpend(h.ctx, "", time.Minute); err == nil {
+			h.t.Fatalf("ClaimSpend of no key answered %v with no error", won)
 		}
 	},
 }}

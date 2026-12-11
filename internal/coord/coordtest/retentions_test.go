@@ -6,6 +6,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -57,7 +59,7 @@ func TestTheRetentionsOutlastWhatTheyCover(t *testing.T) {
 	// code is gone. Below is a person at a browser: a window closing during a
 	// round trip to GitHub and two clicks refuses the operator.
 	//
-	// Checked here, beside the claims bucket's age the spent state's record
+	// Checked here, beside the spends bucket's age the spent state's record
 	// is held for. setupapi's manifestTTL IS this constant.
 	if coord.SetupOnceRetention >= time.Hour {
 		t.Errorf("coord.SetupOnceRetention %v outlives GitHub's one-hour one-time code, so "+
@@ -70,14 +72,15 @@ func TestTheRetentionsOutlastWhatTheyCover(t *testing.T) {
 			"browser round trip to the vendor and two clicks — so the operator who "+
 			"did exactly what was asked is refused", coord.SetupOnceRetention)
 	}
-	// And the spent state's claim, held for [coord.MaxClaimTTL], must
-	// outlive the state: the room between the two is the clock error a
-	// state is minted and judged within, and with none a state stamped on a
-	// node erring ahead opens after its record lapsed, a replay.
-	if coord.SetupOnceRetention >= coord.MaxClaimTTL {
-		t.Errorf("coord.SetupOnceRetention %v leaves no room under the claims bucket's "+
-			"age (coord.MaxClaimTTL %v), so a spent setup state can open again after "+
-			"its record lapses", coord.SetupOnceRetention, coord.MaxClaimTTL)
+	// And the spends bucket keeps a spent state's claim past every instant
+	// a node still opens the state: its life, two clock errors at each end,
+	// and the jump the bucket's own clock may take across a failover
+	// (ADR-0201, ADR-0208). Shorter, a replay opens after its record lapsed.
+	if outlives := coord.SetupOnceRetention + 4*iam.WindowClockErr +
+		2*objstore.AssumedClockSkew; coord.MaxSpendClaimTTL < outlives {
+		t.Errorf("coord.MaxSpendClaimTTL %v is shorter than a setup state's life and "+
+			"its clocks' room (%v), so a spent state can open again after its record "+
+			"lapses", coord.MaxSpendClaimTTL, outlives)
 	}
 
 	// A rebase is inherited while it lies within the state log's mint
