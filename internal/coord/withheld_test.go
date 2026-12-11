@@ -34,17 +34,19 @@ func TestALimitsRecordRefusesAPlanPageNoMemberCouldBeSentTo(t *testing.T) {
 	}
 }
 
-// A WITHHELD FEATURE IS ONE THIS ENGINE NAMES, ONCE: a name it cannot enforce
-// would read as withheld and refuse nothing.
+// A WITHHELD FEATURE IS ONE THIS ENGINE NAMES, ONCE, IN THE ORDER OF THE
+// FEATURES: a name it cannot enforce would read as withheld and refuse
+// nothing, and every reader answers the record in that order.
 //
-// Mutation: drop the duplicate check, and a feature named twice is stored.
+// Mutation: drop the duplicate or the order check, and its case is stored.
 func TestALimitsRecordWithholdsOnlyFeaturesItNamesOnce(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
 	if err := (coord.OperatorLimits{SetAt: at, Withheld: coord.Features}).Validate(); err != nil {
 		t.Fatalf("every feature withheld = %v, want it held", err)
 	}
-	for _, bad := range [][]coord.Feature{{"sso"}, {coord.FeatureAuditLog, coord.FeatureAuditLog}, {""}} {
+	for _, bad := range [][]coord.Feature{{"sso"}, {coord.FeatureAuditLog, coord.FeatureAuditLog}, {""},
+		{coord.FeatureAuditExport, coord.FeatureApprovals}} {
 		if err := (coord.OperatorLimits{SetAt: at, Withheld: bad}).Validate(); !errors.Is(err,
 			coord.ErrInvalidOperatorLimits) {
 			t.Errorf("withheld %q = %v, want it refused", bad, err)

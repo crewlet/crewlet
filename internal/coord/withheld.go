@@ -49,8 +49,8 @@ func (f Feature) Valid() bool { return slices.Contains(Features, f) }
 // leaves room for a long host and a query and keeps the record a small value.
 const MaxPlanPageBytes = 1 << 10
 
-// validateWithheld refuses a feature this engine cannot name, or one named
-// twice.
+// validateWithheld refuses a feature this engine cannot name, one named twice,
+// or features out of the order of [Features], which every reader answers.
 func validateWithheld(withheld []Feature) error {
 	for i, f := range withheld {
 		if !f.Valid() {
@@ -58,6 +58,9 @@ func validateWithheld(withheld []Feature) error {
 		}
 		if slices.Contains(withheld[:i], f) {
 			return fmt.Errorf("%q is named twice", f)
+		}
+		if i > 0 && slices.Index(Features, f) < slices.Index(Features, withheld[i-1]) {
+			return fmt.Errorf("%q comes before %q in the order of the features", f, withheld[i-1])
 		}
 	}
 	return nil
