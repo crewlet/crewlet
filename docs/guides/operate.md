@@ -38,7 +38,7 @@ The routes are versioned by path, `/operate/v1/...`. An engine serves its curren
   "features": ["operate.health", "operate.revision", "operate.fleet", "operate.integrations",
                "operate.usage", "operate.members", "operate.schedule", "operate.backup",
                "operate.drain", "operate.stop_boxes", "operate.limits", "operate.usage_totals",
-               "operate.storage_limit", "operate.notices", "operate.gauges"]
+               "operate.storage_limit", "operate.notices", "operate.gauges", "operate.hold"]
 }
 ```
 
@@ -61,8 +61,8 @@ Every route below needs the grant. What it reads is how the company runs; what i
 | `GET /operate/v1/schedule` | `next_fire_at`: the soonest any schedule fires next, absent when none will. |
 | `POST /operate/v1/backup` | A backup, as [`POST /backup`](../reference/api-endpoints.md#post-backup) takes one, into a new directory under `operate.backup_dir` named for its UTC start (`20261201T083000.000000000Z`). The caller names no path. With `operate.backup_limit` such directories already there, it is refused `409 backup_limit` and writes nothing: move one away or remove it first. A `backup_dir` that cannot take a backup is `500 backup_failed` with a fixed hint, its path in this node's log alone. Otherwise it answers and refuses as `POST /backup` does, and is recorded in the same audit with the caller's address. |
 | `POST /operate/v1/drain` | `202 {"draining": true}` at once, and the node begins the drain SIGTERM begins: it takes no new work, lets running turns finish and hands its seats back, while it keeps serving. One way: only a restart ends it. `/ready` and the health read say how far it has got. Asked again, it answers the same. |
-| `GET /operate/v1/limits` | The company's [limits](#limits): `max_people`, `max_agent_seats`, `max_storage_bytes` (each `null` where none is set), `storage_counts_backups`, `notices` (every [notice](#notices) the record holds, ended ones included), `version` (0 before any is set) and `set_at`; and `storage`, the last count of what the company stores (`bytes`, `backup_bytes`, `counted_at`), absent before the first count or where it cannot be read. |
-| `PUT /operate/v1/limits` | Replaces the limits: `{"max_people": n or null, "max_agent_seats": n or null, "max_storage_bytes": n or null, "storage_counts_backups": true or false, "notices": [...], "version": v}`, at the `version` last read. `max_storage_bytes` and `storage_counts_backups` left out keep what the record holds, so a caller written before them never lifts the storage limit; `notices` left out keeps the notices the record holds, and `[]` or `null` clears them; `storage` is never written. A write that read an older version is `409 stale_version` naming the one that holds; a `max_people` below 1, a people or seat limit past 1,000,000, a `max_storage_bytes` below 0 or past 2^50 (a pebibyte), or a notice no member could be shown is `400 invalid`. Answers the limits as stored, and is recorded on the runtime audit as `set_limits`, each notice by its `id`. |
+| `GET /operate/v1/limits` | The company's [limits](#limits): `max_people`, `max_agent_seats`, `max_storage_bytes` (each `null` where none is set), `storage_counts_backups`, `notices` (every [notice](#notices) the record holds, ended ones included), `hold` (the company's [hold](#holding-the-company), `null` where none is set), `version` (0 before any is set) and `set_at`; and `storage`, the last count of what the company stores (`bytes`, `backup_bytes`, `counted_at`), absent before the first count or where it cannot be read. |
+| `PUT /operate/v1/limits` | Replaces the limits: `{"max_people": n or null, "max_agent_seats": n or null, "max_storage_bytes": n or null, "storage_counts_backups": true or false, "notices": [...], "hold": {"reason": "..."} or null, "version": v}`, at the `version` last read. `max_storage_bytes` and `storage_counts_backups` left out keep what the record holds, so a caller written before them never lifts the storage limit; `notices` left out keeps the notices the record holds, and `[]` or `null` clears them; `hold` left out keeps the hold, and `null` lifts it; `storage` is never written. A write that read an older version is `409 stale_version` naming the one that holds; a `max_people` below 1, a people or seat limit past 1,000,000, a `max_storage_bytes` below 0 or past 2^50 (a pebibyte), a notice no member could be shown, or a hold whose `reason` is not a notice kind, is `400 invalid`. Answers the limits as stored, and is recorded on the runtime audit as `set_limits`, each notice by its `id`. |
 | `POST /operate/v1/stop-boxes` | Ends every running executor box of the seats this node holds: `seats`, the seats stopped, and `failed`, those it could not stop yet (ask again). It pauses no seat, so a seat's next turn may start a box again; after a drain, none does. A seat held by another node is that node's to stop. |
 
 A write is recorded as `operate`, of kind `operator`: a name no login can take, so nothing a person, token or service account did is ever filed under it. A drain, a stop of every box and a limits write each leave an `operator_acted` record on the runtime audit (transport `operate`, the caller's `remote` address, and for a stop the `count` of seats), and a backup its `backup_requested` record.
@@ -160,6 +160,26 @@ The limits record also carries what whatever runs the engine tells the company's
 - At most 6 notices at once.
 
 Every member sees each open notice as a banner across the dashboard, the most severe first, and reads them at [`GET /operator-notices`](../reference/api-endpoints.md). Nobody in the company can dismiss or answer one: it ends when its `ends_at` passes or a write removes it. These are not the [advisor's notices](../reference/api-endpoints.md), which the engine raises for administrators off a condition it detects ([ADR-0198](../../adr/0198-a-deployments-notice-to-the-members-is-written-on-the-limits-record.md)).
+
+### Holding the company
+
+The limits record also carries the company's **hold**: whatever runs the engine stops new work across the company, and lets the work already running finish (a declined card, a spending limit reached, maintenance). `operate.hold` in the capabilities document says this engine takes it.
+
+```json
+{"hold": {"reason": "billing"}, "version": 7}
+```
+
+- **`reason`**: `maintenance`, `limit`, `billing` or `general`, the notice kinds. The engine names it in its refusals; what the members read is a [notice](#notices) written beside the hold, in the same write.
+- **`since`**: when the company was first held, answered by `GET` and kept by every write that keeps the hold, whatever its reason becomes. A write never names it.
+
+While the company is held, every node:
+
+- **starts no new turn on any seat.** A seat's mail waits on its inbox, in order, and is delivered once the hold is lifted, as a [paused seat's](../concepts/agent-runtime.md#pausing-a-seat) is. A turn already running finishes, with its executor's box, and an executor that finishes in its box is collected and reviewed as usual. So does a run parked on `wait_for_run` or on its own calls: the engine's answer carries it on, as behind a person's pause, since it is running work.
+- **resumes no turn waiting on a person's answer.** The answer is recorded and the turn resumes once the hold is lifted.
+- **sends no scheduled run.** A fire that comes due is recorded `skipped_held`, so the lift does not replay a run for every day held, and it never counts as a paused seat's skip. A person asking to run a schedule now is answered `held` for every seat it wakes.
+- **answers no new Dashboard Assistant question,** nor the command palette's answer from the company's knowledge: a person is refused `409 company_held`, naming the hold's `reason`, before any model call. A decision on an assistant turn parked on an approval is recorded, and the turn resumes once the hold is lifted, on the node that took the decision, if that comes before its proposals expire (15 minutes after each was made); past that, or if that node stops, it ends expired. Every node keeps such a turn open for 30 seconds after it sees the lift, so a node that hears the lift first does not end a turn the deciding node is about to resume. Over `/operator/act`, the palette's answer and a schedule run now refused on the hold answer `409 company_held`, never `conflict`.
+
+Lifting the hold (`"hold": null`) resumes admission on every node at once. A node that has not yet read the record waits on it, as it waits to read which seats are paused, and never runs past it: an assistant question asked meanwhile is answered `503 unavailable` with a `Retry-After`. [ADR-0205](../../adr/0205-the-company-hold-is-written-on-the-limits-record-and-every-node-starts-no-new-turn.md) holds the decision.
 
 Where the limits do not reach:
 

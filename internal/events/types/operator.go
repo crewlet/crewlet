@@ -130,6 +130,8 @@ type OperatorLimitsSet struct {
 	StorageCountsBackups bool   `json:"storage_counts_backups"`
 	// Notices is the id of each notice the record held.
 	Notices []string `json:"notices,omitempty"`
+	// Hold is the reason of the company's hold, empty where none was set.
+	Hold string `json:"hold,omitempty"`
 }
 
 // AssistantRef is what a write the Dashboard Assistant carried out was carried

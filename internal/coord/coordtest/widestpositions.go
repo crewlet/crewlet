@@ -499,7 +499,9 @@ func WidestPositionsRecords() []PositionsWidest {
 		notices[i] = widestNotice(i)
 	}
 	limits := coord.OperatorLimits{MaxPeople: &widestLimit, MaxAgentSeats: &widestLimit,
-		MaxStorageBytes: &widestStorage, StorageCountsBackups: true, SetAt: widestAt, Notices: notices}
+		MaxStorageBytes: &widestStorage, StorageCountsBackups: true, SetAt: widestAt, Notices: notices,
+		// THE LONGEST REASON a hold takes.
+		Hold: &coord.OperatorHold{Reason: coord.NoticeMaintenance, Since: widestAt}}
 	add(PositionsWidest{Class: coord.OperatorLimitsClass, Key: coord.OperatorLimitsKey(),
 		Bound: coord.SmallValueBytes, Record: limits,
 		Write: func(ctx context.Context, f coord.Fleet) error {

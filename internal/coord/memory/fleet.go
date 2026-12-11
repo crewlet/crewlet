@@ -206,6 +206,8 @@ type Fleet struct {
 
 	// operatorLimits is the company's operator limits, nil until written.
 	operatorLimits *coord.OperatorLimits
+	// limitWatchers are the open watches of the limits record.
+	limitWatchers map[*watcher[coord.OperatorLimitsUpdate]]struct{}
 
 	// usageTotals is the usage totals series by entry, each absent until
 	// minted.

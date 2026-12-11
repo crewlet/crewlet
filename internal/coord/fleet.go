@@ -1733,6 +1733,7 @@ type Fleet interface {
 	OAuthSignIns
 	GoogleIdentities
 	OperatorLimitsRecords
+	OperatorLimitsWatch
 	StorageCounts
 	UsageTotalsRecords
 	MCPAccepted

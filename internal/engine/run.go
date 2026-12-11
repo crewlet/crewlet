@@ -385,6 +385,10 @@ type Engine struct {
 	// the inbox holds taken for them. See seatpause.go.
 	pauses seatPauses
 
+	// hold is this node's watched copy of the company's hold, and the inbox
+	// holds taken for it. See companyhold.go.
+	hold companyHold
+
 	// runners is this node's executor-cell readiness and its loop
 	// ([runnerProbe]), published on the node's status record.
 	runners runnerProbe
@@ -2419,7 +2423,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// ([Engine.Start] runs it), so the first mail this node is handed meets a
 	// node that knows. Bounded: past its budget the watch keeps trying and the
 	// screening defers until it answers.
-	e.startSeatPauses(ctx)
+	// And whether the company is on hold, within the same one wait.
+	budget, endBudget := primeBudget()
+	holdRead := e.startCompanyHold(ctx)
+	e.startSeatPauses(ctx, budget)
+	e.awaitCompanyHold(ctx, holdRead, budget)
+	endBudget()
 	// Where this node can start a box, probed now and kept: what its status
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
@@ -3187,6 +3196,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// And the pause watch, for the same reason: a resume landing on a
 	// client that is closing would lift a hold on nothing.
 	e.stopSeatPauses()
+	e.stopCompanyHold()
 	// The code-retention duty, whose every pass publishes purge steps and
 	// re-declarations on the code log: a pass running past the withdrawal below
 	// would append to a log a capacity coordinator may be sealing. Before
@@ -3476,6 +3486,7 @@ func (e *Engine) conditionsFor(executorRows func(string) (bool, bool)) func(stri
 			heldBySandbox, sandboxAwaitsAnswer = executorRows(handle)
 		}
 		paused, known := e.pauseOfHandle(handle)
+		hold, holdKnown := e.companyHeld()
 		return inbox.Conditions{
 			// Freshness, not membership: a renew at t proves exclusivity through
 			// t+ttl, and a membership snapshot can be a full TTL stale, the window
@@ -3493,7 +3504,10 @@ func (e *Engine) conditionsFor(executorRows func(string) (bool, bool)) func(stri
 			// A person's pause, off this node's watched copy, and whether that copy
 			// has been read at all, which differs from "not paused" (seatpause.go).
 			Paused:       paused,
-			PauseUnknown: !known,
+			PauseUnknown: !known || !holdKnown,
+			// The company's hold, off this node's watched copy of the limits
+			// record (companyhold.go).
+			Held: hold != nil,
 		}
 	}
 }

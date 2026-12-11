@@ -140,6 +140,8 @@ export const ACT_ERRORS = {
   not_running: "It is not running any more.",
   budget_exhausted:
     "The token budget for this window is spent. Raise it, or wait for the window to reset.",
+  company_held:
+    "This company is on hold, so nothing new was started. It starts again once the hold is lifted.",
   store_full:
     "The company’s file store is full, so nothing was saved. Ask an operator to make room; trying again won’t help until then.",
   unavailable: "This node could not make the change just now. Try again in a moment.",
