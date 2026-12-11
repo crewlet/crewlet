@@ -3,13 +3,11 @@ package artifactsapi
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -66,7 +64,7 @@ type Detail struct {
 // detail is the reader's view of the artifact a admitted.
 func (g Gate) detail(ctx context.Context, a Admission) (Detail, error) {
 	d := authz.Decide(ctx, a.Principal, authz.ActionArtifactPublish, g.object(a.Head), g.Chart,
-		fleettime.New(func() time.Time { return g.decidedAt(ctx) }, nil))
+		g.decidedAt(ctx))
 	if d.Unknown() {
 		return Detail{}, d.Err
 	}
@@ -214,7 +212,7 @@ func (s folderShowing) decide(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	visible, err := authz.Visible(ctx, s.p, artifactsdomain.FolderObject(f, s.g.settings().AgentsManageOthers),
-		s.g.Chart, fleettime.New(func() time.Time { return s.g.now() }, nil))
+		s.g.Chart, s.g.Clock)
 	if err != nil || !visible {
 		return "", err
 	}

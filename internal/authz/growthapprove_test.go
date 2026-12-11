@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -21,7 +20,7 @@ func TestAGrowthActIsAnsweredByAnAdministratorInPerson(t *testing.T) {
 	t.Parallel()
 	admin := iam.GrantAdmin
 	stale := person("founder", admin)
-	stale.ReauthAt = decidedAt.Add(-time.Hour)
+	stale.ReauthAt = decidedOn.LapseIn(-time.Hour)
 	object := authz.Object{Kind: authz.KindPerson, ID: "agent-1", Owner: "sre", Named: []string{"marketer"}}
 	for _, a := range []authz.Action{authz.ActionGrowthSpendApprove, authz.ActionGrowthPublicApprove,
 		authz.ActionGrowthAdminApprove} {
@@ -37,7 +36,7 @@ func TestAGrowthActIsAnsweredByAnAdministratorInPerson(t *testing.T) {
 			{"a machine token holding admin", machine("pipeline", admin), false},
 			{"an agent seat", seat("sre", admin), false},
 		} {
-			got := authz.Decide(t.Context(), c.p, a, object, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+			got := authz.Decide(t.Context(), c.p, a, object, nimbus(), decidedOn)
 			if got.Allowed != c.allowed {
 				t.Errorf("%s by %s: allowed %v (%s), want %v", a, c.name, got.Allowed, got.Reason, c.allowed)
 			}

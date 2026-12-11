@@ -175,16 +175,21 @@ func administrator() iam.Principal {
 // it asks them to prove it again.
 func staleAdministrator() iam.Principal {
 	p := administrator()
-	p.ReauthAt = time.Now().Add(-time.Hour)
+	p.ReauthAt = reauthIn(-time.Hour)
 	return p
 }
 
 // proved gives p a proof of identity a minute old, the way the guard composes
 // a signed-in person's deadlines from their session.
 func proved(p iam.Principal) iam.Principal {
-	at := time.Now().Add(-time.Minute)
-	p.ReauthAt = at.Add(time.Hour)
+	p.ReauthAt = reauthIn(time.Hour - time.Minute)
 	return p
+}
+
+// reauthIn is a step-up ceiling d after the rig's fleet clock reads, the clock
+// every route of the rig decides on.
+func reauthIn(d time.Duration) fleettime.Lapse {
+	return fleettime.New(func() time.Time { return at }, nil).LapseIn(d)
 }
 
 // ordinary is somebody who signed in holding EVERY APP and not admin — the
@@ -1997,7 +2002,7 @@ func TestEveryRouteMountsWithAVerbTheTableKnows(t *testing.T) {
 	// AND THE CONTROL: a verb the table has no rule for is refused.
 	router := authz.NewRouter(http.NewServeMux(), func(*http.Request, authz.Policy) authz.Decision {
 		return authz.Decision{Allowed: true}
-	})
+	}, fleettime.New(nil, nil))
 	if err := router.Handle("GET /iam/nothing",
 		authz.Policy{Action: authz.Action("iam.nothing")},
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})); err == nil {

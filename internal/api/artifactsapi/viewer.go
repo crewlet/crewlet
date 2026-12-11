@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -152,10 +151,10 @@ func chartActor(p iam.Principal) string {
 func (g Gate) Visible(ctx context.Context, p iam.Principal, items []artifactsdomain.ListItem) (
 	[]artifactsdomain.ListItem, error) {
 
-	now := g.decidedAt(ctx)
+	at := g.decidedAt(ctx)
 	out := make([]artifactsdomain.ListItem, 0, len(items))
 	for _, item := range items {
-		shown, err := authz.Visible(ctx, p, g.object(item.Head), g.Chart, fleettime.New(func() time.Time { return now }, nil))
+		shown, err := authz.Visible(ctx, p, g.object(item.Head), g.Chart, at)
 		if err != nil {
 			return nil, err
 		}
@@ -206,7 +205,7 @@ func (g Gate) List(ctx context.Context, reads Lister, p iam.Principal, q artifac
 func (g Gate) shownRole(ctx context.Context, p iam.Principal, head artifactsdomain.Head) (
 	artifacts.Role, error) {
 
-	d := authz.Decide(ctx, p, authz.ActionArtifactRead, g.object(head), g.Chart, fleettime.New(func() time.Time { return g.decidedAt(ctx) }, nil))
+	d := authz.Decide(ctx, p, authz.ActionArtifactRead, g.object(head), g.Chart, g.decidedAt(ctx))
 	if d.Unknown() {
 		return "", d.Err
 	}

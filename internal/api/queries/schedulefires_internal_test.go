@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -105,7 +106,7 @@ func TestTheAdvisorReadsTheWeeksFiresAndWhatTheirTurnsWrote(t *testing.T) {
 	}
 	var reads int
 	var askedWork, askedPages, askedCode []string
-	s := Sources{
+	s := Sources{FleetTime: fleettime.New(nil, nil),
 		Company: func() (*config.Company, *org.Organization) { return cfg, roster },
 		Usage: firesUsage{reads: &reads, pages: [][]usage.ScheduleRun{
 			{fire("role", sre.String(), "t-new", 10*time.Minute), fire("role", sre.String(), "t-1", time.Hour),
@@ -167,7 +168,7 @@ func TestASchedulesSkippedRunsAreReadByWhy(t *testing.T) {
 	run := func(scope, id, name string, at time.Duration) usage.ScheduleRun {
 		return usage.ScheduleRun{ScopeType: scope, ScopeID: id, Name: name, FiredAt: now.Add(-at)}
 	}
-	s := Sources{Usage: skipsUsage{runs: map[string][]usage.ScheduleRun{
+	s := Sources{FleetTime: fleettime.New(nil, nil), Usage: skipsUsage{runs: map[string][]usage.ScheduleRun{
 		"skipped_paused":  {run("unit", "eng", "standup", time.Hour), run("role", "gone-seat", "poll", 2*time.Hour)},
 		"skipped_catchup": {run("unit", "eng", "standup", 3*time.Hour), run("unit", "eng", "standup", 9*24*time.Hour)},
 	}}}
@@ -179,7 +180,7 @@ func TestASchedulesSkippedRunsAreReadByWhy(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("skips %+v, want the unit's paused and missed runs in the week", got)
 	}
-	if _, err := (Sources{}).scheduleSkips(t.Context(), now); err == nil {
+	if _, err := (Sources{FleetTime: fleettime.New(nil, nil)}).scheduleSkips(t.Context(), now); err == nil {
 		t.Error("a node with no usage half read the skipped runs")
 	}
 }

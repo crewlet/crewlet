@@ -238,7 +238,7 @@ func atlasWritesOver(t *testing.T, ledger *atlasLedger, now func() time.Time, ho
 	deps.Actor = builtin.PrincipalActor
 	out := map[string]tools.SeatCallable{}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
-		Code: deps, Authorize: builtin.Decide(chartLeads),
+		Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 		Atlas: builtin.AtlasDeps{Settings: atlasSettingsWithServer, Records: records},
 		AtlasWrite: builtin.AtlasWriteDeps{Log: ledger, Actor: builtin.PrincipalActor,
 			Org: func() *org.Organization { return chart }, Now: now},
@@ -257,7 +257,7 @@ func atlasWritesOver(t *testing.T, ledger *atlasLedger, now func() time.Time, ho
 // purge asks.
 func atlasAdmin() iam.Principal {
 	p := founderPrincipal(iam.GrantAdmin)
-	p.ReauthAt = time.Now().Add(time.Hour)
+	p.ReauthAt = fleettime.New(nil, nil).LapseIn(time.Hour)
 	return p
 }
 

@@ -98,7 +98,7 @@ func (c *cookieArm) personIssued(t *testing.T, grants []iam.Grant,
 	cookie := c.mintAt(t, issued)
 	c.rows[cookie.person] = session.Identity{
 		Applied: cookieApplied, Generation: 1,
-		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: provedAt},
+		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: fleettime.New(func() time.Time { return provedAt }, nil).Proved()},
 		Person: session.PersonRow{Found: true, Epoch: 1, Stage: iam.StageActive,
 			Login: "jane.doe", Grants: grants},
 	}

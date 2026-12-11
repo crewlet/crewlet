@@ -4,7 +4,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -45,7 +44,7 @@ func TestAChartAuthorityWithNoCompanyIsUnknownRatherThanFalse(t *testing.T) {
 	// label is open to every seat); only the lead-only facets ask a relation.
 	d := authz.Decide(t.Context(), leadPrincipal("cto"), authz.ActionProjectPolicy,
 		authz.Object{Kind: authz.KindProject, Container: "PLATFORM"}, chart,
-		fleettime.New(func() time.Time { return time.Now() }, nil))
+		fleettime.New(nil, nil))
 	if !d.Unknown() {
 		t.Errorf("a node with no company decided %v (%q) rather than "+
 			"reporting that it cannot tell", d.Allowed, d.Reason)

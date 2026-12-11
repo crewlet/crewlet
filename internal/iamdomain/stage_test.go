@@ -203,7 +203,7 @@ func TestASuspensionEndsTheSessionsItCutsOff(t *testing.T) {
 		_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person,
 			AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
-			ProvedAt:          time.Now().UTC(), OpID: "session:" + lineage,
+			ProvedAt:          fleettime.New(nil, nil).Proved(), OpID: "session:" + lineage,
 		})
 		return err
 	}); err != nil {

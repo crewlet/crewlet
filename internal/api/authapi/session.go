@@ -167,7 +167,7 @@ func (s *Service) Session(w http.ResponseWriter, r *http.Request) {
 		Grants:    principal.Grants,
 		ExpiresAt: expires.Shown(),
 		Lineage:   lineage,
-		ReauthAt:  principal.ReauthAt,
+		ReauthAt:  principal.ReauthAt.Shown(),
 		StepUpDue: s.stepUpDue(principal),
 		Status:    status,
 	})
@@ -205,14 +205,15 @@ func (s *Service) ownName(ctx context.Context, p iam.Principal) string {
 // stepUpDue reports whether this caller's proof of identity is old enough that
 // the next step-up gesture will ask them to confirm it.
 //
-// THE PRINCIPAL'S OWN DEADLINE, never a second number: [iam.Principal.ReauthAt]
+// THE PRINCIPAL'S OWN CEILING, never a second number: [iam.Principal.ReauthAt]
 // is the instant the proof stops counting, composed by the guard from the
-// proof's time and this node's `step_up` window, so a client is warned at the
-// threshold that refuses. It is a deadline, not the instant of proof: do not
-// subtract the window again. A zero deadline is stale, the honest reading of a
-// session opened by a route that proves nothing (the Tier A token exchange).
+// proof and this node's `step_up` window, and judged on the fleet's time as
+// the authority table judges it, so a client is warned at the threshold that
+// refuses. It is a ceiling, not the instant of proof: do not subtract the
+// window again. A zero ceiling is stale, the honest reading of a session
+// opened by a route that proves nothing (the Tier A token exchange).
 func (s *Service) stepUpDue(p iam.Principal) bool {
-	return !p.Fresh(s.now())
+	return !p.Fresh(s.signer.Clock())
 }
 
 // Logout ends THIS session. THE COOKIE IS CLEARED WHATEVER THE WRITE DID: a 503
@@ -494,7 +495,7 @@ func (s *Service) LogoutOne(w http.ResponseWriter, r *http.Request) {
 	}
 	d := authz.Decide(r.Context(), principal, authz.ActionSessionEnd,
 		authz.Object{Kind: authz.KindPerson, Owner: about, ID: about},
-		authz.NoChart{}, fleettime.New(func() time.Time { return s.now() }, nil))
+		authz.NoChart{}, s.signer.Clock())
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, authz.Policy{Action: authz.ActionSessionEnd}, d)
 		return

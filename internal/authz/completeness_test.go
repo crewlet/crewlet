@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
@@ -75,7 +74,7 @@ func TestEveryDeclaredClassHasAVerb(t *testing.T) {
 func TestEveryMountedPatternHasAPolicy(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
-	router := authz.NewRouter(mux, allow)
+	router := authz.NewRouter(mux, allow, fleettime.New(nil, nil))
 	for _, pattern := range []string{
 		"GET /worklet/items", "PATCH /worklet/items/{key}", "GET /config",
 	} {
@@ -108,7 +107,7 @@ func TestEveryMountedPatternHasAPolicy(t *testing.T) {
 // has been served.
 func TestARouteWithNoPolicyIsRefusedAtTheMount(t *testing.T) {
 	t.Parallel()
-	router := authz.NewRouter(http.NewServeMux(), allow)
+	router := authz.NewRouter(http.NewServeMux(), allow, fleettime.New(nil, nil))
 	for _, c := range []struct {
 		name    string
 		pattern string
@@ -142,7 +141,7 @@ func TestARouteWithNoPolicyIsRefusedAtTheMount(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			err := authz.NewRouter(http.NewServeMux(), allow).
+			err := authz.NewRouter(http.NewServeMux(), allow, fleettime.New(nil, nil)).
 				Handle(c.pattern, c.policy, ok200())
 			if err == nil {
 				t.Fatalf("%q mounted with %+v", c.pattern, c.policy)
@@ -178,7 +177,7 @@ func TestEveryGrantIsAskedForBySomeVerb(t *testing.T) {
 	for _, a := range authz.Actions() {
 		for _, g := range iam.AllGrants {
 			d := authz.Decide(t.Context(), grantedOnly(g), a,
-				authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, fleettime.New(func() time.Time { return decidedAt }, nil))
+				authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, decidedOn)
 			if d.Allowed && d.Reason == authz.ReasonGrant {
 				asked[g] = true
 			}
@@ -191,7 +190,7 @@ func TestEveryGrantIsAskedForBySomeVerb(t *testing.T) {
 		for _, a := range authz.Actions() {
 			for _, g := range iam.AllGrants {
 				d := authz.Decide(t.Context(), grantedOnly(g), a,
-					authz.Object{Kind: kind}, authz.NoChart{}, fleettime.New(func() time.Time { return decidedAt }, nil))
+					authz.Object{Kind: kind}, authz.NoChart{}, decidedOn)
 				if d.Allowed && d.Reason == authz.ReasonGrant {
 					asked[g] = true
 				}
@@ -221,7 +220,7 @@ func TestEveryGrantIsAskedForBySomeVerb(t *testing.T) {
 func TestACleanedPathDifferingFromTheRawOneIsRefused(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
-	router := authz.NewRouter(mux, allow)
+	router := authz.NewRouter(mux, allow, fleettime.New(nil, nil))
 	if err := router.Handle("GET /worklet/items",
 		authz.Policy{Action: authz.ActionWorkList}, ok200()); err != nil {
 		t.Fatalf("mount: %v", err)
@@ -281,7 +280,7 @@ func TestAnUndecidableRequestIsNotAForbiddenOne(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			mux := http.NewServeMux()
-			if err := authz.NewRouter(mux, c.guard).Handle("GET /worklet/items",
+			if err := authz.NewRouter(mux, c.guard, fleettime.New(nil, nil)).Handle("GET /worklet/items",
 				authz.Policy{Action: authz.ActionWorkList}, ok200()); err != nil {
 				t.Fatalf("mount: %v", err)
 			}
@@ -308,7 +307,7 @@ func TestAnUndecidableRequestIsNotAForbiddenOne(t *testing.T) {
 func TestTheRoutersOwnRefusalIsTheEnvelope(t *testing.T) {
 	t.Parallel()
 	refused := authz.Decide(t.Context(), grantedOnly(iam.GrantWorklet),
-		authz.ActionConfigWrite, authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, fleettime.New(func() time.Time { return decidedAt }, nil))
+		authz.ActionConfigWrite, authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, decidedOn)
 	if refused.Allowed || refused.Unknown() {
 		t.Fatalf("the fixture decision was %+v, want a plain refusal", refused)
 	}
@@ -326,7 +325,7 @@ func TestTheRoutersOwnRefusalIsTheEnvelope(t *testing.T) {
 			t.Parallel()
 			mux := http.NewServeMux()
 			guard := func(*http.Request, authz.Policy) authz.Decision { return c.d }
-			if err := authz.NewRouter(mux, guard).Handle("PATCH /config",
+			if err := authz.NewRouter(mux, guard, fleettime.New(nil, nil)).Handle("PATCH /config",
 				authz.Policy{Action: authz.ActionConfigWrite}, ok200()); err != nil {
 				t.Fatalf("mount: %v", err)
 			}
@@ -406,7 +405,7 @@ func TestARefusalRendererRendersOnlyWhatTheRouterRefused(t *testing.T) {
 			t.Parallel()
 			var seen *authz.Decision
 			mux := http.NewServeMux()
-			router := authz.NewRouter(mux, c.guard).Refusing(
+			router := authz.NewRouter(mux, c.guard, fleettime.New(nil, nil)).Refusing(
 				func(w http.ResponseWriter, _ *http.Request, p authz.Policy,
 					d authz.Decision) {
 					seen = &d
@@ -478,7 +477,7 @@ func grantedOnly(g iam.Grant) iam.Principal {
 // dropped the object would refuse every relation rule.
 func TestTheContextGuardDecidesAnUnresolvedCallerAsUnknown(t *testing.T) {
 	t.Parallel()
-	guard := authz.ContextGuard(authz.NoChart{})
+	guard := authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil))
 	policy := authz.Policy{Action: authz.ActionInboxMark,
 		Object: func(*http.Request) authz.Object {
 			return authz.Object{Kind: authz.KindPerson, Owner: "jane.doe"}

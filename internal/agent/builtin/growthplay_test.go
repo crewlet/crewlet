@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/growth"
@@ -211,7 +212,7 @@ roles:
 	_, _, chart := sshFixture(t)
 	reg := tools.NewRegistry()
 	asks := &growthAudit{}
-	if _, err := builtin.Register(reg, builtin.Deps{Growth: builtin.GrowthDeps{
+	if _, err := builtin.Register(reg, builtin.Deps{Growth: builtin.GrowthDeps{Clock: fleettime.New(nil, nil),
 		Products: []builtin.GrowthProduct{product}, Requesters: healthRequesters(), Chart: chart,
 		Audit: asks}}); err != nil {
 		t.Fatal(err)

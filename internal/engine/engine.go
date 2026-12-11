@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -305,6 +306,10 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		return nil, fmt.Errorf("engine: RunnerInput.Reply names item %q for %q and no "+
 			"PickupAnswer reads it: build it with Engine.pickupAnswerFor", in.Reply.Item, handle)
 	}
+	if in.Fleet.IsZero() {
+		return nil, fmt.Errorf("engine: RunnerInput.Fleet is unset for %q: the seat's builtins are "+
+			"decided on the fleet's time; pass the engine's FleetTime()", handle)
+	}
 	te := c.Config.TurnEngine
 	del := te.Delegation
 	return runner.New(runner.Config{
@@ -319,7 +324,7 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		// be refused: builtins the authority table refuses before any object
 		// is named (health tools without a health grant), and code writes
 		// where its code tier writes no repository ([Company.withheldFrom]).
-		Withheld: c.withheldFrom(ctx, handle, reg),
+		Withheld: c.withheldFrom(ctx, handle, reg, in.Fleet),
 		Models:   c.Models,
 		// The process's, threaded per turn: the session directory is not
 		// configuration.
@@ -418,6 +423,10 @@ type RunnerInput struct {
 	// Skills is the company's tool-skill registry: it outlives an epoch, but
 	// which one a turn runs against is the node's answer at turn start.
 	Skills *skills.Registry
+
+	// Fleet is the fleet's time the seat's builtins are decided on before the
+	// turn ([Company.withheldFrom]). REQUIRED: the engine's FleetTime().
+	Fleet fleettime.Clock
 
 	// Context is the turn's prefetched prompt blocks, judged against THIS
 	// turn's trigger and frozen before the runner is built. A thin trigger

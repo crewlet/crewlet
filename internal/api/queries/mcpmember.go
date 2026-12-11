@@ -26,14 +26,15 @@ import (
 // it takes with it), so whoever may read the company document reads it, and a
 // change to who may is one change to that row. ONE FUNCTION for the question
 // and the routes, so the list and a server's page never answer one caller in
-// two readings.
-func MCPReading(ctx context.Context) string {
+// two readings. Decided on the route's reading of the fleet's time, else one
+// reading of own, the surface's clock ([authz.DecidedAt]).
+func MCPReading(ctx context.Context, own fleettime.Clock) string {
 	principal, how := iam.From(ctx)
 	if how != iam.Resolved {
 		return ReadingMember
 	}
 	d := authz.Decide(ctx, principal, authz.ActionConfigRead, authz.Object{}, authz.NoChart{},
-		fleettime.New(func() time.Time { return authz.DecidedAt(ctx) }, nil))
+		authz.DecidedAt(ctx, own))
 	if d.Allowed {
 		return ReadingAdmin
 	}

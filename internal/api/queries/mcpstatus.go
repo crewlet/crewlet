@@ -426,7 +426,7 @@ func (s Sources) mcpServersStatus(ctx context.Context, _ Params) (any, error) {
 	// them, so both are one registry's ([BuiltinOffer]).
 	builtins := s.builtinOffer()
 	status.Builtin = builtinGroups(builtins.Rows)
-	if MCPReading(ctx) != ReadingAdmin {
+	if MCPReading(ctx, s.FleetTime) != ReadingAdmin {
 		// NO ALARM ON A MEMBER'S READING: each one quotes a failure or a
 		// wait sentence, which that reading leaves out.
 		return MemberMCPStatus(status), nil

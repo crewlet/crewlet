@@ -112,6 +112,7 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 		},
 		StepOp:   statelog.StepOpID,
 		DomainOf: engine.LogDomain,
+		Clock:    e.FleetTime(),
 	})
 	if err != nil {
 		return nil, err
@@ -139,7 +140,7 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 	surface, err := assistantapi.New(assistantapi.Options{
 		Service: svc, Grants: grants, Tables: tabular.Tables{},
 		Chart: engine.ChartAuthorityOf(e), Decisions: decisions,
-		Files: engine.AssistantFiles(e),
+		Files: engine.AssistantFiles(e), Clock: e.FleetTime(),
 	})
 	if err != nil {
 		return nil, err

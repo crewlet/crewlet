@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/presence"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -217,7 +216,7 @@ func (d dataTools) admit(ctx context.Context, turn *turnctx.Turn, tool string,
 	// standing (owner, recorded as elevated), not at the share the admin holds.
 	standing, err := dec.Standing, error(nil)
 	if !dec.Elevated {
-		standing, err = authz.StandingOn(ctx, c.principal, object, d.art.Chart, fleettime.New(func() time.Time { return d.art.now() }, nil))
+		standing, err = authz.StandingOn(ctx, c.principal, object, d.art.Chart, d.art.Clock)
 	}
 	switch {
 	case err != nil:
@@ -255,7 +254,7 @@ func (d dataTools) admit(ctx context.Context, turn *turnctx.Turn, tool string,
 	// row the call hands back (a conflict's current rows), so a write they
 	// may steer never shows them a row they could not read.
 	owned := ownedSteer(action, c, h)
-	theirs, err := authz.StandingOn(ctx, c.ceiling.Principal, object, d.art.Chart, fleettime.New(func() time.Time { return d.art.now() }, nil))
+	theirs, err := authz.StandingOn(ctx, c.ceiling.Principal, object, d.art.Chart, d.art.Clock)
 	switch {
 	case err != nil && owned:
 		// THE WRITE DOES NOT WAIT ON THE REQUESTER, whom it is not bounded

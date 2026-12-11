@@ -3,10 +3,8 @@ package authz_test
 import (
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -34,7 +32,7 @@ func TestASeatGrantDecidesAnAgentAndTheClassEverybodyElse(t *testing.T) {
 
 		carries := nimbus()
 		carries.granted[[2]string{"sre", string(grant)}] = true
-		granted := authz.Decide(t.Context(), seat("sre"), a, object, carries, fleettime.New(func() time.Time { return decidedAt }, nil))
+		granted := authz.Decide(t.Context(), seat("sre"), a, object, carries, decidedOn)
 		if !granted.Allowed || granted.Reason != authz.ReasonSeatGrant ||
 			granted.SeatGrant != grant || len(granted.Grants) != 0 {
 			t.Errorf("%s: the seat whose role carries %s decided %+v, want admitted "+
@@ -44,7 +42,7 @@ func TestASeatGrantDecidesAnAgentAndTheClassEverybodyElse(t *testing.T) {
 			"holding nothing": seat("cto"),
 			"holding admin":   seat("cto", iam.GrantAdmin),
 		} {
-			d := authz.Decide(t.Context(), p, a, object, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+			d := authz.Decide(t.Context(), p, a, object, nimbus(), decidedOn)
 			if d.Allowed || d.Unknown() || d.Reason != authz.ReasonNotGranted ||
 				d.SeatGrant != grant || len(d.Grants) != 0 {
 				t.Errorf("%s: a seat %s whose role does not carry %s decided %+v, "+
@@ -53,14 +51,14 @@ func TestASeatGrantDecidesAnAgentAndTheClassEverybodyElse(t *testing.T) {
 			}
 		}
 		blind := chart{err: errors.New("the chart is behind")}
-		if d := authz.Decide(t.Context(), seat("sre"), a, object, blind, fleettime.New(func() time.Time { return decidedAt }, nil)); !d.Unknown() ||
+		if d := authz.Decide(t.Context(), seat("sre"), a, object, blind, decidedOn); !d.Unknown() ||
 			d.SeatGrant != grant {
 			t.Errorf("%s: a seat on a node whose chart cannot answer decided %+v, "+
 				"want unknown naming the grant — never a refusal", a, d)
 		}
 
 		admin := authz.Decide(t.Context(), person("jane.doe", iam.GrantAdmin), a, object,
-			nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+			nimbus(), decidedOn)
 		if !admin.Allowed || admin.Reason != authz.ReasonGrant || admin.SeatGrant != "" {
 			t.Errorf("%s: a person holding admin decided %+v, want admitted by the "+
 				"class, naming no grant", a, admin)
@@ -69,7 +67,7 @@ func TestASeatGrantDecidesAnAgentAndTheClassEverybodyElse(t *testing.T) {
 		// class's: the grant is an agent's, and a person bound to `sre` holds
 		// no more for it.
 		bound := personLeading("sre")
-		if d := authz.Decide(t.Context(), bound, a, object, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil)); d.Allowed ||
+		if d := authz.Decide(t.Context(), bound, a, object, nimbus(), decidedOn); d.Allowed ||
 			d.Reason != authz.ReasonNoGrant || len(d.Grants) != 1 || d.Grants[0] != iam.GrantAdmin {
 			t.Errorf("%s: a person bound to a granted seat decided %+v, want refused "+
 				"by the class naming admin", a, d)

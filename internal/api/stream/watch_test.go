@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -283,9 +284,9 @@ func newWatchSocketOver(t *testing.T, chart authz.Chart, holders iam.Holders,
 		})
 	}
 	b.API.Auth.Tokens = append(b.API.Auth.Tokens, extra...)
-	guard := auth.New(&b).BindSeats(auth.SeatBindings{
+	guard := auth.New(&b, fleettime.New(nil, nil)).BindSeats(auth.SeatBindings{
 		Directory: watchBindings(bound), Chart: watchSeats(bound)})
-	svc := buildService(t, stream.Options{Chart: chart, Holders: holders})
+	svc := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil), Chart: chart, Holders: holders})
 	srv := httptest.NewServer(stream.Handler(guard, auth.NewCSRF(&b), svc, nil, nil))
 	t.Cleanup(srv.Close)
 	return &watchFixture{svc: svc,

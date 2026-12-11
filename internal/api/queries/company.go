@@ -11,7 +11,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/appleads"
 	"github.com/crewlet/crewlet/internal/appstoreconnect"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/metaads"
 
 	"github.com/crewlet/crewlet/internal/authz"
@@ -1019,7 +1018,7 @@ func (s Sources) memoryOverview(ctx context.Context, _ Params) (any, error) {
 			}
 			d := authz.Decide(ctx, principal, authz.ActionSeatTrailRead,
 				authz.Object{Kind: authz.KindPerson, ID: seat.Handle, Owner: seat.Handle},
-				s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
+				s.Chart, s.FleetTime)
 			switch {
 			case d.Unknown():
 				return nil, fmt.Errorf("%w: this node cannot yet decide whose "+

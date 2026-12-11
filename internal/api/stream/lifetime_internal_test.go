@@ -112,7 +112,7 @@ func newDecidingService(t *testing.T, chart authz.Chart) *Service {
 // agent seats whose trail an audience is decided against.
 func newServiceWithSeats(t *testing.T, chart authz.Chart, seats tokens.Seats) *Service {
 	t.Helper()
-	svc, err := NewService(livestate.New(), Options{
+	svc, err := NewService(livestate.New(), Options{Fleet: fleettime.New(nil, nil),
 		Health:    func() Health { return nodeHealth{Status: "ok"} },
 		Posture:   func(Health) FramePosture { return FrameLive },
 		Seats:     func() tokens.Seats { return seats },
@@ -281,7 +281,7 @@ func boundTo(handle string) iam.Principal {
 // the published company book, whose seats a Tier A token's bindings read.
 func seatRuleOver(book *seatBook) seatFunc {
 	b := config.DefaultBootstrap()
-	return auth.New(&b).BindSeats(auth.SeatBindings{Chart: book}).SeatRefusal
+	return auth.New(&b, fleettime.New(nil, nil)).BindSeats(auth.SeatBindings{Chart: book}).SeatRefusal
 }
 
 // A DECISION IS COUNTED ONCE IT HAS ANSWERED, not as it begins.
@@ -332,9 +332,9 @@ func TestADecisionIsCountedOnceItIsApplied(t *testing.T) {
 	t.Parallel()
 	ana := person("ana")
 	refreshed := ana
-	refreshed.ReauthAt = time.Now().Add(time.Hour).UTC()
+	refreshed.ReauthAt = fleettime.New(nil, nil).LapseIn(time.Hour)
 	began, release := make(chan struct{}, 1), make(chan struct{})
-	seen := make(chan time.Time, 1)
+	seen := make(chan fleettime.Lapse, 1)
 	s := dial(t, newDecidingService(t, authz.NoChart{}), socketCase{
 		principal: ana, opened: sessionOf(ana),
 		decide: func(r *http.Request) (*http.Request, *auth.Refusal) {
@@ -367,7 +367,7 @@ func TestADecisionIsCountedOnceItIsApplied(t *testing.T) {
 	s.mu.Unlock()
 	if len(counted) == 0 || !counted[0].ReauthAt.Equal(refreshed.ReauthAt) {
 		t.Fatalf("the decision was counted while the socket asked as %+v, want the "+
-			"decision's step-up deadline %v", counted, refreshed.ReauthAt)
+			"decision's step-up deadline %v", counted, refreshed.ReauthAt.Shown())
 	}
 	if got := s.read(t); got.Kind != KindSnapshot {
 		t.Fatalf("first frame is %q, want the snapshot", got.Kind)
@@ -377,7 +377,7 @@ func TestADecisionIsCountedOnceItIsApplied(t *testing.T) {
 	case got := <-seen:
 		if !got.Equal(refreshed.ReauthAt) {
 			t.Errorf("the question was asked with %v, want the decision's %v",
-				got, refreshed.ReauthAt)
+				got.Shown(), refreshed.ReauthAt.Shown())
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the query never ran")
@@ -449,7 +449,7 @@ func TestASocketIsOpenedWithWhatItsHandshakeResolved(t *testing.T) {
 	b.API.Auth.Admin = iam.AdminServe
 	r := httptest.NewRequest(http.MethodGet, auth.SocketPath, nil)
 	r.Header.Set("Authorization", "Bearer a-tier-a-token-long-enough")
-	r, _ = auth.New(&b).Resolve(httptest.NewRecorder(), r)
+	r, _ = auth.New(&b, fleettime.New(nil, nil)).Resolve(httptest.NewRecorder(), r)
 	principal, how := iam.From(r.Context())
 	if how != iam.Resolved {
 		t.Fatalf("the Tier A token resolved %v", how)
@@ -888,9 +888,9 @@ func TestAQuestionIsAskedAsTheLastDecisionResolved(t *testing.T) {
 	t.Parallel()
 	ana := person("ana")
 	refreshed := ana
-	refreshed.ReauthAt = time.Now().Add(time.Hour).UTC()
+	refreshed.ReauthAt = fleettime.New(nil, nil).LapseIn(time.Hour)
 	decide := &switched{before: resolvedAs(ana), after: resolvedAs(refreshed)}
-	seen := make(chan time.Time, 4)
+	seen := make(chan fleettime.Lapse, 4)
 	svc := newDecidingService(t, authz.NoChart{})
 	s := serve(t, svc, socketCase{principal: ana, opened: sessionOf(ana),
 		decide: decide.answer,
@@ -911,7 +911,7 @@ func TestAQuestionIsAskedAsTheLastDecisionResolved(t *testing.T) {
 	case got := <-seen:
 		if !got.Equal(refreshed.ReauthAt) {
 			t.Fatalf("the question was asked with %v, want the last decision's %v",
-				got, refreshed.ReauthAt)
+				got.Shown(), refreshed.ReauthAt.Shown())
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the query never ran")

@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -416,7 +415,7 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, u
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true,
-		issuerSession: under, provedAt: &time.Time{}}); ok {
+		issuerSession: under, provedAt: &fleettime.Proved{}}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
 }

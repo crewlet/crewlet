@@ -5,14 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/artifactrender"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -279,7 +277,7 @@ func (t *renderArtifact) admit(c artifactCaller, id artifacts.ID) func(context.C
 			return iam.Unknown
 		}
 		d := authz.DecideWithin(ctx, c.principal, c.ceiling, authz.ActionArtifactRender,
-			art.objectOf(h), art.Chart, fleettime.New(func() time.Time { return art.now() }, nil))
+			art.objectOf(h), art.Chart, art.Clock)
 		switch {
 		case d.Unknown():
 			return iam.Unknown

@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -206,7 +207,7 @@ func growthToolsAudited(t *testing.T, product builtin.GrowthProduct) (map[string
 	_, _, chart := sshFixture(t)
 	reg := tools.NewRegistry()
 	audit := &growthAudit{}
-	if _, err := builtin.Register(reg, builtin.Deps{Growth: builtin.GrowthDeps{
+	if _, err := builtin.Register(reg, builtin.Deps{Growth: builtin.GrowthDeps{Clock: fleettime.New(nil, nil),
 		Products: []builtin.GrowthProduct{product}, Requesters: healthRequesters(), Chart: chart,
 		Audit: audit}}); err != nil {
 		t.Fatal(err)
@@ -231,7 +232,7 @@ func TestAGrowthToolNeedsTheAccessLog(t *testing.T) {
 	t.Parallel()
 	_, _, chart := sshFixture(t)
 	reg := tools.NewRegistry()
-	if _, err := builtin.Register(reg, builtin.Deps{Growth: builtin.GrowthDeps{
+	if _, err := builtin.Register(reg, builtin.Deps{Growth: builtin.GrowthDeps{Clock: fleettime.New(nil, nil),
 		Products: []builtin.GrowthProduct{&fakeAds{}}, Requesters: healthRequesters(), Chart: chart}}); err != nil {
 		t.Fatal(err)
 	}

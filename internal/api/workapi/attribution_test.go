@@ -78,7 +78,7 @@ func TestAWriteThroughAMachineTokenIsRecordedAsTheToken(t *testing.T) {
 	}
 	var b config.Bootstrap
 	b.API.Auth.Admin = iam.AdminServe
-	guarded := auth.New(&b).WithTokens(arm).Middleware(r.mux)
+	guarded := auth.New(&b, fleettime.New(nil, nil)).WithTokens(arm).Middleware(r.mux)
 	send := func(method, target, body string) int {
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+presented.Value())

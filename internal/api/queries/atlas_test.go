@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -189,7 +190,7 @@ func atlasSources(code queries.CodeSource) queries.Sources { return atlasSources
 // atlasSourcesWith is acme's atlas with log as its own log, nil for a node
 // that reaches none.
 func atlasSourcesWith(code queries.CodeSource, log *atlasLog) queries.Sources {
-	return queries.Sources{
+	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Now:  func() time.Time { return atlasNow },
 		Code: code,
 		Atlas: &builtin.AtlasDeps{

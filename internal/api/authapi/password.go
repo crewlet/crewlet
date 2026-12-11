@@ -4,13 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -256,14 +254,14 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 func (s *Service) mayChangeOwnPassword(w http.ResponseWriter, r *http.Request,
 	principal iam.Principal) bool {
 
-	now := s.now()
+	clock := s.signer.Clock()
 	proving := principal
-	// THE DEADLINE A PROOF TAKEN NOW EARNS ON THIS NODE, as the guard stamps
-	// one from a session's proof instant.
-	proving.ReauthAt = now.Add(s.policy().StepUp)
+	// THE CEILING A PROOF TAKEN NOW EARNS ON THIS NODE, as the guard stamps
+	// one from a session's proof: on the fleet's time, never honoured late.
+	proving.ReauthAt = clock.Proved().Lapse(s.policy().StepUp)
 	d := authz.Decide(r.Context(), proving, authz.ActionCredentialProof,
 		authz.Object{Kind: authz.KindPerson, Owner: principal.ID.String()},
-		authz.NoChart{}, fleettime.New(func() time.Time { return now }, nil))
+		authz.NoChart{}, clock)
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, authz.Policy{}, d)
 		return false

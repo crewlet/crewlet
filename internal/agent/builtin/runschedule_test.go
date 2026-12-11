@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/schedule"
@@ -122,7 +123,7 @@ func newScheduleRigAs(t *testing.T,
 			Runner: runner, Org: func() *org.Organization { return o }, Actor: actor,
 			Now: func() time.Time { return time.Date(2026, 11, 12, 14, 12, 0, 0, time.UTC) },
 		},
-		Authorize: builtin.Decide(scheduleLeads),
+		Authorize: builtin.Decide(scheduleLeads, fleettime.New(nil, nil)),
 	}) {
 		if tool.Name() == builtin.RunScheduleTool {
 			return &scheduleRig{runner: runner, tool: tool, o: o}

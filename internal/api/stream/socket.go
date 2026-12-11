@@ -531,7 +531,7 @@ func serveSocket(ctx context.Context, conn *websocket.Conn,
 	chat.join(client, chatViewerOf(who.current()))
 	defer chat.leave(client)
 	seats := &watching{hub: svc.Hub(), client: client, chart: svc.chart,
-		holders: svc.holders, now: svc.now}
+		holders: svc.holders, fleet: svc.fleet, now: svc.now}
 	// THE SOCKET'S ROOM FRAMES, in the order it sent them, on a goroutine of
 	// their own: a join reads the artifact and its datastore, and the read
 	// loop must not wait on that to answer a ping. One goroutine rather than
@@ -871,11 +871,15 @@ type watching struct {
 	chart   authz.Chart
 	holders iam.Holders
 
-	// now is the service's clock ([Options.Now]), which every decision
-	// here is taken at: the guard that resolved this socket's caller reads
-	// the same one, and a watch decided on a private wall-clock reading
-	// would judge a recency window by a different clock from the guard
-	// that proved it.
+	// fleet is the service's fleet clock ([Options.Fleet]), which every
+	// decision here is taken on: the guard that resolved this socket's
+	// caller proved it on the same one, and a watch decided on a private
+	// wall-clock reading would judge a recency window by a different clock
+	// from the one that stamped it.
+	fleet fleettime.Clock
+
+	// now is the service's clock ([Options.Now]), which a room's presence
+	// is paced on.
 	now func() time.Time
 }
 
@@ -971,7 +975,7 @@ func (w *watching) mayLook(principal iam.Principal) iam.MayLook {
 	return func(ctx context.Context, login string) error {
 		d := authz.Decide(ctx, principal, authz.ActionInbox, authz.Object{
 			Kind: authz.KindPerson, Owner: login, Unresolved: true,
-		}, w.chart, fleettime.New(func() time.Time { return w.now() }, nil))
+		}, w.chart, w.fleet)
 		switch {
 		case d.Allowed, errors.Is(d.Err, authz.ErrUnresolved):
 			return nil
@@ -1049,7 +1053,7 @@ func (w *watching) decide(ctx context.Context, principal iam.Principal,
 	seat string) *watchAnswer {
 
 	d := authz.Decide(ctx, principal, authz.ActionInbox,
-		authz.Object{Kind: authz.KindPerson, Owner: seat}, w.chart, fleettime.New(func() time.Time { return w.now() }, nil))
+		authz.Object{Kind: authz.KindPerson, Owner: seat}, w.chart, w.fleet)
 	switch {
 	case d.Unknown():
 		log.InfoContext(ctx, "stream_watch_undecidable", "login", principal.Login,

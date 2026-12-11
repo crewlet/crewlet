@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -26,7 +25,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload/edits"
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -196,7 +194,7 @@ func (s *Service) transfer(w http.ResponseWriter, r *http.Request) {
 	c := lookup
 	if u.Artifact.IsZero() {
 		d := authz.Decide(r.Context(), p, authz.ActionArtifactCreate,
-			authz.Object{Kind: authz.KindArtifact}, s.gate.Chart, fleettime.New(func() time.Time { return s.gate.decidedAt(r.Context()) }, nil))
+			authz.Object{Kind: authz.KindArtifact}, s.gate.Chart, s.gate.decidedAt(r.Context()))
 		if d.Unknown() || !d.Allowed {
 			operator.RefuseDecision(w, r, authz.ActionArtifactCreate, d)
 			return

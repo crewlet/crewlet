@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/costlimit"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -167,7 +166,7 @@ func (s *Service) Comments(ctx context.Context, p iam.Principal, id artifacts.ID
 		return CommentsAnswer{}, err
 	}
 	d := authz.Decide(ctx, p, authz.ActionArtifactComment, s.gate.object(a.Head), s.gate.Chart,
-		fleettime.New(func() time.Time { return s.gate.decidedAt(ctx) }, nil))
+		s.gate.decidedAt(ctx))
 	out := CommentsAnswer{Artifact: a.Head.ID, Version: version, Head: a.Head.HeadNumber,
 		CanComment: d.Allowed, Role: a.Role(), Threads: make([]CommentThread, 0, len(threads)), Next: next}
 	order := idx.SlideOrder()

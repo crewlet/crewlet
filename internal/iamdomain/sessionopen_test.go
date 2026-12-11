@@ -203,14 +203,14 @@ func TestASessionsProofIsReadBackAsItsOwnFact(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
 	}
-	proved := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+	proved := fleettime.New(func() time.Time { return time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC) }, nil).Proved()
 	reader := rig.reader(t)
 	for _, tc := range []struct {
 		name   string
-		proved time.Time
+		proved fleettime.Proved
 	}{
 		{"a password sign-in", proved},
-		{"a token's exchange", time.Time{}},
+		{"a token's exchange", fleettime.Proved{}},
 	} {
 		lineage := uuid.Must(uuid.NewV7()).String()
 		if err := rig.draining(func() error {
@@ -229,7 +229,7 @@ func TestASessionsProofIsReadBackAsItsOwnFact(t *testing.T) {
 		}
 		if !got.Session.Found || !got.Session.ProvedAt.Equal(tc.proved) {
 			t.Errorf("%s: the session reads back as %+v, want found and "+
-				"proved at %s", tc.name, got.Session, tc.proved)
+				"proved at %s", tc.name, got.Session, tc.proved.Shown())
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // handedOnly is a lookup that answers one variable, set in no process, and
@@ -45,7 +46,7 @@ func TestAColleagueIsFoundThroughTheLookupTheNodeHandsIn(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Env:     handedOnly(t, variable, "U0HANDED"),
 	})

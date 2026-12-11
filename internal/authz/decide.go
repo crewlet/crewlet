@@ -294,7 +294,7 @@ func decide(ctx context.Context, p iam.Principal, a Action, o Object, chart Char
 	if check {
 		need = iam.RecencyAny
 	}
-	if p.Proved(need, clock.LapsesPassedBy()) {
+	if p.Proved(need, clock) {
 		return d
 	}
 	return Decision{Reason: ReasonStepUp, Recency: need, Grants: d.Grants}

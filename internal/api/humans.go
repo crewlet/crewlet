@@ -398,7 +398,7 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		// A the request guard is: which bearer authenticates is a pure
 		// function of that document, and this surface is built before the
 		// API's own guard exists.
-		TokenIDs: auth.New(boot).TokenIDs,
+		TokenIDs: auth.New(boot, e.FleetTime()).TokenIDs,
 		// AND WHICH OF THEM ALONE MAY CHANGE A MANAGED COMPANY DOCUMENT
 		// (ADR-0030), from the same Tier A the config surface enforces it
 		// from.
@@ -463,7 +463,7 @@ func operatorSurface(e *engine.Engine, authority authz.Chart,
 		// THE AUTHORITY DECISION, which is the SAME one every seat's
 		// registry is built with — one table, one function, every surface.
 		// It reads the chart per call, because an apply replaces it.
-		Authorize: builtin.Decide(authority),
+		Authorize: builtin.Decide(authority, e.FleetTime()),
 		Runs: builtin.RunDeps{Desk: sandbox.AnswerDesk{
 			Pending: sandbox.NewCoordStore(e.Backends().Fleet),
 			Queue:   e.Backends().Queue,
@@ -519,6 +519,7 @@ func workSurface(e *engine.Engine, operators *operator.Server,
 	surface, err := workapi.New(workapi.Options{
 		Halves:   func() (workapi.Halves, bool) { return nativeHalves(e) },
 		Chart:    authority,
+		Clock:    e.FleetTime(),
 		Operator: operators,
 		// A VERB WITH NO TOOL is recorded onto the same queue the
 		// dispatch records a tool's call onto.

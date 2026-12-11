@@ -1574,6 +1574,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 	return RunnerInput{
 		Task:    resumeTask(in),
 		Compact: e.compactorFor(company),
+		Fleet:   e.FleetTime(),
 		// THE RUNNER NEEDS IT TOO, not just the loop. This field reaches
 		// runner.Config.Reply, which is what submit_work's own citation
 		// check reads — so a resumed turn with this unset accepted

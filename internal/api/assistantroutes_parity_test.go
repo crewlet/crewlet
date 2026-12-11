@@ -69,7 +69,7 @@ func TestEveryGuardedRouteAdmitsTheAssistantAsItsPerson(t *testing.T) {
 	neverRefused := 0
 	for name, grants := range people {
 		keyboard := iam.Principal{ID: uuid.New(), Login: "jo.park", Kind: iam.KindPerson,
-			Seat: "cto", Stage: iam.StageActive, Grants: grants, ReauthAt: now.Add(time.Hour)}
+			Seat: "cto", Stage: iam.StageActive, Grants: grants, ReauthAt: fleettime.New(func() time.Time { return now }, nil).LapseIn(time.Hour)}
 		admitted := 0
 		for _, route := range routes {
 			if route.Action == "" {

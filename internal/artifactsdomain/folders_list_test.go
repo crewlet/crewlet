@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
@@ -392,7 +391,7 @@ func TestTheTotalEqualsTheRowsTheViewerMaySee(t *testing.T) {
 		h := n.head(id)
 		visible, err := authz.Visible(t.Context(), p, authz.Object{Kind: authz.KindArtifact, ID: id.String(),
 			Owner: h.Owner, Shares: h.Shares, OwnerIsAgent: h.OwnerKind == iam.ActorAgent},
-			listingChart{}, fleettime.New(func() time.Time { return time.Now() }, nil))
+			listingChart{}, fleettime.New(nil, nil))
 		if err != nil {
 			t.Fatal(err)
 		}

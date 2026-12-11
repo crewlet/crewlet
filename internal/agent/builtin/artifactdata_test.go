@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/caveat"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -36,7 +37,7 @@ func newDataRig(t *testing.T, chart artifactChart, req requesters) dataRig {
 	art := artifactDeps(r.art, chart, req)
 	art.Presence = r.presence
 	if _, err := builtin.Register(r.reg, builtin.Deps{Artifacts: art, Requesters: art.Requesters,
-		ArtifactData: artifactDataDeps(r.data), Authorize: builtin.Decide(chart)}); err != nil {
+		ArtifactData: artifactDataDeps(r.data), Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	return r

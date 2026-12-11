@@ -93,7 +93,7 @@ func artifactsGate(e *engine.Engine, boot *config.Bootstrap, arts estate.Artifac
 	return artifactsapi.Gate{
 		Heads: arts, Chart: engine.ChartAuthorityOf(e), Marks: arts,
 		Roster: companyRoster{e: e}, Limits: boot.Artifacts.Stamp,
-		ExternalBase: boot.API.ExternalBase(),
+		ExternalBase: boot.API.ExternalBase(), Clock: e.FleetTime(),
 		Company: func() config.CompanyArtifacts {
 			if company, _ := companyConfig(e); company != nil {
 				return company.Artifacts

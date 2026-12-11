@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -210,7 +209,7 @@ func (e *Engine) turnReadsAtlas(ctx context.Context, company *Company, handle st
 		return false
 	}
 	d := authz.DecideWithinApps(ctx, turnctx.SeatPrincipal(company.Org, seat), ceiling, authz.ActionAtlasGet,
-		authz.Object{Kind: authz.KindAtlasEntry}, orgchart.Of(company.Org), fleettime.New(func() time.Time { return time.Now() }, nil))
+		authz.Object{Kind: authz.KindAtlasEntry}, orgchart.Of(company.Org), e.FleetTime())
 	if d.Unknown() {
 		log.WarnContext(ctx, "atlas_turn_undecided", "seat", handle)
 		return false

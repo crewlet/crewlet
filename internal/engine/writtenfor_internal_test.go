@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -92,7 +93,7 @@ func seatTool(t *testing.T, o *org.Organization, people personSeats, deps builti
 	name string) tools.SeatCallable {
 
 	t.Helper()
-	deps.Requesters, deps.Authorize = people, builtin.Decide(orgchart.Of(o))
+	deps.Requesters, deps.Authorize = people, builtin.Decide(orgchart.Of(o), fleettime.New(nil, nil))
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, deps); err != nil {
 		t.Fatalf("register %s: %v", name, err)
@@ -284,7 +285,7 @@ func commentOnChange(t *testing.T, o *org.Organization, people personSeats, turn
 
 	t.Helper()
 	host := &changeComments{codeWriteHost: newCodeWriteHost()}
-	got := called(t, seatTool(t, o, people, builtin.Deps{Code: builtin.CodeDeps{Code: host, Writer: host,
+	got := called(t, seatTool(t, o, people, builtin.Deps{Code: builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: host, Writer: host,
 		Holder: host, Chart: orgchart.Of(o)}}, builtin.CodeCommentOnChangeTool), turn, map[string]any{
 		"change": "launch!1", "body": "@" + woken + " is the retry loop right?"})
 	if got.Failed || len(host.conversed) != 1 || host.conversed[0].Comment == nil {

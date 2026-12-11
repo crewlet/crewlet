@@ -71,7 +71,13 @@ type Gate struct {
 	// filter and the share dialog's effective access. REQUIRED.
 	Roster Roster
 
-	// Now is the instant a decision is taken at; nil is the wall clock.
+	// Clock is the fleet's time a decision is taken on: a route's pinned
+	// reading for a request ([authz.DecidedAt]), this live clock for a call
+	// no route decided, a tool's. REQUIRED: the engine's FleetTime().
+	Clock fleettime.Clock
+
+	// Now is the clock an opening's debounce window is cut on; nil is the
+	// wall clock.
 	Now func() time.Time
 
 	// ExternalBase is `api.external_url` without its trailing slash, which
@@ -101,6 +107,9 @@ func (g Gate) validate() error {
 	case g.ExternalBase == "":
 		return errors.New("artifactsapi: no external address: every artifact a reader is " +
 			"shown carries its link on api.external_url (ADR-0200)")
+	case g.Clock.IsZero():
+		return errors.New("artifactsapi: Gate.Clock is unset: a step-up proof is judged on " +
+			"the fleet's time; pass the engine's FleetTime()")
 	}
 	return nil
 }
@@ -187,16 +196,13 @@ func (g Gate) now() time.Time {
 	return time.Now().UTC()
 }
 
-// decidedAt is the instant a decision about this request is taken at: the one
-// its route was decided at ([authz.RouteInstant]), because every check of one
-// request is judged at one instant — a purge the route admitted on a fresh
+// decidedAt is the clock a decision about this request is taken on: the
+// reading its route pinned ([authz.DecidedAt]), because every check of one
+// request is judged on one reading — a purge the route admitted on a fresh
 // proof is not refused as stale once its row has been read — or this gate's
-// clock for a call no route decided, a tool's.
-func (g Gate) decidedAt(ctx context.Context) time.Time {
-	if at, ok := authz.RouteInstant(ctx); ok {
-		return at
-	}
-	return g.now()
+// clock, pinned, for a call no route decided, a tool's.
+func (g Gate) decidedAt(ctx context.Context) fleettime.Clock {
+	return authz.DecidedAt(ctx, g.Clock)
 }
 
 // limits is the plan quotas in force.
@@ -250,8 +256,8 @@ func (g Gate) Decide(ctx context.Context, p iam.Principal, action authz.Action,
 	head artifactsdomain.Head) (Admission, error) {
 
 	object := g.object(head)
-	now := g.decidedAt(ctx)
-	d := authz.Decide(ctx, p, action, object, g.Chart, fleettime.New(func() time.Time { return now }, nil))
+	at := g.decidedAt(ctx)
+	d := authz.Decide(ctx, p, action, object, g.Chart, at)
 	switch {
 	case d.Unknown():
 		return Admission{}, d.Err
@@ -270,7 +276,7 @@ func (g Gate) Decide(ctx context.Context, p iam.Principal, action authz.Action,
 		// publish stamped with a viewer's role would be refused by the
 		// applier it was admitted to reach.
 		var err error
-		if standing, err = authz.StandingOn(ctx, p, object, g.Chart, fleettime.New(func() time.Time { return now }, nil)); err != nil {
+		if standing, err = authz.StandingOn(ctx, p, object, g.Chart, at); err != nil {
 			return Admission{}, err
 		}
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -144,7 +145,7 @@ func TestAWorkItemNamesItsAtlasEntriesOnlyToAnAtlasReader(t *testing.T) {
 	ask := func(grants ...iam.Grant) (map[string]any, string) {
 		t.Helper()
 		r := queries.NewRegistry()
-		queries.Register(r, queries.Sources{Work: w})
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w})
 		answer, err := r.Answer(asGrants(t, "", grants...), "work_item", map[string]any{"id": "ENG-1"})
 		if err != nil {
 			t.Fatalf("work_item: %v", err)

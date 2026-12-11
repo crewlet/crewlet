@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
@@ -64,7 +63,7 @@ func (q queueCloser) CloseWorkItem(ctx context.Context, c gitlethome.TaskClose) 
 	// DECIDED BEFORE THIS NODE'S TRACKER IS ASKED FOR, off the chart and the
 	// directory: a close that will never be made is settled by whichever home
 	// decides it, and only one that may be made waits for a node with a tracker.
-	actor, err := decideClose(ctx, turnRequesters(q), ChartAuthorityOf(q.engine), c, time.Now())
+	actor, err := decideClose(ctx, turnRequesters(q), ChartAuthorityOf(q.engine), c, q.engine.FleetTime())
 	if err != nil {
 		return err
 	}
@@ -106,14 +105,14 @@ func (q queueCloser) CloseWorkItem(ctx context.Context, c gitlethome.TaskClose) 
 // so the close is decided for the principal it is written as. A principal
 // bound to no seat is NotClosed.
 func decideClose(ctx context.Context, r builtin.Requesters, chart authz.Chart, c gitlethome.TaskClose,
-	now time.Time) (builtin.Actor, error) {
+	clock fleettime.Clock) (builtin.Actor, error) {
 
 	actor, err := enqueuerActor(c.As, c.WorkingFor)
 	if err != nil {
 		return builtin.Actor{}, &gitlethome.NotClosed{Why: "whoever queued the change acts as no seat, and " +
 			"nobody else closes the item in their name", Err: err}
 	}
-	if err := mayClose(ctx, r, chart, c.WorkItem, actor, now); err != nil {
+	if err := mayClose(ctx, r, chart, c.WorkItem, actor, clock); err != nil {
 		return builtin.Actor{}, err
 	}
 	return actor, nil
@@ -132,7 +131,7 @@ func decideClose(ctx context.Context, r builtin.Requesters, chart authz.Chart, c
 // A seat the organisation no longer holds is the composer's definitive answer
 // ([errNoSuchSeat]), told apart from a read that failed.
 func mayClose(ctx context.Context, r builtin.Requesters, chart authz.Chart, item types.WorkItem,
-	actor builtin.Actor, now time.Time) error {
+	actor builtin.Actor, clock fleettime.Clock) error {
 
 	principal, err := r.Requester(ctx, actor.Handle)
 	switch {
@@ -155,7 +154,7 @@ func mayClose(ctx context.Context, r builtin.Requesters, chart authz.Chart, item
 		}
 	}
 	err = builtin.DecisionError(authz.ActionWorkUpdate, authz.DecideWithinApps(ctx, principal, ceiling,
-		authz.ActionWorkUpdate, authz.Object{Kind: authz.KindTask}, chart, fleettime.New(func() time.Time { return now }, nil)))
+		authz.ActionWorkUpdate, authz.Object{Kind: authz.KindTask}, chart, clock))
 	var refused *builtin.DecisionRefused
 	switch {
 	case errors.As(err, &refused) && refused.Decision.Reason == authz.ReasonCeiling:

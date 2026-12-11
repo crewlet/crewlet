@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 )
 
@@ -25,7 +26,7 @@ func TestAQueueAsksForTrainsOnlyWhereItsCallerNamesThem(t *testing.T) {
 		{"no trains, spelled out", map[string]any{"trains": "false"}, false},
 	} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_queue", tc.args); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_queue", tc.args); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if got := stub.last(); got.Kind != gitlet.ReadQueue || got.Trains != tc.want {
@@ -34,7 +35,7 @@ func TestAQueueAsksForTrainsOnlyWhereItsCallerNamesThem(t *testing.T) {
 		}
 	}
 	stub := &stubCode{}
-	_, err := askNative(t, queries.Sources{Code: stub}, "code_queue", map[string]any{"trains": "yes"})
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_queue", map[string]any{"trains": "yes"})
 	if !errors.Is(err, queries.ErrBadParams) || !strings.Contains(err.Error(), "true") ||
 		!strings.Contains(err.Error(), "false") || len(stub.asked) != 0 {
 		t.Errorf("trains=yes: answered %v having asked the reader %d times, want bad_params naming true and "+

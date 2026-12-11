@@ -117,13 +117,12 @@ func (m *machineRig) guard(tr *trail) *auth.Guard {
 	}
 	arm, err := auth.NewTokens(auth.TokensDeps{
 		Directory: m, Chart: m.chart,
-		Now:   func() time.Time { return m.at },
 		Fleet: fleet,
 	})
 	if err != nil {
 		m.t.Fatalf("build the token arm: %v", err)
 	}
-	g := auth.New(&b).WithTokens(arm)
+	g := auth.New(&b, fleettime.New(nil, nil)).WithTokens(arm)
 	if tr != nil {
 		g = g.WithAudit(tr)
 	}
@@ -252,9 +251,9 @@ func TestAMachineTokenIsSteppedUpAndSaysItIsAToken(t *testing.T) {
 		t.Fatalf("the token resolved %v (status %d)", got.how, got.status)
 	}
 	p := got.principal
-	if !p.Proved(iam.RecencyStepUp, m.at) {
+	if !p.Proved(iam.RecencyStepUp, fleettime.New(func() time.Time { return m.at }, nil)) {
 		t.Errorf("a machine token is stale for step_up: deadline %s at %s",
-			p.ReauthAt, m.at)
+			p.ReauthAt.Shown(), m.at)
 	}
 	ctx := iam.WithPrincipal(t.Context(), p)
 	if id, fromToken := auth.PresentedToken(ctx); !fromToken || id != m.presented.ID {
@@ -482,7 +481,7 @@ func TestATokensWriteIsAttributedToTheToken(t *testing.T) {
 	b := config.Bootstrap{}
 	b.API.Auth.Tokens = []config.APIToken{{ID: "ops", Token: "ops-token-value-long-enough-26",
 		Grants: []iam.Grant{iam.GrantWorklet}}}
-	got, _ := present(t, auth.New(&b), http.MethodGet, "/agents",
+	got, _ := present(t, auth.New(&b, fleettime.New(nil, nil)), http.MethodGet, "/agents",
 		"ops-token-value-long-enough-26")
 	by := auth.AttributionOf(iam.WithPrincipal(t.Context(), got.principal))
 	if got.how != iam.Resolved || got.principal.Via != "" ||
@@ -526,7 +525,7 @@ func TestATokenIsOnlyAsGoodAsTheArmThatChecksIt(t *testing.T) {
 	m := newMachineRig(t)
 	b := config.DefaultBootstrap()
 	b.API.Auth.Admin = iam.AdminServe
-	got, _ := present(t, auth.New(&b), http.MethodGet, "/agents",
+	got, _ := present(t, auth.New(&b, fleettime.New(nil, nil)), http.MethodGet, "/agents",
 		m.presented.Value())
 	if got.status != http.StatusUnauthorized {
 		t.Errorf("a node with no token arm answered %d, want 401", got.status)

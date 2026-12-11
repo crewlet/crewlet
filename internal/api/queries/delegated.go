@@ -9,7 +9,6 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/delegated"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -53,7 +52,7 @@ func (s Sources) delegatedDecisions(ctx context.Context, p Params) (any, error) 
 	}
 	company := s.currentDelegation()
 	d := authz.Decide(ctx, asking, authz.ActionDelegatedRead,
-		authz.Object{Kind: authz.KindCompany, Named: company.EscalationPeople()}, s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
+		authz.Object{Kind: authz.KindCompany, Named: company.EscalationPeople()}, s.Chart, s.FleetTime)
 	switch {
 	case d.Unknown():
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, d.Err)

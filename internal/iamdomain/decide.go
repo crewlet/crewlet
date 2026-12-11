@@ -1399,9 +1399,9 @@ type SessionStart struct {
 	OpID              string
 
 	// ProvedAt is when the holder proved who they are, or zero for a session
-	// opened on no proof ([Session.ProvedAt]). The WRITER's clock, like the
-	// absolute deadline beside it.
-	ProvedAt time.Time
+	// opened on no proof ([Session.ProvedAt]). Stamped by the WRITER, like
+	// the absolute deadline beside it.
+	ProvedAt fleettime.Proved
 
 	// EnrolmentOnly opens a session that may do nothing but enrol a second
 	// factor ([Session.EnrolmentOnly]); the SIGN-IN decides it.

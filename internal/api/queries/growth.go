@@ -5,11 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -31,7 +29,7 @@ func (s Sources) growthChanges(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := authz.Decide(ctx, asking, authz.ActionAuditRead, authz.Object{Kind: authz.KindCompany}, s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
+	d := authz.Decide(ctx, asking, authz.ActionAuditRead, authz.Object{Kind: authz.KindCompany}, s.Chart, s.FleetTime)
 	switch {
 	case d.Unknown():
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, d.Err)

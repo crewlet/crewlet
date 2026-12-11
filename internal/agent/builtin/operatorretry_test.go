@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -35,7 +36,7 @@ func retrySurface(t *testing.T, trk *fakeTracker, views builtin.ViewWriter) *too
 			Merges: trk.merges, Actor: operatorActor,
 			ViewWriter: func(builtin.Actor) builtin.ViewWriter { return views },
 		},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		if err := reg.Register(tool, tools.OriginBuiltin); err != nil {
 			t.Fatalf("register %s: %v", tool.Name(), err)
@@ -181,7 +182,7 @@ func TestOpIDIsOfferedOnlyOnTheOperatorsWrites(t *testing.T) {
 		PersonWriter: func(builtin.Actor) builtin.PersonWriter { return nil },
 		ViewWriter:   func(builtin.Actor) builtin.ViewWriter { return nil },
 		Actor:        operatorActor,
-	}, Authorize: builtin.Decide(chartLeads)})
+	}, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))})
 	writes := []string{
 		builtin.CreateWorkItemTool, builtin.UpdateWorkItemTool, builtin.CommentOnWorkTool,
 		worklet.MergeWorkItemTool, worklet.MoveWorkItemTool,

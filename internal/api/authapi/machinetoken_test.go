@@ -59,7 +59,6 @@ func TestAMachineTokenManagesNoProof(t *testing.T) {
 	b := bootstrapFor(t)
 	arm, err := auth.NewTokens(auth.TokensDeps{
 		Directory: oneTokenRow{row}, Chart: &seatChart{},
-		Now:   func() time.Time { return clock },
 		Fleet: fleettime.New(func() time.Time { return clock }, nil),
 	})
 	if err != nil {
@@ -68,7 +67,7 @@ func TestAMachineTokenManagesNoProof(t *testing.T) {
 	writer := &credentialCounter{}
 	mux := http.NewServeMux()
 	buildWith(t, b, func(o *authapi.Options) { o.Writer = writer }).Routes(mux)
-	guarded := auth.New(&b).WithTokens(arm).Middleware(mux)
+	guarded := auth.New(&b, fleettime.New(nil, nil)).WithTokens(arm).Middleware(mux)
 
 	for path, reason := range map[string]authz.Reason{
 		"/auth/totp/recovery": authz.ReasonTokenRefused,
@@ -101,7 +100,7 @@ func TestAMachineTokenManagesNoProof(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/auth/totp/recovery", nil)
 	req = req.WithContext(iam.WithPrincipal(req.Context(), iam.Principal{
 		ID: owner, Login: "jane.doe", Kind: iam.KindPerson,
-		Stage: iam.StageActive, ReauthAt: clock.Add(time.Minute),
+		Stage: iam.StageActive, ReauthAt: fleettime.New(func() time.Time { return clock }, nil).LapseIn(time.Minute),
 	}))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)

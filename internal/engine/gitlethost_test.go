@@ -1060,7 +1060,7 @@ func serveWeb(t *testing.T, b *config.Bootstrap, e *engine.Engine) string {
 	mux.Handle(host.PatternReceivePack, h.ReceivePack())
 	// THE GUARD `crewlet run` BUILDS, over the engine's own directory and
 	// seat view, so a token acts as the seat the directory binds it to.
-	guard := auth.New(b).BindSeats(auth.SeatBindings{Directory: e, Chart: engine.SeatViewOf(e)})
+	guard := auth.New(b, fleettime.New(nil, nil)).BindSeats(auth.SeatBindings{Directory: e, Chart: engine.SeatViewOf(e)})
 	srv := httptest.NewServer(guard.Middleware(mux))
 	t.Cleanup(srv.Close)
 	return srv.URL + "/git/web.git"

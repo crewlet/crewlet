@@ -84,7 +84,7 @@ func tierA(t *testing.T, tr *trail) *auth.Guard {
 		ID: "break-glass", Token: "the-break-glass-token-value",
 		Grants: []iam.Grant{iam.GrantWorklet},
 	}}
-	return auth.New(&b).WithAudit(tr)
+	return auth.New(&b, fleettime.New(nil, nil)).WithAudit(tr)
 }
 
 // answering is a handler that answers with a fixed status.
@@ -439,7 +439,7 @@ func (s *signedIn) withAudit(tr *trail) *auth.Guard {
 	if err != nil {
 		s.t.Fatalf("build the session arm: %v", err)
 	}
-	return auth.New(&b).WithSessions(arm).WithAudit(tr)
+	return auth.New(&b, fleettime.New(nil, nil)).WithSessions(arm).WithAudit(tr)
 }
 
 // signerAt rebuilds this rig's signer on a clock at the given instant, which

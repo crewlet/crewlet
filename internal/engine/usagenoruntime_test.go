@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/usage"
 )
@@ -51,7 +52,7 @@ func TestADataNodeWithNoRuntimeAnswersItsUsageReads(t *testing.T) {
 	}
 
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Usage: u})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Usage: u})
 	// ASKED AS A CREDENTIAL THAT MAY ASK BOTH, so a refusal can only be the
 	// estate answering unserved, never the caller's authority.
 	asker := iam.WithPrincipal(ctx, iam.Principal{

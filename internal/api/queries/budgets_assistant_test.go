@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/period"
 )
@@ -97,7 +98,7 @@ token_budget: {month: 400000}
 			if c.company == "uncapped" {
 				cfg = uncapped
 			}
-			r := registryOver(t, queries.Sources{
+			r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 				State:   livestate.New(),
 				Company: companySource(t, cfg),
 				Budget:  counter,

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/operator"
@@ -15,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -165,8 +163,8 @@ func (g Gate) AdmitFolder(ctx context.Context, reads FolderReads, p iam.Principa
 func (g Gate) DecideFolder(ctx context.Context, p iam.Principal, action authz.Action,
 	f artifactsdomain.Folder) (FolderAdmission, error) {
 
-	now, manageOthers := g.now(), g.settings().AgentsManageOthers
-	shown, err := authz.Visible(ctx, p, artifactsdomain.FolderObject(f, manageOthers), g.Chart, fleettime.New(func() time.Time { return now }, nil))
+	clock, manageOthers := g.Clock, g.settings().AgentsManageOthers
+	shown, err := authz.Visible(ctx, p, artifactsdomain.FolderObject(f, manageOthers), g.Chart, clock)
 	switch {
 	case err != nil:
 		return FolderAdmission{}, err
@@ -177,7 +175,7 @@ func (g Gate) DecideFolder(ctx context.Context, p iam.Principal, action authz.Ac
 	if managerVerb(action) {
 		object = artifactsdomain.FolderManagerObject(f, manageOthers)
 	}
-	d := authz.Decide(ctx, p, action, object, g.Chart, fleettime.New(func() time.Time { return now }, nil))
+	d := authz.Decide(ctx, p, action, object, g.Chart, clock)
 	switch {
 	case d.Unknown():
 		return FolderAdmission{}, d.Err
@@ -192,9 +190,9 @@ func (g Gate) DecideFolder(ctx context.Context, p iam.Principal, action authz.Ac
 // folderRole is the role a reader is shown on a folder they see, from the
 // decisions its gestures take.
 func (g Gate) folderRole(ctx context.Context, p iam.Principal, f artifactsdomain.Folder) (FolderRole, error) {
-	now, manageOthers := g.now(), g.settings().AgentsManageOthers
+	clock, manageOthers := g.Clock, g.settings().AgentsManageOthers
 	manage := authz.Decide(ctx, p, authz.ActionArtifactFolderRename,
-		artifactsdomain.FolderManagerObject(f, manageOthers), g.Chart, fleettime.New(func() time.Time { return now }, nil))
+		artifactsdomain.FolderManagerObject(f, manageOthers), g.Chart, clock)
 	switch {
 	case manage.Unknown():
 		return "", manage.Err
@@ -202,7 +200,7 @@ func (g Gate) folderRole(ctx context.Context, p iam.Principal, f artifactsdomain
 		return FolderRoleOwner, nil
 	}
 	file := authz.Decide(ctx, p, authz.ActionArtifactFolderFile,
-		artifactsdomain.FolderObject(f, manageOthers), g.Chart, fleettime.New(func() time.Time { return now }, nil))
+		artifactsdomain.FolderObject(f, manageOthers), g.Chart, clock)
 	switch {
 	case file.Unknown():
 		return "", file.Err
@@ -236,9 +234,9 @@ func (g Gate) Folders(ctx context.Context, reads FolderReads, p iam.Principal, f
 	}
 	out := FoldersAnswer{Folders: make([]FolderAnswer, 0, len(tree.Folders)), TopLevel: tree.TopLevel,
 		Level: tree.Level, Position: tree.Position, Complete: tree.Complete}
-	now, manageOthers := g.now(), g.settings().AgentsManageOthers
+	clock, manageOthers := g.Clock, g.settings().AgentsManageOthers
 	for _, item := range tree.Folders {
-		shown, err := authz.Visible(ctx, p, artifactsdomain.FolderObject(item.Folder, manageOthers), g.Chart, fleettime.New(func() time.Time { return now }, nil))
+		shown, err := authz.Visible(ctx, p, artifactsdomain.FolderObject(item.Folder, manageOthers), g.Chart, clock)
 		if err != nil {
 			return FoldersAnswer{}, err
 		}

@@ -50,6 +50,12 @@
   - `internal/engine.TestAHealthyMeasureIsWithinTheIdentityWindowsCap`
   - `internal/api/auth.TestAGrantNeverEndsBeforeTheSessionItWasCutFrom`
   - `internal/api/stream.TestASocketsTimerNeverFiresBeforeTheFleetIsSurelyPastItsEnd`
+  - `internal/fleettime.TestAProofsWindowIsNeverHonouredLate`
+  - `internal/fleettime.TestTheSoonerOfTwoLapsesPassesFirst`
+  - `internal/fleettime.TestAPinnedClockKeepsItsOneReading`
+  - `internal/authz.TestAProofAnotherNodeTookIsNeverFreshPastItsWindow`
+  - `internal/authz.TestEveryCheckOfARequestIsDecidedOnItsRoutesReading`
+  - `internal/authz.TestARouterWithNoClockNeverDecidesOnTheWallClock`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -80,7 +86,12 @@ its type's `Passed` judges at (`Clock.DeadlinesPassedBy`,
 It covers a person's session (idle and absolute deadlines, and its row's
 standing: a session's name, a named sign-out, the sessions listing; and the
 timer that ends a held connection at its end, armed for the time left at the
-earliest), an assistant grant cut to its session's ends, a machine token's
+earliest), a person's step-up proof (a `Proved` stamped where it was taken,
+whose window is a `Lapse` every node judges at its latest; each request is
+judged on ONE reading of the fleet's time its route pins,
+`fleettime.Clock.Pinned`, so a proof the route admitted is not refused a body
+read later), an assistant grant cut to its session's ends and its step-up
+ceiling, a machine token's
 expiry (stamped once, in the mint's decide, from a lifetime held to its
 ceiling as a duration: a ceiling stamped beside it would be a second reading,
 which can refuse the longest lifetime), a password reset link and a first password link, an invitation (its

@@ -22,8 +22,8 @@ import (
 // save to the assistant's read grant, and a case here fails.
 func TestARaiseNeedsAPersonAndASaveDoesNot(t *testing.T) {
 	t.Parallel()
-	now := time.Now()
-	fresh := now.Add(time.Hour)
+	at := fleettime.New(nil, nil).Pinned()
+	fresh := at.LapseIn(time.Hour)
 	admin := []iam.Grant{iam.GrantAdmin}
 	token := iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("ci"), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: admin, ReauthAt: fresh,
@@ -49,15 +49,15 @@ func TestARaiseNeedsAPersonAndASaveDoesNot(t *testing.T) {
 		"a read grant cannot save":   {reading, authz.ActionSetupAccessWrite, false, authz.ReasonAssistScope},
 		"a read grant cannot raise":  {reading, authz.ActionSetupAccessRaise, false, authz.ReasonAssistScope},
 	} {
-		d := authz.Decide(t.Context(), tc.p, tc.action, authz.Object{}, authz.NoChart{}, fleettime.New(func() time.Time { return now }, nil))
+		d := authz.Decide(t.Context(), tc.p, tc.action, authz.Object{}, authz.NoChart{}, at)
 		if d.Allowed != tc.allow || (!tc.allow && d.Reason != tc.reason) {
 			t.Errorf("%s: decided %+v, want allowed=%v reason=%q", name, d, tc.allow, tc.reason)
 		}
 	}
 	stale := person
-	stale.ReauthAt = now.Add(-time.Minute)
+	stale.ReauthAt = at.LapseIn(-time.Minute)
 	for _, a := range []authz.Action{authz.ActionSetupAccessWrite, authz.ActionSetupAccessRaise} {
-		if d := authz.Decide(t.Context(), stale, a, authz.Object{}, authz.NoChart{}, fleettime.New(func() time.Time { return now }, nil)); d.Reason !=
+		if d := authz.Decide(t.Context(), stale, a, authz.Object{}, authz.NoChart{}, at); d.Reason !=
 			authz.ReasonStepUp {
 			t.Errorf("%s with a stale proof decided %+v, want a step-up", a, d)
 		}

@@ -147,6 +147,9 @@ type Options struct {
 	// and download routes are mounted over it. Nil mounts neither: a node
 	// with no object store keeps no file.
 	Files assistant.Files
+	// Clock is the fleet's time a caller's step-up proof is judged on
+	// (ADR-0203): the engine's FleetTime().
+	Clock fleettime.Clock
 	Now   func() time.Time
 }
 
@@ -160,6 +163,7 @@ type Surface struct {
 	decisions *Decisions
 	files     assistant.Files
 	now       func() time.Time
+	clock     fleettime.Clock
 	log       *slog.Logger
 }
 
@@ -175,21 +179,24 @@ func New(opts Options) (*Surface, error) {
 		return nil, errors.New("assistantapi: Options.Tables is required")
 	case opts.Chart == nil:
 		return nil, errors.New("assistantapi: Options.Chart is required")
+	case opts.Clock.IsZero():
+		return nil, errors.New("assistantapi: Options.Clock is required: a step-up proof is " +
+			"judged on the fleet's time; pass the engine's FleetTime()")
 	}
 	now := opts.Now
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	return &Surface{svc: opts.Service, grants: opts.Grants,
-		tables: opts.Tables, chart: opts.Chart, guard: authz.ContextGuard(opts.Chart),
+		tables: opts.Tables, chart: opts.Chart, guard: authz.ContextGuard(opts.Chart, opts.Clock),
 		decisions: opts.Decisions, files: opts.Files,
-		now: now, log: logging.Get("assistantapi")}, nil
+		now: now, clock: opts.Clock, log: logging.Get("assistantapi")}, nil
 }
 
 // Routes mounts every route through the authority table with its verb. A
 // route mounted without one fails the boot.
 func (s *Surface) Routes(mux authz.Mux) error {
-	router := authz.NewRouter(mux, s.guard)
+	router := authz.NewRouter(mux, s.guard, s.clock)
 	var failures []error
 	mount := func(pattern string, a authz.Action, h http.HandlerFunc) {
 		if err := router.Handle(pattern, authz.Policy{Action: a}, h); err != nil {
@@ -251,14 +258,14 @@ func (s *Surface) Viewer(ctx context.Context, p iam.Principal) wire.ViewerAssist
 // allowed is whether the authority table grants p the act now; a table that
 // cannot decide grants nothing.
 func (s *Surface) allowed(ctx context.Context, p iam.Principal, act authz.Action) bool {
-	d := authz.Decide(ctx, p, act, authz.Object{}, s.chart, fleettime.New(func() time.Time { return s.now() }, nil))
+	d := authz.Decide(ctx, p, act, authz.Object{}, s.chart, s.clock)
 	return d.Allowed && d.Err == nil
 }
 
 // holds is whether p holds the act, perhaps after confirming who they are: a
 // step-up is the one refusal a person clears on the way, as the write asks.
 func (s *Surface) holds(ctx context.Context, p iam.Principal, act authz.Action) bool {
-	d := authz.Decide(ctx, p, act, authz.Object{}, s.chart, fleettime.New(func() time.Time { return s.now() }, nil))
+	d := authz.Decide(ctx, p, act, authz.Object{}, s.chart, s.clock)
 	return d.Err == nil && (d.Allowed || d.Reason == authz.ReasonStepUp)
 }
 

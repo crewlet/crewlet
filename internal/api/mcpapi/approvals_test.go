@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -74,10 +75,10 @@ func (c leadOf) LeadsAnyone(_ context.Context, actor string) (bool, error) {
 // which "cto" leads "swe".
 func approvalSurface(t *testing.T, desk *fakeApprovals, docs *fakeToolDocuments, audit *recordedAudit) *mcpapi.Service {
 	t.Helper()
-	opts := mcpapi.Options{Company: func() *config.Company { return nil },
+	opts := mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return nil },
 		Registry: &fakeRegistry{}, Detail: listedDetail(), Restarter: &fakeRestarter{}, Checker: &fakeChecker{},
 		Tools: docs, Values: valueStore(t), SignIns: &fakeSignIns{}, Audit: audit,
-		Guard: authz.ContextGuard(leadOf{lead: "cto", seat: "swe"})}
+		Guard: authz.ContextGuard(leadOf{lead: "cto", seat: "swe"}, fleettime.New(nil, nil))}
 	if desk != nil {
 		opts.Approvals = desk
 	}
@@ -105,7 +106,7 @@ func answer(t *testing.T, svc *mcpapi.Service, as iam.Principal, path, body stri
 // seated is a person bound to seat, holding grants, whose proof is d old.
 func seated(seat string, d time.Duration, grants ...iam.Grant) iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: seat + ".person", Kind: iam.KindPerson, Seat: seat,
-		Stage: iam.StageActive, Grants: grants, ReauthAt: time.Now().Add(-d).Add(time.Hour)}
+		Stage: iam.StageActive, Grants: grants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour - d)}
 }
 
 // A HELD CALL IS ANSWERED BY ITS SEAT'S LEAD OR AN ADMINISTRATOR, a person
@@ -179,7 +180,7 @@ func TestAHeldCallIsAnsweredByNobodyElseAndOnce(t *testing.T) {
 	assistant := proved(time.Minute)
 	assistant.Via, assistant.AssistScope = iam.AssistName(uuid.Must(uuid.NewV7())), iam.AssistScopeExec
 	agent := iam.Principal{ID: uuid.New(), Login: "swe", Kind: iam.KindSeat, Seat: "swe",
-		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: time.Now().Add(time.Hour)}
+		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	for _, c := range []struct {
 		name, path, answer string
 		as                 iam.Principal

@@ -208,6 +208,10 @@
 // so a close that does not land fails the gesture rather than leaving two. The
 // new one records its own proof instant but keeps the old absolute deadline,
 // because restarting the clock would let confirming keep a session for ever.
+// The proof instant is stamped on the fleet's time at its earliest
+// ([fleettime.Clock.Proved]), and `reauth_at` and `step_up_due` judge the
+// ceiling composed from it as the authority table does, so a screen warns at
+// the threshold that refuses (ADR-0203).
 //
 // Only a session the rows still hold is ended: a sign-out of one already over
 // clears the cookie and writes and announces nothing, or every cookie ever

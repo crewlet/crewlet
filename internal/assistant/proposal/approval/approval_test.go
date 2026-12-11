@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval/approvaltest"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A PROPOSAL EXECUTES ONCE, however many approvals race for it: two tabs on
@@ -263,7 +264,7 @@ func TestAStepUpRowAsksTheApprover(t *testing.T) {
 				f.Store.Recorded(), len(f.API.Sent()))
 		}
 		fresh := stale
-		fresh.ReauthAt = approvaltest.Noon.Add(5 * time.Minute)
+		fresh.ReauthAt = fleettime.New(func() time.Time { return approvaltest.Noon }, nil).LapseIn(5 * time.Minute)
 		if got, err := f.Node(t).Approve(approvaltest.As(t.Context(), fresh), approvaltest.Approve(p)); err != nil ||
 			got.Proposal.State != wire.ProposalApplied {
 			t.Errorf("%s: the replayed approval answered %v, %v", name, got.Proposal.State, err)

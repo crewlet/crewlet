@@ -20,7 +20,6 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/estate"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/presence"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -363,7 +362,7 @@ func (t *createArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	// THE CREATOR OWNS IT, so the table asks the app and the ceiling spares
 	// the agent's own new work ([authz.DecideWithin]).
 	dec := authz.DecideWithin(ctx, c.principal, c.ceiling, authz.ActionArtifactCreate,
-		authz.Object{Kind: authz.KindArtifact, Owner: owner}, t.deps.Chart, fleettime.New(func() time.Time { return t.deps.now() }, nil))
+		authz.Object{Kind: authz.KindArtifact, Owner: owner}, t.deps.Chart, t.deps.Clock)
 	if dec.Unknown() || !dec.Allowed {
 		return authorityRefusal(t.Name(), DecisionError(authz.ActionArtifactCreate, dec)), nil
 	}

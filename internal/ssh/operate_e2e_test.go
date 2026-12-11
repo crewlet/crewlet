@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -191,7 +192,7 @@ func TestAHeldOperateCallApprovedOnceRunsOnce(t *testing.T) {
 	audit := &e2eAudit{}
 	servers := &e2eServers{cfg: cfg, ca: ca, runner: sshint.NewRunnerDialing(audit, audit, srv.Addr)}
 	reg := tools.NewRegistry()
-	if _, err := builtin.Register(reg, builtin.Deps{Authorize: builtin.Decide(chart), SSH: builtin.SSHDeps{
+	if _, err := builtin.Register(reg, builtin.Deps{Authorize: builtin.Decide(chart, fleettime.New(nil, nil)), SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil),
 		Servers: servers, Requesters: noRequesters{}, Chart: chart}}); err != nil {
 		t.Fatal(err)
 	}

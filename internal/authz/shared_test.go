@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -89,7 +88,7 @@ func TestASharedRowAdmitsTheRoleItNamesAndEveryRoleAbove(t *testing.T) {
 	for _, a := range sharedRows(t) {
 		need, _ := authz.MinRoleOf(a)
 		owner := authz.Decide(t.Context(), holding("jane"), a, artifact("jane"),
-			nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+			nimbus(), decidedOn)
 		if !owner.Allowed || owner.Reason != authz.ReasonSelf ||
 			owner.Standing.Role != artifacts.RoleOwner {
 			t.Errorf("%s: the owner decided %+v, want admitted as owner", a, owner)
@@ -100,7 +99,7 @@ func TestASharedRowAdmitsTheRoleItNamesAndEveryRoleAbove(t *testing.T) {
 				"a unit share":    artifact("jane", unitShare("sre", held)),
 				"a company share": artifact("jane", companyShare(held)),
 			} {
-				d := authz.Decide(t.Context(), holding("sre"), a, object, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+				d := authz.Decide(t.Context(), holding("sre"), a, object, nimbus(), decidedOn)
 				if d.Unknown() {
 					t.Fatalf("%s, %s of %s: undecidable: %v", a, way, held, d.Err)
 				}
@@ -148,7 +147,7 @@ func TestACallerWithNoRelationIsToldTheArtifactIsNotFound(t *testing.T) {
 			// THE CTO LEADS THE SRE, and a person's artifact is still theirs.
 			"their report's own": artifact("sre"),
 		} {
-			d := authz.Decide(t.Context(), holding("cto"), a, object, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+			d := authz.Decide(t.Context(), holding("cto"), a, object, nimbus(), decidedOn)
 			if !d.NotFound() || d.Reason != authz.ReasonNotShared {
 				t.Errorf("%s, %s: decided %+v, want not found", a, name, d)
 				continue
@@ -166,7 +165,7 @@ func TestACallerWithNoRelationIsToldTheArtifactIsNotFound(t *testing.T) {
 		need, _ := authz.MinRoleOf(a)
 		if need != artifacts.RoleViewer {
 			below := authz.Decide(t.Context(), holding("sre"), a,
-				artifact("jane", seatShare("sre", artifacts.RoleViewer)), nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+				artifact("jane", seatShare("sre", artifacts.RoleViewer)), nimbus(), decidedOn)
 			if below.NotFound() || below.Reason != authz.ReasonRole {
 				t.Errorf("%s: a viewer decided %+v, want refused naming the role", a, below)
 			}
@@ -178,7 +177,7 @@ func TestACallerWithNoRelationIsToldTheArtifactIsNotFound(t *testing.T) {
 			}
 		}
 		admin := authz.Decide(t.Context(), person("ops.admin", iam.GrantAdmin), a,
-			artifact("jane"), nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+			artifact("jane"), nimbus(), decidedOn)
 		if admin.NotFound() || !admin.Allowed {
 			t.Errorf("%s: an administrator decided %+v, want admitted", a, admin)
 		}
@@ -218,17 +217,17 @@ func TestABarOnTheVerbIsNoExistenceOracle(t *testing.T) {
 			continue
 		}
 		if d := authz.Decide(t.Context(), stranger, a, artifact("jane"), nimbus(),
-			fleettime.New(func() time.Time { return decidedAt }, nil)); !d.NotFound() {
+			decidedOn); !d.NotFound() {
 			t.Errorf("%s: a caller with no relation decided %+v, want not found", a, d)
 		}
 		if d := authz.Decide(t.Context(), audience, a,
 			artifact("jane", seatShare("sre", artifacts.RoleViewer)), nimbus(),
-			fleettime.New(func() time.Time { return decidedAt }, nil)); d.Allowed || d.Unknown() || d.Reason != bar {
+			decidedOn); d.Allowed || d.Unknown() || d.Reason != bar {
 			t.Errorf("%s: its audience decided %+v, want refused on %s", a, d, bar)
 		}
 		if d := authz.Decide(t.Context(), stranger, a,
 			artifact("jane", unitShare("sre-team", artifacts.RoleViewer)), down,
-			fleettime.New(func() time.Time { return decidedAt }, nil)); !d.Unknown() {
+			decidedOn); !d.Unknown() {
 			t.Errorf("%s: a unit share the chart cannot answer decided %+v, want unknown",
 				a, d)
 		}
@@ -239,7 +238,7 @@ func TestABarOnTheVerbIsNoExistenceOracle(t *testing.T) {
 			admin = throughToken(admin)
 		}
 		if d := authz.Decide(t.Context(), admin, a, artifact("jane"), nimbus(),
-			fleettime.New(func() time.Time { return decidedAt }, nil)); d.NotFound() || d.Reason != bar {
+			decidedOn); d.NotFound() || d.Reason != bar {
 			t.Errorf("%s: an administrator decided %+v, want refused on %s", a, d, bar)
 		}
 	}
@@ -263,28 +262,28 @@ func TestTheLeadArmOpensOnlyAnAgentOwnersArtifacts(t *testing.T) {
 	down := chart{err: errors.New("the running org is not built yet")}
 	for _, a := range sharedRows(t) {
 		lead := authz.Decide(t.Context(), holding("cto"), a, agentOwned("sre"), nimbus(),
-			fleettime.New(func() time.Time { return decidedAt }, nil))
+			decidedOn)
 		if !lead.Allowed || lead.Reason != authz.ReasonLead ||
 			lead.Standing.Role != artifacts.RoleOwner {
 			t.Errorf("%s: the lead of the agent owner decided %+v, want admitted "+
 				"on the lead at owner", a, lead)
 		}
 		person := authz.Decide(t.Context(), holding("cto"), a, artifact("sre"), nimbus(),
-			fleettime.New(func() time.Time { return decidedAt }, nil))
+			decidedOn)
 		if !person.NotFound() {
 			t.Errorf("%s: the lead of a person owner decided %+v, want not found", a, person)
 		}
 		if d := authz.Decide(t.Context(), holding("cto"), a, agentOwned("sre"), reversed,
-			fleettime.New(func() time.Time { return decidedAt }, nil)); d.Allowed {
+			decidedOn); d.Allowed {
 			t.Errorf("%s: admitted with the lead relation reversed (%s)", a, d.Reason)
 		}
 		if d := authz.Decide(t.Context(), holding("cto"), a, agentOwned("sre"), down,
-			fleettime.New(func() time.Time { return decidedAt }, nil)); !d.Unknown() {
+			decidedOn); !d.Unknown() {
 			t.Errorf("%s: an agent owner's artifact on a chart that cannot answer "+
 				"decided %+v, want unknown", a, d)
 		}
 		if d := authz.Decide(t.Context(), holding("cto"), a, artifact("sre"), down,
-			fleettime.New(func() time.Time { return decidedAt }, nil)); d.Unknown() || !d.NotFound() {
+			decidedOn); d.Unknown() || !d.NotFound() {
 			t.Errorf("%s: a person's artifact on a chart that cannot answer decided "+
 				"%+v, want not found without asking the chart", a, d)
 		}
@@ -329,13 +328,13 @@ func TestAnArtifactRowIsNeverShownByItsApp(t *testing.T) {
 		{"an administrator it is shared with",
 			personLeading("sre", iam.GrantAdmin), shared, true},
 	} {
-		got, err := authz.Visible(t.Context(), c.p, c.object, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+		got, err := authz.Visible(t.Context(), c.p, c.object, nimbus(), decidedOn)
 		if err != nil || got != c.want {
 			t.Errorf("%s: Visible = %v, %v; want %v", c.name, got, err, c.want)
 		}
 	}
 	if _, err := authz.Visible(t.Context(), personLeading("cto"), agentOwned("sre"),
-		chart{err: authz.ErrNoChart}, fleettime.New(func() time.Time { return decidedAt }, nil)); !errors.Is(err, authz.ErrNoChart) {
+		chart{err: authz.ErrNoChart}, decidedOn); !errors.Is(err, authz.ErrNoChart) {
 		t.Errorf("a row the chart could not place answered err = %v, want the chart's", err)
 	}
 	// AND EVERY OTHER KIND IS STILL [authz.Shows]'s.
@@ -344,7 +343,7 @@ func TestAnArtifactRowIsNeverShownByItsApp(t *testing.T) {
 			continue
 		}
 		p := person("jane.doe", iam.GrantWorklet)
-		got, err := authz.Visible(t.Context(), p, authz.Object{Kind: k}, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+		got, err := authz.Visible(t.Context(), p, authz.Object{Kind: k}, nimbus(), decidedOn)
 		if err != nil || got != authz.Shows(p, k) {
 			t.Errorf("Visible(%s) = %v, %v; want Shows' %v", k, got, err, authz.Shows(p, k))
 		}
@@ -405,7 +404,7 @@ func TestTheAdminPathIsMarkedExactlyWhereItAloneAdmitted(t *testing.T) {
 			authz.Object{Kind: authz.KindArtifact}, nimbus(), authz.ReasonGrant, true,
 			artifacts.RoleOwner, ""},
 	} {
-		d := authz.Decide(t.Context(), admin, c.action, c.object, c.chart, fleettime.New(func() time.Time { return decidedAt }, nil))
+		d := authz.Decide(t.Context(), admin, c.action, c.object, c.chart, decidedOn)
 		if d.Unknown() || !d.Allowed || d.Reason != c.reason || d.Elevated != c.elevated ||
 			d.Standing.Role != c.role || d.Standing.Related != c.related ||
 			d.Standing.Err() != nil {
@@ -413,13 +412,13 @@ func TestTheAdminPathIsMarkedExactlyWhereItAloneAdmitted(t *testing.T) {
 				"%s over %q, settled", c.name, d, c.reason, c.elevated, c.role, c.related)
 		}
 	}
-	if st, err := authz.StandingOn(t.Context(), admin, viewer, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil)); err != nil ||
+	if st, err := authz.StandingOn(t.Context(), admin, viewer, nimbus(), decidedOn); err != nil ||
 		st.Role != artifacts.RoleViewer || st.Elevated(artifacts.RoleEditor) {
 		t.Errorf("StandingOn for an administrator holding a viewer share = %+v, %v; want "+
 			"the viewer they are, never owner", st, err)
 	}
 	lead := authz.Decide(t.Context(), personLeading("cto", iam.Apps...),
-		authz.ActionArtifactShare, agentOwned("sre"), down, fleettime.New(func() time.Time { return decidedAt }, nil))
+		authz.ActionArtifactShare, agentOwned("sre"), down, decidedOn)
 	if !lead.Unknown() {
 		t.Errorf("a lead on a chart that cannot answer decided %+v, want unknown", lead)
 	}
@@ -445,46 +444,46 @@ func TestTheStandingIsTheBestRelationAndUnknownOnlyWhereItCouldMatter(t *testing
 	both := artifact("jane", seatShare("sre", artifacts.RoleViewer),
 		unitShare("sre", artifacts.RoleEditor))
 
-	best := authz.Decide(t.Context(), sre, authz.ActionArtifactRead, both, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+	best := authz.Decide(t.Context(), sre, authz.ActionArtifactRead, both, nimbus(), decidedOn)
 	if !best.Allowed || best.Standing.Role != artifacts.RoleEditor || best.Standing.Err() != nil {
 		t.Errorf("a viewer seat share beside an editor unit share decided %+v, want "+
 			"admitted at a settled editor", best)
 	}
-	if st, err := authz.StandingOn(t.Context(), sre, both, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil)); err != nil ||
+	if st, err := authz.StandingOn(t.Context(), sre, both, nimbus(), decidedOn); err != nil ||
 		st.Role != artifacts.RoleEditor {
 		t.Errorf("StandingOn = %+v, %v; want editor", st, err)
 	}
 
-	read := authz.Decide(t.Context(), sre, authz.ActionArtifactRead, both, down, fleettime.New(func() time.Time { return decidedAt }, nil))
+	read := authz.Decide(t.Context(), sre, authz.ActionArtifactRead, both, down, decidedOn)
 	if read.Unknown() || !read.Allowed || read.Standing.Role != artifacts.RoleViewer ||
 		!errors.Is(read.Standing.Err(), authz.ErrUnsettled) {
 		t.Errorf("the read on a chart that cannot answer decided %+v, want admitted "+
 			"at an unsettled viewer", read)
 	}
-	if _, err := authz.StandingOn(t.Context(), sre, both, down, fleettime.New(func() time.Time { return decidedAt }, nil)); !errors.Is(err,
+	if _, err := authz.StandingOn(t.Context(), sre, both, down, decidedOn); !errors.Is(err,
 		authz.ErrUnsettled) {
 		t.Errorf("StandingOn on a chart that cannot answer: err = %v, want unsettled", err)
 	}
 	if d := authz.Decide(t.Context(), sre, authz.ActionArtifactPublish, both, down,
-		fleettime.New(func() time.Time { return decidedAt }, nil)); !d.Unknown() {
+		decidedOn); !d.Unknown() {
 		t.Errorf("a publish an unread editor share could admit decided %+v, want unknown", d)
 	}
 	viewerUnit := artifact("jane", unitShare("sre", artifacts.RoleViewer))
 	if d := authz.Decide(t.Context(), sre, authz.ActionArtifactPublish, viewerUnit, down,
-		fleettime.New(func() time.Time { return decidedAt }, nil)); d.Unknown() || d.Allowed {
+		decidedOn); d.Unknown() || d.Allowed {
 		t.Errorf("a publish an unread viewer share could not admit decided %+v, want "+
 			"a firm refusal", d)
 	}
 	if d := authz.Decide(t.Context(), sre, authz.ActionArtifactRead, viewerUnit, down,
-		fleettime.New(func() time.Time { return decidedAt }, nil)); !d.Unknown() {
+		decidedOn); !d.Unknown() {
 		t.Errorf("a read only an unread unit share could admit decided %+v, want unknown", d)
 	}
 	if st, err := authz.StandingOn(t.Context(), holding("sam"), both, nimbus(),
-		fleettime.New(func() time.Time { return decidedAt }, nil)); err != nil || st.Role != "" {
+		decidedOn); err != nil || st.Role != "" {
 		t.Errorf("StandingOn for somebody it is not shared with = %+v, %v; want none", st, err)
 	}
 	if st, err := authz.StandingOn(t.Context(), person("ops.admin", iam.GrantAdmin), both,
-		down, fleettime.New(func() time.Time { return decidedAt }, nil)); err != nil || st.Role != artifacts.RoleOwner ||
+		down, decidedOn); err != nil || st.Role != artifacts.RoleOwner ||
 		!st.Elevated(artifacts.RoleViewer) {
 		t.Errorf("StandingOn for an administrator = %+v, %v; want an exact owner, elevated",
 			st, err)
@@ -511,7 +510,7 @@ func TestAShareThisBuildCannotReadGrantsNothing(t *testing.T) {
 		"a role nobody filled in": artifact("jane", seatShare("sre", "")),
 	} {
 		if d := authz.Decide(t.Context(), holding("sre"), authz.ActionArtifactRead, object,
-			nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil)); !d.NotFound() {
+			nimbus(), decidedOn); !d.NotFound() {
 			t.Errorf("%s: decided %+v, want not found", name, d)
 		}
 	}
@@ -524,7 +523,7 @@ func TestAShareThisBuildCannotReadGrantsNothing(t *testing.T) {
 		"a person holding no app at all": person("pat.kim"),
 	} {
 		d := authz.Decide(t.Context(), p, authz.ActionArtifactRead, company, nimbus(),
-			fleettime.New(func() time.Time { return decidedAt }, nil))
+			decidedOn)
 		if !d.Allowed || d.Standing.Role != artifacts.RoleCommenter {
 			t.Errorf("%s on a company share decided %+v, want admitted as commenter", name, d)
 		}
@@ -552,7 +551,7 @@ func TestTheAppGatesAuthoringAndAShareAloneOpensParticipation(t *testing.T) {
 			continue
 		}
 		app, _ := authz.AppOf(a)
-		d := authz.Decide(t.Context(), without, a, editor, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+		d := authz.Decide(t.Context(), without, a, editor, nimbus(), decidedOn)
 		switch app {
 		case "":
 			if !d.Allowed {
@@ -565,7 +564,7 @@ func TestTheAppGatesAuthoringAndAShareAloneOpensParticipation(t *testing.T) {
 					"refused naming the app", a, d)
 			}
 			if d := authz.Decide(t.Context(), withApp, a, editor, nimbus(),
-				fleettime.New(func() time.Time { return decidedAt }, nil)); !d.Allowed {
+				decidedOn); !d.Allowed {
 				t.Errorf("%s: an editor with the app decided %+v", a, d)
 			}
 		default:
@@ -575,7 +574,7 @@ func TestTheAppGatesAuthoringAndAShareAloneOpensParticipation(t *testing.T) {
 	}
 	for _, a := range []authz.Action{authz.ActionArtifactShare, authz.ActionArtifactUnshare} {
 		if d := authz.Decide(t.Context(), personLeading("jane"), a, artifact("jane"),
-			nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil)); !d.Allowed {
+			nimbus(), decidedOn); !d.Allowed {
 			t.Errorf("%s: the owner holding no app decided %+v, want admitted", a, d)
 		}
 	}
@@ -585,7 +584,7 @@ func TestTheAppGatesAuthoringAndAShareAloneOpensParticipation(t *testing.T) {
 	}{{personLeading("sam"), false}, {personLeading("sam", iam.GrantArtifacts), true},
 		{person("ops.admin", iam.GrantAdmin), true}} {
 		d := authz.Decide(t.Context(), c.p, authz.ActionArtifactCreate,
-			authz.Object{Kind: authz.KindArtifact, Owner: "sam"}, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+			authz.Object{Kind: authz.KindArtifact, Owner: "sam"}, nimbus(), decidedOn)
 		if d.Allowed != c.admit {
 			t.Errorf("create, holding %v: decided %+v, want admitted=%v", c.p.Grants, d, c.admit)
 		}
@@ -621,7 +620,7 @@ func TestAnAgentNeverManagesSomebodyElsesWorkUnlessTheCompanySaysSo(t *testing.T
 				continue
 			}
 			need, _ := authz.MinRoleOf(a)
-			capped := authz.Decide(t.Context(), bot, a, c.object, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+			capped := authz.Decide(t.Context(), bot, a, c.object, nimbus(), decidedOn)
 			switch {
 			case artifacts.RoleContributor.Includes(need):
 				if !capped.Allowed || capped.Standing.Role != artifacts.RoleContributor {
@@ -637,7 +636,7 @@ func TestAnAgentNeverManagesSomebodyElsesWorkUnlessTheCompanySaysSo(t *testing.T
 			}
 			lifted := c.object
 			lifted.AgentsManageOthers = true
-			d := authz.Decide(t.Context(), bot, a, lifted, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+			d := authz.Decide(t.Context(), bot, a, lifted, nimbus(), decidedOn)
 			switch {
 			case c.holds.Includes(need) && (!d.Allowed || d.Reason != c.via):
 				t.Errorf("%s, %s, the company allowing it: decided %+v, want admitted "+
@@ -646,12 +645,12 @@ func TestAnAgentNeverManagesSomebodyElsesWorkUnlessTheCompanySaysSo(t *testing.T
 				t.Errorf("%s, %s, the company allowing it: decided %+v, want refused "+
 					"naming the role %s", c.name, a, d, need)
 			}
-			own := authz.Decide(t.Context(), bot, a, agentOwned("cto"), nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+			own := authz.Decide(t.Context(), bot, a, agentOwned("cto"), nimbus(), decidedOn)
 			if !own.Allowed || own.Reason != authz.ReasonSelf {
 				t.Errorf("%s on its own artifact: decided %+v, want admitted as owner", a, own)
 			}
 			if d := authz.Decide(t.Context(), bot, a, artifact("jane"), nimbus(),
-				fleettime.New(func() time.Time { return decidedAt }, nil)); !d.NotFound() {
+				decidedOn); !d.NotFound() {
 				t.Errorf("%s with no relation: decided %+v, want not found", a, d)
 			}
 		}
@@ -659,7 +658,7 @@ func TestAnAgentNeverManagesSomebodyElsesWorkUnlessTheCompanySaysSo(t *testing.T
 	// A PERSON IS NEVER CAPPED: the setting is about agents.
 	if d := authz.Decide(t.Context(), holding("cto"), authz.ActionArtifactPublish,
 		artifact("jane", seatShare("cto", artifacts.RoleEditor)), nimbus(),
-		fleettime.New(func() time.Time { return decidedAt }, nil)); !d.Allowed {
+		decidedOn); !d.Allowed {
 		t.Errorf("a person shared editor decided %+v, want admitted", d)
 	}
 }
@@ -679,10 +678,10 @@ func TestTheArtifactRowsOutOfCirculationArePeoples(t *testing.T) {
 	editor := artifact("sam", seatShare("jane", artifacts.RoleEditor))
 	jane := personLeading("jane", iam.Apps...)
 	stale := jane
-	stale.ReauthAt = decidedAt.Add(-time.Minute)
+	stale.ReauthAt = decidedOn.LapseIn(-time.Minute)
 	admin := person("ops.admin", iam.GrantAdmin)
 	staleAdmin := admin
-	staleAdmin.ReauthAt = decidedAt.Add(-time.Minute)
+	staleAdmin.ReauthAt = decidedOn.LapseIn(-time.Minute)
 	for _, c := range []struct {
 		name   string
 		p      iam.Principal
@@ -734,7 +733,7 @@ func TestTheArtifactRowsOutOfCirculationArePeoples(t *testing.T) {
 		{"listing is everybody's", person("pat.kim"), authz.ActionArtifactList,
 			authz.Object{Kind: authz.KindArtifact}, true, authz.ReasonEverybody},
 	} {
-		d := authz.Decide(t.Context(), c.p, c.action, c.object, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+		d := authz.Decide(t.Context(), c.p, c.action, c.object, nimbus(), decidedOn)
 		if d.Unknown() || d.Allowed != c.admit || d.Reason != c.reason {
 			t.Errorf("%s (%s): decided %+v, want admitted=%v on %s", c.name, c.action, d,
 				c.admit, c.reason)
@@ -757,14 +756,14 @@ func TestAnArtifactNobodyHasReadIsReadThenDecidedAgain(t *testing.T) {
 	unread := authz.Object{Kind: authz.KindArtifact, ID: "01j8artifact", Unresolved: true}
 	for _, a := range sharedRows(t) {
 		app, _ := authz.AppOf(a)
-		holder := authz.Decide(t.Context(), holding("sre"), a, unread, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+		holder := authz.Decide(t.Context(), holding("sre"), a, unread, nimbus(), decidedOn)
 		if !errors.Is(holder.Err, authz.ErrUnresolved) {
 			t.Errorf("%s: a caller holding every app decided %+v, want told to read it",
 				a, holder)
 		}
 		if app != "" {
 			without := authz.Decide(t.Context(), personLeading("sre"), a, unread, nimbus(),
-				fleettime.New(func() time.Time { return decidedAt }, nil))
+				decidedOn)
 			if without.Unknown() || without.Allowed ||
 				!slices.Equal(without.Grants, []iam.Grant{app}) {
 				t.Errorf("%s: a caller without %s decided %+v, want refused naming it",
@@ -772,7 +771,7 @@ func TestAnArtifactNobodyHasReadIsReadThenDecidedAgain(t *testing.T) {
 			}
 		}
 		named := authz.Decide(t.Context(), holding("sre"), a,
-			authz.Object{Kind: authz.KindArtifact}, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+			authz.Object{Kind: authz.KindArtifact}, nimbus(), decidedOn)
 		if named.Unknown() || named.Allowed || named.Reason != authz.ReasonUnnamed {
 			t.Errorf("%s: an object naming nobody decided %+v, want unnamed", a, named)
 		}
@@ -863,15 +862,15 @@ func TestACommentIsACommentersAndReadingThreadsAViewers(t *testing.T) {
 			t.Errorf("%s asks the app %q; commenting authors nothing", a, app)
 		}
 		if d := authz.Decide(t.Context(), personLeading("sre"), a, commenter, nimbus(),
-			fleettime.New(func() time.Time { return decidedAt }, nil)); !d.Allowed || d.Standing.Role != artifacts.RoleCommenter {
+			decidedOn); !d.Allowed || d.Standing.Role != artifacts.RoleCommenter {
 			t.Errorf("%s: a commenter holding no app decided %+v, want admitted", a, d)
 		}
 		if d := authz.Decide(t.Context(), personLeading("sre"), a, viewer, nimbus(),
-			fleettime.New(func() time.Time { return decidedAt }, nil)); d.Allowed || d.Reason != authz.ReasonRole || d.Role != artifacts.RoleCommenter {
+			decidedOn); d.Allowed || d.Reason != authz.ReasonRole || d.Role != artifacts.RoleCommenter {
 			t.Errorf("%s: a viewer decided %+v, want refused naming commenter", a, d)
 		}
 		if d := authz.Decide(t.Context(), personLeading("ops", iam.GrantAdmin), a, artifact("jane"),
-			nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil)); !d.Allowed || !d.Elevated {
+			nimbus(), decidedOn); !d.Allowed || !d.Elevated {
 			t.Errorf("%s: an administrator with no relation decided %+v, want admitted, marked", a, d)
 		}
 	}
@@ -879,7 +878,7 @@ func TestACommentIsACommentersAndReadingThreadsAViewers(t *testing.T) {
 		t.Errorf("reading the threads needs %s, want viewer as reading the artifact does", need)
 	}
 	if d := authz.Decide(t.Context(), personLeading("sre"), authz.ActionArtifactCommentList, viewer,
-		nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil)); !d.Allowed {
+		nimbus(), decidedOn); !d.Allowed {
 		t.Errorf("a viewer reading the threads decided %+v, want admitted", d)
 	}
 }

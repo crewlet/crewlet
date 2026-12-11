@@ -3,10 +3,8 @@ package authz_test
 import (
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 )
 
@@ -83,7 +81,7 @@ func TestAGrowthToolIsDecidedByItsProductsGrantAtItsLevel(t *testing.T) {
 	}
 	for s, want := range allowed {
 		for _, tc := range tools {
-			d := authz.Decide(t.Context(), seat(s), authz.Action(tc.tool), authz.Object{}, c, fleettime.New(func() time.Time { return decidedAt }, nil))
+			d := authz.Decide(t.Context(), seat(s), authz.Action(tc.tool), authz.Object{}, c, decidedOn)
 			if d.Allowed != slices.Contains(want, tc.tool) || d.SeatGrant != tc.grant {
 				t.Errorf("%s: %s allowed %v by grant %q, want %v by %q (%+v)", s, tc.tool, d.Allowed,
 					d.SeatGrant, slices.Contains(want, tc.tool), tc.grant, d)

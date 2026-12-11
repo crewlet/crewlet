@@ -3725,6 +3725,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		Compact: e.compactorFor(company),
 		Context: blocks,
 		Skills:  e.skills,
+		Fleet:   e.FleetTime(),
 		Reply:   reply,
 		// The seat's own writes since the turn began answer a pickup (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt, reply),

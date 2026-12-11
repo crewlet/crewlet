@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/llmapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 )
@@ -54,7 +55,7 @@ func drainingAppOn(t *testing.T, rt api.NodeRuntime) *api.App {
 		// every role: so a git request the gate lets through reaches a
 		// handler, and one it refuses is told from a route that is absent.
 		Code:    fixedCode{git: fakeGitRoutes{}, reads: &fakeCodeReads{}},
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 	})
 	return a
 }

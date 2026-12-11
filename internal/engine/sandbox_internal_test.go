@@ -1076,7 +1076,7 @@ func TestAParkPastItsShareOfTheRowIsRefusedByName(t *testing.T) {
 	rigRuns(t, e, nil)
 	company := e.Company()
 	seat := company.Org.AgentSeatByHandle("swe")
-	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{
+	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{Fleet: fleettime.New(nil, nil),
 		Reply: turn.NoReply(), Launcher: launcherStub{}, Sessions: e.sessions,
 		Turn: runner.Turn{RunID: "run-code", Context: &turnctx.Turn{RunID: "run-code", Seat: seat,
 			Org: company.Org}},

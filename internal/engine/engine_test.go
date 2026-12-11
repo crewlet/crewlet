@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -102,14 +103,14 @@ func (noLaunch) LaunchExecutor(context.Context, runner.AgentRunRequest) (runner.
 func TestARunnerIsBuiltPerSeat(t *testing.T) {
 	t.Parallel()
 	c := company(t, companyDoc)
-	if _, err := c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{
+	if _, err := c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil),
 		Task: "post it", Reply: turn.NoReply(), Launcher: noLaunch{}, Sessions: toolSessions(t),
 	}); err != nil {
 		t.Errorf("RunnerFor(ceo): %v", err)
 	}
 	// Never without a launcher: refused where assembled, naming it, rather
 	// than failing the seat's first turn.
-	_, err := c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Task: "post it", Reply: turn.NoReply(),
+	_, err := c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil), Task: "post it", Reply: turn.NoReply(),
 		Sessions: toolSessions(t)})
 	if err == nil || !strings.Contains(err.Error(), "Launcher") {
 		t.Errorf("a runner with no executor launcher = %v, want it refused naming the launcher", err)
@@ -118,12 +119,12 @@ func TestARunnerIsBuiltPerSeat(t *testing.T) {
 	// submission check holds the turn to nothing on its item.
 	pickup := turn.ToolReply("")
 	pickup.Item = "t-1"
-	_, err = c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Task: "pick it up", Reply: pickup,
+	_, err = c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil), Task: "pick it up", Reply: pickup,
 		Launcher: noLaunch{}, Sessions: toolSessions(t)})
 	if err == nil || !strings.Contains(err.Error(), "PickupAnswer") {
 		t.Errorf("a pickup's runner with no answer read = %v, want it refused naming it", err)
 	}
-	if _, err := c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Task: "pick it up", Reply: pickup,
+	if _, err := c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil), Task: "pick it up", Reply: pickup,
 		Launcher: noLaunch{}, Sessions: toolSessions(t),
 		PickupAnswer: func(context.Context) (types.PickupAnswer, error) {
 			return types.PickupTyped, nil
@@ -131,14 +132,14 @@ func TestARunnerIsBuiltPerSeat(t *testing.T) {
 		t.Errorf("a pickup's runner with its answer read: %v", err)
 	}
 	// A human seat has no runner, and the refusal names the seat.
-	_, err = c.RunnerFor(t.Context(), "founder", nil, engine.RunnerInput{})
+	_, err = c.RunnerFor(t.Context(), "founder", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil)})
 	if err == nil {
 		t.Fatal("a human seat got a runner")
 	}
 	if !strings.Contains(err.Error(), "founder") {
 		t.Errorf("the refusal does not name the seat: %v", err)
 	}
-	if _, err := c.RunnerFor(t.Context(), "nobody", nil, engine.RunnerInput{}); err == nil {
+	if _, err := c.RunnerFor(t.Context(), "nobody", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil)}); err == nil {
 		t.Error("an unknown handle got a runner")
 	}
 }
@@ -204,14 +205,14 @@ func TestTheExtensionJudgeIsOnUnlessTurnedOff(t *testing.T) {
 	// Documented as on by default: reading an unset Toggle as false would
 	// disable round-cap extensions for every company that never set it.
 	c := company(t, companyDoc)
-	if got, err := c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Reply: turn.NoReply(),
+	if got, err := c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil), Reply: turn.NoReply(),
 		Launcher: noLaunch{}, Sessions: toolSessions(t)}); err != nil {
 		t.Fatalf("RunnerFor: %v", err)
 	} else if !got.Caps().ExtensionOn {
 		t.Error("an unset extension_enabled disabled the round-cap judge")
 	}
 	off := company(t, companyDoc+"\nturn_engine:\n  extension_enabled: false\n")
-	got, err := off.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Reply: turn.NoReply(),
+	got, err := off.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil), Reply: turn.NoReply(),
 		Launcher: noLaunch{}, Sessions: toolSessions(t)})
 	if err != nil {
 		t.Fatalf("RunnerFor: %v", err)

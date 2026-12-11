@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
@@ -97,7 +96,7 @@ type SecretDeletion struct {
 
 // admitSecretDeletion asks `secrets.write` of a removal that deletes a value,
 // its dry run too, so the Dashboard Assistant's preview is refused up front.
-func admitSecretDeletion(w http.ResponseWriter, r *http.Request, names []string) bool {
+func admitSecretDeletion(w http.ResponseWriter, r *http.Request, own fleettime.Clock, names []string) bool {
 	if len(names) == 0 {
 		return true
 	}
@@ -107,7 +106,7 @@ func admitSecretDeletion(w http.ResponseWriter, r *http.Request, names []string)
 	}
 	policy := authz.Policy{Action: authz.ActionSecretWrite}
 	d := authz.Decide(r.Context(), *p, policy.Action, authz.Object{Kind: authz.KindCompany},
-		authz.NoChart{}, fleettime.New(func() time.Time { return authz.DecidedAt(r.Context()) }, nil))
+		authz.NoChart{}, authz.DecidedAt(r.Context(), own))
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, policy, d)
 		return false

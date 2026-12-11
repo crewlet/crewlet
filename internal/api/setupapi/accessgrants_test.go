@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -135,7 +136,7 @@ func TestAWriteGrantIsAskedOfAPerson(t *testing.T) {
 	t.Parallel()
 	s := newCloudflareSurface(t)
 	token := iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("ci"), Kind: iam.KindPerson,
-		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: time.Now().Add(time.Hour),
+		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 		Via: iam.MachineTokenPrefix + "ci"}
 	read := `{"seats": {"sre": {"cloudflare": {"enabled": true, "level": "secure", "grants": [
 	  {"permission": "Origin Read", "reason": "read the origin rules"}]}}}}`
@@ -201,7 +202,7 @@ func founderAsking() context.Context {
 	return iam.WithPrincipal(context.Background(), iam.Principal{
 		ID: uuid.MustParse("018f3a9c-0000-7000-8000-00000000f001"), Kind: iam.KindPerson,
 		Login: "founder", Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour), Via: "session:browser",
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour), Via: "session:browser",
 	})
 }
 

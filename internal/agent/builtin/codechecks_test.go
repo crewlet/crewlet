@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -253,7 +254,7 @@ func TestAReportIsAPersons(t *testing.T) {
 
 	deps := writeDeps(host, writer)
 	deps.Actor = builtin.PrincipalActor
-	tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+	tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 		builtin.CodeReportCheckTool)
 	got, err := tool.CallForTurn(asUnboundToken(), nil, report())
 	if err != nil || !got.Failed || tools.RefusalOf(got) != tools.RefusalForbidden ||
@@ -386,7 +387,7 @@ func TestARerunPastSixteenUnderOneOperationQueuesTheRest(t *testing.T) {
 	}
 	deps := writeDeps(host, writer)
 	deps.Actor = builtin.PrincipalActor
-	tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+	tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 		builtin.CodeRerunChecksTool)
 	var answer struct {
 		Reruns []struct {
@@ -451,7 +452,7 @@ func TestACheckWriteIsTheOperationItsOpIDNames(t *testing.T) {
 			host, writer := newGitletHost(), &codeWrites{}
 			deps := writeDeps(host, writer)
 			deps.Actor = builtin.PrincipalActor
-			tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+			tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 				c.tool)
 			got, err := tool.CallForTurn(asBoundPerson(), nil, c.one)
 			if err != nil || got.Failed {
@@ -499,7 +500,7 @@ func TestACheckIsListedByItsName(t *testing.T) {
 	}
 	deps := writeDeps(host, writer)
 	deps.Actor = builtin.PrincipalActor
-	report := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+	report := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 		builtin.CodeReportCheckTool)
 	got, err := report.CallForTurn(asBoundPerson(), nil, map[string]any{"repo": "site", "sha": mainOID,
 		"name": "lint", "status": "running"})
@@ -644,7 +645,7 @@ func TestAReportedCheckCarriesItsOwnCounts(t *testing.T) {
 	host, writer := newGitletHost(), &codeWrites{}
 	deps := writeDeps(host, writer)
 	deps.Actor = builtin.PrincipalActor
-	report := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+	report := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 		builtin.CodeReportCheckTool)
 	call := func(args map[string]any) (bool, string) {
 		args["repo"], args["sha"], args["name"] = "site", mainOID, "lint"

@@ -39,7 +39,10 @@
 // idle deadlines, an assistant grant's — was stamped by whichever node minted
 // it, so each arm judges it on the fleet's time at the earliest and hands it on
 // as a [fleettime.Deadline] with that clock ([Lifetime]): no node whose clock
-// runs ahead ends one early (ADR-0203).
+// runs ahead ends one early (ADR-0203). A proof of identity goes the other way:
+// a session's proof instant, and a Tier A or machine token's proof taken now,
+// is a [fleettime.Proved], and the principal's step-up ceiling is its
+// [fleettime.Lapse] for this node's window, so no node honours it late.
 //
 // # And one derived credential that never crosses a socket
 //
@@ -114,12 +117,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 )
@@ -409,9 +412,11 @@ type Guard struct {
 	// read per request. See [proofWindow] and [Guard.WithSignIn].
 	proof proofWindow
 
-	// now is the clock, injectable so a case can pin what a principal's
-	// freshness is measured against.
-	now func() time.Time
+	// fleet is the fleet's time a credential presented here proves itself
+	// on ([fleettime.Clock.Proved]): a Tier A token, the development
+	// principal. The engine's FleetTime(), so its window is judged on the
+	// clock every route judges it on.
+	fleet fleettime.Clock
 
 	// bindings is where a Tier A token's seat binding is read and
 	// resolved. See [SeatBindings] and resolve.go.
@@ -471,7 +476,10 @@ func (g *Guard) BindSeats(bindings SeatBindings) *Guard {
 // keyring — and the reserved token id are refused by config validation, which
 // is where a `crewlet validate` on a laptop can catch them rather than a
 // process discovering them at bind time.
-func New(b *config.Bootstrap) *Guard {
+//
+// fleet is the engine's FleetTime(), which a credential presented here proves
+// itself on; a zero one panics on the first such proof, naming fleettime.New.
+func New(b *config.Bootstrap, fleet fleettime.Clock) *Guard {
 	if b == nil {
 		// No Tier A at all: nobody has said who may act, so nothing
 		// authenticates and every guarded route is refused. That is
@@ -481,7 +489,7 @@ func New(b *config.Bootstrap) *Guard {
 		// AND NO ADMIN POSTURE, whose zero confers nothing rather than
 		// everything — see [iam.AdminPosture.Effective] for why that
 		// direction is the only safe one.
-		return &Guard{now: time.Now, proof: windowOf(config.DefaultSignInPolicy)}
+		return &Guard{fleet: fleet, proof: windowOf(config.DefaultSignInPolicy)}
 	}
 	auth := b.API.Auth
 	tokens := tokensOf(b)
@@ -494,7 +502,7 @@ func New(b *config.Bootstrap) *Guard {
 		// THE NODE WITH NO COMPANY'S READING until [Guard.WithSignIn] hands
 		// it the company's: the engine's defaults within this node's limits.
 		proof: windowOf(func() config.SignInPolicy { return auth.SignInPolicy(nil) }),
-		now:   time.Now, clients: NewClients(b),
+		fleet: fleet, clients: NewClients(b),
 	}
 }
 

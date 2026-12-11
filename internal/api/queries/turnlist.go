@@ -11,7 +11,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -194,7 +193,7 @@ func (s Sources) trailOf(ctx context.Context, what string, p Params) (string, ia
 	handle := strings.TrimSpace(p.String("seat"))
 	if handle == "" {
 		d := authz.Decide(ctx, principal, authz.ActionAuditRead,
-			authz.Object{Kind: authz.KindCompany}, s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
+			authz.Object{Kind: authz.KindCompany}, s.Chart, s.FleetTime)
 		switch {
 		case d.Unknown():
 			return "", principal, fmt.Errorf("%w: this node cannot decide %s yet: %w",

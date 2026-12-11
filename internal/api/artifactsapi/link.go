@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/operator"
@@ -14,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -128,7 +126,7 @@ func (s *Service) linkWorkItem(w http.ResponseWriter, r *http.Request) {
 // refusal or an undecidable answer itself. It reports whether p may.
 func (s *Service) mayUpdateWorkItem(w http.ResponseWriter, r *http.Request, p iam.Principal) bool {
 	d := authz.Decide(r.Context(), p, authz.ActionWorkUpdate, authz.Object{Kind: authz.KindTask},
-		s.gate.Chart, fleettime.New(func() time.Time { return s.gate.now() }, nil))
+		s.gate.Chart, s.gate.Clock)
 	switch {
 	case d.Unknown():
 		unavailable(w, d.Err, "this node could not decide whether you may change work items")
