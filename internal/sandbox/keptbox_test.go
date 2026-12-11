@@ -760,14 +760,20 @@ func TestANodeWithABudgetOfZeroKeepsNoBoxAndHandsNoneOut(t *testing.T) {
 	t.Run("a box kept under a larger budget", func(t *testing.T) {
 		t.Parallel()
 		inBubble(t, func(t *testing.T) {
-			rig, logbook, _, store, meter, m := keepingNode(t, 32<<30)
+			rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
 			launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 			run := settle(t, rig, "t2")
 			if r, ok := store.record(run.SandboxID); !ok || !r.waiting() {
 				t.Fatalf("the box was not kept under the larger budget: %+v (%v)", r, ok)
 			}
-			m.keptBytes = 0
-			launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
+			// A REVISION SETS THE BUDGET TO 0, as a node's configuration is applied.
+			zero, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
+				Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: 0})
+			if err != nil {
+				t.Fatalf("NewManager: %v", err)
+			}
+			rig.coordinator.SetManager(zero)
+			launchBase(t, rig, zero, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
 			if got := rig.get("t3").SandboxID; got == run.SandboxID {
 				t.Fatal("the next turn ran in a box a budget of 0 does not allow")
 			}
