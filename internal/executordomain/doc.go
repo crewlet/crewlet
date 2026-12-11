@@ -259,10 +259,11 @@
 // A capture names its session's media ([Capture.Media]): each payload a gzip
 // member of its own, held once in an object sealed to the seat and its key
 // ([MediaAAD]), which the text object's frames name by digest and
-// [SessionStore.Open] splices back, byte for byte. A turn's media rows go
-// wherever its object goes off its row ([dropMedia]); a capture may carry one
-// its turn's row or held base names, live ([carryGone]); the budget counts each
-// object once ([seatPlan]). ADR-0073's and ADR-0027's amendments have why.
+// [SessionStore.Open] splices back whole. A turn's media rows and sealed box
+// go wherever its object goes off its row ([releaseSessionObjects]); a
+// capture may carry one its turn's row or held base names, live
+// ([carryGone]); the budget counts an object once ([seatPlan]). ADR-0073 and
+// ADR-0027 have why.
 //
 // An end names its turn's newest summary ([executorkeep.Ending.Summary]),
 // sealed apart ([SummaryAAD]), kept with the row until it goes; the budget

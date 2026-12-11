@@ -477,6 +477,20 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "a next turn's launch reading the box its last turn left",
 		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.KeptBoxOf(t.Context(), "t1") },
 	}},
+	// A read of the log moves no run, so neither drive can stop one: the
+	// property holds trivially, sealing off or naming a box.
+	"SealedBoxOf": {{
+		name: "a next turn's lead read on a node that seals no box",
+		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.SealedBoxOf(t.Context(), "swe", "t1") },
+	}, {
+		name: "a next turn's lead read of the sealed box its last turn left",
+		arrange: func(_ *testing.T, rig *coordRig) {
+			log := newSealedLog()
+			log.rows["t1"] = executorkeep.BoxArchiveRow{Handle: "swe", Turn: "t1"}
+			rig.coordinator.kept.archives = log
+		},
+		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.SealedBoxOf(t.Context(), "swe", "t1") },
+	}},
 	"KickKeptWatch": {{
 		name: "a launch asking the kept-box watch for a pass",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.KickKeptWatch() },

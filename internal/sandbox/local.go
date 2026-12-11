@@ -1175,10 +1175,11 @@ func (l *Local) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 // createOptions is what [Local.CreateProvisioned] asks of a create beyond
 // [Local.Create].
 type createOptions struct {
-	// fill fills the new home: after its own directories are made and before
-	// a login is seeded, so nothing it copies overwrites the seat's login. The
-	// box is kept stamped while it runs, which may be a build of minutes.
-	fill func(home string) error
+	// fill fills the new box's home: after its own directories are made and
+	// before a login is seeded, so nothing it copies overwrites the seat's
+	// login. The box is kept stamped while it runs, which may be a build of
+	// minutes.
+	fill func(layout boxLayout) error
 	// build makes a cached home's build box: no run record, which names a
 	// turn or a check, so the orphan sweep takes one a crash left.
 	build bool
@@ -1227,7 +1228,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 
 	if opts.fill != nil {
 		stop := keepStamped(layout)
-		err = opts.fill(layout.home())
+		err = opts.fill(layout)
 		stop()
 		if err != nil {
 			_ = os.RemoveAll(layout.root)

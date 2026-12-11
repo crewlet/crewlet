@@ -1,0 +1,295 @@
+package executordomain
+
+import (
+	"database/sql"
+	"slices"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/objstore"
+)
+
+// sealed is the name of the box seat's turn of conversation left, of size
+// bytes, under a seat budget of budget.
+func sealed(seat, conversation, turn string, size, budget int64) BoxArchive {
+	return BoxArchive{V: 1, Handle: seat, Turn: turn, ConversationKey: conversation, Act: BoxArchiveName,
+		Object: keyAt(monday).String(), ObjectHash: string(objstore.HashOf([]byte("box/" + turn))),
+		ObjectSize: size, Base: executorkeep.BoxBaseWhole, Harness: "claude-code", Cell: "container",
+		Setup: "setup-1", BoxSince: monday, Budget: budget}
+}
+
+// taking is p's take by the turn by.
+func taking(p BoxArchive, by string) BoxArchive {
+	return BoxArchive{V: 1, Handle: p.Handle, Turn: p.Turn, ConversationKey: p.ConversationKey,
+		Act: BoxArchiveTake, Object: p.Object, By: by}
+}
+
+// box applies one record of a sealed box, and answers the rows it wrote.
+func (e *estate) box(p BoxArchive) int {
+	e.t.Helper()
+	_, n := e.apply(ConversationSubject(p.Handle, p.ConversationKey, p.Turn), OpBoxArchive,
+		seatScope(p.Handle), p)
+	return n
+}
+
+// archived is the box archive handle's turn left, and false where none.
+func (e *estate) archived(handle, turn string) (executorkeep.BoxArchiveRow, bool) {
+	e.t.Helper()
+	var (
+		row   executorkeep.BoxArchiveRow
+		found bool
+	)
+	if err := e.db.Read(e.t.Context(), func(tx *sql.Tx) (err error) {
+		row, found, err = readArchive(e.t.Context(), tx, handle, turn)
+		return err
+	}); err != nil {
+		e.t.Fatalf("read %s's box archive of turn %s: %v", handle, turn, err)
+	}
+	return row, found
+}
+
+// NO SEALED BOX OUTLIVES ITS SESSION: every record that takes a turn's object
+// off its row, or deletes the row, takes the box archive the turn left with it,
+// in the same apply ([releaseSessionObjects]), since no next turn continues a
+// box whose session is gone. One case per such record; another seat's archive
+// stays.
+//
+// Mutation: drop turnArchiveStatement from releaseSessionObjects, or
+// seatArchivesStatement from its seat's case, and the cases go red.
+func TestNoBoxArchiveOutlivesItsSession(t *testing.T) {
+	t.Parallel()
+	pdf, image := payload("pdf", 30), payload("image", 20)
+	for _, tc := range []struct {
+		name string
+		// run applies the records, and answers the turn whose archive must go.
+		run func(e *estate) string
+	}{
+		{"the seat's budget releases an ended session", func(e *estate) string {
+			old := newTurn()
+			e.capture(naming(capturing("ana", "chat:a", old, 1, 1, 10, 100), pdf, image))
+			e.end(ending("ana", "chat:a", old, "", completed))
+			e.box(sealed("ana", "chat:a", old, 40, budget))
+			e.capture(capturing("ana", "chat:b", newTurn(), 1, 1, 60, 100))
+			return old
+		}},
+		{"an end releases its stale session", func(e *estate) string {
+			turn := newTurn()
+			e.capture(capturing("ana", "chat:room", turn, 1, 1, 10, budget))
+			e.box(sealed("ana", "chat:room", turn, 40, budget))
+			e.end(ending("ana", "chat:room", turn, "", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
+				Unkept: &executorkeep.Unkept{LaunchSeq: 2, CaptureSeq: 1, Reason: "refused"}}))
+			return turn
+		}},
+		{"an end retires a spent session", func(e *estate) string {
+			spent, spender := newTurn(), newTurn()
+			e.capture(capturingSession("ana", "chat:room", spent, "s-1", 1))
+			e.end(ending("ana", "chat:room", spent, "", completed))
+			e.box(sealed("ana", "chat:room", spent, 40, budget))
+			e.begin(beginning(e.head("ana", "chat:room"), "ana", "chat:room", spender, ""))
+			e.end(ending("ana", "chat:room", spender, "", exhausted("s-1")))
+			return spent
+		}},
+		{"an end dedupes an older attempt", func(e *estate) string {
+			older, retry := newTurn(), newTurn()
+			e.capture(capturing("ana", "task:ENG-7", older, 1, 1, 10, budget))
+			e.end(ending("ana", "task:ENG-7", older, "work-1", completed))
+			e.box(sealed("ana", "task:ENG-7", older, 40, budget))
+			e.capture(capturing("ana", "task:ENG-7", retry, 1, 1, 10, budget))
+			e.end(ending("ana", "task:ENG-7", retry, "work-1", completed))
+			return older
+		}},
+		{"an end absorbs what its read handed out", func(e *estate) string {
+			shown, reader := newTurn(), newTurn()
+			e.capture(capturing("ana", "chat:room", shown, 1, 1, 10, budget))
+			e.end(ending("ana", "chat:room", shown, "", completed))
+			e.box(sealed("ana", "chat:room", shown, 40, budget))
+			e.capture(launching(e.head("ana", "chat:room"), capturing("ana", "chat:room", reader, 1, 1, 10, budget)))
+			e.end(ending("ana", "chat:room", reader, "", completed))
+			return shown
+		}},
+		{"the retention deletes a turn", func(e *estate) string {
+			turn := newTurn()
+			e.capture(capturing("ana", "chat:room", turn, 1, 1, 10, budget))
+			ended, _ := e.end(ending("ana", "chat:room", turn, "", completed))
+			e.box(sealed("ana", "chat:room", turn, 40, budget))
+			e.apply(ConversationSubject("ana", "chat:room", turn), OpDelete, ScopeSet{Subject: true},
+				Delete{V: 1, Handle: "ana", Turn: turn, ConversationKey: "chat:room", Cutoff: stamped(ended.Seq)})
+			return turn
+		}},
+		{"the seat is removed", func(e *estate) string {
+			turn := newTurn()
+			e.capture(capturing("ana", "chat:room", turn, 1, 1, 10, budget))
+			e.box(sealed("ana", "chat:room", turn, 40, budget))
+			e.removeSeat("ana")
+			return turn
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEstate(t)
+			bystander := newTurn()
+			e.capture(capturing("ben", "chat:room", bystander, 1, 1, 10, budget))
+			if n := e.box(sealed("ben", "chat:room", bystander, 40, budget)); n != 1 {
+				t.Fatalf("the premise: the bystander's box was named with %d rows", n)
+			}
+			turn := tc.run(e)
+			if row, found := e.archived("ana", turn); found {
+				t.Errorf("the turn's box archive outlived its session: %+v", row)
+			}
+			if _, found := e.archived("ben", bystander); !found {
+				t.Error("another seat's box archive went too")
+			}
+		})
+	}
+}
+
+// A BOX IS NAMED ONCE, AND ONLY FOR A SESSION ITS CONVERSATION KEEPS: a turn
+// whose row names no object, or another conversation, gets no archive, and a
+// second name of the same turn neither replaces nor adds one.
+//
+// Mutation: drop the session guard from nameArchive, or replace on conflict,
+// and a case goes red.
+func TestABoxIsNamedOnceForTheSessionItsConversationKeeps(t *testing.T) {
+	t.Parallel()
+	e := newEstate(t)
+	unknown := newTurn()
+	if n := e.box(sealed("ana", "chat:room", unknown, 40, budget)); n != 0 {
+		t.Errorf("a box of a turn with no row wrote %d rows", n)
+	}
+	turn := newTurn()
+	e.capture(capturing("ana", "chat:room", turn, 1, 1, 10, budget))
+	if n := e.box(sealed("ana", "chat:other", turn, 40, budget)); n != 0 {
+		t.Errorf("a box naming another conversation than its turn's wrote %d rows", n)
+	}
+	first := sealed("ana", "chat:room", turn, 40, budget)
+	if n := e.box(first); n != 1 {
+		t.Fatalf("the turn's box wrote %d rows, want 1", n)
+	}
+	again := sealed("ana", "chat:room", turn, 50, budget)
+	again.Object = keyAt(monday.Add(1)).String()
+	if n := e.box(again); n != 0 {
+		t.Errorf("a second box of the turn wrote %d rows", n)
+	}
+	if row, _ := e.archived("ana", turn); row.Object.Key.String() != first.Object || row.Object.Size != 40 {
+		t.Errorf("the turn's archive is %+v, want the first named", row)
+	}
+}
+
+// A SEAT'S BOXES ARE HELD TO ITS BUDGET OLDEST FIRST, never the one just named:
+// what a seat keeps is the boxes its newest turns left, the ones a conversation
+// is likeliest to continue. Every node releases the same ones, from the budget
+// the record carries.
+//
+// Mutation: release the newest first, or count the one just named as
+// releasable, and the wrong box goes.
+func TestASeatsBoxesAreHeldToItsBudgetOldestFirst(t *testing.T) {
+	t.Parallel()
+	e := newEstate(t)
+	const seatBudget = 100
+	var turns []string
+	for i, conversation := range []string{"chat:a", "chat:b", "chat:c"} {
+		turn := newTurn()
+		turns = append(turns, turn)
+		e.capture(capturing("ana", conversation, turn, 1, 1, 10, budget))
+		e.box(sealed("ana", conversation, turn, 40, seatBudget))
+		if i < 2 {
+			if _, found := e.archived("ana", turn); !found {
+				t.Fatalf("box %d was released within the budget", i)
+			}
+		}
+	}
+	kept := func() []string {
+		var out []string
+		for _, turn := range turns {
+			if _, found := e.archived("ana", turn); found {
+				out = append(out, turn)
+			}
+		}
+		return out
+	}
+	if got, want := kept(), turns[1:]; !slices.Equal(got, want) {
+		t.Errorf("the seat keeps %v past its budget, want the two newest %v", got, want)
+	}
+	big := newTurn()
+	turns = append(turns, big)
+	e.capture(capturing("ana", "chat:d", big, 1, 1, 10, budget))
+	e.box(sealed("ana", "chat:d", big, 90, seatBudget))
+	if got, want := kept(), []string{big}; !slices.Equal(got, want) {
+		t.Errorf("the seat keeps %v once a 90-byte box is named, want only it %v", got, want)
+	}
+}
+
+// A SEALED BOX IS TAKEN BY THE LIVE TURN CONTINUING IT, and by no other while
+// that turn lives: a taker whose row holds another base, or a take naming an
+// object the row no longer names, writes nothing. A taker that ended without
+// releasing the box never finished its restore, so the next continuation takes
+// it over.
+//
+// Mutation: drop the base check, the holder's liveness check, or the object
+// match from takeArchive, and a case goes red.
+func TestASealedBoxIsTakenByTheLiveTurnContinuingIt(t *testing.T) {
+	t.Parallel()
+	e := newEstate(t)
+	base := newTurn()
+	e.capture(capturing("ana", "chat:room", base, 1, 1, 10, budget))
+	e.end(ending("ana", "chat:room", base, "", completed))
+	box := sealed("ana", "chat:room", base, 40, budget)
+	e.box(box)
+
+	stranger := newTurn()
+	e.capture(capturing("ana", "chat:other", stranger, 1, 1, 10, budget))
+	if n := e.box(taking(box, stranger)); n != 0 {
+		t.Errorf("a turn continuing another base took the box (%d rows)", n)
+	}
+	first, second := newTurn(), newTurn()
+	e.begin(beginning(e.head("ana", "chat:room"), "ana", "chat:room", first, ""))
+	moved := taking(box, first)
+	moved.Object = keyAt(monday.Add(1)).String()
+	if n := e.box(moved); n != 0 {
+		t.Errorf("a take naming another object took the box (%d rows)", n)
+	}
+	if n := e.box(taking(box, first)); n != 1 {
+		t.Fatalf("the continuation's take wrote %d rows, want 1", n)
+	}
+	e.begin(beginning(e.head("ana", "chat:room"), "ana", "chat:room", second, ""))
+	if n := e.box(taking(box, second)); n != 0 {
+		t.Errorf("a second continuation took the box from a live taker (%d rows)", n)
+	}
+	if row, _ := e.archived("ana", base); row.TakenBy != first {
+		t.Errorf("the box is taken by %q, want the first continuation", row.TakenBy)
+	}
+	e.end(ending("ana", "chat:room", first, "", completed))
+	if n := e.box(taking(box, second)); n != 1 {
+		t.Errorf("the next continuation could not take over from a taker that ended (%d rows)", n)
+	}
+	if row, _ := e.archived("ana", base); row.TakenBy != second {
+		t.Errorf("the box is taken by %q, want the second continuation", row.TakenBy)
+	}
+}
+
+// A RELEASE TAKES OFF ONLY THE BOX IT READ: one naming another object than the
+// row's writes nothing, so a release decided against an older archive never
+// removes the one named since.
+//
+// Mutation: drop the object from releaseArchiveStatement's guard, and the
+// row goes.
+func TestABoxReleaseTakesOffOnlyTheBoxItRead(t *testing.T) {
+	t.Parallel()
+	e := newEstate(t)
+	turn := newTurn()
+	e.capture(capturing("ana", "chat:room", turn, 1, 1, 10, budget))
+	box := sealed("ana", "chat:room", turn, 40, budget)
+	e.box(box)
+	release := BoxArchive{V: 1, Handle: "ana", Turn: turn, ConversationKey: "chat:room",
+		Act: BoxArchiveRelease, Object: keyAt(monday.Add(1)).String(), Reason: executorkeep.BoxReleaseCorrupt}
+	if n := e.box(release); n != 0 {
+		t.Errorf("a release of another object wrote %d rows", n)
+	}
+	release.Object = box.Object
+	if n := e.box(release); n != 1 {
+		t.Errorf("the release of the box wrote %d rows, want 1", n)
+	}
+	if _, found := e.archived("ana", turn); found {
+		t.Error("the released box is still named")
+	}
+}

@@ -1580,6 +1580,15 @@
             "null"
           ]
         },
+        "max_box_archive_bytes_per_seat": {
+          "description": "Object-store bytes the boxes one seat's turns left, sealed for their conversations' next turns, may hold; past it the seat's oldest is released. Boxes are archived only on store.objects.backend s3 (default 4 GiB, about three Go-build boxes or 22 checkout boxes; 1280 MiB..1024 GiB).",
+          "maximum": 1099511627776,
+          "minimum": 1342177280,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "max_bytes_per_seat": {
           "description": "Object-store bytes one seat's captured executor sessions may hold; past it the oldest ended turns' sessions are released. It is also the allowance of the seat's saves of running sessions, which the object store keeps for about a day once a newer one replaces them, so a seat holds up to twice it (default 64 MiB, 49 MiB..64 GiB).",
           "maximum": 68719476736,

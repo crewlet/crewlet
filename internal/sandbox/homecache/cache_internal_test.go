@@ -523,3 +523,35 @@ func TestAnOwnersNewKeyRemovesItsOlderTree(t *testing.T) {
 		t.Errorf("a current tree went: %v", got)
 	}
 }
+
+// A HELD TREE IS NEVER COLLECTED: a seal reads a box's cached home while the
+// tree is held, so a collection spares it until its release, then takes it; a
+// key this node holds no tree of, or one no build names (read back from a box's
+// record), is held by none.
+//
+// Mutation: hold without the key's lock, or name a tree from any string, and
+// this goes red.
+func TestAHeldTreeIsNeverCollected(t *testing.T) {
+	c, base := newCache(t)
+	f := &fakeBuild{base: base, files: release}
+	res, _, err := provision(t, c, input("install"), f)
+	if err != nil || res.Key == "" {
+		t.Fatalf("provision = %+v, %v", res, err)
+	}
+	for _, key := range []Key{KeyOf(input("never built"), 1), "../trees", Key(strings.ToUpper(string(res.Key)))} {
+		if _, _, held, err := c.Hold(t.Context(), key); held || err != nil {
+			t.Errorf("Hold(%q) = %v, %v; want no tree held", key, held, err)
+		}
+	}
+	dir, done, held, err := c.Hold(t.Context(), res.Key)
+	if err != nil || !held || readFile(t, filepath.Join(dir, ".npm-global/harness/VERSION")) != "1" {
+		t.Fatalf("Hold = %q, %v, %v; want the built tree", dir, held, err)
+	}
+	if removed, err := c.Collect(nil); err != nil || len(removed) != 0 {
+		t.Fatalf("a collection took %v (%v) while the tree was held", removed, err)
+	}
+	done()
+	if removed, err := c.Collect(nil); err != nil || len(removed) != 1 || removed[0] != res.Key {
+		t.Errorf("the collection after the release took %v (%v), want %s", removed, err, res.Key)
+	}
+}

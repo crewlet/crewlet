@@ -144,7 +144,7 @@ func TestEveryTableThatNamesAnObjectIsDeclared(t *testing.T) {
 	if got := faults(absent, columns, leading); len(got) == 0 {
 		t.Error("a declaration of a table the schema lacks drew no fault")
 	}
-	for _, s := range []objstore.Standing{objstore.Retired, objstore.Derived} {
+	for _, s := range []objstore.Standing{objstore.Retired, objstore.Derived, objstore.Expendable} {
 		unowed := worklet.FileObjectReferences
 		unowed.Standing = s
 		if got := faults(unowed, columns, leading); len(got) != 0 {
@@ -190,8 +190,8 @@ func TestEveryRequiredTableSaysHowItsLogNamesObjects(t *testing.T) {
 	t.Parallel()
 	columns, _ := schema(t)
 
-	// CONTROLS: each half missing is refused, naming it — and a retired or
-	// derived table, which no backup carries, needs none.
+	// CONTROLS: each half missing is refused, naming it — and a retired,
+	// derived or expendable table, which no backup carries, needs none.
 	for name, broken := range map[string]func(*objstore.ReferenceTable){
 		"Log":      func(r *objstore.ReferenceTable) { r.Log = "" },
 		"Deferred": func(r *objstore.ReferenceTable) { r.Deferred = "" },
@@ -203,7 +203,7 @@ func TestEveryRequiredTableSaysHowItsLogNamesObjects(t *testing.T) {
 			t.Errorf("a Required declaration with no %s drew %v; want it refused naming it", name, err)
 		}
 	}
-	for _, s := range []objstore.Standing{objstore.Retired, objstore.Derived} {
+	for _, s := range []objstore.Standing{objstore.Retired, objstore.Derived, objstore.Expendable} {
 		unowed := worklet.FileObjectReferences
 		unowed.Standing, unowed.Log, unowed.Deferred, unowed.Records = s, "", "", nil
 		if err := unowed.ValidateLog(); err != nil {
@@ -265,6 +265,8 @@ var standings = map[string]standing{
 		"a large payload of a seat's executor session, kept apart and spliced back into it on every read, which nothing builds again"},
 	"executor_session_summaries": {objstore.Required,
 		"a session's newest compaction summary, the harness's own account a run that cannot continue the session starts from, which nothing builds again once its box is gone"},
+	"executor_box_archives": {objstore.Expendable,
+		"a box sealed for its conversation's next turn: the environment a session ran in, which that turn goes on without in a new box, told why"},
 }
 
 // standingFaults is everything wrong with how declared's standings are
@@ -446,6 +448,8 @@ func TestTheGraceOutlastsTheLongestUnrecordedUpload(t *testing.T) {
 		// before the first went: the session and every media object one
 		// capture names.
 		{"executorkeep.KeptSealedMaxBytes", executorkeep.KeptSealedMaxBytes, 1 + executorkeep.MediaMaxCount},
+		// A SEALED BOX, streamed as it is made under a key minted first.
+		{"executorkeep.BoxArchiveMaxBytes", executorkeep.BoxArchiveMaxBytes, 1},
 	} {
 		slowest := objstore.PaceFor(largest.bytes) + time.Duration(largest.objects-1)*objstore.MiBPace
 		if slowest >= objstore.RecordWithin {

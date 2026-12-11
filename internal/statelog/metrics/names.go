@@ -245,6 +245,9 @@ const (
 
 	ExecutorNextTurnBox    = "crewlet.executor.next_turn.box"
 	ExecutorKeptBoxesBytes = "crewlet.executor.kept_boxes.bytes"
+
+	ExecutorBoxArchiveBytes   = "crewlet.executor.box_archive.bytes"
+	ExecutorBoxArchiveRestore = "crewlet.executor.box_archive.restore"
 )
 
 // THE AUXILIARY PASSES' BUDGET GATE, which internal/engine asks before each

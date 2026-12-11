@@ -3009,6 +3009,10 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// held to the conversation's head (keptboxes.go, ADR-0204).
 		KeptBoxes: keptBoxes{db: e.backends.Store},
 		KeptMeter: keptMeter{metrics: e.metrics},
+		// And a kept box the budget evicts is sealed to move with its
+		// conversation's next turn to whichever node runs it, where the
+		// company's objects live in a bucket (boxarchives.go, ADR-0204).
+		BoxArchives: boxArchives{engine: e},
 	}
 	if e.executorHeads != nil {
 		opts.Heads = keptHeads{heads: e.executorHeads}

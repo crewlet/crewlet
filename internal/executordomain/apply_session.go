@@ -315,6 +315,11 @@ const (
 		DELETE FROM executor_session_media INDEXED BY ` + mediaKey + `
 		WHERE agent_handle = ? AND turn_id = ?`
 	seatMediaDeleteStatement = `DELETE FROM executor_session_media WHERE agent_handle = ?`
+	// turnArchiveStatement takes the sealed box a turn left off with its
+	// row's session ([releaseSessionObjects]); seatArchivesStatement every
+	// one a removed seat's turns left.
+	turnArchiveStatement  = `DELETE FROM executor_box_archives INDEXED BY ` + archiveKey + ` WHERE agent_handle = ? AND turn_id = ?`
+	seatArchivesStatement = `DELETE FROM executor_box_archives WHERE agent_handle = ?`
 	// insertSummaryStatement names the summary an end named on its turn's
 	// row ([executorkeep.Ending.Summary]); releaseSummaryStatement takes one
 	// turn's off with its row's session or its row, and seatSummariesStatement
@@ -759,8 +764,9 @@ func nameMedia(ctx context.Context, tx *sql.Tx, c applyContext, p Capture) (int,
 	return written, nil
 }
 
-// dropMedia takes every media object off one turn's row: what goes with its
-// object, wherever a record takes the object off the row or deletes the row.
+// dropMedia takes every media object off one turn's row, for a capture naming
+// its whole set again ([nameMedia]); a release takes them with the rest of
+// what the session keeps apart ([releaseSessionObjects]).
 func dropMedia(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn string) (int, error) {
 	res, err := tx.ExecContext(ctx, turnMediaStatement, handle, turn)
 	if err != nil {
@@ -768,6 +774,31 @@ func dropMedia(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn str
 			handle, turn, c.position, err)
 	}
 	return affected(res), nil
+}
+
+// releaseSessionObjects takes off what goes with one turn's session, or with
+// every session of handle's seat where turn is "": its media and the sealed
+// box the turn left (ADR-0204). THE ONE RELEASE every site taking a session off
+// a row, or deleting the row, calls (the seat's budget, a stale end, a
+// retirement, an absorption or a dedupe, the retention and the seat's removal),
+// so no site can take the session and leave what was kept for it: a box
+// archive outliving its session is one no next turn continues, kept for its
+// seven days. A capture replacing its row's media is no release ([nameMedia]).
+func releaseSessionObjects(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn string) (int, error) {
+	statements, args := []string{turnMediaStatement, turnArchiveStatement}, []any{handle, turn}
+	if turn == "" {
+		statements, args = []string{seatMediaDeleteStatement, seatArchivesStatement}, []any{handle}
+	}
+	written := 0
+	for _, statement := range statements {
+		res, err := tx.ExecContext(ctx, statement, args...)
+		if err != nil {
+			return written, fmt.Errorf("executordomain: release what %s's session of turn %q keeps "+
+				"apart at %s: %w", handle, turn, c.position, err)
+		}
+		written += affected(res)
+	}
+	return written, nil
 }
 
 // held reports whether a live turn of handle's seat other than except holds
@@ -918,6 +949,11 @@ func applyConversation(ctx context.Context, tx *sql.Tx, c applyContext, payload 
 			return 0, nil
 		}
 		return applyDelete(ctx, tx, c, p)
+	case BoxArchive:
+		if !c.on(ConversationSubject(p.Handle, p.ConversationKey, p.Turn)) {
+			return 0, nil
+		}
+		return applyBoxArchive(ctx, tx, c, p)
 	}
 	return 0, fmt.Errorf("executordomain: the %s record at %s carries a %T",
 		c.record.Op, c.position, payload)
@@ -987,9 +1023,9 @@ func applyCapture(ctx context.Context, tx *sql.Tx, c applyContext, p Capture) (i
 				"at %s: %w", p.Handle, turn, c.position, releaseErr)
 		}
 		written += affected(res)
-		n, mediaErr := dropMedia(ctx, tx, c, p.Handle, turn)
-		if mediaErr != nil {
-			return written, mediaErr
+		n, releaseErr := releaseSessionObjects(ctx, tx, c, p.Handle, turn)
+		if releaseErr != nil {
+			return written, releaseErr
 		}
 		written += n
 	}
@@ -1237,9 +1273,9 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 				p.Handle, p.Turn, c.position, err)
 		}
 		written += affected(res)
-		n, mediaErr := dropMedia(ctx, tx, c, p.Handle, p.Turn)
-		if mediaErr != nil {
-			return written, mediaErr
+		n, releaseErr := releaseSessionObjects(ctx, tx, c, p.Handle, p.Turn)
+		if releaseErr != nil {
+			return written, releaseErr
 		}
 		written += n
 	}
@@ -1303,9 +1339,9 @@ func retireSpent(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, e
 		}
 		written += affected(res)
 		for _, turn := range retiring {
-			n, mediaErr := dropMedia(ctx, tx, c, p.Handle, turn)
-			if mediaErr != nil {
-				return written, mediaErr
+			n, releaseErr := releaseSessionObjects(ctx, tx, c, p.Handle, turn)
+			if releaseErr != nil {
+				return written, releaseErr
 			}
 			written += n
 		}
@@ -1458,7 +1494,7 @@ func dropUnheld(ctx context.Context, tx *sql.Tx, c applyContext, statement, hand
 	if deleted == 0 {
 		return 0, nil
 	}
-	n, err := dropMedia(ctx, tx, c, handle, turn)
+	n, err := releaseSessionObjects(ctx, tx, c, handle, turn)
 	if err != nil {
 		return deleted + n, err
 	}
@@ -1495,7 +1531,8 @@ func applyDelete(ctx context.Context, tx *sql.Tx, c applyContext, p Delete) (int
 	return removeTurn(ctx, tx, c, p.Handle, p.Turn)
 }
 
-// removeTurn deletes one turn's row, its tombstone, its media and its summary.
+// removeTurn deletes one turn's row, its tombstone, its summary, and what its
+// session keeps apart ([releaseSessionObjects]).
 //
 // THE TOMBSTONE GOES TOO, unlike any other delete's: it refuses a record
 // decided before the row went, and past the retention none can land. The term
@@ -1506,7 +1543,7 @@ func applyDelete(ctx context.Context, tx *sql.Tx, c applyContext, p Delete) (int
 func removeTurn(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn string) (int, error) {
 	written := 0
 	for _, statement := range []string{deleteSessionStatement, deleteTombStatement, turnServedStatement,
-		turnMediaStatement, releaseSummaryStatement} {
+		releaseSummaryStatement} {
 		res, err := tx.ExecContext(ctx, statement, handle, turn)
 		if err != nil {
 			return written, fmt.Errorf("executordomain: delete %s's turn %s at %s: %w",
@@ -1514,7 +1551,8 @@ func removeTurn(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn st
 		}
 		written += affected(res)
 	}
-	return written, nil
+	n, err := releaseSessionObjects(ctx, tx, c, handle, turn)
+	return written + n, err
 }
 
 // applySeat dispatches a record on a seat's subject: the seat's removal, or the
@@ -1583,7 +1621,6 @@ func removeSeat(ctx context.Context, tx *sql.Tx, c applyContext, handle string) 
 	}{
 		{seatRowsStatement, []any{handle}},
 		{seatServedStatement, []any{handle}},
-		{seatMediaDeleteStatement, []any{handle}},
 		{seatSummariesStatement, []any{handle}},
 		{removeSeatStatement, []any{handle, c.packed, c.at()}},
 	} {
@@ -1594,5 +1631,6 @@ func removeSeat(ctx context.Context, tx *sql.Tx, c applyContext, handle string) 
 		}
 		written += affected(res)
 	}
-	return written, nil
+	n, err := releaseSessionObjects(ctx, tx, c, handle, "")
+	return written + n, err
 }

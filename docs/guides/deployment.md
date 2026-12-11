@@ -115,7 +115,7 @@ hours of each other:
   That leaves twelve hours, and a collector's clock running further ahead of
   the writer's than that deletes an object a write still names.
 - Gitlet's `code-retention` duty removes a
-  [retired pack's](../concepts/object-store.md#live-retired-and-derived-references)
+  [retired pack's](../concepts/object-store.md#live-retired-derived-and-expendable-references)
   row once the instant the broker stamped on its retirement is a day old by the
   clock of the node holding the duty: two hours and thirty-nine minutes past
   the longest read of the largest pack, so a duty holder's clock running
@@ -1051,6 +1051,11 @@ boxes to fit, never the parked one. The default assumes a box volume of at least
 boxes beside a few working boxes of the largest measured size (a Go build's box
 held 4.08 GB at its turn's end). A container box's writable layer counts toward
 the budget but lives on the container runtime's own disk, so size that one too.
+On `store.objects.backend: s3` an evicted kept box is [sealed to the
+bucket](../concepts/code-sandbox.md#a-box-sealed-to-move) rather than deleted:
+its disk is freed once it is sealed, the bucket holds up to
+`max_box_archive_bytes_per_seat` (4 GiB unless set) per seat, and restoring one
+stages up to 5 GiB beneath `state_dir` while it runs.
 
 **Encrypt the box root's volume.** A kept box is plaintext on disk, as a running
 box is: its checkout, what it built and its harness's session. The engine

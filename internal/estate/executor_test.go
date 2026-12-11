@@ -183,6 +183,7 @@ type logbook struct {
 	writes   []string
 	floors   []statelog.Position
 	sealed   secrets.KeyCounts
+	boxes    []executordomain.NewBoxArchive
 }
 
 func (l *logbook) For(context.Context, string) (Backend, bool) {
@@ -293,6 +294,65 @@ func (l *logbook) SealedKeys(context.Context) (executordomain.SealedCount, error
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return executordomain.SealedCount{Values: maps.Clone(l.sealed)}, nil
+}
+
+// boxKey is the object every case's sealed box names, minted once for
+// [sessionKey]'s reason.
+var boxKey = objstore.KeyAt(crossedAt)
+
+// boxOf is the sealed box handle's turn left, with every field set.
+func boxOf(handle, turn string) executorkeep.BoxArchiveRow {
+	object := objstore.Object{Key: boxKey, Hash: objstore.HashOf([]byte("box/" + turn)), Size: 1 << 20}
+	return executorkeep.BoxArchiveRow{Handle: handle, Turn: turn, ConversationKey: conversation,
+		Object: object, Base: executorkeep.BoxBaseDelta, BaseKey: "home-1", ImageID: "sha256:img",
+		Harness: "claude-code", Cell: "container", Setup: "setup-1", BoxSince: crossedAt,
+		MadeAt: crossedAt.Add(time.Hour), LeftOut: []string{".config/tool/token"}, LeftOutMore: 2,
+		TakenBy: liveTurn}
+}
+
+func (l *logbook) BoxArchive(_ context.Context, handle, turn string,
+	fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error) {
+	l.asked("box_archive", fresh)
+	if turn == liveTurn {
+		return executorkeep.BoxArchiveRow{}, fmt.Errorf("%w: %s's box archive of turn %s",
+			executordomain.ErrNotFound, handle, turn)
+	}
+	return boxOf(handle, turn), nil
+}
+
+func (l *logbook) AgedBoxArchives(_ context.Context, before time.Time,
+	limit int) ([]executorkeep.BoxArchiveRow, error) {
+	box := boxOf("swe", endedTurn)
+	box.BoxSince, box.ConversationKey = before, fmt.Sprint(limit)
+	return []executorkeep.BoxArchiveRow{box}, nil
+}
+
+func (l *logbook) NameBoxArchive(_ context.Context, c executordomain.Call,
+	n executordomain.NewBoxArchive) (statelog.Result, error) {
+	if n.Turn == liveTurn {
+		return statelog.Result{}, fmt.Errorf("%w: %s's turn %s keeps no session", executordomain.ErrNotFound,
+			n.Handle, n.Turn)
+	}
+	res := l.wrote("name_box", c)
+	l.mu.Lock()
+	l.boxes = append(l.boxes, n)
+	l.mu.Unlock()
+	return res, nil
+}
+
+func (l *logbook) TakeBoxArchive(_ context.Context, c executordomain.Call, handle, conversationKey,
+	turn string, object objstore.Key, by string) (statelog.Result, error) {
+	if by == endedTurn {
+		return statelog.Result{}, fmt.Errorf("%w: %s's box of turn %s", executordomain.ErrBoxArchiveTaken,
+			handle, turn)
+	}
+	return l.wrote(fmt.Sprintf("take_box:%s:%s:%s:%s:%s", handle, conversationKey, turn, object, by), c), nil
+}
+
+func (l *logbook) ReleaseBoxArchive(_ context.Context, c executordomain.Call, handle, conversationKey,
+	turn string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
+	return l.wrote(fmt.Sprintf("release_box:%s:%s:%s:%s:%s", handle, conversationKey, turn, object, reason),
+		c), nil
 }
 
 func (l *logbook) Begin(_ context.Context, c executordomain.Call,
@@ -486,6 +546,24 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	hereNone, err := here.SealedKeys(ctx)
 	sameHere(t, "an empty count", none, hereNone, err)
 
+	box, err := reads.BoxArchive(ctx, "swe", endedTurn, linearizable)
+	if err != nil || !reflect.DeepEqual(box, boxOf("swe", endedTurn)) {
+		t.Errorf("box archive = (%+v, %v)", box, err)
+	}
+	whole(t, "a box archive", box)
+	hereBox, err := here.BoxArchive(ctx, "swe", endedTurn, linearizable)
+	sameHere(t, "box archive", box, hereBox, err)
+	if _, err := reads.BoxArchive(ctx, "swe", liveTurn, linearizable); !errors.Is(err,
+		executordomain.ErrNotFound) {
+		t.Errorf("a turn with no box crossed as %v", err)
+	}
+	aged, err := reads.AgedBoxArchives(ctx, crossedAt, 5)
+	if err != nil || len(aged) != 1 || !aged[0].BoxSince.Equal(crossedAt) || aged[0].ConversationKey != "5" {
+		t.Errorf("aged box archives = (%+v, %v)", aged, err)
+	}
+	hereAged, err := here.AgedBoxArchives(ctx, crossedAt, 5)
+	sameHere(t, "aged box archives", aged, hereAged, err)
+
 	writes, hereWrites := f.client.ExecutorWrites(), local.ExecutorWrites()
 	begin := beginOf(liveTurn)
 	whole(t, "the case's begin", begin)
@@ -531,6 +609,11 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	hereEnded, err := hereWrites.End(ctx, endCall, end)
 	sameHere(t, "end", ended, hereEnded, err)
 
+	newBox := executordomain.NewBoxArchive{Handle: "swe", Turn: endedTurn, ConversationKey: conversation,
+		Object: boxOf("swe", endedTurn).Object, Base: executorkeep.BoxBaseDelta, BaseKey: "home-1",
+		ImageID: "sha256:img", Harness: "claude-code", Cell: "container", Setup: "setup-1",
+		BoxSince: crossedAt, Budget: 4 << 30, LeftOut: []string{".config/tool/token"}, LeftOutMore: 2}
+	whole(t, "the case's box", newBox)
 	for name, write := range map[string]func() (statelog.Result, error){
 		"end_lost:swe:" + conversation + ":" + liveTurn + ":2023-11-14T22:13:20Z": func() (statelog.Result, error) {
 			return writes.EndLost(ctx, call, "swe", conversation, liveTurn, crossedAt)
@@ -542,6 +625,16 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 			return writes.ExpireRemoval(ctx, call, "cto", crossedAt)
 		},
 		"delete_seat:cto": func() (statelog.Result, error) { return writes.DeleteSeat(ctx, call, "cto") },
+		"take_box:swe:" + conversation + ":" + endedTurn + ":" + boxKey.String() + ":" + liveTurn: func() (
+			statelog.Result, error) {
+			return writes.TakeBoxArchive(ctx, call, "swe", conversation, endedTurn, boxKey, liveTurn)
+		},
+		"release_box:swe:" + conversation + ":" + endedTurn + ":" + boxKey.String() + ":corrupt": func() (
+			statelog.Result, error) {
+			return writes.ReleaseBoxArchive(ctx, call, "swe", conversation, endedTurn, boxKey,
+				executorkeep.BoxReleaseCorrupt)
+		},
+		"name_box": func() (statelog.Result, error) { return writes.NameBoxArchive(ctx, call, newBox) },
 	} {
 		if res, err := write(); err != nil || res.Outcome != statelog.OutcomeApplied {
 			t.Errorf("%s = (%+v, %v)", name, res, err)
@@ -557,11 +650,20 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		executordomain.ErrNotDue) {
 		t.Errorf("a delete no longer due crossed as %v", err)
 	}
+	if _, err := writes.TakeBoxArchive(ctx, call, "swe", conversation, endedTurn, boxKey,
+		endedTurn); !errors.Is(err, executordomain.ErrBoxArchiveTaken) {
+		t.Errorf("a take another turn holds crossed as %v", err)
+	}
+	if _, err := writes.NameBoxArchive(ctx, call, executordomain.NewBoxArchive{Handle: "swe",
+		Turn: liveTurn}); !errors.Is(err, executordomain.ErrNotFound) {
+		t.Errorf("a box of a turn keeping no session crossed as %v", err)
+	}
 
 	book.mu.Lock()
 	defer book.mu.Unlock()
 	for _, want := range []string{"head:linearizable", "session:session", "sessions:consistent_prefix",
-		"search:linearizable", "handles:linearizable", "handles:stale", "session_held:linearizable"} {
+		"search:linearizable", "handles:linearizable", "handles:stale", "session_held:linearizable",
+		"box_archive:linearizable"} {
 		if !slices.Contains(book.heard, want) {
 			t.Errorf("the serving node never read %s, as the caller asked: heard %v", want, book.heard)
 		}
@@ -574,6 +676,11 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	for i, got := range book.ended {
 		if !reflect.DeepEqual(got, end) {
 			t.Errorf("end %d ran as %+v, want the engine's %+v", i, got, end)
+		}
+	}
+	for i, got := range book.boxes {
+		if !reflect.DeepEqual(got, newBox) {
+			t.Errorf("box %d was named as %+v, want the engine's %+v", i, got, newBox)
 		}
 	}
 	for i, got := range book.begun {

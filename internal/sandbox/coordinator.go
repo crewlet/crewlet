@@ -762,6 +762,12 @@ type CoordinatorOptions struct {
 	Heads     ConversationHeads
 	KeptMeter KeptMeter
 
+	// BoxArchives is the fleet's sealed boxes (boxrestore.go): with it, a kept
+	// box evicted here is sealed for its conversation's next turn on any node,
+	// and a next turn finding none here restores the one the log names. Nil
+	// seals none.
+	BoxArchives BoxArchives
+
 	// Now is the clock, injectable for tests.
 	Now func() time.Time
 }
@@ -1271,8 +1277,12 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	c.kept.store, c.kept.heads, c.kept.meter = opts.KeptBoxes, opts.Heads, opts.KeptMeter
 	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]string{}, map[string]bool{}, make(chan struct{}, 1)
 	c.kept.parked = map[string]int64{}
+	c.kept.archives, c.kept.sealing, c.kept.sealWake = opts.BoxArchives, map[string]*sealJob{}, make(chan struct{}, 1)
 	if c.kept.store != nil {
 		c.inflight.Go(func() { c.RunKeptWatch(c.life) })
+		if c.kept.archives != nil {
+			c.inflight.Go(func() { c.runSealer(c.life) })
+		}
 	}
 	return c, nil
 }

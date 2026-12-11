@@ -1140,6 +1140,11 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 	// THE BOX HOLDS THE WEIGHT FROM HERE, as its row now says.
 	admission.Bind(box.ID())
+	// A BOX RESTORED FROM ITS SEALED ARCHIVE is the row's now, so its archive
+	// goes: a relaunch before here restores it again (boxrestore.go).
+	if took.sealed != nil {
+		c.releaseSealed(ctx, *took.sealed, executorkeep.BoxReleaseRestored)
+	}
 	// THE JOB'S OWN CREDENTIAL, over whatever an earlier job of a kept box
 	// left there, before the job starts: a fresh box's setup ran without it,
 	// as no step at launch clones from Gitlet ([SetupStep]).

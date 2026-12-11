@@ -79,6 +79,7 @@ func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 	basis := baseBasis
 	base := *basis.Base
 	base.Box, base.KeptOn = &runner.KeptBoxBasis{}, "node-b"
+	base.Sealed = &executorkeep.BoxArchiveRow{Turn: base.Turn, LeftOut: []string{"repo/.env"}}
 	basis.Base = &base
 	for name, tc := range map[string]struct {
 		d    runner.SessionDecision
@@ -94,6 +95,10 @@ func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 			want: func(s *runner.SessionContinuation) string { return s.Elsewhere }},
 		"gone": {d: runner.SessionDecision{Moved: executorkeep.BoxGone, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Gone }},
+		"restored": {d: runner.SessionDecision{InPlace: true, Restored: true},
+			want: func(s *runner.SessionContinuation) string { return s.Restored }},
+		"its sealed home unreadable": {d: runner.SessionDecision{Moved: executorkeep.BoxArchiveMissing, NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.Unsealed }},
 		"any other": {d: runner.SessionDecision{NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Replaced }},
 	} {

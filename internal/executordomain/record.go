@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = keptOnVersion
+const RecordVersion = boxArchiveVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -108,6 +108,18 @@ const plainBytesVersion = 14
 // executorMediaReaders, statelog.Readers), so a rolling upgrade defers no end.
 const keptOnVersion = 15
 
+// boxArchiveVersion stamps every record of a sealed box ([OpBoxArchive],
+// [BoxArchive]). An older build retains it: applied without it, its estate
+// would name no archive, and its collector would delete the object a next
+// turn restores from. Written only once every node applying the log reads it
+// (internal/sandbox's SessionPolicy.BoxArchiveRead, from statelog.Readers), so
+// a rolling upgrade defers no record.
+const boxArchiveVersion = 16
+
+// BoxArchiveVersion is what a sealed box's every record is stamped at,
+// exported for the gate that archives a box only once every reader reads it.
+const BoxArchiveVersion = boxArchiveVersion
+
 // KeptOnEndVersion is what an end naming the node that kept its box is stamped
 // at, exported for the gate that writes the field only once every reader reads
 // it.
@@ -170,6 +182,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "plain_bytes"}},
 	{Name: "End.Ending.KeptOn", Since: keptOnVersion, Op: string(OpEnd),
 		Path: []string{"mutation", "ending", "kept_on"}},
+	{Name: "RecordEnvelope.Op box_archive", Since: boxArchiveVersion, Path: []string{"op"},
+		Equals: string(OpBoxArchive)},
 }
 
 // VersionedFields is the table, for the conformance suite.
@@ -215,12 +229,16 @@ const (
 	// OpTrimmed is the trim's payload-free record that removes the anchors
 	// below a floor (ADR-0080).
 	OpTrimmed OpKind = "trimmed"
+
+	// OpBoxArchive names, takes or releases the sealed box a turn left
+	// ([BoxArchive]), on its conversation's subject.
+	OpBoxArchive OpKind = "box_archive"
 )
 
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
 	OpBegin, OpCapture, OpEnd, OpDelete, OpSeatDelete, OpEviction, OpGeneration, OpBarrier,
-	OpTrimmed,
+	OpTrimmed, OpBoxArchive,
 }
 
 // Valid reports whether an op off the wire is one this build knows.

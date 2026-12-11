@@ -8,12 +8,14 @@ import (
 // A RUN IN THE BOX ITS LAST TURN LEFT IS TOLD ITS WORK IS THERE, and never that
 // its box is new or its checkout fresh; that nothing it left running runs; each
 // file the keep removed for holding a credential, and how many more; and, where
-// its container was made again, that what it wrote outside its home is gone. A
-// run in a new box whose last box went on with another turn, is kept on another
-// node or is gone from this one is told that, then everything a new box is.
+// its container was made again or its home restored into a new box of the same
+// setup, that what it wrote outside its home is gone. A run in a new box whose
+// last box went on with another turn, is kept on another node, is gone from
+// this one or was sealed and cannot be read back is told that, then everything
+// a new box is.
 // Mutation: tell the kept box the new-box section, drop the removed paths, say
-// a recreated box keeps its tools, or tell a moved box nothing of it, and this
-// goes red.
+// a recreated or restored box keeps its tools, or tell a moved box nothing of
+// it, and this goes red.
 func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 	t.Parallel()
 	kept := BuildNextTurn(NextTurn{BaseTurn: "t-1", Home: "/boxes/t-1/home", Box: NextBoxKept,
@@ -46,10 +48,32 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 			t.Errorf("the recreated box's lead says %q:\n%s", never, recreated)
 		}
 	}
+	restored := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxRestored, Removed: []string{"repo/.env"},
+		RemovedMore: 1})
+	for _, want := range []string{"in the box your last turn left", "moved into a new box of the same setup",
+		"uncommitted changes", "outside `$HOME`", "Nothing it left running is running", "`repo/.env`",
+		"and 1 more"} {
+		if !strings.Contains(restored, want) {
+			t.Errorf("the restored box's lead lacks %q:\n%s", want, restored)
+		}
+	}
+	for _, never := range []string{"You are in a new box", "FRESH checkout", "tools and uncommitted"} {
+		if strings.Contains(restored, never) {
+			t.Errorf("the restored box's lead says %q:\n%s", never, restored)
+		}
+	}
 	gone := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxGone})
 	for _, want := range []string{"its files are gone from the node's disk", "You are in a new box"} {
 		if !strings.Contains(gone, want) {
 			t.Errorf("the gone box's lead lacks %q:\n%s", want, gone)
+		}
+	}
+
+	unsealed := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxUnsealed})
+	for _, want := range []string{"sealed to move with this conversation", "could not be read back whole",
+		"You are in a new box"} {
+		if !strings.Contains(unsealed, want) {
+			t.Errorf("the lead of a run whose sealed box is unreadable lacks %q:\n%s", want, unsealed)
 		}
 	}
 

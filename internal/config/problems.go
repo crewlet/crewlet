@@ -1290,6 +1290,21 @@ func tierWarnings(boot *Bootstrap, company *Company, cache CacheBudget) []Warnin
 				"takes store.objects.backend: s3"))
 	}
 
+	// A KEPT BOX NEVER MOVES ON THE FILES BUCKET (ADR-0204). Archives need
+	// s3: the broker's bucket is about 2.6 GiB at the smallest volume and
+	// shared with the company's files and sessions, so on it no box is
+	// archived and one that would be is deleted. Keeping in place still
+	// works, so a warning, and only where there is another node to land on.
+	if company.Providers.Sandbox != nil && company.Providers.Sandbox.Local.KeptBoxesBudget() > 0 &&
+		company.TurnEngine.ConversationSession.KeepsSessions() &&
+		boot.Store.Objects.BackendOrDefault() == ObjectBackendNATS &&
+		(boot.declaresFleet() || boot.BrokerKind() == placement.BrokerClient) {
+		out = append(out, boxesStayAdvice.raise(field("store.objects.backend"),
+			"a conversation's box is kept on the node it ran on and never archived on the files "+
+				"bucket, so a next turn landing on another node, or one whose box the node's "+
+				"budget evicted, starts in a new box; store.objects.backend: s3 lets a box move"))
+	}
+
 	// A REPOSITORY LARGER THAN THE CACHE. A Gitlet node caches a repository
 	// whole, and one past its budget is served and evicted as soon as its
 	// last reader lets go — so every fetch of it is a cold sync, one GET a
@@ -1313,12 +1328,16 @@ func tierWarnings(boot *Bootstrap, company *Company, cache CacheBudget) []Warnin
 	return out
 }
 
-// The words of [tierWarnings]: code packs on the broker's own disks, and a
-// cache smaller than the largest repository the company admits.
+// The words of [tierWarnings]: code packs on the broker's own disks, kept boxes
+// that cannot move, and a cache smaller than the largest repository the
+// company admits.
 var (
 	objectsOnBrokerAdvice = says("Every server keeps all the code",
 		"Each server keeping the company's files holds a copy of all its code, which can "+
 			"fill its disk. Store code in S3 as it grows.")
+	boxesStayAdvice = says("Boxes can't move between servers",
+		"A conversation's box stays on the server it ran on, so a next turn on another server "+
+			"starts in a new one. Store files in S3 to let boxes move.")
 	cacheBelowRepoAdvice = says("Code cache smaller than a repository",
 		"A repository at its size limit does not fit this server's code cache, so each busy "+
 			"period downloads it again. Raise the cache or lower the limit.")

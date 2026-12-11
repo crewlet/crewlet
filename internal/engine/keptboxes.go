@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -138,4 +139,12 @@ func (m keptMeter) NextTurnBox(outcome executorkeep.BoxOutcome, reason executork
 
 func (m keptMeter) KeptBytes(bytes int64) {
 	m.metrics.Set(metrics.ExecutorKeptBoxesBytes, float64(bytes), nil)
+}
+
+func (m keptMeter) BoxSealed(base executorkeep.BoxBase, bytes int64) {
+	m.metrics.ObserveValue(metrics.ExecutorBoxArchiveBytes, float64(bytes), metrics.Attrs{"base": string(base)})
+}
+
+func (m keptMeter) BoxRestored(base executorkeep.BoxBase, took time.Duration) {
+	m.metrics.Observe(metrics.ExecutorBoxArchiveRestore, took, metrics.Attrs{"base": string(base)})
 }
