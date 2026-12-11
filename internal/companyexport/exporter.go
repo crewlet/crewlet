@@ -208,7 +208,7 @@ func (x *Exporter) record(seq uint64, by, mailTo string) (coord.CompanyExport, e
 
 // expirePast expires the oldest ended exports past [Kept] at once: their
 // links stop working, a download already reading one finishes, and the sweep
-// forgets them as it does any expired export ([readGrace]).
+// forgets them as it does any expired export ([forgetAt]).
 func (x *Exporter) expirePast(ctx context.Context, all []coord.CompanyExport) {
 	ctx = context.WithoutCancel(ctx)
 	now := x.o.Now().UTC()
@@ -297,15 +297,35 @@ func (x *Exporter) Admit(ctx context.Context, id uuid.UUID, secret string) (coor
 }
 
 // Open is the archive of the export id names, for a holder of its link, as
-// [Exporter.Admit] admits it.
+// [Exporter.Admit] admits it. The record says when the download began before
+// a byte is read ([forgetAt]): a sweep that read it earlier then fails its
+// delete, and one that deleted it first leaves nothing to stamp, so no
+// download reads parts whose record went.
 func (x *Exporter) Open(ctx context.Context, id uuid.UUID, secret string) (Download, error) {
-	e, err := x.Admit(ctx, id, secret)
-	if err != nil {
-		return Download{}, err
+	for range stampTries {
+		e, err := x.Admit(ctx, id, secret)
+		if err != nil {
+			return Download{}, err
+		}
+		begun := e
+		begun.DownloadedAt = x.o.Now().UTC()
+		stored, won, err := x.o.Exports.UpdateCompanyExport(ctx, begun)
+		if err != nil {
+			return Download{}, fmt.Errorf("companyexport: record the download: %w", err)
+		}
+		if !won {
+			continue // a mark, an expiry or another download moved it: admit it again
+		}
+		name := fmt.Sprintf("export-%s.zip", stored.EndedAt.UTC().Format("2006-01-02"))
+		return Download{Export: stored, Name: name, Size: stored.Size(),
+			Body: concat(ctx, x.o.Objects, stored.Parts)}, nil
 	}
-	name := fmt.Sprintf("export-%s.zip", e.EndedAt.UTC().Format("2006-01-02"))
-	return Download{Export: e, Name: name, Size: e.Size(), Body: concat(ctx, x.o.Objects, e.Parts)}, nil
+	return Download{}, fmt.Errorf("companyexport: the export's record moved under %d downloads' stamps", stampTries)
 }
+
+// stampTries bounds a download's stamp against writes racing it: a ready
+// record moves only by a mail's mark, an expiry or another download.
+const stampTries = 3
 
 // Mails reports whether this node mails a ready export's link.
 func (x *Exporter) Mails() bool { return x.o.Mail != nil }

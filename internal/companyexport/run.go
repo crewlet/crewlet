@@ -53,9 +53,7 @@ func (x *Exporter) Pass(ctx context.Context) {
 		case e.State == coord.CompanyExportBuilding && !held && e.Attempts >= MaxAttempts:
 			x.fail(ctx, e, FailureNodeLost)
 		case e.State != coord.CompanyExportBuilding:
-			// A DOWNLOAD BEGUN AT THE LAST MOMENT finishes: the parts stay
-			// named for the longest read of them all.
-			if now.After(e.ExpiresAt.Add(readGrace(e))) {
+			if now.After(forgetAt(e)) {
 				if _, err := x.o.Exports.DeleteCompanyExport(ctx, e); err != nil {
 					log.WarnContext(ctx, "company_export_unforgotten", "export", e.ID, "error", err.Error())
 				}
@@ -69,8 +67,23 @@ func (x *Exporter) Pass(ctx context.Context) {
 	}
 }
 
-// readGrace is how long an expired export's record outlives its expiry: the
-// longest a download begun just before may still read, each part in turn
+// forgetAt is when an ended export's record goes, and the collector may take
+// its parts: at its expiry, or where a download began, once that download
+// can have read every part ([readGrace]) with the stamping node's clock and
+// this one's up to twice objstore.AssumedClockSkew apart. So the store keeps
+// an archive past its expiry only while somebody may be fetching it, never
+// for a grace sized to the slowest download of an archive nobody fetches.
+func forgetAt(e coord.CompanyExport) time.Time {
+	at := e.ExpiresAt
+	if e.State == coord.CompanyExportReady && !e.DownloadedAt.IsZero() {
+		if read := e.DownloadedAt.Add(readGrace(e) + 2*objstore.AssumedClockSkew); read.After(at) {
+			at = read
+		}
+	}
+	return at
+}
+
+// readGrace is the longest a download may read an export: each part in turn
 // under its own objstore.ReadBudget, as concat reads them. None for an export
 // that is not ready, which nothing can download.
 func readGrace(e coord.CompanyExport) time.Duration {

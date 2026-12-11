@@ -579,9 +579,8 @@ func TestANodeThatStopsMidBuildHandsItToAPeer(t *testing.T) {
 }
 
 // PAST THE KEPT EXPORTS THE OLDEST ENDED ONE EXPIRES AT ONCE: its link stops
-// working, but its record (and so its parts) stays until a download already
-// reading it can have finished, then goes, so the company keeps a bounded
-// number.
+// working, but its record (and so its parts) stays until the download begun
+// on it can have finished, then goes, so the company keeps a bounded number.
 //
 // Mutation: forget the oldest at the start, and its record is gone while a
 // download may still read its parts.
@@ -589,12 +588,10 @@ func TestTheCompanyKeepsABoundedNumberOfExports(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	x := r.node("node-a", "Acme")
-	var first coord.CompanyExport
-	for i := range Kept + 1 {
-		e := r.start(t, x)
-		if i == 0 {
-			first = e
-		}
+	first := r.start(t, x)
+	r.fetch(x, first) // a download begun on it
+	for range Kept {
+		r.start(t, x)
 		x.Pass(t.Context())
 	}
 	if _, err := x.Open(t.Context(), first.ID, r.secretOf(first.ID)); !errors.Is(err, ErrExpired) {
@@ -604,7 +601,10 @@ func TestTheCompanyKeepsABoundedNumberOfExports(t *testing.T) {
 	if err != nil || len(held.Parts) == 0 {
 		t.Fatalf("the oldest export's record is %+v, %v; want it kept while a download may read it", held, err)
 	}
-	r.clock.advance(readGrace(held) + time.Second)
+	if held.DownloadedAt.IsZero() {
+		t.Fatalf("premise: the oldest export's download left no stamp: %+v", held)
+	}
+	r.clock.advance(forgetAt(held).Sub(r.clock.now()) + time.Second)
 	x.Pass(t.Context())
 	all, _ := r.fleet.ListCompanyExports(t.Context())
 	if len(all) != Kept || all[0].ID == first.ID {
@@ -612,36 +612,68 @@ func TestTheCompanyKeepsABoundedNumberOfExports(t *testing.T) {
 	}
 }
 
-// AN EXPIRED RECORD OUTLIVES THE LONGEST DOWNLOAD OF ITS WHOLE ARCHIVE: a
-// download reads every part in turn, so the grace is every part's read
-// budget, not one part's.
-//
-// Mutation: forget an expired export one part's read budget after it
-// expired, and a three-part archive's record goes while a download reads it.
-func TestAnExpiredRecordOutlivesTheLongestDownloadOfItsArchive(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	x := r.node("node-a", "Acme")
-	ended := r.clock.now()
+// threeParts is a ready export of three whole parts that expired at ended,
+// a download begun at downloaded (zero for none).
+func threeParts(ended, downloaded time.Time) coord.CompanyExport {
 	e := coord.CompanyExport{Seq: 1, ID: uuid.Must(uuid.NewV7()), State: coord.CompanyExportReady,
 		By: coord.CompanyExportByOperate, Sealed: "sealed", Verifier: strings.Repeat("ab", 32),
-		RequestedAt: ended, EndedAt: ended, ExpiresAt: ended, MailedAt: ended}
+		RequestedAt: ended, EndedAt: ended, ExpiresAt: ended, MailedAt: ended, DownloadedAt: downloaded}
 	for i := range 3 {
 		e.Parts = append(e.Parts, objstore.Object{Key: objstore.KeyAt(ended.Add(time.Duration(i))),
 			Hash: objstore.Hash(strings.Repeat("0", 64)), Size: PartBytes})
 	}
+	return e
+}
+
+// AN EXPIRED RECORD OUTLIVES THE LAST DOWNLOAD BEGUN ON IT: a download reads
+// every part in turn, so the record stays every part's read budget from when
+// it began (and the clocks' margin), not one part's.
+//
+// Mutation: forget a downloaded export one part's read after it began, and a
+// three-part archive's record goes while the download reads it.
+func TestAnExpiredRecordOutlivesTheLastDownloadBegunOnIt(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	e := threeParts(r.clock.now(), r.clock.now())
 	if _, won, err := r.fleet.StartCompanyExport(t.Context(), e); err != nil || !won {
 		t.Fatalf("the record: %v %v", won, err)
 	}
-	r.clock.advance(objstore.ReadBudget(PartBytes) + time.Second)
+	r.clock.advance(objstore.ReadBudget(PartBytes) + 2*objstore.AssumedClockSkew + time.Second)
 	x.Pass(t.Context())
 	if _, err := x.Find(t.Context(), e.ID); err != nil {
-		t.Fatalf("a three-part archive's record went one part's read after it expired: %v", err)
+		t.Fatalf("a three-part archive's record went one part's read after its download began: %v", err)
 	}
 	r.clock.advance(2 * objstore.ReadBudget(PartBytes))
 	x.Pass(t.Context())
 	if _, err := x.Find(t.Context(), e.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("the record outlived every part's read: %v", err)
+	}
+}
+
+// AN ARCHIVE NOBODY IS FETCHING IS FORGOTTEN AT ITS EXPIRY, however many parts
+// it holds, so the store keeps no archive past its link for a download nobody
+// began; a download stamps the record before it reads.
+//
+// Mutation: hold every expired record for its archive's read grace, and the
+// unfetched archive outlives its expiry.
+func TestAnArchiveNobodyIsFetchingIsForgottenAtItsExpiry(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	e := threeParts(r.clock.now(), time.Time{})
+	if _, won, err := r.fleet.StartCompanyExport(t.Context(), e); err != nil || !won {
+		t.Fatalf("the record: %v %v", won, err)
+	}
+	r.clock.advance(time.Second)
+	x.Pass(t.Context())
+	if _, err := x.Find(t.Context(), e.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an expired archive nobody fetched is still kept: %v", err)
+	}
+	fetched := r.start(t, x)
+	files := r.fetch(x, fetched)
+	if got, _ := x.Find(t.Context(), fetched.ID); got.DownloadedAt.IsZero() || len(files) == 0 {
+		t.Errorf("a download left the record %+v; want when it began", got)
 	}
 }
 

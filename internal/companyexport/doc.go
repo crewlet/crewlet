@@ -24,9 +24,10 @@
 // A start creates the record one past the newest by compare-and-set, refused
 // while the newest is building ([ErrRunning]); past [Kept] it expires the
 // oldest ended export at once. Ended exports live [Lifetime]. An expired one
-// is forgotten, and the collector takes its parts, once a download begun just
-// before it expired can have read every part in turn (each part's
-// objstore.ReadBudget): never while a download may still read it.
+// is forgotten, and the collector takes its parts, at once where nobody began
+// a download, else once the last download begun can have read every part in
+// turn (each part's objstore.ReadBudget): never while a download may still
+// read it, and never kept for one nobody began.
 //
 // # A build survives its node or fails visibly
 //
