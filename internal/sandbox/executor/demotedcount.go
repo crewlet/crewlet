@@ -89,11 +89,7 @@ func (k *demotedCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.L
 // Held implements [sandbox.KeptCount]: what it holds between reads, measured
 // as a reading's is ([heldBytes]).
 func (k *demotedCount) Held() int64 {
-	n := heldBytes(k)
-	if k.br != nil {
-		n += int64(k.br.Size())
-	}
-	return n
+	return heldBytes(k) + readerBytes(k.br)
 }
 
 // continues reports whether id is the version of the stream the count is in.

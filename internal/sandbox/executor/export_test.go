@@ -547,24 +547,31 @@ func WithKeptCounter(h Harness, name string) Harness { return keptHarness{Harnes
 // not hold them. reading is a pointer so it stays live until let go here.
 func HeldAlone(reading *sandbox.LiveReading, sets *redact.StageBuffers, box sandbox.Sandbox) uint64 {
 	var with, without runtime.MemStats
-	runtime.GC()
+	collectTwice()
 	runtime.ReadMemStats(&with)
 	*reading = nil
-	runtime.GC()
+	collectTwice()
 	runtime.ReadMemStats(&without)
 	runtime.KeepAlive(sets)
 	runtime.KeepAlive(box)
 	return with.HeapAlloc - min(with.HeapAlloc, without.HeapAlloc)
 }
 
+// collectTwice collects twice: a pool's objects go only at the second
+// collection, so one would count a pool's leavings as the reading's.
+func collectTwice() {
+	runtime.GC()
+	runtime.GC()
+}
+
 // KeptAlone is [HeldAlone] for a reading demoted to its count: the heap *kept
 // alone keeps alive, the box kept.
 func KeptAlone(kept *sandbox.KeptCount, box sandbox.Sandbox) uint64 {
 	var with, without runtime.MemStats
-	runtime.GC()
+	collectTwice()
 	runtime.ReadMemStats(&with)
 	*kept = nil
-	runtime.GC()
+	collectTwice()
 	runtime.ReadMemStats(&without)
 	runtime.KeepAlive(box)
 	return with.HeapAlloc - min(with.HeapAlloc, without.HeapAlloc)
