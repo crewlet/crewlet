@@ -97,6 +97,47 @@ func TestAStartAnotherNodeStampedIsNeverAgedEarly(t *testing.T) {
 	}
 }
 
+// A START ANOTHER NODE STAMPED IS NEVER AHEAD OF A JUDGE early: judged at
+// the latest, a start any node stamped at the same true instant stands at
+// most twice the stamper's error past it, and one stamped later by more than
+// the slack and the judge's own error is ahead.
+func TestAStartAnotherNodeStampedIsNeverAheadEarly(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		slack := 2 * p.stamp.within
+		judge := p.judge.at(t0)
+		if s := p.stamp.at(t0).Started(); s.Ahead(judge, slack) {
+			t.Errorf("%+v stamped, %+v judged: a start of the same instant read ahead", p.stamp, p.judge)
+		}
+		later := p.stamp.at(t0.Add(slack + 2*p.judge.within + time.Nanosecond)).Started()
+		if !later.Ahead(judge, slack) {
+			t.Errorf("%+v stamped, %+v judged: a start past the slack and both errors not ahead", p.stamp, p.judge)
+		}
+	}
+	if (fleettime.Started{}).Ahead(fleettime.New(func() time.Time { return t0 }, nil), -time.Hour) {
+		t.Error("the zero Started read ahead")
+	}
+}
+
+// TWO STAMPS ORDER BY THEMSELVES, with no clock: a later start is After an
+// earlier, neither is After itself, and a start is Before a deadline after it
+// and not one at it.
+func TestStampsOrderByThemselves(t *testing.T) {
+	t.Parallel()
+	at := func(d time.Duration) fleettime.Clock {
+		return fleettime.New(func() time.Time { return t0.Add(d) }, nil)
+	}
+	early, late := at(0).Started(), at(time.Second).Started()
+	if !late.After(early) || early.After(late) || early.After(early) {
+		t.Errorf("After: late>early %v, early>late %v, early>early %v; want true, false, false",
+			late.After(early), early.After(late), early.After(early))
+	}
+	if !early.Before(early.Deadline(time.Nanosecond)) || early.Before(early.Deadline(0)) ||
+		early.Before(early.Deadline(-time.Second)) {
+		t.Error("Before does not hold a start strictly earlier than a deadline")
+	}
+}
+
 // A PROOF ANOTHER NODE STAMPED IS NEVER FRESH LATE: stale at its window's end,
 // fresh until the bounds short of it.
 func TestAProofAnotherNodeStampedIsNeverFreshLate(t *testing.T) {

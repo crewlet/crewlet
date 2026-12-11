@@ -1332,7 +1332,8 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// here every path publishes the completion below, so each start this
 	// frame makes is paired. A resume gathers no context of its own, so
 	// nothing slow is being skipped by waiting.
-	e.publishTurnStarted(ctx, tel, in.Run.DelegationDepth, in.Run.DelegationChain, true)
+	abandon := e.publishTurnStarted(ctx, tel, in.Run.DelegationDepth, in.Run.DelegationChain, true)
+	defer abandon()
 	// AND WHAT IT HOLDS, answered for by this node while the segment runs,
 	// as on the dispatch path — the row carries them too. See codeholds.go.
 	defer e.turnHolds.running(tel.holds)()
@@ -2238,7 +2239,7 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	// The iteration rides BESIDE the blob: the coordinator files each
 	// launch's own record under it and never decodes the state.
 	suspended, err := rt.pending.MarkSuspended(ctx, turnID, sandbox.Suspension{
-		State: blob, Iteration: suspension.State.Round,
+		State: blob, Iteration: suspension.State.Round, At: charge.ended,
 	})
 	if errors.Is(err, sandbox.ErrRunEnding) || (err == nil && !suspended) {
 		// THE RUN WAS ENDED UNDER ITS LAUNCH. Where a person's stop ended

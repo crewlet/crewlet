@@ -1230,6 +1230,10 @@ type Engine struct {
 	turnHolds          runningTurns
 	stopCodeHoldsServe queue.Unsubscribe
 
+	// busy is the turn segments this process runs now, whose busy time the
+	// usage publisher counts while they run (busysegments.go).
+	busy busySegments
+
 	// executorTails answers a running executor's live output from the node
 	// that owns it, sandboxFeeds is this node's readings of the runs it owns
 	// ([Engine.buildRunReadings]), and stopTailServe withdraws this node as an
@@ -3667,7 +3671,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// first: it reads a chat thread and searches the knowledge base over the
 	// network, and until a phase opened nothing said this run existed. Every
 	// returning path closes it ([Engine.publishTurnStarted]).
-	e.publishTurnStarted(ctx, tel, req.Depth, req.DelegationChain, false)
+	abandon := e.publishTurnStarted(ctx, tel, req.Depth, req.DelegationChain, false)
+	defer abandon()
 	// The turn's meter, before its first model call: the prefetch makes several
 	// on the seat's auxiliary chain, each charged through it
 	// ([turnTelemetry.aux]), so a window they fill is held before the executor's

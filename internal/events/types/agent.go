@@ -493,6 +493,10 @@ type TurnCompleted struct {
 	StartedAt  time.Time `json:"started_at"`
 	EndedAt    time.Time `json:"ended_at"`
 	DurationMS int       `json:"duration_ms"`
+	// Park is the park this segment resumed from or closed, as the totals'
+	// busy time counts it ([TurnPark], ADR-0207); absent on a turn's first
+	// segment and on one whose run recorded no park instant.
+	Park *TurnPark `json:"park,omitempty"`
 	// TaskSummary is the one-line LABEL of the event that woke the turn —
 	// [events.Event.Summary], the line a feed shows ("Message from Ana:
 	// Slack message", "cto asked a colleague on ch-1") — and not what the
@@ -575,6 +579,18 @@ type TurnCompleted struct {
 	Turn *TurnTally `json:"turn,omitempty"`
 }
 
+// TurnPark is a turn's park as busy time counts it (ADR-0207): from Since,
+// when the turn parked on its run or the node holding its seat took the run
+// over, to the start of the segment that states it, less the stretch from
+// PersonFrom to PersonTo its run waited on a person's answer (both zero for
+// none). The time its executor ran in its box, or waited on what the engine
+// answers, is busy.
+type TurnPark struct {
+	Since      time.Time `json:"since"`
+	PersonFrom time.Time `json:"person_from,omitzero"`
+	PersonTo   time.Time `json:"person_to,omitzero"`
+}
+
 // TurnTally is a turn's own account of itself, every segment included, as the
 // record that ENDS it states it — the figures the usage domain's turn
 // statistics are read off (internal/store's usage day).
@@ -591,7 +607,8 @@ type TurnTally struct {
 	// DurationMS is every segment's own span summed — each from its start
 	// to its end, the time it held a seat — and so not the wall clock from
 	// the first start to the last end, which would count the turn's park
-	// on its executor as work.
+	// on its executor as work. The usage domain's busy time counts the
+	// same spans off each segment's own record, as they pass (ADR-0202).
 	DurationMS int `json:"duration_ms"`
 	// Failed is whether the turn failed: an error, or a failed decision,
 	// and never a person's stop — the rule [AgentTurnCompleted.Failed]

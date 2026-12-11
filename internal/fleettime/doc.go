@@ -30,7 +30,8 @@
 //     earliest ([Clock.LapseIn]), passed once the latest reaches it
 //     ([Lapse.Passed]). What the grantor must stop honouring by a bound.
 //   - [Started] counts an age for its holder, never early: stamped at the
-//     latest ([Clock.Started]), aged from the earliest ([Started.Older]). A
+//     latest ([Clock.Started]), aged from the earliest ([Started.Older]), and
+//     refused as not yet stamped only past the latest ([Started.Ahead]). A
 //     check's claim a sweep must not end early; a sign-in a lifetime counts
 //     from ([Started.Deadline]).
 //   - [Proved] counts an age for its grantor, never late: stamped at the
@@ -69,9 +70,10 @@
 //
 // # What is deliberately absent
 //
-// No Before, After, Sub or Add: two stamps compare only through a method of
-// one type ([Deadline.Sooner], [Started.Deadline]), and a stamp judges only
-// against a [Clock]. A raw time.Time edge is not exported either: a caller
-// that needs one is a judge this package does not yet name, and gets a method
-// here rather than an escape.
+// No Sub or Add, and no Before or After but on a start: two stamps compare
+// only through a method naming both types ([Deadline.Sooner],
+// [Started.Deadline], [Started.After], [Started.Before]), which reads no
+// clock, and a stamp judges only against a [Clock]. A raw time.Time edge is
+// not exported either: a caller that needs one is a judge this package does
+// not yet name, and gets a method here rather than an escape.
 package fleettime

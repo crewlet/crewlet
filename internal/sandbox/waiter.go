@@ -276,6 +276,10 @@ type Waiter struct {
 	tasks sync.WaitGroup
 
 	mu sync.Mutex
+	// listed is the newest pass's listing of the fleet's runs and when the
+	// store was asked for it, which [Waiter.Listed] answers.
+	listed    []PendingRun
+	listingAt time.Time
 	// failures tracks the CONSECUTIVE reconnect failures per turn, cleared
 	// on any success. Per-turn rather than per-box because a box id can be
 	// cleared and re-minted on a reseed while the run continues.
@@ -530,6 +534,9 @@ func (w *Waiter) pass(ctx context.Context) (*round, error) {
 	}
 	w.forget(runs)
 	w.track(runs, listed, gen)
+	w.mu.Lock()
+	w.listed, w.listingAt = runs, listed
+	w.mu.Unlock()
 	work := w.order(runs, listed)
 
 	// ONE CHILD OF ctx PER WALK, made once: ctx is the loop's, which lives
@@ -1286,4 +1293,14 @@ func (w *Waiter) publishCompletion(ctx context.Context, run PendingRun, public b
 		return nil
 	}
 	return w.queue.Publish(ctx, control, announcement)
+}
+
+// Listed is the newest pass's listing of the fleet's runs and when the store
+// was asked for it, zero before the first: what this node counts its parked
+// turns' busy time from (ADR-0207), never past that instant, so a run that
+// moved on since is never counted past what the listing saw.
+func (w *Waiter) Listed() ([]PendingRun, time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.listed, w.listingAt
 }

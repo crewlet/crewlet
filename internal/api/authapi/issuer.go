@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -159,13 +160,14 @@ func (s *Service) LinkIssuer(w http.ResponseWriter, r *http.Request) {
 // the issuer's address.
 func (s *Service) beginFlight(w http.ResponseWriter, r *http.Request, f flight,
 	prompt oidc.Prompt) {
-	minted, err := oidc.NewFlight(s.now())
+	began := s.flightClock().Started()
+	minted, err := oidc.NewFlight(began.Shown())
 	if err != nil {
 		log.ErrorContext(r.Context(), "api_issuer_flight_failed", "error", err)
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
-	f.State, f.Nonce, f.Verifier, f.Began = minted.State, minted.Nonce, minted.Verifier, minted.Began
+	f.State, f.Nonce, f.Verifier, f.Began = minted.State, minted.Nonce, minted.Verifier, began
 	where, err := s.issuer.AuthorizationURL(r.Context(), minted, prompt)
 	if err != nil {
 		issuerUnavailable(w, r, err)
@@ -342,6 +344,12 @@ func (s *Service) issuerRefused(r *http.Request) {
 	s.audit.Failed(r.Context(), authevents.Failure{Source: s.sourceOf(r), Method: types.FailIssuer})
 }
 
+// flightClock is the fleet's time a flight is stamped and aged on, its
+// measure held to [flightClockErr].
+func (s *Service) flightClock() fleettime.Clock {
+	return s.signer.Clock().WithinAtMost(flightClockErr)
+}
+
 // readFlight opens the flight this browser holds, or false for none this node
 // can open.
 func (s *Service) readFlight(r *http.Request) (flight, bool) {
@@ -349,7 +357,7 @@ func (s *Service) readFlight(r *http.Request) (flight, bool) {
 	if err != nil || c.Value == "" {
 		return flight{}, false
 	}
-	f, err := s.flights.open(c.Value, s.now())
+	f, err := s.flights.open(c.Value, s.flightClock())
 	if err != nil {
 		return flight{}, false
 	}
@@ -427,7 +435,7 @@ func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, held iamdoma
 		return
 	}
 	sealed, err := s.flights.seal(flight{Purpose: purposeFactor, Person: held.ID, Under: under,
-		Began: s.now()})
+		Began: s.flightClock().Started()})
 	if err != nil {
 		log.ErrorContext(r.Context(), "api_issuer_flight_seal_failed", "error", err)
 		nav.refuse(outcomeUnavailable)

@@ -403,6 +403,23 @@ func (e *Engine) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain
 	return reader.People(ctx, q)
 }
 
+// PeopleCount is how many people the company has ([iamdomain.Reader.PeopleCount]),
+// proved at the identity log's end, read first, for [Engine.AnyPerson]'s
+// reason: rows behind it would count too few. A node without `data` holds no
+// directory and answers [store.ErrNoEstate], as [Engine.People] does.
+func (e *Engine) PeopleCount(ctx context.Context) (int, error) {
+	reader := e.IAM()
+	if reader == nil {
+		return 0, fmt.Errorf("engine: this node holds no identity directory; ask a node "+
+			"with the data role: %w", store.ErrNoEstate)
+	}
+	end, err := e.IdentityLogEnd(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
+	}
+	return reader.PeopleCount(ctx, end)
+}
+
 // AnyPerson reports whether this company has a person enrolled (a service
 // account alone does not count) — `/health`'s `identity` and the boot's
 // `iam_unclaimed` line — with "nobody" PROVED against the identity log's end,
