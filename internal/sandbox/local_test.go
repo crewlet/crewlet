@@ -688,6 +688,7 @@ func TestATreeIsStoppedOnlyWhileEachThreadOfItIs(t *testing.T) {
 		{"a main thread exited beside one that runs", map[int][]string{leader: {"T"}, child: {"Z", "S"}}, false},
 		{"the leader over", map[int][]string{leader: {"Z"}, child: {"T"}}, false},
 		{"no leader", map[int][]string{child: {"T"}}, false},
+		{"the leader in vfork beside its stopped child", map[int][]string{leader: {"D"}, child: {"T"}}, false},
 	} {
 		if got := stoppedTree(tc.group, leader); got != tc.stopped {
 			t.Errorf("%s: a group whose threads read %v reads stopped %v, want %v", tc.name, tc.group, got,
@@ -704,20 +705,28 @@ func TestATreeIsStoppedOnlyWhileEachThreadOfItIs(t *testing.T) {
 // stopped has no write in flight and does no work until continued, which no
 // quiet window can say.
 //
-// ITS JOB FORKS NOTHING, running builtins alone: a stop landing while a shell
-// waits in vfork for its child to exec leaves the shell in D, not T,
-// indistinguishable from a shell blocked in a write.
+// ITS JOB FORKS NOTHING once paused, running builtins alone: a stop landing
+// while a shell waits in vfork for its child to exec leaves the shell in D,
+// not T, for as long as the child stays stopped, indistinguishable from a
+// shell blocked in a write (dash runs a foreground command through vfork).
 func awaitStopped(t *testing.T, leader int, what string) {
+	t.Helper()
+	awaitGroupStopped(t, leader, leader, what)
+}
+
+// awaitGroupStopped is [awaitStopped] for a job whose first process, leader,
+// is a member of group pgid without leading it, as a kubernetes box's is.
+func awaitGroupStopped(t *testing.T, pgid, leader int, what string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		group := groupThreads(t, leader)
+		group := groupThreads(t, pgid)
 		if stoppedTree(group, leader) {
 			return
 		}
 		//fixedwait:measure the poll's own deadline: it only ends a wait for a stop that must come, failing the case
 		if time.Now().After(deadline) {
-			t.Fatalf("%s: the threads of the group %d leads read %v", what, leader, group)
+			t.Fatalf("%s: the threads of group %d, job %d, read %v", what, pgid, leader, group)
 		}
 		time.Sleep(10 * time.Millisecond) //fixedwait:liveness
 	}
