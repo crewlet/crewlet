@@ -1261,6 +1261,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	// life (keptbox.go).
 	c.kept.store, c.kept.heads, c.kept.meter = opts.KeptBoxes, opts.Heads, opts.KeptMeter
 	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]string{}, map[string]bool{}, make(chan struct{}, 1)
+	c.kept.parked = map[string]int64{}
 	if c.kept.store != nil {
 		c.inflight.Go(func() { c.RunKeptWatch(c.life) })
 	}
@@ -2975,6 +2976,9 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 		if err := c.pending.SetStatus(ctx, run.TurnID, StatusReseed, fenceOf(run)); err != nil {
 			log.WarnContext(ctx, "sandbox_reseed_mark_failed", "turn_id", run.TurnID, "error", err.Error())
 		}
+	} else {
+		// ITS BOX STAYS on the node's box disk, inside the kept boxes' budget.
+		c.parkRoom(ctx, run)
 	}
 	log.InfoContext(ctx, "sandbox_run_awaiting_clarification",
 		"turn_id", run.TurnID, "audience", run.Audience)

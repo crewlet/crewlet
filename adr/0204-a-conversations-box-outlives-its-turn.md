@@ -71,11 +71,15 @@ from the disk is gone (`gone`), its record kept as that tombstone, and the
 launch starts in a new box, told so. Nothing a turn left running survives a
 keep, which always stops the box, and every lead says so.
 
-**Bounded:** a node's kept boxes hold at most
-`providers.sandbox.local.kept_boxes_max_bytes` together (32 GiB by default,
-about eight Go-build boxes or 38 checkout boxes; 0 keeps none, otherwise at
-least 5 GiB, one Go-build box), the longest idle evicted first, and are evicted
-while the box disk has less free space than one new box needs. A kept box is
+**Bounded:** a node's kept boxes, with the boxes of its runs parked on a
+person's question, hold at most `providers.sandbox.local.kept_boxes_max_bytes`
+together (32 GiB by default, about eight Go-build boxes or 38 checkout boxes;
+0 keeps none, otherwise at least 5 GiB, one Go-build box), the longest idle
+kept box evicted first, and kept boxes are evicted while the box disk has less
+free space than one new box needs. A parked box is live, on the same disk, so
+it counts, measured at its park and again after a restart, until its run
+resumes or its pause ends; it is never evicted, and a park is never refused:
+parked boxes past the budget alone leave no box kept. A kept box is
 gone at the earliest of its seven-day age, the release of its session's row, a
 change of its seat's image or setup, its home leaving the disk, and an
 eviction.

@@ -106,11 +106,15 @@ type keepingProvider struct {
 	bytes   int64
 	free    int64
 	removed []string
+	// live is what [keepingProvider.BoxBytes] measures a box at.
+	live int64
 
-	mu      sync.Mutex
-	secrets map[string][]string
-	found   executorkeep.BoxOutcome
-	gone    map[string]bool
+	mu sync.Mutex
+	// measured is every box [keepingProvider.BoxBytes] measured, in order.
+	measured []string
+	secrets  map[string][]string
+	found    executorkeep.BoxOutcome
+	gone     map[string]bool
 }
 
 func newKeepingProvider(p *FakeProvider) *keepingProvider {
@@ -161,6 +165,23 @@ func (p *keepingProvider) HoldsBox(id string) bool {
 }
 
 func (p *keepingProvider) FreeBytes() (int64, error) { return p.free, nil }
+
+func (p *keepingProvider) BoxBytes(_ context.Context, id string) (int64, error) {
+	if p.Box(id) == nil {
+		return 0, errors.New("no such box")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.measured = append(p.measured, id)
+	return p.live, nil
+}
+
+// measures is every box measured so far.
+func (p *keepingProvider) measures() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.measured)
+}
 
 // hosts records box as turn's on the node's host, as the local cells list
 // their boxes ([runBoxLister]).

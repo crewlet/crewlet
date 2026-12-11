@@ -651,11 +651,12 @@ type LocalSandbox struct {
 	ChromiumSandbox browser.ChromiumSandbox `yaml:"chromium_sandbox,omitempty" json:"chromium_sandbox,omitempty" js:"enum=required|waived" desc:"Chromium's own sandbox in a browser seat's container box: required (default) or waived, which runs Chromium with --no-sandbox."`
 
 	// KeptBoxesMaxBytes is the most the boxes a node keeps after their turn
-	// for their conversation's next turn may hold, together, on state_dir's
-	// disk (ADR-0204), read through [LocalSandbox.KeptBoxesBudget]: unset is
-	// [DefaultKeptBoxesMaxBytes], 0 a budget no box fits, so the node keeps
-	// none. The node evicts the longest idle box past it.
-	KeptBoxesMaxBytes *int64 `yaml:"kept_boxes_max_bytes,omitempty" json:"kept_boxes_max_bytes,omitempty" js:"min=0;max=17592186044416" desc:"Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold together on state_dir's disk. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle box past it, or while the disk has under 5 GiB free."`
+	// for their conversation's next turn may hold on state_dir's disk, together
+	// with the boxes of its runs parked on a question (ADR-0204), read through
+	// [LocalSandbox.KeptBoxesBudget]: unset is [DefaultKeptBoxesMaxBytes], 0 a
+	// budget no box fits, so the node keeps none. The node evicts the longest
+	// idle kept box past it, never a parked one.
+	KeptBoxesMaxBytes *int64 `yaml:"kept_boxes_max_bytes,omitempty" json:"kept_boxes_max_bytes,omitempty" js:"min=0;max=17592186044416" desc:"Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted."`
 }
 
 // DefaultKeptBoxesMaxBytes is a node's kept-box budget where

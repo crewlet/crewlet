@@ -583,7 +583,8 @@ providers:
                                         #   conversation's next turn; an encrypted volume
       # kept_boxes_max_bytes: 34359738368  # 32 GiB, 0 or 5 GiB..16 TiB: the most the boxes this
                                         #   node keeps for their conversations' next turns
-                                        #   hold together; 0 keeps none (code-sandbox.md)
+                                        #   and its parked runs' boxes hold together;
+                                        #   0 keeps none (code-sandbox.md)
       # image: ""                       # required where a run is placed in a container; a
                                         #   company hosting code runs its checks in it
       # runtime: auto                   # auto | docker | podman

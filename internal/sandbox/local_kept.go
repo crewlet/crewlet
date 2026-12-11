@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -131,6 +132,38 @@ func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptF
 		return KeptFacts{}, err
 	}
 	return KeptFacts{SetupKey: string(key), ImageID: image, Bytes: bytes + layer, Removed: removed}, nil
+}
+
+// BoxBytes is what box id holds on the node, counted as [Local.KeepBox] counts a
+// kept box: its home's regular files and a container's writable layer. Read
+// from the outside, the box left as it is: a parked box is live.
+func (l *Local) BoxBytes(ctx context.Context, id string) (int64, error) {
+	layout, err := l.layout(id)
+	if err != nil {
+		return 0, err
+	}
+	var bytes int64
+	err = filepath.WalkDir(layout.home(), func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		info, err := d.Info()
+		if err == nil {
+			bytes += info.Size()
+		}
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sandbox: measuring box %s's home: %w", id, err)
+	}
+	if l.opts.Placement == Container {
+		_, layer, err := l.keptLayer(ctx, l.containerName(id))
+		if err != nil {
+			return 0, err
+		}
+		bytes += layer
+	}
+	return bytes, nil
 }
 
 // keptLayer is the image a stopped container runs and the bytes of its

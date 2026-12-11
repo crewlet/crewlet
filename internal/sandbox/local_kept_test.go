@@ -112,3 +112,38 @@ func TestABoxWithNoSetupKeyIsNotKept(t *testing.T) {
 		t.Fatal("a box made with no recorded setup key was kept")
 	}
 }
+
+// A PARKED BOX IS COUNTED AS A KEEP WOULD COUNT IT, and left as it is: what a
+// box's measure reports is what keeping the same box reports, and every file
+// stays. Mutation: count directories or symlinks, skip the home, or remove a
+// file while measuring, and this goes red.
+func TestAParkedBoxIsMeasuredAsAKeepCountsIt(t *testing.T) {
+	t.Parallel()
+	local := newDirect(t)
+	box, _, err := local.CreateProvisioned(t.Context(), Spec{TurnID: "t1", Placement: Direct}, nil)
+	if err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	writeHome(t, box, "repo/main.go", "package main\n")
+	writeHome(t, box, "repo/build/out.bin", "compiled output")
+	if err := os.Symlink("main.go", filepath.Join(box.Home(), "repo", "link.go")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	measured, err := local.BoxBytes(t.Context(), box.ID())
+	if err != nil {
+		t.Fatalf("BoxBytes: %v", err)
+	}
+	for _, rel := range []string{"repo/main.go", "repo/build/out.bin", "repo/link.go"} {
+		if !inHome(box, rel) {
+			t.Errorf("measuring the box removed %s", rel)
+		}
+	}
+	facts, err := local.KeepBox(t.Context(), box.ID(), nil)
+	if err != nil {
+		t.Fatalf("KeepBox: %v", err)
+	}
+	if measured <= 0 || measured != facts.Bytes {
+		t.Errorf("the box measured %d bytes, want what its keep counts: %d", measured, facts.Bytes)
+	}
+}

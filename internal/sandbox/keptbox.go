@@ -113,6 +113,7 @@ type boxKeeper interface {
 	SetupKey(ctx context.Context, spec Spec, steps []SetupStep) (string, int, error)
 	HoldsBox(id string) bool
 	FreeBytes() (int64, error)
+	BoxBytes(ctx context.Context, id string) (int64, error)
 }
 
 // SessionForgetter is a [Runner] that removes, from a box about to be kept, the
@@ -139,6 +140,11 @@ type keptState struct {
 	keeping map[string]bool
 	// kick asks the watch for a pass now; one waiting pass covers every kick.
 	kick chan struct{}
+	// parked is the bytes of each box a run parked on a question holds on this
+	// node, by box, measured once while its row says so ([Coordinator.parkedBytes]):
+	// live boxes inside the kept boxes' budget, never evicted. Derived from the
+	// rows, so a restart measures them again rather than forgetting them.
+	parked map[string]int64
 }
 
 // keeperOf is the cell placement names as one that keeps boxes, nil for none.
@@ -305,9 +311,11 @@ func (c *Coordinator) keptBudget() int64 {
 }
 
 // roomFor makes room for need more bytes of kept boxes, evicting the waiting
-// ones longest idle first while the node's kept boxes would pass its budget or
-// its box disk has less than [keptFreeFloor] free, and reports whether need
-// fits. need zero is a new box's launch: only the disk is held to the floor.
+// ones longest idle first while the node's kept and parked boxes would pass its
+// budget or its box disk has less than [keptFreeFloor] free, and reports
+// whether need fits. need zero is a new box's launch or a park: no keep is
+// asked for, and the budget and the disk are held as they stand. A parked box
+// is never evicted: past the budget alone, every kept box goes and none is kept.
 func (c *Coordinator) roomFor(ctx context.Context, keeper boxKeeper, need int64) bool {
 	budget := c.keptBudget()
 	if need > budget {
@@ -319,11 +327,24 @@ func (c *Coordinator) roomFor(ctx context.Context, keeper boxKeeper, need int64)
 			"detail", "no kept box is evicted this time")
 		return need == 0
 	}
-	var total int64
+	var total, parked int64
+	if budget > 0 {
+		if parked, err = c.parkedBytes(ctx); err != nil {
+			log.WarnContext(ctx, "sandbox_parked_unread", "error", err.Error(),
+				"detail", "the boxes parked on a question could not be counted, so no kept box is evicted this time")
+			return need == 0
+		}
+	}
+	total = parked
 	for _, r := range records {
 		if r.Gone == "" {
 			total += r.Bytes
 		}
+	}
+	if parked > budget {
+		log.InfoContext(ctx, "sandbox_kept_budget_parked", "parked_bytes", parked, "budget", budget,
+			"detail", "the boxes of runs parked on a question hold more than the kept-box budget alone, so "+
+				"every kept box is evicted and none is kept until they resume or their pause ends")
 	}
 	idle := slices.DeleteFunc(slices.Clone(records), func(r KeptBox) bool { return !r.waiting() })
 	slices.SortFunc(idle, func(a, b KeptBox) int { return a.KeptAt.Compare(b.KeptAt) })
@@ -338,6 +359,58 @@ func (c *Coordinator) roomFor(ctx context.Context, keeper boxKeeper, need int64)
 		}
 	}
 	return total+need <= budget
+}
+
+// parkedBytes is what the boxes of this node's runs parked on a question hold on
+// its box disk ([keptState.parked]): each measured once while its row is parked
+// (or answered, its resume waiting) here with its box, and let go once the row no
+// longer says so, at its resume, its reclaim or its pause's end. A box that
+// cannot be measured counts nothing this time and is measured again next time.
+func (c *Coordinator) parkedBytes(ctx context.Context) (int64, error) {
+	runs, err := c.pending.ListActive(ctx)
+	if err != nil {
+		return 0, err
+	}
+	held := map[string]int64{}
+	for _, run := range runs {
+		keeper := c.keeperOf(Placement(run.Placement))
+		if keeper == nil || run.LaunchNode != c.node || !run.HasBox() ||
+			(run.Status != StatusAwaiting && run.Status != StatusAnswered) {
+			continue
+		}
+		c.kept.mu.Lock()
+		bytes, known := c.kept.parked[run.SandboxID]
+		c.kept.mu.Unlock()
+		if !known {
+			if bytes, err = keeper.BoxBytes(ctx, run.SandboxID); err != nil {
+				log.WarnContext(ctx, "sandbox_parked_unmeasured", "sandbox_id", run.SandboxID,
+					"turn_id", run.TurnID, "error", err.Error(), "detail", "it counts nothing until it is measured")
+				continue
+			}
+		}
+		held[run.SandboxID] = bytes
+	}
+	c.kept.mu.Lock()
+	c.kept.parked = held
+	c.kept.mu.Unlock()
+	var total int64
+	for _, b := range held {
+		total += b
+	}
+	return total, nil
+}
+
+// parkRoom holds run's box, parked on its question, inside the node's kept-box
+// budget: measured, and kept boxes evicted longest idle first until kept and
+// parked boxes fit ([Coordinator.roomFor]). It never refuses or undoes the park,
+// and a node that keeps no box does none of it.
+func (c *Coordinator) parkRoom(ctx context.Context, run PendingRun) {
+	keeper := c.keeperOf(Placement(run.Placement))
+	if keeper == nil || c.kept.store == nil || c.keptBudget() == 0 {
+		return
+	}
+	c.roomFor(ctx, keeper, 0)
+	c.meterKept(ctx)
 }
 
 // dropKept deletes a kept box's box and, where its session lives on, keeps its
