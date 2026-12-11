@@ -374,17 +374,14 @@ flowchart TD
   appliers through, because it reaches dashboards as chat messages and datastore
   documents. A node takes each request once and refuses its replay until the
   request's deadline, plus the allowance its channel gives two nodes' clocks,
-  has passed. It keeps the id of every request whose replay would write (an
-  estate write, a broker removal) in its own file until then, committed before
-  the request runs, so a replay after a restart is refused too, and a write
-  whose id the file refuses runs nothing there. The ids that arrive while one
-  commit is in flight share the next, so a burst of writes costs one fsync per
-  commit, not one per write. An estate request and every fleet broker request
-  also name the node they are asked of as it runs now, the owner of its presence
-  lease, and only that node under that boot takes one: a copy reaching another
-  node runs nothing there and takes no id, and a node restarted since its asker
-  read the fleet's presence answers that it ran nothing, naming its own boot in
-  its signed answer. An Ask Crewlet stop names the process its turn's row
+  has passed. An estate request and every fleet broker request also name the
+  node they are asked of as it runs now, the owner of its presence lease, and
+  only that node under that boot takes one: a copy reaching another node runs
+  nothing there and takes no id, and a node restarted since its asker read the
+  fleet's presence answers that it ran nothing, naming its own boot in its
+  signed answer. So a write replayed after a restart names a boot that no
+  longer runs and runs nothing, and no id need outlive the process that took
+  it. An Ask Crewlet stop names the process its turn's row
   recorded when the turn started, so a node draining with its presence lease
   given up still stops its turns, and a row an older build wrote, naming no
   boot, leaves the stop unavailable and the turn open. A stop nobody answers
@@ -404,14 +401,14 @@ flowchart TD
   (`crewlet.broker.duplicate_boots` for a broker request,
   `crewlet.assistant.duplicate_boots` for a stop). So does an answer whose boot
   there was no time left to ask, without the warning: the boot first asked may
-  be alive. Every id is also held in memory, about 20 bytes each, in five-minute
+  be alive. Every id is held in memory, about 20 bytes each, in five-minute
   buckets freed as each ends, so a channel's memory is its request rate times
   its window. There is no cap: one would refuse honest requests under load or
   forget an id inside its window.
   `crewlet.signedask.ids_held` counts the ids held, by channel. A note, a
-  relayed tool call and a watch of a seat's browser need no file: each is taken
-  only by the process it names (the turn's desk, the holder's incarnation), and
-  a restarted one runs none of them.
+  relayed tool call and a watch of a seat's browser are likewise taken only by
+  the process they name (the turn's desk, the holder's incarnation), and a
+  restarted one runs none of them.
 - **Nobody answering is an answer that says so**, with what each data node said,
   never an empty list, which would say the company has none of what was asked
   for. A write that went **unanswered** is different: a node may have run it, so

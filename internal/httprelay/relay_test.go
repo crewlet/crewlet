@@ -274,7 +274,7 @@ func (e *pushedEntry) seen() []pushed {
 // for its bound: a holder that pushes again at once then reads red, rather than
 // spinning where the bubble's clock cannot move.
 func (e *pushedEntry) Ask(ctx context.Context, _ string, raw []byte, _ int) ([][]byte, error) {
-	admitted := e.frames.Admit(ctx, raw, e.guard, time.Now())
+	admitted := e.frames.Admit(raw, e.guard, time.Now())
 	if admitted.Disposition != signedask.Admitted {
 		return nil, fmt.Errorf("a frame not to be taken: %s", admitted.Why)
 	}
@@ -454,7 +454,7 @@ func (a *nodeAsks) Ask(ctx context.Context, subject string, raw []byte, want int
 	if subject != nodeSubject("testrelay", "holder") {
 		return a.Fabric.Ask(ctx, subject, raw, want)
 	}
-	q := a.opens.Admit(ctx, raw, a.guard, time.Now()).Request
+	q := a.opens.Admit(raw, a.guard, time.Now()).Request
 	a.mu.Lock()
 	a.asked = append(a.asked, askedNode{at: time.Now(), kind: q.Kind})
 	a.mu.Unlock()
@@ -490,7 +490,7 @@ func (h *holderNode) serve(t *testing.T, broker *memory.Broker) {
 	t.Helper()
 	stop, err := startedOn(t, broker).Serve(t.Context(), nodeSubject("testrelay", "holder"),
 		queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
-			admitted := h.opens.Admit(ctx, raw, h.guard, time.Now())
+			admitted := h.opens.Admit(raw, h.guard, time.Now())
 			if admitted.Disposition != signedask.Admitted {
 				return nil, fmt.Errorf("a request not to be taken: %s", admitted.Why)
 			}
@@ -1061,7 +1061,7 @@ func TestARepeatedOpenRunsTheRequestOnce(t *testing.T) {
 }
 
 // AN OPEN REPLAYED AT A HOLDER THAT RESTARTED RUNS NOTHING, which is why the
-// relay keeps no id in the node's file (openRequest.Writes): an open names the
+// relay's ids need outlive no process (openRequest.Binding): an open names the
 // holder's incarnation, new at every boot, and the restarted process, with a
 // fresh guard that never took the open, answers it elsewhere.
 //

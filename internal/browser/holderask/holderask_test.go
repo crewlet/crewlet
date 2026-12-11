@@ -64,10 +64,6 @@ type question struct {
 
 func (q question) Binding() (string, time.Time) { return q.ID, q.Deadline }
 
-// Writes is false, as a holder's request's is: its incarnation is new at every
-// boot, so no replay outlives the process it names.
-func (q question) Writes() bool { return false }
-
 func (q question) About() (uuid.UUID, string) { return q.Seat, q.TurnID }
 
 func (q question) Bound(b holderask.Binding) question {
@@ -187,7 +183,7 @@ func serve(t *testing.T, broker *memory.Broker, process string, a answer) *stand
 	guard := suiteWire().Guard(signedasktest.Uncounted)
 	unsub, err := startedClient(t, broker).Serve(t.Context(), suiteSubject(incarnation.Node(process)),
 		queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
-			admitted := suiteWire().Admit(ctx, raw, guard, time.Now())
+			admitted := suiteWire().Admit(raw, guard, time.Now())
 			if admitted.Disposition != signedask.Admitted {
 				return nil, errors.New(admitted.Why)
 			}

@@ -1,7 +1,6 @@
 package signedask
 
 import (
-	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -10,6 +9,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
+
+// took is g's take of one request id, answering why it was refused.
+func took(t *testing.T, g *Guard, id string, deadline time.Time, apart time.Duration, now time.Time) string {
+	t.Helper()
+	return g.take(id, deadline, apart, now)
+}
 
 // A GUARD'S MEMORY RETURNS AS ITS BUCKETS END: ids whose windows end in three
 // buckets are held in three, and a take past the first two's ends drops them,
@@ -46,31 +51,26 @@ func TestAGuardsMemoryReturnsAsItsBucketsEnd(t *testing.T) {
 
 // TWO IDS SHARING A KEY NEVER ADMIT A REPLAY: the later is refused as one, so
 // nothing runs and its asker asks again. Here r-fresh is given r-held's key by
-// hand, as a 64-bit collision would; the write is refused before the node's
-// file is asked, so the file never holds r-fresh.
+// hand, as a 64-bit collision would.
 //
 // Mutation: hold ignores a held key whose id it cannot confirm (admits on a
-// match): r-fresh is admitted and kept, red.
+// match): r-fresh is admitted, red.
 func TestTwoIDsSharingAKeyNeverAdmitAReplay(t *testing.T) {
 	t.Parallel()
 	c := channel(t, "test.channel", fleetRing)
-	file := signedasktest.NewLedger()
-	g := keptGuard(t, c, file, instant)
-	held := ask{ID: "r-held", Deadline: instant.Add(time.Minute), Do: "remove node-c", Write: true}
-	if got := c.Admit(t.Context(), sealed(t, c, held), g, instant); got.Disposition != Admitted {
+	g := c.Guard(signedasktest.Uncounted)
+	held := ask{ID: "r-held", Deadline: instant.Add(time.Minute), Do: "remove node-c"}
+	if got := c.Admit(sealed(t, c, held), g, instant); got.Disposition != Admitted {
 		t.Fatalf("r-held = %+v, want it admitted", got)
 	}
 	ids := g.buckets[bucketEnd(held.Deadline)]
 	delete(ids, g.key(held.ID))
 	ids[g.key("r-fresh")] = struct{}{}
 
-	fresh := ask{ID: "r-fresh", Deadline: instant.Add(time.Minute), Do: "remove node-d", Write: true}
-	got := c.Admit(t.Context(), sealed(t, c, fresh), g, instant)
+	fresh := ask{ID: "r-fresh", Deadline: instant.Add(time.Minute), Do: "remove node-d"}
+	got := c.Admit(sealed(t, c, fresh), g, instant)
 	if got.Disposition != Stale || !strings.Contains(got.Why, "taken already") {
-		t.Fatalf("a fresh write sharing a held key = %+v, want it refused as a replay", got)
-	}
-	if file.Holds("test.channel", fresh.ID) {
-		t.Error("the node file kept a write its guard refused")
+		t.Fatalf("a fresh request sharing a held key = %+v, want it refused as a replay", got)
 	}
 }
 
@@ -136,8 +136,7 @@ func TestAChannelsCountIsEveryIDItsGuardsHold(t *testing.T) {
 // A GUARD WITHOUT A COUNT IS REFUSED WHERE IT IS BUILT: an owner that forgot
 // to bind its meter fails the first time anything builds it, where a guard
 // counting nothing would hide its ids from the gauge for good. A meter that
-// binds nothing is refused alike, and so is a kept guard, before its file is
-// asked anything.
+// binds nothing is refused alike.
 //
 // Mutation: Guard keeps a nil meter's guard: nothing panics, red.
 func TestAGuardWithoutACountIsRefusedWhereItIsBuilt(t *testing.T) {
@@ -146,11 +145,6 @@ func TestAGuardWithoutACountIsRefusedWhereItIsBuilt(t *testing.T) {
 	for name, build := range map[string]func(){
 		"a nil meter":             func() { c.Guard(nil) },
 		"a meter binding nothing": func() { c.Guard(func(string) func(int64) { return nil }) },
-		"a kept guard's nil meter": func() {
-			file := signedasktest.NewLedger()
-			file.Refuse(errors.New("the file was asked"))
-			_, _ = c.KeptGuard(t.Context(), file, instant, nil)
-		},
 	} {
 		func() {
 			defer func() {
@@ -165,23 +159,18 @@ func TestAGuardWithoutACountIsRefusedWhereItIsBuilt(t *testing.T) {
 	}
 }
 
-// A GUARD DRIVEN FROM MANY GOROUTINES COUNTS EXACTLY: takes, writes the file
-// refuses (each let go again), bucket drops and replays race on one guard,
-// and every move is computed under the guard's lock, so once they are done
-// the count is what the guard holds, and after Close both are zero.
+// A GUARD DRIVEN FROM MANY GOROUTINES COUNTS EXACTLY: takes, bucket drops and
+// replays race on one guard, and every move is computed under the guard's
+// lock, so once they are done the count is what the guard holds, and after
+// Close both are zero.
 //
 // Mutation: hold reads held after letting go of the lock: -race reports it,
 // red.
 func TestAGuardDrivenFromManyGoroutinesCountsExactly(t *testing.T) {
 	t.Parallel()
 	c := channel(t, "test.channel", fleetRing)
-	file := signedasktest.NewLedger()
 	held := &signedasktest.Held{}
-	g, err := c.KeptGuard(t.Context(), file, instant, held.Meter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file.Refuse(errors.New("disk full"))
+	g := c.Guard(held.Meter)
 	var wg sync.WaitGroup
 	for w := range 8 {
 		wg.Go(func() {
@@ -190,8 +179,8 @@ func TestAGuardDrivenFromManyGoroutinesCountsExactly(t *testing.T) {
 				// what the others' took into buckets ended by its now.
 				now := instant.Add(time.Duration(i) * guardBucket / 8)
 				id := "w" + strconv.Itoa(w) + "-" + strconv.Itoa(i)
-				_, _ = g.take(t.Context(), id, now.Add(time.Minute), 0, now, i%3 == 0)
-				_, _ = g.take(t.Context(), id, now.Add(time.Minute), 0, now, false)
+				_ = g.take(id, now.Add(time.Minute), 0, now)
+				_ = g.take(id, now.Add(time.Minute), 0, now)
 			}
 		})
 	}

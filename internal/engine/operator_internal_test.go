@@ -140,7 +140,7 @@ func TestTheOperatorsSurfacesAreAnsweredThroughTheRouter(t *testing.T) {
 	}
 	peer := &peerCopy{}
 	envelopes := routerEnvelopes(t)
-	stop, err := estate.Serve(t.Context(), start(), estate.ServerOptions{Taken: signedasktest.NewLedger(),
+	stop, err := estate.Serve(t.Context(), start(), estate.ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: testBoot("data-peer"), Local: peer, Envelopes: envelopes,
 	})
 	if err != nil {

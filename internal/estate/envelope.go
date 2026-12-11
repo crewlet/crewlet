@@ -1,7 +1,6 @@
 package estate
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -17,12 +16,12 @@ import (
 // is dispatched as the actor (or viewer) in the verified body; TAMPERED is
 // [unservedUnauthenticated], bound to no request, logged at error; KEY UNKNOWN
 // the same, bound to the asker's id; UNDECODABLE an error; STALE
-// [unservedStale]; UNRECORDED [unservedUnrecorded]; NOT ADDRESSED
-// [unservedRestarted] for this node's other boot, [unservedNotAddressed] for
-// another node, [unservedStale] for none or no node's boot. The domains
-// `estate.request` and `estate.reply` ([channelName]) keep other channels'
-// envelopes and state-log records from verifying. Custody batches are unsigned
-// event envelopes, observations rather than orders (the event spine's call).
+// [unservedStale]; NOT ADDRESSED [unservedRestarted] for this node's other
+// boot, [unservedNotAddressed] for another node, [unservedStale] for none or no
+// node's boot. The domains `estate.request` and `estate.reply` ([channelName])
+// keep other channels' envelopes and state-log records from verifying. Custody
+// batches are unsigned event envelopes, observations rather than orders (the
+// event spine's call).
 
 // channelName is the estate's channel, and so the stem of its two key domains.
 const channelName = "estate"
@@ -33,9 +32,9 @@ const channelName = "estate"
 // deadline plus this by its own clock; the work runs on the request's wait
 // ([request.BudgetMS]), never on the deadline. A copy inside the window is a
 // replay the guard refuses at the process that took it. After a restart it
-// names the node's earlier boot ([request.To]), so it is not addressed, and a
-// write's id is kept in the node's file besides. A read's answer crosses the
-// broker in clear, as the domain's state-log records do.
+// names the node's earlier boot ([request.To]), so it is not addressed. A
+// read's answer crosses the broker in clear, as the domain's state-log records
+// do.
 const clockAllowance = 2 * objstore.AssumedClockSkew
 
 // Envelopes signs and verifies the estate's envelopes for one node: the
@@ -81,18 +80,17 @@ func (e *Envelopes) sealRequest(req request) ([]byte, error) {
 // it ([signedask.Channel.AdmitTo]): only a request naming incarnation, this node
 // as it runs now ([request.To]), is addressed to it; any other, one naming no
 // node included, is [signedask.NotAddressed] and takes nothing.
-func (e *Envelopes) admit(ctx context.Context, sealed []byte, seen *signedask.Guard,
+func (e *Envelopes) admit(sealed []byte, seen *signedask.Guard,
 	now time.Time, incarnation string) signedask.Admission[request] {
-	return e.channel.AdmitTo(ctx, sealed, seen, now, func(req request) bool {
+	return e.channel.AdmitTo(sealed, seen, now, func(req request) bool {
 		return req.To == incarnation
 	})
 }
 
-// keptGuard is a serving node's guard over its own file
-// ([signedask.Channel.KeptGuard]), telling held how many ids it holds.
-func (e *Envelopes) keptGuard(ctx context.Context, file signedask.Ledger, now time.Time,
-	held signedask.Meter) (*signedask.Guard, error) {
-	return e.channel.KeptGuard(ctx, file, now, held)
+// newGuard is a serving node's guard ([signedask.Channel.Guard]), telling
+// held how many ids it holds.
+func (e *Envelopes) newGuard(held signedask.Meter) *signedask.Guard {
+	return e.channel.Guard(held)
 }
 
 // sealReply encodes and signs one reply. It never fails: every field of a reply

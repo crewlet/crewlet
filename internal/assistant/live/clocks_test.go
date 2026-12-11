@@ -173,7 +173,7 @@ func TestTwoProcessesUnderOneNodeIDLeaveAStopUnknown(t *testing.T) {
 	seen := asker.stops.Guard(signedasktest.Uncounted)
 	unsub, err := q.Serve(t.Context(), topics.AssistantStop, queue.ConcurrentAnswers,
 		func(ctx context.Context, raw []byte) ([]byte, error) {
-			a := asker.stops.AdmitTo(ctx, raw, seen, time.Now(), func(StopRequest) bool { return true })
+			a := asker.stops.AdmitTo(raw, seen, time.Now(), func(StopRequest) bool { return true })
 			named := "node-a:boot-2"
 			if a.Request.To == named {
 				named = "node-a:boot-3"

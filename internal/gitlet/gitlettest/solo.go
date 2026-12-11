@@ -409,7 +409,7 @@ func (f *SoloFleet) route(t testing.TB) {
 		// mints one, and the placement names it so.
 		nodes[i] = estate.Holder{Node: g.o.ID, Owner: incarnation.New(g.o.ID)}
 		// ON THE FLEET'S BROKER, so a process's death takes its subjects.
-		if _, err := estate.Serve(f.life.Context(), q, estate.ServerOptions{Taken: signedasktest.NewLedger(),
+		if _, err := estate.Serve(f.life.Context(), q, estate.ServerOptions{
 			Incarnation: nodes[i].Owner,
 			Held:        signedasktest.Uncounted,
 			Local:       soloCopy{data: f.data}, Git: g, Envelopes: soloEnvelopes}); err != nil {

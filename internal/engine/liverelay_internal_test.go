@@ -810,7 +810,7 @@ func TestARelayedAnswerTheFleetDidNotSignNeverReachesASocket(t *testing.T) {
 			var forged atomic.Int32
 			stop, err := forger.Serve(t.Context(), liveRelaySubject("a"), queue.ConcurrentAnswers,
 				func(ctx context.Context, raw []byte) ([]byte, error) {
-					claimed := reader.Admit(ctx, raw, reader.Guard(signedasktest.Uncounted), time.Now()).Request
+					claimed := reader.Admit(raw, reader.Guard(signedasktest.Uncounted), time.Now()).Request
 					batch, err := json.Marshal(relayedBatch{Seq: claimed.After + 1,
 						liveBatch: liveBatch{Chat: posted("m-forged")}})
 					if err != nil {
