@@ -58,6 +58,8 @@ func (x *Exporter) Pass(ctx context.Context) {
 				if _, err := x.o.Exports.DeleteCompanyExport(ctx, e); err != nil {
 					log.WarnContext(ctx, "company_export_unforgotten", "export", e.ID, "error", err.Error())
 				}
+			} else if e.State == coord.CompanyExportReady && e.MailedAt.IsZero() && now.Before(e.ExpiresAt) {
+				x.mail(ctx, &claimed{e: e})
 			}
 		case sections == nil, held:
 		default:
@@ -241,7 +243,8 @@ func (c *claimed) isLost() bool {
 }
 
 // end records a build's outcome, ready or failed with why, and mails a ready
-// export's link where its recipient was given and a mail hook runs.
+// export's link where this node runs a mail hook; where it runs none, a pass
+// on a node that does mails it.
 func (x *Exporter) end(ctx context.Context, c *claimed, failure string, cause error) {
 	ctx = context.WithoutCancel(ctx)
 	now := x.o.Now().UTC()
@@ -264,7 +267,7 @@ func (x *Exporter) end(ctx context.Context, c *claimed, failure string, cause er
 		return
 	}
 	log.InfoContext(ctx, "company_export_ready", "export", c.e.ID, "bytes", c.e.Size(), "parts", len(c.e.Parts))
-	x.mail(ctx, c.e)
+	x.mail(ctx, c)
 }
 
 // fail ends an export nobody can build, saying why.
@@ -272,13 +275,21 @@ func (x *Exporter) fail(ctx context.Context, e coord.CompanyExport, failure stri
 	x.end(ctx, &claimed{e: e}, failure, errors.New("every build begun stopped before it ended"))
 }
 
-// mail queues the ready export's link to whoever asked, where a hook runs.
-func (x *Exporter) mail(ctx context.Context, e coord.CompanyExport) {
+// mail queues a ready export's link to whoever asked, through this node's
+// hook, and marks the record mailed. A refusal is logged and the next pass on
+// any node with a hook queues it again; the mail's key (exp-<id>) makes a
+// repeat one mail. An export with no recipient owes none.
+func (x *Exporter) mail(ctx context.Context, c *claimed) {
+	if x.o.Mail == nil {
+		return
+	}
+	e := c.e
 	s, err := open(x.o.Cipher, e.ID, e.Sealed)
-	if err != nil || s.MailTo == "" || x.o.Mail == nil {
-		if err != nil {
-			log.ErrorContext(ctx, "company_export_unmailed", "export", e.ID, "error", err.Error())
-		}
+	if err != nil {
+		log.ErrorContext(ctx, "company_export_unmailed", "export", e.ID, "error", err.Error())
+		return
+	}
+	if s.MailTo == "" {
 		return
 	}
 	err = x.o.Mail.QueueExportReady(ctx, platformmail.ExportReady{ID: e.ID.String(), To: s.MailTo,
@@ -286,5 +297,11 @@ func (x *Exporter) mail(ctx context.Context, e coord.CompanyExport) {
 		SizeBytes: e.Size()})
 	if err != nil {
 		log.ErrorContext(ctx, "company_export_unmailed", "export", e.ID, "error", err.Error())
+		return
+	}
+	now := x.o.Now().UTC()
+	if err := c.write(ctx, x, func(n *coord.CompanyExport) { n.MailedAt = now }); err != nil &&
+		!errors.Is(err, errClaimLost) { // a peer that marked it first, or an end since
+		log.WarnContext(ctx, "company_export_unmarked", "export", e.ID, "error", err.Error())
 	}
 }

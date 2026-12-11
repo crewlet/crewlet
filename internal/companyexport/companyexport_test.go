@@ -55,17 +55,35 @@ func (c *clock) advance(d time.Duration) {
 	c.at = c.at.Add(d)
 }
 
-// mailer records the export mails it was handed.
+// mailer records the export mails it was handed, refusing the first refuse.
 type mailer struct {
-	mu   sync.Mutex
-	sent []platformmail.ExportReady
+	mu     sync.Mutex
+	sent   []platformmail.ExportReady
+	refuse int
 }
 
 func (m *mailer) QueueExportReady(_ context.Context, e platformmail.ExportReady) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.refuse > 0 {
+		m.refuse--
+		return platformmail.ErrFull
+	}
 	m.sent = append(m.sent, e)
 	return nil
+}
+
+// queued is how many mails were queued for export id.
+func (m *mailer) queued(id uuid.UUID) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, e := range m.sent {
+		if e.ID == id.String() {
+			n++
+		}
+	}
+	return n
 }
 
 // rig is one company's fleet: its records, store and keyring, which every
@@ -368,6 +386,47 @@ func TestAClaimLapsesOnTheReadersOwnClock(t *testing.T) {
 	ahead.Pass(t.Context())
 	if got, _ := ahead.Find(t.Context(), e.ID); got.State != coord.CompanyExportReady || got.Attempts != 2 {
 		t.Errorf("a claim unrenewed for a hold left %+v; want it built by the node ahead", got)
+	}
+}
+
+// A READY EXPORT IS MAILED BY ANY NODE WITH A HOOK: one built on a node that
+// runs none is queued by a peer's pass, once, and the record says so.
+//
+// Mutation: mail only where the build ends, and the peer's pass sends none.
+func TestAnExportEndedWithoutAHookIsMailedByAPeer(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	a, b := r.node("node-a", "Acme"), r.node("node-b", "Acme")
+	a.o.Mail = nil
+	e := r.start(t, a)
+	a.Pass(t.Context())
+	if got, _ := a.Find(t.Context(), e.ID); got.State != coord.CompanyExportReady || !got.MailedAt.IsZero() ||
+		r.mail.queued(e.ID) != 0 {
+		t.Fatalf("built on a node with no hook: %+v, %d mailed; want ready and unmailed", got, r.mail.queued(e.ID))
+	}
+	b.Pass(t.Context())
+	b.Pass(t.Context())
+	if got, _ := b.Find(t.Context(), e.ID); got.MailedAt.IsZero() || r.mail.queued(e.ID) != 1 {
+		t.Errorf("after the peer's passes: mailed at %v, %d queued; want it queued once and marked",
+			got.MailedAt, r.mail.queued(e.ID))
+	}
+}
+
+// A REFUSED MAIL IS QUEUED AGAIN: the export stays unmailed, and the next
+// pass queues it.
+func TestARefusedMailIsQueuedAgain(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.mail.refuse = 1
+	x := r.node("node-a", "Acme")
+	e := r.start(t, x)
+	x.Pass(t.Context())
+	if got, _ := x.Find(t.Context(), e.ID); got.State != coord.CompanyExportReady || !got.MailedAt.IsZero() {
+		t.Fatalf("an export whose mail was refused is %+v; want ready, unmailed", got)
+	}
+	x.Pass(t.Context())
+	if got, _ := x.Find(t.Context(), e.ID); got.MailedAt.IsZero() || r.mail.queued(e.ID) != 1 {
+		t.Errorf("the next pass left it mailed at %v, %d queued; want it queued", got.MailedAt, r.mail.queued(e.ID))
 	}
 }
 
