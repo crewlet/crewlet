@@ -190,6 +190,7 @@
 | `whsec` | The Standard Webhooks signing-secret format, decided in one place for config, the webhook edge and integration startup. |
 | `atlassianhost` | Decides once whether a Jira or Confluence address is Atlassian Cloud or Data Center (`Of`), and which API gateway a cloud id is read through (`Gateway`), for config validation and both clients |
 | `api/authapi` | `/auth`: how a person becomes a principal (sign-in, second factor, step-up, invitation and reset links, password change, token exchange, sign-out); owns the HTTP shape and the refusals. |
+| `api/exportlink` | `/export/{id}`: a company export's link, its status read and its archive, to whoever holds the link, its secret never in a URL. |
 | `api/iamapi` | `/iam`: the company's identity directory over HTTP: people, service accounts, seats, invitations, tokens and password links, always guarded. |
 | `api/workapi` | The human write surface over Worklet, Doclet and Chatlet: `/worklet/*`, `/doclet/pages`, `/chatlet/channels`, as adapters over the same tools a seat holds. |
 | `api/configapi` | `/config`: the versioned company document, its revision history and diffs, entity routes over seats, units and charter, and the one write path onto it (`/setup`, the charter and the engine's own writers use it too). |
@@ -238,6 +239,7 @@
 | `googleplay` | Google Play: every Android Developer, Reporting and reports bucket method in one catalog, edits opened and committed by the engine, writes classed by their target, as the seat's Google growth identity. |
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
 | `issuereport` | Opt-in anonymous reports of the engine's own defects, built from typed fields only and filed by a relay as GitHub issues. |
+| `companyexport` | A company's export as one archive of its document, agents, pages, files, work, shared chat, agents' turns and artifacts: started through the operate grant, built into object store parts its coordination record names, mailed as a link that alone opens it. |
 | `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |
 | `panics` | The one way a contained panic is read: every `recover()` that keeps a defect from ending the process calls `Recovered`, which names the panicking function and its kind and tells the observers. |
 | `integration` | The app-neutral reconcile spine for external surfaces: the finding/phase vocabulary, the who-acts schedule, the fleet-singleton worker, the disconnect intent and the tool roll-up; `integrationtest` certifies every reconciler. |

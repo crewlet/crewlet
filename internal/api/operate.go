@@ -96,6 +96,7 @@ const (
 	FeatureOperateNotices      OperateFeature = "operate.notices"
 	FeatureOperateGauges       OperateFeature = "operate.gauges"
 	FeatureOperateHold         OperateFeature = "operate.hold"
+	FeatureOperateExport       OperateFeature = "operate.export"
 )
 
 // operateFeatures is every feature this build serves, in the order the
@@ -105,7 +106,7 @@ var operateFeatures = []OperateFeature{
 	FeatureOperateIntegrations, FeatureOperateUsage, FeatureOperateMembers,
 	FeatureOperateSchedule, FeatureOperateBackup, FeatureOperateDrain,
 	FeatureOperateStopBoxes, FeatureOperateLimits, FeatureOperateUsageTotals, FeatureOperateStorageLimit,
-	FeatureOperateNotices, FeatureOperateGauges, FeatureOperateHold,
+	FeatureOperateNotices, FeatureOperateGauges, FeatureOperateHold, FeatureOperateExport,
 }
 
 // CapabilitiesSchema is the capabilities document's own version. Fields are
@@ -312,6 +313,9 @@ func (a *App) operateV1(mount func(string, http.HandlerFunc)) {
 	mount("POST "+v+"stop-boxes", a.serveOperateStopBoxes)
 	mount("GET "+v+"limits", a.serveOperateLimits)
 	mount("PUT "+v+"limits", a.serveOperateSetLimits)
+	mount("POST "+v+"exports", a.serveOperateStartExport)
+	mount("GET "+v+"exports", a.serveOperateExports)
+	mount("GET "+v+"exports/{id}", a.serveOperateExport)
 }
 
 // OperateHealth is GET /operate/v1/health: what /health and /ready answer,

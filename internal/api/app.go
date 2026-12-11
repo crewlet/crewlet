@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/dictation"
+	"github.com/crewlet/crewlet/internal/api/exportlink"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
@@ -118,6 +119,7 @@ type App struct {
 	// operate, operateStaging and operateDrain are the operate surface's,
 	// set where Tier A serves the grant (operate.go).
 	operate            OperateSources
+	exports            companyExports
 	operateStaging     string
 	operateBackupLimit int
 	operateDrain       *operateDrain
@@ -700,6 +702,10 @@ type Options struct {
 	// own. Required where Tier A sets the operate grant (operate.go).
 	Operate OperateSources
 
+	// Exports is the company's exports (companyexport.go); nil on a node
+	// that makes none, whose export routes answer that.
+	Exports companyExports
+
 	// Assets overrides the embedded dashboard tree. Nil serves the one
 	// compiled into the binary, which is what every deployment does; a
 	// test supplies its own to assert about serving rather than about the
@@ -1149,6 +1155,14 @@ func New(opts Options) (*App, error) {
 		link.base = opts.Bootstrap.API.ExternalBase()
 	}
 	mux.Handle(artifactLinkPattern, http.HandlerFunc(link.serve))
+	// A COMPANY EXPORT'S LINK, exempt as an invitation's: the link is the
+	// credential (companyexport.go).
+	a.exports = opts.Exports
+	exportLink := exportlink.Service{}
+	if opts.Exports != nil {
+		exportLink.Exports = opts.Exports
+	}
+	exportLink.Mount(mux)
 	// The inbound edge. Exempt from the guard by prefix (see the auth
 	// package) because each route authenticates by provider credential,
 	// which is why every one of them verifies before it does anything.
@@ -1503,6 +1517,9 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	a.mountFeedDeadLetters(mount)
 	// An administrator's answer to a queued insight record. See insights.go.
 	a.mountInsights(mount)
+	// The company's exports, asked for and followed by an administrator.
+	// See companyexport.go.
+	a.mountExports(mount)
 }
 
 // deploymentPolicy is the verb one deployment route is decided under: a read

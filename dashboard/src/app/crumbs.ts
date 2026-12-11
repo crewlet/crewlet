@@ -204,6 +204,7 @@ const SIGN_IN_TITLES: Record<SignInScreen["screen"], string> = {
   enrol: "Two-step verification",
   invite: "Invitation",
   reset: "Password reset",
+  export: "Company export",
 };
 
 /**
@@ -610,6 +611,8 @@ function ownCrumbs(path: string[], labels: Labels): Crumb[] {
         named(labels, where.revision),
       ];
     }
+    case "company-export":
+      return sectionPage("export");
     case "backups":
       return where.domain
         ? inside("backups", ownName(labels, where.domain))

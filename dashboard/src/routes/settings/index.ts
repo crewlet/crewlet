@@ -3,6 +3,7 @@
 export { AskCrewletSettings } from "./AskCrewlet.tsx";
 export { Audit } from "./Audit.tsx";
 export { Backups } from "./Backups.tsx";
+export { CompanyExport } from "./CompanyExport.tsx";
 export { DelegatedDecisions } from "./DelegatedDecisions.tsx";
 export { ConfigScreen, RevisionPeek } from "./Config.tsx";
 export { Diagnostics } from "./Diagnostics.tsx";

@@ -1115,6 +1115,13 @@ var INVITE_SECRET_HEADER = "X-Crewlet-Invite-Secret";
 */
 var RESET_SECRET_HEADER = "X-Crewlet-Reset-Secret";
 /**
+* The header a company export link's secret travels in to its status read,
+* for `INVITE_SECRET_HEADER`'s reason: `exportlink.SecretHeader`, held by
+* `internal/api.TestTheDashboardSendsAnExportLinksSecretInTheHeaderItsReadReads`.
+* The archive's own fetch is a form POST carrying it as the field `secret`.
+*/
+var EXPORT_SECRET_HEADER = "X-Crewlet-Export-Secret";
+/**
 * The header every request a tab makes FOR ITS READER carries that reader in —
 * the principal id the tab recorded (`lib/reader.ts`) — beside the session
 * cookie: `httpjson.ReaderHeader`, held by
@@ -2484,6 +2491,32 @@ var auth = {
 	/** Redeem an invitation, which creates the person and signs them in. */
 	redeemInvite: async (id, body) => await rest.post(`/auth/invite/${pathSegment(id)}`, body),
 	/** Say whose password a reset link sets, without spending it. */
+	/**
+	* A company export's link, read without fetching its archive: the secret
+	* in its header, never the URL. The archive itself is a form POST the
+	* export screen submits, so the browser saves it as a file.
+	*/
+	viewExport: async (id, secret) => (await rest.request("GET", `/export/${pathSegment(id)}`, { headers: { [EXPORT_SECRET_HEADER]: secret } })).body,
+	/**
+	* Fetch a company export's archive: a form post the browser saves as a
+	* file while it streams, the secret its field `secret`, so no URL holds it
+	* and no script holds the archive. Built here, where the network is
+	* reached, and submitted at once.
+	*/
+	downloadExport: (id, secret) => {
+		const form = document.createElement("form");
+		form.method = "post";
+		form.action = `/export/${pathSegment(id)}`;
+		form.hidden = true;
+		const field = document.createElement("input");
+		field.type = "hidden";
+		field.name = "secret";
+		field.value = secret;
+		form.append(field);
+		document.body.append(form);
+		form.submit();
+		form.remove();
+	},
 	viewReset: async (id, secret) => (await rest.request("GET", `/auth/reset/${pathSegment(id)}`, { headers: { [RESET_SECRET_HEADER]: secret } })).body,
 	/**
 	* Set a new password from a reset link, once. It ends every session the

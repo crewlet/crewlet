@@ -303,6 +303,7 @@ const SCREEN_CHUNKS: Readonly<Record<FramedScreen["screen"], Chunk>> = {
   diagnostics: "settings",
   backups: "settings",
   storage: "settings",
+  "company-export": "settings",
   account: "account",
 };
 

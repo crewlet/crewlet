@@ -330,7 +330,7 @@ describe("the navigation grammar", () => {
     const groups: Record<string, string[]> = {};
     for (const s of workspaceRow("settings")!.sections) (groups[s.group ?? ""] ??= []).push(s.key);
     expect(groups).toEqual({
-      Company: ["general", "ask-crewlet"],
+      Company: ["general", "ask-crewlet", "export"],
       Runtime: ["models", "mcp-tools", "secrets", "limits"],
       Spend: ["spend", "spend-tasks"],
       Access: ["people", "service-accounts", "tokens", "sign-in", "delegated-decisions", "audit"],
@@ -1594,9 +1594,11 @@ describe("the information architecture", () => {
       // THE SCREENS OUTSIDE THE FRAME, which no workspace declares: a page a
       // person is sent to before anything else opens is one somebody
       // starting from the document has to be able to find.
-      // An invitation and a reset link are written down as the link each carries.
+      // An invitation, a reset and an export link are written down as the link each carries.
       ...FRAMELESS.map((head) =>
-        head === "invite" || head === "reset" ? [head, "{id}.{secret}"] : [head],
+        head === "invite" || head === "reset" || head === "export"
+          ? [head, "{id}.{secret}"]
+          : [head],
       ),
     ];
     for (const path of paths) {

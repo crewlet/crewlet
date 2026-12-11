@@ -515,6 +515,8 @@ var contract = []Entry{
 		"internal/api/authapi.TestTheDashboardSendsALinksSecretInTheHeaderItsViewReads"},
 	{"RESET_SECRET_HEADER", ReadScalar,
 		"internal/api/authapi.TestTheDashboardSendsALinksSecretInTheHeaderItsViewReads"},
+	{"EXPORT_SECRET_HEADER", ReadScalar,
+		"internal/api.TestTheDashboardSendsAnExportLinksSecretInTheHeaderItsReadReads"},
 	{"READER_HEADER", ReadScalar, "internal/api/auth.TestTheDashboardNamesItsReaderInTheGuardsHeader"},
 	{"READER_PARAM", ReadScalar,
 		"internal/api/auth.TestTheDashboardsSocketNamesItsReaderInTheGuardsParameter"},

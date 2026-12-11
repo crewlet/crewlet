@@ -375,6 +375,7 @@ export type SignInScreen =
   | { screen: "login" }
   | { screen: "enrol" }
   | { screen: "invite"; link: string }
+  | { screen: "export"; link: string }
   | { screen: "reset"; link: string };
 
 /** The Advisor page's tabs: what is open now, the weekly reports, and what closed. */
@@ -480,6 +481,7 @@ export type FramedScreen =
   | { screen: "config"; revisions: boolean; revision?: string }
   | { screen: "backups"; domain?: string }
   | { screen: "storage" }
+  | { screen: "company-export" }
   | { screen: "code-settings" }
   | { screen: "diagnostics" }
   | { screen: "account" };
@@ -624,6 +626,7 @@ function signIn(route: FramelessRoute, rest: string[]): Route {
         : make({ screen: "enrol" });
     case "invite":
     case "reset":
+    case "export":
       return make({ screen: route, link: rest.length === 1 ? (rest[0] ?? "") : "" });
   }
 }
@@ -987,6 +990,7 @@ function settings(rest: string[], screen: Make, under: Under): Route {
     audit: { screen: "audit" },
     "delegated-decisions": { screen: "delegated-decisions" },
     storage: { screen: "storage" },
+    export: { screen: "company-export" },
     gitlet: { screen: "code-settings" },
     diagnostics: { screen: "diagnostics" },
   };

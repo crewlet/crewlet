@@ -165,6 +165,7 @@ const DelegatedDecisions = lazyScreen("settings", (m) => m.DelegatedDecisions);
 const Fleet = lazyScreen("settings", (m) => m.Fleet);
 const ConfigScreen = lazyScreen("settings", (m) => m.ConfigScreen);
 const Backups = lazyScreen("settings", (m) => m.Backups);
+const CompanyExport = lazyScreen("settings", (m) => m.CompanyExport);
 const FileStoragePage = lazyScreen("settings", (m) => m.FileStoragePage);
 const GitletSettings = lazyScreen("settings", (m) => m.GitletSettings);
 const Diagnostics = lazyScreen("settings", (m) => m.Diagnostics);
@@ -175,6 +176,7 @@ const Account = lazyScreen("account", (m) => m.Account);
 const SignIn = lazyScreen("signin", (m) => m.SignIn);
 const Invite = lazyScreen("signin", (m) => m.Invite);
 const Reset = lazyScreen("signin", (m) => m.Reset);
+const ExportLink = lazyScreen("signin", (m) => m.ExportLink);
 const Enrol = lazyScreen("signin", (m) => m.Enrol);
 
 /** One resolved screen, drawn. */
@@ -188,6 +190,8 @@ export function screenFor(route: Resolved): ReactNode {
       return <Invite key={route.link} link={route.link} />;
     case "reset":
       return <Reset key={route.link} link={route.link} />;
+    case "export":
+      return <ExportLink key={route.link} link={route.link} />;
     case "home":
       return <Home />;
     case "inbox":
@@ -368,6 +372,8 @@ export function screenFor(route: Resolved): ReactNode {
       );
     case "backups":
       return <Backups key={route.domain ?? ""} domain={route.domain} />;
+    case "company-export":
+      return <CompanyExport />;
     case "storage":
       return <FileStoragePage />;
     case "code-settings":
@@ -434,7 +440,7 @@ function FollowSessionNeed() {
     if (need === null) return;
     const at = framelessOf(route.path);
     if (need === "sign_in") {
-      if (at === "login" || at === "invite" || at === "reset") return;
+      if (at === "login" || at === "invite" || at === "reset" || at === "export") return;
       const target = parseHash(signInHash(route.hash));
       nav.replace(target.path, target.query);
       return;
