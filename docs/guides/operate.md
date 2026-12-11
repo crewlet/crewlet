@@ -151,6 +151,10 @@ An export is one zip archive of the company, for the person who asked to take it
 | `agents/<handle>/agent.yaml`, `instructions.md` | Each agent seat's block of the document, masked, and what reaches its prompt (goal, backstory, responsibilities, guidelines). |
 | `pages/<container>/<id>.md` | Every live page, its title as the heading. |
 | `files/<project>/<path>` | Every project's files, each checked against its recorded SHA-256 as it is copied. |
+| `work/<project>/<key>.json` | Every live work item with its comments and history. |
+| `chat/<room>/room.json`, `messages.jsonl` | Each room every seat may read (public and unit rooms) and its messages, oldest first. |
+| `history/<handle>/turns.jsonl` | Each agent seat's turns, every phase's record, newest first, as far back as the event logs keep them (30 days). A node that did not answer is named in `left_out`. |
+| `artifacts/<id>/artifact.json`, `files/<path>` | Every live artifact's head version and its files. |
 
 **Never in an archive:** the secret store and every credential, the keyring, people's passwords, factors and sessions, private rooms and direct conversations, each person's Ask Crewlet conversations, the harnesses' session transcripts, and git repositories (clone them, or use `crewlet gitlet export`).
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -73,6 +74,7 @@ var leftOut = []LeftOut{
 	{"executor sessions", "The harnesses' own transcripts of each turn are sealed for the seat that " +
 		"ran it, and reading one is an audited read."},
 	{"git repositories", "Clone them with git, or use `crewlet gitlet export`."},
+	{"older turns", "Each agent's turns are exported as far back as the event logs keep them, 30 days."},
 }
 
 // Write streams an archive of sections to w as a zip, the manifest last.
@@ -81,7 +83,7 @@ func Write(ctx context.Context, w io.Writer, company, engineVersion string, now 
 
 	z := zip.NewWriter(w)
 	m := Manifest{Format: FormatVersion, Company: company, CreatedAt: now.UTC(),
-		EngineVersion: engineVersion, LeftOut: leftOut}
+		EngineVersion: engineVersion, LeftOut: slices.Clone(leftOut)}
 	for _, s := range sections {
 		info := SectionInfo{Path: s.Name() + "/"}
 		err := s.Entries(ctx, func(e Entry) error {
@@ -94,6 +96,13 @@ func Write(ctx context.Context, w io.Writer, company, engineVersion string, now 
 			return Manifest{}, fmt.Errorf("companyexport: the %s section: %w", s.Name(), err)
 		}
 		m.Sections = append(m.Sections, info)
+		if g, ok := s.(gapped); ok {
+			for _, gap := range g.Gaps() {
+				if !slices.Contains(m.LeftOut, gap) {
+					m.LeftOut = append(m.LeftOut, gap)
+				}
+			}
+		}
 	}
 	raw, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {

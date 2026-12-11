@@ -87,7 +87,7 @@ function Export({ id, secret }: { id: string; secret: string }) {
       return (
         <SignInPage
           title="Your company export is ready"
-          lede={`One zip archive of ${fmtBytes(read.view.size_bytes)}: the company document, its agents, pages and files. The link works until ${fmtDateTime(read.view.expires_at)}.`}
+          lede={`One zip archive of ${fmtBytes(read.view.size_bytes)}: the company document, its agents and their turns, pages, files, work, chat rooms and artifacts. The link works until ${fmtDateTime(read.view.expires_at)}.`}
         >
           <Button variant="primary" onClick={() => auth.downloadExport(id, secret)}>
             Download the archive

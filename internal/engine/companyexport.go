@@ -63,7 +63,17 @@ func (e *Engine) exportSections() []companyexport.Section {
 		sections = append(sections, companyexport.PagesSection(pages))
 	}
 	if files := e.Tracker(); files != nil {
-		sections = append(sections, companyexport.FilesSection(files, e.objects.store))
+		sections = append(sections, companyexport.FilesSection(files, e.objects.store),
+			companyexport.WorkSection(files))
+	}
+	if chat := e.Chat(); chat != nil {
+		sections = append(sections, companyexport.ChatSection(chat))
+	}
+	if history := e.History(); history != nil {
+		sections = append(sections, companyexport.HistorySection(history, c.Config))
+	}
+	if artifacts := e.ArtifactsReader(); artifacts != nil {
+		sections = append(sections, companyexport.ArtifactsSection(artifacts, e.objects.store))
 	}
 	return sections
 }
