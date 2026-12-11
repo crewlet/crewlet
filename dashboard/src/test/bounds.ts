@@ -78,9 +78,9 @@ export const HOOK_BOUND_MS = 10_000;
  * takes, so its case holds far more work than a suite's, and `vitest bench`
  * raises a case's bound to no less than 60 s, which nobody here measured. The
  * longest bench, the file stack's with a file at its fold threshold
- * (`FileStack.bench.tsx`), took 62.9 and 90.0 s in a case of its own, in two
- * runs under the same load; twice the worst, rounded up to a whole five, is
- * 185 s. A benchmark's hook keeps `vitest bench`'s floor of 120 s, which no
+ * (`FileStack.bench.tsx`), took 62.87 and 90.03 s in a case of its own, in
+ * two runs under the same load; twice the worst, rounded up to a whole five,
+ * is 185 s. A benchmark's hook keeps `vitest bench`'s floor of 120 s, which no
  * setting here can lower.
  */
 export const BENCH_CASE_BOUND_MS = 185_000;
