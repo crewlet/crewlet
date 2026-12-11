@@ -33,10 +33,10 @@
 // bearer marked ([session.Bearer.Issuer]): its step-up asks the engine's own
 // factor alone, and it never enrols or replaces one. A redemption through the
 // issuer, proved by the invitation, opens a session that may only enrol. ADR-0208
-// hands the issuer an invitation a person here issued, an ended one too, in a
-// request object signed under a key each keyring entry derives ([requestKeys]),
-// published at GET /auth/oidc/jwks; one no person issued keeps the plain request,
-// and each answer the issuer refuses with lands where the person can act. Where
+// hands an issuer that reads request objects an invitation a person here issued,
+// an ended one too, signed under a key each keyring entry derives ([requestKeys]),
+// published at GET /auth/oidc/jwks; any other keeps the plain request, and each
+// answer the issuer refuses with lands where the person can act. Where
 // the company's `sign_in.issuer_second_factor` asks a person's own factor, the
 // return seals a factor flight instead of a session, and POST
 // /auth/oidc/factor opens it on the code ([Service.IssuerFactor]). The

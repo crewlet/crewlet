@@ -49,13 +49,14 @@ type handedEstate struct {
 	grants     []iam.Grant
 	stage      iam.Stage
 	unsealable bool
+	inviter    string
 }
 
 // handed is the default: a live invitation to member, issued by an active
 // founder.
 func handed() handedEstate {
 	return handedEstate{author: "founder", expires: clock.Add(time.Hour),
-		grants: []iam.Grant{iam.GrantWorklet}, stage: iam.StageActive}
+		grants: []iam.Grant{iam.GrantWorklet}, stage: iam.StageActive, inviter: inviterAddress}
 }
 
 func (h handedEstate) InvitationByID(context.Context, string) (iamdomain.InvitationRow, error) {
@@ -78,7 +79,7 @@ func (h handedEstate) Person(ctx context.Context, id string) (iamdomain.PersonRo
 	if id != inviterID {
 		return h.estate.Person(ctx, id)
 	}
-	sealed, err := fixtureSealer.Seal(inviterID, iamdomain.FieldEmail, inviterAddress)
+	sealed, err := fixtureSealer.Seal(inviterID, iamdomain.FieldEmail, h.inviter)
 	if err != nil || h.unsealable {
 		sealed = "enc:v1:gone:" + strings.Repeat("A", 40)
 	}
@@ -153,6 +154,12 @@ func kidsOf(t *testing.T, r *issuerRig) []string {
 		kids = append(kids, k["kid"])
 	}
 	return kids
+}
+
+// readsNoRequestObjects is an issuer's discovery document advertising none.
+func readsNoRequestObjects(doc map[string]any) {
+	delete(doc, "request_parameter_supported")
+	delete(doc, "request_object_signing_alg_values_supported")
 }
 
 // handedForm is the invitation's form, its login and name chosen.
@@ -332,12 +339,19 @@ func TestAnEndedInvitationIsSignedSoTheIssuerShowsItsExpiredPage(t *testing.T) {
 		{"ended, issued by a token", func(h *handedEstate) {
 			h.expires, h.author = clock.Add(-time.Hour), "token:founder"
 		}},
+		{"ended, at an issuer that reads no request objects", func(h *handedEstate) {
+			h.expires = clock.Add(-time.Hour)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := handed()
 			tc.edit(&h)
-			r := handedNode(t, issuer(t), ring("k1", "k1"), h, "dana@example.com")
+			at := issuer(t)
+			if strings.Contains(tc.name, "reads no") {
+				at.Document(readsNoRequestObjects)
+			}
+			r := handedNode(t, at, ring("k1", "k1"), h, "dana@example.com")
 			rec := r.post(t, auth.PathAuthOIDCStart, linkOnly, "")
 			if rec.Code != http.StatusGone || cookieOf(rec, flightCookie) != nil {
 				t.Errorf("answered %d (%s), want the link's 410 and no flight", rec.Code, rec.Body)
@@ -354,12 +368,13 @@ func TestAnEndedInvitationIsSignedSoTheIssuerShowsItsExpiredPage(t *testing.T) {
 }
 
 // AN INVITATION NO PERSON HERE ISSUED KEEPS THE PLAIN REQUEST: a token's, a
-// seat nobody holds, an inviter suspended or whose address no key opens names
-// no inviter the issuer could ask for a new one. The engine alone compares the
-// address that returns, as it does for every redemption.
+// seat nobody holds, an inviter suspended or whose address no key opens or no
+// request carries names no inviter the issuer could ask for a new one; and an
+// issuer that advertises no request objects is sent none. The engine alone
+// compares the address that returns, as it does for every redemption.
 //
-// Mutation: hand such an invitation with an empty inviter, and the issuer's
-// contract is broken on every founder's first sign-in.
+// Mutation: hand such an invitation with an empty inviter, or sign for an
+// issuer that reads none, and a case goes red.
 func TestAnInvitationNoPersonIssuedKeepsThePlainRequest(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -370,13 +385,20 @@ func TestAnInvitationNoPersonIssuedKeepsThePlainRequest(t *testing.T) {
 		{"a seat nobody holds", func(h *handedEstate) { h.author = "eng-lead" }},
 		{"a suspended inviter's", func(h *handedEstate) { h.stage = iam.StageSuspended }},
 		{"an inviter whose address does not open", func(h *handedEstate) { h.unsealable = true }},
+		{"an inviter whose address no request carries", func(h *handedEstate) {
+			h.inviter = strings.Repeat("j", 243) + "@example.com"
+		}},
+		{"a person's, at an issuer that reads no request objects", func(*handedEstate) {}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := handed()
 			tc.edit(&h)
-			r := handedNode(t, oidctest.New(t, oidctest.WithClock(func() time.Time { return clock })),
-				ring("k1", "k1"), h, "dana@example.com")
+			at := oidctest.New(t, oidctest.WithClock(func() time.Time { return clock }))
+			if strings.Contains(tc.name, "reads no") {
+				at.Document(readsNoRequestObjects)
+			}
+			r := handedNode(t, at, ring("k1", "k1"), h, "dana@example.com")
 			where, flight := r.start(t, auth.PathAuthOIDCStart, handedForm, "")
 			if u, _ := url.Parse(where); u.Query().Has("request") {
 				t.Fatalf("handed %s", where)
@@ -469,30 +491,32 @@ func TestTheKeySetPublishesAKeyPerKeyringEntryAndTheActiveOneSigns(t *testing.T)
 		t.Fatal(err)
 	}
 	_, err = tryBuild(t, b, func(o *authapi.Options) { o.Issuer, o.Claims = rp, memory.NewFleet() })
-	if err == nil || !strings.Contains(err.Error(), "secrets.keys") {
-		t.Errorf("a ring of five was answered %v, want refused naming secrets.keys", err)
+	if err == nil || !strings.Contains(err.Error(), "secrets.vault") {
+		t.Errorf("a ring of five was answered %v, want refused naming the Vault keyring", err)
 	}
 }
 
 // EACH ANSWER THE ISSUER REFUSES WITH LANDS ON WHAT THE PERSON CAN DO: an
 // invitation's flight back on the invitation's screen (by its id; the secret
 // never rides in an address the node answers), a sign-in's on the sign-in.
-// `access_denied` is the person cancelling or a full company, a request the
-// issuer would not take is this deployment's to fix, an outage is retried,
-// and any other code is a refusal. The real issuer's `invalid_request_object`
-// for a request past its lifetime lands the same way.
+// `access_denied` is the person cancelling or a full company, a refused request
+// object is this deployment's to fix, but only for a flight that sent one (a
+// plain sign-in's is a refusal, so a forged return writes no ERROR line), an
+// outage is retried, and any other code is a refusal. The test issuer's
+// `invalid_request_object` for a request past its lifetime lands the same way.
 //
-// Mutation: map every code to issuer_cancelled, or land an invitation on the
-// sign-in, and a case goes red.
+// Mutation: map every code to issuer_cancelled, land an invitation on the
+// sign-in, or name a plain flight's invalid_request_object a refused
+// invitation, and a case goes red.
 func TestEachAnswerTheIssuerRefusesWithLandsOnWhatThePersonCanDo(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ code, outcome string }{
-		{"access_denied", "issuer_cancelled"},
-		{"invalid_request_object", "issuer_invitation_refused"},
-		{"temporarily_unavailable", "issuer_unavailable"},
-		{"server_error", "issuer_unavailable"},
-		{"invalid_request", "issuer_refused"},
-		{"login_required", "issuer_refused"},
+	for _, tc := range []struct{ code, outcome, plain string }{
+		{"access_denied", "issuer_cancelled", "issuer_cancelled"},
+		{"invalid_request_object", "issuer_invitation_refused", "issuer_refused"},
+		{"temporarily_unavailable", "issuer_unavailable", "issuer_unavailable"},
+		{"server_error", "issuer_unavailable", "issuer_unavailable"},
+		{"invalid_request", "issuer_refused", "issuer_refused"},
+		{"login_required", "issuer_refused", "issuer_refused"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			t.Parallel()
@@ -520,9 +544,9 @@ func TestEachAnswerTheIssuerRefusesWithLandsOnWhatThePersonCanDo(t *testing.T) {
 			state, _ := url.Parse(where)
 			rec = plain.returned(t, url.Values{"error": {tc.code}, "state": {state.Query().Get("state")}},
 				flight, "")
-			if screen, outcome := landedOn(t, rec); screen != "/dashboard#/login" || outcome != tc.outcome {
+			if screen, outcome := landedOn(t, rec); screen != "/dashboard#/login" || outcome != tc.plain {
 				t.Errorf("a sign-in's %s landed on %q naming %q, want the sign-in naming %s",
-					tc.code, screen, outcome, tc.outcome)
+					tc.code, screen, outcome, tc.plain)
 			}
 		})
 	}
@@ -541,4 +565,20 @@ func TestEachAnswerTheIssuerRefusesWithLandsOnWhatThePersonCanDo(t *testing.T) {
 			t.Errorf("landed on %q naming %q", screen, outcome)
 		}
 	})
+}
+
+// AN INVITATION TO AN ADDRESS NO REQUEST CARRIES IS REFUSED BY NAME, never a
+// bare 500: the person cannot mend it, so the answer says to ask for one to a
+// plain address, and no flight starts.
+//
+// Mutation: sign it anyway, and the start answers 500.
+func TestAnInvitationToAnAddressNoRequestCarriesIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	r := handedNode(t, oidctest.New(t, oidctest.WithClock(func() time.Time { return clock })),
+		ring("k1", "k1"), handed(), strings.Repeat("d", 243)+"@example.com")
+	rec := r.post(t, auth.PathAuthOIDCStart, handedForm, "")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "plain email address") ||
+		cookieOf(rec, flightCookie) != nil {
+		t.Errorf("answered %d (%s), want a 409 naming the address and no flight", rec.Code, rec.Body)
+	}
 }

@@ -76,6 +76,9 @@ type flight struct {
 	// Under is a factor's: the blind of the issuer's session the sign-in
 	// opens under ([iamdomain.Session.IssuerSession]).
 	Under string `json:"under,omitempty"`
+
+	// Request is whether the flight went as a signed request object.
+	Request bool `json:"request,omitempty"`
 }
 
 // protocol is the flight as internal/oidc reads it.

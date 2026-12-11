@@ -107,13 +107,13 @@ func keysOf(n int) []SecretKey {
 	return keys
 }
 
-// A NODE WITH AN ISSUER PUBLISHES A KEY PER KEYRING ENTRY (ADR-0208), so its
-// keyring holds at most the four keys the issuer reads of a client's set; a
-// node with no issuer publishes none and keeps any keyring.
+// A NODE WITH AN ISSUER PUBLISHES A KEY PER KEYRING ENTRY (ADR-0208), at most
+// four, so its keyring holds at most four; a node with no issuer publishes
+// none and keeps any keyring.
 //
 // Mutation: drop the bound, or hold a node with no issuer to it, and a half
 // goes red.
-func TestAnIssuersKeyringHoldsAtMostTheKeysTheIssuerReads(t *testing.T) {
+func TestAnIssuersKeyringHoldsAtMostTheKeysTheNodePublishes(t *testing.T) {
 	t.Parallel()
 	b := withIssuer()
 	b.Secrets.Keys = keysOf(4)

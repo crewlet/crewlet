@@ -15,12 +15,9 @@ import (
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
-// THE KEYS AN INVITATION'S REQUEST IS SIGNED WITH (ADR-0208): one P-256 key
-// per keyring entry, derived from it as every key this engine signs with is
-// and never stored, so every node of a fleet signs with and publishes the same
-// keys. The active entry's key signs; every entry's is published, so the
-// keyring's rotation publishes a new key from its first restart, signs with it
-// from the flip, and withdraws the old one only when it leaves the ring.
+// THE KEYS AN INVITATION'S REQUEST IS SIGNED WITH: one P-256 key derived per
+// keyring entry, the active one signing and every one published, so the
+// keyring's rotation rotates them (ADR-0208).
 
 // requestKeyDomain separates these keys from every other key the keyring
 // derives (internal/runtoken's rule).
@@ -38,12 +35,13 @@ type requestKeys struct {
 }
 
 // newRequestKeys derives the request keys of every keyring entry, refusing a
-// ring of more entries than the issuer reads keys of a client's set.
+// ring of more entries than [oidc.MaxRequestKeys].
 func newRequestKeys(m runtoken.Material) (*requestKeys, error) {
 	if len(m.Keys) > oidc.MaxRequestKeys {
-		return nil, fmt.Errorf("authapi: the keyring holds %d keys, and a node with an issuer "+
-			"publishes a key for each, of which the issuer reads at most %d. Drop a retired key "+
-			"from `secrets.keys` (the last step of its rotation)", len(m.Keys), oidc.MaxRequestKeys)
+		// A FILE'S KEYRING IS REFUSED AT VALIDATION: one Vault unwrapped is counted here.
+		return nil, fmt.Errorf("authapi: the keyring unwrapped from Vault (`secrets.vault`) holds %d "+
+			"keys, and a node with an issuer publishes a key for each, at most %d. Drop a retired "+
+			"wrapped entry (the last step of its rotation)", len(m.Keys), oidc.MaxRequestKeys)
 	}
 	out := &requestKeys{}
 	publics := make([]*ecdsa.PublicKey, 0, len(m.Keys))
@@ -74,8 +72,8 @@ func newRequestKeys(m runtoken.Material) (*requestKeys, error) {
 	case err != nil:
 		return nil, fmt.Errorf("authapi: the request keys' set: %w", err)
 	case len(set) > oidc.MaxRequestKeySetBytes:
-		return nil, fmt.Errorf("authapi: the request keys' set is %d bytes, past the %d the "+
-			"issuer reads", len(set), oidc.MaxRequestKeySetBytes)
+		return nil, fmt.Errorf("authapi: the request keys' set is %d bytes, past its %d",
+			len(set), oidc.MaxRequestKeySetBytes)
 	}
 	out.set = set
 	return out, nil
@@ -95,13 +93,9 @@ func deriveRequestKey(k runtoken.KeyMaterial) (*ecdsa.PrivateKey, error) {
 		k.ID, requestKeyTries)
 }
 
-// IssuerKeys publishes the keys an invitation's request is signed with
-// (ADR-0208): the set the company's client at the issuer registers as its
-// `jwks_uri`, `api.external_url` followed by /auth/oidc/jwks.
-//
-// UNGUARDED: public keys, which the issuer reads server to server. Served on
-// the address people reach, which is the client's host the issuer requires
-// the set on, never the public listener's.
+// IssuerKeys publishes the keys an invitation's request is signed with, the
+// client's `jwks_uri` (ADR-0208). UNGUARDED: public keys, on the address people
+// reach, the client's own host.
 func (s *Service) IssuerKeys(w http.ResponseWriter, _ *http.Request) {
 	if s.issuer == nil {
 		noIssuer(w)

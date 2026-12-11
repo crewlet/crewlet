@@ -1671,7 +1671,7 @@ api:
                                        #   redirect URI external_url +
                                        #   /auth/oidc/callback, jwks_uri
                                        #   external_url + /auth/oidc/jwks;
-                                       #   secrets.keys holds at most 4
+                                       #   the keyring holds at most 4
     audit:
       changes: 9600h    # 2160h..24000h (default 9600h = 400 days)
       sessions: 2160h   # 168h..9600h   (default 2160h = 90 days), and never

@@ -419,9 +419,8 @@ func (s *Service) presentedInvitation(w http.ResponseWriter, r *http.Request,
 }
 
 // presentedToIssuer is [Service.presentedInvitation] for a link sent to the
-// issuer, which an ENDED invitation passes too: the issuer shows its expired
-// page and asks the inviter for a new one (ADR-0208). Only a redeemed one is
-// gone, and nothing is redeemed but through a live one.
+// issuer, which an ENDED invitation passes too, for the issuer's expired page
+// (ADR-0208); only a redeemed one is gone.
 func (s *Service) presentedToIssuer(w http.ResponseWriter, r *http.Request,
 	adm admission, id, secret string) (iamdomain.InvitationRow, bool) {
 

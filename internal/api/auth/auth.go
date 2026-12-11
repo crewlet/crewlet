@@ -231,9 +231,8 @@ const (
 	PathAuthOIDCFactor = "/auth/oidc/factor"
 
 	// PathAuthOIDCKeys is the key set an invitation's request to the issuer
-	// is signed under (ADR-0208), which the company's client registers as its
-	// `jwks_uri`. On the admin listener, the client's own host, and never
-	// public: the issuer reads it where it returns the browser.
+	// is signed under, the client's `jwks_uri` (ADR-0208): on the admin
+	// listener, the client's own host, and never public.
 	PathAuthOIDCKeys = "/auth/oidc/jwks"
 
 	// PathAuthOIDCEvents is where the issuer pushes a security event (RFC

@@ -36,6 +36,10 @@ type RelyingParty interface {
 	InvitationURL(ctx context.Context, f oidc.Flight, inv oidc.Invitation,
 		key oidc.RequestKey) (string, error)
 
+	// ReadsRequestObjects reports whether the issuer advertises the request
+	// objects InvitationURL sends.
+	ReadsRequestObjects(ctx context.Context) (bool, error)
+
 	// Redeem exchanges the code the issuer returned for f and verifies the
 	// ID token, answering who the issuer says is at the keyboard.
 	Redeem(ctx context.Context, f oidc.Flight, code string) (oidc.Identity, error)
@@ -81,9 +85,8 @@ type issuerStarted struct {
 // UNGUARDED, as a sign-in is, and origin-checked like every other write. An
 // invitation's link is checked now, so a dead one is refused before the person
 // signs in anywhere; the login and name are held to their rules for the same
-// reason. An invitation a person here issued goes in a signed request
-// ([Service.handedInvitation], ADR-0208), an ended one too, so the issuer
-// shows its expired page and the person can ask the inviter for a new one.
+// reason. An invitation is handed to an issuer that reads request objects
+// ([Service.handedInvitation], ADR-0208), an ended one too, for its expired page.
 func (s *Service) StartIssuer(w http.ResponseWriter, r *http.Request) {
 	if s.issuer == nil {
 		noIssuer(w)
@@ -116,12 +119,20 @@ func (s *Service) StartIssuer(w http.ResponseWriter, r *http.Request) {
 		}
 		inv, err := s.handedInvitation(r, held)
 		switch {
-		case errors.Is(err, errNotHanded) && ended:
-			// NO INVITER TO ASK FOR A NEW ONE: the link's own 410.
+		case ended && (errors.Is(err, errNotHanded) || errors.Is(err, errUnsignedAddress)):
+			// NOTHING TO SHOW AN ENDED ONE ON: the link's own 410.
 			s.refuseInvitation(w, r, adm, true)
 			return
 		case errors.Is(err, errNotHanded):
 			// THE PLAIN REQUEST, whose returning address the engine compares.
+		case errors.Is(err, errUnsignedAddress):
+			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeBadParams,
+				map[string]string{"detail": "This invitation's address can't be used with single " +
+					"sign-on. Ask whoever sent it for one to a plain email address."})
+			return
+		case errors.Is(err, oidc.ErrUnreachable):
+			issuerUnavailable(w, r, err)
+			return
 		case err != nil:
 			auth.UnavailableIdentity(w, err)
 			return
@@ -134,10 +145,8 @@ func (s *Service) StartIssuer(w http.ResponseWriter, r *http.Request) {
 	s.beginFlight(w, r, f, oidc.PromptDefault, handed)
 }
 
-// loginFree holds a redemption's chosen login and name to their rules, and
-// refuses a login somebody holds in the words a redemption by password uses,
-// so the person fixes it before leaving for the issuer; the record still
-// decides. False once it has written the refusal.
+// loginFree holds a redemption's login and name to their rules, refusing a
+// login somebody holds before the person leaves; false once it has refused.
 func (s *Service) loginFree(w http.ResponseWriter, r *http.Request, invited *issuerInvitation) bool {
 	if !iam.ValidLoginFor(iam.KindPerson, invited.Login) || len(invited.Name) > iamdomain.MaxName {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody,
@@ -158,26 +167,28 @@ func (s *Service) loginFree(w http.ResponseWriter, r *http.Request, invited *iss
 	return true
 }
 
-// errNotHanded is an invitation the issuer cannot be handed: no person here
-// issued it (a Tier A token, a service account, the founder's seed) or its
-// inviter has left, so it names no inviter the issuer could ask for a new one.
-// Such an invitation keeps the plain request, and the engine alone compares
-// the address that returns.
-var errNotHanded = errors.New("authapi: no person here issued this invitation")
+// errNotHanded is an invitation that keeps the plain request: the issuer reads
+// no request objects, or no active person here issued it (ADR-0208).
+var errNotHanded = errors.New("authapi: this invitation is not handed to the issuer")
+
+// errUnsignedAddress is an invitation to an address no request object can
+// carry ([oidc.ValidAddress]), which the person cannot mend.
+var errUnsignedAddress = errors.New("authapi: the invitation's address cannot be handed to the issuer")
 
 // handedInvitation is what the issuer is told of held (ADR-0208): its
-// inviter, as its page names them, with their address; the role it confers,
-// admin where it grants `admin` as the invitation's mail says; its address;
-// and its end. [errNotHanded] where no active person holds the seat it was
-// issued as; another error where the estate could not be read.
+// inviter's chart name and address, its role, its address and its end.
 func (s *Service) handedInvitation(r *http.Request, held iamdomain.InvitationRow) (
 	oidc.Invitation, error) {
 
 	ctx := r.Context()
-	author := held.InvitedBy
-	if !iam.ValidSeatHandle(author) {
+	reads, err := s.issuer.ReadsRequestObjects(ctx)
+	switch {
+	case err != nil:
+		return oidc.Invitation{}, err
+	case !reads || !iam.ValidSeatHandle(held.InvitedBy):
 		return oidc.Invitation{}, errNotHanded
 	}
+	author := held.InvitedBy
 	holder, bound, err := s.directory.Requester(ctx, author)
 	switch {
 	case err != nil:
@@ -192,16 +203,18 @@ func (s *Service) handedInvitation(r *http.Request, held iamdomain.InvitationRow
 	case err != nil:
 		return oidc.Invitation{}, err
 	}
-	// A VALUE THAT WILL NOT OPEN is a key this ring lacks, which waiting
-	// does not bring back: the invitation goes as one nobody here issued.
+	// AN ADDRESS NO KEY OPENS, or none a request may carry, names nobody.
 	inviter, err := s.sealer.Open(row.ID, iamdomain.FieldEmail, string(row.EmailSealed))
-	if err != nil {
-		log.WarnContext(ctx, "api_issuer_inviter_unsealed", "invitation", held.ID, "error", err)
+	if err != nil || !oidc.ValidAddress(inviter) {
+		log.WarnContext(ctx, "api_issuer_inviter_unhanded", "invitation", held.ID, "error", errText(err))
 		return oidc.Invitation{}, errNotHanded
 	}
 	address, err := s.openSealed(r, held)
-	if err != nil {
+	switch {
+	case err != nil:
 		return oidc.Invitation{}, err
+	case !oidc.ValidAddress(address):
+		return oidc.Invitation{}, errUnsignedAddress
 	}
 	name := s.inviterOf(ctx, author)
 	if !oidc.ValidInviterName(name) {
@@ -258,15 +271,17 @@ func (s *Service) beginFlight(w http.ResponseWriter, r *http.Request, f flight,
 	var where string
 	if handed != nil {
 		where, err = s.issuer.InvitationURL(r.Context(), minted, *handed, s.requests.active)
+		f.Request = true
 	} else {
 		where, err = s.issuer.AuthorizationURL(r.Context(), minted, prompt)
 	}
 	switch {
-	case errors.Is(err, oidc.ErrUnreachable):
+	case errors.Is(err, oidc.ErrUnreachable), errors.Is(err, oidc.ErrNoRequestObjects):
+		// THE LATTER IS A DOCUMENT RE-READ SINCE THE START ASKED: the retry
+		// starts again on the document it now holds.
 		issuerUnavailable(w, r, err)
 		return
 	case err != nil:
-		// NOTHING A RETRY MENDS: an invitation the issuer would refuse.
 		log.ErrorContext(r.Context(), "api_issuer_request_failed", "error", err)
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
@@ -315,10 +330,8 @@ const (
 	// outcomeRefused: the issuer refused the request with one of its
 	// endpoint's codes, or its answer was refused ([oidc.Refusal]).
 	outcomeRefused = "issuer_refused"
-	// outcomeInvitationRefused: the issuer would not take the invitation's
-	// signed request (`invalid_request_object`): the operator's to fix
-	// (the client's registered key set, this node's clock), so the person
-	// asks whoever sent the invitation.
+	// outcomeInvitationRefused: the issuer refused the invitation's signed
+	// request (`invalid_request_object`): this node's clock or its claims.
 	outcomeInvitationRefused = "issuer_invitation_refused"
 	// outcomeUnavailable: the issuer or this node's identity estate could
 	// not be read.
@@ -433,17 +446,17 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// issuerAnswered lands a return carrying the issuer's error instead of a code
-// on what the person can do about it, never echoing the code itself.
-// `invalid_request_object` is this deployment's to fix, so logged at ERROR.
+// issuerAnswered lands a return carrying the issuer's error on what the person
+// can do. A refused request object is this node's to fix, logged at ERROR only
+// for a flight that sent one, so a forged return writes no ERROR line.
 func issuerAnswered(w http.ResponseWriter, r *http.Request, f flight, code, landing string) {
 	outcome := outcomeRefused
-	switch code {
-	case "access_denied":
+	switch {
+	case code == "access_denied":
 		outcome = outcomeCancelled
-	case "temporarily_unavailable", "server_error":
+	case code == "temporarily_unavailable", code == "server_error":
 		outcome = outcomeUnavailable
-	case "invalid_request_object":
+	case code == "invalid_request_object" && f.Request:
 		outcome = outcomeInvitationRefused
 		log.ErrorContext(r.Context(), "api_issuer_request_refused", "purpose", string(f.Purpose))
 	}
