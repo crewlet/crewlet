@@ -766,8 +766,9 @@ type CoordinatorOptions struct {
 	// Now is the clock, injectable for tests.
 	Now func() time.Time
 
-	// Fleet is the fleet's time a run's turn cap ([PendingRun.Deadline]) is
-	// judged on, read at each judgement: the engine's FleetTime. Required.
+	// Fleet is the fleet's time a run's turn cap ([PendingRun.Deadline]) and a
+	// held call's lapse ([HeldCall.LapsesAt]) are judged on, read at each
+	// judgement: the engine's FleetTime. Required.
 	Fleet func() fleettime.Clock
 }
 
@@ -3281,13 +3282,13 @@ func (c *Coordinator) AnswerByTurn(ctx context.Context, given types.ExecutorAnsw
 			answered(run, types.AnswerUnoffered)
 			return AnswerNotMine, nil
 		}
-		if run.HeldCall != nil && run.HeldCall.Lapsed(c.now()) && given.Choice != HeldDeny {
+		if run.HeldCall != nil && run.HeldCall.Lapsed(c.fleet()) && given.Choice != HeldDeny {
 			// A LAPSED CALL TAKES DENY ALONE, the engine's own or a person's:
 			// an allow arriving between the lapse and the sweep would make a
 			// call on figures a day old (ADR-0171).
 			log.WarnContext(ctx, "sandbox_answer_lapsed",
 				"turn_id", given.TurnID, "approval", given.Approval, "choice", given.Choice,
-				"answered_by", given.AnsweredBy, "lapsed_at", run.HeldCall.LapsesAt)
+				"answered_by", given.AnsweredBy, "lapsed_at", run.HeldCall.LapsesAt.Shown())
 			answered(run, types.AnswerNotAwaiting)
 			return AnswerNotMine, nil
 		}

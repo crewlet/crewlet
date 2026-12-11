@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 )
 
 // fleetBegan is the fleet's true time a case's window is minted at.
@@ -23,6 +24,9 @@ func clockAt(at time.Time) fleettime.Clock {
 func fleetOf(now func() time.Time) func() fleettime.Clock {
 	return func() fleettime.Clock { return fleettime.New(now, nil) }
 }
+
+// lapseAt is a lapse at at, minted on an unmeasured clock.
+func lapseAt(at time.Time) fleettime.Lapse { return clockAt(at).LapseIn(0) }
 
 // fleetNode is a node whose clock runs skew from the fleet's true time, its
 // measure of that off by err and known within.
@@ -147,11 +151,85 @@ func TestAZeroTurnCapIsNeverPassed(t *testing.T) {
 	}
 }
 
-// THE RETYPED STAMPS KEEP THEIR BYTES: a run's cap is written as the instant
-// always was, omitted where zero, and read back as the same instant.
+// A HELD CALL'S LAPSE IS NEVER HONOURED LATE ON ANY NODE, and at most four
+// caps early: minted at the fleet's earliest where the call was held, judged
+// at its latest wherever it is answered, so a node behind the fleet never
+// lets an allow through past the day.
 //
-// Mutation: drop omitzero from PendingRun.Deadline, or marshal it other than
-// as its time, and a case is red.
+// Mutation: mint the lapse later by the measure's whole span (as the latest
+// edge would), and the first check is red on a node whose measure errs early.
+func TestAHeldCallsLapseIsNeverHonouredLateOnAnyNode(t *testing.T) {
+	t.Parallel()
+	for _, minter := range fleetNodes() {
+		held := HeldCall{LapsesAt: HeldLapseIn(minter.at(fleetBegan))}
+		for _, judge := range fleetNodes() {
+			if !held.Lapsed(judge.at(fleetBegan.Add(HeldLapse))) {
+				t.Errorf("a lapse minted on %+v is honoured past its day on %+v", minter, judge)
+			}
+			if held.Lapsed(judge.at(fleetBegan.Add(HeldLapse - 4*iam.WindowClockErr - time.Nanosecond))) {
+				t.Errorf("a lapse minted on %+v lapsed more than four caps early on %+v", minter, judge)
+			}
+		}
+	}
+}
+
+// A CALL WITH NO LAPSE NEVER LAPSES, though a zero Lapse has passed: every
+// call but a growth act waits until answered.
+//
+// Mutation: drop the zero guard from Lapsed, and every case is red.
+func TestACallWithNoLapseNeverLapses(t *testing.T) {
+	t.Parallel()
+	held := HeldCall{HeldAt: fleetBegan}
+	for _, at := range []time.Time{{}, fleetBegan, fleetBegan.Add(100 * 365 * 24 * time.Hour)} {
+		if held.Lapsed(clockAt(at)) {
+			t.Errorf("a call with no lapse lapsed at %v", at)
+		}
+		for _, n := range fleetNodes() {
+			if held.Lapsed(n.at(at)) {
+				t.Errorf("a call with no lapse lapsed at %v on %+v", at, n)
+			}
+		}
+	}
+}
+
+// A GROWTH ACT'S LAPSE IS SHAPED AGAINST ITS HOLD: a fresh mint stands, held
+// on the node's raw clock and lapsing on its fleet clock, wherever that node's
+// clock runs; a lapse further from a day after the hold than one mint can put
+// it, or none, is refused.
+//
+// Mutation: hold the lapse to exactly a day after the hold, and a node off the
+// fleet's clock is refused; widen the bound, and the far lapses stand.
+func TestAGrowthActsLapseIsShapedAgainstItsHold(t *testing.T) {
+	t.Parallel()
+	for _, n := range append(fleetNodes(), fleetNode{skew: time.Hour, err: iam.WindowClockErr,
+		within: iam.WindowClockErr}, fleetNode{skew: -time.Hour, err: -iam.WindowClockErr,
+		within: iam.WindowClockErr}) {
+		heldAt := fleetBegan.Add(n.skew)
+		if lapses := HeldLapseIn(n.at(fleetBegan)).Shown(); !heldLapseShaped(heldAt, lapses) {
+			t.Errorf("a lapse minted on %+v at %v, held at %v, was refused", n, lapses, heldAt)
+		}
+	}
+	bound := objstore.AssumedClockSkew + 2*iam.WindowClockErr
+	day := fleetBegan.Add(HeldLapse)
+	for _, c := range []struct {
+		lapses time.Time
+		shaped bool
+	}{
+		{day, true}, {day.Add(bound), true}, {day.Add(-bound), true},
+		{day.Add(bound + time.Nanosecond), false}, {day.Add(-bound - time.Nanosecond), false}, {time.Time{}, false},
+	} {
+		if got := heldLapseShaped(fleetBegan, c.lapses); got != c.shaped {
+			t.Errorf("a lapse at %v for a hold at %v stands = %v, want %v", c.lapses, fleetBegan, got, c.shaped)
+		}
+	}
+}
+
+// THE RETYPED STAMPS KEEP THEIR BYTES: a run's cap and a held call's lapse are
+// written as the instant always was, omitted where zero, and
+// read back as the same instant.
+//
+// Mutation: drop omitzero from PendingRun.Deadline or HeldCall.LapsesAt, or
+// marshal either other than as its time, and a case is red.
 func TestTheFleetStampsKeepTheirWireBytes(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 11, 9, 30, 15, 123456789, time.UTC)
@@ -172,5 +250,20 @@ func TestTheFleetStampsKeepTheirWireBytes(t *testing.T) {
 	}
 	if none, _ := json.Marshal(PendingRun{TurnID: "t1"}); bytes.Contains(none, []byte(`"deadline"`)) {
 		t.Errorf("a run with no cap writes one: %s", none)
+	}
+
+	held, err := json.Marshal(HeldCall{ID: "h1", HeldAt: at, LapsesAt: lapseAt(at)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(held, append([]byte(`"lapses_at":`), instant...)) {
+		t.Errorf("a held call's lapse is written %s, want its instant %s", held, instant)
+	}
+	var heldBack HeldCall
+	if err := json.Unmarshal(held, &heldBack); err != nil || !heldBack.LapsesAt.Shown().Equal(at) {
+		t.Errorf("a held call's lapse reads back as %v (%v), want %v", heldBack.LapsesAt.Shown(), err, at)
+	}
+	if none, _ := json.Marshal(HeldCall{ID: "h1", HeldAt: at}); bytes.Contains(none, []byte(`"lapses_at"`)) {
+		t.Errorf("a call with no lapse writes one: %s", none)
 	}
 }

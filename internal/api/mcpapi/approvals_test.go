@@ -264,7 +264,8 @@ func TestALapsedGrowthActTakesDenyAlone(t *testing.T) {
 	t.Parallel()
 	run := waitingRun()
 	heldAt := time.Now().UTC().Add(-sandbox.HeldLapse - time.Minute)
-	run.HeldCall.HeldAt, run.HeldCall.LapsesAt = heldAt, heldAt.Add(sandbox.HeldLapse)
+	run.HeldCall.HeldAt = heldAt
+	run.HeldCall.LapsesAt = sandbox.HeldLapseIn(fleettime.New(func() time.Time { return heldAt }, nil))
 	run.HeldCall.Fixed, run.HeldCall.Approvers, run.HeldCall.Act = true, sandbox.HeldApproversAdmin, "ad_spend"
 	desk := &fakeApprovals{run: run}
 	svc := approvalSurface(t, desk, &fakeToolDocuments{}, &recordedAudit{})

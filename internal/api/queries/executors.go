@@ -856,7 +856,7 @@ func withHeld(run sandbox.PendingRun, opened runOpened, row map[string]any) map[
 			"act": held.Act, "delegation": delegationOf(held.Delegation),
 			// WHEN A GROWTH ACT LAPSES unanswered, "" for a call that waits
 			// until answered (ADR-0171).
-			"lapses_at": isoOrEmpty(held.LapsesAt),
+			"lapses_at": isoOrEmpty(held.LapsesAt.Shown()),
 		}
 		row["held_arguments"] = opened.held
 	}
