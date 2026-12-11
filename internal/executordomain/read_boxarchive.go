@@ -1,0 +1,143 @@
+package executordomain
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// The reads of the sealed boxes turns left ([BoxArchive]).
+
+const (
+	// archiveColumns are an archive's columns as [scanArchive] reads them.
+	archiveColumns = `agent_handle, turn_id, conversation_key, object, object_hash, object_size, base_kind,
+		base_key, image_id, harness, cell, setup, box_since, made_at, left_out, left_out_more, taken_by`
+
+	// boxArchiveStatement is one turn's archive.
+	boxArchiveStatement = `SELECT ` + archiveColumns + `
+		FROM executor_box_archives INDEXED BY ` + archiveKey + ` WHERE agent_handle = ? AND turn_id = ?`
+
+	// agedBoxArchivesStatement is every archive whose box was first attached
+	// at or before an instant, the oldest first.
+	agedBoxArchivesStatement = `SELECT ` + archiveColumns + `
+		FROM executor_box_archives INDEXED BY ` + archiveSinceIdx + `
+		WHERE box_since <= ? ORDER BY box_since LIMIT ?`
+)
+
+// scanArchive reads one row of [archiveColumns].
+func scanArchive(rows interface{ Scan(...any) error }) (executorkeep.BoxArchiveRow, error) {
+	var (
+		row                 executorkeep.BoxArchiveRow
+		key, hash, base     string
+		leftOut             string
+		size, since, madeAt int64
+	)
+	if err := rows.Scan(&row.Handle, &row.Turn, &row.ConversationKey, &key, &hash, &size, &base,
+		&row.BaseKey, &row.ImageID, &row.Harness, &row.Cell, &row.Setup, &since, &madeAt, &leftOut,
+		&row.LeftOutMore, &row.TakenBy); err != nil {
+		return executorkeep.BoxArchiveRow{}, err
+	}
+	if err := json.Unmarshal([]byte(leftOut), &row.LeftOut); err != nil {
+		return executorkeep.BoxArchiveRow{}, fmt.Errorf("executordomain: %s's box archive of turn %s holds "+
+			"no list of what it left out: %w", row.Handle, row.Turn, err)
+	}
+	if len(row.LeftOut) == 0 {
+		row.LeftOut = nil
+	}
+	object, err := parsedObject(key, hash, size)
+	if err != nil {
+		return executorkeep.BoxArchiveRow{}, fmt.Errorf("executordomain: %s's box archive of turn %s names "+
+			"no object this build reads: %w", row.Handle, row.Turn, err)
+	}
+	row.Object, row.Base = object, executorkeep.BoxBase(base)
+	row.BoxSince, row.MadeAt = store.DecodeTime(since), store.DecodeTime(madeAt)
+	return row, nil
+}
+
+// archivesOf reads every row statement answers for args.
+func archivesOf(ctx context.Context, tx *sql.Tx, statement string, args ...any) ([]executorkeep.BoxArchiveRow, error) {
+	rows, err := tx.QueryContext(ctx, statement, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []executorkeep.BoxArchiveRow
+	for rows.Next() {
+		row, err := scanArchive(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// BoxArchive is the sealed box handle's turn left, at the level fresh asks
+// for; [ErrNotFound] where it left none (or it was released). A launch reads
+// it `linearizable`, as it reads its conversation's head.
+func (r *Reader) BoxArchive(ctx context.Context, handle, turn string,
+	fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error) {
+
+	if err := checkSeat(handle, ""); err != nil {
+		return executorkeep.BoxArchiveRow{}, err
+	}
+	if !canonicalTurn(turn) {
+		return executorkeep.BoxArchiveRow{}, invalid("the turn id %q is not a run id in its canonical spelling",
+			turn)
+	}
+	var (
+		out   executorkeep.BoxArchiveRow
+		found bool
+	)
+	answer, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), false), func(tx *sql.Tx) error {
+		found = false
+		row, readErr := scanArchive(tx.QueryRowContext(ctx, boxArchiveStatement, handle, turn))
+		switch {
+		case errors.Is(readErr, sql.ErrNoRows):
+			return nil
+		case readErr != nil:
+			return readErr
+		}
+		out, found = row, true
+		return nil
+	})
+	switch {
+	case err != nil:
+		return executorkeep.BoxArchiveRow{}, fmt.Errorf("executordomain: read %s's box archive of turn %s: %w",
+			handle, turn, err)
+	case !found && !answer.Complete:
+		return executorkeep.BoxArchiveRow{}, fmt.Errorf("%w: %s's box archive of turn %s", ErrIncomplete,
+			handle, turn)
+	case !found:
+		return executorkeep.BoxArchiveRow{}, fmt.Errorf("%w: %s's box archive of turn %s", ErrNotFound,
+			handle, turn)
+	}
+	return out, nil
+}
+
+// AgedBoxArchives is at most limit archives whose box was first attached at or
+// before before, the oldest first: the retention duty's nomination, read
+// stale as its others are, and released past the age a box is continued in.
+func (r *Reader) AgedBoxArchives(ctx context.Context, before time.Time,
+	limit int) ([]executorkeep.BoxArchiveRow, error) {
+
+	if limit <= 0 {
+		return nil, nil
+	}
+	var out []executorkeep.BoxArchiveRow
+	_, err := r.log.Read(ctx, stale.Query(DomainScope(), true), func(tx *sql.Tx) (readErr error) {
+		out, readErr = archivesOf(ctx, tx, agedBoxArchivesStatement, store.EncodeTime(before), limit)
+		return readErr
+	})
+	if err != nil {
+		return nil, fmt.Errorf("executordomain: read the box archives past their age: %w", err)
+	}
+	return out, nil
+}

@@ -17,7 +17,9 @@
 -- names) or `whole`; `image_id`, `harness` and `cell` are what a restore must
 -- match; `setup` the digest of the seat's image and setup steps as the
 -- revision stated them; `box_since` the box's first attach and `made_at` the
--- archive's apply (`store.EncodeTime`); `taken_by` the next turn that took it,
+-- archive's apply (`store.EncodeTime`); `left_out` the JSON list of paths its
+-- box's credential scan removed (at most 32) and `left_out_more` how many
+-- more, which the restoring turn's lead tells; `taken_by` the next turn that took it,
 -- '' while none has; `version` the record's packed position, as every row of
 -- the domain keeps one.
 CREATE TABLE executor_box_archives (
@@ -35,10 +37,12 @@ CREATE TABLE executor_box_archives (
     setup            TEXT    NOT NULL,
     box_since        INTEGER NOT NULL,
     made_at          INTEGER NOT NULL,
+    left_out         TEXT    NOT NULL DEFAULT '[]',
+    left_out_more    INTEGER NOT NULL DEFAULT 0,
     taken_by         TEXT    NOT NULL DEFAULT '',
     version          INTEGER NOT NULL,
     PRIMARY KEY (agent_handle, turn_id)
 );
 CREATE INDEX executor_box_archives_object_idx ON executor_box_archives (object); -- the collector
-CREATE INDEX executor_box_archives_made_idx ON executor_box_archives (agent_handle, made_at); -- the seat's budget, oldest first
+CREATE INDEX executor_box_archives_made_idx ON executor_box_archives (agent_handle, made_at, turn_id); -- the seat's budget, oldest first, ties by turn
 CREATE INDEX executor_box_archives_since_idx ON executor_box_archives (box_since); -- the age sweep

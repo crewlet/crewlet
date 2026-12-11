@@ -272,6 +272,13 @@ func SummaryAAD(handle, turn string, key objstore.Key) []byte {
 	return []byte("executor-summary/" + handle + "/" + turn + "/" + key.String())
 }
 
+// BoxArchiveAAD is the associated data the sealed box a turn left is sealed
+// under: the seat, the turn and the object's key, apart from [AAD], so an
+// archive opens only where its own row names it, and never as a session.
+func BoxArchiveAAD(handle, turn string, key objstore.Key) []byte {
+	return []byte("executor-box/" + handle + "/" + turn + "/" + key.String())
+}
+
 // MediaAAD is the associated data a session's media object is sealed under:
 // the seat and the object's key, NOT the turn, so a later turn of the seat
 // that carries it opens it, and no other seat's row does.
@@ -459,6 +466,75 @@ func (s *SessionStore) seal(dst io.Writer, src io.Reader, aad []byte, limit int6
 		return "", fmt.Errorf("%w: the archive is past %d bytes", executorkeep.ErrSessionTooLarge, limit)
 	}
 	return keyID, w.Close()
+}
+
+// PutBox seals the archive of the box handle's turn left into a new object as
+// it streams, under [BoxArchiveAAD], and answers the object a row names
+// (ADR-0204). Past [executorkeep.BoxArchiveMaxBytes] sealed it is
+// [objstore.ErrTooLarge], leaving only what the store's failed put cleans up.
+// PUT CLOSES THE ARCHIVE when ctx ends, the upload fails and before it
+// returns, as [SessionStore.Put] does, so a caller's cancel ends a make
+// blocked on its pipe.
+func (s *SessionStore) PutBox(ctx context.Context, handle, turn string, archive io.ReadCloser) (objstore.Object, error) {
+	closeArchive := sync.OnceFunc(func() { _ = archive.Close() })
+	defer closeArchive()
+	if err := checkTurn(handle, turn, "", ""); err != nil {
+		return objstore.Object{}, err
+	}
+	stop := context.AfterFunc(ctx, closeArchive)
+	defer stop()
+	key := s.objects.Mint()
+	read, write := io.Pipe()
+	var (
+		wg      sync.WaitGroup
+		sealErr error
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		w, _, err := s.sealer.Seal(write, BoxArchiveAAD(handle, turn, key))
+		if err == nil {
+			_, err = io.Copy(w, archive)
+			err = errors.Join(err, w.Close())
+		}
+		sealErr = err
+		_ = write.CloseWithError(err)
+	}()
+	object, putErr := s.objects.PutMinted(ctx, key, read, executorkeep.BoxArchiveMaxBytes,
+		objstore.PutMeta{ContentType: "application/octet-stream"})
+	_ = read.CloseWithError(putErr)
+	if putErr != nil {
+		closeArchive()
+	}
+	wg.Wait()
+	switch {
+	case putErr != nil:
+		return objstore.Object{}, fmt.Errorf("executordomain: upload %s's box of turn %s: %w", handle, turn,
+			putErr)
+	case sealErr != nil:
+		return objstore.Object{}, fmt.Errorf("executordomain: seal %s's box of turn %s: %w", handle, turn,
+			sealErr)
+	}
+	return object, nil
+}
+
+// OpenBox streams the archive row names, every chunk authenticated against
+// [BoxArchiveAAD] and the whole held to the row's digest. WHAT IT HANDS OUT IS
+// PROVISIONAL UNTIL io.EOF, as a session's is ([SessionStore.Open]). An
+// object gone, bytes not the ones stored, or a seal that does not open under
+// the row's own seat, turn and key are [ErrUnreadable] (wrapping
+// objstore.ErrNotFound where the object is gone), at the call or at the Read
+// that reaches the fault.
+func (s *SessionStore) OpenBox(ctx context.Context, row executorkeep.BoxArchiveRow) (io.ReadCloser, error) {
+	fail := func(err error) error {
+		if errors.Is(err, objstore.ErrNotFound) || errors.Is(err, objstore.ErrCorrupt) ||
+			errors.Is(err, secrets.ErrDecrypt) {
+			return fmt.Errorf("%w: %s's box of turn %s: %w", ErrUnreadable, row.Handle, row.Turn, err)
+		}
+		return err
+	}
+	return s.openSealed(ctx, row.Object, row.Object.Size, BoxArchiveAAD(row.Handle, row.Turn, row.Object.Key),
+		fail)
 }
 
 // PutSummary seals a session's summary, the text text yields, into a new

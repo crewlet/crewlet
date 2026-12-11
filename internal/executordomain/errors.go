@@ -71,6 +71,16 @@ var (
 	// reads the record has applied it, answers.
 	ErrIncomplete = errors.New("executordomain: this node may be missing rows the " +
 		"answer needs")
+
+	// ErrBoxArchiveTaken reports a take of a sealed box that a live turn other
+	// than the taker took first, or that the taker may not take: its row is
+	// gone, has ended, or does not continue the archived turn's session. The
+	// taker starts in a new box.
+	ErrBoxArchiveTaken = errors.New("executordomain: the sealed box is not this turn's to take")
+
+	// ErrBoxArchiveNamed is a turn whose sealed box is named already, beside
+	// [ErrInvalid]: a turn's box is sealed once.
+	ErrBoxArchiveNamed = errors.New("executordomain: the turn's sealed box is named already")
 )
 
 // invalid is an [ErrInvalid] naming what to change.

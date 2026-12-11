@@ -318,7 +318,7 @@ const (
 	// turnArchiveStatement takes the sealed box a turn left off with its
 	// row's session ([releaseSessionObjects]); seatArchivesStatement every
 	// one a removed seat's turns left.
-	turnArchiveStatement  = `DELETE FROM executor_box_archives WHERE agent_handle = ? AND turn_id = ?`
+	turnArchiveStatement  = `DELETE FROM executor_box_archives INDEXED BY ` + archiveKey + ` WHERE agent_handle = ? AND turn_id = ?`
 	seatArchivesStatement = `DELETE FROM executor_box_archives WHERE agent_handle = ?`
 	// insertSummaryStatement names the summary an end named on its turn's
 	// row ([executorkeep.Ending.Summary]); releaseSummaryStatement takes one
@@ -949,6 +949,11 @@ func applyConversation(ctx context.Context, tx *sql.Tx, c applyContext, payload 
 			return 0, nil
 		}
 		return applyDelete(ctx, tx, c, p)
+	case BoxArchive:
+		if !c.on(ConversationSubject(p.Handle, p.ConversationKey, p.Turn)) {
+			return 0, nil
+		}
+		return applyBoxArchive(ctx, tx, c, p)
 	}
 	return 0, fmt.Errorf("executordomain: the %s record at %s carries a %T",
 		c.record.Op, c.position, payload)

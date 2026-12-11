@@ -1,0 +1,205 @@
+package executordomain
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// A TURN'S SEALED BOX (ADR-0204): one row per turn in executor_box_archives,
+// beside the turn's executor_sessions row, released with its session
+// ([releaseSessionObjects]) and by its own records ([BoxArchive]).
+
+const (
+	// archiveKey is the index executor_box_archives' primary key builds: one
+	// turn's archive.
+	archiveKey = "sqlite_autoindex_executor_box_archives_1"
+	// archiveMadeIdx is a seat's archives in the order they were named: the
+	// seat's budget, oldest first.
+	archiveMadeIdx = "executor_box_archives_made_idx"
+	// archiveSinceIdx is every archive by its box's first attach: the age
+	// sweep.
+	archiveSinceIdx = "executor_box_archives_since_idx"
+)
+
+const (
+	// insertArchiveStatement names one turn's sealed box, keeping the first
+	// a turn was given: a turn's box is sealed once.
+	insertArchiveStatement = `
+		INSERT INTO executor_box_archives (agent_handle, turn_id, conversation_key, object, object_hash,
+			object_size, base_kind, base_key, image_id, harness, cell, setup, box_since, made_at, left_out,
+			left_out_more, taken_by, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
+		ON CONFLICT (agent_handle, turn_id) DO NOTHING`
+
+	// seatArchivesOldestStatement is a seat's archives, oldest first: what
+	// its budget releases.
+	seatArchivesOldestStatement = `
+		SELECT turn_id, object_size FROM executor_box_archives INDEXED BY ` + archiveMadeIdx + `
+		WHERE agent_handle = ? ORDER BY made_at, turn_id`
+
+	// takeArchiveStatement records the turn restoring one archive, where the
+	// row still names the object the take read.
+	takeArchiveStatement = `
+		UPDATE executor_box_archives INDEXED BY ` + archiveKey + ` SET taken_by = ?, version = ?
+		WHERE agent_handle = ? AND turn_id = ? AND object = ?`
+
+	// releaseArchiveStatement takes one archive's row off, where it still
+	// names the object the release read.
+	releaseArchiveStatement = `
+		DELETE FROM executor_box_archives INDEXED BY ` + archiveKey + `
+		WHERE agent_handle = ? AND turn_id = ? AND object = ?`
+)
+
+// readArchive is one turn's archive, and false where it has none.
+func readArchive(ctx context.Context, tx *sql.Tx, handle, turn string) (executorkeep.BoxArchiveRow, bool, error) {
+	row, err := scanArchive(tx.QueryRowContext(ctx, boxArchiveStatement, handle, turn))
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return executorkeep.BoxArchiveRow{}, false, nil
+	case err != nil:
+		return executorkeep.BoxArchiveRow{}, false, fmt.Errorf("executordomain: read %s's box archive of "+
+			"turn %s: %w", handle, turn, err)
+	}
+	return row, true, nil
+}
+
+// applyBoxArchive is one [BoxArchive] record, each act writing nothing where
+// the rows no longer admit it (the package's rule 2).
+func applyBoxArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive) (int, error) {
+	if !present(p.Object) {
+		return 0, nil
+	}
+	switch p.Act {
+	case BoxArchiveName:
+		return nameArchive(ctx, tx, c, p)
+	case BoxArchiveTake:
+		return takeArchive(ctx, tx, c, p)
+	case BoxArchiveRelease:
+		res, err := tx.ExecContext(ctx, releaseArchiveStatement, p.Handle, p.Turn, p.Object)
+		if err != nil {
+			return 0, fmt.Errorf("executordomain: release %s's box archive of turn %s at %s: %w",
+				p.Handle, p.Turn, c.position, err)
+		}
+		return affected(res), nil
+	}
+	// AN ACT THIS BUILD DOES NOT NAME at a version it reads: a writer's
+	// mistake, which writes nothing on every node alike.
+	return 0, nil
+}
+
+// nameArchive writes a turn's archive while its row names a session of the
+// same conversation, then releases the seat's oldest archives, never this one,
+// while they pass the budget the record carries.
+func nameArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive) (int, error) {
+	session, found, err := readSession(ctx, tx, p.Handle, p.Turn)
+	switch {
+	case err != nil:
+		return 0, err
+	case !found || !session.hasObject || session.conversationKey != p.ConversationKey || !p.Base.Valid():
+		return 0, nil
+	}
+	leftOut, err := json.Marshal(slices.Clip(p.LeftOut[:min(len(p.LeftOut), executorkeep.BoxLeftOutMax)]))
+	if err != nil {
+		return 0, fmt.Errorf("executordomain: encode %s's box archive of turn %s: %w", p.Handle, p.Turn, err)
+	}
+	res, err := tx.ExecContext(ctx, insertArchiveStatement, p.Handle, p.Turn, p.ConversationKey,
+		p.Object, p.ObjectHash, p.ObjectSize, string(p.Base), p.BaseKey, p.ImageID, p.Harness, p.Cell,
+		p.Setup, store.EncodeTime(p.BoxSince), c.at(), string(leftOut), max(p.LeftOutMore, 0), c.packed)
+	if err != nil {
+		return 0, fmt.Errorf("executordomain: name %s's box archive of turn %s at %s: %w",
+			p.Handle, p.Turn, c.position, err)
+	}
+	n := affected(res)
+	if n == 0 {
+		return 0, nil
+	}
+	released, err := archiveBudget(ctx, tx, c, p.Handle, p.Turn, p.Budget)
+	return n + released, err
+}
+
+// archiveBudget releases handle's oldest archives but keep's while they hold
+// more than budget together ([executorkeep.BoxReleaseOverBudget]). A budget of
+// zero or less is a record that named none, which releases nothing.
+func archiveBudget(ctx context.Context, tx *sql.Tx, c applyContext, handle, keep string, budget int64) (int, error) {
+	if budget <= 0 {
+		return 0, nil
+	}
+	type held struct {
+		turn string
+		size int64
+	}
+	var (
+		rows  []held
+		total int64
+	)
+	err := func() error {
+		cur, err := tx.QueryContext(ctx, seatArchivesOldestStatement, handle)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = cur.Close() }()
+		for cur.Next() {
+			var h held
+			if err := cur.Scan(&h.turn, &h.size); err != nil {
+				return err
+			}
+			rows, total = append(rows, h), total+h.size
+		}
+		return cur.Err()
+	}()
+	if err != nil {
+		return 0, fmt.Errorf("executordomain: read %s's box archives at %s: %w", handle, c.position, err)
+	}
+	released := 0
+	for _, h := range rows {
+		if total <= budget {
+			break
+		}
+		if h.turn == keep {
+			continue
+		}
+		res, err := tx.ExecContext(ctx, turnArchiveStatement, handle, h.turn)
+		if err != nil {
+			return released, fmt.Errorf("executordomain: release %s's box archive of turn %s at %s: %w",
+				handle, h.turn, c.position, err)
+		}
+		released += affected(res)
+		total -= h.size
+	}
+	return released, nil
+}
+
+// takeArchive records p.By as the turn restoring the archive, where the row
+// names p.Object; p.By's row is live and holds this turn as its base, both read
+// here at this position; and no live turn took it first. A taker whose turn
+// has ended (or whose row is gone) is taken over: its restore never finished,
+// or it would have released the row.
+func takeArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive) (int, error) {
+	row, found, err := readArchive(ctx, tx, p.Handle, p.Turn)
+	if err != nil || !found || row.Object.Key.String() != p.Object || row.TakenBy == p.By {
+		return 0, err
+	}
+	taker, live, err := readSession(ctx, tx, p.Handle, p.By)
+	if err != nil || !live || taker.ended || taker.baseTurn != p.Turn {
+		return 0, err
+	}
+	if row.TakenBy != "" {
+		holder, held, holdErr := readSession(ctx, tx, p.Handle, row.TakenBy)
+		if holdErr != nil || held && !holder.ended {
+			return 0, holdErr
+		}
+	}
+	res, err := tx.ExecContext(ctx, takeArchiveStatement, p.By, c.packed, p.Handle, p.Turn, p.Object)
+	if err != nil {
+		return 0, fmt.Errorf("executordomain: take %s's box archive of turn %s at %s: %w",
+			p.Handle, p.Turn, c.position, err)
+	}
+	return affected(res), nil
+}

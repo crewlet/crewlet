@@ -1,0 +1,237 @@
+package executordomain
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// BoxArchiveOpID is the operation one act on a sealed box is published under:
+// the seat, the turn, the act, its object and what the act adds (a take's
+// taker, a release's reason), minted at the object's own minting, which every
+// retry of the act shares and no other act does.
+func BoxArchiveOpID(handle, turn string, act BoxArchiveAct, object objstore.Key, part string) string {
+	return statelog.DeriveOpID(object.Minted(), "executor-box-archive", "crewlet.executor",
+		handle, turn, string(act), object.String(), part)
+}
+
+// NewBoxArchive is one sealed box to name for its turn: its object already
+// uploaded, sealed under [BoxArchiveAAD].
+type NewBoxArchive struct {
+	Handle          string
+	Turn            string
+	ConversationKey string
+
+	Object objstore.Object
+
+	Base     executorkeep.BoxBase
+	BaseKey  string
+	ImageID  string
+	Harness  string
+	Cell     string
+	Setup    string
+	BoxSince time.Time
+
+	// LeftOut are the paths its box's credential scan removed, at most
+	// [executorkeep.BoxLeftOutMax], and LeftOutMore how many more.
+	LeftOut     []string `untrusted:"name"`
+	LeftOutMore int
+
+	// Budget is the seat's box archive budget as the revision the fleet runs
+	// states it: no smaller than [executorkeep.BoxArchiveMaxBytes].
+	Budget int64
+}
+
+// validate refuses an archive the rows could not name.
+func (n NewBoxArchive) validate() error {
+	if err := checkTurn(n.Handle, n.Turn, n.ConversationKey, ""); err != nil {
+		return err
+	}
+	switch {
+	case n.ConversationKey == "":
+		return invalid("a sealed box names its conversation: only a conversation's next turn restores it")
+	case n.Object.Key.IsZero():
+		return invalid("a sealed box names its object")
+	case n.Object.Size <= 0 || n.Object.Size > executorkeep.BoxArchiveMaxBytes:
+		return invalid("a sealed box is %d bytes, and is held to 1..%d", n.Object.Size,
+			executorkeep.BoxArchiveMaxBytes)
+	case !n.Base.Valid():
+		return invalid("base %q is not one of delta, whole", n.Base)
+	case n.Base == executorkeep.BoxBaseDelta && n.BaseKey == "":
+		return invalid("a delta names the cached home it is held against")
+	case n.Harness == "" || n.Cell == "" || n.Setup == "":
+		return invalid("a sealed box names the harness, cell and setup its restore must match")
+	case n.BoxSince.IsZero():
+		return invalid("a sealed box names its box's first attach, which its age counts from")
+	case len(n.LeftOut) > executorkeep.BoxLeftOutMax || n.LeftOutMore < 0:
+		return invalid("a sealed box names at most %d paths it left out, and counts the rest",
+			executorkeep.BoxLeftOutMax)
+	case n.Budget < executorkeep.BoxArchiveMaxBytes:
+		return invalid("the seat's box archive budget is %d bytes, below one box at its bound (%d)",
+			n.Budget, executorkeep.BoxArchiveMaxBytes)
+	}
+	return nil
+}
+
+// NameBoxArchive names the sealed box a turn left, under the operation
+// [BoxArchiveOpID] derives for it, releasing the seat's oldest archives where
+// they pass its budget. Refused at the decide: an object minted longer than
+// objstore.RecordWithin ago ([ErrUploadStale]); a turn whose row names no
+// session or another conversation ([ErrNotFound]); and one that already has
+// an archive ([ErrInvalid]: a box is sealed once). The apply may still write
+// nothing, so it reads the row back: [ErrNotFound] where it did not land.
+func (w *Writer) NameBoxArchive(ctx context.Context, c Call, n NewBoxArchive) (statelog.Result, error) {
+	if err := c.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	if err := n.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	p := BoxArchive{V: baseRecordVersion, Handle: n.Handle, Turn: n.Turn, ConversationKey: n.ConversationKey,
+		Act: BoxArchiveName, Object: n.Object.Key.String(), ObjectHash: string(n.Object.Hash),
+		ObjectSize: n.Object.Size, Base: n.Base, BaseKey: n.BaseKey, ImageID: n.ImageID, Harness: n.Harness,
+		Cell: n.Cell, Setup: n.Setup, BoxSince: n.BoxSince.UTC(), Budget: n.Budget, LeftOut: n.LeftOut,
+		LeftOutMore: n.LeftOutMore}
+	subject := ConversationSubject(n.Handle, n.ConversationKey, n.Turn)
+	scope := seatScope(n.Handle)
+	res, err := publish(ctx, w.publisher, request(subject, scope, c.OpID,
+		func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
+			at := w.now()
+			if at.Sub(n.Object.Key.Minted()) > objstore.RecordWithin {
+				return statelog.Decision{}, fmt.Errorf("%w: %s's box of turn %s", ErrUploadStale,
+					n.Handle, n.Turn)
+			}
+			session, found, readErr := readSession(ctx, tx, n.Handle, n.Turn)
+			switch {
+			case readErr != nil:
+				return statelog.Decision{}, readErr
+			case !found || !session.hasObject || session.conversationKey != n.ConversationKey:
+				return statelog.Decision{}, fmt.Errorf("%w: %s's turn %s keeps no session of conversation %s",
+					ErrNotFound, n.Handle, n.Turn, n.ConversationKey)
+			}
+			switch _, named, readErr := readArchive(ctx, tx, n.Handle, n.Turn); {
+			case readErr != nil:
+				return statelog.Decision{}, readErr
+			case named:
+				return statelog.Decision{}, fmt.Errorf("%w: %w", ErrBoxArchiveNamed,
+					invalid("%s's box of turn %s is sealed already", n.Handle, n.Turn))
+			}
+			return decision(stamp, c.By, subject, OpBoxArchive, scope, c.OpID, p, at)
+		}))
+	if err != nil || res.Outcome != statelog.OutcomeApplied {
+		return res, err
+	}
+	row, found, err := w.archive(ctx, n.Handle, n.Turn)
+	switch {
+	case err != nil:
+		return res, err
+	case !found || row.Object.Key != n.Object.Key:
+		return res, fmt.Errorf("%w: %s's box of turn %s was not named: its session was released "+
+			"since the decide", ErrNotFound, n.Handle, n.Turn)
+	}
+	return res, nil
+}
+
+// TakeBoxArchive records by as the turn restoring the sealed box turn left,
+// where the row still names object, by's row is live and continues turn's
+// session, and no live turn took it first, under [BoxArchiveOpID]. A take
+// that did not land is [ErrBoxArchiveTaken] (or [ErrNotFound] where the row
+// is gone): its taker starts in a new box. A retry of the same taker takes
+// again, so a restore cut short by its node's end is finished by its relaunch.
+func (w *Writer) TakeBoxArchive(ctx context.Context, c Call, handle, conversationKey, turn string,
+	object objstore.Key, by string) (statelog.Result, error) {
+
+	if err := c.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	if err := checkTurn(handle, turn, conversationKey, ""); err != nil {
+		return statelog.Result{}, err
+	}
+	if !canonicalTurn(by) || by == turn {
+		return statelog.Result{}, invalid("the taker %q is not another turn's canonical id", by)
+	}
+	p := BoxArchive{V: baseRecordVersion, Handle: handle, Turn: turn, ConversationKey: conversationKey,
+		Act: BoxArchiveTake, Object: object.String(), By: by}
+	subject := ConversationSubject(handle, conversationKey, turn)
+	scope := seatScope(handle)
+	res, err := publish(ctx, w.publisher, request(subject, scope, c.OpID,
+		func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
+			row, found, readErr := readArchive(ctx, tx, handle, turn)
+			switch {
+			case readErr != nil:
+				return statelog.Decision{}, readErr
+			case !found || row.Object.Key != object:
+				return statelog.Decision{}, fmt.Errorf("%w: %s's box archive of turn %s", ErrNotFound,
+					handle, turn)
+			case row.TakenBy == by:
+				// TAKEN ALREADY by this turn: a retry, which restores again.
+				return statelog.Decision{}, nil
+			}
+			return decision(stamp, c.By, subject, OpBoxArchive, scope, c.OpID, p, w.now())
+		}))
+	if err != nil || res.Outcome != statelog.OutcomeApplied {
+		return res, err
+	}
+	row, found, err := w.archive(ctx, handle, turn)
+	switch {
+	case err != nil:
+		return res, err
+	case !found:
+		return res, fmt.Errorf("%w: %s's box archive of turn %s", ErrNotFound, handle, turn)
+	case row.TakenBy != by:
+		return res, fmt.Errorf("%w: %s's box of turn %s is %q's", ErrBoxArchiveTaken, handle, turn,
+			row.TakenBy)
+	}
+	return res, nil
+}
+
+// ReleaseBoxArchive takes the row of the sealed box turn left off, where it
+// still names object, for reason, under [BoxArchiveOpID]. A row already gone
+// is no error: what a release wants is done.
+func (w *Writer) ReleaseBoxArchive(ctx context.Context, c Call, handle, conversationKey, turn string,
+	object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
+
+	if err := c.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	if err := checkTurn(handle, turn, conversationKey, ""); err != nil {
+		return statelog.Result{}, err
+	}
+	if !reason.Valid() || reason == executorkeep.BoxReleaseSession || reason == executorkeep.BoxReleaseOverBudget {
+		return statelog.Result{}, invalid("release reason %q is not one a release record names", reason)
+	}
+	p := BoxArchive{V: baseRecordVersion, Handle: handle, Turn: turn, ConversationKey: conversationKey,
+		Act: BoxArchiveRelease, Object: object.String(), Reason: reason}
+	subject := ConversationSubject(handle, conversationKey, turn)
+	scope := seatScope(handle)
+	return publish(ctx, w.publisher, request(subject, scope, c.OpID,
+		func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
+			row, found, readErr := readArchive(ctx, tx, handle, turn)
+			switch {
+			case readErr != nil:
+				return statelog.Decision{}, readErr
+			case !found || row.Object.Key != object:
+				return statelog.Decision{}, nil
+			}
+			return decision(stamp, c.By, subject, OpBoxArchive, scope, c.OpID, p, w.now())
+		}))
+}
+
+// archive reads one turn's archive back off this node's rows, as a write's
+// own read-back.
+func (w *Writer) archive(ctx context.Context, handle, turn string) (executorkeep.BoxArchiveRow, bool, error) {
+	var (
+		row   executorkeep.BoxArchiveRow
+		found bool
+	)
+	err := w.db.Read(ctx, func(tx *sql.Tx) (readErr error) {
+		row, found, readErr = readArchive(ctx, tx, handle, turn)
+		return readErr
+	})
+	return row, found, err
+}

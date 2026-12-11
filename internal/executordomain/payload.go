@@ -3,6 +3,7 @@ package executordomain
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -230,6 +231,70 @@ type SeatDelete struct {
 	Handle string `json:"handle"`
 }
 
+// BoxArchive names, takes or releases the sealed box a turn left (ADR-0204),
+// on its conversation's subject, at [BoxArchiveVersion].
+//
+// NAME writes the turn's row ([executorkeep.BoxArchiveRow]) while the turn's
+// session row still names a session, then releases the seat's oldest
+// archives while they pass Budget together. TAKE records By as the next turn
+// restoring it, where the row names Object, By is live and continues this
+// turn's session (its row's base), and no live turn took it first: a taker
+// whose turn ended without restoring it is taken over. RELEASE removes the
+// row where it names Object, for Reason. Each writes nothing where the rows
+// no longer admit it.
+type BoxArchive struct {
+	V int `json:"v"`
+
+	Handle          string `json:"handle"`
+	Turn            string `json:"turn"`
+	ConversationKey string `json:"conversation_key"`
+
+	Act BoxArchiveAct `json:"act"`
+
+	// Object is the sealed archive's key, and on a name its digest and size.
+	Object     string `json:"object"`
+	ObjectHash string `json:"object_hash,omitempty"`
+	ObjectSize int64  `json:"object_size,omitempty"`
+
+	// A name's: what the row records ([executorkeep.BoxArchiveRow]), and the
+	// seat's budget as the revision the fleet runs states it, which every
+	// node applies alike.
+	Base     executorkeep.BoxBase `json:"base,omitempty"`
+	BaseKey  string               `json:"base_key,omitempty"`
+	ImageID  string               `json:"image_id,omitempty"`
+	Harness  string               `json:"harness,omitempty"`
+	Cell     string               `json:"cell,omitempty"`
+	Setup    string               `json:"setup,omitempty"`
+	BoxSince time.Time            `json:"box_since,omitzero"`
+	Budget   int64                `json:"budget,omitempty"`
+
+	// LeftOut and LeftOutMore are a name's: what its box's scan removed.
+	LeftOut     []string `json:"left_out,omitempty" untrusted:"name"`
+	LeftOutMore int      `json:"left_out_more,omitempty"`
+
+	// By is a take's next turn; Reason a release's.
+	By     string                  `json:"by,omitempty"`
+	Reason executorkeep.BoxRelease `json:"reason,omitempty"`
+}
+
+// BoxArchiveAct is what a [BoxArchive] record does.
+type BoxArchiveAct string
+
+const (
+	// BoxArchiveName names a new sealed box.
+	BoxArchiveName BoxArchiveAct = "name"
+	// BoxArchiveTake records the next turn restoring it.
+	BoxArchiveTake BoxArchiveAct = "take"
+	// BoxArchiveRelease takes its row off.
+	BoxArchiveRelease BoxArchiveAct = "release"
+)
+
+// BoxArchiveActs are every act this build names.
+var BoxArchiveActs = []BoxArchiveAct{BoxArchiveName, BoxArchiveTake, BoxArchiveRelease}
+
+// Valid reports whether a is one this build names.
+func (a BoxArchiveAct) Valid() bool { return slices.Contains(BoxArchiveActs, a) }
+
 // Eviction is a node's eviction from this log, or its readmission. Pinned at
 // [GateRecordVersion] for ever as a gate, so its shape only grows by addition.
 type Eviction struct {
@@ -268,6 +333,8 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[End](rec)
 	case k == KindConversation && op == OpDelete:
 		return decodePayload[Delete](rec)
+	case k == KindConversation && op == OpBoxArchive:
+		return decodePayload[BoxArchive](rec)
 	case k == KindSeat && op == OpSeatDelete:
 		return decodePayload[SeatDelete](rec)
 	case k == KindSeat && op == OpDelete:

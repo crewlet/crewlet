@@ -262,6 +262,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
 		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, KeptOn: "node-a"}}
+	case "RecordEnvelope.Op box_archive":
+		// A TURN'S BOX SEALED for its conversation's next turn: an older build
+		// retains the record rather than leave the object named by no row.
+		op, scope = executordomain.OpBoxArchive, seatScope(id)
+		payload = executordomain.BoxArchive{V: 1, Handle: id, Turn: suiteTurn(id),
+			ConversationKey: suiteConversation, Act: executordomain.BoxArchiveRelease,
+			Object: objstore.KeyAt(suiteStamped).String(), Reason: executorkeep.BoxReleaseRestored}
 	case "End.Ending.WentOn":
 		// A STOP WHOSE BOX WAS GONE, its turn having gone on past the session
 		// its row names: the end that says so, and nothing else newer.
