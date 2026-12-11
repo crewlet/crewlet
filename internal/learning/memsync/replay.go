@@ -245,6 +245,7 @@ func (s *Syncer) deleteConsumer(ctx context.Context, name string) {
 	cleanupCtx, stop := context.WithTimeout(context.WithoutCancel(ctx),
 		consumerCleanupTimeout+jsapi.Sending(apiBytes, s.pace))
 	defer stop()
+	//metaterm:bound hygiene inside seat acquisition: the broker reaps what it leaves
 	_ = s.js.DeleteConsumer(cleanupCtx, topics.MemoryStream, name)
 }
 

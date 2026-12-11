@@ -204,7 +204,8 @@ func (g *Guard) resolve(w http.ResponseWriter, r *http.Request, open bool) (
 				// beside it for the one reader that bounds by both,
 				// an assistant grant (assist.go).
 				r = r.WithContext(withPresentedSession(
-					withLifetime(r.Context(), answer.lifetime), answer.session))
+					withLifetime(r.Context(), answer.lifetime, g.sessions.signer.Clock()),
+					answer.session))
 			}
 			if answer.tierA != nil && answer.how == iam.Resolved {
 				return g.exchanged(r, *answer.tierA, answer.via)

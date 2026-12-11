@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
@@ -28,7 +29,7 @@ var (
 
 func signer(t *testing.T, domain string, m runtoken.Material) *runtoken.Signer {
 	t.Helper()
-	s, err := runtoken.New(runtoken.Options{Domain: domain, Material: m})
+	s, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: domain, Material: m})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -53,7 +54,7 @@ func mintAs(t *testing.T, domain, subject string, lifelong bool) string {
 	if !lifelong {
 		return mint(t, signer(t, domain, ring("k1", k1)), subject, time.Hour)
 	}
-	s, err := runtoken.New(runtoken.Options{Domain: domain, Material: ring("k1", k1), Lifelong: true})
+	s, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: domain, Material: ring("k1", k1), Lifelong: true})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -167,7 +168,7 @@ func TestAForgedMalformedOrExpiredTokenIsRefused(t *testing.T) {
 	const domain = "crewlet.test.v1"
 	now := time.Unix(1_700_000_000, 0)
 	s, err := runtoken.New(runtoken.Options{
-		Domain: domain, Material: ring("k1", k1), Now: func() time.Time { return now },
+		Domain: domain, Material: ring("k1", k1), Clock: fleettime.New(func() time.Time { return now }, nil),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -226,7 +227,7 @@ func TestATokenWithNoExpiryLivesOnlyInADomainThatSaysSo(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	clock := func() time.Time { return now }
 	build := func(domain string, lifelong bool) *runtoken.Signer {
-		s, err := runtoken.New(runtoken.Options{Domain: domain, Material: ring("k1", k1), Now: clock,
+		s, err := runtoken.New(runtoken.Options{Domain: domain, Material: ring("k1", k1), Clock: fleettime.New(clock, nil),
 			Lifelong: lifelong})
 		if err != nil {
 			t.Fatalf("New: %v", err)
@@ -288,7 +289,7 @@ func TestAKeyringThatCannotSignForTheFleetIsRefused(t *testing.T) {
 			if tc.material.Usable() {
 				t.Fatal("a material that cannot sign for the fleet reported that it could")
 			}
-			s, err := runtoken.New(runtoken.Options{Domain: domain, Material: tc.material})
+			s, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: domain, Material: tc.material})
 			if !errors.Is(err, runtoken.ErrNoKeyring) {
 				t.Fatalf("New = %v, want ErrNoKeyring", err)
 			}
@@ -407,4 +408,88 @@ func tagOf(token string) string {
 		return ""
 	}
 	return parts[1]
+}
+
+// measuredWithin is a node's clock whose measure says it is the fleet's own,
+// known within 2 s either side.
+func measuredWithin() (time.Duration, time.Duration, bool) { return 0, 2 * time.Second, true }
+
+// A TOKEN ANOTHER NODE MINTED IS NEVER REFUSED EARLY: its expiry is stamped at
+// the latest the minter's clock says the fleet's time can be, and judged at
+// the earliest the judge's says, so the two measures' errors lengthen it and
+// never shorten it. Its allowance is past the expiry, never before it.
+func TestATokenIsStampedAtTheLatestAndJudgedAtTheEarliest(t *testing.T) {
+	t.Parallel()
+	const domain = "crewlet.test.v1"
+	fleet := time.Unix(1_700_000_000, 0)
+	minter := fleettime.New(func() time.Time { return fleet }, measuredWithin)
+	var judgedAt time.Time
+	judge := fleettime.New(func() time.Time { return judgedAt }, measuredWithin)
+	build := func(c fleettime.Clock, allowance time.Duration) *runtoken.Signer {
+		s, err := runtoken.New(runtoken.Options{Domain: domain, Material: ring("k1", k1), Clock: c,
+			Allowance: allowance})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		return s
+	}
+	token := mint(t, build(minter, 0), "subject", time.Minute)
+	strict, lenient := build(judge, 0), build(judge, time.Hour)
+	for _, tc := range []struct {
+		name            string
+		earliest        time.Time
+		strict, lenient bool
+	}{
+		{"a minute of the fleet's time later, by a judge erring 2 s", fleet.Add(time.Minute - time.Second), true, true},
+		{"once the judge's earliest passes the minter's latest plus the minute",
+			fleet.Add(time.Minute + 2*time.Second), false, true},
+		{"inside the allowance", fleet.Add(time.Minute + 59*time.Minute), false, true},
+		{"past the allowance", fleet.Add(2*time.Minute + time.Hour), false, false},
+	} {
+		judgedAt = tc.earliest.Add(2 * time.Second)
+		if got := strict.Validate(token) != ""; got != tc.strict {
+			t.Errorf("%s: a signer with no allowance took it: %v, want %v", tc.name, got, tc.strict)
+		}
+		if got := lenient.Validate(token) != ""; got != tc.lenient {
+			t.Errorf("%s: a signer allowing an hour took it: %v, want %v", tc.name, got, tc.lenient)
+		}
+	}
+	if _, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: domain, Material: ring("k1", k1),
+		Allowance: -time.Second}); err == nil {
+		t.Error("a signer was built that refuses a token before its expiry")
+	}
+}
+
+// A TOKEN NOBODY BOUNDED IS NEVER MINTED: the zero deadline is refused, never
+// read as a token that never expires, and a deadline the caller holds is the
+// token's own expiry to the second.
+func TestATokenNobodyBoundedIsNeverMinted(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_700_000_000, 0)
+	clock := fleettime.New(func() time.Time { return now }, nil)
+	s, err := runtoken.New(runtoken.Options{Domain: "crewlet.test.v1", Material: ring("k1", k1), Clock: clock})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if token, err := s.MintUntil("subject", fleettime.Deadline{}); err == nil {
+		t.Fatalf("a token with no expiry was minted: %q", token)
+	}
+	token, err := s.MintUntil("subject", clock.DeadlineIn(time.Minute))
+	if err != nil {
+		t.Fatalf("MintUntil: %v", err)
+	}
+	if parts := strings.Split(token, "."); len(parts) != 5 || parts[3] != "1700000060" {
+		t.Errorf("the token %q does not carry its deadline's second as its expiry", token)
+	}
+}
+
+// A SIGNER IS NEVER BUILT OFF THE FLEET'S TIME: an unset Clock is refused
+// naming the option, never read as this node's own clock, on which a token
+// another node minted could be refused early (ADR-0203).
+func TestASignerWithNoClockIsRefused(t *testing.T) {
+	t.Parallel()
+	s, err := runtoken.New(runtoken.Options{Domain: "crewlet.test.v1", Material: ring("k1", k1)})
+	if err == nil || s != nil || !strings.Contains(err.Error(), "Options.Clock") {
+		t.Fatalf("New with no Clock = %v, %v; want a refusal naming Options.Clock", s, err)
+	}
 }

@@ -91,7 +91,7 @@ func (s *Service) PostInvite(w http.ResponseWriter, r *http.Request) {
 	issued, err := writer.Invite(r.Context(), iamdomain.InviteMint{
 		Email: address, Grants: *in.Grants,
 		Seat:      seat,
-		ExpiresAt: s.now().Add(credential.EnrolmentLinkLifetime),
+		ExpiresAt: s.fleet.DeadlineIn(credential.EnrolmentLinkLifetime),
 		// THE SEED, which the domain derives the invitation's id from and
 		// publishes the issue under; the answer hands back the scoped key,
 		// whose seed a retry reproduces — see [Service.createKey].
@@ -121,7 +121,7 @@ func (s *Service) PostInvite(w http.ResponseWriter, r *http.Request) {
 			"yourself (Crewlet doesn't send email).",
 	}
 	s.mailInvitation(r.Context(), body, platformmail.Invitation{ID: id, To: address, Link: link,
-		ExpiresAt: issued.ExpiresAt})
+		ExpiresAt: issued.ExpiresAt.Shown()})
 	s.answer(w, r, opID, invited, nil, http.StatusCreated, body)
 }
 

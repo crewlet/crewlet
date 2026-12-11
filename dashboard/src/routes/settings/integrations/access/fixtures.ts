@@ -64,18 +64,6 @@ const GITHUB_OPTIONS: AccessOptions = {
   scope: ["acme/backend", "acme/frontend", "acme/mobile-app"],
 };
 
-const MATTERMOST_OPTIONS: AccessOptions = {
-  lane: "mattermost",
-  live: false,
-  levels: [
-    { id: "system_user", name: "Member" },
-    { id: "system_user system_post_all_public", name: "Member who posts in any public channel" },
-  ],
-  scoped: true,
-  scope_live: true,
-  scope: ["town-square", "incidents", "releases"],
-};
-
 /** A GitLab group whose connection lists no projects, so any project in it may be typed. */
 const GITLAB_OPTIONS: AccessOptions = {
   lane: "gitlab",
@@ -342,7 +330,6 @@ export const JIRA_LANE = laneOf(JIRA_OPTIONS);
 export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const GITHUB_LANE = laneOf(GITHUB_OPTIONS);
 export const GITLAB_LANE = laneOf(GITLAB_OPTIONS);
-export const MATTERMOST_LANE = laneOf(MATTERMOST_OPTIONS);
 export const CLOUDFLARE_LANE = laneOf(CLOUDFLARE_OPTIONS);
 export const EXPO_LANE = laneOf(EXPO_OPTIONS);
 export const DIGITALOCEAN_LANE = laneOf(DIGITALOCEAN_OPTIONS);
@@ -1032,24 +1019,6 @@ export function metaAdsIdentityAnswer(
               : { status: "needs_you", status_label: "Needs you" }),
           identity,
         },
-      }),
-    ],
-  };
-}
-
-/** Mattermost with one bot on and in no channel yet. */
-export function mattermostAnswer(): AccessAnswer {
-  return {
-    kind: "mattermost",
-    revision: "rev-7",
-    syncing: false,
-    options: [MATTERMOST_OPTIONS],
-    seats: [
-      seat("pm", "PM", {
-        mattermost: onLane({
-          variable: "MATTERMOST_TOKEN_PM",
-          desired: { enabled: true, level: "system_user", scope: [] },
-        }),
       }),
     ],
   };

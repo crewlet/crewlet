@@ -36,7 +36,10 @@
 // A reset link lives [ResetLinkLifetime], a day, and a first password link
 // [EnrolmentLinkLifetime], a week: one constant here for both invitation and
 // enrolment, since each brings in somebody who may not read it before their
-// first day.
+// first day. Every one of these windows, and a machine token's expiry, is a
+// [fleettime.Deadline]: the minting node stamps it at the fleet's latest and
+// any node judges it at the earliest, so none ends early however far the two
+// clocks stand apart (ADR-0203).
 //
 // # A machine token is decided by a table, three-valued
 //

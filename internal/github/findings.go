@@ -151,7 +151,7 @@ func detailOr(detail, fallback string) string {
 // Status reports the HTTP status a call was refused with, or 0 when the
 // failure was not an API error.
 //
-// The same accessor GitLab and Mattermost export, for the same reason: a
+// The same accessor GitLab and Jira export, for the same reason: a
 // caller deciding what a refusal MEANS needs the number, and the meaning is
 // decided once, in [integration.Reject], rather than per integration.
 func Status(err error) int {

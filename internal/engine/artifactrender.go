@@ -57,7 +57,7 @@ func (e *Engine) buildRenderer() (*artifactrender.Renderer, error) {
 	case boot.API.Artifacts.ExternalBase() == "" || boot.API.ExternalBase() == "":
 		return nil, artifactrender.ErrNoOrigin
 	}
-	tickets, origins, err := ArtifactServing(boot)
+	tickets, origins, err := ArtifactServing(e, boot)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", artifactrender.ErrNoOrigin, err)
 	}

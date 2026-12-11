@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -453,7 +454,7 @@ func errorOf(rec *httptest.ResponseRecorder) string {
 // vouched unless the case says this node is behind. Each start is one record
 // of the log ([estate.IdentityLogEnd]), so a person's sessions are those
 // started by end.
-func (e *estate) SessionsToSignOut(_ context.Context, person, under string, _ time.Time,
+func (e *estate) SessionsToSignOut(_ context.Context, person, under string, _ fleettime.Clock,
 	end uint64) ([]iamdomain.SessionRecord, bool, error) {
 
 	e.mu.Lock()

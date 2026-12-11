@@ -202,6 +202,33 @@ objects. Only then does a byte move.
   handed one; the engine reads the box itself.
 - **Finalize reads every new object back** through the verifying reader before
   the version is recorded, so the row's digest is the stored bytes' digest.
+- **The coordination store keeps the time, not a node's clock.** An upload's
+  transfer window (fifteen minutes and a pace per mebibyte, an hour at most) is
+  a [lease](coordination.md#what-the-fleet-shares) the store ends, which every
+  transfer, finalize and early release asks about, and which an intent retried
+  under its operation key never extends. A publish retried under the
+  same operation key is answered `409 still_running`, with a `Retry-After`,
+  while the store holds the first attempt's lease, which it renews as it runs
+  at the seat lease TTL and gives back as it ends: a retry after its node died
+  waits that TTL. One whose first attempt already closed its record is answered
+  with that outcome at once, whoever still holds the lease. Each attempt claims
+  under a later tenure of the lease than the last, and one that stalled past
+  its own never takes the record back from its successor. An attempt
+  whose renewals went unanswered writes no version and is answered `503
+  unavailable`, as is any step the store does not answer; the retry finishes it.
+  A write already on its way when the lease lapsed, landing after the retry's,
+  is the same keyed operation and is answered with the retry's version. Once a
+  retry takes an upload up, the attempt before it writes nothing more on the
+  upload's record, and a refused retry keeps the upload claimed rather than
+  give it back, since that attempt may still land a version naming its files.
+  The upload is given back on a refusal, for another publish under a new key,
+  only where no attempt can land on it any more: by a publish that claimed it
+  open, on the log's refusal of the operation, or on a `412 version_moved`
+  whose read found nothing of the operation landed.
+  An upload's record is read only by a build of its own format, so a rolling
+  upgrade that changes it answers an upload begun on the other build `503
+  unavailable`, never finishing one twice: a retry finishes it on a node of
+  that build, or finds it expired once none runs.
 
 One principal may hold `artifacts.limits.pending_bytes` reserved (512 MiB by
 default) and a company four times that; past it an intent is refused `429

@@ -35,6 +35,12 @@
 // told apart by the value's shape; the third arrives as a cookie and yields to
 // any bearer presented beside it.
 //
+// A credential's own end — a machine token's expiry, a session's absolute and
+// idle deadlines, an assistant grant's — was stamped by whichever node minted
+// it, so each arm judges it on the fleet's time at the earliest and hands it on
+// as a [fleettime.Deadline] with that clock ([Lifetime]): no node whose clock
+// runs ahead ends one early (ADR-0203).
+//
 // # And one derived credential that never crosses a socket
 //
 // The Dashboard Assistant's grant (assist.go, ADR-0050) is a bearer too, told

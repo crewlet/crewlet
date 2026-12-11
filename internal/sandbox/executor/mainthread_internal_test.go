@@ -988,7 +988,7 @@ func TestATakesPiecePastTheBaseWaitsForTheLargeSlot(t *testing.T) {
 // Mutation: hold the plan at the base (`>=` for `>`), plan no hold in a
 // transcript's lines, or drop it with the lines, and a case goes red.
 func TestThePlanPastTheBaseHoldsTheSlotToTheTakesEnd(t *testing.T) {
-	s := newScrubber([]string{ltServer})
+	s := newScrubber([]string{ltServer}).cuttingDefinitions(true)
 	line := ltRecord("2.1.310", "", ltEcho, ltRenamed) + "\n"
 	measured := spooledPlan(t)
 	if _, err := measureLines(strings.NewReader(line), s, measured); err != nil {

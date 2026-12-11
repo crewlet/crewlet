@@ -18,14 +18,15 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/holderask"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httprelay"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // A read of a seat's browser from a viewer's node: the one judge of the run's
@@ -69,10 +70,10 @@ type standIn struct {
 func serveHolder(t *testing.T, broker *memory.Broker, owner string, answer func(viewRequest) *viewReply) *standIn {
 	t.Helper()
 	s := &standIn{answer: answer}
-	guard := signedask.NewGuard()
-	unsub, err := startedClient(t, broker).Serve(t.Context(), viewSubject(config.IncarnationNode(owner)),
+	guard := suiteWires().views.Guard(signedasktest.Uncounted)
+	unsub, err := startedClient(t, broker).Serve(t.Context(), viewSubject(incarnation.Node(owner)),
 		queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
-			admitted := suiteWires().views.Admit(ctx, raw, guard, time.Now())
+			admitted := suiteWires().views.Admit(raw, guard, time.Now())
 			if admitted.Disposition != signedask.Admitted {
 				return nil, errors.New(admitted.Why)
 			}
@@ -654,7 +655,7 @@ type replies struct {
 }
 
 func (r *replies) AskEach(ctx context.Context, subject string, request []byte, each func([]byte) bool) error {
-	asked := suiteWires().views.Admit(ctx, request, signedask.NewGuard(), time.Now())
+	asked := suiteWires().views.Admit(request, suiteWires().views.Guard(signedasktest.Uncounted), time.Now())
 	return r.Queue.AskEach(ctx, subject, request, func(reply []byte) bool {
 		if rep, why, err := suiteWires().views.OpenReply(reply, asked.Request.ID); err == nil && why == "" {
 			r.mu.Lock()
@@ -677,7 +678,7 @@ func TestTheQueryTakesNoLeaseAndNoFrame(t *testing.T) {
 		broker := memory.NewBroker()
 		h := newHub(t, job, NewLimits(nil))
 		stop, err := ServeViews(t.Context(), ViewServerOptions{Node: "node-b", Owner: viewOwner,
-			Broker: startedClient(t, broker), Wires: suiteWires(),
+			Held: signedasktest.Uncounted, Broker: startedClient(t, broker), Wires: suiteWires(),
 			Openings: &openingsOf{verdict: httprelay.Serve, hub: h}, Answers: queue.NewAnswerBudget(nil)})
 		if err != nil {
 			t.Fatal(err)

@@ -8,8 +8,8 @@ sandbox](#code-sandbox-where-every-executor-runs)).
 Each integration usually has:
 
 1. **Something only you can create**: an Atlassian site, Slack workspace, GitLab group. Crewlet never creates top-level tenancy.
-2. **Per-agent identities inside it**: service accounts, bot apps, tokens. A provisioning CLI creates them idempotently for Mattermost, Slack and GitLab; for Atlassian and GitHub you create them by hand, because neither issues a credential on a provisioner's behalf. Those two still have a harness that reports which account each seat's credential turned out to be, and registers the webhooks.
-3. **A webhook back to the engine**, so external activity wakes the right agent: self-registered where the API allows, manual otherwise. Mattermost has no usable inbound webhook, so the engine dials out and needs no reachable address.
+2. **Per-agent identities inside it**: service accounts, bot apps, tokens. The engine creates them idempotently for Slack and GitLab; for Atlassian and GitHub you create them by hand, because neither issues a credential on a provisioner's behalf. Those two still have a harness that reports which account each seat's credential turned out to be, and registers the webhooks.
+3. **A webhook back to the engine**, so external activity wakes the right agent: self-registered where the API allows, manual otherwise.
 
 ---
 
@@ -31,7 +31,7 @@ The harness's binary must be installed on the engine host; the container image s
 
 Configure several named entries and pick per role (`role.llm`), plus a cheap auxiliary model per role (`role.llm_auxiliary`) for reflection and summarisation; each call pays a harness launch under a fixed deadline ([why](../concepts/llm-backends.md#auxiliary-work-and-latency)). `role.llm` also accepts a **list** composing a plan and a key: `llm: [plan, key]` runs on the flat-rate plan and falls through to the metered key while the plan's window is spent. See [Quickstart § LLM options](quickstart.md#llm-options).
 
-**Which to pick.** A key suits a fleet that must be fast and always available: billed per token, throttled far less than a plan. A plan suits developing, evaluating or a small company you run yourself, at predictable cost; check its terms, generally written for interactive use by the subscriber. Same harness, so it is one `auth.mode`, changeable any time. A plan can also back the [code sandbox](../concepts/code-sandbox.md): a box in either cell is seeded with the entry's login, or handed a headless token.
+**Which to pick.** A key suits a fleet that must be fast and always available: billed per token, throttled far less than a plan. A plan suits developing or evaluating on your own, at predictable cost, within the vendor's own rules on how its sign-in may be used ([Check the vendor's terms](../concepts/llm-backends.md#check-the-vendors-terms)). Same harness, so it is one `auth.mode`, changeable any time. A plan can also back the [code sandbox](../concepts/code-sandbox.md): a box in either cell is seeded with the entry's login, or handed a headless token.
 
 **The harness runs the turn itself.** Every seat's executor is its harness's own agentic loop (real shell, editor, checkout), with the seat's tools reaching it over an MCP bridge, as a detached run that outlives the turn. It needs a harness with a runner (`claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`) in the seat's chain, a `providers.sandbox` catalogue to place the run in, and a bridge its box can dial: a `direct` box dials the node's own loopback listener wherever the node binds `api.port`; a `container` box, or a `direct` one on a node started with `api.port: 0`, needs `CREWLET_MCP_BRIDGE_URL`, the fleet's address. `crewlet llm doctor` checks all three. Every other phase (reviewer, delegated workers, side passes) runs the same harness on this host, shell and editor denied, calling the seat's tools over MCP. See [LLM Backends § Where the harness runs](../concepts/llm-backends.md#where-the-harness-runs).
 
@@ -170,37 +170,34 @@ yet](../concepts/gitlet.md#what-it-does-not-do-yet) before choosing it as an eng
 
 ## Chat
 
-Chat is the human↔agent surface (DMs, channels, escalations) and where the DACI [decision framework](../concepts/decision-framework.md) plays out. **Three backends ship, one of them the engine itself.** The choice is one exclusive field; see [Chatlet](../concepts/chatlet.md) for why two live chat homes is not offered:
+Chat is the human↔agent surface (DMs, channels, escalations) and where the DACI [decision framework](../concepts/decision-framework.md) plays out. **Two backends ship, one of them the engine itself.** The choice is one exclusive field; see [Chatlet](../concepts/chatlet.md) for why two live chat homes is not offered:
 
 ```yaml
 chat:
   backend: chatlet   # the default — the engine is the chat system
-# backend: vendor    # Slack or Mattermost
+# backend: vendor    # Slack
 # backend: none      # no chat at all
 ```
 
-| | Chatlet | Mattermost | Slack |
-|---|---|---|---|
-| Hosting | none — it is the engine | self-hosted, open source | SaaS |
-| Credentials per agent | none | 1 (bot token) | 2 (bot token + signing secret) |
-| Manual steps per agent | none | none | one OAuth **Allow** click |
-| Engine must be publicly reachable | no | no — the engine dials out | yes — the Events API POSTs to it |
-| Where people read it | the Crewlet dashboard | the Mattermost app | the Slack app |
-| Notified while away | **no** — unread counts and a mention feed only | yes, by Mattermost | yes, by Slack |
-| File attachments | no — links only | yes | yes |
-| Search | keyword, over the engine's own index | the vendor's | the vendor's |
-| Working status | free text, per turn phase | fixed *"is typing…"* (`always` by default; `addressed` is cheaper) | free text, per turn phase |
+| | Chatlet | Slack |
+|---|---|---|
+| Hosting | none — it is the engine | SaaS |
+| Credentials per agent | none | 2 (bot token + signing secret) |
+| Manual steps per agent | none | one OAuth **Allow** click |
+| Engine must be publicly reachable | no | yes — the Events API POSTs to it |
+| Where people read it | the Crewlet dashboard | the Slack app |
+| Notified while away | **no** — unread counts and a mention feed only | yes, by Slack |
+| File attachments | no — links only | yes |
+| Search | keyword, over the engine's own index | Slack's |
+| Working status | free text, per turn phase | free text, per turn phase |
 
 **Chatlet is the default, right for a company that will not connect a workspace** (where the data would sit, per-seat cost, or a handful of people and a dozen agents for whom a chat product priced for humans is the wrong shape). Nothing to stand up, provision or credential: channels, threads, DMs, mentions, reactions and search are in the dashboard once the engine runs. Give a unit a `channel` and the engine opens that room with the unit's seats in it.
 
-**Know this first:** the engine never sends anything as itself, so nobody is emailed, pushed or paged; a person learns they were mentioned when they next open the dashboard. If that is unacceptable, choose a vendor, for this row alone.
+**Know this first:** the engine never sends anything as itself, so nobody is emailed, pushed or paged; a person learns they were mentioned when they next open the dashboard. If that is unacceptable, choose Slack, for this row alone.
 
-**Mattermost is the quickest vendor to try.** It ships in this repo's `docker-compose.yml`, provisioning is one non-interactive command, and nothing has to reach the engine, so a laptop can go from nothing to an agent answering in a channel with no account or tunnel ([First run, end to
-end](../integrations/mattermost.md#first-run-end-to-end)).
+**Slack is where most companies already are.** If yours is, choose it regardless: agents appear where conversations happen, under your workspace admin, SSO, retention and compliance setup, with nothing new to host.
 
-**Slack is where most companies already are.** If yours is, choose it regardless: agents appear where conversations happen, under your workspace admin, SSO, retention and compliance setup, with nothing new to host. It also renders the per-phase working indicator as real text, which Mattermost has no API for.
-
-Mattermost and Slack at once is supported: each seat carries whichever identities it needs (a company migrating between them), which is why the field's value is `vendor`. Chatlet beside either is **not** supported and is refused at validation: a reply in one place would answer a thread the agents read half of, and no rule could say which conversation was real.
+Chatlet beside Slack is **not** supported and is refused at validation: a reply in one place would answer a thread the agents read half of, and no rule could say which conversation was real.
 
 ### Option A: the engine's own chat (no setup)
 
@@ -220,19 +217,7 @@ The founder's policy (how long messages are kept, whether new channels are priva
 [Retention](../guides/retention.md) first. How much of a thread a woken seat is shown is not in it: the engine decides that once for every chat surface (see
 [the thread a turn was woken in](../concepts/agent-runtime.md#the-thread-a-turn-was-woken-in)).
 
-### Option B: Mattermost (self-hosted)
-
-1. **Run the Mattermost server yourself** (official Docker image; it needs its own PostgreSQL) and **create the team** agents will live in. Crewlet never creates top-level tenancy.
-2. **Give the integration a system-admin token**, once, under
-   `integrations.mattermost.provisioning.admin_token`, and declare the Mattermost MCP tool server in `mcp_servers`.
-3. **Turn each agent on** in the Mattermost integration's
-   [Agents tab](../integrations/mattermost.md#each-agents-access-roles-and-channels),
-   with its roles and channels. The engine creates one bot account per agent, adds it to the team and its channels, and seals its access token under the name it derives for the seat.
-
-Nothing needs to reach the engine from outside: it opens outbound websockets per seat rather than receiving webhooks, so no tunnel or public URL.
-Details: [Mattermost integration](../integrations/mattermost.md).
-
-### Option C: Slack
+### Option B: Slack
 
 There is no self-hosted variant:
 
@@ -295,6 +280,6 @@ crewlet run -config examples/nimbus.config.yaml \
             -company examples/nimbus.company.yaml
 ```
 
-**Every vendor row is additive; each page shows the blocks to add to a copy of the example.** A code host ([GitLab](../integrations/gitlab.md) or [GitHub](../integrations/github.md)) runs beside Gitlet. Chat, the tracker and the wiki are each one axis, so a vendor there *replaces* the engine's own in the same edit: [Mattermost](../integrations/mattermost.md#first-run-end-to-end) or [Slack](../integrations/slack.md) means `chat.backend: vendor` (Chatlet beside a vendor chat is refused); [Jira](../integrations/jira.md) / [Confluence](../integrations/confluence.md) mean `tracker.backend: jira` / `knowledge.backend: confluence`.
+**Every vendor row is additive; each page shows the blocks to add to a copy of the example.** A code host ([GitLab](../integrations/gitlab.md) or [GitHub](../integrations/github.md)) runs beside Gitlet. Chat, the tracker and the wiki are each one axis, so a vendor there *replaces* the engine's own in the same edit: [Slack](../integrations/slack.md) means `chat.backend: vendor` (Chatlet beside a vendor chat is refused); [Jira](../integrations/jira.md) / [Confluence](../integrations/confluence.md) mean `tracker.backend: jira` / `knowledge.backend: confluence`.
 
 Each example block carries its rationale in comments, including the choices it did *not* make and what adding them takes. Add the other rows one at a time from the integration pages; nothing in the example has to be undone first.

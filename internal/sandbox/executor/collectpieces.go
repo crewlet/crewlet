@@ -39,7 +39,9 @@ func collectionWeight(sizes int64) int64 {
 type piece struct {
 	path, what string
 	body       io.ReadCloser
-	size       int64
+	// size is the file's size at the open, from the offset the open began
+	// at: zero but for an event stream resumed ([openStream]).
+	size, from int64
 	refusal    string
 	// kind and reason say what the piece is, and why it was refused where
 	// it was ([sandbox.Withholding]); withheld is its collection's list of
@@ -193,17 +195,30 @@ func openWhole(ctx context.Context, box sandbox.Sandbox, path, what string) (*pi
 }
 
 // openStream opens an event stream, decoded a line at a time and never read
-// whole: as it stood when opened, its size from that open.
-func openStream(ctx context.Context, box sandbox.Sandbox, path string) (*piece, error) {
+// whole: as it stood when opened, its size from that open. From a checkpoint
+// it opens where the checkpoint can go on ([checkpoint.start]), and keeps it
+// only where the open is of the file it read, not cut or written over, and
+// holding what it read ([checkpoint.fits]); else it opens from the first byte.
+func openStream(ctx context.Context, box sandbox.Sandbox, path string, cp *checkpoint) (*piece, *checkpoint, error) {
 	const what, kind = "the event stream", sandbox.WithheldEventStream
-	body, size, err := box.OpenRange(ctx, path, 0, math.MaxInt64)
+	var from int64
+	if cp != nil {
+		from = cp.start()
+	}
+	body, size, err := box.OpenRange(ctx, path, from, math.MaxInt64)
 	if refusal := notRegularPiece(err, path, what); refusal != "" {
-		return &piece{path: path, what: what, refusal: refusal, kind: kind, reason: sandbox.WithheldNotRegular}, nil
+		return &piece{path: path, what: what, refusal: refusal, kind: kind, reason: sandbox.WithheldNotRegular},
+			nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("executor: opening the event stream: %w", err)
+		return nil, nil, fmt.Errorf("executor: opening the event stream: %w", err)
 	}
-	return &piece{path: path, what: what, body: body, size: size, kind: kind}, nil
+	if cp != nil && !cp.fits(body, size) {
+		_ = body.Close()
+		p, _, err := openStream(ctx, box, path, nil)
+		return p, nil, err
+	}
+	return &piece{path: path, what: what, body: body, size: size, from: from, kind: kind}, cp, nil
 }
 
 // collectionPieces is every piece one collection reads, opened before its
@@ -220,6 +235,10 @@ type collectionPieces struct {
 	// withheld is every piece the collection gave up, in order
 	// ([sandbox.Result.Withheld]).
 	withheld []sandbox.Withholding
+	// resumed is the checkpoint the event stream's open goes on from, and
+	// handed whether one was handed to the collection at all.
+	resumed *checkpoint
+	handed  bool
 }
 
 // all is every piece, absent ones nil.
@@ -255,22 +274,22 @@ func (c *collectionPieces) weight() int64 {
 // keep+1 of its start held raw while it is no longer, or, for a stream short
 // enough to be redacted whole, [collectHeldMultiple] times it.
 func stderrHeld(size int64, keep int) int64 {
-	return min(collectHeldMultiple*size, streamHeldBytes+3*int64(keep)+2)
+	return min(collectHeldMultiple*size, streamHeldBytes()+3*int64(keep)+2)
 }
 
 // openCollection opens every piece a collection of the run in box reads, in
 // the order it reads them; on an error, those already open are closed.
 func (r *Runner) openCollection(ctx context.Context, box sandbox.Sandbox, paths Paths,
-	out Output) (_ *collectionPieces, err error) {
+	out Output, cp *checkpoint) (_ *collectionPieces, err error) {
 
-	c := &collectionPieces{keep: r.failureBound}
+	c := &collectionPieces{keep: r.failureBound, handed: cp != nil}
 	defer func() {
 		if err != nil {
 			c.close()
 		}
 	}()
 	if out.Events {
-		if c.stream, err = openStream(ctx, box, out.Stdout); err != nil {
+		if c.stream, c.resumed, err = openStream(ctx, box, out.Stdout, cp); err != nil {
 			return nil, err
 		}
 		if out.keepsLast() {

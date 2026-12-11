@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -52,6 +53,7 @@ type Tokens struct {
 	directory TokenDirectory
 	chart     session.Chart
 	now       func() time.Time
+	fleet     fleettime.Clock
 }
 
 // TokensDeps is what the arm is built from.
@@ -64,8 +66,14 @@ type TokensDeps struct {
 	// UNKNOWN, never the seatless arm.
 	Chart session.Chart
 
-	// Now is the clock. Nil takes UTC wall time.
+	// Now is the clock a proof is stamped on. Nil takes UTC wall time.
 	Now func() time.Time
+
+	// Fleet is the fleet's time a token's expiry is judged on, at its
+	// earliest, so a node whose clock runs ahead never refuses one early
+	// (ADR-0203), held to [iam.WindowClockErr]. REQUIRED: the engine's
+	// FleetTime().
+	Fleet fleettime.Clock
 }
 
 // NewTokens builds the arm, or says which half is missing.
@@ -78,8 +86,12 @@ func NewTokens(deps TokensDeps) (*Tokens, error) {
 	case deps.Chart == nil:
 		return nil, errors.New("auth: the token arm needs a chart seam; a nil " +
 			"one would resolve every bound owner as seatless")
+	case deps.Fleet.IsZero():
+		return nil, errors.New("auth: the token arm needs TokensDeps.Fleet, the " +
+			"fleet's time a token's expiry is judged on; pass the engine's FleetTime()")
 	}
-	t := &Tokens{directory: deps.Directory, chart: deps.Chart, now: deps.Now}
+	t := &Tokens{directory: deps.Directory, chart: deps.Chart, now: deps.Now,
+		fleet: deps.Fleet.WithinAtMost(iam.WindowClockErr)}
 	if t.now == nil {
 		t.now = func() time.Time { return time.Now().UTC() }
 	}
@@ -136,7 +148,7 @@ func (g *Guard) token(r *http.Request, presented credential.Token) (*http.Reques
 			"credential", presented.ID, "error", err)
 		return r.WithContext(iam.WithUnresolved(ctx, errTokenUnavailable)), nil
 	}
-	check := credential.CheckToken(presented, row, now, statelog.StallGrace)
+	check := credential.CheckToken(presented, row, g.machine.fleet, statelog.StallGrace)
 	switch check.Answer {
 	case credential.TokenValid:
 	case credential.TokenUnknown:
@@ -154,7 +166,7 @@ func (g *Guard) token(r *http.Request, presented credential.Token) (*http.Reques
 	}
 
 	// A MACHINE TOKEN ENDS ON ITS OWN AT ITS EXPIRY — see [Lifetime].
-	ctx = withLifetime(ctx, row.ExpiresAt)
+	ctx = withLifetime(ctx, row.ExpiresAt, g.machine.fleet)
 	p, refusal, unresolved := g.machinePrincipal(ctx, presented.ID, row, now)
 	if unresolved != nil {
 		return r.WithContext(iam.WithUnresolved(ctx, unresolved)), nil

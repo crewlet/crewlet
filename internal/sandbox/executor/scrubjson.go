@@ -107,10 +107,17 @@ func (t *textScrub) Write(p []byte) (int, error) {
 	return n, redactionRefusal(err, t.out.err)
 }
 
+// textClosed, where an in-package test sets it, is told of each text's
+// close: the one call that decides what its redaction still holds.
+var textClosed func()
+
 // Close writes the rest of the text. An error of the redaction's own is
 // [errRedaction], wrapping what it answered; one its writer gave is that
 // error, as it came ([textOut]).
 func (t *textScrub) Close() error {
+	if textClosed != nil {
+		textClosed()
+	}
 	if err := t.values.Close(); err != nil {
 		return redactionRefusal(err, t.out.err)
 	}
@@ -440,9 +447,6 @@ type jsonRewrite struct {
 	// payload measures a string value its scrub classed a payload, where
 	// the scrub finds media ([scrubber.media]).
 	payload payloadSpan
-	// held is the room a string value is held in while it is read for a
-	// payload ([payloadHeldBytes]).
-	held []byte
 	// containers is how many containers the text has opened so far, which
 	// names the list a cut applies to.
 	containers int
@@ -854,7 +858,7 @@ func (j *jsonRewrite) text(key *keyReading, capMax int) error {
 	}
 	var t stringScrub
 	if key == nil && j.scrub.media != nil {
-		t = j.scrub.payloadText(&j.str, &j.payload, &j.held)
+		t = j.scrub.payloadText(&j.str, &j.payload, &j.scrub.media.room)
 	} else {
 		t = j.scrub.text(&j.str)
 	}
@@ -1082,8 +1086,11 @@ func (d *definitionsReading) valueEnds(j *jsonRewrite, parent *rewriteFrame, k j
 // ([tarPlan.addCut]), and how many bytes the cut takes from the line; none
 // where the line holds no marker (the rewrite renamed nothing in it), its
 // attachment is no loaded-tools record or holds no list, or no definition in
-// it is broken.
+// it is broken; none where d is nil.
 func (d *definitionsReading) decide(marked bool) (list *listRead, taken int64, ok bool) {
+	if d == nil {
+		return nil, 0, false
+	}
 	l := &d.chosen.list
 	if !marked || !d.chosen.loaded || !l.whole || l.broken == 0 {
 		return nil, 0, false

@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // The in-process test doubles live in the package, not a _test.go file: the
@@ -859,6 +860,12 @@ type FakeRunner struct {
 	// launch.
 	Fresh bool
 
+	// Refuses is what [FakeRunner.RefusesResume] answers, and RefusedSaid what
+	// [FakeRunner.FellBackRefused] reads off any box: the harness this fake
+	// stands in for refuses a session at its script. Set them before the
+	// first launch.
+	Refuses, RefusedSaid bool
+
 	// Exports is what [FakeRunner.ExportsTelemetry] answers: the harness this
 	// fake stands in for exports its run's OTLP to the engine's receiver.
 	// Set it before the first launch.
@@ -914,6 +921,9 @@ type FakeRunner struct {
 	// LiveGate, when set, is waited on by every read of a live reading
 	// before it answers — a box that takes a while to read.
 	LiveGate chan struct{}
+	// LiveHeld is what every live reading says it holds ([LiveReading.Held]),
+	// asked after each read: a suite sets it before the read it charges.
+	LiveHeld atomic.Int64
 
 	// Uncounted makes [FakeRunner.Count] answer no count: the harness this fake
 	// stands in for shows its requests only once it exits. Set it before the
@@ -1021,11 +1031,12 @@ type FakeRunner struct {
 
 	// The job's live account: what it has said, under which origin and
 	// from which source. See [FakeRunner.Say].
-	account string
-	origin  string
-	source  OutputSource
-	reads   int
-	waiting int
+	account  string
+	origin   string
+	source   OutputSource
+	reads    int
+	advances int
+	waiting  int
 	// behind is how far every live reading says it has to go. See
 	// [FakeRunner.Behind].
 	behind int64
@@ -1322,7 +1333,7 @@ func (r *FakeRunner) Collect(ctx context.Context, box Sandbox, handle RunHandle,
 // (another owner on the same build) continues where an earlier one stopped.
 // [FakeRunner.Rewrite] is the other case: a build whose parser or redaction
 // derives different text under the same origin.
-func (r *FakeRunner) Follow(handle RunHandle) LiveReading {
+func (r *FakeRunner) Follow(RunHandle, *redact.StageBuffers) LiveReading {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return &fakeReading{runner: r}
@@ -1407,6 +1418,52 @@ func (r *FakeRunner) Waiting() int {
 	return r.waiting
 }
 
+// Advances is how many times a live reading advanced for its collection.
+func (r *FakeRunner) Advances() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.advances
+}
+
+// Advance implements [LiveReading]: held at [FakeRunner.LiveGate] as a read
+// is, counted, and answering what a read would fail with.
+func (f *fakeReading) Advance(ctx context.Context, _ Sandbox) error {
+	if err := f.gate(ctx); err != nil {
+		return err
+	}
+	r := f.runner
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.waiting--
+	r.advances++
+	return r.LiveErr
+}
+
+// Held implements [LiveReading]: [FakeRunner.LiveHeld] as it stands.
+func (f *fakeReading) Held() int64 { return f.runner.LiveHeld.Load() }
+
+// gate holds a read at [FakeRunner.LiveGate] until it opens or ctx ends,
+// counted as waiting meanwhile, and past it, until the caller counts it done.
+func (f *fakeReading) gate(ctx context.Context) error {
+	r := f.runner
+	r.mu.Lock()
+	gate := r.LiveGate
+	r.waiting++
+	r.mu.Unlock()
+	if gate == nil {
+		return nil
+	}
+	select {
+	case <-gate:
+		return nil
+	case <-ctx.Done():
+		r.mu.Lock()
+		r.waiting--
+		r.mu.Unlock()
+		return ctx.Err()
+	}
+}
+
 // fakeReading is one live reading of a [FakeRunner]'s account.
 type fakeReading struct {
 	runner *FakeRunner
@@ -1415,21 +1472,10 @@ type fakeReading struct {
 }
 
 func (f *fakeReading) Read(ctx context.Context, _ Sandbox) (LiveRead, error) {
-	r := f.runner
-	r.mu.Lock()
-	gate := r.LiveGate
-	r.waiting++
-	r.mu.Unlock()
-	if gate != nil {
-		select {
-		case <-gate:
-		case <-ctx.Done():
-			r.mu.Lock()
-			r.waiting--
-			r.mu.Unlock()
-			return LiveRead{}, ctx.Err()
-		}
+	if err := f.gate(ctx); err != nil {
+		return LiveRead{}, err
 	}
+	r := f.runner
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.waiting--
@@ -1545,6 +1591,11 @@ type FakeSession struct {
 	// ResumeRead is what the take says of the archive's release
 	// ([TakenSession.ResumeRead]).
 	ResumeRead bool
+
+	// Fallback and FellBackTo are what the take says came of a whole archive
+	// its scrub refused ([TakenSession.Fallback]): "" for none.
+	Fallback   CarryFallback
+	FellBackTo SessionArchive
 
 	// Taking, where set, runs with the take's context as a take reads the
 	// box, after the capture placed the session from the run's log and before
@@ -1690,6 +1741,7 @@ func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionT
 			}
 			return session.Plain
 		}),
+		Fallback: func() (CarryFallback, SessionArchive) { return session.Fallback, session.FellBackTo },
 		Keep: func(ctx context.Context) error {
 			if session.Keeping != nil {
 				session.Keeping(ctx)
@@ -2099,6 +2151,22 @@ func (r *FakeRunner) StartsFresh() bool {
 	defer r.mu.Unlock()
 	return r.Fresh
 }
+
+// RefusesResume implements [ResumeRefuser].
+func (r *FakeRunner) RefusesResume() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.Refuses
+}
+
+// FellBackRefused implements [ResumeRefuser].
+func (r *FakeRunner) FellBackRefused(context.Context, Sandbox) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.RefusedSaid, nil
+}
+
+var _ ResumeRefuser = (*FakeRunner)(nil)
 
 // ExportsTelemetry answers [FakeRunner.Exports].
 func (r *FakeRunner) ExportsTelemetry() bool {

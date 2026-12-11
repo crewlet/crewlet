@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
@@ -1490,7 +1491,7 @@ func TestADeliveryAsTheSeatsControlTopicIsAttachedWaitsForItsRecovery(t *testing
 	t.Parallel()
 	live := t.Context()
 	c, seat := executorCompany(t)
-	bridge := bridgeFor(t, mcpbridge.Options{
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	})
 	e, _ := launchRig(t, c, bridge)

@@ -231,6 +231,14 @@ export class Supervisor {
     this.server?.cut(job, text)
   }
 
+  // call is a call of what attaches, tool with args, on job's model
+  // connection: the server's result, kept from the model and told onTabs as
+  // a model's tab move is, or undefined with no such connection, an error, or
+  // none within the server's action bound (serve.mjs).
+  call(job, tool, args) {
+    return this.server?.call(job, tool, args) ?? Promise.resolve(undefined)
+  }
+
   // launchBrowser launches Chromium on the profile, as launch.json says, once
   // no stale Chromium holds it, and answers it with its pid and version: never
   // one that ended before its launch was read, nor, under a required sandbox,

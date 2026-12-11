@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -70,7 +70,7 @@ func LineageOf(p iam.Principal) (string, error) {
 // CONSUMER-DEFINED and one method wide. The engine answers it
 // (engine.Engine.SessionStanding); an ERROR is the unknown arm, always.
 type SessionStandings interface {
-	SessionStanding(ctx context.Context, lineage string, now time.Time) (owner string, live bool, err error)
+	SessionStanding(ctx context.Context, lineage string, fleet fleettime.Clock) (owner string, live bool, err error)
 }
 
 // Lineages re-composes, from the identity rows alone, the principal a
@@ -138,8 +138,9 @@ func (l *Lineages) session(ctx context.Context, name string, need session.Need) 
 		// session's name stands for anybody here.
 		return iam.Principal{}, iam.Anonymous
 	}
-	now := s.now()
-	owner, live, err := l.standing.SessionStanding(ctx, raw, now)
+	// JUDGED ON THE FLEET'S TIME, as the cookie is: another node stamped
+	// the row's absolute expiry as a fleettime.Deadline (ADR-0203).
+	owner, live, err := l.standing.SessionStanding(ctx, raw, s.signer.Clock())
 	switch {
 	case err != nil:
 		log.Log(ctx, UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
@@ -203,7 +204,7 @@ func (l *Lineages) machineToken(ctx context.Context, name string) (iam.Principal
 			"error", err)
 		return iam.Principal{}, iam.Unknown
 	}
-	check := credential.CheckHeld(row, now, statelog.StallGrace)
+	check := credential.CheckHeld(row, t.fleet, statelog.StallGrace)
 	switch check.Answer {
 	case credential.TokenValid:
 	case credential.TokenUnknown:

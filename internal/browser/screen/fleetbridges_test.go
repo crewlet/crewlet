@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -27,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -74,7 +76,7 @@ func startedQueue(t *testing.T, broker *memory.Broker) *memory.Queue {
 func joinNode(t *testing.T, broker *memory.Broker, leases *coordmemory.Backend, wires *screen.Wires, node,
 	address string, server *httptest.Server) *fleetNode {
 	t.Helper()
-	bridge, err := mcpbridge.New(mcpbridge.Options{Material: runtoken.OneKey("k", "fleet-key"), BaseURL: address})
+	bridge, err := mcpbridge.New(mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "fleet-key"), BaseURL: address})
 	if err != nil {
 		t.Fatalf("mcpbridge.New: %v", err)
 	}
@@ -84,6 +86,7 @@ func joinNode(t *testing.T, broker *memory.Broker, leases *coordmemory.Backend, 
 	server.Config.Handler = mux
 	n := &fleetNode{bridge: bridge, server: server, node: node, owner: node + ":" + uuid.NewString()}
 	leave, err := bridge.Join(t.Context(), mcpbridge.FleetOptions{Fabric: startedQueue(t, broker), Leases: leases,
+		Held: signedasktest.Uncounted,
 		Node: node, Owner: n.owner, Keyring: recordseal.OneKey("k", "fleet keyring"), HolderWait: fleetWithin,
 		Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {
@@ -91,6 +94,7 @@ func joinNode(t *testing.T, broker *memory.Broker, leases *coordmemory.Backend, 
 	}
 	t.Cleanup(func() { _ = leave(context.WithoutCancel(t.Context())) })
 	stop, err := screen.ServeViews(t.Context(), screen.ViewServerOptions{Node: node, Owner: n.owner,
+		Held:   signedasktest.Uncounted,
 		Broker: startedQueue(t, broker), Wires: wires, Openings: bridgeOpenings{bridge: bridge},
 		Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {

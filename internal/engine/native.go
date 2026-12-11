@@ -1092,16 +1092,30 @@ func (e *Engine) swapNativeParsers(ctx context.Context, c *Company) {
 // Stamped with the ACTIVATION and best effort, as [Engine.applyChart]; the
 // store refuses a zero ([doclet.ErrNoActivation]) and writes nothing when the
 // row already matches ([doclet.Store.EnsureContainer]).
-func (e *Engine) applyContainers(ctx context.Context, c *Company) {
+func (e *Engine) applyContainers(ctx context.Context, c *Company, run *followRun) {
 	store := e.PagesStore()
 	if store == nil || c == nil || c.ActivatedAt.IsZero() {
 		return
 	}
+	applyCompanyContainers(ctx, store, run, c)
+}
+
+// applyCompanyContainers is [Engine.applyContainers] over its one write, which
+// notes a refusal for now in run ([pendingContainers]), so what it does with a
+// refusal is tested without a store.
+func applyCompanyContainers(ctx context.Context, writer containerWriter, run *followRun,
+	c *Company) {
+
+	store := pendingContainers{store: writer, run: run}
 	var wrote []string
 	for _, want := range chartContainers(c) {
 		_, changed, err := store.EnsureContainer(ctx, c.ActivatedAt,
 			want.Key, want.Name, want.Purpose)
-		if err != nil {
+		switch {
+		case refusedForNow(err):
+			// The step is pending, and says so once ([pendingStep]).
+			continue
+		case err != nil:
 			// EVERY CONTAINER IS ATTEMPTED: one key's refusal must not leave the
 			// rest unlistable.
 			log.ErrorContext(ctx, "knowledge_container_not_applied",
@@ -1120,6 +1134,30 @@ func (e *Engine) applyContainers(ctx context.Context, c *Company) {
 	if len(wrote) > 0 {
 		log.InfoContext(ctx, "knowledge_containers_applied", "containers", wrote)
 	}
+}
+
+// containerWriter is the knowledge store's one write [applyCompanyContainers]
+// makes, declared by its consumer.
+type containerWriter interface {
+	EnsureContainer(ctx context.Context, activatedAt time.Time, key, name, purpose string) (
+		doclet.Container, bool, error)
+}
+
+// pendingContainers notes a container write's refusal for now in the step's
+// run ([followRun.note]). The store mints a fresh operation per call, safe on
+// the step's next run since a refusal for now appended nothing and the
+// activation's stamp makes a second landing decide nothing
+// ([doclet.Store.EnsureContainer]).
+type pendingContainers struct {
+	store containerWriter
+	run   *followRun
+}
+
+func (r pendingContainers) EnsureContainer(ctx context.Context, activatedAt time.Time,
+	key, name, purpose string) (doclet.Container, bool, error) {
+
+	held, changed, err := r.store.EnsureContainer(ctx, activatedAt, key, name, purpose)
+	return held, changed, r.run.note(err)
 }
 
 // chartContainer is one container as the company declares it.
@@ -1177,17 +1215,28 @@ func chartContainers(c *Company) []chartContainer {
 //
 // Stamped with the ACTIVATION's instant ([worklet.Project.ChartEpoch]), never
 // this node's clock, so a node applying an older revision late cannot walk
-// newer names back. A failure is LOGGED, not raised: the rest of the apply
-// stands, and the next apply or boot retries.
-func (e *Engine) applyChart(ctx context.Context, c *Company) {
+// newer names back. A refusal for now keeps the step pending ([pendingStep]);
+// any other failure is LOGGED, not raised: the rest of the apply stands, and
+// the next apply or boot retries.
+func (e *Engine) applyChart(ctx context.Context, c *Company, run *followRun) {
 	writer := e.TrackerWriter()
 	if writer == nil || c == nil || c.Org == nil || c.ActivatedAt.IsZero() {
 		return
 	}
+	applyCompanyChart(ctx, writer, run, c)
+}
+
+// applyCompanyChart is [Engine.applyChart] over its two writes, which note a
+// refusal for now in run ([pendingChart]), so what it does with a refusal is
+// tested without a tracker.
+func applyCompanyChart(ctx context.Context, tracker chartWriter, run *followRun, c *Company) {
+	writer := pendingChart{writer: tracker, run: run}
 	// THE SEATS' ORDER FIRST, whatever the projects do: `sort=assignee` reads it
 	// from the tracker's rows ([worklet.Writer.ApplyRoster]).
 	ordered, err := writer.ApplyRoster(ctx, c.ActivatedAt, seatNames(c.Org))
 	switch {
+	case refusedForNow(err):
+		// The step is pending, and says so once ([pendingStep]).
 	case err != nil:
 		log.ErrorContext(ctx, "tracker_roster_not_applied", "error", err.Error(),
 			"detail", "work sorted by assignee keeps the order of the last chart "+
@@ -1200,7 +1249,10 @@ func (e *Engine) applyChart(ctx context.Context, c *Company) {
 		return
 	}
 	wrote, err := writer.ApplyChart(ctx, c.ActivatedAt, chart)
-	if err != nil {
+	switch {
+	case refusedForNow(err):
+		// The step is pending ([pendingStep]); what it wrote is still news.
+	case err != nil:
 		log.ErrorContext(ctx, "tracker_chart_not_applied",
 			"error", err.Error(), "wrote", wrote,
 			"detail", "a project the chart names may not exist yet, and work "+
@@ -1211,6 +1263,38 @@ func (e *Engine) applyChart(ctx context.Context, c *Company) {
 	if len(wrote) > 0 {
 		log.InfoContext(ctx, "tracker_chart_applied", "projects", wrote)
 	}
+}
+
+// chartWriter is the tracker's two writes [applyCompanyChart] makes, declared
+// by their consumer.
+type chartWriter interface {
+	ApplyRoster(ctx context.Context, activatedAt time.Time, names map[string]string) (bool, error)
+	ApplyChart(ctx context.Context, activatedAt time.Time, chart []worklet.ChartProject) (
+		[]string, error)
+}
+
+// pendingChart notes a refusal for now of the roster or of any project in the
+// step's run ([followRun.note]). Each write mints a fresh operation per call,
+// safe for [pendingContainers]' reason. The projects go again whole on the
+// next run: ApplyChart joins every project's failure, and one written already
+// decides nothing at the same activation ([worklet.Writer.ApplyChart]).
+type pendingChart struct {
+	writer chartWriter
+	run    *followRun
+}
+
+func (r pendingChart) ApplyRoster(ctx context.Context, activatedAt time.Time,
+	names map[string]string) (bool, error) {
+
+	ordered, err := r.writer.ApplyRoster(ctx, activatedAt, names)
+	return ordered, r.run.note(err)
+}
+
+func (r pendingChart) ApplyChart(ctx context.Context, activatedAt time.Time,
+	chart []worklet.ChartProject) ([]string, error) {
+
+	wrote, err := r.writer.ApplyChart(ctx, activatedAt, chart)
+	return wrote, r.run.note(err)
 }
 
 // seatNames is every seat the chart holds, by handle, with its display name:
@@ -1612,8 +1696,8 @@ var _ builtin.ChannelDirectory = liveChannels{}
 //
 // BOTH HALVES, since each alone admits a promise nobody can keep: a company
 // surface the seat has no bot on gives it no tools, and a bot on a surface the
-// company turned off has no transport. Mattermost is switched by `enabled`,
-// Slack is on by being declared ([Engine.startNotifications]'s rule).
+// company turned off has no transport. Slack is on by being declared
+// ([Engine.startNotifications]'s rule).
 //
 // THE ENGINE'S OWN CHAT NEEDS NO BOT: an agent seat of a Chatlet company posts
 // as itself ([decision.InformChat]) into a public unit room.
@@ -1627,10 +1711,6 @@ func (c liveChannels) ChatSurfaces(handle string) []decision.InformSurface {
 		return nil
 	}
 	var out []decision.InformSurface
-	if mm := company.Config.Integrations.Mattermost; mm != nil && mm.Enabled &&
-		seat.Mattermost.BotToken != "" {
-		out = append(out, decision.InformMattermost)
-	}
 	if company.Config.Integrations.Slack != nil && seat.Slack.BotToken != "" {
 		out = append(out, decision.InformSlack)
 	}

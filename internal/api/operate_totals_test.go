@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"regexp"
@@ -63,7 +64,7 @@ func totalsAnswer(t *testing.T, got operateCall) api.OperateUsageTotals {
 	if err := json.Unmarshal([]byte(got.body), &members); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	for _, name := range []string{"source", "epoch", "observed_at", "meters"} {
+	for _, name := range []string{"source", "epoch", "observed_at", "meters", "agents"} {
 		if _, ok := members[name]; !ok {
 			t.Errorf("the answer has no %q: %s", name, got.body)
 		}
@@ -102,7 +103,42 @@ func totalsAnswer(t *testing.T, got operateCall) api.OperateUsageTotals {
 			t.Errorf("meter %+v breaks its contract", m)
 		}
 	}
+	if len(out.Agents) > coord.MaxUsageAgents || out.AgentsElided < 0 {
+		t.Errorf("%d agents and %d left out, past the %d the contract allows", len(out.Agents),
+			out.AgentsElided, coord.MaxUsageAgents)
+	}
+	if !slices.IsSortedFunc(out.Agents, func(a, b api.OperateAgent) int {
+		if a.AgentID == b.AgentID {
+			t.Errorf("agent %q is listed twice", a.AgentID)
+		}
+		return compareNames(a.AgentID, b.AgentID)
+	}) {
+		t.Errorf("the agents are not sorted by id: %+v", out.Agents)
+	}
+	for _, a := range out.Agents {
+		if a.AgentID == "" || len(a.AgentID) > coord.MaxUsageAgentID || a.BusySeconds < 0 {
+			t.Errorf("agent %+v breaks its contract", a)
+		}
+	}
 	return out
+}
+
+// agentsOf is an answer's agents by id.
+func agentsOf(out api.OperateUsageTotals) map[string]int64 {
+	m := map[string]int64{}
+	for _, a := range out.Agents {
+		m[a.AgentID] = a.BusySeconds
+	}
+	return m
+}
+
+// agentsSum is the answer's agents' busy seconds summed.
+func agentsSum(out api.OperateUsageTotals) int64 {
+	var sum int64
+	for _, a := range out.Agents {
+		sum += a.BusySeconds
+	}
+	return sum
 }
 
 func compareNames(a, b string) int {
@@ -134,7 +170,7 @@ func TestTheUsageTotalsListEveryMeterAndCarryTheEstatesFigures(t *testing.T) {
 	totals := &stateTotals{}
 	w := totalsWorld(t, totals, coordmemory.NewFleet())
 	before := totalsAnswer(t, do(t, w.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
-	want := []string{api.MeterAgentRuns, api.MeterComputeSeconds, api.MeterLLMInputTokens,
+	want := []string{api.MeterAgentRuns, api.MeterBusySeconds, api.MeterComputeSeconds, api.MeterLLMInputTokens,
 		api.MeterLLMOutputTokens, api.MeterToolCalls, api.MeterBoxSeconds, api.MeterBoxCPUAboveDefault,
 		api.MeterBoxMemoryAboveDefault}
 	for _, name := range want {
@@ -142,15 +178,20 @@ func TestTheUsageTotalsListEveryMeterAndCarryTheEstatesFigures(t *testing.T) {
 			t.Errorf("%s before any use = %d, want 0", name, got)
 		}
 	}
-	if len(before.Meters) != len(want) {
-		t.Errorf("the answer lists %d meters, want %d: %+v", len(before.Meters), len(want), before.Meters)
+	if len(before.Meters) != len(want) || len(before.Agents) != 0 {
+		t.Errorf("the answer lists %d meters and %d agents, want %d and none: %+v", len(before.Meters),
+			len(before.Agents), len(want), before)
 	}
 
 	totals.totals.Meters = usage.Meters{AgentRuns: 7, BusyMS: 12_999, InputTokens: 40_000, OutputTokens: 900,
-		ToolCalls: 600}
+		ToolCalls: 600, Agents: map[string]int64{agentA: 30_999, agentB: 2_000}}
 	after := totalsAnswer(t, do(t, w.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	if got := agentsOf(after); len(got) != 2 || got[agentA] != 30 || got[agentB] != 2 {
+		t.Errorf("the agents are %+v, want %s at 30 and %s at 2, each rounded down", after.Agents, agentA, agentB)
+	}
 	for name, want := range map[string]int64{api.MeterAgentRuns: 7, api.MeterComputeSeconds: 12,
-		api.MeterLLMInputTokens: 40_000, api.MeterLLMOutputTokens: 900, api.MeterToolCalls: 600} {
+		api.MeterBusySeconds: 32, api.MeterLLMInputTokens: 40_000, api.MeterLLMOutputTokens: 900,
+		api.MeterToolCalls: 600} {
 		if got := totalOf(t, after, name); got != want {
 			t.Errorf("%s = %d, want %d", name, got, want)
 		}
@@ -340,5 +381,119 @@ func TestACopyHoldingARecordItCouldNotApplyNeverBeginsAnEpoch(t *testing.T) {
 		held.Epoch.Totals[api.MeterAgentRuns] != 110 {
 		t.Fatalf("a copy retaining a record answered %+v and left the mark at %+v, want the epoch and its "+
 			"mark unchanged", got, held.Epoch)
+	}
+}
+
+// Three agents, by their seats' derived ids.
+const (
+	agentA = "0f0a7c1e-1a2b-5c3d-8e4f-000000000001"
+	agentB = "0f0a7c1e-1a2b-5c3d-8e4f-000000000002"
+	agentC = "0f0a7c1e-1a2b-5c3d-8e4f-000000000003"
+)
+
+// NO AGENT'S BUSY SECONDS EVER FALL, WHICHEVER NODE ANSWERS, AND THE AGENTS SUM
+// TO busy_seconds: a copy behind answers each agent's largest answered total,
+// and an agent removed from the company, whose seconds a behind copy lacks,
+// keeps its total. Mutation: answer each copy's own agents, or sum busy_seconds
+// from the copy rather than from the agents answered.
+func TestNoAgentsBusySecondsFallAcrossNodesAndTheAgentsSumToTheCompanys(t *testing.T) {
+	t.Parallel()
+	fleet := coordmemory.NewFleet()
+	ahead := copyAt(100, usage.Meters{Agents: map[string]int64{agentA: 5_500, agentB: 3_999}})
+	behind := copyAt(90, usage.Meters{Agents: map[string]int64{agentA: 1_000}})
+	a, b := totalsWorld(t, ahead, fleet), totalsWorld(t, behind, fleet)
+
+	first := totalsAnswer(t, do(t, a.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	second := totalsAnswer(t, do(t, b.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	if got := agentsOf(second); second.Epoch != first.Epoch || got[agentA] != 5 || got[agentB] != 3 ||
+		totalOf(t, second, api.MeterBusySeconds) != 8 || agentsSum(second) != 8 {
+		t.Fatalf("a node whose copy is behind answered %+v after %+v, want agent a at 5, b at 3 and "+
+			"busy_seconds their sum, 8", second, first)
+	}
+	// B, REMOVED FROM THE COMPANY, works no more; A and a new C do. The copy
+	// answering first lacks B's days, as one that has not caught up does.
+	behind.totals = copyAt(95, usage.Meters{Agents: map[string]int64{agentA: 9_000, agentC: 2_100}}).totals
+	ahead.totals = copyAt(120, usage.Meters{Agents: map[string]int64{agentA: 9_200, agentB: 3_999,
+		agentC: 2_100}}).totals
+	third := totalsAnswer(t, do(t, b.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	fourth := totalsAnswer(t, do(t, a.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	for _, out := range []api.OperateUsageTotals{third, fourth} {
+		if got := agentsOf(out); out.Epoch != first.Epoch || got[agentA] != 9 || got[agentB] != 3 ||
+			got[agentC] != 2 || totalOf(t, out, api.MeterBusySeconds) != 14 || agentsSum(out) != 14 {
+			t.Fatalf("after copies moved the nodes answered %+v then %+v, want a 9, b 3 kept, c 2 and "+
+				"busy_seconds 14 from both", third, fourth)
+		}
+	}
+}
+
+// AN AGENT A CAUGHT-UP COPY HOLDS LESS OF PROVES THE TOTALS WENT BACK, as a
+// meter does. Mutation: compare the meters alone.
+func TestACaughtUpCopyHoldingLessOfAnAgentBeginsANewEpoch(t *testing.T) {
+	t.Parallel()
+	fleet := coordmemory.NewFleet()
+	a := totalsWorld(t, copyAt(100, usage.Meters{AgentRuns: 3, Agents: map[string]int64{agentA: 9_000,
+		agentB: 1_000}}), fleet)
+	first := totalsAnswer(t, do(t, a.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	b := totalsWorld(t, copyAt(110, usage.Meters{AgentRuns: 3, Agents: map[string]int64{agentA: 4_000,
+		agentB: 7_000}}), fleet)
+	after := totalsAnswer(t, do(t, b.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	if got := agentsOf(after); after.Epoch == first.Epoch || got[agentA] != 4 || got[agentB] != 7 ||
+		totalOf(t, after, api.MeterBusySeconds) != 11 {
+		t.Fatalf("a caught-up copy holding less of an agent answered %+v after %+v, want a new epoch at "+
+			"its own agents", after, first)
+	}
+}
+
+// THE LIST IS BOUNDED: past coord.MaxUsageAgents the answer lists the largest
+// totals and says how many it left out, whose seconds stay in busy_seconds,
+// and the mark holds no more than it lists. Mutation: list every agent, or
+// drop the left-out agents' seconds from busy_seconds.
+func TestTheAgentsListStopsAtItsBoundAndSaysWhatItLeftOut(t *testing.T) {
+	t.Parallel()
+	agents := map[string]int64{}
+	var all int64
+	for i := range coord.MaxUsageAgents + 3 {
+		ms := int64(1_000 * (i + 1))
+		agents[fmt.Sprintf("0f0a7c1e-1a2b-5c3d-8e4f-%012d", i)] = ms
+		all += ms / 1000
+	}
+	fleet := coordmemory.NewFleet()
+	w := totalsWorld(t, copyAt(100, usage.Meters{Agents: agents}), fleet)
+	got := totalsAnswer(t, do(t, w.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	listed := agentsOf(got)
+	if len(got.Agents) != coord.MaxUsageAgents || got.AgentsElided != 3 ||
+		totalOf(t, got, api.MeterBusySeconds) != all || listed[fmt.Sprintf("0f0a7c1e-1a2b-5c3d-8e4f-%012d", 0)] != 0 {
+		t.Fatalf("an estate of %d agents answered %d listed, %d left out and busy_seconds %d, want %d, 3, "+
+			"%d and the smallest left out", coord.MaxUsageAgents+3, len(got.Agents), got.AgentsElided,
+			totalOf(t, got, api.MeterBusySeconds), coord.MaxUsageAgents, all)
+	}
+	held, err := fleet.AgreeUsageTotals(context.Background(), coord.MintUsageTotalsSeries(time.Now()))
+	if err != nil || len(held.Epoch.Agents) != coord.MaxUsageAgents {
+		t.Fatalf("the mark holds %d agents (%v), want %d", len(held.Epoch.Agents), err, coord.MaxUsageAgents)
+	}
+}
+
+// A COPY ON A NEWER GENERATION HOLDING LESS OF AN AGENT NEVER TAKES THE MARK'S
+// POSITION: taken, any later copy at it holding as little would read as the
+// totals gone back and mint an epoch. Mutation: judge the meters alone there.
+func TestACopyOnANewerGenerationHoldingLessOfAnAgentLeavesTheMarksPosition(t *testing.T) {
+	t.Parallel()
+	fleet := coordmemory.NewFleet()
+	a := totalsWorld(t, copyAt(100, usage.Meters{AgentRuns: 3, Agents: map[string]int64{agentA: 9_000}}), fleet)
+	first := totalsAnswer(t, do(t, a.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	newer := &stateTotals{totals: usage.Totals{Meters: usage.Meters{AgentRuns: 4,
+		Agents: map[string]int64{agentA: 4_000, agentB: 6_000}},
+		At: statelog.Position{Stream: "CREWLET_USAGE_LOG", Generation: 2, Seq: 5}}}
+	b := totalsWorld(t, newer, fleet)
+	got := totalsAnswer(t, do(t, b.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	held, err := fleet.AgreeUsageTotals(context.Background(), coord.MintUsageTotalsSeries(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Epoch != first.Epoch || agentsOf(got)[agentA] != 9 || held.Epoch.Generation != 1 ||
+		held.Epoch.Sequence != 100 {
+		t.Fatalf("a newer generation's copy holding less of an agent answered %+v and left the mark at "+
+			"generation %d, %d; want agent a at 9 and the mark where it was", got, held.Epoch.Generation,
+			held.Epoch.Sequence)
 	}
 }

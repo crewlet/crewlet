@@ -348,11 +348,11 @@ const RecordWithin = 12 * time.Hour
 // (collect.PendingGrace against [RecordWithin], gitlet's RetireGrace,
 // PruneGrace, PushDaysKept and holds, sandbox's capture, standby, box-read,
 // ledger, handed-lapse and row-timed waits, the engine's join donors,
-// statelog's ages, signedask's one-way frames, coord.StoodFor), each argued at
+// statelog's ages, signedask's channels, coord.StoodFor), each argued at
 // its rule or in docs/guides/deployment.md. Any TWO held machines differ by up
-// to TWICE it, so each margin takes twice it. Nodes without the data role and
-// external NATS servers are unmeasured: run NTP on every one. AN HOUR: further
-// off means no NTP at all, and the doubled hour still fits every margin.
+// to TWICE it, so each margin takes twice it. Every node is measured (ADR-0201),
+// an external NATS server not leading the register is not: run NTP on all. AN
+// HOUR: further off means no NTP, and the doubled hour fits every margin.
 const AssumedClockSkew = time.Hour
 
 // identifier is what a declared table or column may be spelled as, since each

@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -62,7 +63,7 @@ func launchContinuingRun(t *testing.T) continuingRun {
 		mux.Handle(mcpbridge.ServerPattern, b.Handler())
 		server.Config.Handler = mux
 	}
-	launched := bridgeFor(t, mcpbridge.Options{Material: material, BaseURL: server.URL})
+	launched := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: material, BaseURL: server.URL})
 	serve(launched)
 
 	c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code", model: "claude-golden",
@@ -156,7 +157,7 @@ func launchContinuingRun(t *testing.T) continuingRun {
 		continued: last.MCPServers["probe"].URL,
 		fresh:     last.FreshWiring.MCPServers["probe"].URL,
 		restart: func() {
-			e.bridge = bridgeFor(t, mcpbridge.Options{Material: material, BaseURL: server.URL})
+			e.bridge = bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: material, BaseURL: server.URL})
 			serve(e.bridge)
 		}}
 }

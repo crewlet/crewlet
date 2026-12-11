@@ -8,7 +8,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -30,9 +29,13 @@ type run struct {
 	c         artifactsdomain.Call
 	principal string
 	// op is the keyed run's operation ([operationOf]), empty under no key.
-	op   string
-	kind artifacts.Kind
-	id   artifacts.ID
+	op string
+	// claim names this run on the records it claims (record.Claim): unique to
+	// the run, so two attempts of one operation are told apart, and its
+	// finalize lease's tenure once [run.holdRecord] holds it.
+	claim claimant
+	kind  artifacts.Kind
+	id    artifacts.ID
 
 	headContract string
 	headCaps     []artifacts.Capability
@@ -42,15 +45,20 @@ type run struct {
 	// upload is the caller's upload, claimed by this run; nil for none.
 	upload *record
 
-	// first reports a run that claimed its upload open: it holds no attempt
-	// of its operation's work on it, so a landed read that fails gives the
-	// upload back (package doc, "A retry whose first attempt landed").
-	first bool
-
 	// stage is the record the objects this run writes are reserved under:
 	// the upload's, or the run's own, created on first use.
 	stage    *record
 	stageNew bool
+
+	// first reports a run that claimed its record fresh: an upload open, or
+	// a stage nobody had made. No other attempt of its operation reached a
+	// finalize on it, so only such a run gives it back (package doc, "Who
+	// writes a claimed record").
+	first bool
+
+	// lease is a keyed run's hold on stage, nil for a run under no key
+	// ([finalizeLease]): ended by [run.end], counted on by [run.fence].
+	lease *finalizeLease
 
 	// staged are the keys this run minted and recorded on stage for the files
 	// it produced: the only objects a refusal of it undoes ([run.fail]).
@@ -122,7 +130,11 @@ type pending struct {
 }
 
 // newRun claims the caller's upload for this run, or finds the run's own
-// reservation where a retry of the same operation, op, made one.
+// reservation where a retry of the same operation, op, made one. A keyed run
+// holds the record's finalize lease before it claims, so a second run is
+// refused while it lives; its caller ends the run ([run.end]). AN UPLOAD IS THE
+// CALLER'S OWN before its lease is taken, so another principal naming its id
+// never holds its owner's lease.
 func (s *Service) newRun(ctx context.Context, c artifactsdomain.Call, op string, kind artifacts.Kind,
 	id artifacts.ID, upload string, p purpose) (*run, error) {
 
@@ -130,12 +142,24 @@ func (s *Service) newRun(ctx context.Context, c artifactsdomain.Call, op string,
 	if err != nil {
 		return nil, err
 	}
-	r := &run{s: s, c: c, principal: principal, op: op, kind: kind, id: id,
-		files: map[string]*pending{}, removes: map[string]bool{}, vendored: map[string]bool{},
+	r := &run{s: s, c: c, principal: principal, op: op, claim: claimant{Run: uuid.NewString()}, kind: kind,
+		id: id, files: map[string]*pending{}, removes: map[string]bool{}, vendored: map[string]bool{},
 		versions: map[int]artifactsdomain.Version{}}
 	if upload != "" {
-		claimed, first, err := s.claim(ctx, op, principal, upload, p, id) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
+		own, err := s.ownRecord(ctx, principal, upload) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
 		if err != nil {
+			return nil, err
+		}
+		if r.settled(own) {
+			r.upload, r.stage = own, own
+			return r, nil
+		}
+		if err := r.holdRecord(ctx, upload, r.busyOn(own)); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
+			return nil, err
+		}
+		claimed, first, err := r.claimUpload(ctx, upload, p) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
+		if err != nil {
+			r.end(ctx)
 			return nil, err
 		}
 		r.upload, r.stage, r.first = claimed, claimed, first
@@ -144,100 +168,232 @@ func (s *Service) newRun(ctx context.Context, c artifactsdomain.Call, op string,
 	if c.OpKey == "" {
 		return r, nil
 	}
-	r.stage, r.stageNew, err = s.stageFor(ctx, c, op, principal, id.String(), id)
-	if err != nil {
+	if err := r.takeStage(ctx, id.String(), id); err != nil {
 		return nil, err
 	}
 	return r, nil
 }
 
-// stageFor is the reservation a keyed operation keeps for the objects it stores
-// itself, found again by the operation it retries: the one a first attempt
-// made (claimed for this attempt, or closed with its outcome), else a new one,
-// not yet written, which [run.stageProduced] writes before its first byte.
-// op, the key and what the request asked, and what, the operation's object,
-// name it, so two operations under one key never share a reservation.
-func (s *Service) stageFor(ctx context.Context, c artifactsdomain.Call, op, principal, what string,
-	id artifacts.ID) (*record, bool, error) {
+// takeStage holds the keyed run's own reservation ([Service.stageFor]) under
+// its finalize lease, ended again where the reservation cannot be read.
+func (r *run) takeStage(ctx context.Context, what string, id artifacts.ID) error {
+	stage := stageID(r.principal, r.op, what)
+	existing, _, err := r.s.readRecord(ctx, stage)
+	if err != nil {
+		return err
+	}
+	if existing != nil && existing.Principal == r.principal && r.settled(existing) {
+		r.stage = existing
+		return nil
+	}
+	if err = r.holdRecord(ctx, stage, r.s.stillRunning(stage)); err != nil {
+		return err
+	}
+	if r.stage, r.stageNew, err = r.stageFor(ctx, stage, id); err != nil {
+		r.end(ctx)
+		return err
+	}
+	r.first = r.stageNew
+	return nil
+}
 
-	stage := uuid.NewSHA1(StageNamespace, []byte(principal+"\n"+op+"\n"+what)).String()
+// settled reports rec closed by this run's operation with its outcome: what
+// answers the run, taking no lease. A CLOSED RECORD IS TERMINAL, its outcome
+// never written again, so no lease a finished run still holds (its deletes
+// under way, or its node gone) ever stands between a retry and that answer.
+func (r *run) settled(rec *record) bool {
+	return r.op != "" && rec.State == stateClosed && rec.FinalizeKey == r.op && rec.Outcome != nil
+}
+
+// busyOn is how the run is refused while another run holds own's finalize
+// lease, read before it asked: its own operation's earlier run, or a publish
+// about to claim the open upload, is still running ([ErrStillRunning]);
+// another request under its key used it ([ErrKeyReused]); or another publish.
+func (r *run) busyOn(own *record) error {
+	switch {
+	case own.FinalizeKey == r.op || own.State == stateOpen:
+		return r.s.stillRunning(own.ID)
+	case keyOf(own.FinalizeKey) == keyOf(r.op):
+		return fmt.Errorf("%w: upload %s", ErrKeyReused, own.ID)
+	}
+	return fmt.Errorf("%w: upload %s is claimed by another publish", ErrUploadConsumed, own.ID)
+}
+
+// holdRecord takes record's finalize lease for a keyed run, refused as busy
+// while another run holds it; a run under no key has no retry to exclude.
+func (r *run) holdRecord(ctx context.Context, record string, busy error) error {
+	if r.op == "" {
+		return nil
+	}
+	lease, epoch, err := r.s.holdFinalize(ctx, record, busy)
+	if err != nil {
+		return err
+	}
+	r.lease, r.claim.Epoch = lease, epoch
+	return nil
+}
+
+// end gives the run's finalize lease back, however the run ended.
+func (r *run) end(ctx context.Context) {
+	if r.lease != nil {
+		r.lease.stop(ctx)
+	}
+}
+
+// fence is what a keyed run asks before it writes the version: an outcome
+// nobody established ([ErrFinalizeLapsed]) once its lease is no longer its to
+// count on, so a run that lost its claim never writes beside the retry that
+// took it. The window between the check and the write is the lease's margin;
+// a write that outlasts it is the retry's operation, named by what both asked.
+func (r *run) fence() error {
+	if r.lease == nil {
+		return nil
+	}
+	return r.lease.fence()
+}
+
+// stageID is the reservation a keyed operation, op ([operationOf]), keeps for
+// the objects it stores itself: op and what, the operation's object, name it,
+// so two operations under one key never share one.
+func stageID(principal, op, what string) string {
+	return uuid.NewSHA1(StageNamespace, []byte(principal+"\n"+op+"\n"+what)).String()
+}
+
+// stageFor is the run's reservation, stage, as a retry finds it again: the
+// one a first attempt made (taken over by this attempt, or closed with its
+// outcome), else a new one, not yet written, which [run.stageProduced] writes
+// before its first byte, claimed by claim. One a refusal closed, with no
+// outcome, is taken up again like one left finalizing: a refusal settles the
+// operation's attempt, never the operation. The caller holds stage's finalize
+// lease.
+func (r *run) stageFor(ctx context.Context, stage string, id artifacts.ID) (*record, bool, error) {
+	s := r.s
 	existing, _, err := s.readRecord(ctx, stage)
 	if err != nil {
 		return nil, false, err
 	}
 	switch {
-	case existing == nil || existing.Principal != principal:
-		return &record{ID: stage, Principal: principal, Purpose: purposeStage,
-			Artifact: artifactString(id), TurnID: c.TurnID, Created: s.now(),
-			Expires: s.now(), State: stateFinalizing, FinalizeKey: op, Claimed: s.now()}, true, nil
-	case existing.State == stateClosed:
+	case existing == nil || existing.Principal != r.principal:
+		return &record{ID: stage, Principal: r.principal, Purpose: purposeStage,
+			Artifact: artifactString(id), TurnID: r.c.TurnID, Created: s.now(),
+			Expires: s.now(), State: stateFinalizing, FinalizeKey: r.op, Claim: r.claim}, true, nil
+	case existing.State == stateClosed && existing.Outcome != nil:
 		return existing, false, nil
 	}
-	taken, err := s.updateRecord(ctx, stage, func(rec *record) error { return s.takeClaim(rec) })
+	taken, err := s.updateRecord(ctx, stage, func(rec *record) error {
+		if rec.State == stateClosed && rec.Outcome != nil {
+			return nil
+		}
+		if terr := r.takeOver(rec); terr != nil {
+			return terr
+		}
+		rec.State = stateFinalizing
+		return nil
+	})
 	if err != nil {
 		return nil, false, err
 	}
 	return taken, false, nil
 }
 
-// claimLease is how long one finalize holds its upload against a second run of
-// the same operation beside it: the second is refused while the first may still
-// be writing the objects both would name, so two attempts never compose two
-// versions from one operation. A run that ends, however it ends, gives the
-// lease back; only a node that died mid-run leaves one to lapse.
-//
-// FIFTEEN MINUTES: a finalize reads back and writes at most a publish's bytes
-// and copies its CDN files, each copy bounded at vendor.FetchTimeout, which is
-// minutes at the slowest; a retry within the lease of a run that died is told
-// to wait rather than allowed to race a run that did not.
-const claimLease = 15 * time.Minute
-
-// takeClaim takes the claim on a record this operation already claimed, unless
-// a run of it is still within its lease.
-//
-// THE RUN BEFORE ENDED WITH NO OUTCOME ANYONE ESTABLISHED (a close or a
-// refusal would have settled the record), so every stored file it was offered
-// counts that offer: a version it landed may name them ([record.offerStored]).
-func (s *Service) takeClaim(rec *record) error {
-	if now := s.now(); !rec.Claimed.IsZero() && now.Sub(rec.Claimed) < claimLease {
-		return fmt.Errorf("%w: a publish under this operation key is still running; try again "+
-			"when it has answered", ErrUploadConsumed)
+// takeOver takes up a record a run of this operation left finalizing, under
+// the finalize lease this run holds: that run ended with no outcome anyone
+// established (a close or a refusal would have settled the record), or its
+// node died, so every stored file it was offered counts that offer: a version
+// it landed may name them ([record.offerStored]). The record is this run's
+// from here, and the run before writes it no more ([run.holds]); refused as
+// [run.succeeds] refuses.
+func (r *run) takeOver(rec *record) error {
+	if err := r.succeeds(rec); err != nil {
+		return err
 	}
 	rec.offerStored()
-	rec.Claimed = s.now()
+	rec.Claim = r.claim
 	return nil
 }
 
-// claim takes the caller's upload for one finalize: open and in its window, or
-// already claimed by this very operation, op (its retry). first reports the
-// upload taken open, by the operation's first attempt to reach a finalize.
-func (s *Service) claim(ctx context.Context, op, principal, upload string,
-	p purpose, id artifacts.ID) (claimed *record, first bool, err error) {
+// succeeds is whether this keyed run may claim rec: while it can still count
+// on its lease ([run.fence]), and under a later tenure than rec's claim, so a
+// run that stalled past its lease never claims a record its successor holds.
+// A run under no key holds no lease and claims only an open record, which no
+// retry of it contends.
+func (r *run) succeeds(rec *record) error {
+	if r.lease == nil {
+		return nil
+	}
+	if err := r.fence(); err != nil {
+		return err
+	}
+	if r.claim.Epoch <= rec.Claim.Epoch {
+		return claimTaken(rec.ID)
+	}
+	return nil
+}
 
-	if _, err = s.ownRecord(ctx, principal, upload); err != nil {
+// claimUpload takes the caller's upload for one finalize as the run's claim:
+// open and in its window, or already claimed by this very operation, r.op
+// (its retry). first reports the upload taken open, by the operation's first
+// attempt to reach a finalize on it.
+func (r *run) claimUpload(ctx context.Context, upload string, p purpose) (claimed *record, first bool,
+	err error) {
+
+	s, op := r.s, r.op
+	if _, err = s.ownRecord(ctx, r.principal, upload); err != nil {
 		return nil, false, err
 	}
-	claimed, err = s.updateRecord(ctx, upload, func(r *record) error {
+	claimed, err = s.updateRecord(ctx, upload, func(rec *record) error {
 		first = false
 		switch {
-		case r.Purpose != p || r.Artifact != artifactString(id):
+		case rec.Purpose != p || rec.Artifact != artifactString(r.id):
 			return fmt.Errorf("%w: upload %s is not one for this %s", ErrInvalid, upload, p)
-		case r.State == stateClosed && op != "" && r.FinalizeKey == op:
+		case rec.State == stateClosed && op != "" && rec.FinalizeKey == op:
 			return nil
-		case r.State == stateFinalizing && op != "" && r.FinalizeKey == op:
-			return s.takeClaim(r)
-		case r.State != stateOpen && op != "" && keyOf(r.FinalizeKey) == keyOf(op):
+		case rec.State == stateFinalizing && op != "" && rec.FinalizeKey == op:
+			return r.takeOver(rec)
+		case rec.State != stateOpen && op != "" && keyOf(rec.FinalizeKey) == keyOf(op):
 			return fmt.Errorf("%w: upload %s", ErrKeyReused, upload)
-		case r.State != stateOpen:
+		case rec.State != stateOpen:
 			return fmt.Errorf("%w: upload %s is claimed by another publish", ErrUploadConsumed, upload)
-		case !r.Expires.After(s.now()):
+		}
+		if serr := r.succeeds(rec); serr != nil {
+			return serr
+		}
+		if r.lease == nil {
+			// A RUN UNDER NO KEY holds no tenure of its own, so it claims
+			// under the record's, and a stale keyed run is still judged by
+			// the epoch a give-back left.
+			r.claim.Epoch = rec.Claim.Epoch
+		}
+		// THE WINDOW IS THE STORE'S to close, asked by every round that may
+		// move the upload from open to finalizing.
+		switch open, werr := s.windowOpen(ctx, upload); {
+		case werr != nil:
+			return werr
+		case !open:
 			return fmt.Errorf("%w: %s", ErrUploadExpired, upload)
 		}
-		r.State, r.FinalizeKey, r.Claimed = stateFinalizing, op, s.now()
+		rec.State, rec.FinalizeKey, rec.Claim = stateFinalizing, op, r.claim
 		first = true
 		return nil
 	})
 	return claimed, first, err
+}
+
+// holds reports whether rec is still this run's claim: finalizing for its
+// operation, by this very run. Every write a run makes to a record it claimed
+// asks it inside the record's compare-and-set (package doc, "Who writes a
+// claimed record"). A run stamps its epoch once, before it first writes its
+// claim (holdRecord; claimUpload's round for a run under no key), so Run alone
+// decides today; the whole claimant is compared so a second stamp could not
+// pass.
+func (r *run) holds(rec *record) bool {
+	return rec.State == stateFinalizing && rec.FinalizeKey == r.op && rec.Claim == r.claim
+}
+
+// claimTaken is a run's answer once another attempt of its operation took its
+// record: an outcome this run cannot establish, the retry's to answer.
+func claimTaken(id string) error {
+	return fmt.Errorf("%w (another attempt of this publish took record %s)", ErrFinalizeLapsed, id)
 }
 
 // answered is the outcome a retry of a publish that already closed its upload

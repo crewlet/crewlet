@@ -24,7 +24,7 @@ import (
 // `(generation << 40) | seq`, never a clock (authored instants tie and run
 // backwards), rendered as `stream@generation:seq`: an earlier generation sorts
 // below the current one, so a cursor spans a reanchor with no gap or repeat.
-// Instants rendered and filtered on are the authored ones (D113); the
+// Instants rendered and filtered on are the authored ones a person means; the
 // effective one rides beside them for durations and report windows.
 
 // ActivityRecord is one commit as the feed renders it.
@@ -137,7 +137,7 @@ type ActivityQuery struct {
 	SinceAt time.Time
 
 	// From and To bound the authored instants, which a caller typing a
-	// wall-clock range means (D113).
+	// wall-clock range means.
 	From time.Time
 	To   time.Time
 

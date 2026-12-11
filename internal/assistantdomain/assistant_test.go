@@ -70,7 +70,7 @@ func TestAnotherPersonsConversationIsNotFound(t *testing.T) {
 	// proposal decided with another owner is refused as not found.
 	bobCall := person(bob, "bob")
 	if _, _, err := n.writer.OpenTurn(ctx, bobCall, assistantdomain.NewTurn{
-		Conversation: conversation, Turn: uuid.New(),
+		Conversation: conversation, Turn: uuid.New(), Node: n.id, Incarnation: n.boot(),
 	}); !errors.Is(err, assistantdomain.ErrNotFound) {
 		t.Errorf("bob opening a turn in ada's conversation answers %v, want not found", err)
 	}
@@ -207,7 +207,7 @@ func TestAPageTitleTheWireTakesIsOneATurnStores(t *testing.T) {
 		conversation := n.conversation(c, "")
 		turn := uuid.New()
 		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-			Conversation: conversation, Turn: turn, Node: n.id, Model: "claude", Page: chip,
+			Conversation: conversation, Turn: turn, Node: n.id, Incarnation: n.boot(), Model: "claude", Page: chip,
 		}); err != nil {
 			t.Errorf("a question asked on a page titled in %d bytes opens no turn: %v",
 				len(title), err)
@@ -226,7 +226,7 @@ func TestAPageTitleTheWireTakesIsOneATurnStores(t *testing.T) {
 	}
 	over := &wire.PageChip{Title: strings.Repeat("x", wire.PageTitleMaxBytes+1), Screen: "x"}
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: n.conversation(c, ""), Turn: uuid.New(), Page: over,
+		Conversation: n.conversation(c, ""), Turn: uuid.New(), Node: n.id, Incarnation: n.boot(), Page: over,
 	}); !errors.Is(err, assistantdomain.ErrInvalid) {
 		t.Errorf("a chip title past the wire's bound opens a turn: %v", err)
 	}
@@ -287,7 +287,7 @@ func TestATurnNamesThePlanStepItWorkedInABrowser(t *testing.T) {
 	conversation := n.conversation(c, "")
 	bound, plan := uuid.New(), uuid.New()
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: conversation, Turn: bound, Node: n.id,
+		Conversation: conversation, Turn: bound, Node: n.id, Incarnation: n.boot(),
 		Browser: &wire.TurnBrowser{PlanID: plan, Step: "make-key"},
 	}); err != nil {
 		t.Fatal(err)
@@ -301,7 +301,7 @@ func TestATurnNamesThePlanStepItWorkedInABrowser(t *testing.T) {
 		t.Errorf("an ordinary turn reads back %+v, %v; want no plan step", row.Browser, err)
 	}
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: n.conversation(c, ""), Turn: uuid.New(),
+		Conversation: n.conversation(c, ""), Turn: uuid.New(), Node: n.id, Incarnation: n.boot(),
 		Browser: &wire.TurnBrowser{PlanID: plan},
 	}); !errors.Is(err, assistantdomain.ErrInvalid) {
 		t.Errorf("a binding with no step opens a turn: %v", err)
@@ -333,7 +333,7 @@ func TestAListingReadsABrowserRunAsOneStateUntilItEnds(t *testing.T) {
 		t.Helper()
 		conversation, run := n.conversation(c, ""), uuid.New()
 		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-			Conversation: conversation, Turn: run, Node: n.id,
+			Conversation: conversation, Turn: run, Node: n.id, Incarnation: n.boot(),
 			Browser: &wire.TurnBrowser{PlanID: uuid.New(), Step: "make-key"},
 		}); err != nil {
 			t.Fatal(err)
@@ -461,7 +461,7 @@ func TestATurnNamesThePlanStepItsQuestionAskedAbout(t *testing.T) {
 	asked, plan := uuid.New(), uuid.New()
 	want := wire.TurnAsked{PlanID: plan, Step: "invite", Act: wire.PlanActMissing}
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: n.conversation(c, ""), Turn: asked, Node: n.id, Asked: &want,
+		Conversation: n.conversation(c, ""), Turn: asked, Node: n.id, Incarnation: n.boot(), Asked: &want,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +478,7 @@ func TestATurnNamesThePlanStepItsQuestionAskedAbout(t *testing.T) {
 		"no asker": {Asked: &wire.TurnAsked{PlanID: plan, Step: "invite", Act: wire.PlanActBrowser}},
 		"both":     {Asked: &want, Browser: &wire.TurnBrowser{PlanID: plan, Step: "invite"}},
 	} {
-		bad.Conversation, bad.Turn = n.conversation(c, ""), uuid.New()
+		bad.Conversation, bad.Turn, bad.Node, bad.Incarnation = n.conversation(c, ""), uuid.New(), n.id, n.boot()
 		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), bad); !errors.Is(err, assistantdomain.ErrInvalid) {
 			t.Errorf("%s: a turn opens: %v", name, err)
 		}
@@ -495,7 +495,7 @@ func TestASecondTurnIsRefusedWhileOneIsOpen(t *testing.T) {
 	conversation := n.conversation(c, "")
 	first := n.openTurn(c, conversation)
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: conversation, Turn: uuid.New(),
+		Conversation: conversation, Turn: uuid.New(), Node: n.id, Incarnation: n.boot(),
 	}); !errors.Is(err, assistantdomain.ErrTurnRunning) {
 		t.Fatalf("a second turn opened beside a running one answers %v", err)
 	}
@@ -509,12 +509,12 @@ func TestASecondTurnIsRefusedWhileOneIsOpen(t *testing.T) {
 		t.Fatalf("the parked turn reads %+v, %v; want waiting with 3 steps", row, err)
 	}
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: conversation, Turn: uuid.New(),
+		Conversation: conversation, Turn: uuid.New(), Node: n.id, Incarnation: n.boot(),
 	}); !errors.Is(err, assistantdomain.ErrTurnRunning) {
 		t.Fatalf("a second turn opened beside a parked one answers %v", err)
 	}
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: conversation, Turn: first,
+		Conversation: conversation, Turn: first, Node: n.id, Incarnation: n.boot(),
 	}); !errors.Is(err, assistantdomain.ErrTurnOpen) {
 		t.Fatalf("opening the open turn again answers %v, want ErrTurnOpen: a retry "+
 			"never starts a second runner", err)
@@ -537,7 +537,7 @@ func TestASecondTurnIsRefusedWhileOneIsOpen(t *testing.T) {
 		t.Errorf("a closed turn still keeps its parked loop: %v", err)
 	}
 	seq, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: conversation, Turn: uuid.New(),
+		Conversation: conversation, Turn: uuid.New(), Node: n.id, Incarnation: n.boot(),
 	})
 	if err != nil || seq != 2 {
 		t.Errorf("the next turn opens as number %d, %v; want 2", seq, err)
@@ -1297,5 +1297,61 @@ func TestAPlanStateCarriesTheKeysANewerBuildWrote(t *testing.T) {
 	if string(back["later"]) != `{"step":"a"}` || string(back["stopped"]) != "true" ||
 		string(back["skipped"]) != `["b"]` {
 		t.Errorf("the plan state wrote back %s, want the newer key kept beside the known ones", out)
+	}
+}
+
+// A TURN'S ROW NAMES THE PROCESS RUNNING IT, from its opening and from each
+// resume: a stop from another node is addressed to that process, so a row
+// still naming the opener after a resume elsewhere sends the stop to a node
+// that answers it runs nothing, and the turn is closed under its new runner.
+//
+// Mutations, each red: the opening applies no incarnation; the resume moves
+// the node and not the incarnation.
+func TestATurnsRowNamesTheProcessRunningIt(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	turn := n.openTurn(c, n.conversation(c, ""))
+	if row, err := n.reader.Turn(t.Context(), c.Owner, turn); err != nil || row.Incarnation != n.boot() {
+		t.Fatalf("an opened turn names %q, %v; want %q", row.Incarnation, err, n.boot())
+	}
+	if _, err := n.writer.ParkTurn(t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.writer.ResumeTurn(t.Context(), fresh(c), turn, "node-b", "node-b:boot-7"); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := n.reader.Turn(t.Context(), c.Owner, turn); err != nil || row.Node != "node-b" ||
+		row.Incarnation != "node-b:boot-7" {
+		t.Fatalf("a resumed turn names %q on %q, %v; want node-b:boot-7 on node-b", row.Incarnation,
+			row.Node, err)
+	}
+}
+
+// A TURN NAMING NO PROCESS OF ITS NODE IS REFUSED, opened or resumed: its stop
+// from another node would have nothing to address, or another node's process.
+//
+// Mutation: drop checkIncarnation, red.
+func TestATurnNamingNoProcessOfItsNodeIsRefused(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	for _, incarnation := range []string{"", n.id, n.id + ":", "node-other:boot-1"} {
+		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+			Conversation: n.conversation(c, ""), Turn: uuid.New(), Node: n.id, Incarnation: incarnation,
+		}); !errors.Is(err, assistantdomain.ErrInvalid) || !strings.Contains(err.Error(), "incarnation") {
+			t.Errorf("a turn opened as %q: %v; want it refused naming the incarnation", incarnation, err)
+		}
+	}
+	turn := n.openTurn(c, n.conversation(c, ""))
+	if _, err := n.writer.ParkTurn(t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, incarnation := range []string{"", "node-b", "node-a:boot-1"} {
+		if _, err := n.writer.ResumeTurn(t.Context(), fresh(c), turn, "node-b", incarnation); !errors.Is(err,
+			assistantdomain.ErrInvalid) || !strings.Contains(err.Error(), "incarnation") {
+			t.Errorf("a turn resumed on node-b as %q: %v; want it refused naming the incarnation",
+				incarnation, err)
+		}
 	}
 }

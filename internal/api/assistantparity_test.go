@@ -41,6 +41,7 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -384,7 +385,7 @@ func parityWorldOf(t *testing.T, source string) paritySources {
 	}
 	plane := coordmemory.NewFleet()
 	configs, err := configapi.New(configapi.Options{Store: db, Plane: plane,
-		Cipher: cipher, Node: "core-1", Secrets: fleetsecrets.New(plane, cipher), Grants: noSignIns{}, Holders: func(context.Context, func(string) bool, time.Time) (
+		Cipher: cipher, Node: "core-1", Secrets: fleetsecrets.New(plane, cipher), Grants: noSignIns{}, Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 			return nil, nil
 		}})
@@ -572,14 +573,14 @@ func (a *assistApp) withCookie(r *http.Request) { r.AddCookie(a.cookie) }
 func (a *assistApp) tokenSession(t *testing.T) *http.Cookie {
 	t.Helper()
 	signer, err := session.New(session.Options{Material: a.keys,
-		Now: func() time.Time { return clock }})
+		Clock: fleettime.New(func() time.Time { return clock }, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	login := iam.TokenLogin("fixture")
 	bearer, err := signer.Mint(session.Mint{Lineage: uuid.Must(uuid.NewV7()),
 		Person: login, Epoch: 1, Generation: 1, StartPosition: 1,
-		SignedInAt: clock, AbsoluteExpiresAt: clock.Add(time.Hour)})
+		SignedInAt: fleettime.StoredStarted(clock), AbsoluteExpiresAt: fleettime.StoredDeadline(clock.Add(time.Hour))})
 	if err != nil {
 		t.Fatal(err)
 	}

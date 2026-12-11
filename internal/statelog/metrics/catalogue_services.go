@@ -375,6 +375,47 @@ func serviceInstruments() []Instrument {
 				"is a node whose paused boxes crowd its running ones out.",
 		},
 		{
+			Name: ExecutorReadingsDropped, Kind: KindCounter, Unit: UnitCount,
+			Attributes: nil,
+			Shows: "Readings of its runs this node let go because, charged " +
+				"what each holds after its read, they held more than the " +
+				"budget its memory lines size: the least recently advanced " +
+				"until the rest fit, or one that alone holds past it " +
+				"(`sandbox_reading_dropped`). That run's collection reads its " +
+				"event stream from the first byte rather than going on from " +
+				"the reading, so it is slower, never wrong. Steadily above " +
+				"zero is a node whose runs' readings hold more than its memory " +
+				"sizes them for: give it more memory.",
+		},
+		{
+			Name: ExecutorNextTurnBox, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"outcome", "reason"},
+			Shows: "Launches of a conversation's next turn continuing its last " +
+				"turn's session, by the box they ran in: `outcome` `in_place`, " +
+				"the box the last turn left, kept where it ran, with no `reason`; " +
+				"`recreated`, that box with its container made again over its home " +
+				"(the runtime had lost it or refused its start); `restored`, one " +
+				"restored from its archived box; `fresh`, a new box on a fresh " +
+				"checkout, by `reason`: `not_kept`, `taken` (another turn took " +
+				"it first), `elsewhere` (kept on another node), `gone` (its home " +
+				"left this node's disk), `unknown_host` (no record here, and a " +
+				"node applying the executor log, mid rolling upgrade, reads no " +
+				"end naming the keeping node), `mismatch` (its harness, cell, " +
+				"image or setup changed), `evicted` (the node's kept-box budget " +
+				"or free disk), `aged` (past seven days) or `failed` (logged as " +
+				"`sandbox_kept_take_failed`). Mostly `evicted` is a node whose " +
+				"`kept_boxes_max_bytes` is too small for its conversations.",
+		},
+		{
+			Name: ExecutorKeptBoxesBytes, Kind: KindGauge, Unit: UnitBytes,
+			Attributes: nil,
+			Shows: "Bytes this node's kept boxes hold on its disk: each box kept " +
+				"after its turn for its conversation's next turn, its home and a " +
+				"container's writable layer, until a next turn takes it or it is " +
+				"released. Held at `providers.sandbox.local.kept_boxes_max_bytes` by " +
+				"evicting the longest idle.",
+		},
+		{
 			Name: ExecutorSpoolHeldBytes, Kind: KindGauge, Unit: UnitBytes,
 			Attributes: nil,
 			Shows: "Bytes this engine process's executor-session spools hold " +
@@ -434,9 +475,15 @@ func serviceInstruments() []Instrument {
 		},
 		{
 			Name: ExecutorSessionTrimmed, Kind: KindCounter, Unit: UnitCount,
-			Attributes: []string{"harness"},
+			Attributes: []string{"harness", "whole"},
 			Shows: "Executor session captures kept trimmed, by the `harness` " +
-				"that wrote them: a pack past a kept session's bound (256 MiB " +
+				"that wrote them and why the `whole` archive its pack kept beside " +
+				"the trimmed one was not kept instead (`bound`, a take at the " +
+				"text bound; `text`, its text not provably within 48 MiB; " +
+				"`size`, past 94 MiB; `plain`, cut past 256 MiB of plaintext; " +
+				"`room` or `counter`, the box's room or count failed; " +
+				"`unsaid`, its box said nothing this build reads): a pack past " +
+				"a kept session's bound (256 MiB " +
 				"of plaintext, or 48 MiB packed) kept only what the harness's " +
 				"resume loads, leaving out history from before its newest " +
 				"compaction that the resume does not read, so Sessions and the " +
@@ -447,6 +494,28 @@ func serviceInstruments() []Instrument {
 				"`crewlet.executor.session.not_continued` as `too_large`. A " +
 				"steady rate is long sessions working as designed; one harness " +
 				"rising alone is its sessions growing faster between compactions.",
+		},
+		{
+			Name: ExecutorSessionCarryFallback, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"harness", "reason"},
+			Shows: "Takes at the kept bound whose scrub refused, as more than " +
+				"48 MiB of text, the whole archive a pack kept beside a trimmed " +
+				"one after its box had held that text within the bound, by the " +
+				"`harness` that wrote it and `reason`: `fell_back`, the take " +
+				"priced the trimmed archive's scrub at the read and scrub paces " +
+				"it measured of the whole one's, found its time left held it, " +
+				"and kept the trimmed archive (counted trimmed too, `whole` " +
+				"`text`); `no_time`, its time left did not, and the take was " +
+				"refused as before (`crewlet.executor.session.not_continued` " +
+				"`too_large`); `overran`, the trimmed archive's scrub was still " +
+				"running at the take's deadline, which ended it as any take; " +
+				"`refused`, the trimmed archive failed otherwise (moved since " +
+				"the take sized it, or its scrub refused it), and the take was " +
+				"refused with that error, which the log line carries. " +
+				"Each logs `executor_session_carry_fallback` with the box's " +
+				"room, the text found, both paces, the trimmed archive's need " +
+				"and the time left. Any count is the box's estimate of a " +
+				"session's text proved wrong: report it with the log line.",
 		},
 		{
 			Name: ExecutorHomeCuts, Kind: KindCounter, Unit: UnitCount,
@@ -479,6 +548,19 @@ func serviceInstruments() []Instrument {
 				"coordination store unreachable from this node.",
 		},
 
+		// ---- a turn's prefetch ------------------------------------------
+		{
+			Name: PrefetchSystemsLate, Kind: KindCounter, Unit: UnitCount,
+			Shows: "Turns whose prompt did not list the systems their work " +
+				"names because this node's read of the company's atlas missed " +
+				"its deadline: the prompt says so in one line and the seat " +
+				"reads the atlas with its tools. Each of the read's store " +
+				"reads is bounded on its own and a late one is left out, and " +
+				"the deadline is the settings' read and every wave of them at " +
+				"their bounds, so a rise is a coordination store that stopped " +
+				"answering, not one that was slow. The " +
+				"`prefetch_systems_late` line names the seat.",
+		},
 		// ---- the node's answer budget ------------------------------------
 		{
 			Name: QueueAnswerWait, Kind: KindHistogram, Unit: UnitMilliseconds,
@@ -499,6 +581,17 @@ func serviceInstruments() []Instrument {
 				"The budget is an engine constant: report it with both readings.",
 		},
 		{
+			Name: FollowStepsPending, Kind: KindGauge, Unit: UnitCount,
+			Attributes: nil,
+			Shows: "Steps of the last config apply on this node (the tracker's " +
+				"roster and projects, the knowledge containers, the unit and " +
+				"auto-join rooms, the founder's invitation) whose write the " +
+				"state log refused for now and the reconciler's tick runs " +
+				"again until it lands. Above zero through a broker stall is " +
+				"expected; above zero for long is a stall that has not " +
+				"cleared, which the `follow_step_pending` line names.",
+		},
+		{
 			Name: QueueAnswerHeldBytes, Kind: KindGauge, Unit: UnitBytes,
 			Attributes: nil,
 			Shows: "Bytes of the node's answer budget (256 MiB) its payload " +
@@ -507,6 +600,54 @@ func serviceInstruments() []Instrument {
 				"budget for long is a node whose answers wait " +
 				"(`crewlet.queue.answers.wait`); above zero with nothing " +
 				"answered or collected is a hold never given back.",
+		},
+
+		// ---- signed requests ----------------------------------------------
+		{
+			Name: SignedaskIDsHeld, Kind: KindGauge, Unit: UnitCount,
+			Attributes: []string{"channel"},
+			Shows: "Ids of signed requests this node holds to refuse a replay, by " +
+				"`channel` (`estate`, `code.search`, `mcp.check`, `live.relay`, " +
+				"`seat.steer`, `mcpbridge.open`, `mcpbridge.frame`, " +
+				"`assistant.replay`, `assistant.stop`, `fleet.broker`, " +
+				"`browser.view`, `sandbox.box_read`). Each costs about 20 bytes " +
+				"until its window ends, and there is no cap, so the count is the " +
+				"channel's request rate times its window: a climb with flat " +
+				"traffic is ids held past their window, and a channel's count " +
+				"rising with its traffic is the memory it needs.",
+		},
+		{
+			Name: EstateDuplicateBoots, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"node"},
+			Shows: "Estate requests this node asked whose answers showed two " +
+				"live processes running as one data node id, by `node`: the " +
+				"boot a `restarted` answer named was asked, and another boot " +
+				"answered that it had restarted too. The request may have run, " +
+				"so the asker does not believe the answer, and a write that may " +
+				"run only once ends unknown. The `estate_duplicate_boots` line " +
+				"names both boots, once per pair. Above zero is a " +
+				"misconfiguration: stop one of the two processes.",
+		},
+		{
+			Name: BrokerDuplicateBoots, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"member"},
+			Shows: "Fleet broker requests this node asked whose answers showed " +
+				"two live processes running as one member's node id, by " +
+				"`member`, as `crewlet.estate.duplicate_boots` counts them for " +
+				"the estate. The `fleet_broker_duplicate_boots` line names both " +
+				"boots, once per pair. Above zero is a misconfiguration: stop " +
+				"one of the two processes.",
+		},
+		{
+			Name: AssistantDuplicateBoots, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"node"},
+			Shows: "Ask Crewlet stops this node asked whose answers showed two " +
+				"live processes running as one node id, by `node`, as " +
+				"`crewlet.estate.duplicate_boots` counts them for the estate. " +
+				"Whether the turn stopped is unknown, so the stop is answered " +
+				"unavailable. The `assistant_duplicate_boots` line names both " +
+				"boots, once per pair. Above zero is a misconfiguration: stop " +
+				"one of the two processes.",
 		},
 	}
 }

@@ -137,8 +137,9 @@ func TestAnEngineWriteTheRuleAdmitsCrossesTheWireAtItsBound(t *testing.T) {
 	node := &fakeNode{name: "git-a", units: chartOf("git-a")}
 	f.nodes["git-a"] = node
 	sized := &sizer{q: f.start(t)}
-	stop, err := Serve(t.Context(), sized, ServerOptions{Taken: signedasktest.NewLedger(), Self: "git-a", Local: node,
-		Git: gitHalf{node: &fakeGit{name: "git-a"}}, Seams: node.seams(), Envelopes: fleetEnvelopes})
+	stop, err := Serve(t.Context(), sized, ServerOptions{Incarnation: bootOf("git-a"), Local: node,
+		Held: signedasktest.Uncounted,
+		Git:  gitHalf{node: &fakeGit{name: "git-a"}}, Seams: node.seams(), Envelopes: fleetEnvelopes})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,22 +211,22 @@ func serveHeldGit(t *testing.T, f *fleet, half *heldGit) {
 	t.Helper()
 	node := &fakeNode{name: "git-a", units: chartOf("git-a")}
 	f.nodes["git-a"] = node
-	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(), Self: "git-a", Local: node, Git: half,
-		Seams: node.seams(), Envelopes: fleetEnvelopes})
+	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Incarnation: bootOf("git-a"), Local: node, Git: half,
+		Held: signedasktest.Uncounted, Seams: node.seams(), Envelopes: fleetEnvelopes})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = stop(context.Background()) })
 }
 
-// sealWrite is w as a peer asks it of a Gitlet node's writes' lane, signed: its
+// sealWrite is w as a peer asks it of git-a's writes' lane, signed: its
 // request's id and its sealed bytes, and nothing else of it kept.
 func sealWrite(w gitlet.EngineWrite) (string, []byte, error) {
 	args, err := json.Marshal(w)
 	if err != nil {
 		return "", nil, err
 	}
-	req := request{ID: signedask.NewID(), Op: opCodeGitWrite.spec.name, Args: args, From: "agent-9",
+	req := request{ID: signedask.NewID(), To: bootOf("git-a"), Op: opCodeGitWrite.spec.name, Args: args, From: "agent-9",
 		Deadline: time.Now().Add(time.Minute), BudgetMS: signedask.WaitMS(time.Minute)}
 	sealed, err := fleetEnvelopes.sealRequest(req)
 	return req.ID, sealed, err

@@ -144,8 +144,8 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
-	signedIn := s.now()
-	expires := signedIn.Add(tokenLifetime)
+	signedIn := s.signer.Clock().Started()
+	expires := signedIn.Deadline(tokenLifetime)
 	opID := sessionOpID(lineage)
 	s.endEveryHeld(r)
 	opened, err := s.behalf(principal).OpenSession(r.Context(), iamdomain.SessionStart{
@@ -182,15 +182,15 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 	}
 	session.Issue(w, s.boot.API.ExternalBase(), bearer, expires)
 	log.InfoContext(r.Context(), "api_token_exchanged",
-		"token", entry.ID, "seat", principal.Seat, "expires_at", expires)
+		"token", entry.ID, "seat", principal.Seat, "expires_at", expires.Shown())
 	s.audit.Emit(r.Context(), types.IAMSessionStarted{
 		Person: principal.ID.String(), Login: principal.Login,
 		Method: types.SignInToken, Lineage: lineage.String(),
-		Remote: s.sourceOf(r), ExpiresAt: expires,
+		Remote: s.sourceOf(r), ExpiresAt: expires.Shown(),
 	})
 	httpjson.Write(w, http.StatusOK, loginResponse{
 		Person: principal.ID.String(), Login: principal.Login,
-		Seat: principal.Seat, ExpiresAt: expires, Position: at.String(),
+		Seat: principal.Seat, ExpiresAt: expires.Shown(), Position: at.String(),
 		// A TOKEN'S SESSION IS NEVER RESTRICTED: presenting the token
 		// was the whole proof, and it holds no second factor to enrol.
 		Status: statusSignedIn,

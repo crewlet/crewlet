@@ -3,7 +3,9 @@ package boxhelper_test
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
@@ -257,5 +259,157 @@ func TestAGateThatThrowsCostsTheModelNothing(t *testing.T) {
 	}
 	if !failed["gate"] || !failed["onFlight"] {
 		t.Errorf("the supervisor logged the failed hooks %v, want the gate and the count of calls", failed)
+	}
+}
+
+// ownEdit is the probe's answer to a call of what attaches on its one model
+// connection: the request toward the server, beside what edit answers.
+type ownEdit struct {
+	Request struct {
+		ID     string `json:"id"`
+		Method string `json:"method"`
+		Params struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		} `json:"params"`
+	} `json:"request"`
+	InFlight []json.RawMessage `json:"in_flight"`
+	Flights  []int             `json:"flights"`
+}
+
+// tabsEdited is what the probe's edits told onTabs and the own calls' answers.
+type tabsEdited struct {
+	ToModel []string `json:"toModel"`
+	Tabs    []struct {
+		Action string `json:"action"`
+		Text   string `json:"text"`
+	} `json:"tabs"`
+	Owned []json.RawMessage `json:"owned"`
+}
+
+// ownID is the id a call of what attaches carries: the box's own, which no
+// model's client draws.
+var ownID = regexp.MustCompile(`^crewlet-[0-9a-f]{32}$`)
+
+// THE SUPERVISOR'S OWN TAB CALL NEVER REACHES THE MODEL: a call of what
+// attaches, on a job's model connection under an id of the box's own, never
+// counts in flight, a model's request reusing its id is refused, and its
+// answer goes to its caller and, for a tab move, to onTabs, never the model;
+// a closing connection answers it with nothing. Through the probe's edits on
+// each Node; on the newest pair, through the pinned server, another job's
+// call gets nothing, the job's own the server's answer while the model's next
+// line is its own, and one unanswered within its action bound nothing, the
+// server told to cancel it.
+//
+// Mutations, each red: forward its answer to the model; count it in flight;
+// let it wait past its bound; send the server no cancel.
+func TestTheSupervisorsOwnTabCallNeverReachesTheModel(t *testing.T) {
+	t.Parallel()
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := boxhelpertest.Start(t, env, boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t)
+		edit(p, "model", call(1, "browser_snapshot"))
+		var own ownEdit
+		args := map[string]any{"action": "select", "index": 1}
+		p.Do(map[string]any{"op": "edit_own", "tool": "browser_tabs", "args": args}, &own)
+		m := own.Request
+		if !ownID.MatchString(m.ID) || m.Method != "tools/call" || m.Params.Name != "browser_tabs" ||
+			m.Params.Arguments["action"] != "select" || len(own.InFlight) != 1 || !slices.Equal(own.Flights, []int{1}) {
+			t.Fatalf("the own call went to the server as %+v, the table holding %d and the counts told %v: want "+
+				"a tools/call under an id of the box's own, the model's one call alone in flight", m,
+				len(own.InFlight), own.Flights)
+		}
+		if got := edit(p, "model", call(m.ID, "browser_snapshot")); got.Refused != "id_in_flight" {
+			t.Errorf("a model's request reusing the own call's id was answered %+v, want refused", got)
+		}
+		const listed = "### Result\n- 0: [Held](http://127.0.0.1/)\n- 1: (current) [Other](http://localhost/)"
+		var got tabsEdited
+		p.Do(map[string]any{"op": "edit", "from": "server", "message": answered(m.ID, text(listed)),
+			"boundary": boundary}, &got)
+		if len(got.ToModel) != 0 || len(got.Tabs) != 1 || got.Tabs[0].Action != "select" ||
+			got.Tabs[0].Text != listed || len(got.Owned) != 1 || !strings.Contains(string(got.Owned[0]), "(current)") {
+			t.Errorf("the own call's answer went %q toward the model, told onTabs %+v and its caller %s: want "+
+				"the caller and onTabs alone", got.ToModel, got.Tabs, got.Owned)
+		}
+		p.Do(map[string]any{"op": "edit_own", "tool": "browser_tabs", "args": map[string]any{"action": "list"}}, &own)
+		p.Do(map[string]any{"op": "edit_closed"}, &got)
+		if len(got.Owned) != 2 || string(got.Owned[1]) != "null" {
+			t.Errorf("an own call in flight as its connection closed was answered %s, want nothing", got.Owned)
+		}
+		var cut struct {
+			ToServer []struct {
+				ID     string `json:"id"`
+				Method string `json:"method"`
+				Params struct {
+					RequestID string `json:"requestId"`
+				} `json:"params"`
+			} `json:"to_server"`
+			Answered json.RawMessage `json:"answered"`
+		}
+		p.Do(map[string]any{"op": "own_cut", "tool": "browser_tabs", "args": map[string]any{"action": "list"}}, &cut)
+		if s := cut.ToServer; len(s) != 2 || s[0].Method != "tools/call" || s[1].Method != "notifications/cancelled" ||
+			s[1].Params.RequestID != s[0].ID || string(cut.Answered) != "null" {
+			t.Errorf("an own call past its bound handed the server %+v and was answered %s, want the call, then its "+
+				"cancel, and nothing", s, cut.Answered)
+		}
+	})
+
+	box := boxhelpertest.Start(t, boxhelpertest.Newest(t), boxhelpertest.Options{Route: boxhelpertest.OnPath})
+	probe, _ := supervised(t, box, false, nil, "record")
+	page := boxhelpertest.NewHeldPage(t)
+	d := dial(t, box)
+	if got := d.say(t, helloOf(t, box, jobA)); got["ok"] != true {
+		t.Fatalf("the hello was answered %v, want ok", got)
+	}
+	if got := d.say(t, initialize(1)); got["result"] == nil {
+		t.Fatalf("initialize was answered %v", got)
+	}
+	d.write(t, []byte(initialized))
+	navigate := map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "browser_navigate", "arguments": map[string]any{"url": page.URL()}}}
+	if got := d.say(t, navigate); got["result"] == nil {
+		t.Fatalf("the navigate was answered %v", got)
+	}
+	type ownAnswered struct {
+		Answered *struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"answered"`
+		supervisedAnswer
+	}
+	own := func(job, tool string, args map[string]any) ownAnswered {
+		var got ownAnswered
+		probe.Do(map[string]any{"op": "own_call", "job": job, "tool": tool, "args": args}, &got)
+		probe.Do(map[string]any{"op": "own_answer"}, &got)
+		return got
+	}
+	if got := own(jobB, "browser_tabs", map[string]any{"action": "list"}); got.Answered != nil {
+		t.Errorf("another job's own call was answered %+v, want nothing", got.Answered)
+	}
+	got := own(jobA, "browser_tabs", map[string]any{"action": "select", "index": 0})
+	tabs := got.calls("tabs")
+	if got.Answered == nil || len(got.Answered.Content) == 0 || !strings.Contains(got.Answered.Content[0].Text,
+		"(current) [Held]("+page.URL()+")") || len(tabs) != 1 || tabs[0].Job != jobA || tabs[0].Action != "select" {
+		t.Errorf("the job's own select was answered %+v, onTabs told %+v: want the server's list, told once",
+			got.Answered, tabs)
+	}
+	snapshot := map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{"name": "browser_snapshot", "arguments": map[string]any{}}}
+	d.write(t, lineOf(t, snapshot))
+	if next := d.answer(t, nil); fmt.Sprint(next["id"]) != "3" {
+		t.Errorf("the model's next line was %v, want the answer to its own call", next)
+	}
+	var waiting supervisedAnswer
+	probe.Do(map[string]any{"op": "own_call", "job": jobA, "tool": "browser_evaluate",
+		"args": map[string]any{"function": page.Await("own")}}, &waiting)
+	page.Arrived("own")
+	probe.Do(map[string]any{"op": "advance", "ms": box.Config(t)["mcp"].(map[string]any)["action_ms"]}, &waiting)
+	probe.Do(map[string]any{"op": "own_answer"}, &got)
+	if got.Answered != nil || !slices.ContainsFunc(got.Events, func(e event) bool { return e.Kind == "own_call_cut" }) {
+		t.Errorf("an own call past the server's action bound was answered %+v, want nothing and cut", got.Answered)
+	}
+	page.Release("own")
+	if next := d.say(t, map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/list"}); next["result"] == nil {
+		t.Errorf("after the own call was cut the model's next request was answered %v", next)
 	}
 }

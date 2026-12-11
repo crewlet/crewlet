@@ -4,7 +4,7 @@ Crewlet uses **one Slack app per agent**: each agent gets its own bot identity, 
 
 > **Prerequisites.** A Slack **workspace you administer**. The engine's API endpoint must be **reachable by Slack over public HTTPS**, for Events API webhooks and the OAuth install (locally, use a tunnel such as ngrok or cloudflared).
 
-> **One of three chat backends; the axis is exclusive.** A Slack app (the org-level `integrations.slack` block **or any seat's own**, since credentials are per seat) puts the company on `chat.backend: vendor`. The engine's own chat ([Chatlet](../concepts/chatlet.md)) is what a company gets with no vendor chat surface; naming `chat.backend: chatlet` beside a Slack app is **refused at validation**, because two live chat homes mean a person replies in one while the agents read the other. Slack and [Mattermost](mattermost.md) together are fine: two workspaces with different people, as in a months-long migration.
+> **One of three chat backends; the axis is exclusive.** A Slack app (the org-level `integrations.slack` block **or any seat's own**, since credentials are per seat) puts the company on `chat.backend: vendor`. The engine's own chat ([Chatlet](../concepts/chatlet.md)) is what a company gets with no vendor chat surface; naming `chat.backend: chatlet` beside a Slack app is **refused at validation**, because two live chat homes mean a person replies in one while the agents read the other.
 
 Two ways to create the apps:
 
@@ -316,7 +316,7 @@ These are a turn's phases: the executor decides *and* acts in one pass, so there
 
 Every line describes the **phase**, never a specific action. The pick is arbitrary, so a line naming work the agent merely *could* be doing ("is consulting the org chart…") would be wrong most of the time and teach readers to distrust the indicator. Generic ("is thinking…") or plainly figurative ("is finding the coffee machine…") is safe.
 
-**When it goes up, is held and comes down is the turn's, not this page's.** The lifecycle, including what an executor in its [box](../concepts/code-sandbox.md) does to it, is the table in [Turn Engine § The working status](../concepts/turn-engine.md#the-working-status), the only copy. It is identical on Mattermost; the backends differ only in what the indicator can *say*. What follows is true of Slack only.
+**When it goes up, is held and comes down is the turn's, not this page's.** The lifecycle, including what an executor in its [box](../concepts/code-sandbox.md) does to it, is the table in [Turn Engine § The working status](../concepts/turn-engine.md#the-working-status), the only copy.
 
 - **One line per phase, held for that phase.** The pick is deterministic in `(turn_id, phase, how many phases the turn has been through)`, so the 45 s heartbeat re-asserts the *same* words (churning text would read as a restart). The next phase draws the next line, and a `self_iterate` loop back into Execute draws a different line than the first pass, so a second pass is visible. Two turns in one thread start at different points in the pool, because the seed is the turn's id.
 - **Kept alive across long turns.** Slack expires a status after 2 minutes; the engine re-asserts every 45 s (two attempts per expiry window, ~1.3 requests/min against Slack's 600/min per-app limit).

@@ -30,13 +30,13 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
-	"github.com/crewlet/crewlet/internal/mattermost"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -286,7 +286,7 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 	f := configFixture{db: db, cipher: testCipher(t), plane: gate, gate: gate}
 	cfg, err := configapi.New(configapi.Options{
 		Store: db, Plane: f.plane, Cipher: f.cipher, Secrets: fleetsecrets.New(fleet, f.cipher), Grants: noGrants{},
-		Holders: func(context.Context, func(string) bool, time.Time) (
+		Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 
 			return nil, nil
@@ -371,6 +371,9 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	if opts.Access == nil {
 		opts.Access = &fakeAccess{}
 	}
+	if opts.FleetTime.IsZero() {
+		opts.FleetTime = fleettime.New(opts.Now, nil)
+	}
 	svc, err := setupapi.New(opts)
 	if err != nil {
 		t.Fatalf("setupapi.New: %v", err)
@@ -406,6 +409,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 			Access:         &fakeAccess{},
 			SSHTests:       coordmemory.NewFleet(),
 			SSH:            &fakeSSHAccess{},
+			FleetTime:      fleettime.New(nil, nil),
 		}
 	}
 	if _, err := setupapi.New(complete()); err != nil {
@@ -427,6 +431,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		"Access":         func(o *setupapi.Options) { o.Access = nil },
 		"SSHTests":       func(o *setupapi.Options) { o.SSHTests = nil },
 		"SSH":            func(o *setupapi.Options) { o.SSH = nil },
+		"FleetTime":      func(o *setupapi.Options) { o.FleetTime = fleettime.Clock{} },
 	} {
 		opts := complete()
 		strip(&opts)
@@ -2778,13 +2783,10 @@ func TestASetupWriteOnAStaleRevisionIsRefused(t *testing.T) {
 // EVERY CREDENTIAL FINDING IS CLAIMED BY A FIELD THAT CAN CLEAR IT.
 //
 // Requirement.Blocks is documented as "the join": a status row reporting a
-// finding offers exactly the fields whose Blocks names it. Nothing checked
-// the join was pointed anywhere useful, and two integrations had it wrong in
-// the same way — `credential_missing` was claimed by the instance URL and the
-// team slug, and by the signing secret the engine mints for itself, while the
-// administrator token that is the only thing that clears it declared nothing
-// at all. A row asking for a credential then offered every field except the
-// credential.
+// finding offers exactly the fields whose Blocks names it, so the join must
+// point at the credential: claimed by an instance URL, or by a signing secret
+// the engine mints for itself, a row asking for a credential would offer
+// every field except the one that clears it.
 func TestACredentialFindingIsClearedByACredentialField(t *testing.T) {
 	t.Parallel()
 	resolve := func(string) (string, bool) { return "", false }
@@ -2793,7 +2795,6 @@ func TestACredentialFindingIsClearedByACredentialField(t *testing.T) {
 		reqs []setup.Requirement
 	}{
 		{"gitlab", gitlab.Requirements(nil, resolve)},
-		{"mattermost", mattermost.Requirements(nil, resolve)},
 		{"datadog", datadog.Requirements(nil, resolve)},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -2842,7 +2843,6 @@ func TestOnlyDatadogChecksItsKeysTogether(t *testing.T) {
 		{"gitlab", gitlab.Requirements(nil, resolve), "token,admin_token", nil},
 		{"jira", jira.Requirements(nil, true, resolve), "token", nil},
 		{"jira data center", jira.Requirements(nil, false, resolve), "token", nil},
-		{"mattermost", mattermost.Requirements(nil, resolve), "admin_token", nil},
 		{"slack", slack.Requirements("ceo", nil, resolve), "bot_token", nil},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -2883,7 +2883,6 @@ func TestEveryChoiceOpensOnAnAnswer(t *testing.T) {
 		{"github", github.Requirements(nil, resolve)},
 		{"gitlab", gitlab.Requirements(nil, resolve)},
 		{"jira", jira.Requirements(nil, true, resolve)},
-		{"mattermost", mattermost.Requirements(nil, resolve)},
 		{"slack", slack.Requirements("ceo", nil, resolve)},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -2950,7 +2949,6 @@ func TestAGatedFieldFollowsTheAnswerThatRevealsIt(t *testing.T) {
 		{"github", github.Requirements(nil, resolve)},
 		{"gitlab", gitlab.Requirements(nil, resolve)},
 		{"jira", jira.Requirements(nil, true, resolve)},
-		{"mattermost", mattermost.Requirements(nil, resolve)},
 		{"slack", slack.Requirements("ceo", nil, resolve)},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -107,7 +108,7 @@ func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, 
 	}
 	// AND THE THIRD CREDENTIAL, a machine token the directory minted.
 	tokens, err := auth.NewTokens(auth.TokensDeps{
-		Directory: e, Chart: engine.SeatViewOf(e),
+		Directory: e, Chart: engine.SeatViewOf(e), Fleet: e.FleetTime(),
 	})
 	if err != nil {
 		return HumanSurfaces{}, fmt.Errorf("api: the machine-token arm: %w", err)
@@ -190,6 +191,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	}
 	signer, err := session.New(session.Options{
 		Material: material,
+		Clock:    e.FleetTime(),
 		Limits:   sessionLimits(policy),
 	})
 	if err != nil {
@@ -315,15 +317,15 @@ type signInDirectory struct {
 }
 
 func (d signInDirectory) SessionStanding(ctx context.Context, lineage string,
-	now time.Time) (string, bool, error) {
+	fleet fleettime.Clock) (string, bool, error) {
 
-	return d.engine.SessionStanding(ctx, lineage, now)
+	return d.engine.SessionStanding(ctx, lineage, fleet)
 }
 
 func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,
-	now time.Time, end uint64) ([]iamdomain.SessionRecord, bool, error) {
+	fleet fleettime.Clock, end uint64) ([]iamdomain.SessionRecord, bool, error) {
 
-	return d.engine.SessionsToSignOut(ctx, person, under, now, end)
+	return d.engine.SessionsToSignOut(ctx, person, under, fleet, end)
 }
 
 func (d signInDirectory) IdentityLogEnd(ctx context.Context) (uint64, error) {
@@ -363,7 +365,7 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 			"Set `secrets.keys` in this node's config file")
 	}
 	surface, err := iamapi.New(iamapi.Options{
-		Directory: reader,
+		Directory: reader, Fleet: e.FleetTime(),
 		// ONE WRITER PER CALLER. The node's own writer acts as the
 		// DEPLOYMENT, which is right for a bootstrap and wrong for
 		// everything here: a directory whose author field is the node

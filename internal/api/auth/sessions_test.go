@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -55,7 +56,7 @@ func newSignedIn(t *testing.T) *signedIn {
 	at := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
 	signer, err := session.New(session.Options{
 		Material: sessionKeyring(),
-		Now:      func() time.Time { return at },
+		Clock:    fleettime.New(func() time.Time { return at }, nil),
 	})
 	if err != nil {
 		t.Fatalf("build a signer: %v", err)
@@ -63,7 +64,7 @@ func newSignedIn(t *testing.T) *signedIn {
 	lineage := lineageAt(t, at)
 	cookie, err := signer.Mint(session.Mint{
 		Lineage: lineage, Person: sessionPerson, Epoch: 3, Generation: 1,
-		StartPosition: sessionStart, SignedInAt: at, AbsoluteExpiresAt: at.Add(8 * time.Hour),
+		StartPosition: sessionStart, SignedInAt: fleettime.StoredStarted(at), AbsoluteExpiresAt: fleettime.StoredDeadline(at.Add(8 * time.Hour)),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)
@@ -89,6 +90,31 @@ func newSignedIn(t *testing.T) *signedIn {
 
 // guardWithSession is a guard whose Tier A holds one token and whose session
 // arm reads this rig, on a node serving admin unless posture says otherwise.
+// idleAfter signs this rig's session in again on a company whose idle limit is
+// idle, on the same clock and with the same absolute end.
+func (s *signedIn) idleAfter(idle time.Duration) {
+	s.t.Helper()
+	signer, err := session.New(session.Options{
+		Material: sessionKeyring(),
+		Clock:    fleettime.New(func() time.Time { return s.at }, nil),
+		Limits: func() session.Limits {
+			return session.Limits{Lifetime: config.DefaultSessionLifetime, Idle: idle}
+		},
+	})
+	if err != nil {
+		s.t.Fatalf("build a signer: %v", err)
+	}
+	cookie, err := signer.Mint(session.Mint{
+		Lineage: s.lineage, Person: sessionPerson, Epoch: 3, Generation: 1,
+		StartPosition: sessionStart, SignedInAt: fleettime.StoredStarted(s.at),
+		AbsoluteExpiresAt: fleettime.StoredDeadline(s.at.Add(8 * time.Hour)),
+	})
+	if err != nil {
+		s.t.Fatalf("mint: %v", err)
+	}
+	s.signer, s.cookie = signer, cookie
+}
+
 func (s *signedIn) guard(posture ...iam.AdminPosture) *auth.Guard {
 	s.t.Helper()
 	admin := iam.AdminServe

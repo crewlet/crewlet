@@ -689,7 +689,7 @@ describe("the review", () => {
 });
 
 // A SEAT WITH NO CONTACT IDENTITY IS THE ENGINE'S TO WARN ABOUT, and only
-// where it costs something: on a company talking on Mattermost or Slack the
+// where it costs something: on a company talking on Slack the
 // check warns at the seat's `contact`, and the review lists that with every
 // other warning. The review used to name every such seat itself, on every
 // company, as one "no agent can mention" — which the engine's own chat makes

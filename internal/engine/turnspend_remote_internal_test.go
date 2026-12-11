@@ -142,11 +142,13 @@ func (w *servedWriter) recorded() ([]worklet.TurnRecord, []string) {
 	return append([]worklet.TurnRecord(nil), w.turns...), append([]string(nil), w.ops...)
 }
 
-// staticRoster names one data node.
+// staticRoster names one data node, never restarted.
 type staticRoster struct{ node string }
 
-func (r staticRoster) LiveDataNodes() ([]string, error) { return []string{r.node}, nil }
-func (staticRoster) Invalidate()                        {}
+func (r staticRoster) DataHolders() ([]estate.Holder, error) {
+	return []estate.Holder{{Node: r.node, Owner: testBoot(r.node)}}, nil
+}
+func (staticRoster) Invalidate() {}
 
 // servedEstate is a data node serving the estate from one backend.
 type servedEstate struct {
@@ -174,8 +176,8 @@ func spendingEngine(t *testing.T) (*Engine, *servedWriter) {
 	served := &servedWriter{}
 	placement := wholeEstate{roster: staticRoster{node: "data-1"}}
 	envelopes := routerEnvelopes(t)
-	stop, err := estate.Serve(t.Context(), start(), estate.ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: "data-1", Envelopes: envelopes,
+	stop, err := estate.Serve(t.Context(), start(), estate.ServerOptions{
+		Held: signedasktest.Uncounted, Incarnation: testBoot("data-1"), Envelopes: envelopes,
 		Local: &servedEstate{backend: estate.Backend{
 			Writer: func(estate.Actor) estate.TrackerWriter { return served },
 		}},

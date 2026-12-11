@@ -47,10 +47,10 @@ type Checkin struct {
 // its tabs, the dialogs and file chooser its pages opened, the boot and rev it
 // was numbered under), the newest check-in, when the relay was last heard, who
 // watches, each person once, at most [MaxViewWatchers] of them sorted by name
-// and a count of the rest, and a person's control of the browser as its job's
-// control shows it, with whether the hub serves control at all. The tabs,
-// dialogs, file chooser, boot and rev are left out of a view no watch asked
-// for.
+// and a count of the rest, at most [MaxWatchersMore], and a person's control
+// of the browser as its job's control shows it, with whether the hub serves
+// control at all. The tabs, dialogs, file chooser, boot and rev are left out
+// of a view no watch asked for.
 type View struct {
 	Outcome       ViewOutcome          `json:"outcome"`
 	Running       browser.RunState     `json:"running"`
@@ -125,8 +125,10 @@ type liveMessage struct {
 func (m liveMessage) Expires() time.Time { return m.Until }
 
 // MaxNodeWatchers bounds the people one node's watch names: far past the
-// people one node serves watching one agent, so a renewal stays near 8 KB. A
-// viewer's node counts the people past it rather than naming them.
+// people one node serves watching one agent, so a renewal seals under 32 KiB,
+// 24 KiB of that their names of [MaxWatcherNameBytes], each byte escaped at
+// worst six-fold. A viewer's node counts the people past it rather than
+// naming them.
 const MaxNodeWatchers = 64
 
 // maxMore bounds the count of a node's people past [MaxNodeWatchers] a watch
@@ -134,9 +136,14 @@ const MaxNodeWatchers = 64
 // hub's count over its leases cannot overflow.
 const maxMore = math.MaxInt32
 
-// The hub's count of people over [MaxWatchNodes] leases at their bounds fits
-// an int: a negative constant does not compile.
-const _ = uint(math.MaxInt - MaxWatchNodes*(maxMore+MaxNodeWatchers))
+// MaxWatchersMore is the most a hub's view counts past the people it names
+// ([View.WatchersMore]): [MaxWatchNodes] leases at their bounds, each naming
+// [MaxNodeWatchers] people and counting maxMore past them, less the
+// [MaxViewWatchers] the view names.
+const MaxWatchersMore = MaxWatchNodes*(maxMore+MaxNodeWatchers) - MaxViewWatchers
+
+// The hub's count fits an int: a negative constant does not compile.
+const _ = uint(math.MaxInt - MaxWatchersMore)
 
 // MaxWatcherNameBytes bounds a watcher's name, in bytes: internal/iam's
 // MaxLogin, the bound of every name iam.ActorFor gives, which a case holds
@@ -206,15 +213,13 @@ type viewRequest struct {
 	undeclared string
 }
 
-// Binding is the id and the deadline the request was minted under.
+// Binding is the id and the deadline the request was minted under. A watch or
+// an unwatch changes the hub's leases, and no replay of one outlives the
+// process it named: [viewRequest.Holder] is the holder's incarnation, new at
+// every boot, and a restarted holder answers moved and changes nothing
+// ([viewServer]). Within one process, the guard takes each id once
+// (internal/signedask).
 func (r viewRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
-
-// Writes is false although a watch or an unwatch changes the hub's leases,
-// because no replay of one can outlive the process it named: [viewRequest.Holder]
-// is the holder's incarnation, new at every boot, and a restarted holder
-// answers moved and changes nothing ([viewServer]). Within one process, the
-// guard takes each id once (internal/signedask).
-func (r viewRequest) Writes() bool { return false }
 
 // About is the seat whose holder the request is for, and its run.
 func (r viewRequest) About() (uuid.UUID, string) { return r.Seat, r.TurnID }

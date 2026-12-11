@@ -553,7 +553,7 @@ func TestAPayloadLikeRunIsKeptAndWhatFollowsItShaped(t *testing.T) {
 // A KEY IN THE RUN NAMES A VALUE AFTER ITS BREAK: `<run>/password=v` breaks
 // at the value's first byte, past the `=` its pad reads, and the value is
 // taken out from there, the key kept in the run, as a take keeping no media
-// apart takes it out (D1008's second condition).
+// apart takes it out.
 //
 // Mutation: read no prime before the break, and the value is kept.
 func TestAKeyInTheRunNamesAValueAfterItsBreak(t *testing.T) {
@@ -582,7 +582,7 @@ func TestAKeyInTheRunNamesAValueAfterItsBreak(t *testing.T) {
 // THE BREAK: a Google refresh token whose `1//0` and first characters close a
 // standard run, and whose `-` breaks it, is written as the run holds it up to
 // the break and as a marker from there, nothing of it past the break kept
-// (D1008's third condition; code-sandbox.md's "What is a payload").
+// (code-sandbox.md's "What is a payload").
 //
 // Mutation: drop a marker that crosses the break, or write the run's bytes a
 // marker crosses again, and the case goes red.
@@ -690,7 +690,7 @@ func TestALineThatLosesADefinitionCutsNoMedia(t *testing.T) {
 	record := `{"type":"attachment","uuid":"u-1","image":"` + payload + `","attachment":{"type":` +
 		`"deferred_tools_record","entries":[{"name":"mcp__cloudhost__backup_list","description":"x"},` +
 		`{"name":"mcp__monitor__search","description":"y"}]}}`
-	s := newScrubber([]string{"cloudhost"})
+	s := newScrubber([]string{"cloudhost"}).cuttingDefinitions(true)
 	whole, body := mediaTake(t, archiveTar, claudeArchive(t, record), s, executorkeep.SessionMaxBytes)
 	if body[0] != sandbox.BodyWhole || strings.Contains(mediaPlain(t, whole), "backup_list") {
 		t.Fatalf("a line losing a definition keeps its payload apart (%q) or its definition", body[0])
@@ -702,6 +702,36 @@ func TestALineThatLosesADefinitionCutsNoMedia(t *testing.T) {
 	}
 	if opened, _, _ := keptApart(t, body); !bytes.Equal(opened, whole) {
 		t.Error("the session opened is not the archive the take digested")
+	}
+}
+
+// ONLY CLAUDE CODE'S TAKE CUTS A LOADED DEFINITION, as only its harness sends
+// a transcript's definitions again ([definitionsSender]): every other
+// harness's take keeps such a line as written and its payload apart, which is
+// what a trimmer's box counted it as ([mediaLowAwk]).
+//
+// Mutation: cut every harness's definitions in takeScrubber, and every case
+// but Claude Code's goes red.
+func TestOnlyClaudeCodesTakeCutsALoadedDefinition(t *testing.T) {
+	t.Parallel()
+	payload := mediaPayload(10, mediaMinBytes)
+	record := `{"type":"attachment","uuid":"u-1","image":"` + payload + `","attachment":{"type":` +
+		`"deferred_tools_record","entries":[{"name":"mcp__cloudhost__backup_list","description":"x"}]}}`
+	archive := claudeArchive(t, record)
+	for name, c := range map[string]carrier{"Claude Code": ClaudeCode{}, "Codex": Codex{}, "Copilot": Copilot{},
+		"Gemini CLI": GeminiCLI{}, "Grok": Grok{}, "Hermes": Hermes{}, "Kimi": Kimi{}, "Muse": Muse{},
+		"OpenCode": OpenCode{}, "Pi": Pi{}, "Qwen Code": QwenCode{}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			claude := name == "Claude Code"
+			whole, body := mediaTake(t, archiveTar, archive, takeScrubber(c, []string{"cloudhost"}),
+				executorkeep.SessionMaxBytes)
+			cut := !strings.Contains(mediaPlain(t, whole), "__backup_list")
+			if apart := body[0] != sandbox.BodyWhole; cut != claude || apart == claude {
+				t.Errorf("the take cut the definition: %v, kept its payload apart: %v; want %v and %v", cut,
+					apart, claude, !claude)
+			}
+		})
 	}
 }
 
@@ -750,23 +780,6 @@ func TestARepeatCompressesToItsFirstsBytes(t *testing.T) {
 			t.Errorf("after %d bytes in writes of %d, the payload's member differs from its first's",
 				len(tc.before), tc.chunk)
 		}
-	}
-}
-
-// A LINE KEPT AS TEXT CUTS NO MEDIA: one read as JSON that turns out none (a
-// value with more after it) is read again as text, from where it began, and
-// what its JSON listed goes with that reading, so its payload stays in the
-// text as it was written.
-//
-// Mutation: keep a unit's payloads past the reading that goes on from it, and
-// the line kept as text is cut.
-func TestALineKeptAsTextCutsNoMedia(t *testing.T) {
-	t.Parallel()
-	payload := mediaPayload(11, mediaMinBytes)
-	whole, body := mediaTake(t, archiveTar, claudeArchive(t, claudeRead(payload, false)+" and more"),
-		newScrubber(nil), executorkeep.SessionMaxBytes)
-	if body[0] != sandbox.BodyWhole || !strings.Contains(mediaPlain(t, whole), payload+`"}}]}]}} and more`) {
-		t.Errorf("a line kept as text keeps its payload apart (%q), or not as written", body[0])
 	}
 }
 
@@ -973,8 +986,6 @@ func TestEveryRunThePayloadClassTakesIsWellFormed(t *testing.T) {
 	}
 }
 
-var _ = holdsScrubTerm("payloads", "TestAPayloadsHoldIsWithinItsFigure")
-
 // A PIECE THAT WOULD CARRY THE HOLD PAST ITS FIGURE IS REFUSED, never held:
 // the figure is what the node's memory pools count, so a caller handing a
 // piece past [textWholeBytes] fails the scrub rather than outgrowing it.
@@ -1020,7 +1031,7 @@ func TestAPieceThatWouldCarryTheHoldPastItsFigureIsRefused(t *testing.T) {
 // case goes red.
 func TestAPayloadsHoldIsWithinItsFigure(t *testing.T) {
 	t.Parallel()
-	figure := termFigure(t, "payloads", 0, 0)
+	figure := int64(payloadHeldBytes)
 	text := []byte("data:image/png;base64," + mediaPayload(54, 2*mediaMinBytes))
 	write := func(held *[]byte, text []byte, piece int) {
 		t.Helper()
@@ -1247,8 +1258,8 @@ func breakText(r *rand.Rand) (run, rest string) {
 // holding chance matches inside their last bytes, a token across the break or
 // none, and words of tokens and keys after it, the pieces a break's shape
 // pass is handed are, put together, Secrets of the run's last bytes and what
-// follows (D1029 (a)); and what the break writes is that redaction from where
-// the run ends in it on, a marker that crosses the end whole (D1029 (b)).
+// follows; and what the break writes is that redaction from where the run
+// ends in it on, a marker that crosses the end whole.
 //
 // Mutation: write a piece the run's end falls inside whole, or drop a marker
 // that crosses it, and (b) goes red; drop a byte of a marker's piece in

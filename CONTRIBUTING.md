@@ -210,14 +210,13 @@ JetStream server) and its store is two local files it creates, so `crewlet run`
 in an empty directory is a working company, with no broker to operate and no DSN
 to set.
 
-The Docker stack is for the **self-hostable integrations**: Mattermost and
-GitLab, each behind its own compose profile with a bootstrap script that stands
-it up. `make mattermost-up` and `make gitlab-up` are the profile and its script
-in one step; `make gitlab-up` takes `COMPANY=` to provision that config's seats
-in the same run. The bundled example needs neither: its chat, tracker, wiki and
-code are the engine's own, so it runs from the binary alone. To try a vendor,
-add its blocks to a copy of the example as its page shows; the GitLab profile
-needs a config that declares `integrations.gitlab`. Jira and Confluence have no
+The Docker stack is for the **self-hostable integration**, GitLab, behind its
+own compose profile with a bootstrap script that stands it up. `make gitlab-up`
+is the profile and its script in one step, and takes `COMPANY=` to provision
+that config's seats in the same run. The bundled example needs none of it: its
+chat, tracker, wiki and code are the engine's own, so it runs from the binary
+alone. To try a vendor, add its blocks to a copy of the example as its page
+shows; the GitLab profile needs a config that declares `integrations.gitlab`. Jira and Confluence have no
 profile, since a compose file cannot stand Atlassian up. See
 [docs/integrations/](docs/integrations/).
 
@@ -601,11 +600,20 @@ The prerequisites that legitimately vary by machine:
   it with each. The helper's live view (`internal/browser/boxhelper/live`: the
   screen, the tabs, the check-in and the job's relay) and a person's control
   beside it (`internal/browser/boxhelper/control`: the hold that keeps the
-  model off the browser, and what its pages ask a person) run the same way,
-  and two suites outside them run the real relay: `internal/browser/screen`
-  carries a real box's screen across the real bridge to a hub, and
-  `internal/sandbox/executor` has a run's own script start the relay and dial
-  a bridge on the token of the session its box started.
+  model off the browser, a person's input applied to it, and what its pages
+  ask a person) run the same way, and two suites outside them run the real
+  relay: `internal/browser/screen` carries a real box's screen across the
+  real bridge to a hub, and `internal/sandbox/executor` has a run's own
+  script start the relay and dial a bridge on the token of the session its
+  box started.
+
+- **Every awk a box may run**, `mawk`, `gawk`, `busybox` and `original-awk`
+  (BWK's): a trimming harness's pack counts its session's media with one awk
+  program, and a box's image may carry any of the four (mawk on Debian and
+  Ubuntu, gawk on Fedora, RHEL and Arch, busybox's on Alpine, BWK's on macOS).
+  `internal/sandbox/executor`'s count tests run it under each, found by the
+  `internal/prereqtest` rule above. Debian and Ubuntu package all four under
+  those names; CI installs what its runner image lacks.
 
 - **`npm`** builds and tests the dashboard. Vitest runs its assertions (the
   wire protocol, the router's history rules, the ordering comparators, the
@@ -1071,8 +1079,7 @@ with their reasons:
   asserting that something did not happen waits for the record that says it
   was decided: a delivery's `notification_skipped`, held against the reason
   `notify.SkipReason` declares; a later delivery's record, behind it in the
-  order the inbound edge keeps; a Mattermost node's answer to a ping sent
-  behind a post. A case of its own holds each of those orders. An absence read
+  order the inbound edge keeps. A case of its own holds each of those orders. An absence read
   after a fixed sleep holds only as long as the sleep happened to be long
   enough.
 ### Benchmarks
@@ -1323,9 +1330,8 @@ on each pull request and decides whether it lands. Thirteen things to know:
   MCP bump is read before it
   lands](#a-playwright-mcp-bump-is-read-before-it-lands).
 - **A Compose image can be held back on purpose**, with the reason in a comment
-  beside the pin: `mattermost-db` holds its Postgres major because an existing
-  `mattermost-pgdata` volume will not open under a newer one without a
-  `pg_upgrade` or a dump/restore. Close that pull request; Dependabot does not
+  beside the pin (a database whose existing volume will not open under a newer
+  major without a `pg_upgrade` or a dump/restore). Close that pull request; Dependabot does not
   reopen one for a version you turned down.
 - **`docker` and `docker-compose` are two ecosystems**: `Dockerfile`s and Compose
   files; a repository with both needs both entries.
@@ -1380,7 +1386,7 @@ mcp 2).
 The shipped examples (`examples/`) are held the other way round: an example is
 copied long after it was written, so every package it fetches names no release
 (`@latest` at most). The one exception is a server a bundled tool skill
-(`examples/tool-skills/`) triggers on by tool name (`mcp-server-mattermost`
+(`examples/tool-skills/`) triggers on by tool name (`slack-mcp-server`
 today), whose entry names `readAt` exactly, because a release that renamed the
 tool would silently disarm the skill. The same test derives the exception from
 the skills' triggers, so a pin no skill needs fails as surely as a skill on a
@@ -2190,7 +2196,7 @@ Required, and drawn from this set:
 
 The scope names the **component** changed. For code that is the package
 directory under `internal/` (`agent`, `api`, `authz`, `coord`, `engine`,
-`gitlab`, `iam`, `knowledge`, `mattermost`, `mcp`, `notify`, `queue`, `sandbox`,
+`gitlab`, `iam`, `knowledge`, `mcp`, `notify`, `queue`, `sandbox`,
 `schedule`, `seat`, `secrets`, `store`, `tools`, and so on). Two scopes use the
 name people use: `dashboard` (its source in `dashboard/` and the built bundle in
 `static/dashboard/`) and `cli` (`cmd/crewlet/`). Outside `internal/`, scope by

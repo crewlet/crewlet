@@ -490,8 +490,7 @@ func standing(reason Reason) bool {
 
 // canonicalKind maps a room's kind onto the coarse shape every backend shares.
 //
-// A PRIVATE ROOM IS A GROUP, which is the same answer Mattermost's `P` takes:
-// the canonical set distinguishes a closed conversation from an open one, and
+// A PRIVATE ROOM IS A GROUP: the canonical set distinguishes a closed conversation from an open one, and
 // a private channel is closed. A UNIT ROOM IS PUBLIC, because it is not
 // private ([Visible] serves it to everybody) — it is where work addressed to
 // nobody in particular lands, and a company that could not see what its own

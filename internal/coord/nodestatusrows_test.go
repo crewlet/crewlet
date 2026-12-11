@@ -115,7 +115,7 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		t.Fatalf("premise: the widest record wrote rows of %v, want every class", seen)
 	}
 	// THE PREMISE: each text is at its bound as stored, never cut shorter.
-	read := coord.AssembleNodeStatusRecords(rows, nil)[0]
+	read := coord.AssembleNodeStatusRecords(rows)[0]
 	for what, got := range map[string][2]int{
 		"an MCP error":        {len(read.MCP[0].Error), coord.MaxMCPErrorBytes},
 		"a sit-out's words":   {len(read.Models[0].SittingOut.Said), coord.MaxModelSaidBytes},
@@ -143,7 +143,7 @@ func TestAnMCPRowsUnlistedKeysAreKeptWholeAndCountedPastTheRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a record of 1,000 unlisted keys is refused: %v", err)
 	}
-	got := coord.AssembleNodeStatusRecords(rows, nil)[0].MCP[0]
+	got := coord.AssembleNodeStatusRecords(rows)[0].MCP[0]
 	want := r.MCP[0].Unlisted
 	if len(got.Unlisted) == 0 || len(got.Unlisted) == len(want) || got.UnlistedCount != len(want) ||
 		!slices.Equal(got.Unlisted, want[:len(got.Unlisted)]) {
@@ -189,7 +189,7 @@ func TestAModelRowsFleetWorkIsKeptAsFarAsItsRowHoldsAndCounted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the widest record's rows: %v", err)
 	}
-	got, want := coord.AssembleNodeStatusRecords(rows, nil)[0].Models[0], r.Models[0]
+	got, want := coord.AssembleNodeStatusRecords(rows)[0].Models[0], r.Models[0]
 	if len(got.Running) == 0 || got.RunningCount != math.MaxInt || got.Running[0].Subject != want.Running[0].Subject ||
 		got.HomesCount != math.MaxInt || len(got.Homes) >= widestFleetWork {
 		t.Errorf("the widest model row names %d running of %d counted, %d homes of %d counted, want the "+
@@ -429,17 +429,14 @@ func TestANodeStatusRowsKeyRoundTripsAndRefusesEveryOtherShape(t *testing.T) {
 	}
 }
 
-// A NODE IS COUNTED WHOLE OR NOT AT ALL from a listing's passes, which are not
-// one instant: a node whose own row is gone from the second read of the own
-// rows (it stopped between them), or moved to another epoch (it was claimed
-// anew), or any of whose rows is at a later epoch than its own (its writer
-// began its next epoch), is not counted, never counted with part of its rows.
-// A node whose own row was only rewritten at its epoch between the two reads
-// is counted whole.
+// A NODE IS COUNTED WHOLE OR NOT AT ALL from a listing's pass: a node any of
+// whose rows is at a later epoch than its own (its writer began its next
+// epoch, and the pass met it part-way) is not counted, never counted with part
+// of its rows; a node whose rows are all at its own epoch is counted whole.
 //
-// Mutation: drop the reread check, or join a later-epoch row's node at its
-// own epoch, and a case counts a partial node.
-func TestANodeReadAcrossPassesIsCountedWholeOrNotAtAll(t *testing.T) {
+// Mutation: join a later-epoch row's node at its own epoch, and a partial
+// node is counted.
+func TestANodeWithARowAtALaterEpochIsNotCountedInPart(t *testing.T) {
 	t.Parallel()
 	rowsOf := func(r coord.NodeStatusRecord) []coord.NodeStatusRow {
 		t.Helper()
@@ -453,25 +450,17 @@ func TestANodeReadAcrossPassesIsCountedWholeOrNotAtAll(t *testing.T) {
 		return coord.NodeStatusRecord{Node: "n1", Epoch: epoch, MCP: []coord.MCPServerStatus{
 			{Server: "a", Started: 1}, {Server: "b", Failed: 1}}}
 	}
-	own := func(rows []coord.NodeStatusRow) []coord.NodeStatusRow {
-		return slices.DeleteFunc(slices.Clone(rows), func(r coord.NodeStatusRow) bool {
-			return r.Key.Class != coord.NodeStatusOwn
-		})
-	}
 	at5, at6 := rowsOf(two(5)), rowsOf(two(6))
-	// a is rewritten at 6 between the own pass and the MCP pass; b is not.
+	// a is rewritten at 6 before the pass; b and the own row are not yet.
 	moving := append([]coord.NodeStatusRow{at6[0]}, at5[1:]...)
 	for name, c := range map[string]struct {
-		rows, reread []coord.NodeStatusRow
-		counted      bool
+		rows    []coord.NodeStatusRow
+		counted bool
 	}{
-		"a row at a later epoch than its own":   {moving, own(at5), false},
-		"its own row gone from the reread":      {at5, []coord.NodeStatusRow{}, false},
-		"its own row moved epoch in the reread": {at5, own(at6), false},
-		"its own row rewritten at its epoch": {at5, own(rowsOf(coord.NodeStatusRecord{Node: "n1", Epoch: 5,
-			At: widestInstant})), true},
+		"a row at a later epoch than its own": {moving, false},
+		"every row at its own epoch":          {at5, true},
 	} {
-		got := coord.AssembleNodeStatusRecords(c.rows, c.reread)
+		got := coord.AssembleNodeStatusRecords(c.rows)
 		if counted := len(got) == 1; counted != c.counted || (counted && len(got[0].MCP) != 2) {
 			t.Errorf("%s: assembled %+v, want counted %t and whole", name, got, c.counted)
 		}

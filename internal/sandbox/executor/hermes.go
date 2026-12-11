@@ -45,21 +45,34 @@ func (Hermes) Name() string { return HermesName }
 // progress token, so the bridge's progress keeps the response from it.
 func (Hermes) MCPCallCeiling() time.Duration { return 0 }
 
-// hermesResumeFrameBytes is the most history a Hermes resume carries: the
-// largest frame its client takes from its gateway, and a `session.resume`
-// answer carries the whole history (0.23.3's hermes_cli/gateway_client.py,
-// connect_gateway's max_size). Measured: 7 MiB of history resumed, and 8 MiB
-// ended the run "Gateway disconnected" with no model request (#2396).
+// hermesResumeFrameBytes is the largest frame a Hermes client takes from its
+// gateway, and a `session.resume` answer carries the session's history in one
+// (0.23.3's hermes_cli/gateway_client.py, connect_gateway's max_size).
 const hermesResumeFrameBytes = 8 << 20
+
+// hermesResumeAnswerFieldsBytes is the frame's room for the resume answer's
+// fields beside its history. Measured on 0.23.3 (#2396), they were 3.2 KB:
+// nearly all `info`, the banner inventory, which names every tool, skill and
+// MCP server the box configures, so it grows by each one's name and has no
+// ceiling. 256 KiB is 80 times that, thousands more names; a box given a bulk
+// tool or skill catalogue past that needs this raised.
+const hermesResumeAnswerFieldsBytes = 256 << 10
+
+// hermesResumeHistoryBytes is the most history a Hermes resume is let carry
+// ([hermesSessionGate]), the gate's count being the answer's history to the
+// byte (#2396): 8,190,311 bytes resumed and 8,453,817 ended the run "Gateway
+// disconnected" with no request, the frame cap between them.
+const hermesResumeHistoryBytes = hermesResumeFrameBytes - hermesResumeAnswerFieldsBytes
 
 // ResidentPeak is measured on 0.23.3 (residentpeak.go), in a container from
 // its image, the gateway and the client together: MiB at one turn, then
-// resuming 16, 64, 128 and 256 MiB of session. Past [hermesResumeFrameBytes]
-// the gateway loads the session and the client drops it, so the larger points
-// are what such a launch holds before it fails; 16 MiB's is 6 and 7 MiB's 454.
+// resuming 16, 64, 128 and 256 MiB of session. No run resumes more history
+// than [hermesResumeHistoryBytes] ([hermesSessionGate]), so a run is weighed
+// at the curve there at its most ([ResidentPeak.MostResumed]): about
+// 431 MiB, between none's 409 and 16 MiB's 454.
 func (Hermes) ResidentPeak() ResidentPeak {
 	p := measuredPeak("0.23.3", 409, 454, 860, 1447, 2301)
-	p.ResumesUpTo = hermesResumeFrameBytes
+	p.ResumesUpTo = hermesResumeHistoryBytes
 	return p
 }
 
@@ -132,6 +145,7 @@ const hermesReleaseRead = "v=$(hermes --version < /dev/null 2> /dev/null)\n"
 func hermesReleaseRefusal() string {
 	floor := hermesFloor()
 	return bareReleaseShell("n") + `a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r##*.}
+[ ${#a} -le 9 ] && [ ${#b} -le 9 ] && [ ${#c} -le 9 ] || n=
 at() { [ -n "$n" ] && { [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "$2" ] || { [ "$b" -eq "$2" ] && [ "$c" -ge "$3" ]; }; }; }; }; }
 ` + fmt.Sprintf(`[ -n "$n" ] || { echo "crewlet: this box's hermes --version printed '$(printf '%%s' "$v" | head -n 1)', which names no release the hermes runner reads (a bare MAJOR.MINOR.PATCH, never a pre-release); it drives Hermes Agent %[1]s — install it in the box image" >&2; exit 1; }
 at %[2]s || { echo "crewlet: this box runs Hermes Agent $n; the hermes runner drives %[1]s or later — install %[1]s in the box image" >&2; exit 1; }
@@ -185,7 +199,8 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesSystemWithCheckouts(paths))
 	b.WriteString(hermesSessionGate(req, session, paths, req.FreshWiring != nil))
 	b.WriteString(hermesGuard(req))
-	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$sid" "$k" "$w" "$v" > %s`, q(paths.SessionRecord()))
+	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$v" > %s`,
+		q(paths.SessionRecord()))
 	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
 	line(`[ -z "$endasked" ] || endbefore`)
 	// THE BRIEF KEPT, so the relaunch after a discard hands the same words.
@@ -296,7 +311,7 @@ const hermesRequestEvent = "crewlet.hermes_request"
 // has exited is not (`gwgone`, reading its stat as internal/procgroup does).
 func hermesStopGateway(paths Paths, gateway time.Duration) string {
 	return fmt.Sprintf(`endgw() { gp=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' %[1]s 2> /dev/null | head -n 1); [ -n "$gp" ] || return 0; gs=$(sed -n 's/.*"start_time": *\([0-9][0-9]*\).*/\1/p' %[1]s 2> /dev/null | head -n 1); if [ -r /proc/"$gp"/stat ]; then [ -n "$gs" ] && [ "$(sed 's/.*) //' /proc/"$gp"/stat | cut -d' ' -f20)" = "$gs" ] || return 0; else case "$(ps -o args= -p "$gp" 2> /dev/null)" in *'gateway run'*) ;; *) return 0;; esac; fi; kill -s TERM -- "-$gp" 2> /dev/null || kill -s TERM "$gp" 2> /dev/null || return 0; i=0; while ! gwgone && [ "$i" -lt %[2]d ]; do sleep 0.1; i=$((i+1)); done; gwgone || kill -s KILL -- "-$gp" 2> /dev/null || kill -s KILL "$gp" 2> /dev/null; return 0; }
-gwgone() { ! kill -0 "$gp" 2> /dev/null || if [ -r /proc/self/stat ]; then { read -r gt < /proc/"$gp"/stat; } 2> /dev/null || return 0; set -- ${gt##*) }; case "$1" in [Xx]) true;; Z) [ "${18}" -le 1 ] 2> /dev/null;; *) false;; esac; else case "$(ps -o stat= -p "$gp" 2> /dev/null)" in Z*) true;; *) false;; esac; fi; }
+gwgone() { ! kill -0 "$gp" 2> /dev/null || if [ -r /proc/self/stat ]; then { read -r gt < /proc/"$gp"/stat; } 2> /dev/null || return 0; set -- ${gt##*) }; case "$1" in [Xx]) true;; Z) case "${18}" in 0|1) true;; *) false;; esac;; *) false;; esac; else case "$(ps -o stat= -p "$gp" 2> /dev/null)" in Z*) true;; *) false;; esac; fi; }
 `, shellword.Quote(paths.HermesGatewayPID()), int(gateway/(100*time.Millisecond)))
 }
 

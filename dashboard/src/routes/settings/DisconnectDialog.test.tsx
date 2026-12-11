@@ -150,16 +150,16 @@ test("a disconnect the settings hold names the setting and offers no force", asy
   stubFetch(sent);
   render(
     <DisconnectDialog
-      name="Mattermost"
-      kinds={["mattermost"]}
-      stuck="engine: remove the mattermost block: roles[0].integrations.mattermost.channels: conflicting settings"
+      name="Slack"
+      kinds={["slack"]}
+      stuck="engine: remove the slack block: roles[0].integrations.slack.signing_secret: conflicting settings"
       stuckOn="settings"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
   expect(screen.getByText("The company’s settings refused it")).toBeTruthy();
-  expect(screen.getByText("roles[0].integrations.mattermost.channels")).toBeTruthy();
+  expect(screen.getByText("roles[0].integrations.slack.signing_secret")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open Configuration" }).getAttribute("href")).toBe(
     "#/settings/config",
   );

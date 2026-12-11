@@ -62,12 +62,18 @@ has the mechanism):
   skills it loaded were set up anew, so its
   [skill guard](tool-skills.md#session-scope--why-per-phase-not-per-turn) starts
   empty.
-- **That its box is new.** A base is continued only in a box of the launch's own,
-  so the lead says it is a fresh checkout, that what the session had not
-  committed and pushed went with its old box, and that absolute paths under the
-  base's home were that box's. A run offered `code_checkout` is told that only a
-  repository the box's setup clones is a fresh checkout: one the session checked
-  out of Gitlet is absent until checked out again, at its branch's head
+- **Which box it is in.** Where the base's turn left its box kept on this node,
+  the launch takes it, and the lead says its checkout, tools and uncommitted
+  changes are as that turn left them, its credentials written again, and which
+  files were removed for holding one
+  ([Code Sandbox](code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
+  Otherwise its box is new: the lead says it is a fresh checkout, that what the
+  session had not committed and pushed went with its old box, and that absolute
+  paths under the base's home were that box's, first saying where the old box
+  went on with another conversation's turn or is kept on another node. A run
+  offered `code_checkout` is told that only a repository the box's setup clones
+  is a fresh checkout: one the session checked out of Gitlet is absent until
+  checked out again, at its branch's head
   ([Code Sandbox](code-sandbox.md#repositories-on-gitlet)).
 
 A schedule's conversation is told all three in its own words: the block is
@@ -169,7 +175,7 @@ older session instead, which ends before that work."
 | `box_lost` | yes | the job was lost with its box before any capture of it |
 | `context_exhausted` | no | the session ran out of its model's context, and is [retired](#a-session-that-ran-out-of-context-is-retired) |
 | `request_refused` | no | the model's provider refused the request the session makes, and it is [retired](#a-session-its-provider-refuses-is-retired-too) |
-| `resume_refused` | no | the harness refused to resume the session before any model request, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too) |
+| `resume_refused` | no | the harness refused to resume the session before any model request, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too); or the run's script found the harness could not load it and started a session of its own |
 | `harness_changed` | no | the member the launch picked runs another harness: a session is continued only by the harness that wrote it |
 | `budget_floor` | no | the seat's capped windows cannot carry what the session sends again (where one could but is full now, the seat's mail waits instead, [Cost](#cost)) |
 | `entry_changed` | no | the launch runs under another `providers.llm` entry (key, auth mode or route) than the session ran under, on a harness not measured to resume on its launch's route ([Code sandbox](code-sandbox.md#a-relaunch-continues-the-turns-session)) |
@@ -209,7 +215,7 @@ own box holds, which went on past every capture of it.
   whose run's record is gone by its end (finished by the seat's next holder, or
   a launch its fence refused) tells its conversation nothing, since the record
   held what it lost; each launch's own record still says it on the turn's page.
-  A reply the seat posts on another surface (Slack, Mattermost, an issue) is the
+  A reply the seat posts on another surface (Slack, an issue) is the
   seat's own words, to which the engine adds nothing; the turn's page and its
   Sessions say it there;
 - `crewlet.executor.session.not_continued{reason, instead, summary}` counts each
@@ -338,6 +344,11 @@ session is refused the same way, so:
 
 The conversation is not held for it: a fresh session has nothing to resume.
 
+Hermes's run counts the history its resume would carry before its client
+starts, so this is its backstop: a session whose history its client cannot
+load continues fresh, with its summary, its verdict `resume_refused`, and
+nothing is retired or relaunched ([Hermes Agent](code-sandbox.md#hermes-agent)).
+
 ## Where a session lives
 
 **On the executor log, the same on every data node.** A turn's row (conversation,
@@ -350,7 +361,9 @@ apart (an image, a whole PDF it read) one more, stored once however many of the
 seat's sessions hold it and spliced back into the session, byte for byte,
 wherever it is read or restored. A payload gone from the store leaves the session
 unreadable, so the next launch starts fresh (`restore_failed`). So a seat that
-moves between nodes finds its conversations' sessions wherever it lands.
+moves between nodes finds its conversations' sessions wherever it lands. The box
+a turn left is kept only on its node, never with the session: a turn continued
+in it restores the same kept session into it, over the box's own copy.
 
 **Keyed by the seat and the conversation.** A row is the seat's, under its handle,
 and its conversation's: `conversation_key` is the **conversation identity** the
@@ -396,7 +409,9 @@ row says, in the engine's one sentence (`trimmed_note`), that the history before
 that compaction was trimmed and its transcript begins there; a seat's
 `read_session` and `list_sessions` say the same. The session is kept and continues
 as the whole one would: nothing is lost to the next turn, only to a reader of its
-earlier history.
+earlier history. A session whose bulk is large payloads (files the harness read
+whole) and whose text fits is kept whole instead, at the kept bound, and reads as
+any other ([At the kept bound](code-sandbox.md#each-launchs-session-kept)).
 
 ## Schedules
 

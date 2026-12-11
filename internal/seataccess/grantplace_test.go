@@ -12,8 +12,8 @@ import (
 func TestEveryLanesGrantIsPlacedOnItsIntegrationsCard(t *testing.T) {
 	t.Parallel()
 	card := map[seataccess.Lane]string{
-		seataccess.LaneSlack: "Slack", seataccess.LaneMattermost: "Mattermost",
-		seataccess.LaneJira: "Atlassian", seataccess.LaneConfluence: "Atlassian",
+		seataccess.LaneSlack: "Slack",
+		seataccess.LaneJira:  "Atlassian", seataccess.LaneConfluence: "Atlassian",
 		seataccess.LaneGitHub: "GitHub", seataccess.LaneGitLab: "GitLab",
 		seataccess.LaneDatadog: "Datadog", seataccess.LaneCloudflare: "Cloudflare",
 		seataccess.LaneExpo: "Expo", seataccess.LaneDigitalOcean: "DigitalOcean",

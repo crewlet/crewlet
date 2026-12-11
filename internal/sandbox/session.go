@@ -281,6 +281,14 @@ type SessionPolicy struct {
 	// nodes cannot be read, a capture states none and its launch is weighed
 	// as one whose size is unknown, never deferred on an older applier.
 	PlainRead bool
+
+	// KeptOnRead says every node applying the executor log reads an end naming
+	// the node that kept its turn's box (executordomain.KeptOnEndVersion), read
+	// in the same pass: until then an end names none ([Coordinator.keptOn]),
+	// and a next turn finding no record of its box cannot tell one kept on
+	// another node from none kept ([executorkeep.BoxUnknownHost]). It lasts
+	// only a rolling upgrade.
+	KeptOnRead bool
 }
 
 // kept says a take under p keeps the kept bound: KeptBound, and never without
@@ -631,6 +639,10 @@ type SessionCapture struct {
 	// history before its newest compaction is not in it, which Sessions and
 	// read_session say. Carried by an older build as RunBegan is.
 	Trimmed bool `json:"trimmed,omitempty"`
+	// trimWhole is why a trimmed capture's whole archive was not kept instead
+	// ([ArchiveTrim.Whole]), held by the node that took it for its meter
+	// alone: a capture another node lands is counted by `unsaid`.
+	trimWhole WholeOutcome
 
 	// Object, ObjectHash, ObjectSize and ContentKey are the sealed object it
 	// was uploaded into, once it was; Home and Workspace the box's paths,
@@ -840,7 +852,7 @@ func (c SessionCapture) RunStart() RunStart {
 // took a capture ([SessionCapture.Taker]).
 //
 // ONE HUNDRED AND TWENTY-EIGHT BYTES, from the incarnation's shape,
-// `<node>:<uuid>` (internal/config's NewIncarnation): a node id at its
+// `<node>:<uuid>` (internal/incarnation's New): a node id at its
 // grammar's sixty-four bytes, the separator and a uuid's thirty-six are 101,
 // and the rest is room. The engine writes both, never a box, and the row's
 // budget counts each at this bound (TestTheWholeRowFitsItsBudget). The taker
@@ -2046,7 +2058,7 @@ func (c *Coordinator) takeCapture(ctx context.Context, run PendingRun, box Sandb
 	if taken.Body == nil {
 		return nil, nil
 	}
-	defer func() { _ = taken.Body.Close() }()
+	defer c.closeTaken(taken)
 	room.counting(countedFor(taken.Archive.Size, own))
 	// AND THE TENURE THE STAMP NAMES, read again once the session is in hand,
 	// right before its place is reserved: the pack and the scrub can take
@@ -2157,7 +2169,8 @@ func captureStamp(row PendingRun, launch string, place int64, final, interrupted
 		Harness: taken.Archive.Harness, HarnessVersion: taken.Archive.Version, Entry: row.Launch.Entry,
 		SessionID: taken.Archive.SessionID, ArchiveFormat: taken.Archive.Format, ArchiveSize: taken.Archive.Size,
 		RunBegan: taken.Archive.RunStart.Began, RunAfter: taken.Archive.RunStart.After,
-		RunUnshadowed: taken.Archive.Unshadowed, Trimmed: taken.Archive.Trim.Trimmed(), Home: box.Home(),
+		RunUnshadowed: taken.Archive.Unshadowed, Trimmed: taken.Archive.Trim.Trimmed(),
+		trimWhole: taken.Archive.Trim.Whole, Home: box.Home(),
 		Workspace: path.Join(box.Home(), WorkspaceSubdir), SeatBudget: policy.SeatBudget,
 		// THE BOUND THE TAKE RAN UNDER (its MaxBytes and its take's budget,
 		// takeContext), so its life is counted at that bound, whatever its size.
@@ -2247,6 +2260,14 @@ func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run Pendin
 	// digest of the lines before it whole: 0 where it did not.
 	if taken.RunLines != nil {
 		spooled.stamp.RunAfterLines = taken.RunLines()
+	}
+	// AND THE ARCHIVE IT KEPT, where its scrub refused the whole one the begun
+	// stamp names and fell back to the trimmed one beside it ([CarryFellBack]).
+	if taken.Fallback != nil {
+		if fallback, kept := taken.Fallback(); fallback == CarryFellBack {
+			spooled.stamp.ArchiveSize, spooled.stamp.Trimmed = kept.Size, kept.Trim.Trimmed()
+			spooled.stamp.trimWhole = kept.Trim.Whole
+		}
 	}
 	// AND THE PLAINTEXT IT EXPANDS TO, as the scrub read it whole: what a
 	// launch that continues this capture weighs its run by.
@@ -3205,7 +3226,9 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 	// THE RELEASE ALONE: a failed Collect leaves it "", which confirms nothing.
 	var result Result
 	if asksMainThread(run, BoxReadLoss, ThreadTraitsOf(runner)) {
-		collected, err := runner.Collect(ctx, box, run.Handle(), c.answerBudget)
+		handle := run.Handle()
+		handle.Reading = c.takeReading(run)
+		collected, err := runner.Collect(ctx, box, handle, c.answerBudget)
 		countWithheld(c.collectMeter, collected.Withheld)
 		if err == nil {
 			result.HarnessVersion = collected.HarnessVersion
@@ -4562,7 +4585,7 @@ func (c *Coordinator) publishEnd(ctx context.Context, run PendingRun) (PendingRu
 		run = c.settleUnresolved(ctx, run, askEvery)
 		ending.Unkept, ending.WentOn, ending.LastWord = unkeptOf(run), wentOnPast(run), lastWordOf(run)
 		ending.SpentSessions, ending.NotContinued = slices.Clone(run.SpentSessions), run.turnVerdicts()
-		ending.Summary = c.summaryOf(ctx, run)
+		ending.Summary, ending.KeptOn = c.summaryOf(ctx, run), c.keptOn(ctx, run)
 		if recordErr := c.recordEnd(ctx, c.turnEndOf(ctx, run, ending)); recordErr != nil {
 			return run, recordErr
 		}

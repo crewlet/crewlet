@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -447,7 +448,7 @@ func (s *signedIn) signerAt(at time.Time) {
 	s.t.Helper()
 	signer, err := session.New(session.Options{
 		Material: sessionKeyring(),
-		Now:      func() time.Time { return at },
+		Clock:    fleettime.New(func() time.Time { return at }, nil),
 	})
 	if err != nil {
 		s.t.Fatalf("build a signer: %v", err)
@@ -462,7 +463,7 @@ func (s *signedIn) aheadOfTheClock(t *testing.T) string {
 	t.Helper()
 	future, err := session.New(session.Options{
 		Material: sessionKeyring(),
-		Now:      func() time.Time { return s.at.Add(4 * time.Hour) },
+		Clock:    fleettime.New(func() time.Time { return s.at.Add(4 * time.Hour) }, nil),
 	})
 	if err != nil {
 		t.Fatalf("build a future-clocked signer: %v", err)
@@ -470,7 +471,7 @@ func (s *signedIn) aheadOfTheClock(t *testing.T) string {
 	cookie, err := future.Mint(session.Mint{
 		Lineage: lineageAt(t, s.at.Add(4*time.Hour)), Person: sessionPerson, Epoch: 3,
 		Generation: 1, StartPosition: sessionStart,
-		SignedInAt: s.at, AbsoluteExpiresAt: s.at.Add(4 * time.Hour),
+		SignedInAt: fleettime.StoredStarted(s.at), AbsoluteExpiresAt: fleettime.StoredDeadline(s.at.Add(4 * time.Hour)),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)

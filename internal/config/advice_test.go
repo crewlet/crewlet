@@ -159,8 +159,7 @@ func everyRule(t *testing.T) []config.Warning {
 			"  - {name: Founder, handle: founder, kind: human}\n",
 		// A vendor chat: a person with no account on it, and two teams in one
 		// room.
-		"name: Acme\nintegrations:\n  mattermost:\n    enabled: true\n    url: https://chat.example.com\n" +
-			"    team: acme\nroles:\n  - {name: Founder, handle: founder, kind: human}\n" +
+		"name: Acme\nintegrations:\n  slack: {typing_status: addressed}\nroles:\n  - {name: Founder, handle: founder, kind: human}\n" +
 			"units:\n  - name: Product\n    id: product\n    channel: delivery\n    roles:\n      - name: PM\n" +
 			"  - name: Engineering\n    id: engineering\n    channel: delivery\n    roles:\n      - name: CTO\n",
 		// A seat on a fleet with no members.

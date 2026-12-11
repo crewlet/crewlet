@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -408,7 +409,7 @@ func postureTokens(t *testing.T) postureMachine {
 		rows[token.ID] = credential.TokenRow{
 			Applied: 2, Found: true, IsToken: true,
 			Verifier:  credential.TokenVerifier(token.ID, secret),
-			ExpiresAt: now.Add(time.Hour), RevokedAt: revoked,
+			ExpiresAt: fleettime.StoredDeadline(now.Add(time.Hour)), RevokedAt: revoked,
 			Grants: grants, Owner: owner,
 		}
 		return token.Value()
@@ -428,7 +429,7 @@ func postureTokens(t *testing.T) postureMachine {
 		revoked: mint(person, admin, now.Add(-time.Minute)),
 	}
 	arm, err := auth.NewTokens(auth.TokensDeps{
-		Directory: postureRows(rows), Chart: postureNoSeats{},
+		Directory: postureRows(rows), Chart: postureNoSeats{}, Fleet: fleettime.New(nil, nil),
 	})
 	if err != nil {
 		t.Fatalf("NewTokens: %v", err)

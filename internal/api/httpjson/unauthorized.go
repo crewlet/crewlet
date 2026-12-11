@@ -36,7 +36,8 @@ var situated = map[Code]func(Detail) string{
 // over the same files names that upload again, so a new upload needs a new key.
 const ReasonKeyReused = "key_reused"
 
-// uploadConsumedMessage names the new key where the key named the upload.
+// uploadConsumedMessage names the step a reason calls for: a new key where the
+// key named the upload.
 func uploadConsumedMessage(detail Detail) string {
 	if reason, _ := detail[KeyReason].(string); reason == ReasonKeyReused {
 		return "Another publish under this Idempotency-Key already used that upload. A " +

@@ -24,6 +24,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/gitletfault"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
@@ -157,7 +158,7 @@ func boxRing(active string, keys ...runtoken.KeyMaterial) runtoken.Material {
 // boxTokens is a box token signer over m.
 func boxTokens(t *testing.T, m runtoken.Material) *host.BoxTokens {
 	t.Helper()
-	tokens, err := host.NewBoxTokens(m, nil)
+	tokens, err := host.NewBoxTokens(m, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +214,7 @@ func TestABoxTokenNamesItsLaunch(t *testing.T) {
 	if got, ok := tokens.Verify(mintedBox(t, tokens, ref)); !ok || got != ref {
 		t.Fatalf("a minted box token verifies to %+v %v, want %+v", got, ok, ref)
 	}
-	bridge, err := runtoken.New(runtoken.Options{Domain: "crewlet.mcp.v1", Material: boxRing("k1", k)})
+	bridge, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: "crewlet.mcp.v1", Material: boxRing("k1", k)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +252,7 @@ func TestTheBoxTokenIsSignedFromTheKeyring(t *testing.T) {
 	if _, ok := rotating.Verify(mintedBox(t, a, ref)); !ok {
 		t.Error("a node mid-rotation refuses a token signed under the key it still holds")
 	}
-	if _, err := host.NewBoxTokens(runtoken.Material{}, nil); !errors.Is(err, runtoken.ErrNoKeyring) {
+	if _, err := host.NewBoxTokens(runtoken.Material{}, fleettime.New(nil, nil)); !errors.Is(err, runtoken.ErrNoKeyring) {
 		t.Errorf("an empty keyring built box tokens (%v), want runtoken.ErrNoKeyring", err)
 	}
 }

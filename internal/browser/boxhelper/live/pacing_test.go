@@ -306,6 +306,66 @@ func TestAPageThatKeepsChangingIsNeverCastAndGetsOneCaptureASlot(t *testing.T) {
 	})
 }
 
+// THE SCREEN KEEPS THE FRAMES IT LAST SENT, FOR A PERSON'S POINT: past
+// live.FramesKept frames sent, each of the newest FramesKept is found by its
+// boot and seq, with the tab and the viewport it was sent with, and the
+// older ones, and any seq of another boot, are not, so a point mapped on a
+// frame the person no longer sees is never read. On the probe's clock, on
+// each Node.
+//
+// Mutations, each red: keep every frame sent; find a frame by its seq alone.
+func TestTheScreenKeepsTheFramesItLastSent(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := screenOn(t, env, browser.WatchFPS)
+		sent := int64(live.FramesKept + 2)
+		p.shots(pictures(t, int(sent)+1)...)
+		for seq := int64(1); seq < sent; seq++ {
+			p.ack(seq)
+			p.advance(1000 / browser.WatchFPS)
+		}
+		if got := len(p.forwarded()); int64(got) != sent {
+			t.Fatalf("the screen sent %d frames, want %d", got, sent)
+		}
+		type kept struct {
+			Boot         string  `json:"boot"`
+			Seq          int64   `json:"seq"`
+			Tab          string  `json:"tab"`
+			DeviceWidth  int     `json:"device_width"`
+			DeviceHeight int     `json:"device_height"`
+			PageScale    float64 `json:"page_scale"`
+		}
+		var seqs []int64
+		for seq := int64(1); seq <= sent; seq++ {
+			seqs = append(seqs, seq)
+		}
+		const boot = "0123456789abcdef"
+		var got struct {
+			Kept []*kept `json:"kept"`
+		}
+		p.probe.Do(map[string]any{"op": "sent", "boot": boot, "seqs": seqs}, &got)
+		for i, f := range got.Kept {
+			seq := seqs[i]
+			want := seq > sent-live.FramesKept
+			switch {
+			case want && f == nil:
+				t.Errorf("frame %d of the last %d sent is not kept", seq, live.FramesKept)
+			case !want && f != nil:
+				t.Errorf("frame %d, older than the last %d sent, is kept", seq, live.FramesKept)
+			case f != nil && (*f != kept{Boot: boot, Seq: seq, Tab: "t1", DeviceWidth: 1280, DeviceHeight: 800,
+				PageScale: 1}):
+				t.Errorf("frame %d is kept as %+v, want t1's 1280 by 800 at scale 1", seq, *f)
+			}
+		}
+		var other struct {
+			Kept []*kept `json:"kept"`
+		}
+		p.probe.Do(map[string]any{"op": "sent", "boot": "fedcba9876543210", "seqs": []int64{sent}}, &other)
+		if other.Kept[0] != nil {
+			t.Errorf("another boot's frame %d is found as %+v, want none", sent, *other.Kept[0])
+		}
+	})
+}
+
 // NO CAPTURE RUNS WHILE A SCREENCAST DOES: a change stops the screencast,
 // and the slot's capture waits for the session's answer to the stop, held
 // here past the slot, and is taken once it comes; every case's end checks
@@ -411,6 +471,39 @@ func TestACaptureWaitsOnlyForItsOwnPagesStop(t *testing.T) {
 			f[3].Capture != "screenshot" {
 			t.Errorf("t1's stop answered, the screen took %d captures of it and sent %+v, want its opening capture "+
 				"sent", p.last.capturedOf("t1")-2, f[3:])
+		}
+	})
+}
+
+// A NEW DOCUMENT STARTS THE SCREEN AGAIN: a capture asked as its page
+// navigates, which Chromium never answers, holds the screen up until the
+// page's main frame commits the new document, which opens the run again with
+// one capture, sent though it shows what the last frame did; a frame inside
+// the page committing one starts nothing. On the probe's clock, on each Node.
+//
+// Mutations, each red: start nothing on a commit; start again on a frame's.
+func TestANewDocumentStartsTheScreenAgain(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := screenOn(t, env, browser.WatchFPS)
+		slot := 1000 / browser.WatchFPS
+		p.ack(1)
+		p.do(map[string]any{"op": "cdp_hang", "on": true})
+		p.advance(slot)
+		p.do(map[string]any{"op": "cdp_hang", "on": false})
+		p.advance(2 * slot)
+		if n, f := p.count("captured"), p.forwarded(); n != 2 || len(f) != 1 {
+			t.Fatalf("a capture never answered held up %d captures and %d frames sent, want 2 and the opening one",
+				n, len(f))
+		}
+		p.do(map[string]any{"op": "cdp_navigated", "sub": true})
+		if n := p.count("captured"); n != 2 {
+			t.Fatalf("a frame inside the page committing a document started %d captures, want none", n-2)
+		}
+		p.do(map[string]any{"op": "cdp_navigated", "sub": false})
+		if f := p.forwarded(); p.count("captured") != 3 || len(f) != 2 || f[1].Capture != "screenshot" ||
+			f[1].SHA256 != sum(t, p.still) {
+			t.Errorf("the main frame committing a document took %d captures and sent %+v, want one, sent as the "+
+				"run's opening capture", p.count("captured")-2, f[1:])
 		}
 	})
 }

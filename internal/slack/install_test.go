@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -18,25 +19,27 @@ import (
 	"github.com/crewlet/crewlet/internal/slack"
 )
 
-// claims is an in-memory first-claim-wins registry.
+// claims is an in-memory first-claim-wins registry, a claim held until the
+// instant it was stamped at plus its ttl, judged at the instant asked at, as
+// the fleet's coord.Claims holds one.
 type claims struct {
 	mu   sync.Mutex
-	held map[string]bool
+	held map[string]time.Time
 	err  error
 }
 
-func newClaims() *claims { return &claims{held: map[string]bool{}} }
+func newClaims() *claims { return &claims{held: map[string]time.Time{}} }
 
-func (c *claims) Claim(_ context.Context, key string, _ time.Duration, _ time.Time) (bool, error) {
+func (c *claims) Claim(_ context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
 		return false, c.err
 	}
-	if c.held[key] {
+	if until, ok := c.held[key]; ok && until.After(now) { //fixedwait:stated instants a case sets, no wall clock between them
 		return false, nil
 	}
-	c.held[key] = true
+	c.held[key] = now.Add(ttl)
 	return true, nil
 }
 
@@ -50,11 +53,13 @@ func (c *claims) Release(_ context.Context, key string) error {
 // installRig is one fleet's install half: a fake workspace, the seat's
 // sealed OAuth client, the keyring, the claim registry and the sink.
 type installRig struct {
-	ws       *workspace
-	claims   *claims
-	sealed   config.MapSource
-	sink     *sink
-	now      time.Time
+	ws     *workspace
+	claims *claims
+	sealed config.MapSource
+	sink   *sink
+	now    time.Time
+	// offset is the rig's fleet-time measure, nil for none.
+	offset   func() (d, within time.Duration, ok bool)
 	installs *slack.Installs
 }
 
@@ -80,7 +85,7 @@ func (r *installRig) build(t *testing.T, registry slack.Claims) *slack.Installs 
 		Sink:     func(context.Context) (provision.TokenSink, error) { return r.sink, nil },
 		Admin:    slack.NewAdmin(rewriting(t, r.ws)),
 		HTTP:     rewriting(t, r.ws),
-		Now:      func() time.Time { return r.now },
+		Clock:    fleettime.New(func() time.Time { return r.now }, r.offset),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +166,20 @@ func TestARefusedInstallLinkRecordsNothing(t *testing.T) {
 	}
 }
 
+// INSTALLS ARE NEVER BUILT OFF THE FLEET'S TIME: an unset Clock is refused
+// by name, never read as this node's own, on which a link another node minted
+// could be refused early (ADR-0203).
+func TestInstallsNeedTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	r := newInstallRig(t)
+	_, err := slack.NewInstalls(slack.InstallOptions{Material: runtoken.OneKey("k1", "fleet-key-material"),
+		Claims: r.claims, Base: func() string { return engineBase }, Resolve: config.NewResolver(r.sealed).Value,
+		Sink: func(context.Context) (provision.TokenSink, error) { return r.sink, nil }})
+	if err == nil || !strings.Contains(err.Error(), "InstallOptions.Clock") {
+		t.Fatalf("NewInstalls with no Clock = %v, want a refusal naming InstallOptions.Clock", err)
+	}
+}
+
 // EVERY BAD STATE IS ONE ANSWER: edited, lapsed, minted for another purpose,
 // or signed by this keyring and never handed out by this fleet.
 func TestABadStateIsRefusedBeforeSlackIsAsked(t *testing.T) {
@@ -169,7 +188,7 @@ func TestABadStateIsRefusedBeforeSlackIsAsked(t *testing.T) {
 	state := r.link(t)
 
 	edited := strings.Replace(state, "swe~", "pm~", 1)
-	other, _ := runtoken.New(runtoken.Options{Material: runtoken.OneKey("k1", "fleet-key-material"), Domain: "otel"})
+	other, _ := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k1", "fleet-key-material"), Domain: "otel"})
 	stranger := newInstallRig(t) // same keyring, its own registry
 	unissued, err := stranger.installs.Link(t.Context(), "swe", "A0SWE")
 	if err != nil {
@@ -275,5 +294,42 @@ func TestAwaitsInstall(t *testing.T) {
 	closed.Account = &seataccess.Account{ID: "A0SWE", State: seataccess.AccountClosed}
 	if slack.AwaitsInstall(closed) {
 		t.Error("a closed app awaits an install")
+	}
+}
+
+// A SPENT LINK STAYS SPENT WHILE ANY NODE HONOURS ITS STATE: the state is
+// minted at the fleet's latest on one node and its nonce spent at the earliest
+// on another, each measure erring by the most an install's clock may, and the
+// spent claim is held for the claims' whole age, so a replay at the last
+// instant a third such node still honours the state finds it spent
+// (ADR-0203).
+//
+// Mutation: hold the claims for InstallTTL, and the replay is completed again.
+func TestASpentLinkStaysSpentWhileAnyNodeHonoursItsState(t *testing.T) {
+	t.Parallel()
+	r := newInstallRig(t)
+	r.ws.replies["oauth.v2.access"] = `{"ok":true,"access_token":"xoxb-new","bot_user_id":"U0SWE","app_id":"A0SWE","team":{"id":"T0"}}`
+	fleet := r.now
+	// Each node's clock is ahead of the fleet's by 10 minutes, measured
+	// within 3m45s: a quarter of the claims' age less the link's life.
+	const ahead, within = 10 * time.Minute, 3*time.Minute + 45*time.Second
+	r.offset = func() (time.Duration, time.Duration, bool) { return ahead, within, true }
+	minter, spender, replayer := r.build(t, r.claims), r.build(t, r.claims), r.build(t, r.claims)
+	r.installs = minter
+	r.now = fleet.Add(ahead)
+	state := r.link(t)
+	r.now = fleet.Add(ahead + time.Minute)
+	if _, err := spender.Complete(t.Context(), state, "code-1"); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	// The minter's latest plus the link's life, by the replayer's earliest:
+	// the last second its signature is honoured.
+	r.now = fleet.Add(ahead + within + slack.InstallTTL + within - time.Second)
+	_, err := replayer.Complete(t.Context(), state, "code-1")
+	if got := refusal(t, err); got.Status != http.StatusBadRequest {
+		t.Errorf("a replay while the state is honoured answered %d", got.Status)
+	}
+	if n := r.ws.called("oauth.v2.access"); n != 1 {
+		t.Errorf("a replay reached Slack: %d exchanges", n)
 	}
 }

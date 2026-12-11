@@ -15,6 +15,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -82,19 +84,21 @@ func (s *spy) seen() [][]byte {
 	return append([][]byte(nil), s.payload...)
 }
 
-// roster is the fleet's presence: the nodes named are present.
-type roster map[string]bool
+// bootOf is node's incarnation in these cases, as its presence lease names it.
+func bootOf(node string) string { return node + ":boot-1" }
 
-func (r roster) Present(_ context.Context, node string) (bool, error) { return r[node], nil }
+// testLeaseTTL is the runner lease's TTL in these cases, far past any case's
+// length, so no renewal runs inside one.
+const testLeaseTTL = time.Hour
 
-func (r roster) Nodes(context.Context) ([]string, error) {
-	var out []string
-	for n, ok := range r {
-		if ok {
-			out = append(out, n)
-		}
-	}
-	return out, nil
+// leaseStores is each test broker's coordination store, one per fleet as an
+// engine's broker and lease store are.
+var leaseStores sync.Map
+
+// leasesOf is the coordination store b's fleet shares.
+func leasesOf(b *memory.Broker) *coordmem.Backend {
+	store, _ := leaseStores.LoadOrStore(b, coordmem.New())
+	return store.(*coordmem.Backend)
 }
 
 // server is a running node's turns, as the fleet half asks them.
@@ -157,49 +161,64 @@ func (s *server) StopHere(_ context.Context, who, turn uuid.UUID) (wire.TurnStat
 // built as the engine builds it, with [FrameClockAllowance].
 func node(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Server) (*Fleet, *spy) {
 	t.Helper()
-	return nodeOver(t, b, id, keys, s, signedasktest.NewLedger())
+	return nodeAs(t, b, bootOf(id), keys, s, nodeOpts{})
 }
 
-// nodeOver is [node] keeping the stops it takes in file, the node's own file
-// as a restart finds it.
-func nodeOver(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Server,
-	file signedask.Ledger) (*Fleet, *spy) {
+// channelsOf is the fleet's three channels over keys, built as the engine
+// builds them.
+func channelsOf(t *testing.T, keys fleetKeys) (*signedask.OneWay[Sealed],
+	*signedask.Channel[ReplayRequest, ReplayReply], *signedask.Channel[StopRequest, StopReply]) {
 	t.Helper()
-	return nodeLogged(t, b, id, keys, s, file, nil)
+	frames, err := signedask.NewOneWay[Sealed](FrameChannel, keys.ring, FrameClockAllowance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replays, err := signedask.New[ReplayRequest, ReplayReply](ReplayChannel, keys.ring, ReplayClockAllowance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stops, err := signedask.New[StopRequest, StopReply](StopChannel, keys.ring, StopClockAllowance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return frames, replays, stops
 }
 
-// nodeLogged is [nodeOver] logging to logger, set before the fleet starts;
-// nil keeps the package's own.
-func nodeLogged(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Server,
-	file signedask.Ledger, logger *slog.Logger) (*Fleet, *spy) {
+// nodeOpts is what a case changes of a node: its log (nil keeps the package's
+// own), its lease store (nil is its broker's, [leasesOf]) and the meter its
+// guards count ids on (nil counts nothing).
+type nodeOpts struct {
+	logger *slog.Logger
+	leases Leases
+	held   signedask.Meter
+}
+
+// nodeAs is [node] running as incarnation.
+func nodeAs(t *testing.T, b *memory.Broker, incarnation string, keys fleetKeys, s Server,
+	o nodeOpts) (*Fleet, *spy) {
 	t.Helper()
+	if o.leases == nil {
+		o.leases = leasesOf(b)
+	}
+	if o.held == nil {
+		o.held = signedasktest.Uncounted
+	}
+	id, _, _ := strings.Cut(incarnation, ":")
 	q := b.Client()
 	if err := q.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = q.Stop(context.Background()) })
-	frames, err := signedask.NewOneWay[Sealed](FrameChannel, keys.ring,
-		signedask.ClockAllowance(FrameClockAllowance))
-	if err != nil {
-		t.Fatal(err)
-	}
-	replays, err := signedask.New[ReplayRequest, ReplayReply](ReplayChannel, keys.ring)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stops, err := signedask.New[StopRequest, StopReply](StopChannel, keys.ring)
-	if err != nil {
-		t.Fatal(err)
-	}
+	frames, replays, stops := channelsOf(t, keys)
 	sp := &spy{Broker: q}
-	f, err := NewFleet(FleetOptions{Node: id, Broker: sp, Roster: roster{"node-a": true,
-		"node-b": true}, Cipher: keys.cipher, Frames: frames, Replays: replays, Stops: stops,
-		Taken: file, Answers: queue.NewAnswerBudget(nil)})
+	f, err := NewFleet(FleetOptions{Held: o.held, Node: id, Incarnation: incarnation,
+		Broker: sp, Leases: o.leases, LeaseTTL: testLeaseTTL, Cipher: keys.cipher, Frames: frames,
+		Replays: replays, Stops: stops, Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if logger != nil {
-		f.log = logger
+	if o.logger != nil {
+		f.log = o.logger
 	}
 	if err := f.Start(t.Context(), s); err != nil {
 		t.Fatal(err)
@@ -300,7 +319,7 @@ func TestAFrameTheFleetDidNotSealIsDropped(t *testing.T) {
 	follower, _ := node(t, b, "node-b", fleet, &server{})
 
 	stranger := keysOf(t, "another-fleets-material", 2)
-	strangers, err := signedask.NewOneWay[Sealed](FrameChannel, stranger.ring)
+	strangers, err := signedask.NewOneWay[Sealed](FrameChannel, stranger.ring, FrameClockAllowance)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +511,7 @@ func TestTheRunnerRefusesAnotherPersonsTurn(t *testing.T) {
 	node(t, b, "node-a", fleet, srv)
 	asker, _ := node(t, b, "node-b", fleet, &server{})
 
-	if _, _, err := asker.Stop(t.Context(), other, turnB, "node-a"); !errors.Is(err, ErrNotYours) {
+	if _, _, err := asker.Stop(t.Context(), other, turnB, bootOf("node-a")); !errors.Is(err, ErrNotYours) {
 		t.Fatalf("another person's stop answered %v, want ErrNotYours", err)
 	}
 	if _, err := asker.Follow(t.Context(), other, turnB, "node-a", 0, &collector{}); !errors.Is(err,
@@ -502,90 +521,283 @@ func TestTheRunnerRefusesAnotherPersonsTurn(t *testing.T) {
 	if len(srv.stopped) != 0 {
 		t.Fatal("another person's stop stopped the turn")
 	}
-	state, reach, err := asker.Stop(t.Context(), owner, turnB, "node-a")
+	state, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-a"))
 	if err != nil || reach != ReachServed || state != wire.TurnStopped {
 		t.Fatalf("the owner's stop answered %q %q %v, want stopped by the runner", state, reach, err)
 	}
-	if _, reach, err := asker.Stop(t.Context(), owner, turnB, "node-gone"); err != nil ||
+	if _, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-gone")); err != nil ||
 		reach != ReachGone {
-		t.Fatalf("a stop for a node the roster does not hold answered %q %v, want gone",
+		t.Fatalf("a stop for a node no runner lease names answered %q %v, want gone",
 			reach, err)
 	}
 }
 
-// A STOP REPLAYED AT A NODE THAT RESTARTED STOPS NOTHING: a turn's id is its
-// client's key's, so the turn retried on the restarted node is the one a
-// captured stop names, and the node's own file still holds the stop's id. And
-// a stop whose id the file will not keep stops nothing either.
+// A DRAINING NODE STILL STOPS ITS TURNS: a drain gives up the node's presence
+// lease while it runs its turns to their end, so a stop is asked of the
+// process the turn's row names first, and the runner leases are read only
+// when nobody answers.
 //
-// Mutation: build the stop guard with signedask.NewGuard and keep nothing:
-// every stop is refused unrecorded, so the first is not carried out, red.
-// Mutation: KeptGuard starts empty: the replay stops the retried turn, red.
+// Mutation: read the runner leases before asking and answer gone for a node no
+// lease names, red: the asked node, its lease in another store, never hears.
+func TestADrainingNodeStillStopsItsTurns(t *testing.T) {
+	t.Parallel()
+	b := memory.NewBroker()
+	fleet := keysOf(t, "fleet-material", 1)
+	srv := running()
+	nodeAs(t, b, bootOf("node-a"), fleet, srv, nodeOpts{leases: coordmem.New()})
+	asker, _ := node(t, b, "node-b", fleet, &server{})
+	state, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-a"))
+	if err != nil || reach != ReachServed || state != wire.TurnStopped || len(srv.stopped) != 1 {
+		t.Fatalf("a stop to a draining node = %q %q %v, stopped %v; want it served",
+			state, reach, err, srv.stopped)
+	}
+}
+
+// A SILENT RUNNER IS GONE ONLY ONCE NO PROCESS OF ITS NODE HOLDS A RUNNER
+// LEASE: a draining node that misses a stop (a broker blip, its answerers
+// withdrawn first) still holds its lease, so its turn stays open; one whose
+// lease lapsed, or was given back as its fleet closed, is gone. Presence plays
+// no part: a drain gives it up at once.
+//
+// Mutations, each red: absent answers gone whatever the leases say; the
+// fleet's Close keeps its lease; the runners listing drops the node.
+func TestASilentRunnerIsGoneOnlyOnceItsLeaseIs(t *testing.T) {
+	t.Parallel()
+	fleet := keysOf(t, "fleet-material", 1)
+	for _, tc := range []struct {
+		name string
+		end  func(f *Fleet, leases *coordmem.Backend)
+		want Reach
+	}{
+		{"a silent node holding its lease", func(*Fleet, *coordmem.Backend) {}, ReachUnreachable},
+		{"a node whose lease lapsed", func(_ *Fleet, leases *coordmem.Backend) {
+			leases.Advance(2 * testLeaseTTL)
+		}, ReachGone},
+		{"a node whose fleet closed", func(f *Fleet, _ *coordmem.Backend) {
+			if err := f.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}, ReachGone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := memory.NewBroker()
+			// node-a runs the turn on a broker the asker does not share: it
+			// holds its lease in the fleet's store and never hears the stop.
+			silent, _ := nodeAs(t, memory.NewBroker(), bootOf("node-a"), fleet, running(),
+				nodeOpts{leases: leasesOf(b)})
+			asker, _ := node(t, b, "node-b", fleet, &server{})
+			tc.end(silent, leasesOf(b))
+			if _, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-a")); err != nil ||
+				reach != tc.want {
+				t.Fatalf("an unanswered stop of %s = %q %v, want %q", tc.name, reach, err, tc.want)
+			}
+			if reach, err := asker.Follow(t.Context(), owner, turnB, "node-a", 0, &collector{}); err != nil ||
+				reach != tc.want {
+				t.Fatalf("an unanswered replay of %s = %q %v, want %q", tc.name, reach, err, tc.want)
+			}
+		})
+	}
+}
+
+// A STOP JUDGES THE SILENCE OF THE PROCESS ITS ROW NAMES, not its node's: a
+// turn runs in that process alone, so once it holds no runner lease the turn
+// is gone, even while a later boot of the node holds its own lease and does
+// not answer. A replay, which names only a node, still judges every process.
+//
+// Mutations, each red: judge the stop by node (runners): unreachable for as
+// long as the later boot stays silent; judge the replay by the named boot.
+func TestAStopJudgesTheSilenceOfTheProcessItsRowNames(t *testing.T) {
+	t.Parallel()
+	fleet := keysOf(t, "fleet-material", 1)
+	b := memory.NewBroker()
+	dead, _ := nodeAs(t, memory.NewBroker(), bootOf("node-a"), fleet, running(),
+		nodeOpts{leases: leasesOf(b)})
+	if err := dead.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	nodeAs(t, memory.NewBroker(), "node-a:boot-2", fleet, &server{}, nodeOpts{leases: leasesOf(b)})
+	asker, _ := node(t, b, "node-b", fleet, &server{})
+	if _, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-a")); err != nil ||
+		reach != ReachGone {
+		t.Fatalf("an unanswered stop of a dead boot's turn = %q %v, want %q while a later boot "+
+			"holds its lease silently", reach, err, ReachGone)
+	}
+	if reach, err := asker.Follow(t.Context(), owner, turnB, "node-a", 0, &collector{}); err != nil ||
+		reach != ReachUnreachable {
+		t.Fatalf("an unanswered replay of node-a = %q %v, want %q while a boot of it holds its lease",
+			reach, err, ReachUnreachable)
+	}
+}
+
+// AN ASK BUDGET NOT ABOVE THE REPLY'S MARGIN IS REFUSED: a replay's read ends
+// that margin before its asker's wait does, so such a budget leaves every
+// replay no time to read in.
+//
+// Mutation: drop the check, red: NewFleet builds every such fleet.
+func TestAnAskBudgetNotAboveTheReplyMarginIsRefused(t *testing.T) {
+	t.Parallel()
+	keys := keysOf(t, "fleet-material", 1)
+	build := func(budget time.Duration) error {
+		frames, replays, stops := channelsOf(t, keys)
+		_, err := NewFleet(FleetOptions{Held: signedasktest.Uncounted, Node: "node-a",
+			Incarnation: bootOf("node-a"), Broker: memory.NewBroker().Client(), Leases: coordmem.New(),
+			LeaseTTL: testLeaseTTL, Cipher: keys.cipher, Frames: frames, Replays: replays, Stops: stops,
+			Answers: queue.NewAnswerBudget(nil), AskBudget: budget})
+		return err
+	}
+	for _, budget := range []time.Duration{-time.Second, replyMargin / 2, replyMargin} {
+		if err := build(budget); err == nil || !strings.Contains(err.Error(), "FleetOptions.AskBudget") {
+			t.Errorf("an ask budget of %s built a fleet (err %v), want it refused by name", budget, err)
+		}
+	}
+	for _, budget := range []time.Duration{0, replyMargin + time.Millisecond} {
+		if err := build(budget); err != nil {
+			t.Errorf("an ask budget of %s was refused: %v", budget, err)
+		}
+	}
+}
+
+// unreadableLeases is a coordination store that takes a claim and cannot
+// list who runs turns.
+type unreadableLeases struct{ *coordmem.Backend }
+
+func (unreadableLeases) ListLive(context.Context, coord.Class) ([]coord.Lease, error) {
+	return nil, errors.New("the coordination store is unreachable")
+}
+
+func (unreadableLeases) Get(context.Context, string) (*coord.Lease, error) {
+	return nil, errors.New("the coordination store is unreachable")
+}
+
+// A STOP NOBODY ANSWERED, ON A STORE THAT CANNOT SAY WHO RUNS TURNS, IS
+// UNREACHABLE, NEVER GONE: gone closes the turn interrupted, which a store that
+// could not be read never decides; the not-knowing is logged.
+//
+// Mutation: answer gone on the store's error in absent, red.
+func TestAnUnansweredStopOnAnUnreadableStoreIsUnreachable(t *testing.T) {
+	t.Parallel()
+	logged := &aboveDebug{}
+	asker, _ := nodeAs(t, memory.NewBroker(), bootOf("node-b"), keysOf(t, "fleet-material", 1),
+		&server{}, nodeOpts{logger: slog.New(logged), leases: unreadableLeases{coordmem.New()}})
+	if _, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-a")); err != nil ||
+		reach != ReachUnreachable {
+		t.Fatalf("an unanswered stop on an unreadable store = %q %v, want unreachable", reach, err)
+	}
+	if !slices.Contains(logged.messages(), "assistant_runner_unknown") {
+		t.Errorf("the unreadable store was not logged: %v", logged.messages())
+	}
+}
+
+// A FLEET WHOSE RUNNER LEASE IS NOT HELD DOES NOT SERVE: a silent stop of a
+// turn it ran would read as gone.
+//
+// Mutation: Start serves on a refused claim, red.
+func TestAFleetWithoutItsRunnerLeaseDoesNotStart(t *testing.T) {
+	t.Parallel()
+	leases := coordmem.New()
+	if _, _, err := leases.TryAcquire(t.Context(), coord.AssistantRunnerResource(bootOf("node-a")),
+		coord.AcquireOptions{Owner: "somebody-else", TTL: time.Hour, Ungated: true}); err != nil {
+		t.Fatal(err)
+	}
+	keys := keysOf(t, "fleet-material", 1)
+	frames, replays, stops := channelsOf(t, keys)
+	q := memory.NewBroker().Client()
+	if err := q.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.Background()) })
+	f, err := NewFleet(FleetOptions{Held: signedasktest.Uncounted, Node: "node-a",
+		Incarnation: bootOf("node-a"), Broker: q, Leases: leases,
+		LeaseTTL: testLeaseTTL, Cipher: keys.cipher, Frames: frames, Replays: replays, Stops: stops,
+		Answers: queue.NewAnswerBudget(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Start(t.Context(), &server{}); err == nil || !strings.Contains(err.Error(), "runner lease") {
+		_ = f.Close(t.Context())
+		t.Fatalf("a fleet whose runner lease another holds started: %v", err)
+	}
+}
+
+// A STOP OF A ROW NAMING NO PROCESS SENDS NOTHING AND IS AN ERROR, never gone:
+// a row an older build wrote names no boot, and gone would close a turn its
+// node may still run.
+//
+// Mutation: address the stop to an empty boot and read the silence off the
+// runner leases, red: gone for a node no lease names.
+func TestAStopOfARowNamingNoProcessIsAnError(t *testing.T) {
+	t.Parallel()
+	asker, _ := node(t, memory.NewBroker(), "node-b", keysOf(t, "fleet-material", 1), &server{})
+	for _, named := range []string{"", "node-a", "node-a:"} {
+		if state, reach, err := asker.Stop(t.Context(), owner, turnB, named); err == nil {
+			t.Errorf("a stop of a row naming %q answered %q %q, want an error", named, state, reach)
+		}
+	}
+}
+
+// A STOP REPLAYED AT A NODE THAT RESTARTED STOPS NOTHING, and one replayed
+// to the process that took it is refused by its guard. A turn's id is its
+// client's key's, so the turn retried on the restarted node is the one a
+// captured stop names, but the stop names the boot that ran it, which the
+// restarted node is not: it is answered `restarted` and taken by nobody.
+//
+// Mutations, each red: addressedTo ignores the boot (the replay stops the
+// retried turn); the stop guard forgets every id (the copy stops the turn
+// twice).
 func TestAStopReplayedAfterARestartStopsNothing(t *testing.T) {
 	t.Parallel()
 	fleet := keysOf(t, "fleet-material", 1)
-	file := signedasktest.NewLedger()
-	running := func() *server {
-		return &server{frames: map[uuid.UUID][]wire.Frame{turnB: {frameOf(turnB, 1, wire.EventDelta)}}}
-	}
 	first := running()
-	before, _ := nodeOver(t, memory.NewBroker(), "node-a", fleet, first, file)
+	before, _ := node(t, memory.NewBroker(), "node-a", fleet, first)
 	stop, err := before.stops.SealRequest(StopRequest{V: FleetWireVersion, ID: signedask.NewID(),
-		Deadline: time.Now().Add(time.Minute), Node: "node-a", Owner: owner, Turn: turnB})
+		Deadline: time.Now().Add(time.Minute), To: bootOf("node-a"), Owner: owner, Turn: turnB})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := before.answerStop(t.Context(), stop); err != nil || len(first.stopped) != 1 {
 		t.Fatalf("the stop before the restart = %v, stopped %v; want the turn stopped", err, first.stopped)
 	}
+	if out, err := before.answerStop(t.Context(), stop); err == nil || out != nil || len(first.stopped) != 1 {
+		t.Fatalf("the stop replayed to the process that took it = %q, %v, stopped %v; want it refused",
+			out, err, first.stopped)
+	}
 
 	retried := running()
-	after, _ := nodeOver(t, memory.NewBroker(), "node-a", fleet, retried, file)
-	if out, err := after.answerStop(t.Context(), stop); err == nil || out != nil {
-		t.Errorf("the stop replayed after the restart was answered %q", out)
+	after, _ := nodeAs(t, memory.NewBroker(), "node-a:boot-2", fleet, retried, nodeOpts{})
+	if _, err := after.answerStop(t.Context(), stop); err != nil {
+		t.Errorf("the stop replayed after the restart = %v; want it told the boot node-a runs now", err)
 	}
 	if len(retried.stopped) != 0 {
 		t.Fatalf("the stop replayed after the restart stopped the retried turn")
 	}
-
-	file.Refuse(errors.New("disk full"))
-	fresh, err := after.stops.SealRequest(StopRequest{V: FleetWireVersion, ID: signedask.NewID(),
-		Deadline: time.Now().Add(time.Minute), Node: "node-a", Owner: owner, Turn: turnB})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out, err := after.answerStop(t.Context(), fresh); err == nil || out != nil ||
-		len(retried.stopped) != 0 {
-		t.Errorf("a stop the file would not keep = %q, %v, stopped %v; want nothing stopped",
-			out, err, retried.stopped)
-	}
 }
 
 // A STOP FOR ANOTHER NODE IS KEPT NOWHERE BUT THERE: every node hears a
-// stop, and only the node running the turn records it, so the others write no
-// row, fsync nothing and log nothing above debug, and answer nothing on the
-// wire.
+// stop, and only the process it names takes it, so the others keep no id, log
+// nothing above debug, and answer nothing on the wire.
 //
 // Mutations: admitted takes the stop before asking whether it is addressed
-// here (node-a's file holds the stop, red), or answers NotAddressed through
+// here (node-a's guard holds the stop, red), or answers NotAddressed through
 // its refusal log (node-a logs a warning, red).
-func TestAStopForAnotherNodeWritesNoRow(t *testing.T) {
+func TestAStopForAnotherNodeKeepsNoID(t *testing.T) {
 	t.Parallel()
 	fleet := keysOf(t, "fleet-material", 1)
-	file := signedasktest.NewLedger()
+	held := &signedasktest.Held{}
 	srv := &server{frames: map[uuid.UUID][]wire.Frame{turnB: {frameOf(turnB, 1, wire.EventDelta)}}}
 	logged := &aboveDebug{}
-	here, _ := nodeLogged(t, memory.NewBroker(), "node-a", fleet, srv, file, slog.New(logged))
+	here, _ := nodeAs(t, memory.NewBroker(), bootOf("node-a"), fleet, srv,
+		nodeOpts{logger: slog.New(logged), held: held.Meter})
 	stop, err := here.stops.SealRequest(StopRequest{V: FleetWireVersion, ID: signedask.NewID(),
-		Deadline: time.Now().Add(time.Minute), Node: "node-b", Owner: owner, Turn: turnB})
+		Deadline: time.Now().Add(time.Minute), To: bootOf("node-b"), Owner: owner, Turn: turnB})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out, err := here.answerStop(t.Context(), stop); !errors.Is(err, errNotThisNode) || out != nil {
 		t.Fatalf("a stop for node-b at node-a = %q, %v; want no answer", out, err)
 	}
-	if n := file.Len(StopChannel); n != 0 || len(srv.stopped) != 0 {
-		t.Errorf("a stop for node-b left %d rows in node-a's file and stopped %v", n, srv.stopped)
+	if n := held.Taken(StopChannel); n != 0 || len(srv.stopped) != 0 {
+		t.Errorf("a stop for node-b took %d ids at node-a and stopped %v", n, srv.stopped)
 	}
 	if got := logged.messages(); len(got) != 0 {
 		t.Errorf("node-a logged %q above debug for a stop meant for node-b", got)
@@ -621,7 +833,7 @@ func (h *aboveDebug) messages() []string {
 
 func mustOneWay(t *testing.T, ring recordseal.Keyring) *signedask.OneWay[Sealed] {
 	t.Helper()
-	w, err := signedask.NewOneWay[Sealed](FrameChannel, ring)
+	w, err := signedask.NewOneWay[Sealed](FrameChannel, ring, FrameClockAllowance)
 	if err != nil {
 		t.Fatal(err)
 	}

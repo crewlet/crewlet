@@ -544,9 +544,9 @@ function settle(found: InlineToken[]): InlineToken[] {
  *    it checked, to a place that is the company's: a key to its work item, a
  *    handle to its seat, a room's name to its room, a reference, a commit or
  *    a repository to the code host the company configured, and an address on
- *    a host the company configured (a code host, Jira, Confluence,
- *    Mattermost) REBUILT from what it is ([LinkDescription.canonical]), with
- *    nothing else the written address carried. Every other address, an app
+ *    a host the company configured (a code host, Jira, Confluence) REBUILT
+ *    from what it is ([LinkDescription.canonical]), with nothing else the
+ *    written address carried. Every other address, an app
  *    route a writer spelled among them, is drawn inert: its words, then the
  *    host it names, readable and copyable and never a control.
  *  - `own`: as `checked`, and a page of this dashboard's own (a route, or the
@@ -598,7 +598,7 @@ export function linkTarget(raw: string): string | null {
 // --- what an address is ----------------------------------------------------
 
 /** The vendors an address can be drawn with the mark of (`@crewlethq/icons`' `Vendor`). */
-export type LinkVendor = "github" | "gitlab" | "slack" | "mattermost" | "atlassian";
+export type LinkVendor = "github" | "gitlab" | "slack" | "atlassian";
 
 /** A code host's repository an address names, and the issue or pull request number in it. */
 export interface CodePlace {
@@ -849,37 +849,6 @@ function describeSlack(url: URL): LinkDescription {
   return hostAndPath("slack", "Slack", url);
 }
 
-/** A Mattermost team's, channel's or post's name: letters, digits, `_` and `-`. */
-const MATTERMOST_NAME = /^[A-Za-z0-9_-]+$/u;
-
-/**
- * A Mattermost address: a channel by its name, a post by its team.
- *
- * ITS LABEL IS ONLY WHAT IT IS REBUILT FROM: a team and a channel are names
- * Mattermost itself allows, and a segment that is anything else (spaces, a
- * sentence a writer decoded into the path) labels nothing, so the address
- * shows as its host and path.
- */
-function describeMattermost({ parts, own }: Under, url: URL): LinkDescription {
-  const [team, what, name] = parts;
-  const named =
-    team !== undefined &&
-    name !== undefined &&
-    MATTERMOST_NAME.test(team) &&
-    MATTERMOST_NAME.test(name);
-  if (named && (what === "channels" || what === "pl")) {
-    return {
-      vendor: "mattermost",
-      label: what === "channels" ? `~${name}` : `Post in ${team}`,
-      code: false,
-      kind: "Mattermost",
-      canonical: rebuilt(own?.url ?? null, [team, what, name]),
-      place: null,
-    };
-  }
-  return hostAndPath("mattermost", "Mattermost", url);
-}
-
 /**
  * A label on a site anybody can open, with the site said after it.
  *
@@ -980,8 +949,6 @@ export function describeLink(raw: string, hosts: readonly LinkHost[]): LinkDescr
   const gl = underApp(url, hosts, "gitlab", "https://gitlab.com");
   if (gl !== null) return describeGitLab(gl, url);
   if (atDomain(url.hostname, "slack.com")) return describeSlack(url);
-  const mm = underApp(url, hosts, "mattermost");
-  if (mm !== null) return describeMattermost(mm, url);
 
   const cloud = atDomain(url.hostname, "atlassian.net");
   const tenant = (): Under | null => (cloud ? { parts: segments(url.pathname), own: null } : null);

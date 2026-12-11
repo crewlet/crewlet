@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,24 +22,28 @@ const heldWithin = callWithin
 // holds open, each named: a model's browser_evaluate awaiting one
 // ([HeldPage.Await]) runs until the case lets it answer
 // ([HeldPage.Release]), never on a timer. It serves the pages a case gives
-// it too ([HeldPage.Serve]), on its own site and another ([HeldPage.Other]).
+// it too ([HeldPage.Serve]), on its own site and another ([HeldPage.Other]),
+// and keeps what they say of themselves under /beacon/ ([HeldPage.Beacons]).
 type HeldPage struct {
 	t   testing.TB
 	srv *httptest.Server
 
-	mu      sync.Mutex
-	arrived map[string]chan struct{}
-	release map[string]chan struct{}
-	pages   map[string]string
+	mu       sync.Mutex
+	arrived  map[string]chan struct{}
+	release  map[string]chan struct{}
+	pages    map[string]string
+	beacons  []string
+	beaconed chan struct{}
 }
 
 // NewHeldPage serves a held page for t's life; t's end lets every request go.
 func NewHeldPage(t testing.TB) *HeldPage {
 	t.Helper()
 	p := &HeldPage{t: t, arrived: map[string]chan struct{}{}, release: map[string]chan struct{}{},
-		pages: map[string]string{}}
+		pages: map[string]string{}, beaconed: make(chan struct{}, 1)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/held/", p.held)
+	mux.HandleFunc("/beacon/", p.beacon)
 	mux.HandleFunc("/", p.page)
 	p.srv = httptest.NewServer(mux)
 	t.Cleanup(func() {
@@ -91,6 +96,41 @@ func (p *HeldPage) held(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = io.WriteString(w, "released "+name)
 	case <-r.Context().Done():
+	}
+}
+
+// beacon keeps a request under /beacon/, its path past it, and answers at
+// once.
+func (p *HeldPage) beacon(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	p.beacons = append(p.beacons, strings.TrimPrefix(r.URL.Path, "/beacon/"))
+	p.mu.Unlock()
+	select {
+	case p.beaconed <- struct{}{}:
+	default:
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Beacons waits for the page's nth request under /beacon/, failing the case
+// on none within heldWithin, and answers every one so far, in order, each its
+// path past /beacon/.
+func (p *HeldPage) Beacons(n int) []string {
+	p.t.Helper()
+	ctx, cancel := context.WithTimeout(p.t.Context(), heldWithin)
+	defer cancel()
+	for {
+		p.mu.Lock()
+		got := slices.Clone(p.beacons)
+		p.mu.Unlock()
+		if len(got) >= n {
+			return got
+		}
+		select {
+		case <-p.beaconed:
+		case <-ctx.Done():
+			p.t.Fatalf("the page made %d beacons within %s, %q, want %d", len(got), heldWithin, got, n)
+		}
 	}
 }
 

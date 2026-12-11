@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -176,7 +177,7 @@ func newBrowserFixture(t *testing.T, screen mcpbridge.Browser, edit func(*mcpbri
 	if edit != nil {
 		edit(f.session)
 	}
-	f.bridge = bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"), BaseURL: f.server.URL})
+	f.bridge = bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"), BaseURL: f.server.URL})
 	mux := http.NewServeMux()
 	mountAll(mux, f.bridge)
 	f.server.Config.Handler = mux

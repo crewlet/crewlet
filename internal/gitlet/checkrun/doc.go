@@ -147,8 +147,8 @@
 // bound, and past it the rest is counted, the same bytes read again (refused
 // if the output moved meanwhile) and the redaction dropped to the first line
 // that leaves the rest within the bound. A log that cannot be kept so, or that
-// the stream refuses (redact.ErrDecidedEarly), is not kept, its summary saying
-// why.
+// the stream refuses (redact.ErrDecidedEarly, redact.ErrStageBound: counted
+// refused), is not kept, its summary saying why.
 //
 // # A runner that is gone
 //

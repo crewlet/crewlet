@@ -44,10 +44,6 @@ providers:
         files: {"/root/.npmrc": "//registry.example.com/:_authToken=setup-file-literal"}
         env: {REGISTRY_TOKEN: setup-env-literal}
 integrations:
-  mattermost:
-    enabled: true
-    url: https://mm.example.com
-    team: acme
   confluence:
     url: https://wiki.example.com
     token: cf-literal-token
@@ -74,9 +70,9 @@ roles:
     mcp_env:
       notion: {NOTION_TOKEN: per-seat-literal}
     integrations:
-      mattermost:
+      slack:
         enabled: false
-        bot_token: mm-literal-bot-token
+        bot_token: xoxb-literal-bot-token
 `
 
 func credentialCompany(t *testing.T) *Company {
@@ -102,7 +98,7 @@ func TestNoLiteralCredentialSurvivesRedaction(t *testing.T) {
 	for _, literal := range []string{
 		"sk-literal-key", "sk-embeddings-literal", "pl-literal-secret",
 		"gl-literal-pat", "literal-notion-token", "per-seat-literal",
-		"mm-literal-bot-token", "header-literal-token", "setup-file-literal",
+		"xoxb-literal-bot-token", "header-literal-token", "setup-file-literal",
 		"setup-env-literal",
 	} {
 		if strings.Contains(string(blob), literal) {
@@ -250,7 +246,7 @@ func TestRedactionDoesNotTouchTheOriginal(t *testing.T) {
 	if got := original.Providers.LLM["zulu"].Auth.APIKey; got != "sk-literal-key" {
 		t.Fatalf("the original was masked in place: api key = %q", got)
 	}
-	if got := original.Roles[0].Integrations.Mattermost.BotToken; got != "mm-literal-bot-token" {
+	if got := original.Roles[0].Integrations.Slack.BotToken; got != "xoxb-literal-bot-token" {
 		t.Fatalf("the original was masked in place: bot token = %q", got)
 	}
 }
@@ -287,7 +283,7 @@ func TestAMaskedConfigCanBeSentBack(t *testing.T) {
 	if got := edited.Providers.LLM["zulu"].Env["ROTATED_KEY"]; got != "${ROTATED_KEY}" {
 		t.Errorf("the reference was disturbed: %q", got)
 	}
-	if got := edited.Roles[0].Integrations.Mattermost.BotToken; got != "mm-literal-bot-token" {
+	if got := edited.Roles[0].Integrations.Slack.BotToken; got != "xoxb-literal-bot-token" {
 		t.Errorf("bot token = %q", got)
 	}
 	if got := edited.Roles[0].MCPEnv["notion"]["NOTION_TOKEN"]; got != "per-seat-literal" {

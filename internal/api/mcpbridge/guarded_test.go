@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -94,7 +95,7 @@ func TestABridgedCallActsAsTheRunsSeatBehindTheGuard(t *testing.T) {
 
 			server := httptest.NewServer(nil)
 			t.Cleanup(server.Close)
-			bridge := bridgeFor(t, mcpbridge.Options{
+			bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 				Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL,
 			})
 			mux := http.NewServeMux()

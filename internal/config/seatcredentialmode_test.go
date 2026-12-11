@@ -49,10 +49,6 @@ func TestSeatCredentialModeIsReadPerIntegration(t *testing.T) {
 			Deployment: dc}}, kind: "atlassian", want: external},
 		"jira without the organization": {in: config.Integrations{Jira: &config.Jira{}},
 			kind: "atlassian", want: external},
-		"mattermost provisioned": {in: config.Integrations{Mattermost: &config.Mattermost{
-			Enabled: true, Provisioning: &config.MattermostProvisioning{}}}, kind: "mattermost", want: engine},
-		"mattermost by hand": {in: config.Integrations{Mattermost: &config.Mattermost{}},
-			kind: "mattermost", want: external},
 		"github provisioned": {in: config.Integrations{GitHub: githubProvisioned},
 			kind: "github", want: engine},
 		"github apps by hand": {in: config.Integrations{GitHub: &config.GitHub{}},

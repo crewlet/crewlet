@@ -37,8 +37,8 @@ func (s AccountState) Valid() bool {
 // document orphaned a live account nothing would ever disable.
 type Account struct {
 	// ID is the vendor's identifier for the account (a Datadog user id, a
-	// GitLab user id, an Atlassian account id, a Mattermost user id, a Slack
-	// app id, a GitHub App id).
+	// GitLab user id, an Atlassian account id, a Slack app id, a GitHub App
+	// id).
 	ID string `json:"vendor_account_id"`
 
 	// Name is the vendor's own name for it, for a person to find it there.

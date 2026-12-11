@@ -152,6 +152,7 @@ import (
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/expo"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleads"
@@ -163,7 +164,6 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/logging"
-	"github.com/crewlet/crewlet/internal/mattermost"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
@@ -302,6 +302,11 @@ type Options struct {
 
 	// Now is injectable so a test can pin a secret row's timestamp.
 	Now func() time.Time
+
+	// FleetTime is the fleet's time, which a GitHub App creation's state is
+	// stamped and judged on: the callback may land on another node (the
+	// engine's FleetTime).
+	FleetTime fleettime.Clock
 }
 
 // Service serves /setup.
@@ -332,6 +337,7 @@ type Service struct {
 	// ssh is [Options.SSH].
 	ssh     SSHAccess
 	clock   func() time.Time
+	fleet   fleettime.Clock
 	appFlow *AppFlow
 	// stepChecks is the node's budget for one requirement's check.
 	stepChecks *costlimit.Limiter
@@ -364,6 +370,7 @@ func New(opts Options) (*Service, error) {
 		{"SSHTests", opts.SSHTests == nil},
 		{"SSH", opts.SSH == nil},
 		{"WebhookBaseKey", opts.WebhookBaseKey == ""},
+		{"FleetTime", opts.FleetTime.IsZero()},
 	} {
 		if field.absent {
 			missing = append(missing, "Options."+field.name)
@@ -404,6 +411,7 @@ func New(opts Options) (*Service, error) {
 		slackApps:      opts.SlackApps,
 		consents:       opts.Consents,
 		clock:          now,
+		fleet:          opts.FleetTime,
 		stepChecks:     newStepCheckLimiter(now),
 		guard:          authz.ContextGuard(authz.NoChart{}),
 		writer: setup.Writer{
@@ -996,26 +1004,6 @@ func (s *Service) state(company *config.Company, roster *org.Organization,
 			s.passes.Serves(kind))
 		configured = block != nil
 		enabled = block != nil && block.Enabled
-	case integration.KindMattermost:
-		block := company.Integrations.Mattermost
-		guide = mattermost.Guide()
-		reqs = mattermost.Requirements(block, s.resolve)
-		// Every agent posts as itself, so the company block alone connects
-		// nobody (the admin token provisions; an agent uses its own bot
-		// token). Without the roster the card read Connected over agents
-		// with no bots.
-		at := mattermostAt
-		at.Identity = derivedIdentity(func(handle string) string {
-			if block == nil {
-				return ""
-			}
-			return "@" + mattermost.BotUsername(block.Provisioning, handle)
-		})
-		at.Configured = block != nil
-		seats = credentialSeats(roster, s.resolve, at, "Mattermost",
-			s.passes.Serves(kind))
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindExpo:
 		// No roster: no seat names an Expo credential in its document; each
 		// robot is on the Agents tab from the access ledger.
@@ -1406,9 +1394,8 @@ func (s *Service) loopFindings(ctx context.Context, kind integration.Kind) loopF
 
 // seatCredentialAt is where one app keeps a seat's credential, passed in rather
 // than switched on because the apps disagree: most hand a seat's token to a
-// child MCP server through mcp_env, while Mattermost keeps it on the seat's own
-// integration block. A roster knowing only the first listed no Mattermost
-// agents.
+// child MCP server through mcp_env ([mcpEnvAt]), while Atlassian's products
+// read one shared credential, the engine's sealed names first ([atlassianAt]).
 type seatCredentialAt struct {
 	// Find reports the value this seat holds for the app and the address it
 	// sits at, both empty when none.
@@ -1664,19 +1651,6 @@ func cloudflareAt() seatCredentialAt {
 		return strings.TrimSpace(strings.TrimPrefix(stored, prefix)), where
 	}
 	return at
-}
-
-// mattermostAt is the seat credential of a Mattermost bot, which lives on the
-// seat's own block rather than in mcp_env: see [config.RoleMattermost].
-var mattermostAt = seatCredentialAt{
-	Find: func(role *org.Role) (string, string) {
-		value := strings.TrimSpace(role.Mattermost.BotToken)
-		if value == "" {
-			return "", ""
-		}
-		return value, "integrations.mattermost.bot_token"
-	},
-	Address: "integrations.mattermost.bot_token",
 }
 
 // seatCredential finds a seat's credential for one app and says where it is.

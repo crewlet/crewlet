@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
@@ -249,7 +250,7 @@ func cappedFloorRig(t *testing.T, seatCaps, companyCaps org.TokenCeilings, spent
 	seat.TokenBudget = seatCaps
 	c.Org.TokenBudget = companyCaps
 	c.Config.TurnEngine.ExecutorMinBudgetTokens = static
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	fleet := coordmemory.NewFleet()
@@ -1156,7 +1157,7 @@ func TestAWaitOutlastsEveryRefusalButItsFloors(t *testing.T) {
 		spent: true})
 	seat.TokenBudget = org.TokenCeilings{period.Day: 2 * ceiling}
 	limited.Org.TokenBudget = org.TokenCeilings{period.Day: ceiling}
-	e, jobs := launchRig(t, limited, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, limited, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	e.backends.Fleet = coordmemory.NewFleet()

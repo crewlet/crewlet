@@ -18,7 +18,7 @@ import (
 // builds a mebibyte rather than thirty-two of them. Every case here sizes a
 // file past the cap from [sandbox.FakeSandbox.ReadCap]; that real boxes read
 // to MaxFileBytes is the file contract's to certify.
-func box(t *testing.T, runner *executor.Runner) *sandbox.FakeSandbox {
+func box(t testing.TB, runner *executor.Runner) *sandbox.FakeSandbox {
 	t.Helper()
 	b := sandbox.NewFakeSandbox("box-1").CapReads(boxReadCap)
 	if err := runner.Install(t.Context(), b); err != nil {
@@ -763,5 +763,81 @@ func TestTheBoxsNotesRouteNamesTheEngineHostAsTheBoxReachesIt(t *testing.T) {
 	}
 	if req.Steer.URL != route {
 		t.Fatalf("the caller's wiring was rewritten: %q", req.Steer.URL)
+	}
+}
+
+// A RUN CONTINUING A SESSION CARRIES EVERY BRIEF ITS BOX MAY HAND INSTEAD: the
+// fresh brief, and the one told under a refusal where the run carries one, each
+// written where its script reads it; a run that continues nothing writes
+// neither, and one handed no refused telling writes none.
+//
+// Mutation: write the refused brief nowhere, or for a run that continues
+// nothing, and a case goes red.
+func TestARunContinuingASessionCarriesEveryBriefItsBoxMayHand(t *testing.T) {
+	t.Parallel()
+	const session = "0b5e0000-0000-4000-8000-0000000000b1"
+	for name, tc := range map[string]struct {
+		req            sandbox.RunRequest
+		fresh, refused string
+	}{
+		"continuing, both told": {req: sandbox.RunRequest{Brief: "carry on", Resume: session,
+			FreshBrief: "start over", RefusedBrief: "start over, refused"},
+			fresh: "start over", refused: "start over, refused"},
+		"continuing, no refusal told": {req: sandbox.RunRequest{Brief: "carry on", Resume: session,
+			FreshBrief: "start over"}, fresh: "start over"},
+		"continuing nothing": {req: sandbox.RunRequest{Brief: "fix it", RefusedBrief: "start over, refused"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner := executor.NewHermes()
+			b := box(t, runner)
+			p := paths(b)
+			if _, err := runner.Start(t.Context(), b, tc.req); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			fresh, _ := b.ReadFile(t.Context(), p.FreshBrief())
+			refused, _ := b.ReadFile(t.Context(), p.RefusedBrief())
+			if string(fresh) != tc.fresh || string(refused) != tc.refused {
+				t.Errorf("the box holds fresh %q and refused %q, want %q and %q", fresh, refused, tc.fresh, tc.refused)
+			}
+		})
+	}
+}
+
+// A RUNNER REFUSES A SESSION AT ITS SCRIPT WHERE IT DECLARES THE MOST ITS
+// HARNESS RESUMES, and the box's word on it is its session record's `refused`
+// line: yes where the line says so, no where it says nothing, as on a record
+// not yet written.
+//
+// Mutation: declare every runner refusing, read the word off another line, or
+// answer yes on a blank one, and a case goes red.
+func TestARunnersRefusalIsItsRecordsWord(t *testing.T) {
+	t.Parallel()
+	if !executor.NewHermes().RefusesResume() || executor.NewClaudeCode().RefusesResume() {
+		t.Errorf("Hermes refuses %v and Claude Code %v, want only Hermes, which declares a bound",
+			executor.NewHermes().RefusesResume(), executor.NewClaudeCode().RefusesResume())
+	}
+	for name, tc := range map[string]struct {
+		record string
+		said   bool
+	}{
+		"refused":     {record: "id s\ncontinued no\nwhy past its frame\nrefused yes\nrelease 0.23.3\n", said: true},
+		"not refused": {record: "id s\ncontinued no\nwhy its archive could not be restored\nrefused \nrelease 0.23.3\n"},
+		"no record":   {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner := executor.NewHermes()
+			b := box(t, runner)
+			if tc.record != "" {
+				if err := b.WriteFile(t.Context(), paths(b).SessionRecord(), []byte(tc.record)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			said, err := runner.FellBackRefused(t.Context(), b)
+			if err != nil || said != tc.said {
+				t.Errorf("the box says %v (%v), want %v", said, err, tc.said)
+			}
+		})
 	}
 }

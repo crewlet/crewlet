@@ -656,7 +656,7 @@ func TestAnExportIsOneDocumentKeptScrubbed(t *testing.T) {
 // Mutation: return the rewritten line as it is, and the first case goes red.
 func TestALoadedToolDefinitionTheScrubRenamedIsLeftOut(t *testing.T) {
 	t.Parallel()
-	s := newScrubber([]string{"cloudhost"})
+	s := newScrubber([]string{"cloudhost"}).cuttingDefinitions(true)
 	record := `{"type":"attachment","uuid":"u-1","attachment":{"type":"deferred_tools_record","entries":[` +
 		`{"name":"mcp__cloudhost__backup_list","description":"Lists <b>backups</b>","input_schema":{"type":"object"}},` +
 		`{"name":"mcp__monitor__search","description":"Searches","input_schema":{"type":"object"}}]}}`
@@ -759,7 +759,7 @@ func ltAnnounced(definitions ...string) string {
 // goes red.
 func TestALoadedToolDefinitionIsCutOutOfItsLineAsWritten(t *testing.T) {
 	t.Parallel()
-	s := newScrubber([]string{ltServer})
+	s := newScrubber([]string{ltServer}).cuttingDefinitions(true)
 	for shape, record := range map[string]func(definitions ...string) string{
 		"a main thread's, by 2.1.310": func(d ...string) string { return ltRecord("2.1.310", "", d...) },
 		"a main thread's, by 2.1.322": func(d ...string) string { return ltRecord("2.1.322", "", d...) },
@@ -816,8 +816,8 @@ func TestTheCutTakesNothingButTheDefinitionAndItsComma(t *testing.T) {
 	} {
 		line := `{"parentUuid": "` + ctUUID(1) + `" , "isSidechain": false, "attachment": {"type": ` +
 			`"deferred_tools_record", "entries": ` + tc.list + `}, "type": "attachment", "text": ` + text + `}`
-		want := rewriteLine(t, strings.Replace(line, tc.cut, "", 1), newScrubber(nil))
-		if got := rewriteLine(t, line, newScrubber(nil)); got != want {
+		want := rewriteLine(t, strings.Replace(line, tc.cut, "", 1), newScrubber(nil).cuttingDefinitions(true))
+		if got := rewriteLine(t, line, newScrubber(nil).cuttingDefinitions(true)); got != want {
 			t.Errorf("the renamed definition %s: kept\n%q\nwant\n%q", placed, got, want)
 		}
 	}
@@ -864,14 +864,14 @@ func TestALineTheCutHasNothingToTakeFromIsHandedOnAsItCame(t *testing.T) {
 		"an attachment the record reads past": `{"parentUuid":null,"attachment":{"type":"deferred_tools_record",` +
 			`"entries":[` + renamed + `]},"attachment":{"type":"date"}}`,
 	} {
-		if got := rewriteLine(t, line, newScrubber(nil)); got != line {
+		if got := rewriteLine(t, line, newScrubber(nil).cuttingDefinitions(true)); got != line {
 			t.Errorf("%s: handed on as\n%s\nwant it as it came\n%s", name, got, line)
 		}
 	}
 	twice := loaded(`{"type":"deferred_tools_record","entries":[` + described + `],"entries":[` + renamed + `,` +
 		described + `]}`)
 	want := loaded(`{"type":"deferred_tools_record","entries":[` + described + `],"entries":[` + described + `]}`)
-	if got := rewriteLine(t, twice, newScrubber(nil)); got != want {
+	if got := rewriteLine(t, twice, newScrubber(nil).cuttingDefinitions(true)); got != want {
 		t.Errorf("a list written twice: kept\n%s\nwant\n%s", got, want)
 	}
 }
@@ -908,8 +908,8 @@ func TestTheCutReadsEachKeyByItsExactName(t *testing.T) {
 			`"\u0065ntries":LIST},"type":"attachment"}`,
 	} {
 		line := strings.Replace(record, "LIST", written, 1)
-		want := rewriteLine(t, strings.Replace(record, "LIST", kept, 1), newScrubber(nil))
-		if got := rewriteLine(t, line, newScrubber(nil)); got != want {
+		want := rewriteLine(t, strings.Replace(record, "LIST", kept, 1), newScrubber(nil).cuttingDefinitions(true))
+		if got := rewriteLine(t, line, newScrubber(nil).cuttingDefinitions(true)); got != want {
 			t.Errorf("%s: kept\n%s\nwant\n%s", name, got, want)
 		}
 	}
@@ -952,7 +952,7 @@ func TestALoadedToolDefinitionIsJudgedByTheNameClaudeCodeSends(t *testing.T) {
 		if tc.cut {
 			want = strings.Replace(line, `,`+tc.definition, "", 1)
 		}
-		if got := rewriteLine(t, line, newScrubber(nil)); got != want {
+		if got := rewriteLine(t, line, newScrubber(nil).cuttingDefinitions(true)); got != want {
 			t.Errorf("%s: kept\n%s\nwant\n%s", name, got, want)
 		}
 	}
@@ -1018,8 +1018,8 @@ func TestTheScrubKeepsEveryRecordWhereClaudeCodeFindsIt(t *testing.T) {
 	}
 	archive := tarOf(t, files)
 	var out bytes.Buffer
-	if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), &out, newScrubber([]string{ctSession, ltServer}),
-		testBounds); err != nil {
+	s := newScrubber([]string{ctSession, ltServer}).cuttingDefinitions(true)
+	if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds); err != nil {
 		t.Fatalf("scrubTar: %v", err)
 	}
 	scrubbed := untarOf(t, out.Bytes())

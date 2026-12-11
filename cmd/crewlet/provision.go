@@ -18,8 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/gitlab"
-	"github.com/crewlet/crewlet/internal/mattermost"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -685,7 +683,7 @@ type vendorCommand struct {
 	// run takes the invocation ([runIn]) first, because a command that
 	// stores what it mints may reach the running node's /secrets with the
 	// credential read from its environment, a command that takes an
-	// operator credential (GitLab's, Mattermost's, Slack's) reads it from
+	// operator credential (GitLab's, Slack's) reads it from
 	// there ([operatorCredential]), and Slack's reaches its Web API through
 	// the invocation's client.
 	run func(inv invocation, args []string, stdout, stderr io.Writer) error
@@ -721,9 +719,6 @@ var vendorCommands = map[string][]vendorCommand{
 		{"import", "<company.yaml> <directory>", runConfluenceImport},
 		{"resync", "<company.yaml>", runConfluenceResync},
 	},
-	"mattermost": {
-		{"doctor", "<company.yaml>", runMattermostDoctor},
-	},
 }
 
 // retiredCommands are the subcommands a release removed, each with what an
@@ -742,11 +737,6 @@ var retiredCommands = map[string]map[string]string{
 			"SLACK_CLIENT_ID_<HANDLE>` and `crewlet secrets set SLACK_CLIENT_SECRET_<HANDLE>`, " +
 			"each value piped on stdin rather than passed with -value, then delete " +
 			"slack-apps.json; the Slack guide's upgrade notes show the commands",
-	},
-	"mattermost": {
-		"provision": "each agent's Mattermost bot, its roles, its channels and its token " +
-			"are now managed from the Mattermost integration's Agents tab and applied " +
-			"by the reconcile loop; `crewlet mattermost doctor` checks an install",
 	},
 }
 
@@ -805,131 +795,6 @@ func soleVarOf(value string) string {
 		return ""
 	}
 	return name
-}
-
-// mattermostDoctorReads is every variable `crewlet mattermost doctor` reads
-// of the company: the instance and its team, and each seat's bot token, which
-// its checks authenticate with ([mattermost.SeatTokenReads]) — the names a
-// running node is asked to reveal ([companyStore.resolver]).
-func mattermostDoctorReads(cfg *config.Mattermost, o *org.Organization) []string {
-	return unionReads(fieldReads(cfg.URL, cfg.Team), mattermost.SeatTokenReads(o))
-}
-
-// runMattermostDoctor is `crewlet mattermost doctor`.
-func runMattermostDoctor(inv invocation, args []string, stdout, stderr io.Writer) error {
-	companyPath, args := splitSubject(args)
-
-	fs := flag.NewFlagSet("mattermost doctor", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	adminToken := fs.String("admin-token", "",
-		"a Mattermost token to run the checks as; empty reads "+
-			"MATTERMOST_ADMIN_TOKEN, and failing that borrows a seat's own")
-	browserURL := fs.String("browser-url", "",
-		"the address people type into their browser to reach Mattermost: the "+
-			"Site URL is held to it and the browser probe is sent there. Empty "+
-			"reads MATTERMOST_PUBLIC_URL; with neither, the Site URL is judged "+
-			"on its own")
-	storeAt := addStoreFlags(fs)
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	companyPath, given := onePositional(fs, companyPath)
-	if given != 1 {
-		fmt.Fprintln(stderr,
-			"usage: crewlet mattermost doctor <company.yaml> [-admin-token TOKEN] "+
-				"[-browser-url URL] [-config PATH] [-api URL]")
-		return errors.New("name exactly one company document")
-	}
-
-	company, err := config.LoadCompanyToRun(companyPath, nil)
-	if err != nil {
-		return err
-	}
-	organization, err := company.Organization()
-	if err != nil {
-		return err
-	}
-	cfg := company.Integrations.Mattermost
-	if cfg == nil || !cfg.Enabled {
-		return errors.New("mattermost: the company config does not enable mattermost")
-	}
-
-	ctx := context.Background()
-	companySecrets, err := openCompanyStore(inv.environ, storeAt,
-		"crewlet mattermost doctor")
-	if err != nil {
-		return err
-	}
-	defer companySecrets.Close()
-	env, err := companySecrets.resolver(ctx, mattermostDoctorReads(cfg, organization), stdout)
-	if err != nil {
-		return err
-	}
-
-	token := strings.TrimSpace(*adminToken)
-	if token == "" {
-		token = operatorCredential(inv.environ, "MATTERMOST_ADMIN_TOKEN")
-	}
-	// AN EMPTY TOKEN IS FINE. The checks that need one borrow a seat's,
-	// because those are the credentials the engine authenticates with —
-	// and asking an operator to mint an admin token to find out whether
-	// their company works is a step that exists only to be skipped.
-	//
-	// THE CONFIGURED URL, resolved but NOT normalised away: the checks
-	// dial it and hold its path to the one the server reports, so they
-	// have to see the operator's own value.
-	resolved := *cfg
-	resolved.URL = env.Value(cfg.URL)
-	resolved.Team = env.Value(cfg.Team)
-	client, err := mattermost.NewClient(mattermost.ClientOptions{
-		URL: resolved.URL, Token: token,
-	})
-	if err != nil {
-		return err
-	}
-
-	// WHERE PEOPLE BROWSE IS THE OPERATOR'S TO SAY, and the variable is only
-	// a way not to retype the flag: MATTERMOST_PUBLIC_URL is what the
-	// compose stack sets the Site URL from and the bootstrap writes to .env,
-	// so a shell that sourced it asks the question without being told to.
-	browsedAt := strings.TrimSpace(*browserURL)
-	if browsedAt == "" {
-		browsedAt = strings.TrimSpace(config.EnvOnly().Lookup("MATTERMOST_PUBLIC_URL"))
-	}
-	report, err := mattermost.Doctor(ctx, mattermost.DoctorOptions{
-		Client: client, Config: &resolved, Org: organization,
-		SeatToken: mattermost.SeatTokens(env), BrowsedAt: browsedAt,
-	})
-	if err != nil {
-		return err
-	}
-	printDoctor(stdout, report)
-	if !report.Healthy() {
-		return errors.New("mattermost: the instance is not healthy for this company")
-	}
-	return nil
-}
-
-// printDoctor renders a health report.
-func printDoctor(w io.Writer, report *mattermost.Report) {
-	for _, finding := range report.Findings {
-		mark := "ok  "
-		if !finding.OK {
-			mark = "FAIL"
-		}
-		fmt.Fprintf(w, "%s  %-16s %s\n", mark, finding.Check, finding.Detail)
-	}
-	switch {
-	case report.Stopped():
-		// SAID OUT LOUD: one failing line with nothing after it reads
-		// as "one thing is wrong", when what it means is "nothing else
-		// was even asked".
-		fmt.Fprintln(w, "\nThe checks stopped here: everything below this "+
-			"would have reported a consequence rather than a cause. Fix it "+
-			"and run again.")
-	case report.Healthy():
-		fmt.Fprintln(w, "\nEverything this command checked is working.")
-	}
 }
 
 // skillsContainer resolves the tool-skills container one CLI run writes to

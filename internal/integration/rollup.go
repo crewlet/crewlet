@@ -65,7 +65,6 @@ type Tool struct {
 // relay; `TestEverySurfaceBelongsToOneTool` holds both.
 var Tools = []Tool{
 	{Key: "slack", Name: "Slack", Surfaces: []ToolSurface{{string(KindSlack), "Slack"}}},
-	{Key: "mattermost", Name: "Mattermost", Surfaces: []ToolSurface{{string(KindMattermost), "Mattermost"}}},
 	{Key: "atlassian", Name: "Atlassian", Surfaces: []ToolSurface{
 		// THE ORGANIZATION FIRST: it is where an agent's account is
 		// created, and the two products are what that account works in.

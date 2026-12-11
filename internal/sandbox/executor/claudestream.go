@@ -258,7 +258,7 @@ type claudeEvents struct {
 	// request each, its lines repeating the id as the message grows
 	// ([claudeEvents.Requests]); compactions the compactions it recorded, each
 	// one summary request no assistant message names.
-	requests    map[string]struct{}
+	requests    idSet
 	compactions int
 	undecidedLines
 
@@ -541,7 +541,7 @@ func (d *claudeEvents) Ended() bool { return d.ended }
 // that compacted once wrote one boundary and no message for its summary, and a
 // summary request it made again, after the stand-in's unusable answer, wrote
 // nothing to count.
-func (d *claudeEvents) Requests() int { return len(d.requests) + d.compactions }
+func (d *claudeEvents) Requests() int { return d.requests.len() + d.compactions }
 
 // InFlight implements [Decoder]: none, as Claude Code's own --max-turns
 // stops before the next request (measured on 2.1.330: a cap of 3, 3 requests).
@@ -552,10 +552,7 @@ func (d *claudeEvents) requested(id string) {
 	if id == "" {
 		return
 	}
-	if d.requests == nil {
-		d.requests = map[string]struct{}{}
-	}
-	d.requests[id] = struct{}{}
+	d.requests.add(id)
 }
 
 func (d *claudeEvents) Result() sandbox.Result {

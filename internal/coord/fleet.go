@@ -34,9 +34,10 @@ import (
 //
 // Each is a bucket's age, not a per-call TTL, because that is all a KV backend
 // can enforce (internal/coord/kv's package doc), so it is fixed at creation and
-// a longer ask is refused, never clamped. The exceptions are the claim TTLs,
-// [ClaimTTL] and [SetupOnceRetention]: a deadline in the claim's own record,
-// bounded by the claims bucket's age, [MaxClaimTTL].
+// a longer ask is refused, never clamped. The exception is the claim TTL,
+// [ClaimTTL]: a deadline in the claim's own record, bounded by the claims
+// bucket's age, [MaxClaimTTL]. [SetupOnceRetention] is no bucket's: it sizes a
+// setup state's life, under that age.
 //
 // Each is sized from the cadence of the subsystem that reads it. A backend
 // takes them as configuration, never a default: a bucket created with the
@@ -87,25 +88,23 @@ const (
 	// ask is refused with [ErrTTLTooLong], not clamped, because a clamped
 	// dedupe window lets through the duplicate it was sized to stop.
 	//
-	// Thirty minutes, set by the longest claim anybody takes: the Mattermost
-	// socket's (mattermost.ClaimTTL), which must outlive the window a
-	// reconnecting seat replays (mattermost.MaxBackfill, fifteen minutes) plus
-	// the backoff ceiling and clock margin. This package cannot import that
-	// one, so its own tests hold the two together. Longer costs only unread
-	// records: every claim key names one delivery.
+	// Thirty minutes, set by the longest claim anybody takes: a seat's
+	// work-pickup cooldown, whose ceiling (config.MaxWorkPickupCooldownSeconds,
+	// held equal by internal/pickup's tests) is three times its ten-minute
+	// default, so a company can slow a seat to two offers an hour. Longer
+	// costs only unread records.
 	MaxClaimTTL = 30 * time.Minute
 
-	// SetupOnceRetention is how long a spent setup-callback state is
-	// remembered (the TTL a setup flow takes its [Claims] claim with), and so
-	// how long the state it mints may be valid: the record stops a second
-	// presentation, so a token outliving it would be replayable while its
-	// signature validates. internal/api/setupapi's manifestTTL IS this constant.
+	// SetupOnceRetention is how long a setup-callback state stays valid:
+	// internal/api/setupapi's manifestTTL IS this constant. It only sizes the
+	// state's life. Its spent [Claims] claim is held for [MaxClaimTTL], so the
+	// record that stops a second presentation outlives every node's reading of
+	// the state by the room between the two (setupapi's stateClockErr).
 	//
 	// Fifteen minutes spans the task (a GitHub round trip and two clicks); the
 	// vendor bounds it above: GitHub expires a manifest conversion's one-time
-	// code at an hour. An ordinary claim in the claims bucket, so only
-	// [MaxClaimTTL] bounds it, held by coordtest's retention guard because a
-	// longer claim is an error and the setup flow fails closed on errors.
+	// code at an hour. Held under [MaxClaimTTL] by coordtest's retention
+	// guard, because that room is the clock error a state is judged within.
 	SetupOnceRetention = 15 * time.Minute
 
 	// LedgerRetention is how long a turn completion is remembered. It has
@@ -213,9 +212,8 @@ const (
 	// collective address, the seat posting) rewrites the record, so the age is
 	// a last-activity stamp.
 	//
-	// Ninety days: Slack and Mattermost both surface a quarter-old thread only
-	// through search. Dropping a stale follow costs at most one missed
-	// non-mention reply, healed by the next mention, while keeping every follow
+	// Ninety days: Slack surfaces a quarter-old thread only through search.
+	// Dropping a stale follow costs at most one missed non-mention reply, healed by the next mention, while keeping every follow
 	// grows without bound on a record read for every inbound chat message.
 	FollowRetention = 90 * 24 * time.Hour
 
@@ -272,8 +270,8 @@ type Counter interface {
 }
 
 // Claims is the fleet's first-claim-wins registry with a TTL: behind webhook
-// deduplication, the change feed's wake dedupe, the chat socket's delivery
-// claim and a setup flow's one-shot callback state.
+// deduplication, the change feed's wake dedupe, a seat's work-pickup cooldown
+// and a setup flow's one-shot callback state.
 //
 // A claim lapses at the deadline its record carries (its writer's `now` plus
 // `ttl`), judged against the next caller's `now`, so no node compares its clock
@@ -1746,6 +1744,7 @@ type Fleet interface {
 	MaintenanceRegister
 	NodeRetirements
 	CaptureStampRecords
+	ClockRegister
 	Markers
 	ActivationBodies
 	Custody

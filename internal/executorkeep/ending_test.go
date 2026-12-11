@@ -30,6 +30,10 @@ func TestAnEndingsProseIsCutToItsBoundAndMarked(t *testing.T) {
 		Decision: strings.Repeat("d", WordMaxBytes+1)}).Validate(); err == nil {
 		t.Error("an engine word past its bound was accepted rather than refused")
 	}
+	if e := (Ending{Outcome: OutcomeCompleted, KeptOn: strings.Repeat("n", NodeIDMaxBytes+1)}); e.Validate() == nil ||
+		e.Within() {
+		t.Error("a keeping node past its bound was accepted rather than refused")
+	}
 	if err := (Ending{Outcome: "abandoned"}).Validate(); err == nil {
 		t.Error("an outcome this build does not know was accepted")
 	}

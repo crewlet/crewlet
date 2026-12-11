@@ -184,7 +184,7 @@ func (a *Applier) writeCredentials(ctx context.Context, tx *sql.Tx,
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			credential.ID, id, string(credential.Method),
 			[]byte(credential.Verifier),
-			millis(credential.ExpiresAt), millis(credential.RevokedAt),
+			millis(credential.ExpiresAt.Shown()), millis(credential.RevokedAt),
 			at.bucket(), createdAt, at.packed, document)
 		if err != nil {
 			return written, fmt.Errorf("iamdomain: write a credential for "+

@@ -13,25 +13,25 @@ import (
 
 func TestAnExternalIDResolvesToItsSeat(t *testing.T) {
 	r := registry(t)
-	if err := r.Register("mattermost", "lead-bot", "engineering-lead"); err != nil {
+	if err := r.Register("slack", "lead-bot", "engineering-lead"); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 
-	p, ok := r.ByExternalID("mattermost", "lead-bot")
+	p, ok := r.ByExternalID("slack", "lead-bot")
 	if !ok || p.Handle != "engineering-lead" {
 		t.Fatalf("resolved %+v, want the lead", p)
 	}
-	if got := r.ExternalID("mattermost", "engineering-lead"); got != "lead-bot" {
+	if got := r.ExternalID("slack", "engineering-lead"); got != "lead-bot" {
 		t.Fatalf("outbound id is %q, want lead-bot", got)
 	}
-	if !r.Knows("mattermost", "lead-bot") {
+	if !r.Knows("slack", "lead-bot") {
 		t.Fatal("Knows missed a registered id")
 	}
 	// A miss is ordinary: most senders on a shared channel are strangers.
-	if _, ok := r.ByExternalID("mattermost", "some-outsider"); ok {
+	if _, ok := r.ByExternalID("slack", "some-outsider"); ok {
 		t.Fatal("an unregistered id resolved to somebody")
 	}
-	if r.Knows("mattermost", "some-outsider") {
+	if r.Knows("slack", "some-outsider") {
 		t.Fatal("Knows claimed an outsider")
 	}
 }
@@ -92,15 +92,15 @@ func TestAHandleNamespaceAnswersByTheHandleItsIDIs(t *testing.T) {
 // human's identical message is annotated as a colleague.
 func TestABotIdentityResolvesThroughTheCompanionNamespace(t *testing.T) {
 	r := registry(t)
-	if err := r.Register(notify.BotNamespace("mattermost"), "uid-99", "backend-engineer"); err != nil {
+	if err := r.Register(notify.BotNamespace("slack"), "uid-99", "backend-engineer"); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 
-	p, ok := r.ByExternalID("mattermost", "uid-99")
+	p, ok := r.ByExternalID("slack", "uid-99")
 	if !ok || p.Handle != "backend-engineer" {
 		t.Fatalf("a bot id did not resolve through the transport: %+v, %v", p, ok)
 	}
-	if !r.Knows("mattermost", "uid-99") {
+	if !r.Knows("slack", "uid-99") {
 		t.Fatal("Knows missed a bot id")
 	}
 }
@@ -111,33 +111,33 @@ func TestABotIdentityResolvesThroughTheCompanionNamespace(t *testing.T) {
 // decommission and swallows a later seat provisioned under the freed name.
 func TestARenameWithdrawsTheIDTheSeatHeldBefore(t *testing.T) {
 	r := registry(t)
-	if err := r.Register("mattermost", "guessed-name", "engineering-lead"); err != nil {
+	if err := r.Register("slack", "guessed-name", "engineering-lead"); err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	if err := r.Register("mattermost", "server-name", "engineering-lead"); err != nil {
+	if err := r.Register("slack", "server-name", "engineering-lead"); err != nil {
 		t.Fatalf("re-register: %v", err)
 	}
 
-	if _, ok := r.ByExternalID("mattermost", "guessed-name"); ok {
+	if _, ok := r.ByExternalID("slack", "guessed-name"); ok {
 		t.Fatal("the old id still resolves to the seat")
 	}
-	if r.Knows("mattermost", "guessed-name") {
+	if r.Knows("slack", "guessed-name") {
 		t.Fatal("Knows still claims the withdrawn id")
 	}
-	p, ok := r.ByExternalID("mattermost", "server-name")
+	p, ok := r.ByExternalID("slack", "server-name")
 	if !ok || p.Handle != "engineering-lead" {
 		t.Fatalf("the new id resolved to %+v", p)
 	}
-	if got := r.ExternalID("mattermost", "engineering-lead"); got != "server-name" {
+	if got := r.ExternalID("slack", "engineering-lead"); got != "server-name" {
 		t.Fatalf("the outbound id is %q, want server-name", got)
 	}
 
 	// AND THE FREED NAME IS GENUINELY FREE — the case the whole rule
 	// exists for. A later seat provisioned under it must win it.
-	if err := r.Register("mattermost", "guessed-name", "backend-engineer"); err != nil {
+	if err := r.Register("slack", "guessed-name", "backend-engineer"); err != nil {
 		t.Fatalf("the freed name was not available: %v", err)
 	}
-	p, _ = r.ByExternalID("mattermost", "guessed-name")
+	p, _ = r.ByExternalID("slack", "guessed-name")
 	if p.Handle != "backend-engineer" {
 		t.Fatalf("the freed name resolves to %q", p.Handle)
 	}
@@ -231,24 +231,24 @@ func TestUnregisterOnlyRemovesWhatTheCallerStillOwns(t *testing.T) {
 // leave its newer reverse entry alone — that is the seat's live identity.
 func TestWithdrawingAStaleIDKeepsTheSeatsCurrentOne(t *testing.T) {
 	r := registry(t)
-	if err := r.Register("mattermost", "old", "engineering-lead"); err != nil {
+	if err := r.Register("slack", "old", "engineering-lead"); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	// Re-register through a different namespace so the forward entry for
 	// "old" survives, then withdraw it by hand — the shape a transport's
 	// own decommission produces.
-	if err := r.Register(notify.BotNamespace("mattermost"), "uid-1", "engineering-lead"); err != nil {
+	if err := r.Register(notify.BotNamespace("slack"), "uid-1", "engineering-lead"); err != nil {
 		t.Fatalf("register bot: %v", err)
 	}
-	if err := r.Register("mattermost", "new", "engineering-lead"); err != nil {
+	if err := r.Register("slack", "new", "engineering-lead"); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
-	r.Unregister("mattermost", "old", "engineering-lead")
+	r.Unregister("slack", "old", "engineering-lead")
 
-	if got := r.ExternalID("mattermost", "engineering-lead"); got != "new" {
+	if got := r.ExternalID("slack", "engineering-lead"); got != "new" {
 		t.Fatalf("the live outbound id is %q, want new", got)
 	}
-	if got := r.ExternalID(notify.BotNamespace("mattermost"), "engineering-lead"); got != "uid-1" {
+	if got := r.ExternalID(notify.BotNamespace("slack"), "engineering-lead"); got != "uid-1" {
 		t.Fatalf("the bot id is %q, want uid-1", got)
 	}
 }
@@ -290,9 +290,9 @@ func TestConcurrentRegistrationIsSafe(t *testing.T) {
 		wg.Go(func() {
 			// Each goroutine renames the same seat, so every write
 			// takes the withdraw-the-previous path as well.
-			_ = r.Register("mattermost", "name-"+string(rune('a'+i%26)), "engineering-lead")
-			_, _ = r.ByExternalID("mattermost", "name-a")
-			_ = r.ExternalID("mattermost", "engineering-lead")
+			_ = r.Register("slack", "name-"+string(rune('a'+i%26)), "engineering-lead")
+			_, _ = r.ByExternalID("slack", "name-a")
+			_ = r.ExternalID("slack", "engineering-lead")
 			_ = r.Namespaces()
 		})
 	}
@@ -301,11 +301,11 @@ func TestConcurrentRegistrationIsSafe(t *testing.T) {
 	// Exactly one id may survive for the seat, and the two directions must
 	// agree about which — a rename that half-lands is the bug this whole
 	// path exists to prevent.
-	live := r.ExternalID("mattermost", "engineering-lead")
+	live := r.ExternalID("slack", "engineering-lead")
 	if live == "" {
 		t.Fatal("the seat lost its identity entirely")
 	}
-	ids := r.Identities("mattermost")
+	ids := r.Identities("slack")
 	if len(ids) != 1 || ids[live] != "engineering-lead" {
 		t.Fatalf("the seat holds %d ids after concurrent renames: %v", len(ids), ids)
 	}
@@ -347,7 +347,7 @@ func assertBijection(t *testing.T, r *notify.Registry, namespaces ...string) {
 // id to another seat, withdraw, re-register.
 func TestTheTwoDirectionsStayExactInverses(t *testing.T) {
 	r := registry(t)
-	const ns = "mattermost"
+	const ns = "slack"
 	bot := notify.BotNamespace(ns)
 
 	steps := []func(){
@@ -484,36 +484,6 @@ func TestAReconcileNeverTakesAnAgentsIdentity(t *testing.T) {
 	r.ReconcileHumanContacts(company(), env(nil), notify.Standing{})
 	if p, _ := r.ByExternalID("gitlab", "contested"); p.Handle != "backend-engineer" {
 		t.Fatalf("a later reconcile stripped the agent's identity: %q", p.Handle)
-	}
-}
-
-// A MATTERMOST USERNAME IS NOT AN ID ANY EVENT CARRIES. A post names its
-// author by the 26-character user id, so the name registered as written was a
-// key no lookup ever used, and every person on Mattermost reached the agents
-// as a stranger. The name is the transport's to resolve, so the reconcile
-// leaves it alone — and still counts the ${VAR} behind one that did not
-// resolve, because nobody else reports that.
-func TestAContactAddressedByNameIsLeftToItsTransport(t *testing.T) {
-	o := company()
-	o.Roles[2].Contact.MattermostUserID = "dana"
-	o.Normalize()
-	r := notify.NewRegistry(o, nil)
-
-	rec := r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
-	if rec.Registered != 2 || rec.Unresolved != 0 {
-		t.Fatalf("reconcile = %+v, want the Slack and GitHub ids alone", rec)
-	}
-	if ids := r.Identities("mattermost"); len(ids) != 0 {
-		t.Fatalf("the username was registered as though a post could name it: %v", ids)
-	}
-	if _, ok := r.ByExternalID("slack", "U0FOUNDER"); !ok {
-		t.Fatal("skipping the username skipped the seat's other identities")
-	}
-
-	o.Roles[2].Contact.MattermostUserID = "${DANA_MATTERMOST}"
-	rec = r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
-	if rec.Unresolved != 1 {
-		t.Fatalf("an unset variable behind the username went uncounted: %+v", rec)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -71,7 +72,7 @@ func signerAt(t *testing.T, at time.Time) *session.Signer {
 	t.Helper()
 	signer, err := session.New(session.Options{
 		Material: cookieKeyring(),
-		Now:      func() time.Time { return at },
+		Clock:    fleettime.New(func() time.Time { return at }, nil),
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)
@@ -132,7 +133,7 @@ func (c *cookieArm) mintAt(t *testing.T, at time.Time) minted {
 	person := uuid.Must(uuid.NewV7()).String()
 	bearer, err := signerAt(t, at).Mint(session.Mint{
 		Lineage: lineage, Person: person, Epoch: 1, Generation: 1,
-		StartPosition: 1, SignedInAt: at, AbsoluteExpiresAt: at.Add(8 * time.Hour),
+		StartPosition: 1, SignedInAt: fleettime.StoredStarted(at), AbsoluteExpiresAt: fleettime.StoredDeadline(at.Add(8 * time.Hour)),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)

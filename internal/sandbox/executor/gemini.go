@@ -146,7 +146,7 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 		strings.TrimSuffix(chatSessionGate(session, paths, geminiGate(paths, fresh)), "\n"),
 		// WHERE THE RUN BEGINS IN ITS SESSION, once the gate cut it back: its
 		// lines and their digest ([chatRunStartFrom]).
-		chatRunStartFrom,
+		chatRunStartFrom(),
 		// THE RUN'S SETTINGS IN THE HOME'S OWN FILE ([Paths.GeminiHomeSettings]),
 		// once the gate has chosen the wiring.
 		"node " + q(paths.GeminiHelper()) + " settings " + q(paths.GeminiSettings()) + " " +
@@ -155,7 +155,7 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 		strings.TrimSuffix(geminiCheckoutsGate(paths), "\n"),
 		// NOTHING OF CREWLET'S OWN SWITCHED OFF OR REPLACED where no tier of the
 		// run's undoes it ([geminiGuard]), checked before Gemini CLI first starts;
-		// the checkouts' hook switched off only said in the skip log (D709).
+		// the checkouts' hook switched off only said in the skip log.
 		"gk=" + q(geminiCheckoutsHook) + "; gs=" + q(GeminiCLI{}.checkoutHome(paths).skipped()),
 		"node " + q(paths.GeminiHelper()) + " guard" + geminiGuard(req) +
 			` ${hk:+--checkouts "$gk" --skipped "$gs"} || exit 1`,

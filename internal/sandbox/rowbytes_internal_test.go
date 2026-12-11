@@ -853,7 +853,7 @@ func worstRow(t *testing.T) PendingRun {
 		TurnCap: math.MaxInt, Brief: BriefKind(plain(32)), NotContinued: worstVerdict(),
 		Handover: SummaryHandover(plain(32)), FreshHandover: SummaryHandover(plain(32)),
 		BriefOmitted: omitted, FreshOmitted: omitted, BriefLateOmitted: lateOmitted, FreshLateOmitted: lateOmitted,
-		LeadMarks: marks, FreshSessionID: plain(128), SessionStart: SessionStart(plain(32)), BridgeConnected: true,
+		LeadMarks: marks, FreshSessionID: plain(128), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(),
@@ -928,7 +928,7 @@ func worstRow(t *testing.T) PendingRun {
 			Entry:         plain(executorkeep.EntryMaxBytes),
 			ArchiveFormat: 99, Home: plain(1024), Workspace: plain(1024), ContextTokens: math.MaxInt64,
 			Interrupted: true, CapturedAt: worstAt, WentOn: true, Lost: true, EndedAt: worstAt,
-			PlainBytes: executorkeep.SessionPlainMaxBytes}},
+			PlainBytes: executorkeep.SessionPlainMaxBytes, KeptOn: plain(executorkeep.NodeIDMaxBytes)}},
 		func(b *ConversationBase, pad string) {
 			b.Extra = map[string]json.RawMessage{"pad": json.RawMessage(`"` + pad + `"`)}
 		})
@@ -1052,7 +1052,7 @@ func worstRow(t *testing.T) PendingRun {
 		Question: markup(decision.MaxQuestion), QuestionContext: markup(MaxAskContextBytes),
 		Decision: &decision.Decision{Question: markup(decision.MaxQuestion), Options: options,
 			Recommended: options[0].ID, Rationale: markup(decision.MaxRationale), Evidence: evidence,
-			Role: decision.RoleApprover, Inform: &decision.Inform{Surface: decision.InformMattermost,
+			Role: decision.RoleApprover, Inform: &decision.Inform{Surface: decision.InformSlack,
 				Channel: markup(decision.MaxInformChannel)}},
 		Audience:          markup(MaxAskToBytes),
 		HeldCall:          held,
@@ -1085,6 +1085,9 @@ func worstRow(t *testing.T) PendingRun {
 		// THE WEIGHT ITS BOX HOLDS of the node's box line, and when its launch
 		// began waiting for it.
 		BoxWeight: math.MaxInt64, MemoryWaitSince: worstAt,
+		// WHEN ITS TURN PARKED AND WHEN ITS OWNER TOOK IT OVER, which busy
+		// time counts its park from.
+		ParkedAt: worstAt, ClaimedAt: worstAt,
 		Lost: &JobLoss{Cause: LossCause(plain(32)), Node: plain(64), At: worstAt}, RoundLosses: math.MaxInt,
 		Round: uuid.NewString(), AnsweredJob: uuid.NewString(),
 		HeldFor: Condition(plain(32)), HeldUntil: worstAt, Holds: math.MaxUint64,

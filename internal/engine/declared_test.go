@@ -16,42 +16,51 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 )
 
 // IN A TEST, GITLET IS SIZED BY ITS CASE: a code-hosting test node refuses to
-// build Gitlet with gitlet.cache_max_bytes or gitlet.max_transfers unset,
-// naming each one it lacks, brokertest.GitletCacheIn and the way out, and
-// builds it with both declared. Under engine.SizedByTheMachine it passes the
-// check (only the volume's room may still refuse it) and its broker may derive
-// its limit too; a company hosting no code builds no host and is not asked.
+// build Gitlet with gitlet.cache_max_bytes, gitlet.max_transfers or
+// gitlet.max_processes unset, or its memory undeclared, naming each one it
+// lacks, brokertest.GitletCacheIn, GitletMemoryIn and the way out, and builds
+// it with all declared. Under engine.SizedByTheMachine it passes the check
+// (only the machine's room may still refuse it) and its broker may derive its
+// limit too; a company hosting no code builds no host and is not asked.
 //
 // Mutations: build Gitlet without the check (the undeclared rows boot); ask
-// for the budget alone (the lane's row boots); ignore the opt-out (the
-// derivation rows are refused); leave jetstream's opt-out off the context
+// for any one figure less (its row boots); ignore the opt-out (the derivation
+// rows are refused); leave jetstream's opt-out off the context
 // SizedByTheMachine makes (the broker's row is refused at the broker).
 func TestATestsGitletIsSizedByItsCase(t *testing.T) {
 	t.Parallel()
 	gittest.RequireNode(t)
-	undeclared := func(b *config.Bootstrap) { b.Gitlet.CacheMaxBytes, b.Gitlet.MaxTransfers = 0, 0 }
+	undeclared := func(b *config.Bootstrap) {
+		b.Gitlet.CacheMaxBytes, b.Gitlet.MaxTransfers, b.Gitlet.MaxProcesses = 0, 0, 0
+	}
 	derivedBroker := func(b *config.Bootstrap) { undeclared(b); b.Stream.StoreMaxBytes = 0 }
+	const memory = "Gitlet's memory"
+	every := []string{"gitlet.cache_max_bytes", "gitlet.max_transfers", "gitlet.max_processes", memory}
 	for _, tc := range []struct {
 		name     string
 		unset    func(*config.Bootstrap)
+		memory   bool
 		machine  bool
 		doc      string
 		refusing []string
 	}{
-		{"neither declared", undeclared, false, gitCompany,
-			[]string{"gitlet.cache_max_bytes", "gitlet.max_transfers"}},
-		{"the budget unset", func(b *config.Bootstrap) { b.Gitlet.CacheMaxBytes = 0 }, false, gitCompany,
+		{"none declared", undeclared, false, false, gitCompany, every},
+		{"the budget unset", func(b *config.Bootstrap) { b.Gitlet.CacheMaxBytes = 0 }, true, false, gitCompany,
 			[]string{"gitlet.cache_max_bytes"}},
-		{"the lane unset", func(b *config.Bootstrap) { b.Gitlet.MaxTransfers = 0 }, false, gitCompany,
+		{"the lane unset", func(b *config.Bootstrap) { b.Gitlet.MaxTransfers = 0 }, true, false, gitCompany,
 			[]string{"gitlet.max_transfers"}},
-		{"both declared", nil, false, gitCompany, nil},
-		{"a case about the derivation", undeclared, true, gitCompany, nil},
-		{"a case about the derivation, its broker's limit too", derivedBroker, true, gitCompany, nil},
-		{"a company that hosts no code", undeclared, false, noCodeCompany, nil},
+		{"the processes unset", func(b *config.Bootstrap) { b.Gitlet.MaxProcesses = 0 }, true, false, gitCompany,
+			[]string{"gitlet.max_processes"}},
+		{"the memory undeclared", nil, false, false, gitCompany, []string{memory}},
+		{"all declared", nil, true, false, gitCompany, nil},
+		{"a case about the derivation", undeclared, false, true, gitCompany, nil},
+		{"a case about the derivation, its broker's limit too", derivedBroker, false, true, gitCompany, nil},
+		{"a company that hosts no code", undeclared, false, false, noCodeCompany, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -60,6 +69,9 @@ func TestATestsGitletIsSizedByItsCase(t *testing.T) {
 				tc.unset(b)
 			}
 			ctx := t.Context()
+			if tc.memory {
+				ctx = brokertest.GitletMemoryIn(ctx)
+			}
 			if tc.machine {
 				ctx = engine.SizedByTheMachine(ctx, "this case is about the figures a Gitlet node derives")
 			}
@@ -86,12 +98,12 @@ func TestATestsGitletIsSizedByItsCase(t *testing.T) {
 					strings.Join(tc.refusing, " and "), err)
 			case tc.refusing != nil:
 				for _, want := range append(slices.Clone(tc.refusing), "brokertest.GitletCacheIn",
-					"engine.SizedByTheMachine") {
+					"brokertest.GitletMemoryIn", "engine.SizedByTheMachine") {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("the refusal does not name %s: %v", want, err)
 					}
 				}
-				for _, field := range []string{"gitlet.cache_max_bytes", "gitlet.max_transfers"} {
+				for _, field := range every {
 					if !slices.Contains(tc.refusing, field) && strings.Contains(err.Error(), field) {
 						t.Errorf("the refusal names %s, which the case declared: %v", field, err)
 					}

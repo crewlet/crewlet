@@ -85,7 +85,6 @@ const answer: IntegrationsAnswer = {
     },
     ...[
       "slack",
-      "mattermost",
       "github",
       "cloudflare",
       "expo",
@@ -135,7 +134,6 @@ const listing = {
     tool("confluence", true),
     ...[
       "slack",
-      "mattermost",
       "atlassian",
       "jira",
       "github",
@@ -321,7 +319,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
       ];
     });
   expect(groups).toEqual([
-    ["Chat", ["Chatlet (Crewlet)", "Slack", "Mattermost"]],
+    ["Chat", ["Chatlet (Crewlet)", "Slack"]],
     ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
     ["Code", ["Gitlet (Crewlet)", "GitHub", "GitLab"]],

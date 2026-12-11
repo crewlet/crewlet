@@ -29,3 +29,27 @@ func TestAParkOnACallNamesItsCallAndAsksNothingElse(t *testing.T) {
 		}
 	}
 }
+
+// A RUN WAITS ON A PERSON ONLY WHERE NOBODY BUT A PERSON CARRIES IT ON: a
+// question put to people does, a park on the run's own calls or on another run
+// does not, nor does any status outside [Awaiting].
+//
+// Mutation: drop the engine's own asks, and the call park reads as a person's.
+func TestARunWaitsOnAPersonOnlyForAPersonsAnswer(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		run  PendingRun
+		want bool
+	}{
+		"a question put to people": {PendingRun{Status: StatusAwaiting}, true},
+		"a reseeded question":      {PendingRun{Status: StatusReseed}, true},
+		"a park on its own calls":  {PendingRun{Status: StatusAwaiting, ParkedCalls: []CallWait{{Tool: "deploy", Ask: true}}}, false},
+		"a park on another run":    {PendingRun{Status: StatusAwaiting, WaitsFor: &RunWait{Turn: "other"}}, false},
+		"a run working in its box": {PendingRun{Status: StatusRunning}, false},
+		"an answered run's resume": {PendingRun{Status: StatusAnswered}, false},
+	} {
+		if got := c.run.WaitsOnPerson(); got != c.want {
+			t.Errorf("%s: WaitsOnPerson = %v, want %v", name, got, c.want)
+		}
+	}
+}

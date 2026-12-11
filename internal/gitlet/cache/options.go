@@ -66,6 +66,14 @@ type Options struct {
 	// Git runs every git process in a cache, built over Layout.Home.
 	Git *gitproc.Pool
 
+	// KeptPastLanes is what the node keeps beside Gitlet past what Git's
+	// lanes were sized against (gitproc.Pool.Reserved), sized once they
+	// were: internal/nodebudget's sets of stage buffers past the first, which
+	// only what the lanes and MaintenanceFloor leave backs. It is kept with
+	// the rest beside Gitlet, so the serving share and the background past the
+	// floor give way for it. Zero keeps nothing more; negative is refused.
+	KeptPastLanes int64
+
 	// Objects reads pack bundles from the object store.
 	Objects Objects
 
@@ -298,6 +306,9 @@ func (o Options) validate() error {
 		return refuse("MaxBytes %d is not a budget: gitlet.cache_max_bytes is resolved by the engine and is above zero", o.MaxBytes)
 	case o.Git == nil:
 		return refuse("Git is nil: a cache runs its git through a gitproc.Pool built over Layout.Home")
+	case o.KeptPastLanes < 0:
+		return refuse("KeptPastLanes %d is negative: what the node keeps past Gitlet's lanes is never less "+
+			"than nothing", o.KeptPastLanes)
 	case o.Objects == nil:
 		return refuse("Objects is nil: a cache reads its packs from the object store")
 	case o.Fetch == nil:

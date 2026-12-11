@@ -498,7 +498,8 @@ func (b *Box) Stop(t testing.TB) {
 
 // pollEvery paces a wait on what a box's supervisor records, which nothing
 // announces to a reader that is not its parent: it writes supervisor.json at
-// every change, and a case waits on the change, never on the time.
+// every change and supervisor.log at every entry, and a case waits on the
+// change, never on the time.
 const pollEvery = 20 * time.Millisecond
 
 // AwaitSupervisor waits for the box's supervisor.json to record what want
@@ -516,6 +517,41 @@ func (b *Box) AwaitSupervisor(t testing.TB, what string, want func(Supervisor) b
 		}
 		time.Sleep(pollEvery) //fixedwait:liveness
 	}
+}
+
+// AwaitLogged waits for the box's supervisor.log to hold an entry of kind
+// whose fields match takes, and answers those fields, failing the case on
+// none within goneWithin: what the supervisor did that it records nowhere
+// else.
+func (b *Box) AwaitLogged(t testing.TB, what, kind string, match func(fields json.RawMessage) bool) json.RawMessage {
+	t.Helper()
+	deadline := time.Now().Add(goneWithin)
+	for {
+		if fields, ok := b.logged(t, kind, match); ok {
+			return fields
+		}
+		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline: the case fails on it
+			t.Fatalf("the box's supervisor.log holds no %s entry of %s, %s on", kind, what, goneWithin)
+		}
+		time.Sleep(pollEvery) //fixedwait:liveness
+	}
+}
+
+// logged is the first entry of kind in the box's supervisor.log, a line of
+// its time, its kind and its fields, whose fields match takes.
+func (b *Box) logged(t testing.TB, kind string, match func(json.RawMessage) bool) (json.RawMessage, bool) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(b.Folder, "supervisor.log"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("reading the box's supervisor.log: %v", err)
+	}
+	for line := range strings.Lines(string(raw)) {
+		_, rest, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+		if k, fields, ok := strings.Cut(rest, " "); ok && k == kind && match(json.RawMessage(fields)) {
+			return json.RawMessage(fields), true
+		}
+	}
+	return nil, false
 }
 
 // Browsers is the pid of every process running on the box's profile, as its

@@ -1,7 +1,6 @@
 package e2e
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,10 +34,10 @@ import (
 // an httptest server picks its port only when it starts; a port released in
 // between could be anybody's. Every node serves its bridge, as `crewlet run`
 // does a seats node's. The address is the host's, not [mcpbridge.BaseURLVar]
-// (every box here is `direct`). ON addr, or any port where empty: a restarted
-// node binds its predecessor's address, which the URL a box holds names.
-func listenForBridge(addr string) (net.Listener, error) {
-	ln, err := net.Listen("tcp", cmp.Or(addr, "127.0.0.1:0"))
+// (every box here is `direct`). A node that must keep its predecessor's
+// address serves on a [hostPort] instead.
+func listenForBridge() (net.Listener, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("binding the bridge's listener: %w", err)
 	}
@@ -52,9 +51,9 @@ func listenerURL(ln net.Listener) string { return "http://" + ln.Addr().String()
 
 // bridgeListener is [listenForBridge] for a case on the test's own goroutine,
 // closing the listener when the test ends if no server took it over.
-func bridgeListener(t *testing.T, addr string) net.Listener {
+func bridgeListener(t *testing.T) net.Listener {
 	t.Helper()
-	ln, err := listenForBridge(addr)
+	ln, err := listenForBridge()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +146,7 @@ func wireAPI(
 		Store: backends.Store, Cipher: cipher, Plane: backends.Fleet, Queue: backends.Queue,
 		Secrets:        fleetsecrets.New(backends.Fleet, cipher),
 		Grants:         e,
-		Holders:        configapi.DirectoryHolders(e.IAM()),
+		Holders:        configapi.DirectoryHolders(e.IAM(), e.FleetTime()),
 		CompanyWriters: boot.API.Auth.CompanyWriters,
 		SignInLimits:   boot.API.Auth.SignInLimits(),
 		Node:           nodeID,

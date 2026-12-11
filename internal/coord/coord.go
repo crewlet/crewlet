@@ -8,22 +8,21 @@
 // kind of thing the lease is for. That is not decoration: the key a resource
 // becomes carries its class as a subject token of its own, so a whole class
 // is a wildcard the broker can match and a listing asks for one kind rather
-// than reading every lease in the fleet. Five classes name five kinds:
+// than reading every lease in the fleet. Six of its eight classes:
 //
 //   - seat:{id} — one agent seat this node runs, named by the agent id
 //     derived from its handle (ADR-0013), as its mailbox is.
 //   - worker:{duty} — a fleet singleton: the maintenance sweep, the
 //     scheduler tick, the lifecycle pass. A duty's TTL is sized from its own
 //     cadence rather than from the seat heartbeat, so it runs from seconds to
-//     hours, and every backend must honour any of them up to [MaxDutyTTL]
-//     whatever its seat lease TTL is. See [MaxDutyTTL] for why that is a
-//     contract rather than a backend's choice.
+//     hours, and every backend honours any of them up to [MaxDutyTTL], a
+//     contract, not a backend's choice.
 //   - node:{id} — the node's own PRESENCE, which is the kind that is easy to
 //     forget and the one the placement math counts. Membership is not work:
 //     a node holds it to say it is alive, ListLive(ClassNode) is the fleet
 //     roster, and the fair-share target every node computes for itself is
-//     ceil(seats / that count). A node that stops renewing its presence is
-//     not merely idle — it raises everyone else's share.
+//     ceil(seats / that count). A node that stops renewing its presence
+//     raises everyone else's share.
 //   - taker:{incarnation} — one engine PROCESS saying it is still keeping
 //     the executor sessions it began taking ([ClassTaker]): held from its
 //     sandbox coordinator's start until its last keep ends, through a drain
@@ -32,6 +31,8 @@
 //     counter for the whole class ([CounterResource]).
 //   - browser_control:{launch} — a person's control of one executor launch's
 //     browser ([BrowserControls]), its tokens from ONE counter, as a taker's.
+//   - assistant_runner:{incarnation}: as a taker's, for a process running
+//     Ask Crewlet turns ([ClassAssistantRunner]).
 //
 // A caller may lease under a class of its own as well — the tracker's walk
 // claims are `move:` and `merge:` — and every such class is held to
@@ -572,14 +573,14 @@ type AcquireOptions struct {
 	Meta map[string]any
 
 	// Ungated skips the lower-protocol refusal, which guards what HOLDING A
-	// SEAT means ([ProtocolVersion]). A claim skips it only where it is not
-	// a seat's and must go on through a rolling upgrade, saying why at its
-	// call; one that may wait, as a tracker walk's does, stays gated. Node
-	// presence: a newer node unable to register is missing from the roster,
-	// so its peers over-take shares. Non-seat work: a fleet duty and a hold
-	// on one (internal/schedule), a server's OAuth renewal lease
-	// (internal/engine), the taker lease ([ClassTaker]) and a person's control
-	// of a run's browser.
+	// SEAT means ([ProtocolVersion]). A claim skips it only where it is not a
+	// seat's and must go on through a rolling upgrade, saying why at its call;
+	// one that may wait, as a tracker walk's does, stays gated. Node presence:
+	// a newer node unable to register is missing from the roster, so its peers
+	// over-take shares. Non-seat work: a fleet duty and a hold on one
+	// (internal/schedule), a server's OAuth renewal lease (internal/engine),
+	// the taker and runner leases ([ClassTaker], [ClassAssistantRunner]) and a
+	// person's control of a run's browser.
 	//
 	// It skips the check, never the stamp: on presence the stamp is what the
 	// gate reads; on a duty it holds nothing back ([ProtocolGateCounts]).
@@ -735,7 +736,7 @@ const ResourceSeparator = ":"
 // no members; [Class.Valid] refuses one.
 //
 // Not enumerated, or every caller's vocabulary would land here: this package
-// owns the five the fleet leases, the tracker leases under classes of its own,
+// owns the eight the fleet leases, the tracker leases under classes of its own,
 // and only [Class.HeldToSeatTTL] says which classes the seat lease TTL holds.
 type Class string
 
@@ -759,6 +760,17 @@ const (
 	// gate ([ProtocolGateCounts]): it says nothing about holding a seat.
 	ClassTaker Class = "taker"
 
+	// ClassAssistantRunner is an engine process's Ask Crewlet RUNNER lease:
+	// the process still runs the turns it started and answers the fleet's
+	// replays and stops of them (internal/assistant/live), so a turn whose
+	// runner answers nothing is closed interrupted only once its process
+	// holds none. One per process incarnation
+	// ([AssistantRunnerResource]), held through a drain as [ClassTaker] is,
+	// with its tokens from the class's one counter for the taker's reason;
+	// ungated and uncounted by the gate. Coord's own class rather than the
+	// assistant's, because [CounterResource] must know its counter.
+	ClassAssistantRunner Class = "assistant_runner"
+
 	// ClassBrowserControl is a person's control of one executor launch's
 	// browser ([BrowserControls], [BrowserControlResource]): taken and renewed
 	// by the node serving the person, ended by it or by the node holding the
@@ -768,23 +780,49 @@ const (
 	// caller's, because [CounterResource] must know its counter and its record
 	// is a typed contract both stores implement.
 	ClassBrowserControl Class = "browser_control"
+
+	// ClassUploadFinalize is one keyed publish's run on its upload record
+	// (internal/artifactupload): held while the run composes and renewed
+	// until it ends, so a retry of the operation runs only once the store
+	// says the run before has ended or died, on no node's clock.
+	ClassUploadFinalize Class = "upload_finalize"
+
+	// ClassUploadWindow is one upload's transfer window, claimed by its
+	// intent for the window's term and never renewed: the store ends it, so
+	// no node's clock opens or closes an upload. Both upload classes count
+	// on one counter each ([CounterResource]), as an upload is never leased
+	// again once it ends.
+	ClassUploadWindow Class = "upload_window"
 )
+
+// UploadFinalizeResource names the finalize lease of one upload record
+// ([ClassUploadFinalize]).
+func UploadFinalizeResource(record string) string { return ClassUploadFinalize.Resource(record) }
+
+// UploadWindowResource names one upload's window lease ([ClassUploadWindow]).
+func UploadWindowResource(upload string) string { return ClassUploadWindow.Resource(upload) }
 
 // TakerResource names the taker lease of one process incarnation
 // ([ClassTaker]): `taker:{node}:{suffix}`, the incarnation whole.
 func TakerResource(incarnation string) string { return ClassTaker.Resource(incarnation) }
 
+// AssistantRunnerResource names the Ask Crewlet runner lease of one process
+// incarnation ([ClassAssistantRunner]), the incarnation whole.
+func AssistantRunnerResource(incarnation string) string {
+	return ClassAssistantRunner.Resource(incarnation)
+}
+
 // CounterResource is the resource whose fencing counter mints resource's
 // tokens; every backend asks this one function so the twin and the store
 // agree.
 //
-// The resource itself, except a taker lease or a browser control, which counts
-// on its class's one counter keyed by the class name: a counter is never
-// removed (a removed one restarts at 1), so one per process start or per
-// launch would grow forever. A class counter keeps the guarantee — every
-// token above every earlier one, so a re-claim is fenced against its past
-// self — at the cost of contention its compare-and-set absorbs. It keeps no
-// placement hint.
+// The resource itself, except a taker or runner lease, a browser control or an
+// upload's lease, which counts on its class's one counter keyed by the class
+// name: a counter is never removed (a removed one restarts at 1), so one per
+// process start, launch or upload would grow forever. A class counter keeps the
+// guarantee — every token above every earlier one, so a re-claim is fenced
+// against its past self — at the cost of contention its compare-and-set
+// absorbs. It keeps no placement hint.
 func CounterResource(resource string) string {
 	for _, class := range classCounted {
 		if class.Holds(resource) {
@@ -795,7 +833,8 @@ func CounterResource(resource string) string {
 }
 
 // classCounted is every class whose tokens one counter of the class mints.
-var classCounted = []Class{ClassTaker, ClassBrowserControl}
+var classCounted = []Class{ClassTaker, ClassAssistantRunner, ClassBrowserControl, ClassUploadFinalize,
+	ClassUploadWindow}
 
 // Valid reports whether this class can address a key: SHAPE, not membership.
 // It must be non-empty and survive the key grammar's escaping UNCHANGED, or

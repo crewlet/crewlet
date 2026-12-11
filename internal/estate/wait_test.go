@@ -9,11 +9,17 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
+
+// twoClocks is how far two nodes' clocks may stand apart while neither raises
+// clock_skew, each objstore.AssumedClockSkew off the fleet's: the allowance a
+// channel must give them, held here apart from the channel's own constant.
+const twoClocks = 2 * objstore.AssumedClockSkew
 
 // serveAhead makes node answer on the fleet's broker with its clock standing
 // ahead of its askers' by ahead, with git as its git half where it is not nil.
@@ -22,8 +28,9 @@ import (
 func serveAhead(t *testing.T, f *fleet, node *fakeNode, git LocalGit, ahead time.Duration) {
 	t.Helper()
 	f.nodes[node.name] = node
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: node.name, Local: node, Git: git, Seams: node.seams(), Envelopes: fleetEnvelopes,
+	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
+		Held:        signedasktest.Uncounted,
+		Incarnation: bootOf(node.name), Local: node, Git: git, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		Now: func() time.Time { return time.Now().Add(ahead) },
 	})
 	if err != nil {
@@ -162,10 +169,10 @@ func TestARequestCarryingNoWaitRunsNothing(t *testing.T) {
 
 // A DATA NODE THREE SECONDS AHEAD IS HEARD FOR ITS ASKER'S WHOLE WAIT, the one
 // asked first of two. A read needing its whole read attempt there, less the
-// reply's margin, is answered from it, never cut short; a caller with two
-// seconds left is still refused there by admission, which judges the asker's
-// deadline on the node's clock with no allowance (#1406's piece 3c), and
-// served by the other node.
+// reply's margin, is answered from it, never cut short; and a caller with two
+// seconds left is served there too, since admission judges the asker's
+// deadline on the node's clock within the channel's allowance for two clocks
+// ([clockAllowance]).
 //
 // Mutation: bound the work by the asker's deadline on the node's clock, and
 // the long read is cut three seconds early and asked of the other node, red.
@@ -224,10 +231,10 @@ func TestADataNodeThreeSecondsAheadIsHeardForItsAskersWholeWait(t *testing.T) {
 			first.mu.Lock()
 			asked := first.requests
 			first.mu.Unlock()
-			if err != nil || asked != 1 || first.askedFor("tasks") || !second.askedFor("tasks") {
+			if err != nil || asked != 1 || !first.askedFor("tasks") || second.askedFor("tasks") {
 				t.Fatalf("a read with 2s left = %v (%s, %v ahead, asked %d times, ran it: %t; %s ran it: %t), "+
-					"want %s's admission to refuse it and %s to serve it", err, first.name, ahead, asked,
-					first.askedFor("tasks"), second.name, second.askedFor("tasks"), first.name, second.name)
+					"want %s to admit and serve it alone", err, first.name, ahead, asked,
+					first.askedFor("tasks"), second.name, second.askedFor("tasks"), first.name)
 			}
 		})
 	})
@@ -308,7 +315,7 @@ func holdTheLane(t *testing.T, node *fakeNode, behind, held time.Duration, probe
 	q := f.start(t)
 	ask := func(req request, wait time.Duration) {
 		ctx, cancel := context.WithTimeout(t.Context(), wait)
-		req.Deadline, req.BudgetMS = time.Now().Add(wait), signedask.WaitMS(wait)
+		req.To, req.Deadline, req.BudgetMS = bootOf("data-a"), time.Now().Add(wait), signedask.WaitMS(wait)
 		_, sealed := signed(t, fleetEnvelopes, req)
 		go func() {
 			defer cancel()
@@ -329,4 +336,59 @@ func holdTheLane(t *testing.T, node *fakeNode, behind, held time.Duration, probe
 	time.Sleep(wait)
 	synctest.Wait()
 	return delivered
+}
+
+// A DATA NODE ADMITS A REQUEST UNTIL ITS DEADLINE PLUS THE ESTATE'S ALLOWANCE
+// FOR TWO CLOCKS, by its own clock: a node whose clock stands ahead of its
+// asker's by up to twice objstore.AssumedClockSkew runs the request, and one
+// further ahead refuses it as stale, running nothing.
+//
+// Mutation: build the envelopes with no allowance, red.
+func TestARequestIsAdmittedUntilItsDeadlinePlusTheEstatesAllowance(t *testing.T) {
+	t.Parallel()
+	args, err := json.Marshal(tasksArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		past time.Duration // the node's clock, past the request's deadline
+		runs bool
+	}{
+		"a nanosecond inside the allowance": {past: twoClocks - time.Nanosecond, runs: true},
+		"at the allowance":                  {past: twoClocks},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFleet(t)
+			deadline := time.Now().Add(time.Minute)
+			node := &fakeNode{name: "data-a", units: chartOf("data-a")}
+			serveAt(t, f, node, deadline.Add(tc.past))
+			req := request{ID: signedask.NewID(), Op: opTasks.spec.name, Args: args, Deadline: deadline,
+				BudgetMS: signedask.WaitMS(time.Minute), From: "agent-9"}
+			rep := askSigned(t, f.start(t), "data-a", req)
+			switch {
+			case tc.runs && (rep.Unserved != "" || !node.askedFor("tasks")):
+				t.Fatalf("a read %v past its deadline by the node's clock was answered %+v (ran: %t), want "+
+					"it run", tc.past, rep, node.askedFor("tasks"))
+			case !tc.runs && (rep.Unserved != unservedStale || node.askedFor("tasks")):
+				t.Fatalf("a read %v past its deadline by the node's clock was answered %+v (ran: %t), want "+
+					"it refused as %q, running nothing", tc.past, rep, node.askedFor("tasks"), unservedStale)
+			}
+		})
+	}
+}
+
+// serveAt makes node answer on the fleet's broker with its clock standing
+// still at at.
+func serveAt(t *testing.T, f *fleet, node *fakeNode, at time.Time) {
+	t.Helper()
+	f.nodes[node.name] = node
+	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
+		Held: signedasktest.Uncounted, Incarnation: bootOf(node.name), Local: node, Seams: node.seams(),
+		Envelopes: fleetEnvelopes, Now: func() time.Time { return at },
+	})
+	if err != nil {
+		t.Fatalf("serve %s: %v", node.name, err)
+	}
+	t.Cleanup(func() { _ = stop(context.Background()) })
 }

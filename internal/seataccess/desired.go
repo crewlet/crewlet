@@ -94,12 +94,6 @@ func DesiredOf(role *config.Role, lane Lane) (Desired, bool) {
 			return Desired{}, false
 		}
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: confluenceLevel(b)}
-	case LaneMattermost:
-		b := in.Mattermost
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: MattermostLevel(b.Roles)}
 	case LaneSlack:
 		b := in.Slack
 		if b == nil {
@@ -212,12 +206,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 		} else {
 			in.Confluence.SpaceRole, in.Confluence.Operations = d.Level, nil
 		}
-	case LaneMattermost:
-		if in.Mattermost == nil {
-			in.Mattermost = &config.RoleMattermost{}
-		}
-		in.Mattermost.Enabled, in.Mattermost.Roles = &on, strings.Fields(d.Level)
-		in.Mattermost.Channels = d.Scope
 	case LaneSlack:
 		if in.Slack == nil {
 			in.Slack = &config.RoleSlack{}
@@ -352,18 +340,4 @@ func confluenceLevel(b *config.RoleConfluence) string {
 		return role
 	}
 	return strings.Join(normalSet(b.Operations), " ")
-}
-
-// MattermostLevel is a set of Mattermost roles as one level: in the order
-// [config.MattermostRoleSets] lists them where the set is one it offers, and
-// sorted otherwise (which the document's rules refuse), so two spellings of one
-// set compare equal.
-func MattermostLevel(roles []string) string {
-	have := normalSet(roles)
-	for _, set := range config.MattermostRoleSets() {
-		if slices.Equal(normalSet(set), have) {
-			return strings.Join(set, " ")
-		}
-	}
-	return strings.Join(have, " ")
 }

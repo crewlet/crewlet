@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
@@ -180,7 +181,7 @@ func TestTheDirectoryAnnouncesWhatItChanged(t *testing.T) {
 		if !row.First || row.Person != got.body["id"] ||
 			row.Credential != got.body["credential"] || row.By != "founder" ||
 			row.Reason != "joins on Monday" ||
-			!row.ExpiresAt.Equal(r.writer.created.LinkExpiresAt) {
+			!row.ExpiresAt.Equal(r.writer.created.LinkExpiresAt.Shown()) {
 			t.Errorf("first link row = %+v, want the create's link, marked first", row)
 		}
 
@@ -212,7 +213,7 @@ func TestTheDirectoryAnnouncesWhatItChanged(t *testing.T) {
 // announce nothing.
 func TestTheDirectoryNeedsATrail(t *testing.T) {
 	t.Parallel()
-	_, err := iamapi.New(iamapi.Options{
+	_, err := iamapi.New(iamapi.Options{Fleet: fleettime.New(nil, nil),
 		Directory: &fakeDirectory{},
 		Authority: func(iam.Principal) iamapi.Writer {
 			return &fakeWriter{}
@@ -224,12 +225,25 @@ func TestTheDirectoryNeedsATrail(t *testing.T) {
 	}
 }
 
+// THE SURFACE IS REFUSED WITHOUT THE FLEET'S TIME, by name, rather than built
+// to judge a session another node stamped on this node's own clock.
+func TestTheDirectoryNeedsTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	_, err := iamapi.New(iamapi.Options{Directory: &fakeDirectory{},
+		Authority: func(iam.Principal) iamapi.Writer { return &fakeWriter{} },
+		Opener:    fakeOpener{}, Audit: &recordingAudit{}, TokenIDs: func() []string { return nil },
+		Seats: fakeSeats{}})
+	if err == nil || !strings.Contains(err.Error(), "Options.Fleet") {
+		t.Fatalf("building without the fleet's time answered %v, want a refusal naming Options.Fleet", err)
+	}
+}
+
 // THE SURFACE IS REFUSED WITHOUT THE KEYRING'S OPENER, by name, rather than
 // built to render every person in the company as sealed — a posture no running
 // node is in, since every node holds the keyring.
 func TestTheDirectoryNeedsTheKeyringsOpener(t *testing.T) {
 	t.Parallel()
-	_, err := iamapi.New(iamapi.Options{
+	_, err := iamapi.New(iamapi.Options{Fleet: fleettime.New(nil, nil),
 		Directory: &fakeDirectory{},
 		Authority: func(iam.Principal) iamapi.Writer {
 			return &fakeWriter{}

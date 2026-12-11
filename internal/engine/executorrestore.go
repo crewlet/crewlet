@@ -157,7 +157,7 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 	if l.conversation != nil {
 		// THE TURN'S FIRST LAUNCH: the head its dispatch read, which no
 		// record or row of the turn exists yet to say anything more of.
-		return l.conversation.basis(restores), nil
+		return keptBoxBasis(ctx, rt.coordinator, l.conversation.basis(restores)), nil
 	}
 	continued, why := rt.coordinator.ContinuedCapture(ctx, l.turn.RunID, restores)
 	if base := continued.Base; base != nil {
@@ -167,7 +167,7 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 		basis.KeptTurn, basis.CopyNextRequest = continued.KeptTurn, continued.CopyNextRequest
 		basis.CopyPlain = continued.CopyPlain
 		basis.NotContinued = continued.NotContinued
-		return basis, continued.Summary
+		return keptBoxBasis(ctx, rt.coordinator, basis), continued.Summary
 	}
 	if why != "" {
 		// THE SESSION THE TURN KEEPS, or else the base it froze, where the
@@ -552,11 +552,35 @@ func (e *Engine) relaunchCompany(turn string) *Company {
 	return e.Company()
 }
 
+// keptBoxBasis is basis with the box its conversation's last turn left, where
+// this node keeps it for the launch to take ([sandbox.Coordinator.KeptBoxOf]):
+// the lead for that box is written only then. A record that cannot be read
+// writes none, and the launch takes no box.
+func keptBoxBasis(ctx context.Context, coordinator *sandbox.Coordinator, basis runner.SessionBasis) runner.SessionBasis {
+	if !basis.ContinuesBase() {
+		return basis
+	}
+	kept, found, err := coordinator.KeptBoxOf(ctx, basis.Base.Turn)
+	if err != nil {
+		log.WarnContext(ctx, "executor_kept_box_unread", "turn", basis.Base.Turn, "error", err.Error(),
+			"detail", "the launch starts in a new box")
+		return basis
+	}
+	if !found || kept.TakenBy != "" || kept.Gone != "" {
+		return basis
+	}
+	base := *basis.Base
+	base.Box = &runner.KeptBoxBasis{Removed: kept.Removed, RemovedMore: kept.RemovedMore}
+	basis.Base = &base
+	return basis
+}
+
 // sandboxSession is the session a launch continues in the sandbox layer's
 // terms, nil where it continues none: a relaunch's kept capture, with a brief
 // for the box it was last worked in and one for any other; or the session the
-// conversation's last turn left (a base), continued only in a box of its own
-// with the one brief. Either carries what its briefs left out of the round
+// conversation's last turn left (a base), with a brief for the box that turn
+// left where it is kept here, one for a new box where another turn took that
+// one, and one for any other box. Either carries what its briefs left out of the round
 // ([sandbox.BriefTold]). A kept capture also carries the two briefs told by a
 // reading ([runner.SessionContinuation.Exact]), handed only to a box of their
 // release, and the two for any other release or the mark that the floor dropped
@@ -566,7 +590,8 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 	case s == nil:
 		return nil
 	case s.Basis.ContinuesBase():
-		return &sandbox.SessionContinuation{Base: true, Replaced: s.Replaced, Told: s.Told, Handover: s.Handover}
+		return &sandbox.SessionContinuation{Base: true, Brief: s.Brief, Replaced: s.Replaced, Taken: s.Taken,
+			Elsewhere: s.Elsewhere, Gone: s.Gone, Recreated: s.Recreated, Told: s.Told, Handover: s.Handover}
 	case !s.Basis.Continues():
 		return nil
 	}
@@ -587,12 +612,19 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 
 // sessionDecision is how the launch decided its run takes up a session, in the
 // runner's terms ([runner.SessionDecision]): a session its conversation's last
-// turn left is always continued in a new box; and whether the brief handed is
+// turn left in a new box unless it is continued in the box that turn left
+// (internal/sandbox's keptbox.go); and whether the brief handed is
 // the one told by a reading of what the session holds, or the one for a box
 // whose release the resume was not read in, whose own telling the run's guard
 // and its published prompt then follow.
 func sessionDecision(d sandbox.LaunchDecision) runner.SessionDecision {
-	return runner.SessionDecision{Continues: d.Brief.Continues(), Kept: d.Kept, Base: d.Base,
-		NewBox: d.Brief == sandbox.BriefContinuedNewBox || d.Brief == sandbox.BriefContinuedConversation,
+	decided := runner.SessionDecision{Continues: d.Brief.Continues(), Kept: d.Kept, Base: d.Base,
+		InPlace: d.InPlace, Recreated: d.Recreated, Moved: d.Moved,
+		NewBox: d.Brief == sandbox.BriefContinuedNewBox || d.Brief == sandbox.BriefContinuedConversation && !d.InPlace,
 		Exact:  d.Exact, Summarized: d.Summarized, Unheld: d.Unheld}
+	// A nil *BoxRefusal stays a nil reader, never one holding a nil pointer.
+	if d.Refusal != nil {
+		decided.Refusal = d.Refusal
+	}
+	return decided
 }

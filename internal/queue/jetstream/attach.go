@@ -225,6 +225,11 @@ type attachment struct {
 	// [attachment.keepHeld] renews them under.
 	spacedMu sync.Mutex
 	spaced   []spacedReturn
+	// spacedFrom is how many pulls cons had sent before the first fetch
+	// since the newest of them was owed, marked by that fetch
+	// ([attachment.sendSpacedIfEmptied]).
+	spacedFrom   uint64
+	spacedMarked bool
 
 	// aside is what this attachment holds aside ([queue.OutcomeAside]),
 	// readmitted what a Readmit handed back for the next drain, and readmits
@@ -233,6 +238,11 @@ type attachment struct {
 	aside      []asideDelivery
 	readmitted []delivery
 	readmits   map[string]struct{}
+	// behind is what late answers left while a deferral was owed its place,
+	// and heads the stream sequences of the deferred messages it waits for
+	// (behind.go).
+	behind []delivery
+	heads  map[uint64]struct{}
 }
 
 // failureRecord is what one attachment knows of one message's failures
@@ -311,6 +321,15 @@ func (a *attachment) blocked() bool {
 	return a.detached.Load() || a.quiesced.Load() || a.paused.Load() || a.q.held(a.key)
 }
 
+// readGate is [attachment.blocked] read at a loop top, after the case's
+// [Config.beforeGate].
+func (a *attachment) readGate() bool {
+	if hook := a.q.cfg.beforeGate; hook != nil {
+		hook()
+	}
+	return a.blocked()
+}
+
 // blockedBy names what blocks this consumer ([attachment.blocked]): the reason
 // its own hand-back of a delivery it would not hand over is logged with, should
 // that hand-back spend the delivery's budget.
@@ -331,6 +350,20 @@ func (a *attachment) blockedBy() string {
 // handBackStopping is the reason a delivery is handed back with when the
 // attachment stops with it in hand: teardown, its context ended.
 const handBackStopping = "stopping"
+
+// atTop is a consume loop's top past its gate's read: it records the top
+// ([attachment.reachedTop]), then keeps what late answers left in the mailboxes
+// behind a deferral still owed its place ([attachment.keepBehind]), or else
+// hands it back when the gate is shut ([attachment.setBackLate]).
+func (a *attachment) atTop(ctx context.Context, blocked bool) {
+	a.reachedTop(blocked)
+	switch {
+	case a.owesHead():
+		a.keepBehind(a.lateMail())
+	case blocked:
+		a.setBackLate(ctx)
+	}
+}
 
 // reachedTop records that the consume loop stands at the top of a cycle, with
 // its gate shut when blocked: everything it fetched before is dispatched or
@@ -390,6 +423,11 @@ func (a *attachment) stop() {
 // One request stands for exactly wait ([puller.ask]); an answer that comes later
 // reaches a later fetch, and a refusal (jsapi.PullStatus) fails this one.
 func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, error) {
+	a.spacedMu.Lock()
+	if len(a.spaced) > 0 && !a.spacedMarked {
+		a.spacedFrom, a.spacedMarked = a.cons.asked(), true
+	}
+	a.spacedMu.Unlock()
 	msgs, answered, err := a.cons.take(a.fetching, n, wait)
 	for _, msg := range msgs {
 		take(msg)
@@ -765,6 +803,7 @@ func (q *Queue) findConsumer(ctx context.Context, stream, topic, group, name str
 				"on a fleet that is a metadata group that has not settled")
 	})
 	consumer := func(ctx context.Context) (jetstream.Consumer, error) {
+		//metaterm:bound handed whole to jsprovision.ReadWith and SettleWith below
 		return q.js.Consumer(ctx, stream, name)
 	}
 	_, err := jsprovision.ReadWith(lookupCtx, q.provisioning(), consumer, nil)
@@ -791,10 +830,9 @@ func (q *Queue) Subscribe(ctx context.Context, topic, group string, h queue.Hand
 			}
 			// THE LOOP TOP that [Queue.Loops] reports: the gate is read
 			// once, and what it said is what the loop then does.
-			blocked := a.blocked()
-			a.reachedTop(blocked)
+			blocked := a.readGate()
+			a.atTop(ctx, blocked)
 			if blocked {
-				a.setBackLate(ctx)
 				// Nothing is fetched while blocked, so nothing is held
 				// hostage — the pull model's quiet advantage over a
 				// pushed prefetch.
@@ -845,8 +883,12 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 		took = true
 		a.dispatchOne(ctx, msg, false, h)
 	})
-	if answered && !took {
+	switch {
+	case answered && !took:
 		a.sendSpaced()
+		a.readmitBehind()
+	case !took:
+		a.sendSpacedIfEmptied()
 	}
 	if err != nil {
 		a.logFetchErr(ctx, err)
@@ -930,6 +972,9 @@ func (a *attachment) dispatchOne(ctx context.Context, msg mail, readmitted bool,
 		return
 	}
 	held.readmitted = readmitted
+	if a.behindFor(held) {
+		return
+	}
 	ev := held.ev
 	// A hold taken while this message was in flight must still stop it.
 	// The engine pauses a seat's inbox precisely to keep a fresh turn from
@@ -950,6 +995,9 @@ func (a *attachment) dispatchOne(ctx context.Context, msg mail, readmitted bool,
 	a.beginDispatch()
 	res := runHandler(a.withDelivery(ctx, held), a.log, ev, h)
 	a.apply(ctx, held, res)
+	if res.Outcome != queue.OutcomeDefer {
+		a.settleHeads(held)
+	}
 	// IN FLIGHT UNTIL WHAT THE HANDLER RETURNED IS SETTLED, not only until
 	// it returned: settling a return that spends the budget is a dead
 	// letter's keep, a write that waits as long as its bytes take to cross
@@ -1103,11 +1151,11 @@ func (a *attachment) apply(ctx context.Context, held delivery, res queue.Result)
 		// republish: a republished event is a NEW message, and the
 		// completion ledger and the batch layer's aging key on the identity
 		// a Nak preserves.
-		a.handBack(ctx, msg, ev, res.Reason)
+		retired := a.handBack(ctx, msg, ev, res.Reason)
 		// Quiescing is the other half of a deferral: continuing to fetch
 		// would hand this process more work it has equally lost the
-		// right to do.
-		a.setQuiesced(true)
+		// right to do. What a stall handed out late waits behind it.
+		a.deferAtHead([]delivery{held}, []bool{retired})
 
 	case queue.OutcomeNak:
 		a.nakOrDeadLetter(ctx, msg, ev, res.FailsMessage())
@@ -1217,8 +1265,9 @@ func (a *attachment) clearMark(ctx context.Context, mark uint64) {
 // goes through the budget boundary, because a Nak spends a delivery whatever
 // it means — so a message whose deliveries went on handoffs is dead-lettered
 // with a line rather than discarded by the broker's backstop in silence.
-func (a *attachment) handBack(ctx context.Context, msg mail, ev *events.Event, reason string) {
-	a.returnMsg(ctx, msg, ev, 0, queue.OutcomeDefer, reason, false)
+// It reports whether the return retired msg, its budget spent.
+func (a *attachment) handBack(ctx context.Context, msg mail, ev *events.Event, reason string) bool {
+	return a.returnMsg(ctx, msg, ev, 0, queue.OutcomeDefer, reason, false)
 }
 
 // returnMsg is the one place a message goes back, and the one place the
@@ -1232,20 +1281,20 @@ func (a *attachment) handBack(ctx context.Context, msg mail, ev *events.Event, r
 // A delivery at or past the budget is retired, not only the budget's own: the
 // broker's backstop stands [keepRetries] deliveries past it ([backstopFor]),
 // so a message whose keep failed, or whose budget delivery never settled, is
-// delivered again and retired by whichever return meets it.
+// delivered again and retired by whichever return meets it, which reports so.
 func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
-	delay time.Duration, spent queue.Outcome, reason string, itself bool) {
+	delay time.Duration, spent queue.Outcome, reason string, itself bool) (retired bool) {
 
 	md, err := msg.Metadata()
 	if err == nil && md.NumDelivered >= uint64(budgetFor(a.q.cfg)) {
 		a.retire(ctx, msg, ev, md, spent, reason, itself)
-		return
+		return true
 	}
 	if delay <= 0 {
 		if err := msg.Nak(); err != nil {
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
-		return
+		return false
 	}
 	// IN PROGRESS WHILE OWED: its ack window restarts now, where the return
 	// used to land, and every third of it until the return is sent
@@ -1258,7 +1307,9 @@ func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
 	}
 	a.spacedMu.Lock()
 	a.spaced = append(a.spaced, spacedReturn{msg: msg, delay: delay})
+	a.spacedMarked = false
 	a.spacedMu.Unlock()
+	return false
 }
 
 // spacedReturn is a failure's or a pass's return of msg at delay, which the
@@ -1271,22 +1322,41 @@ type spacedReturn struct {
 // sendSpaced sends the spaced returns the loop owes. The loop calls it once its
 // next cycle holds a delivery or the broker answered that none waited, or once
 // it will take none (gated, or ending), so each comes back BEHIND the mail that
-// waited (package doc, "What it costs, measured"); a fetch refused or never
-// sent keeps them owed, that mail still waiting. Sent at once, a return's
-// backoff raced the next pull, which a loaded node or a leaf's link loses, and
-// the broker serves a due redelivery before new mail. Owed for a fetch, or a
+// waited (package doc, "What it costs, measured"); a fetch refused, never sent
+// or presumed gone keeps them owed, that mail still waiting. Sent at once, a
+// return's backoff raced the next pull, which a loaded node or a leaf's link
+// loses, and the broker serves a due redelivery before new mail. Owed for a fetch, or a
 // drain's later handlers and the next drain, as that drain's own mail waits.
 // Sent under spacedMu, so no renewal of [attachment.keepHeld] follows its
 // return and restarts the window in place of the return's backoff.
 func (a *attachment) sendSpaced() {
 	a.spacedMu.Lock()
 	defer a.spacedMu.Unlock()
+	a.sendSpacedLocked()
+}
+
+// sendSpacedIfEmptied sends the spaced returns the loop owes once the broker
+// has answered, with nothing left to deliver, a pull sent after the newest was
+// owed: one whose answer came after its fetch presumed it gone. A presumption
+// is no answer ([puller.ask]), and taken for one under a stalled member it
+// sent a return the broker served ahead of the mail still waiting (#2480). A
+// pull lost outright, never answered, is no strand: the next fetch's pull is
+// sent after the return was owed, and its answer, mail or nothing, sends it.
+func (a *attachment) sendSpacedIfEmptied() {
+	a.spacedMu.Lock()
+	defer a.spacedMu.Unlock()
+	if len(a.spaced) > 0 && a.spacedMarked && a.cons.emptiedAfter(a.spacedFrom) {
+		a.sendSpacedLocked()
+	}
+}
+
+func (a *attachment) sendSpacedLocked() {
 	for _, r := range a.spaced {
 		if err := r.msg.NakWithDelay(r.delay); err != nil {
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
 	}
-	a.spaced = nil
+	a.spaced, a.spacedMarked = nil, false
 }
 
 // keepHeld restarts, every third of the ack window, the window of every

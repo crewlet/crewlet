@@ -41,7 +41,8 @@ seat's copy of the harness can see, and how its answer is read back.
 
 > **The trade-off.** A harness is a *process*, not an HTTP endpoint. Each
 > run pays a launch before its first byte (seconds, for a Node runtime), and
-> a subscription's terms are generally written for interactive use. In return you
+> a plan's sign-in is held to the vendor's own rules on how it may be used
+> ([Check the vendor's terms](#check-the-vendors-terms)). In return you
 > get the vendor's own harness for every model it ships, the day it ships:
 > its loop, tool calling and cache. A seat's phase runs in that loop, which calls
 > the seat's tools over MCP; a cheap side call (a summary, a judge) is a launch of
@@ -2146,7 +2147,7 @@ Codex's profile also declares its **device-code sign-in** (`device_login_args`: 
 cli_auth_credentials_store=file`, pinned to the file store so a host whose Codex config selects the keyring cannot leave
 `auth.json` empty), which the engine runs with **no terminal**. It runs in the entry's login home like the command above, reads what Codex prints on either stream with its colour stripped, and relays two things, once: the address to open (`https://auth.openai.com/codex/device`) and the one-time code to enter there. Nothing is pasted back through Crewlet: the person approves at OpenAI, Codex polls and writes its own `auth.json`, and the engine carries that file into `credentials/` as it carries any login, with a new [install record](#the-newest-login-wins). Exported to the secret store, that login replaces the older login every other node holds at its next apply.
 
-The code lapses after the lifetime Codex prints (`expires in 15 minutes`), or 15 minutes where it prints none; the engine waits that long and 30 seconds more for the approval, then stops Codex and its process group and signs nothing in. A Codex that prints no code within a minute is stopped. How a session ended, with the harness's own line where it failed, is kept fleet-wide in a record of at most 16 KiB that every node reads: a longer line is cut to its head, marked as cut. A revision that removes the model ends its sign-in on the node running it and deletes its record; a login approved after the removal is not stored. The sign-in is refused for an entry whose calls read no login (`auth.mode: api-key` or `env`, or `inherit-env` with the key in the engine's environment), since nothing it stored would sign a call in.
+The code lapses after the lifetime Codex prints (`expires in 15 minutes`), or 15 minutes where it prints none; the engine waits that long and 30 seconds more for the approval, then stops Codex and its process group and signs nothing in. A Codex that prints no code within a minute is stopped. How a session ended, with the harness's own line where it failed, is kept fleet-wide in a record of at most 16 KiB that every node reads: a longer line is cut to its head, marked as cut. Every node answers the record until ten minutes past the code's expiry, both read on [fleet time](../guides/deployment.md#signed-on-one-node-judged-on-another), so a node whose clock runs ahead never answers a live session as gone. A revision that removes the model ends its sign-in on the node running it and deletes its record; a login approved after the removal is not stored. The sign-in is refused for an entry whose calls read no login (`auth.mode: api-key` or `env`, or `inherit-env` with the key in the engine's environment), since nothing it stored would sign a call in.
 
 **One `crewlet llm` command at a time per state directory and harness.** `login`, `status` and a vendor's own `logout` all run the harness in the same login home, rebuilt from the shared login for each command and emptied after it, so a second one started while the first runs (a `status` in another terminal while a login waits on its browser flow) is refused at once with a message saying so, rather than pruning the database the sign-in is about to store its login in. Entries that share a `state_dir` and drive one harness share one login home, so a command for one refuses a command for the other.
 
@@ -3408,12 +3409,45 @@ skips all three and says so on each line.
   workers and side passes; see [Code Sandbox](code-sandbox.md#failure-modes).
 - **No per-call sampling, effort or output cap.** Each is the harness's own configuration of its
   model ([What an entry does not set](#what-an-entry-does-not-set)).
-- **Check the vendor's terms.** Subscription plans are generally written for interactive use by the
-  subscriber; whether running a fleet of agents on one is permitted is your decision. Crewlet is on
-  the right side of the line it *can* draw **by construction**: it runs the vendor's own unmodified
-  harness, signed in by you, as a child process, never sees a password, never re-implements an auth
-  flow and never presents itself to a vendor as that vendor's client. An API key carries no such
-  question.
+
+### Check the vendor's terms
+
+A plan's sign-in is the vendor's, and so are the rules on how it may be used. For Claude Code,
+Anthropic's [Legal and compliance page, "Authentication and credential
+use"](https://code.claude.com/docs/en/legal-and-compliance) (read on 2026-12-11) says:
+
+> **OAuth authentication** is intended exclusively for purchasers of Claude Free, Pro, Max, Ultra,
+> Team, and Enterprise subscription plans and is designed to support ordinary use of Claude Code
+> and other native Anthropic applications.
+
+> **Developers** building products or services that interact with Claude's capabilities, including
+> those using the Agent SDK, should use API key authentication through Claude Console or a
+> supported cloud provider. Anthropic does not permit third-party developers to offer Claude.ai
+> login into their own applications, or to route requests through Free, Pro, Max, or Ultra plan
+> credentials on behalf of their users.
+
+It goes on: developers "may not collect, store, or intermediate Claude.ai credentials or session
+tokens", and "sign-in to a Claude account must complete through Anthropic's own flow". Under
+"Acceptable use" it adds: "Advertised usage limits for Pro, Max, and Ultra plans assume ordinary,
+individual usage of Claude Code and the Agent SDK." Anthropic revises the page, so read it as it
+stands rather than this summary.
+
+What Crewlet does with a Claude login, for you to hold against those rules:
+
+- It runs Anthropic's own unmodified Claude Code as a child process. You sign in through that
+  harness's own flow; Crewlet never sees a password and implements no auth flow of its own.
+- It keeps the login the harness wrote in the entry's own credential directory, or, with
+  `-capture-token`, the headless `CLAUDE_CODE_OAUTH_TOKEN` in the secret store
+  ([Authentication](#authentication)).
+- Every seat of the entry runs on that one login, and a refreshed credential is written back to it
+  ([The newest login wins](#the-newest-login-wins)).
+- A box in either local cell is seeded with the login, or handed the token
+  ([Local sandboxes](code-sandbox.md#local-sandboxes)).
+
+Whether that fits your use and your agreement with Anthropic is between you and Anthropic. The page
+names API key authentication (`auth.mode: api-key`, through Claude Console or a supported cloud
+provider) for products and services built on Claude. Every other vendor's plan has its own terms;
+read them before running a fleet on it.
 
 ---
 

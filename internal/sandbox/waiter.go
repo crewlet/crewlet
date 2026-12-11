@@ -166,6 +166,28 @@ type WaiterOptions struct {
 	// Boxes is the node's box budget's part of each pass ([BoxPasser]): the
 	// coordinator in the engine. Nil keeps no budget.
 	Boxes BoxPasser
+
+	// Readings is this node's readings of its runs ([LiveFeeds]): each run a
+	// poll finds working or done has its reading advanced, so its collection
+	// goes on from where the reading stands; one a poll finds lost, gone or
+	// read back already has it forgotten. Nil keeps none.
+	Readings RunReadings
+	// Kept is the node's kept boxes, which no sweep reclaims (keptbox.go): the
+	// coordinator in the engine. Nil keeps none.
+	Kept KeptHost
+}
+
+// RunReadings is a node's readings of its runs as its waiter keeps them
+// ([WaiterOptions.Readings]).
+type RunReadings interface {
+	Advance(run PendingRun)
+	Forget(turnID, launchID string)
+}
+
+// KeptHost answers whether a box on this host is kept after its turn for its
+// conversation's next turn, or being kept now ([Coordinator.KeepsBox]).
+type KeptHost interface {
+	KeepsBox(ctx context.Context, box HostBox) (bool, error)
 }
 
 // BoxPasser is the node's box budget as each pass of the waiter keeps it: the
@@ -231,6 +253,8 @@ type Waiter struct {
 	record    func(ctx context.Context, run PendingRun, value string, expires time.Time) error
 	save      SaveFunc
 	boxes     BoxPasser
+	readings  RunReadings
+	kept      KeptHost
 
 	// pollBound is [pollBound], held on the value so a test can watch a box
 	// at its bound without waiting a minute for it.
@@ -245,6 +269,10 @@ type Waiter struct {
 	tasks sync.WaitGroup
 
 	mu sync.Mutex
+	// listed is the newest pass's listing of the fleet's runs and when the
+	// store was asked for it, which [Waiter.Listed] answers.
+	listed    []PendingRun
+	listingAt time.Time
 	// failures tracks the CONSECUTIVE reconnect failures per turn, cleared
 	// on any success. Per-turn rather than per-box because a box id can be
 	// cleared and re-minted on a reseed while the run continues.
@@ -326,7 +354,9 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		refresh:   opts.Refresh,
 		record:    opts.Record,
 		save:      opts.Save,
+		readings:  opts.Readings,
 		boxes:     opts.Boxes,
+		kept:      opts.Kept,
 		pollBound: pollBound,
 		slots:     make(chan struct{}, MaxConcurrentPolls),
 		failures:  map[string]connectStreak{},
@@ -496,6 +526,9 @@ func (w *Waiter) pass(ctx context.Context) (*round, error) {
 	}
 	w.forget(runs)
 	w.track(runs, listed, gen)
+	w.mu.Lock()
+	w.listed, w.listingAt = runs, listed
+	w.mu.Unlock()
 	work := w.order(runs, listed)
 
 	// ONE CHILD OF ctx PER WALK, made once: ctx is the loop's, which lives
@@ -713,6 +746,7 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 	if cause := lossOf(state); cause != "" && !w.lose(ctx, run, cause) {
 		return false
 	}
+	w.keepReading(run, state)
 	switch state {
 	case pollDone, pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
 		// UNREACHED FOR THE GIVE-UP WINDOW, the completion goes out anyway,
@@ -721,6 +755,21 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 		return w.announce(ctx, run, read)
 	}
 	return false
+}
+
+// keepReading has the node's reading of run advanced where its collection
+// is still to come, so it goes on from there, and forgotten where none here
+// will take it: its box is out of reach or gone, or its job was read back.
+func (w *Waiter) keepReading(run PendingRun, state pollState) {
+	if w.readings == nil {
+		return
+	}
+	switch state {
+	case pollRunning, pollDone:
+		w.readings.Advance(run)
+	case pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
+		w.readings.Forget(run.TurnID, run.LaunchID)
+	}
 }
 
 // announce announces run's job's completion where its schedule makes one due
@@ -1239,4 +1288,14 @@ func (w *Waiter) publishCompletion(ctx context.Context, run PendingRun, public b
 		return nil
 	}
 	return w.queue.Publish(ctx, control, announcement)
+}
+
+// Listed is the newest pass's listing of the fleet's runs and when the store
+// was asked for it, zero before the first: what this node counts its parked
+// turns' busy time from (ADR-0207), never past that instant, so a run that
+// moved on since is never counted past what the listing saw.
+func (w *Waiter) Listed() ([]PendingRun, time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.listed, w.listingAt
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -48,13 +49,24 @@ const completeDeadline = 2 * time.Minute
 
 // manifestTTL is how long a begun app creation stays valid.
 //
-// IT IS [coord.SetupOnceRetention] RATHER THAN A NUMBER BESIDE IT. The state
-// is spent by a claim in the fleet's registry taken at this TTL; a state that
-// outlived that claim would open again after nothing held anybody off, a
-// bearer credential that works as often as it is presented. The value's
+// IT IS [coord.SetupOnceRetention] RATHER THAN A NUMBER BESIDE IT. The value's
 // reasons live at that constant (the span of the task, under GitHub's
 // one-hour life for the one-time code).
 const manifestTTL = coord.SetupOnceRetention
+
+// stateClaimAge is how long a state's spent claim is held: the claims
+// bucket's whole age, so it outlives every state still honoured past
+// [manifestTTL] by the two nodes' clock errors ([stateClockErr]). A state that
+// outlived its claim would open again after nothing held anybody off, a
+// bearer credential that works as often as it is presented.
+const stateClaimAge = coord.MaxClaimTTL
+
+// stateClockErr is the most a measure may err by and still correct a state's
+// clock. A state is honoured until the minter's latest plus [manifestTTL],
+// and its spent claim, stamped and judged at the earliest, until the
+// spender's earliest plus [stateClaimAge]; the claim outlives the state while
+// 2(w_mint + w_spend) stays within stateClaimAge - manifestTTL (ADR-0203).
+const stateClockErr = (stateClaimAge - manifestTTL) / 4
 
 // stateAAD binds a sealed state to this flow, so no other envelope the
 // keyring seals — a login flight, a stored secret — opens as one.
@@ -73,8 +85,10 @@ const stateAAD = "setup/github_app_state"
 // fleet keyring, so any node opens what another minted, and a state minted
 // under the previous key stays valid while that key is in the ring.
 type appState struct {
-	Seat      string    `json:"seat"`
-	ExpiresAt time.Time `json:"expires_at"`
+	Seat string `json:"seat"`
+	// ExpiresAt is when the link lapses, on the fleet's time: the callback's
+	// node judges it, and never early.
+	ExpiresAt fleettime.Deadline `json:"expires_at"`
 
 	// By, ByKind and OperatorID are the party that began the creation, as
 	// [iam.ActorFor] names it — who the callback's writes record.
@@ -96,7 +110,7 @@ func (s appState) party() iam.Actor {
 // every `+` read back as a space.
 func (f *AppFlow) mintState(handle string, by iam.Actor) (string, error) {
 	body, err := json.Marshal(appState{
-		Seat: handle, ExpiresAt: f.service.now().Add(manifestTTL),
+		Seat: handle, ExpiresAt: f.clock().DeadlineIn(manifestTTL),
 		By: by.Name, ByKind: string(by.Kind), OperatorID: by.OperatorID,
 	})
 	if err != nil {
@@ -133,8 +147,7 @@ func (f *AppFlow) openState(state string) (appState, error) {
 	// A STATE THAT NAMES NOBODY, or no seat, is not one this flow mints:
 	// begin always writes both, so either missing is a state from a build
 	// that is not this one's, and its writes would record nobody.
-	if opened.Seat == "" || opened.By == "" ||
-		!f.service.now().Before(opened.ExpiresAt) {
+	if opened.Seat == "" || opened.By == "" || opened.ExpiresAt.Passed(f.clock()) {
 		return appState{}, ErrStateRefused
 	}
 	return opened, nil
@@ -179,12 +192,16 @@ func newAppFlow(s *Service, cipher secrets.Cipher, spent StateClaims) *AppFlow {
 // this service began.
 func (s *Service) AppFlow() *AppFlow { return s.appFlow }
 
+// clock is the fleet's time a state is minted, judged and spent on, its
+// measure capped at [stateClockErr] so the spent claim outlives the state.
+func (f *AppFlow) clock() fleettime.Clock { return f.service.fleet.WithinAtMost(stateClockErr) }
+
 // spend records a state as used, and reports whether it already was.
 //
 // KEYED ON THE DIGEST, never the token: the state IS the credential on this
-// route, and the registry is read by every node. The claim is taken at the TTL
-// the state was minted for, from the moment it is spent, so no replay works
-// while the token would still open.
+// route, and the registry is read by every node. The claim is held for
+// [stateClaimAge], past the last instant any node still opens the state
+// ([stateClockErr]), so no replay works while the token would still open.
 //
 // USED IS ITS OWN ANSWER, not folded in with a forged or expired link: the
 // commonest second presentation is the person's own refresh or Back from
@@ -193,7 +210,10 @@ func (s *Service) AppFlow() *AppFlow { return s.appFlow }
 func (f *AppFlow) spend(ctx context.Context, state string) (used bool, err error) {
 	digest := sha256.Sum256([]byte(state))
 	key := "github-app-state:" + hex.EncodeToString(digest[:])
-	first, err := f.spent.Claim(ctx, key, manifestTTL, f.service.now())
+	// JUDGED AT THE EARLIEST, the spent claim stamped there too: the bound
+	// on [stateClockErr] is worked for exactly that. The registry takes an
+	// instant, so it is the one a Proved stamps at, shown.
+	first, err := f.spent.Claim(ctx, key, stateClaimAge, f.clock().Proved().Shown())
 	if err != nil {
 		// CLOSED. See [StateClaims]: a registry that could not answer has
 		// not told us this state is unspent.

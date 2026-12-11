@@ -45,7 +45,6 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 			Projects: []string{"GROUPMARK/PROJECTMARK", "4242", "BARENAME"},
 		},
 	}
-	cfg.Integrations.Mattermost = &config.Mattermost{Enabled: true, URL: "https://chat.example.com/", Team: "TEAMMARK"}
 	cfg.Integrations.Jira = &config.Jira{
 		CloudID: "CLOUDMARK", SiteURL: "https://acme.atlassian.net", Token: secret + "-jira", Email: "EMAILMARK@example.com",
 		WebhookSecret: secret + "-jira-hook",
@@ -71,7 +70,7 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mark := range []string{secret, "REPOMARK", "SEATREPOMARK", "PROJECTMARK", "TEAMMARK", "CLOUDMARK", "EMAILMARK", "frag", "private_token", "deploy", "${", "-bad", "4242", "barename"} {
+	for _, mark := range []string{secret, "REPOMARK", "SEATREPOMARK", "PROJECTMARK", "CLOUDMARK", "EMAILMARK", "frag", "private_token", "deploy", "${", "-bad", "4242", "barename"} {
 		if strings.Contains(string(raw), mark) {
 			t.Errorf("the answer every reader gets carries %q: %s", mark, raw)
 		}
@@ -108,7 +107,6 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 		// The credential, query and fragment gone; the host lowercased and
 		// the path prefix kept, since a GitLab can live under one.
 		"gitlab https://gitlab.example.com/scm groupmark",
-		"mattermost https://chat.example.com",
 		// A cloud id's site, never its API gateway.
 		"jira https://acme.atlassian.net",
 		"confluence https://wiki.example.com/confluence",
@@ -137,8 +135,8 @@ func TestALinkHostIsOnlyAnAddressABrowserOpens(t *testing.T) {
 			in.Jira = &config.Jira{CloudID: "abc"}
 		}, nil},
 		{"a scheme no browser follows", func(in *config.Integrations) {
-			in.Mattermost = &config.Mattermost{URL: "javascript:alert(1)"}
-			in.GitLab = &config.GitLab{URL: "ftp://gitlab.example.com"}
+			in.GitLab = &config.GitLab{URL: "javascript:alert(1)"}
+			in.Confluence = &config.Confluence{URL: "ftp://wiki.example.com"}
 		}, nil},
 		{"a reference nothing resolves", func(in *config.Integrations) {
 			in.GitLab = &config.GitLab{URL: "${UNSET_GITLAB_URL}"}

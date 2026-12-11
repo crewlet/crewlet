@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -52,7 +53,7 @@ func TestTheIdentityDomainIsACertifiedDomain(t *testing.T) {
 func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.ReplicatedReader) error {
 	w, err := iamdomain.NewWriter(iamdomain.WriterDeps{
 		Publisher: pub, DB: db, Actor: "suite", ActorKind: iam.KindMachine,
-		Grants: []iam.Grant{iam.GrantAdmin},
+		Grants: []iam.Grant{iam.GrantAdmin}, Fleet: fleettime.New(nil, nil),
 	})
 	if err != nil {
 		return err
@@ -276,7 +277,7 @@ func suitePayload(kind iamdomain.ObjectKind, id string) (
 	case iamdomain.KindSession:
 		return iamdomain.OpOpen, suitePerson, iamdomain.Session{
 			V: iamdomain.DocumentVersion, Person: suitePerson, Epoch: 1,
-			AbsoluteExpiresAt: time.Unix(1_800_000_000, 0).UTC(),
+			AbsoluteExpiresAt: fleettime.StoredDeadline(time.Unix(1_800_000_000, 0).UTC()),
 		}, person
 	case iamdomain.KindSweep:
 		return iamdomain.OpSweep, "", iamdomain.Sweep{

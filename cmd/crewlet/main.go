@@ -249,7 +249,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "speech-worker":
 		// The literal is speech.WorkerCommand, held together as mcp-relay's.
 		return speech.RunWorker(rest, os.Stdin, stdout, stderr)
-	case "gitlab", "github", "jira", "slack", "confluence", "mattermost":
+	case "gitlab", "github", "jira", "slack", "confluence":
 		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
 		usage(stderr)
@@ -325,7 +325,6 @@ Usage:
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
   crewlet slack <cmd>         Retired: each agent's Slack app is the reconcile loop's
   crewlet confluence <cmd>    Register the inbound hooks; publish markdown and tool skills into spaces
-  crewlet mattermost <cmd>    Diagnose a Mattermost install
   crewlet version             Print the version
   crewlet help                Show this message
 
@@ -1729,7 +1728,7 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		Queue: e.Backends().Queue,
 		// The directory, so a write taking away a held human seat is refused
 		// naming the holder. Every estate node runs the identity domain.
-		Holders: configapi.DirectoryHolders(e.IAM()),
+		Holders: configapi.DirectoryHolders(e.IAM(), e.FleetTime()),
 		// Who alone may change a managed document (ADR-0030): Tier A's writer
 		// list, the one field of Tier A this surface reads.
 		CompanyWriters: boot.API.Auth.CompanyWriters,
@@ -1885,7 +1884,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// come first. The directory surface above refuses a node with no
 	// identity reader, so one is here.
 	announceUnclaimed(ctx, !boot.API.Auth.Founder.IsZero(), e.AnyPerson, engine.SeatViewOf(e).HumanSeats,
-		e.IAM().SeatClaims)
+		e.IAM().SeatClaims, e.FleetTime())
 
 	// Slack install links, signed under the fleet keyring and spent on the
 	// fleet's claim registry, so any node finishes a link any node minted.
@@ -2187,10 +2186,12 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		Secrets: secretSurface,
 		Setup:   setupSurface,
 		// The operate surface's own reads and writes: the active document as
-		// /config masks it, the directory's people, and this node's drain and
-		// box stop. Mounted only where Tier A sets the operate grant.
+		// /config masks it, the directory's people, the fleet's executor runs,
+		// and this node's drain and box stop. Mounted only where Tier A sets
+		// the operate grant.
 		Operate: api.OperateSources{Document: configSurface, People: e, Node: e,
-			Limits: e.Backends().Fleet, Storage: e.Backends().Fleet, Totals: e.Backends().Fleet, Boxes: e.Backends().Fleet},
+			Limits: e.Backends().Fleet, Storage: e.Backends().Fleet, Totals: e.Backends().Fleet,
+			Boxes: e.Backends().Fleet, Runs: sandbox.NewCoordStore(e.Backends().Fleet)},
 		// Whether this node can answer from the estate at all, for /ready:
 		// the engine's own verdict on keeping its seats, so the two agree.
 		// [engine.Engine.SeatsServiceable] rather than

@@ -8,7 +8,6 @@ import type { INTEGRATION_TOOLS } from "~/contract/integrations.ts";
 
 export const INTEGRATION_VENDORS: Record<keyof typeof INTEGRATION_TOOLS, Vendor> = {
   slack: "slack",
-  mattermost: "mattermost",
   atlassian: "atlassian",
   github: "github",
   gitlab: "gitlab",

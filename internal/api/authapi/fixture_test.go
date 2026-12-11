@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -122,12 +123,18 @@ func buildWith(t *testing.T, b config.Bootstrap,
 // read back a cookie the surface minted.
 func fixtureSigner(t *testing.T) *session.Signer {
 	t.Helper()
+	return signerOn(t, func() time.Time { return clock })
+}
+
+// signerOn is [fixtureSigner] on a clock the case moves.
+func signerOn(t *testing.T, now func() time.Time) *session.Signer {
+	t.Helper()
 	signer, err := session.New(session.Options{
 		Material: runtoken.Material{
 			ActiveID: "k1",
 			Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}},
 		},
-		Now: func() time.Time { return clock },
+		Clock: fleettime.New(now, nil),
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)
@@ -137,7 +144,7 @@ func fixtureSigner(t *testing.T) *session.Signer {
 
 type stubDirectory struct{}
 
-func (stubDirectory) SessionsToSignOut(context.Context, string, string, time.Time, uint64) (
+func (stubDirectory) SessionsToSignOut(context.Context, string, string, fleettime.Clock, uint64) (
 	[]iamdomain.SessionRecord, bool, error) {
 	return nil, true, nil
 }
@@ -162,7 +169,7 @@ func (stubDirectory) InvitationByID(context.Context, string) (iamdomain.Invitati
 	return iamdomain.InvitationRow{Vouched: true}, nil
 }
 
-func (stubDirectory) SessionStanding(context.Context, string, time.Time) (string, bool, error) {
+func (stubDirectory) SessionStanding(context.Context, string, fleettime.Clock) (string, bool, error) {
 	return "", false, nil
 }
 

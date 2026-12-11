@@ -547,7 +547,7 @@ Inside a turn somebody woke (a person's message, assignment of a work item, comm
 
 The agent it wakes works for them, composed again on its own node, as does every agent a chain of writes reaches; two writes one agent makes for two different people wake its colleague in two turns wherever the wake asks something of the colleague. The pickup of an item filed or assigned for somebody works for them too, a turn works through only the waiting messages in its thread written for whom it works for, and a parked run's question is answered only by a reply written for whom the run works for. A wake that asks nothing of the agent, arriving after a turn of its already read past the change, is dropped whoever it was written for and runs nothing ([ADR-0120](../../adr/0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). An agent writing in a turn nobody woke writes for itself, and the agent it wakes works for it.
 
-**Where the bound ends.** What an agent writes on a vendor's surface (Slack, Mattermost, Jira, GitHub, GitLab, Confluence) returns as that vendor's webhook, which carries nobody, so the agent it wakes works for the agent that wrote it. To keep the bound, keep agents' work for each other on the engine's own surfaces: Worklet, Doclet, Chatlet, Gitlet and `a2a_ask`.
+**Where the bound ends.** What an agent writes on a vendor's surface (Slack, Jira, GitHub, GitLab, Confluence) returns as that vendor's webhook, which carries nobody, so the agent it wakes works for the agent that wrote it. To keep the bound, keep agents' work for each other on the engine's own surfaces: Worklet, Doclet, Chatlet, Gitlet and `a2a_ask`.
 
 **Rolling upgrade.** An older node cannot read a record the newer build wrote with its requester, so it hands that write's wake back for a newer node instead of waking anybody. A wake no newer node took is kept until one delivers it (a node already running within seconds of the keep, else the next to start), save the losses [Running a Fleet](../guides/fleet.md#draining-and-rolling-upgrades) names. During the roll a wake can come late, never from a node that could not read whom its write was made for ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)).
 
@@ -567,7 +567,7 @@ Exceptions and non-exceptions:
 - **What no app gates stays open.** Asking a colleague, the agent's own memory, and filling in the agent's own data name no app, so they are unaffected.
 - **Relations are not added.** An agent's own record, priorities and inbox stay its own; only the app is decided for the person. Where a family holds a relation for whoever woke the turn as well (an artifact's shares, a colleague seat's grant on a repository) it does so as before ([Reads made for somebody else](gitlet.md#reads-made-for-somebody-else)).
 
-**To have agents act for somebody, they need a person in the directory.** A human seat the chart knows only by its contacts (a Slack id, a Mattermost account) holds no permission, so agents use no app for its messages. An administrator creates the person on that seat with the apps they use (Settings › People, or `crewlet iam create -email … -seat … -grants …`, [`crewlet iam`](../reference/cli.md#crewlet-iam)). The create lands them active with a first password link; they need never sign in for their agents to act for them.
+**To have agents act for somebody, they need a person in the directory.** A human seat the chart knows only by its contacts (a Slack id, a GitHub login) holds no permission, so agents use no app for its messages. An administrator creates the person on that seat with the apps they use (Settings › People, or `crewlet iam create -email … -seat … -grants …`, [`crewlet iam`](../reference/cli.md#crewlet-iam)). The create lands them active with a first password link; they need never sign in for their agents to act for them.
 
 **Each call reads the person afresh.** Which apps somebody uses is read from the identity directory once per tool call, never once per turn, so an administrator who takes an app away stops the turn's very next call. A node that cannot read the directory refuses the call and says to try again; it never guesses. The bound covers the turn and every turn it hands on to: a colleague the agent asks, and a colleague its writes wake on the engine's own surfaces, work for the same person. What the agent already knows it may still say.
 
@@ -696,7 +696,7 @@ Whatever runs the engine (an orchestrator, a Kubernetes operator) can put the fi
 
 - **The link's secret is 32 bytes from a cryptographic random source, base64url without padding (43 characters)**, the shape the engine's own invitation secrets take; a secret of any other shape is never admitted, whatever digest was set. Mint the `invitation_id` when the seed is set: one minted more than 29 days before the node first issues it, or ahead of its clock, is refused and logged as `founder_seed_refused`.
 - **Only while nobody is enrolled, at the issue and at the redemption.** Once anybody is enrolled the seed is not issued, and an open seeded invitation is refused at its redemption too, so a person added meanwhile (through a token, say) spends it. Asked again while open, it writes nothing. A seed rotated to a new `invitation_id`, or removed, withdraws the earlier seed's open invitation at the next publish (`founder_seed_withdrawn`), so no earlier link still redeems as the first administrator; change the seed on every node at once.
-- **A spent seed is replaced, not reissued.** An invitation used or expired while nobody is enrolled is logged as `founder_seed_spent`, and an `invitation_id` already issued with another address, seat or digest as `founder_seed_mismatch`: set a new `invitation_id` and digest and restart. A seat the company does not declare yet, or a directory this node cannot write, is `founder_seed_not_issued`, and an issue whose outcome nobody could confirm `founder_seed_unconfirmed`; the next apply retries both.
+- **A spent seed is replaced, not reissued.** An invitation used or expired while nobody is enrolled is logged as `founder_seed_spent`, and an `invitation_id` already issued with another address, seat or digest as `founder_seed_mismatch`: set a new `invitation_id` and digest and restart. A seat the company does not declare yet, or a directory this node cannot write, is `founder_seed_not_issued`, and an issue whose outcome nobody could confirm `founder_seed_unconfirmed`; the next apply retries both. An issue the directory's log refuses for now (a broker stall) is not logged as either: it is sent again at the reconciler's next tick until it lands ([What follows a published company](configuration.md#what-follows-a-published-company)).
 - **"Nobody is enrolled" is read off the directory as it stands.** A company whose people have all been removed, once the removals' records age out, reads as unclaimed again, and a seed still in Tier A would be issued again under a fresh `invitation_id`. Remove the seed once the founder has joined.
 - **Checked at start.** `crewlet validate` refuses a seed missing any of its four fields, an address that is not bare, a seat that is no handle, an id that is no lowercase UUIDv7, and a digest that is not 64 lowercase hex characters.
 - **No token is then needed.** With a seed, `api.auth.tokens` may be empty: nothing signs in past the company's own people, whose administrators are its only way back in. Whatever runs the engine reaches it through its [operate grant](../guides/operate.md), which opens no company data.
@@ -819,7 +819,10 @@ surface.
 **It stays redeemable for one week**, the security horizon: the link is a bearer
 credential in a mailbox, so the window is how long a compromised mailbox yields
 an account, and a week survives somebody being away. A created person's first
-password link gets the same week.
+password link gets the same week. Both are stamped and judged on
+[fleet time](../guides/deployment.md#signed-on-one-node-judged-on-another), so a
+node whose clock runs ahead never closes one, or frees the seat an invitation
+holds, before the week is out.
 
 **An invitation is listed and withdrawn, never read back.** `GET
 /iam/invitations` (`crewlet iam invitations`) lists invitations nobody has
@@ -1382,7 +1385,9 @@ A Tier A token minting one names the service account (`?person=`, or `-person` o
 **What ends one.**
 - Revoking it (`crewlet iam revoke-credential <id> -person
 <owner>`, or `DELETE /iam/credentials/{id}`): on each node the moment the revocation's record applies there, whatever instant it is stamped with (the stamp is the revoking node's clock, kept so the listing can say when; a node whose clock ran behind would otherwise keep serving the token).
-- Its expiry.
+- Its expiry, stamped and judged on
+  [fleet time](../guides/deployment.md#signed-on-one-node-judged-on-another): a node
+  whose clock runs ahead never refuses it early.
 - Its owner being suspended, retired or removed.
 - Its owner being **signed out everywhere** (`crewlet iam revoke`): a token is minted at its owner's revocation epoch and refused once that moves, which makes offboarding complete.
 - `crewlet iam invalidate-all`: a token is minted at the company's session generation too, for [a restore's reason](#two-counters-and-why-there-are-two).
@@ -1572,7 +1577,7 @@ What each gesture ends is the route's:
 | **New service account** · **Create token** | A machine with a coloned login and the ticked permissions (none by default; `admin` allowed), on a human seat nobody holds if it is to act as one, or none; then a [token](#machine-tokens-a-persons-own-and-a-service-accounts) out of its permissions, shown once |
 | **Edit** | One edit carrying only what changed: name (emptied, it clears), login, seat, access. A name this node's keyring cannot open is not offered for change, since a save would overwrite a name nobody read. A person's seat is chosen among the vacant human seats and their own, with no "No seat": it is moved, never cleared; a service account's may be none. Lowering what somebody holds reaches every token they minted, which carries only what its owner still holds. Taking Admin from yourself, suspending yourself or removing yourself while you are the only active person holding it says so first: afterwards only the deployment's own token (`api.auth.tokens`) could administer people |
 | **Suspend** · **Reactivate** | A suspended person may not act; every session, token and password reset link they hold ends, and their seat (which they keep) is withheld from contact routing. Reactivating restores routing and sign-in, and brings back nothing the suspension ended |
-| **Get reset link** | A [one-time link](#a-forgotten-password-is-a-one-time-link-from-an-administrator), shown once, good for a day, listed among their credentials. Spending it ends every session and token they hold. Every gesture that ends their sessions ends it too, so issue it after them |
+| **Get reset link** | A [one-time link](#a-forgotten-password-is-a-one-time-link-from-an-administrator), shown once, good for a day (on fleet time, never closed early), listed among their credentials. Spending it ends every session and token they hold. Every gesture that ends their sessions ends it too, so issue it after them |
 | **Reset two-step verification** | Clears their authenticator and recovery codes and ends every session, token and password reset link; where a second factor is required they enrol again at next sign-in, where optional they sign in on password alone until they set one up |
 | **Sign out everywhere** | Moves their revocation epoch: every session, personal token and password reset link they hold ends |
 | **Revoke** (a credential) | Ends that one credential: a token, a reset link, or how they prove who they are |
@@ -1596,7 +1601,10 @@ A captured cookie is bounded by the **idle deadline** (from last use), the
 **absolute deadline** (from sign-in), both the company's
 ([below](#the-company-sets-its-sign-in-policy-within-each-nodes-limits)), and
 one write that ends it everywhere at once: the person's revocation epoch
-through **sign out everywhere**, or the fleet's generation. A replay rule keyed
+through **sign out everywhere**, or the fleet's generation. Both deadlines are
+stamped and judged on
+[fleet time](../guides/deployment.md#signed-on-one-node-judged-on-another), so a
+node whose clock runs ahead ends no session early. A replay rule keyed
 on clock skew (`session.rotate_after`) is gone: it signed honest people out.
 
 ### Validation is three-valued, twice

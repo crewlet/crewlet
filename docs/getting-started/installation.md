@@ -13,11 +13,16 @@ Alpine and other musl systems (the failure is `no such file or directory` about
 a file that exists). Use a glibc base, or the published container image
 (`debian:trixie-slim`). macOS binaries are unaffected.
 
+**Memory, for Gitlet beside seats.** A node that hosts code on
+[Gitlet](../guides/gitlet.md) and runs seats too needs 4 GiB of memory or more
+at the default `node.max_concurrent`; on less it is refused at boot, or at the
+activation that brings Gitlet up, naming the shortfall ([the sizes](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
+
 Also worth having, for what runs around it:
 
 - **[uv](https://docs.astral.sh/uv/)**: many MCP servers launch with `uvx`, so
   a company whose roles use one needs it on the engine's PATH.
-- **Docker**: only for the local integration loops (GitLab, Mattermost) and
+- **Docker**: only for the local integration loop (GitLab) and
   the `container` cell of the [code sandbox](../concepts/code-sandbox.md).
 
 ### A harness
@@ -218,14 +223,11 @@ box (a bare `go build ./cmd/crewlet` builds no helper). That is the whole setup;
 
 ```bash
 docker compose --profile gitlab up -d             # local GitLab (code host)
-docker compose --profile mattermost up -d --wait  # self-hosted Mattermost (chat)
 ```
 
-Each of the two self-hostable integrations pairs with a bootstrap script under `scripts/` that seeds the instance and provisions the agent seats. See [GitLab § Local testing](../integrations/gitlab.md#local-testing) and [Mattermost § Local testing](../integrations/mattermost.md#local-testing). Jira and Confluence have no profile (Atlassian can't be stood up by a compose file), nor do the stream or the store: the engine brings both up itself.
+The self-hostable integration, GitLab, pairs with a bootstrap script under `scripts/` that seeds the instance and provisions the agent seats. See [GitLab § Local testing](../integrations/gitlab.md#local-testing). Jira and Confluence have no profile (Atlassian can't be stood up by a compose file), nor do the stream or the store: the engine brings both up itself.
 
-On a **remote host**, each integration must be told the address browsers reach it on (`MATTERMOST_PUBLIC_URL`, and GitLab's external URL) before the stack comes up. For Mattermost that setting also gates live updates, so a wrong value looks like a working install where messages only appear on refresh; the bootstrap script sets it, and [The Site URL](../integrations/mattermost.md#the-site-url) explains why.
-
-`--wait` is safe for the Mattermost profile: every service there has a healthcheck.
+On a **remote host**, GitLab must be told the address browsers reach it on (its external URL) before the stack comes up.
 
 ## Verify Installation
 

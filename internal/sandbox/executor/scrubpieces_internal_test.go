@@ -65,7 +65,7 @@ func streamValues(t *testing.T, s scrubber, text string, at []int) string {
 		if n, err := v.Write([]byte(text[from:end])); err != nil || n != end-from {
 			t.Fatalf("a write of %d bytes answered %d, %v", end-from, n, err)
 		}
-		if v.values != nil && len(v.held) >= v.values.longest {
+		if v.values != nil && len(v.held) >= 2*v.values.longest {
 			t.Fatalf("the stream holds %d bytes after a piece, its longest value is %d", len(v.held),
 				v.values.longest)
 		}
@@ -98,7 +98,8 @@ func cuttings(r *rand.Rand, n int) [][]int {
 // A VALUE STREAM WRITES WHAT THE REPLACER DOES, HOWEVER THE TEXT IS CUT, whole,
 // a byte at a time or at random, empty pieces among them: [scrubber.apply] of
 // the whole text, over values that begin inside one another, a value across
-// lines and its JSON string's form; holding fewer bytes than its longest value.
+// lines and its JSON string's form; holding fewer bytes than twice its longest
+// value.
 //
 // Mutation: decide a place before the longest value's length of text from it
 // is read ([valueStream.step]), and a value cut across two pieces is kept;
@@ -134,7 +135,8 @@ func TestAValueStreamEndsAtItsWritersFirstError(t *testing.T) {
 	failed := errors.New("the pipe is closed")
 	w := &failingWriter{err: failed}
 	v := newScrubber([]string{"opaque-engine-value"}).stream(w)
-	for i, piece := range []string{"some text long enough ", "to be decided ", "and more to write "} {
+	for i, piece := range []string{"some text long enough to be decided alone, ",
+		"a second piece as long, whose write fails, ", "and more to write, never written at all. "} {
 		if _, err := v.Write([]byte(piece)); i > 0 && !errors.Is(err, failed) {
 			t.Fatalf("write %d answered %v, want the writer's error", i, err)
 		}
@@ -145,6 +147,42 @@ func TestAValueStreamEndsAtItsWritersFirstError(t *testing.T) {
 	if w.writes != 2 {
 		t.Errorf("the writer was written %d times, want twice, the second failing", w.writes)
 	}
+}
+
+// A TEXT IN SHORT PIECES IS DECIDED IN STRETCHES OF THE LONGEST VALUE: the
+// empty strings of a unit kept as text, two bytes a piece, are gathered until
+// a value's length follows what they hold, so each stretch the stream writes
+// is at least the longest value long and what it copies to decide them is
+// never more than it decides, however long the value.
+//
+// Mutation: join what is held to each piece and decide it there, and the
+// stream writes a stretch for every piece, copying the value's length each.
+func TestATextInShortPiecesIsDecidedInStretchesOfTheLongestValue(t *testing.T) {
+	t.Parallel()
+	value := strings.Repeat("v", 4<<10)
+	w := &countingWriter{}
+	v := newScrubber([]string{value}).stream(w)
+	const pieces = 1 << 18
+	for range pieces {
+		if _, err := v.Write([]byte(`""`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := v.Close(); err != nil || w.n != 2*pieces {
+		t.Fatalf("the stream wrote %d bytes of %d (%v)", w.n, 2*pieces, err)
+	}
+	if most := 2*pieces/len(value) + 2; w.writes > most {
+		t.Errorf("the stream wrote %d stretches of a text of %d bytes, past the %d a longest value of %d "+
+			"allows", w.writes, 2*pieces, most, len(value))
+	}
+}
+
+// countingWriter counts the writes made to it and their bytes.
+type countingWriter struct{ writes, n int }
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	c.writes, c.n = c.writes+1, c.n+len(p)
+	return len(p), nil
 }
 
 // failingWriter takes its first write and fails every one after with err,

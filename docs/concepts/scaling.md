@@ -374,15 +374,41 @@ flowchart TD
   appliers through, because it reaches dashboards as chat messages and datastore
   documents. A node takes each request once and refuses its replay until the
   request's deadline, plus the allowance its channel gives two nodes' clocks,
-  has passed. It keeps the id of every request whose replay
-  would write (an estate write, a broker removal, an Ask Crewlet stop) in its
-  own file until then, committed before the request runs, so a replay after a
-  restart is refused too, and a write whose id the file refuses runs nothing
-  there. The ids that arrive while one commit is in flight share the next, so a
-  burst of writes costs one fsync per commit, not one per write. A read's id is
-  kept in memory. A note, a relayed tool call and a watch of a seat's browser
-  need no file: each is taken only by the process it names (the turn's desk,
-  the holder's incarnation), and a restarted one runs none of them.
+  has passed. An estate request and every fleet broker request also name the
+  node they are asked of as it runs now, the owner of its presence lease, and
+  only that node under that boot takes one: a copy reaching another node runs
+  nothing there and takes no id, and a node restarted since its asker read the
+  fleet's presence answers that it ran nothing, naming its own boot in its
+  signed answer. So a write replayed after a restart names a boot that no
+  longer runs and runs nothing, and no id need outlive the process that took
+  it. An Ask Crewlet stop names the process its turn's row
+  recorded when the turn started, so a node draining with its presence lease
+  given up still stops its turns, and a row an older build wrote, naming no
+  boot, leaves the stop unavailable and the turn open. A stop nobody answers
+  reads the turn's runner gone only once the process its row names holds no Ask
+  Crewlet runner lease, and a replay, which names a node, once no process of
+  that node holds one; a process holds it from its start until it has ended
+  every turn it ran, through a drain, and until then the turn stays open. A
+  restart is no fault: the asker asks the boot the answer names once more at
+  once, inside the same wait, and never counts the node as silent. The answer
+  names the boot because after a crash the old process's presence lease stays
+  live until it lapses (up to the lease TTL, 45 seconds by default), and the
+  fleet's presence names the old boot until then. If another boot then answers
+  the same way, two live processes run under one node id, and the asker does not
+  believe the answer: a write that may run only once ends with its outcome
+  unknown rather than being asked of another node, and the asker logs a warning
+  naming both boots and counts `crewlet.estate.duplicate_boots`
+  (`crewlet.broker.duplicate_boots` for a broker request,
+  `crewlet.assistant.duplicate_boots` for a stop). So does an answer whose boot
+  there was no time left to ask, without the warning: the boot first asked may
+  be alive. Every id is held in memory, about 20 bytes each, in five-minute
+  buckets freed as each ends, so a channel's memory is its request rate times
+  its window. There is no cap: one would refuse honest requests under load or
+  forget an id inside its window.
+  `crewlet.signedask.ids_held` counts the ids held, by channel. A note, a
+  relayed tool call and a watch of a seat's browser are likewise taken only by
+  the process they name (the turn's desk, the holder's incarnation), and a
+  restarted one runs none of them.
 - **Nobody answering is an answer that says so**, with what each data node said,
   never an empty list, which would say the company has none of what was asked
   for. A write that went **unanswered** is different: a node may have run it, so
@@ -397,9 +423,10 @@ A read waits up to fifteen seconds on one data node before the next is asked, a
 write up to a minute (or the caller's own deadline); none is ever longer than
 the caller's deadline. The request carries that wait, and the data node counts
 it from the request's arrival on its own clock, so a node whose clock stands
-ahead of the asker's still has all of it; it takes the request only until the
-asker's deadline by its own clock, so one ahead by more than the wait refuses
-it ([Every machine's clock](../guides/deployment.md#every-machines-clock)).
+ahead of the asker's still has all of it; it takes the request until the
+asker's deadline by the asker's clock and two hours more by its own, so only
+one ahead by more than those two hours and the wait refuses it
+([Every machine's clock](../guides/deployment.md#every-machines-clock)).
 Every request carries the asking node's own writes as a floor, so the
 answering node has applied them or says it is behind; see
 [Read Consistency](../guides/consistency.md#reading-your-own-write-back). It says
