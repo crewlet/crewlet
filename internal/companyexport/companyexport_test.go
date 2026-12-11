@@ -102,9 +102,15 @@ func newRig(t *testing.T) *rig {
 // node is one node of the rig's company, named node, building archives.
 func (r *rig) node(node, company string) *Exporter {
 	r.t.Helper()
+	return r.nodeAhead(node, company, 0)
+}
+
+// nodeAhead is a node whose clock runs ahead of the rig's by skew.
+func (r *rig) nodeAhead(node, company string, skew time.Duration) *Exporter {
+	r.t.Helper()
 	x, err := New(Options{Exports: r.fleet, Objects: r.store, Cipher: r.cipher,
 		Company: func() string { return company }, ExternalURL: "https://acme.example.com", Mail: r.mail,
-		Node: node, EngineVersion: "test", Now: r.clock.now,
+		Node: node, EngineVersion: "test", Now: func() time.Time { return r.clock.now().Add(skew) },
 		Sections: func() []Section {
 			return []Section{DocumentSection(r.doc, r.clock.now()), AgentsSection(r.doc, r.clock.now())}
 		}})
@@ -316,11 +322,52 @@ func TestABuildANodeLeftIsTakenUpOrFailsVisibly(t *testing.T) {
 	if _, won, err := r.fleet.UpdateCompanyExport(t.Context(), spent); err != nil || !won {
 		t.Fatalf("the spent claim: %v %v", won, err)
 	}
-	r.clock.advance(time.Second)
+	b.Pass(t.Context())
+	r.clock.advance(ClaimHold + time.Second)
 	b.Pass(t.Context())
 	got, _ := b.Find(t.Context(), second.ID)
 	if got.State != coord.CompanyExportFailed || got.Failure != FailureNodeLost {
 		t.Errorf("an export every build of which stopped is %+v; want failed, node_lost", got)
+	}
+}
+
+// A CLAIM LAPSES ON THE READER'S OWN CLOCK: a node whose clock runs an hour
+// ahead of the holder's never takes a build its holder renews, and takes one
+// up once the record has stood unchanged for ClaimHold by its own clock.
+//
+// Mutation: judge the lapse by HeldUntil against the reader's clock, and the
+// node ahead takes the live build at its first look.
+func TestAClaimLapsesOnTheReadersOwnClock(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	a, ahead := r.node("node-a", "Acme"), r.nodeAhead("node-b", "Acme", time.Hour)
+	e := r.start(t, a)
+	claim := e
+	claim.Holder, claim.HeldUntil, claim.Attempts = "node-a", r.clock.now().Add(ClaimHold), 1
+	held, won, err := r.fleet.UpdateCompanyExport(t.Context(), claim)
+	if err != nil || !won {
+		t.Fatalf("node a's claim: %v %v", won, err)
+	}
+	stillA := func(when string) {
+		t.Helper()
+		if got, _ := ahead.Find(t.Context(), e.ID); got.Holder != "node-a" || got.Attempts != 1 {
+			t.Fatalf("%s the node ahead left %+v; want node a's live build alone", when, got)
+		}
+	}
+	ahead.Pass(t.Context())
+	stillA("at its first look")
+	r.clock.advance(renewEvery)
+	held.HeldUntil = r.clock.now().Add(ClaimHold)
+	if _, won, err := r.fleet.UpdateCompanyExport(t.Context(), held); err != nil || !won {
+		t.Fatalf("node a's renewal: %v %v", won, err)
+	}
+	r.clock.advance(ClaimHold - renewEvery + time.Second)
+	ahead.Pass(t.Context())
+	stillA("a hold after its first look, the claim renewed since,")
+	r.clock.advance(ClaimHold + time.Second)
+	ahead.Pass(t.Context())
+	if got, _ := ahead.Find(t.Context(), e.ID); got.State != coord.CompanyExportReady || got.Attempts != 2 {
+		t.Errorf("a claim unrenewed for a hold left %+v; want it built by the node ahead", got)
 	}
 }
 

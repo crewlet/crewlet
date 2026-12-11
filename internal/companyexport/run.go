@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/platformmail"
@@ -41,8 +43,9 @@ func (x *Exporter) Pass(ctx context.Context) {
 	if x.o.Sections != nil {
 		sections = x.o.Sections()
 	}
+	held := x.claims(all, now)
 	for _, e := range all {
-		held := e.Holder != "" && now.Before(e.HeldUntil)
+		held := held[e.ID]
 		switch {
 		case e.State == coord.CompanyExportBuilding && !held && now.After(e.RequestedAt.Add(BuildWithin)):
 			x.fail(ctx, e, FailureTimedOut)
@@ -61,6 +64,41 @@ func (x *Exporter) Pass(ctx context.Context) {
 			x.takeUp(ctx, e, sections)
 		}
 	}
+}
+
+// claims judges whether each record's claim holds ([Exporter.holds]), and
+// forgets the sightings of records gone.
+func (x *Exporter) claims(all []coord.CompanyExport, now time.Time) map[uuid.UUID]bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	held := make(map[uuid.UUID]bool, len(all))
+	for _, e := range all {
+		held[e.ID] = x.holds(e, now)
+	}
+	for id := range x.seen {
+		if _, listed := held[id]; !listed {
+			delete(x.seen, id)
+		}
+	}
+	return held
+}
+
+// holds reports whether e's claim stands, on this node's own clock: it
+// lapses once the record's version has stood unchanged for [ClaimHold] since
+// this node first read it. The holder writes it every renewEvery, so a node
+// whose clock runs ahead of the holder's never takes a live build, nor counts
+// its attempts; HeldUntil is the holder's clock and never judged here.
+func (x *Exporter) holds(e coord.CompanyExport, now time.Time) bool {
+	if e.Holder == "" {
+		delete(x.seen, e.ID)
+		return false
+	}
+	s, ok := x.seen[e.ID]
+	if !ok || s.version != e.Version {
+		x.seen[e.ID] = sighting{version: e.Version, since: now}
+		return true
+	}
+	return now.Sub(s.since) < ClaimHold
 }
 
 // takeUp claims a building export nobody holds and builds it, or fails it

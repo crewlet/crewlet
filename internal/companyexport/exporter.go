@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,8 +37,10 @@ const (
 	// that kills every node that builds it is not tried for ever.
 	MaxAttempts = 3
 	// pollEvery is how often a node looks for a build to take up and an
-	// export to forget, besides being woken by a start of its own.
-	pollEvery = 30 * time.Second
+	// export to forget, besides being woken by a start of its own: a
+	// quarter of ClaimHold, so a build whose node died is taken up within
+	// the hold and two looks, for one read of a few small records a node.
+	pollEvery = ClaimHold / 4
 )
 
 // The words a failed export says why with.
@@ -111,6 +114,17 @@ type Options struct {
 type Exporter struct {
 	o    Options
 	wake chan struct{}
+
+	mu sync.Mutex
+	// seen is each held record's version as this node first read it, and
+	// when by its own clock ([Exporter.holds]).
+	seen map[uuid.UUID]sighting
+}
+
+// sighting is a record's version and when this node first read it.
+type sighting struct {
+	version uint64
+	since   time.Time
 }
 
 // New builds an exporter.
@@ -122,7 +136,7 @@ func New(o Options) (*Exporter, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Exporter{o: o, wake: make(chan struct{}, 1)}, nil
+	return &Exporter{o: o, wake: make(chan struct{}, 1), seen: map[uuid.UUID]sighting{}}, nil
 }
 
 // Start asks for an export by by ([coord.CompanyExportByOperate] or a

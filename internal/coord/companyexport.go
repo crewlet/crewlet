@@ -81,9 +81,10 @@ type CompanyExport struct {
 	// Verifier is the lowercase hex SHA-256 a presented link is held to,
 	// so the secret itself is never compared from the record.
 	Verifier string `json:"verifier"`
-	// Holder is the node building it and HeldUntil when its claim lapses,
-	// both empty while no node holds it; Attempts counts the builds begun
-	// and not handed back.
+	// Holder is the node building it and HeldUntil when its claim lapses
+	// by the holder's clock, both empty while no node holds it (a peer
+	// judges the lapse on its own clock: internal/companyexport); Attempts
+	// counts the builds begun and not handed back.
 	Holder    string    `json:"holder,omitempty"`
 	HeldUntil time.Time `json:"held_until,omitzero"`
 	Attempts  int       `json:"attempts,omitempty"`
