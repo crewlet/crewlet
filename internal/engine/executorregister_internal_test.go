@@ -13,6 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -39,6 +41,25 @@ type fakeExecutor struct {
 	removedOps []string
 	removeErr  error
 	outcome    statelog.Outcome
+
+	aged        []executorkeep.BoxArchiveRow
+	agedBefore  time.Time
+	boxReleases []string
+}
+
+func (f *fakeExecutor) AgedBoxArchives(_ context.Context, before time.Time,
+	limit int) ([]executorkeep.BoxArchiveRow, error) {
+
+	f.reads++
+	f.agedBefore = before
+	return f.aged[:min(limit, len(f.aged))], nil
+}
+
+func (f *fakeExecutor) ReleaseBoxArchive(_ context.Context, _ executordomain.Call, handle, conversationKey,
+	turn string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
+
+	f.boxReleases = append(f.boxReleases, handle+"/"+turn+"/"+object.String()+"/"+conversationKey+"/"+string(reason))
+	return statelog.Result{Outcome: statelog.OutcomeApplied}, nil
 }
 
 func (f *fakeExecutor) Expired(_ context.Context, _ time.Time, limit int) ([]executordomain.Expiry, error) {
@@ -147,6 +168,47 @@ func TestTheExecutorSourceNeverEndsOrAgesOutALiveRun(t *testing.T) {
 	}
 	if got, _ := src.TrashedBefore(t.Context(), executorClock, 1); !slices.Equal(got, want[:1]) {
 		t.Errorf("a listing of one nominates %v, want the lost end alone", got)
+	}
+}
+
+// A SEALED BOX PAST THE AGE A BOX IS CONTINUED IN IS RELEASED BY THE REAPER:
+// nominated after the lost ends and before what is past the retention, read
+// at seven days before the source's clock (sandbox.KeptBoxMaxAge), and released
+// as aged naming its object, so a newer box of the turn is never taken off.
+// No next turn restores it: a restore refuses one that old.
+//
+// Mutation: drop the listing, judge it at the retention, or release it naming
+// no object, and this goes red.
+func TestAnAgedSealedBoxIsReleasedByTheReaper(t *testing.T) {
+	t.Parallel()
+	lost, sealed, idle := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	object := objstore.Key(uuid.Must(uuid.NewV7()))
+	fake := &fakeExecutor{
+		unended: []executordomain.Expiry{{Handle: "ana", Turn: lost, ConversationKey: "chat:a"}},
+		aged: []executorkeep.BoxArchiveRow{{Handle: "ana", Turn: sealed, ConversationKey: "owner/repo#7",
+			Object: objstore.Object{Key: object}}},
+		expired: []executordomain.Expiry{{Handle: "ana", Turn: idle, ConversationKey: "chat:b"}},
+	}
+	src := sourceOver(fake)
+	got, err := src.TrashedBefore(t.Context(), executorClock.Add(-30*24*time.Hour), 10)
+	if err != nil {
+		t.Fatalf("TrashedBefore: %v", err)
+	}
+	box := boxItem + "ana/" + sealed + "/" + object.String() + "/owner/repo#7"
+	want := []string{lostItem + "ana/" + lost + "/chat:a", box, "ana/" + idle + "/chat:b"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("the source nominates %v, want %v", got, want)
+	}
+	if !fake.agedBefore.Equal(executorClock.Add(-sandbox.KeptBoxMaxAge)) {
+		t.Errorf("a sealed box was judged on boxes first attached before %s, want seven days before %s",
+			fake.agedBefore, executorClock)
+	}
+	if err := src.PurgeTrashed(t.Context(), box, executorClock, "op-1"); err != nil {
+		t.Fatalf("PurgeTrashed: %v", err)
+	}
+	if want := []string{"ana/" + sealed + "/" + object.String() + "/owner/repo#7/aged"}; !slices.Equal(
+		fake.boxReleases, want) {
+		t.Errorf("the reaper released %v, want %v", fake.boxReleases, want)
 	}
 }
 

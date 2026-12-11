@@ -77,10 +77,11 @@ func (h headsSpy) ReadAfter(context.Context, string, string, int64) (bool, error
 	return h.later, nil
 }
 
-// keptMeterSpy records each next turn's box.
+// keptMeterSpy records each next turn's box, and each box sealed.
 type keptMeterSpy struct {
-	mu   sync.Mutex
-	next []string
+	mu     sync.Mutex
+	next   []string
+	sealed []string
 }
 
 func (m *keptMeterSpy) NextTurnBox(outcome executorkeep.BoxOutcome, reason executorkeep.BoxLoss) {
@@ -90,6 +91,21 @@ func (m *keptMeterSpy) NextTurnBox(outcome executorkeep.BoxOutcome, reason execu
 }
 
 func (m *keptMeterSpy) KeptBytes(int64) {}
+
+func (m *keptMeterSpy) BoxSealed(base executorkeep.BoxBase, _ int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sealed = append(m.sealed, string(base))
+}
+
+func (m *keptMeterSpy) BoxRestored(executorkeep.BoxBase, time.Duration) {}
+
+// sealedBases is the base of every box sealed so far.
+func (m *keptMeterSpy) sealedBases() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.sealed)
+}
 
 func (m *keptMeterSpy) said() []string {
 	m.mu.Lock()
@@ -210,9 +226,19 @@ func keepingNode(t *testing.T, budget int64) (*coordRig, *conversationLog, *keep
 	*keptMeterSpy, *Manager) {
 
 	t.Helper()
+	return keepingNodeOf(t, budget, func(p *keepingProvider) Provider { return p })
+}
+
+// keepingNodeOf is [keepingNode] whose cell is cell over its keeping provider.
+//
+//fixedwait:bubble
+func keepingNodeOf(t *testing.T, budget int64, cell func(*keepingProvider) Provider) (*coordRig, *conversationLog,
+	*keepingProvider, *keptStore, *keptMeterSpy, *Manager) {
+
+	t.Helper()
 	rig, logbook, _ := conversingRig(t)
 	provider := newKeepingProvider(rig.provider)
-	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
+	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: cell(provider)},
 		Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: budget})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)

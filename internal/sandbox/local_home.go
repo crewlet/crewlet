@@ -60,9 +60,15 @@ func (l *Local) CreateProvisioned(ctx context.Context, spec Spec, steps []SetupS
 	if l.opts.Placement != Container || len(steps) == 0 {
 		box, err = l.Create(ctx, spec)
 	} else {
-		box, err = l.create(ctx, spec, createOptions{fill: func(home string) error {
-			var ferr error
-			cached, ferr = l.provisionHome(ctx, spec, steps, home)
+		box, err = l.create(ctx, spec, createOptions{fill: func(layout boxLayout) error {
+			var (
+				key  homecache.Key
+				ferr error
+			)
+			cached, key, ferr = l.provisionHome(ctx, spec, steps, layout.home())
+			if ferr == nil && cached > 0 {
+				recordHome(layout, key)
+			}
 			return ferr
 		}})
 	}
@@ -76,10 +82,12 @@ func (l *Local) CreateProvisioned(ctx context.Context, spec Spec, steps []SetupS
 }
 
 // provisionHome fills home from the cache and says how many of steps it
-// holds. A build whose step fails is the setup's failure, as it would have
-// been in the box; any other failure of the cache leaves home as it was and
-// caches nothing, so the box runs every step.
-func (l *Local) provisionHome(ctx context.Context, spec Spec, steps []SetupStep, home string) (int, error) {
+// holds, and the key of the cached home it copied. A build whose step fails is
+// the setup's failure, as it would have been in the box; any other failure of
+// the cache leaves home as it was and caches nothing, so the box runs every
+// step.
+func (l *Local) provisionHome(ctx context.Context, spec Spec, steps []SetupStep, home string) (int,
+	homecache.Key, error) {
 	seat := spec.Env[identityFacts[0]]
 	cache, err := l.homeCache()
 	var image string
@@ -89,7 +97,7 @@ func (l *Local) provisionHome(ctx context.Context, spec Spec, steps []SetupStep,
 	if err != nil {
 		localLog.Warn("local_sandbox_home_uncached", "seat", seat, "error", err.Error(),
 			"detail", "this box runs every setup step itself")
-		return 0, nil
+		return 0, "", nil
 	}
 	env := buildEnv(spec.Env, steps)
 	in := homecache.Input{
@@ -118,16 +126,16 @@ func (l *Local) provisionHome(ctx context.Context, spec Spec, steps []SetupStep,
 			"error", err.Error(), "remedy", "a step that needs a credential the build is not "+
 				"handed fails there: mark it every_box, and it runs in each box with the launch's "+
 				"environment instead")
-		return 0, err
+		return 0, "", err
 	case err != nil:
 		localLog.Warn("local_sandbox_home_uncached", "seat", seat, "error", err.Error(),
 			"detail", "this box runs every setup step itself")
-		return 0, emptyHome(home)
+		return 0, "", emptyHome(home)
 	}
 	if res.Built {
 		localLog.Info("local_sandbox_home_cached", "seat", seat, "key", string(res.Key), "steps", res.Prefix)
 	}
-	return res.Prefix, nil
+	return res.Prefix, res.Key, nil
 }
 
 // sayCut logs and counts a build that cached less than it was given.
@@ -355,9 +363,12 @@ func emptyHome(home string) error {
 }
 
 // CollectHomes removes from this node's cache every home no seat of owners
-// holds, and what only those held ([homecache.Cache.Collect]). The engine
-// calls it as a revision goes live, with the seats it runs in this cell.
+// holds, and what only those held ([homecache.Cache.Collect]), and every
+// staging directory a restore that ended with its process left
+// ([Local.sweepStaging]). The engine calls it as a revision goes live, at boot
+// too, with the seats it runs in this cell.
 func (l *Local) CollectHomes(owners []string) {
+	l.sweepStaging()
 	if l.opts.Placement != Container {
 		return
 	}

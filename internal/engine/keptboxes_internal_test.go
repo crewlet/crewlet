@@ -1,12 +1,15 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
@@ -107,5 +110,72 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 	}
 	if err := kept.Forget(t.Context(), "box-2"); err != nil {
 		t.Fatalf("Forget of a record already gone: %v", err)
+	}
+}
+
+// boxesLeftOf answers the box a node keeps of one turn, kept, and the sealed
+// box the log names of it, sealed, counting the sealed reads.
+type boxesLeftOf struct {
+	kept       *sandbox.KeptBox
+	sealed     *executorkeep.BoxArchiveRow
+	sealedErr  error
+	sealedRead int
+}
+
+func (b *boxesLeftOf) KeptBoxOf(_ context.Context, turn string) (sandbox.KeptBox, bool, error) {
+	if b.kept == nil || b.kept.Turn != turn {
+		return sandbox.KeptBox{}, false, nil
+	}
+	return *b.kept, true, nil
+}
+
+func (b *boxesLeftOf) SealedBoxOf(_ context.Context, handle, turn string) (executorkeep.BoxArchiveRow, bool,
+	error) {
+
+	b.sealedRead++
+	if b.sealedErr != nil || b.sealed == nil || b.sealed.Handle != handle || b.sealed.Turn != turn {
+		return executorkeep.BoxArchiveRow{}, false, b.sealedErr
+	}
+	return *b.sealed, true, nil
+}
+
+// A NEXT TURN'S LEAD IS WRITTEN FOR THE BOX ITS LAST TURN LEFT, WHEREVER IT IS:
+// kept on this node and waiting, the in-place lead and no read of the log; kept
+// here but taken or gone, neither; kept nowhere here, the sealed box the log
+// names for the seat's turn, read once; and a read that fails, neither, so the
+// launch takes no box.
+//
+// Mutation: read the sealed box under another seat, beside a kept one, or keep
+// it on a failed read, and this goes red.
+func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
+	t.Parallel()
+	at := time.Now().UTC()
+	waiting, taken := keptRecord("box-1", "turn-1", at), keptRecord("box-1", "turn-1", at)
+	taken.TakenBy = "turn-0"
+	sealed := &executorkeep.BoxArchiveRow{Handle: "swe", Turn: "turn-1", LeftOut: []string{"repo/.env"}}
+	for name, tc := range map[string]struct {
+		left        boxesLeftOf
+		kept, seals bool
+		reads       int
+	}{
+		"kept here":          {left: boxesLeftOf{kept: &waiting, sealed: sealed}, kept: true},
+		"kept here, taken":   {left: boxesLeftOf{kept: &taken, sealed: sealed}},
+		"sealed":             {left: boxesLeftOf{sealed: sealed}, seals: true, reads: 1},
+		"kept nowhere":       {left: boxesLeftOf{}, reads: 1},
+		"a read that failed": {left: boxesLeftOf{sealed: sealed, sealedErr: errors.New("no quorum")}, reads: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			left := tc.left
+			basis := runner.SessionBasis{Base: &runner.BaseBasis{Turn: "turn-1"}}
+			got := keptBoxBasis(t.Context(), &left, "swe", basis)
+			if (got.Base.Box != nil) != tc.kept || (got.Base.Sealed != nil) != tc.seals || left.sealedRead != tc.reads {
+				t.Errorf("the basis holds a kept box %v and a sealed one %v after %d reads, want %v, %v, %d",
+					got.Base.Box != nil, got.Base.Sealed != nil, left.sealedRead, tc.kept, tc.seals, tc.reads)
+			}
+			if basis.Base.Box != nil || basis.Base.Sealed != nil {
+				t.Error("the caller's basis was written through")
+			}
+		})
 	}
 }
