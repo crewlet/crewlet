@@ -1,6 +1,9 @@
 package redact
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"io"
 	"math/rand/v2"
 	"slices"
@@ -177,4 +180,68 @@ func sharesMemory(a, b []byte) bool {
 	}
 	pa, pb := uintptr(unsafe.Pointer(unsafe.SliceData(a[:1]))), uintptr(unsafe.Pointer(unsafe.SliceData(b[:1])))
 	return pa < pb+uintptr(cap(b)) && pb < pa+uintptr(cap(a))
+}
+
+// A PANIC THROUGH A RESUMED STREAM GOES ON AND ITS SET COMES BACK: a writer
+// panicking as the stream writes or closes, with [Stream.Park] deferred
+// around both as a live read defers it, lets its own panic go on, never one
+// of reading the stages it interrupted; the set is back on the list, and the
+// stream answers an error from then on rather than run those stages again.
+//
+// Mutations, each red: keep the stages past another panic
+// ([Stream.contained]); park them inside close, before Close contains it.
+func TestAPanicThroughAResumedStreamGoesOnAndItsSetComesBack(t *testing.T) {
+	t.Parallel()
+	own := errors.New("the writer's own panic")
+	text := bytes.Repeat([]byte("the quick brown fox jumps over the lazy dog\n"), 2*wholeBytes/44)
+	sets := NewStageBuffers(1)
+	set, err := sets.Take(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewStream(panickingWriter{with: own})
+	s.Resume(set)
+	got := func() (p any) {
+		defer func() { p = recover() }()
+		defer s.Park()
+		_, _ = s.Write(text)
+		_ = s.Close()
+		return nil
+	}()
+	done, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, back := sets.Take(done)
+	_, _, after := s.Flush()
+	if e, ok := got.(error); !ok || !errors.Is(e, own) || back != nil || after == nil {
+		t.Errorf("a writer panicking with %v: the stream let %v (%T) go on, its set taken again: %v, "+
+			"a flush after it answered %v; want the writer's panic, the set back and an error", own, got,
+			got, back, after)
+	}
+}
+
+// A STAGE'S INPUT IS NEVER LENT A BUFFER PAST feedMost, as reserve never
+// makes one: a stream resumed with a stage whose bound a seam moved past it
+// answers [ErrStageBound] from then on, and its set holds nothing for it.
+//
+// Mutation: make the lent buffer whatever its size ([feed.lend]).
+func TestAStageIsNeverLentABufferPastFeedMost(t *testing.T) {
+	t.Parallel()
+	sets := NewStageBuffers(1)
+	set, err := sets.Take(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewStream(io.Discard)
+	if _, err := s.Write([]byte(strings.Repeat("a\n", wholeBytes/2+1))); err != nil || s.p == nil {
+		t.Fatalf("the premise: a write past the length redacted whole builds the stages (%v)", err)
+	}
+	f := s.p.feeds()[0]
+	f.bound, f.grow = feedMost+1, 0 // THE SEAM
+	s.Resume(set)
+	_, _, got := s.Flush()
+	if !errors.Is(got, ErrStageBound) || len(set.bufs) > 0 && cap(set.bufs[0]) > feedMost {
+		t.Errorf("a stage bound at %d bytes, resumed: the stream answered %v and its set holds %d bytes for "+
+			"it; want %v and nothing past %d", feedMost+1, got, cap(set.bufs[0]), ErrStageBound, feedMost)
+	}
+	s.Park()
 }

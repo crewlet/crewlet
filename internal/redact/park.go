@@ -133,6 +133,7 @@ func (s *Stream) Resume(set *StageSet) {
 	}
 	s.set = set
 	if s.p != nil {
+		defer func() { s.contained(recover()) }()
 		s.p.lend(set)
 	}
 }
@@ -191,7 +192,8 @@ func (p *pipeline) park(set *StageSet) {
 }
 
 // lend has the feed read from *slot, allocated where it is smaller than the
-// buffer the feed would grow into for what it holds ([feed.reserve]).
+// buffer the feed would grow into for what it holds, never past [feedMost]
+// ([feed.reserve]).
 func (f *feed) lend(slot *[]byte) {
 	held := f.end - f.base + f.staged
 	want := f.bound
@@ -199,6 +201,9 @@ func (f *feed) lend(slot *[]byte) {
 		want = f.grow
 	}
 	if cap(*slot) < want {
+		if want > feedMost {
+			panic(&pastBound{n: want - held, held: held, bound: feedMost})
+		}
 		*slot = make([]byte, want)
 	}
 	buf := (*slot)[:cap(*slot)]
