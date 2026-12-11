@@ -155,10 +155,13 @@ func TestNoWordsKeysOverlap(t *testing.T) {
 // what a word holds beside it ([sideNeeds]) is listed with the span its word
 // takes at least, argued at the type cited, and costs no more per byte, or is
 // one no word holds; an entry grown or a combination added fails here.
-// Drawn: places near, far and past each entry's reach, as no word holds near
-// seams with far, nor a second range with its seams both ways.
+// Drawn: places near, far and past each entry's reach, handed whole and
+// through each way a source hands a word open, as no word holds near seams
+// with far, nor a second range with its seams both ways, nor its whole with
+// another, and a keys' stage counts each at what its queues hold for it.
 //
-// Mutation: grow an entry a byte; let a word hold its seams near and far.
+// Mutation: grow an entry a byte; let a word hold its seams near and far;
+// count a word that takes its whole at what it held beside it as well.
 func TestEveryWordsEntriesFitItsSpan(t *testing.T) {
 	spans := map[uint8]struct {
 		bytes int
@@ -181,7 +184,7 @@ func TestEveryWordsEntriesFitItsSpan(t *testing.T) {
 	for side := range uint8(1 << sides) {
 		span, ok := spans[side]
 		switch {
-		case side&sideWhole != 0 && held(side):
+		case side == sideWhole:
 			span.bytes, span.at = 1<<15, "claimWhole"
 		case !ok:
 			continue
@@ -211,6 +214,62 @@ func TestEveryWordsEntriesFitItsSpan(t *testing.T) {
 		if side := sideNeeds(w); !held(side) || side&sideWhole != 0 && side != sideWhole {
 			t.Fatalf("a word at %v holds %05b beside it, a combination no span is argued for", w, side)
 		}
+	}
+
+	// A word handed open is ended once its value's end is read: a key whose
+	// whitespace runs on ([ruleStage.open]) and an AWS secret's key before its
+	// spaces ([ruleStage.openSeparator]) hand their key alone, so end holding
+	// nothing beside it or their whole; a value that runs on ([ruleStage.open])
+	// hands its seams but no second range, which [ruleStage.scan] reads to its
+	// end before opening a run, nor that range's seams, which a reading names
+	// only with it ([unionReading]), so ends with its seams near or far, or
+	// its whole alone ([sideAfter]).
+	keyAlone := []uint8{sideNone, sideWhole}
+	runOn := []uint8{sideNone, sideNear, sideFar, sideWhole}
+	k := &keyStage{hold: 1 << 40, floor: -1}
+	src := &claimSource{keys: k}
+	k.sources = []*claimSource{src}
+	l := &src.list
+	var handed [][12]int32
+	var may [][]uint8
+	at := func(key int) int { return int(place(int32(key))) }
+	for i := range 20000 {
+		key := 1<<22 + i*8
+		end := key + 4 + r.IntN(wordOpen+64)
+		if i%2 == 0 {
+			src.word([3]int{key, -1, -1})
+			src.endWord(end, end)
+			handed = append(handed, k.places([12]int{key, end, -1, end}))
+			may = append(may, keyAlone)
+		} else {
+			var seams [6]int
+			for j := range 3 {
+				if p := at(key); p != int(openAt) {
+					seams[j] = p
+				}
+			}
+			start := key + 4 + r.IntN(8)
+			if r.IntN(8) == 0 {
+				start = key + wordOpen + r.IntN(64)
+			}
+			src.valued([3]int{key, key + 4, -1}, start, seams, [2]int{}, nil)
+			src.endWord(-1, max(end, start))
+			handed = append(handed, k.places([12]int{key, key + 4, start, max(end, start), seams[0], seams[1], seams[2]}))
+			may = append(may, runOn)
+		}
+	}
+	took := 0
+	for s := range l.words.end {
+		side := l.words.at(s).side
+		if !slices.Contains(may[s], side) || l.word(s) != handed[s] {
+			t.Fatalf("word %d, handed open, holds %05b beside it, not one of %05b, and reads back %v, ended as %v", s, side, may[s], l.word(s), handed[s])
+		}
+		took += wordBytes + sideBytes(side)
+	}
+	queued := l.words.len()*wordBytes + l.near.len()*sizeOf[claimNear]() + l.far.len()*sizeOf[claimFar]() +
+		l.also.len()*sizeOf[claimAlso]() + l.alsoFar.len()*sizeOf[claimAlsoFar]() + l.whole.len()*sizeOf[claimWhole[int32]]()
+	if k.missed != nil || k.holding != took || queued != took {
+		t.Errorf("the words handed open take %d bytes as they hold, their queues %d, counted at %d (stopped with %v)", took, queued, k.holding, k.missed)
 	}
 }
 
@@ -288,6 +347,61 @@ func TestAFarSeamOutOfItsEntrysReachHoldsItsWordWhole(t *testing.T) {
 		l.addWord(w)
 		if got := l.words.at(0).side; got != c.side || l.word(0) != w {
 			t.Errorf("a word with a seam %d from its key holds %05b beside it, not %05b, and reads back %v, handed %v", c.d, got, c.side, l.word(0), w)
+		}
+	}
+}
+
+// A WORD THAT TAKES ITS WHOLE HOLDS NOTHING ELSE BESIDE IT: a value that runs
+// on, handed open with its seams near or far ([ruleStage.open]) after a
+// chunk's worth of words holding theirs near, and ended past its record's
+// reach, lets go of its seams' entry for its whole ([claimList.setWord]), the
+// first of a chunk among them, which goes with it; its keys' stage counts it
+// at its record and its whole alone, released exactly, and it reads back as
+// ended, as does a word handed after it.
+//
+// Mutation: keep what the word held beside its whole.
+func TestAWordThatTakesItsWholeHoldsNothingElseBesideIt(t *testing.T) {
+	const base = 1 << 20
+	for _, c := range []struct {
+		name  string
+		seams [6]int
+		queue func(l *claimList[int32]) (held, chunks int)
+	}{
+		{"near seams", [6]int{base + claimsChunk*16 + 5},
+			func(l *claimList[int32]) (int, int) { return l.near.len(), len(l.near.chunks) }},
+		{"far seams", [6]int{base + claimsChunk*16 - 40000, 0, base + claimsChunk*16 + 50000},
+			func(l *claimList[int32]) (int, int) { return l.far.len(), len(l.far.chunks) }},
+	} {
+		k := &keyStage{hold: 1 << 40, floor: -1}
+		src := &claimSource{keys: k}
+		k.sources = []*claimSource{src}
+		l := &src.list
+		for i := range claimsChunk {
+			key := base + i*16
+			src.valued([3]int{key, key + 4, key + 9}, key+4, [6]int{key + 5}, [2]int{}, nil)
+		}
+		held, chunks := c.queue(l)
+		before := k.holding
+		key := base + claimsChunk*16
+		src.valued([3]int{key, key + 4, -1}, key+4, c.seams, [2]int{}, nil)
+		if side := l.words.at(claimsChunk).side; side == sideNone || side&sideWhole != 0 {
+			t.Fatalf("%s: the word handed open holds %05b beside it, not its seams", c.name, side)
+		}
+		src.endWord(-1, key+70000)
+		after, afterChunks := c.queue(l)
+		side := l.words.at(claimsChunk).side
+		if side != sideWhole || after != held || afterChunks != chunks || k.holding-before != wordBytes+sideBytes(sideWhole) {
+			t.Errorf("%s: the word ended past its reach holds %05b beside it, its seams' queue %d entries in %d chunks (%d in %d before it), counted at %d bytes, not %d",
+				c.name, side, after, afterChunks, held, chunks, k.holding-before, wordBytes+sideBytes(sideWhole))
+		}
+		next := key + 70004
+		src.valued([3]int{next, next + 4, next + 9}, next+4, c.seams, [2]int{}, nil)
+		want := k.places([12]int{key, key + 4, key + 4, key + 70000, c.seams[0], c.seams[1], c.seams[2]})
+		if w := l.word(claimsChunk); w != want {
+			t.Errorf("%s: the word reads back %v, ended as %v", c.name, w, want)
+		}
+		if w, want := l.word(claimsChunk+1), k.places([12]int{next, next + 4, next + 4, next + 9, c.seams[0], c.seams[1], c.seams[2]}); w != want {
+			t.Errorf("%s: the word after it reads back %v, handed as %v", c.name, w, want)
 		}
 	}
 }

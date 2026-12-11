@@ -59,6 +59,19 @@ func (q *chunkedQueue[T, H]) add(v T) {
 	q.end++
 }
 
+// pop lets go of the last entry, held, and of its chunk where it was the
+// chunk's first.
+func (q *chunkedQueue[T, H]) pop() {
+	q.end--
+	if q.end%claimsChunk == 0 {
+		q.chunks[len(q.chunks)-1] = nil
+		q.chunks = q.chunks[:len(q.chunks)-1]
+		return
+	}
+	var zero T
+	*q.at(q.end) = zero
+}
+
 // len is how many entries the queue holds.
 func (q *chunkedQueue[T, H]) len() int { return q.end - q.gone }
 
@@ -105,9 +118,10 @@ const (
 // seams in a [claimNear], or a [claimFar] where one lies further; its second
 // range in a [claimAlso], or a [claimAlsoFar] where the range's seams lie
 // further; or every place, alone, in a [claimWhole]. A SET, since an entry
-// stays held once written ([claimList.encode]). Every combination is held to
-// [claimsPerByte] by its word's span (TestEveryWordsEntriesFitItsSpan); the
-// chunks' heads are counted apart ([claimsIndexBytes]).
+// stays held once written, until the word takes its whole ([sideAfter]).
+// Every combination is held to [claimsPerByte] by its word's span
+// (TestEveryWordsEntriesFitItsSpan); the chunks' heads are counted apart
+// ([claimsIndexBytes]).
 const (
 	sideNone uint8 = 0
 	sideNear uint8 = 1 << (iota - 1)
@@ -274,12 +288,56 @@ func (l *claimList[O]) addWord(w [12]O) {
 	l.grew(&l.wordReach, s, wordReach(w))
 }
 
-// setWord sets the word held last to w.
+// setWord sets the word held last to w. One that comes to need its whole lets
+// go of the entries it held beside it, the last of their queues: its whole
+// holds every place they held, so a whole word holds nothing else
+// ([sideAfter]).
 func (l *claimList[O]) setWord(w [12]O) {
 	s := l.words.end - 1
 	cw := l.words.at(s)
-	*cw = l.encode(w, s, cw.side)
+	was := cw.side
+	if rest := was &^ sideWhole; rest != sideNone && sideAfter(was, sideNeeds(w)) == sideWhole {
+		l.unside(s, rest)
+		was = sideNone
+	}
+	*cw = l.encode(w, s, was)
 	l.grew(&l.wordReach, s, wordReach(w))
+}
+
+// sideAfter is what a word that held was beside it holds once it needs need
+// ([sideNeeds]): its whole alone where it needs it, else both, as an entry
+// stays held once written.
+func sideAfter(was, need uint8) uint8 {
+	if need&sideWhole != 0 {
+		return sideWhole
+	}
+	return was | need
+}
+
+// unside lets go of the entries side names of the s-th word, the list's last,
+// each the last of its queue.
+func (l *claimList[O]) unside(s int, side uint8) {
+	i, h := s%claimsChunk, l.words.head(s)
+	for k := range sides {
+		if side&(1<<k) == 0 {
+			continue
+		}
+		if i < 32 {
+			h.lo[k] &^= 1 << i
+		} else {
+			h.hi[k] &^= 1 << (i - 32)
+		}
+		switch uint8(1) << k {
+		case sideNear:
+			l.near.pop()
+		case sideFar:
+			l.far.pop()
+		case sideAlso:
+			l.also.pop()
+		case sideAlsoFar:
+			l.alsoFar.pop()
+		}
+	}
 }
 
 // grew counts r, how far the s-th claim reaches, in its entry of reach, which
@@ -350,8 +408,7 @@ func sideNeeds[O offset](w [12]O) uint8 {
 }
 
 // encode is w, the s-th word, as the list holds it, the entries beside it it
-// needs and has not (was) added: a word that came to need its whole keeps
-// those it held, which its whole's stand for.
+// needs and has not (was) added.
 func (l *claimList[O]) encode(w [12]O, s int, was uint8) claimWord[O] {
 	need := sideNeeds(w)
 	cw := claimWord[O]{key: w[0], side: was | need}

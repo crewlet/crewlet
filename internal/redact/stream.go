@@ -1199,7 +1199,8 @@ func (c *claimSource) endToken(end int) {
 
 // endWord sets the ends of the word claimed last, claimed while open: its
 // separator's, where sep is not -1, and its value's. One that comes to lie
-// out of its key's reach takes its whole beside it ([claimWord]).
+// out of its key's reach takes its whole for what it held beside it, counted
+// at the difference ([sideAfter]).
 func (c *claimSource) endWord(sep, end int) {
 	k := c.keys
 	if k.missed != nil {
@@ -1212,7 +1213,7 @@ func (c *claimSource) endWord(sep, end int) {
 		w[1] = k.place(sep)
 	}
 	w[3] = k.place(end)
-	if was, now := l.words.at(s).side, l.words.at(s).side|sideNeeds(w); now != was && !k.admit(sideBytes(now)-sideBytes(was)) {
+	if was, now := l.words.at(s).side, sideAfter(l.words.at(s).side, sideNeeds(w)); now != was && !k.admit(sideBytes(now)-sideBytes(was)) {
 		return
 	}
 	l.setWord(w)
