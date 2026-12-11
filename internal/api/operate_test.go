@@ -239,6 +239,8 @@ var operatePaths = []struct{ method, path string }{
 	{http.MethodPost, "/operate/v1/stop-boxes"},
 	{http.MethodGet, "/operate/v1/limits"},
 	{http.MethodPut, "/operate/v1/limits"},
+	{http.MethodPost, "/operate/v1/exports"},
+	{http.MethodGet, "/operate/v1/exports"},
 }
 
 // AN ENGINE WHOSE TIER A SETS NO GRANT SERVES NO OPERATE ROUTE, whatever is

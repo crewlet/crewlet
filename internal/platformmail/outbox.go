@@ -117,6 +117,16 @@ func (o *Outbox) QueueInvitation(ctx context.Context, inv Invitation) error {
 	return o.Queue(ctx, m, inv.ExpiresAt)
 }
 
+// QueueExportReady queues a ready company export's mail, until its link expires.
+func (o *Outbox) QueueExportReady(ctx context.Context, e ExportReady) error {
+	m, err := e.Mail(o.now())
+	if err != nil {
+		o.notQueued(err)
+		return err
+	}
+	return o.Queue(ctx, m, e.ExpiresAt)
+}
+
 // Queue writes m to the fleet's queue, sealed, to be sent until deadline,
 // and wakes this node's loop for its first attempt. A mail already queued
 // under its key stays as it is, as the hook keeps the first of a key. It

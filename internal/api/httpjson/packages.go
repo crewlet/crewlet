@@ -29,7 +29,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"canon": true, "canvasformat": true, "catalogue": true, "caveat": true, "caveattest": true, "cdp": true, "chatlet": true, "check": true, "checkrun": true, "chromiumtest": true, "commentanchor": true, "edits": true,
 		"harness": true, "clientsource": true, "clocktest": true, "cloudflare": true, "commentgate": true,
 		"harnessprofile": true, "executor": true, "coalesce": true, "gitlet": true, "gitletcluster": true, "gitletfault": true, "codeindex": true, "codesearch": true, "gitlettest": true, "colleague": true, "collect": true,
-		"compact": true, "config": true, "configapi": true, "configplane": true, "crewlet": true,
+		"compact": true, "companyexport": true, "exportlink": true, "config": true, "configapi": true, "configplane": true, "crewlet": true,
 		"confluence": true, "control": true, "coord": true,
 		"coordtest": true, "costlimit": true, "credential": true, "cron": true,
 		"dashspec": true, "datadog": true, "datasetsapi": true, "decision": true, "decltype": true, "delegated": true,

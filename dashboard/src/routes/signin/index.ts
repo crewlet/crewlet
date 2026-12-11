@@ -8,4 +8,5 @@
 export { SignIn } from "./SignIn.tsx";
 export { Invite } from "./Invite.tsx";
 export { Reset } from "./Reset.tsx";
+export { ExportLink } from "./ExportLink.tsx";
 export { Enrol } from "./Enrol.tsx";

@@ -375,6 +375,7 @@ export type SignInScreen =
   | { screen: "login" }
   | { screen: "enrol" }
   | { screen: "invite"; link: string }
+  | { screen: "export"; link: string }
   | { screen: "reset"; link: string };
 
 /** The Advisor page's tabs: what is open now, the weekly reports, and what closed. */
@@ -624,6 +625,7 @@ function signIn(route: FramelessRoute, rest: string[]): Route {
         : make({ screen: "enrol" });
     case "invite":
     case "reset":
+    case "export":
       return make({ screen: route, link: rest.length === 1 ? (rest[0] ?? "") : "" });
   }
 }

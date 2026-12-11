@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -563,5 +564,80 @@ func TestTheMaximalFileFitsItsRecord(t *testing.T) {
 		t.Fatalf("the maximal file record is %d bytes, over a hundredth of the %d the "+
 			"commit ceiling allows — a file record carries names, never its content",
 			len(encoded), worklet.MaxCommitBytes)
+	}
+}
+
+// EVERY FILE OF EVERY PROJECT IS WALKED IN PROJECT THEN PATH ORDER, each
+// naming its object, a removed one left out, and a walk resumed from a
+// cursor takes up after it, across projects.
+func TestEveryFileIsWalkedAcrossProjects(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	if _, err := r.writer.WriteDocument(t.Context(), "op-ops", worklet.ProjectSubject("OPS"), "",
+		worklet.Project{V: 1, Key: "OPS", Name: "Operations", CreatedAt: wednesday, UpdatedAt: wednesday},
+		worklet.ChangeProjectCreated, nil); err != nil {
+		t.Fatalf("seed OPS: %v", err)
+	}
+	r.drain()
+	for _, p := range []string{"b.md", "a.md", "gone.md"} {
+		r.putFile("op-"+p, p, []byte(p))
+	}
+	ops := r.objectOf([]byte("plan"))
+	if _, err := r.writer.PutFile(t.Context(), "op-ops-plan", worklet.FilePut{Project: "OPS", Path: "plan.md",
+		Object: ops}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.writer.RemoveFile(t.Context(), "op-rm", "ENG", "gone.md", worklet.NoIfMatch); err != nil {
+		t.Fatal(err)
+	}
+	r.drain()
+
+	walk := func(after worklet.FileCursor) []string {
+		files, next, err := r.reader.EveryFile(t.Context(), after, stale)
+		if err != nil {
+			t.Fatalf("EveryFile: %v", err)
+		}
+		var out []string
+		for _, f := range files {
+			if _, named := f.Content(); !named {
+				t.Errorf("%s/%s names no object", f.Project, f.Path)
+			}
+			out = append(out, f.Project+"/"+f.Path)
+		}
+		if len(files) > 0 && next != (worklet.FileCursor{Project: files[len(files)-1].Project,
+			Path: files[len(files)-1].Path}) {
+			t.Errorf("the next cursor %+v is not the last file read", next)
+		}
+		return out
+	}
+	if got := strings.Join(walk(worklet.FileCursor{}), " "); got != "ENG/a.md ENG/b.md OPS/plan.md" {
+		t.Errorf("every file = %s", got)
+	}
+	if got := strings.Join(walk(worklet.FileCursor{Project: "ENG", Path: "b.md"}), " "); got != "OPS/plan.md" {
+		t.Errorf("after ENG/b.md = %s", got)
+	}
+	if got := walk(worklet.FileCursor{Project: "OPS", Path: "plan.md"}); len(got) != 0 {
+		t.Errorf("after the last file = %v", got)
+	}
+}
+
+// EVERY LIVE ITEM IS WALKED IN ID ORDER, an item in the trash left out, and
+// a walk resumed from an id takes up after it.
+func TestEveryLiveTaskIsWalked(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	a, b, gone := r.createTask("Alpha"), r.createTask("Beta"), r.createTask("Gone")
+	if _, err := r.writer.RemoveTask(t.Context(), "op-rm-gone", gone.ID, "ENG", false, nil); err != nil {
+		t.Fatalf("RemoveTask: %v", err)
+	}
+	r.drain()
+	ids, _, err := r.reader.EveryTaskID(t.Context(), "", stale)
+	want := []string{a.ID, b.ID}
+	slices.Sort(want)
+	if err != nil || !slices.Equal(ids, want) {
+		t.Fatalf("every live task = %v, %v; want %v", ids, err, want)
+	}
+	if after, _, err := r.reader.EveryTaskID(t.Context(), want[0], stale); err != nil || !slices.Equal(after, want[1:]) {
+		t.Errorf("after %s = %v, %v", want[0], after, err)
 	}
 }

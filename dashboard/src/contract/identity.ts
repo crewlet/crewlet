@@ -273,6 +273,14 @@ export const INVITE_SECRET_HEADER = "X-Crewlet-Invite-Secret";
 export const RESET_SECRET_HEADER = "X-Crewlet-Reset-Secret";
 
 /**
+ * The header a company export link's secret travels in to its status read,
+ * for `INVITE_SECRET_HEADER`'s reason: `exportlink.SecretHeader`, held by
+ * `internal/api.TestTheDashboardSendsAnExportLinksSecretInTheHeaderItsReadReads`.
+ * The archive's own fetch is a form POST carrying it as the field `secret`.
+ */
+export const EXPORT_SECRET_HEADER = "X-Crewlet-Export-Secret";
+
+/**
  * The header every request a tab makes FOR ITS READER carries that reader in —
  * the principal id the tab recorded (`lib/reader.ts`) — beside the session
  * cookie: `httpjson.ReaderHeader`, held by

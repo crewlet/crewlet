@@ -191,7 +191,7 @@ func TestAPermittedOriginMaySendWhatTheRoutesReadAndNothingBeyondIt(t *testing.T
 	}
 	want := []string{"Authorization", "Content-Type", opkey.Header,
 		"If-Match", "If-None-Match", "X-Summary", httpjson.RequestIDHeader,
-		"X-Crewlet-Invite-Secret", "X-Crewlet-Reset-Secret"}
+		"X-Crewlet-Invite-Secret", "X-Crewlet-Reset-Secret", "X-Crewlet-Export-Secret"}
 	if got := allowed("authorization, content-type, idempotency-key"); !slices.Equal(got, want) {
 		t.Errorf("a permitted origin may send %v, want %v", got, want)
 	}

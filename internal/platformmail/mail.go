@@ -8,6 +8,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,11 +22,17 @@ const Version = 1
 // Template is a mail the hook renders, by the name the wire contract gives it.
 type Template string
 
-// TemplateInvitation is an invitation's link, sent to the person invited.
-const TemplateInvitation Template = "invitation"
+// The templates.
+const (
+	// TemplateInvitation is an invitation's link, sent to the person invited.
+	TemplateInvitation Template = "invitation"
+	// TemplateExportReady is a company export's link, sent to the person who
+	// asked for it once its archive is ready.
+	TemplateExportReady Template = "export_ready"
+)
 
 // Valid reports whether the hook takes t.
-func (t Template) Valid() bool { return t == TemplateInvitation }
+func (t Template) Valid() bool { _, ok := templates[t]; return ok }
 
 // The invitation template's fields.
 const (
@@ -35,6 +42,10 @@ const (
 	FieldExpiresAt   = "expires_at"
 	FieldRole        = "role"
 )
+
+// FieldSizeBytes is the export_ready template's own field, beside
+// company_name, link and expires_at.
+const FieldSizeBytes = "size_bytes"
 
 // Role is what an invitation makes the person invited, as its mail says it.
 type Role string
@@ -117,6 +128,40 @@ func (i Invitation) Mail(now time.Time) (Mail, error) {
 	return m, nil
 }
 
+// ExportReady is a ready company export's mail as the engine knows it.
+type ExportReady struct {
+	// ID is the export's id: its mail's idempotency key is derived from it.
+	ID string
+	// To is the address of the person who asked for it.
+	To string
+	// CompanyName is the company's display name, plain text.
+	CompanyName string
+	// Link is the export's link, built on api.external_url.
+	Link string
+	// ExpiresAt is when the link stops working.
+	ExpiresAt time.Time
+	// SizeBytes is the archive's size.
+	SizeBytes int64
+}
+
+// ExportReadyKey is the idempotency key of export id's mail.
+func ExportReadyKey(id string) string { return "exp-" + id }
+
+// Mail builds the export's mail, refusing (ErrRefused) what the hook would.
+func (e ExportReady) Mail(now time.Time) (Mail, error) {
+	m := Mail{IdempotencyKey: ExportReadyKey(e.ID), Template: TemplateExportReady, To: e.To,
+		Fields: map[string]string{
+			FieldCompanyName: strings.TrimSpace(e.CompanyName),
+			FieldLink:        e.Link,
+			FieldExpiresAt:   e.ExpiresAt.UTC().Truncate(time.Second).Format(time.RFC3339),
+			FieldSizeBytes:   strconv.FormatInt(e.SizeBytes, 10),
+		}}
+	if err := m.Check(now); err != nil {
+		return Mail{}, err
+	}
+	return m, nil
+}
+
 // field is one field a template declares, and its rule.
 type field struct {
 	name     string
@@ -133,6 +178,12 @@ var templates = map[Template][]field{
 		{name: FieldExpiresAt, check: expiry},
 		{name: FieldRole, required: true, check: role},
 	},
+	TemplateExportReady: {
+		{name: FieldCompanyName, required: true, check: plainText},
+		{name: FieldLink, required: true, check: httpsLink},
+		{name: FieldExpiresAt, required: true, check: expiry},
+		{name: FieldSizeBytes, required: true, check: byteCount},
+	},
 }
 
 // Check refuses (ErrRefused) a mail the hook would: a key, address or
@@ -143,7 +194,7 @@ func (m Mail) Check(now time.Time) error {
 		return fmt.Errorf("%w: the idempotency key %q is not 1 to 128 characters of A-Z a-z 0-9 . _ : -",
 			ErrRefused, m.IdempotencyKey)
 	}
-	if err := checkAddress(m.To); err != nil {
+	if err := CheckAddress(m.To); err != nil {
 		return err
 	}
 	fields, ok := templates[m.Template]
@@ -179,10 +230,10 @@ func declares(fields []field, name string) bool {
 	return false
 }
 
-// checkAddress takes one bare address in printable ASCII, as the hook does:
-// net/mail alone passes characters that change how an address is shown
-// (U+0085, U+2028, U+202E).
-func checkAddress(to string) error {
+// CheckAddress refuses (ErrRefused) an address the hook would: one bare
+// address in printable ASCII, as the hook takes it; net/mail alone passes
+// characters that change how an address is shown (U+0085, U+2028, U+202E).
+func CheckAddress(to string) error {
 	if to == "" || len(to) > maxAddressBytes {
 		return fmt.Errorf("%w: the address must be one address of at most %d bytes", ErrRefused, maxAddressBytes)
 	}
@@ -284,6 +335,15 @@ func expiry(v string, now time.Time) error {
 	}
 	if !t.After(now) || t.Sub(now) > MaxExpiryAhead {
 		return fmt.Errorf("must be in the future and at most %s ahead", MaxExpiryAhead)
+	}
+	return nil
+}
+
+// byteCount is a size in bytes: decimal digits, no sign or leading zero.
+func byteCount(v string, _ time.Time) error {
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 0 || strconv.FormatInt(n, 10) != v {
+		return errors.New("must be a whole number of bytes in decimal")
 	}
 	return nil
 }

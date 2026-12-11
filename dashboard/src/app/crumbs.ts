@@ -204,6 +204,7 @@ const SIGN_IN_TITLES: Record<SignInScreen["screen"], string> = {
   enrol: "Two-step verification",
   invite: "Invitation",
   reset: "Password reset",
+  export: "Company export",
 };
 
 /**

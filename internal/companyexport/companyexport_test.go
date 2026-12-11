@@ -1,0 +1,372 @@
+package companyexport
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/objstore/memobj"
+	"github.com/crewlet/crewlet/internal/platformmail"
+	"github.com/crewlet/crewlet/internal/secrets"
+)
+
+// realSecret stands in for a credential a company document holds.
+const realSecret = "sk-ant-api03-not-a-real-key-but-a-secret-one"
+
+const companyDoc = `
+name: Acme
+mission: Build things.
+roles:
+  - name: Release Manager
+    handle: release
+    goal: Ship each release on time.
+    backstory: Has shipped many releases.
+    responsibilities: [Cut releases, Write notes]
+    mcp_env:
+      github:
+        GITHUB_TOKEN: "` + realSecret + `"
+  - name: Grace Hopper
+    handle: founder
+    kind: human
+`
+
+type clock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.at }
+func (c *clock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at = c.at.Add(d)
+}
+
+// mailer records the export mails it was handed.
+type mailer struct {
+	mu   sync.Mutex
+	sent []platformmail.ExportReady
+}
+
+func (m *mailer) QueueExportReady(_ context.Context, e platformmail.ExportReady) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sent = append(m.sent, e)
+	return nil
+}
+
+// rig is one company's fleet: its records, store and keyring, which every
+// node built on it shares.
+type rig struct {
+	t      *testing.T
+	fleet  *memory.Fleet
+	store  *objstore.Store
+	cipher secrets.Cipher
+	clock  *clock
+	mail   *mailer
+	doc    *config.Company
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	clk := &clock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+	store, err := objstore.NewStoreAt(memobj.NewAt(clk.now), clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1",
+		Keys: map[string][]byte{"k1": bytes.Repeat([]byte{1}, 32)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := config.ParseCompanyDocument([]byte(companyDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &rig{t: t, fleet: memory.NewFleet(), store: store, cipher: cipher, clock: clk, mail: &mailer{}, doc: doc}
+}
+
+// node is one node of the rig's company, named node, building archives.
+func (r *rig) node(node, company string) *Exporter {
+	r.t.Helper()
+	x, err := New(Options{Exports: r.fleet, Objects: r.store, Cipher: r.cipher,
+		Company: func() string { return company }, ExternalURL: "https://acme.example.com", Mail: r.mail,
+		Node: node, EngineVersion: "test", Now: r.clock.now,
+		Sections: func() []Section {
+			return []Section{DocumentSection(r.doc, r.clock.now()), AgentsSection(r.doc, r.clock.now())}
+		}})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return x
+}
+
+// secretOf is the link secret the mail carried for export id.
+func (r *rig) secretOf(id uuid.UUID) string {
+	r.t.Helper()
+	r.mail.mu.Lock()
+	defer r.mail.mu.Unlock()
+	for _, m := range r.mail.sent {
+		if m.ID == id.String() {
+			_, secret, _ := strings.Cut(strings.TrimPrefix(m.Link, "https://acme.example.com"+LinkRoute), ".")
+			return secret
+		}
+	}
+	r.t.Fatalf("no mail was queued for %s", id)
+	return ""
+}
+
+// unzip reads an archive's files by name.
+func unzip(t *testing.T, raw []byte) (map[string]string, []string) {
+	t.Helper()
+	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("the archive is no zip: %v", err)
+	}
+	files := map[string]string{}
+	var order []string
+	for _, f := range z.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		files[f.Name] = string(b)
+		order = append(order, f.Name)
+	}
+	return files, order
+}
+
+// fetch builds the export a start made and reads its archive by its link.
+func (r *rig) fetch(x *Exporter, e coord.CompanyExport) map[string]string {
+	r.t.Helper()
+	x.Pass(r.t.Context())
+	d, err := x.Open(r.t.Context(), e.ID, r.secretOf(e.ID))
+	if err != nil {
+		r.t.Fatalf("open the archive: %v", err)
+	}
+	raw, err := io.ReadAll(d.Body)
+	_ = d.Body.Close()
+	if err != nil || int64(len(raw)) != d.Size {
+		r.t.Fatalf("read the archive: %d of %d bytes, %v", len(raw), d.Size, err)
+	}
+	files, order := unzip(r.t, raw)
+	if order[len(order)-1] != ManifestPath {
+		r.t.Errorf("the archive ends with %s; the manifest is written last", order[len(order)-1])
+	}
+	return files
+}
+
+// NO SECRET IS IN AN ARCHIVE: the document's credentials are masked in the
+// company's document and in each agent's block, and the manifest says what
+// is left out.
+//
+// Mutation: export the document unredacted, and this fails.
+func TestNoSecretIsInAnArchive(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	e, err := x.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := r.fetch(x, e)
+	for name, body := range files {
+		if strings.Contains(body, realSecret) {
+			t.Errorf("%s holds the credential", name)
+		}
+	}
+	for _, want := range []string{"company/company.yaml", "agents/release/agent.yaml", "agents/release/instructions.md"} {
+		if _, ok := files[want]; !ok {
+			t.Errorf("the archive holds no %s (it holds %v)", want, keys(files))
+		}
+	}
+	if _, ok := files["agents/founder/agent.yaml"]; ok {
+		t.Error("a person's seat was exported as an agent")
+	}
+	if !strings.Contains(files["agents/release/instructions.md"], "Ship each release on time.") {
+		t.Errorf("the instructions miss the goal: %q", files["agents/release/instructions.md"])
+	}
+	var m Manifest
+	if err := json.Unmarshal([]byte(files[ManifestPath]), &m); err != nil || m.Format != FormatVersion ||
+		m.Company != "Acme" || len(m.Sections) != 2 || len(m.LeftOut) == 0 {
+		t.Errorf("the manifest = %+v, %v", m, err)
+	}
+}
+
+func keys(m map[string]string) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+// ONE EXPORT AT A TIME: a start while one builds is refused, naming it, and
+// a start once it ended is taken.
+func TestOneExportBuildsAtATime(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	a, b := r.node("node-a", "Acme"), r.node("node-b", "Acme")
+	first, err := a.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, err := b.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com"); !errors.Is(err, ErrRunning) ||
+		held.ID != first.ID {
+		t.Fatalf("a second start while one builds = %v, %v; want ErrRunning naming the first", held.ID, err)
+	}
+	a.Pass(t.Context())
+	if _, err := b.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com"); err != nil {
+		t.Errorf("a start after the first ended = %v", err)
+	}
+}
+
+// AN EXPIRED LINK REFUSES, and the record is forgotten once the longest read
+// of a part has passed too, so the collector takes its parts.
+func TestAnExpiredLinkRefuses(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	e, err := x.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.fetch(x, e)
+	secret := r.secretOf(e.ID)
+	r.clock.advance(Lifetime)
+	if _, err := x.Open(t.Context(), e.ID, secret); !errors.Is(err, ErrExpired) {
+		t.Fatalf("an expired link opens: %v", err)
+	}
+	r.clock.advance(objstore.ReadBudget(PartBytes) + time.Second)
+	x.Pass(t.Context())
+	if all, _ := r.fleet.ListCompanyExports(t.Context()); len(all) != 0 {
+		t.Errorf("an expired export is still kept: %+v", all)
+	}
+}
+
+// A LINK FOR ANOTHER COMPANY REFUSES, as does a wrong secret: each is an
+// absent export, so a guess learns nothing.
+func TestALinkForAnotherCompanyRefuses(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	acme := r.node("node-a", "Acme")
+	e, err := acme.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.fetch(acme, e)
+	secret := r.secretOf(e.ID)
+	other := r.node("node-a", "Globex")
+	if _, err := other.Open(t.Context(), e.ID, secret); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another company's link opened here: %v", err)
+	}
+	if _, err := acme.Open(t.Context(), e.ID, secret+"x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a wrong secret opened the archive: %v", err)
+	}
+}
+
+// A BUILD A NODE LEFT IS TAKEN UP by another once its claim lapses, and an
+// export every build of which stopped fails visibly instead of building for
+// ever.
+func TestABuildANodeLeftIsTakenUpOrFailsVisibly(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	a, b := r.node("node-a", "Acme"), r.node("node-b", "Acme")
+	e, err := a.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// NODE A CLAIMED IT AND STOPPED: its claim stands until it lapses.
+	claim := e
+	claim.Holder, claim.HeldUntil, claim.Attempts = "node-a", r.clock.now().Add(ClaimHold), 1
+	if _, won, err := r.fleet.UpdateCompanyExport(t.Context(), claim); err != nil || !won {
+		t.Fatalf("node a's claim: %v %v", won, err)
+	}
+	b.Pass(t.Context())
+	if got, _ := b.Find(t.Context(), e.ID); got.State != coord.CompanyExportBuilding || got.Holder != "node-a" {
+		t.Fatalf("a peer took a build whose claim holds: %+v", got)
+	}
+	r.clock.advance(ClaimHold + time.Second)
+	b.Pass(t.Context())
+	if got, _ := b.Find(t.Context(), e.ID); got.State != coord.CompanyExportReady || got.Attempts != 2 {
+		t.Fatalf("after the claim lapsed the export is %+v; want it built by the peer", got)
+	}
+
+	second, err := a.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spent := second
+	spent.Holder, spent.HeldUntil, spent.Attempts = "node-a", r.clock.now(), MaxAttempts
+	if _, won, err := r.fleet.UpdateCompanyExport(t.Context(), spent); err != nil || !won {
+		t.Fatalf("the spent claim: %v %v", won, err)
+	}
+	r.clock.advance(time.Second)
+	b.Pass(t.Context())
+	got, _ := b.Find(t.Context(), second.ID)
+	if got.State != coord.CompanyExportFailed || got.Failure != FailureNodeLost {
+		t.Errorf("an export every build of which stopped is %+v; want failed, node_lost", got)
+	}
+}
+
+// PAST THE KEPT EXPORTS THE OLDEST ENDED ONE IS FORGOTTEN, so the company
+// keeps a bounded number.
+func TestTheCompanyKeepsABoundedNumberOfExports(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	var first coord.CompanyExport
+	for i := range Kept + 1 {
+		e, err := x.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = e
+		}
+		x.Pass(t.Context())
+	}
+	all, _ := r.fleet.ListCompanyExports(t.Context())
+	if len(all) != Kept || all[0].ID == first.ID {
+		t.Errorf("the company keeps %d exports, the oldest %v; want %d without the first", len(all), all[0].ID, Kept)
+	}
+}
+
+// AN ARCHIVE IS CUT INTO PARTS AND READ BACK WHOLE, and one past its parts
+// is refused as too large rather than stored short.
+func TestAnArchiveIsCutIntoPartsAndReadBackWhole(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	content := bytes.Repeat([]byte("0123456789"), 25)
+	var parts []objstore.Object
+	err := putParts(t.Context(), r.store, bytes.NewReader(content), 100, 3, func(o objstore.Object) error {
+		parts = append(parts, o)
+		return nil
+	})
+	if err != nil || len(parts) != 3 || parts[2].Size != 50 {
+		t.Fatalf("putParts = %d parts, %v; want 100, 100 and 50 bytes", len(parts), err)
+	}
+	back, err := io.ReadAll(concat(t.Context(), r.store, parts))
+	if err != nil || !bytes.Equal(back, content) {
+		t.Errorf("the parts read back %d bytes, %v; want the archive whole", len(back), err)
+	}
+	err = putParts(t.Context(), r.store, bytes.NewReader(content), 100, 2, func(objstore.Object) error { return nil })
+	if !errors.Is(err, ErrTooLarge) {
+		t.Errorf("an archive past its parts = %v; want ErrTooLarge", err)
+	}
+}
