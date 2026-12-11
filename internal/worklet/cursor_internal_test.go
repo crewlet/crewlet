@@ -10,7 +10,7 @@ import (
 // EVERY CURSOR A LISTING CANNOT RESUME IS AN ErrBadCursor, and so an
 // ErrBadQuery, answered as a refusal of the request (a 400 `bad_params`),
 // never a 500: across all three readers, [cursorArms], [pageListed] and
-// [parseCommentCursor].
+// [parsePageCursor].
 //
 // Mutation: build any one of the refusals with a plain fmt.Errorf and its case
 // goes red.
@@ -54,16 +54,16 @@ func TestEveryCursorRefusalIsABadCursor(t *testing.T) {
 			_, _, err := pageListed(nil, mintCursor([]any{1, 2}, listCursorOrder), 5)
 			return err
 		},
-		"a comment cursor that is a word": func() error {
-			_, err := parseCommentCursor("abc")
+		"a page cursor that is a word": func() error {
+			_, err := parsePageCursor("abc")
 			return err
 		},
-		"a comment cursor with no id": func() error {
-			_, err := parseCommentCursor("1700000000:")
+		"a page cursor with no id": func() error {
+			_, err := parsePageCursor("1700000000:")
 			return err
 		},
-		"a comment cursor with no instant": func() error {
-			_, err := parseCommentCursor("x:cm-1")
+		"a page cursor with no instant": func() error {
+			_, err := parsePageCursor("x:cm-1")
 			return err
 		},
 	}
@@ -77,8 +77,8 @@ func TestEveryCursorRefusalIsABadCursor(t *testing.T) {
 	}
 
 	// AND THE CURSORS THE READERS MINT ARE RESUMED.
-	if _, err := parseCommentCursor(formatCommentCursor(1700000000, "cm-1")); err != nil {
-		t.Errorf("a minted comment cursor was refused: %v", err)
+	if _, err := parsePageCursor(formatPageCursor(1700000000, "cm-1")); err != nil {
+		t.Errorf("a minted page cursor was refused: %v", err)
 	}
 	if _, _, err := pageListed(nil, mintCursor([]any{3}, listCursorOrder), 5); err != nil {
 		t.Errorf("a minted priority list cursor was refused: %v", err)

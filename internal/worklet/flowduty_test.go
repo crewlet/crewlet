@@ -2,7 +2,9 @@ package worklet_test
 
 import (
 	"database/sql"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -401,5 +403,60 @@ func TestAFlowNoticeIsMootOnlyWhereTheReadCanTell(t *testing.T) {
 			t.Errorf("a notice of %s on an item read %s (live %v): moot %v, want %v",
 				c.told, state, c.live, got, c.moot)
 		}
+	}
+}
+
+// AN ITEM'S WHOLE FLOW IS READ A PAGE AT A TIME, newest first, every record
+// once: the detail's flow history is its newest rows only, and a reader of all
+// of it (an export) must lose none past the first page.
+//
+// Mutations, each red: drop the extra row and the walk ends after one page;
+// cut the cursor at the refused row rather than the last kept and one is lost.
+func TestAnItemsWholeFlowIsReadAPageAtATime(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	fileInProgress(t, r, "t-1", "ada", nil)
+	writer, err := worklet.NewWriter(worklet.WriterDeps{
+		Publisher: r.publisher, DB: r.db.Reader(), NodeID: r.nodeID, Claims: r.claims,
+		Actor: r.nodeID, ActorKind: worklet.AuthorSystem, Now: func() time.Time { return r.at },
+	})
+	if err != nil {
+		t.Fatalf("system writer: %v", err)
+	}
+	start := time.Date(2031, 5, 6, 9, 0, 0, 0, time.UTC)
+	var want []string
+	for i := range worklet.FlowPage + 1 {
+		since := start.Add(time.Duration(i) * time.Minute)
+		change := worklet.FlowRecord{Task: "t-1", State: worklet.FlowStuck, Since: &since, Seat: "ada",
+			ID: worklet.FlowChangeID("t-1", worklet.FlowStuck, "", &since, "")}
+		if _, err := writer.RecordFlow(t.Context(), fmt.Sprintf("op-flow-%d", i), change); err != nil {
+			t.Fatalf("record %d: %v", i, err)
+		}
+		want = append([]string{change.ID}, want...)
+	}
+	r.drain()
+
+	var got []string
+	cursor, pages := "", 0
+	for {
+		page, next, err := r.reader.FlowHistory(t.Context(), "t-1", cursor, stale)
+		if err != nil {
+			t.Fatalf("flow page %d: %v", pages, err)
+		}
+		pages++
+		for _, e := range page {
+			got = append(got, e.ID)
+		}
+		if cursor = next; cursor == "" || pages > len(want) {
+			break
+		}
+	}
+	if !slices.Equal(got, want) || pages != 2 {
+		t.Errorf("paging the item's flow read %d records in %d pages, want its %d newest first in 2",
+			len(got), pages, len(want))
+	}
+	if _, _, err := r.reader.FlowHistory(t.Context(), "t-1", "", statelog.Freshness{}); err == nil ||
+		!strings.Contains(err.Error(), "names no level") {
+		t.Errorf("a flow read naming no level answered %v", err)
 	}
 }

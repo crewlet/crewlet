@@ -423,7 +423,7 @@ func (r *Reader) Task(ctx context.Context, idOrKey string, want DetailWants,
 	}
 	// THE CURSOR BEFORE THE READ, for the reason [feedPositions] gives: one
 	// refused inside the transaction fails as the read does.
-	after, refused := parseCommentCursor(want.CommentCursor)
+	after, refused := parsePageCursor(want.CommentCursor)
 	if refused != nil {
 		return TaskDetail{}, refused
 	}
@@ -782,7 +782,7 @@ const CommentPageBytes = 16 << 10
 // still resolve; a renderer reads its `removed` flag. A [CommentThread] root
 // narrows the page to that conversation.
 func readComments(ctx context.Context, tx *sql.Tx, taskID string, thread CommentThread,
-	after commentCursor, limit int) ([]Comment, string, error) {
+	after pageCursor, limit int) ([]Comment, string, error) {
 	return readCommentPage(ctx, tx, taskID, thread, after, limit, CommentPageBytes)
 }
 
@@ -790,7 +790,7 @@ func readComments(ctx context.Context, tx *sql.Tx, taskID string, thread Comment
 // bound is exercised directly. The budget ends a page early, never cuts a
 // comment, and the cursor names the last comment RETURNED, as with the count.
 func readCommentPage(ctx context.Context, tx *sql.Tx, taskID string, thread CommentThread,
-	after commentCursor, limit, maxBytes int) ([]Comment, string, error) {
+	after pageCursor, limit, maxBytes int) ([]Comment, string, error) {
 
 	// One more than the page: how the cursor knows a next page exists
 	// without a count over a growing table.
@@ -828,7 +828,7 @@ func readCommentPage(ctx context.Context, tx *sql.Tx, taskID string, thread Comm
 			// the last row RETURNED, since the query reads strictly
 			// below it and naming this row would lose it at every
 			// page boundary.
-			next = formatCommentCursor(lastAt, lastID)
+			next = formatPageCursor(lastAt, lastID)
 			break
 		}
 		var comment Comment
@@ -840,7 +840,7 @@ func readCommentPage(ctx context.Context, tx *sql.Tx, taskID string, thread Comm
 		// rather than at a caller that could forget. The first is always
 		// taken, so a page is never empty while the thread is not.
 		if !held.Take(len(comment.Body)) {
-			next = formatCommentCursor(lastAt, lastID)
+			next = formatPageCursor(lastAt, lastID)
 			break
 		}
 		out = append(out, comment)
@@ -878,34 +878,34 @@ func readComment(ctx context.Context, tx *sql.Tx, taskID, commentID string) ([]C
 	return []Comment{comment}, nil
 }
 
-// The comment cursor is the pair the page is ordered by, because an instant
-// alone is not unique: two comments share a created_at routinely, and a cursor
-// that compared one would skip whichever the page boundary fell between.
-func formatCommentCursor(at int64, id string) string {
+// A page cursor is the pair a thread or flow page is ordered by, because the
+// first alone is not unique: two comments share a created_at routinely, and a
+// cursor that compared one would skip whichever the page boundary fell between.
+func formatPageCursor(at int64, id string) string {
 	return strconv.FormatInt(at, 10) + ":" + id
 }
 
-// commentCursor is a thread page's place: the instant and the id of the last
-// comment it returned. Its zero value is the newest page's, which has none.
-type commentCursor struct {
+// pageCursor is a thread or flow page's place: the ordering value and the id
+// of the last row it returned. Its zero value is the newest page's.
+type pageCursor struct {
 	at int64
 	id string
 }
 
-// parseCommentCursor reads [formatCommentCursor] back, and refuses anything
-// else: read leniently, a cursor that was not one bounded the page below the
-// zero instant and answered an empty thread as its last page.
-func parseCommentCursor(raw string) (commentCursor, error) {
+// parsePageCursor reads [formatPageCursor] back, and refuses anything else:
+// read leniently, a cursor that was not one bounded the page below the zero
+// instant and answered an empty thread as its last page.
+func parsePageCursor(raw string) (pageCursor, error) {
 	if raw == "" {
-		return commentCursor{}, nil
+		return pageCursor{}, nil
 	}
 	at, id, ok := strings.Cut(raw, ":")
 	n, err := strconv.ParseInt(at, 10, 64)
 	if !ok || err != nil || id == "" {
-		return commentCursor{}, fmt.Errorf("%w: %q is not a comment cursor; pass "+
+		return pageCursor{}, fmt.Errorf("%w: %q is not a cursor this read wrote; pass "+
 			"a page's own cursor back unchanged", ErrBadCursor, raw)
 	}
-	return commentCursor{at: n, id: id}, nil
+	return pageCursor{at: n, id: id}, nil
 }
 
 // taskHistoryStatement is [readHistory]'s one statement, named so the plan
@@ -988,6 +988,11 @@ func readFlowHistory(ctx context.Context, tx *sql.Tx, taskID string, limit int) 
 	if err != nil {
 		return nil, fmt.Errorf("worklet: read the flow of %s: %w", taskID, err)
 	}
+	return scanFlow(rows)
+}
+
+// scanFlow reads the flow rows of [taskFlowStatement]'s columns, and closes them.
+func scanFlow(rows *sql.Rows) ([]FlowEntry, error) {
 	defer func() { _ = rows.Close() }()
 	out := make([]FlowEntry, 0)
 	for rows.Next() {
@@ -1008,6 +1013,62 @@ func readFlowHistory(ctx context.Context, tx *sql.Tx, taskID string, limit int) 
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// FlowPage is how many records one page of [Reader.FlowHistory] holds: the
+// activity feed's page, for the same rows' worth of a task's life.
+const FlowPage = MaxActivityRows
+
+// taskFlowPageStatement is [Reader.FlowHistory]'s one statement: a page of an
+// item's flow below a log position, in tracker_flow_task_idx's order. The id
+// breaks a tie, since a backfill records several of an item's changes at one.
+const taskFlowPageStatement = `
+		SELECT id, task_id, state, cause, since, until, seat, notice, told, backfilled,
+		       seats_read, recorded_at, log_seq
+		FROM tracker_flow
+		WHERE task_id = ? AND (? = '' OR (log_seq, id) < (?, ?))
+		ORDER BY log_seq DESC, id DESC
+		LIMIT ?`
+
+// FlowHistory is a page of the item id's whole recorded flow, newest first by
+// log position, below cursor ("" for the newest), with the cursor of the next
+// page ("" at the end): what a reader of all of it (an export) walks, where
+// [TaskDetail.FlowHistory] holds the newest rows only.
+func (r *Reader) FlowHistory(ctx context.Context, id, cursor string, fresh statelog.Freshness) (
+	[]FlowEntry, string, error) {
+
+	if fresh.Level == "" {
+		return nil, "", fmt.Errorf("worklet: this flow read names no level; " +
+			"a surface resolves an absent read_level to its own default before it reads")
+	}
+	below, err := parsePageCursor(cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	var out []FlowEntry
+	var next string
+	_, err = r.log.Read(ctx, fresh.Resolved(func(ctx context.Context, tx *sql.Tx) (statelog.ScopeSet, error) {
+		return taskReadScope(ctx, tx, id)
+	}, true), func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, taskFlowPageStatement, id, below.id, below.at, below.id, FlowPage+1)
+		if err != nil {
+			return fmt.Errorf("worklet: read the flow of %s: %w", id, err)
+		}
+		if out, err = scanFlow(rows); err != nil {
+			return fmt.Errorf("worklet: read the flow of %s: %w", id, err)
+		}
+		next = ""
+		if len(out) > FlowPage {
+			out = out[:FlowPage]
+			last := out[FlowPage-1]
+			next = formatPageCursor(int64(last.LogSeq), last.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return out, next, nil
 }
 
 // nullInstantOf reads an optional instant column.
