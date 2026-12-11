@@ -81,7 +81,7 @@ func TestAFrameNeverOutlivesItsCredential(t *testing.T) {
 	r := newRig(t)
 	soon := r.clock.now().Add(10*time.Minute + 700*time.Millisecond)
 	f, err := r.frames.For(artifactserve.FrameRequest{Principal: r.person, Lineage: r.lineage,
-		Until: soon, Head: r.reads.head, Version: r.reads.versions[2]})
+		Until: fleettime.StoredDeadline(soon), Head: r.reads.head, Version: r.reads.versions[2]})
 	if err != nil {
 		t.Fatalf("For: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestAFrameNeverOutlivesItsCredential(t *testing.T) {
 		t.Errorf("a frame granted nothing says it grants %#v, want []", f.Capabilities)
 	}
 	_, err = r.frames.For(artifactserve.FrameRequest{Principal: r.person, Lineage: r.lineage,
-		Until: r.clock.now().Add(500 * time.Millisecond), Head: r.reads.head,
+		Until: fleettime.StoredDeadline(r.clock.now().Add(500 * time.Millisecond)), Head: r.reads.head,
 		Version: r.reads.versions[2]})
 	if !errors.Is(err, artifactserve.ErrCredentialEnding) {
 		t.Errorf("a credential ending within the second was handed a frame: %v", err)

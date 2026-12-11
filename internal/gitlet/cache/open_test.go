@@ -210,6 +210,9 @@ func TestOptionsAreRefusedByName(t *testing.T) {
 		"a NUL in a hook argument": {
 			func(o *cache.Options) { o.HookCommand = []string{"/bin/true", "a\x00b"} }, "HookCommand[1]",
 		},
+		"kept less than nothing past the lanes": {
+			func(o *cache.Options) { o.KeptPastLanes = -1 }, "KeptPastLanes",
+		},
 	}
 	// One after another: each refusal only checks its options, and run in parallel
 	// inside a group they would wait for a parallel slot again after it.

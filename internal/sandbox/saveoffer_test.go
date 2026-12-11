@@ -33,7 +33,7 @@ func offerOf(t *testing.T, rig *coordRig, turnID string) bool {
 // running to save.
 func savingWaiter(t *testing.T, rig *waiterRig, save SaveFunc) *Waiter {
 	t.Helper()
-	waiter, err := NewWaiter(WaiterOptions{Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+	waiter, err := NewWaiter(WaiterOptions{Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Now: func() time.Time { return rig.now }, Save: save})
 	if err != nil {
 		t.Fatalf("NewWaiter: %v", err)
@@ -460,7 +460,7 @@ func TestAPollThatEndsAfterItsWaiterStoppedOffersNoSave(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	offers := &offerLog{}
-	waiter, err := NewWaiter(WaiterOptions{Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+	waiter, err := NewWaiter(WaiterOptions{Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Interval: time.Hour, Now: func() time.Time { return rig.now }, Save: offers.save})
 	if err != nil {
 		t.Fatalf("NewWaiter: %v", err)

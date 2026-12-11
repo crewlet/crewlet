@@ -181,7 +181,7 @@ func TestTheDirectoryAnnouncesWhatItChanged(t *testing.T) {
 		if !row.First || row.Person != got.body["id"] ||
 			row.Credential != got.body["credential"] || row.By != "founder" ||
 			row.Reason != "joins on Monday" ||
-			!row.ExpiresAt.Equal(r.writer.created.LinkExpiresAt) {
+			!row.ExpiresAt.Equal(r.writer.created.LinkExpiresAt.Shown()) {
 			t.Errorf("first link row = %+v, want the create's link, marked first", row)
 		}
 

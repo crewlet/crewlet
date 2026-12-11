@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -204,6 +205,20 @@ func TestMayResumeAnswerNamesWhatEachRefusalWaitsOn(t *testing.T) {
 	e.pauses.mu.Lock()
 	delete(e.pauses.pauses, swe)
 	e.pauses.mu.Unlock()
+
+	// THE COMPANY'S HOLD, which only its lift moves (companyhold.go).
+	e.hold.mu.Lock()
+	e.hold.hold = &coord.OperatorHold{Reason: coord.NoticeLimit, Since: time.Now()}
+	e.hold.mu.Unlock()
+	if refusal, refused := e.mayResumeAnswer(t.Context(), "swe"); !refused ||
+		refusal.Condition != waitHold || !refusal.Until.IsZero() ||
+		!strings.Contains(refusal.Reason, "on hold (limit)") {
+		t.Errorf("a held company = %+v (%v), want refused on the hold, which no clock lifts",
+			refusal, refused)
+	}
+	e.hold.mu.Lock()
+	e.hold.hold = nil
+	e.hold.mu.Unlock()
 
 	e.notify.mu.Lock()
 	e.notify.admits = func() bool { return false }

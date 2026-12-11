@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -83,7 +84,27 @@ func TestWhatAViewLetGoIsShownAsSkipped(t *testing.T) {
 
 // stuckStream is a redaction that writes each piece as it comes and makes
 // none of it final: a live stream that trails through a long line.
-type stuckStream struct{ w io.Writer }
+type stuckStream struct {
+	w io.Writer
+	parksAsAStream
+}
+
+// parksAsAStream is a fake redaction's Resume and Park: those of a live stream
+// never written, which takes the set and gives it back as a stream does.
+type parksAsAStream struct{ s *redact.Stream }
+
+func (p *parksAsAStream) Resume(set *redact.StageSet) {
+	if p.s == nil {
+		p.s = redact.NewLiveStream(io.Discard)
+	}
+	p.s.Resume(set)
+}
+
+func (p *parksAsAStream) Park() {
+	if p.s != nil {
+		p.s.Park()
+	}
+}
 
 func (s *stuckStream) Write(p []byte) (int, error) { return s.w.Write(p) }
 

@@ -38,6 +38,17 @@ func (d Deadline) Sooner(other Deadline) Deadline {
 	return d
 }
 
+// Until is the least time left before d passes on c, read at the earliest
+// the fleet's time can be, never negative: zero once [Deadline.Passed]. A
+// DOOR (package doc): a duration leaves here for a local timer or a context
+// that must not end before d does. Zero for the zero Deadline.
+func (d Deadline) Until(c Clock) time.Duration {
+	if d.deadline.IsZero() {
+		return 0
+	}
+	return max(d.deadline.Sub(c.earliest()), 0)
+}
+
 // IsZero reports the zero Deadline, as its time's IsZero does.
 func (d Deadline) IsZero() bool { return d.deadline.IsZero() }
 
@@ -105,6 +116,24 @@ func (s Started) Age(c Clock) time.Duration {
 	}
 	return max(c.earliest().Sub(s.started), 0)
 }
+
+// Ahead reports whether s is more than slack later than the latest the
+// fleet's time can be on c: a start no node could have stamped yet, which a
+// judge refuses as forged or as a clock run wild. Another node's start stands
+// up to twice its measure's error past the fleet's time, so slack covers
+// that ([Clock.WithinAtMost]). The zero Started never is.
+func (s Started) Ahead(c Clock, slack time.Duration) bool {
+	return !s.started.IsZero() && s.started.After(c.latest().Add(slack))
+}
+
+// After reports whether s is later than other, by the two stamps alone and
+// no clock: an ordering of records, or a later stamp clamped to an earlier.
+// Two nodes' stamps order within their measures' error.
+func (s Started) After(other Started) bool { return s.started.After(other.started) }
+
+// Before reports whether s is earlier than d, by the two stamps alone and no
+// clock: a lifetime that ends after it starts.
+func (s Started) Before(d Deadline) bool { return s.started.Before(d.deadline) }
 
 // Deadline is d after s: a lifetime counted from a start, such as a sign-in's
 // absolute deadline. The zero Started's is the zero Deadline, passed.

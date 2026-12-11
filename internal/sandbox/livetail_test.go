@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // tailRig is nodes on one broker and one fleet record: n1 serves the
@@ -103,7 +104,7 @@ func (rig *tailRig) client(t *testing.T) *queuemem.Queue {
 // feeds is a node's readings, driving the rig's boxes.
 func (rig *tailRig) feeds(t *testing.T) *LiveFeeds {
 	t.Helper()
-	feeds := NewLiveFeeds(t.Context(), LiveFeedsOptions{Manager: func() *Manager { return rig.manager }})
+	feeds := NewLiveFeeds(t.Context(), LiveFeedsOptions{Manager: func() *Manager { return rig.manager }, Sets: oneSet()})
 	t.Cleanup(feeds.Stop)
 	return feeds
 }
@@ -391,7 +392,7 @@ func TestAHostThatCannotAnswerSaysWhyByClass(t *testing.T) {
 	// A READING WHOSE NODE LOST ITS BACKEND (an apply removed
 	// providers.sandbox while the run went on) is a setup somebody fixes,
 	// whether a peer asked or the host answered for itself.
-	noBackend := NewLiveFeeds(t.Context(), LiveFeedsOptions{Manager: func() *Manager { return nil }})
+	noBackend := NewLiveFeeds(t.Context(), LiveFeedsOptions{Manager: func() *Manager { return nil }, Sets: oneSet()})
 	t.Cleanup(noBackend.Stop)
 	removed := &capturingServer{TailServer: rig.client(t)}
 	rig.serveWith(t, boxHost, removed, noBackend)
@@ -403,6 +404,17 @@ func TestAHostThatCannotAnswerSaysWhyByClass(t *testing.T) {
 	if why, _ := WhyOf(err); why != WhyConfiguration {
 		t.Errorf("the host answering for itself with no backend classed %q (%v); want "+
 			"configuration", why, err)
+	}
+
+	// A READING ON A NODE NOT YET SIZED (no set of stage buffers yet, which
+	// the engine makes with its memory lines) is unanswered, which a wait
+	// clears, never a setup to fix.
+	unsized := NewLiveFeeds(t.Context(), LiveFeedsOptions{Manager: func() *Manager { return rig.manager }})
+	t.Cleanup(unsized.Stop)
+	early := &TailReader{Node: boxHost, Pending: rig.pending, Feeds: unsized, Condition: isCondition}
+	if _, err := early.Tail(t.Context(), TailQuery{TurnID: "t1", LaunchID: rig.launch}); !errors.Is(err,
+		ErrTailUnanswered) {
+		t.Errorf("a reading on a node not yet sized failed with %v; want it unanswered", err)
 	}
 
 	newer := &TailError{Node: "n2", TurnID: "t1", Failure: "a_class_from_a_newer_build"}
@@ -592,22 +604,25 @@ func TestAStoppedLaunchsReadingIsLetGo(t *testing.T) {
 	}
 }
 
-// A READING NOBODY ASKS ABOUT IS LET GO ON ITS OWN CLOCK, with no request to
-// prompt it. In a fleet the host is never told a launch stopped: the node
-// serving the dashboard reads the run's record, answers `not_running` itself
-// and never asks the host again — and a viewer who closes the tab asks
-// nobody anything. Swept only inside a request, a quiet host would keep every
-// watched reading until the node stopped.
+// A READING NOBODY ASKS ABOUT OR ADVANCES IS LET GO ON ITS OWN CLOCK, with no
+// request to prompt it. In a fleet the host is never told a launch stopped:
+// the node serving the dashboard reads the run's record, answers
+// `not_running` itself and never asks the host again — and a viewer who
+// closes the tab asks nobody anything. The reading is its run's checkpoint
+// too, so it is kept while its waiter's polls could still advance it, and let
+// go [readingIdlePolls] polls after the last of them and the last request.
 //
 // Mutation: sweep only inside a request (drop the tick's drop), and the host
-// keeps the reading however long nobody asks.
-func TestAReadingNobodyAsksAboutIsLetGoOnItsOwnClock(t *testing.T) {
+// keeps the reading however long nobody asks; drop it at [liveIdle], and a
+// run whose viewer looked away loses its checkpoint.
+func TestAReadingNobodyAsksAboutOrAdvancesIsLetGoOnItsOwnClock(t *testing.T) {
 	t.Parallel()
 	rig := newTailRig(t)
 	rig.runner.Say(SourceTranscript, "working\n")
 	clock := &stepClock{at: time.Date(2026, 10, 6, 9, 0, 0, 0, time.UTC)}
 	ticks := make(chan time.Time)
 	host := startLiveFeeds(t.Context(), LiveFeedsOptions{
+		Sets:    oneSet(),
 		Manager: func() *Manager { return rig.manager }, Now: clock.now,
 	}, ticks)
 	t.Cleanup(host.Stop)
@@ -628,17 +643,19 @@ func TestAReadingNobodyAsksAboutIsLetGoOnItsOwnClock(t *testing.T) {
 			"so want the one it was asked for", readings(host))
 	}
 
-	// Within liveIdle of the last request, a tick keeps it.
-	clock.advance(liveIdle)
+	// Past liveIdle, and up to the last poll that could advance it, a tick
+	// keeps it.
+	idle := readingIdlePolls * DefaultPollInterval
+	clock.advance(idle)
 	sweepOnce(ticks, clock.now())
 	if readings(host) != 1 {
-		t.Fatalf("a reading asked about %v ago was dropped; want it kept for %v", liveIdle, liveIdle)
+		t.Fatalf("a reading asked about %v ago was dropped; want it kept for %v", idle, idle)
 	}
 	// Past it, the next tick lets it go — and nothing else had to ask.
 	clock.advance(time.Second)
 	sweepOnce(ticks, clock.now())
 	eventually(t, func() bool { return readings(host) == 0 }, "the host kept a reading nobody "+
-		"has asked about for longer than liveIdle")
+		"has asked about or advanced for longer than its waiter's polls could")
 }
 
 // sweepOnce hands a node's sweep one tick and waits for the sweep it starts to
@@ -683,7 +700,7 @@ func TestStopEndsTheSweep(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		ticks := make(chan time.Time)
-		feeds := startLiveFeeds(t.Context(), LiveFeedsOptions{}, ticks)
+		feeds := startLiveFeeds(t.Context(), LiveFeedsOptions{Sets: oneSet()}, ticks)
 		stopped := make(chan struct{})
 		go func() {
 			feeds.Stop()
@@ -876,7 +893,7 @@ func waitPastReuse(feeds *LiveFeeds) {
 	defer feeds.mu.Unlock()
 	for _, feed := range feeds.feeds {
 		feed.mu.Lock()
-		feed.readAt = feed.readAt.Add(-LiveReuse)
+		feed.readAt, feed.shownAt = feed.readAt.Add(-LiveReuse), feed.shownAt.Add(-LiveReuse)
 		feed.mu.Unlock()
 	}
 }
@@ -1429,4 +1446,10 @@ func TestARunningRowNamingNoLaunchNodeIsNoNodesToRead(t *testing.T) {
 	if got := rig.tail(t, alone, TailCursor{}); got.Outcome != TailRunning || got.Output.Text != "working\n" {
 		t.Errorf("a node with no broker answered %+v; want its own box's tail", got)
 	}
+}
+
+// oneSet is a node's readings' sets of stage buffers, one set.
+func oneSet() func() *redact.StageBuffers {
+	sets := redact.NewStageBuffers(1)
+	return func() *redact.StageBuffers { return sets }
 }

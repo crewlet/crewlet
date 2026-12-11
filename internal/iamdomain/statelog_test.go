@@ -53,7 +53,7 @@ func TestTheIdentityDomainIsACertifiedDomain(t *testing.T) {
 func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.ReplicatedReader) error {
 	w, err := iamdomain.NewWriter(iamdomain.WriterDeps{
 		Publisher: pub, DB: db, Actor: "suite", ActorKind: iam.KindMachine,
-		Grants: []iam.Grant{iam.GrantAdmin},
+		Grants: []iam.Grant{iam.GrantAdmin}, Fleet: fleettime.New(nil, nil),
 	})
 	if err != nil {
 		return err

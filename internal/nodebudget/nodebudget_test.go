@@ -55,8 +55,11 @@ func TestANodesLinesAreItsPoolsItsPageCacheAndItsReadLane(t *testing.T) {
 		if sized {
 			sizedBy = memory
 		}
-		if want := work.MemoryPools(memory) * 10 / 9; l.Runtime != want {
-			t.Errorf("the runtime's line is %d, want the pools over nine tenths, %d", l.Runtime, want)
+		at := work
+		at.ReadingBudget, at.LiveAdvances = l.ReadingBudget, l.LiveAdvances
+		if want := at.MemoryPools(memory) * 10 / 9; l.Runtime != want || l.ReadingBudget == 0 || l.LiveAdvances != 1 {
+			t.Errorf("the runtime's line is %d keeping a readings' budget of %d at %d sets, want the pools, "+
+				"that budget and one set over nine tenths, %d", l.Runtime, l.ReadingBudget, l.LiveAdvances, want)
 		}
 		if want := int64(queue.AnswerBudgetBytes) * 10 / 9; l.Answers != want {
 			t.Errorf("the answers' line is %d, want the answer budget over nine tenths, %d", l.Answers, want)
@@ -74,11 +77,13 @@ func TestANodesLinesAreItsPoolsItsPageCacheAndItsReadLane(t *testing.T) {
 	}
 }
 
-// seatsNode is a node running seats beside its boxes, on a company whose
-// boxes on its host run harnesses.
-func seatsNode(harnesses ...string) nodebudget.Node {
+// seatsNode is a node of cores running seats beside its boxes, on a company
+// whose boxes on its host run harnesses: its live readings redact at most at
+// its cores (executor.LiveAdvancesAtMost, its 32 turns past them).
+func seatsNode(cores int, harnesses ...string) nodebudget.Node {
 	return nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true},
-		Conns: 32, PageCacheSized: true, Harnesses: harnesses}
+		Conns: 32, PageCacheSized: true, Harnesses: harnesses, LiveAdvancesAtMost: cores,
+		LiveAdvancesAtMostBy: "cores"}
 }
 
 // baseOf is name's one-turn peak, as its runner declares it.
@@ -94,25 +99,27 @@ func baseOf(t *testing.T, name string) int64 {
 // A NODE KEEPS ITS LINES IN ORDER (#1771): the engine's, then one run at the
 // largest one-turn peak among its harnesses, then Gitlet's own shape for each
 // read slot what is left backs whole, never under the one transfer it always
-// runs, then its boxes the rest. On the shapes the order was decided on, the
-// room Gitlet keeps is that shape exactly and the boxes take what remains.
+// runs and its background's floor beside it, which a node refuses to boot
+// without, then its boxes the rest. On the shapes the order was decided on,
+// the room Gitlet keeps is that shape exactly and the boxes take what remains.
 //
-// Mutations, each red: back Gitlet's cores before the run's floor; drop the
-// one-transfer floor; give the boxes no more than the floor.
+// Mutations, each red: back Gitlet's cores before the run's floor; keep one
+// transfer's share without the floor; give the boxes no more than the floor.
 func TestANodeKeepsItsBoxesAfterTheEnginesLinesARunAndGitletsShape(t *testing.T) {
 	t.Parallel()
 	const gib = int64(1) << 30
 	base := baseOf(t, "claude-code")
+	least := gitproc.TransferMemory + cache.MaintenanceFloor()
 	for _, tc := range []struct {
 		memory int64
 		cores  int
 		gitlet int64
 	}{
-		{4 * gib, 2, gitproc.TransferShare},
+		{4 * gib, 2, least},
 		{8 * gib, 4, 2 * gitproc.CoreMemory},
 		{16 * gib, 4, 4 * gitproc.CoreMemory},
 	} {
-		l := seatsNode("claude-code").Of(tc.memory, tc.cores)
+		l := seatsNode(tc.cores, "claude-code").Of(tc.memory, tc.cores)
 		engine := l.Kept() - l.Boxes
 		if l.Serving != 0 {
 			t.Errorf("%d GiB serving Gitlet: the engine keeps a share of its own, %d, beside Gitlet's",
@@ -134,31 +141,67 @@ func TestANodeKeepsItsBoxesAfterTheEnginesLinesARunAndGitletsShape(t *testing.T)
 	// AND AT EVERY SIZE BETWEEN, so a core backed before the run's floor is
 	// kept shows where the floor crosses a core's boundary.
 	for memory := 4 * gib; memory <= 16*gib; memory += 32 << 20 {
-		l := seatsNode("claude-code").Of(memory, 4)
+		l := seatsNode(4, "claude-code").Of(memory, 4)
 		engine := l.Kept() - l.Boxes
 		backed := min(4, max(0, memory-engine-base)/gitproc.CoreMemory)
-		if memory-engine-base < gitproc.TransferShare {
+		if memory-engine-base < least {
 			continue // Gitlet's floor and the run's do not both fit: the boxes keep theirs
 		}
-		if want := max(backed*gitproc.CoreMemory, gitproc.TransferShare); memory-l.Kept() != want {
+		if want := max(backed*gitproc.CoreMemory, least); memory-l.Kept() != want {
 			t.Fatalf("%d MiB on 4 cores: Gitlet keeps %d MiB, want %d cores' shape past the engine's %d MiB "+
 				"and one run", memory>>20, (memory-l.Kept())>>20, backed, engine>>20)
 		}
 	}
 }
 
+// leastHolding is the least memory, to the mebibyte, whose lines at n's
+// floors (Of, serving no Gitlet) it holds: the smallest node of n's shape
+// that boots.
+func leastHolding(n nodebudget.Node) int64 {
+	const mib = int64(1) << 20
+	lo, hi := int64(0), int64(256)<<30
+	for hi-lo > mib {
+		if mid := (lo + hi) / 2 / mib * mib; n.Of(mid, 0).Kept() <= mid {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	return hi
+}
+
+// What one more typical reading and one more set add to the runtime's line,
+// each rounded up as WithSets counts them.
+func readingStep() int64 { return (executor.ReadingPoolBytes(executor.ReadingTypicalBytes)*10 + 8) / 9 }
+func setStep() int64     { return (executor.LiveAdvancePoolBytes()*10 + 8) / 9 }
+
 // A NODE SERVING NO GITLET KEEPS THE ENGINE'S OWN SHARE BESIDE ITS BOXES: once
 // Gitlet's serving figure, for the broker, the heap past the pools and the
 // store past its page cache, which the boxes would otherwise take; a set
 // node.max_box_runs is the line exactly; a node with no box runs keeps neither,
-// its lines as before.
+// its lines as before. The smallest node of two cores with OpenCode's boxes
+// that holds its floors keeps one set and one reading's floor, its memory the
+// bound, and the line past its floor what is past the floors.
 //
 // Mutations, each red: keep no share; keep it on a node hosting no box runs;
-// size a set line by the memory; weigh the runs at the lighter harness.
+// size a set line by the memory; weigh the runs at the lighter harness; count
+// a set per core whatever the memory.
 func TestANodeServingNoGitletKeepsTheEnginesShareBesideItsBoxes(t *testing.T) {
 	t.Parallel()
-	const memory = int64(4) << 30
-	l := seatsNode("claude-code", "opencode").Of(memory, 0)
+	const cores = 2
+	n := seatsNode(cores, "claude-code", "opencode")
+	memory := leastHolding(n)
+	if short := memory - 1<<20; n.Of(short, 0).Kept() <= short {
+		t.Fatalf("the premise: %d MiB is not the least that holds the floors", memory>>20)
+	}
+	l := n.WithSets(memory, 0, 0)
+	if floor, _ := seatsNode(cores, "opencode").BoxFloor(); l.LiveAdvances != 1 || l.LiveAdvancesBy != "memory" ||
+		l.Readings != 1 || l.Boxes != floor+l.PastFloors {
+		t.Errorf("%d MiB on two cores keeps %d sets bounded by %q and %d readings, its boxes %d past a floor "+
+			"of %d; want one set bounded by memory, the readings' floor alone, and the line past the floor "+
+			"what is past the floors, %d", memory>>20, l.LiveAdvances, l.LiveAdvancesBy, l.Readings, l.Boxes,
+			floor, l.PastFloors)
+	}
 	if l.Serving != cache.ServingMemoryPerCore {
 		t.Errorf("the engine's own share is %d, want Gitlet's serving figure once, %d", l.Serving,
 			cache.ServingMemoryPerCore)
@@ -166,19 +209,276 @@ func TestANodeServingNoGitletKeepsTheEnginesShareBesideItsBoxes(t *testing.T) {
 	if l.Kept() != memory || l.Boxes != memory-(l.Runtime+l.Answers+l.PageCache+l.Serving) {
 		t.Errorf("lines %+v keep %d of %d: the boxes take the rest past the engine's", l, l.Kept(), memory)
 	}
-	if floor, by := seatsNode("claude-code", "opencode").BoxFloor(); floor != baseOf(t, "opencode") ||
-		by != "opencode" {
+	if floor, by := n.BoxFloor(); floor != baseOf(t, "opencode") || by != "opencode" {
 		t.Errorf("the floor is %d by %s, want one run of the heavier harness, opencode", floor, by)
 	}
-	set := seatsNode("claude-code")
+	set := seatsNode(cores, "claude-code")
 	set.BoxRuns = 3
 	if got := set.Of(memory, 0).Boxes; got != 3*baseOf(t, "claude-code") {
 		t.Errorf("node.max_box_runs 3 keeps %d, want three runs at the one-turn peak", got)
 	}
-	none := seatsNode()
+	none := seatsNode(cores)
 	if got := none.Of(memory, 0); got.Serving != 0 || got.Boxes != 0 ||
 		got.Kept() != got.Runtime+got.Answers+got.PageCache+got.ReadLane {
 		t.Errorf("a node with no box runs keeps %+v, want its lines as before", got)
+	}
+}
+
+// A NODE HOSTING BOXES KEEPS THE READINGS' FLOOR BESIDE ITS FIRST SET at its
+// floors (Of, what Gitlet's lanes are sized against): one reading of a run at
+// its bound and one typical (executor.ReadingAtBoundBytes,
+// ReadingTypicalBytes), in the runtime's line, whatever its memory, box line or
+// read lane; ReadingsFloorLine is what that floor takes of the line. A node
+// hosting no boxes keeps none; one whose memory could not be read keeps the
+// ceiling.
+//
+// Mutations, each red: drop the typical reading from the floor; keep no
+// readings' budget at the floors; leave it out of the runtime's line; size
+// ReadingsFloorLine without the heap's room or the limit's tenth.
+func TestANodeKeepsTheReadingsFloorBesideItsFirstSet(t *testing.T) {
+	t.Parallel()
+	const gib = int64(1) << 30
+	floor := executor.ReadingAtBoundBytes() + executor.ReadingTypicalBytes
+	for _, n := range []nodebudget.Node{seatsNode(2, "claude-code"), seatsNode(4)} {
+		for _, memory := range []int64{2 * gib, 4 * gib, 64 * gib} {
+			for _, slots := range []int{0, 2} {
+				l := n.Of(memory, slots)
+				at := n.Work
+				at.LiveAdvances, at.ReadingBudget = 1, floor
+				if l.ReadingBudget != floor || l.Readings != 1 || l.LiveAdvances != 1 ||
+					l.Runtime != at.MemoryPools(memory)*10/9 {
+					t.Errorf("%v, %d GiB, %d read slots: a readings' budget of %d for %d readings beside %d "+
+						"sets in a runtime line of %d; want one at its bound and one typical, %d, beside the "+
+						"first set, in the line", n.Harnesses, memory/gib, slots, l.ReadingBudget, l.Readings,
+						l.LiveAdvances, l.Runtime, floor)
+				}
+				bare := at
+				bare.ReadingBudget = 0
+				if grew := l.Runtime - bare.MemoryPools(memory)*10/9; grew < nodebudget.ReadingsFloorLine()-1 ||
+					grew > nodebudget.ReadingsFloorLine()+1 {
+					t.Errorf("%d GiB: the readings' floor takes %d of the runtime's line, want "+
+						"ReadingsFloorLine %d", memory/gib, grew, nodebudget.ReadingsFloorLine())
+				}
+			}
+		}
+	}
+	if want := executor.ReadingPoolBytes(floor) * 10 / 9; nodebudget.ReadingsFloorLine() != want {
+		t.Errorf("ReadingsFloorLine is %d, want the floor's pool over nine tenths, %d",
+			nodebudget.ReadingsFloorLine(), want)
+	}
+	none := nodebudget.Node{Work: executor.NodeWork{Turns: 8}}
+	if l := none.Of(8*gib, 0); l.ReadingBudget != 0 || l.Readings != 0 || none.UnsizedReadingBudget() != 0 {
+		t.Errorf("a node hosting no boxes keeps a readings' budget of %d for %d readings, want none",
+			l.ReadingBudget, l.Readings)
+	}
+	n := seatsNode(1)
+	if got, want := n.UnsizedReadingBudget(), executor.ReadingBudgetCeiling(n.Work.Turns); got != want {
+		t.Errorf("memory unread: a readings' budget of %d, want its ceiling %d", got, want)
+	}
+}
+
+// THE SETS OF STAGE BUFFERS PAST THE FIRST COME ONLY FROM WHAT THE MEMORY
+// LEAVES PAST THE FLOORS, up to the node's turns or cores, beside the readings
+// past theirs: a sized box line past its floor; else what is left past the
+// lines and Gitlet's lanes and floor, or the engine's own share where Gitlet
+// serves none. The first is kept whatever the memory, none where no boxes run,
+// and Of counts it alone. Neither outgrows what is past the floors, nor
+// leaves room for one more of it.
+//
+// Mutations, each red: count a set per core whatever the memory; keep no
+// first set; take the sets past the first before the box floor, before
+// Gitlet's lanes or its floor, or before the engine's share; count them in Of;
+// size a set at the line rounded down.
+func TestTheSetsPastTheFirstComeFromWhatIsPastTheFloors(t *testing.T) {
+	t.Parallel()
+	const gib = int64(1) << 30
+	set, down, step := setStep(), executor.LiveAdvancePoolBytes()*10/9, readingStep()
+	bound, typical := executor.ReadingAtBoundBytes(), executor.ReadingTypicalBytes
+	// Four transfers and the background's floor: what Gitlet's lanes keep
+	// beside the lines of a node of four read slots.
+	lanes := 4*gitproc.TransferMemory + cache.MaintenanceFloor()
+	fixed := seatsNode(4, "opencode")
+	fixed.BoxRuns = 1
+	byTurns := seatsNode(8)
+	byTurns.LiveAdvancesAtMost, byTurns.LiveAdvancesAtMostBy = 3, "turns"
+	unsized := seatsNode(4)
+	unsized.PageCacheSized = false
+	edge := unsized.Of(0, 0).Kept() + cache.ServingMemoryPerCore + min(set, step)/2
+	gitEdge := unsized.Of(0, 4).Kept() + lanes + min(set, step)/2
+	// Past its share the fewest sets at the line rounded down whose line, as
+	// the runtime's sums it, is past them: they back one fewer past the first
+	// at its cost, unless the line is whole. One turn: no reading past the
+	// floor takes its turn.
+	whole := 1
+	for whole < 6 && int64(whole)*executor.LiveAdvancePoolBytes()*10/9 == int64(whole)*down {
+		whole++
+	}
+	wide := seatsNode(8)
+	wide.PageCacheSized, wide.Work.Turns = false, 1
+	snug, snugSets := wide.Of(0, 0).Kept()+cache.ServingMemoryPerCore+int64(whole)*down, whole
+	if set == down {
+		snugSets++
+	}
+	for _, tc := range []struct {
+		name      string
+		node      nodebudget.Node
+		memory    int64
+		readSlots int
+		lanes     int64
+		want      int
+		by        string
+	}{
+		{"a box line the memory sizes, wide", seatsNode(8, "opencode"), 16 * gib, 0, 0, 8, "cores"},
+		{"a set box line", fixed, 16 * gib, 0, 0, 4, "cores"},
+		{"no box line beside Gitlet, past its lanes", seatsNode(4), 16 * gib, 4, lanes, 4, "cores"},
+		{"no box line beside Gitlet, half a step past its lanes", unsized, gitEdge, 4, lanes, 1, "memory"},
+		{"no box line and no Gitlet", seatsNode(4), 2 * gib, 0, 0, 1, "memory"},
+		{"no box line and no Gitlet, at the turns", byTurns, 8 * gib, 0, 0, 3, "turns"},
+		{"no box line and no Gitlet, half a step past its share", unsized, edge, 0, 0, 1, "memory"},
+		{"no box line and no Gitlet, sets at the line rounded down past its share", wide, snug, 0, 0, snugSets, "memory"},
+	} {
+		l := tc.node.WithSets(tc.memory, tc.readSlots, tc.lanes)
+		n, r := l.LiveAdvances, l.Readings
+		if n != tc.want || l.LiveAdvancesBy != tc.by {
+			t.Errorf("%s: %d sets bounded by %q, want %d by %q (past the floors %d MiB)", tc.name, n,
+				l.LiveAdvancesBy, tc.want, tc.by, l.PastFloors>>20)
+		}
+		spent := int64(n-1)*set + int64(r-1)*step
+		if spent > l.PastFloors || n < tc.node.LiveAdvancesAtMost && spent+set <= l.PastFloors ||
+			l.ReadingsBy == "memory" && spent+step <= l.PastFloors {
+			t.Errorf("%s: %d sets of %d bytes and %d readings of %d (bounded by %q) from %d past the floors, "+
+				"want as many as it backs", tc.name, n, set, r, step, l.ReadingsBy, l.PastFloors)
+		}
+		if l.ReadingBudget != bound+int64(r)*typical {
+			t.Errorf("%s: a readings' budget of %d for %d readings, want one at its bound and %d typical",
+				tc.name, l.ReadingBudget, r, r)
+		}
+		at := tc.node.Work
+		at.LiveAdvances, at.ReadingBudget = n, l.ReadingBudget
+		if l.Runtime != at.MemoryPools(tc.memory)*10/9 {
+			t.Errorf("%s: the runtime's line %d does not count its %d sets and its readings", tc.name, l.Runtime, n)
+		}
+		one := tc.node.Of(tc.memory, tc.readSlots)
+		at.LiveAdvances, at.ReadingBudget = 1, one.ReadingBudget
+		if one.LiveAdvances != 1 || one.Readings != 1 || one.Runtime != at.MemoryPools(tc.memory)*10/9 {
+			t.Errorf("%s: the lines Gitlet's lanes are sized against count %d sets and %d readings, want the "+
+				"floors alone", tc.name, one.LiveAdvances, one.Readings)
+		}
+		if grew := l.Runtime - one.Runtime; grew > l.PastFloors {
+			t.Errorf("%s: the readings and sets past the floors grew the runtime's line %d bytes, past the %d "+
+				"past the floors", tc.name, grew, l.PastFloors)
+		}
+		floor, _ := tc.node.BoxFloor()
+		var ahead int64
+		switch {
+		case floor > 0 && tc.node.BoxRuns == 0:
+			if got := l.Boxes + spent - floor - l.PastFloors; got < -int64(n+r) || got > int64(n+r) {
+				t.Errorf("%s: the readings and sets took %d bytes more or less than the box line past its floor",
+					tc.name, got)
+			}
+		case tc.readSlots > 0:
+			ahead = tc.lanes
+		case l.Serving == 0:
+			ahead = cache.ServingMemoryPerCore
+		}
+		if left := tc.memory - l.Kept(); n+r > 2 && left < ahead {
+			t.Errorf("%s: the readings and sets leave %d MiB, short of the %d MiB kept ahead of them", tc.name,
+				left>>20, ahead>>20)
+		}
+		if l.Boxes < floor || tc.node.BoxRuns > 0 && l.Boxes != floor {
+			t.Errorf("%s: the boxes keep %d, past a floor of %d", tc.name, l.Boxes, floor)
+		}
+	}
+	if l := (nodebudget.Node{Work: executor.NodeWork{PersonReads: true}, LiveAdvancesAtMost: 4}).WithSets(8*gib,
+		0, 0); l.LiveAdvances != 0 || l.Readings != 0 {
+		t.Errorf("a node hosting no boxes keeps %d sets and %d readings, want none", l.LiveAdvances, l.Readings)
+	}
+}
+
+// THE READINGS PAST THEIR FLOOR ARE ONE FOR EACH RUN THE NODE HOLDS AT ONCE,
+// a typical one each: node.max_box_runs where it is set ("runs"); else as
+// many runs as its memory-sized box line holds at the lightest one-turn base
+// among its harnesses ("runs"); else, with no box line of its own, its turns
+// ("turns"); and never more than what is past the floors backs ("memory").
+// A box line's runs are those it holds before the sets past the first take
+// their turns from it, so a reading is never short of a run the line admits.
+//
+// Mutations, each red: ignore node.max_box_runs; count the runs at the
+// heaviest base or not at all on a box line; count by the turns on a box
+// line; ignore the turns without one; take a reading past what is past the
+// floors.
+func TestTheReadingsPastTheirFloorAreOneForEachRunTheNodeHolds(t *testing.T) {
+	t.Parallel()
+	const gib = int64(1) << 30
+	step := readingStep()
+	set := seatsNode(4, "claude-code")
+	set.BoxRuns = 3
+	turns := seatsNode(4)
+	turns.Work.Turns = 4
+	memoryBound := seatsNode(1)
+	memoryBound.PageCacheSized = false
+	for _, tc := range []struct {
+		name   string
+		node   nodebudget.Node
+		memory int64
+		want   int
+		by     string
+	}{
+		{"node.max_box_runs 3", set, 16 * gib, 3, "runs"},
+		{"no box line, four turns", turns, 16 * gib, 4, "turns"},
+		{"no box line, two and a half steps past the floors", memoryBound,
+			memoryBound.Of(0, 0).Kept() + cache.ServingMemoryPerCore + 2*step + step/2, 3, "memory"},
+	} {
+		if l := tc.node.WithSets(tc.memory, 0, 0); l.Readings != tc.want || l.ReadingsBy != tc.by {
+			t.Errorf("%s: %d readings bounded by %q, want %d by %q", tc.name, l.Readings, l.ReadingsBy, tc.want,
+				tc.by)
+		}
+	}
+	light := baseOf(t, "claude-code")
+	for _, memory := range []int64{8 * gib, 16 * gib, 32 * gib} {
+		n := seatsNode(8, "claude-code", "opencode")
+		l := n.WithSets(memory, 0, 0)
+		before := l.Boxes + int64(l.LiveAdvances-1)*setStep()
+		if l.ReadingsBy != "runs" || int64(l.Readings)*light > before || int64(l.Readings+1)*light <= l.Boxes-step {
+			t.Errorf("%d GiB: %d readings bounded by %q beside a box line of %d MiB; want one for each run of "+
+				"%d MiB the line holds, the lightest harness's", memory/gib, l.Readings, l.ReadingsBy,
+				l.Boxes>>20, light>>20)
+		}
+	}
+}
+
+// WHAT IS PAST THE FLOORS GOES TO THE READINGS AND THE SETS IN TURNS, one of
+// each, each held to its own count, so neither is held at its floor while the
+// other takes what is left: past the floors exactly three of each, a node
+// keeps three of each past the floors; held to one set past the first, the
+// readings take the rest; held to one reading past the floor, the sets do.
+//
+// Mutations, each red: spend the readings first; spend the sets first; stop
+// both when one is held by its count.
+func TestWhatIsPastTheFloorsGoesToTheReadingsAndTheSetsInTurns(t *testing.T) {
+	t.Parallel()
+	step, set := readingStep(), setStep()
+	node := func(most, turns int) nodebudget.Node {
+		n := seatsNode(most)
+		n.PageCacheSized, n.Work.Turns = false, turns
+		return n
+	}
+	for _, tc := range []struct {
+		name           string
+		node           nodebudget.Node
+		past           int64
+		readings, sets int
+	}{
+		{"three of each past the floors", node(8, 32), 3 * (step + set), 4, 4},
+		{"held to one set past the first", node(2, 32), set + 5*step, 6, 2},
+		{"held to one reading past the floor", node(8, 2), step + 3*set, 2, 4},
+	} {
+		memory := tc.node.Of(0, 0).Kept() + cache.ServingMemoryPerCore + tc.past
+		l := tc.node.WithSets(memory, 0, 0)
+		if l.PastFloors != tc.past || l.Readings != tc.readings || l.LiveAdvances != tc.sets {
+			t.Errorf("%s: %d readings and %d sets from %d past the floors, want %d and %d from %d", tc.name,
+				l.Readings, l.LiveAdvances, l.PastFloors, tc.readings, tc.sets, tc.past)
+		}
 	}
 }
 
@@ -188,7 +488,7 @@ func TestANodeServingNoGitletKeepsTheEnginesShareBesideItsBoxes(t *testing.T) {
 // Mutation: shrink the line to what is left, and it goes red.
 func TestANodeShortOfItsFloorKeepsItAllTheSame(t *testing.T) {
 	t.Parallel()
-	n := seatsNode("opencode")
+	n := seatsNode(1, "opencode")
 	floor, _ := n.BoxFloor()
 	const memory = int64(1) << 30
 	short := n.Of(memory, 0)

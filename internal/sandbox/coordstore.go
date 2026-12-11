@@ -123,7 +123,7 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 	run.Status = StatusLaunching
 	// OWNED BY THE LEASE THAT LAUNCHED IT — see [PendingStore.BeginLaunch].
 	if fence.Fenced() {
-		run.Owner, run.OwnerEpoch = fence.Owner, fence.Epoch
+		s.own(&run, fence.Owner, fence.Epoch)
 	}
 	// Nor the job's name, new on every launch: a completion claims only the
 	// job it names.
@@ -326,7 +326,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		// A hold was on the previous job's resume, which is over.
 		existing.HeldFor, existing.HeldUntil = "", time.Time{}
 		if fence.Fenced() {
-			existing.Owner, existing.OwnerEpoch = fence.Owner, fence.Epoch
+			s.own(existing, fence.Owner, fence.Epoch)
 		}
 		// The previous suspension is worse than absent: a completion claimed
 		// before the new one lands would resume the conversation the LAST call
@@ -995,7 +995,7 @@ func (s *CoordStore) ClaimForResume(ctx context.Context, turnID string, tail Tai
 		before = run.Status
 		run.Status = StatusResumed
 		if fence.Fenced() {
-			run.Owner, run.OwnerEpoch = fence.Owner, fence.Epoch
+			s.own(run, fence.Owner, fence.Epoch)
 		}
 		return true
 	})
@@ -1632,7 +1632,7 @@ func (s *CoordStore) ReviveAnswer(ctx context.Context, turnID string, revival Re
 		run.Answer = &answer
 		run.Status = StatusAnswered
 		if revival.Fence.Fenced() {
-			run.Owner, run.OwnerEpoch = revival.Fence.Owner, revival.Fence.Epoch
+			s.own(run, revival.Fence.Owner, revival.Fence.Epoch)
 		}
 		return true
 	})
@@ -1761,7 +1761,7 @@ func (s *CoordStore) ClaimOwnership(ctx context.Context, turnID, owner string, e
 			// A newer lease owns it; taking it would put two engines on one box.
 			return false
 		}
-		run.Owner, run.OwnerEpoch = owner, epoch
+		s.own(run, owner, epoch)
 		return true
 	})
 	return won, err
@@ -2863,6 +2863,7 @@ func (s *CoordStore) MarkSuspended(ctx context.Context, turnID string, suspensio
 		run.ExecuteState = bytes.Clone(suspension.State)
 		run.Status = StatusRunning
 		run.Launch.Iteration = suspension.Iteration
+		run.ParkedAt = suspension.At.UTC()
 		return true
 	})
 	return won, err
@@ -3654,3 +3655,14 @@ func decodeRun(record coord.Record) (_ PendingRun, err error) {
 
 // pendingRunKeys is every wire key [PendingRun] declares ([wireKeys]).
 func pendingRunKeys() map[string]bool { return wireKeys(reflect.TypeFor[PendingRun]()) }
+
+// own moves run to owner at epoch, every write that changes a run's owner
+// through it: a run another owner held is dated taken over, so busy time
+// counts its park from here and never recounts what that owner counted
+// (ADR-0207). A first owner takes no run over.
+func (s *CoordStore) own(run *PendingRun, owner string, epoch int64) {
+	if run.Owner != "" && run.Owner != owner {
+		run.ClaimedAt = s.clock().UTC()
+	}
+	run.Owner, run.OwnerEpoch = owner, epoch
+}

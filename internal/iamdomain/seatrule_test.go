@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -47,7 +48,7 @@ func TestAPersonEnrolsOnlyOntoAHumanSeat(t *testing.T) {
 			PersonID: uuid.Must(uuid.NewV7()).String(), Kind: iam.KindPerson,
 			Stage: iam.StageActive, Name: "Sarah Chen",
 			Email: "sarah.chen@example.com", Login: "sarah.chen", Seat: seat,
-			LinkExpiresAt: firstLinkExpiry, OpID: operationKey(), Reason: "a hire",
+			LinkExpiresAt: firstLinkDeadline, OpID: operationKey(), Reason: "a hire",
 		}
 	}
 	machine := func(seat string) iamdomain.Creation {
@@ -63,7 +64,7 @@ func TestAPersonEnrolsOnlyOntoAHumanSeat(t *testing.T) {
 		return in
 	}
 	linked := machine("")
-	linked.Login, linked.LinkExpiresAt = "svc:linked", firstLinkExpiry
+	linked.Login, linked.LinkExpiresAt = "svc:linked", firstLinkDeadline
 	before, err := rig.end(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +165,7 @@ func TestAnOpenInvitationHoldsItsSeat(t *testing.T) {
 	heldByIt("a create onto the invited seat", rig.enrol(iamdomain.Creation{
 		PersonID: uuid.Must(uuid.NewV7()).String(), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Name: "Dana", Email: "dana@example.com",
-		Login: "dana.sre", Seat: seat, LinkExpiresAt: firstLinkExpiry,
+		Login: "dana.sre", Seat: seat, LinkExpiresAt: firstLinkDeadline,
 		OpID: operationKey(), Reason: "a hire",
 	}))
 	heldByIt("a person moved onto it", move(colleague, "op-move"))
@@ -208,6 +209,7 @@ func TestAnOpenInvitationHoldsItsSeat(t *testing.T) {
 	later := rig.writer.As(principalNamed("ana.admin", iam.KindPerson, iam.AllGrants))
 	at := brokerAt.Add(2 * time.Hour)
 	later.Now = func() time.Time { return at }
+	later.Fleet = fleetAt(at)
 	if err := rig.during(func() error {
 		_, err := later.SetIdentity(t.Context(), iamdomain.IdentityEdit{
 			PersonID: colleague, Seat: seatRef("ops-lead"),
@@ -240,7 +242,7 @@ func TestTwoOpenInvitationsOnOneSeatDoNotDeadlockTheirRedemptions(t *testing.T) 
 		Secret: "the-other-links-secret-of-forty-three-chara"}
 	applyInvitationByHand(t, rig, other.ID, "noor@example.com", other.Secret,
 		seat, brokerAt.Add(168*time.Hour), 1)
-	claims, err := rig.reader(t).SeatClaims(t.Context(), brokerAt)
+	claims, err := rig.reader(t).SeatClaims(t.Context(), fleetAt(brokerAt))
 	if err != nil {
 		t.Fatalf("SeatClaims: %v", err)
 	}
@@ -303,7 +305,7 @@ func TestACreatedPersonGetsAFirstPasswordLink(t *testing.T) {
 	create := iamdomain.Creation{
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Omar Ops", Email: "omar@example.com", Login: "omar.ops",
-		Seat: rig.vacantSeat("ops-lead"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("ops-lead"), LinkExpiresAt: firstLinkDeadline,
 		OpID: key, Reason: "created by ana.admin",
 	}
 	created, err := rig.create(create)
@@ -321,7 +323,7 @@ func TestACreatedPersonGetsAFirstPasswordLink(t *testing.T) {
 	wantID, _ := blinder.PasswordLinkID(person)
 	wantSecret, _ := blinder.PasswordLinkSecret(wantID)
 	if link.Credential != wantID || link.Secret != wantSecret ||
-		!link.ExpiresAt.Equal(firstLinkExpiry) {
+		!link.ExpiresAt.Shown().Equal(firstLinkExpiry) {
 		t.Errorf("the create answered link %+v, want the one derived from "+
 			"person %s, expiring at %s", link, person, firstLinkExpiry)
 	}
@@ -347,7 +349,7 @@ func TestACreatedPersonGetsAFirstPasswordLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResetByID: %v", err)
 	}
-	if row.Ended || !row.Opens(link.Secret, brokerAt) {
+	if row.Ended || !row.Opens(link.Secret, fleetAt(brokerAt)) {
 		t.Fatalf("the first password link does not open (ended %v): %+v — a "+
 			"link formed outside its record's snapshot carries no counters, "+
 			"and the invalidation before it ended it at birth", row.Ended, row)
@@ -364,7 +366,7 @@ func TestACreatedPersonGetsAFirstPasswordLink(t *testing.T) {
 			PersonID: person, Verifier: "argon-first", Spends: link.Credential,
 			Check: func(p iamdomain.Person, c iamdomain.Counters) error {
 				if !iamdomain.ResetOf(p, link.Credential, c).Opens(link.Secret,
-					brokerAt) {
+					fleetAt(brokerAt)) {
 					return iamdomain.ErrRefused
 				}
 				return nil
@@ -377,7 +379,7 @@ func TestACreatedPersonGetsAFirstPasswordLink(t *testing.T) {
 	}
 	rig.drain()
 	if row, err := rig.resetRow(t, link.Credential); err != nil ||
-		row.Opens(link.Secret, brokerAt) {
+		row.Opens(link.Secret, fleetAt(brokerAt)) {
 		t.Errorf("the spent link still opens (%+v, %v)", row, err)
 	}
 
@@ -424,7 +426,7 @@ func TestARetriedCreateThisNodeHasNotAppliedIsUnavailable(t *testing.T) {
 	create := iamdomain.Creation{
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Omar Ops", Email: "omar@example.com", Login: "omar.ops",
-		Seat: rig.vacantSeat("ops-lead"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("ops-lead"), LinkExpiresAt: firstLinkDeadline,
 		OpID: key, Reason: "created by ana.admin",
 	}
 	// NO CONSUMER RUNS, so each call waits out its budget for the one
@@ -592,7 +594,7 @@ func TestAnInvitationWithNoExpiryOpensNothing(t *testing.T) {
 	if err != nil || row.ID != id {
 		t.Fatalf("InvitationByID: %+v (%v)", row, err)
 	}
-	if !row.Spent(brokerAt) {
+	if !row.Spent(fleetAt(brokerAt)) {
 		t.Error("an invitation with no expiry reads as redeemable")
 	}
 	if _, err := redeemAs(t, rig, iamdomain.InviteIssued{ID: id, Secret: secret},
@@ -606,7 +608,7 @@ func TestAnInvitationWithNoExpiryOpensNothing(t *testing.T) {
 	// THE ISSUE'S RETRY under the key that derived it is not answered with it.
 	if err := rig.during(func() error {
 		_, err := rig.writer.Invite(t.Context(), iamdomain.InviteMint{
-			Email: address, Seat: seat, ExpiresAt: brokerAt.Add(168 * time.Hour),
+			Email: address, Seat: seat, ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 			OpID: key, Reason: "onboarding",
 		})
 		return err
@@ -730,7 +732,7 @@ func TestANodeRunningNoCompanyRefusesEveryBindingByName(t *testing.T) {
 				_, err := writer.Create(t.Context(), iamdomain.Creation{
 					PersonID: uuid.Must(uuid.NewV7()).String(), Kind: iam.KindPerson,
 					Stage: iam.StageActive, Name: "Dana", Email: "dana@example.com",
-					Login: "dana.sre", Seat: "founder", LinkExpiresAt: firstLinkExpiry,
+					Login: "dana.sre", Seat: "founder", LinkExpiresAt: firstLinkDeadline,
 					OpID: operationKey(), Reason: "a hire",
 				})
 				return err
@@ -738,7 +740,7 @@ func TestANodeRunningNoCompanyRefusesEveryBindingByName(t *testing.T) {
 			"an invitation": func() error {
 				_, err := writer.Invite(t.Context(), iamdomain.InviteMint{
 					Email: "dana@example.com", Seat: "founder",
-					ExpiresAt: brokerAt.Add(time.Hour), OpID: operationKey(),
+					ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)), OpID: operationKey(),
 				})
 				return err
 			},
@@ -851,7 +853,7 @@ func applyInvitationByHand(t *testing.T, rig *writeRig, id, address, secret,
 		V: iamdomain.DocumentVersion, ID: id, EmailBlind: blind, Sealed: sealed,
 		InvitedBy: "ana.admin", Grants: []iam.Grant{iam.GrantWorklet},
 		Verifier: iamdomain.InvitationVerifier(secret), Seat: seat,
-		ExpiresAt: expires,
+		ExpiresAt: fleettime.StoredDeadline(expires),
 	})
 	if err != nil {
 		t.Fatal(err)

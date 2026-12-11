@@ -152,6 +152,48 @@ func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 	}
 }
 
+// AN END NAMES THE NODE THAT KEPT ITS BOX ONLY ONCE EVERY LOG READER READS
+// ONE: every node the executor log counts at executordomain.KeptOnEndVersion,
+// read in the media gate's pass; a reader below it (one reading a plaintext
+// count, a version before) or one that has not said keeps the node off every
+// end, so no older applier defers one, which lasts only a rolling upgrade.
+//
+// Mutation: answer the readers read whatever, tie it to the plaintext's
+// version, or read a reader at zero as reading it, and a case goes red.
+func TestAnEndNamesItsKeepingNodeOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	keptOn, stamp := executordomain.KeptOnEndVersion, sandbox.MediaStampVersion
+	data, seats := placement.Roles(placement.RoleData, placement.RoleSeats), placement.Roles(placement.RoleSeats)
+	for name, tc := range map[string]struct {
+		rows []coord.NodePositions
+		want bool
+	}{
+		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", keptOn),
+			mediaRow("data-b", keptOn+1)}, want: true},
+		"a log reader at the plaintext's": {rows: []coord.NodePositions{mediaRow("data-a", keptOn),
+			mediaRow("data-b", executordomain.PlainCaptureVersion)}},
+		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", keptOn)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
+			for _, row := range tc.rows {
+				if err := fleet.PutPositions(t.Context(), row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sayStamp(t, leases, "data-a", data, stamp)
+			sayStamp(t, leases, "data-b", data, stamp)
+			sayStamp(t, leases, "seats-c", seats, stamp)
+			e := mediaNode(t, fleet, leases)
+			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+			if got := mediaPolicy(t, e); got.KeptOnRead != tc.want {
+				t.Errorf("an end names its keeping node: %v, want %v (%+v)", got.KeptOnRead, tc.want, got)
+			}
+		})
+	}
+}
+
 // A TAKE COUNTS ITS PLAINTEXT ONLY ONCE EVERY LOG READER READS IT: every node
 // the executor log counts at executordomain.PlainCaptureVersion, read in the
 // media gate's pass, whatever the stamp readers answer; a reader below it, or

@@ -692,6 +692,10 @@ const (
 	// CodeBudgetExhausted is a call that would spend tokens refused because
 	// a window of the company's budget has no room left; nothing was spent.
 	CodeBudgetExhausted Code = "budget_exhausted"
+	// CodeCompanyHeld is new work refused because whatever runs the company
+	// holds it (ADR-0205); 409, its detail naming the hold's reason. Lifting
+	// the hold, never a retry, clears it.
+	CodeCompanyHeld Code = "company_held"
 	// CodeNotReady is a change that does not yet meet its target's merge gate:
 	// nothing merged or queued; its readiness names each unmet precondition and who
 	// it waits on, and its owner hears ready_to_merge once met. 409: its people,
@@ -1378,6 +1382,8 @@ var codes = map[Code]string{
 	CodeBudgetExhausted: "The token budget for this window is spent, so " +
 		"nothing was spent on this. Raise it, or wait for the window to turn " +
 		"over.",
+	CodeCompanyHeld: "This company is on hold, so no new work starts. Work " +
+		"already running finishes. It starts again once the hold is lifted.",
 	// Stands alone, as CodeConflict's does: nobody has worded a merge gate's
 	// refusal for a person, so it says where the wait is read (the change's
 	// readiness, on its page and in code_get_change).

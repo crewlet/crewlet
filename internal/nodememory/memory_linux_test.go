@@ -16,6 +16,7 @@ import (
 // shows: v2's memory.max and v1's memory.limit_in_bytes alike, since a host
 // on the v1 hierarchy shows a container's limit nowhere else. Each case is a
 // fixture tree of the files the kernel writes, the way the kernel writes them.
+// Only MemTotal's answer is the machine's own memory (Memory.Machines).
 func TestTheNodesMemoryIsTheLeastOfWhatLimitsIt(t *testing.T) {
 	t.Parallel()
 	const meminfo = "MemTotal:       16479424 kB\nMemFree:         6601724 kB\n"
@@ -142,6 +143,10 @@ func TestTheNodesMemoryIsTheLeastOfWhatLimitsIt(t *testing.T) {
 			}
 			if bytes != tc.bytes || from != tc.from {
 				t.Errorf("read %d bytes from %s, want %d from %s", bytes, from, tc.bytes, tc.from)
+			}
+			if machines := (nodememory.Memory{Bytes: bytes, From: from}).Machines(); machines != (bytes == physical) {
+				t.Errorf("%d bytes from %s say the machine's own memory %v, want %v", bytes, from, machines,
+					bytes == physical)
 			}
 		})
 	}

@@ -251,14 +251,14 @@ type claudeEvents struct {
 	// calls is each pending call by its id, so its result, in this read or a
 	// later one, names it ([activityline]). A call is forgotten when its result
 	// arrives, so the map holds only calls in flight; seq numbers the run's calls.
-	calls map[string]claudeCall
+	calls peakMap[string, claudeCall]
 	seq   int
 
 	// requests is each assistant message id the stream named: one model
 	// request each, its lines repeating the id as the message grows
 	// ([claudeEvents.Requests]); compactions the compactions it recorded, each
 	// one summary request no assistant message names.
-	requests    map[string]struct{}
+	requests    idSet
 	compactions int
 	undecidedLines
 
@@ -425,10 +425,7 @@ func (d *claudeEvents) Line(line []byte) {
 					d.transcript.add(l)
 				}
 				if block.ID != "" {
-					if d.calls == nil {
-						d.calls = map[string]claudeCall{}
-					}
-					d.calls[block.ID] = claudeCall{seq: d.seq, at: claudeStamp(ev.Timestamp)}
+					d.calls.put(block.ID, claudeCall{seq: d.seq, at: claudeStamp(ev.Timestamp)})
 				}
 			}
 			return nil
@@ -438,8 +435,7 @@ func (d *claudeEvents) Line(line []byte) {
 			if block.Type != "tool_result" {
 				return nil
 			}
-			call := d.calls[block.ToolUseID]
-			delete(d.calls, block.ToolUseID)
+			call, _ := d.calls.take(block.ToolUseID)
 			took := call.took(claudeStamp(ev.Timestamp))
 			if block.IsError {
 				d.transcript.add(activityline.Failed(call.seq, claudeResultText(block.Content), took))
@@ -541,7 +537,7 @@ func (d *claudeEvents) Ended() bool { return d.ended }
 // that compacted once wrote one boundary and no message for its summary, and a
 // summary request it made again, after the stand-in's unusable answer, wrote
 // nothing to count.
-func (d *claudeEvents) Requests() int { return len(d.requests) + d.compactions }
+func (d *claudeEvents) Requests() int { return d.requests.len() + d.compactions }
 
 // InFlight implements [Decoder]: none, as Claude Code's own --max-turns
 // stops before the next request (measured on 2.1.330: a cap of 3, 3 requests).
@@ -552,10 +548,7 @@ func (d *claudeEvents) requested(id string) {
 	if id == "" {
 		return
 	}
-	if d.requests == nil {
-		d.requests = map[string]struct{}{}
-	}
-	d.requests[id] = struct{}{}
+	d.requests.add(id)
 }
 
 func (d *claudeEvents) Result() sandbox.Result {

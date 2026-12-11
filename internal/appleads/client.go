@@ -313,7 +313,7 @@ func (c *Client) accessToken(ctx context.Context) (string, bool, error) {
 	}
 	c.mu.Unlock()
 	iat := now.Add(-secretBackdate)
-	secret, err := es256.Sign(c.creds.Key, c.creds.KeyID, map[string]any{"iss": c.creds.TeamID,
+	secret, err := es256.Sign(c.creds.Key, c.creds.KeyID, "JWT", map[string]any{"iss": c.creds.TeamID,
 		"sub": c.creds.ClientID, "aud": "https://appleid.apple.com", "iat": iat.Unix(),
 		"exp": iat.Add(secretLife).Unix()})
 	if err != nil {

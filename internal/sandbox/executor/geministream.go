@@ -134,7 +134,7 @@ type geminiEvents struct {
 
 	// calls is each pending call's number by its id, forgotten as its result
 	// arrives; seq numbers the run's calls ([activityline]).
-	calls map[string]int
+	calls peakMap[string, int]
 	seq   int
 
 	session string
@@ -208,18 +208,14 @@ func (d *geminiEvents) Line(line []byte) {
 			d.transcript.add(l)
 		}
 		if id := looseString(ev.ToolID); id != "" {
-			if d.calls == nil {
-				d.calls = map[string]int{}
-			}
-			d.calls[id] = d.seq
+			d.calls.put(id, d.seq)
 		}
 	case "tool_result":
 		id := looseString(ev.ToolID)
-		seq, ok := d.calls[id]
+		seq, ok := d.calls.take(id)
 		if !ok {
 			return
 		}
-		delete(d.calls, id)
 		if looseString(ev.Status) == "success" {
 			d.transcript.add(activityline.OK(seq, activityline.Took{}))
 		} else {

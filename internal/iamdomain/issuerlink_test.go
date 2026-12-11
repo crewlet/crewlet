@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -255,7 +256,7 @@ func TestTheFoundersInvitationIsRefusedThroughTheIssuerOnceSomebodyJoined(t *tes
 		var err error
 		founder, err = nodeWriter(rig).Invite(t.Context(), iamdomain.InviteMint{
 			Email: "founder@example.com", Grants: []iam.Grant{iam.GrantWorklet}, Seat: founderSeat,
-			ExpiresAt: brokerAt.Add(168 * time.Hour), OpID: operationKey(),
+			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)), OpID: operationKey(),
 			Reason: "the founder's claim", Unclaimed: true,
 		})
 		return err

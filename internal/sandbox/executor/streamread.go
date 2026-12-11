@@ -1,8 +1,6 @@
 package executor
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -19,18 +17,20 @@ import (
 // it, and a context's end is an error, never the stream's end, so no short
 // read is ever taken for the stream.
 type streamRead struct {
-	ctx        context.Context
-	body       io.Reader
-	src        io.Reader
+	ctx  context.Context
+	body io.Reader
+	src  io.Reader
+	// size is what the open held past where it began, read what was read.
 	size, read int64
 	// change is what became of the file once the read reached its end
 	// ([sandbox.ChangeOf]), short of its size a change.
 	change sandbox.FileChange
 }
 
-// readStream is p read as a [streamRead] under ctx.
+// readStream is p read as a [streamRead] under ctx, from where its open
+// began ([piece.from]).
 func readStream(ctx context.Context, p *piece) *streamRead {
-	return &streamRead{ctx: ctx, body: p.body, src: io.LimitReader(p.body, p.size), size: p.size}
+	return &streamRead{ctx: ctx, body: p.body, src: io.LimitReader(p.body, p.size-p.from), size: p.size - p.from}
 }
 
 func (s *streamRead) Read(p []byte) (int, error) {
@@ -67,55 +67,27 @@ func unendedNote() string {
 		"collection read it: its transcript ends where the stream's redaction had settled")
 }
 
-// eachLineOf is [eachLine] of a stream that may not have ended: its unended
-// last line is a line only where whole says the read reached its end. Where
-// last is set, it marks the stream's last non-blank line handed on.
-func eachLineOf(r io.Reader, dec Decoder, bound int, whole func() bool, last *streamLast) error {
-	l := streamLines{bound: bound, ends: true}
-	line := func(line []byte) error {
-		if last != nil && len(bytes.TrimSpace(line)) > 0 {
-			// The line is what of held its break left, from held's start.
-			last.mark(l.taken-int64(len(l.held)), line)
-		}
-		dec.Line(line)
-		return nil
-	}
-	skipped := func(n int64, head, tail []byte) error {
-		if last != nil {
-			last.skip(n, bound)
-		}
-		dec.Skipped(LongLine{Size: n, Bound: bound, Head: head, Tail: tail})
-		return nil
-	}
-	if err := l.read(bufio.NewReaderSize(r, lineChunkBytes), false, line, skipped); err != nil {
-		return err
-	}
-	if !whole() {
-		return nil
-	}
-	return l.read(bufio.NewReader(eofReader{}), true, line, skipped)
-}
-
 // eofReader is a reader at its end.
 type eofReader struct{}
 
 func (eofReader) Read([]byte) (int, error) { return 0, io.EOF }
 
-// streamUnended is a decoder whose transcript a stream still being written
-// ends ([transcriptLines.unended]): every runner's event decoder, as a test
-// holds.
-type streamUnended interface {
-	streamUnended()
+// transcribed is a decoder whose transcript is a [transcriptLines]: every
+// runner's event decoder, as a test holds. A collection ends the transcript
+// of a stream still being written ([transcriptLines.unended]), and a reading
+// a person may watch shows it as it is redacted ([transcriptLines.watch]).
+type transcribed interface {
+	transcriptOf() *transcriptLines
 }
 
-func (d *codexEvents) streamUnended()    { d.transcript.unended = true }
-func (d *claudeEvents) streamUnended()   { d.transcript.unended = true }
-func (d *geminiEvents) streamUnended()   { d.transcript.unended = true }
-func (d *grokEvents) streamUnended()     { d.transcript.unended = true }
-func (d *copilotEvents) streamUnended()  { d.transcript.unended = true }
-func (d *kimiEvents) streamUnended()     { d.transcript.unended = true }
-func (d *museEvents) streamUnended()     { d.transcript.unended = true }
-func (d *hermesEvents) streamUnended()   { d.transcript.unended = true }
-func (d *piEvents) streamUnended()       { d.transcript.unended = true }
-func (d *qwenEvents) streamUnended()     { d.transcript.unended = true }
-func (d *openCodeEvents) streamUnended() { d.transcript.unended = true }
+func (d *codexEvents) transcriptOf() *transcriptLines    { return &d.transcript }
+func (d *claudeEvents) transcriptOf() *transcriptLines   { return &d.transcript }
+func (d *geminiEvents) transcriptOf() *transcriptLines   { return &d.transcript }
+func (d *grokEvents) transcriptOf() *transcriptLines     { return &d.transcript }
+func (d *copilotEvents) transcriptOf() *transcriptLines  { return &d.transcript }
+func (d *kimiEvents) transcriptOf() *transcriptLines     { return &d.transcript }
+func (d *museEvents) transcriptOf() *transcriptLines     { return &d.transcript }
+func (d *hermesEvents) transcriptOf() *transcriptLines   { return &d.transcript }
+func (d *piEvents) transcriptOf() *transcriptLines       { return &d.transcript }
+func (d *qwenEvents) transcriptOf() *transcriptLines     { return &d.transcript }
+func (d *openCodeEvents) transcriptOf() *transcriptLines { return &d.transcript }

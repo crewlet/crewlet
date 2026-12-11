@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -43,6 +44,9 @@ type machineRig struct {
 	admin     iam.AdminPosture
 	at        time.Time
 
+	// fleet is the arm's fleet time; zero is at, unmeasured.
+	fleet fleettime.Clock
+
 	// handed is the token the directory was last handed.
 	mu     sync.Mutex
 	handed credential.Token
@@ -64,7 +68,7 @@ func newMachineRig(t *testing.T) *machineRig {
 		row: credential.TokenRow{
 			Applied: 50, Found: true, IsToken: true,
 			Verifier:  credential.TokenVerifier(presented.ID, secret),
-			ExpiresAt: at.Add(24 * time.Hour),
+			ExpiresAt: fleettime.StoredDeadline(at.Add(24 * time.Hour)),
 			Grants:    []iam.Grant{iam.GrantWorklet, iam.GrantDoclet},
 			Epoch:     2,
 			Owner: credential.TokenOwner{
@@ -107,9 +111,14 @@ func (m *machineRig) guard(tr *trail) *auth.Guard {
 	m.t.Helper()
 	b := config.DefaultBootstrap()
 	b.API.Auth.Admin = m.admin
+	fleet := m.fleet
+	if fleet.IsZero() {
+		fleet = fleettime.New(func() time.Time { return m.at }, nil)
+	}
 	arm, err := auth.NewTokens(auth.TokensDeps{
 		Directory: m, Chart: m.chart,
-		Now: func() time.Time { return m.at },
+		Now:   func() time.Time { return m.at },
+		Fleet: fleet,
 	})
 	if err != nil {
 		m.t.Fatalf("build the token arm: %v", err)
@@ -298,7 +307,7 @@ func TestATokenThisNodeKnowsIsNoGoodIsRefused(t *testing.T) {
 			return wrong.Value()
 		}},
 		{"revoked", func(m *machineRig) { m.row.RevokedAt = m.at.Add(-time.Minute) }, nil},
-		{"expired", func(m *machineRig) { m.row.ExpiresAt = m.at.Add(-time.Second) }, nil},
+		{"expired", func(m *machineRig) { m.row.ExpiresAt = fleettime.StoredDeadline(m.at.Add(-time.Second)) }, nil},
 		{"an owner signed out everywhere since", func(m *machineRig) {
 			m.row.Owner.Epoch = 3
 		}, nil},
@@ -524,14 +533,48 @@ func TestATokenIsOnlyAsGoodAsTheArmThatChecksIt(t *testing.T) {
 	}
 }
 
-// THE ARM REFUSES TO BE BUILT HALF-WIRED, naming which half.
-func TestTheTokenArmNeedsItsDirectoryAndItsChart(t *testing.T) {
+// THE ARM REFUSES TO BE BUILT HALF-WIRED, naming which half: a token's expiry
+// judged on no fleet time would read a wall clock that may run ahead.
+func TestTheTokenArmNeedsItsDirectoryChartAndFleetTime(t *testing.T) {
 	t.Parallel()
 	m := newMachineRig(t)
-	if _, err := auth.NewTokens(auth.TokensDeps{Chart: m.chart}); err == nil {
+	fleet := fleettime.New(func() time.Time { return m.at }, nil)
+	if _, err := auth.NewTokens(auth.TokensDeps{Chart: m.chart, Fleet: fleet}); err == nil {
 		t.Error("built with no directory")
 	}
-	if _, err := auth.NewTokens(auth.TokensDeps{Directory: m}); err == nil {
+	if _, err := auth.NewTokens(auth.TokensDeps{Directory: m, Fleet: fleet}); err == nil {
 		t.Error("built with no chart")
+	}
+	if _, err := auth.NewTokens(auth.TokensDeps{Directory: m, Chart: m.chart}); err == nil {
+		t.Error("built with no fleet time")
+	}
+}
+
+// A TOKEN'S LIFETIME IS CARRIED ON THE CAPPED CLOCK: the clock a request
+// through a machine token carries to whatever ends with it (a live view's
+// timer) counts a measure past [iam.WindowClockErr] as none, so on a node two
+// hours ahead it reads the raw clock; at the cap, the fleet's latest.
+//
+// Mutation: build the arm on the clock as handed, and this is red.
+func TestATokensLifetimeIsCarriedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
+	t.Parallel()
+	const ahead = 2 * time.Hour
+	for _, tc := range []struct {
+		within, reads time.Duration
+	}{{iam.WindowClockErr, iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, ahead}} {
+		m := newMachineRig(t)
+		m.fleet = fleettime.New(func() time.Time { return m.at.Add(ahead) },
+			func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })
+		pat := httptest.NewRequest(http.MethodGet, auth.SocketPath, nil)
+		pat.Header.Set("Authorization", "Bearer "+m.presented.Value())
+		r, _ := m.guard(nil).Resolve(httptest.NewRecorder(), pat)
+		_, clock, ok := auth.Lifetime(r.Context())
+		if !ok {
+			t.Fatalf("on a measure within %s the token carried no lifetime", tc.within)
+		}
+		if want := fleettime.StoredDeadline(m.at.Add(tc.reads)); !clock.DeadlineIn(0).Equal(want) {
+			t.Errorf("on a measure within %s the carried clock stamps now as %s, want %s",
+				tc.within, clock.DeadlineIn(0).Shown(), want.Shown())
+		}
 	}
 }

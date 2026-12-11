@@ -79,6 +79,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -385,6 +386,10 @@ type Engine struct {
 	// the inbox holds taken for them. See seatpause.go.
 	pauses seatPauses
 
+	// hold is this node's watched copy of the company's hold, and the inbox
+	// holds taken for it. See companyhold.go.
+	hold companyHold
+
 	// runners is this node's executor-cell readiness and its loop
 	// ([runnerProbe]), published on the node's status record.
 	runners runnerProbe
@@ -496,6 +501,9 @@ type Engine struct {
 	// boxMemory is what the node sized its box line by ([Engine.keepBoxes]),
 	// nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
+	// readingsBudget is the most bytes the readings of its runs hold at
+	// once, sized with its lines ([Engine.limitMemory]); zero until they are.
+	readingsBudget atomic.Int64
 
 	// drainOnce makes the drain one operation however many callers ask:
 	// [Engine.Stop] drains for a caller that did not, and a second run would
@@ -1125,6 +1133,15 @@ type Engine struct {
 	// before the node: the reads of its runs' boxes it makes at once
 	// ([sandbox.CoordinatorOptions.Collections]).
 	turns int
+	// liveAdvancesAtMost is executor.LiveAdvancesAtMost of turns, read once
+	// at boot, and liveAdvancesBy what bounds it: the most sets of stage
+	// buffers its memory lines may keep ([Engine.budgetNode]).
+	liveAdvancesAtMost int
+	liveAdvancesBy     string
+	// stageSets are the sets its live readings redact through, made once
+	// with its memory lines and as many as they count
+	// ([Engine.keepLiveAdvances]); nil until then.
+	stageSets atomic.Pointer[stageSets]
 
 	// history is the fleet's turn-level history reader, and stopHistoryServe
 	// withdraws this node as an answerer (history.go).
@@ -1222,9 +1239,14 @@ type Engine struct {
 	turnHolds          runningTurns
 	stopCodeHoldsServe queue.Unsubscribe
 
+	// busy is the turn segments this process runs now, whose busy time the
+	// usage publisher counts while they run (busysegments.go).
+	busy busySegments
+
 	// executorTails answers a running executor's live output from the node
-	// that owns it, sandboxFeeds is this node's readings of the runs it owns,
-	// and stopTailServe withdraws this node as an answerer (executortail.go).
+	// that owns it, sandboxFeeds is this node's readings of the runs it owns
+	// ([Engine.buildRunReadings]), and stopTailServe withdraws this node as an
+	// answerer (executortail.go).
 	executorTails *sandbox.TailReader
 	sandboxFeeds  *sandbox.LiveFeeds
 	stopTailServe queue.Unsubscribe
@@ -1825,6 +1847,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
+	e.liveAdvancesAtMost, e.liveAdvancesBy = executor.LiveAdvancesAtMost(e.turns)
 	e.nextStart = opts.NextStart
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
@@ -2130,6 +2153,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	//
 	// Built below the boundary with the rest of what the company configures. A
 	// revision that cannot be built exits the boot here, past the probe.
+	// THIS NODE'S READINGS OF ITS RUNS, before the sandbox runtime that
+	// advances and takes them and the answerer that shows them
+	// (executortail.go).
+	e.buildRunReadings(ctx)
 	var company *Company
 	if opts.Company != nil {
 		// On the node's registry of sign-ins, as every apply's revision is
@@ -2413,7 +2440,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// ([Engine.Start] runs it), so the first mail this node is handed meets a
 	// node that knows. Bounded: past its budget the watch keeps trying and the
 	// screening defers until it answers.
-	e.startSeatPauses(ctx)
+	// And whether the company is on hold, within the same one wait.
+	budget, endBudget := primeBudget()
+	holdRead := e.startCompanyHold(ctx)
+	e.startSeatPauses(ctx, budget)
+	e.awaitCompanyHold(ctx, holdRead, budget)
+	endBudget()
 	// Where this node can start a box, probed now and kept: what its status
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
@@ -3183,6 +3215,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// And the pause watch, for the same reason: a resume landing on a
 	// client that is closing would lift a hold on nothing.
 	e.stopSeatPauses()
+	e.stopCompanyHold()
 	// The code-retention duty, whose every pass publishes purge steps and
 	// re-declarations on the code log: a pass running past the withdrawal below
 	// would append to a log a capacity coordinator may be sealing. Before
@@ -3473,6 +3506,7 @@ func (e *Engine) conditionsFor(executorRows func(string) (bool, bool)) func(stri
 			heldBySandbox, sandboxAwaitsAnswer = executorRows(handle)
 		}
 		paused, known := e.pauseOfHandle(handle)
+		hold, holdKnown := e.companyHeld()
 		return inbox.Conditions{
 			// Freshness, not membership: a renew at t proves exclusivity through
 			// t+ttl, and a membership snapshot can be a full TTL stale, the window
@@ -3490,7 +3524,10 @@ func (e *Engine) conditionsFor(executorRows func(string) (bool, bool)) func(stri
 			// A person's pause, off this node's watched copy, and whether that copy
 			// has been read at all, which differs from "not paused" (seatpause.go).
 			Paused:       paused,
-			PauseUnknown: !known,
+			PauseUnknown: !known || !holdKnown,
+			// The company's hold, off this node's watched copy of the limits
+			// record (companyhold.go).
+			Held: hold != nil,
 		}
 	}
 }
@@ -3660,7 +3697,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// first: it reads a chat thread and searches the knowledge base over the
 	// network, and until a phase opened nothing said this run existed. Every
 	// returning path closes it ([Engine.publishTurnStarted]).
-	e.publishTurnStarted(ctx, tel, req.Depth, req.DelegationChain, false)
+	abandon := e.publishTurnStarted(ctx, tel, req.Depth, req.DelegationChain, false)
+	defer abandon()
 	// The turn's meter, before its first model call: the prefetch makes several
 	// on the seat's auxiliary chain, each charged through it
 	// ([turnTelemetry.aux]), so a window they fill is held before the executor's

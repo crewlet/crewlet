@@ -246,8 +246,10 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	// 2. GIT, the node's own: the pool resolves its lanes once (code_git_ready),
 	// sized by the node's memory (as a test declares it: [Engine.gitMemory])
 	// less what this node keeps beside Gitlet: its memory lines
-	// ([Engine.budgetNode]), which its runtime's memory limit reads too, and
-	// its background work's floor, which an unset gitlet.max_processes leaves.
+	// ([Engine.budgetNode]) at the live readings' first set, and its
+	// background work's floor, which an unset gitlet.max_processes leaves.
+	// The sets past the first are sized after the lanes (nodebudget's
+	// package doc, "Gitlet's lanes come first").
 	budget := e.budgetNode(boot)
 	pool, err := gitproc.New(ctx, gitproc.Options{
 		MaxProcesses: boot.Gitlet.MaxProcesses, MaxTransfers: boot.Gitlet.MaxTransfers, ReadMemory: e.gitMemory,
@@ -259,9 +261,16 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 			"company sets code.backend: gitlet, so it serves git: %w", placement.RoleGitlet, err)
 	}
 
+	// The lines past the lanes: the sets past the first, of what the lanes and
+	// the floor leave, which the cache keeps with the rest beside Gitlet and
+	// the runtime's memory limit reads.
+	transfers := pool.Slots(gitproc.ClassTransfer)
+	lines := budget.WithSets(pool.Memory().Bytes, pool.Slots(gitproc.ClassRead),
+		int64(transfers)*gitproc.TransferMemory+cache.MaintenanceFloor())
+
 	// 3. THE BUDGET, after the pool: its transfer lane sizes the request spools
 	// that share the cache's volume outside the budget.
-	size, err := codeCacheBudget(boot, layout, pool.Slots(gitproc.ClassTransfer), e.cacheVolume())
+	size, err := codeCacheBudget(boot, layout, transfers, e.cacheVolume())
 	if err != nil {
 		return gitletHostParts{}, err
 	}
@@ -287,7 +296,8 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	// router's git order (M6-D12).
 	seam := e.router.Code()
 	c, err := cache.Open(ctx, cache.Options{
-		Layout: layout, MaxBytes: size.budget, Git: pool, Objects: objects, Fetch: seam, Fleet: e.codeFleet,
+		Layout: layout, MaxBytes: size.budget, Git: pool, KeptPastLanes: lines.Kept() - pool.Reserved(),
+		Objects: objects, Fetch: seam, Fleet: e.codeFleet,
 		Placement: &cache.Placement{Node: nodeID, Order: e.router.GitOrder},
 		Limits:    e.codeLimits, HookCommand: hook, Metrics: e.metrics, Now: time.Now,
 	})
@@ -467,10 +477,9 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	// WHAT THE NODE HOLDS OUTSIDE THIS PROCESS, which the runtime's memory
 	// limit leaves it ([Engine.limitMemory]): each admitted transfer, the
 	// background budget the cache opened with, and the lines it kept.
-	transfers := pool.Slots(gitproc.ClassTransfer)
 	memory := gitletMemory{memory: pool.Memory(),
 		git:       int64(transfers)*gitproc.TransferMemory + c.BackgroundBudget(),
-		transfers: transfers, lines: budget.Of(pool.Memory().Bytes, pool.Slots(gitproc.ClassRead)),
+		transfers: transfers, lines: lines,
 		needed: cache.MemoryNeeded(transfers, pool.ReservedAt), held: pool.ProcessesHeld()}
 	return gitletHostParts{host: h, reads: reads, previews: previews, cache: c, size: size, compactor: compactor,
 		home: homeLoop, mirrors: mirrors, checks: checks, withdrawStatus: withdraw, withdrawSearch: withdrawSearch,

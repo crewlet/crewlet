@@ -44,6 +44,19 @@ func BenchmarkUsageForDay(b *testing.B) {
 			}
 		})
 	}
+	b.Run("days_after=29", func(b *testing.B) {
+		db := storetest.OpenNode(b, filepath.Join(b.TempDir(), "store.db"), store.Options{})
+		b.Cleanup(func() { _ = db.Close() })
+		for d := range 30 {
+			seedUsageDay(b, db, day.Add(time.Duration(d)*24*time.Hour), 0)
+		}
+		b.ResetTimer()
+		for b.Loop() {
+			if _, err := db.UsageForDay(b.Context(), w); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
 
 // seedUsageDay writes one busy day of usage records into db, and fetches
@@ -84,6 +97,7 @@ func seedUsageDay(b *testing.B, db *store.DB, day time.Time, fetches int) {
 				n++
 			}
 			end := encode(types.TurnCompleted{Agent: agent, AgentHandle: handle, RoleName: "Dev", TurnID: id,
+				StartedAt: when.Add(-56 * time.Second), EndedAt: when.Add(4 * time.Second),
 				DurationMS: 60_000, Turn: &types.TurnTally{DurationMS: 60_000, Reviews: 1}})
 			summary := encode(types.AgentTurnCompleted{Agent: agent, RoleName: "Dev", TurnID: id,
 				TotalTokens: 13_200})

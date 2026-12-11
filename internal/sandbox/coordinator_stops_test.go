@@ -464,6 +464,35 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "a node shutting down, whose recorded answers its successor drives",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.Stop() },
 	}},
+	// THE KEPT-BOX WATCH ENDS NOTHING: a kept box is a settled run's, whose
+	// record is gone, and the watch reads only kept_boxes and the executor log.
+	"KeepsBox": {{
+		name: "a host's sweep asking whether a box it found is kept",
+		call: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			_, _ = rig.coordinator.KeepsBox(t.Context(), HostBox{SandboxID: run.SandboxID, TurnID: run.TurnID})
+		},
+	}},
+	"KeptBoxOf": {{
+		name: "a next turn's launch reading the box its last turn left",
+		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.KeptBoxOf(t.Context(), "t1") },
+	}},
+	"KickKeptWatch": {{
+		name: "a launch asking the kept-box watch for a pass",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.KickKeptWatch() },
+	}},
+	"WatchKept": {{
+		name: "a pass of the kept-box watch",
+		call: func(t *testing.T, rig *coordRig) { rig.coordinator.WatchKept(t.Context()) },
+	}},
+	"RunKeptWatch": {{
+		name: "the kept-box watch of a node that is stopping",
+		call: func(t *testing.T, rig *coordRig) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			rig.coordinator.RunKeptWatch(ctx)
+		},
+	}},
 }
 
 // placements is how a run REACHES each status a record can hold, by the route

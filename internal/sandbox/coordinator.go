@@ -539,6 +539,12 @@ type CoordinatorOptions struct {
 	// next one. Nil, or an answer below one, is one.
 	SeatCap func(handle string) int
 
+	// Readings is this node's readings of the runs whose boxes it hosts
+	// ([LiveFeeds]): every collection of a run's box here takes the run's,
+	// MOVED, and goes on from where it stands ([RunHandle.Reading]). Nil, or
+	// a run with none, reads the event stream from its first byte.
+	Readings ReadingTaker
+
 	// Busy is told a seat's runs holding it went from none to some on this
 	// node or back, or that this node let the seat go: the engine's router of
 	// the seat's held inbox follows it, reading [Coordinator.SeatRuns]. Not an
@@ -748,6 +754,14 @@ type CoordinatorOptions struct {
 	// ([LaunchRequest.BoxWeight]). Nil admits every launch at once.
 	BoxBudget *BoxBudget
 
+	// KeptBoxes is this node's record of the boxes it keeps after their turn
+	// for their conversation's next turn, and Heads what decides whether one
+	// is continued by anybody (keptbox.go); either nil keeps no box. KeptMeter
+	// records them, nil for none.
+	KeptBoxes KeptBoxes
+	Heads     ConversationHeads
+	KeptMeter KeptMeter
+
 	// Now is the clock, injectable for tests.
 	Now func() time.Time
 }
@@ -811,6 +825,8 @@ type Coordinator struct {
 	served func(ctx context.Context, run PendingRun) []string
 	// seatCap is [CoordinatorOptions.SeatCap].
 	seatCap func(handle string) int
+	// readings is [CoordinatorOptions.Readings].
+	readings ReadingTaker
 	// busy is [CoordinatorOptions.Busy].
 	busy func(handle string)
 	// foldInAnswered is [CoordinatorOptions.FoldInAnswered].
@@ -891,6 +907,8 @@ type Coordinator struct {
 	boxBudget  *BoxBudget
 	boxStart   sync.Mutex
 	boxStarted bool
+	// kept is the node's kept boxes ([CoordinatorOptions.KeptBoxes]).
+	kept keptState
 	// memoryWaits is each launch waiting for the box line now, by turn
 	// ([Coordinator.MemoryWaits]).
 	memoryWaits memoryWaits
@@ -1151,6 +1169,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		wakesEnded:         opts.WakesEnded,
 		served:             opts.Served,
 		seatCap:            opts.SeatCap,
+		readings:           opts.Readings,
 		busy:               opts.Busy,
 		foldInAnswered:     opts.FoldInAnswered,
 		node:               opts.Node,
@@ -1246,6 +1265,14 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	c.sweepSpools()
 	if c.answerBudget == nil {
 		c.answerBudget = queue.NewAnswerBudget(nil)
+	}
+	// THE NODE'S KEPT BOXES, and its watch over them for the coordinator's
+	// life (keptbox.go).
+	c.kept.store, c.kept.heads, c.kept.meter = opts.KeptBoxes, opts.Heads, opts.KeptMeter
+	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]string{}, map[string]bool{}, make(chan struct{}, 1)
+	c.kept.parked = map[string]int64{}
+	if c.kept.store != nil {
+		c.inflight.Go(func() { c.RunKeptWatch(c.life) })
 	}
 	return c, nil
 }
@@ -2286,6 +2313,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	handle := run.Handle()
 	handle.BridgeHolderChanged = away
 	handle.FailureReadBy = failureReadBy(ctx, run, read, ThreadTraitsOf(runner))
+	handle.Reading = c.takeReading(run)
 	result, err := runner.Collect(ctx, box, handle, c.answerBudget)
 	countWithheld(c.collectMeter, result.Withheld)
 	if err != nil {
@@ -2958,6 +2986,9 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 		if err := c.pending.SetStatus(ctx, run.TurnID, StatusReseed, fenceOf(run)); err != nil {
 			log.WarnContext(ctx, "sandbox_reseed_mark_failed", "turn_id", run.TurnID, "error", err.Error())
 		}
+	} else {
+		// ITS BOX STAYS on the node's box disk, inside the kept boxes' budget.
+		c.parkRoom(ctx, run)
 	}
 	log.InfoContext(ctx, "sandbox_run_awaiting_clarification",
 		"turn_id", run.TurnID, "audience", run.Audience)
@@ -4755,10 +4786,13 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 		}
 		if run.Ending.Reclaim && !reclaimed {
 			// THE BOX THE ROW NAMES, on a context of its own (often dead on failure
-			// paths). One whose kill failed keeps its own record, and its host's
-			// sweep tries again once the row is gone.
+			// paths), KEPT WHERE IT RAN where its conversation's next turn may
+			// continue in it (keptbox.go). One whose kill failed keeps its own
+			// record, and its host's sweep tries again once the row is gone.
 			killCtx, cancel := detached(ctx)
-			_ = c.reclaimBox(ctx, killCtx, run)
+			if !c.keepBox(killCtx, run) {
+				_ = c.reclaimBox(ctx, killCtx, run)
+			}
 			cancel()
 			reclaimed = true
 		}

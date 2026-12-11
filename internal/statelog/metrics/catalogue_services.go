@@ -375,6 +375,58 @@ func serviceInstruments() []Instrument {
 				"is a node whose paused boxes crowd its running ones out.",
 		},
 		{
+			Name: ExecutorReadingsDropped, Kind: KindCounter, Unit: UnitCount,
+			Attributes: nil,
+			Shows: "Readings of its runs this node let go because, charged " +
+				"what each holds after its read, they held more than the " +
+				"budget its memory lines size: the least recently advanced " +
+				"until the rest fit, or one that alone holds past it " +
+				"(`sandbox_reading_dropped`). That run's collection reads its " +
+				"event stream from the first byte rather than going on from " +
+				"the reading, so it is slower, never wrong. Steadily above " +
+				"zero is a node whose runs' readings hold more than its memory " +
+				"sizes them for: give it more memory.",
+		},
+		{
+			Name: ExecutorReadingsCountsOverBudget, Kind: KindCounter, Unit: UnitCount,
+			Attributes: nil,
+			Shows: "Times the counts of this node's capped runs alone came to " +
+				"hold more than the budget of its readings of its runs " +
+				"(`sandbox_reading_counts_over_budget`): a count is never let " +
+				"go while its run works, so the node then holds more than it " +
+				"sized. Above zero is a node whose runs' caps are large for its " +
+				"memory: give it more, or lower the caps " +
+				"(`reading_counts_over_budget`).",
+		},
+		{
+			Name: ExecutorNextTurnBox, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"outcome", "reason"},
+			Shows: "Launches of a conversation's next turn continuing its last " +
+				"turn's session, by the box they ran in: `outcome` `in_place`, " +
+				"the box the last turn left, kept where it ran, with no `reason`; " +
+				"`recreated`, that box with its container made again over its home " +
+				"(the runtime had lost it or refused its start); `restored`, one " +
+				"restored from its archived box; `fresh`, a new box on a fresh " +
+				"checkout, by `reason`: `not_kept`, `taken` (another turn took " +
+				"it first), `elsewhere` (kept on another node), `gone` (its home " +
+				"left this node's disk), `unknown_host` (no record here, and a " +
+				"node applying the executor log, mid rolling upgrade, reads no " +
+				"end naming the keeping node), `mismatch` (its harness, cell, " +
+				"image or setup changed), `evicted` (the node's kept-box budget " +
+				"or free disk), `aged` (past seven days) or `failed` (logged as " +
+				"`sandbox_kept_take_failed`). Mostly `evicted` is a node whose " +
+				"`kept_boxes_max_bytes` is too small for its conversations.",
+		},
+		{
+			Name: ExecutorKeptBoxesBytes, Kind: KindGauge, Unit: UnitBytes,
+			Attributes: nil,
+			Shows: "Bytes this node's kept boxes hold on its disk: each box kept " +
+				"after its turn for its conversation's next turn, its home and a " +
+				"container's writable layer, until a next turn takes it or it is " +
+				"released. Held at `providers.sandbox.local.kept_boxes_max_bytes` by " +
+				"evicting the longest idle.",
+		},
+		{
 			Name: ExecutorSpoolHeldBytes, Kind: KindGauge, Unit: UnitBytes,
 			Attributes: nil,
 			Shows: "Bytes this engine process's executor-session spools hold " +
