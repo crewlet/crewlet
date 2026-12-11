@@ -218,6 +218,85 @@ func TestTheSoonerOfTwoLapsesPassesFirst(t *testing.T) {
 	}
 }
 
+// TWO LAPSES ORDER BY THEMSELVES, with no clock: the later is After the
+// earlier, neither is After itself, a lapse After a bound minted beside it on
+// the same reading is exactly one that outlasts the bound, and the zero
+// Lapse, which has passed, is After none while every other is After it.
+func TestTwoLapsesOrderByThemselves(t *testing.T) {
+	t.Parallel()
+	c := fleettime.New(func() time.Time { return t0 }, nil)
+	near, far := c.LapseIn(time.Minute), c.LapseIn(time.Hour)
+	if !far.After(near) || near.After(far) || near.After(near) {
+		t.Errorf("After: far>near %v, near>far %v, near>near %v; want true, false, false",
+			far.After(near), near.After(far), near.After(near))
+	}
+	if c.LapseIn(time.Hour).After(far) || !c.LapseIn(time.Hour+time.Nanosecond).After(far) {
+		t.Error("a lapse minted for the bound itself outlasts it, or one a nanosecond longer does not")
+	}
+	var zero fleettime.Lapse
+	if zero.After(near) || zero.After(zero) || !near.After(zero) {
+		t.Errorf("After: zero>near %v, zero>zero %v, near>zero %v; want false, false, true: the zero Lapse has passed",
+			zero.After(near), zero.After(zero), near.After(zero))
+	}
+}
+
+// THE TIME LEFT BEFORE A LAPSE RUNS OUT EXACTLY AS IT PASSES: on one pinned
+// reading, Until counts to the edge Passed judges at, so a nanosecond short
+// of that instant one nanosecond is left and it stands, and at it and past it
+// none is left and it has passed. Mutation: count Until to the earliest edge,
+// and a lapse judged passed still has time left.
+func TestTheTimeLeftBeforeALapseRunsOutExactlyAsItPasses(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		l := p.stamp.at(t0).LapseIn(window)
+		// Until on the true instant t0 is how far the judge's latest edge
+		// stands from l, so t0 plus it is the instant l passes on that judge.
+		boundary := t0.Add(l.Until(p.judge.at(t0).Pinned()))
+		for _, step := range []struct {
+			off, left time.Duration
+			passed    bool
+		}{{-time.Nanosecond, time.Nanosecond, false}, {0, 0, true}, {time.Nanosecond, 0, true}} {
+			c := p.judge.at(boundary.Add(step.off)).Pinned()
+			if left, passed := l.Until(c), l.Passed(c); left != step.left || passed != step.passed {
+				t.Errorf("%+v stamped, %+v judged %s from its boundary: %s left, passed %v; want %s, %v",
+					p.stamp, p.judge, step.off, left, passed, step.left, step.passed)
+			}
+		}
+	}
+}
+
+// THE TIME LEFT BEFORE A LAPSE ANOTHER NODE STAMPED NEVER HONOURS IT LATE: a
+// timer set for it at any true instant fires no later than the window's end,
+// and at most the two measures' bounds before it; zero once it has passed, as
+// Passed says.
+func TestTheTimeLeftBeforeALapseNeverHonoursItLate(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		l := p.stamp.at(t0).LapseIn(window)
+		short := 2 * (p.stamp.within + p.judge.within)
+		for _, set := range []time.Duration{0, window / 2, window - short - time.Nanosecond} {
+			left := l.Until(p.judge.at(t0.Add(set)))
+			if fires := set + left; fires > window || fires < window-short {
+				t.Errorf("%+v stamped, %+v judged at %s: a timer of %s fires at %s, want within [%s, %s]",
+					p.stamp, p.judge, set, left, fires, window-short, window)
+			}
+		}
+		for _, set := range []time.Duration{window - short, window - time.Nanosecond, window} {
+			c := p.judge.at(t0.Add(set))
+			if (l.Until(c) == 0) != l.Passed(c) {
+				t.Errorf("%+v stamped, %+v judged at %s: %s left, but Passed says %v",
+					p.stamp, p.judge, set, l.Until(c), l.Passed(c))
+			}
+		}
+		if left := l.Until(p.judge.at(t0.Add(window))); left != 0 {
+			t.Errorf("%+v stamped, %+v judged: %s left at its window's end", p.stamp, p.judge, left)
+		}
+	}
+	if left := (fleettime.Lapse{}).Until(fleettime.New(func() time.Time { return t0 }, nil)); left != 0 {
+		t.Errorf("the zero Lapse has %s left, want none", left)
+	}
+}
+
 // A ZERO DEADLINE HAS PASSED, and stays passed however it is moved or paired:
 // a deadline nobody set fails closed.
 func TestAZeroDeadlineHasPassed(t *testing.T) {

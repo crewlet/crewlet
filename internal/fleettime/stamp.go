@@ -91,6 +91,23 @@ func (l Lapse) Sooner(other Lapse) Lapse {
 	return l
 }
 
+// After reports whether l passes later than other, by the two stamps alone
+// and no clock: which of two grants outlasts the other, or a lapse held to a
+// bound minted beside it. The zero Lapse has passed, so it is After none, and
+// every other Lapse is After it.
+func (l Lapse) After(other Lapse) bool { return l.lapse.After(other.lapse) }
+
+// Until is the most time left before l passes on c, counted to the latest the
+// fleet's time can be, the edge [Lapse.Passed] judges at, never negative: zero
+// exactly when Passed. A DOOR (package doc): a duration leaves here for a
+// local timer that must fire no later than l does. Zero for the zero Lapse.
+func (l Lapse) Until(c Clock) time.Duration {
+	if l.lapse.IsZero() {
+		return 0
+	}
+	return max(l.lapse.Sub(c.latest()), 0)
+}
+
 // IsZero reports the zero Lapse, as its time's IsZero does.
 func (l Lapse) IsZero() bool { return l.lapse.IsZero() }
 
