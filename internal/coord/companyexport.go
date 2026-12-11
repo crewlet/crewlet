@@ -100,6 +100,10 @@ type CompanyExport struct {
 	// through the platform mail hook, zero until then: every node with a
 	// hook queues a ready one that was not.
 	MailedAt time.Time `json:"mailed_at,omitzero"`
+	// DownloadedAt is when a download of the ready archive last began, by
+	// the serving node's clock, zero before the first: the record outlives
+	// its expiry only while that download may still read.
+	DownloadedAt time.Time `json:"downloaded_at,omitzero"`
 	// Version is the store's version of the record as it was read. Not on
 	// the wire.
 	Version uint64 `json:"-"`
@@ -159,14 +163,16 @@ func (e CompanyExport) Validate() error {
 }
 
 // validateState holds each state to the fields it carries: a building export
-// has not ended or been mailed, a ready one names its parts, a failed one
+// has not ended, been mailed or been downloaded, a ready one names its parts, a failed one
 // says why, and an ended one expires no sooner than it ended (a start past
 // the exports kept expires the oldest at once).
 func (e CompanyExport) validateState() error {
 	building := e.State == CompanyExportBuilding
 	switch {
-	case building && (!e.EndedAt.IsZero() || !e.ExpiresAt.IsZero() || e.Failure != "" || !e.MailedAt.IsZero()):
-		return errors.New("coord: a building company export has not ended, expired, failed or been mailed")
+	case building && (!e.EndedAt.IsZero() || !e.ExpiresAt.IsZero() || e.Failure != "" || !e.MailedAt.IsZero() ||
+		!e.DownloadedAt.IsZero()):
+		return errors.New("coord: a building company export has not ended, expired, failed, been mailed " +
+			"or been downloaded")
 	case !building && (e.EndedAt.IsZero() || e.ExpiresAt.IsZero() || e.ExpiresAt.Before(e.EndedAt) ||
 		e.Holder != ""):
 		return errors.New("coord: an ended company export has when it ended, expires no sooner, " +
