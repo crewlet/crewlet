@@ -121,7 +121,7 @@ func (s *Service) PostInvite(w http.ResponseWriter, r *http.Request) {
 			"yourself (Crewlet doesn't send email).",
 	}
 	s.mailInvitation(r.Context(), body, platformmail.Invitation{ID: id, To: address, Link: link,
-		ExpiresAt: issued.ExpiresAt.Shown()})
+		ExpiresAt: issued.ExpiresAt})
 	s.answer(w, r, opID, invited, nil, http.StatusCreated, body)
 }
 

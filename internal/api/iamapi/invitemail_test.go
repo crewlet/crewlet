@@ -61,7 +61,7 @@ func TestAnIssuedInvitationIsHandedToTheMailHook(t *testing.T) {
 	}
 	inv := mailer.handed[0]
 	if inv.ID != got.body["id"] || inv.To != "sarah@example.com" || inv.Link != got.body["url"] ||
-		!inv.ExpiresAt.Equal(r.writer.invited.ExpiresAt.Shown()) {
+		!inv.ExpiresAt.Equal(r.writer.invited.ExpiresAt) {
 		t.Errorf("the hook was handed %+v; want the issued invitation (answer %v)", inv, got.body)
 	}
 	if mailer.inviter[0].ID != alice {

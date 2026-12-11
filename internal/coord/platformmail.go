@@ -26,13 +26,19 @@ type PlatformMail struct {
 	Template string `json:"template"`
 	// Sealed is the mail sealed under the fleet keyring.
 	Sealed string `json:"sealed"`
-	// QueuedAt is when it was queued, and Deadline when it stops being worth
-	// sending: it is dropped then, sent or not.
-	QueuedAt time.Time `json:"queued_at"`
-	Deadline time.Time `json:"deadline"`
-	// NextAt is the earliest instant a node may attempt it: a claim moves it
-	// past the claim's hold, a failed attempt past its backoff.
-	NextAt time.Time `json:"next_at"`
+	// QueuedAt is the instant the register took the mail: written zero, read
+	// as its first revision's stamp, and carried forward by every write
+	// after (ADR-0208).
+	QueuedAt Stored[InPositions] `json:"queued_at,omitzero"`
+	// DeadlineAfter is how long after QueuedAt it stops being worth sending:
+	// it is dropped then, sent or not.
+	DeadlineAfter time.Duration `json:"deadline_after"`
+	// NextAfter is how long after this revision's stamp a node may attempt
+	// it: a claim writes the claim's hold, a failed attempt its backoff.
+	NextAfter time.Duration `json:"next_after"`
+	// StoredAt is the instant this revision was stamped; zero on a write's
+	// answer. Not on the wire.
+	StoredAt Stored[InPositions] `json:"-"`
 	// Attempts is how many attempts were claimed, and Answer the hook's last
 	// status code, 0 where it answered none.
 	Attempts int `json:"attempts,omitempty"`
@@ -69,14 +75,48 @@ func (m PlatformMail) Validate() error {
 		return fmt.Errorf("coord: a platform mail's template must be a template name")
 	case m.Sealed == "" || len(m.Sealed) > MaxPlatformMailSealedBytes:
 		return fmt.Errorf("coord: a platform mail's sealed body must be 1 to %d bytes", MaxPlatformMailSealedBytes)
-	case m.QueuedAt.IsZero() || m.NextAt.IsZero() || !m.Deadline.After(m.QueuedAt):
-		return fmt.Errorf("coord: a platform mail needs its queued and next instants and a deadline after it was queued")
+	case m.DeadlineAfter <= 0 || m.NextAfter < 0:
+		return fmt.Errorf("coord: a platform mail needs a positive deadline and a next attempt no sooner than its write")
 	case m.Attempts < 0:
 		return fmt.Errorf("coord: a platform mail's attempts cannot be negative")
 	case m.Answer != 0 && (m.Answer < 100 || m.Answer > 599):
 		return fmt.Errorf("coord: a platform mail's answer %d is no HTTP status", m.Answer)
 	}
 	return nil
+}
+
+// ValidateQueued is [PlatformMail.Validate] for a mail being queued, whose
+// QueuedAt only the register stamps.
+func (m PlatformMail) ValidateQueued() error {
+	if !m.QueuedAt.IsZero() {
+		return fmt.Errorf("coord: a platform mail is queued with no queued instant: the register stamps it")
+	}
+	return m.Validate()
+}
+
+// ValidateUpdate is [PlatformMail.Validate] for a mail being rewritten, which
+// carries forward the QueuedAt it was read with.
+func (m PlatformMail) ValidateUpdate() error {
+	if m.QueuedAt.IsZero() {
+		return fmt.Errorf("coord: a platform mail is rewritten with the queued instant it was read with")
+	}
+	return m.Validate()
+}
+
+// Expired reports whether m's deadline has passed on the register's clock.
+func (m PlatformMail) Expired(now StoreNow[InPositions]) bool {
+	return m.QueuedAt.StoodFor(now, m.DeadlineAfter)
+}
+
+// Due reports whether a node may attempt m now, on the register's clock.
+func (m PlatformMail) Due(now StoreNow[InPositions]) bool {
+	return m.StoredAt.StoodFor(now, m.NextAfter)
+}
+
+// DueIn is how long until m falls due on the register's clock: its whole
+// NextAfter where its stamp or the clock is missing.
+func (m PlatformMail) DueIn(now StoreNow[InPositions]) time.Duration {
+	return m.StoredAt.Until(now, m.NextAfter)
 }
 
 // PlatformMailClass is the key class of these records in the positions register.
@@ -113,12 +153,14 @@ type PlatformMails interface {
 
 	// QueuePlatformMail writes m where its key holds no record, and reports
 	// whether it did; where one is held, that one is handed back unchanged,
-	// as the hook keeps the first mail of a key.
+	// as the hook keeps the first mail of a key. m.QueuedAt is zero: the
+	// register stamps it.
 	QueuePlatformMail(ctx context.Context, m PlatformMail) (PlatformMail, bool, error)
 
 	// UpdatePlatformMail writes m at m.Version, reporting whether that
 	// version still held: of any number of nodes that read one version, one
 	// claims its attempt, and a mail removed since is never written back.
+	// m.QueuedAt is the one read, carried forward.
 	UpdatePlatformMail(ctx context.Context, m PlatformMail) (PlatformMail, bool, error)
 
 	// DeletePlatformMail removes m where it still holds at m.Version.

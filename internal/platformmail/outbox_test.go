@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -100,7 +101,8 @@ func (s *standIn) taken() []received {
 	return append([]received(nil), s.requests...)
 }
 
-// rig is a fleet's queue, a keyring and a hook a test's outboxes share.
+// rig is a fleet's queue, a keyring and a hook a test's outboxes share. Its
+// clock is the register's: every node on it reads its own off it.
 type rig struct {
 	t      *testing.T
 	fleet  *memory.Fleet
@@ -119,20 +121,40 @@ func newRig(t *testing.T, script ...int) *rig {
 	hook := &standIn{script: script}
 	server := httptest.NewServer(hook)
 	t.Cleanup(server.Close)
-	return &rig{t: t, fleet: memory.NewFleet(), cipher: cipher, clock: &clock{at: contractNow}, hook: hook,
-		server: server}
+	c := &clock{at: contractNow}
+	fleet := memory.NewFleet()
+	fleet.Clock = c.now
+	return &rig{t: t, fleet: fleet, cipher: cipher, clock: c, hook: hook, server: server}
 }
 
-// outbox is one node's outbox on the rig.
-func (r *rig) outbox(sweep bool) *Outbox {
+// outbox is one node's outbox on the rig, its clock the register's.
+func (r *rig) outbox(sweep bool) *Outbox { return r.node(0, sweep) }
+
+// node is one node's outbox on the rig whose own clock runs skew from the
+// register's, its hook's and its fleet time's alike.
+func (r *rig) node(skew time.Duration, sweep bool) *Outbox {
 	r.t.Helper()
-	h := NewHook(r.server.URL+"/v1/mail", testKeyID, testKey, r.clock.now)
-	h.client = r.server.Client()
-	o, err := New(Options{Store: r.fleet, Cipher: r.cipher, Hook: h, Sweep: sweep, Now: r.clock.now})
+	o, _ := r.outboxOn(r.fleet, skew, sweep)
+	return o
+}
+
+// outboxOn is a node's outbox over store, skew from the rig's clock,
+// recording into a recorder of its own.
+func (r *rig) outboxOn(store Store, skew time.Duration, sweep bool) (*Outbox, *metrics.Recorder) {
+	r.t.Helper()
+	rec, err := metrics.New()
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	return o
+	now := func() time.Time { return r.clock.now().Add(skew) }
+	h := NewHook(r.server.URL+"/v1/mail", testKeyID, testKey, now)
+	h.client = r.server.Client()
+	o, err := New(Options{Store: store, Clock: fleettime.New(now, nil), Cipher: r.cipher, Hook: h, Sweep: sweep,
+		Metrics: rec, Now: now})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return o, rec
 }
 
 func (r *rig) queued() []coord.PlatformMail {
@@ -153,7 +175,9 @@ func exampleMail(t *testing.T) Mail {
 	return m
 }
 
-func deadline() time.Time { return exampleInvitation().ExpiresAt }
+// deadline is how long the example's mail is worth sending: until its link
+// stops working.
+func deadline() time.Duration { return exampleExpiresIn }
 
 // A MAIL THE HOOK TOOK LEAVES THE QUEUE after one attempt, carrying the
 // contract's body and a signature over it made at the attempt.
@@ -200,15 +224,14 @@ func TestAnOutageDelaysMailAndNeverLosesIt(t *testing.T) {
 		if len(left) != 1 {
 			t.Fatalf("attempt %d: queue = %+v; a retried mail must stay", attempt, left)
 		}
-		want, now := backoffBase<<(attempt-1), r.clock.now()
-		//fixedwait:stated the record's next attempt against the rig's hand-moved clock
-		if due := left[0].NextAt; due.Before(now.Add(want*8/10)) || due.After(now.Add(want*12/10)) {
-			t.Errorf("attempt %d is next due at %v, want %v after %v within its jitter", attempt, due, want, r.clock.now())
+		want := backoffBase << (attempt - 1)
+		if due := left[0].NextAfter; due < want*8/10 || due > want*12/10 {
+			t.Errorf("attempt %d is next due %s after it, want %s within its jitter", attempt, due, want)
 		}
 		// THE HOOK IS HELD until the mail is due again, so the loop wakes then
 		// and not at a poll that could only find the hold.
-		if !next.Equal(left[0].NextAt) {
-			t.Errorf("attempt %d: the loop wakes at %v, not when the hold ends (%v)", attempt, next, left[0].NextAt)
+		if next != left[0].NextAfter {
+			t.Errorf("attempt %d: the loop wakes in %s, not when the hold ends (%s)", attempt, next, left[0].NextAfter)
 		}
 		if left[0].Attempts != attempt || left[0].Answer == 0 {
 			t.Errorf("attempt %d: record = %+v", attempt, left[0])
@@ -218,7 +241,7 @@ func TestAnOutageDelaysMailAndNeverLosesIt(t *testing.T) {
 		if n := len(r.hook.taken()); n != attempt {
 			t.Fatalf("attempt %d: the hook took %d requests before the mail was due", attempt, n)
 		}
-		r.clock.set(left[0].NextAt)
+		r.clock.advance(left[0].NextAfter)
 	}
 	o.Pass(t.Context())
 	got := r.hook.taken()
@@ -247,7 +270,7 @@ func TestARetryAfterLongerThanTheBackoffIsHonoured(t *testing.T) {
 	}
 	o.Pass(t.Context())
 	left := r.queued()
-	if len(left) != 1 || !left[0].NextAt.Equal(r.clock.now().Add(90*time.Second)) {
+	if len(left) != 1 || left[0].NextAfter != 90*time.Second {
 		t.Errorf("queue after a 429 asking 90 s = %+v", left)
 	}
 }
@@ -282,7 +305,7 @@ func TestAMailPastItsDeadlineIsDroppedUnsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.Pass(t.Context())
-	r.clock.set(deadline())
+	r.clock.set(contractNow.Add(deadline()))
 	o.Pass(t.Context())
 	if n, left := len(r.hook.taken()), r.queued(); n != 1 || len(left) != 0 {
 		t.Errorf("at the deadline: %d requests and %+v queued; want the first attempt only, and none", n, left)
@@ -316,16 +339,7 @@ func TestEachAttemptIsSentByOneNode(t *testing.T) {
 func TestAClaimLapsesToAPeer(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, http.StatusAccepted)
-	held, _, err := r.fleet.QueuePlatformMail(t.Context(), coord.PlatformMail{Key: "inv-1", Template: "invitation",
-		Sealed: mustSeal(t, r), QueuedAt: contractNow, Deadline: deadline(), NextAt: contractNow})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dead := held
-	dead.Attempts, dead.NextAt = 1, contractNow.Add(claimHold)
-	if _, won, err := r.fleet.UpdatePlatformMail(t.Context(), dead); err != nil || !won {
-		t.Fatalf("the dead node's claim: %v %v", won, err)
-	}
+	r.deadClaim(t)
 	peer := r.outbox(true)
 	peer.Pass(t.Context())
 	if n := len(r.hook.taken()); n != 0 {
@@ -335,6 +349,137 @@ func TestAClaimLapsesToAPeer(t *testing.T) {
 	peer.Pass(t.Context())
 	if n, left := len(r.hook.taken()), r.queued(); n != 1 || len(left) != 0 {
 		t.Errorf("after the hold lapsed: %d requests and %+v queued; want one and none", n, left)
+	}
+}
+
+// deadClaim queues inv-1 and claims its first attempt as a node that then
+// died would, on the register's clock now.
+func (r *rig) deadClaim(t *testing.T) {
+	t.Helper()
+	if _, _, err := r.fleet.QueuePlatformMail(t.Context(), coord.PlatformMail{Key: "inv-1", Template: "invitation",
+		Sealed: mustSeal(t, r), DeadlineAfter: deadline()}); err != nil {
+		t.Fatal(err)
+	}
+	dead, _, err := r.fleet.PlatformMail(t.Context(), "inv-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead.Attempts, dead.NextAfter = 1, claimHold
+	if _, won, err := r.fleet.UpdatePlatformMail(t.Context(), dead); err != nil || !won {
+		t.Fatalf("the dead node's claim: %v %v", won, err)
+	}
+}
+
+// NODES AN HOUR EITHER SIDE OF THE REGISTER JUDGE EVERY MAIL ON ITS CLOCK
+// (ADR-0208): a node an hour ahead neither takes a dead peer's attempt inside
+// its claim's hold nor drops a mail inside its deadline, and a node an hour
+// behind attempts none past it.
+//
+// Mutation: judge Due, Expired or the attempt's deadline on the node's own
+// clock, and this is red.
+func TestNodesAnHourApartJudgeEveryMailOnTheRegistersClock(t *testing.T) {
+	t.Parallel()
+	t.Run("a claim's hold", func(t *testing.T) {
+		r := newRig(t, http.StatusAccepted)
+		r.deadClaim(t)
+		ahead := r.node(time.Hour, true)
+		r.clock.advance(claimHold - time.Second)
+		ahead.Pass(t.Context())
+		if n := len(r.hook.taken()); n != 0 {
+			t.Fatalf("a node an hour ahead took a dead peer's attempt inside its hold (%d requests)", n)
+		}
+		r.clock.advance(time.Second)
+		ahead.Pass(t.Context())
+		if n, left := len(r.hook.taken()), r.queued(); n != 1 || len(left) != 0 {
+			t.Errorf("once the hold lapsed on the register: %d requests and %+v queued; want one and none", n, left)
+		}
+	})
+	t.Run("a mail's deadline", func(t *testing.T) {
+		r := newRig(t, http.StatusServiceUnavailable)
+		ahead, behind := r.node(time.Hour, true), r.node(-time.Hour, true)
+		if err := ahead.Queue(t.Context(), exampleMail(t), deadline()); err != nil {
+			t.Fatal(err)
+		}
+		r.clock.set(contractNow.Add(deadline() - time.Second))
+		ahead.Pass(t.Context())
+		if left := r.queued(); len(left) != 1 {
+			t.Fatalf("a node an hour ahead dropped a mail a second inside its deadline: %+v queued", left)
+		}
+		sent := len(r.hook.taken())
+		r.clock.advance(time.Second)
+		behind.Pass(t.Context())
+		if n, left := len(r.hook.taken()), r.queued(); n != sent || len(left) != 0 {
+			t.Errorf("at the deadline, a node an hour behind made %d attempts and left %+v; want none and none",
+				n-sent, left)
+		}
+	})
+}
+
+// linkWithin is the error a queueing node's measure of the fleet's time may
+// carry, inside the outbox's cap (iam.WindowClockErr).
+const linkWithin = 5 * time.Second
+
+// queueInvitationOn queues an invitation whose link passes an hour after the
+// rig's instant, from a node whose measure of the fleet's time errs by off
+// within linkWithin, and returns that node's outbox and the link's deadline.
+func (r *rig) queueInvitationOn(off time.Duration) (*Outbox, time.Time) {
+	r.t.Helper()
+	measured := fleettime.New(r.clock.now, func() (time.Duration, time.Duration, bool) { return off, linkWithin, true })
+	h := NewHook(r.server.URL+"/v1/mail", testKeyID, testKey, r.clock.now)
+	h.client = r.server.Client()
+	o, err := New(Options{Store: r.fleet, Clock: measured, Cipher: r.cipher, Hook: h, Now: r.clock.now})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	inv := exampleInvitation()
+	inv.ExpiresAt = fleettime.New(r.clock.now, nil).DeadlineIn(time.Hour)
+	if err := o.QueueInvitation(r.t.Context(), inv); err != nil {
+		r.t.Fatal(err)
+	}
+	return o, inv.ExpiresAt.Shown()
+}
+
+// AN INVITATION'S MAIL IS NEVER DROPPED WHILE ITS LINK IS HONOURED: queued for
+// the least time the link has left, read at the fleet's earliest, so on the
+// register's clock it is still attempted the instant before the link's
+// deadline, however the queueing node's measure errs within its bound. No
+// node judges the link passed before then (fleettime's Deadline).
+//
+// Mutation: queue it for the time left at the fleet's latest, and a node whose
+// measure errs late drops it twice its bound before the deadline: red.
+func TestAnInvitationsMailIsAttemptedUntilItsLinksDeadline(t *testing.T) {
+	t.Parallel()
+	for _, off := range []time.Duration{-linkWithin, 0, linkWithin} {
+		r := newRig(t, http.StatusAccepted)
+		o, deadline := r.queueInvitationOn(off)
+		r.clock.set(deadline.Add(-time.Nanosecond))
+		o.Pass(t.Context())
+		if n := len(r.hook.taken()); n != 1 {
+			t.Errorf("measure off by %s: the instant before its link's deadline, the mail had %d attempts, want 1",
+				off, n)
+		}
+	}
+}
+
+// AN INVITATION'S MAIL IS ATTEMPTED AT MOST 2w + d_leader PAST ITS LINK'S END:
+// twice the queueing node's bound w, and the disagreement d_leader between the
+// register leader that stamped it and the one judging it after a failover,
+// two members each within objstore.AssumedClockSkew of the fleet: two hours.
+//
+// Mutation: queue it for longer than the least time left, and this is red.
+func TestAnInvitationsMailIsDroppedTwiceItsBoundAndALeadersSkewPastItsLink(t *testing.T) {
+	t.Parallel()
+	const leaderBehind = 2 * time.Hour
+	for _, off := range []time.Duration{-linkWithin, 0, linkWithin} {
+		r := newRig(t, http.StatusAccepted)
+		o, deadline := r.queueInvitationOn(off)
+		r.fleet.Clock = func() time.Time { return r.clock.now().Add(-leaderBehind) }
+		r.clock.set(deadline.Add(2*linkWithin + leaderBehind))
+		o.Pass(t.Context())
+		if n, left := len(r.hook.taken()), r.queued(); n != 0 || len(left) != 0 {
+			t.Errorf("measure off by %s: 2w + d_leader past its link's end, the mail had %d attempts and %d "+
+				"records left, want none and none", off, n, len(left))
+		}
 	}
 }
 
@@ -357,7 +502,7 @@ func TestANodeThatDoesNotSweepAttemptsOnlyWhatItQueued(t *testing.T) {
 	// so the sweeper's pass sends both and is held by nothing.
 	r := newRig(t, http.StatusServiceUnavailable, http.StatusAccepted)
 	if _, _, err := r.fleet.QueuePlatformMail(t.Context(), coord.PlatformMail{Key: "inv-1", Template: "invitation",
-		Sealed: mustSeal(t, r), QueuedAt: contractNow, Deadline: deadline(), NextAt: contractNow}); err != nil {
+		Sealed: mustSeal(t, r), DeadlineAfter: deadline()}); err != nil {
 		t.Fatal(err)
 	}
 	ingress := r.outbox(false)
@@ -412,8 +557,7 @@ func TestTheQueueIsBounded(t *testing.T) {
 	r := newRig(t, http.StatusAccepted)
 	for i := range MaxQueued {
 		if _, _, err := r.fleet.QueuePlatformMail(t.Context(), coord.PlatformMail{Key: fmt.Sprintf("inv-%d", i),
-			Template: "invitation", Sealed: "enc:v1:k1:x", QueuedAt: contractNow, Deadline: deadline(),
-			NextAt: contractNow}); err != nil {
+			Template: "invitation", Sealed: "enc:v1:k1:x", DeadlineAfter: deadline()}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -527,7 +671,7 @@ func TestTheQueueIsMeasured(t *testing.T) {
 	if got := reading(rec, metrics.PlatformMailQueued, nil); got.Value != 2 {
 		t.Errorf("queued = %v at the first sweep, want 2", got.Value)
 	}
-	r.clock.set(deadline())
+	r.clock.set(contractNow.Add(deadline()))
 	o.Pass(t.Context())
 	for name, c := range map[string]struct {
 		metric string
@@ -585,8 +729,8 @@ func TestAHookThatCannotTakeMailHoldsTheRestOfTheSweep(t *testing.T) {
 	if n := len(r.hook.taken()); n != 1 {
 		t.Fatalf("the first pass sent %d requests after a 429, want 1", n)
 	}
-	if want := contractNow.Add(30 * time.Second); !next.Equal(want) {
-		t.Errorf("the loop wakes at %v, want when the hold ends (%v)", next, want)
+	if want := 30 * time.Second; next != want {
+		t.Errorf("the loop wakes in %s, want when the hold ends (%s)", next, want)
 	}
 	r.clock.advance(10 * time.Second)
 	o.Pass(t.Context())
@@ -614,9 +758,8 @@ func TestARetryAfterIsCappedAtTheBackoffCeiling(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := o.Pass(t.Context())
-	want := contractNow.Add(backoffCeiling)
-	if left := r.queued(); len(left) != 1 || !left[0].NextAt.Equal(want) || !next.Equal(want) {
-		t.Errorf("after a 503 asking an hour: queue %+v, wake %v; want both at %v", left, next, want)
+	if left := r.queued(); len(left) != 1 || left[0].NextAfter != backoffCeiling || next != backoffCeiling {
+		t.Errorf("after a 503 asking an hour: queue %+v, wake in %s; want both in %s", left, next, backoffCeiling)
 	}
 }
 
@@ -660,12 +803,7 @@ func TestTwoMailsRacingForTheLastPlaceNeverBothStay(t *testing.T) {
 	fill(t, r, MaxQueued-1)
 	gate := &sync.WaitGroup{}
 	gate.Add(2)
-	h := NewHook(r.server.URL, testKeyID, testKey, r.clock.now)
-	o, err := New(Options{Store: racedStore{Fleet: r.fleet, gate: gate}, Cipher: r.cipher, Hook: h,
-		Now: r.clock.now})
-	if err != nil {
-		t.Fatal(err)
-	}
+	o, _ := r.outboxOn(racedStore{Fleet: r.fleet, gate: gate}, 0, false)
 	errs := make([]error, 2)
 	var wg sync.WaitGroup
 	for i := range 2 {
@@ -691,8 +829,8 @@ func fill(t *testing.T, r *rig, n int) {
 	t.Helper()
 	for i := range n {
 		if _, _, err := r.fleet.QueuePlatformMail(t.Context(), coord.PlatformMail{Key: fmt.Sprintf("inv-fill-%d", i),
-			Template: "invitation", Sealed: "enc:v1:k1:x", QueuedAt: contractNow, Deadline: deadline(),
-			NextAt: contractNow.Add(time.Hour)}); err != nil {
+			Template: "invitation", Sealed: "enc:v1:k1:x", DeadlineAfter: deadline(),
+			NextAfter: time.Hour}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -720,23 +858,6 @@ func (s failingStore) DeletePlatformMail(ctx context.Context, m coord.PlatformMa
 	return s.Fleet.DeletePlatformMail(ctx, m)
 }
 
-// outboxOver is an outbox on the rig's hook and keyring over store, recording
-// into a recorder of its own.
-func outboxOver(t *testing.T, r *rig, store coord.PlatformMails) (*Outbox, *metrics.Recorder) {
-	t.Helper()
-	rec, err := metrics.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := NewHook(r.server.URL+"/v1/mail", testKeyID, testKey, r.clock.now)
-	h.client = r.server.Client()
-	o, err := New(Options{Store: store, Cipher: r.cipher, Hook: h, Sweep: true, Metrics: rec, Now: r.clock.now})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return o, rec
-}
-
 // EVERY MAIL NOT QUEUED IS COUNTED BY WHY, where the issuer was shown the
 // link instead: a full queue, a field the hook would refuse, a store that did
 // not answer.
@@ -744,7 +865,7 @@ func TestEveryMailNotQueuedIsCountedByWhy(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, http.StatusAccepted)
 	fill(t, r, MaxQueued)
-	full, rec := outboxOver(t, r, r.fleet)
+	full, rec := r.outboxOn(r.fleet, 0, true)
 	if err := full.QueueInvitation(t.Context(), exampleInvitation()); !errors.Is(err, ErrFull) {
 		t.Fatalf("a full queue: %v", err)
 	}
@@ -753,7 +874,7 @@ func TestEveryMailNotQueuedIsCountedByWhy(t *testing.T) {
 	if err := full.QueueInvitation(t.Context(), refused); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a refused name: %v", err)
 	}
-	down, downRec := outboxOver(t, newRig(t, http.StatusAccepted), failingStore{Fleet: memory.NewFleet(), count: true})
+	down, downRec := newRig(t, http.StatusAccepted).outboxOn(failingStore{Fleet: memory.NewFleet(), count: true}, 0, true)
 	if err := down.QueueInvitation(t.Context(), exampleInvitation()); err == nil ||
 		errors.Is(err, ErrFull) || errors.Is(err, ErrRefused) {
 		t.Fatalf("an unanswering store: %v", err)
@@ -770,7 +891,7 @@ func TestEveryMailNotQueuedIsCountedByWhy(t *testing.T) {
 func TestASendIsCountedOnlyOnceItsMailLeftTheQueue(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, http.StatusAccepted)
-	o, rec := outboxOver(t, r, failingStore{Fleet: r.fleet, delete: true})
+	o, rec := r.outboxOn(failingStore{Fleet: r.fleet, delete: true}, 0, true)
 	if err := o.Queue(t.Context(), exampleMail(t), deadline()); err != nil {
 		t.Fatal(err)
 	}

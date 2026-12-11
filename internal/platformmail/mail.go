@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // Version is the wire contract's version, the body's `version`.
@@ -77,8 +79,9 @@ type Invitation struct {
 	InviterName string
 	// Link is the invitation's link, built on api.external_url.
 	Link string
-	// ExpiresAt is when the link stops working.
-	ExpiresAt time.Time
+	// ExpiresAt is when the link stops working: the invitation's own
+	// deadline, minted on the fleet's time.
+	ExpiresAt fleettime.Deadline
 }
 
 // InvitationKey is the idempotency key of invitation id's mail.
@@ -92,7 +95,7 @@ func (i Invitation) Mail(now time.Time) (Mail, error) {
 			FieldCompanyName: strings.TrimSpace(i.CompanyName),
 			FieldInviterName: strings.TrimSpace(i.InviterName),
 			FieldLink:        i.Link,
-			FieldExpiresAt:   i.ExpiresAt.UTC().Truncate(time.Second).Format(time.RFC3339),
+			FieldExpiresAt:   i.ExpiresAt.Shown().UTC().Truncate(time.Second).Format(time.RFC3339),
 		}}
 	if err := m.Check(now); err != nil {
 		return Mail{}, err

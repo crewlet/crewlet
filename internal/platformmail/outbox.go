@@ -10,6 +10,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -62,10 +64,20 @@ const (
 	notQueuedUnavailable = "unavailable"
 )
 
+// Store is the fleet's queue and the register's clock every mail in it is
+// judged on (ADR-0208): coord.Fleet is the implementation.
+type Store interface {
+	coord.PlatformMails
+	coord.StoreClocks
+}
+
 // Options builds an [Outbox].
 type Options struct {
 	// Store is the fleet's queue (the coordination store). Required.
-	Store coord.PlatformMails
+	Store Store
+	// Clock is the fleet's time an invitation's link deadline is read on,
+	// once, as the mail is queued. Required: the engine's FleetTime().
+	Clock fleettime.Clock
 	// Cipher seals each mail under the fleet keyring. Required.
 	Cipher secrets.Cipher
 	// Hook is where mail goes. Required.
@@ -76,14 +88,16 @@ type Options struct {
 	// Metrics records the queue's depth and each attempt's outcome; nil
 	// records nothing.
 	Metrics *metrics.Recorder
-	// Now is the clock; nil is time.Now.
+	// Now is this node's clock, for what only this node holds: the hook's
+	// hold and a mail's field checks. Nil is time.Now.
 	Now func() time.Time
 }
 
 // Outbox queues mail in the fleet's store and sends it to the hook until
 // the hook takes or refuses it, or its deadline passes.
 type Outbox struct {
-	store   coord.PlatformMails
+	store   Store
+	clock   fleettime.Clock
 	cipher  secrets.Cipher
 	hook    *Hook
 	sweep   bool
@@ -91,49 +105,61 @@ type Outbox struct {
 	now     func() time.Time
 	wake    chan struct{}
 
+	// fresh is the keys this node queued since its last pass.
 	mu    sync.Mutex
-	fresh map[string]coord.PlatformMail
+	fresh map[string]struct{}
 }
 
 // New builds an outbox.
 func New(o Options) (*Outbox, error) {
-	if o.Store == nil || o.Cipher == nil || o.Hook == nil {
+	switch {
+	case o.Store == nil || o.Cipher == nil || o.Hook == nil:
 		return nil, errors.New("platformmail: an outbox needs its store, cipher and hook")
+	case o.Clock.IsZero():
+		return nil, errors.New("platformmail: Options.Clock is unset; pass the engine's FleetTime()")
 	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Outbox{store: o.Store, cipher: o.Cipher, hook: o.Hook, sweep: o.Sweep, metrics: o.Metrics,
-		now: o.Now, wake: make(chan struct{}, 1), fresh: map[string]coord.PlatformMail{}}, nil
+	// CAPPED AS THE INVITATION'S OWN DEADLINE IS MINTED (iamapi), so one
+	// measure is never trusted two ways.
+	return &Outbox{store: o.Store, clock: o.Clock.WithinAtMost(iam.WindowClockErr), cipher: o.Cipher,
+		hook: o.Hook, sweep: o.Sweep, metrics: o.Metrics, now: o.Now, wake: make(chan struct{}, 1),
+		fresh: map[string]struct{}{}}, nil
 }
 
-// QueueInvitation queues an invitation's mail, until its link expires.
+// QueueInvitation queues an invitation's mail, until its link expires: the
+// link's deadline is read once, as the least time it has left
+// ([fleettime.Deadline.Until], the earliest edge), and is then counted on the
+// register's clock. So the mail is never dropped while the link is honoured,
+// and is attempted at most twice the clock's bound, and a failover's
+// disagreement between register leaders, past its end: a dead link sent then
+// answers "expired", while one dropped early is an invitation nobody resends.
 func (o *Outbox) QueueInvitation(ctx context.Context, inv Invitation) error {
 	m, err := inv.Mail(o.now())
 	if err != nil {
 		o.notQueued(err)
 		return err
 	}
-	return o.Queue(ctx, m, inv.ExpiresAt)
+	return o.Queue(ctx, m, inv.ExpiresAt.Until(o.clock))
 }
 
-// Queue writes m to the fleet's queue, sealed, to be sent until deadline,
-// and wakes this node's loop for its first attempt. A mail already queued
-// under its key stays as it is, as the hook keeps the first of a key. It
-// refuses (ErrRefused) a mail the hook would refuse, and [ErrFull]; every
-// mail it does not queue is counted by why.
-func (o *Outbox) Queue(ctx context.Context, m Mail, deadline time.Time) error {
-	err := o.queue(ctx, m, deadline)
+// Queue writes m to the fleet's queue, sealed, to be sent for deadlineAfter
+// from the instant the register takes it, and wakes this node's loop for its
+// first attempt. A mail already queued under its key stays as it is, as the
+// hook keeps the first of a key. It refuses (ErrRefused) a mail the hook would
+// refuse, and [ErrFull]; every mail it does not queue is counted by why.
+func (o *Outbox) Queue(ctx context.Context, m Mail, deadlineAfter time.Duration) error {
+	err := o.queue(ctx, m, deadlineAfter)
 	o.notQueued(err)
 	return err
 }
 
-func (o *Outbox) queue(ctx context.Context, m Mail, deadline time.Time) error {
-	now := o.now()
-	if err := m.Check(now); err != nil {
+func (o *Outbox) queue(ctx context.Context, m Mail, deadlineAfter time.Duration) error {
+	if err := m.Check(o.now()); err != nil {
 		return err
 	}
-	if !deadline.After(now) || deadline.Sub(now) > MaxExpiryAhead {
+	if deadlineAfter <= 0 || deadlineAfter > MaxExpiryAhead {
 		return fmt.Errorf("%w: its deadline must be in the future and at most %s ahead", ErrRefused, MaxExpiryAhead)
 	}
 	sealed, err := o.seal(m)
@@ -141,7 +167,7 @@ func (o *Outbox) queue(ctx context.Context, m Mail, deadline time.Time) error {
 		return err
 	}
 	stored, wrote, err := o.store.QueuePlatformMail(ctx, coord.PlatformMail{Key: m.IdempotencyKey,
-		Template: string(m.Template), Sealed: sealed, QueuedAt: now, Deadline: deadline, NextAt: now})
+		Template: string(m.Template), Sealed: sealed, DeadlineAfter: deadlineAfter})
 	if err != nil {
 		return fmt.Errorf("platformmail: queue the mail: %w", err)
 	}
@@ -163,7 +189,7 @@ func (o *Outbox) queue(ctx context.Context, m Mail, deadline time.Time) error {
 	}
 	log.InfoContext(ctx, "platform_mail_queued", "key", stored.Key, "template", stored.Template)
 	o.mu.Lock()
-	o.fresh[stored.Key] = stored
+	o.fresh[stored.Key] = struct{}{}
 	o.mu.Unlock()
 	select {
 	case o.wake <- struct{}{}:
@@ -222,84 +248,115 @@ func (o *Outbox) Run(ctx context.Context) {
 		case <-o.wake:
 		case <-timer.C:
 		}
-		timer.Reset(max(o.Pass(ctx).Sub(o.now()), 0))
+		timer.Reset(o.Pass(ctx))
 	}
 }
 
-// Pass attempts every mail due and drops every mail past its deadline, and
-// returns when the next one falls due. A node that does not sweep attempts
+// Pass attempts every mail due and drops every mail past its deadline, each
+// judged on the register's clock read after the mail (ADR-0208), and returns
+// how long until the next one falls due. A node that does not sweep attempts
 // only what it queued; the sweepers take what it could not send. An attempt
 // the hook could not take holds the rest off it ([Hook.hold]): after an
 // outage, the first refusal of a backlog is the only one.
-func (o *Outbox) Pass(ctx context.Context) time.Time {
-	now := o.now()
-	next := now.Add(pollInterval)
+func (o *Outbox) Pass(ctx context.Context) time.Duration {
 	o.mu.Lock()
 	fresh := o.fresh
-	o.fresh = map[string]coord.PlatformMail{}
+	o.fresh = map[string]struct{}{}
 	o.mu.Unlock()
 
+	queued, err := o.read(ctx, fresh)
+	var now coord.StoreNow[coord.InPositions]
+	if err == nil {
+		now, err = coord.ReadStoreNow[coord.InPositions](ctx, o.store)
+	}
+	if err != nil {
+		// UNREAD, this node's own mail waits for its next pass; a sweeper's
+		// listing reads it anyway.
+		log.WarnContext(ctx, "platform_mail_unread", "error", err.Error())
+		o.mu.Lock()
+		for key := range fresh {
+			o.fresh[key] = struct{}{}
+		}
+		o.mu.Unlock()
+		return backoffBase
+	}
+	next := pollInterval
 	var due []coord.PlatformMail
-	if !o.sweep {
-		for _, m := range fresh {
+	waiting := 0
+	for _, m := range queued {
+		switch {
+		case m.Expired(now):
+			o.expire(ctx, m)
+			continue
+		case m.Due(now):
 			due = append(due, m)
+		default:
+			next = min(next, m.DueIn(now))
 		}
-	} else {
-		all, err := o.store.ListPlatformMail(ctx)
-		if err != nil {
-			log.WarnContext(ctx, "platform_mail_unread", "error", err.Error())
-			return next
-		}
-		waiting := 0
-		for _, m := range all {
-			switch {
-			case !now.Before(m.Deadline):
-				o.expire(ctx, m)
-				continue
-			case !now.Before(m.NextAt):
-				due = append(due, m)
-			default:
-				next = earliest(next, m.NextAt)
-			}
-			waiting++
-		}
+		waiting++
+	}
+	if o.sweep {
 		o.metrics.Set(metrics.PlatformMailQueued, float64(waiting), nil)
 	}
 	for _, m := range due {
 		if ctx.Err() != nil || o.now().Before(o.hook.held()) {
 			break
 		}
-		if at, again := o.attempt(ctx, m); again {
-			next = earliest(next, at)
+		if wait, again := o.attempt(ctx, m); again {
+			next = min(next, wait)
 		}
 	}
 	// HELD, NOTHING IS DUE before the hold ends, and a wake before it would
-	// only read the queue again.
-	if held := o.hook.held(); next.Before(held) {
-		next = held
+	// only read the queue again. The hold is this node's own memory, so its
+	// own clock counts it.
+	return max(next, o.hook.held().Sub(o.now()), 0)
+}
+
+// read is the mail a pass judges: the whole queue on a sweeping node, only
+// what it queued (fresh) otherwise, read again for the register's stamps.
+func (o *Outbox) read(ctx context.Context, fresh map[string]struct{}) ([]coord.PlatformMail, error) {
+	if o.sweep {
+		return o.store.ListPlatformMail(ctx)
 	}
-	return next
+	var queued []coord.PlatformMail
+	for key := range fresh {
+		m, found, err := o.store.PlatformMail(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			queued = append(queued, m)
+		}
+	}
+	return queued, nil
 }
 
 // attempt claims one attempt at m, sends it and records the outcome. It
-// reports when m is next due, false where it left the queue or is a peer's.
-func (o *Outbox) attempt(ctx context.Context, m coord.PlatformMail) (time.Time, bool) {
-	if !o.now().Before(m.Deadline) {
+// reports how long until m is next due, false where it left the queue or is
+// a peer's. Its deadline is judged again on the register's clock read now: a
+// pass's attempts can outlast the read it began with.
+func (o *Outbox) attempt(ctx context.Context, m coord.PlatformMail) (time.Duration, bool) {
+	now, err := coord.ReadStoreNow[coord.InPositions](ctx, o.store)
+	if err != nil {
+		log.WarnContext(ctx, "platform_mail_unclaimed", "key", m.Key, "error", err.Error())
+		return backoffBase, true
+	}
+	if m.Expired(now) {
 		o.expire(ctx, m)
-		return time.Time{}, false
+		return 0, false
 	}
 	claim := m
 	claim.Attempts++
-	claim.NextAt = o.now().Add(claimHold)
+	claim.NextAfter = claimHold
 	claimed, won, err := o.store.UpdatePlatformMail(ctx, claim)
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "platform_mail_unclaimed", "key", m.Key, "error", err.Error())
-		return o.now().Add(backoffBase), true
+		return backoffBase, true
 	case !won:
 		// A PEER CLAIMED OR SETTLED IT since it was read: the next read
 		// says what became of it.
-		return time.Time{}, false
+		return 0, false
 	}
 	mail, err := o.open(claimed)
 	if err != nil {
@@ -311,14 +368,14 @@ func (o *Outbox) attempt(ctx context.Context, m coord.PlatformMail) (time.Time, 
 	body, err := mail.Body()
 	if err != nil {
 		o.settle(ctx, claimed, Answer{Outcome: Refused, Reason: err.Error()})
-		return time.Time{}, false
+		return 0, false
 	}
 	answer := o.hook.Send(ctx, body)
 	if answer.Outcome == Retry {
 		return o.reschedule(ctx, claimed, answer, true)
 	}
 	o.settle(ctx, claimed, answer)
-	return time.Time{}, false
+	return 0, false
 }
 
 // settle removes a mail the hook took or refused.
@@ -345,11 +402,11 @@ func (o *Outbox) settle(ctx context.Context, m coord.PlatformMail, a Answer) {
 		"attempts", m.Attempts, "status", a.Status, "answer", a.Reason)
 }
 
-// reschedule records a failed attempt and when the next is due: the backoff
-// for its attempt count, or the hook's Retry-After where that is longer, up
-// to the backoff's ceiling. An answer of the hook's (fromHook) holds every
-// other attempt off it for as long.
-func (o *Outbox) reschedule(ctx context.Context, m coord.PlatformMail, a Answer, fromHook bool) (time.Time, bool) {
+// reschedule records a failed attempt and how long until the next is due: the
+// backoff for its attempt count, or the hook's Retry-After where that is
+// longer, up to the backoff's ceiling. An answer of the hook's (fromHook)
+// holds every other attempt off it for as long.
+func (o *Outbox) reschedule(ctx context.Context, m coord.PlatformMail, a Answer, fromHook bool) (time.Duration, bool) {
 	o.metrics.Add(metrics.PlatformMailAttempts, 1, metrics.Attrs{"outcome": "retried", "status": statusLabel(a.Status)})
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
@@ -359,20 +416,20 @@ func (o *Outbox) reschedule(ctx context.Context, m coord.PlatformMail, a Answer,
 		o.hook.hold(o.now().Add(wait))
 	}
 	next := m
-	next.NextAt, next.Answer = o.now().Add(wait), a.Status
-	stored, won, err := o.store.UpdatePlatformMail(ctx, next)
+	next.NextAfter, next.Answer = wait, a.Status
+	_, won, err := o.store.UpdatePlatformMail(ctx, next)
 	switch {
 	case err != nil:
 		// UNRECORDED, the claim's hold is the backoff: a peer tries again
 		// once it lapses.
 		log.WarnContext(ctx, "platform_mail_unsettled", "key", m.Key, "error", err.Error())
-		return m.NextAt, true
+		return claimHold, true
 	case !won:
-		return time.Time{}, false
+		return 0, false
 	}
 	log.WarnContext(ctx, "platform_mail_retry", "key", m.Key, "template", m.Template, "attempts", m.Attempts,
-		"status", a.Status, "answer", a.Reason, "next_at", stored.NextAt)
-	return stored.NextAt, true
+		"status", a.Status, "answer", a.Reason, "next_after", wait.String())
+	return wait, true
 }
 
 // expire drops a mail past its deadline: the link it carries no longer
@@ -385,7 +442,7 @@ func (o *Outbox) expire(ctx context.Context, m coord.PlatformMail) {
 	case gone:
 		o.metrics.Add(metrics.PlatformMailExpired, 1, nil)
 		log.ErrorContext(ctx, "platform_mail_expired", "key", m.Key, "template", m.Template,
-			"attempts", m.Attempts, "status", m.Answer, "queued_at", m.QueuedAt)
+			"attempts", m.Attempts, "status", m.Answer, "queued_at", m.QueuedAt.Shown())
 	}
 }
 
@@ -422,11 +479,4 @@ func (o *Outbox) open(r coord.PlatformMail) (Mail, error) {
 		return Mail{}, fmt.Errorf("platformmail: the sealed mail is %q's, not %q's", m.IdempotencyKey, r.Key)
 	}
 	return m, nil
-}
-
-func earliest(a, b time.Time) time.Time {
-	if b.Before(a) {
-		return b
-	}
-	return a
 }

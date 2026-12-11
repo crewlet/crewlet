@@ -467,17 +467,30 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
+	// AT ITS WIDEST AS REWRITTEN, carrying the queued instant the register
+	// stamped; queued, it is written with none, which is narrower.
 	mail := coord.PlatformMail{Key: plain(coord.MaxPlatformMailKeyBytes), Template: "a" + plain(63),
-		Sealed: plain(coord.MaxPlatformMailSealedBytes), QueuedAt: widestAt, Deadline: widestAt.Add(time.Hour),
-		NextAt: widestAt, Attempts: math.MaxInt, Answer: 599}
+		Sealed: plain(coord.MaxPlatformMailSealedBytes), QueuedAt: coord.StoredOn[coord.InPositions](widestAt),
+		DeadlineAfter: math.MaxInt64, NextAfter: math.MaxInt64, Attempts: math.MaxInt, Answer: 599}
+	queuedMail := mail
+	queuedMail.QueuedAt = coord.Stored[coord.InPositions]{}
 	add(PositionsWidest{Class: coord.PlatformMailClass, Key: coord.PlatformMailKey(mail.Key),
 		Bound: coord.SmallValueBytes, Record: mail,
 		Write: func(ctx context.Context, f coord.Fleet) error {
-			_, _, err := f.QueuePlatformMail(ctx, mail)
+			if _, _, err := f.QueuePlatformMail(ctx, queuedMail); err != nil {
+				return err
+			}
+			read, _, err := f.PlatformMail(ctx, mail.Key)
+			if err != nil {
+				return err
+			}
+			rewrite := mail
+			rewrite.QueuedAt, rewrite.Version = read.QueuedAt, read.Version
+			_, _, err = f.UpdatePlatformMail(ctx, rewrite)
 			return err
 		},
 		Past: func(ctx context.Context, f coord.Fleet) error {
-			past := mail
+			past := queuedMail
 			past.Sealed += "a"
 			_, _, err := f.QueuePlatformMail(ctx, past)
 			return err

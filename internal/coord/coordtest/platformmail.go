@@ -12,11 +12,25 @@ import (
 
 // ---- platform mail ------------------------------------------------------- //
 
-var mailQueuedAt = time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)
+const mailDeadlineAfter = 7 * 24 * time.Hour
 
 func platformMail(key string) coord.PlatformMail {
 	return coord.PlatformMail{Key: key, Template: "invitation", Sealed: "enc:v1:k:sealed",
-		QueuedAt: mailQueuedAt, Deadline: mailQueuedAt.Add(7 * 24 * time.Hour), NextAt: mailQueuedAt}
+		DeadlineAfter: mailDeadlineAfter}
+}
+
+// queueRead queues m and reads it back, as a node reads a mail before its
+// update: a write's answer carries no stamp of the register's to carry forward.
+func queueRead(h *fleetHarness, m coord.PlatformMail) coord.PlatformMail {
+	h.t.Helper()
+	if _, won, err := h.f.QueuePlatformMail(h.ctx, m); err != nil || !won {
+		h.t.Fatalf("queue %s: won %v, %v", m.Key, won, err)
+	}
+	read, found, err := h.f.PlatformMail(h.ctx, m.Key)
+	if err != nil || !found {
+		h.t.Fatalf("read %s back: found %v, %v", m.Key, found, err)
+	}
+	return read
 }
 
 var platformMailCases = []fleetCase{{
@@ -24,17 +38,14 @@ var platformMailCases = []fleetCase{{
 	// claims its attempt at once, and exactly one of them sends it.
 	name: "of any number of updates at one mail's version, one wins",
 	fn: func(h *fleetHarness) {
-		queued, won, err := h.f.QueuePlatformMail(h.ctx, platformMail("inv-a"))
-		if err != nil || !won {
-			h.t.Fatalf("queue = %+v, won %v, %v", queued, won, err)
-		}
+		queued := queueRead(h, platformMail("inv-a"))
 		var wins atomic.Int32
 		var wg sync.WaitGroup
 		for range 8 {
 			wg.Go(func() {
 				attempt := queued
 				attempt.Attempts++
-				attempt.NextAt = mailQueuedAt.Add(time.Minute)
+				attempt.NextAfter = time.Minute
 				_, won, err := h.f.UpdatePlatformMail(h.ctx, attempt)
 				if err != nil {
 					h.t.Errorf("UpdatePlatformMail: %v", err)
@@ -70,10 +81,7 @@ var platformMailCases = []fleetCase{{
 	// before: an update or a delete holds only at the version read.
 	name: "an update and a delete hold only at the version read",
 	fn: func(h *fleetHarness) {
-		first, _, err := h.f.QueuePlatformMail(h.ctx, platformMail("inv-a"))
-		if err != nil {
-			h.t.Fatalf("queue: %v", err)
-		}
+		first := queueRead(h, platformMail("inv-a"))
 		next := first
 		next.Attempts, next.Answer = 1, 503
 		moved, won, err := h.f.UpdatePlatformMail(h.ctx, next)
@@ -141,7 +149,7 @@ var platformMailCases = []fleetCase{{
 		if err != nil || len(all) != 2 || all[0].Key != "inv-a:1" || all[1].Key != "inv-b" {
 			h.t.Fatalf("ListPlatformMail = %+v, %v; want inv-a:1 then inv-b", all, err)
 		}
-		if !all[0].Deadline.Equal(mailQueuedAt.Add(7*24*time.Hour)) || all[0].Version == 0 {
+		if all[0].DeadlineAfter != mailDeadlineAfter || all[0].QueuedAt.IsZero() || all[0].Version == 0 {
 			h.t.Errorf("a listed mail lost its fields: %+v", all[0])
 		}
 	},
@@ -163,8 +171,9 @@ var platformMailCases = []fleetCase{{
 			"a long sealed body": mutate(func(m *coord.PlatformMail) {
 				m.Sealed = strings.Repeat("s", coord.MaxPlatformMailSealedBytes+1)
 			}),
-			"a deadline passed":    mutate(func(m *coord.PlatformMail) { m.Deadline = m.QueuedAt }),
-			"no next instant":      mutate(func(m *coord.PlatformMail) { m.NextAt = time.Time{} }),
+			"no deadline":          mutate(func(m *coord.PlatformMail) { m.DeadlineAfter = 0 }),
+			"a next attempt past":  mutate(func(m *coord.PlatformMail) { m.NextAfter = -time.Second }),
+			"a queued instant":     mutate(func(m *coord.PlatformMail) { m.QueuedAt = coord.StoredOn[coord.InPositions](time.Now()) }),
 			"negative attempts":    mutate(func(m *coord.PlatformMail) { m.Attempts = -1 }),
 			"an answer not a code": mutate(func(m *coord.PlatformMail) { m.Answer = 42 }),
 		} {
@@ -174,6 +183,64 @@ var platformMailCases = []fleetCase{{
 		}
 		if all, _ := h.f.ListPlatformMail(context.WithoutCancel(h.ctx)); len(all) != 0 {
 			h.t.Errorf("a refused mail left %+v behind", all)
+		}
+	},
+}, {
+	// THE QUEUED INSTANT IS THE REGISTER'S, ONCE (ADR-0208): read as the
+	// first revision's stamp, carried forward unchanged by every update after
+	// a jump of the register's clock, and an update that drops it is refused.
+	//
+	// Mutation: resolve a zero QueuedAt to each revision's stamp instead of
+	// the first's (drop the copy-forward), and the carried instant moves.
+	name: "a mail's queued instant is its first revision's stamp, carried forward",
+	fn: func(h *fleetHarness) {
+		first := queueRead(h, platformMail("inv-a"))
+		if first.QueuedAt.IsZero() || !first.QueuedAt.Equal(first.StoredAt) {
+			h.t.Fatalf("a queued mail reads queued %v, stamped %v; want its first stamp for both",
+				first.QueuedAt, first.StoredAt)
+		}
+		h.jump(time.Hour)
+		next := first
+		next.Attempts = 1
+		if _, won, err := h.f.UpdatePlatformMail(h.ctx, next); err != nil || !won {
+			h.t.Fatalf("update: won %v, %v", won, err)
+		}
+		read, _, err := h.f.PlatformMail(h.ctx, "inv-a")
+		if err != nil || !read.QueuedAt.Equal(first.QueuedAt) || read.StoredAt.Before(first.StoredAt) {
+			h.t.Errorf("after an update: queued %v stamped %v (%v); want queued %v carried and a later stamp",
+				read.QueuedAt, read.StoredAt, err, first.QueuedAt)
+		}
+		dropped := read
+		dropped.QueuedAt = coord.Stored[coord.InPositions]{}
+		if _, won, err := h.f.UpdatePlatformMail(h.ctx, dropped); err == nil || won {
+			h.t.Errorf("an update without its queued instant: won %v, %v; want it refused", won, err)
+		}
+	},
+}, {
+	// A MAIL FALLS DUE AND EXPIRES ON THE REGISTER'S CLOCK: its next attempt
+	// and its deadline each count from the register's stamp, against the
+	// register's clock now, each at its whole duration and not before.
+	//
+	// Mutation: judge StoodFor by `>` rather than `>=`, or read either against
+	// a clock other than the register's, and a step is red.
+	name: "a mail falls due and expires on the register's clock",
+	fn: func(h *fleetHarness) {
+		m := platformMail("inv-a")
+		m.DeadlineAfter, m.NextAfter = time.Hour, 30*time.Minute
+		read := queueRead(h, m)
+		for _, step := range []struct {
+			jump         time.Duration
+			due, expired bool
+		}{{0, false, false}, {30 * time.Minute, true, false}, {30 * time.Minute, true, true}} {
+			h.jump(step.jump)
+			now, err := coord.ReadStoreNow[coord.InPositions](h.ctx, h.f)
+			if err != nil {
+				h.t.Fatalf("read the register's clock: %v", err)
+			}
+			if read.Due(now) != step.due || read.Expired(now) != step.expired {
+				h.t.Errorf("after %s more: due %v (in %s), expired %v; want %v, %v", step.jump,
+					read.Due(now), read.DueIn(now), read.Expired(now), step.due, step.expired)
+			}
 		}
 	},
 }}

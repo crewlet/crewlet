@@ -22,7 +22,17 @@ var platformMailClass = entryClass[coord.PlatformMail]{
 	stored: func(m coord.PlatformMail, key string, version uint64) coord.PlatformMail {
 		// A RECORD DESCRIBES THE MAIL IT IS FILED UNDER, whatever its body says.
 		m.Key, m.Version = key, version
-		m.QueuedAt, m.Deadline, m.NextAt = m.QueuedAt.UTC(), m.Deadline.UTC(), m.NextAt.UTC()
+		// A WRITE'S ANSWER HAS NO STORED INSTANT: only a read is told one.
+		m.StoredAt = coord.Stored[coord.InPositions]{}
+		return m
+	},
+	// THE FIRST REVISION'S STAMP IS THE QUEUED INSTANT: it was written zero,
+	// and every later write carries forward the stamp it read.
+	took: func(m coord.PlatformMail, at coord.Stored[coord.InPositions]) coord.PlatformMail {
+		m.StoredAt = at
+		if m.QueuedAt.IsZero() {
+			m.QueuedAt = at
+		}
 		return m
 	},
 }
@@ -58,7 +68,7 @@ func (f *FleetStore) ListPlatformMail(ctx context.Context) ([]coord.PlatformMail
 // one held otherwise: a read, then a create, retried on a lost race as
 // ClaimIssueReport is. Its contenders are the retries of one request.
 func (f *FleetStore) QueuePlatformMail(ctx context.Context, m coord.PlatformMail) (coord.PlatformMail, bool, error) {
-	if err := m.Validate(); err != nil {
+	if err := m.ValidateQueued(); err != nil {
 		return coord.PlatformMail{}, false, err
 	}
 	var stored coord.PlatformMail
@@ -89,7 +99,7 @@ func (f *FleetStore) QueuePlatformMail(ctx context.Context, m coord.PlatformMail
 // UpdatePlatformMail writes m at m.Version; a moved or removed record is a
 // lost race.
 func (f *FleetStore) UpdatePlatformMail(ctx context.Context, m coord.PlatformMail) (coord.PlatformMail, bool, error) {
-	if err := m.Validate(); err != nil {
+	if err := m.ValidateUpdate(); err != nil {
 		return coord.PlatformMail{}, false, err
 	}
 	return platformMailClass.update(ctx, f, m.Key, m, m.Version)
