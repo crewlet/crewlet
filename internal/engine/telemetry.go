@@ -81,6 +81,10 @@ type turnTelemetry struct {
 	startedAt time.Time
 	trace     events.TraceContext
 
+	// park is the park this segment resumed from or closes, as busy time
+	// counts it (sandbox.PendingRun.CountedPark); nil on a first segment.
+	park *types.TurnPark
+
 	// deadline is when the turn's wall-clock cap ends ([turnctx.Turn.Deadline]),
 	// fixed at dispatch and read off the park on a resume; zero for no cap.
 	deadline time.Time
@@ -440,9 +444,10 @@ func (t turnTelemetry) runnerTurn(company *Company,
 // process. Depth and chain ride the ENVELOPE, whose keys they are (a payload
 // field under one is dropped). Only dispatch's item is named (worksubject.go):
 // a sole write has not happened yet, and a turn on nothing omits both keys.
+// The frame defers what it answers ([busySegments.begin]).
 func (e *Engine) publishTurnStarted(ctx context.Context, t turnTelemetry,
 	depth int, chain []string, resumed bool,
-) {
+) (abandon func()) {
 	ev := events.New(types.AgentTurnStarted{
 		Agent:           t.agentID,
 		AgentHandle:     t.handle,
@@ -462,7 +467,9 @@ func (e *Engine) publishTurnStarted(ctx context.Context, t turnTelemetry,
 	// A copy, never the caller's backing array: the request that holds it
 	// outlives this publish, and a listener handed the event keeps it.
 	ev.DelegationChain = slices.Clone(chain)
+	abandon = e.busy.begin(t)
 	e.publishEvent(ctx, ev, t.role)
+	return abandon
 }
 
 // publishTurnCompleted closes the turn for both readers.
@@ -577,6 +584,7 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		StartedAt:     t.startedAt,
 		EndedAt:       ended,
 		DurationMS:    int(ended.Sub(t.startedAt) / time.Millisecond),
+		Park:          t.park,
 		TaskSummary:   t.trigger.Summary,
 		// REDACTED, on the record alone: the turn-start judgements read the
 		// ask part by part (askParts) and the park keeps it as it came.
@@ -977,6 +985,11 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 		return turnTelemetry{}, err
 	}
 	t.rebasedTo = rebased
+	// THE PARK THIS SEGMENT RESUMES FROM, off the claimed row: its record
+	// states it, and the publisher counts it while the segment runs (ADR-0204).
+	if park, ok := in.Run.CountedPark(t.startedAt); ok {
+		t.park = &park
+	}
 	return t, nil
 }
 

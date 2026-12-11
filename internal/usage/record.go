@@ -41,7 +41,7 @@ import (
 // [versionedFields]), so a field a later build adds holds back only the records
 // that carry it. It moves only with the table, and exactly to the table's
 // highest version.
-const RecordVersion = 10
+const RecordVersion = 11
 
 // baseRecordVersion is version 1, the base format: what a record carrying no
 // versioned field is stamped at.
@@ -93,6 +93,8 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(types.DispositionJoined)},
 	{Name: "Subject.Kind meters", Since: 10, Path: []string{"subject", "kind"}, Equals: string(KindMeters)},
 	{Name: "Record.Meters", Since: 10, Path: []string{"meters"}},
+	{Name: "Turns.WorkingMS", Since: 11, Path: []string{"turns", "working_ms"}},
+	{Name: "Meters.Agents", Since: 11, Path: []string{"meters", "agents"}},
 }
 
 // VersionedFields is the table, for the conformance suite.
@@ -582,11 +584,18 @@ type Turns struct {
 	// Durations is every ended turn's duration, as a histogram.
 	Durations Hist `json:"duration_hist"`
 
-	// BusyMS is the sum of every ended turn's duration, in milliseconds:
-	// the seat's busy time that day on its node, exact rather than read off
-	// the histogram's bins. Nil on a record a build before it published,
-	// which said nothing of it, so a reader tells "not measured" from none.
+	// BusyMS is the seat's busy time that day on its node, in milliseconds:
+	// the part of every turn segment's span inside the day, a running one's
+	// included, whichever turns they belong to (ADR-0202). Nil on a record a
+	// build before it published, so a reader tells "not measured" from none.
 	BusyMS *int64 `json:"busy_ms,omitempty"`
+
+	// WorkingMS is the seat's working time that day on its node, in
+	// milliseconds, which the totals' `busy_seconds` counts (ADR-0204): its
+	// turns' segments and the parks between them, executors' box runs
+	// included, less what their runs waited on a person. Nil where the day
+	// counted none, so a day without it stays the format every build reads.
+	WorkingMS *int64 `json:"working_ms,omitempty"`
 
 	LastEndedAt time.Time `json:"last_ended_at,omitzero"`
 }

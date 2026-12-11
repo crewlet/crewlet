@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/period"
@@ -196,8 +198,8 @@ func (a Applier) seat(ctx context.Context, tx *sql.Tx, r Record, at statelog.Pos
 			(day, node, agent_id, handle, role, turns, failed, reviewed,
 			 first_pass, sent_back, duration_hist, last_ended_at, reads_elided,
 			 tools_elided, changes_opened, reviews_given, findings_received, checks_failed,
-			 ejections, ledger_elided, refusals_elided, ledger_untallied, busy_ms, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ejections, ledger_elided, refusals_elided, ledger_untallied, busy_ms, working_ms, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (day, node, agent_id) DO UPDATE SET
 			handle            = excluded.handle,
 			role              = excluded.role,
@@ -219,12 +221,13 @@ func (a Applier) seat(ctx context.Context, tx *sql.Tx, r Record, at statelog.Pos
 			refusals_elided   = excluded.refusals_elided,
 			ledger_untallied  = excluded.ledger_untallied,
 			busy_ms           = excluded.busy_ms,
+			working_ms        = excluded.working_ms,
 			version           = excluded.version`,
 		s.Day, s.Node, s.Seat, r.Handle, r.Role, r.Turns.Count, r.Turns.Failed,
 		r.Turns.Reviewed, r.Turns.FirstPass, r.Turns.SentBack, string(hist),
 		lastEnded, r.ReadsElided, r.ToolsElided, code.ChangesOpened, code.ReviewsGiven,
 		code.FindingsReceived, code.ChecksFailed, code.Ejections, r.LedgerElided, r.RefusalsElided,
-		r.LedgerUntallied, busyOf(r.Turns), version); err != nil {
+		r.LedgerUntallied, busyOf(r.Turns), workingOf(r.Turns), version); err != nil {
 		return 0, fmt.Errorf("usage: write the head of %s: %w", s, err)
 	}
 	rows := 1
@@ -473,7 +476,19 @@ func (a Applier) meters(ctx context.Context, tx *sql.Tx, r Record, at statelog.P
 		version); err != nil {
 		return 0, fmt.Errorf("usage: write the meters of %s: %w", s, err)
 	}
-	return 1, nil
+	// THE AGENTS REPLACED WITH THEIR DAY, under the same head row's guard.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM usage_meter_agent_days WHERE day = ? AND node = ?`,
+		s.Day, s.Node); err != nil {
+		return 0, fmt.Errorf("usage: clear the agents of %s: %w", s, err)
+	}
+	for _, agent := range slices.Sorted(maps.Keys(m.Agents)) {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO usage_meter_agent_days (day, node, agent_id, working_ms) VALUES (?, ?, ?, ?)`,
+			s.Day, s.Node, agent, m.Agents[agent]); err != nil {
+			return 0, fmt.Errorf("usage: write agent %s of %s: %w", agent, s, err)
+		}
+	}
+	return 1 + len(m.Agents), nil
 }
 
 // Gated reports whether this record must produce no rows. NOTHING GATES A
@@ -495,4 +510,13 @@ func busyOf(t *Turns) sql.NullInt64 {
 		return sql.NullInt64{}
 	}
 	return sql.NullInt64{Int64: *t.BusyMS, Valid: true}
+}
+
+// workingOf is the turns' working time as its column keeps it: NULL where the
+// record counted none.
+func workingOf(t *Turns) sql.NullInt64 {
+	if t == nil || t.WorkingMS == nil {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: *t.WorkingMS, Valid: true}
 }
