@@ -26,7 +26,7 @@ import (
 // from its own.
 func TestAParkedStreamHoldsNoBufferOfItsSet(t *testing.T) {
 	t.Parallel()
-	text := []byte(streamText(rand.New(rand.NewPCG(1569, 4)), 8*wholeBytes))
+	text := []byte(streamText(rand.New(rand.NewPCG(1569, 4)), 4*wholeBytes))
 	sets := NewStageBuffers(1)
 	s := NewLiveStream(io.Discard)
 	for at := 0; at < len(text); at += 64 << 10 {

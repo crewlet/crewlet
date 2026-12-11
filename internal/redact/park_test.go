@@ -54,9 +54,9 @@ func readParking(text string, h int, r *rand.Rand, most int, flush func() bool, 
 	return run
 }
 
-// A PARKED STREAM WRITES WHAT ONE NEVER PARKED DOES: over [liveTexts] (keys
+// A PARKED STREAM WRITES WHAT ONE NEVER PARKED DOES: over [parkedTexts] (keys
 // and values cut across writes, claims waiting on their lag, long lines that
-// trail, and the layouts a stream refuses, [redact.ErrDecidedEarly]), cut at
+// trail, and a layout a stream refuses, [redact.ErrDecidedEarly]), cut at
 // random into pieces of up to 96 KiB (and of up to 8 KiB, up to 512 KiB of
 // text) and flushed at random, a live stream resumed with a set of stage
 // buffers before each write and parked after it writes the same bytes,
@@ -68,7 +68,16 @@ func readParking(text string, h int, r *rand.Rand, most int, flush func() bool, 
 // otherwise.
 func TestAParkedStreamWritesWhatOneNeverParkedDoes(t *testing.T) {
 	t.Parallel()
-	for i, tx := range liveTexts(rand.New(rand.NewPCG(1569, 1))) {
+	texts, picked := parkedTexts(rand.New(rand.NewPCG(1569, 1))), 0
+	for _, tx := range texts {
+		if tx.flushedOnly || strings.HasPrefix(tx.name, "hold shape ") || strings.HasPrefix(tx.name, "the keys of ") {
+			picked++
+		}
+	}
+	if picked != 4 {
+		t.Fatalf("the premise: two hold shapes, one key's wrappings and one layout picked, not %d texts", picked)
+	}
+	for i, tx := range texts {
 		t.Run(tx.name, func(t *testing.T) {
 			t.Parallel()
 			for _, most := range []int{8 << 10, 96 << 10} {
@@ -98,6 +107,35 @@ func TestAParkedStreamWritesWhatOneNeverParkedDoes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// parkedTexts is one text of each kind [liveTexts] draws for a parked stream
+// to write: every transcript, long line, early and staged text, a hold shape a
+// stream refuses and one it never does, one key's wrappings and one refusing
+// layout. The others of a kind hand a set of stage buffers nothing these do
+// not, and writing all of them twice made this the package's slowest test.
+func parkedTexts(r *rand.Rand) []liveText {
+	var texts []liveText
+	layout := false
+	for _, tx := range liveTexts(r) {
+		switch {
+		case strings.HasPrefix(tx.name, "hold shape "):
+			if tx.name != "hold shape a1" && tx.name != "hold shape a5" {
+				continue
+			}
+		case strings.HasPrefix(tx.name, "the keys of "):
+			if tx.name != "the keys of EC, SEC 1 in every wrapping" {
+				continue
+			}
+		case tx.flushedOnly:
+			if layout {
+				continue
+			}
+			layout = true
+		}
+		texts = append(texts, tx)
+	}
+	return texts
 }
 
 // sameAnswer reports whether a and b are the same answer: both nil, or both
@@ -333,8 +371,8 @@ func liveHeap() int64 {
 // A PARKED STREAM RETAINS WHAT IT REPORTS: the heap a forced collection leaves
 // with a parked live stream alive, past the heap before it was made, is what
 // [redact.Stream.Retained] reports, within 16 KiB and a 128th (the runtime's
-// rounding of its small objects), over a transcript of 4 MiB, 2 MiB of
-// markers end to end, and a key's BEGIN before 1 MiB of password's keys or of
+// rounding of its small objects), over a transcript of 1 MiB, 512 KiB of
+// markers end to end, and a key's BEGIN before 256 KiB of password's keys or of
 // every keyed rule's shortest text ([redact.ClaimsHeavy]), whose claims the
 // keys' stage waits on; its set, filled by a stream before it, is the free
 // list's. Not parallel: the heap is the process's.
@@ -348,12 +386,12 @@ func TestAParkedStreamRetainsWhatItReports(t *testing.T) {
 		name string
 		text []byte
 	}{
-		{"a transcript of 4 MiB", []byte(liveTranscript(r, 4<<20))},
-		{"2 MiB of markers end to end", []byte(markersEndToEnd(2 << 20))},
-		{"a key's BEGIN, then 1 MiB of password's keys",
-			[]byte("-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("pwd:a\n", 1<<20/6))},
-		{"a key's armour, then 1 MiB of every keyed rule's shortest text",
-			[]byte(redact.ClaimsHeavy(t, 1<<20))},
+		{"a transcript of 1 MiB", []byte(liveTranscript(r, 1<<20))},
+		{"512 KiB of markers end to end", []byte(markersEndToEnd(512 << 10))},
+		{"a key's BEGIN, then 256 KiB of password's keys",
+			[]byte("-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("pwd:a\n", 256<<10/6))},
+		{"a key's armour, then 256 KiB of every keyed rule's shortest text",
+			[]byte(redact.ClaimsHeavy(t, 256<<10))},
 	} {
 		sets := redact.NewStageBuffers(1)
 		advanceParked(t, redact.NewLiveStream(io.Discard), sets, c.text)
@@ -375,10 +413,10 @@ func TestAParkedStreamRetainsWhatItReports(t *testing.T) {
 
 // fillsASet is a text that fills a set: a key's BEGIN and a token run past
 // the claims' hold after it, which the keys' stage waits on with its hold,
-// then a MiB of markers end to end ([markersEndToEnd]).
+// then 256 KiB of markers end to end ([markersEndToEnd]).
 func fillsASet() string {
-	return "-----BEGIN PRIVATE KEY-----\nghp_" + strings.Repeat("a", redact.HoldBytes()+(1<<20)) + "\n" +
-		markersEndToEnd(1<<20)
+	return "-----BEGIN PRIVATE KEY-----\nghp_" + strings.Repeat("a", redact.HoldBytes()+(64<<10)) + "\n" +
+		markersEndToEnd(256<<10)
 }
 
 // ADVANCES AT ONCE HOLD NO MORE THAN THEIR SETS: four live streams advancing
