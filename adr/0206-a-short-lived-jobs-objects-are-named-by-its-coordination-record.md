@@ -32,7 +32,11 @@ no record comes to name a key the collector judges.
 A build older than this one does not read the records, and holding the
 collector it would delete a part a day after it was stored. So each collection
 report says whether the build that ran it reads them, and no job starts until
-the last report on the fleet's store says so. A record a newer build wrote that
+the last report on the fleet's store says so. That report alone is judged, not
+every node's build: should the collector pass back to an older build (an
+upgrade rolled back), it deletes a finished job's objects a day after they were
+stored, and the job notices the loss when it next reads them, as after a store
+move. A record a newer build wrote that
 this build cannot decode fails every pass, which then deletes nothing; the
 remedy is to run that build, and the pass's `objects_collected` warning names
 the record.

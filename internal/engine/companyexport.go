@@ -100,7 +100,9 @@ func (e *Engine) stopExports() {
 // exportsReady says why no export may start yet, or "" once one may: the
 // collector's last pass on this store must have run on a build that keeps an
 // export's parts (ADR-0206). During a rolling upgrade the duty may still sit
-// with an older build, which deletes a part a day after it was stored.
+// with an older build, which deletes a part a day after it was stored. The
+// last pass alone is judged, never every node's build: the ADR says what a
+// collector passing back to an older build costs.
 func (e *Engine) exportsReady(ctx context.Context) (string, error) {
 	report, found, err := e.backends.ObjectCollection(ctx)
 	switch {
@@ -111,7 +113,8 @@ func (e *Engine) exportsReady(ctx context.Context) (string, error) {
 			"parts are kept by. Ask again within the hour.", nil
 	case !report.ReadsExports:
 		return "The object collector last ran on a build that does not keep an export's parts " +
-			"(a rolling upgrade is under way). Ask again once every data node runs this build.", nil
+			"(a rolling upgrade is under way). Ask again once it has run a pass on a node running " +
+			"this build, within the hour.", nil
 	}
 	return "", nil
 }
