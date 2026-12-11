@@ -57,15 +57,28 @@ func keptReadings(feeds *LiveFeeds) []string {
 	return turns
 }
 
-// poolOf is what feeds' readings are charged, summed as kept and as the pool
-// keeps the sum, and how many it dropped.
+// poolOf is what feeds' readings and counts are charged, summed as kept and
+// as the pool keeps the sum, and how many readings it dropped.
 func poolOf(feeds *LiveFeeds) (kept, sum int64, dropped int) {
 	feeds.mu.Lock()
 	defer feeds.mu.Unlock()
 	for _, feed := range feeds.feeds {
 		kept += feed.charged
 	}
+	for _, c := range feeds.counts {
+		kept += c.charged
+	}
 	return kept, feeds.charged, feeds.dropped
+}
+
+// nodeReadings is a node's readings of its runs off manager, for a waiter
+// under test, against no budget: a capped run is counted off them
+// ([LiveFeeds.Count]).
+func nodeReadings(t *testing.T, manager func() *Manager) *LiveFeeds {
+	t.Helper()
+	feeds := NewLiveFeeds(t.Context(), LiveFeedsOptions{Sets: oneSet(), Manager: manager})
+	t.Cleanup(feeds.Stop)
+	return feeds
 }
 
 // byteFeeds is a node's readings against a budget of budget bytes, on clock,
@@ -149,10 +162,13 @@ func TestAReadingThatAloneHoldsPastTheBudgetIsLetGoItself(t *testing.T) {
 	}
 }
 
-// dropCounter is a [ReadingMeter] counting the readings it is told of.
-type dropCounter struct{ dropped atomic.Int64 }
+// dropCounter is a [ReadingMeter] counting the readings it is told of, and
+// the times the counts alone passed the budget.
+type dropCounter struct{ dropped, over atomic.Int64 }
 
 func (d *dropCounter) ReadingDropped() { d.dropped.Add(1) }
+
+func (d *dropCounter) CountsOverBudget() { d.over.Add(1) }
 
 // A COLLECTION TAKES ITS RUN'S READING, MOVED: the reading its waiter's polls
 // advanced is handed over once the read in flight has ended, the node keeps
@@ -216,6 +232,12 @@ func (s *readingsSpy) Forget(turnID, _ string) {
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, "forget "+turnID)
 }
+
+func (*readingsSpy) Count(context.Context, PendingRun) (RequestCount, error) {
+	return RequestCount{}, nil
+}
+
+func (*readingsSpy) Uncount(string, string) {}
 
 func (s *readingsSpy) seen() []string {
 	s.mu.Lock()

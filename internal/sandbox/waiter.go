@@ -170,7 +170,9 @@ type WaiterOptions struct {
 	// Readings is this node's readings of its runs ([LiveFeeds]): each run a
 	// poll finds working or done has its reading advanced, so its collection
 	// goes on from where the reading stands; one a poll finds lost, gone or
-	// read back already has it forgotten. Nil keeps none.
+	// read back already has it forgotten; and a capped run's count is read
+	// off its reading ([Waiter.Watch]). Required: a waiter without them would
+	// count no capped run's stream.
 	Readings RunReadings
 	// Kept is the node's kept boxes, which no sweep reclaims (keptbox.go): the
 	// coordinator in the engine. Nil keeps none.
@@ -182,6 +184,11 @@ type WaiterOptions struct {
 type RunReadings interface {
 	Advance(run PendingRun)
 	Forget(turnID, launchID string)
+	// Count is what run's reading counted of its event stream, read on for
+	// the count until ctx ends ([LiveFeeds.Count]); Uncount says the watch
+	// no longer counts the launch.
+	Count(ctx context.Context, run PendingRun) (RequestCount, error)
+	Uncount(turnID, launchID string)
 }
 
 // KeptHost answers whether a box on this host is kept after its turn for its
@@ -329,8 +336,9 @@ type Waiter struct {
 
 // NewWaiter validates the options and returns the waiter.
 func NewWaiter(opts WaiterOptions) (*Waiter, error) {
-	if opts.Queue == nil || opts.Pending == nil || opts.Manager == nil {
-		return nil, errors.New("sandbox: a waiter needs a queue, a pending store and a manager")
+	if opts.Queue == nil || opts.Pending == nil || opts.Manager == nil || opts.Readings == nil {
+		return nil, errors.New("sandbox: a waiter needs a queue, a pending store, a manager and the node's " +
+			"readings of its runs (WaiterOptions.Readings), which its turn caps are counted off")
 	}
 	switch {
 	case (opts.Roster == nil) != (opts.ClaimDuty == nil):
@@ -761,9 +769,6 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 // is still to come, so it goes on from there, and forgotten where none here
 // will take it: its box is out of reach or gone, or its job was read back.
 func (w *Waiter) keepReading(run PendingRun, state pollState) {
-	if w.readings == nil {
-		return
-	}
 	switch state {
 	case pollRunning, pollDone:
 		w.readings.Advance(run)

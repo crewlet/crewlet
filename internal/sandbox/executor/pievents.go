@@ -213,7 +213,7 @@ type piEvents struct {
 	last   int64
 	window int64
 
-	calls map[string]int
+	calls peakMap[string, int]
 	seq   int
 
 	transcript transcriptLines
@@ -365,11 +365,8 @@ func (d *piEvents) compacted(ev piLine) {
 // started notes a call's start and adds its line.
 func (d *piEvents) started(ev piLine) {
 	d.seq++
-	if d.calls == nil {
-		d.calls = map[string]int{}
-	}
-	if len(d.calls) < maxPendingCalls {
-		d.calls[ev.ToolCallID] = d.seq
+	if d.calls.len() < maxPendingCalls {
+		d.calls.put(ev.ToolCallID, d.seq)
 	}
 	for _, l := range activityline.Call(d.seq, firstNonBlank(ev.ToolName, "tool"), piSubject(ev.Args)) {
 		d.transcript.add(l)
@@ -378,8 +375,7 @@ func (d *piEvents) started(ev piLine) {
 
 // completed adds a call's end.
 func (d *piEvents) completed(ev piLine) {
-	seq, ok := d.calls[ev.ToolCallID]
-	delete(d.calls, ev.ToolCallID)
+	seq, ok := d.calls.take(ev.ToolCallID)
 	if !ok {
 		d.seq++
 		seq = d.seq

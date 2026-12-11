@@ -156,8 +156,8 @@ type museEvents struct {
 	capped      string
 
 	// calls is each running call's place in the transcript, by its call id.
-	calls map[string]museCall
-	tasks map[string]museCall
+	calls peakMap[string, museCall]
+	tasks peakMap[string, museCall]
 	seq   int
 
 	// spent is what the run's usage and its children's records state,
@@ -230,10 +230,9 @@ func (d *museEvents) Line(line []byte) {
 	case "task.lifecycle.side_effect_intent":
 		// THE CALL'S ID, `tool:<call id>`, which its result names.
 		if id, isCall := strings.CutPrefix(p.Event.IdempotencyKey, "tool:"); isCall {
-			if call, ok := d.tasks[p.Event.TaskID]; ok {
-				delete(d.tasks, p.Event.TaskID)
-				if len(d.calls) < maxPendingCalls {
-					d.calls[id] = call
+			if call, ok := d.tasks.take(p.Event.TaskID); ok {
+				if d.calls.len() < maxPendingCalls {
+					d.calls.put(id, call)
 				}
 			}
 		}
@@ -294,11 +293,8 @@ func (d *museEvents) flush() {
 // call's input, so the line names the tool alone.
 func (d *museEvents) started(task, tool string) {
 	d.seq++
-	if d.tasks == nil {
-		d.tasks, d.calls = map[string]museCall{}, map[string]museCall{}
-	}
-	if len(d.tasks) < maxPendingCalls {
-		d.tasks[task] = museCall{seq: d.seq, tool: tool}
+	if d.tasks.len() < maxPendingCalls {
+		d.tasks.put(task, museCall{seq: d.seq, tool: tool})
 	}
 	for _, l := range activityline.Call(d.seq, tool, "") {
 		d.transcript.add(l)
@@ -308,8 +304,7 @@ func (d *museEvents) started(task, tool string) {
 // result adds a call's end: `tool.result`'s outcome, its text the reason of
 // one that failed.
 func (d *museEvents) result(p musePayload) {
-	call, ok := d.calls[p.CallID]
-	delete(d.calls, p.CallID)
+	call, ok := d.calls.take(p.CallID)
 	if !ok {
 		d.seq++
 		call = museCall{seq: d.seq, tool: firstNonBlank(p.Facts.ToolName, "tool")}
