@@ -652,7 +652,7 @@ func heldBy(k *keyStage, s *claimSource) map[any]func() int {
 	}
 	for i := l.words.gone; i < l.words.end; i++ {
 		w := l.words.at(i)
-		if w.side == sideWhole {
+		if w.side&sideWhole != 0 {
 			e := sideAt(&l.whole, i, func(e *claimWhole[int32]) uint32 { return e.seq })
 			at[w] = func() int { return end(e.w[3], e.w[8]) }
 			continue
@@ -849,6 +849,30 @@ func TestAKeysStageHoldsClaimsUpToItsBoundAndStopsPastIt(t *testing.T) {
 	src.word([3]int{70, 75, 75})
 	if !errors.Is(k.missed, errClaimsBound) || l.tokens.len() != 2 || l.words.len() != 1 {
 		t.Fatalf("a claim past the bound: stopped with %v, holding %d tokens and %d words", k.missed, l.tokens.len(), l.words.len())
+	}
+}
+
+// A KEYS' STAGE FREES WHAT IT ADMITTED: a word held with its seams that comes
+// to need its whole keeps both entries ([claimList.encode]), and is counted
+// with both while held and freed with both when let go of ([sideBytes]), so
+// the stage holds nothing once every claim is let go of.
+//
+// Mutation: count only the entry a word needs last, as admitted or as freed.
+func TestAKeysStageFreesEveryEntryAWordHolds(t *testing.T) {
+	k := &keyStage{hold: 1 << 40, floor: -1}
+	src := &claimSource{keys: k}
+	k.sources = []*claimSource{src}
+	src.valued([3]int{0, 4, -1}, 4, [6]int{1}, [2]int{}, nil)
+	src.endWord(-1, 1<<17)
+	held := wordBytes + sizeOf[claimSeams]() + sizeOf[claimWhole[int32]]()
+	if side := src.list.words.at(0).side; k.missed != nil || side != sideSeams|sideWhole || k.holding != held {
+		t.Fatalf("a seamed word whose value ends past its key's reach: stopped with %v, holding entries %b counted at %d bytes, not %d",
+			k.missed, side, k.holding, held)
+	}
+	k.floor = 1<<17 + 1
+	src.release(k.floor)
+	if k.holding != 0 || src.list.words.len() != 0 {
+		t.Errorf("every claim let go of: %d words held, %d bytes counted", src.list.words.len(), k.holding)
 	}
 }
 

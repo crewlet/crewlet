@@ -79,11 +79,13 @@ const (
 	seamNone = math.MinInt16
 )
 
-// What a [claimWord] holds beside it: nothing, its seams in a [claimSeams], or
-// every place in a [claimWhole].
+// What a [claimWord] holds beside it, each bit an entry: its seams in a
+// [claimSeams], every place in a [claimWhole]. A SET, since an entry stays
+// held once written ([claimList.encode]), and its bytes are counted while it
+// is ([sideBytes]).
 const (
-	sideNone uint8 = iota
-	sideSeams
+	sideNone  uint8 = 0
+	sideSeams uint8 = 1 << (iota - 1)
 	sideWhole
 )
 
@@ -227,32 +229,32 @@ func sideNeeds[O offset](w [12]O) uint8 {
 	return side
 }
 
-// encode is w, the s-th word, as the list holds it, its side entry added
+// encode is w, the s-th word, as the list holds it, its side entries added
 // where it needs one it has not (was): a word that came to need its whole
 // keeps its seams', which its whole's stand for.
 func (l *claimList[O]) encode(w [12]O, s int, was uint8) claimWord[O] {
-	cw := claimWord[O]{key: w[0], side: max(was, sideNeeds(w))}
+	cw := claimWord[O]{key: w[0], side: was | sideNeeds(w)}
 	for i := range cw.to {
 		cw.to[i] = wordOpen
-		if v := w[i+1]; v != openAt && cw.side != sideWhole {
+		if v := w[i+1]; v != openAt && cw.side&sideWhole == 0 {
 			cw.to[i] = uint16(int(v) - int(w[0]))
 		}
 	}
-	switch cw.side {
-	case sideWhole:
-		if was == sideWhole {
+	switch {
+	case cw.side&sideWhole != 0:
+		if was&sideWhole != 0 {
 			sideAt(&l.whole, s, func(e *claimWhole[O]) uint32 { return e.seq }).w = w
 		} else {
 			l.whole.add(claimWhole[O]{uint32(s), w})
 		}
-	case sideSeams:
+	case cw.side&sideSeams != 0:
 		e := claimSeams{seq: uint32(s), at: [3]int16{seamNone, seamNone, seamNone}}
 		for i, v := range w[4:7] {
 			if v != openAt {
 				e.at[i] = int16(int(v) - int(w[0]))
 			}
 		}
-		if was == sideSeams {
+		if was&sideSeams != 0 {
 			*sideAt(&l.seams, s, func(e *claimSeams) uint32 { return e.seq }) = e
 		} else {
 			l.seams.add(e)
@@ -280,7 +282,7 @@ func sideAt[T any](q *claimQueue[T], s int, seq func(*T) uint32) *T {
 // for a place still to come and for none.
 func (l *claimList[O]) word(s int) [12]O {
 	cw := l.words.at(s)
-	if cw.side == sideWhole {
+	if cw.side&sideWhole != 0 {
 		return sideAt(&l.whole, s, func(e *claimWhole[O]) uint32 { return e.seq }).w
 	}
 	w := [12]O{cw.key}
@@ -292,7 +294,7 @@ func (l *claimList[O]) word(s int) [12]O {
 			w[i+1] = cw.key + O(d)
 		}
 	}
-	if cw.side == sideSeams {
+	if cw.side&sideSeams != 0 {
 		for i, d := range sideAt(&l.seams, s, func(e *claimSeams) uint32 { return e.seq }).at {
 			if d != seamNone {
 				w[4+i] = cw.key + O(d)
@@ -327,7 +329,7 @@ func (l *claimList[O]) reach(s int) [2]O {
 // whether its value is still to come ([claimSource.release]).
 func (l *claimList[O]) ends(s int) (O, bool) {
 	cw := l.words.at(s)
-	if cw.side != sideWhole {
+	if cw.side&sideWhole == 0 {
 		return cw.key + O(cw.to[2]), cw.to[2] == wordOpen
 	}
 	w := l.word(s)

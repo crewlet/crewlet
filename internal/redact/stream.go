@@ -1212,7 +1212,7 @@ func (c *claimSource) endWord(sep, end int) {
 		w[1] = k.place(sep)
 	}
 	w[3] = k.place(end)
-	if was, now := l.words.at(s).side, sideNeeds(w); now > was && !k.admit(sideBytes(now)) {
+	if was, now := l.words.at(s).side, l.words.at(s).side|sideNeeds(w); now != was && !k.admit(sideBytes(now)-sideBytes(was)) {
 		return
 	}
 	l.setWord(w)
@@ -1260,15 +1260,17 @@ var (
 	runBytes   = sizeOf[[3]int]()
 )
 
-// sideBytes is what a word holds beside it as side says ([claimWord]).
+// sideBytes is what a word holds beside it as side says ([claimWord]): every
+// entry it names, as [claimSource.release] frees them.
 func sideBytes(side uint8) int {
-	switch side {
-	case sideSeams:
-		return sizeOf[claimSeams]()
-	case sideWhole:
-		return sizeOf[claimWhole[int32]]()
+	n := 0
+	if side&sideSeams != 0 {
+		n += sizeOf[claimSeams]()
 	}
-	return 0
+	if side&sideWhole != 0 {
+		n += sizeOf[claimWhole[int32]]()
+	}
+	return n
 }
 
 // stageMode is what a rule's stage does with what it decides.
