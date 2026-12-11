@@ -210,6 +210,8 @@ func (rp *RelyingParty) judge(c claims, f Flight) Reason {
 		return ReasonNonce
 	case c.Expires == nil || c.Expires.time().Add(Skew).Before(now):
 		return ReasonExpired
+	// The issuer's `iat` is on its clock, not the fleet's: Skew is all that
+	// holds it to the flight's start.
 	case c.IssuedAt == nil || c.IssuedAt.time().After(now.Add(Skew)) ||
 		c.IssuedAt.time().Before(f.Began.Add(-Skew)):
 		return ReasonIssuedAt

@@ -352,9 +352,12 @@ fleet](fleet.md#watching-a-fleet) says how to read the alarm across the nodes.
 A deadline one node signs and another judges is read on **fleet time** where
 the measure holds: a person's [session](../concepts/identity-and-access.md#the-session-cookie) (its idle
 and absolute deadlines, wherever its row's standing is read), an artifact's ticket and preview, an MCP server's
-OAuth sign-in (its state and its record) and a seat's
+OAuth sign-in (its state and its record), a seat's
 [Slack install link](../integrations/slack.md#per-agent-access-from-the-agents-tab) (its state and the claims on
-its nonce). The signing node stamps the deadline at the latest the fleet's
+its nonce), a model's [device sign-in](../concepts/llm-backends.md#codex-signs-in-by-device-code) and
+[check](../reference/api-endpoints.md#post-llmproviderskeycheck) (each record's deadline and how long it answers), a GitHub App
+creation's link, and a sign-in through an OpenID Connect issuer while the browser is away at it (its ten
+minutes, and its start, refused only when it stands more than 60 seconds past the fleet's time). The signing node stamps the deadline at the latest the fleet's
 time can be (its clock less its offset, plus the most the measure can err
 by) and the judging node reads it at the earliest, so two clocks' errors make
 a deadline late by at most twice the sum of the two bounds and never early,
