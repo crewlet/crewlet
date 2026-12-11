@@ -678,41 +678,36 @@ func TestAStreamHandsItsStagesTheSamePiecesHoweverTheTextIsCut(t *testing.T) {
 
 // A STAGE HANDS ON AT MOST A PIECE AND A MARKER HOWEVER DENSE ITS MATCHES
 // ([ruleStage.replace]): every rule's shortest text, and a key's block,
-// written back to back and a byte apart for a window and a step, through a
-// stream with an edit map and one without, takes no stretch past a piece and
-// a marker in any stage, so every stage's input stays within its bound and
-// the text is answered, not refused.
+// written back to back and a byte apart over two pieces to rule stages
+// that keep no edit map, as every stream's but a piece stream's, takes no
+// stretch past a piece and a marker in any stage, so every input stays within
+// its bound. Closed, a stage decides all it holds in one step, the most it
+// can write at once.
 //
 // Mutation: hand on a replacement at a piece only where the stage keeps an
-// edit map, and the stage after a match written back to back takes a step.
+// edit map, and the stage after a match written back to back takes it all.
 func TestAStageHandsOnAPieceAndAMarkerHoweverDenseItsMatches(t *testing.T) {
 	t.Parallel()
-	streams := map[string]func(io.Writer) *Stream{"whole": NewStream, "live": NewLiveStream}
 	for _, rt := range ruleTexts(t) {
 		for _, sep := range []string{"", " "} {
 			unit := rt.text + sep
-			text := strings.Repeat(unit, (wholeBytes+stageStep)/len(unit)+1)
-			for kind, open := range streams {
-				s := open(io.Discard)
-				_, err := s.Write([]byte(text))
-				var fed []*feed
-				if s.p != nil {
-					fed = s.p.feeds()
-				}
-				if err == nil {
-					err = s.Close()
-				}
-				if err != nil {
-					t.Fatalf("%s, %d bytes of %q apart by %q through a %s stream: %v", rt.with, len(text), rt.text, sep, kind, err)
-				}
-				if len(fed) == 0 {
-					t.Fatalf("%s through a %s stream: the premise, a text past the whole one's bound, built no stages", rt.with, kind)
-				}
-				for i, f := range fed {
-					if f.largest > pieceBytes+longestMarker() {
-						t.Fatalf("%s, %q apart by %q through a %s stream: stage input %d took a stretch of %d bytes, past a piece and a marker (%d)",
-							rt.with, rt.text, sep, kind, i, f.largest, pieceBytes+longestMarker())
+			text := []byte(strings.Repeat(unit, 2*pieceBytes/len(unit)+1))
+			p := newPipeline(&endSink{w: io.Discard}, false, holdBytes())
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Fatalf("%s, %q apart by %q: %v", rt.with, rt.text, sep, r)
 					}
+				}()
+				for at := 0; at < len(text); at += pieceBytes {
+					p.write(text[at:min(len(text), at+pieceBytes)])
+				}
+				p.close()
+			}()
+			for i, f := range p.feeds() {
+				if f.largest > pieceBytes+longestMarker() {
+					t.Fatalf("%s, %q apart by %q: stage input %d took a stretch of %d bytes, past a piece and a marker (%d)",
+						rt.with, rt.text, sep, i, f.largest, pieceBytes+longestMarker())
 				}
 			}
 		}
