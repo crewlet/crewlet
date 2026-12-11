@@ -22,6 +22,16 @@
 // package keeps no record of the codes it redeemed, so a replayed return is
 // refused by the issuer's invalid_grant, and the caller spends its flight.
 //
+// # An invitation's request
+//
+// [RelyingParty.InvitationURL] sends an invitation's flight to the issuer as a
+// request object by value (RFC 9101): an ES256 JWS typed [RequestType], signed
+// with the key the caller derives ([RequestKey]), holding the flight's
+// parameters and the [Invitation], and no other member, since the issuer
+// refuses any it does not read. It lives [RequestLifetime]. An invitation the
+// issuer would refuse is never signed. The issuer returns the invited address
+// folded, and [FoldEmail] folds the invitation's the same way (ADR-0208).
+//
 // # What an ID token must be
 //
 // A three-part compact JWS whose signature verifies under a key the issuer's key
@@ -41,8 +51,9 @@
 // audience; `nonce` is the flight's; `exp` has not passed and `nbf` has come;
 // `iat` lies inside the flight, so a token minted before this sign-in began is
 // no proof of it; `sub` is 1 to 255 printable ASCII characters (Core 1.0 2);
-// `email_verified` is the JSON literal true and `email` is present, because an
-// invitation is redeemed only by the address it was issued to. Every instant is
+// `email_verified` is the JSON literal true and `email` is present, as text
+// with no control character (an internationalized address included), because
+// an invitation is redeemed only by the address it was issued to. Every instant is
 // held to [Skew] and nothing wider.
 //
 // # An issuer's notice

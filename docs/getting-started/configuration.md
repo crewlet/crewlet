@@ -1669,7 +1669,9 @@ api:
       issuer: https://id.example.com   # exactly as its ID tokens name it
       client_id: ${CREWLET_OIDC_CLIENT_ID}  # a public client, no secret;
                                        #   redirect URI external_url +
-                                       #   /auth/oidc/callback
+                                       #   /auth/oidc/callback, jwks_uri
+                                       #   external_url + /auth/oidc/jwks;
+                                       #   secrets.keys holds at most 4
     audit:
       changes: 9600h    # 2160h..24000h (default 9600h = 400 days)
       sessions: 2160h   # 168h..9600h   (default 2160h = 90 days), and never
