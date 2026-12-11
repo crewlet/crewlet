@@ -30,6 +30,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googlecloud"
@@ -370,6 +371,9 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	if opts.Access == nil {
 		opts.Access = &fakeAccess{}
 	}
+	if opts.FleetTime.IsZero() {
+		opts.FleetTime = fleettime.New(opts.Now, nil)
+	}
 	svc, err := setupapi.New(opts)
 	if err != nil {
 		t.Fatalf("setupapi.New: %v", err)
@@ -405,6 +409,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 			Access:         &fakeAccess{},
 			SSHTests:       coordmemory.NewFleet(),
 			SSH:            &fakeSSHAccess{},
+			FleetTime:      fleettime.New(nil, nil),
 		}
 	}
 	if _, err := setupapi.New(complete()); err != nil {
@@ -426,6 +431,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		"Access":         func(o *setupapi.Options) { o.Access = nil },
 		"SSHTests":       func(o *setupapi.Options) { o.SSHTests = nil },
 		"SSH":            func(o *setupapi.Options) { o.SSH = nil },
+		"FleetTime":      func(o *setupapi.Options) { o.FleetTime = fleettime.Clock{} },
 	} {
 		opts := complete()
 		strip(&opts)

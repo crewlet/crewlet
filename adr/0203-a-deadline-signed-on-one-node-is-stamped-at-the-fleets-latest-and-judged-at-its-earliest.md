@@ -8,6 +8,8 @@
   - `internal/fleettime.TestALapseAnotherNodeStampedIsNeverHonouredLate`
   - `internal/fleettime.TestAStartAnotherNodeStampedIsNeverAgedEarly`
   - `internal/fleettime.TestAProofAnotherNodeStampedIsNeverFreshLate`
+  - `internal/fleettime.TestAStartAnotherNodeStampedIsNeverAheadEarly`
+  - `internal/fleettime.TestStampsOrderByThemselves`
   - `internal/fleettime.TestTheCompilerRefusesAStampWherePolarityWouldBreak`
   - `internal/fleettime.TestAZeroDeadlineHasPassed`
   - `internal/fleettime.TestAQueryBoundSelectsExactlyTheStampsPassedWould`
@@ -24,6 +26,10 @@
   - `internal/api/auth.TestASessionsStandingIsJudgedAtTheFleetsEarliest`
   - `internal/api/authapi.TestEndingANamedSessionJudgesItOnTheFleetsTime`
   - `internal/api/iamapi.TestASessionIsListedLiveOnTheFleetsTime`
+  - `internal/coord.TestADeviceSignInAnotherNodeStartedIsNeverLapsedEarly`
+  - `internal/coord.TestAModelCheckAnotherNodeRanIsNeverLostOrLapsedEarly`
+  - `internal/api/setupapi.TestAStateAnotherNodeMintedIsNeverRefusedEarly`
+  - `internal/api/authapi.TestAFlightAnotherNodeBeganIsNeverLostEarly`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -57,8 +63,12 @@ ticket and preview, an MCP server's OAuth sign-in (the state and the
 coordination record), a seat's Slack install link (the state, and its nonce's
 claims, held for `coord.MaxClaimTTL` with each side's bound capped at a
 quarter of that less the link's life, so the spent claim outlives every
-honoured state), and a check's running attempt (its `StartedAt` stamped at
-the runner's latest, aged by the home's sweep at its earliest). A check box's
+honoured state), a check's running attempt (its `StartedAt` stamped at
+the runner's latest, aged by the home's sweep at its earliest), a model's
+device sign-in and check (each record's deadline and linger), a GitHub App
+creation's state, and an OpenID Connect flight (aged at the earliest, its
+start refused as not yet stamped only past the latest plus `oidc.Skew`, each
+side's bound capped at a quarter of that skew). A check box's
 token is a backstop the attempt's row gates, so it is taken twice
 `objstore.AssumedClockSkew` past its expiry on the verifying node's own clock
 (`host.CheckTokenAllowance`): honest only because the row's ending is itself

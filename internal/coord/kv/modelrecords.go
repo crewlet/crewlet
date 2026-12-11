@@ -61,7 +61,6 @@ var (
 		entry:  coord.DeviceSignInEntry,
 		stored: func(s coord.DeviceSignIn, entry string, version uint64) coord.DeviceSignIn {
 			s.Entry, s.Version = entry, version
-			s.StartedAt, s.ExpiresAt = s.StartedAt.UTC(), s.ExpiresAt.UTC()
 			return s
 		},
 	}
@@ -72,7 +71,6 @@ var (
 		entry:  coord.ModelCheckEntry,
 		stored: func(c coord.ModelCheck, entry string, version uint64) coord.ModelCheck {
 			c.Entry, c.Version = entry, version
-			c.StartedAt, c.Deadline, c.EndedAt = c.StartedAt.UTC(), c.Deadline.UTC(), c.EndedAt.UTC()
 			return c
 		},
 	}

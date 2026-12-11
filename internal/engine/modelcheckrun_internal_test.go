@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -70,7 +71,7 @@ func TestACheckIsAnsweredRunningAndEndsOnItsNodesTime(t *testing.T) {
 		}
 		if !running.Running() || running.Node != "node-a" || running.Entry != "sonnet" || !running.Smoke ||
 			running.Draft || running.By != "jane.doe" || running.ByKind != iam.ActorHuman || running.Version == 0 ||
-			!running.Deadline.Equal(start.Add(3*time.Minute+modelCheckWriteBudget)) {
+			!running.Deadline.Equal(fleettime.StoredDeadline(start.Add(3*time.Minute+modelCheckWriteBudget))) {
 			t.Fatalf("the start answered %+v, want the check running on node-a under its budget", running)
 		}
 		<-held.started
@@ -140,8 +141,8 @@ func TestOneCheckOfAnEntryRunsAtATimeAcrossTheFleet(t *testing.T) {
 
 		// A check whose node stopped without ending it is lost at its
 		// deadline, and the next ask replaces it.
-		gone := coord.ModelCheck{ID: uuid.New(), Entry: "opus", Node: "node-c", Smoke: true, StartedAt: time.Now(),
-			Deadline: time.Now().Add(time.Minute), By: "jane.doe", ByKind: iam.ActorHuman}
+		gone := coord.ModelCheck{ID: uuid.New(), Entry: "opus", Node: "node-c", Smoke: true, StartedAt: wallStarted(0),
+			Deadline: wallDeadline(time.Minute), By: "jane.doe", ByKind: iam.ActorHuman}
 		if _, created, err := fleet.CreateModelCheck(t.Context(), gone); err != nil || !created {
 			t.Fatalf("CreateModelCheck: %v, %v", created, err)
 		}
@@ -232,7 +233,7 @@ func TestAModelsCheckGoesWithIt(t *testing.T) {
 	}
 	for _, entry := range []string{"plan", "removed"} {
 		if _, created, err := fleet.CreateModelCheck(t.Context(), coord.ModelCheck{ID: uuid.New(), Entry: entry,
-			Node: "node-a", StartedAt: time.Now(), Deadline: time.Now().Add(time.Minute), By: "jane.doe",
+			Node: "node-a", StartedAt: wallStarted(0), Deadline: wallDeadline(time.Minute), By: "jane.doe",
 			ByKind: iam.ActorHuman}); err != nil || !created {
 			t.Fatalf("CreateModelCheck(%s): %v, %v", entry, created, err)
 		}

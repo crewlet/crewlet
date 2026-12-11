@@ -123,12 +123,18 @@ func buildWith(t *testing.T, b config.Bootstrap,
 // read back a cookie the surface minted.
 func fixtureSigner(t *testing.T) *session.Signer {
 	t.Helper()
+	return signerOn(t, func() time.Time { return clock })
+}
+
+// signerOn is [fixtureSigner] on a clock the case moves.
+func signerOn(t *testing.T, now func() time.Time) *session.Signer {
+	t.Helper()
 	signer, err := session.New(session.Options{
 		Material: runtoken.Material{
 			ActiveID: "k1",
 			Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}},
 		},
-		Clock: fleettime.New(func() time.Time { return clock }, nil),
+		Clock: fleettime.New(now, nil),
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)

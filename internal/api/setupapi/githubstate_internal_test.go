@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
@@ -41,9 +42,15 @@ func freshKey(t *testing.T) []byte {
 	return key
 }
 
-// flowAt is a flow over cipher whose clock reads *now.
+// flowAt is a flow over cipher whose clock, and fleet time, read *now.
 func flowAt(cipher secrets.Cipher, now *time.Time) *AppFlow {
-	return newAppFlow(&Service{clock: func() time.Time { return *now }}, cipher, nil)
+	at := func() time.Time { return *now }
+	return flowOn(cipher, at, fleettime.New(at, nil))
+}
+
+// flowOn is a flow over cipher on its own clock and fleet time.
+func flowOn(cipher secrets.Cipher, now func() time.Time, fleet fleettime.Clock) *AppFlow {
+	return newAppFlow(&Service{clock: now, fleet: fleet}, cipher, nil)
 }
 
 // began is a person who began a creation through their own machine token, so
@@ -105,7 +112,7 @@ func TestAStateIsRefusedUnlessThisFleetSealedItForThisFlow(t *testing.T) {
 		}
 		return base64.RawURLEncoding.EncodeToString([]byte(sealed))
 	}
-	valid := appState{Seat: "sre-lead", ExpiresAt: now.Add(time.Minute),
+	valid := appState{Seat: "sre-lead", ExpiresAt: fleettime.StoredDeadline(now.Add(time.Minute)),
 		By: began.Name, ByKind: string(began.Kind), OperatorID: began.OperatorID}
 	tampered := append([]byte(nil), raw...)
 	tampered[len(tampered)-3] ^= 0x01
@@ -124,14 +131,14 @@ func TestAStateIsRefusedUnlessThisFleetSealedItForThisFlow(t *testing.T) {
 		"another purpose": sealAs(ring(t, map[string][]byte{"k1": key}, "k1"),
 			"GITLAB_TOKEN", valid),
 		"lapsed": sealAs(ring(t, map[string][]byte{"k1": key}, "k1"), stateAAD,
-			appState{Seat: "sre-lead", ExpiresAt: now, By: began.Name,
+			appState{Seat: "sre-lead", ExpiresAt: fleettime.StoredDeadline(now), By: began.Name,
 				ByKind: string(began.Kind)}),
 		// A STATE THAT NAMES NOBODY, which this flow never mints: its
 		// writes would record nobody.
 		"no beginner": sealAs(ring(t, map[string][]byte{"k1": key}, "k1"), stateAAD,
-			appState{Seat: "sre-lead", ExpiresAt: now.Add(time.Minute)}),
+			appState{Seat: "sre-lead", ExpiresAt: fleettime.StoredDeadline(now.Add(time.Minute))}),
 		"no seat": sealAs(ring(t, map[string][]byte{"k1": key}, "k1"), stateAAD,
-			appState{ExpiresAt: now.Add(time.Minute), By: began.Name}),
+			appState{ExpiresAt: fleettime.StoredDeadline(now.Add(time.Minute)), By: began.Name}),
 	} {
 		if _, err := flow.openState(state); !errors.Is(err, ErrStateRefused) {
 			t.Errorf("%s: opened with %v, want %v", name, err, ErrStateRefused)
@@ -210,5 +217,42 @@ func TestTwoNodesOfOneFleetAgreeOnAStateAcrossARotation(t *testing.T) {
 	}
 	if _, err := before.openState(state); !errors.Is(err, ErrStateRefused) {
 		t.Errorf("a node without the active key opened a state sealed under it: %v", err)
+	}
+}
+
+// measuredAt is a node's fleet time when the fleet's true time is *at: its
+// clock runs skew from the fleet's, measured exactly, within 2 s.
+func measuredAt(at *time.Time, skew time.Duration) (func() time.Time, fleettime.Clock) {
+	now := func() time.Time { return at.Add(skew) }
+	return now, fleettime.New(now, func() (time.Duration, time.Duration, bool) { return skew, 2 * time.Second, true })
+}
+
+// A STATE ANOTHER NODE MINTED IS NEVER REFUSED EARLY on a node whose clock
+// runs ahead of the fleet's by more than its whole window, and is refused
+// once the fleet is surely past it: the link is its holder's, stamped at the
+// minting node's latest and judged at the callback's earliest (ADR-0203).
+//
+// Mutation: stamp the state at the minter's earliest, or judge it on the
+// callback node's own clock, and this is red.
+func TestAStateAnotherNodeMintedIsNeverRefusedEarly(t *testing.T) {
+	t.Parallel()
+	cipher := ring(t, map[string][]byte{"k1": freshKey(t)}, "k1")
+	truth := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	mintNow, mintFleet := measuredAt(&truth, -3*time.Minute)
+	backNow, backFleet := measuredAt(&truth, 2*manifestTTL)
+	minter, callback := flowOn(cipher, mintNow, mintFleet), flowOn(cipher, backNow, backFleet)
+	state, err := minter.mintState("sre-lead", began)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	start := truth
+	truth = start.Add(manifestTTL)
+	if _, err := callback.openState(state); err != nil {
+		t.Errorf("a state at the end of its window by the fleet's time was refused on a node "+
+			"%s ahead: %v", 2*manifestTTL, err)
+	}
+	truth = start.Add(manifestTTL + 8*time.Second)
+	if _, err := callback.openState(state); !errors.Is(err, ErrStateRefused) {
+		t.Errorf("a state the fleet is surely past opened (%v), want it lapsed", err)
 	}
 }

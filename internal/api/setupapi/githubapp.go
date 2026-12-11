@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -73,8 +74,10 @@ const stateAAD = "setup/github_app_state"
 // fleet keyring, so any node opens what another minted, and a state minted
 // under the previous key stays valid while that key is in the ring.
 type appState struct {
-	Seat      string    `json:"seat"`
-	ExpiresAt time.Time `json:"expires_at"`
+	Seat string `json:"seat"`
+	// ExpiresAt is when the link lapses, on the fleet's time: the callback's
+	// node judges it, and never early.
+	ExpiresAt fleettime.Deadline `json:"expires_at"`
 
 	// By, ByKind and OperatorID are the party that began the creation, as
 	// [iam.ActorFor] names it — who the callback's writes record.
@@ -96,7 +99,7 @@ func (s appState) party() iam.Actor {
 // every `+` read back as a space.
 func (f *AppFlow) mintState(handle string, by iam.Actor) (string, error) {
 	body, err := json.Marshal(appState{
-		Seat: handle, ExpiresAt: f.service.now().Add(manifestTTL),
+		Seat: handle, ExpiresAt: f.service.fleet.DeadlineIn(manifestTTL),
 		By: by.Name, ByKind: string(by.Kind), OperatorID: by.OperatorID,
 	})
 	if err != nil {
@@ -133,8 +136,7 @@ func (f *AppFlow) openState(state string) (appState, error) {
 	// A STATE THAT NAMES NOBODY, or no seat, is not one this flow mints:
 	// begin always writes both, so either missing is a state from a build
 	// that is not this one's, and its writes would record nobody.
-	if opened.Seat == "" || opened.By == "" ||
-		!f.service.now().Before(opened.ExpiresAt) {
+	if opened.Seat == "" || opened.By == "" || opened.ExpiresAt.Passed(f.service.fleet) {
 		return appState{}, ErrStateRefused
 	}
 	return opened, nil
