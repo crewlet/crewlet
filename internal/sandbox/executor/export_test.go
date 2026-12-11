@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -506,3 +508,19 @@ func (testCounter) unarmed(turnCap int) string {
 // WithKeptCounter is h counted also off a counter kept at name in the work
 // directory, beside its stream.
 func WithKeptCounter(h Harness, name string) Harness { return keptHarness{Harness: h, name: name} }
+
+// HeldAlone is the heap *reading alone keeps alive, for the checkpoint
+// benchmarks: what a forced collection frees once it is let go, the node's
+// sets of stage buffers and the box kept, since a reading uses those and does
+// not hold them. reading is a pointer so it stays live until let go here.
+func HeldAlone(reading *sandbox.LiveReading, sets *redact.StageBuffers, box sandbox.Sandbox) uint64 {
+	var with, without runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&with)
+	*reading = nil
+	runtime.GC()
+	runtime.ReadMemStats(&without)
+	runtime.KeepAlive(sets)
+	runtime.KeepAlive(box)
+	return with.HeapAlloc - min(with.HeapAlloc, without.HeapAlloc)
+}

@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"runtime"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/redact"
@@ -85,18 +84,11 @@ func benchReadingHeld(b *testing.B, entries []string, errText string,
 			box.Put(p.Stream(), "")
 		}
 		box.Put(p.Err(), errText)
-		var before, after runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&before)
-		reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
+		sets := redact.NewStageBuffers(1)
+		reading := runner.Follow(sandbox.RunHandle{}, sets)
 		reach(reading, box)
-		runtime.GC()
-		runtime.ReadMemStats(&after)
 		charged = max(charged, reading.Held())
-		runtime.KeepAlive(box)
-		if after.HeapAlloc > before.HeapAlloc {
-			held = max(held, after.HeapAlloc-before.HeapAlloc)
-		}
+		held = max(held, HeldAlone(&reading, sets, box))
 	}
 	b.ReportMetric(float64(held), "held-B")
 	b.ReportMetric(float64(charged), "charged-B")

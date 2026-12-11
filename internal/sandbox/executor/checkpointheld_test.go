@@ -1,7 +1,6 @@
 package executor_test
 
 import (
-	"runtime"
 	"strings"
 	"testing"
 
@@ -13,10 +12,10 @@ import (
 // BenchmarkACheckpointHeldBetweenReads measures what one run's reading holds
 // between its reads, live, for each runner: a stream of fifty thousand
 // requests, its transcript well past what the record keeps, read to its end
-// and held. The figure is the heap a forced collection leaves past the box
-// and the runner, which the reading alone keeps alive, beside what the reading
-// says it holds (charged-B, [sandbox.LiveReading.Held]); ReadingTypicalBytes
-// (pools.go) cites Claude Code's.
+// and held. The figure is the heap the reading alone keeps alive
+// ([executor.HeldAlone]), beside what the reading says it holds (charged-B,
+// [sandbox.LiveReading.Held]); ReadingTypicalBytes (pools.go) cites Claude
+// Code's.
 func BenchmarkACheckpointHeldBetweenReads(b *testing.B) {
 	for _, h := range executor.Registered() {
 		stream, ok := requestStreams[h.Name()]
@@ -34,10 +33,8 @@ func BenchmarkACheckpointHeldBetweenReads(b *testing.B) {
 				var charged int64
 				for range b.N {
 					runner, box := reportedRun(b, h, whole)
-					var before, after runtime.MemStats
-					runtime.GC()
-					runtime.ReadMemStats(&before)
-					reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
+					sets := redact.NewStageBuffers(1)
+					reading := runner.Follow(sandbox.RunHandle{}, sets)
 					// Past the reads a stream this long takes to reach its end
 					// under the reading's share: the rest find nothing new.
 					for range 64 {
@@ -45,13 +42,8 @@ func BenchmarkACheckpointHeldBetweenReads(b *testing.B) {
 							b.Fatalf("Advance: %v", err)
 						}
 					}
-					runtime.GC()
-					runtime.ReadMemStats(&after)
 					charged = max(charged, reading.Held())
-					runtime.KeepAlive(box)
-					if after.HeapAlloc > before.HeapAlloc {
-						held = max(held, after.HeapAlloc-before.HeapAlloc)
-					}
+					held = max(held, executor.HeldAlone(&reading, sets, box))
 				}
 				b.ReportMetric(float64(held), "held-B")
 				b.ReportMetric(float64(charged), "charged-B")

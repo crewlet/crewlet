@@ -57,13 +57,14 @@ var (
 )
 
 // sharedType reports whether what a pointer or an interface reaches, of type
-// t, is shared rather than a reading's own: the node's [Runner], a redaction
-// rule, or a named type outside this module but the buffers [ownedStd] lists
-// (a compiled pattern, a time zone, a reader over the box, which the reading
-// uses and does not hold). An unnamed or built-in type is data, its own.
+// t, is shared rather than a reading's own: the node's [Runner], its sets of
+// stage buffers (lent to each read and given back), a redaction rule, or a
+// named type outside this module but the buffers [ownedStd] lists (a compiled
+// pattern, a time zone, a reader over the box, which the reading uses and
+// does not hold). An unnamed or built-in type is data, its own.
 func sharedType(t reflect.Type) bool {
 	switch {
-	case t == runnerType.Elem() || isRule(t):
+	case t == runnerType.Elem() || t == stageBuffersType || isRule(t):
 		return true
 	case ownedStd[t], t.PkgPath() == "":
 		return false
@@ -73,6 +74,9 @@ func sharedType(t reflect.Type) bool {
 
 // runnerType is the runner a reading reads for, which is the node's.
 var runnerType = reflect.TypeFor[*Runner]()
+
+// stageBuffersType is the node's free list of stage buffers' sets.
+var stageBuffersType = reflect.TypeFor[redact.StageBuffers]()
 
 // isRule reports whether t is a redaction rule, which each stage copies out
 // of the one table every stream shares, so what it points to is shared.
