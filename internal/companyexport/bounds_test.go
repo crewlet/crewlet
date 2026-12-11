@@ -161,8 +161,8 @@ func TestEachPartIsChargedTheRoomTheOnesBeforeItLeft(t *testing.T) {
 }
 
 // AN ARCHIVE THE STORE LOST FAILS VISIBLY: a store move leaves an export's
-// parts behind, and its link then says the export is not ready, the export
-// failed as lost, rather than serving part of an archive.
+// parts behind, and its link's read and fetch then say the export is not
+// ready, the export failed as lost, rather than serving part of an archive.
 func TestAnArchiveTheStoreLostFailsVisibly(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -172,6 +172,9 @@ func TestAnArchiveTheStoreLostFailsVisibly(t *testing.T) {
 	ready, _ := x.Find(t.Context(), e.ID)
 	if err := r.store.Delete(t.Context(), ready.Parts[0].Key); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := x.Admit(t.Context(), e.ID, r.secretOf(e.ID)); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("the link's read of an archive the store lost = %v; want it not ready", err)
 	}
 	if _, err := x.Open(t.Context(), e.ID, r.secretOf(e.ID)); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("an archive the store lost opened: %v", err)

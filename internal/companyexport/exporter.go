@@ -257,10 +257,13 @@ type Download struct {
 	Body io.ReadCloser
 }
 
-// Admit is the export id names if secret is its link's: a wrong secret is
-// [ErrNotFound], as an absent export is, so a guess learns nothing. An ended
-// export past its expiry is [ErrExpired], one building or failed
-// [ErrNotReady].
+// Admit is the export id names if secret is its link's and its archive is
+// whole: a wrong secret is [ErrNotFound], as an absent export is, so a guess
+// learns nothing. An ended export past its expiry is [ErrExpired], one
+// building or failed [ErrNotReady]. An archive the store no longer holds
+// whole (a store move left its parts behind) fails the export visibly as
+// lost, and is [ErrNotReady] too, so the link's screen says so before a
+// download is asked for.
 func (x *Exporter) Admit(ctx context.Context, id uuid.UUID, secret string) (coord.CompanyExport, error) {
 	e, err := x.Find(ctx, id)
 	if err != nil {
@@ -275,24 +278,23 @@ func (x *Exporter) Admit(ctx context.Context, id uuid.UUID, secret string) (coor
 	case e.State != coord.CompanyExportReady:
 		return e, ErrNotReady
 	}
+	for _, p := range e.Parts {
+		if _, err := x.o.Objects.Stat(ctx, p.Key); errors.Is(err, objstore.ErrNotFound) {
+			x.end(ctx, &claimed{e: e}, FailureLost, fmt.Errorf("part %s is not in the store", p.Key))
+			return e, ErrNotReady
+		} else if err != nil {
+			return e, err
+		}
+	}
 	return e, nil
 }
 
-// Open is the archive of the export id names, for a holder of its link. An
-// archive the store no longer holds whole (a store move left its parts
-// behind) fails the export visibly as lost, and the link answers not ready.
+// Open is the archive of the export id names, for a holder of its link, as
+// [Exporter.Admit] admits it.
 func (x *Exporter) Open(ctx context.Context, id uuid.UUID, secret string) (Download, error) {
 	e, err := x.Admit(ctx, id, secret)
 	if err != nil {
 		return Download{}, err
-	}
-	for _, p := range e.Parts {
-		if _, err := x.o.Objects.Stat(ctx, p.Key); errors.Is(err, objstore.ErrNotFound) {
-			x.end(ctx, &claimed{e: e}, FailureLost, fmt.Errorf("part %s is not in the store", p.Key))
-			return Download{}, ErrNotReady
-		} else if err != nil {
-			return Download{}, err
-		}
 	}
 	name := fmt.Sprintf("export-%s.zip", e.EndedAt.UTC().Format("2006-01-02"))
 	return Download{Export: e, Name: name, Size: e.Size(), Body: concat(ctx, x.o.Objects, e.Parts)}, nil
