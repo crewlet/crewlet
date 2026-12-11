@@ -132,6 +132,10 @@ type OperatorLimitsSet struct {
 	Notices []string `json:"notices,omitempty"`
 	// Hold is the reason of the company's hold, empty where none was set.
 	Hold string `json:"hold,omitempty"`
+	// Withheld is each feature the record withheld, and PlanPage the plan
+	// page a refusal of one linked to, empty where none was set.
+	Withheld []string `json:"withheld,omitempty"`
+	PlanPage string   `json:"plan_page,omitempty"`
 }
 
 // AssistantRef is what a write the Dashboard Assistant carried out was carried
