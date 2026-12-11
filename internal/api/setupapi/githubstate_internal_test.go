@@ -1,6 +1,7 @@
 package setupapi
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -254,5 +256,86 @@ func TestAStateAnotherNodeMintedIsNeverRefusedEarly(t *testing.T) {
 	truth = start.Add(manifestTTL + 8*time.Second)
 	if _, err := callback.openState(state); !errors.Is(err, ErrStateRefused) {
 		t.Errorf("a state the fleet is surely past opened (%v), want it lapsed", err)
+	}
+}
+
+// erringAt is a node's fleet time when the fleet's true time is *at: its
+// clock runs skew from the fleet's, and its measure errs by err within
+// [stateClockErr], the most a state's clock counts.
+func erringAt(at *time.Time, skew, err time.Duration) (func() time.Time, fleettime.Clock) {
+	now := func() time.Time { return at.Add(skew) }
+	return now, fleettime.New(now, func() (time.Duration, time.Duration, bool) {
+		return skew - err, stateClockErr, true
+	})
+}
+
+// A SPENT STATE STAYS USED WHILE ANY NODE STILL OPENS IT. Spent at its mint on
+// a node whose measure errs ahead by the whole cap, so the state is stamped
+// late and its claim early, it is presented again on a node erring behind by
+// the whole cap just past [manifestTTL] on the claim's own measure: that node
+// still opens the state, so only the claim held for [stateClaimAge] answers
+// it used (ADR-0203).
+//
+// Mutation: hold the claim for manifestTTL, and the replay is reopened.
+func TestASpentStateStaysUsedWhileAnyNodeStillOpensIt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cipher := ring(t, map[string][]byte{"k1": freshKey(t)}, "k1")
+	claims := coordmemory.NewFleet()
+	truth := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	aheadNow, aheadFleet := erringAt(&truth, 90*time.Second, stateClockErr)
+	behindNow, behindFleet := erringAt(&truth, -4*time.Minute, -stateClockErr)
+	minter := newAppFlow(&Service{clock: aheadNow, fleet: aheadFleet}, cipher, claims)
+	replay := newAppFlow(&Service{clock: behindNow, fleet: behindFleet}, cipher, claims)
+
+	state, err := minter.mintState("sre-lead", began)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	if used, err := minter.spend(ctx, state); err != nil || used {
+		t.Fatalf("the first spend answered used=%v, %v; want unused", used, err)
+	}
+	truth = truth.Add(manifestTTL + 2*stateClockErr + time.Second)
+	if _, err := replay.openState(state); err != nil {
+		t.Fatalf("the node erring behind refused the state (%v); the replay this "+
+			"holds off has to be one that still opens", err)
+	}
+	used, err := replay.spend(ctx, state)
+	if err != nil {
+		t.Fatalf("spend: %v", err)
+	}
+	if !used {
+		t.Errorf("a state spent at its mint was reopened %v later on a node erring "+
+			"%v behind, while that node still opens it: a replay", manifestTTL+
+			2*stateClockErr+time.Second, stateClockErr)
+	}
+}
+
+// A STATE'S CLOCK COUNTS NO MEASURE ERRING PAST [stateClockErr]: the spent
+// claim outlives the state only within that bound, so a node whose measure
+// errs by more stamps the state on its own clock, as an unmeasured node does.
+//
+// Mutation: drop the cap from [AppFlow.clock], and this is red.
+func TestAStatesClockCountsNoMeasureErringPastItsCap(t *testing.T) {
+	t.Parallel()
+	cipher := ring(t, map[string][]byte{"k1": freshKey(t)}, "k1")
+	truth := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	skew := 2 * time.Minute
+	now := func() time.Time { return truth.Add(skew) }
+	fleet := fleettime.New(now, func() (time.Duration, time.Duration, bool) {
+		return skew, stateClockErr + time.Second, true
+	})
+	flow := flowOn(cipher, now, fleet)
+	state, err := flow.mintState("sre-lead", began)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	opened, err := flow.openState(state)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if own := fleettime.StoredDeadline(now().Add(manifestTTL)); !opened.ExpiresAt.Equal(own) {
+		t.Errorf("a state minted on a measure erring %v past the cap lapses at %v, "+
+			"want %v on the node's own clock", time.Second, opened.ExpiresAt.Shown(), own.Shown())
 	}
 }

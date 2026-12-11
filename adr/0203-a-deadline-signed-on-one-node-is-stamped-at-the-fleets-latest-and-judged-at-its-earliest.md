@@ -29,6 +29,8 @@
   - `internal/coord.TestADeviceSignInAnotherNodeStartedIsNeverLapsedEarly`
   - `internal/coord.TestAModelCheckAnotherNodeRanIsNeverLostOrLapsedEarly`
   - `internal/api/setupapi.TestAStateAnotherNodeMintedIsNeverRefusedEarly`
+  - `internal/api/setupapi.TestASpentStateStaysUsedWhileAnyNodeStillOpensIt`
+  - `internal/api/setupapi.TestAStatesClockCountsNoMeasureErringPastItsCap`
   - `internal/api/authapi.TestAFlightAnotherNodeBeganIsNeverLostEarly`
 - **Tag-status:** unreleased
 
@@ -66,9 +68,10 @@ quarter of that less the link's life, so the spent claim outlives every
 honoured state), a check's running attempt (its `StartedAt` stamped at
 the runner's latest, aged by the home's sweep at its earliest), a model's
 device sign-in and check (each record's deadline and linger), a GitHub App
-creation's state, and an OpenID Connect flight (aged at the earliest, its
-start refused as not yet stamped only past the latest plus `oidc.Skew`, each
-side's bound capped at a quarter of that skew). A check box's
+creation's state (its spent claim held as the install link's is), and an
+OpenID Connect flight (aged at the earliest, its start refused as not yet
+stamped only past the latest plus `oidc.Skew`, each side's bound capped at a
+quarter of that skew). A check box's
 token is a backstop the attempt's row gates, so it is taken twice
 `objstore.AssumedClockSkew` past its expiry on the verifying node's own clock
 (`host.CheckTokenAllowance`): honest only because the row's ending is itself
