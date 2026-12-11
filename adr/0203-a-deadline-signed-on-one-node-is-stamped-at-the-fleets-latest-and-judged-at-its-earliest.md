@@ -38,6 +38,16 @@
   - `internal/iamdomain.TestAFirstPasswordLinkAnotherNodeMintedNeverClosesEarly`
   - `internal/iamdomain.TestAnInvitationAnotherNodeIssuedNeverLapsesEarly`
   - `internal/iamdomain.TestAMintAskingTheLongestLifetimeStandsWhileTheMeasureMoves`
+  - `internal/iamdomain.TestAnIdentityWindowIsHonouredAtMostFourCapsLate`
+  - `internal/iamdomain.TestAMeasureWiderThanTheCapJudgesAnIdentityWindowOnTheRawClock`
+  - `internal/iam/credential.TestATokenIsJudgedOnTheRawClockPastTheMeasuresCap`
+  - `internal/iam/session.TestASessionIsJudgedOnTheRawClockPastTheMeasuresCap`
+  - `internal/api/auth.TestATokensLifetimeIsCarriedOnTheRawClockPastTheMeasuresCap`
+  - `internal/api/auth.TestAGrantIsCutOnTheRawClockPastTheMeasuresCap`
+  - `internal/api/iamapi.TestAnInvitationIsStampedOnTheRawClockPastTheMeasuresCap`
+  - `internal/artifactserve/ticket.TestATicketIsJudgedOnTheRawClockPastTheMeasuresCap`
+  - `internal/engine.TestAFounderSeedIsStampedOnTheRawClockPastTheMeasuresCap`
+  - `internal/engine.TestAHealthyMeasureIsWithinTheIdentityWindowsCap`
   - `internal/api/auth.TestAGrantNeverEndsBeforeTheSessionItWasCutFrom`
   - `internal/api/stream.TestASocketsTimerNeverFiresBeforeTheFleetIsSurelyPastItsEnd`
 - **Tag-status:** unreleased
@@ -90,6 +100,21 @@ token is a backstop the attempt's row gates, so it is taken twice
 `objstore.AssumedClockSkew` past its expiry on the verifying node's own clock
 (`host.CheckTokenAllowance`): honest only because the row's ending is itself
 clock-safe.
+
+**The identity windows are capped at `iam.WindowClockErr` (10 s)**: a
+credential's (a reset or first password link, a machine token), an
+invitation's, a session's absolute and idle ends, and every end carried from
+them (an assistant grant, a live view's timer, an artifact frame's ticket).
+Each side's bound counts only up to it, so one is honoured at most 40 s late,
+where `objstore.AssumedClockSkew` per side would allow four hours, twice the
+raw clocks' two. A healthy measure errs by about a second across regions
+(two stamp-to-acks and the store clock's drift, ADR-0201); one wider is
+puts taking seconds, or a round trip someone on the path inflated to stretch
+a credential's life, and reads the raw clock instead. The cap is applied
+where each window's clock enters: `iamdomain.NewWriter` and every row
+predicate and SQL bound, `credential`'s expiry check, `session.New`,
+`auth.NewTokens` and `auth.NewDelegations`, `iamapi.New`, `ticket.New` and the
+founder seed.
 
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the

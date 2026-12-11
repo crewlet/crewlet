@@ -71,7 +71,8 @@ type TokensDeps struct {
 
 	// Fleet is the fleet's time a token's expiry is judged on, at its
 	// earliest, so a node whose clock runs ahead never refuses one early
-	// (ADR-0203). REQUIRED: the engine's FleetTime().
+	// (ADR-0203), held to [iam.WindowClockErr]. REQUIRED: the engine's
+	// FleetTime().
 	Fleet fleettime.Clock
 }
 
@@ -89,7 +90,8 @@ func NewTokens(deps TokensDeps) (*Tokens, error) {
 		return nil, errors.New("auth: the token arm needs TokensDeps.Fleet, the " +
 			"fleet's time a token's expiry is judged on; pass the engine's FleetTime()")
 	}
-	t := &Tokens{directory: deps.Directory, chart: deps.Chart, now: deps.Now, fleet: deps.Fleet}
+	t := &Tokens{directory: deps.Directory, chart: deps.Chart, now: deps.Now,
+		fleet: deps.Fleet.WithinAtMost(iam.WindowClockErr)}
 	if t.now == nil {
 		t.now = func() time.Time { return time.Now().UTC() }
 	}

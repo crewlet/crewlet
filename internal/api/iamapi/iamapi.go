@@ -308,8 +308,8 @@ type Options struct {
 
 	// Fleet is the fleet's time every window this surface mints or judges is
 	// on: a session's liveness, and a reset link's, a first password link's,
-	// an invitation's and a token's expiry (ADR-0203). Required: the
-	// engine's FleetTime().
+	// an invitation's and a token's expiry (ADR-0203), held to
+	// [iam.WindowClockErr]. Required: the engine's FleetTime().
 	Fleet fleettime.Clock
 }
 
@@ -379,7 +379,7 @@ func New(opts Options) (*Service, error) {
 		audit:   opts.Audit,
 		mail:    opts.Mail,
 		now:     opts.Now,
-		fleet:   opts.Fleet,
+		fleet:   opts.Fleet.WithinAtMost(iam.WindowClockErr),
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }

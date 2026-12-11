@@ -11,6 +11,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
 
@@ -102,5 +105,32 @@ func TestAStaleFounderSeedIsNotIssued(t *testing.T) {
 		e.FleetTime(), &followRun{})
 	if _, ok := openInvitations(t, e)[ahead.InvitationID]; ok {
 		t.Error("a seed minted an hour ahead was issued")
+	}
+}
+
+// A FOUNDER SEED'S INVITATION IS STAMPED ON THE CAPPED CLOCK: handed a fleet
+// time whose measure says the fleet is an hour ahead of this node, to within
+// a nanosecond more than [iam.WindowClockErr], the seed's expiry is stamped on
+// the raw clock; at the cap, at the fleet's latest.
+//
+// Mutation: stamp on the clock as handed, and this is red.
+func TestAFounderSeedIsStampedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	raw := time.Now().UTC().Truncate(time.Millisecond)
+	for _, tc := range []struct {
+		within, from time.Duration
+	}{{iam.WindowClockErr, time.Hour + iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, 0}} {
+		seed := aSeedOn(t, founderSeat, time.Now())
+		fleet := fleettime.New(func() time.Time { return raw },
+			func() (time.Duration, time.Duration, bool) { return -time.Hour, tc.within, true })
+		e.issueFounderSeed(t.Context(), e.Company(), seed, e.IAMWriter(), e.IAMWriter().Now,
+			fleet, &followRun{})
+		row, ok := openInvitations(t, e)[seed.InvitationID]
+		want := fleettime.StoredDeadline(raw.Add(tc.from + credential.EnrolmentLinkLifetime))
+		if !ok || !row.ExpiresAt.Equal(want) {
+			t.Errorf("on a measure within %s the seed's invitation (open %v) expires %s, want %s",
+				tc.within, ok, row.ExpiresAt.Shown(), want.Shown())
+		}
 	}
 }

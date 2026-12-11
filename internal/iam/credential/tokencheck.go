@@ -210,7 +210,7 @@ func ending(row TokenRow, fleet fleettime.Clock) TokenCheck {
 		// that has to end a credential the instant it lands. Set is
 		// revoked, whatever instant it names.
 		return TokenCheck{TokenRefused, "the token was revoked"}
-	case row.ExpiresAt.Passed(fleet):
+	case row.ExpiresAt.Passed(fleet.WithinAtMost(iam.WindowClockErr)):
 		// A ZERO EXPIRY LANDS HERE TOO, which is the point: a token with
 		// none is not one this engine mints, and the zero Deadline has
 		// passed, so the one reading that would fail open — "never" — is

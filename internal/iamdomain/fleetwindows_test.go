@@ -159,3 +159,123 @@ func TestAnInvitationAnotherNodeIssuedNeverLapsesEarly(t *testing.T) {
 		}
 	}
 }
+
+// erringAt is the fleet's time on a node whose clock runs windowAhead past
+// it, measured to within within and erring by err: it reads the fleet instant
+// at as at+err.
+func erringAt(at time.Time, err, within time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at.Add(windowAhead) },
+		func() (time.Duration, time.Duration, bool) { return windowAhead - err, within, true })
+}
+
+// windowJudge is one identity window's own predicate: whether a window ending
+// at d still holds on c.
+type windowJudge struct {
+	name  string
+	holds func(d fleettime.Deadline, c fleettime.Clock) bool
+}
+
+// windowJudges is every row predicate an identity window is judged by here.
+func windowJudges() []windowJudge {
+	const id, secret = "reset-1", "a-secret"
+	return []windowJudge{
+		{"a reset link", func(d fleettime.Deadline, c fleettime.Clock) bool {
+			return iamdomain.ResetRow{ID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
+				Verifier: credential.ResetVerifier(id, secret), ExpiresAt: d}.Opens(secret, c)
+		}},
+		{"an invitation", func(d fleettime.Deadline, c fleettime.Clock) bool {
+			return !iamdomain.InvitationRow{ExpiresAt: d}.Spent(c)
+		}},
+		{"a listed credential", func(d fleettime.Deadline, c fleettime.Clock) bool {
+			return !iamdomain.CredentialRow{ExpiresAt: d}.Revoked(c)
+		}},
+		{"a session", func(d fleettime.Deadline, c fleettime.Clock) bool {
+			return iamdomain.SessionRecord{ExpiresAt: d}.Live(c)
+		}},
+	}
+}
+
+// AN IDENTITY WINDOW IS HONOURED AT MOST FOUR CAPS LATE, AND NEVER EARLY: the
+// minter's measure and the judge's each err by the whole of
+// [iam.WindowClockErr], the minter's high and the judge's low, and the window
+// still ends by four caps past its length; erring the other way, it holds to
+// its length.
+func TestAnIdentityWindowIsHonouredAtMostFourCapsLate(t *testing.T) {
+	t.Parallel()
+	const life, most = time.Hour, iam.WindowClockErr
+	late := erringAt(brokerAt, most, most).DeadlineIn(life)
+	early := erringAt(brokerAt, -most, most).DeadlineIn(life)
+	for _, j := range windowJudges() {
+		if !j.holds(late, erringAt(brokerAt.Add(life+4*most-time.Millisecond), -most, most)) {
+			t.Errorf("%s ended before four caps past its %s, both measures erring by the cap", j.name, life)
+		}
+		if j.holds(late, erringAt(brokerAt.Add(life+4*most), -most, most)) {
+			t.Errorf("%s held four caps past its %s, both measures erring by the cap", j.name, life)
+		}
+		if !j.holds(early, erringAt(brokerAt.Add(life-time.Millisecond), most, most)) {
+			t.Errorf("%s ended before its %s on the fleet's time", j.name, life)
+		}
+	}
+}
+
+// A MEASURE WIDER THAN THE CAP COUNTS AS NONE: a judge whose clock runs
+// windowAhead past the fleet's, measured exactly but to within a nanosecond
+// more than [iam.WindowClockErr], reads its raw clock, so a window of an hour
+// has passed at its start; at the cap the measure corrects it. Every row
+// predicate, the SQL bound the listings read by, and the writer's own stamp.
+//
+// Mutation: drop the cap from any predicate, from openBound or from NewWriter
+// and its half goes red.
+func TestAMeasureWiderThanTheCapJudgesAnIdentityWindowOnTheRawClock(t *testing.T) {
+	t.Parallel()
+	const life, most = time.Hour, iam.WindowClockErr
+	window := fleettime.StoredDeadline(brokerAt.Add(life))
+	capped, wide := erringAt(brokerAt, 0, most), erringAt(brokerAt, 0, most+time.Nanosecond)
+	for _, j := range windowJudges() {
+		if !j.holds(window, capped) {
+			t.Errorf("%s did not hold on a measure at the cap", j.name)
+		}
+		if j.holds(window, wide) {
+			t.Errorf("%s held on a measure past the cap, as if it corrected a clock %s ahead",
+				j.name, windowAhead)
+		}
+	}
+
+	rig := newWriteRig(t)
+	issued := issueOnto(t, rig, "lena@example.com", "support-lead", brokerAt.Add(life))
+	rig.drain()
+	for _, tc := range []struct {
+		name  string
+		fleet fleettime.Clock
+		open  bool
+	}{{"at the cap", capped, true}, {"past the cap", wide, false}} {
+		page, err := rig.reader(t).Invitations(t.Context(), iamdomain.InvitationsQuery{
+			Fleet: tc.fleet, Limit: iamdomain.MaxPageSize})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if listed := slices.ContainsFunc(page.Invitations, func(r iamdomain.InvitationRow) bool {
+			return r.ID == issued.ID
+		}); listed != tc.open {
+			t.Errorf("on a measure %s the open listing holds the invitation %v, want %v",
+				tc.name, listed, tc.open)
+		}
+	}
+
+	owner := tokenOwner(t, rig, "jane.doe")
+	deps := rig.nodeDeps
+	deps.Fleet = wide
+	node, err := iamdomain.NewWriter(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	minted, _, err := mintFor(t, rig, asOwnerOf(node, owner), iamdomain.TokenMint{
+		PersonID: owner, Lifetime: life})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fleettime.StoredDeadline(brokerAt.Add(windowAhead + life)); !minted.ExpiresAt.Equal(want) {
+		t.Errorf("a writer on a measure past the cap stamped %s, want its raw clock's %s",
+			minted.ExpiresAt.Shown(), want.Shown())
+	}
+}

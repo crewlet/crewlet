@@ -347,7 +347,7 @@ type CredentialRow struct {
 // counter ([CredentialRow.Superseded]).
 func (c CredentialRow) Revoked(fleet fleettime.Clock) bool {
 	return !c.RevokedAt.IsZero() || c.Superseded ||
-		(!c.ExpiresAt.IsZero() && c.ExpiresAt.Passed(fleet))
+		(!c.ExpiresAt.IsZero() && c.ExpiresAt.Passed(windowClock(fleet)))
 }
 
 // Credentials lists what one person proves themselves with. The counters are
@@ -522,7 +522,7 @@ type SessionRecord struct {
 // pass, unlike the zero [fleettime.Deadline], which has passed.
 func (s SessionRecord) Live(fleet fleettime.Clock) bool {
 	return s.EndedAt.IsZero() && !s.Superseded &&
-		(s.ExpiresAt.IsZero() || !s.ExpiresAt.Passed(fleet))
+		(s.ExpiresAt.IsZero() || !s.ExpiresAt.Passed(windowClock(fleet)))
 }
 
 // deadlineAt is a deadline column read back: Unix milliseconds, zero for
@@ -653,7 +653,7 @@ func (r *Reader) SessionsToSignOut(ctx context.Context, person, under string,
 			return fmt.Errorf("iamdomain: read the generation these rows are at: %w", err)
 		}
 		by := statelog.Position{Generation: prefix.Applied().Generation, Seq: end}.Packed()
-		passed := millis(fleet.DeadlinesPassedBy())
+		passed := openBound(fleet)
 		query, args := `
 			SELECT lineage, person_id FROM iam_sessions WHERE person_id = ?
 			   AND ended_at = 0 AND absolute_expires_at > ? AND start_position <= ?`,

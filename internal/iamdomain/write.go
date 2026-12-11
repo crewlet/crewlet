@@ -91,7 +91,7 @@ type Writer struct {
 	// Fleet is the fleet's time, for every window another node judges: a
 	// link's, an invitation's or a token's expiry is minted on it and judged
 	// at its earliest, so a node whose clock runs ahead never ends one early
-	// (ADR-0203).
+	// (ADR-0203). [NewWriter] holds it to [iam.WindowClockErr].
 	Fleet fleettime.Clock
 
 	// events announces what a landed record decided ([Events]).
@@ -207,7 +207,7 @@ func NewWriter(deps WriterDeps) (*Writer, error) {
 		publisher: deps.Publisher, db: deps.DB,
 		blinds: deps.Blinds, sealer: deps.Sealer, seats: deps.Seats,
 		Actor: deps.Actor, ActorKind: deps.ActorKind,
-		Grants: deps.Grants, Now: now, Fleet: deps.Fleet, events: deps.Events,
+		Grants: deps.Grants, Now: now, Fleet: windowClock(deps.Fleet), events: deps.Events,
 		peopleLimit: deps.PeopleLimit,
 	}, nil
 }

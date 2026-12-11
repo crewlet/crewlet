@@ -76,10 +76,15 @@ func mintFor(t *testing.T, rig *writeRig, w *iamdomain.Writer,
 // grants, or every grant when none are given. Every case but those about who
 // may mint uses it: a person's token is theirs alone to mint.
 func asOwner(rig *writeRig, owner string, grants ...iam.Grant) *iamdomain.Writer {
+	return asOwnerOf(rig.writer, owner, grants...)
+}
+
+// asOwnerOf is [asOwner] derived from w.
+func asOwnerOf(w *iamdomain.Writer, owner string, grants ...iam.Grant) *iamdomain.Writer {
 	if len(grants) == 0 {
 		grants = iam.AllGrants
 	}
-	return rig.writer.As(iam.Principal{
+	return w.As(iam.Principal{
 		ID: uuid.MustParse(owner), Kind: iam.KindPerson, Login: "token.owner",
 		Stage: iam.StageActive, Grants: grants,
 	})

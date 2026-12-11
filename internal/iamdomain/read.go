@@ -831,7 +831,7 @@ func invitationAdmits(verifier, secret string) bool {
 // EXPIRY IS SPENT, never open for ever: no writer forms one, and the retention
 // sweep collects it like an expired one ([Applier.applySweep]).
 func (i InvitationRow) Spent(fleet fleettime.Clock) bool {
-	return !i.RedeemedAt.IsZero() || i.ExpiresAt.Passed(fleet)
+	return !i.RedeemedAt.IsZero() || i.ExpiresAt.Passed(windowClock(fleet))
 }
 
 // invitationByIDStatement is one invitation as [scanInvitation] reads it, by
@@ -918,7 +918,7 @@ type ResetRow struct {
 func (r ResetRow) Opens(secret string, fleet fleettime.Clock) bool {
 	return r.ID != "" && r.Kind == iam.KindPerson &&
 		slices.Contains(ResetStages, r.Stage) &&
-		r.RevokedAt.IsZero() && !r.Ended && !r.ExpiresAt.Passed(fleet) &&
+		r.RevokedAt.IsZero() && !r.Ended && !r.ExpiresAt.Passed(windowClock(fleet)) &&
 		credential.VerifyReset(r.Verifier, r.ID, secret)
 }
 

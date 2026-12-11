@@ -2704,3 +2704,33 @@ func TestABodyThatDoesNotDecodeIsToldInWords(t *testing.T) {
 		}
 	}
 }
+
+// AN INVITATION IS STAMPED ON THE CAPPED CLOCK: a surface on a node two hours
+// ahead, measured exactly but to within a nanosecond more than
+// [iam.WindowClockErr], stamps the expiry on its raw clock; at the cap, at the
+// fleet's latest.
+//
+// Mutation: build the surface on the clock as handed, and this is red.
+func TestAnInvitationIsStampedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
+	t.Parallel()
+	const ahead = 2 * time.Hour
+	for _, tc := range []struct {
+		within, from time.Duration
+	}{{iam.WindowClockErr, iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, ahead}} {
+		r := newRig(t, func(o *iamapi.Options) {
+			o.Fleet = fleettime.New(func() time.Time { return at.Add(ahead) },
+				func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })
+		})
+		got := r.as(administrator(), http.MethodPost, "/iam/invitations",
+			map[string]any{"email": "sarah@example.com", "seat": "platform-lead",
+				"grants": iam.Apps})
+		if got.status != http.StatusCreated {
+			t.Fatalf("on a measure within %s: status %d (body %v)", tc.within, got.status, got.body)
+		}
+		want := fleettime.StoredDeadline(at.Add(tc.from + credential.EnrolmentLinkLifetime))
+		if !r.writer.invited.ExpiresAt.Equal(want) {
+			t.Errorf("on a measure within %s the invitation expires %s, want %s", tc.within,
+				r.writer.invited.ExpiresAt.Shown(), want.Shown())
+		}
+	}
+}

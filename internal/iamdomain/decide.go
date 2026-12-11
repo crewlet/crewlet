@@ -2272,10 +2272,18 @@ func heldByInvitation(ctx context.Context, tx *sql.Tx, field Unique, value strin
 // expiry included). See [heldByInvitation].
 const openInvitation = `redeemed_at = 0 AND expires_at > ?`
 
-// openBound is [openInvitation]'s bound on fleet: an expiry is a holder's
-// window, so a row stays open until the fleet is surely past it, exactly as
-// [InvitationRow.Spent] judges it.
-func openBound(fleet fleettime.Clock) int64 { return millis(fleet.DeadlinesPassedBy()) }
+// openBound is a window's column bound on fleet, [openInvitation]'s and a
+// session's absolute end's: a row stays open until the fleet is surely past
+// it, exactly as [InvitationRow.Spent] and [SessionRecord.Live] judge it.
+func openBound(fleet fleettime.Clock) int64 {
+	return millis(windowClock(fleet).DeadlinesPassedBy())
+}
+
+// windowClock is fleet as every identity window here is minted and judged on:
+// a measure erring past [iam.WindowClockErr] counts as none (ADR-0203).
+func windowClock(fleet fleettime.Clock) fleettime.Clock {
+	return fleet.WithinAtMost(iam.WindowClockErr)
+}
 
 // invitedStatements is the newest open invitation holding each value, each a
 // seek of that value's index (0041's address, 0042's seat), in the order the

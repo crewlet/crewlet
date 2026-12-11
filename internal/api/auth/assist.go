@@ -227,6 +227,9 @@ func NewDelegations(m runtoken.Material, standings SessionStandings,
 		return nil, errors.New("auth: assistant grants need to read whose a session " +
 			"is; without it no grant could be re-composed")
 	}
+	// A GRANT IS A SESSION'S WINDOW, carried: its clock and its token's are
+	// held to the identity windows' measure (ADR-0203).
+	clock = clock.WithinAtMost(iam.WindowClockErr)
 	signer, err := runtoken.New(runtoken.Options{Domain: AssistDomain, Material: m, Clock: clock})
 	if err != nil {
 		return nil, fmt.Errorf("auth: assistant grants: %w", err)

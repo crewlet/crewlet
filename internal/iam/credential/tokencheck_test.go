@@ -267,3 +267,31 @@ func TestATokenAnotherNodeMintedIsNeverRefusedAsExpiredEarly(t *testing.T) {
 		t.Errorf("a held token answered %q %s past its expiry by the fleet's time", got.Answer, late)
 	}
 }
+
+// A MEASURE WIDER THAN THE CAP COUNTS AS NONE: on a node two hours ahead,
+// measured exactly but to within a nanosecond more than [iam.WindowClockErr],
+// a token with an hour left reads expired on the raw clock, by bearer and by
+// name; at the cap the measure corrects it.
+//
+// Mutation: judge the expiry on the clock as handed, and this is red.
+func TestATokenIsJudgedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
+	t.Parallel()
+	token, verifier := mintToken(t, 1<<40|100)
+	const life = time.Hour
+	row := liveRow(token, verifier)
+	row.ExpiresAt = fleettime.StoredDeadline(checkAt.Add(life))
+	for _, tc := range []struct {
+		within time.Duration
+		want   credential.TokenAnswer
+	}{{iam.WindowClockErr, credential.TokenValid}, {iam.WindowClockErr + time.Nanosecond, credential.TokenRefused}} {
+		judge := fleetAt(checkAt, 2*life, tc.within)
+		if got := credential.CheckToken(token, row, judge, stall); got.Answer != tc.want {
+			t.Errorf("a bearer on a measure within %s answered %q (%s), want %q",
+				tc.within, got.Answer, got.Detail, tc.want)
+		}
+		if got := credential.CheckHeld(row, judge, stall); got.Answer != tc.want {
+			t.Errorf("a held token on a measure within %s answered %q (%s), want %q",
+				tc.within, got.Answer, got.Detail, tc.want)
+		}
+	}
+}
