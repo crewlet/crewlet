@@ -349,9 +349,9 @@ func TestALiveTranscriptsEntriesEndOnTheirWords(t *testing.T) {
 // reads; and every read gives its set back, the free list's one set taken
 // again by the next read and free once the reads are done.
 //
-// Mutation: read without a set ([liveText.resume]), and the waiting read
-// does not wait; or keep the set past the read ([liveText.park]), and the
-// next read waits for ever.
+// Mutation: read without a set ([liveStream.redacting]), and the waiting
+// read does not wait; or keep the set past the read, and the next read waits
+// for ever.
 func TestALiveReadWritesThroughOneOfTheNodesSetsAndGivesItBack(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
