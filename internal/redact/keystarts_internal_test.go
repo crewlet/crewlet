@@ -231,22 +231,23 @@ func decideAll(r rule, text []byte, seen *textReads) {
 }
 
 // A DECISION LOOP'S RECORD OF ITS TEXT STAYS ON ITS STACK: a loop that keeps
-// one ([textReads]) allocates no more than one that reads afresh, so the
-// record costs a rule stage nothing per decision, however much it holds.
-// COUNTED, NOT TIMED.
+// one ([textReads]) over keys with values and keys naming none allocates
+// nothing at all, the record included, so it costs a rule stage nothing per
+// decision. The loop touches no sync.Pool, so the count holds under -race,
+// whose pools drop items at random. COUNTED, NOT TIMED.
 //
 // Mutation: hand the record's address on through a function value, or keep a
 // pointer to it beside the text a read hands on, and the loop allocates it.
 func TestADecisionLoopsRecordOfItsTextStaysOnItsStack(t *testing.T) {
 	password := rules()[len(rules())-1]
 	text := []byte(strings.Repeat(`pwd=\n`, 16) + strings.Repeat("pwd=x\n", 16))
+	afresh := testing.AllocsPerRun(16, func() { decideAll(password, text, nil) })
 	kept := testing.AllocsPerRun(16, func() {
 		var seen textReads
 		decideAll(password, text, &seen)
 	})
-	afresh := testing.AllocsPerRun(16, func() { decideAll(password, text, nil) })
-	if kept > afresh {
-		t.Errorf("a decision loop keeping its record allocated %v times, %v reading afresh: the record left its stack",
-			kept, afresh)
+	t.Logf("a decision loop allocated %v times keeping its record, %v reading afresh", kept, afresh)
+	if kept != 0 {
+		t.Errorf("a decision loop keeping its record allocated %v times, want none: the record left its stack", kept)
 	}
 }
