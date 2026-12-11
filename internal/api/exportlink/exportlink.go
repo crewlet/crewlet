@@ -15,7 +15,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/api/paced"
 	"github.com/crewlet/crewlet/internal/companyexport"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -63,6 +63,10 @@ type View struct {
 // none, answers every link as opening nothing.
 type Service struct {
 	Exports Exports
+	// PaceClock is the clock the archive's download is paced on
+	// ([paced.Pace]); nil takes time.Now, never a UTC conversion, which drops
+	// the monotonic reading.
+	PaceClock func() time.Time
 }
 
 // Mount mounts the link's two routes.
@@ -135,7 +139,15 @@ func (s Service) fetch(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Length", strconv.FormatInt(d.Size, 10))
 	h.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	if _, err := io.Copy(w, d.Body); err != nil {
+	now := s.PaceClock
+	if now == nil {
+		now = time.Now
+	}
+	// PACED, as every body this server streams (the server sets no write
+	// timeout), and a failed copy ABORTS the response: the status is sent, so
+	// a body short of its Content-Length is the one honest signal left.
+	if err := paced.Send(w, d.Body, now); err != nil {
 		log.WarnContext(r.Context(), "export_fetch_cut", "export", id, "error", err.Error())
+		panic(http.ErrAbortHandler)
 	}
 }

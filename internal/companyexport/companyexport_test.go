@@ -55,21 +55,65 @@ func (c *clock) advance(d time.Duration) {
 	c.at = c.at.Add(d)
 }
 
-// mailer records the export mails it was handed.
+// mailer records the export mails it was handed, refusing the first refuse.
 type mailer struct {
-	mu   sync.Mutex
-	sent []platformmail.ExportReady
+	mu     sync.Mutex
+	sent   []platformmail.ExportReady
+	refuse int
 }
 
 func (m *mailer) QueueExportReady(_ context.Context, e platformmail.ExportReady) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.refuse > 0 {
+		m.refuse--
+		return platformmail.ErrFull
+	}
 	m.sent = append(m.sent, e)
 	return nil
 }
 
-// rig is one company's fleet: its records, store and keyring, which every
-// node built on it shares.
+// queued is how many mails were queued for export id.
+func (m *mailer) queued(id uuid.UUID) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, e := range m.sent {
+		if e.ID == id.String() {
+			n++
+		}
+	}
+	return n
+}
+
+// directory is the people an export's link may go to, by id, and their
+// addresses; a person missing is one who no longer may.
+type directory struct {
+	mu      sync.Mutex
+	address map[string]string
+}
+
+func (d *directory) ExportRecipient(_ context.Context, person string) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if a, ok := d.address[person]; ok {
+		return a, nil
+	}
+	return "", ErrNotRecipient
+}
+
+// demote takes person off the people an export's link may go to.
+func (d *directory) demote(person string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.address, person)
+}
+
+// ada is the administrator the rig's exports are mailed to.
+const ada = "0193a2c8-0000-7000-8000-00000000ada0"
+
+// rig is one company's fleet: its records, store, keyring and directory,
+// which every node built on it shares.
 type rig struct {
 	t      *testing.T
 	fleet  *memory.Fleet
@@ -77,6 +121,7 @@ type rig struct {
 	cipher secrets.Cipher
 	clock  *clock
 	mail   *mailer
+	people *directory
 	doc    *config.Company
 }
 
@@ -96,15 +141,23 @@ func newRig(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &rig{t: t, fleet: memory.NewFleet(), store: store, cipher: cipher, clock: clk, mail: &mailer{}, doc: doc}
+	return &rig{t: t, fleet: memory.NewFleet(), store: store, cipher: cipher, clock: clk, mail: &mailer{},
+		people: &directory{address: map[string]string{ada: "ada@example.com"}}, doc: doc}
 }
 
 // node is one node of the rig's company, named node, building archives.
 func (r *rig) node(node, company string) *Exporter {
 	r.t.Helper()
+	return r.nodeAhead(node, company, 0)
+}
+
+// nodeAhead is a node whose clock runs ahead of the rig's by skew.
+func (r *rig) nodeAhead(node, company string, skew time.Duration) *Exporter {
+	r.t.Helper()
 	x, err := New(Options{Exports: r.fleet, Objects: r.store, Cipher: r.cipher,
 		Company: func() string { return company }, ExternalURL: "https://acme.example.com", Mail: r.mail,
-		Node: node, EngineVersion: "test", Now: r.clock.now,
+		Recipients: r.people, Node: node, EngineVersion: "test",
+		Now: func() time.Time { return r.clock.now().Add(skew) },
 		Sections: func() []Section {
 			return []Section{DocumentSection(r.doc, r.clock.now()), AgentsSection(r.doc, r.clock.now())}
 		}})
@@ -180,7 +233,7 @@ func TestNoSecretIsInAnArchive(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	x := r.node("node-a", "Acme")
-	e, err := x.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	e, err := x.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,16 +275,16 @@ func TestOneExportBuildsAtATime(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	a, b := r.node("node-a", "Acme"), r.node("node-b", "Acme")
-	first, err := a.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	first, err := a.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if held, err := b.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com"); !errors.Is(err, ErrRunning) ||
+	if held, err := b.Start(t.Context(), coord.CompanyExportByOperate, ada); !errors.Is(err, ErrRunning) ||
 		held.ID != first.ID {
 		t.Fatalf("a second start while one builds = %v, %v; want ErrRunning naming the first", held.ID, err)
 	}
 	a.Pass(t.Context())
-	if _, err := b.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com"); err != nil {
+	if _, err := b.Start(t.Context(), coord.CompanyExportByOperate, ada); err != nil {
 		t.Errorf("a start after the first ended = %v", err)
 	}
 }
@@ -242,7 +295,7 @@ func TestAnExpiredLinkRefuses(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	x := r.node("node-a", "Acme")
-	e, err := x.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	e, err := x.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,24 +312,42 @@ func TestAnExpiredLinkRefuses(t *testing.T) {
 	}
 }
 
-// A LINK FOR ANOTHER COMPANY REFUSES, as does a wrong secret: each is an
-// absent export, so a guess learns nothing.
+// A LINK OPENS ONLY ITS OWN COMPANY'S EXPORT, and a wrong secret refuses:
+// each is an absent export, so a guess learns nothing. Another company's
+// records never hold it.
 func TestALinkForAnotherCompanyRefuses(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	acme := r.node("node-a", "Acme")
-	e, err := acme.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	e, err := acme.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.fetch(acme, e)
 	secret := r.secretOf(e.ID)
-	other := r.node("node-a", "Globex")
+	other := newRig(t).node("node-a", "Globex")
 	if _, err := other.Open(t.Context(), e.ID, secret); !errors.Is(err, ErrNotFound) {
 		t.Errorf("another company's link opened here: %v", err)
 	}
 	if _, err := acme.Open(t.Context(), e.ID, secret+"x"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a wrong secret opened the archive: %v", err)
+	}
+}
+
+// A RENAME KEEPS EVERY LINK WORKING: the link is bound to its export, never
+// to the company's name.
+//
+// Mutation: bind the verifier to the company's name, and the renamed
+// company's node refuses the link.
+func TestARenameKeepsEveryLinkWorking(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	e := r.start(t, x)
+	r.fetch(x, e)
+	renamed := r.node("node-a", "Acme Robotics")
+	if _, err := renamed.Open(t.Context(), e.ID, r.secretOf(e.ID)); err != nil {
+		t.Errorf("a link after the company's rename = %v; want its archive", err)
 	}
 }
 
@@ -287,7 +358,7 @@ func TestABuildANodeLeftIsTakenUpOrFailsVisibly(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	a, b := r.node("node-a", "Acme"), r.node("node-b", "Acme")
-	e, err := a.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	e, err := a.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +378,7 @@ func TestABuildANodeLeftIsTakenUpOrFailsVisibly(t *testing.T) {
 		t.Fatalf("after the claim lapsed the export is %+v; want it built by the peer", got)
 	}
 
-	second, err := a.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
+	second, err := a.Start(t.Context(), coord.CompanyExportByOperate, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +387,8 @@ func TestABuildANodeLeftIsTakenUpOrFailsVisibly(t *testing.T) {
 	if _, won, err := r.fleet.UpdateCompanyExport(t.Context(), spent); err != nil || !won {
 		t.Fatalf("the spent claim: %v %v", won, err)
 	}
-	r.clock.advance(time.Second)
+	b.Pass(t.Context())
+	r.clock.advance(ClaimHold + time.Second)
 	b.Pass(t.Context())
 	got, _ := b.Find(t.Context(), second.ID)
 	if got.State != coord.CompanyExportFailed || got.Failure != FailureNodeLost {
@@ -324,26 +396,339 @@ func TestABuildANodeLeftIsTakenUpOrFailsVisibly(t *testing.T) {
 	}
 }
 
-// PAST THE KEPT EXPORTS THE OLDEST ENDED ONE IS FORGOTTEN, so the company
-// keeps a bounded number.
+// A CLAIM LAPSES ON THE READER'S OWN CLOCK: a node whose clock runs an hour
+// ahead of the holder's never takes a build its holder renews, and takes one
+// up once the record has stood unchanged for ClaimHold by its own clock.
+//
+// Mutation: judge the lapse by HeldUntil against the reader's clock, and the
+// node ahead takes the live build at its first look.
+func TestAClaimLapsesOnTheReadersOwnClock(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	a, ahead := r.node("node-a", "Acme"), r.nodeAhead("node-b", "Acme", time.Hour)
+	e := r.start(t, a)
+	claim := e
+	claim.Holder, claim.HeldUntil, claim.Attempts = "node-a", r.clock.now().Add(ClaimHold), 1
+	held, won, err := r.fleet.UpdateCompanyExport(t.Context(), claim)
+	if err != nil || !won {
+		t.Fatalf("node a's claim: %v %v", won, err)
+	}
+	stillA := func(when string) {
+		t.Helper()
+		if got, _ := ahead.Find(t.Context(), e.ID); got.Holder != "node-a" || got.Attempts != 1 {
+			t.Fatalf("%s the node ahead left %+v; want node a's live build alone", when, got)
+		}
+	}
+	ahead.Pass(t.Context())
+	stillA("at its first look")
+	r.clock.advance(renewEvery)
+	held.HeldUntil = r.clock.now().Add(ClaimHold)
+	if _, won, err := r.fleet.UpdateCompanyExport(t.Context(), held); err != nil || !won {
+		t.Fatalf("node a's renewal: %v %v", won, err)
+	}
+	r.clock.advance(ClaimHold - renewEvery + time.Second)
+	ahead.Pass(t.Context())
+	stillA("a hold after its first look, the claim renewed since,")
+	r.clock.advance(ClaimHold + time.Second)
+	ahead.Pass(t.Context())
+	if got, _ := ahead.Find(t.Context(), e.ID); got.State != coord.CompanyExportReady || got.Attempts != 2 {
+		t.Errorf("a claim unrenewed for a hold left %+v; want it built by the node ahead", got)
+	}
+}
+
+// flaky is the company's records with the next updates' outcomes scripted: a
+// store that fails, or one whose answer is lost after the write landed.
+type flaky struct {
+	*memory.Fleet
+	mu       sync.Mutex
+	outcomes []string
+	spent    chan struct{}
+}
+
+// script makes the next updates come out as outcomes ("fail", "unanswered"),
+// and answers a channel closed once they all have.
+func (f *flaky) script(outcomes ...string) <-chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.outcomes, f.spent = outcomes, make(chan struct{})
+	return f.spent
+}
+
+func (f *flaky) UpdateCompanyExport(ctx context.Context, e coord.CompanyExport) (coord.CompanyExport, bool, error) {
+	f.mu.Lock()
+	outcome := ""
+	if len(f.outcomes) > 0 {
+		outcome, f.outcomes = f.outcomes[0], f.outcomes[1:]
+		if len(f.outcomes) == 0 {
+			close(f.spent)
+		}
+	}
+	f.mu.Unlock()
+	if outcome == "fail" {
+		return coord.CompanyExport{}, false, errors.New("the coordination store is electing a leader")
+	}
+	stored, won, err := f.Fleet.UpdateCompanyExport(ctx, e)
+	if outcome == "unanswered" {
+		return coord.CompanyExport{}, false, err
+	}
+	return stored, won, err
+}
+
+// gate is a section that reads until the test lets it end, saying when it
+// began.
+type gate struct {
+	began   chan<- struct{}
+	release <-chan struct{}
+}
+
+func (gate) Name() string { return "gate" }
+func (g gate) Entries(ctx context.Context, _ func(Entry) error) error {
+	close(g.began)
+	select {
+	case <-g.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// A BUILD OUTLIVES A STORE THAT FAILS FOR A WHILE: a renewal the store refuses
+// is tried again at the next, and a write whose answer was lost after it
+// landed is read back and carried on, so the build ends ready rather than
+// abandoned.
+//
+// Mutation: take a failed renewal for a lost claim, and the build stops.
+func TestABuildOutlivesAStoreThatFailsForAWhile(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	records := &flaky{Fleet: r.fleet}
+	x := r.node("node-a", "Acme")
+	x.o.Exports, x.renewEvery = records, time.Millisecond
+	began, release := make(chan struct{}), make(chan struct{})
+	x.o.Sections = func() []Section { return []Section{gate{began: began, release: release}} }
+	e := r.start(t, x)
+	passed := make(chan struct{})
+	go func() {
+		defer close(passed)
+		x.Pass(t.Context())
+	}()
+	<-began
+	select { // a build that stopped spends no more of the script
+	case <-records.script("fail", "fail", "unanswered"):
+	case <-passed:
+	}
+	close(release)
+	<-passed
+	if got, _ := x.Find(t.Context(), e.ID); got.State != coord.CompanyExportReady || got.Attempts != 1 {
+		t.Errorf("a build whose store failed for a while is %+v; want it ready at its first attempt", got)
+	}
+}
+
+// A READY EXPORT IS MAILED BY ANY NODE WITH A HOOK: one built on a node that
+// runs none is queued by a peer's pass, once, and the record says so.
+//
+// Mutation: mail only where the build ends, and the peer's pass sends none.
+func TestAnExportEndedWithoutAHookIsMailedByAPeer(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	a, b := r.node("node-a", "Acme"), r.node("node-b", "Acme")
+	a.o.Mail = nil
+	e := r.start(t, a)
+	a.Pass(t.Context())
+	if got, _ := a.Find(t.Context(), e.ID); got.State != coord.CompanyExportReady || !got.MailedAt.IsZero() ||
+		r.mail.queued(e.ID) != 0 {
+		t.Fatalf("built on a node with no hook: %+v, %d mailed; want ready and unmailed", got, r.mail.queued(e.ID))
+	}
+	b.Pass(t.Context())
+	b.Pass(t.Context())
+	if got, _ := b.Find(t.Context(), e.ID); got.MailedAt.IsZero() || r.mail.queued(e.ID) != 1 {
+		t.Errorf("after the peer's passes: mailed at %v, %d queued; want it queued once and marked",
+			got.MailedAt, r.mail.queued(e.ID))
+	}
+}
+
+// A LINK GOES ONLY TO AN ADMINISTRATOR STILL ACTIVE WHEN IT IS MAILED, at
+// the address the directory holds then: one demoted while the archive was
+// built fails the export as recipient_not_admin, and nothing is mailed.
+//
+// Mutation: mail the recipient without asking the directory again, and the
+// demoted administrator is sent the link.
+func TestALinkGoesOnlyToAnAdministratorStillActiveWhenMailed(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	kept := r.start(t, x)
+	x.Pass(t.Context())
+	if r.mail.queued(kept.ID) != 1 || r.mail.sent[0].To != "ada@example.com" {
+		t.Fatalf("mailed %+v; want the link at the address the directory holds", r.mail.sent)
+	}
+	demoted := r.start(t, x)
+	r.people.demote(ada)
+	x.Pass(t.Context())
+	got, _ := x.Find(t.Context(), demoted.ID)
+	if got.Failure != FailureRecipient || len(got.Parts) != 0 || r.mail.queued(demoted.ID) != 0 {
+		t.Errorf("an export whose recipient was demoted is %s %q with %d parts, mailed %d times; "+
+			"want failed %s, nothing mailed", got.State, got.Failure, len(got.Parts), r.mail.queued(demoted.ID),
+			FailureRecipient)
+	}
+}
+
+// A REFUSED MAIL IS QUEUED AGAIN: the export stays unmailed, and the next
+// pass queues it.
+func TestARefusedMailIsQueuedAgain(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.mail.refuse = 1
+	x := r.node("node-a", "Acme")
+	e := r.start(t, x)
+	x.Pass(t.Context())
+	if got, _ := x.Find(t.Context(), e.ID); got.State != coord.CompanyExportReady || !got.MailedAt.IsZero() {
+		t.Fatalf("an export whose mail was refused is %+v; want ready, unmailed", got)
+	}
+	x.Pass(t.Context())
+	if got, _ := x.Find(t.Context(), e.ID); got.MailedAt.IsZero() || r.mail.queued(e.ID) != 1 {
+		t.Errorf("the next pass left it mailed at %v, %d queued; want it queued", got.MailedAt, r.mail.queued(e.ID))
+	}
+}
+
+// stall is a section that reads until its node stops, saying when it began.
+type stall struct{ began chan<- struct{} }
+
+func (stall) Name() string { return "stall" }
+func (s stall) Entries(ctx context.Context, _ func(Entry) error) error {
+	close(s.began)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A NODE THAT STOPS MID-BUILD HANDS THE BUILD BACK, its claim cleared and its
+// attempt given back, and a peer's next pass builds it: a stop never fails an
+// export.
+//
+// Mutation: end the build when its pass's context ends, and the export fails
+// as build_failed.
+func TestANodeThatStopsMidBuildHandsItToAPeer(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	a, b := r.node("node-a", "Acme"), r.node("node-b", "Acme")
+	began := make(chan struct{})
+	a.o.Sections = func() []Section { return []Section{stall{began: began}} }
+	e := r.start(t, a)
+	ctx, stop := context.WithCancel(t.Context())
+	passed := make(chan struct{})
+	go func() {
+		defer close(passed)
+		a.Pass(ctx)
+	}()
+	<-began
+	stop()
+	<-passed
+	if got, _ := b.Find(t.Context(), e.ID); got.State != coord.CompanyExportBuilding || got.Holder != "" ||
+		got.Attempts != 0 {
+		t.Fatalf("a build its node stopped is %+v; want it building, held by nobody, no attempt spent", got)
+	}
+	b.Pass(t.Context())
+	if got, _ := b.Find(t.Context(), e.ID); got.State != coord.CompanyExportReady || got.Attempts != 1 {
+		t.Errorf("the peer's pass left %+v; want it built", got)
+	}
+}
+
+// PAST THE KEPT EXPORTS THE OLDEST ENDED ONE EXPIRES AT ONCE: its link stops
+// working, but its record (and so its parts) stays until the download begun
+// on it can have finished, then goes, so the company keeps a bounded number.
+//
+// Mutation: forget the oldest at the start, and its record is gone while a
+// download may still read its parts.
 func TestTheCompanyKeepsABoundedNumberOfExports(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	x := r.node("node-a", "Acme")
-	var first coord.CompanyExport
-	for i := range Kept + 1 {
-		e, err := x.Start(t.Context(), coord.CompanyExportByOperate, "ada@example.com")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if i == 0 {
-			first = e
-		}
+	first := r.start(t, x)
+	r.fetch(x, first) // a download begun on it
+	for range Kept {
+		r.start(t, x)
 		x.Pass(t.Context())
 	}
+	if _, err := x.Open(t.Context(), first.ID, r.secretOf(first.ID)); !errors.Is(err, ErrExpired) {
+		t.Errorf("the oldest export's link past the kept ones = %v; want it expired", err)
+	}
+	held, err := x.Find(t.Context(), first.ID)
+	if err != nil || len(held.Parts) == 0 {
+		t.Fatalf("the oldest export's record is %+v, %v; want it kept while a download may read it", held, err)
+	}
+	if held.DownloadedAt.IsZero() {
+		t.Fatalf("premise: the oldest export's download left no stamp: %+v", held)
+	}
+	r.clock.advance(readGrace(held) + 2*objstore.AssumedClockSkew + time.Second) // the rig's clock stood still since
+	x.Pass(t.Context())
 	all, _ := r.fleet.ListCompanyExports(t.Context())
 	if len(all) != Kept || all[0].ID == first.ID {
 		t.Errorf("the company keeps %d exports, the oldest %v; want %d without the first", len(all), all[0].ID, Kept)
+	}
+}
+
+// threeParts is a ready export of three whole parts that expired at ended,
+// a download begun at downloaded (zero for none).
+func threeParts(ended, downloaded time.Time) coord.CompanyExport {
+	e := coord.CompanyExport{Seq: 1, ID: uuid.Must(uuid.NewV7()), State: coord.CompanyExportReady,
+		By: coord.CompanyExportByOperate, Sealed: "sealed", Verifier: strings.Repeat("ab", 32),
+		RequestedAt: ended, EndedAt: ended, ExpiresAt: ended, MailedAt: ended, DownloadedAt: downloaded}
+	for i := range 3 {
+		e.Parts = append(e.Parts, objstore.Object{Key: objstore.KeyAt(ended.Add(time.Duration(i))),
+			Hash: objstore.Hash(strings.Repeat("0", 64)), Size: PartBytes})
+	}
+	return e
+}
+
+// AN EXPIRED RECORD OUTLIVES THE LAST DOWNLOAD BEGUN ON IT: a download reads
+// every part in turn, so the record stays every part's read budget from when
+// it began (and the clocks' margin), not one part's.
+//
+// Mutation: forget a downloaded export one part's read after it began, and a
+// three-part archive's record goes while the download reads it.
+func TestAnExpiredRecordOutlivesTheLastDownloadBegunOnIt(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	e := threeParts(r.clock.now(), r.clock.now())
+	if _, won, err := r.fleet.StartCompanyExport(t.Context(), e); err != nil || !won {
+		t.Fatalf("the record: %v %v", won, err)
+	}
+	r.clock.advance(objstore.ReadBudget(PartBytes) + 2*objstore.AssumedClockSkew + time.Second)
+	x.Pass(t.Context())
+	if _, err := x.Find(t.Context(), e.ID); err != nil {
+		t.Fatalf("a three-part archive's record went one part's read after its download began: %v", err)
+	}
+	r.clock.advance(2 * objstore.ReadBudget(PartBytes))
+	x.Pass(t.Context())
+	if _, err := x.Find(t.Context(), e.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the record outlived every part's read: %v", err)
+	}
+}
+
+// AN ARCHIVE NOBODY IS FETCHING IS FORGOTTEN AT ITS EXPIRY, however many parts
+// it holds, so the store keeps no archive past its link for a download nobody
+// began; a download stamps the record before it reads.
+//
+// Mutation: hold every expired record for its archive's read grace, and the
+// unfetched archive outlives its expiry.
+func TestAnArchiveNobodyIsFetchingIsForgottenAtItsExpiry(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	e := threeParts(r.clock.now(), time.Time{})
+	if _, won, err := r.fleet.StartCompanyExport(t.Context(), e); err != nil || !won {
+		t.Fatalf("the record: %v %v", won, err)
+	}
+	r.clock.advance(time.Second)
+	x.Pass(t.Context())
+	if _, err := x.Find(t.Context(), e.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an expired archive nobody fetched is still kept: %v", err)
+	}
+	fetched := r.start(t, x)
+	files := r.fetch(x, fetched)
+	if got, _ := x.Find(t.Context(), fetched.ID); got.DownloadedAt.IsZero() || len(files) == 0 {
+		t.Errorf("a download left the record %+v; want when it began", got)
 	}
 }
 

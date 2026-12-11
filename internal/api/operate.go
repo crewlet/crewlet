@@ -169,11 +169,13 @@ type operateDocument interface {
 	DocumentOf(ctx context.Context) (*config.Company, store.Revision, error)
 }
 
-// operatePeople is one page of the identity directory, and its count of
-// people.
+// operatePeople is one page of the identity directory, its count of people,
+// and the person an address names ([engine.Engine.PersonByAddress]): the zero
+// Sighting where nobody holds it.
 type operatePeople interface {
 	People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error)
 	PeopleCount(ctx context.Context) (int, error)
+	PersonByAddress(ctx context.Context, address string) (iamdomain.Sighting, error)
 }
 
 // operateNode is the node's half of the operate writes.

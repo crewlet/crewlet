@@ -89,14 +89,17 @@ func (f *fakeOperateNode) touched() bool {
 	return f.drains > 0 || len(f.stops) > 0
 }
 
-// fakeOperatePeople is a directory page and count a case states, or the
-// errors they answer.
+// fakeOperatePeople is a directory page, count and people by address a case
+// states, or the errors they answer.
 type fakeOperatePeople struct {
 	page     iamdomain.PeoplePage
 	err      error
 	asked    []iamdomain.PeopleQuery
 	count    int
 	countErr error
+	// byAddress is each person by address, folded as the directory folds
+	// one (iam.NormalizeEmail).
+	byAddress map[string]iamdomain.Sighting
 }
 
 func (f *fakeOperatePeople) People(_ context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error) {
@@ -105,6 +108,10 @@ func (f *fakeOperatePeople) People(_ context.Context, q iamdomain.PeopleQuery) (
 }
 
 func (f *fakeOperatePeople) PeopleCount(context.Context) (int, error) { return f.count, f.countErr }
+
+func (f *fakeOperatePeople) PersonByAddress(_ context.Context, address string) (iamdomain.Sighting, error) {
+	return f.byAddress[iam.NormalizeEmail(address)], nil
+}
 
 // fakeOperateDocument is an active revision a case states.
 type fakeOperateDocument struct{}
@@ -241,7 +248,12 @@ var operatePaths = []struct{ method, path string }{
 	{http.MethodPut, "/operate/v1/limits"},
 	{http.MethodPost, "/operate/v1/exports"},
 	{http.MethodGet, "/operate/v1/exports"},
+	{http.MethodGet, "/operate/v1/exports/" + operateExportID},
 }
+
+// operateExportID is the export operatePaths reads; a case that reads one it
+// started puts its id in this one's place.
+const operateExportID = "0193a2c8-0000-7000-8000-000000000001"
 
 // AN ENGINE WHOSE TIER A SETS NO GRANT SERVES NO OPERATE ROUTE, whatever is
 // presented: the surface is absent, not refused.
@@ -581,24 +593,37 @@ integrations:
     token: ${JIRA_TOKEN}
     email: ops-bot@example.com
 `)
-	opts := api.Options{}
+	exports, mail, _ := newExporter(t, true)
+	opts := api.Options{Exports: exports}
 	world.mount(&opts)
 	opts.Operate.Document = world.config
 	w := newOperateWorld(t, opts)
 	w.people.page = iamdomain.PeoplePage{People: []iamdomain.PersonRow{{ID: "p-1",
 		Kind: iam.KindPerson, Stage: iam.StageActive, Login: "jane.doe", UpdatedAt: clock}}}
+	// AN EXPORT WHOSE LINK NO ANSWER MAY CARRY.
+	started, err := exports.Start(t.Context(), coord.CompanyExportByOperate, adminAda.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exports.Pass(t.Context())
+	if len(mail.sent) != 1 {
+		t.Fatalf("premise: the export's link was mailed %d times", len(mail.sent))
+	}
+	_, linkSecret, _ := strings.Cut(strings.TrimPrefix(mail.sent[0].Link, "https://acme.example.com"), ".")
 	for _, route := range operatePaths {
 		if route.method != http.MethodGet {
 			continue
 		}
-		got := do(t, w.app, route.method, route.path, operateCredential)
+		path := strings.Replace(route.path, operateExportID, started.ID.String(), 1)
+		got := do(t, w.app, route.method, path, operateCredential)
 		if got.status != http.StatusOK {
 			t.Errorf("GET %s answered %d: %s", route.path, got.status, got.body)
 			continue
 		}
 		for _, secret := range []string{operateCredential, digestOf(operateCredential),
 			fixtureToken, literal, "jane.doe", "Jane Founder", "jane.founder@example.com",
-			"U0JANEFOUNDER", "ops-bot@example.com", "acme-example.atlassian.net"} {
+			"U0JANEFOUNDER", "ops-bot@example.com", "acme-example.atlassian.net", linkSecret,
+			"ada@example.com"} {
 			if strings.Contains(got.body, secret) {
 				t.Errorf("GET %s carries %q: %s", route.path, secret, got.body)
 			}

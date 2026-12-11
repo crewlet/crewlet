@@ -28,7 +28,8 @@ var companyExportClass = entryClass[coord.CompanyExport]{
 		}
 		e.Version = version
 		e.HeldUntil, e.RequestedAt = e.HeldUntil.UTC(), e.RequestedAt.UTC()
-		e.EndedAt, e.ExpiresAt = e.EndedAt.UTC(), e.ExpiresAt.UTC()
+		e.EndedAt, e.ExpiresAt, e.MailedAt = e.EndedAt.UTC(), e.ExpiresAt.UTC(), e.MailedAt.UTC()
+		e.DownloadedAt = e.DownloadedAt.UTC()
 		return e
 	},
 }

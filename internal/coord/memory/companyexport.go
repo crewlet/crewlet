@@ -15,7 +15,8 @@ func newCompanyExports() entryRecords[coord.CompanyExport, coord.CompanyExport] 
 	return entryRecords[coord.CompanyExport, coord.CompanyExport]{
 		stamp: func(v coord.CompanyExport, version uint64) coord.CompanyExport {
 			v.HeldUntil, v.RequestedAt = v.HeldUntil.UTC(), v.RequestedAt.UTC()
-			v.EndedAt, v.ExpiresAt = v.EndedAt.UTC(), v.ExpiresAt.UTC()
+			v.EndedAt, v.ExpiresAt, v.MailedAt = v.EndedAt.UTC(), v.ExpiresAt.UTC(), v.MailedAt.UTC()
+			v.DownloadedAt = v.DownloadedAt.UTC()
 			v.Parts = append(v.Parts[:0:0], v.Parts...)
 			v.Version = version
 			return v

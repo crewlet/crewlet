@@ -2490,7 +2490,6 @@ var auth = {
 	viewInvite: async (id, secret) => (await rest.request("GET", `/auth/invite/${pathSegment(id)}`, { headers: { [INVITE_SECRET_HEADER]: secret } })).body,
 	/** Redeem an invitation, which creates the person and signs them in. */
 	redeemInvite: async (id, body) => await rest.post(`/auth/invite/${pathSegment(id)}`, body),
-	/** Say whose password a reset link sets, without spending it. */
 	/**
 	* A company export's link, read without fetching its archive: the secret
 	* in its header, never the URL. The archive itself is a form POST the
@@ -2517,6 +2516,7 @@ var auth = {
 		form.submit();
 		form.remove();
 	},
+	/** Say whose password a reset link sets, without spending it. */
 	viewReset: async (id, secret) => (await rest.request("GET", `/auth/reset/${pathSegment(id)}`, { headers: { [RESET_SECRET_HEADER]: secret } })).body,
 	/**
 	* Set a new password from a reset link, once. It ends every session the

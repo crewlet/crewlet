@@ -90,7 +90,6 @@ export const auth = {
     body: { secret: string; login: string; name: string; password: string },
   ): Promise<SignedIn> => (await rest.post(`/auth/invite/${pathSegment(id)}`, body)) as SignedIn,
 
-  /** Say whose password a reset link sets, without spending it. */
   /**
    * A company export's link, read without fetching its archive: the secret
    * in its header, never the URL. The archive itself is a form POST the
@@ -124,6 +123,7 @@ export const auth = {
     form.remove();
   },
 
+  /** Say whose password a reset link sets, without spending it. */
   viewReset: async (id: string, secret: string): Promise<ResetView> =>
     (
       await rest.request("GET", `/auth/reset/${pathSegment(id)}`, {

@@ -489,7 +489,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	widestExport := coord.CompanyExport{Seq: math.MaxUint64, ID: uuid.Max, State: coord.CompanyExportFailed,
 		Failure: "a" + plain(63), By: uuid.Max.String(), Sealed: plain(coord.MaxCompanyExportSealedBytes),
 		Verifier: strings.Repeat("f", 64), Attempts: math.MaxInt, RequestedAt: widestAt,
-		EndedAt: widestAt, ExpiresAt: widestAt.Add(time.Hour)}
+		EndedAt: widestAt, ExpiresAt: widestAt.Add(time.Hour), MailedAt: widestAt, DownloadedAt: widestAt}
 	for i := range coord.MaxCompanyExportParts {
 		widestExport.Parts = append(widestExport.Parts, objstore.Object{
 			Key:  objstore.KeyAt(widestAt.Add(time.Duration(i) * time.Millisecond)),

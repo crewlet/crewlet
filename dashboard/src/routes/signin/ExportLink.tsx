@@ -8,6 +8,10 @@
  * so the browser saves the archive as a file while it streams and no URL ever
  * holds the secret.
  * Holding the link is the credential: no session is asked for.
+ *
+ * THE DOWNLOAD READS THE EXPORT AGAIN FIRST: a form post the engine refuses
+ * would leave the screen for a raw JSON body, so an export that expired,
+ * failed or went unreadable since the screen opened is said here instead.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -34,22 +38,14 @@ export function ExportLink({ link }: { link: string }) {
 
 function Export({ id, secret }: { id: string; secret: string }) {
   const [read, setRead] = useState<Read>({ state: "loading" });
+  const [fetching, setFetching] = useState(false);
 
   const load = useCallback(() => {
     setRead({ state: "loading" });
     let live = true;
     auth.viewExport(id, secret).then(
       (view) => live && setRead({ state: "ready", view }),
-      (err: unknown) => {
-        if (!live) return;
-        // CLOSED ON THE ENGINE'S WORD ALONE: a refusal something in front of
-        // it wrote says nothing of the link.
-        if (err instanceof RestError && !err.unanswered && [404, 409, 410].includes(err.status)) {
-          setRead({ state: "closed", title: closedTitle(err.status), sentence: refusalText(err) });
-        } else {
-          setRead({ state: "failed", sentence: refusalText(err) });
-        }
-      },
+      (err: unknown) => live && setRead(refused(err)),
     );
     return () => {
       live = false;
@@ -57,6 +53,20 @@ function Export({ id, secret }: { id: string; secret: string }) {
   }, [id, secret]);
 
   useEffect(load, [load]);
+
+  const download = useCallback(() => {
+    setFetching(true);
+    auth.viewExport(id, secret).then(
+      () => {
+        setFetching(false);
+        auth.downloadExport(id, secret);
+      },
+      (err: unknown) => {
+        setFetching(false);
+        setRead(refused(err));
+      },
+    );
+  }, [id, secret]);
 
   switch (read.state) {
     case "loading":
@@ -89,12 +99,22 @@ function Export({ id, secret }: { id: string; secret: string }) {
           title="Your company export is ready"
           lede={`One zip archive of ${fmtBytes(read.view.size_bytes)}: the company document, its agents and their turns, pages, files, work, chat rooms and artifacts. The link works until ${fmtDateTime(read.view.expires_at)}.`}
         >
-          <Button variant="primary" onClick={() => auth.downloadExport(id, secret)}>
+          <Button variant="primary" loading={fetching} onClick={download}>
             Download the archive
           </Button>
         </SignInPage>
       );
   }
+}
+
+/** What a refused read of the export says. */
+function refused(err: unknown): Read {
+  // CLOSED ON THE ENGINE'S WORD ALONE: a refusal something in front of it
+  // wrote says nothing of the link.
+  if (err instanceof RestError && !err.unanswered && [404, 409, 410].includes(err.status)) {
+    return { state: "closed", title: closedTitle(err.status), sentence: refusalText(err) };
+  }
+  return { state: "failed", sentence: refusalText(err) };
 }
 
 function closedTitle(status: number): string {

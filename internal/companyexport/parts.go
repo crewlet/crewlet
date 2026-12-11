@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -31,24 +32,24 @@ var ErrNoRoom = errors.New("companyexport: the object store has no room for the 
 var ErrStalePart = errors.New("companyexport: a part's key is too old to be named")
 
 // RoomShare is the most of a reserved store (the default `nats` bucket) the
-// company's objects may take once an export's next part is in: four fifths,
-// the line objects_bucket_near_ceiling raises at, so an export never fills
-// the bucket every upload and every seat's session needs.
+// company's objects may take with an export's parts in: four fifths, the
+// line objects_bucket_near_ceiling raises at, so an export never fills the
+// bucket every upload and every seat's session needs.
 const RoomShare = 4.0 / 5
 
-// roomFor refuses a part of n bytes that would take a reserved store past
-// [RoomShare]; a store with no reservation (S3) has room.
-func roomFor(ctx context.Context, store *objstore.Store, n int64) error {
+// room is how many more bytes a reserved store takes before its objects pass
+// [RoomShare] of its reservation, read as a part begins: its use then holds
+// every part this export stored before, and the part's own bytes are counted
+// as they stream ([bounded]). A store with no reservation (S3) has room.
+func room(ctx context.Context, store *objstore.Store) (int64, error) {
 	u, reserved, err := store.Usage(ctx)
 	switch {
 	case err != nil:
-		return err
+		return 0, err
 	case !reserved || u.MaxBytes <= 0:
-		return nil
-	case float64(u.Bytes+n) > RoomShare*float64(u.MaxBytes):
-		return ErrNoRoom
+		return math.MaxInt64, nil
 	}
-	return nil
+	return int64(RoomShare*float64(u.MaxBytes)) - u.Bytes, nil
 }
 
 // putParts reads r to its end into parts of at most limit bytes, each under a
@@ -67,10 +68,11 @@ func putParts(ctx context.Context, store *objstore.Store, r io.Reader, limit int
 		if n == maxParts {
 			return ErrTooLarge
 		}
-		if err := roomFor(ctx, store, limit); err != nil {
+		left, err := room(ctx, store)
+		if err != nil {
 			return err
 		}
-		part, err := store.PutMinted(ctx, store.Mint(), &bounded{r: in, left: limit}, limit,
+		part, err := store.PutMinted(ctx, store.Mint(), &bounded{r: in, left: limit, room: left}, limit,
 			objstore.PutMeta{ContentType: "application/octet-stream"})
 		if err != nil {
 			return fmt.Errorf("companyexport: store part %d: %w", n+1, err)
@@ -82,10 +84,11 @@ func putParts(ctx context.Context, store *objstore.Store, r io.Reader, limit int
 }
 
 // bounded reads at most left bytes of r, then ends with io.EOF itself, which
-// is what the store takes for the end of an object.
+// is what the store takes for the end of an object. A byte past room fails
+// the part with [ErrNoRoom] instead, and the store keeps nothing of it.
 type bounded struct {
-	r    io.Reader
-	left int64
+	r          io.Reader
+	left, room int64
 }
 
 func (b *bounded) Read(p []byte) (int, error) {
@@ -97,6 +100,9 @@ func (b *bounded) Read(p []byte) (int, error) {
 	}
 	n, err := b.r.Read(p)
 	b.left -= int64(n)
+	if b.room -= int64(n); b.room < 0 {
+		return 0, ErrNoRoom
+	}
 	return n, err
 }
 

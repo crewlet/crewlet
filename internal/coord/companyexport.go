@@ -58,7 +58,7 @@ const (
 	// widest record, every part named, stays inside a small value.
 	MaxCompanyExportParts = 64
 	// MaxCompanyExportSealedBytes bounds the sealed recipient and secret:
-	// an address and a secret, sealed, are under half of it.
+	// a person's id and a secret, sealed, are under half of it.
 	MaxCompanyExportSealedBytes = 1 << 10
 )
 
@@ -75,14 +75,17 @@ type CompanyExport struct {
 	Failure string             `json:"failure,omitempty"`
 	// By is who asked: [CompanyExportByOperate], or a person's id.
 	By string `json:"by"`
-	// Sealed is the recipient's address and the link's secret, sealed
-	// under the fleet keyring.
+	// Sealed is the recipient (a person's id; their address is the
+	// identity directory's) and the link's secret, sealed under the fleet
+	// keyring.
 	Sealed string `json:"sealed"`
 	// Verifier is the lowercase hex SHA-256 a presented link is held to,
 	// so the secret itself is never compared from the record.
 	Verifier string `json:"verifier"`
-	// Holder is the node building it and HeldUntil when its claim lapses,
-	// both empty while no node holds it; Attempts counts the builds begun.
+	// Holder is the node building it and HeldUntil when its claim lapses
+	// by the holder's clock, both empty while no node holds it (a peer
+	// judges the lapse on its own clock: internal/companyexport); Attempts
+	// counts the builds begun and not handed back.
 	Holder    string    `json:"holder,omitempty"`
 	HeldUntil time.Time `json:"held_until,omitzero"`
 	Attempts  int       `json:"attempts,omitempty"`
@@ -94,6 +97,14 @@ type CompanyExport struct {
 	RequestedAt time.Time `json:"requested_at"`
 	EndedAt     time.Time `json:"ended_at,omitzero"`
 	ExpiresAt   time.Time `json:"expires_at,omitzero"`
+	// MailedAt is when the ready export's link was queued to its recipient
+	// through the platform mail hook, zero until then: every node with a
+	// hook queues a ready one that was not.
+	MailedAt time.Time `json:"mailed_at,omitzero"`
+	// DownloadedAt is when a download of the ready archive last began, by
+	// the serving node's clock, zero before the first: the record outlives
+	// its expiry only while that download may still read.
+	DownloadedAt time.Time `json:"downloaded_at,omitzero"`
 	// Version is the store's version of the record as it was read. Not on
 	// the wire.
 	Version uint64 `json:"-"`
@@ -153,15 +164,19 @@ func (e CompanyExport) Validate() error {
 }
 
 // validateState holds each state to the fields it carries: a building export
-// has not ended, a ready one names its parts, a failed one says why, and an
-// ended one expires after it ended.
+// has not ended, been mailed or been downloaded, a ready one names its parts, a failed one
+// says why, and an ended one expires no sooner than it ended (a start past
+// the exports kept expires the oldest at once).
 func (e CompanyExport) validateState() error {
 	building := e.State == CompanyExportBuilding
 	switch {
-	case building && (!e.EndedAt.IsZero() || !e.ExpiresAt.IsZero() || e.Failure != ""):
-		return errors.New("coord: a building company export has not ended, expired or failed")
-	case !building && (e.EndedAt.IsZero() || !e.ExpiresAt.After(e.EndedAt) || e.Holder != ""):
-		return errors.New("coord: an ended company export has when it ended, expires after that, " +
+	case building && (!e.EndedAt.IsZero() || !e.ExpiresAt.IsZero() || e.Failure != "" || !e.MailedAt.IsZero() ||
+		!e.DownloadedAt.IsZero()):
+		return errors.New("coord: a building company export has not ended, expired, failed, been mailed " +
+			"or been downloaded")
+	case !building && (e.EndedAt.IsZero() || e.ExpiresAt.IsZero() || e.ExpiresAt.Before(e.EndedAt) ||
+		e.Holder != ""):
+		return errors.New("coord: an ended company export has when it ended, expires no sooner, " +
 			"and no holder")
 	case e.State == CompanyExportReady && (len(e.Parts) == 0 || e.Failure != ""):
 		return errors.New("coord: a ready company export names its parts and no failure")

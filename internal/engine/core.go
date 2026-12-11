@@ -405,6 +405,33 @@ func (e *Engine) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain
 	return reader.People(ctx, q)
 }
 
+// PersonByAddress is the person the identity directory holds under address,
+// found by its keyed blind as a sign-in finds one, so the address compares as
+// the directory folds it (iam.NormalizeEmail); the zero Sighting where nobody
+// holds it, and never their credentials. A node without `data` answers
+// [store.ErrNoEstate], as [Engine.People] does.
+func (e *Engine) PersonByAddress(ctx context.Context, address string) (iamdomain.Sighting, error) {
+	reader, blinds := e.IAM(), e.PersonBlinder()
+	if reader == nil || blinds == nil {
+		return iamdomain.Sighting{}, fmt.Errorf("engine: this node holds no identity directory; ask a "+
+			"node with the data role: %w", store.ErrNoEstate)
+	}
+	blinder, err := blinds.Blinder(ctx)
+	if err != nil {
+		return iamdomain.Sighting{}, fmt.Errorf("engine: the identity directory's blind: %w", err)
+	}
+	blind, err := blinder.Email(address)
+	if err != nil {
+		return iamdomain.Sighting{}, err
+	}
+	held, err := reader.PersonByEmailBlind(ctx, blind)
+	if err != nil {
+		return iamdomain.Sighting{}, err
+	}
+	held.Credentials = nil
+	return held, nil
+}
+
 // PeopleCount is how many people the company has ([iamdomain.Reader.PeopleCount]),
 // proved at the identity log's end, read first, for [Engine.AnyPerson]'s
 // reason: rows behind it would count too few. A node without `data` holds no

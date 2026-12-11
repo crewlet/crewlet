@@ -202,6 +202,9 @@ type OperatorActed struct {
 	// many seats it acted on; both are empty on every other transport.
 	Remote string `json:"remote,omitempty"`
 	Count  int    `json:"count,omitempty"` //wiregate:absent-is-zero only an operate stop counts seats, and none counted is none stopped
+	// Recipient is the person an operate export's link is mailed to, by
+	// id, never their address; empty on every other call.
+	Recipient string `json:"recipient,omitempty"`
 	// Limits is what an operate limits write changed, absent on every
 	// other call.
 	Limits *LimitsChange `json:"limits,omitempty"`
