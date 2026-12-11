@@ -1299,9 +1299,24 @@ type SessionContinuation struct {
 
 	// Base says the session is the one the conversation's last turn left, as
 	// the turn's first launch froze it ([PendingRun.Base]), in place of a
-	// capture of the turn's own: continued only in a box of its own, so Brief is
-	// empty and Replaced is what the run is handed ([Coordinator.continueBase]).
+	// capture of the turn's own ([Coordinator.continueBase]): Brief is handed
+	// where the launch took the box that turn left, kept where it ran
+	// (keptbox.go), "" where the caller knew of no such box here, Recreated
+	// where its container was made again; Taken where another turn took that
+	// box first; Elsewhere where another node keeps it; Gone where its home is
+	// gone; Replaced in every other box.
 	Base bool
+
+	// Taken, Elsewhere and Gone are the run's prompt for a Base launch in a new
+	// box whose last turn's box another turn took first ([executorkeep.BoxTaken]),
+	// another node keeps ([executorkeep.BoxElsewhere]) or whose home is gone
+	// ([executorkeep.BoxGone]): Replaced's, saying so. "" hands Replaced.
+	Taken, Elsewhere, Gone string
+
+	// Recreated is Brief where the box's container was made again over its
+	// home ([executorkeep.BoxRecreated]), saying what went with the old one.
+	// "" hands Brief.
+	Recreated string
 
 	// Brief is the run's prompt where the box is the one the session was last
 	// worked in, its working tree as the job before left it.
@@ -1438,8 +1453,17 @@ type LaunchDecision struct {
 	Kept bool
 
 	// Base says that session is the one the conversation's last turn left
-	// ([SessionContinuation.Base]): always in a box of the launch's own.
-	Base bool
+	// ([SessionContinuation.Base]); InPlace that the run continues it in the
+	// box that turn left, handed [SessionContinuation.Brief], or Recreated,
+	// that box's container made again, [SessionContinuation.Recreated].
+	Base, InPlace, Recreated bool
+
+	// Moved is why a Base launch's run is in a new box where its brief says so:
+	// [executorkeep.BoxTaken], handed [SessionContinuation.Taken],
+	// [executorkeep.BoxElsewhere], handed [SessionContinuation.Elsewhere], or
+	// [executorkeep.BoxGone], handed [SessionContinuation.Gone]; "" for every
+	// other brief.
+	Moved executorkeep.BoxLoss
 
 	// Exact says the brief handed is one told by a reading of what the session
 	// holds ([SessionContinuation.Exact]): its box's harness answered the
@@ -1502,6 +1526,10 @@ type continuedLaunch struct {
 	// kept says the session is the turn's kept capture rather than the job
 	// before's own copy in its box ([LaunchDecision.Kept]).
 	kept bool
+	// inPlace, recreated and moved say which of a Base launch's briefs was
+	// handed ([LaunchDecision.InPlace], [LaunchDecision.Moved]).
+	inPlace, recreated bool
+	moved              executorkeep.BoxLoss
 	// exact says brief is the one told by a reading of what the kept capture
 	// holds ([SessionContinuation.Exact]), unheld one for a box whose release
 	// the resume was not read in ([SessionContinuation.Unheld]), so told is
@@ -1549,7 +1577,8 @@ func carriedMeasure(tokens int64, source MeasureSource, launch string) *SessionM
 // decision is how the launch decided, for its caller ([LaunchRequest.Decided]).
 func (l continuedLaunch) decision() LaunchDecision {
 	return LaunchDecision{Brief: l.kind, Kept: l.kept, Base: l.kind == BriefContinuedConversation, Exact: l.exact,
-		Summarized: l.summarized, Unheld: l.unheld}
+		Summarized: l.summarized, Unheld: l.unheld, InPlace: l.inPlace, Recreated: l.recreated,
+		Moved: l.moved}
 }
 
 // omitted is what the launch req records on the job it opens of the calls of
@@ -2142,8 +2171,25 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 	if err != nil {
 		return continuedLaunch{}, executorkeep.LossRestoreFailed, fmt.Sprintf("the session could not be read again to carry it: %v", err)
 	}
-	carried := &CarriedSession{Archive: archive, Body: body, Replace: base.Interrupted}
-	return continuedLaunch{brief: want.Replaced, fresh: req.Brief, session: base.SessionID,
+	// IN THE BOX THE LAST TURN LEFT, its lead says so, and the kept copy
+	// replaces whatever the box holds of the session (keptbox.go).
+	brief, replace, inPlace, recreated := want.Replaced, base.Interrupted, false, false
+	moved := executorkeep.BoxLoss("")
+	switch {
+	case req.inKept && req.keptOutcome == executorkeep.BoxRecreated && want.Recreated != "":
+		brief, replace, inPlace, recreated = want.Recreated, true, true, true
+	case req.inKept:
+		brief, replace, inPlace = want.Brief, true, true
+	case req.keptLoss == executorkeep.BoxTaken && want.Taken != "":
+		brief, moved = want.Taken, executorkeep.BoxTaken
+	case req.keptLoss == executorkeep.BoxElsewhere && want.Elsewhere != "":
+		brief, moved = want.Elsewhere, executorkeep.BoxElsewhere
+	case req.keptLoss == executorkeep.BoxGone && want.Gone != "":
+		brief, moved = want.Gone, executorkeep.BoxGone
+	}
+	carried := &CarriedSession{Archive: archive, Body: body, Replace: replace}
+	return continuedLaunch{brief: brief, fresh: req.Brief, session: base.SessionID, inPlace: inPlace,
+		recreated: recreated, moved: moved,
 		kind: BriefContinuedConversation, kept: true, carried: carried,
 		measure: carriedMeasure(base.ContextTokens, MeasureBase, ""),
 		release: func() { _ = body.Close() }}, "", ""

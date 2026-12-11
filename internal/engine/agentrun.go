@@ -889,7 +889,7 @@ func (l *agentLauncher) refusedIn() []sandbox.BudgetWindow {
 // reading, [runner.SessionContinuation.Exact], and for a box whose release the
 // resume was not read in, [runner.SessionContinuation.Unheld], where it carries
 // them, since which box and release the launch gets are its to learn), or the
-// session its conversation's last turn left, in its one; static where s names
+// session its conversation's last turn left, in the longest of its three; static where s names
 // neither. And the two told as a session that may be a summary, which the
 // launch hands where its box's point does not prove the others whole
 // ([runner.SessionContinuation.Summarized]), never dropped alone. The kept
@@ -913,10 +913,11 @@ func keptFloor(static launchFloor, s *runner.SessionContinuation, older bool) la
 		}
 		return static.continuing(continuedContext(s.Basis.NextRequest, s.Basis.ContextTokens, older), brief)
 	case s.Basis.ContinuesBase():
-		// THE BASE'S OWN CONTEXT, never the job before's: that one sizes the
-		// in-place floor, and a base is continued only in a box of its own,
-		// with its one brief.
-		return static.continuing(s.Basis.Base.ContextTokens, harness.EstimateTokens(s.Replaced))
+		// THE BASE'S OWN CONTEXT, never the job before's, in the longest of its
+		// briefs: which box the launch gets, the one the last turn left or
+		// another, is its to learn.
+		return static.continuing(s.Basis.Base.ContextTokens, max(harness.EstimateTokens(s.Brief),
+			harness.EstimateTokens(s.Replaced), harness.EstimateTokens(s.Taken)))
 	}
 	return static
 }

@@ -90,6 +90,12 @@ type ManagerOptions struct {
 	// from inside the box, an ordinary configuration: the run's lifecycle
 	// events and transcript remain the observability surface.
 	Telemetry *OtelReceiver
+
+	// KeptBoxesMaxBytes is the node's kept-box budget
+	// (providers.sandbox.local.kept_boxes_max_bytes, its default resolved by the
+	// config): the bytes its boxes kept for their conversation's next turn
+	// may hold (keptbox.go). Zero keeps none.
+	KeptBoxesMaxBytes int64
 }
 
 // Manager is the engine-held sandbox lifecycle.
@@ -116,7 +122,13 @@ type Manager struct {
 
 	// attributes is [ManagerOptions.AttributeCommits].
 	attributes bool
+
+	// keptBytes is [ManagerOptions.KeptBoxesMaxBytes].
+	keptBytes int64
 }
+
+// KeptBoxesMaxBytes is the node's kept-box budget ([ManagerOptions.KeptBoxesMaxBytes]).
+func (m *Manager) KeptBoxesMaxBytes() int64 { return m.keptBytes }
 
 // NewManager validates the options and returns the manager.
 func NewManager(opts ManagerOptions) (*Manager, error) {
@@ -146,6 +158,7 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		telemetry: opts.Telemetry,
 
 		attributes: opts.AttributeCommits,
+		keptBytes:  max(opts.KeptBoxesMaxBytes, 0),
 	}
 	if m.placement == "" && len(m.providers) == 1 {
 		// One backend is not a choice. More than one without a default is a

@@ -219,7 +219,7 @@ func (k executorKeep) Policy(ctx context.Context) (sandbox.SessionPolicy, error)
 	media := k.engine.executorMediaRead(ctx)
 	policy.MediaApart, policy.MediaUnread, policy.MediaBelow = media.apart, media.unread, media.below
 	policy.KeptBound, policy.KeptBelow = media.kept, media.keptBelow
-	policy.PlainRead = media.plain
+	policy.PlainRead, policy.KeptOnRead = media.plain, media.keptOn
 	return policy, nil
 }
 
@@ -252,8 +252,10 @@ type mediaAnswer struct {
 	keptBelow     string
 
 	// plain says every log reader reads a capture stating its plaintext
-	// (executordomain.PlainCaptureVersion), whatever the rest answer.
-	plain bool
+	// (executordomain.PlainCaptureVersion), and keptOn an end naming the node
+	// that kept its box (executordomain.KeptOnEndVersion), whatever the rest
+	// answer.
+	plain, keptOn bool
 }
 
 // executorMediaRead says whether a take keeps its media apart: every node
@@ -319,8 +321,9 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	}
 	stamps, unsaid := stampReaders(e.selfNode(), read)
 	_, _, plainBelow := firstBelow(readers, 0, executordomain.PlainCaptureVersion)
+	_, _, keptOnBelow := firstBelow(readers, 0, executordomain.KeptOnEndVersion)
 	answer := func(a mediaAnswer) mediaAnswer {
-		a.plain = !plainBelow
+		a.plain, a.keptOn = !plainBelow, !keptOnBelow
 		return a
 	}
 	if node, version, ok := firstBelow(readers, 1, executordomain.MediaCaptureVersion); ok {
