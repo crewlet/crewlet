@@ -539,6 +539,12 @@ type CoordinatorOptions struct {
 	// next one. Nil, or an answer below one, is one.
 	SeatCap func(handle string) int
 
+	// Readings is this node's readings of the runs whose boxes it hosts
+	// ([LiveFeeds]): every collection of a run's box here takes the run's,
+	// MOVED, and goes on from where it stands ([RunHandle.Reading]). Nil, or
+	// a run with none, reads the event stream from its first byte.
+	Readings ReadingTaker
+
 	// Busy is told a seat's runs holding it went from none to some on this
 	// node or back, or that this node let the seat go: the engine's router of
 	// the seat's held inbox follows it, reading [Coordinator.SeatRuns]. Not an
@@ -825,6 +831,8 @@ type Coordinator struct {
 	served func(ctx context.Context, run PendingRun) []string
 	// seatCap is [CoordinatorOptions.SeatCap].
 	seatCap func(handle string) int
+	// readings is [CoordinatorOptions.Readings].
+	readings ReadingTaker
 	// busy is [CoordinatorOptions.Busy].
 	busy func(handle string)
 	// foldInAnswered is [CoordinatorOptions.FoldInAnswered].
@@ -1167,6 +1175,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		wakesEnded:         opts.WakesEnded,
 		served:             opts.Served,
 		seatCap:            opts.SeatCap,
+		readings:           opts.Readings,
 		busy:               opts.Busy,
 		foldInAnswered:     opts.FoldInAnswered,
 		node:               opts.Node,
@@ -2314,6 +2323,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	handle := run.Handle()
 	handle.BridgeHolderChanged = away
 	handle.FailureReadBy = failureReadBy(ctx, run, read, ThreadTraitsOf(runner))
+	handle.Reading = c.takeReading(run)
 	result, err := runner.Collect(ctx, box, handle, c.answerBudget)
 	countWithheld(c.collectMeter, result.Withheld)
 	if err != nil {

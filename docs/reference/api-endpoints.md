@@ -2288,7 +2288,10 @@ it stopped, or the model was removed while it ran). A check still running past
 its `deadline` is `lost`, its `failure` naming the node, which stopped before it
 could record the end. `GET /llm/providers/{key}/check` answers the latest check
 for ten minutes after it ended, or after its deadline, then `404`; the apply that
-removes the model removes it at once.
+removes the model removes it at once. The deadline and both ten minutes are read
+on [fleet time](../guides/deployment.md#signed-on-one-node-judged-on-another),
+so a node whose clock runs ahead never answers a running check lost, or any
+check gone, early.
 
 **One check of a model at a time, across the fleet.** Asked while one runs, with
 the same `smoke` and no draft, the route answers the running check (`202`)

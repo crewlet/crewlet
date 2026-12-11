@@ -4,6 +4,7 @@ import (
 	"runtime"
 
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // NodeWork is what a node runs of this package's pools, which the engine says,
@@ -26,6 +27,11 @@ type NodeWork struct {
 	// PersonReads is whether the node answers people's reads of transcripts,
 	// as its API does on a node serving ingress.
 	PersonReads bool
+	// ReadingBudget is the most bytes a node hosting boxes lets the readings
+	// of its runs hold at once (internal/sandbox's LiveFeeds), each its run's
+	// live view and the checkpoint its collection goes on from, charged what
+	// it holds: internal/nodebudget's, at most [ReadingBudgetCeiling].
+	ReadingBudget int64
 }
 
 // MemoryPools is the most w's pools hold at once on a node of memory bytes,
@@ -42,10 +48,66 @@ func (w NodeWork) MemoryPools(memory int64) int64 {
 			SessionTakesAtOnce*takeBaseHeldBytes +
 			CollectionLargeReadsAtOnce*largeReadHeldBytes() +
 			HoldingsReadsAtOnce*threadChainHeldBytes +
+			w.ReadingBudget +
 			int64(w.LiveAdvances)*liveAdvanceHeldBytes()
 	}
 	return live * limitHeadroomHalves / 2
 }
+
+// ReadingBudgetCeiling is the most a node running turns turns at once lets
+// its readings hold where no box line counts its runs, or its memory is
+// unread ([NodeWork.ReadingBudget]): a typical reading for each turn and one
+// at its bound beside them. A JUDGEMENT: past it a reading only saves a
+// re-read of its run later.
+func ReadingBudgetCeiling(turns int) int64 {
+	return int64(max(1, turns))*ReadingTypicalBytes + ReadingAtBoundBytes()
+}
+
+// ReadingsFloorBytes is the least a node hosting boxes keeps for its
+// readings: one at its bound and one typical beside it. A node whose memory
+// cannot hold it beside its other floors is refused at boot.
+func ReadingsFloorBytes() int64 { return ReadingAtBoundBytes() + ReadingTypicalBytes }
+
+// ReadingPoolBytes is what a budget of budget bytes adds to
+// [NodeWork.MemoryPools]: the budget with the heap's room
+// ([limitHeadroomHalves]).
+func ReadingPoolBytes(budget int64) int64 { return budget * limitHeadroomHalves / 2 }
+
+// ReadingBudgetIn is the most budget whose [ReadingPoolBytes] fits in pool.
+func ReadingBudgetIn(pool int64) int64 { return pool * 2 / limitHeadroomHalves }
+
+// ReadingTypicalBytes is what a typical reading is charged
+// (internal/sandbox's LiveFeeds), its decoder's per-request state measured: a
+// Codex run of fifty thousand requests, the heaviest runner's, 10.1 MiB
+// (BenchmarkACheckpointHeldBetweenReads, charged-B; the heap it alone held
+// agrees), rounded up, beside the host's text ([hostTextBytes]).
+const ReadingTypicalBytes int64 = 11<<20 + hostTextBytes
+
+// ReadingAtBoundBytes is what a reading at its bound is charged: the most its
+// text can hold at one moment between reads, every term a constant's, its
+// decoder's per-request state left to [ReadingTypicalBytes], measured. A
+// reading keeps one stream's text between reads, its event stream's once its
+// transcript spoke ([follower.hear]), the larger; no set of stage buffers,
+// which [NodeWork.MemoryPools] counts. Each term's partners and measure are
+// internal/nodebudget's table ("The readings' floor").
+func ReadingAtBoundBytes() int64 {
+	return int64(redact.StreamHeldBytes()+redact.LookBack) + // its redaction parked, its live text past settled
+		sandbox.MaxRunTextBytes + // the record's halves
+		3*sandbox.LiveHoldBytes + // the view: written, not final (twice keep), and shown
+		readingLineBytes + // the decoder's line buffers
+		hostTextBytes
+}
+
+// readingLineBytes is the most a reading's decoding holds in line buffers
+// between reads: entries pending and a long entry's chunk, each grown by
+// append to under twice [lineChunkBytes]; the line held and the reader's
+// buffer, [lineChunkBytes] each; a skipped line's head and tail, each under
+// twice its bound ([streamLines]).
+const readingLineBytes = 6*lineChunkBytes + 2*(skipHeadBytes+skipTailBytes)
+
+// hostTextBytes is the most the host keeps of the text a reading showed
+// (internal/sandbox's liveSnapshot), which its charge counts too.
+const hostTextBytes = sandbox.LiveHoldBytes + sandbox.MaxRunTextBytes
 
 // liveAdvanceHeldBytes is what a read of a live reading holds past what the
 // reading keeps: the set of stage buffers its redaction writes through

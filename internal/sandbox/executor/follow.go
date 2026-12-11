@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"math"
 	"time"
@@ -17,23 +18,26 @@ import (
 
 // The live reading of a running job ([Runner.Follow]): the transcript, or the
 // error stream until the transcript has an entry, each read FROM ITS FIRST BYTE
-// through one live redaction stream kept for the reading's life
-// ([redact.NewLiveStream]), so its text is append-only and is the whole text's
-// redaction however the reads fell. A read STOPS ON TIME ([liveReadShare]) and
-// the next resumes at its offset ([sandbox.Sandbox.OpenRange]), saying how far
-// it has to go ([sandbox.LiveRead.Behind]). A stream is followed BY IDENTITY,
-// never by path ([sandbox.FileIdentity]): another file at the path, or this one
-// cut or changed while read, is a new stream under its own origin, never joined
-// to the old; a rewrite in place past the reading's place reads as appended, as
-// every reader of a box's file reads it. The argument is in
-// docs/concepts/code-sandbox.md, "Watching a run live".
+// and kept for the reading's life, so its text is the whole text's redaction
+// however the reads fell. A read STOPS ON TIME ([liveReadShare]) and the next
+// resumes at its offset, saying how far it has to go. A stream is followed BY
+// IDENTITY ([sandbox.FileIdentity]): another file at the path, or this one cut
+// or changed while read, is a new stream, never joined to the old. The event
+// stream is decoded as its collection decodes it, and the reading is the
+// CHECKPOINT its collection goes on from ([sandbox.RunHandle.Reading]), so it
+// stops on time only at a line's end or inside a line past the bound, holding
+// no line between reads. The argument is in docs/concepts/code-sandbox.md,
+// "Watching a run live".
 
 // liveReadShare is how long one read of a live reading reads its streams
 // before it stops on time: what a tail's answer waits for the box
 // ([sandbox.TailReadBudget] × [sandbox.BoxReadAnswerShare]) less
 // [liveAnswerRoom], so a viewer's poll is answered from the read it set off,
 // its progress said, rather than with a wait that ran out. On a slow link a
-// catch-up so moves at most this much transfer per [sandbox.LiveReuse].
+// catch-up so moves at most this much transfer per [sandbox.LiveReuse]; an
+// advance on the completion poll takes the same share, which at the box-read
+// floor keeps up with a stream written at 68 KiB/s, 2.5 times the fastest
+// four-hour stream measured (#2217).
 const liveReadShare = time.Duration(float64(sandbox.TailReadBudget)*sandbox.BoxReadAnswerShare) - liveAnswerRoom
 
 // liveAnswerRoom is what of an answer's wait a read leaves to the rest of it:
@@ -60,19 +64,20 @@ func (r *Runner) Follow(_ sandbox.RunHandle, sets *redact.StageBuffers) sandbox.
 		now = time.Now
 	}
 	return &follower{
-		harness: r.harness,
-		now:     now,
-		events:  liveStream{account: "transcript", bound: r.lineBound, newDec: r.harness.Events, sets: sets},
-		errs:    liveStream{account: "stderr", sets: sets},
+		runner: r,
+		now:    now,
+		events: liveStream{account: "transcript", events: r, sets: sets},
+		errs:   liveStream{account: "stderr", sets: sets},
 	}
 }
 
 // follower is one live reading of one job.
 type follower struct {
-	harness Harness
-	now     func() time.Time
+	runner *Runner
+	now    func() time.Time
 
-	// events is the event stream, decoded into the transcript.
+	// events is the event stream, decoded into the transcript: the
+	// checkpoint a collection resumes from.
 	events liveStream
 	// spoke is whether the transcript has ever had an entry: from then on
 	// it is the account shown.
@@ -86,20 +91,18 @@ func (f *follower) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.LiveR
 	began := f.now()
 	by := began.Add(liveReadShare)
 	paths := PathsFor(box)
-	out := f.harness.Output(paths)
-	marker, err := box.ReadFile(ctx, paths.Done())
+	out := f.runner.harness.Output(paths)
+	done, err := f.doneIn(ctx, box, paths)
 	if err != nil {
 		return sandbox.LiveRead{}, err
 	}
-	// DONE MEANS WHOLE: the wrapper writes its marker after the harness exits,
-	// so a stream read to its end then is ended, its last line a line.
-	done := len(marker) > 0
 	read := sandbox.LiveRead{AsOf: began.UTC(), Finished: done}
 	if out.Events {
+		f.events.keepLast = out.keepsLast()
 		if err := f.events.read(ctx, box, out.Stdout, by, done, f.now); err != nil {
 			return sandbox.LiveRead{}, err
 		}
-		f.spoke = f.spoke || f.events.spoke
+		f.hear()
 	}
 	if f.spoke {
 		return f.events.reading(read, sandbox.SourceTranscript), nil
@@ -120,17 +123,55 @@ func (f *follower) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.LiveR
 	return read, nil
 }
 
+// Advance implements [sandbox.LiveReading]: the event stream alone, read on
+// for its collection under the share a view's read takes; what it settles
+// waits in the transcript's view for the next Read.
+func (f *follower) Advance(ctx context.Context, box sandbox.Sandbox) error {
+	paths := PathsFor(box)
+	out := f.runner.harness.Output(paths)
+	if !out.Events {
+		return nil
+	}
+	done, err := f.doneIn(ctx, box, paths)
+	if err != nil {
+		return err
+	}
+	f.events.keepLast = out.keepsLast()
+	err = f.events.read(ctx, box, out.Stdout, f.now().Add(liveReadShare), done, f.now)
+	f.hear()
+	return err
+}
+
+// hear makes the transcript the account shown once it has had an entry, and
+// lets go of the error stream, which is never read again: a reading kept
+// between reads then holds one stream's redaction, never two
+// ([ReadingAtBoundBytes]), however long the error stream ran before.
+func (f *follower) hear() {
+	if !f.spoke && f.events.spoke() {
+		f.spoke, f.errs = true, liveStream{}
+	}
+}
+
+// doneIn reads whether the job is done. DONE MEANS WHOLE: the wrapper writes
+// its marker after the harness exits, so a stream read to its end then is
+// ended, its last line a line.
+func (f *follower) doneIn(ctx context.Context, box sandbox.Sandbox, paths Paths) (bool, error) {
+	marker, err := box.ReadFile(ctx, paths.Done())
+	return len(marker) > 0, err
+}
+
 // liveStream is where a reading is in one of a box's streams.
 type liveStream struct {
 	account string
-	// newDec makes the decoder an event stream is read through, with bound
-	// its line bound; nil for a stream shown as written.
-	newDec func() Decoder
-	bound  int
-	// newRed is the redaction its text is made final through:
-	// [redact.NewLiveStream] where nil; a suite injects a refusal. sets
-	// are the node's stage buffers each read writes it through
-	// ([liveText.resume]).
+	// events is the runner whose harness decodes an event stream, nil for
+	// a stream shown as written; keepLast whether its last line is marked
+	// ([Output.keepsLast]).
+	events   *Runner
+	keepLast bool
+	// newRed is the redaction a stream shown as written is made final
+	// through: [redact.NewLiveStream] where nil; a suite injects a refusal.
+	// sets are the node's stage buffers each read redacts through
+	// ([liveStream.redacting]).
 	newRed func(io.Writer) liveRedaction
 	sets   *redact.StageBuffers
 
@@ -141,19 +182,20 @@ type liveStream struct {
 	id       sandbox.FileIdentity
 	versions int
 	// pos is how far the reading has read, size the file's size at its
-	// last open.
+	// last open, and unended how many bytes past pos its last read found
+	// of an event stream's unended last line, which it does not keep.
 	pos, size int64
+	unended   int
 	// ended is whether it was read to its end once the job was done.
 	ended bool
 
-	lines streamLines
-	br    *bufio.Reader
-	dec   Decoder
-	// spoke is whether the decoder made an entry of this version.
-	spoke bool
-	text  liveText
-	// joined is the buffer a read's entries are joined in.
-	joined []byte
+	// text is a stream shown as written; an event stream's is its
+	// transcript's ([transcriptLines.watch]).
+	text liveText
+	// decoded is an event stream's decoding so far ([eventReading]), and
+	// br the buffer its reads go through.
+	decoded eventReading
+	br      *bufio.Reader
 }
 
 // begin starts reading the version of the stream id names, from its first byte.
@@ -161,19 +203,20 @@ func (s *liveStream) begin(id sandbox.FileIdentity) {
 	if s.began {
 		s.versions++
 	}
-	s.began, s.id, s.pos, s.size, s.ended, s.spoke = true, id, 0, 0, false, false
-	s.text = newLiveText(s.newRed)
-	if s.newDec == nil {
+	s.began, s.id, s.pos, s.size, s.unended, s.ended = true, id, 0, 0, 0, false
+	if s.events == nil {
+		s.text = newLiveText(s.newRed)
 		return
 	}
-	s.lines = streamLines{bound: s.bound, ends: true}
+	s.decoded = s.events.newEventReading(s.keepLast)
+	s.decoded.transcript().watch(sandbox.LiveHoldBytes)
 	if s.br == nil {
 		s.br = bufio.NewReaderSize(nil, lineChunkBytes)
 	}
-	s.dec = s.newDec()
-	// Read through Entries from its first line ([Decoder.Entries]).
-	_ = s.dec.Entries(false)
 }
+
+// spoke is whether the transcript has had an entry of this version.
+func (s *liveStream) spoke() bool { return s.began && s.decoded.transcript().fedBytes > 0 }
 
 // origin names the version of the stream being read as one account.
 func (s *liveStream) origin() string {
@@ -196,14 +239,56 @@ func (s *liveStream) read(ctx context.Context, box sandbox.Sandbox, path string,
 	}
 	defer func() { _ = body.Close() }()
 	s.size = size
-	buf := make([]byte, min(liveBatchBytes, max(size-s.pos, 1)))
 	src := io.LimitReader(body, size-s.pos)
+	var whole bool
+	if s.events != nil {
+		whole, err = s.readLines(ctx, src, size, by, now)
+	} else {
+		whole, err = s.readText(ctx, src, size, by, now)
+	}
+	if err != nil || !whole {
+		s.letGo()
+		return err
+	}
+	change, err := sandbox.ChangeOf(body)
+	if err != nil {
+		s.letGo()
+		return fmt.Errorf("executor: telling whether the %s changed while it was read: %w", s.account, err)
+	}
+	switch {
+	case change == sandbox.FileChanged:
+		// TWO VERSIONS ARE NEVER JOINED: the next read begins anew.
+		s.restart()
+	case done && change == sandbox.FileUnchanged:
+		return s.redacting(ctx, s.end)
+	default:
+		s.letGo()
+	}
+	return nil
+}
+
+// letGo ends a read that did not end the stream: an event stream's unended
+// last line is let go, to be read again by the next read ([eventReading.unkeep]).
+func (s *liveStream) letGo() {
+	if s.events != nil && s.began {
+		s.unended = s.decoded.unkeep()
+		s.pos = s.decoded.lines.taken
+	}
+}
+
+// readText reads a stream shown as written on from pos, a batch at a time,
+// until size or by; whole reports whether it read to size, false where it
+// stopped on time, and where the file held less than its open's size it
+// begins anew.
+func (s *liveStream) readText(ctx context.Context, src io.Reader, size int64, by time.Time,
+	now func() time.Time) (bool, error) {
+	buf := make([]byte, min(liveBatchBytes, max(size-s.pos, 1)))
 	for ended := false; s.pos < size && !s.text.declined && !ended; {
 		n, late := 0, false
 		for n < len(buf) {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				// Unfed, the batch is read again from s.pos next time.
-				return fmt.Errorf("executor: reading the %s: %w", s.account, ctxErr)
+				return false, fmt.Errorf("executor: reading the %s: %w", s.account, ctxErr)
 			}
 			if late = !now().Before(by); late {
 				// ON TIME, never an error: the next read resumes here.
@@ -215,34 +300,122 @@ func (s *liveStream) read(ctx context.Context, box sandbox.Sandbox, path string,
 				break
 			}
 			if readErr != nil {
-				return fmt.Errorf("executor: reading the %s: %w", s.account, readErr)
+				return false, fmt.Errorf("executor: reading the %s: %w", s.account, readErr)
 			}
 		}
 		if n > 0 {
-			if redactErr := s.redacting(ctx, func() { s.feed(buf[:n]) }); redactErr != nil {
-				return redactErr
+			if err := s.redacting(ctx, func() { s.text.write(buf[:n]) }); err != nil {
+				return false, err
 			}
 			s.pos += int64(n)
 		}
 		if late {
-			return nil
+			return false, nil
 		}
 	}
 	if s.text.declined {
-		return nil
+		return false, nil
 	}
-	change, err := sandbox.ChangeOf(body)
-	if err != nil {
-		return fmt.Errorf("executor: telling whether the %s changed while it was read: %w", s.account, err)
+	if s.pos < size {
+		s.restart()
+		return false, nil
+	}
+	return true, nil
+}
+
+// readLines feeds the decoder an event stream's lines on from pos until size,
+// or once by has passed until a line ends ([pacedLines]), a batch at a time;
+// whole reports whether it read to size. A line it leaves unended is the
+// caller's to let go of or end ([liveStream.letGo], [liveStream.end]).
+//
+// SETTLED AFTER EVERY BATCH, in the batch's redaction: what the view keeps
+// between reads is then bounded however the read ends
+// ([transcriptLines.settle]).
+func (s *liveStream) readLines(ctx context.Context, src io.Reader, size int64, by time.Time,
+	now func() time.Time) (bool, error) {
+	paced := &pacedLines{ctx: ctx, src: src, by: by, now: now, lines: &s.decoded.lines}
+	buf := make([]byte, min(liveBatchBytes, max(size-s.pos, 1)))
+	tr := s.decoded.transcript()
+	for {
+		n, readErr := io.ReadFull(paced, buf)
+		if n > 0 {
+			var feedErr error
+			err := s.redacting(ctx, func() {
+				s.br.Reset(bytes.NewReader(buf[:n]))
+				feedErr = s.decoded.feed(s.br, false)
+				tr.settle()
+			})
+			s.br.Reset(nil)
+			s.pos = s.decoded.lines.taken
+			if err == nil {
+				err = feedErr
+			}
+			if err != nil {
+				return false, fmt.Errorf("executor: reading the %s: %w", s.account, err)
+			}
+		}
+		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+			break
+		}
+		if readErr != nil {
+			return false, fmt.Errorf("executor: reading the %s: %w", s.account, readErr)
+		}
 	}
 	switch {
-	case s.pos < size || change == sandbox.FileChanged:
-		// TWO VERSIONS ARE NEVER JOINED: the next read begins anew.
+	case !paced.eof:
+		// ON TIME, never an error: the next read resumes at the line's end.
+		return false, nil
+	case s.pos < size:
+		// The file held less than its open's size: cut, so begun anew.
 		s.restart()
-	case done && change == sandbox.FileUnchanged:
-		return s.redacting(ctx, s.end)
+		return false, nil
 	}
-	return nil
+	return true, nil
+}
+
+// pacedLines is an event stream's bytes from where its reading stands: all of
+// them until by, then up to the end of the line in hand, or none more inside
+// a line past the bound, which its reader keeps only the ends of
+// ([streamLines]). So a reading on time stops at a line's end and keeps no
+// line between reads, while a line of any length within the bound is read
+// whole by the read that begins it.
+type pacedLines struct {
+	ctx   context.Context
+	src   io.Reader
+	by    time.Time
+	now   func() time.Time
+	lines *streamLines
+	// atBreak is whether the last byte handed out ended a line, eof whether
+	// src was read to its end, and stopped whether the read stopped on time.
+	atBreak, eof, stopped bool
+}
+
+func (p *pacedLines) Read(b []byte) (int, error) {
+	if p.stopped {
+		return 0, io.EOF
+	}
+	if err := p.ctx.Err(); err != nil {
+		return 0, err
+	}
+	late := !p.now().Before(p.by)
+	if late && (p.atBreak || p.lines.over > 0) {
+		p.stopped = true
+		return 0, io.EOF
+	}
+	n, err := p.src.Read(b)
+	if late && n > 0 {
+		if i := bytes.IndexByte(b[:n], '\n'); i >= 0 {
+			// What follows the break is read again by the next read.
+			n, err, p.stopped = i+1, nil, true
+		}
+	}
+	if n > 0 {
+		p.atBreak = b[n-1] == '\n'
+	}
+	if errors.Is(err, io.EOF) && !p.stopped {
+		p.eof = true
+	}
+	return n, err
 }
 
 // redacting runs f, which writes the text, with its redaction resumed with
@@ -250,19 +423,39 @@ func (s *liveStream) read(ctx context.Context, box sandbox.Sandbox, path string,
 // for under ctx: a set is held while a read decodes and redacts, never while
 // it reads the box.
 func (s *liveStream) redacting(ctx context.Context, f func()) error {
-	if err := s.text.resume(ctx, s.sets); err != nil {
+	red := s.redaction()
+	if red == nil {
+		f()
+		return nil
+	}
+	set, err := s.sets.Take(ctx)
+	if err != nil {
 		return fmt.Errorf("executor: reading the %s: %w", s.account, err)
 	}
-	defer s.text.park()
+	red.Resume(set)
+	defer red.Park()
 	f()
 	return nil
+}
+
+// redaction is the stream's redaction a read lends a set to: an event
+// stream's transcript's ([transcriptLines.lent]), or the text's own; nil
+// where it has refused the text, whose writes it no longer redacts.
+func (s *liveStream) redaction() liveRedaction {
+	if s.events != nil {
+		return s.decoded.transcript().lent()
+	}
+	if s.text.declined {
+		return nil
+	}
+	return s.text.red
 }
 
 // restart has the next read begin the stream anew, under another origin.
 func (s *liveStream) restart() {
 	s.versions++
-	s.text.park()
-	s.began, s.pos, s.text = false, 0, newLiveText(s.newRed)
+	s.began, s.pos, s.unended = false, 0, 0
+	s.text, s.decoded = newLiveText(s.newRed), eventReading{}
 }
 
 // open opens the stream from where the reading stopped, or from its first
@@ -307,80 +500,152 @@ func (s *liveStream) openAt(ctx context.Context, box sandbox.Sandbox, path strin
 // errUnnamedFile is a box read whose body names no file ([sandbox.IdentityOf]).
 var errUnnamedFile = errors.New("the box's read names no file")
 
-// feed hands the stream's next bytes on: an event stream's to its decoder,
-// whose new entries are its text, and another's as its text.
-func (s *liveStream) feed(chunk []byte) {
-	if s.dec == nil {
-		s.text.write(chunk)
-		return
-	}
-	s.br.Reset(bytes.NewReader(chunk))
-	// The bytes come from memory, so the line reader cannot fail.
-	_ = s.lines.read(s.br, false, s.line, s.skipped)
-	s.take(false)
-}
-
-func (s *liveStream) line(line []byte) error {
-	s.dec.Line(line)
-	return nil
-}
-
-func (s *liveStream) skipped(n int64, head, tail []byte) error {
-	s.dec.Skipped(LongLine{Size: n, Bound: s.bound, Head: head, Tail: tail})
-	return nil
-}
-
-// take writes the decoder's new entries as text, a line each, in ONE piece:
-// a write per entry would flush once per entry, as many reads of the text
-// held back as a read of many short events has entries.
-func (s *liveStream) take(end bool) {
-	entries := s.dec.Entries(end)
-	if len(entries) == 0 {
-		return
-	}
-	s.spoke = true
-	size := len(entries)
-	for _, entry := range entries {
-		size += len(entry)
-	}
-	if cap(s.joined) < size {
-		s.joined = make([]byte, 0, size)
-	}
-	s.joined = s.joined[:0]
-	for _, entry := range entries {
-		s.joined = append(append(s.joined, entry...), '\n')
-	}
-	s.text.write(s.joined)
-}
-
 // end ends the stream, read to its end once the job was done: an event
-// stream's unended last line is a line, and every byte its redaction held is
-// shown.
+// stream's unended last line is a line, its decoding is ended
+// ([eventReading.end]), and every byte its redaction held is shown.
 func (s *liveStream) end() {
-	if s.dec != nil {
-		s.br.Reset(eofReader{})
-		_ = s.lines.read(s.br, true, s.line, s.skipped)
-		s.take(true)
+	if s.events != nil {
+		s.decoded.end()
+		s.unended = 0
+	} else {
+		s.text.close()
 	}
-	s.text.close()
 	s.ended = true
 }
 
 // reading is read with what this stream gained since its last reading.
 func (s *liveStream) reading(read sandbox.LiveRead, source sandbox.OutputSource) sandbox.LiveRead {
 	read.Origin, read.Source = s.origin(), source
-	read.Text, read.Skipped = s.text.take()
-	read.Held = s.text.held + len(s.lines.held)
+	if s.events != nil {
+		var held int
+		read.Text, read.Skipped, held = s.decoded.transcript().shown()
+		read.Held = held + s.unended
+	} else {
+		read.Text, read.Skipped = s.text.take()
+		read.Held = s.text.held
+	}
 	read.Behind = s.behind()
 	return read
 }
 
-// behind is how many bytes of the stream the reading has not read yet.
+// behind is how many bytes of the stream the reading has not read yet, an
+// event stream's unended last line, read and not kept, not among them.
 func (s *liveStream) behind() int64 {
 	if !s.began {
 		return s.size
 	}
-	return max(s.size-s.pos, 0)
+	return max(s.size-s.pos-int64(s.unended), 0)
+}
+
+// eventReading is an event stream decoded from its first byte, a line at a
+// time, through one whole decoder ([Harness.Events]): a collection's read
+// ([Runner.decodeLines]), or a live reading's checkpoint, which a collection
+// resumes from. lines.taken is how far into the stream it stands; last marks
+// the stream's last line where a collection may read it again
+// ([Output.keepsLast]); account is the stream's, once it was read to its end.
+type eventReading struct {
+	dec     Decoder
+	bound   int
+	lines   streamLines
+	last    *streamLast
+	account *decodedStream
+	// own is the transcript of a decoder with none of its own (a suite's).
+	own transcriptLines
+}
+
+// newEventReading is a reading of r's harness's event stream from its first
+// byte, marking its last line where keepLast says to.
+func (r *Runner) newEventReading(keepLast bool) eventReading {
+	e := eventReading{dec: r.harness.Events(), bound: r.lineBound,
+		lines: streamLines{bound: r.lineBound, ends: true}}
+	if keepLast {
+		e.last = &streamLast{seed: maphash.MakeSeed()}
+	}
+	return e
+}
+
+// transcript is the decoder's transcript ([transcribed]); a decoder with
+// none (a suite's) has a transcript of its own that nothing feeds.
+func (e *eventReading) transcript() *transcriptLines {
+	if t, ok := e.dec.(transcribed); ok {
+		return t.transcriptOf()
+	}
+	return &e.own
+}
+
+// feed hands the decoder every line br completes, the last unended one
+// handed on only with end, the stream whole ([streamLines.read]).
+func (e *eventReading) feed(br *bufio.Reader, end bool) error {
+	return e.lines.read(br, end,
+		func(line []byte) error {
+			if e.last != nil && len(bytes.TrimSpace(line)) > 0 {
+				// The line is what of held its break left, from held's start.
+				e.last.mark(e.lines.taken-int64(len(e.lines.held)), line)
+			}
+			e.dec.Line(line)
+			return nil
+		},
+		func(n int64, head, tail []byte) error {
+			if e.last != nil {
+				e.last.skip(n, e.bound)
+			}
+			e.dec.Skipped(LongLine{Size: n, Bound: e.bound, Head: head, Tail: tail})
+			return nil
+		})
+}
+
+// unkeep lets go of a line within the bound left unended, to be read again
+// from its start, and answers its length; a line past the bound keeps its
+// ends ([streamLines]), which is all it holds of one.
+func (e *eventReading) unkeep() int {
+	n := len(e.lines.held)
+	if n == 0 {
+		return 0
+	}
+	e.lines.taken -= int64(n)
+	e.lines.held = nil
+	return n
+}
+
+// end hands on the stream's unended last line, its reading whole, and takes
+// the stream's account ([decodedOf]), which ends the decoder.
+func (e *eventReading) end() {
+	_ = e.feed(bufio.NewReader(eofReader{}), true)
+	account := e.decodedOf(true)
+	e.account = &account
+}
+
+// decodedOf is what the stream said as far as it was read, whole where it
+// was read to its end as one version: the decoder's Result, which ends it,
+// and what else it read off the lines.
+func (e *eventReading) decodedOf(whole bool) decodedStream {
+	if !whole {
+		e.transcript().unended = true
+	}
+	events := e.dec
+	out := decodedStream{result: events.Result(), ended: events.Ended(),
+		requests: events.Requests(), inFlight: events.InFlight(), undecided: events.Undecided()}
+	if spender, ok := events.(runSpender); ok {
+		if spent, stated := spender.runSpend(); stated {
+			out.spent = &spent
+		}
+	}
+	if reader, ok := events.(contextReader); ok {
+		out.request = reader.request()
+	}
+	if reporter, ok := events.(windowReporter); ok {
+		out.window = reporter.reportedWindow()
+	}
+	if reporter, ok := events.(limitReporter); ok {
+		out.limits = reporter.limitReport()
+	}
+	if reporter, ok := events.(enforcerReporter); ok {
+		out.unheld = reporter.unheld()
+	}
+	if e.last != nil {
+		out.last = *e.last
+	}
+	return out
 }
 
 // liveText is a stream's text as its redaction makes it final: what a live
@@ -394,42 +659,17 @@ type liveText struct {
 	// held is how many bytes of the text the redaction has not written.
 	held int
 	// declined is whether the redaction refused the text: nothing more is
-	// shown, and a note says why. resumed is whether it holds a set of
-	// stage buffers, from [liveText.resume] to [liveText.park].
+	// shown, and a note says why.
 	declined bool
-	resumed  bool
 }
 
 // liveRedaction is a live [redact.Stream] read as it is written, lent a set
-// of stage buffers for each advance ([liveText.resume]): a failure tail's
-// stream ([tailStream]) that resumes and parks.
+// of stage buffers for each advance ([liveStream.redacting]): a failure
+// tail's stream ([tailStream]) that resumes and parks.
 type liveRedaction interface {
 	tailStream
 	Resume(set *redact.StageSet)
 	Park()
-}
-
-// resume lends the redaction one of sets, waited for under ctx while none is
-// free: the node's live readings advance at most that many at once.
-func (t *liveText) resume(ctx context.Context, sets *redact.StageBuffers) error {
-	if t.declined || t.resumed {
-		return nil
-	}
-	set, err := sets.Take(ctx)
-	if err != nil {
-		return err
-	}
-	t.red.Resume(set)
-	t.resumed = true
-	return nil
-}
-
-// park gives the set back, the redaction keeping only what it holds.
-func (t *liveText) park() {
-	if t.resumed {
-		t.red.Park()
-		t.resumed = false
-	}
 }
 
 // newLiveText is a text made final through newRed, [redact.NewLiveStream]

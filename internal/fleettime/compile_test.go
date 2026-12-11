@@ -57,8 +57,19 @@ func TestTheCompilerRefusesAStampWherePolarityWouldBreak(t *testing.T) {
 		{"a deadline compared by Before", `
 			a, b := c.DeadlineIn(time.Minute), c.DeadlineIn(time.Hour)
 			_ = a.Before(b)`, "has no field or method Before"},
-		{"a start compared by After", `
+		{"control: two starts ordered, and a start before a deadline", `
 			a, b := c.Started(), c.Started()
+			_ = a.After(b) || a.Before(b.Deadline(time.Minute)) || a.Ahead(c, time.Minute)`, ""},
+		{"a start ordered against a raw time", `
+			_ = c.Started().After(c.Started().Shown())`, "cannot use"},
+		{"a start before another start", `
+			a, b := c.Started(), c.Started()
+			_ = a.Before(b)`, "cannot use"},
+		{"a deadline compared by After", `
+			a, b := c.DeadlineIn(time.Minute), c.DeadlineIn(time.Hour)
+			_ = a.After(b)`, "has no field or method After"},
+		{"a proof compared by After", `
+			a, b := c.Proved(), c.Proved()
 			_ = a.After(b)`, "has no field or method After"},
 		{"a deadline ordered by <", `
 			a, b := c.DeadlineIn(time.Minute), c.DeadlineIn(time.Hour)

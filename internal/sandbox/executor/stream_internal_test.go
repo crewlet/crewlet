@@ -90,8 +90,9 @@ func TestARunnerReadsToTheEnginesOwnBounds(t *testing.T) {
 				"and maxLineBytes (%d)", r.Name(), r.failureBound, r.lineBound,
 				sandbox.MaxFailureBytes, maxLineBytes)
 		}
-		if f, ok := r.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)).(*follower); !ok || f.events.bound != r.lineBound {
-			t.Errorf("%s's live reading does not read lines to its runner's bound", r.Name())
+		if e := r.newEventReading(false); e.bound != r.lineBound || e.lines.bound != r.lineBound {
+			t.Errorf("%s's reading of its event stream, live or collected, does not read lines to its "+
+				"runner's bound", r.Name())
 		}
 	}
 }

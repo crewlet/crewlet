@@ -375,6 +375,19 @@ func serviceInstruments() []Instrument {
 				"is a node whose paused boxes crowd its running ones out.",
 		},
 		{
+			Name: ExecutorReadingsDropped, Kind: KindCounter, Unit: UnitCount,
+			Attributes: nil,
+			Shows: "Readings of its runs this node let go because, charged " +
+				"what each holds after its read, they held more than the " +
+				"budget its memory lines size: the least recently advanced " +
+				"until the rest fit, or one that alone holds past it " +
+				"(`sandbox_reading_dropped`). That run's collection reads its " +
+				"event stream from the first byte rather than going on from " +
+				"the reading, so it is slower, never wrong. Steadily above " +
+				"zero is a node whose runs' readings hold more than its memory " +
+				"sizes them for: give it more memory.",
+		},
+		{
 			Name: ExecutorNextTurnBox, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"outcome", "reason"},
 			Shows: "Launches of a conversation's next turn continuing its last " +

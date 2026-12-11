@@ -1,0 +1,64 @@
+package authapi
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/oidc"
+	"github.com/crewlet/crewlet/internal/runtoken"
+)
+
+// measuredAt is a node's flight clock when the fleet's true time is at: its
+// clock runs skew from the fleet's, measured exactly, within 2 s.
+func measuredAt(at time.Time, skew time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at.Add(skew) },
+		func() (time.Duration, time.Duration, bool) { return skew, 2 * time.Second, true }).
+		WithinAtMost(flightClockErr)
+}
+
+// A FLIGHT ANOTHER NODE BEGAN IS NEVER LOST EARLY on a node whose clock runs
+// ahead of the fleet's by more than its whole lifetime, nor read as begun in
+// the future on a node behind; and it is lost once the fleet is surely past
+// its lifetime, or when it began further ahead than oidc.Skew allows. The
+// flight is its holder's, stamped at the beginning node's latest and aged at
+// the returning node's earliest (ADR-0203).
+//
+// Mutation: drop the Older check or the future guard, or age the flight on
+// the node's own clock, and this is red.
+func TestAFlightAnotherNodeBeganIsNeverLostEarly(t *testing.T) {
+	t.Parallel()
+	fs, err := newFlights(runtoken.Material{ActiveID: "k1",
+		Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	truth := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	sealAt := func(began fleettime.Clock) string {
+		t.Helper()
+		v, err := fs.seal(flight{Purpose: purposeSignIn, State: "s", Nonce: "n", Verifier: "v",
+			Began: began.Started()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	cookie := sealAt(measuredAt(truth, -3*time.Minute))
+	late := 2 * (2*time.Second + 2*time.Second)
+	for name, tc := range map[string]struct {
+		judge fleettime.Clock
+		lost  bool
+	}{
+		"at its lifetime, on a node 40 minutes ahead": {judge: measuredAt(truth.Add(flightLifetime), 40*time.Minute)},
+		"as it began, on a node 40 minutes behind":    {judge: measuredAt(truth, -40*time.Minute)},
+		"surely past its lifetime, on a node ahead": {judge: measuredAt(truth.Add(flightLifetime+late),
+			40*time.Minute), lost: true},
+		"begun further ahead than the skew": {judge: measuredAt(truth.Add(-oidc.Skew-late), 0), lost: true},
+	} {
+		_, err := fs.open(cookie, tc.judge)
+		if lost := errors.Is(err, errFlightLost); lost != tc.lost || (err != nil && !lost) {
+			t.Errorf("%s: open = %v, want lost %v", name, err, tc.lost)
+		}
+	}
+}
