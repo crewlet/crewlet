@@ -466,7 +466,7 @@ func (p *pipeline) held() streamHeld {
 				h.rooms += capBytes(*st.handed)
 			}
 			if st.raw != nil {
-				h.entries += editBytes()*len(st.raw.edits) + 16*len(st.src.tokens) + 96*len(st.src.words)
+				h.entries += editBytes()*len(st.raw.edits) + st.src.list.bytes() + st.src.runs.bytes()
 				h.stageEdits = max(h.stageEdits, len(st.raw.edits))
 			}
 			if st.to != nil {

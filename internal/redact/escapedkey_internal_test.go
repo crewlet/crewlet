@@ -39,10 +39,13 @@ func TestAnAWSSeparatorsClaimRunsOnAcrossAWindowsEndInsideAnEscapedBreak(t *test
 			st.putString(text)
 			st.took(nil)
 			st.close()
-			if len(src.words) == 0 {
+			l := &src.list
+			if l.words.len() == 0 {
 				t.Errorf("unit %q, pad %d: the stage claimed no key", unit, pad)
 			}
-			for _, w := range src.words {
+			for i := l.words.gone; i < l.words.end; i++ {
+				cw := l.word(i)
+				w := [2]int{int(cw[0]), int(cw[1])}
 				if sep, ok := want[w[0]]; !ok || sep != w[1] {
 					t.Errorf("unit %q, pad %d: the stage claimed the key at %d to %d, the whole text to %d (%v)",
 						unit, pad, w[0], w[1], sep, ok)

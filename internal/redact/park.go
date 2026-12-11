@@ -2,6 +2,7 @@ package redact
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -295,7 +296,7 @@ func (p *pipeline) retained() int {
 				n += sizeOf[rawMap]() + capBytes(st.raw.edits)
 			}
 			if c := st.src; c != nil {
-				n += sizeOf[claimSource]() + capBytes(c.tokens) + capBytes(c.words) + capBytes(c.runs)
+				n += sizeOf[claimSource]() + c.list.bytes() + c.runs.bytes()
 			}
 			walk(st.to)
 		case fanout:
@@ -311,7 +312,8 @@ func (p *pipeline) retained() int {
 		n += sizeOf[keyStage]() + cap(k.in.buf) + capBytes(k.pending) + capBytes(k.forward) +
 			capBytes(k.closed) + capBytes(k.early) + capBytes(k.beginsEarly) + capBytes(k.decided) +
 			capBytes(k.handing)
-		if k.missed != nil {
+		var early *decidedEarly
+		if errors.As(k.missed, &early) {
 			n += sizeOf[decidedEarly]()
 		}
 	}
