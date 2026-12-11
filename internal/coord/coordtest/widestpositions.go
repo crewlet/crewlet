@@ -355,8 +355,8 @@ func WidestPositionsRecords() []PositionsWidest {
 		}})
 
 	check := coord.ModelCheck{ID: seat, Entry: escaped(coord.MaxModelEntryBytes), Node: plain(coord.MaxNodeIDBytes),
-		Draft: true, Smoke: true, StartedAt: widestAt, Deadline: widestAt.Add(time.Hour),
-		EndedAt: widestAt.Add(time.Minute), Answer: storedJSON(coord.MaxModelCheckAnswerBytes),
+		Draft: true, Smoke: true, StartedAt: fleetAt(widestAt).Started(), Deadline: fleetAt(widestAt).DeadlineIn(time.Hour),
+		EndedAt: fleetAt(widestAt.Add(time.Minute)).Started(), Answer: storedJSON(coord.MaxModelCheckAnswerBytes),
 		By: actor, ByKind: iam.ActorOperator, OperatorID: credential}
 	add(PositionsWidest{Class: coord.ModelCheckClass, Key: coord.ModelCheckKey(check.Entry),
 		Bound: coord.MaxModelCheckBytes, Record: check,
@@ -524,7 +524,9 @@ func WidestPositionsRecords() []PositionsWidest {
 		notices[i] = widestNotice(i)
 	}
 	limits := coord.OperatorLimits{MaxPeople: &widestLimit, MaxAgentSeats: &widestLimit,
-		MaxStorageBytes: &widestStorage, StorageCountsBackups: true, SetAt: widestAt, Notices: notices}
+		MaxStorageBytes: &widestStorage, StorageCountsBackups: true, SetAt: widestAt, Notices: notices,
+		// THE LONGEST REASON a hold takes.
+		Hold: &coord.OperatorHold{Reason: coord.NoticeMaintenance, Since: widestAt}}
 	add(PositionsWidest{Class: coord.OperatorLimitsClass, Key: coord.OperatorLimitsKey(),
 		Bound: coord.SmallValueBytes, Record: limits,
 		Write: func(ctx context.Context, f coord.Fleet) error {
@@ -564,6 +566,10 @@ func WidestPositionsRecords() []PositionsWidest {
 	for i := range coord.MaxUsageMeters {
 		widestEpoch.Totals[fmt.Sprintf("m%0*d", coord.MaxUsageMeterName-1, i)] = math.MaxInt64
 	}
+	widestEpoch.Agents = map[string]int64{}
+	for i := range coord.MaxUsageAgents {
+		widestEpoch.Agents[fmt.Sprintf("00000000-0000-4000-8000-%012d", i)] = math.MaxInt64
+	}
 	writeEpoch := func(ctx context.Context, f coord.Fleet, epoch coord.UsageTotalsMark) error {
 		held, err := f.AgreeUsageTotals(ctx, series)
 		if err != nil {
@@ -575,7 +581,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	}
 	add(PositionsWidest{Class: coord.UsageTotalsClass,
 		Key:   coord.UsageTotalsEntryKey(coord.UsageTotalsEpochEntry),
-		Bound: coord.SmallValueBytes, Record: widestEpoch,
+		Bound: coord.MaxUsageTotalsBytes, Record: widestEpoch,
 		Write: func(ctx context.Context, f coord.Fleet) error { return writeEpoch(ctx, f, widestEpoch) },
 		Past: func(ctx context.Context, f coord.Fleet) error {
 			past := widestEpoch

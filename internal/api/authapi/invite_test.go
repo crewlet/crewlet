@@ -54,7 +54,7 @@ type liveInvitation struct{ stubDirectory }
 func (liveInvitation) InvitationByID(context.Context, string) (iamdomain.InvitationRow, error) {
 	return iamdomain.InvitationRow{
 		ID: invitationID, Blind: "email:dana@example.com", InvitedBy: "founder",
-		Seat: "eng-lead", ExpiresAt: clock.Add(time.Hour),
+		Seat: "eng-lead", ExpiresAt: fleettime.StoredDeadline(clock.Add(time.Hour)),
 		Verifier: iamdomain.InvitationVerifier(invitationSecret),
 		Vouched:  true,
 	}, nil

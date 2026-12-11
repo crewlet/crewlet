@@ -92,7 +92,7 @@ func followWhole(t *testing.T, text string) string {
 		t.Fatalf("Install: %v", err)
 	}
 	p := PathsFor(b)
-	reading := runner.Follow(sandbox.RunHandle{})
+	reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 	var shown strings.Builder
 	at := 0
 	for _, n := range []int{len(text) / 3, 2 * len(text) / 3, len(text)} {

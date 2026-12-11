@@ -83,8 +83,8 @@ type Staffing struct {
 
 // SeatTime is one agent seat's time over a window.
 type SeatTime struct {
-	// Busy is the sum of its turns' durations; Stopped the time its own
-	// records say it could not take a turn.
+	// Busy is the time its turns held it, each segment on the days it fell
+	// on (ADR-0202); Stopped the time its records say it could not take a turn.
 	Busy, Stopped time.Duration
 	// Measured says every day it took turns measured its busy time, and its
 	// stops were read whole: without it the seat's numbers are not judged.

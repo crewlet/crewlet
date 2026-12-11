@@ -582,12 +582,12 @@ func TestAKeyringRotationMovesEverybodysValues(t *testing.T) {
 	}
 	reader := rig.reader(t)
 
-	counted, err := reader.SealedKeys(t.Context(), brokerAt)
+	counted, err := reader.SealedKeys(t.Context(), fleetAt(brokerAt))
 	if err != nil {
 		t.Fatalf("SealedKeys: %v", err)
 	}
 	if lapsed, err := reader.SealedKeys(t.Context(),
-		brokerAt.Add(169*time.Hour)); err != nil || len(lapsed.Invitations) != 0 {
+		fleetAt(brokerAt.Add(169*time.Hour))); err != nil || len(lapsed.Invitations) != 0 {
 		t.Errorf("a week and an hour on, the estate counts %+v (%v) — a lapsed "+
 			"invitation's address is never opened again, so a rotation need "+
 			"not wait for it", lapsed, err)
@@ -653,7 +653,7 @@ func TestAKeyringRotationMovesEverybodysValues(t *testing.T) {
 				got[field], value)
 		}
 	}
-	counted, err = reader.SealedKeys(t.Context(), brokerAt)
+	counted, err = reader.SealedKeys(t.Context(), fleetAt(brokerAt))
 	if err != nil {
 		t.Fatalf("SealedKeys: %v", err)
 	}

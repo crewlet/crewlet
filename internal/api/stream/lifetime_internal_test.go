@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/tokens"
@@ -64,12 +65,14 @@ func (s *switched) answer(r *http.Request) (*http.Request, *auth.Refusal) {
 }
 
 // socketCase is one socket a case serves: who its handshake resolved, what it
-// was opened with, when its credential ends, and how it is decided again, a
+// was opened with, when its credential ends and the clock that end is judged
+// on (the wall clock, unmeasured, where zero), and how it is decided again, a
 // published company by seat ([heldSeat] where nil).
 type socketCase struct {
 	principal iam.Principal
 	opened    opened
 	ends      time.Time
+	clock     fleettime.Clock
 	decide    answer
 	seat      seatFunc
 	query     Query
@@ -152,6 +155,9 @@ func dial(t *testing.T, svc *Service, c socketCase) *served {
 	if c.seat == nil {
 		c.seat = heldSeat
 	}
+	if c.clock.IsZero() {
+		c.clock = fleettime.New(nil, nil)
+	}
 	s := &served{who: &asking{principal: c.principal}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
@@ -161,7 +167,8 @@ func dial(t *testing.T, svc *Service, c socketCase) *served {
 		serveSocket(r.Context(), conn, svc, c.query, c.chat, credential{
 			who:    s.who,
 			opened: c.opened,
-			ends:   c.ends,
+			ends:   fleettime.StoredDeadline(c.ends),
+			clock:  c.clock,
 			decide: func(ctx context.Context) (*http.Request, *auth.Refusal) {
 				return c.decide(r.Clone(ctx))
 			},
@@ -648,7 +655,7 @@ func TestASocketIsClosedAtItsCredentialsOwnEnd(t *testing.T) {
 	lasting.open(t)
 }
 
-// A CREDENTIAL'S END IS MEASURED ON THE SERVICE'S CLOCK.
+// A CREDENTIAL'S END IS MEASURED ON THE CLOCK THE GUARD JUDGED IT ON.
 //
 // The guard deciding the socket reads the clock the node was handed, and the
 // timer read the wall clock of its own: on a node whose clock was not the wall
@@ -656,33 +663,18 @@ func TestASocketIsClosedAtItsCredentialsOwnEnd(t *testing.T) {
 // reading had passed months ago by the timer's, so the socket was decided
 // once a second for as long as it stayed open, and a tab the case had not
 // named closed between two of its steps now and then. The end here is an hour
-// past the service's clock and long past by the wall clock: nothing decides the
-// socket again after it starts listening.
+// past the credential's clock and long past by the wall clock: nothing decides
+// the socket again after it starts listening.
 //
 // Mutation: arm the timer with time.Until and it is decided again at once.
-func TestACredentialsEndIsMeasuredOnTheServicesClock(t *testing.T) {
+func TestACredentialsEndIsMeasuredOnTheClockItWasJudgedOn(t *testing.T) {
 	t.Parallel()
 	fixed := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
-	svc, err := NewService(livestate.New(), Options{
-		Health:    func() Health { return nodeHealth{Status: "ok"} },
-		Posture:   func(Health) FramePosture { return FrameLive },
-		Seats:     func() tokens.Seats { return tokens.Seats{} },
-		Roster:    func() []map[string]any { return nil },
-		Org:       func() any { return map[string]any{} },
-		Tools:     func() any { return nil },
-		Schedules: func() any { return []any{} },
-		Placement: func() (map[string]bool, error) { return map[string]bool{}, nil },
-		Chart:     authz.NoChart{},
-		Holders:   blindHolders{},
-		Now:       func() time.Time { return fixed },
-	})
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	t.Cleanup(svc.Stop)
+	svc := newDecidingService(t, authz.NoChart{})
 	ana := person("ana")
 	s := serve(t, svc, socketCase{principal: ana, opened: sessionOf(ana),
-		ends: fixed.Add(time.Hour), decide: resolvedAs(ana)})
+		ends: fixed.Add(time.Hour), clock: fleettime.New(func() time.Time { return fixed }, nil),
+		decide: resolvedAs(ana)})
 	s.settled(t, 1)
 	time.Sleep(1500 * time.Millisecond)
 	if got := s.decisions.Load(); got != 1 {
@@ -690,6 +682,41 @@ func TestACredentialsEndIsMeasuredOnTheServicesClock(t *testing.T) {
 			"listening", got)
 	}
 	s.open(t)
+}
+
+// A SOCKET'S TIMER NEVER FIRES BEFORE THE FLEET IS SURELY PAST ITS END.
+//
+// Another node minted the credential, stamping its end at the fleet's latest.
+// A node whose clock runs ahead by more than the whole lifetime, and whose
+// measure says so, still waits until the end reads passed at the fleet's
+// earliest, and no longer than the measure's width past it; once the fleet is
+// surely past the end it waits nothing.
+//
+// Mutation: count the time left from the fleet's latest, or off the raw clock,
+// and the timer fires while the guard still serves the credential.
+func TestASocketsTimerNeverFiresBeforeTheFleetIsSurelyPastItsEnd(t *testing.T) {
+	t.Parallel()
+	const life, ahead, within = time.Hour, 2 * time.Hour, 2 * time.Second
+	late := 2 * (within + within)
+	start := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+	at := func(fleet time.Time, skew time.Duration) fleettime.Clock {
+		return fleettime.New(func() time.Time { return fleet.Add(skew) },
+			func() (time.Duration, time.Duration, bool) { return skew, within, true })
+	}
+	ends := at(start, -3*time.Minute).DeadlineIn(life)
+	cred := credential{ends: ends, clock: at(start, ahead)}
+	left := cred.timeLeft()
+	if !ends.Passed(at(start.Add(left), ahead)) {
+		t.Errorf("a node %s ahead arms its timer for %s, and at that instant the "+
+			"guard still serves a credential minted for %s", ahead, left, life)
+	}
+	if left > life+late {
+		t.Errorf("the timer waits %s, more than %s past a %s lifetime", left, late, life)
+	}
+	cred.clock = at(start.Add(life+late), ahead)
+	if left := cred.timeLeft(); left != 0 {
+		t.Errorf("once the fleet is surely past the end the timer still waits %s", left)
+	}
 }
 
 // AN END THE GUARD STILL SERVES IS DECIDED AGAIN, and the socket still closes.

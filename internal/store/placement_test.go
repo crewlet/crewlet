@@ -198,6 +198,12 @@ var nodeEstatePlacements = []placement{
 			"node runs and dates its own instances.",
 	},
 	{
+		Table: "kept_boxes",
+		Why: "The boxes this node keeps where they ran after their turn, for " +
+			"their conversation's next turn to take. Only the node that ran a " +
+			"box reaches it.",
+	},
+	{
 		Table: "llm_sign_in_window",
 		Why: "The newest reading of each sign-in's limit windows this node's " +
 			"calls heard, read back at an apply so an LLM fleet balances on what " +

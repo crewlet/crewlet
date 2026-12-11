@@ -36,7 +36,7 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 	invitation := func(seat string) any {
 		return Invitation{V: DocumentVersion, ID: "inv-1", EmailBlind: blind,
 			Sealed: "sealed:address", Verifier: InvitationVerifier("secret"),
-			Seat: seat, ExpiresAt: now().Add(time.Hour)}
+			Seat: seat, ExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour))}
 	}
 	document := Person{V: DocumentVersion, Kind: iam.KindPerson,
 		Stage: iam.StageActive, NameSealed: "sealed:name"}

@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactserve/ticket"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -390,5 +391,40 @@ func TestATicketAnotherNodeMintedIsNeverExpiredEarly(t *testing.T) {
 	serving.at, serving.err = end.Add(2*time.Second), 0
 	if _, verdict, _ := server.Open(tok); verdict != ticket.Expired {
 		t.Errorf("once the server's earliest reaches the minter's latest expiry: %v, want expired", verdict)
+	}
+}
+
+// A MEASURE WIDER THAN THE CAP COUNTS AS NONE: every ticket ends with the
+// credential its frame is bound to, so a serving node 25 minutes ahead,
+// measured exactly but to within a nanosecond more than [iam.WindowClockErr],
+// reads a ticket with 20 minutes left as expired on its raw clock; at the cap
+// the measure corrects it.
+//
+// Mutation: build the codec on the clock as handed, and this is red.
+func TestATicketIsJudgedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
+	t.Parallel()
+	fleet := start().at
+	m := runtoken.OneKey(k1.ID, k1.Material)
+	minter := codec(t, &clock{at: fleet}, m)
+	in := claims(&clock{at: fleet})
+	in.Expires = minter.Clock().DeadlineIn(20 * time.Minute)
+	tok, err := minter.Mint(in)
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+	const ahead = 25 * time.Minute
+	for _, tc := range []struct {
+		within time.Duration
+		want   ticket.Verdict
+	}{{iam.WindowClockErr, ticket.Valid}, {iam.WindowClockErr + time.Nanosecond, ticket.Expired}} {
+		server, err := ticket.New(m, fleettime.New(func() time.Time { return fleet.Add(ahead) },
+			func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true }))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if _, verdict, err := server.Open(tok); verdict != tc.want {
+			t.Errorf("a ticket with 20 minutes left, opened on a measure within %s: %v (%v), want %v",
+				tc.within, verdict, err, tc.want)
+		}
 	}
 }

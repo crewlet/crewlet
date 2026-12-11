@@ -306,6 +306,8 @@ const (
 	// resumed session the line cannot hold, and launches waiting for it.
 	KindBoxLineShort  Kind = "box_line_short"
 	KindBoxMemoryHeld Kind = "box_memory_held"
+	// KindReadingCountsOver is the node's: its capped runs' counts.
+	KindReadingCountsOver Kind = "reading_counts_over_budget"
 
 	// Gitlet's: a Gitlet node's own work, beside the logs', and the
 	// committer's on the data node that decides a repository's pushes.
@@ -613,6 +615,13 @@ type Reading struct {
 	BoxMemoryHeld     int
 	BoxMemoryHeldSeat string
 	BoxMemoryHeldFor  time.Duration
+
+	// ReadingCounts is how many capped runs' counts this node keeps apart
+	// from their readings, ReadingCountsHeld what they hold, and
+	// ReadingBudget the budget its readings of its runs are held to. Zero
+	// where it keeps none.
+	ReadingCounts                    int
+	ReadingCountsHeld, ReadingBudget int64
 
 	// CodeMaintenanceRefused is how many repositories this node's git cache
 	// cannot write a bitmap of: it (charged by the repository's objects, with
@@ -1885,6 +1894,29 @@ var table = []rule{
 			"memory_wait_since. See docs/concepts/code-sandbox.md, A launch waits for its node's memory.",
 	},
 	{
+		// Past the budget, not at it: the readings fit to the budget, so at it
+		// the node holds what it sized.
+		kind:  KindReadingCountsOver,
+		local: true,
+		title: "Counting agents' requests outgrows a server's memory",
+		person: "Counting the requests of agents with large request caps holds more memory than this " +
+			"server set aside. Give it more memory, or lower the caps.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("the counts of %d capped run(s) hold %s, past the %s budget of this node's "+
+					"readings of its runs", r.ReadingCounts, bytesHuman(r.ReadingCountsHeld),
+					bytesHuman(r.ReadingBudget)),
+				r.ReadingBudget > 0 && r.ReadingCountsHeld > r.ReadingBudget
+		},
+		remedy: "A capped run's request count is never let go while it runs: past the budget, the node " +
+			"lets go of its runs' readings and keeps each capped run's count alone, which is charged about " +
+			"76 bytes a request it counted on a base of about 68 KB, bounded by the run's cap. Give the node " +
+			"more memory (the readings' budget is sized with its memory lines) and restart it, or lower " +
+			"the round caps of the seats it runs (role.sandbox.max_turns, " +
+			"providers.sandbox.default_max_turns). Each crossing is counted on " +
+			"crewlet.executor.readings.counts_over_budget and logged as " +
+			"sandbox_reading_counts_over_budget. See docs/concepts/code-sandbox.md, What ends a run.",
+	},
+	{
 		// The threshold is the node's own budget, measured: the number that
 		// decides whether a bitmap is written (one past what is left is killed by
 		// the kernel every duty cycle). Silent at the budget, where a bitmap is
@@ -1923,10 +1955,12 @@ var table = []rule{
 			"its new limit within ten seconds, without a restart. Or, where " +
 			"gitlet.max_transfers is set, give it fewer transfers. What the node " +
 			"keeps is fixed when it boots: first the Go runtime's share for the " +
-			"executor's pools it runs (107 MiB of transcript reads, 1 943 MiB on " +
-			"a node running seats) and the answers in flight (284 MiB), the " +
-			"store's page cache (a sixteenth of its " +
-			"memory) and its read lane (128 MiB a core), and on a node whose boxes " +
+			"executor's pools it runs (107 MiB of transcript reads, 2 123 MiB on " +
+			"a node running seats, and 38 MiB for each further set of stage " +
+			"buffers and 20 MiB for each further reading its memory backs past " +
+			"its floors) and the answers in flight (284 MiB), the store's page " +
+			"cache (a sixteenth of its memory) and its read lane (128 MiB a " +
+			"core), and on a node whose boxes " +
 			"run harnesses on its host the line it keeps for them, at least one " +
 			"run, which takes what Gitlet's cores leave (docs/guides/deployment.md, " +
 			"The boxes' line), then of " +

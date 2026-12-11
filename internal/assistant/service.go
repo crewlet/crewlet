@@ -89,6 +89,10 @@ type Deps struct {
 	// Checks are what a plan's checks read with; nil binds nothing.
 	Checks CheckReads
 
+	// Hold is the company's hold ([Hold], ADR-0205); nil holds nothing, as
+	// on a node with no coordination store.
+	Hold Hold
+
 	// OwnURLs are the addresses this deployment is reached at (the person's,
 	// the public listener's and the artifact origin's, a template included),
 	// whose hosts browser_open never opens beside the host a question was
@@ -122,6 +126,7 @@ type Service struct {
 	files        Files
 	instructions Instructions
 	sessions     *toolsession.Host
+	hold         Hold
 	now          func() time.Time
 	log          *slog.Logger
 
@@ -199,7 +204,7 @@ func New(d Deps) (*Service, error) {
 		catalogue: d.Catalogue, transcripts: d.Transcripts,
 		records: d.Records, dispatcher: d.Dispatcher, revoker: d.Revoker, audit: d.Audit,
 		metrics: d.Metrics, remote: d.Remote, rate: d.Rate, files: d.Files,
-		instructions: d.Instructions, sessions: d.Sessions, now: now,
+		instructions: d.Instructions, sessions: d.Sessions, hold: d.Hold, now: now,
 		log: logging.Get("assistant"),
 		hub: live.NewHub(now, proposal.TTL, tap),
 		limiter: costlimit.New(costlimit.Rates{
@@ -591,6 +596,10 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		}
 	}()
 
+	// A HELD COMPANY STARTS NO TURN, before any spend (ADR-0205).
+	if err = s.refuseHeld(); err != nil {
+		return wire.TurnAccepted{}, err
+	}
 	meter, err := s.budget.Meter(ctx, ts.Person)
 	if err != nil {
 		return wire.TurnAccepted{}, fmt.Errorf("assistant: the turn's budget meter: %w", err)

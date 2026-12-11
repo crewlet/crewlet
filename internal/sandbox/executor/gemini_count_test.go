@@ -625,7 +625,7 @@ echo '{"type":"result","status":"success"}'`)
 	awaitOver(t, runner, box, handle, time.Minute, "a stand-in that exports once takes a second")
 	for turnCap, past := range map[int]bool{2: true, 3: false} {
 		handle.TurnCap = turnCap
-		live, err := runner.Count(handle).Read(t.Context(), box)
+		live, err := executor.Watch(runner, runner.Count(handle)).Read(t.Context(), box)
 		if err != nil || live.Undecided != 3 || live.PastCap(turnCap) != past {
 			t.Errorf("under a cap of %d the live count reads %+v (%v), want 3 undecided, past the cap %v", turnCap, live,
 				err, past)

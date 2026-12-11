@@ -109,6 +109,9 @@ type Revoker struct {
 	mu     sync.Mutex
 	grants []uuid.UUID
 	turns  []uuid.UUID
+	// grew is closed on the next revoke, so a suite waiting in
+	// [Revoker.Await] wakes when one lands. Nil until a suite waits.
+	grew chan struct{}
 }
 
 var _ assistant.Revoker = (*Revoker)(nil)
@@ -118,6 +121,33 @@ func (r *Revoker) Revoke(id uuid.UUID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.grants = append(r.grants, id)
+	if r.grew != nil {
+		close(r.grew)
+		r.grew = nil
+	}
+}
+
+// Await reports whether grant id is revoked within the wait.
+func (r *Revoker) Await(id uuid.UUID, within time.Duration) bool {
+	deadline := time.NewTimer(within)
+	defer deadline.Stop()
+	for {
+		r.mu.Lock()
+		if slices.Contains(r.grants, id) {
+			r.mu.Unlock()
+			return true
+		}
+		if r.grew == nil {
+			r.grew = make(chan struct{})
+		}
+		grew := r.grew
+		r.mu.Unlock()
+		select {
+		case <-grew:
+		case <-deadline.C:
+			return false
+		}
+	}
 }
 
 // RevokeTurn implements [assistant.Revoker].
@@ -203,10 +233,18 @@ func (m Models) Unready(ctx context.Context) error {
 }
 
 // Budget hands every turn one meter, or none.
-type Budget struct{ M toolloop.BudgetMeter }
+type Budget struct {
+	M toolloop.BudgetMeter
+	// Err is what every meter is refused with, nil for none: a held company
+	// ([assistant.Held]) or a hold not read yet.
+	Err error
+}
 
 // Meter implements [assistant.Budget].
 func (b Budget) Meter(context.Context, iam.Principal) (toolloop.BudgetMeter, error) {
+	if b.Err != nil {
+		return nil, b.Err
+	}
 	return b.M, nil
 }
 
@@ -298,3 +336,70 @@ func (Metrics) Observe(string, time.Duration, metrics.Attrs) {}
 
 // Set implements [assistant.Metrics].
 func (Metrics) Set(string, float64, metrics.Attrs) {}
+
+// Hold is a company's hold a suite sets and lifts ([assistant.Hold]).
+type Hold struct {
+	// Now is the clock a lift is stamped by: the rig's, so the service's
+	// grace after it is judged on one clock.
+	Now func() time.Time
+
+	mu       sync.Mutex
+	reason   string
+	err      error
+	lifted   chan struct{}
+	liftedAt time.Time
+}
+
+// Set holds the company for reason; "" lifts the hold, closing what a waiting
+// resume waits on.
+func (h *Hold) Set(reason string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case reason != "" && h.lifted == nil:
+		h.lifted = make(chan struct{})
+	case reason == "" && h.lifted != nil:
+		close(h.lifted)
+		h.lifted = nil
+		if h.Now != nil {
+			h.liftedAt = h.Now()
+		}
+	}
+	h.reason = reason
+}
+
+// Unread makes the hold one this node has not read, answering err.
+func (h *Hold) Unread(err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.err = err
+}
+
+// Held implements [assistant.Hold].
+func (h *Hold) Held() (string, bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.err != nil {
+		return "", false, h.err
+	}
+	return h.reason, h.reason != "", nil
+}
+
+// LiftedAt implements [assistant.Hold].
+func (h *Hold) LiftedAt() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.liftedAt
+}
+
+// Lifted implements [assistant.Hold].
+func (h *Hold) Lifted() <-chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.lifted == nil {
+		done := make(chan struct{})
+		close(done)
+		return done
+	}
+	return h.lifted
+}

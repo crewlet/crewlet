@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -33,7 +34,7 @@ func withResetLink(t *testing.T, e *estate, change func(*iamdomain.Credential)) 
 	link := iamdomain.Credential{
 		ID: id, Method: iamdomain.MethodReset,
 		Verifier:  credential.ResetVerifier(id, secret),
-		ExpiresAt: clock.Add(credential.ResetLinkLifetime),
+		ExpiresAt: fleettime.StoredDeadline(clock.Add(credential.ResetLinkLifetime)),
 	}
 	if change != nil {
 		change(&link)
@@ -163,7 +164,7 @@ func TestEveryDeadResetLinkIsOneRefusal(t *testing.T) {
 				return s[:len(s)-1] + last
 			}},
 		{name: "a link past its day", status: http.StatusGone,
-			change: func(c *iamdomain.Credential) { c.ExpiresAt = clock.Add(-time.Minute) }},
+			change: func(c *iamdomain.Credential) { c.ExpiresAt = fleettime.StoredDeadline(clock.Add(-time.Minute)) }},
 		{name: "a link revoked", status: http.StatusGone,
 			change: func(c *iamdomain.Credential) { c.RevokedAt = clock.Add(-time.Minute) }},
 		{name: "a person suspended since", status: http.StatusGone,
@@ -364,7 +365,7 @@ func TestAFirstPasswordLinkSaysSo(t *testing.T) {
 			r, h := passwordRig(t)
 			tc.person(r.estate)
 			id, secret := withResetLink(t, r.estate, func(c *iamdomain.Credential) {
-				c.ExpiresAt = clock.Add(credential.EnrolmentLinkLifetime)
+				c.ExpiresAt = fleettime.StoredDeadline(clock.Add(credential.EnrolmentLinkLifetime))
 			})
 
 			viewed := viewReset(t, h, id, secret)

@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -38,8 +38,8 @@ const ResetSecretHeader = "X-Crewlet-Reset-Secret"
 type resetView struct {
 	// Login is whose password the link sets — what the screen says before
 	// anybody types one.
-	Login     string    `json:"login"`
-	ExpiresAt time.Time `json:"expires_at"`
+	Login     string             `json:"login"`
+	ExpiresAt fleettime.Deadline `json:"expires_at"`
 
 	// MinPasswordLength is the floor, so a form refuses before it posts.
 	MinPasswordLength int `json:"min_password_length"`
@@ -137,7 +137,7 @@ func (s *Service) SpendReset(w http.ResponseWriter, r *http.Request) {
 		// its person suspended since the read above opens nothing here
 		// either.
 		Check: func(p iamdomain.Person, counters iamdomain.Counters) error {
-			if !iamdomain.ResetOf(p, held.ID, counters).Opens(in.Secret, s.now()) {
+			if !iamdomain.ResetOf(p, held.ID, counters).Opens(in.Secret, s.signer.Clock()) {
 				return errResetSpent
 			}
 			return nil
@@ -188,7 +188,7 @@ func (s *Service) presentedReset(w http.ResponseWriter, r *http.Request,
 		auth.UnavailableIdentity(w, err)
 		return iamdomain.ResetRow{}, false
 	}
-	if held.Opens(secret, s.now()) {
+	if held.Opens(secret, s.signer.Clock()) {
 		return held, true
 	}
 	if !held.Vouched {

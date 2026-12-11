@@ -56,8 +56,8 @@ func perBackedCore(cores int, memory, share int64) int64 {
 }
 
 // memoryReserve is what a node of memory bytes keeps from its background work:
-// engine, what the engine keeps beside Gitlet (gitproc.Pool.Reserved:
-// internal/nodebudget's lines), first; gitproc.TransferMemory for each of
+// engine, what the engine keeps beside Gitlet (gitproc.Pool.Reserved and
+// Options.KeptPastLanes: internal/nodebudget's lines), first; gitproc.TransferMemory for each of
 // transfers; and the serving share, ServingMemoryPerCore for each core what
 // engine leaves backs, but only of what leaves MaintenanceFloor to the
 // background. The share gives way down to nothing, its only floor: it holds
@@ -124,11 +124,11 @@ func maintenanceBudget(mem, reserve int64) int64 {
 }
 
 // initMemory is Open's: the memory the pool's lanes were sized by, the reserve
-// fixed from them and the engine's pools, MaintenanceMemoryPerCore for each
-// core what those pools leave backs, the budget left, and where each pass
-// re-reads the memory.
-func (c *Cache) initMemory(pool *gitproc.Pool) {
-	m, engine := pool.Memory(), pool.Reserved()
+// fixed from them and what the engine keeps (the pool's Reserved and past,
+// Options.KeptPastLanes), MaintenanceMemoryPerCore for each core what those
+// leave backs, the budget left, and where each pass re-reads the memory.
+func (c *Cache) initMemory(pool *gitproc.Pool, past int64) {
+	m, engine := pool.Memory(), pool.Reserved()+past
 	cores, transfers := pool.Slots(gitproc.ClassRead), pool.Slots(gitproc.ClassTransfer)
 	c.memKept, c.memTransfers = engine, transfers
 	c.memFixed = engine + int64(transfers)*gitproc.TransferMemory

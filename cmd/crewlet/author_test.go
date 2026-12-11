@@ -108,7 +108,7 @@ func TestTheEnginesConfigWriterRecordsTheActorItIsHanded(t *testing.T) {
 	surface, err := configapi.New(configapi.Options{
 		Store: db, Plane: fleet, Cipher: fixtureCipher, Node: "core-1",
 		Secrets: fleetsecrets.New(fleet, fixtureCipher), Grants: noGrants{},
-		Holders: func(context.Context, func(string) bool, time.Time) (
+		Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 
 			return nil, nil

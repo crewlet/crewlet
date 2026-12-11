@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 )
@@ -44,7 +45,8 @@ func holdFor(t *testing.T, svc *Service, p iam.Principal, ends time.Time,
 	rig := &heldRig{opened: sessionOf(p), verb: verb}
 	r := httptest.NewRequest(http.MethodGet, "/executors/t/browser/frames", nil)
 	rig.held = svc.hold(t.Context(), credential{
-		who: &asking{principal: p}, opened: rig.opened, ends: ends,
+		who: &asking{principal: p}, opened: rig.opened,
+		ends: fleettime.StoredDeadline(ends), clock: fleettime.New(svc.now, nil),
 		decide: func(ctx context.Context) (*http.Request, *auth.Refusal) {
 			rig.decisions.Add(1)
 			return decide(r.Clone(ctx))

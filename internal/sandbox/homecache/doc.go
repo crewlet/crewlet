@@ -8,10 +8,11 @@
 // bind mount of a directory on the engine host (`-v <box home>:/home/user`).
 // `docker commit` captures no mounted volume, so an image committed from a
 // provisioned box holds none of what its setup did. The home itself is the
-// thing to keep. Restoring it is a copy: measured on the build VM (ext4, warm
-// page cache), 0.18 s for a home holding Claude Code (364 MB) and 0.5-0.6 s
-// for one holding Claude Code, Gemini CLI and Codex (888 MB), where
-// installing those took 3.8 s and 14.3 s more.
+// thing to keep. Restoring it is a copy of a home holding Claude Code (429
+// MB) or Claude Code, Gemini CLI and Codex (1,257 MB), measured on a 2-core
+// build VM; copies of those homes at 364 MB and 888 MB took 0.18 s and
+// 0.5-0.6 s (ext4, warm page cache), where installing them took 3.8 s and
+// 14.3 s more.
 //
 // Only a container box's home is kept. Every container box's home is
 // /home/user, so an absolute path a step writes (the git-auth recipe's
@@ -45,7 +46,9 @@
 // was handed none of them, so a hit is an engine bug or a credential that is
 // also ordinary text: the tree is discarded, and the key is cut at its first
 // step ([Cut.Secret], naming the path, never the value), so every step runs in
-// each box as if nothing were cached, and the caller says so.
+// each box as if nothing were cached, and the caller says so. [Scrub] is the
+// same scan over a box kept after its turn (internal/sandbox's keptbox.go),
+// removing each path that holds a value rather than discarding the home.
 //
 // # Rebuilt when its key changes, and at no age
 //

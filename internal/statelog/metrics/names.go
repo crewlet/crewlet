@@ -234,12 +234,18 @@ const (
 	ExecutorBoxMemoryCorrectedBytes = "crewlet.executor.box_memory.corrected_bytes"
 	ExecutorBoxMemoryReclaimed      = "crewlet.executor.box_memory.reclaimed"
 
+	ExecutorReadingsDropped          = "crewlet.executor.readings.dropped"
+	ExecutorReadingsCountsOverBudget = "crewlet.executor.readings.counts_over_budget"
+
 	ExecutorSessionNotContinued  = "crewlet.executor.session.not_continued"
 	ExecutorSessionTrimmed       = "crewlet.executor.session.trimmed"
 	ExecutorSessionCarryFallback = "crewlet.executor.session.carry_fallback"
 	ExecutorCollectWithheld      = "crewlet.executor.collect.withheld"
 
 	ExecutorHomeCuts = "crewlet.executor.home.cuts"
+
+	ExecutorNextTurnBox    = "crewlet.executor.next_turn.box"
+	ExecutorKeptBoxesBytes = "crewlet.executor.kept_boxes.bytes"
 )
 
 // THE AUXILIARY PASSES' BUDGET GATE, which internal/engine asks before each

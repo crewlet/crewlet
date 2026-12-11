@@ -2152,8 +2152,9 @@ export interface ScheduleRow {
  *  each with what became of it.
  *
  *  `outcome` is what the scheduler recorded (`fired`, `fired_manually` for a
- *  run a person asked for now, off the cron, `skipped_catchup`, or
- *  `skipped_paused` for a runner seat that was paused when the fire came due),
+ *  run a person asked for now, off the cron, `skipped_catchup`,
+ *  `skipped_paused` for a runner seat that was paused when the fire came due,
+ *  or `skipped_held` for a company on hold when it came due),
  *  or `skipped_superseded` for a fire its seat did not run because a later
  *  fire of the same schedule ran in its place. None of them is a turn's
  *  outcome: nothing here can say a turn failed; the turn says that. */
@@ -2172,7 +2173,13 @@ export interface ScheduleRunRow {
   scheduled_at: string;
   fired_at: string;
   outcome:
-    "fired" | "fired_manually" | "skipped_catchup" | "skipped_paused" | "skipped_superseded" | "";
+    | "fired"
+    | "fired_manually"
+    | "skipped_catchup"
+    | "skipped_paused"
+    | "skipped_held"
+    | "skipped_superseded"
+    | "";
   trace_id: string;
 }
 

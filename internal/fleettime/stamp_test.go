@@ -97,6 +97,71 @@ func TestAStartAnotherNodeStampedIsNeverAgedEarly(t *testing.T) {
 	}
 }
 
+// A START ANOTHER NODE STAMPED IS NEVER AHEAD OF A JUDGE early: judged at
+// the latest, a start any node stamped at the same true instant stands at
+// most twice the stamper's error past it, and one stamped later by more than
+// the slack and the judge's own error is ahead.
+func TestAStartAnotherNodeStampedIsNeverAheadEarly(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		slack := 2 * p.stamp.within
+		judge := p.judge.at(t0)
+		if s := p.stamp.at(t0).Started(); s.Ahead(judge, slack) {
+			t.Errorf("%+v stamped, %+v judged: a start of the same instant read ahead", p.stamp, p.judge)
+		}
+		later := p.stamp.at(t0.Add(slack + 2*p.judge.within + time.Nanosecond)).Started()
+		if !later.Ahead(judge, slack) {
+			t.Errorf("%+v stamped, %+v judged: a start past the slack and both errors not ahead", p.stamp, p.judge)
+		}
+	}
+	if (fleettime.Started{}).Ahead(fleettime.New(func() time.Time { return t0 }, nil), -time.Hour) {
+		t.Error("the zero Started read ahead")
+	}
+}
+
+// TWO STAMPS ORDER BY THEMSELVES, with no clock: a later start is After an
+// earlier, neither is After itself, and a start is Before a deadline after it
+// and not one at it.
+func TestStampsOrderByThemselves(t *testing.T) {
+	t.Parallel()
+	at := func(d time.Duration) fleettime.Clock {
+		return fleettime.New(func() time.Time { return t0.Add(d) }, nil)
+	}
+	early, late := at(0).Started(), at(time.Second).Started()
+	if !late.After(early) || early.After(late) || early.After(early) {
+		t.Errorf("After: late>early %v, early>late %v, early>early %v; want true, false, false",
+			late.After(early), early.After(late), early.After(early))
+	}
+	if !early.Before(early.Deadline(time.Nanosecond)) || early.Before(early.Deadline(0)) ||
+		early.Before(early.Deadline(-time.Second)) {
+		t.Error("Before does not hold a start strictly earlier than a deadline")
+	}
+}
+
+// THE TIME LEFT BEFORE A DEADLINE ANOTHER NODE STAMPED NEVER ENDS IT EARLY: a
+// timer set for it at any true instant fires no sooner than the window's end,
+// and at most the two measures' bounds after it; zero once it has passed.
+func TestTheTimeLeftBeforeADeadlineNeverEndsItEarly(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		dl := p.stamp.at(t0).DeadlineIn(window)
+		late := 2 * (p.stamp.within + p.judge.within)
+		for _, set := range []time.Duration{0, window / 2, window - time.Nanosecond} {
+			left := dl.Until(p.judge.at(t0.Add(set)))
+			if fires := set + left; fires < window || fires > window+late {
+				t.Errorf("%+v stamped, %+v judged at %s: a timer of %s fires at %s, want within [%s, %s]",
+					p.stamp, p.judge, set, left, fires, window, window+late)
+			}
+		}
+		if left := dl.Until(p.judge.at(t0.Add(window + late))); left != 0 {
+			t.Errorf("%+v stamped, %+v judged: %s left once it surely passed", p.stamp, p.judge, left)
+		}
+	}
+	if left := (fleettime.Deadline{}).Until(fleettime.New(func() time.Time { return t0 }, nil)); left != 0 {
+		t.Errorf("the zero Deadline has %s left, want none", left)
+	}
+}
+
 // A PROOF ANOTHER NODE STAMPED IS NEVER FRESH LATE: stale at its window's end,
 // fresh until the bounds short of it.
 func TestAProofAnotherNodeStampedIsNeverFreshLate(t *testing.T) {

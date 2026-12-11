@@ -35,6 +35,12 @@
 // told apart by the value's shape; the third arrives as a cookie and yields to
 // any bearer presented beside it.
 //
+// A credential's own end — a machine token's expiry, a session's absolute and
+// idle deadlines, an assistant grant's — was stamped by whichever node minted
+// it, so each arm judges it on the fleet's time at the earliest and hands it on
+// as a [fleettime.Deadline] with that clock ([Lifetime]): no node whose clock
+// runs ahead ends one early (ADR-0203).
+//
 // # And one derived credential that never crosses a socket
 //
 // The Dashboard Assistant's grant (assist.go, ADR-0050) is a bearer too, told
@@ -125,17 +131,17 @@ var log = logging.Get("api.auth")
 // /otlp/, /mcp/ and /box/ run tokens, reached from INSIDE a sandbox where the
 // API's own token must never go, internal/runtoken; git sends a Basic password
 // no other way, [BoxGitPrefix]) or a client needs them to obtain a token: the
-// dashboard shell, and SEVEN under /auth/: the posture read, sign-in and the
+// dashboard shell, and NINE under /auth/: the posture read, sign-in and the
 // issuer's start (throttle or origin check judge them), the invite and reset
-// links and the issuer's callback (each its own credential), and the SIGN-OUT
-// OF THIS SESSION, which clears the cookie where the identity estate is
-// unreadable; and the issuer's notices, public ([publicExact]). Every other
-// sign-out stays guarded. NOT A /auth/ PREFIX, which would put the credential
-// surface behind no credential; exact /health, or /health-admin is exempt.
+// links, the issuer's callback and factor (each its own credential), its key
+// set (public keys), and the SIGN-OUT OF THIS SESSION, which clears the cookie
+// where the estate is unreadable; and the issuer's notices, public
+// ([publicExact]). NOT A /auth/ PREFIX, which would put the credential surface
+// behind no credential; exact /health, or /health-admin is exempt.
 var unguardedExact = map[string]struct{}{
 	"/": {}, PathDashboard: {}, PathDashboardSlash: {}, "/favicon.ico": {}, "/health": {}, "/ready": {},
 	PathAuthConfig: {}, PathAuthLogin: {}, PathAuthLogout: {},
-	PathAuthOIDCStart: {}, PathAuthOIDCCallback: {}, PathAuthOIDCFactor: {},
+	PathAuthOIDCStart: {}, PathAuthOIDCCallback: {}, PathAuthOIDCFactor: {}, PathAuthOIDCKeys: {},
 }
 
 // unguardedPrefixes is DERIVED from [publicPrefixes] rather than listed beside
@@ -229,6 +235,11 @@ const (
 	// second factor where the company asks it; the sealed factor flight is
 	// its credential.
 	PathAuthOIDCFactor = "/auth/oidc/factor"
+
+	// PathAuthOIDCKeys is the key set an invitation's request to the issuer
+	// is signed under, the client's `jwks_uri` (ADR-0208): on the admin
+	// listener, the client's own host, and never public.
+	PathAuthOIDCKeys = "/auth/oidc/jwks"
 
 	// PathAuthOIDCEvents is where the issuer pushes a security event (RFC
 	// 8935): PUBLIC, called server to server, its signed token the

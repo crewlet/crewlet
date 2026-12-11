@@ -233,7 +233,7 @@ func TestATailItsRedactionsStageRefusedIsWithheldAndTheResultKept(t *testing.T) 
 		t.Run(when, func(t *testing.T) {
 			t.Parallel()
 			runner := New(OpenCode{})
-			runner.newTailRedaction = func(w io.Writer) liveRedaction {
+			runner.newTailRedaction = func(w io.Writer) tailStream {
 				return &stageRefusingRedaction{w: w, atWrite: atWrite}
 			}
 			b := sandbox.NewFakeSandbox("box-1")

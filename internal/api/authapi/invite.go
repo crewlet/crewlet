@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -414,6 +415,26 @@ func refuseEnrolment(w http.ResponseWriter, r *http.Request, event, opID,
 func (s *Service) presentedInvitation(w http.ResponseWriter, r *http.Request,
 	adm admission, id, secret string) (iamdomain.InvitationRow, bool) {
 
+	return s.presented(w, r, adm, id, secret, iamdomain.InvitationRow.Spent)
+}
+
+// presentedToIssuer is [Service.presentedInvitation] for a link sent to the
+// issuer, which an ENDED invitation passes too, for the issuer's expired page
+// (ADR-0208); only a redeemed one is gone.
+func (s *Service) presentedToIssuer(w http.ResponseWriter, r *http.Request,
+	adm admission, id, secret string) (iamdomain.InvitationRow, bool) {
+
+	return s.presented(w, r, adm, id, secret, func(held iamdomain.InvitationRow, _ fleettime.Clock) bool {
+		return !held.RedeemedAt.IsZero()
+	})
+}
+
+// presented resolves the link and refuses it where gone says it no longer
+// works, answering false once it has written the refusal.
+func (s *Service) presented(w http.ResponseWriter, r *http.Request, adm admission,
+	id, secret string, gone func(iamdomain.InvitationRow, fleettime.Clock) bool) (
+	iamdomain.InvitationRow, bool) {
+
 	held, err := s.directory.InvitationByID(r.Context(), id)
 	if err != nil {
 		log.WarnContext(r.Context(), "api_invite_lookup_failed", "error", err)
@@ -421,14 +442,13 @@ func (s *Service) presentedInvitation(w http.ResponseWriter, r *http.Request,
 		return iamdomain.InvitationRow{}, false
 	}
 	switch {
-	case (held.ID == "" || !held.Admits(secret) || held.Spent(s.now())) &&
-		!held.Vouched:
+	case (held.ID == "" || !held.Admits(secret) || gone(held, s.signer.Clock())) && !held.Vouched:
 		s.unvouched(w, r, "invitation", id)
 		return iamdomain.InvitationRow{}, false
 	case held.ID == "" || !held.Admits(secret):
 		s.refuseInvitation(w, r, adm, false)
 		return iamdomain.InvitationRow{}, false
-	case held.Spent(s.now()):
+	case gone(held, s.signer.Clock()):
 		s.refuseInvitation(w, r, adm, true)
 		return iamdomain.InvitationRow{}, false
 	}

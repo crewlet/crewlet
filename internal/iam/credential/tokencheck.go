@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -62,7 +63,9 @@ type TokenRow struct {
 	// Verifier is what the secret is checked against.
 	Verifier string
 
-	ExpiresAt time.Time
+	// ExpiresAt is the minting node's stamp, judged at this node's earliest
+	// ([fleettime.Deadline]): a token is never refused as expired early.
+	ExpiresAt fleettime.Deadline
 	RevokedAt time.Time
 
 	// Grants are what the MINT carried, a subset of what the owner held
@@ -122,7 +125,7 @@ type TokenCheck struct {
 // gone, suspended, signed out everywhere since the mint, or every credential in
 // the company invalidated since it — because each of those is a statement
 // about a credential this node has established is real.
-func CheckToken(presented Token, row TokenRow, now time.Time,
+func CheckToken(presented Token, row TokenRow, fleet fleettime.Clock,
 	stall time.Duration) TokenCheck {
 
 	if check, covered := coverage(row, stall); !covered {
@@ -148,7 +151,7 @@ func CheckToken(presented Token, row TokenRow, now time.Time,
 	case !matched:
 		return TokenCheck{TokenRefused, "the secret does not verify"}
 	}
-	return ending(row, now)
+	return ending(row, fleet)
 }
 
 // CheckHeld decides one token by its rows alone, for a caller that holds the
@@ -163,7 +166,7 @@ func CheckToken(presented Token, row TokenRow, now time.Time,
 // cannot tell a credential it has not applied yet from one that was never
 // there, and a refusal it could not stand behind would end a frame whose
 // credential is fine.
-func CheckHeld(row TokenRow, now time.Time, stall time.Duration) TokenCheck {
+func CheckHeld(row TokenRow, fleet fleettime.Clock, stall time.Duration) TokenCheck {
 	if check, covered := coverage(row, stall); !covered {
 		return check
 	}
@@ -176,7 +179,7 @@ func CheckHeld(row TokenRow, now time.Time, stall time.Duration) TokenCheck {
 		return TokenCheck{TokenRefused, "the id names a credential that is " +
 			"not a machine token"}
 	}
-	return ending(row, now)
+	return ending(row, fleet)
 }
 
 // coverage is whether this node can vouch for the rows at all: a node past the
@@ -196,7 +199,7 @@ func coverage(row TokenRow, stall time.Duration) (TokenCheck, bool) {
 
 // ending is the facts that end a token this node has established is real, in
 // the order a log line should name the first of them.
-func ending(row TokenRow, now time.Time) TokenCheck {
+func ending(row TokenRow, fleet fleettime.Clock) TokenCheck {
 	switch {
 	case !row.RevokedAt.IsZero():
 		// A REVOCATION IS A FACT AND NOT A SCHEDULE. The stamp is the
@@ -207,11 +210,11 @@ func ending(row TokenRow, now time.Time) TokenCheck {
 		// that has to end a credential the instant it lands. Set is
 		// revoked, whatever instant it names.
 		return TokenCheck{TokenRefused, "the token was revoked"}
-	case !now.Before(row.ExpiresAt):
+	case row.ExpiresAt.Passed(fleet.WithinAtMost(iam.WindowClockErr)):
 		// A ZERO EXPIRY LANDS HERE TOO, which is the point: a token with
-		// none is not one this engine mints, and the zero time is before
-		// every instant, so the one reading that would fail open —
-		// "never" — is not a reading this comparison can make.
+		// none is not one this engine mints, and the zero Deadline has
+		// passed, so the one reading that would fail open — "never" — is
+		// not a reading this comparison can make.
 		return TokenCheck{TokenRefused, "the token has expired, or carries " +
 			"no expiry"}
 	case !row.Owner.Found:

@@ -214,6 +214,7 @@ func (Domain) Tables() map[string]statelog.TableClass {
 		"usage_repo_read_days":      statelog.Divergent,
 		"usage_repo_reads":          statelog.Divergent,
 		"usage_meter_days":          statelog.Divergent,
+		"usage_meter_agent_days":    statelog.Divergent,
 
 		"usage_log_deferred":       statelog.Local,
 		"usage_log_deferred_scope": statelog.Local,
