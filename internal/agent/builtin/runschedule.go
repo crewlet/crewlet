@@ -270,6 +270,11 @@ func scheduleRunAnswer(e sched.Entry, runs []sched.ManualRun) (tools.Result, err
 				"name": e.Schedule.Name, "scope_type": string(e.Scope), "scope_id": e.ScopeID,
 				"outcome": string(statelog.OutcomeUnknown), "changed": false, "runs": rows,
 			})
+		case len(by[sched.ManualHeld]) > 0:
+			return toPerson(refused(tools.RefusalConflict, fmt.Sprintf("%s ran nothing: whatever "+
+				"runs this company holds it, and a held company starts no new work. Nobody in the "+
+				"company can lift the hold; run the schedule again once it is lifted.", RunScheduleTool)),
+				caveat.CompanyHeld()), nil
 		case len(by[sched.ManualPaused]) > 0:
 			return toPerson(refused(tools.RefusalConflict, fmt.Sprintf("%s ran nothing: %s paused, "+
 				"and a paused seat starts no work. Resume it with %s and run the schedule again.",
