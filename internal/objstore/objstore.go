@@ -116,6 +116,16 @@
 // restores a copy of the rows and replays the log from the copy's position, so
 // what it owes is what the copy names AND what every record it replays names
 // (ADR-0082). The collector reads rows alone and never the log.
+//
+// # The clock skew every rule is held to
+//
+// [AssumedClockSkew] bounds every rule that judges an instant one machine
+// stamped by another machine's clock: collect.PendingGrace against
+// [RecordWithin]; gitlet's RetireGrace, PruneGrace, PushDaysKept and holds;
+// sandbox's capture, standby, box-read, ledger, handed-lapse and row-timed
+// waits; statelog's ages; and signedask's channels. Each is argued at its rule
+// or in docs/guides/deployment.md. What the coordination store stamps is not
+// among them: it is judged on its own bucket's clock (ADR-0210).
 package objstore
 
 import (
@@ -342,15 +352,11 @@ func (o Object) Validate() error {
 const RecordWithin = 12 * time.Hour
 
 // AssumedClockSkew is the most any node's clock (or that of the broker member
-// leading the position register) may stand from the fleet's, the median of the
-// data nodes' clocks: what the `clock_skew` alarm raises past, and the bound
-// under every rule judging an instant one machine stamped by another's clock
-// (collect.PendingGrace against [RecordWithin], gitlet's RetireGrace,
-// PruneGrace, PushDaysKept and holds, sandbox's capture, standby, box-read,
-// ledger, handed-lapse and row-timed waits, statelog's ages, signedask's
-// channels), each argued at its rule or in docs/guides/deployment.md; what the
-// coordination store stamps is judged on its bucket's clock (ADR-0210). Any TWO
-// held machines differ by up to TWICE it, so each margin takes twice it. Every node is measured (ADR-0201),
+// leading the position register) may stand from the fleet's, the median of
+// the data nodes' clocks: what the `clock_skew` alarm raises past, and the
+// bound under every rule judging an instant one machine stamped by another's
+// clock (the package doc lists them). Any TWO held machines differ by up to
+// TWICE it, so each margin takes twice it. Every node is measured (ADR-0201);
 // an external NATS server not leading the register is not: run NTP on all. AN
 // HOUR: further off means no NTP, and the doubled hour fits every margin.
 const AssumedClockSkew = time.Hour
