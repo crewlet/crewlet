@@ -165,6 +165,7 @@ const DelegatedDecisions = lazyScreen("settings", (m) => m.DelegatedDecisions);
 const Fleet = lazyScreen("settings", (m) => m.Fleet);
 const ConfigScreen = lazyScreen("settings", (m) => m.ConfigScreen);
 const Backups = lazyScreen("settings", (m) => m.Backups);
+const CompanyExport = lazyScreen("settings", (m) => m.CompanyExport);
 const FileStoragePage = lazyScreen("settings", (m) => m.FileStoragePage);
 const GitletSettings = lazyScreen("settings", (m) => m.GitletSettings);
 const Diagnostics = lazyScreen("settings", (m) => m.Diagnostics);
@@ -371,6 +372,8 @@ export function screenFor(route: Resolved): ReactNode {
       );
     case "backups":
       return <Backups key={route.domain ?? ""} domain={route.domain} />;
+    case "company-export":
+      return <CompanyExport />;
     case "storage":
       return <FileStoragePage />;
     case "code-settings":

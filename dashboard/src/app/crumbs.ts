@@ -611,6 +611,8 @@ function ownCrumbs(path: string[], labels: Labels): Crumb[] {
         named(labels, where.revision),
       ];
     }
+    case "company-export":
+      return sectionPage("export");
     case "backups":
       return where.domain
         ? inside("backups", ownName(labels, where.domain))

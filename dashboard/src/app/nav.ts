@@ -1247,6 +1247,18 @@ export const WORKSPACES: WorkspaceRow[] = [
         group: "Company",
       },
       {
+        // AN ARCHIVE OF EVERYTHING THE COMPANY HOLDS, an administrator's to
+        // ask for; its link goes to whoever asked, by mail or on this page.
+        key: "export",
+        label: "Export",
+        icon: "package",
+        path: ["settings", "export"],
+        hint: "One archive of the company's agents, history and files",
+        keywords: ["export", "archive", "download", "data", "take out"],
+        group: "Company",
+        grants: ["admin"],
+      },
+      {
         key: "models",
         label: "Models & Fleets",
         icon: "cpu",

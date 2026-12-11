@@ -481,6 +481,7 @@ export type FramedScreen =
   | { screen: "config"; revisions: boolean; revision?: string }
   | { screen: "backups"; domain?: string }
   | { screen: "storage" }
+  | { screen: "company-export" }
   | { screen: "code-settings" }
   | { screen: "diagnostics" }
   | { screen: "account" };
@@ -989,6 +990,7 @@ function settings(rest: string[], screen: Make, under: Under): Route {
     audit: { screen: "audit" },
     "delegated-decisions": { screen: "delegated-decisions" },
     storage: { screen: "storage" },
+    export: { screen: "company-export" },
     gitlet: { screen: "code-settings" },
     diagnostics: { screen: "diagnostics" },
   };
