@@ -16,14 +16,14 @@ import (
 // run by ONE node under the fleet-singleton duty. It is the only place on the
 // retention path that reads a clock, once per tick, to turn a horizon into a
 // POSITION: the newest trail row of a class older than the horizon, through
-// `iam_history_class_idx`. Only positions travel, so nodes whose clocks disagree
-// delete the same rows, and every bucket's record of a tick carries the same
+// `iam_history_class_idx`, on the LOG's clock ([LogClock]), which stamped
+// every row's broker_at (ADR-0210). Only positions travel, so every node
+// deletes the same rows, and every bucket's record of a tick carries the same
 // values rather than sixty-four reads of a moving clock.
 //
-// A bucket is DUE only when something in it is at least [SweepSlack] past its
-// horizon, and its record then deletes everything past the horizon. That bounds
-// the publisher at one record per bucket per day however busy the company, with
-// no memory of the last run, which a duty's moving lease would lose.
+// A bucket is DUE only when something in it is [SweepSlack] past its horizon,
+// and its record deletes everything past it: one record per bucket per day at
+// most, with no memory of the last run, which a duty's moving lease would lose.
 
 // SessionRowGrace is how long a row nobody can present is kept past the moment
 // it stopped being presentable: a session past its absolute deadline or ended,
@@ -74,13 +74,20 @@ func (h Horizons) validate() error {
 	return nil
 }
 
+// LogClock reads the identity log's clock now: its stream leader's, the clock
+// every trail row's broker_at was stamped on. Consumer-defined; the engine's
+// domain log satisfies it.
+type LogClock interface {
+	Clock(ctx context.Context) (time.Time, error)
+}
+
 // SweepPlan is one tick's resolution: the three values every due bucket's
 // record carries, and which buckets are due.
 type SweepPlan struct {
-	// At is the instant this plan read the clock (the tick), which every record
-	// it publishes carries in its operation id ([statelog.DeriveOpID]), so a
-	// retry of the plan reproduces the same ids and the ledger judges them by
-	// when the plan was made.
+	// At is the instant this plan read the log's clock (the tick), which every
+	// record it publishes carries in its operation id ([statelog.DeriveOpID]),
+	// so a retry of the plan reproduces the same ids and the ledger judges
+	// them by when the plan was made.
 	At time.Time
 
 	// Changes and Sessions are the exclusive POSITIONS below which a trail
@@ -117,18 +124,23 @@ type SweepReport struct {
 	Unknown []Bucket
 }
 
-// PlanSweep resolves one tick's horizons against this node's rows, its
-// expiry bound on the writer's [Writer.Fleet].
+// PlanSweep resolves one tick's horizons against this node's rows on the
+// log's clock, its expiry bound on the writer's [Writer.Fleet].
 //
 // ONE READ TRANSACTION, so the positions, the instant and the due set describe
 // one state rather than three.
-func (w *Writer) PlanSweep(ctx context.Context, horizons Horizons) (SweepPlan, error) {
+func (w *Writer) PlanSweep(ctx context.Context, log LogClock, horizons Horizons) (SweepPlan, error) {
 	if err := horizons.validate(); err != nil {
 		return SweepPlan{}, err
 	}
-	// THE CLOCK, READ ONCE, at the estate's millisecond resolution, so the
-	// comparison rounds as the record reads.
-	now := w.Now().UTC().Truncate(time.Millisecond)
+	// THE LOG'S CLOCK, READ ONCE, at the estate's millisecond resolution, so
+	// the comparison rounds as the record reads.
+	read, clockErr := log.Clock(ctx)
+	if clockErr != nil {
+		return SweepPlan{}, fmt.Errorf("iamdomain: read the identity log's clock to "+
+			"plan the retention sweep: %w", clockErr)
+	}
+	now := read.UTC().Truncate(time.Millisecond)
 	passed := w.Fleet.DeadlinesPassedBy().UTC().Truncate(time.Millisecond)
 	plan := SweepPlan{At: now, Expired: passed.Add(-SessionRowGrace)}
 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
@@ -288,11 +300,11 @@ func bucketDue(ctx context.Context, tx *sql.Tx, b Bucket, changes, sessions uint
 // kept is the deployment's decision, as Tier A's `api.audit` is. EVERY BUCKET
 // IS ATTEMPTED even when one fails: they are independent, and one unreachable
 // round must not stop the other sixty-three.
-func (w *Writer) Sweep(ctx context.Context, horizons Horizons) (SweepReport, error) {
+func (w *Writer) Sweep(ctx context.Context, log LogClock, horizons Horizons) (SweepReport, error) {
 	if err := w.mayOperate(OpSweep); err != nil {
 		return SweepReport{}, err
 	}
-	plan, err := w.PlanSweep(ctx, horizons)
+	plan, err := w.PlanSweep(ctx, log, horizons)
 	if err != nil {
 		return SweepReport{}, err
 	}

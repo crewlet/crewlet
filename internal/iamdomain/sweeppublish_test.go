@@ -164,7 +164,7 @@ func TestABucketIsSweptOnlyOnceItIsASlackPastItsHorizon(t *testing.T) {
 			"want exactly the one bucket holding the rows (%s)",
 			report.Published, want)
 	}
-	again, err := late.PlanSweep(t.Context(), defaultHorizons)
+	again, err := late.PlanSweep(t.Context(), logAt(late.Now()), defaultHorizons)
 	if err != nil {
 		t.Fatalf("PlanSweep: %v", err)
 	}
@@ -172,6 +172,60 @@ func TestABucketIsSweptOnlyOnceItIsASlackPastItsHorizon(t *testing.T) {
 		t.Errorf("the bucket is still due (%v) at the instant it was swept — the "+
 			"record must take everything past the horizon, or the next tick "+
 			"publishes again", again.Due)
+	}
+}
+
+// A PUBLISHER AN HOUR OFF THE LOG RESOLVES THE SAME POSITIONS (ADR-0210): the
+// horizons are judged on the log's clock, which stamped every row's
+// broker_at, so the publisher's own clock moves no row across a horizon.
+// Half an hour past the session horizon on the log's clock, a publisher an
+// hour behind still finds the rows; half an hour short of it, one an hour
+// ahead finds none.
+//
+// Mutation: resolve the horizons on the writer's Now again, and this is red.
+func TestAPublisherAnHourOffTheLogResolvesTheSamePositions(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := uuid.Must(uuid.NewV7()).String()
+	wall := time.Now().UTC()
+	if err := rig.enrol(iamdomain.Creation{
+		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
+		Name: "Sarah Chen", Email: "sarah.chen@example.com",
+		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
+		// Open past every sweep here, for the first case's reason.
+		LinkExpiresAt: fleettime.StoredDeadline(wall.Add(365 * 24 * time.Hour)),
+		OpID:          "enrol-sarah", Reason: "the joiner",
+	}); err != nil {
+		t.Fatalf("enrol: %v", err)
+	}
+	rig.openSession(person, wall.Add(365*24*time.Hour))
+	rig.drain()
+
+	for _, c := range []struct {
+		name string
+		log  time.Time
+		skew time.Duration
+		past bool
+	}{
+		{"half an hour past, the publisher an hour behind", wall.Add(defaultHorizons.Sessions + 30*time.Minute), -time.Hour, true},
+		{"half an hour short, the publisher an hour ahead", wall.Add(defaultHorizons.Sessions - 30*time.Minute), time.Hour, false},
+	} {
+		inStep, err := rig.sweeper(c.log).PlanSweep(t.Context(), logAt(c.log), defaultHorizons)
+		if err != nil {
+			t.Fatalf("%s: PlanSweep in step: %v", c.name, err)
+		}
+		if past := inStep.Sessions != 0; past != c.past {
+			t.Fatalf("%s: in step, the session trail is past its horizon: %v, want %v — the case "+
+				"is not straddling the horizon", c.name, past, c.past)
+		}
+		off, err := rig.sweeper(c.log.Add(c.skew)).PlanSweep(t.Context(), logAt(c.log), defaultHorizons)
+		if err != nil {
+			t.Fatalf("%s: PlanSweep off the log: %v", c.name, err)
+		}
+		if off.Sessions != inStep.Sessions || off.Changes != inStep.Changes {
+			t.Errorf("%s: resolved sessions below %d and changes below %d, want the in-step %d and %d",
+				c.name, off.Sessions, off.Changes, inStep.Sessions, inStep.Changes)
+		}
 	}
 }
 
@@ -189,7 +243,8 @@ func TestTheSweepIsAdmins(t *testing.T) {
 		t.Fatalf("a party using every app swept the trail (err %v) — the "+
 			"deployment decides how long its own trail is kept", err)
 	}
-	if _, err := sweepOn(t.Context(), rig.sweeper(time.Now()), defaultHorizons); err != nil {
+	// THE LOG'S OWN CLOCK, read off its stream's leader, as the duty reads it.
+	if _, err := rig.sweeper(time.Now()).Sweep(t.Context(), rig.log, defaultHorizons); err != nil {
 		t.Fatalf("the deployment's own writer was refused: %v", err)
 	}
 }
@@ -203,7 +258,7 @@ func TestAZeroHorizonIsRefused(t *testing.T) {
 		{Changes: defaultHorizons.Changes},
 		{Sessions: defaultHorizons.Sessions},
 	} {
-		if _, err := rig.sweeper(time.Now()).PlanSweep(t.Context(), h); err == nil {
+		if _, err := rig.sweeper(time.Now()).PlanSweep(t.Context(), rig.log, h); err == nil {
 			t.Errorf("horizons %+v planned a sweep", h)
 		}
 	}
@@ -221,10 +276,16 @@ func (r *writeRig) sweeper(now time.Time) *iamdomain.Writer {
 	return w
 }
 
-// sweepOn is w's sweep on its own fleet's time.
+// sweepOn is w's sweep with the log's clock at w's own instant: a publisher in
+// step with the log.
 func sweepOn(ctx context.Context, w *iamdomain.Writer, h iamdomain.Horizons) (iamdomain.SweepReport, error) {
-	return w.Sweep(ctx, h)
+	return w.Sweep(ctx, logAt(w.Now()), h)
 }
+
+// logAt is an identity log whose clock reads at.
+type logAt time.Time
+
+func (l logAt) Clock(context.Context) (time.Time, error) { return time.Time(l), nil }
 
 // openSession opens one session for a person and applies it.
 func (r *writeRig) openSession(person string, expires time.Time) string {
@@ -372,7 +433,7 @@ func TestASessionAnotherNodeStampedIsNeverSweptEarly(t *testing.T) {
 		if err := rig.during(func() error {
 			w := rig.sweeper(raw)
 			w.Fleet = clock
-			_, err := w.Sweep(t.Context(), defaultHorizons)
+			_, err := w.Sweep(t.Context(), logAt(raw), defaultHorizons)
 			return err
 		}); err != nil {
 			t.Fatalf("Sweep: %v", err)
