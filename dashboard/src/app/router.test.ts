@@ -1594,9 +1594,11 @@ describe("the information architecture", () => {
       // THE SCREENS OUTSIDE THE FRAME, which no workspace declares: a page a
       // person is sent to before anything else opens is one somebody
       // starting from the document has to be able to find.
-      // An invitation and a reset link are written down as the link each carries.
+      // An invitation, a reset and an export link are written down as the link each carries.
       ...FRAMELESS.map((head) =>
-        head === "invite" || head === "reset" ? [head, "{id}.{secret}"] : [head],
+        head === "invite" || head === "reset" || head === "export"
+          ? [head, "{id}.{secret}"]
+          : [head],
       ),
     ];
     for (const path of paths) {

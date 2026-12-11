@@ -15,6 +15,7 @@
 
 import type { EngineHealth } from "../contract/health.ts";
 import {
+  EXPORT_SECRET_HEADER,
   INVITE_SECRET_HEADER,
   RESET_SECRET_HEADER,
   SESSION_READ_TIMEOUT_MS,
@@ -23,6 +24,7 @@ import type { ResetView } from "../contract/identity.ts";
 import { pathSegment, rest } from "./rest.ts";
 import type {
   AuthConfig,
+  ExportView,
   InvitationView,
   PasswordChanged,
   PasswordSet,
@@ -89,6 +91,39 @@ export const auth = {
   ): Promise<SignedIn> => (await rest.post(`/auth/invite/${pathSegment(id)}`, body)) as SignedIn,
 
   /** Say whose password a reset link sets, without spending it. */
+  /**
+   * A company export's link, read without fetching its archive: the secret
+   * in its header, never the URL. The archive itself is a form POST the
+   * export screen submits, so the browser saves it as a file.
+   */
+  viewExport: async (id: string, secret: string): Promise<ExportView> =>
+    (
+      await rest.request("GET", `/export/${pathSegment(id)}`, {
+        headers: { [EXPORT_SECRET_HEADER]: secret },
+      })
+    ).body as ExportView,
+
+  /**
+   * Fetch a company export's archive: a form post the browser saves as a
+   * file while it streams, the secret its field `secret`, so no URL holds it
+   * and no script holds the archive. Built here, where the network is
+   * reached, and submitted at once.
+   */
+  downloadExport: (id: string, secret: string): void => {
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = `/export/${pathSegment(id)}`;
+    form.hidden = true;
+    const field = document.createElement("input");
+    field.type = "hidden";
+    field.name = "secret";
+    field.value = secret;
+    form.append(field);
+    document.body.append(form);
+    form.submit();
+    form.remove();
+  },
+
   viewReset: async (id: string, secret: string): Promise<ResetView> =>
     (
       await rest.request("GET", `/auth/reset/${pathSegment(id)}`, {
