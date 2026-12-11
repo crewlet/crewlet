@@ -39,6 +39,8 @@ func TestEveryAuthRouteIsClassified(t *testing.T) {
 		auth.PathAuthLogout, auth.PathAuthOIDCStart, auth.PathAuthOIDCCallback, auth.PathAuthOIDCFactor,
 		// The issuer's own notices, public: the signed token is the credential.
 		auth.PathAuthOIDCEvents, auth.PathAuthOIDCLogout,
+		// The keys an invitation's request is signed under: public keys.
+		auth.PathAuthOIDCKeys,
 	}
 	// EVERYTHING ELSE NEEDS A SESSION, and the list is spelled out rather
 	// than derived as "the rest": a route that went missing from the
