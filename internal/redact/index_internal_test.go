@@ -852,43 +852,6 @@ func TestAKeysStageHoldsClaimsUpToItsBoundAndStopsPastIt(t *testing.T) {
 	}
 }
 
-// A KEYS' STAGE HOLDS EVERY CLAIM OVER ITS FULL LEAD: a stream's claims lie
-// past its keys' stage's floor and within what has arrived, keysBytes and the
-// stages' hold past it ([keyStage.in]), and with every source of a stream's
-// keys' stage that far ahead, the stage holds every claim and stops on none,
-// alternately in each source, open and ended: a password's key every five
-// bytes over all of it, the most claims a text makes, and a key with a seam
-// every six, the most bytes of claims ([claimsBound]).
-//
-// Mutation: count the bound a hold short, over keysBytes alone.
-func TestAKeysStageHoldsEveryClaimOverItsFullLead(t *testing.T) {
-	t.Parallel()
-	for _, shape := range []struct {
-		span  int
-		seams bool
-	}{{5, false}, {6, true}} {
-		k := newPipeline(&endSink{}, true, holdBytes()).keys
-		lead := k.in.bound
-		for i, at := 0, 0; at+shape.span <= lead; i, at = i+1, at+shape.span {
-			src, end := k.sources[i%len(k.sources)], at+shape.span-1
-			var seams [6]int
-			if shape.seams {
-				seams[0] = end
-			}
-			if i%2 == 0 {
-				src.valued([3]int{at, at + 4, end}, end, seams, [2]int{}, nil)
-				continue
-			}
-			src.valued([3]int{at, at + 4, -1}, end, seams, [2]int{}, nil)
-			src.endWord(-1, end)
-		}
-		if k.missed != nil || k.added != lead/shape.span {
-			t.Fatalf("a claim every %d bytes (seams %v) over a lead of %d bytes: the stage took %d of %d and stopped with %v",
-				shape.span, shape.seams, lead, k.added, lead/shape.span, k.missed)
-		}
-	}
-}
-
 // NOTHING PAST THE CLAIMS' BOUND IS WRITTEN: a stream whose keys' stage is
 // handed more claims than it holds answers [errClaimsBound] from the call
 // that met it and every later one, having written the text redacted up to

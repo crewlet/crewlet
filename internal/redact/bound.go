@@ -74,23 +74,31 @@ func claimsMost() int {
 var claimsCap = claimsMost()
 
 // claimsBound is the most bytes of claims the keys' stage holds, and what its
-// index takes holding them ([claimList]). Its claims lie past its floor and
-// within what has arrived, keysBytes and the stages' hold past it
-// ([keyStage.in]): at the most a word with its seams beside it for every six
-// bytes of it, a gutter's byte beside `pwd:` and a break (a bare word takes
-// five bytes for [wordBytes], a token twenty for [tokenBytes], a key's run a
-// line of eight and its break for [runBytes]). Beside them: an entry of reach
-// for every [reachEvery] claims of a token's bytes, two chunks of each of a
-// source's seven queues, and the queues' lists, three pointers a chunk at
-// most while one grows.
+// index takes holding them ([claimsIndexBytes]). Its claims lie in what it
+// holds of the text, keysBytes and the hold ([keyStage.in], whose bound
+// refuses more), and at most [MaxReach] before it: a word reaching past the
+// floor keeps its source's claims after it ([claimSource.release]), and a
+// word reaches no further past its key. Over those bytes, at the most a word
+// with its seams for every six, a gutter's byte beside `pwd:` and a break,
+// the costliest claim per byte (a bare word takes five, a token twenty, a
+// key's run a line of eight and its break, a word holding its whole the lines
+// of a second piece), and each source's token begun before them.
 func claimsBound() (most, bytes int) {
-	held := keysBytes + holdBytes()
-	most = held / 6 * (wordBytes + sideBytes(sideSeams))
+	held := keysBytes + holdBytes() + MaxReach
+	most = held/6*(wordBytes+sideBytes(sideSeams)) + claimSources()*tokenBytes
+	return most, claimsIndexBytes(most)
+}
+
+// claimsIndexBytes is what the index takes holding most bytes of claims
+// ([claimList]): an entry of reach for every [reachEvery] claims of a token's
+// bytes, two chunks of each of a source's seven queues, and the queues'
+// lists, three pointers a chunk at most while one grows.
+func claimsIndexBytes(most int) int {
 	reach := most / tokenBytes / reachEvery * sizeOf[[2]int32]()
 	chunks := 3*sizeOf[[claimsChunk][2]int32]() + sizeOf[[claimsChunk]claimWord[int32]]() + sizeOf[[claimsChunk]claimSeams]() +
 		sizeOf[[claimsChunk]claimWhole[int32]]() + sizeOf[[claimsChunk][3]int]()
 	queues := most + reach + 2*claimSources()*chunks
-	return most, queues + queues*3*8/(claimsChunk*tokenBytes)
+	return queues + queues*3*8/(claimsChunk*tokenBytes)
 }
 
 // claimSources is how many sources hand the keys' stage claims
