@@ -134,9 +134,14 @@ func TestALiveCountIsItsCollectionsCountHoweverTheStreamArrives(t *testing.T) {
 				}
 			})
 			t.Run("demoted halfway", func(t *testing.T) {
-				b := box(t, runner)
+				// ON A CLOCK THAT NEVER STOPS A READ: a read stopped on its time
+				// opens again where its lines stand and takes its reader's
+				// read-ahead twice, which the bytes read here must not count.
+				frozen := executor.Clocked(executor.Bounded(executor.New(h), sandbox.MaxFailureBytes,
+					countLineBound), func() time.Time { return time.Time{} })
+				b := box(t, frozen)
 				out := h.Output(paths(b))
-				reading := follow(runner)
+				reading := follow(frozen)
 				grow(t, b, out.Stdout, stream[:len(stream)/2])
 				countedOff(t, reading, b)
 				kept := reading.Demote()
