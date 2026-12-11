@@ -133,7 +133,7 @@ import (
 // kept, an artifact's version files and assets, the files of the company's
 // adopted brand, the files a person's assistant conversations keep, and the
 // sealed sessions a seat's executor runs continue from, with the media and
-// the newest summary each keeps apart.
+// the newest summary each keeps apart, and the sealed boxes their turns left.
 var All = []objstore.ReferenceTable{
 	worklet.FileObjectReferences,
 	gitlet.PackReferences,
@@ -147,6 +147,7 @@ var All = []objstore.ReferenceTable{
 	executordomain.SessionObjectReferences,
 	executordomain.SessionMediaReferences,
 	executordomain.SummaryObjectReferences,
+	executordomain.BoxArchiveReferences,
 }
 
 // ObjectColumn is the name every referencing table gives its key column, and

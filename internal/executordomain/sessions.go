@@ -180,6 +180,22 @@ var SummaryObjectReferences = objstore.ReferenceTable{
 	Records:  summaryRecordReferences,
 }
 
+// BoxArchiveReferences is the table whose rows keep the sealed boxes turns left
+// for their conversations' next turns (ADR-0204): the declaration
+// internal/objstore/references collects.
+//
+// EXPENDABLE: a box is the environment a session ran in, and its next turn goes
+// on without it in a new box, told why, so a lost one is no data and nothing
+// builds it again; a backup or a store move carrying gigabytes per box for
+// conversations that may never resume would cost more than the boxes spare.
+// Its rows go with their turn's session ([releaseSessionObjects]).
+var BoxArchiveReferences = objstore.ReferenceTable{
+	Domain: Domain{}.Name(), Table: "executor_box_archives",
+	Key: "object", Hash: "object_hash", Size: "object_size",
+	Owner:    []string{"agent_handle", "turn_id"},
+	Standing: objstore.Expendable,
+}
+
 // summaryRecordReferences is [SummaryObjectReferences]' Records: the
 // executor_session_summaries row an end writes and the summary it names,
 // answered whether or not the apply would admit it, as

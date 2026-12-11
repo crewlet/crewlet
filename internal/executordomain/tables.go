@@ -22,6 +22,8 @@ var ReproducibleTables = []string{
 	"executor_session_media",
 	// The newest summary a turn's end named, which goes with its row.
 	"executor_session_summaries",
+	// The sealed box a turn left, which goes with its row's session.
+	"executor_box_archives",
 
 	// The node gate's table and the reanchor's audit row.
 	"executor_evictions", "executor_log_generations",
