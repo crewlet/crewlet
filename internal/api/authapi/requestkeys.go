@@ -58,7 +58,11 @@ func newRequestKeys(m runtoken.Material) (*requestKeys, error) {
 			if err != nil {
 				return nil, fmt.Errorf("authapi: an invitation's request key: %w", err)
 			}
-			out.active = oidc.RequestKey{ID: jwk.Thumbprint(), Key: key}
+			kid, err := jwk.Thumbprint()
+			if err != nil {
+				return nil, fmt.Errorf("authapi: an invitation's request key: %w", err)
+			}
+			out.active = oidc.RequestKey{ID: kid, Key: key}
 		}
 	}
 	if out.active.Key == nil {

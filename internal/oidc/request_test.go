@@ -44,7 +44,11 @@ func requestKey(t *testing.T) (oidc.RequestKey, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return oidc.RequestKey{ID: jwk.Thumbprint(), Key: key}, set
+	kid, err := jwk.Thumbprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return oidc.RequestKey{ID: kid, Key: key}, set
 }
 
 // invitation is a live invitation for dana, a week out from the rig's clock.

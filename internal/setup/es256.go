@@ -71,7 +71,7 @@ func ES256KeyID(value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return jwk.Thumbprint(), nil
+	return jwk.Thumbprint()
 }
 
 // ES256JWKS is the JSON Web Key Set holding the public half of value, an ES256

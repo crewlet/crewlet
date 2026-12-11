@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"strings"
 	"testing"
@@ -173,12 +174,15 @@ func TestAKeySetPublishesEachPublicHalfNamedByItsThumbprint(t *testing.T) {
 			t.Errorf("key %d is %v, want its public half named %s", i, got, kid)
 		}
 		jwk, err := es256.PublicJWK(&key.PublicKey)
-		if err != nil || jwk.Thumbprint() != kid {
-			t.Errorf("key %d's thumbprint is %q (%v), want %s", i, jwk.Thumbprint(), err, kid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := jwk.Thumbprint(); err != nil || got != kid {
+			t.Errorf("key %d's thumbprint is %q (%v), want %s", i, got, err, kid)
 		}
 	}
 	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-	if _, err := es256.KeySet(&p384.PublicKey); err == nil {
-		t.Error("a P-384 key was published as an ES256 key")
+	if _, err := es256.KeySet(&p384.PublicKey); !errors.Is(err, es256.ErrNotP256Public) {
+		t.Errorf("a P-384 key was answered %v, want ErrNotP256Public", err)
 	}
 }

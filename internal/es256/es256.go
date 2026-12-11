@@ -113,10 +113,9 @@ func NormalisePEM(value string) string {
 	return strings.Join(blocks, "\n")
 }
 
-// Sign is a compact JWS of claims under key, its header naming kid and typ
-// (`JWT` for a vendor's token, the request object's own type for the issuer).
-// The signature is RFC 7518's fixed-width r || s, never ASN.1, which every
-// verifier of these tokens refuses.
+// Sign is a compact JWS of claims under key, its header naming kid and typ,
+// signed as RFC 7518's fixed-width r || s, never ASN.1, which every verifier of
+// these tokens refuses.
 func Sign(key *ecdsa.PrivateKey, kid, typ string, claims any) (string, error) {
 	header, err := json.Marshal(map[string]string{"alg": "ES256", "kid": kid, "typ": typ})
 	if err != nil {
@@ -147,26 +146,32 @@ type JWK struct {
 	Y   string `json:"y"`
 }
 
+// ErrNotP256Public is a public key that is not a point on P-256.
+var ErrNotP256Public = errors.New("es256: not a P-256 public key")
+
 // PublicJWK is key's public half, its coordinates padded to the curve's 32
 // bytes as RFC 7518 requires.
 func PublicJWK(key *ecdsa.PublicKey) (JWK, error) {
 	if key == nil || key.Curve != elliptic.P256() {
-		return JWK{}, ErrNotP256
+		return JWK{}, ErrNotP256Public
 	}
 	raw, err := key.Bytes()
 	// AN UNCOMPRESSED POINT: 0x04, then X and Y at 32 bytes each.
 	if err != nil || len(raw) != 65 || raw[0] != 4 {
-		return JWK{}, ErrNotP256
+		return JWK{}, ErrNotP256Public
 	}
 	return JWK{Crv: "P-256", Kty: "EC", X: b64(raw[1:33]), Y: b64(raw[33:])}, nil
 }
 
 // Thumbprint is the key's RFC 7638 thumbprint, base64url over SHA-256: the key
 // id a token signed with it names and a key set lists it under.
-func (k JWK) Thumbprint() string {
-	canonical, _ := json.Marshal(k) // four strings: nothing to fail on
+func (k JWK) Thumbprint() (string, error) {
+	canonical, err := json.Marshal(k)
+	if err != nil {
+		return "", fmt.Errorf("es256: encode the key for its thumbprint: %w", err)
+	}
 	sum := sha256.Sum256(canonical)
-	return b64(sum[:])
+	return b64(sum[:]), nil
 }
 
 // keySetMember is one key of a [KeySet]: its public half, then how it is used
@@ -188,7 +193,11 @@ func KeySet(keys ...*ecdsa.PublicKey) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		members = append(members, keySetMember{JWK: jwk, Alg: "ES256", Use: "sig", Kid: jwk.Thumbprint()})
+		kid, err := jwk.Thumbprint()
+		if err != nil {
+			return nil, err
+		}
+		members = append(members, keySetMember{JWK: jwk, Alg: "ES256", Use: "sig", Kid: kid})
 	}
 	return json.Marshal(struct {
 		Keys []keySetMember `json:"keys"`
