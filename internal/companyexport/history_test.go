@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -93,7 +94,14 @@ func TestChatANewerBuildWroteIsCountedInTheManifest(t *testing.T) {
 	}
 }
 
-type fakeWork struct{ items map[string]worklet.TaskDetail }
+// fakeWork answers every read a page at a time, smaller than the item's own
+// rows, so a section reading only the first page misses some.
+type fakeWork struct {
+	items    map[string]worklet.TaskDetail
+	comments map[string][]worklet.Comment        // in written order
+	history  map[string][]worklet.ActivityRecord // newest first
+	flow     map[string][]worklet.FlowEntry      // newest first
+}
 
 func (f fakeWork) EveryTaskID(_ context.Context, after string, _ statelog.Freshness) ([]string, string, error) {
 	for _, id := range []string{"t-1", "t-2"} {
@@ -104,24 +112,83 @@ func (f fakeWork) EveryTaskID(_ context.Context, after string, _ statelog.Freshn
 	return nil, "", nil
 }
 
+// Task answers a thread page of two, newest page first, each in written
+// order, as the tracker does; its cursor is how many it has answered.
 func (f fakeWork) Task(_ context.Context, id string, want worklet.DetailWants, _ statelog.Freshness) (worklet.TaskDetail, error) {
 	d := f.items[id]
 	if !want.Comments {
-		d.Comments = nil
+		return d, nil
+	}
+	thread := f.comments[id]
+	read, _ := strconv.Atoi(want.CommentCursor)
+	end := len(thread) - read
+	d.Comments = thread[max(end-2, 0):end]
+	if end-2 > 0 {
+		d.CommentsCursor = strconv.Itoa(read + 2)
 	}
 	return d, nil
 }
 
-// EVERY WORK ITEM IS EXPORTED WITH ITS COMMENTS, under its project.
-func TestEveryWorkItemIsExportedWithItsComments(t *testing.T) {
+func (f fakeWork) Activity(_ context.Context, q worklet.ActivityQuery, _ time.Time) (worklet.ActivityAnswer, error) {
+	at, rows := page(q.Cursor, f.history[q.Task])
+	return worklet.ActivityAnswer{Records: rows, NextCursor: at}, nil
+}
+
+func (f fakeWork) FlowHistory(_ context.Context, id, cursor string, _ statelog.Freshness) ([]worklet.FlowEntry, string, error) {
+	at, rows := page(cursor, f.flow[id])
+	return rows, at, nil
+}
+
+// page is one row of all after the cursor, an index, and the next one.
+func page[T any](cursor string, all []T) (string, []T) {
+	i, _ := strconv.Atoi(cursor)
+	if i >= len(all) {
+		return "", nil
+	}
+	if i+1 == len(all) {
+		return "", all[i:]
+	}
+	return strconv.Itoa(i + 1), all[i : i+1]
+}
+
+// EVERY WORK ITEM IS EXPORTED WITH ALL OF ITS COMMENTS, HISTORY AND FLOW,
+// page after page, each newest first, under its project; an item whose key
+// another claimed first under its id.
+//
+// Mutations, each red: read one page of any of the three and its file is
+// short; drop the thread page's reversal and the comments are out of order.
+func TestEveryWorkItemIsExportedWithAllItsComments(t *testing.T) {
 	t.Parallel()
-	got := entries(t, WorkSection(fakeWork{items: map[string]worklet.TaskDetail{
-		"t-1": {Task: worklet.Task{Key: "ENG-1", Project: "ENG", Title: "Ship"},
-			Comments: []worklet.Comment{{Body: "On it."}}},
-		"t-2": {Task: worklet.Task{Key: "OPS-1", Project: "OPS", Title: "Plan"}},
-	}}))
-	if len(got) != 2 || !strings.Contains(got["ENG/ENG-1.json"], "On it.") || got["OPS/OPS-1.json"] == "" {
-		t.Errorf("the work exported is %v", got)
+	comments := []worklet.Comment{{ID: "c-1"}, {ID: "c-2"}, {ID: "c-3"}, {ID: "c-4"}, {ID: "c-5"}}
+	got := entries(t, WorkSection(fakeWork{
+		items: map[string]worklet.TaskDetail{
+			"t-1": {Task: worklet.Task{ID: "t-1", Key: "ENG-1", Project: "ENG", Title: "Ship"}},
+			"t-2": {Task: worklet.Task{ID: "t-2", Key: "ENG-1", Project: "ENG", Title: "Plan"}, KeyCollision: true},
+		},
+		comments: map[string][]worklet.Comment{"t-1": comments},
+		history:  map[string][]worklet.ActivityRecord{"t-1": {{ID: "h-3"}, {ID: "h-2"}, {ID: "h-1"}}},
+		flow:     map[string][]worklet.FlowEntry{"t-1": {{FlowRecord: worklet.FlowRecord{ID: "f-2"}}, {FlowRecord: worklet.FlowRecord{ID: "f-1"}}}},
+	}))
+	if len(got) != 8 || !strings.Contains(got["ENG/ENG-1/item.json"], `"Ship"`) ||
+		!strings.Contains(got["ENG/t-2/item.json"], `"Plan"`) || got["ENG/t-2/comments.jsonl"] != "" {
+		t.Fatalf("the work exported is %v", keys(got))
+	}
+	for file, want := range map[string][]string{
+		"comments.jsonl": {"c-5", "c-4", "c-3", "c-2", "c-1"},
+		"history.jsonl":  {"h-3", "h-2", "h-1"},
+		"flow.jsonl":     {"f-2", "f-1"},
+	} {
+		var ids []string
+		for _, line := range strings.Split(strings.TrimSpace(got["ENG/ENG-1/"+file]), "\n") {
+			var row struct{ ID string }
+			if err := json.Unmarshal([]byte(line), &row); err != nil {
+				t.Fatalf("%s: %v", file, err)
+			}
+			ids = append(ids, row.ID)
+		}
+		if !slices.Equal(ids, want) {
+			t.Errorf("ENG-1's %s holds %v, want %v", file, ids, want)
+		}
 	}
 }
 

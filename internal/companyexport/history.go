@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sync/atomic"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
@@ -112,11 +114,7 @@ func (s *chatSection) Entries(ctx context.Context, emit func(Entry) error) error
 					}
 					s.unreadable.Add(int64(messages.Unreadable))
 					seq = messages.Next
-					out := make([]any, len(messages.Messages))
-					for i := range messages.Messages {
-						out[i] = messages.Messages[i]
-					}
-					return out, seq != 0, nil
+					return values(messages.Messages), seq != 0, nil
 				})})
 			if err != nil {
 				return err
@@ -133,12 +131,16 @@ func (s *chatSection) Entries(ctx context.Context, emit func(Entry) error) error
 type Work interface {
 	EveryTaskID(ctx context.Context, after string, fresh statelog.Freshness) ([]string, string, error)
 	Task(ctx context.Context, idOrKey string, want worklet.DetailWants, fresh statelog.Freshness) (worklet.TaskDetail, error)
+	Activity(ctx context.Context, q worklet.ActivityQuery, now time.Time) (worklet.ActivityAnswer, error)
+	FlowHistory(ctx context.Context, id, cursor string, fresh statelog.Freshness) ([]worklet.FlowEntry, string, error)
 }
 
 type workSection struct{ work Work }
 
-// WorkSection is `work/<project>/<key>.json`: every live work item with its
-// comments and its history.
+// WorkSection is `work/<project>/<key>/`: every live work item as `item.json`
+// with its links, and its comments, history and flow records, each newest first,
+// as `comments.jsonl`, `history.jsonl` and `flow.jsonl`, read a page at a time.
+// An item whose key another claimed first is under its id.
 func WorkSection(w Work) Section { return workSection{work: w} }
 
 func (workSection) Name() string { return "work" }
@@ -151,16 +153,7 @@ func (s workSection) Entries(ctx context.Context, emit func(Entry) error) error 
 			return err
 		}
 		for _, id := range ids {
-			detail, err := s.work.Task(ctx, id, worklet.DetailWants{Comments: true, History: true}, read)
-			if err != nil {
-				return err
-			}
-			raw, err := json.MarshalIndent(detail, "", "  ")
-			if err != nil {
-				return fmt.Errorf("encode item %s: %w", id, err)
-			}
-			name := detail.Task.Project + "/" + detail.Task.Key + ".json"
-			if err := emit(text(name, detail.Task.UpdatedAt, raw)); err != nil {
+			if err := s.item(ctx, id, emit); err != nil {
 				return err
 			}
 		}
@@ -169,6 +162,74 @@ func (s workSection) Entries(ctx context.Context, emit func(Entry) error) error 
 		}
 		after = next
 	}
+}
+
+// item emits one work item's files.
+func (s workSection) item(ctx context.Context, id string, emit func(Entry) error) error {
+	detail, err := s.work.Task(ctx, id, worklet.DetailWants{Links: true}, read)
+	if err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(detail, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode item %s: %w", id, err)
+	}
+	name := detail.Task.Key
+	if name == "" || detail.KeyCollision {
+		name = detail.Task.ID
+	}
+	dir, at := detail.Task.Project+"/"+name+"/", detail.Task.UpdatedAt
+	comments, history, flow := "", "", ""
+	for _, e := range []Entry{text(dir+"item.json", at, raw),
+		{Path: dir + "comments.jsonl", Modified: at, Open: lines(func(ctx context.Context) ([]any, bool, error) {
+			page, err := s.work.Task(ctx, id, worklet.DetailWants{Comments: true, CommentCursor: comments,
+				CommentLimit: worklet.MaxCommentPage}, read)
+			if err != nil {
+				return nil, false, err
+			}
+			comments = page.CommentsCursor
+			return newestFirst(page.Comments), comments != "", nil
+		})},
+		{Path: dir + "history.jsonl", Modified: at, Open: lines(func(ctx context.Context) ([]any, bool, error) {
+			page, err := s.work.Activity(ctx, worklet.ActivityQuery{Task: id, Cursor: history,
+				Limit: worklet.MaxActivityRows, Level: read.Level}, time.Now())
+			if err != nil {
+				return nil, false, err
+			}
+			history = page.NextCursor
+			return values(page.Records), history != "", nil
+		})},
+		{Path: dir + "flow.jsonl", Modified: at, Open: lines(func(ctx context.Context) ([]any, bool, error) {
+			page, next, err := s.work.FlowHistory(ctx, id, flow, read)
+			if err != nil {
+				return nil, false, err
+			}
+			flow = next
+			return values(page), flow != "", nil
+		})},
+	} {
+		if err := emit(e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// values is a page as [lines] writes it.
+func values[T any](page []T) []any {
+	out := make([]any, len(page))
+	for i := range page {
+		out[i] = page[i]
+	}
+	return out
+}
+
+// newestFirst is a thread page, which reads in written order, as [lines]
+// writes it after the newer pages before it.
+func newestFirst(page []worklet.Comment) []any {
+	out := values(page)
+	slices.Reverse(out)
+	return out
 }
 
 // History is each seat's turns, as the fleet's event logs answer them.
@@ -216,10 +277,7 @@ func (s *historySection) Entries(ctx context.Context, emit func(Entry) error) er
 				s.gaps = append(s.gaps, LeftOut{What: "part of " + handle + "'s history",
 					Why: "A node holding some of its turns did not answer while the archive was built."})
 			}
-			out := make([]any, len(page.Rows))
-			for i := range page.Rows {
-				out[i] = page.Rows[i]
-			}
+			out := values(page.Rows)
 			if len(page.Rows) == 0 || !page.More {
 				return out, false, nil
 			}
