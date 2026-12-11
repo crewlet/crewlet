@@ -109,6 +109,9 @@ type Revoker struct {
 	mu     sync.Mutex
 	grants []uuid.UUID
 	turns  []uuid.UUID
+	// grew is closed on the next revoke, so a suite waiting in
+	// [Revoker.Await] wakes when one lands. Nil until a suite waits.
+	grew chan struct{}
 }
 
 var _ assistant.Revoker = (*Revoker)(nil)
@@ -118,6 +121,33 @@ func (r *Revoker) Revoke(id uuid.UUID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.grants = append(r.grants, id)
+	if r.grew != nil {
+		close(r.grew)
+		r.grew = nil
+	}
+}
+
+// Await reports whether grant id is revoked within the wait.
+func (r *Revoker) Await(id uuid.UUID, within time.Duration) bool {
+	deadline := time.NewTimer(within)
+	defer deadline.Stop()
+	for {
+		r.mu.Lock()
+		if slices.Contains(r.grants, id) {
+			r.mu.Unlock()
+			return true
+		}
+		if r.grew == nil {
+			r.grew = make(chan struct{})
+		}
+		grew := r.grew
+		r.mu.Unlock()
+		select {
+		case <-grew:
+		case <-deadline.C:
+			return false
+		}
+	}
 }
 
 // RevokeTurn implements [assistant.Revoker].
@@ -309,10 +339,15 @@ func (Metrics) Set(string, float64, metrics.Attrs) {}
 
 // Hold is a company's hold a suite sets and lifts ([assistant.Hold]).
 type Hold struct {
-	mu     sync.Mutex
-	reason string
-	err    error
-	lifted chan struct{}
+	// Now is the clock a lift is stamped by: the rig's, so the service's
+	// grace after it is judged on one clock.
+	Now func() time.Time
+
+	mu       sync.Mutex
+	reason   string
+	err      error
+	lifted   chan struct{}
+	liftedAt time.Time
 }
 
 // Set holds the company for reason; "" lifts the hold, closing what a waiting
@@ -326,6 +361,9 @@ func (h *Hold) Set(reason string) {
 	case reason == "" && h.lifted != nil:
 		close(h.lifted)
 		h.lifted = nil
+		if h.Now != nil {
+			h.liftedAt = h.Now()
+		}
 	}
 	h.reason = reason
 }
@@ -345,6 +383,13 @@ func (h *Hold) Held() (string, bool, error) {
 		return "", false, h.err
 	}
 	return h.reason, h.reason != "", nil
+}
+
+// LiftedAt implements [assistant.Hold].
+func (h *Hold) LiftedAt() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.liftedAt
 }
 
 // Lifted implements [assistant.Hold].

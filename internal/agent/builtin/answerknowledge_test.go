@@ -1004,7 +1004,7 @@ func TestAHeldCompanyRefusesTheAnswerBeforeItIsWritten(t *testing.T) {
 	rig := newAnswerRig()
 	rig.budget.held = "billing"
 	res, _, _ := ask(t, rig.tool(t), "How do we deploy?")
-	if !res.Failed || tools.RefusalOf(res) != tools.RefusalConflict ||
+	if !res.Failed || tools.RefusalOf(res) != tools.RefusalCompanyHeld ||
 		!strings.Contains(res.Output, "(billing)") || !strings.Contains(res.Output, "nothing was spent") {
 		t.Fatalf("answered %+v, want a conflict naming the hold's reason", res)
 	}

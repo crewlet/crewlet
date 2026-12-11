@@ -12,6 +12,8 @@
   - `internal/assistant.TestADecisionOnAHeldCompanyResumesItsTurnWhenTheHoldLifts`
   - `internal/api/assistantapi.TestAQuestionOnAHeldCompanyIsAConflictNamingTheHold`
   - `internal/agent/builtin.TestAHeldCompanyRefusesTheAnswerBeforeItIsWritten`
+  - `internal/api/operator.TestAHeldCompanysRefusalIsCompanyHeld`
+  - `internal/assistant.TestALiftedHoldKeepsAParkedTurnForItsGrace`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -35,7 +37,13 @@ Every node watches the record. While the company is held:
   are refused `409 company_held` before any model call;
 - a decision on an assistant turn parked on an approval is recorded, and its
   resume waits on the deciding node for the lift, within the turn's own expiry
-  (its proposals'), which no node's expiry backstop shortens while held.
+  (its proposals'), which no node's expiry backstop shortens while held nor
+  for `assistant.HoldLiftGrace` after it sees the lift, since the deciding
+  node may hear the lift later.
+
+A tool refused on the hold answers its own class, `company_held`, which the
+act route answers `409 company_held`, so a program tells the hold from a
+conflict.
 
 A turn already running, its executor's completion and its box end normally.
 Lifting the hold releases every inbox and readmits every waiting resume. A

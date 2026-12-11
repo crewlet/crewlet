@@ -5287,6 +5287,7 @@ var ACT_ERRORS = {
 	notes_spent: "The turn has taken as many notes as a turn takes, so sending this again changes nothing. Put the rest on the work item.",
 	not_running: "It is not running any more.",
 	budget_exhausted: "The token budget for this window is spent. Raise it, or wait for the window to reset.",
+	company_held: "This company is on hold, so nothing new was started. It starts again once the hold is lifted.",
 	store_full: "The company’s file store is full, so nothing was saved. Ask an operator to make room; trying again won’t help until then.",
 	unavailable: "This node could not make the change just now. Try again in a moment.",
 	internal_error: "The change failed inside the engine, and trying again will not fix it. Its log has the reason; nothing was refused on purpose."
@@ -5472,6 +5473,7 @@ var WORDED_FOR_A_PERSON = /* @__PURE__ */ new Set([
 	"notes_spent",
 	"not_running",
 	"budget_exhausted",
+	"company_held",
 	"unavailable",
 	"internal_error",
 	"invalid_input"

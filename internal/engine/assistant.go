@@ -161,6 +161,9 @@ func (h assistantHold) Held() (string, bool, error) {
 // Lifted is closed once the company is not held.
 func (h assistantHold) Lifted() <-chan struct{} { return h.e.holdLifted() }
 
+// LiftedAt is when this node last saw the hold lifted.
+func (h assistantHold) LiftedAt() time.Time { return h.e.holdLiftedAt() }
+
 // AssistantBudget is the meter an assistant turn charges its rounds through.
 func AssistantBudget(e *Engine) assistant.Budget { return assistantBudget{e: e} }
 

@@ -49,8 +49,10 @@ type companyHold struct {
 	// answer, nil while the company is not held.
 	known bool
 	hold  *coord.OperatorHold
-	// lifted is closed when the hold is lifted, nil while none is set.
-	lifted chan struct{}
+	// lifted is closed when the hold is lifted, nil while none is set, and
+	// liftedAt when this node last saw it lifted.
+	lifted   chan struct{}
+	liftedAt time.Time
 
 	// parks is every seat inbox this client holds under the hold, by the
 	// seat's id; no alarm ends one, the lift does.
@@ -91,6 +93,13 @@ func (e *Engine) holdLifted() <-chan struct{} {
 		return liftedAlready
 	}
 	return e.hold.lifted
+}
+
+// holdLiftedAt is when this node last saw the hold lifted, zero for never.
+func (e *Engine) holdLiftedAt() time.Time {
+	e.hold.mu.Lock()
+	defer e.hold.mu.Unlock()
+	return e.hold.liftedAt
 }
 
 // holdReason is what a refusal on the hold says.
@@ -154,7 +163,7 @@ func (e *Engine) adoptCompanyHold(ctx context.Context, hold *coord.OperatorHold)
 		e.hold.lifted = make(chan struct{})
 	case hold == nil && e.hold.lifted != nil:
 		close(e.hold.lifted)
-		e.hold.lifted = nil
+		e.hold.lifted, e.hold.liftedAt = nil, e.now()
 	}
 	e.hold.mu.Unlock()
 	if first {

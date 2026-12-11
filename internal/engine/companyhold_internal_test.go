@@ -245,6 +245,10 @@ func TestTheAssistantReadsTheHoldOffThisNodesCopy(t *testing.T) {
 	if _, held, err := hold.Held(); err != nil || held {
 		t.Errorf("after the lift = (%v, %v), want not held", held, err)
 	}
+	if !hold.LiftedAt().Equal(e.now()) {
+		t.Errorf("the lift is stamped %v, want this node's clock when it saw it, %v",
+			hold.LiftedAt(), e.now())
+	}
 }
 
 // LIFTING THE HOLD LEAVES A PERSON'S PAUSE IN FORCE: each holds the inbox under

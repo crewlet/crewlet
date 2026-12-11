@@ -5533,7 +5533,7 @@ code. Its class decides its status:
 | `invalid` | `422` |
 | `not_found` | `404` |
 | `forbidden` | `403` |
-| `stale_version`, `conflict`, `not_ready`, `exists`, `already_answered`, `reassignment_budget`, `inbox_full`, `quota_exceeded`, `notes_full`, `notes_spent`, `not_running`, `budget_exhausted` | `409` |
+| `stale_version`, `conflict`, `not_ready`, `exists`, `already_answered`, `reassignment_budget`, `inbox_full`, `quota_exceeded`, `notes_full`, `notes_spent`, `not_running`, `budget_exhausted`, `company_held` | `409` |
 | `store_full` | `507` — the object store has no room for what the tool would store: nothing was stored or recorded, and **no** `Retry-After`, since the same call is refused the same until an operator makes room |
 | `unavailable` | `503` |
 | `internal_error` | `500` — a fault of the node's own store or code: a fixed sentence, the error itself only in the node's log, and **no** `Retry-After`, since no wait clears it. It is also the answer for a failure that carried no class |

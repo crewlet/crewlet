@@ -334,7 +334,7 @@ func TestARunOnAHeldCompanyIsRefusedNamingTheHold(t *testing.T) {
 	rig := newScheduleRig(t, "")
 	rig.runner.held = true
 	res, _ := rig.run(t, boundTo("jane"), "unit", "quality", "standup")
-	if tools.RefusalOf(res) != tools.RefusalConflict || !strings.Contains(res.Output, "holds it") ||
+	if tools.RefusalOf(res) != tools.RefusalCompanyHeld || !strings.Contains(res.Output, "holds it") ||
 		strings.Contains(res.Output, builtin.ResumeSeatTool) {
 		t.Fatalf("run on a held company = %+v, want a conflict naming the hold and no resume", res)
 	}

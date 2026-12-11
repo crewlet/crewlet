@@ -26,7 +26,18 @@ type Hold interface {
 	// Lifted is closed once the company is not held: at once where it is
 	// not held now.
 	Lifted() <-chan struct{}
+
+	// LiftedAt is when this node last saw the hold lifted, the zero instant
+	// where it never has.
+	LiftedAt() time.Time
 }
+
+// HoldLiftGrace is how long after this node sees the hold lifted a parked
+// turn a decision may be waiting to resume still does not lapse: another node
+// can hear the lift first. A hold watch that lost the store re-watches within
+// coord.ReconcileInterval (15 s), so the deciding node hears the lift at most
+// that much later than any other; twice that covers its resume landing too.
+const HoldLiftGrace = 30 * time.Second
 
 // refuseHeld is the refusal a held company answers a new turn with, nil where
 // it is not held: [Held], or [Unavailable] for a hold not read yet.
@@ -45,17 +56,18 @@ func (s *Service) refuseHeld() error {
 }
 
 // waitsOnHold reports whether a parked turn whose proposals are own may not
-// lapse yet: the company is held (or its hold is not read), and one of them
-// has not reached its own expiry, so a decided resume may still be waiting for
-// the lift.
+// lapse yet: the company is held (or its hold is not read, or was lifted less
+// than [HoldLiftGrace] ago), and one of them has not reached its own expiry,
+// so a decided resume may still be waiting for, or acting on, the lift.
 func (s *Service) waitsOnHold(own []assistantdomain.Proposal) bool {
 	if s.hold == nil {
 		return false
 	}
-	if _, held, err := s.hold.Held(); err == nil && !held {
+	now := s.now()
+	if _, held, err := s.hold.Held(); err == nil && !held &&
+		!now.Before(s.hold.LiftedAt().Add(HoldLiftGrace)) {
 		return false
 	}
-	now := s.now()
 	for _, p := range own {
 		if !proposal.Expired(p.ExpiresAt, now) {
 			return true

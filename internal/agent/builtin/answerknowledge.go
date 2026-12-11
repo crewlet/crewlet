@@ -362,7 +362,7 @@ func (t *answerKnowledge) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			"is on hold", "No answer was written and nothing was spent."), nil
 	}
 	if held {
-		return toPerson(refused(tools.RefusalConflict, fmt.Sprintf("Whatever runs this company "+
+		return toPerson(refused(tools.RefusalCompanyHeld, fmt.Sprintf("Whatever runs this company "+
 			"holds it (%s), so no answer was written and nothing was spent.", reason)),
 			caveat.CompanyHeld()), nil
 	}

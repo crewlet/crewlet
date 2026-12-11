@@ -27,6 +27,7 @@ func onHoldRig(t *testing.T) (*assistanttest.Rig, *evals.Hold, wire.TurnAccepted
 		Rounds: []evals.Round{
 			evals.Call("c1", "create_task", map[string]any{"title": "Rotate keys"}),
 			evals.Say("Created it.")}})
+	hold.Now = f.Clock.Now
 	accepted, err := f.Ask("propose", "File a task to rotate keys", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -103,5 +104,85 @@ func TestADecisionOnAHeldCompanyResumesItsTurnWhenTheHoldLifts(t *testing.T) {
 	done := evals.Last(f.Follow(accepted.TurnID, parkedAt), wire.EventDone)
 	if done == nil || done.Done.State != wire.TurnCompleted {
 		t.Fatalf("after the lift the turn ended %+v, want completed", done)
+	}
+}
+
+// decideHeld hands the parked turn a decision while the company is held, as the
+// deciding request does, its proposal settled; it answers the grant kept.
+func decideHeld(t *testing.T, f *assistanttest.Rig, accepted wire.TurnAccepted) evals.Grant {
+	t.Helper()
+	p := f.Store.Proposals()[0]
+	f.Store.Settle(p.ID, wire.ProposalApplied)
+	grant := f.Grant("approve")
+	ctx := iam.WithPrincipal(context.Background(), f.Person)
+	if _, err := f.Svc.Resume(ctx, approval.Resumption{Owner: f.Person.ID,
+		Conversation: f.Conversation, Turn: accepted.TurnID, Proposal: p.ID, Read: grant,
+		State: wire.ProposalApplied, Card: cardAt(p, wire.ProposalApplied)}); err != nil {
+		t.Fatalf("a decision on a held company = %v, want it kept for the lift", err)
+	}
+	return grant
+}
+
+// A LIFT ANOTHER NODE HEARD FIRST DOES NOT CLOSE THE TURN: for HoldLiftGrace
+// after this node sees the lift, a settled parked turn within its own expiry
+// does not lapse, so the deciding node, hearing the lift later, still finds it
+// to resume; past the grace it lapses as any settled turn does.
+//
+// Mutation: drop the grace from waitsOnHold and the first pass closes it.
+func TestALiftedHoldKeepsAParkedTurnForItsGrace(t *testing.T) {
+	t.Parallel()
+	f, hold, accepted, _ := onHoldRig(t)
+	hold.Set("billing")
+	// THE DECIDING NODE IS ANOTHER: this one only saw the decision settle.
+	f.Store.Settle(f.Store.Proposals()[0].ID, wire.ProposalApplied)
+	hold.Set("")
+	if closed, err := f.Svc.ReapLapsed(t.Context()); err != nil || closed != 0 {
+		t.Fatalf("a pass just after the lift closed %d (%v), want none within the grace", closed, err)
+	}
+	f.Clock.Advance(assistant.HoldLiftGrace)
+	if closed, err := f.Svc.ReapLapsed(t.Context()); err != nil || closed != 1 {
+		t.Fatalf("a pass past the grace closed %d (%v), want the settled turn", closed, err)
+	}
+	if row, _ := f.Store.Turn(t.Context(), f.Person.ID, accepted.TurnID); row.State != wire.TurnExpired {
+		t.Errorf("the turn is %s past the grace, want expired", row.State)
+	}
+}
+
+// A DECISION WHOSE TURN REACHES ITS OWN EXPIRY WHILE HELD IS LET GO: its read
+// grant is revoked, and the turn is never resumed.
+//
+// Mutation: keep the grant when the expiry comes first and this fails.
+func TestAHeldDecisionPastItsTurnsExpiryRevokesItsGrant(t *testing.T) {
+	t.Parallel()
+	f, hold, accepted, _ := onHoldRig(t)
+	hold.Set("billing")
+	f.Clock.Advance(16 * time.Minute) // past the proposal's 15-minute expiry
+	seen := len(f.Model.Seen())
+	grant := decideHeld(t, f, accepted)
+	if !f.Revoker.Await(grant.ID(), time.Minute) {
+		t.Fatal("a decision whose turn's own expiry passed kept its read grant")
+	}
+	if got := len(f.Model.Seen()); got != seen {
+		t.Errorf("the model was asked %d more times for an expired turn", got-seen)
+	}
+}
+
+// A DECISION HELD WHEN THE NODE DRAINS IS LET GO: its read grant is revoked as
+// the service closes, which waits for the wait to end.
+//
+// Mutation: keep the grant when the drain comes first and this fails.
+func TestAHeldDecisionRevokesItsGrantWhenTheNodeDrains(t *testing.T) {
+	t.Parallel()
+	f, hold, accepted, _ := onHoldRig(t)
+	hold.Set("billing")
+	grant := decideHeld(t, f, accepted)
+	if f.Revoker.Revoked(grant.ID()) {
+		t.Fatal("a decision kept for the lift had its grant revoked at once")
+	}
+	if err := f.Svc.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !f.Revoker.Revoked(grant.ID()) {
+		t.Error("a decision waiting for the lift kept its read grant through the drain")
 	}
 }
