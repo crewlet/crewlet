@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -236,19 +237,28 @@ func restoringTurn(t *testing.T, rig *coordRig, m *Manager, logbook *conversatio
 	base executorkeep.TurnRow, sealed *executorkeep.BoxArchiveRow, decided *[]LaunchDecision) {
 
 	t.Helper()
-	req := continuingBase(turnID, frozenReadOf(logbook, base))
-	req.Session.Brief = "in the box your last turn left, then the fresh brief"
-	req.Session.Taken = "your last turn's box went on elsewhere, then the fresh brief"
-	req.Session.Elsewhere = "your last turn's box is on another node, then the fresh brief"
-	req.Session.Restored = "your last turn's home, moved into a new box, then the fresh brief"
-	req.Session.Gone = "your last turn's box is gone, then the fresh brief"
-	req.Session.Sealed = sealed
+	req := restoringRequest(logbook, turnID, base, sealed)
 	if decided != nil {
 		req.Decided = func(d LaunchDecision) { *decided = append(*decided, d) }
 	}
 	if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
 		t.Fatalf("launching %s: %v", turnID, err)
 	}
+}
+
+// restoringRequest is [restoringTurn]'s launch request.
+func restoringRequest(logbook *conversationLog, turnID string, base executorkeep.TurnRow,
+	sealed *executorkeep.BoxArchiveRow) LaunchRequest {
+
+	req := continuingBase(turnID, frozenReadOf(logbook, base))
+	req.Session.Brief = "in the box your last turn left, then the fresh brief"
+	req.Session.Taken = "your last turn's box went on elsewhere, then the fresh brief"
+	req.Session.Elsewhere = "your last turn's box is on another node, then the fresh brief"
+	req.Session.Restored = "your last turn's home, moved into a new box, then the fresh brief"
+	req.Session.Gone = "your last turn's box is gone, then the fresh brief"
+	req.Session.Unrestored = "your last turn's box waited past the node's restores, then the fresh brief"
+	req.Session.Sealed = sealed
+	return req
 }
 
 // A KEPT BOX THE BUDGET EVICTS IS SEALED AND MOVES WITH ITS CONVERSATION: its
@@ -469,6 +479,101 @@ func TestASealedBoxThatCannotBeRestoredIsReleased(t *testing.T) {
 				if got := meter.said(); got[len(got)-1] != tc.counts {
 					t.Errorf("the next turn's box was counted %v, want %s last", got, tc.counts)
 				}
+			})
+		})
+	}
+}
+
+// A SECOND SEAL WAITS FOR THE FIRST: the node seals at most SealsAtOnce boxes
+// at once, whoever starts them, which is the one seal its memory lines count.
+//
+// Mutation: start a seal without holding one of the node's, and this goes red.
+func TestASecondSealWaitsForTheFirst(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, _, _, m, _ := sealingNode(t, 32<<30)
+		keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+		keptFor(t, rig, m, logbook, "u2", logbook.endedTurn(t, "c1", "s-other", "c1's"))
+		provider.hold = true
+		c := rig.coordinator
+		c.roomFor(t.Context(), c.keeperOf(Direct), c.keptBudget())
+		first, firstCtx := c.nextSeal(t.Context())
+		second, secondCtx := c.nextSeal(t.Context())
+		if first == nil || second == nil {
+			t.Fatal("the two evicted boxes were not both queued to seal")
+		}
+		go c.sealKept(t.Context(), firstCtx, first)
+		<-provider.began
+		go c.sealKept(t.Context(), secondCtx, second)
+		synctest.Wait()
+		select {
+		case <-provider.began:
+			t.Fatal("a second seal began while the first held the node's one")
+		default:
+		}
+		first.cancel()
+		<-first.done
+		<-provider.began
+		second.cancel()
+		<-second.done
+	})
+}
+
+// A LAUNCH WAITS FOR ONE OF ITS NODE'S RESTORES, at most RestoreWait: one
+// freed while it waits restores its box; one that stays busy past the wait
+// starts it in a new box, handed the unrestored lead and counted
+// `restore_busy`, and releases the sealed box, which no later turn continues.
+//
+// Mutation: restore past the node's restores, wait without bound, or keep the
+// sealed box, and this goes red.
+func TestALaunchWaitsForOneOfItsNodesRestoresAtMostTheWait(t *testing.T) {
+	t.Parallel()
+	for name, freed := range map[string]bool{"freed while it waits": true, "busy past the wait": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, _, meter, m, sealed := sealingNode(t, 32<<30)
+				kept, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+				evict(t, rig)
+				row, _ := sealed.row("t2")
+				release, err := rig.coordinator.holdRestore(t.Context())
+				if err != nil {
+					t.Fatalf("holding the node's one restore: %v", err)
+				}
+				began := time.Now()
+				launched := make(chan error, 1)
+				go func() {
+					_, err := rig.coordinator.Launch(t.Context(), m, restoringRequest(logbook, "t3", ended, &row))
+					launched <- err
+				}()
+				synctest.Wait()
+				if freed {
+					release()
+				}
+				if err := <-launched; err != nil {
+					t.Fatalf("launching t3: %v", err)
+				}
+				waited := time.Since(began)
+				from := provider.restoredFrom(rig.get("t3").SandboxID)
+				started := rig.runner.Started()
+				brief := started[len(started)-1].Brief
+				counted := meter.said()
+				if freed {
+					if from != "home of "+kept.Box || waited >= RestoreWait || counted[len(counted)-1] != "restored/" {
+						t.Errorf("a launch whose restore freed after %v ran in a box restored from %q, counted %v; "+
+							"want the sealed home", waited, from, counted)
+					}
+					return
+				}
+				if from != "" || waited != RestoreWait || counted[len(counted)-1] != "fresh/restore_busy" ||
+					brief != "your last turn's box waited past the node's restores, then the fresh brief" {
+					t.Errorf("a launch waiting %v on busy restores ran in a box restored from %q, counted %v, "+
+						"handed %q; want a new box after %v, told so", waited, from, counted, brief, RestoreWait)
+				}
+				if got := sealed.releases(); !slices.Equal(got, []string{"t2/restore_busy"}) {
+					t.Errorf("the sealed box was released %v, want once, restore_busy", got)
+				}
+				release()
 			})
 		})
 	}

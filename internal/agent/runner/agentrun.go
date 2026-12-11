@@ -413,9 +413,10 @@ type SessionContinuation struct {
 	// its container made again; Restored for its home restored into a new box,
 	// "" where the log names no sealed box of it ([BaseBasis.Sealed]); Taken
 	// for a new box where another turn took that one first, Gone where its
-	// home is gone, Unsealed where its sealed home could not be read back, and
-	// Elsewhere where another node keeps it ([BaseBasis.KeptOn]).
-	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed string
+	// home is gone, Unsealed where its sealed home could not be read back,
+	// Unrestored where the node's restores stayed busy past the launch's wait,
+	// and Elsewhere where another node keeps it ([BaseBasis.KeptOn]).
+	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Unrestored string
 
 	// Told is what Brief and Replaced told of the round the launch carries
 	// on, which is the same for both: the reads they counted without listing

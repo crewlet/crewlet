@@ -405,8 +405,10 @@ func serviceInstruments() []Instrument {
 				"or free disk), `aged` (past seven days), `failed` (logged as " +
 				"`sandbox_kept_take_failed`), `archive_missing` (its sealed home could " +
 				"not be read back whole), " +
-				"`too_large` (it sealed past 1,280 MiB) or `archive_off` (kept on " +
-				"another node, and the object store is not s3). Mostly " +
+				"`too_large` (it sealed past 1,280 MiB), `archive_off` (kept on " +
+				"another node, and the object store is not s3) or `restore_busy` " +
+				"(sealed, and the node's restores stayed busy past the launch's " +
+				"wait). Mostly " +
 				"`evicted` is a node whose `kept_boxes_max_bytes` is too small " +
 				"for its conversations.",
 		},

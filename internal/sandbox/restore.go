@@ -1307,13 +1307,14 @@ type SessionContinuation struct {
 	// gone; Replaced in every other box.
 	Base bool
 
-	// Taken, Elsewhere, Gone and Unsealed are the run's prompt for a Base
-	// launch in a new box whose last turn's box another turn took first
+	// Taken, Elsewhere, Gone, Unsealed and Unrestored are the run's prompt for
+	// a Base launch in a new box whose last turn's box another turn took first
 	// ([executorkeep.BoxTaken]), another node keeps ([executorkeep.BoxElsewhere]),
-	// whose home is gone ([executorkeep.BoxGone]) or whose sealed home could not
-	// be read back ([executorkeep.BoxArchiveMissing]): Replaced's, saying so. ""
+	// whose home is gone ([executorkeep.BoxGone]), whose sealed home could not
+	// be read back ([executorkeep.BoxArchiveMissing]) or waited past the node's
+	// restores ([executorkeep.BoxRestoreBusy]): Replaced's, saying so. ""
 	// hands Replaced.
-	Taken, Elsewhere, Gone, Unsealed string
+	Taken, Elsewhere, Gone, Unsealed, Unrestored string
 
 	// Recreated is Brief where the box's container was made again over its
 	// home ([executorkeep.BoxRecreated]), saying what went with the old one,
@@ -1471,8 +1472,9 @@ type LaunchDecision struct {
 	// Moved is why a Base launch's run is in a new box where its brief says so:
 	// [executorkeep.BoxTaken], handed [SessionContinuation.Taken],
 	// [executorkeep.BoxElsewhere], handed [SessionContinuation.Elsewhere],
-	// [executorkeep.BoxGone], handed [SessionContinuation.Gone], or
-	// [executorkeep.BoxArchiveMissing], handed [SessionContinuation.Unsealed];
+	// [executorkeep.BoxGone], handed [SessionContinuation.Gone],
+	// [executorkeep.BoxArchiveMissing], handed [SessionContinuation.Unsealed],
+	// or [executorkeep.BoxRestoreBusy], handed [SessionContinuation.Unrestored];
 	// "" for every other brief.
 	Moved executorkeep.BoxLoss
 
@@ -2201,6 +2203,8 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 		brief, moved = want.Gone, executorkeep.BoxGone
 	case req.keptLoss == executorkeep.BoxArchiveMissing && want.Unsealed != "":
 		brief, moved = want.Unsealed, executorkeep.BoxArchiveMissing
+	case req.keptLoss == executorkeep.BoxRestoreBusy && want.Unrestored != "":
+		brief, moved = want.Unrestored, executorkeep.BoxRestoreBusy
 	}
 	carried := &CarriedSession{Archive: archive, Body: body, Replace: replace}
 	return continuedLaunch{brief: brief, fresh: req.Brief, session: base.SessionID, inPlace: inPlace,

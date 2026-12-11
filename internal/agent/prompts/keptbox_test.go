@@ -76,6 +76,13 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 			t.Errorf("the lead of a run whose sealed box is unreadable lacks %q:\n%s", want, unsealed)
 		}
 	}
+	unrestored := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxUnrestored})
+	for _, want := range []string{"sealed to move with this conversation", "it was not restored",
+		"You are in a new box"} {
+		if !strings.Contains(unrestored, want) {
+			t.Errorf("the lead of a run whose node's restores stayed busy lacks %q:\n%s", want, unrestored)
+		}
+	}
 
 	taken := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxTaken})
 	for _, want := range []string{"went on with another conversation's turn", "You are in a new box",

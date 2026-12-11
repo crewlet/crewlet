@@ -614,9 +614,9 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 		return nil
 	case s.Basis.ContinuesBase():
 		return &sandbox.SessionContinuation{Base: true, Brief: s.Brief, Replaced: s.Replaced, Taken: s.Taken,
-			Elsewhere: s.Elsewhere, Gone: s.Gone, Unsealed: s.Unsealed, Recreated: s.Recreated, Restored: s.Restored,
-			Told:     s.Told,
-			Handover: s.Handover, Sealed: s.Basis.Base.Sealed}
+			Elsewhere: s.Elsewhere, Gone: s.Gone, Unsealed: s.Unsealed, Unrestored: s.Unrestored,
+			Recreated: s.Recreated, Restored: s.Restored, Told: s.Told, Handover: s.Handover,
+			Sealed: s.Basis.Base.Sealed}
 	case !s.Basis.Continues():
 		return nil
 	}

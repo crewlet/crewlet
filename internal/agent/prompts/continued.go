@@ -1185,11 +1185,15 @@ const (
 	// NextBoxUnsealed is a new box, the one the last turn left having been
 	// sealed to move with its home unreadable since.
 	NextBoxUnsealed NextBox = "unsealed"
+	// NextBoxUnrestored is a new box, the one the last turn left having been
+	// sealed to move while this node's restores stayed busy past the launch's
+	// wait.
+	NextBoxUnrestored NextBox = "unrestored"
 )
 
 // NextBoxes are every box this build tells.
 var NextBoxes = []NextBox{NextBoxNew, NextBoxKept, NextBoxRecreated, NextBoxRestored, NextBoxTaken,
-	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed}
+	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored}
 
 // Valid reports whether b is one this build tells.
 func (b NextBox) Valid() bool { return slices.Contains(NextBoxes, b) }
@@ -1258,6 +1262,10 @@ func BuildNextTurn(m NextTurn) string {
 		case NextBoxUnsealed:
 			w.WriteString("The box your last " + said.turn + " left was sealed to move with this " +
 				"conversation, but its home could not be read back whole, so it is gone. ")
+		case NextBoxUnrestored:
+			w.WriteString("The box your last " + said.turn + " left was sealed to move with this " +
+				"conversation, but this node was restoring as many boxes as it holds at once for longer " +
+				"than a launch waits, so it was not restored. ")
 		}
 		w.WriteString("You are in a new box")
 		if m.Checkout == "" {

@@ -768,6 +768,12 @@ type CoordinatorOptions struct {
 	// seals none.
 	BoxArchives BoxArchives
 
+	// Restores is how many sealed boxes the node restores at once, read once,
+	// at its first restore: its memory lines' (internal/nodebudget's
+	// Lines.Restores), at most [RestoresAtMost]. Nil, or under one, restores
+	// one at a time.
+	Restores func() int
+
 	// Now is the clock, injectable for tests.
 	Now func() time.Time
 }
@@ -1278,6 +1284,14 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]string{}, map[string]bool{}, make(chan struct{}, 1)
 	c.kept.parked = map[string]int64{}
 	c.kept.archives, c.kept.sealing, c.kept.sealWake = opts.BoxArchives, map[string]*sealJob{}, make(chan struct{}, 1)
+	c.kept.seals = make(chan struct{}, SealsAtOnce)
+	c.kept.restores = sync.OnceValue(func() chan struct{} {
+		n := 1
+		if opts.Restores != nil {
+			n = max(1, opts.Restores())
+		}
+		return make(chan struct{}, n)
+	})
 	if c.kept.store != nil {
 		c.inflight.Go(func() { c.RunKeptWatch(c.life) })
 		if c.kept.archives != nil {

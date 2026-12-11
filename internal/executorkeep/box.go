@@ -70,6 +70,10 @@ const (
 	// BoxArchiveOff is when it is kept on another node and the company's
 	// object store keeps no archive (only s3 does), so it could not move.
 	BoxArchiveOff BoxLoss = "archive_off"
+	// BoxRestoreBusy is when it was sealed to move and every restore the
+	// launching node runs at once stayed busy past the launch's wait
+	// (internal/sandbox's RestoreWait).
+	BoxRestoreBusy BoxLoss = "restore_busy"
 )
 
 // BoxArchiveMaxBytes is the most one sealed box archive may hold: 1,280 MiB,
@@ -81,7 +85,7 @@ const BoxArchiveMaxBytes int64 = 1280 << 20
 
 // BoxLosses are every reason this build names.
 var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
-	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff}
+	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff, BoxRestoreBusy}
 
 // Valid reports whether l is one this build names.
 func (l BoxLoss) Valid() bool { return slices.Contains(BoxLosses, l) }

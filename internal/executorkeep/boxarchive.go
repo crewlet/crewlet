@@ -62,11 +62,15 @@ const (
 	// budget, the retention, an absorption, a retirement, the seat's
 	// removal): a box nobody continues.
 	BoxReleaseSession BoxRelease = "session"
+	// BoxReleaseBusy is a next turn's launch that waited past its wait for one
+	// of its node's restores ([BoxRestoreBusy]) and started in a new box.
+	BoxReleaseBusy BoxRelease = "restore_busy"
 )
 
 // BoxReleases are every reason this build names.
 var BoxReleases = []BoxRelease{BoxReleaseRestored, BoxReleaseAged, BoxReleaseSetupChanged,
-	BoxReleaseMismatch, BoxReleaseMissing, BoxReleaseCorrupt, BoxReleaseOverBudget, BoxReleaseSession}
+	BoxReleaseMismatch, BoxReleaseMissing, BoxReleaseCorrupt, BoxReleaseOverBudget, BoxReleaseSession,
+	BoxReleaseBusy}
 
 // Valid reports whether r is one this build names.
 func (r BoxRelease) Valid() bool { return slices.Contains(BoxReleases, r) }

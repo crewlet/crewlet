@@ -156,6 +156,11 @@ type keptState struct {
 	archives BoxArchives
 	sealing  map[string]*sealJob
 	sealWake chan struct{}
+	// seals and restores hold the node's seals and restores at once to what
+	// its memory lines count (boxslots.go): [SealsAtOnce], and
+	// [CoordinatorOptions.Restores] made once, at the first restore.
+	seals    chan struct{}
+	restores func() chan struct{}
 }
 
 // keeperOf is the cell placement names as one that keeps boxes, nil for none.

@@ -102,13 +102,9 @@ func (c *Coordinator) evictKept(ctx context.Context, keeper boxKeeper, r KeptBox
 	return true
 }
 
-// runSealer seals the node's evicted kept boxes one at a time, longest kept
-// first, until ctx ends, which cancels the one being sealed. ONE AT A TIME: a
-// seal holds a 2-core node's cores for minutes (a real Go box's 3.65 GB home
-// in about 200 s, one run; a synthetic home at the bound in a median 29 s;
-// ADR-0204), and a second at once would only halve each's pace while the
-// node's own runs wait on the same cores. A box waiting its turn has left the
-// budget already, so the queue costs disk, never a kept box's room.
+// runSealer seals the node's evicted kept boxes, longest kept first, until ctx
+// ends, which cancels the one being sealed; each seal holds one of the node's
+// [SealsAtOnce] ([Coordinator.sealBox]).
 func (c *Coordinator) runSealer(ctx context.Context) {
 	for {
 		if job, sealCtx := c.nextSeal(ctx); job != nil {
@@ -219,6 +215,10 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) (executorkeep.B
 	case err != nil:
 		return executorkeep.BoxEvicted, fmt.Errorf("its turn's row could not be read: %w", err)
 	}
+	release, err := c.holdSeal(ctx)
+	if err != nil {
+		return executorkeep.BoxEvicted, err
+	}
 	pr, pw := io.Pipe()
 	made := make(chan SealedHome, 1)
 	go func() {
@@ -229,6 +229,7 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) (executorkeep.B
 	obj, err := c.kept.archives.Put(ctx, r.Handle, r.Turn, pr)
 	_ = pr.CloseWithError(errors.New("the sealed box's upload ended"))
 	home := <-made
+	release()
 	switch {
 	case errors.Is(err, ErrBoxArchiveTooLarge):
 		return executorkeep.BoxTooLarge, err
@@ -299,17 +300,35 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseAged)
 		return keptTake{reason: executorkeep.BoxAged}, true
 	}
+	// ONE OF THE NODE'S RESTORES, waited for before the take, so a launch
+	// that waits past [RestoreWait] has taken nothing: it starts in a new box,
+	// and the sealed box, which no later turn continues, is released.
+	release, held := c.holdRestore(ctx)
+	switch {
+	case errors.Is(held, errRestoresBusy):
+		log.WarnContext(ctx, "sandbox_sealed_restore_busy", "turn_id", req.Turn.TurnID, "sealed_turn", row.Turn,
+			"waited", RestoreWait.String(), "detail", "every restore this node runs at once stayed busy, so "+
+				"the launch starts in a new box")
+		c.releaseSealed(ctx, row, executorkeep.BoxReleaseBusy)
+		return keptTake{reason: executorkeep.BoxRestoreBusy}, true
+	case held != nil:
+		return keptTake{reason: executorkeep.BoxFailed}, true
+	}
 	switch err := c.kept.archives.Take(ctx, row, req.Turn.TurnID); {
 	case errors.Is(err, ErrBoxArchiveTaken):
+		release()
 		return keptTake{reason: executorkeep.BoxTaken}, true
 	case errors.Is(err, ErrNoBoxArchive):
+		release()
 		return keptTake{}, false
 	case err != nil:
+		release()
 		log.WarnContext(ctx, "sandbox_sealed_untaken", "turn_id", req.Turn.TurnID, "error", err.Error())
 		return keptTake{reason: executorkeep.BoxFailed}, true
 	}
 	began := c.now()
 	box, err := c.openRestore(ctx, sealer, req, rest, row)
+	release()
 	var runner Runner
 	if err == nil {
 		runner, err = m.RunnerFor(req.Spec.Harness)

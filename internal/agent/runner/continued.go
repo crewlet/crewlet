@@ -655,10 +655,12 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		}
 		restored.RemovedMore = sealed.LeftOutMore
 		out.Restored = prompts.BuildNextTurn(restored) + "\n\n" + fresh
-		taken, unsealed := next, next
+		taken, unsealed, unrestored := next, next, next
 		taken.Box, unsealed.Box = prompts.NextBoxTaken, prompts.NextBoxUnsealed
+		unrestored.Box = prompts.NextBoxUnrestored
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Unsealed = prompts.BuildNextTurn(unsealed) + "\n\n" + fresh
+		out.Unrestored = prompts.BuildNextTurn(unrestored) + "\n\n" + fresh
 	}
 	if base.KeptOn != "" {
 		// KEPT ON ANOTHER NODE where the launch runs there: which node is
@@ -2089,6 +2091,8 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Gone}
 			case d.Moved == executorkeep.BoxArchiveMissing:
 				handed = prompts.Prompt{Text: b.kept.Unsealed}
+			case d.Moved == executorkeep.BoxRestoreBusy:
+				handed = prompts.Prompt{Text: b.kept.Unrestored}
 			}
 		case d.Continues && d.Kept && b.kept != nil:
 			holds, readHeld, brief, replaced := b.keptHolds, []BridgedCall(nil), b.kept.Brief, b.kept.Replaced
