@@ -135,11 +135,15 @@
 // holds MaxReach behind where it resumes and a step past it, about 290 KiB, in
 // one buffer it reads in place; the keys' stage four blocks' reach and a step,
 // and, waiting on its claims, at most the claims' lag, about 5.3 MiB. That is
-// at most about 23 MiB of text, and about 33 MiB of the edits, values and
+// at most about 23 MiB of text, and about 38 MiB of the edits, values and
 // claims beside it, where a text is markers end to end. So a stream allocates
 // its buffers, about 16 MiB, and past them under a quarter of a byte a byte of
 // a session or a PDF, a few where passwords are dense. Tests hold each. A live
 // stream also holds its text past the settled point, [liveHeldBytes] at most.
+//
+// A STREAM KEPT BETWEEN WRITES PARKS ([Stream.Park]): each stage keeps only
+// what it holds ([Stream.Retained]), and its buffers serve the next write
+// from a bounded free list ([StageBuffers]).
 //
 // A WINDOW DECIDED EARLY IS CHECKED, AND A STREAM THAT FINDS IT READ A CLAIM
 // OTHERWISE REFUSES ([ErrDecidedEarly]). Every token's and AWS secret's claim,

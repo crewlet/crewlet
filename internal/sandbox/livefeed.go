@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // The host's side of the live view (docs/concepts/code-sandbox.md, "Watching
@@ -108,6 +110,9 @@ type LiveFeeds struct {
 	end  context.CancelFunc
 	// swept is closed once the sweep has returned.
 	swept chan struct{}
+	// sets are the stage buffers every reading's reads redact through
+	// ([LiveFeedsOptions.Sets]).
+	sets func() *redact.StageBuffers
 
 	mu    sync.Mutex
 	feeds map[feedKey]*liveFeed
@@ -123,6 +128,15 @@ type LiveFeedsOptions struct {
 	Manager func() *Manager
 	// Now is the clock; nil is the wall clock.
 	Now func() time.Time
+	// Sets are the node's sets of a redaction stream's stage buffers
+	// ([redact.StageBuffers]), resolved per reading because the engine sizes
+	// them with its memory lines, after the readings are built: each read
+	// redacts through one, and one past them waits for a set within its
+	// read's budget, in the order they came. As many as
+	// internal/nodebudget's Lines.LiveAdvances, which the node's budget
+	// counts a set for each of. Nil, or a nil answer, is a node not yet
+	// sized, which has launched no run: its reads are unanswered until it is.
+	Sets func() *redact.StageBuffers
 }
 
 // NewLiveFeeds builds a node's readings and starts their sweep, every read of
@@ -142,6 +156,7 @@ func startLiveFeeds(ctx context.Context, opts LiveFeedsOptions, ticks <-chan tim
 	fs := &LiveFeeds{
 		manager: opts.Manager, now: now, base: base, end: end,
 		swept: make(chan struct{}), feeds: map[feedKey]*liveFeed{},
+		sets: opts.Sets,
 	}
 	go fs.sweep(ticks)
 	return fs
@@ -358,6 +373,14 @@ func (f *liveFeed) readBox(ctx context.Context) (LiveRead, error) {
 	if m == nil {
 		return LiveRead{}, errNoBackend()
 	}
+	var sets *redact.StageBuffers
+	if f.feeds.sets != nil {
+		sets = f.feeds.sets()
+	}
+	if sets == nil {
+		return LiveRead{}, fmt.Errorf("sandbox: the reading of run %s waits for this node to size its "+
+			"memory: %w", f.run.TurnID, ErrTailUnanswered)
+	}
 	run := f.run
 	// ATTACHED, NEVER RECONNECTED: a read changes nothing, and Connect would
 	// wake a box a collection paused just after the read took its running record.
@@ -367,7 +390,7 @@ func (f *liveFeed) readBox(ctx context.Context) (LiveRead, error) {
 	}
 	f.mu.Lock()
 	if f.reading == nil {
-		f.reading = runner.Follow(run.Handle())
+		f.reading = runner.Follow(run.Handle(), sets)
 	}
 	reading := f.reading
 	f.mu.Unlock()

@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -1159,8 +1160,10 @@ type Runner interface {
 	// each read adding what the job has written since, settled and
 	// redacted, without ending, pausing or otherwise touching the job. Safe
 	// on a job in any state: one that has finished says so, and one that
-	// has said nothing yet reads as nothing rather than as an error.
-	Follow(handle RunHandle) LiveReading
+	// has said nothing yet reads as nothing rather than as an error. Each
+	// read redacts through one of sets, the node's stage buffers for its
+	// live readings, waiting while none is free ([LiveFeedsOptions.Advances]).
+	Follow(handle RunHandle, sets *redact.StageBuffers) LiveReading
 
 	// Count begins a LIVE COUNT of the model requests a running job shows
 	// ([Counter]), for the watch that ends a run past its turn cap

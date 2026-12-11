@@ -124,6 +124,10 @@ func (e *pastBound) Unwrap() error { return ErrStageBound }
 // errStreamClosed is what a write after [Stream.Close] answers.
 var errStreamClosed = errors.New("redact: write to a closed stream")
 
+// errStagesInterrupted is what a stream answers once a panic other than
+// [pastBound] went through its stages ([Stream.contained]).
+var errStagesInterrupted = errors.New("redact: a panic interrupted the stream's stages")
+
 // Stream redacts a text written to it in pieces, writing the redacted text to
 // the writer it was made with, in one pass, or refuses it. It holds its
 // stages' windows (a live stream also the text past its settled point,
@@ -164,6 +168,9 @@ type Stream struct {
 	// [NewMatchStream]), nil in any other stream, which never builds what a
 	// piece stream does.
 	pieces MatchWriter
+	// set is the stage buffers it writes through from [Stream.Resume] to
+	// [Stream.Park], nil where its stages own theirs.
+	set *StageSet
 }
 
 // live is what a live stream keeps beside its stages: the text past the
@@ -224,25 +231,30 @@ func (s *Stream) Write(p []byte) (n int, err error) {
 	return s.write(p)
 }
 
-// contained stops the stream at p, what a stage panicked with, where it is a
-// stage's input run past its bound ([pastBound]): the stream answers it from
-// then on, as it does a refusal. Any other panic goes on. It reports whether
-// there was one to stop. Every exported method that drives the stages defers
-// it, so no caller has to recover it.
+// contained stops the stream at p, what a stage panicked with: where it is a
+// stage's input run past its bound ([pastBound]) the stream answers it from
+// then on, as it does a refusal, and reports there was one to stop. Any other
+// panic goes on, the stream answering [errStagesInterrupted]. Either way it
+// drops the stages the panic left mid-write, so nothing after (a deferred
+// [Stream.Park] included) reads their buffers. Every exported method that
+// drives the stages defers it, so no caller has to recover it.
 func (s *Stream) contained(p any) bool {
 	if p == nil {
 		return false
 	}
 	e, ok := p.(*pastBound)
-	if !ok {
-		panic(p)
-	}
 	if s.err == nil {
-		s.err = e
+		s.err = errStagesInterrupted
+		if ok {
+			s.err = e
+		}
 	}
 	s.p, s.head = nil, nil
 	if l := s.live; l != nil {
 		l.raw.text, l.view.text = nil, nil
+	}
+	if !ok {
+		panic(p)
 	}
 	return true
 }
@@ -280,6 +292,9 @@ func (s *Stream) write(p []byte) (int, error) {
 		s.p.keys.observe = s.observe
 		for _, f := range s.p.feeds() {
 			f.poison = s.poison
+		}
+		if s.set != nil {
+			s.p.lend(s.set)
 		}
 		if l := s.live; l != nil {
 			// What Flush wrote of the head is the start of what the
@@ -453,6 +468,7 @@ func (s *Stream) stopOnMiss() {
 // the writer gave, or [ErrDecidedEarly] or [ErrStageBound], whose stream's
 // text the caller must neither keep nor show.
 func (s *Stream) Close() (err error) {
+	defer s.Park() // after contained, so it parks no stages a panic interrupted
 	defer func() {
 		if s.contained(recover()) {
 			err = s.err
