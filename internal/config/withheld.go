@@ -25,10 +25,10 @@ func DelegationTakenUp(next, prior *Company) bool {
 	return !narrowsDelegation(next.DelegatedDecisions, prior.DelegatedDecisions)
 }
 
-// narrowsDelegation reports whether next is was with rules, kinds, delegates
-// or escalation people removed and nothing else changed: each rule of next is
-// one of was's, in was's order, holding a part of its kinds, delegates and
-// escalation people and every other field as it was. Equal narrows nothing.
+// narrowsDelegation reports whether next is was with rules, kinds or
+// escalation people removed and nothing else changed: each rule of next is one
+// of was's, in was's order, holding a part of its kinds and escalation people,
+// its delegates and every other field as they were. Equal narrows nothing.
 func narrowsDelegation(next, was DelegatedDecisions) bool {
 	if !sameStored(withoutRules(next), withoutRules(was)) {
 		return false
@@ -53,15 +53,15 @@ func narrowsDelegation(next, was DelegatedDecisions) bool {
 	return true
 }
 
-// narrowsRule reports whether next is was with kinds, delegates or escalation
-// people removed and every other field as it was.
+// narrowsRule reports whether next is was with kinds or escalation people
+// removed and every other field as it was. ITS DELEGATES AS THEY WERE: a panel
+// left one delegate decides alone where two had to agree, which loosens it.
 func narrowsRule(next, was DelegatedRule) bool {
-	if !partOf(next.Kinds, was.Kinds) || !partOf(next.Delegates, was.Delegates) ||
-		!partOf(next.EscalateTo, was.EscalateTo) {
+	if !partOf(next.Kinds, was.Kinds) || !partOf(next.EscalateTo, was.EscalateTo) {
 		return false
 	}
-	next.Kinds, next.Delegates, next.EscalateTo = nil, nil, nil
-	was.Kinds, was.Delegates, was.EscalateTo = nil, nil, nil
+	next.Kinds, next.EscalateTo = nil, nil
+	was.Kinds, was.EscalateTo = nil, nil
 	return sameStored(next, was)
 }
 

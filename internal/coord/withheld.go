@@ -22,8 +22,8 @@ type Feature string
 const (
 	// FeatureApprovals is delegated decisions: agent seats deciding requests
 	// in a person's place. Withheld, every request goes to people, as with
-	// delegation off, the rules are kept, and a write may only narrow them or
-	// turn them off.
+	// delegation off, the rules are kept, and a write may only remove rules,
+	// kinds or escalation people, or turn delegation off.
 	FeatureApprovals Feature = "approvals"
 	// FeatureTeamBudgets is the seat and per-person token ceilings, beneath
 	// the company's own: a seat's `token_budget` and `assistant.token_budget`.

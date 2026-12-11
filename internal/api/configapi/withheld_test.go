@@ -146,7 +146,9 @@ func TestAWriteNarrowingDelegationSavesWhileApprovalsAreWithheld(t *testing.T) {
 		res := s.do(t, http.MethodPatch, "/config", c.patch, map[string]string{"X-Summary": "Widen delegation"})
 		refusedWithheld(t, c.name, res, res.Body.String(), coord.FeatureApprovals, "delegated_decisions")
 		var answer struct{ Hint string }
-		_ = json.Unmarshal(res.Body.Bytes(), &answer)
+		if err := json.Unmarshal(res.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("%s: decode: %v (%s)", c.name, err, res.Body)
+		}
 		if !strings.Contains(answer.Hint, "off in the same write") {
 			t.Errorf("%s: the hint is %q, want it to say to turn delegation off in the same write", c.name,
 				answer.Hint)

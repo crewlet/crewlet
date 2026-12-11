@@ -41,7 +41,7 @@ version; a write that leaves them out keeps them.
 Every node, in every mode, reads them off the record's watch, the one the
 hold rides (ADR-0205), and refuses on that copy: the config write path (a
 write turning delegated decisions on, or changing them while on by more than
-removing rules, kinds, delegates or escalation people; one adding or changing
+removing rules, kinds or escalation people; one adding or changing
 a seat's or a person's token ceiling), the live delegation rules, which
 delegate nothing, and the two trails' reads (`GET /iam/audit`,
 `GET /artifacts/trail`). A node that has not read the record refuses a use as

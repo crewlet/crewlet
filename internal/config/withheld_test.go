@@ -7,10 +7,10 @@ import (
 	"github.com/crewlet/crewlet/internal/delegated"
 )
 
-// A WRITE NARROWS DELEGATION ONLY BY REMOVING (ADR-0209): rules, kinds, a
-// panel's delegate or escalation people, each rule kept in its place; turning
-// it off takes nothing up, and a reorder, an addition or any other change
-// while on does.
+// A WRITE NARROWS DELEGATION ONLY BY REMOVING (ADR-0209): rules, kinds or
+// escalation people, each rule kept in its place; turning it off takes nothing
+// up, and a reorder, an addition, a panel's delegate removed (one then decides
+// alone where two had to agree) or any other change while on does.
 //
 // Mutation: match rules by position, and removing the first rule reads as a
 // change; skip the order, and a reorder reads as a narrowing.
@@ -34,8 +34,10 @@ func TestOnlyRemovingNarrowsDelegation(t *testing.T) {
 		{"kept as it was", company(true, merge, ssh), false},
 		{"turned off and reshaped", company(false, ssh, merge), false},
 		{"the first rule removed", company(true, ssh), false},
-		{"a kind, a panel's delegate and a person removed", company(true,
-			rule([]delegated.Kind{delegated.KindPRMerge}, []string{"a"}, []string{"ops"}), ssh), false},
+		{"a kind and a person removed", company(true,
+			rule([]delegated.Kind{delegated.KindPRMerge}, []string{"a", "b"}, []string{"ops"}), ssh), false},
+		{"a panel's delegate removed", company(true,
+			rule(merge.Kinds, []string{"a"}, merge.EscalateTo), ssh), true},
 		{"the rules reordered", company(true, ssh, merge), true},
 		{"a person added", company(true, merge,
 			rule([]delegated.Kind{delegated.KindSSHOperate}, []string{"c"}, []string{"ops", "eng"})), true},
