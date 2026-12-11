@@ -5,7 +5,7 @@
 -- less the time its run waited on a person's answer. Every `turn_completed`
 -- states the park it resumed from or closed (`park`), so it states one
 -- stretch of that time: from the park's counted start, or the segment's own
--- start on a turn's first, to the segment's end. node/0074 finds a segment by
+-- start on a turn's first, to the segment's end. node/0076 finds a segment by
 -- its span; these find a working stretch the same way, since a park can begin
 -- days before the record that states it (store.DB.usageBusy).
 --
@@ -23,7 +23,7 @@ ALTER TABLE crewlet_events ADD COLUMN work_ms      INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE crewlet_events ADD COLUMN wait_from_ms INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE crewlet_events ADD COLUMN wait_ms      INTEGER NOT NULL DEFAULT 0;
 
--- PARTIAL over `work_ms > 0`, as node/0074's are over `segment_ms > 0`.
+-- PARTIAL over `work_ms > 0`, as node/0076's are over `segment_ms > 0`.
 CREATE INDEX crewlet_events_work_start_idx
     ON crewlet_events (work_start) WHERE work_ms > 0;
 CREATE INDEX crewlet_events_work_ms_idx

@@ -40,7 +40,7 @@ type RunningPark struct {
 	Until                         time.Time
 }
 
-// segmentSpan is what a completion's segment columns hold (node/0074, 0075):
+// segmentSpan is what a completion's segment columns hold (node/0076, 0077):
 // its start in the store's microseconds and its span, and its working stretch
 // with the wait on a person inside it ([workStretch]); zero for every other row.
 type segmentSpan struct {
@@ -111,11 +111,11 @@ func busyIn(start, spanMS, from, to int64) time.Duration {
 }
 
 // segmentBranches are the predicates on a row `e` that find every segment
-// overlapping w, each a seek of a node/0074 index: one starting in the day's
+// overlapping w, each a seek of a node/0076 index: one starting in the day's
 // length before w or inside it, or one longer than that day which began before.
 func segmentBranches(w UsageWindow) []usageBranch { return spanBranches(w, "segment") }
 
-// workBranches are [segmentBranches] over the working stretches (node/0075).
+// workBranches are [segmentBranches] over the working stretches (node/0077).
 func workBranches(w UsageWindow) []usageBranch { return spanBranches(w, "work") }
 
 // spanBranches are the two seeks of one span's columns, `<col>_start` and

@@ -42,7 +42,7 @@ person inside it). Its working stretch runs from the park's start to the
 segment's end, so a turn's stretches abut and sum to its wall time less its
 waits, each stated once, by the node that ran the segment, and counted on the
 days it falls on exactly as ADR-0202 counts a segment (`internal/store`'s
-usage day, indexed by node/0075).
+usage day, indexed by node/0077).
 
 **A park still running is counted by the node holding its seat**, from the
 waiter's listing of the fleet's runs, which every node already reads each
