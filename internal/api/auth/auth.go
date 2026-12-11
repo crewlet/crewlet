@@ -414,8 +414,8 @@ type Guard struct {
 
 	// fleet is the fleet's time a credential presented here proves itself
 	// on ([fleettime.Clock.Proved]): a Tier A token, the development
-	// principal. The engine's FleetTime(), so its window is judged on the
-	// clock every route judges it on.
+	// principal. The engine's FleetTime() held to [iam.WindowClockErr], as
+	// every route judges the window on.
 	fleet fleettime.Clock
 
 	// bindings is where a Tier A token's seat binding is read and
@@ -478,8 +478,10 @@ func (g *Guard) BindSeats(bindings SeatBindings) *Guard {
 // process discovering them at bind time.
 //
 // fleet is the engine's FleetTime(), which a credential presented here proves
-// itself on; a zero one panics on the first such proof, naming fleettime.New.
+// itself on, held to [iam.WindowClockErr]; a zero one panics on the first such
+// proof, naming fleettime.New.
 func New(b *config.Bootstrap, fleet fleettime.Clock) *Guard {
+	fleet = fleet.WithinAtMost(iam.WindowClockErr)
 	if b == nil {
 		// No Tier A at all: nobody has said who may act, so nothing
 		// authenticates and every guarded route is refused. That is

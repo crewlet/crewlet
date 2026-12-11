@@ -48,12 +48,6 @@ func TestAProofAnotherNodeTookIsNeverFreshPastItsWindow(t *testing.T) {
 	const window = time.Hour
 	const aheadBy, aheadWithin = 7 * time.Minute, 2 * time.Second
 	const behindBy, behindWithin = -10 * time.Minute, 3 * time.Second
-	// node is a node whose clock reads raw off the fleet at fleet instant
-	// at, measured as raw+err within its bound.
-	node := func(at time.Time, raw, err, within time.Duration) fleettime.Clock {
-		return fleettime.New(func() time.Time { return at.Add(raw) },
-			func() (time.Duration, time.Duration, bool) { return raw + err, within, true })
-	}
 	short := 2 * (aheadWithin + behindWithin)
 	for _, errA := range []time.Duration{-aheadWithin, 0, aheadWithin} {
 		for _, errB := range []time.Duration{-behindWithin, 0, behindWithin} {
@@ -71,6 +65,61 @@ func TestAProofAnotherNodeTookIsNeverFreshPastItsWindow(t *testing.T) {
 					errA, errB, short)
 			}
 		}
+	}
+}
+
+// node is a node whose clock reads raw off the fleet at fleet instant at,
+// measured as raw+err within its bound.
+func node(at time.Time, raw, err, within time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at.Add(raw) },
+		func() (time.Duration, time.Duration, bool) { return raw + err, within, true })
+}
+
+// A STEP-UP WINDOW ENDS AT MOST FOUR CAPS EARLY, AND NEVER LATE: the minting
+// node's measure and the judging node's each err by the whole of
+// [iam.WindowClockErr], either way, and the proof is stale once the fleet is
+// at the window's end and fresh while it is four caps short of it.
+func TestAStepUpWindowEndsAtMostFourCapsEarlyAndNeverLate(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	const window, most = 5 * time.Minute, iam.WindowClockErr
+	for _, errA := range []time.Duration{-most, 0, most} {
+		for _, errB := range []time.Duration{-most, 0, most} {
+			p := iam.Principal{ReauthAt: node(t0, 7*time.Minute, errA, most).
+				WithinAtMost(most).Proved().Lapse(window)}
+			if p.Fresh(node(t0.Add(window), -10*time.Minute, errB, most)) {
+				t.Errorf("A erring %s, B erring %s: fresh at the window's end", errA, errB)
+			}
+			if !p.Fresh(node(t0.Add(window-4*most-time.Nanosecond), -10*time.Minute, errB, most)) {
+				t.Errorf("A erring %s, B erring %s: stale four caps short of the window's end",
+					errA, errB)
+			}
+		}
+	}
+}
+
+// A MEASURE WIDER THAN THE CAP NEVER ENDS A STEP-UP WINDOW AT ONCE: a judge
+// whose clock is exact but measured to within half an hour, which the default
+// cap would count, reads a five-minute proof stale the moment it is taken; held
+// to [iam.WindowClockErr], the wide measure counts as none and the judge reads
+// its own clock. At the cap, the measure still counts.
+//
+// Mutation: drop the cap from iam.Principal.Fresh and the wide row is stale.
+func TestAMeasureWiderThanTheCapNeverEndsAStepUpWindowAtOnce(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	const window, most = 5 * time.Minute, iam.WindowClockErr
+	p := iam.Principal{ReauthAt: node(t0, 0, 0, 0).Proved().Lapse(window)}
+	for _, within := range []time.Duration{30 * time.Minute, most + time.Nanosecond} {
+		judge := node(t0.Add(window-time.Nanosecond), 0, 0, within)
+		if !p.Fresh(judge) || !p.Proved(iam.RecencyStepUp, judge) {
+			t.Errorf("a judge measured to within %s read a %s proof stale inside its window",
+				within, window)
+		}
+	}
+	if p.Fresh(node(t0.Add(window-most), 0, 0, most)) {
+		t.Errorf("a judge measured to within the cap did not count its measure: fresh %s short "+
+			"of the window's end, where its latest is the end", most)
 	}
 }
 

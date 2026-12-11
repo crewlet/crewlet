@@ -187,14 +187,17 @@ func (p Principal) Can(g Grant) bool {
 	return g.Valid() && slices.Contains(Expand(p.Grants), g)
 }
 
-// Fresh reports whether this principal's proof of identity still holds on c.
+// Fresh reports whether this principal's proof of identity still holds on c,
+// held to [WindowClockErr] as every identity window's clock is: a wider
+// measure counts as none, so it never ends a step-up window early by more
+// than four caps, where the default cap could end a short one at once.
 //
 // A ZERO ReauthAt IS STALE, not eternal. The two readings are one keystroke
 // apart and only one of them fails safe: an unset deadline is a principal
 // nobody bounded, and reading that as "never expires" turns a field somebody
 // forgot to fill in into a session that outlives the company.
 func (p Principal) Fresh(c fleettime.Clock) bool {
-	return !p.ReauthAt.IsZero() && !p.ReauthAt.Passed(c)
+	return !p.ReauthAt.IsZero() && !p.ReauthAt.Passed(c.WithinAtMost(WindowClockErr))
 }
 
 // Proved reports whether this principal's proof of identity is recent enough

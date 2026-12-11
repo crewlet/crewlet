@@ -383,7 +383,8 @@ its measure errs by more than an hour (a Slack install link: by more than
 3 minutes 45 seconds; a session, an assistant grant, a machine token, a
 password link, an invitation and an artifact's ticket: by more than
 10 seconds, so each is honoured at most 40 seconds late, where a healthy
-measure errs by about a second). Then a deadline is honoured late, or refused
+measure errs by about a second; a step-up proof likewise, so it is refused at
+most 40 seconds early, where an hour a side could end a short window at once). Then a deadline is honoured late, or refused
 early, by the difference between the two raw clocks, and a signing node ahead
 of the fleet stamps a later expiry than it should.
 

@@ -2722,11 +2722,13 @@ func TestAnInvitationIsStampedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
 	for _, tc := range []struct {
 		within, from time.Duration
 	}{{iam.WindowClockErr, iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, ahead}} {
-		r := newRig(t, func(o *iamapi.Options) {
-			o.Fleet = fleettime.New(func() time.Time { return at.Add(ahead) },
-				func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })
-		})
-		got := r.as(administrator(), http.MethodPost, "/iam/invitations",
+		fleet := fleettime.New(func() time.Time { return at.Add(ahead) },
+			func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })
+		r := newRig(t, func(o *iamapi.Options) { o.Fleet = fleet })
+		// The step-up this needs, proved on this node's own capped clock.
+		admin := administrator()
+		admin.ReauthAt = fleet.WithinAtMost(iam.WindowClockErr).Proved().Lapse(time.Hour)
+		got := r.as(admin, http.MethodPost, "/iam/invitations",
 			map[string]any{"email": "sarah@example.com", "seat": "platform-lead",
 				"grants": iam.Apps})
 		if got.status != http.StatusCreated {

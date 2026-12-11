@@ -54,6 +54,9 @@
   - `internal/fleettime.TestTheSoonerOfTwoLapsesPassesFirst`
   - `internal/fleettime.TestAPinnedClockKeepsItsOneReading`
   - `internal/authz.TestAProofAnotherNodeTookIsNeverFreshPastItsWindow`
+  - `internal/authz.TestAStepUpWindowEndsAtMostFourCapsEarlyAndNeverLate`
+  - `internal/authz.TestAMeasureWiderThanTheCapNeverEndsAStepUpWindowAtOnce`
+  - `internal/api/auth.TestATierATokensProofIsStampedOnTheCappedClock`
   - `internal/authz.TestEveryCheckOfARequestIsDecidedOnItsRoutesReading`
   - `internal/authz.TestARouterWithNoClockNeverDecidesOnTheWallClock`
 - **Tag-status:** unreleased
@@ -118,14 +121,18 @@ invitation's, a session's absolute and idle ends, and every end carried from
 them (an assistant grant, a live view's timer, an artifact frame's ticket).
 Each side's bound counts only up to it, so one is honoured at most 40 s late,
 where `objstore.AssumedClockSkew` per side would allow four hours, twice the
-raw clocks' two. A healthy measure errs by about a second across regions
+raw clocks' two. A step-up proof takes the same cap the other way: never
+late, refused at most 40 s early, where an hour a side would end a
+five-minute window as it is taken. A healthy measure errs by about a second across regions
 (two stamp-to-acks and the store clock's drift, ADR-0201); one wider is
 puts taking seconds, or a round trip someone on the path inflated to stretch
 a credential's life, and reads the raw clock instead. The cap is applied
 where each window's clock enters: `iamdomain.NewWriter` and every row
 predicate and SQL bound, `credential`'s expiry check, `session.New`,
-`auth.NewTokens` and `auth.NewDelegations`, `iamapi.New`, `ticket.New` and the
-founder seed.
+`auth.NewTokens` and `auth.NewDelegations`, `iamapi.New`, `ticket.New`, the
+founder seed, `auth.New` (the guard's proofs) and `iam.Principal.Fresh`,
+which caps whatever clock it is handed: a route's pinned reading keeps its
+one instant, held to the cap only where freshness is judged.
 
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the

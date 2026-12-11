@@ -69,7 +69,8 @@ func (c Clock) LapsesPassedBy() time.Time { return c.latest() }
 // once, here, so every later stamp and judgement of the result is made at that
 // one instant, on the edges it gave. For one decision asked several times, as
 // every check of one request is (internal/authz's DecidedAt), where a second
-// reading could find stale what the first admitted.
+// reading could find stale what the first admitted. A cap set on the pin
+// ([Clock.WithinAtMost]) holds that same reading to it.
 func (c Clock) Pinned() Clock {
 	c.mustBeMade()
 	now := c.now().UTC()
