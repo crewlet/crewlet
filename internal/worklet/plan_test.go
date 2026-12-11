@@ -941,6 +941,8 @@ func taskPasses() map[string]plannedRead {
 	return map[string]plannedRead{
 		"every reopen count cleared":     {clearReopensStatement, nil},
 		"every project's active recount": {activeCountsStatement, []any{string(GroupActive), string(GroupActive)}},
+		// AN EXPORT'S WALK of every item, a page at a time on the primary key.
+		"every item's id, a page at a time": {everyTaskIDStatement, []any{"", EveryTaskPage}},
 		// THE ADVISOR'S READ OF HOW LONG WORK STOOD IN EACH FLOW STATE: every
 		// change of the items in progress over the window, in the flow
 		// index's own order.

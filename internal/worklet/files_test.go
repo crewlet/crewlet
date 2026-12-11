@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -617,5 +618,26 @@ func TestEveryFileIsWalkedAcrossProjects(t *testing.T) {
 	}
 	if got := walk(worklet.FileCursor{Project: "OPS", Path: "plan.md"}); len(got) != 0 {
 		t.Errorf("after the last file = %v", got)
+	}
+}
+
+// EVERY LIVE ITEM IS WALKED IN ID ORDER, an item in the trash left out, and
+// a walk resumed from an id takes up after it.
+func TestEveryLiveTaskIsWalked(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	a, b, gone := r.createTask("Alpha"), r.createTask("Beta"), r.createTask("Gone")
+	if _, err := r.writer.RemoveTask(t.Context(), "op-rm-gone", gone.ID, "ENG", false, nil); err != nil {
+		t.Fatalf("RemoveTask: %v", err)
+	}
+	r.drain()
+	ids, _, err := r.reader.EveryTaskID(t.Context(), "", stale)
+	want := []string{a.ID, b.ID}
+	slices.Sort(want)
+	if err != nil || !slices.Equal(ids, want) {
+		t.Fatalf("every live task = %v, %v; want %v", ids, err, want)
+	}
+	if after, _, err := r.reader.EveryTaskID(t.Context(), want[0], stale); err != nil || !slices.Equal(after, want[1:]) {
+		t.Errorf("after %s = %v, %v", want[0], after, err)
 	}
 }
