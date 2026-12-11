@@ -640,4 +640,11 @@ func TestEveryLiveTaskIsWalked(t *testing.T) {
 	if after, _, err := r.reader.EveryTaskID(t.Context(), want[0], stale); err != nil || !slices.Equal(after, want[1:]) {
 		t.Errorf("after %s = %v, %v", want[0], after, err)
 	}
+	// AND THE WALK NAMES ITS LEVEL, refused here rather than by the log, so
+	// the caller is told to resolve one. Mutation: drop the check, and the
+	// log's refusal answers instead.
+	if _, _, err := r.reader.EveryTaskID(t.Context(), "", statelog.Freshness{}); err == nil ||
+		!strings.Contains(err.Error(), "names no level") {
+		t.Errorf("a walk naming no level answered %v", err)
+	}
 }
