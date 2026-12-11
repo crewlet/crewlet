@@ -106,8 +106,8 @@ func TestAPinnedClockKeepsItsOneReading(t *testing.T) {
 		t.Errorf("pinning then reading six times read the clock %d and the measure %d times, want once each",
 			reads, measures)
 	}
-	if !live.earliest().After(earliest) {
-		t.Error("control: the live clock has not moved past the pin")
+	if got, want := live.earliest(), at.Add(2*time.Minute-4*time.Second); !got.Equal(want) {
+		t.Errorf("control: the live clock's second reading's earliest is %s, want %s", got, want)
 	}
 	if got := New(func() time.Time { return at }, nil).Pinned().latest(); !got.Equal(at) {
 		t.Errorf("an unmeasured clock pinned reads %s, want its own %s", got, at)
