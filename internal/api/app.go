@@ -1001,7 +1001,7 @@ func New(opts Options) (*App, error) {
 			Guard: authz.ContextGuard(sources.Chart, opts.FleetTime), Clock: opts.FleetTime, CrossSite: a.csrf,
 			Audit: opts.Audit, Now: now}
 		if controls := opts.Runtime.BrowserControls(); controls != nil {
-			o.Controls, o.Runs, o.Views = controls, sources.Sandbox, opts.Runtime.ExecutorBrowsers()
+			o.Controls, o.Runs, o.Views = controls, sources.Sandbox, opts.Runtime.BrowserViews()
 			o.Company = func() *org.Organization {
 				if sources.Company == nil {
 					return nil

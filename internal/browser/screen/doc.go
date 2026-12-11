@@ -206,7 +206,7 @@
 // ([renewFloor]), an unwatch waiting its turn, never dropped: the holder keeps
 // at most 7,200 of a viewer node's watch and unwatch ids a launch for the two
 // hours it keeps each ([ClockAllowance]), 720 at the renewals' pace, and with
-// the reads' 720 ([readReuse]) 7,920, about 0.8 MB. A renewal reads the run's
+// the reads' 720 at their pace ([readReuse]) 7,920. A renewal reads the run's
 // record, again where the holder answers that it serves no screen for the job,
 // and names the node's people, at most [MaxNodeWatchers] and a count of the
 // rest. A watch names at least one, since one naming nobody would have the
@@ -299,9 +299,11 @@
 // heard.
 //
 // A node's reads of one launch share one ask, and what it heard for
-// [readReuse]. The ask runs apart from every reader, within the fleet's read
-// budget, so a reader that leaves stops waiting and the ask goes on for the
-// others, and a reader whose context has ended starts none: however many
-// people read a launch from one node, and whatever they do, the node asks its
-// holder at most once every ten seconds, 720 ids over [ClockAllowance].
+// [readReuse], or until a gesture there changes its control ([Reader.Forget]).
+// The ask runs apart from every reader, within the fleet's read budget, so a
+// reader that leaves stops waiting and the ask goes on for the others, and a
+// reader whose context has ended starts none: however many people read a
+// launch from one node, and whatever they do, the node asks its holder at most
+// once every ten seconds, 720 ids over [ClockAllowance], and once more a
+// change it stored.
 package screen

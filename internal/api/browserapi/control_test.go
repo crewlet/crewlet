@@ -128,10 +128,40 @@ func (c *controls) RunSeat(run sandbox.PendingRun) builtin.RunSeat {
 }
 
 // views answers each launch's view as a case set it, else a ready browser
-// whose box checked in and plays a hold, free.
+// whose box checked in and plays a hold, free; and keeps each change to a
+// launch's control it was told of, with the control the store then held and
+// how many gesture records had been published.
 type views struct {
-	mu sync.Mutex
-	by map[uuid.UUID]screen.Status
+	store *controls
+	audit *audit
+
+	mu   sync.Mutex
+	by   map[uuid.UUID]screen.Status
+	told []told
+}
+
+// told is a change the views were told of: its launch, the launch's control
+// as the store held it, and the gesture records published, when they were
+// told.
+type told struct {
+	launch    uuid.UUID
+	held      coord.BrowserControl
+	published int
+}
+
+func (v *views) Forget(launch uuid.UUID) {
+	held, _, _ := v.store.Backend.BrowserControl(context.Background(), launch)
+	published := v.audit.published()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.told = append(v.told, told{launch: launch, held: held, published: published})
+}
+
+// toldSince is what the views were told after the first n changes.
+func (v *views) toldSince(n int) []told {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.Clone(v.told[min(n, len(v.told)):])
 }
 
 func (v *views) View(_ context.Context, q screen.ViewQuery) (screen.Status, error) {

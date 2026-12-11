@@ -265,6 +265,15 @@ func (r engineRuntime) ExecutorBrowsers() queries.ExecutorBrowsers {
 	return nil
 }
 
+// BrowserViews is the engine's reader of its seats' browsers as a take reads
+// and tells it, nil where it built none, for IssueReports' reason.
+func (r engineRuntime) BrowserViews() browserapi.Views {
+	if reader := r.engine.BrowserReader(); reader != nil {
+		return reader
+	}
+	return nil
+}
+
 // BrowserWatches is the engine's followers of its seats' browsers, nil where
 // it built none, for IssueReports' reason.
 func (r engineRuntime) BrowserWatches() browserapi.Watches {

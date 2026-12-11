@@ -347,6 +347,12 @@ type NodeRuntime interface {
 	// engine built no reader: read here for ExecutorTails' reason.
 	ExecutorBrowsers() queries.ExecutorBrowsers
 
+	// BrowserViews is that reader as a take reads the holder's view of a
+	// seat's browser, told of each change to its control a gesture on this
+	// node stored, so the node's next read asks the holder afresh: nil where
+	// the engine built no reader. Read here for ExecutorTails' reason.
+	BrowserViews() browserapi.Views
+
 	// BrowserWatches judges and starts a person's stream of a seat's browser
 	// on this node (`GET /executors/{turn_id}/browser/frames`), nil where
 	// the engine built no followers, which mounts no stream: read here for

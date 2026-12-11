@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -24,13 +25,13 @@ import (
 // runtime NewEngineRuntime makes, and api.New registers executor_tail and
 // executor_browser, and mounts the frames and control routes, only where that
 // runtime answers their reader, followers or controls: over a real data
-// node's engine they are the engine's own, a launch no record names is
-// answered not_running, the launch echoed, a watch of it is refused
-// not_running, its control holds no record, and a record naming no seat opens
-// none. Mutations: answer nil from engineRuntime.ExecutorTails,
-// ExecutorBrowsers, BrowserWatches or BrowserControls, or leave the engine's
-// browser reader or followers unbuilt, and a node registers or mounts none of
-// them; the API's own cases read a stand-in runtime and stay green.
+// node's engine they are the engine's own, a take telling the very reader
+// executor_browser asks, a launch no record names is answered not_running, the
+// launch echoed, a watch of it is refused not_running, its control holds no
+// record, and a record naming no seat opens none. Mutations, each red: answer
+// nil from ExecutorTails, ExecutorBrowsers, BrowserViews, BrowserWatches or
+// BrowserControls, another reader from BrowserViews, or leave the engine's
+// reader or followers unbuilt; the API's own cases, on a stand-in, stay green.
 func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
 	t.Parallel()
 	e := nodeEngine(t, "")
@@ -59,6 +60,10 @@ func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
 	if browsers == nil || e.BrowserReader() == nil {
 		t.Fatalf("a data node's runtime answers browser reader %v over the engine's %v: the node registers "+
 			"no executor_browser", browsers, e.BrowserReader())
+	}
+	if views := runtime.BrowserViews(); views == nil || views != browserapi.Views(e.BrowserReader()) {
+		t.Fatalf("a data node's runtime answers a take views %v over the engine's reader %v: a take tells no "+
+			"read executor_browser answers", views, e.BrowserReader())
 	}
 	status, err := browsers.View(t.Context(), screen.ViewQuery{TurnID: "turn-nobody-ran", LaunchID: launch})
 	if err != nil || status.Outcome != screen.OutcomeNotRunning || status.LaunchID != launch {

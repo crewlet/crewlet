@@ -206,6 +206,19 @@ func (launchingBrowsers) View(_ context.Context, q screen.ViewQuery) (screen.Sta
 		Outcome: screen.OutcomeLaunching, Floor: browser.MinChromiumMajor, Watchers: []screen.StatusWatcher{}}, nil
 }
 
+// Forget has no shared read to end: the stand-in asks no holder.
+func (launchingBrowsers) Forget(uuid.UUID) {}
+
+// BrowserViews is the stand-in that finds every launch still starting, and
+// none for an engine that built no reader: what a take decides on the view,
+// and what it tells it, is held by browserapi's own suite.
+func (f *fakeRuntime) BrowserViews() browserapi.Views {
+	if f.readsNone {
+		return nil
+	}
+	return launchingBrowsers{}
+}
+
 // BrowserWatches is a stand-in that starts no stream, so every route walk sees
 // the stream's route, and none for an engine that built no followers.
 func (f *fakeRuntime) BrowserWatches() browserapi.Watches {

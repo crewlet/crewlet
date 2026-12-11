@@ -1,0 +1,556 @@
+package browserapi_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
+	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
+)
+
+// heardControl is the job's control on the node holding its seat as its hub
+// tells it: the control the case's store held at the hub's last read of the
+// job's lease, free before its first. A real hub reads the lease once its
+// watch of the store hears a write, some milliseconds after the store took
+// it; a case has this one read where that hub would have (hear), so what a
+// read on the node asking shows past that is that node's own doing.
+type heardControl struct {
+	store *controls
+
+	mu    sync.Mutex
+	heard control.View
+}
+
+func (*heardControl) Attach(func())                         {}
+func (*heardControl) Poll(int64, int) (control.Poll, error) { return control.Poll{}, nil }
+func (*heardControl) Box(*browser.StateHold)                {}
+func (*heardControl) Checkin(browser.Checkin)               {}
+func (*heardControl) Report(browser.HoldReport)             {}
+func (*heardControl) Close(bool)                            {}
+
+func (c *heardControl) View(bool) *control.View {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	heard := c.heard
+	return &heard
+}
+
+// hear has the hub read the job's lease, as its watch hearing a write does.
+func (c *heardControl) hear(t *testing.T) {
+	t.Helper()
+	stored, _, err := c.store.Backend.BrowserControl(t.Context(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heard := control.View{Phase: control.PhaseFree}
+	if held, live := stored.Held(); live {
+		heard = control.View{Phase: control.PhaseTaking, Epoch: held.Epoch, Owner: held.Owner.Person,
+			Holder: held.Holder.Seat, Since: held.TakenAt}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.heard = heard
+}
+
+// heldAsks is the broker the asking node's reader asks the seat's holder on,
+// counting its asks and holding the reply to the one a case armed until the
+// case lets it go: an ask still out.
+type heldAsks struct {
+	*memory.Queue
+	asks atomic.Int32
+
+	mu      sync.Mutex
+	release chan struct{}
+	inHand  chan struct{}
+}
+
+func (b *heldAsks) AskEach(ctx context.Context, subject string, request []byte, each func([]byte) bool) error {
+	b.asks.Add(1)
+	b.mu.Lock()
+	release, inHand := b.release, b.inHand
+	b.release, b.inHand = nil, nil
+	b.mu.Unlock()
+	return b.Queue.AskEach(ctx, subject, request, func(reply []byte) bool {
+		if release != nil {
+			close(inHand)
+			<-release
+		}
+		return each(reply)
+	})
+}
+
+// holdNext holds the reply to the next ask once it is in hand, which the
+// channel it answers says, until letGo.
+func (b *heldAsks) holdNext(t *testing.T) (inHand <-chan struct{}, letGo func()) {
+	t.Helper()
+	release, in := make(chan struct{}), make(chan struct{})
+	b.mu.Lock()
+	b.release, b.inHand = release, in
+	b.mu.Unlock()
+	letGo = sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
+	return in, letGo
+}
+
+// twoNodes is a person's node, A, taking and letting go of the browser of a
+// run's job on its surface, whose control reads the holder's view through
+// A's real reader, the one executor_browser reads, asking on its broker; and
+// node B holding the job's seat, whose hub tells the control as it last read
+// it from A's store.
+type twoNodes struct {
+	s       *surface
+	reader  *screen.Reader
+	asks    *heldAsks
+	hub     *screen.Hub
+	control *heardControl
+	run     sandbox.PendingRun
+	turn    uuid.UUID
+}
+
+// gestureFleet builds [twoNodes], B's hub having read no lease yet.
+func gestureFleet(t *testing.T) *twoNodes {
+	t.Helper()
+	broker, leases := memory.NewBroker(), coordmemory.New()
+	wires, err := screen.NewWires(recordseal.OneKey("k1", "the control's fleet key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := readyRun()
+	run.TurnID = uuid.NewString()
+	owner := "node-b:" + uuid.NewString()
+	if lease, _, err := leases.TryAcquire(t.Context(), coord.SeatResource(uuid.MustParse(run.AgentID)),
+		coord.AcquireOptions{Owner: owner, TTL: time.Hour}); err != nil || lease == nil {
+		t.Fatalf("hold the seat for node B: %v", err)
+	}
+	asks := &heldAsks{Queue: started(t, broker)}
+	reader, err := screen.NewReader(screen.FleetOptions{Node: "node-a", Broker: asks, Leases: leases,
+		Wires: wires})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSurfaceViewing(t, &watches{}, newRuns(run), reader)
+	s.controls.mu.Lock()
+	s.controls.anchors[run.TurnID] = builtin.RunSeat{Agent: run.AgentID, Handle: run.AgentHandle}
+	s.controls.mu.Unlock()
+	publisher, err := screen.NewPublisher(screen.PublisherOptions{Broker: started(t, broker), Wires: wires})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { publisher.Close(context.WithoutCancel(t.Context())) })
+	heard := &heardControl{store: s.controls, heard: control.View{Phase: control.PhaseFree}}
+	hub, err := screen.NewHub(screen.HubOptions{Launch: launch, Turn: run.TurnID, Seat: run.AgentHandle,
+		Serving: true, Limits: screen.NewLimits(nil), Publisher: publisher, Control: heard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hub.Close(false) })
+	stop, err := screen.ServeViews(t.Context(), screen.ViewServerOptions{Node: "node-b", Owner: owner,
+		Held: signedasktest.Uncounted, Broker: started(t, broker), Wires: wires, Openings: opening{hub},
+		Answers: queue.NewAnswerBudget(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+	return &twoNodes{s: s, reader: reader, asks: asks, hub: hub, control: heard, run: run,
+		turn: uuid.MustParse(run.TurnID)}
+}
+
+// readControl is ana's read of the run's browser on node A, as
+// executor_browser asks A's reader: the control it shows her.
+func readControl(t *testing.T, reader *screen.Reader, run sandbox.PendingRun) *screen.StatusControl {
+	t.Helper()
+	st, err := readOn(t.Context(), reader, run)
+	if err != nil || st.Outcome != screen.OutcomeReady {
+		t.Fatalf("ana's read was answered %s, %v; want ready", st.Outcome, err)
+	}
+	return st.Control
+}
+
+// readOn is ana's read of the run's browser through reader, from any
+// goroutine.
+func readOn(ctx context.Context, reader *screen.Reader, run sandbox.PendingRun) (screen.Status, error) {
+	return reader.View(ctx, screen.ViewQuery{Run: run, Found: true, TurnID: run.TurnID, LaunchID: launch,
+		Viewer: ana.ID})
+}
+
+// pastSharedReads moves the bubble's clock a whole WatchLapse, past any read
+// node A's reads still share (a third of it), and has B's hub hear its relay
+// then, so its view stays its own ready. Called only inside a bubble.
+//
+//fixedwait:bubble
+func pastSharedReads(t *testing.T, hub *screen.Hub) {
+	t.Helper()
+	time.Sleep(screen.WatchLapse)
+	state, _, _ := screenOf(t)
+	if err := hub.State(t.Context(), readOf(state)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// heldBy says whether c shows ana's tenure at epoch, taking.
+func heldBy(c *screen.StatusControl, epoch int64) bool {
+	return c != nil && c.Phase == control.PhaseTaking && c.Epoch == epoch && c.Holder == "ana" && c.You
+}
+
+// A READ AFTER A GESTURE ITS NODE STORED IS ANSWERED BY AN ASK MADE AFTER IT.
+// A node's reads of a job share one ask of its holder for ten seconds, a
+// take's own read among them. Node B's hub reads the store's control before
+// ana's next read, as a working watch has it; ana takes and lets go of the
+// browser on node A and reads it there as executor_browser does: after her
+// take it is hers, a read beside asking nothing more; after her release it is
+// free; and a read begun after a release never waits on an ask out before it.
+//
+// Mutations, each red: tell the reader nothing of a take, or of a release, and
+// the read after it shows the browser as it was; forget only an ask that has
+// ended, and the read after the release waits on the one out; ask afresh for
+// every read, and the read beside asks again.
+func TestAReadAfterAGestureItsNodeStoredIsAnsweredByAnAskAfterIt(t *testing.T) {
+	t.Parallel()
+	t.Run("a take", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := gestureFleet(t)
+			if c := readControl(t, f.reader, f.run); c == nil || c.Phase != control.PhaseFree {
+				t.Fatalf("the read before the take shows %+v, want the browser free", c)
+			}
+			if status, body := f.s.take(t, ana, f.turn, launch, uuid.New()); status != http.StatusAccepted {
+				t.Fatalf("ana's take answered %d %v, want 202", status, body)
+			}
+			f.control.hear(t)
+			for _, which := range []string{"her read after her take", "a read beside it"} {
+				if c := readControl(t, f.reader, f.run); !heldBy(c, 1) {
+					t.Errorf("%s shows %+v, want her tenure at epoch 1, taking", which, c)
+				}
+			}
+			if got := f.asks.asks.Load(); got != 2 {
+				t.Errorf("the reads asked the holder %d times, want twice: before the take and after it", got)
+			}
+		})
+	})
+	t.Run("a release", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := gestureFleet(t)
+			take := takenAndHeard(t, f)
+			if c := readControl(t, f.reader, f.run); !heldBy(c, 1) {
+				t.Fatalf("the read before her release shows %+v, want her tenure at epoch 1", c)
+			}
+			if status := f.s.release(t, ana, f.turn, launch, take, 1); status != http.StatusNoContent {
+				t.Fatalf("ana's release answered %d, want 204", status)
+			}
+			f.control.hear(t)
+			if c := readControl(t, f.reader, f.run); c == nil || c.Phase != control.PhaseFree {
+				t.Errorf("her read after her release shows %+v, want the browser free", c)
+			}
+		})
+	})
+	t.Run("an ask out across a release", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := gestureFleet(t)
+			take := takenAndHeard(t, f)
+			type answer struct {
+				st  screen.Status
+				err error
+			}
+			read := func() chan answer {
+				answered := make(chan answer, 1)
+				go func() {
+					st, err := readOn(t.Context(), f.reader, f.run)
+					answered <- answer{st, err}
+				}()
+				return answered
+			}
+			inHand, letGo := f.asks.holdNext(t)
+			before := read()
+			<-inHand
+			if status := f.s.release(t, ana, f.turn, launch, take, 1); status != http.StatusNoContent {
+				t.Fatalf("ana's release answered %d, want 204", status)
+			}
+			f.control.hear(t)
+			after := read()
+			synctest.Wait()
+			select {
+			case got := <-after:
+				if got.err != nil || got.st.Control == nil || got.st.Control.Phase != control.PhaseFree {
+					t.Errorf("the read begun after her release shows %+v, %v; want the browser free",
+						got.st.Control, got.err)
+				}
+			default:
+				t.Error("the read begun after her release waits on the ask out from before it")
+			}
+			letGo()
+			if got := <-before; got.err != nil || !heldBy(got.st.Control, 1) {
+				t.Errorf("the read that joined the ask before her release shows %+v, %v; want that ask's "+
+					"answer, her tenure at epoch 1", got.st.Control, got.err)
+			}
+		})
+	})
+}
+
+// A READ MADE BEFORE THE HOLDER HEARD OF A GESTURE ANSWERS NO READ AFTER IT.
+// The node holding the seat hears a gesture's write once its watch of the
+// store hears it and its read of the lease lands, milliseconds after the store
+// took it, while the gesture records it; a read on the node asking made in
+// between, another person's or another tab's, is answered the control from
+// before, which the node's reads share. Here such a read is made while each
+// gesture's record is published, B's hub then hears the write, and ana's read
+// after the answer shows the change: her tenure after a take, the browser free
+// after a release or a renewal the verb refuses, which revokes her hold.
+//
+// Mutation, red: tell the views as the store answers, before the gesture's
+// record, and her read after each gesture shows the control from before it.
+func TestAReadMadeBeforeTheHolderHeardOfAGestureAnswersNoReadAfterIt(t *testing.T) {
+	t.Parallel()
+	free := func(c *screen.StatusControl) bool { return c != nil && c.Phase == control.PhaseFree }
+	hers := func(c *screen.StatusControl) bool { return heldBy(c, 1) }
+	// meanwhile has a read on node A made while the next gesture's record is
+	// published, B's hub not yet told of its write, which shows the control as
+	// was does, and the hub hear the write after it.
+	meanwhile := func(t *testing.T, f *twoNodes, was func(*screen.StatusControl) bool) {
+		f.s.audit.whileRecording(func() {
+			if c := readControl(t, f.reader, f.run); !was(c) {
+				t.Errorf("a read made while the gesture was recorded shows %+v; the case wants B's hub not "+
+					"yet told of its write", c)
+			}
+			f.control.hear(t)
+		})
+	}
+	t.Run("a take", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := gestureFleet(t)
+			meanwhile(t, f, free)
+			if status, body := f.s.take(t, ana, f.turn, launch, uuid.New()); status != http.StatusAccepted {
+				t.Fatalf("ana's take answered %d %v, want 202", status, body)
+			}
+			if c := readControl(t, f.reader, f.run); !hers(c) {
+				t.Errorf("her read after her take's 202 shows %+v, want her tenure at epoch 1, taking", c)
+			}
+		})
+	})
+	t.Run("a release", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := gestureFleet(t)
+			take := takenAndHeard(t, f)
+			meanwhile(t, f, hers)
+			if status := f.s.release(t, ana, f.turn, launch, take, 1); status != http.StatusNoContent {
+				t.Fatalf("ana's release answered %d, want 204", status)
+			}
+			if c := readControl(t, f.reader, f.run); !free(c) {
+				t.Errorf("her read after her release's 204 shows %+v, want the browser free", c)
+			}
+		})
+	})
+	t.Run("a renewal that revokes", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := gestureFleet(t)
+			take := takenAndHeard(t, f)
+			f.s.chart.lead("ana", "ops")
+			meanwhile(t, f, hers)
+			if status, body := f.s.renew(t, ana, f.turn, launch, take, 1); status != http.StatusForbidden {
+				t.Fatalf("a renewal the verb refuses answered %d %v, want 403", status, body)
+			}
+			if c := readControl(t, f.reader, f.run); !free(c) {
+				t.Errorf("the read after the renewal's 403 shows %+v, want the browser free", c)
+			}
+		})
+	})
+}
+
+// takenAndHeard has ana take the job's browser, B's hub read her take, and
+// node A's clock pass every read it shared, answering her take. Called only
+// inside a bubble.
+//
+//fixedwait:bubble
+func takenAndHeard(t *testing.T, f *twoNodes) uuid.UUID {
+	t.Helper()
+	take := uuid.New()
+	if status, body := f.s.take(t, ana, f.turn, launch, take); status != http.StatusAccepted {
+		t.Fatalf("ana's take answered %d %v, want 202", status, body)
+	}
+	f.control.hear(t)
+	pastSharedReads(t, f.hub)
+	return take
+}
+
+// EVERY CHANGE A GESTURE STORES IS TOLD TO THE NODE'S VIEWS, AND NOTHING ELSE
+// IS. A gesture that stored a change, a take answered taken or an end answered
+// ended (a release, a revocation, a take let go), tells the views of its
+// launch once and last: the store holding the change, every record it
+// publishes published. A take kept or held, one the view refuses, a renewal, a
+// repeated release and a gesture the store did not answer tell nothing, so a
+// gesture asked again has the node ask the holder no more than its changes do.
+//
+// Mutations, each red: tell the views before the store answers or the record;
+// tell them of a take kept, or of an end the store did not answer ended; tell
+// nothing of a release, a revocation or a take let go, or of a take let go only
+// where the store answered its end.
+func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch := s.run("swe")
+	type change struct {
+		what  string
+		holds func(coord.BrowserControl) bool
+	}
+	taken := func(epoch int64) change {
+		return change{fmt.Sprintf("taken at epoch %d", epoch), func(c coord.BrowserControl) bool {
+			held, live := c.Held()
+			return live && held.Epoch == epoch
+		}}
+	}
+	ended := func(epoch int64, by coord.BrowserControlEnd) change {
+		return change{fmt.Sprintf("epoch %d ended %s", epoch, by), func(c coord.BrowserControl) bool {
+			tenure, ok := c.Of(epoch)
+			return ok && tenure.EndedBy == by
+		}}
+	}
+	seen := 0
+	tells := func(gesture string, want ...change) {
+		t.Helper()
+		got := s.views.toldSince(seen)
+		seen += len(got)
+		if len(got) != len(want) {
+			t.Errorf("%s told the views %d changes, want %d: %+v", gesture, len(got), len(want), got)
+			return
+		}
+		published := s.audit.published()
+		for i, w := range want {
+			if got[i].launch != launch || !w.holds(got[i].held) {
+				t.Errorf("%s told the views of launch %s, the store holding %+v; want %s already stored",
+					gesture, got[i].launch, got[i].held, w.what)
+			}
+			if got[i].published != published {
+				t.Errorf("%s told the views with %d gesture records published, want the %d it left: told "+
+					"last, after its records", gesture, got[i].published, published)
+			}
+		}
+	}
+	status := func(gesture string, got, want int) {
+		t.Helper()
+		if got != want {
+			t.Fatalf("%s answered %d, want %d", gesture, got, want)
+		}
+	}
+	unrecorded := errors.New("the event store is unreachable")
+	refusing := func(err error) {
+		s.audit.mu.Lock()
+		defer s.audit.mu.Unlock()
+		s.audit.refuse = err
+	}
+
+	first := uuid.New()
+	status("a take", statusOf(s.take(t, ana, turn, launch, first)), http.StatusAccepted)
+	tells("a take", taken(1))
+	status("the same take again", statusOf(s.take(t, ana, turn, launch, first)), http.StatusAccepted)
+	tells("the same take again")
+	status("another tab's take", statusOf(s.take(t, ana, turn, launch, uuid.New())), http.StatusConflict)
+	tells("another tab's take")
+	status("a renewal", statusOf(s.renew(t, ana, turn, launch, first, 1)), http.StatusOK)
+	tells("a renewal")
+	status("a release", s.release(t, ana, turn, launch, first, 1), http.StatusNoContent)
+	tells("a release", ended(1, coord.ControlReleased))
+	status("the release again", s.release(t, ana, turn, launch, first, 1), http.StatusNoContent)
+	tells("the release again")
+
+	second := uuid.New()
+	status("a second take", statusOf(s.take(t, ana, turn, launch, second)), http.StatusAccepted)
+	tells("a second take", taken(2))
+	s.chart.lead("ana", "ops")
+	status("a renewal the verb refuses", statusOf(s.renew(t, ana, turn, launch, second, 2)), http.StatusForbidden)
+	s.chart.lead("ana", "swe")
+	tells("a renewal that revoked it", ended(2, coord.ControlRevoked))
+
+	refusing(unrecorded)
+	status("a take whose record is refused", statusOf(s.take(t, ana, turn, launch, uuid.New())),
+		http.StatusServiceUnavailable)
+	tells("a take whose record is refused", ended(3, coord.ControlReleased))
+	stuck := uuid.New()
+	s.controls.failing("end", down)
+	status("a take whose record is refused and whose end the store does not answer",
+		statusOf(s.take(t, ana, turn, launch, stuck)), http.StatusServiceUnavailable)
+	s.controls.failing("end", answered)
+	refusing(nil)
+	tells("a take whose record is refused and whose end the store does not answer", taken(4))
+	status("that take's release", s.release(t, ana, turn, launch, stuck, 4), http.StatusNoContent)
+	tells("that take's release", ended(4, coord.ControlReleased))
+
+	s.controls.failing("take", lost)
+	status("a take whose answer was lost", statusOf(s.take(t, ana, turn, launch, uuid.New())),
+		http.StatusServiceUnavailable)
+	s.controls.failing("take", answered)
+	tells("a take whose answer was lost, read back and let go", ended(5, coord.ControlReleased))
+
+	third := uuid.New()
+	status("a third take", statusOf(s.take(t, ana, turn, launch, third)), http.StatusAccepted)
+	tells("a third take", taken(6))
+	s.controls.failing("end", down)
+	for range 3 {
+		status("a release the store does not answer", s.release(t, ana, turn, launch, third, 6),
+			http.StatusServiceUnavailable)
+	}
+	s.controls.failing("end", answered)
+	tells("a release the store does not answer, asked three times")
+
+	status("the release answered at last", s.release(t, ana, turn, launch, third, 6), http.StatusNoContent)
+	tells("the release answered at last", ended(6, coord.ControlReleased))
+
+	s.controls.failing("take", down)
+	status("a take the store does not answer", statusOf(s.take(t, ana, turn, launch, uuid.New())),
+		http.StatusServiceUnavailable)
+	s.controls.failing("take", answered)
+	tells("a take the store does not answer")
+
+	fourth := uuid.New()
+	status("a fourth take", statusOf(s.take(t, ana, turn, launch, fourth)), http.StatusAccepted)
+	tells("a fourth take", taken(7))
+	refusing(unrecorded)
+	status("the fourth take again, its record refused", statusOf(s.take(t, ana, turn, launch, fourth)),
+		http.StatusServiceUnavailable)
+	refusing(nil)
+	tells("the fourth take again, kept, its record refused and let go", ended(7, coord.ControlReleased))
+
+	fifth := uuid.New()
+	status("a fifth take", statusOf(s.take(t, ana, turn, launch, fifth)), http.StatusAccepted)
+	tells("a fifth take", taken(8))
+	s.chart.lead("ana", "ops")
+	s.controls.failing("end", down)
+	status("a renewal the verb refuses, its end unanswered", statusOf(s.renew(t, ana, turn, launch, fifth, 8)),
+		http.StatusForbidden)
+	s.controls.failing("end", answered)
+	s.chart.lead("ana", "swe")
+	tells("a renewal the verb refuses whose end the store does not answer")
+	status("the fifth take's release", s.release(t, ana, turn, launch, fifth, 8), http.StatusNoContent)
+	tells("the fifth take's release", ended(8, coord.ControlReleased))
+
+	s.views.mu.Lock()
+	s.views.by[launch] = screen.Status{Outcome: screen.OutcomeOwnerSilent}
+	s.views.mu.Unlock()
+	status("a take the holder's view refuses", statusOf(s.take(t, ana, turn, launch, uuid.New())),
+		http.StatusServiceUnavailable)
+	tells("a take the holder's view refuses")
+}
+
+// statusOf is a gesture's status, its body set aside.
+func statusOf(status int, _ map[string]any) int { return status }

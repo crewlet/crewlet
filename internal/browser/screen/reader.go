@@ -112,9 +112,10 @@ func browserOf(b *types.ExecutorBrowser) *Browser {
 // every read of it this node makes: a third of [WatchLapse], half the Browser
 // row's twenty-second poll, so one reader is still answered afresh at every
 // poll, while the node asks a launch's holder at most once each ten seconds,
-// whatever its readers do ([Reader.heard]), and the holder keeps each ask's id
-// for the deadline and [ClockAllowance]: 720 ids, about 72 KB, a launch and
-// viewer node.
+// whatever its readers do ([Reader.heard]), and once more after each change
+// to its control a gesture here stored ([Reader.Forget]); the holder keeps
+// each ask's id for the deadline and [ClockAllowance]: 720 ids, about 72 KB,
+// a launch and viewer node, and one a change.
 const readReuse = WatchLapse / 3
 
 // Reader answers what state a seat's browser is in, for a person reading a
@@ -122,7 +123,8 @@ const readReuse = WatchLapse / 3
 // judged by the one judge ([judge]), and only where the record leaves it to
 // the seat's holder, from the holder asked in read mode, which takes no lease
 // and carries no frame and no word of the page. Reads of one launch share one
-// ask, which no reader's end cuts short, and what it heard for [readReuse].
+// ask, which no reader's end cuts short, and what it heard for [readReuse],
+// or until a gesture here changes the launch's control ([Reader.Forget]).
 // Safe for concurrent use.
 type Reader struct {
 	asker *asker
@@ -184,7 +186,8 @@ func (r *Reader) View(ctx context.Context, q ViewQuery) (Status, error) {
 // by a reader whose context has ended. The ask runs apart from every reader,
 // on ctx's values but never its cancellation, so a reader whose context ends
 // stops waiting and the ask goes on for the others: the node asks a launch's
-// holder at most once each readReuse, whatever its readers do.
+// holder at most once each readReuse, whatever its readers do, and once more
+// after each [Reader.Forget].
 func (r *Reader) heard(ctx context.Context, run sandbox.PendingRun, launch uuid.UUID) (heard, error) {
 	if err := ctx.Err(); err != nil {
 		return heard{}, err
@@ -212,14 +215,28 @@ func (r *Reader) heard(ctx context.Context, run sandbox.PendingRun, launch uuid.
 }
 
 // ask is shared's one ask, which ends within [askBudget] on its own, since
-// nothing cancels ctx: what it heard, or a record naming no seat, answers every
-// read of the launch until readReuse has passed from its end.
+// nothing cancels ctx: what it heard, or a record naming no seat, answers each
+// read that joined it, and every later read of the launch until readReuse has
+// passed from its end, unless [Reader.Forget] ended the shared read first.
 func (r *Reader) ask(ctx context.Context, shared *read, run sandbox.PendingRun, launch uuid.UUID) {
 	h, err := r.asker.ask(ctx, run, launch, ask{mode: modeRead})
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	shared.heard, shared.err, shared.at = h, err, time.Now()
 	close(shared.done)
+}
+
+// Forget ends the node's shared read of launch, heard or still out, as a
+// person's gesture here that stored a change to its control is answered
+// (internal/api/browserapi): a read begun after asks the holder afresh,
+// answered as the holder's hub then tells the control, while a read already
+// waiting on an ask keeps that ask's answer. Each costs the holder at most one
+// ask more than [readReuse] allows. A change stored by another node, or by the
+// holder's own job, reaches this node's reads within readReuse.
+func (r *Reader) Forget(launch uuid.UUID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.reads, launch)
 }
 
 // statusFor is t as viewer is told it, a read's answer or a stream's

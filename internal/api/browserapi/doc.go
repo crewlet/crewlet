@@ -126,6 +126,34 @@
 // store did not answer. What the person did in the browser is the hold's
 // trace and the run's record's (internal/browser/control).
 //
+// # A read after a gesture
+//
+// A node's reads of a launch share one ask of its holder for ten seconds
+// (screen.Reader), a take's own read of the holder's view among them, so a read
+// just after a take or a release would show the browser as it was before. So a
+// gesture that stored a change, a take the store answered taken or an end it
+// answered ended (a release, a renewal's revocation, a take let go), tells the
+// node's views last before it is answered, after every record it publishes
+// (Views.Forget): the node's next read of the launch asks afresh, and an ask
+// out from before answers only the reads that joined it. Told any sooner, a
+// read made meanwhile, another person's or another tab's, could ask before the
+// holder's hub heard of the write and answer the reads after the gesture with
+// the control from before. The hub hears of it once its watch of the store
+// hears the write and its read of the lease lands (internal/browser/control),
+// within milliseconds while both work; a take's 202, a release's 204 and a
+// revocation's refusal come only after the gesture's record, and the person's
+// next read a round trip after its answer, so it shows the change. Where the
+// hub has not read the lease when a read's ask reaches it, its watch begun
+// again, its read failing or slower than the gesture, that read is answered
+// the control from before, shared for ten seconds, the stream showing the
+// change once the hub reads it. Everything else keeps the sharing: a change
+// stored on another node, by the holder itself (`idle`, `job_ended`) or by a
+// gesture whose store answer was lost, and the box's hold, reach a read within
+// ten seconds and a stream at once. A read names no change it must show: the
+// holder answers from memory, never waiting on the store, and a free browser
+// names no epoch to judge one by. A change costs the holder at most one ask
+// more, as it costs the store a write.
+//
 // # The drain
 //
 // api.port's listener ends every stream `draining` as its shutdown begins

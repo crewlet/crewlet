@@ -77,9 +77,13 @@ type Runs interface {
 }
 
 // Views reads a seat's browser's state as its holder tells it
-// (screen.Reader.View), which says whether it can be held.
+// (screen.Reader.View), which says whether it can be held, and is told of each
+// change to a browser's control a gesture here stored, just before the gesture
+// is answered (screen.Reader.Forget), so the node's next read of it asks the
+// holder afresh.
 type Views interface {
 	View(ctx context.Context, q screen.ViewQuery) (screen.Status, error)
+	Forget(launch uuid.UUID)
 }
 
 // controlBody is a take's body, or with the tenure's epoch a renewal's: zero
@@ -172,7 +176,7 @@ func (s *Service) take(w http.ResponseWriter, r *http.Request, p iam.Principal, 
 	g := gesture{turn: turn, launch: launch, agent: agent, handle: handle}
 	switch {
 	case err != nil:
-		s.untaken(ctx, g, owner)
+		s.tell(launch, s.untaken(ctx, g, owner))
 		unavailable(ctx, w, "executor_browser_control_untaken", err, turn.String(), launch)
 		return
 	case outcome == coord.ControlHeld && c.Current != nil:
@@ -188,7 +192,8 @@ func (s *Service) take(w http.ResponseWriter, r *http.Request, p iam.Principal, 
 		// where the store cannot end it either.
 		g.epoch = c.Current.Epoch
 		if err := s.record(ctx, g, types.ControlPhaseTaken, c.Current.TakenAt); err != nil {
-			s.endTenure(ctx, g, owner, coord.ControlReleased)
+			_, ended := s.endTenure(ctx, g, owner, coord.ControlReleased)
+			s.tell(launch, outcome == coord.ControlTaken || ended)
 			unavailable(ctx, w, "executor_browser_control_unrecorded", err, turn.String(), launch)
 			return
 		}
@@ -197,6 +202,7 @@ func (s *Service) take(w http.ResponseWriter, r *http.Request, p iam.Principal, 
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
+	s.tell(launch, outcome == coord.ControlTaken)
 	httpjson.Write(w, http.StatusAccepted, taken{Epoch: c.Current.Epoch, Phase: control.PhaseTaking,
 		TTLMS: coord.BrowserControlTTL.Milliseconds(), RenewEveryMS: coord.BrowserControlRenewEvery.Milliseconds(),
 		ArmLimitMS: browser.ArmLimit.Milliseconds(), IdleLimitMS: browser.IdleLimit.Milliseconds(),
@@ -246,7 +252,9 @@ func (s *Service) renew(w http.ResponseWriter, r *http.Request, turn, launch uui
 	d := s.decide(r, authz.Object{Kind: authz.KindPerson, ID: turn.String(), Owner: handle})
 	if !d.Unknown() && !d.Allowed {
 		g := gesture{turn: turn, launch: launch, agent: c.Seat, handle: handle, epoch: epoch}
-		s.recordEnd(ctx, g, s.endTenure(ctx, g, owner, coord.ControlRevoked), owner)
+		left, ended := s.endTenure(ctx, g, owner, coord.ControlRevoked)
+		s.recordEnd(ctx, g, left, owner)
+		s.tell(launch, ended)
 	}
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, controlPolicy, d)
@@ -286,13 +294,14 @@ func (s *Service) serveRelease(w http.ResponseWriter, r *http.Request) {
 	owner := coord.BrowserControlOwner{Person: p.ID, Credential: p.Via, Take: take}
 	// A CALLER ACTING THROUGH NO SESSION holds no control to end.
 	if owner.Validate() == nil {
-		c, _, err := s.o.Controls.EndBrowserControl(ctx, launch, owner, epoch, coord.ControlReleased)
+		c, ended, err := s.o.Controls.EndBrowserControl(ctx, launch, owner, epoch, coord.ControlReleased)
 		if err != nil {
 			unavailable(ctx, w, "executor_browser_control_unreleased", err, turn.String(), launch)
 			return
 		}
 		s.recordEnd(ctx, gesture{turn: c.Turn, launch: launch, agent: c.Seat, handle: s.handleOf(c), epoch: epoch},
 			c, owner)
+		s.tell(launch, ended)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -358,26 +367,38 @@ func (s *Service) seatOf(ctx context.Context, w http.ResponseWriter, turn uuid.U
 	return seat, handle, true
 }
 
+// tell has the node's next read of launch ask its holder afresh where the
+// gesture changed its control in the store: last before the gesture is
+// answered, after every record it publishes, since a read made before the
+// holder's hub heard of the write is answered the control from before and its
+// answer shared (the package doc's "A read after a gesture").
+func (s *Service) tell(launch uuid.UUID, changed bool) {
+	if changed {
+		s.o.Views.Forget(launch)
+	}
+}
+
 // endTenure ends the gesture's tenure as by, apart from the request, whose end
-// it may be undoing, answering the record as the store left it: read back
-// where the end's answer was lost, since an end that landed is recorded, and
-// none where the store cannot be read either, which is logged; a tenure
-// nobody renews lapses within a TTL on the store's clock.
+// it may be undoing, answering the record as the store left it and whether
+// the store answered it ended: read back where the end's answer was lost,
+// since an end that landed is recorded, and none where the store cannot be
+// read either, which is logged; a tenure nobody renews lapses within a TTL on
+// the store's clock.
 func (s *Service) endTenure(ctx context.Context, g gesture, owner coord.BrowserControlOwner,
-	by coord.BrowserControlEnd) coord.BrowserControl {
+	by coord.BrowserControlEnd) (coord.BrowserControl, bool) {
 
 	ctx = context.WithoutCancel(ctx)
-	c, _, err := s.o.Controls.EndBrowserControl(ctx, g.launch, owner, g.epoch, by)
+	c, ended, err := s.o.Controls.EndBrowserControl(ctx, g.launch, owner, g.epoch, by)
 	if err == nil {
-		return c
+		return c, ended
 	}
 	log.WarnContext(ctx, "executor_browser_control_unended", "launch_id", g.launch.String(),
 		"ended_by", string(by), "error", err.Error())
 	c, _, err = s.o.Controls.BrowserControl(ctx, g.launch)
 	if err != nil {
-		return coord.BrowserControl{}
+		return coord.BrowserControl{}, false
 	}
-	return c
+	return c, false
 }
 
 // untaken lets go of the tenure a take whose answer was lost may have
@@ -385,17 +406,20 @@ func (s *Service) endTenure(ctx context.Context, g gesture, owner coord.BrowserC
 // live tenure of theirs is that take's. It is recorded taken, since the
 // seat's holder may have held the agent off meanwhile, then released, its
 // end recorded where its take was. One the store cannot be read for lapses
-// within a TTL, unless the take asked again keeps it, recording it.
-func (s *Service) untaken(ctx context.Context, g gesture, owner coord.BrowserControlOwner) {
+// within a TTL, unless the take asked again keeps it, recording it. It
+// answers whether the store answered such a tenure ended.
+func (s *Service) untaken(ctx context.Context, g gesture, owner coord.BrowserControlOwner) bool {
 	ctx = context.WithoutCancel(ctx)
 	c, found, err := s.o.Controls.BrowserControl(ctx, g.launch)
+	ended := false
 	if held, live := c.Held(); err == nil && found && live && held.Owner == owner {
 		g.epoch = held.Epoch
 		recorded := s.audit(ctx, g, types.ControlPhaseTaken, held.TakenAt)
-		if c = s.endTenure(ctx, g, owner, coord.ControlReleased); recorded {
+		if c, ended = s.endTenure(ctx, g, owner, coord.ControlReleased); recorded {
 			s.recordEnd(ctx, g, c, owner)
 		}
 	}
+	return ended
 }
 
 // recordEnd records the end of the gesture's tenure of owner's where c holds
