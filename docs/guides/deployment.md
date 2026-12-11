@@ -1167,8 +1167,9 @@ others: one **set of stage buffers** (38 MiB) for the reads of its
 [live readings](../concepts/code-sandbox.md#watching-a-run-live), and the
 **readings' floor** (126 MiB): one reading of a run at its bound and one
 typical ([The boxes' line](#the-boxes-line)). A node whose boxes run on its
-own host and whose memory cannot hold them beside its boxes' floor is
-refused at boot, naming the shortfall. Past those floors
+own host and whose memory cannot hold them beside its boxes' floor, or one
+whose boxes have memory of their own and whose memory cannot hold the engine's
+lines with them, is refused at boot, naming the shortfall. Past those floors
 it keeps more readings, 20 MiB each, and more sets, 38 MiB each, one of each
 in turn, each up to its own count (the readings one for each run it holds, the
 sets its turns and its cores): its boxes' line past its floor; on a Gitlet
@@ -1262,10 +1263,14 @@ cannot hold raises `box_line_short`, naming the largest session the line
 resumes and the memory to add ([Alarms](../reference/alarms.md)).
 
 A node whose memory cannot hold the engine's lines, the readings' floor and
-the first set among them, and one run (or the set line) does not start. Its
-error names its memory and what bound it (the container's or EngineClass's
-limit, `memory.max`, where that is the least, else the machine's own memory,
-MemTotal), what the engine keeps and
+the first set among them, and one run (or the set line) does not start; nor
+does one hosting boxes with no line of its own (`container` boxes with a
+memory of their own) whose memory cannot hold the engine's lines. On eight
+cores or fewer such a node needs 2 569 MiB with `data`, `ingress` and `seats`
+at the default `node.max_concurrent`, and 2 272 MiB running only seats at
+`node.max_concurrent` 8. Its error names its memory and what bound it (the
+container's or EngineClass's limit, `memory.max`, where that is the least,
+else the machine's own memory, MemTotal), what the engine keeps and
 the readings' floor among it, the runs and the harness, the shortfall, and
 what to change, each with the most that fits: more memory, a lower
 `node.max_concurrent`, a lower `node.max_box_runs` where it is set, or fewer

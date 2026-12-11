@@ -122,8 +122,8 @@ func boxShape(runs int, harnesses ...string) nodebudget.Node {
 
 // A NODE ONE BYTE SHORT OF ITS FLOORS IS REFUSED, NAMING WHAT TO CHANGE; ONE
 // AT THEM BOOTS. The floors come from the constants: the engine's lines with
-// the readings' floor among them, and the box line's floor. The refusal names
-// the memory and where it was read, the
+// the readings' floor among them, and the box line's floor (none with no line
+// of its own). The refusal names the memory and where it was read, the
 // readings' floor, the shortfall, and each lever with the most that fits:
 // node.max_concurrent, node.max_box_runs where set, gitlet.max_processes where
 // Gitlet serves. A node hosting no boxes is not refused.
@@ -149,6 +149,8 @@ func TestANodeOneByteShortOfItsFloorsIsRefusedNamingWhatToChange(t *testing.T) {
 		{"node.max_box_runs 3 beside Gitlet", boxShape(3, "opencode"), 2, ErrBoxMemoryShort,
 			[]string{"3 run(s) of opencode", "lower node.max_box_runs from 3 to 2 or fewer",
 				"gitlet.max_processes"}, nil},
+		{"no box line of its own", boxShape(0), 0, ErrRunsFloorShort, nil,
+			[]string{"node.max_box_runs", "gitlet.max_processes", "run(s) of"}},
 	} {
 		boot := &config.Bootstrap{}
 		boot.Node.MaxBoxRuns = tc.node.BoxRuns

@@ -32,6 +32,11 @@ import (
 // the floor of its boxes' harness runs beside them.
 var ErrBoxMemoryShort = errors.New("engine: this node's memory cannot hold its boxes' harness runs")
 
+// ErrRunsFloorShort is a node hosting boxes with no line of its own for their
+// runs whose memory cannot hold the engine's lines with the floors of the
+// runs it hosts among them: the readings' and the first set of stage buffers.
+var ErrRunsFloorShort = errors.New("engine: this node's memory cannot hold the engine's lines for the runs it hosts")
+
 // boxMemory is what the node sized its box line by: its memory and where it
 // read it, the engine's other lines, and the line.
 type boxMemory struct {
@@ -115,12 +120,14 @@ type floors struct {
 }
 
 // fit refuses a node that cannot keep its floors: the engine's lines and its
-// box line's floor beside them. It names its memory and where it read it, the
-// readings' floor among the engine's lines, the shortfall, and each lever with
-// the most of it that fits.
+// box line's floor beside them, or, hosting boxes with no line of its own and
+// serving no Gitlet, the engine's lines alone (a Gitlet node keeps them beside
+// a transfer and its background's floor, or [maintenanceFits] refuses it). It
+// names its memory and where it read it, the readings' floor among the
+// engine's lines, the shortfall, and each lever with the most of it that fits.
 func (f floors) fit(boot *config.Bootstrap) error {
 	short := f.engine + f.boxes - f.memory.Bytes
-	if f.boxes == 0 || short <= 0 {
+	if f.boxes == 0 && (f.readings == 0 || f.gitlet) || short <= 0 {
 		return nil
 	}
 	levers := moreMemory(f.memory)
@@ -139,6 +146,10 @@ func (f floors) fit(boot *config.Bootstrap) error {
 	if f.readings > 0 {
 		engine += fmt.Sprintf(" (%d MiB of them the readings' floor: one reading of a run at its bound and "+
 			"one typical)", f.readings>>20)
+	}
+	if f.boxes == 0 {
+		return fmt.Errorf("%w: it has %d MiB and keeps %s, %d MiB short: %s", ErrRunsFloorShort,
+			f.memory.Bytes>>20, engine, mibUp(short), levers)
 	}
 	return fmt.Errorf("%w: it has %d MiB and keeps %s and %d MiB for %d run(s) of %s at its one-turn peak, "+
 		"%d MiB short: %s", ErrBoxMemoryShort, f.memory.Bytes>>20, engine, f.boxes>>20, runs, f.harness,
