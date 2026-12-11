@@ -2,10 +2,13 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/companyexport"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/version"
 )
 
@@ -23,7 +26,7 @@ func (e *Engine) buildExports(boot *config.Bootstrap) error {
 		Node: e.selfNode(), EngineVersion: version.String(), Sections: e.exportSections,
 		Ready: e.exportsReady}
 	if mail := e.PlatformMail(); mail != nil {
-		o.Mail = mail
+		o.Mail, o.AddressOf = mail, e.personAddress
 	}
 	x, err := companyexport.New(o)
 	if err != nil {
@@ -121,4 +124,23 @@ func (e *Engine) exportsReady(ctx context.Context) (string, error) {
 			"(a rolling upgrade is under way). Ask again once every data node runs this build.", nil
 	}
 	return "", nil
+}
+
+// personAddress opens the address of the person personID, which an export
+// they ask for in the dashboard is mailed to.
+func (e *Engine) personAddress(ctx context.Context, personID string) (string, error) {
+	reader := e.IAM()
+	if reader == nil {
+		return "", fmt.Errorf("engine: this node holds no identity directory; ask a node "+
+			"with the data role: %w", store.ErrNoEstate)
+	}
+	row, err := reader.Person(ctx, personID)
+	if err != nil {
+		return "", err
+	}
+	sealer, err := iamdomain.NewSealer(e.cipher)
+	if err != nil {
+		return "", err
+	}
+	return sealer.Open(personID, iamdomain.FieldEmail, string(row.EmailSealed))
 }

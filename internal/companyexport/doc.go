@@ -3,8 +3,10 @@
 // pages and project files, its work items, the chat rooms every seat may read,
 // each agent's turns and its artifacts, in a zip whose manifest (written last) says
 // what it holds and what it leaves out and why. Whatever runs the engine asks
-// for one through the operate grant; the archive's link is mailed to the
-// person who asked, through the platform mail hook, and opens nothing else.
+// for one through the operate grant, naming the person it is for; an
+// administrator asks in the dashboard ([Exporter.StartFor]). The link is
+// mailed to that person through the platform mail hook, or, with no hook,
+// shown to the administrator who asked alone, and opens nothing else.
 //
 // # Where it lives
 //

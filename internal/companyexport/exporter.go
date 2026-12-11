@@ -98,6 +98,9 @@ type Options struct {
 	// answering nil, where this node cannot read the company's state now and
 	// so builds no archive.
 	Sections func() []Section
+	// AddressOf opens a person's address, where a ready export started by
+	// them is mailed; required with Mail.
+	AddressOf func(ctx context.Context, personID string) (string, error)
 	// Ready says why no export may start yet, "" once one may; nil admits
 	// every start.
 	Ready func(ctx context.Context) (string, error)
@@ -118,6 +121,9 @@ func New(o Options) (*Exporter, error) {
 	if o.Exports == nil || o.Objects == nil || o.Cipher == nil || o.Company == nil || o.ExternalURL == "" {
 		return nil, errors.New("companyexport: an exporter needs its records, store, cipher, company " +
 			"and api.external_url")
+	}
+	if o.Mail != nil && o.AddressOf == nil {
+		return nil, errors.New("companyexport: an exporter that mails needs to open a person's address")
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -169,6 +175,25 @@ func (x *Exporter) Start(ctx context.Context, by, mailTo string) (coord.CompanyE
 		return stored, nil
 	}
 	return coord.CompanyExport{}, ErrRunning
+}
+
+// StartFor asks for an export by the person personID, an administrator in the
+// dashboard: its link is mailed to their own address where a mail hook runs,
+// and otherwise shown to them alone ([Exporter.LinkOf]) once it is ready.
+func (x *Exporter) StartFor(ctx context.Context, personID string) (coord.CompanyExport, error) {
+	mailTo := ""
+	if x.o.Mail != nil {
+		address, err := x.o.AddressOf(ctx, personID)
+		if err != nil {
+			return coord.CompanyExport{}, fmt.Errorf("companyexport: open the address of %s: %w", personID, err)
+		}
+		if address == "" {
+			return coord.CompanyExport{}, fmt.Errorf("%w: your account holds no address to mail the "+
+				"link to; add one, then ask again", ErrNotYet)
+		}
+		mailTo = address
+	}
+	return x.Start(ctx, personID, mailTo)
 }
 
 // record is a new export's record, its secret minted and sealed.

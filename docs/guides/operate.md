@@ -144,6 +144,8 @@ Where the limits do not reach:
 
 An export is one zip archive of the company, for the person who asked to take its data out. Whatever runs the engine starts one with `POST /operate/v1/exports`, naming that person's address; once the archive is built, the engine mails its link through the [platform mail hook](platform-mail.md#templates) (`export_ready`). The link opens the archive and nothing else, and no operate answer carries it.
 
+An administrator asks for one in the dashboard, in **Settings › Export** (`POST /exports`, with a recent proof, as a backup is taken). Its link is mailed to their own address where the node sets `platform_mail`, and otherwise shown on that page to them alone once the archive is ready. Every administrator sees where each export stands; only the one who asked sees its link.
+
 | Path | Holds |
 |---|---|
 | `manifest.json` | Written last: `format` (1), `company`, `created_at`, `engine_version`, each section's `path`, `files` and `bytes`, and `left_out`, what the archive never holds and why. |

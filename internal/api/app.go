@@ -1517,6 +1517,9 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	a.mountFeedDeadLetters(mount)
 	// An administrator's answer to a queued insight record. See insights.go.
 	a.mountInsights(mount)
+	// The company's exports, asked for and followed by an administrator.
+	// See companyexport.go.
+	a.mountExports(mount)
 }
 
 // deploymentPolicy is the verb one deployment route is decided under: a read

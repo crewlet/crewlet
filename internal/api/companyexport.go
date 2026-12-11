@@ -9,10 +9,13 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/companyexport"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/platformmail"
 )
 
@@ -23,6 +26,8 @@ import (
 // companyExports is the company's exports, as the API serves them.
 type companyExports interface {
 	Start(ctx context.Context, by, mailTo string) (coord.CompanyExport, error)
+	StartFor(ctx context.Context, personID string) (coord.CompanyExport, error)
+	LinkOf(e coord.CompanyExport) (string, error)
 	List(ctx context.Context) ([]coord.CompanyExport, error)
 	Find(ctx context.Context, id uuid.UUID) (coord.CompanyExport, error)
 	Admit(ctx context.Context, id uuid.UUID, secret string) (coord.CompanyExport, error)
@@ -149,4 +154,112 @@ func (a *App) serveOperateExport(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, operateExportOf(e, a.now()))
 	}
+}
+
+// The dashboard's half: an administrator asks for an export in Settings and
+// follows it. Mounted beside the deployment's other controls
+// ([App.deploymentRoutes]), so it takes `admin` and a recent proof to start
+// one, as a backup does: an archive of everything the company holds.
+
+// ExportRow is one export as an administrator reads it: where it stands,
+// whether they asked for it, and, where this deployment mails no link, the
+// link itself, to the one who asked once the archive is ready.
+type ExportRow struct {
+	OperateExport
+	Yours bool   `json:"yours"`
+	Link  string `json:"link,omitempty"`
+}
+
+// ExportsAnswer is `GET /exports`: every export kept, oldest first, and
+// whether a ready one's link is mailed to whoever asked.
+type ExportsAnswer struct {
+	Exports []ExportRow `json:"exports"`
+	Mailed  bool        `json:"mailed"`
+}
+
+// mountExports mounts the dashboard's export routes through mount.
+func (a *App) mountExports(mount func(string, authz.Effect, http.HandlerFunc)) {
+	mount("GET /exports", "", a.serveExports)
+	mount("POST /exports", authz.EffectCreates, a.serveStartExportFor)
+}
+
+// asker is the person a request acts as, where it acts as one: an export is
+// a person's, whose link only they are shown or mailed.
+func asker(p iam.Principal) (string, bool) {
+	if p.Kind != iam.KindPerson || p.ID == uuid.Nil {
+		return "", false
+	}
+	return p.ID.String(), true
+}
+
+// exportRowOf is e as person reads it.
+func (a *App) exportRowOf(e coord.CompanyExport, person string) ExportRow {
+	row := ExportRow{OperateExport: operateExportOf(e, a.now()), Yours: e.By == person}
+	if row.Yours && row.State == string(coord.CompanyExportReady) && !a.exports.Mails() {
+		link, err := a.exports.LinkOf(e)
+		if err != nil {
+			log.Warn("company_export_link_unread", "export", e.ID, "error", err.Error())
+		}
+		row.Link = link
+	}
+	return row
+}
+
+// serveExports is `GET /exports`.
+func (a *App) serveExports(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.Caller(w, r)
+	if !ok {
+		return
+	}
+	out := ExportsAnswer{Exports: []ExportRow{}}
+	if a.exports != nil {
+		person, _ := asker(p)
+		all, err := a.exports.List(r.Context())
+		if err != nil {
+			writeQueryError(w, r, "company exports", err)
+			return
+		}
+		for _, e := range all {
+			out.Exports = append(out.Exports, a.exportRowOf(e, person))
+		}
+		out.Mailed = a.exports.Mails()
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
+}
+
+// serveStartExportFor is `POST /exports`: an export asked for by the person
+// signed in, mailed to their own address or shown to them alone.
+func (a *App) serveStartExportFor(w http.ResponseWriter, r *http.Request) {
+	if a.exports == nil {
+		exportsUnavailable(w, "This node makes no exports: set api.external_url, and run it with "+
+			"the object store.")
+		return
+	}
+	p, ok := auth.Caller(w, r)
+	if !ok {
+		return
+	}
+	person, ok := asker(p)
+	if !ok {
+		httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeForbidden, map[string]string{
+			"detail": "An export is asked for by a person, whose link only they receive. Sign in " +
+				"as yourself to ask for one."})
+		return
+	}
+	e, err := a.exports.StartFor(r.Context(), person)
+	switch {
+	case errors.Is(err, companyexport.ErrRunning):
+		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeExportRunning,
+			httpjson.Detail{"export": a.exportRowOf(e, person)})
+		return
+	case errors.Is(err, companyexport.ErrNotYet):
+		exportsUnavailable(w, strings.TrimPrefix(err.Error(), companyexport.ErrNotYet.Error()+": "))
+		return
+	case err != nil:
+		writeQueryError(w, r, "company export", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusAccepted, a.exportRowOf(e, person))
 }

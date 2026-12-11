@@ -104,7 +104,8 @@ func (r *rig) node(node, company string) *Exporter {
 	r.t.Helper()
 	x, err := New(Options{Exports: r.fleet, Objects: r.store, Cipher: r.cipher,
 		Company: func() string { return company }, ExternalURL: "https://acme.example.com", Mail: r.mail,
-		Node: node, EngineVersion: "test", Now: r.clock.now,
+		AddressOf: func(context.Context, string) (string, error) { return "grace@example.com", nil },
+		Node:      node, EngineVersion: "test", Now: r.clock.now,
 		Sections: func() []Section {
 			return []Section{DocumentSection(r.doc, r.clock.now()), AgentsSection(r.doc, r.clock.now())}
 		}})
@@ -368,5 +369,41 @@ func TestAnArchiveIsCutIntoPartsAndReadBackWhole(t *testing.T) {
 	err = putParts(t.Context(), r.store, bytes.NewReader(content), 100, 2, func(objstore.Object) error { return nil })
 	if !errors.Is(err, ErrTooLarge) {
 		t.Errorf("an archive past its parts = %v; want ErrTooLarge", err)
+	}
+}
+
+// AN ADMINISTRATOR'S EXPORT IS MAILED TO THEIR OWN ADDRESS where a mail hook
+// runs, and shown to them alone otherwise: with no hook nothing is mailed and
+// the link is theirs to read.
+func TestAPersonsExportGoesToThemAlone(t *testing.T) {
+	t.Parallel()
+	const person = "0192f4c8-0000-7000-8000-00000000000a"
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	e, err := x.StartFor(t.Context(), person)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.Pass(t.Context())
+	if len(r.mail.sent) != 1 || r.mail.sent[0].To != "grace@example.com" || e.By != person {
+		t.Fatalf("mailed %+v for an export by %s; want the person's own address", r.mail.sent, e.By)
+	}
+
+	quiet := newRig(t)
+	y := quiet.node("node-a", "Acme")
+	y.o.Mail = nil
+	e, err = y.StartFor(t.Context(), person)
+	if err != nil {
+		t.Fatal(err)
+	}
+	y.Pass(t.Context())
+	ready, _ := y.Find(t.Context(), e.ID)
+	link, err := y.LinkOf(ready)
+	if err != nil || len(quiet.mail.sent) != 0 || !strings.HasPrefix(link, "https://acme.example.com"+LinkRoute+e.ID.String()+".") {
+		t.Errorf("with no mail hook: link %q, %v, mailed %+v; want the link and no mail", link, err, quiet.mail.sent)
+	}
+	_, secret, _ := strings.Cut(strings.TrimPrefix(link, "https://acme.example.com"+LinkRoute), ".")
+	if _, err := y.Open(t.Context(), e.ID, secret); err != nil {
+		t.Errorf("the link shown does not open the archive: %v", err)
 	}
 }

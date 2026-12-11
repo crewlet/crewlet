@@ -83,6 +83,7 @@ func newExportWorld(t *testing.T, mails bool) exportWorld {
 		Now: clk.now, Sections: func() []companyexport.Section { return []companyexport.Section{oneSection{}} }}
 	if mails {
 		o.Mail = mail
+		o.AddressOf = func(context.Context, string) (string, error) { return "grace@example.com", nil }
 	}
 	x, err := companyexport.New(o)
 	if err != nil {
