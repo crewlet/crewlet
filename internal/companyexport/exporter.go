@@ -122,9 +122,11 @@ type Exporter struct {
 	// when by its own clock ([Exporter.holds]).
 	seen map[uuid.UUID]sighting
 
-	// partBytes is [PartBytes], held on the value so a test can cut an
-	// archive into several parts without gibibytes of content.
-	partBytes int64
+	// partBytes is [PartBytes] and renewEvery renewEvery, held on the value
+	// so a test can cut an archive into several parts without gibibytes of
+	// content, and renew a claim without waiting half a minute.
+	partBytes  int64
+	renewEvery time.Duration
 }
 
 // sighting is a record's version and when this node first read it.
@@ -142,7 +144,8 @@ func New(o Options) (*Exporter, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Exporter{o: o, wake: make(chan struct{}, 1), seen: map[uuid.UUID]sighting{}, partBytes: PartBytes}, nil
+	return &Exporter{o: o, wake: make(chan struct{}, 1), seen: map[uuid.UUID]sighting{},
+		partBytes: PartBytes, renewEvery: renewEvery}, nil
 }
 
 // Start asks for an export by by ([coord.CompanyExportByOperate] or a

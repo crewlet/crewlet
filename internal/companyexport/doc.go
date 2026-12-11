@@ -30,7 +30,9 @@
 //
 // # A build survives its node or fails visibly
 //
-// A node that builds claims the record for [ClaimHold] and renews the claim.
+// A node that builds claims the record for [ClaimHold] and renews the claim;
+// a write the store refuses (a leader election) is tried again, and only a
+// record another node holds stops the build.
 // A peer judges it lapsed once the record has stood unchanged for the hold by
 // the peer's own clock, so a clock ahead never takes a live build. A node
 // that stops hands the build back, its attempt with it; one that dies loses

@@ -407,6 +407,94 @@ func TestAClaimLapsesOnTheReadersOwnClock(t *testing.T) {
 	}
 }
 
+// flaky is the company's records with the next updates' outcomes scripted: a
+// store that fails, or one whose answer is lost after the write landed.
+type flaky struct {
+	*memory.Fleet
+	mu       sync.Mutex
+	outcomes []string
+	spent    chan struct{}
+}
+
+// script makes the next updates come out as outcomes ("fail", "unanswered"),
+// and answers a channel closed once they all have.
+func (f *flaky) script(outcomes ...string) <-chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.outcomes, f.spent = outcomes, make(chan struct{})
+	return f.spent
+}
+
+func (f *flaky) UpdateCompanyExport(ctx context.Context, e coord.CompanyExport) (coord.CompanyExport, bool, error) {
+	f.mu.Lock()
+	outcome := ""
+	if len(f.outcomes) > 0 {
+		outcome, f.outcomes = f.outcomes[0], f.outcomes[1:]
+		if len(f.outcomes) == 0 {
+			close(f.spent)
+		}
+	}
+	f.mu.Unlock()
+	if outcome == "fail" {
+		return coord.CompanyExport{}, false, errors.New("the coordination store is electing a leader")
+	}
+	stored, won, err := f.Fleet.UpdateCompanyExport(ctx, e)
+	if outcome == "unanswered" {
+		return coord.CompanyExport{}, false, err
+	}
+	return stored, won, err
+}
+
+// gate is a section that reads until the test lets it end, saying when it
+// began.
+type gate struct {
+	began   chan<- struct{}
+	release <-chan struct{}
+}
+
+func (gate) Name() string { return "gate" }
+func (g gate) Entries(ctx context.Context, _ func(Entry) error) error {
+	close(g.began)
+	select {
+	case <-g.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// A BUILD OUTLIVES A STORE THAT FAILS FOR A WHILE: a renewal the store refuses
+// is tried again at the next, and a write whose answer was lost after it
+// landed is read back and carried on, so the build ends ready rather than
+// abandoned.
+//
+// Mutation: take a failed renewal for a lost claim, and the build stops.
+func TestABuildOutlivesAStoreThatFailsForAWhile(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	records := &flaky{Fleet: r.fleet}
+	x := r.node("node-a", "Acme")
+	x.o.Exports, x.renewEvery = records, time.Millisecond
+	began, release := make(chan struct{}), make(chan struct{})
+	x.o.Sections = func() []Section { return []Section{gate{began: began, release: release}} }
+	e := r.start(t, x)
+	passed := make(chan struct{})
+	go func() {
+		defer close(passed)
+		x.Pass(t.Context())
+	}()
+	<-began
+	select { // a build that stopped spends no more of the script
+	case <-records.script("fail", "fail", "unanswered"):
+	case <-passed:
+	}
+	close(release)
+	<-passed
+	if got, _ := x.Find(t.Context(), e.ID); got.State != coord.CompanyExportReady || got.Attempts != 1 {
+		t.Errorf("a build whose store failed for a while is %+v; want it ready at its first attempt", got)
+	}
+}
+
 // A READY EXPORT IS MAILED BY ANY NODE WITH A HOOK: one built on a node that
 // runs none is queued by a peer's pass, once, and the record says so.
 //

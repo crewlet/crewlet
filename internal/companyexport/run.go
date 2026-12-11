@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -141,32 +142,72 @@ type claimed struct {
 	lost bool
 }
 
-// write applies change to the record at the version last written. Once
-// another node holds the claim it is [errClaimLost]; where ctx ended it is
-// ctx's own error and the claim stands, for the caller to hand back or end;
-// a store that failed otherwise leaves the claim to lapse.
+// write applies change to the record at the version last written. A store
+// that failed (a leader election) leaves the claim standing and says so, for
+// the caller to try again. A lost compare-and-set is read again: where the
+// record still names this build (a lost answer can hide a write that landed),
+// change is applied afresh, so it must hold when applied twice; once another
+// node holds it, or none, it is [errClaimLost].
 func (c *claimed) write(ctx context.Context, x *Exporter, change func(*coord.CompanyExport)) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.lost {
-		return errClaimLost
+	for range writeTries {
+		if c.lost {
+			return errClaimLost
+		}
+		next := c.e
+		next.Parts = append([]objstore.Object(nil), c.e.Parts...)
+		change(&next)
+		stored, won, err := x.o.Exports.UpdateCompanyExport(ctx, next)
+		if err != nil {
+			return fmt.Errorf("companyexport: write the export's record: %w", err)
+		}
+		if won {
+			c.e = stored
+			return nil
+		}
+		held, found, err := x.o.Exports.CompanyExport(ctx, c.e.Seq)
+		if err != nil {
+			return fmt.Errorf("companyexport: read the export's record: %w", err)
+		}
+		if !found || !c.names(held) {
+			c.lost = true
+			return errClaimLost
+		}
+		c.e = held
 	}
-	next := c.e
-	next.Parts = append([]objstore.Object(nil), c.e.Parts...)
-	change(&next)
-	stored, won, err := x.o.Exports.UpdateCompanyExport(ctx, next)
-	switch {
-	case err != nil && ctx.Err() != nil:
-		return err
-	case err != nil:
-		c.lost = true
-		return fmt.Errorf("companyexport: write the export's record: %w", err)
-	case !won:
-		c.lost = true
-		return errClaimLost
+	return fmt.Errorf("companyexport: the export's record moved under %d writes in a row", writeTries)
+}
+
+// writeTries bounds a write's lost compare-and-sets: only this build writes
+// its record while it holds it, so one moves under it only where an earlier
+// answer was lost, and three tries are room for that twice.
+const writeTries = 3
+
+// names reports whether held is still this build's: building, held by this
+// claim's node, at this attempt. A claim held by nobody (an end a pass makes,
+// a mail's mark) is never carried on.
+func (c *claimed) names(held coord.CompanyExport) bool {
+	return c.e.Holder != "" && held.State == coord.CompanyExportBuilding && held.Holder == c.e.Holder &&
+		held.Attempts == c.e.Attempts
+}
+
+// retrying writes change until it lands, the claim is lost or ctx ends,
+// every renewEvery and at most tries times (0: until ctx ends): a store that
+// fails for a while never costs a build it holds.
+func (x *Exporter) retrying(ctx context.Context, c *claimed, tries int, change func(*coord.CompanyExport)) error {
+	for n := 1; ; n++ {
+		err := c.write(ctx, x, change)
+		if err == nil || errors.Is(err, errClaimLost) || ctx.Err() != nil || n == tries {
+			return err
+		}
+		log.WarnContext(ctx, "company_export_record_unwritten", "export", c.e.ID, "error", err.Error())
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(x.renewEvery):
+		}
 	}
-	c.e = stored
-	return nil
 }
 
 // build streams the archive into the store's parts, naming each on the record
@@ -183,11 +224,17 @@ func (x *Exporter) build(parent context.Context, e coord.CompanyExport, sections
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(renewEvery):
+			case <-time.After(x.renewEvery):
 			}
-			if c.write(ctx, x, func(n *coord.CompanyExport) { n.HeldUntil = x.o.Now().Add(ClaimHold).UTC() }) != nil {
+			// A RENEWAL THE STORE REFUSED is tried again at the next: only a
+			// claim another node holds stops the build.
+			err := c.write(ctx, x, func(n *coord.CompanyExport) { n.HeldUntil = x.o.Now().Add(ClaimHold).UTC() })
+			switch {
+			case errors.Is(err, errClaimLost):
 				cancel()
 				return
+			case err != nil && ctx.Err() == nil:
+				log.WarnContext(ctx, "company_export_claim_unrenewed", "export", e.ID, "error", err.Error())
 			}
 		}
 	})
@@ -202,7 +249,11 @@ func (x *Exporter) build(parent context.Context, e coord.CompanyExport, sections
 		if x.o.Now().Sub(part.Key.Minted()) > objstore.RecordWithin {
 			return ErrStalePart
 		}
-		return c.write(ctx, x, func(n *coord.CompanyExport) { n.Parts = append(n.Parts, part) })
+		return x.retrying(ctx, c, 0, func(n *coord.CompanyExport) {
+			if x.o.Now().Sub(part.Key.Minted()) <= objstore.RecordWithin && !slices.Contains(n.Parts, part) {
+				n.Parts = append(n.Parts, part)
+			}
+		})
 	})
 	// THE BUILD'S GOROUTINES END BEFORE IT DOES: the writer at the closed
 	// pipe, the renewal at the cancel, so no renewal follows the end.
@@ -263,7 +314,11 @@ func (c *claimed) isLost() bool {
 func (x *Exporter) end(ctx context.Context, c *claimed, failure string, cause error) {
 	ctx = context.WithoutCancel(ctx)
 	now := x.o.Now().UTC()
-	err := c.write(ctx, x, func(n *coord.CompanyExport) {
+	tries := 1 // an end a pass or a read makes, the next makes again
+	if c.e.Holder != "" {
+		tries = int(ClaimHold / renewEvery) // a build's, while its claim may hold
+	}
+	err := x.retrying(ctx, c, tries, func(n *coord.CompanyExport) {
 		n.Holder, n.HeldUntil = "", time.Time{}
 		n.EndedAt, n.ExpiresAt = now, now.Add(Lifetime)
 		n.State = coord.CompanyExportReady
