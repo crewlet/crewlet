@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -109,7 +110,7 @@ func (s Sources) chatViewer(ctx context.Context, action authz.Action) (string, e
 		return "", unresolved(ctx, string(action))
 	}
 	d := authz.Decide(ctx, principal, action, authz.Object{Kind: authz.KindChannel},
-		s.Chart, s.clock())
+		s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
 	switch {
 	case d.Unknown():
 		return "", fmt.Errorf("%w: this node cannot decide %s yet: %w",

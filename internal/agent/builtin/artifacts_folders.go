@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/artifacts"
@@ -13,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/presence"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -101,7 +103,7 @@ func (d ArtifactDeps) visibleFolders(ctx context.Context, c artifactCaller, view
 		}
 		if view.requester != nil {
 			seen, err := authz.Visible(ctx, c.ceiling.Principal,
-				artifactsdomain.FolderObject(item.Folder, d.manageOthers()), d.Chart, d.now())
+				artifactsdomain.FolderObject(item.Folder, d.manageOthers()), d.Chart, fleettime.New(func() time.Time { return d.now() }, nil))
 			if err != nil {
 				return nil, err
 			}
@@ -303,7 +305,7 @@ func (d ArtifactDeps) decideFiling(ctx context.Context, c artifactCaller, tool s
 	f artifactsdomain.Folder, p string) (artifacts.Role, *tools.Result) {
 
 	dec := authz.DecideWithin(ctx, c.principal, c.ceiling, authz.ActionArtifactFolderFile,
-		artifactsdomain.FolderObject(f, d.manageOthers()), d.Chart, d.now())
+		artifactsdomain.FolderObject(f, d.manageOthers()), d.Chart, fleettime.New(func() time.Time { return d.now() }, nil))
 	switch {
 	case dec.Unknown():
 		r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, dec.Err),
@@ -425,7 +427,7 @@ func (t *createArtifactFolder) CallForTurn(ctx context.Context, turn *turnctx.Tu
 	// ceiling spares the agent's own new work, [authz.DecideWithin]); the
 	// parent's contributor role is the second decision.
 	dec := authz.DecideWithin(ctx, c.principal, c.ceiling, authz.ActionArtifactFolderCreate,
-		authz.Object{Kind: authz.KindArtifactFolder, Owner: owner}, t.deps.Chart, t.deps.now())
+		authz.Object{Kind: authz.KindArtifactFolder, Owner: owner}, t.deps.Chart, fleettime.New(func() time.Time { return t.deps.now() }, nil))
 	if dec.Unknown() || !dec.Allowed {
 		return authorityRefusal(t.Name(), DecisionError(authz.ActionArtifactFolderCreate, dec)), nil
 	}

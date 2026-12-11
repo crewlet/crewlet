@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -48,7 +49,7 @@ func TestARaiseNeedsAPersonAndASaveDoesNot(t *testing.T) {
 		"a read grant cannot save":   {reading, authz.ActionSetupAccessWrite, false, authz.ReasonAssistScope},
 		"a read grant cannot raise":  {reading, authz.ActionSetupAccessRaise, false, authz.ReasonAssistScope},
 	} {
-		d := authz.Decide(t.Context(), tc.p, tc.action, authz.Object{}, authz.NoChart{}, now)
+		d := authz.Decide(t.Context(), tc.p, tc.action, authz.Object{}, authz.NoChart{}, fleettime.New(func() time.Time { return now }, nil))
 		if d.Allowed != tc.allow || (!tc.allow && d.Reason != tc.reason) {
 			t.Errorf("%s: decided %+v, want allowed=%v reason=%q", name, d, tc.allow, tc.reason)
 		}
@@ -56,7 +57,7 @@ func TestARaiseNeedsAPersonAndASaveDoesNot(t *testing.T) {
 	stale := person
 	stale.ReauthAt = now.Add(-time.Minute)
 	for _, a := range []authz.Action{authz.ActionSetupAccessWrite, authz.ActionSetupAccessRaise} {
-		if d := authz.Decide(t.Context(), stale, a, authz.Object{}, authz.NoChart{}, now); d.Reason !=
+		if d := authz.Decide(t.Context(), stale, a, authz.Object{}, authz.NoChart{}, fleettime.New(func() time.Time { return now }, nil)); d.Reason !=
 			authz.ReasonStepUp {
 			t.Errorf("%s with a stale proof decided %+v, want a step-up", a, d)
 		}

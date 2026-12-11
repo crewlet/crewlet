@@ -89,6 +89,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 )
@@ -250,14 +251,14 @@ func (s *Surface) Viewer(ctx context.Context, p iam.Principal) wire.ViewerAssist
 // allowed is whether the authority table grants p the act now; a table that
 // cannot decide grants nothing.
 func (s *Surface) allowed(ctx context.Context, p iam.Principal, act authz.Action) bool {
-	d := authz.Decide(ctx, p, act, authz.Object{}, s.chart, s.now())
+	d := authz.Decide(ctx, p, act, authz.Object{}, s.chart, fleettime.New(func() time.Time { return s.now() }, nil))
 	return d.Allowed && d.Err == nil
 }
 
 // holds is whether p holds the act, perhaps after confirming who they are: a
 // step-up is the one refusal a person clears on the way, as the write asks.
 func (s *Surface) holds(ctx context.Context, p iam.Principal, act authz.Action) bool {
-	d := authz.Decide(ctx, p, act, authz.Object{}, s.chart, s.now())
+	d := authz.Decide(ctx, p, act, authz.Object{}, s.chart, fleettime.New(func() time.Time { return s.now() }, nil))
 	return d.Err == nil && (d.Allowed || d.Reason == authz.ReasonStepUp)
 }
 

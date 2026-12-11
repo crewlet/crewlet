@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/runanswer"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -71,7 +72,7 @@ func (s Sources) foldInFor(ctx context.Context, run sandbox.PendingRun, f sandbo
 	if err != nil {
 		return false, false, err
 	}
-	d := authz.Decide(authz.WithCheck(ctx), principal, a.Action, a.Object, s.Chart, s.clock())
+	d := authz.Decide(authz.WithCheck(ctx), principal, a.Action, a.Object, s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
 	if d.Unknown() {
 		return false, false, fmt.Errorf("%w: this node cannot decide yet whether the caller may answer a "+
 			"fold-in of %s's run: %w", ErrUnavailable, run.AgentHandle, d.Err)

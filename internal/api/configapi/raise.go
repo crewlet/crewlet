@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -79,7 +80,7 @@ func (s *Service) admitRaises(ctx context.Context, p iam.Principal, b base,
 		return nil
 	}
 	d := authz.Decide(ctx, p, authz.ActionSetupAccessRaise,
-		authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, time.Now())
+		authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, fleettime.New(func() time.Time { return time.Now() }, nil))
 	if d.Allowed {
 		return nil
 	}

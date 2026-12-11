@@ -208,6 +208,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/plainjson"
@@ -537,7 +538,7 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request,
 		d = authz.Decision{Err: iam.Reason(r.Context())}
 	} else {
 		d = authz.Decide(r.Context(), principal, action, object, s.chart,
-			authz.DecidedAt(r.Context()))
+			fleettime.New(func() time.Time { return authz.DecidedAt(r.Context()) }, nil))
 	}
 	if d.Unknown() || !d.Allowed {
 		if how == iam.Resolved {

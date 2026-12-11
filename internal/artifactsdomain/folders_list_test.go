@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -391,7 +392,7 @@ func TestTheTotalEqualsTheRowsTheViewerMaySee(t *testing.T) {
 		h := n.head(id)
 		visible, err := authz.Visible(t.Context(), p, authz.Object{Kind: authz.KindArtifact, ID: id.String(),
 			Owner: h.Owner, Shares: h.Shares, OwnerIsAgent: h.OwnerKind == iam.ActorAgent},
-			listingChart{}, time.Now())
+			listingChart{}, fleettime.New(func() time.Time { return time.Now() }, nil))
 		if err != nil {
 			t.Fatal(err)
 		}

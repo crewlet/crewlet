@@ -5,10 +5,10 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -205,9 +205,9 @@ var relationClasses = []Class{
 // the chart, which can fail; the row's app after the relation, [withApp]), the
 // step-up proof last ([ReasonStepUp]). [Combine] keeps the order.
 func Decide(ctx context.Context, p iam.Principal, a Action, o Object, chart Chart,
-	now time.Time) Decision {
+	clock fleettime.Clock) Decision {
 
-	return decide(ctx, p, a, o, chart, now, Checking(ctx))
+	return decide(ctx, p, a, o, chart, clock, Checking(ctx))
 }
 
 // checkKey marks a request context as a check ([WithCheck]).
@@ -233,7 +233,7 @@ func Checking(ctx context.Context) bool {
 // nothing, and an assistant's read grant may carry it on a row the assistant
 // otherwise sends only as an approved request ([assistBar]).
 func decide(ctx context.Context, p iam.Principal, a Action, o Object, chart Chart,
-	now time.Time, check bool) Decision {
+	clock fleettime.Clock, check bool) Decision {
 
 	if !p.Stage.MayAct() {
 		return Decision{Reason: ReasonStage}
@@ -294,7 +294,7 @@ func decide(ctx context.Context, p iam.Principal, a Action, o Object, chart Char
 	if check {
 		need = iam.RecencyAny
 	}
-	if p.Proved(need, now) {
+	if p.Proved(need, clock.LapsesPassedBy()) {
 		return d
 	}
 	return Decision{Reason: ReasonStepUp, Recency: need, Grants: d.Grants}

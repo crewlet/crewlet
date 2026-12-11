@@ -3,10 +3,12 @@ package authz_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -57,8 +59,8 @@ func TestARowThatNeedsAPersonRefusesATokenOnExactlyTheArmsItNames(t *testing.T) 
 		token := throughToken(keyboard)
 		admittedAtAKeyboard := false
 		for name, object := range presenceObjects(keyboard) {
-			want := authz.Decide(t.Context(), keyboard, a, object, nimbus(), decidedAt)
-			got := authz.Decide(t.Context(), token, a, object, nimbus(), decidedAt)
+			want := authz.Decide(t.Context(), keyboard, a, object, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
+			got := authz.Decide(t.Context(), token, a, object, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
 			if want.Unknown() || got.Unknown() {
 				t.Fatalf("%s about %s was undecidable: %v / %v", a, name,
 					want.Err, got.Err)
@@ -131,12 +133,12 @@ func TestATokenHoldingAdminIsRefusedEveryPersonPresentGestureAboutAnybodyElse(t 
 		admitted := false
 		for name, object := range presenceObjects(keyboard) {
 			admitted = admitted || authz.Decide(t.Context(), keyboard, a, object,
-				nimbus(), decidedAt).Allowed
+				nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil)).Allowed
 			if name == "the caller" {
 				continue
 			}
 			if got := authz.Decide(t.Context(), token, a, object, nimbus(),
-				decidedAt); got.Allowed || got.Reason != authz.ReasonTokenRefused {
+				fleettime.New(func() time.Time { return decidedAt }, nil)); got.Allowed || got.Reason != authz.ReasonTokenRefused {
 				t.Errorf("%s about %s: a token holding admin decided %+v, want "+
 					"refused as a token", a, name, got)
 			}
@@ -177,11 +179,11 @@ func TestAMachineTokenNeverChangesHowItsOwnerProvesWhoTheyAre(t *testing.T) {
 		{authz.ActionSessionEnd, true},
 	} {
 		if d := authz.Decide(t.Context(), owner, c.action, self, nimbus(),
-			decidedAt); !d.Allowed || d.Reason != authz.ReasonSelf {
+			fleettime.New(func() time.Time { return decidedAt }, nil)); !d.Allowed || d.Reason != authz.ReasonSelf {
 			t.Errorf("the owner at a keyboard decided %+v on %s about "+
 				"themselves, want admitted as themselves", d, c.action)
 		}
-		d := authz.Decide(t.Context(), token, c.action, self, nimbus(), decidedAt)
+		d := authz.Decide(t.Context(), token, c.action, self, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
 		switch {
 		case c.throughToken && (!d.Allowed || d.Reason != authz.ReasonSelf):
 			t.Errorf("a token decided %+v on %s about its own owner, want "+

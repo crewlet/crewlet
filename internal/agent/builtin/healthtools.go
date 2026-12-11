@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
@@ -492,7 +493,7 @@ func companyRequester(ctx context.Context, turn *turnctx.Turn, requesters Reques
 		r := credentialRefused(tool, terms)
 		return &r
 	}
-	dec := authz.DecideWithin(ctx, p, ceiling, terms.action, authz.Object{}, chart, time.Now().UTC())
+	dec := authz.DecideWithin(ctx, p, ceiling, terms.action, authz.Object{}, chart, fleettime.New(func() time.Time { return time.Now().UTC() }, nil))
 	switch {
 	case dec.Unknown():
 		r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, dec.Err),

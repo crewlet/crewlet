@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
@@ -610,13 +611,13 @@ func TestNoAgentChangesTheAtlasThroughAPersonsTools(t *testing.T) {
 		}
 		agent := iam.Principal{Kind: iam.KindSeat, Seat: "agent-cto", Stage: iam.StageActive, Grants: iam.Apps}
 		d := authz.Decide(context.Background(), agent, authz.Action(name),
-			authz.Object{Kind: authz.KindAtlasEntry}, chartLeads, atlasWriteAt)
+			authz.Object{Kind: authz.KindAtlasEntry}, chartLeads, fleettime.New(func() time.Time { return atlasWriteAt }, nil))
 		if d.Allowed || d.Reason != authz.ReasonSeatRefused {
 			t.Errorf("an agent holding every app on %s decided %+v, want refused as a person's", name, d)
 		}
 		within := authz.DecideWithin(context.Background(), agent,
 			authz.Ceiling{Kind: authz.CeilingRequester, Principal: woke}, authz.Action(name),
-			authz.Object{Kind: authz.KindAtlasEntry}, chartLeads, atlasWriteAt)
+			authz.Object{Kind: authz.KindAtlasEntry}, chartLeads, fleettime.New(func() time.Time { return atlasWriteAt }, nil))
 		if within.Allowed {
 			t.Errorf("an agent woken by a person holding atlas was admitted to %s", name)
 		}

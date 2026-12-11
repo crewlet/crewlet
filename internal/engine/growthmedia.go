@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -160,7 +161,7 @@ func (r mediaReader) mayRead(ctx context.Context, handle string, h artifactsdoma
 	object := authz.Object{Kind: authz.KindArtifact, ID: h.ID.String(), Owner: h.Owner, Shares: h.Shares,
 		OwnerIsAgent: h.OwnerKind == iam.ActorAgent, AgentsManageOthers: r.manageOthers}
 	dec := authz.DecideWithin(ctx, turnctx.SeatPrincipal(r.org, seat), ceiling, authz.ActionArtifactRead, object,
-		r.chart, now)
+		r.chart, fleettime.New(func() time.Time { return now }, nil))
 	switch {
 	case dec.Unknown():
 		return growth.Refuse(growth.RefusedUnavailable, "access to the artifact could not be checked right now. "+

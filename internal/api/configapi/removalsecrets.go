@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -105,7 +107,7 @@ func admitSecretDeletion(w http.ResponseWriter, r *http.Request, names []string)
 	}
 	policy := authz.Policy{Action: authz.ActionSecretWrite}
 	d := authz.Decide(r.Context(), *p, policy.Action, authz.Object{Kind: authz.KindCompany},
-		authz.NoChart{}, authz.DecidedAt(r.Context()))
+		authz.NoChart{}, fleettime.New(func() time.Time { return authz.DecidedAt(r.Context()) }, nil))
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, policy, d)
 		return false

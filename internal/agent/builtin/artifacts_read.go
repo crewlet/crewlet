@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/compact"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/presence"
@@ -220,7 +221,7 @@ func (t *listArtifacts) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		// acting for, on a relation (an administrator's override shows
 		// nothing in a listing, [authz.Visible]'s rule).
 		dec := authz.DecideWithin(ctx, c.principal, c.ceiling, authz.ActionArtifactRead,
-			t.deps.objectOf(item.Head), t.deps.Chart, t.deps.now())
+			t.deps.objectOf(item.Head), t.deps.Chart, fleettime.New(func() time.Time { return t.deps.now() }, nil))
 		if dec.Unknown() {
 			return refusedBy(tools.RefusalUnavailable, dec.Err, ListArtifactsTool+" could "+
 				"not decide whether a listed artifact is shared with you, so it is "+
@@ -498,7 +499,7 @@ func (t *getArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	writers, partial := versionWriters(read, versions, number)
 	writer := false
 	if pub := authz.DecideWithin(ctx, c.principal, c.ceiling, authz.ActionArtifactPublish,
-		t.deps.objectOf(h), t.deps.Chart, t.deps.now()); pub.Allowed && !pub.Elevated {
+		t.deps.objectOf(h), t.deps.Chart, fleettime.New(func() time.Time { return t.deps.now() }, nil)); pub.Allowed && !pub.Elevated {
 		writer = true
 	}
 	out := t.headAnswer(h, version, dec.Standing.Role, writer)

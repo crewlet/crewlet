@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -326,7 +327,7 @@ func ContextGuard(chart Chart) Guard {
 		// of the same request is judged at that same instant
 		// ([DecidedAt]).
 		return decide(r.Context(), principal, p.Action, object, chart,
-			DecidedAt(r.Context()), check)
+			fleettime.New(func() time.Time { return DecidedAt(r.Context()) }, nil), check)
 	}
 }
 

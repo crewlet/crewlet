@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -361,7 +362,7 @@ func (h *Handler) decideRows(ctx context.Context, c artifacts.TicketClaims) (
 		Owner:        head.Owner,
 		Shares:       head.Shares,
 		OwnerIsAgent: head.OwnerKind == iam.ActorAgent,
-	}, h.chart, h.now())
+	}, h.chart, fleettime.New(func() time.Time { return h.now() }, nil))
 	switch {
 	case d.Unknown():
 		unanswered(ctx, "artifacts_serve_undecided", "artifact", c.Artifact.String(),

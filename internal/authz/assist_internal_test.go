@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -126,13 +127,13 @@ func TestAPresenceRowRefusesAReadGrantAndAdmitsAnApprovedOne(t *testing.T) {
 		for _, object := range []Object{self, {Kind: KindPerson, Owner: other, ID: other},
 			{Kind: KindCompany}, {}} {
 			if d := Decide(t.Context(), through(iam.AssistScopeRead), a, object, NoChart{},
-				time.Now()); d.Allowed {
+				fleettime.New(func() time.Time { return time.Now() }, nil)); d.Allowed {
 				t.Errorf("%s (%q) about %+v through a read grant was admitted", a,
 					r.presence, object)
 			}
 			exec := Decide(t.Context(), through(iam.AssistScopeExec), a, object, NoChart{},
-				time.Now())
-			want := Decide(t.Context(), keyboard, a, object, NoChart{}, time.Now())
+				fleettime.New(func() time.Time { return time.Now() }, nil))
+			want := Decide(t.Context(), keyboard, a, object, NoChart{}, fleettime.New(func() time.Time { return time.Now() }, nil))
 			switch {
 			case listed && (exec.Allowed || exec.Reason != ReasonAssistRefused):
 				t.Errorf("%s is on the human-only list and an exec grant decided %+v", a, exec)

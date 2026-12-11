@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -95,8 +96,8 @@ func TestEveryGuardedRouteAdmitsTheAssistantAsItsPerson(t *testing.T) {
 			}
 			assisted := keyboard
 			assisted.Via, assisted.AssistScope = iam.AssistName(uuid.Must(uuid.NewV7())), scope
-			want := authz.Decide(t.Context(), keyboard, policy.Action, object, authz.NoChart{}, now)
-			got := authz.Decide(t.Context(), assisted, policy.Action, object, authz.NoChart{}, now)
+			want := authz.Decide(t.Context(), keyboard, policy.Action, object, authz.NoChart{}, fleettime.New(func() time.Time { return now }, nil))
+			got := authz.Decide(t.Context(), assisted, policy.Action, object, authz.NoChart{}, fleettime.New(func() time.Time { return now }, nil))
 			if class, _ := authz.AssistOf(policy.Action); class == authz.AssistNever {
 				if got.Allowed || (got.Reason != authz.ReasonAssistRefused && !got.NotFound() &&
 					got.Reason != authz.ReasonSeatOnly) {

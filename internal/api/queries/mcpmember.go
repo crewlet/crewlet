@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 )
@@ -32,7 +33,7 @@ func MCPReading(ctx context.Context) string {
 		return ReadingMember
 	}
 	d := authz.Decide(ctx, principal, authz.ActionConfigRead, authz.Object{}, authz.NoChart{},
-		authz.DecidedAt(ctx))
+		fleettime.New(func() time.Time { return authz.DecidedAt(ctx) }, nil))
 	if d.Allowed {
 		return ReadingAdmin
 	}

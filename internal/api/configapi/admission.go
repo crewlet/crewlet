@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -212,7 +214,7 @@ func admit(ctx context.Context, p iam.Principal, prior, next *config.Company,
 	if charter {
 		if diff := config.DiffOrg(prior, next); charterOnly(diff) {
 			d := authz.Decide(ctx, p, authz.ActionPrinciplesWrite,
-				authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, at)
+				authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, fleettime.New(func() time.Time { return at }, nil))
 			if d.Allowed {
 				return nil
 			}
@@ -225,7 +227,7 @@ func admit(ctx context.Context, p iam.Principal, prior, next *config.Company,
 		}
 	}
 	company := authz.Decide(ctx, p, authz.ActionConfigWrite,
-		authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, at)
+		authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, fleettime.New(func() time.Time { return at }, nil))
 	diff := config.DiffOrg(prior, next)
 	if len(diff.Changes) == 0 && len(diff.Settings) == 0 {
 		if company.Allowed || addressedCheck {
@@ -241,7 +243,7 @@ func admit(ctx context.Context, p iam.Principal, prior, next *config.Company,
 		// AT THE ROOT, where the admin path is asked before any chart and
 		// a refusal of the caller is a bar about who they are.
 		chart := authz.Decide(ctx, p, authz.ActionOrgWrite,
-			authz.Object{Kind: authz.KindUnit}, authz.NoChart{}, at)
+			authz.Object{Kind: authz.KindUnit}, authz.NoChart{}, fleettime.New(func() time.Time { return at }, nil))
 		if chart.Allowed {
 			return nil
 		}
@@ -279,7 +281,7 @@ func admit(ctx context.Context, p iam.Principal, prior, next *config.Company,
 		for _, touch := range change.Touches {
 			d := authz.Decide(ctx, p, authz.ActionOrgWrite,
 				authz.Object{Kind: authz.KindUnit, ID: change.ID, Container: touch.Unit},
-				charts[touch.Side], at)
+				charts[touch.Side], fleettime.New(func() time.Time { return at }, nil))
 			if d.Unknown() {
 				// A FAULT, NOT A WAIT: both trees are in hand, so nothing
 				// a retry brings could answer what these could not.
@@ -358,7 +360,7 @@ func (s *Service) mayReach(w http.ResponseWriter, r *http.Request, a authz.Actio
 	}
 	d := authz.Decide(r.Context(), *p, a,
 		authz.Object{Kind: authz.KindUnit, ID: id, Container: placeOf(o, kind, id)},
-		orgchart.Of(o), authz.DecidedAt(r.Context()))
+		orgchart.Of(o), fleettime.New(func() time.Time { return authz.DecidedAt(r.Context()) }, nil))
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, authz.Policy{Action: a}, d)
 		return false

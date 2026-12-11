@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -203,7 +204,7 @@ func TestAnAppGateAdmitsAnAgentHoldingTheAppAndNoOther(t *testing.T) {
 				object = s.objectFor(c.caller, nil)
 			}
 			d := authz.Decide(t.Context(), c.caller, authz.Action(f.tool), object,
-				authz.NoChart{}, time.Now())
+				authz.NoChart{}, fleettime.New(func() time.Time { return time.Now() }, nil))
 			if d.Unknown() {
 				t.Fatalf("%s could not be decided: %v", f.tool, d.Err)
 			}
@@ -252,7 +253,7 @@ func TestAHealthGateAdmitsASeatWhoseRoleCarriesTheGrantAndNoOther(t *testing.T) 
 			{grantChart{granted: map[string]bool{"bo": true}}, false},
 		} {
 			d := authz.Decide(t.Context(), agent, authz.Action(f.tool), authz.Object{},
-				c.chart, time.Now())
+				c.chart, fleettime.New(func() time.Time { return time.Now() }, nil))
 			if d.Unknown() {
 				t.Fatalf("%s could not be decided: %v", f.tool, d.Err)
 			}

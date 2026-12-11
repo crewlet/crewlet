@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -454,7 +456,7 @@ func (s Sources) codeRepoReaders(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := authz.Decide(ctx, asking, authz.ActionCodeRepoReaders, authz.Object{}, authz.NoChart{}, s.clock())
+	d := authz.Decide(ctx, asking, authz.ActionCodeRepoReaders, authz.Object{}, authz.NoChart{}, fleettime.New(func() time.Time { return s.clock() }, nil))
 	switch {
 	case d.Unknown():
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, d.Err)

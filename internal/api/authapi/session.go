@@ -494,7 +494,7 @@ func (s *Service) LogoutOne(w http.ResponseWriter, r *http.Request) {
 	}
 	d := authz.Decide(r.Context(), principal, authz.ActionSessionEnd,
 		authz.Object{Kind: authz.KindPerson, Owner: about, ID: about},
-		authz.NoChart{}, s.now())
+		authz.NoChart{}, fleettime.New(func() time.Time { return s.now() }, nil))
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, authz.Policy{Action: authz.ActionSessionEnd}, d)
 		return

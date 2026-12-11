@@ -1411,7 +1411,7 @@ func (s Sources) reach(ctx context.Context, handle string) livestate.Reach {
 	case handle != "":
 		r.Body = authz.Decide(ctx, principal, authz.ActionSeatTrailRead,
 			authz.Object{Kind: authz.KindPerson, Owner: handle}, s.Chart,
-			s.clock()).Allowed
+			fleettime.New(func() time.Time { return s.clock() }, nil)).Allowed
 	}
 	return r
 }

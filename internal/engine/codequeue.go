@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	gitlethome "github.com/crewlet/crewlet/internal/gitlet/home"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -154,7 +155,7 @@ func mayClose(ctx context.Context, r builtin.Requesters, chart authz.Chart, item
 		}
 	}
 	err = builtin.DecisionError(authz.ActionWorkUpdate, authz.DecideWithinApps(ctx, principal, ceiling,
-		authz.ActionWorkUpdate, authz.Object{Kind: authz.KindTask}, chart, now))
+		authz.ActionWorkUpdate, authz.Object{Kind: authz.KindTask}, chart, fleettime.New(func() time.Time { return now }, nil)))
 	var refused *builtin.DecisionRefused
 	switch {
 	case errors.As(err, &refused) && refused.Decision.Reason == authz.ReasonCeiling:

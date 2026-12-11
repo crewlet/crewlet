@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/compact"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -537,7 +538,7 @@ func (d ArtifactDeps) objectOf(h artifactsdomain.Head) authz.Object {
 func (d ArtifactDeps) decide(ctx context.Context, c artifactCaller, tool string,
 	action authz.Action, h artifactsdomain.Head, ref string) (authz.Decision, *tools.Result) {
 
-	dec := authz.DecideWithin(ctx, c.principal, c.ceiling, action, d.objectOf(h), d.Chart, d.now())
+	dec := authz.DecideWithin(ctx, c.principal, c.ceiling, action, d.objectOf(h), d.Chart, fleettime.New(func() time.Time { return d.now() }, nil))
 	switch {
 	case dec.Unknown():
 		r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, dec.Err),
@@ -642,7 +643,7 @@ func (d ArtifactDeps) discloses(ctx context.Context, c artifactCaller, h artifac
 	version int) bool {
 
 	dec := authz.DecideWithin(ctx, c.principal, c.ceiling, authz.ActionArtifactRead,
-		d.objectOf(h), d.Chart, d.now())
+		d.objectOf(h), d.Chart, fleettime.New(func() time.Time { return d.now() }, nil))
 	if dec.Unknown() || !dec.Allowed {
 		return false
 	}

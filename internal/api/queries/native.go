@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -399,7 +400,7 @@ func (s Sources) workItem(ctx context.Context, p Params) (any, error) {
 func (s Sources) mayReadItem(ctx context.Context, principal iam.Principal,
 	object authz.Object) (unread bool, err error) {
 
-	d := authz.Decide(ctx, principal, authz.ActionWorkRead, object, s.Chart, s.clock())
+	d := authz.Decide(ctx, principal, authz.ActionWorkRead, object, s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
 	switch {
 	case object.Unresolved && errors.Is(d.Err, authz.ErrUnresolved):
 		return true, nil

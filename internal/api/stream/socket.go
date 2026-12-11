@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/presence"
@@ -970,7 +971,7 @@ func (w *watching) mayLook(principal iam.Principal) iam.MayLook {
 	return func(ctx context.Context, login string) error {
 		d := authz.Decide(ctx, principal, authz.ActionInbox, authz.Object{
 			Kind: authz.KindPerson, Owner: login, Unresolved: true,
-		}, w.chart, w.now())
+		}, w.chart, fleettime.New(func() time.Time { return w.now() }, nil))
 		switch {
 		case d.Allowed, errors.Is(d.Err, authz.ErrUnresolved):
 			return nil
@@ -1048,7 +1049,7 @@ func (w *watching) decide(ctx context.Context, principal iam.Principal,
 	seat string) *watchAnswer {
 
 	d := authz.Decide(ctx, principal, authz.ActionInbox,
-		authz.Object{Kind: authz.KindPerson, Owner: seat}, w.chart, w.now())
+		authz.Object{Kind: authz.KindPerson, Owner: seat}, w.chart, fleettime.New(func() time.Time { return w.now() }, nil))
 	switch {
 	case d.Unknown():
 		log.InfoContext(ctx, "stream_watch_undecidable", "login", principal.Login,

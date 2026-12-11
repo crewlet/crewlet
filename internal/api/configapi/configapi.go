@@ -131,6 +131,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -1508,7 +1509,7 @@ func (s *Service) mayImport(w http.ResponseWriter, r *http.Request) bool {
 	}
 	policy := authz.Policy{Action: authz.ActionConfigWrite}
 	d := authz.Decide(r.Context(), *p, policy.Action,
-		authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, s.now())
+		authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, fleettime.New(func() time.Time { return s.now() }, nil))
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, policy, d)
 		return false

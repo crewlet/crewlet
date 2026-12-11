@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -39,7 +40,7 @@ func TestAHumanOnlyRefusalSaysWhyInPlainWords(t *testing.T) {
 	}
 	guard := func(*http.Request, authz.Policy) authz.Decision {
 		return authz.Decide(t.Context(), p, authz.ActionSignInWrite, authz.Object{},
-			authz.NoChart{}, time.Now())
+			authz.NoChart{}, fleettime.New(func() time.Time { return time.Now() }, nil))
 	}
 	rec := httptest.NewRecorder()
 	if authz.Admit(rec, httptest.NewRequest(http.MethodPost, "/iam/invitations", nil), guard,

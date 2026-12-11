@@ -8,10 +8,12 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -94,7 +96,7 @@ func Decide(chart authz.Chart) Authorizer {
 		// route decided (MCP, the act route), carry no instant: judged now.
 		now := authz.DecidedAt(ctx)
 		if principal.Kind != iam.KindSeat {
-			return DecisionError(action, authz.Decide(ctx, principal, action, object, chart, now))
+			return DecisionError(action, authz.Decide(ctx, principal, action, object, chart, fleettime.New(func() time.Time { return now }, nil)))
 		}
 		bound, ok := ctx.Value(ceilingKey{}).(boundCeiling)
 		if !ok {
@@ -103,14 +105,14 @@ func Decide(chart authz.Chart) Authorizer {
 			return fmt.Errorf("%w: %w", ErrUndecidable, errNoCeiling)
 		}
 		if !authz.NamesApp(action) {
-			return DecisionError(action, authz.Decide(ctx, principal, action, object, chart, now))
+			return DecisionError(action, authz.Decide(ctx, principal, action, object, chart, fleettime.New(func() time.Time { return now }, nil)))
 		}
 		ceiling, err := bound()
 		if err != nil {
 			return fmt.Errorf("%w (can't tell who this turn's work is for): %w", ErrUndecidable, err)
 		}
 		return DecisionError(action,
-			authz.DecideWithinApps(ctx, principal, ceiling, action, object, chart, now))
+			authz.DecideWithinApps(ctx, principal, ceiling, action, object, chart, fleettime.New(func() time.Time { return now }, nil)))
 	}
 }
 

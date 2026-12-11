@@ -44,6 +44,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -147,7 +148,7 @@ func May(ctx context.Context, p iam.Principal, run sandbox.PendingRun, company *
 	if err != nil {
 		return authz.Decision{}, err
 	}
-	return authz.Decide(authz.WithCheck(ctx), p, a.Action, a.Object, chart, now), nil
+	return authz.Decide(authz.WithCheck(ctx), p, a.Action, a.Object, chart, fleettime.New(func() time.Time { return now }, nil)), nil
 }
 
 // Waiting is where a parked run stands for one reader: whom it is put to, and

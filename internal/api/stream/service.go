@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
@@ -602,7 +603,7 @@ func (s *Service) AudienceFor(ctx context.Context, p iam.Principal) Audience {
 			continue
 		}
 		d := authz.Decide(ctx, p, authz.ActionSeatTrailRead, authz.Object{
-			Kind: authz.KindPerson, Owner: seat.Handle}, s.chart, now)
+			Kind: authz.KindPerson, Owner: seat.Handle}, s.chart, fleettime.New(func() time.Time { return now }, nil))
 		switch {
 		case d.Allowed:
 			body = append(body, key)

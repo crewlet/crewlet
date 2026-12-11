@@ -271,7 +271,7 @@ func TestAMachineTokenIsSteppedUpAndSaysItIsAToken(t *testing.T) {
 		for _, owner := range []string{p.ID.String(), p.Login} {
 			d := authz.Decide(t.Context(), p, a, authz.Object{
 				Kind: authz.KindPerson, Owner: owner, Author: owner,
-			}, authz.NoChart{}, m.at)
+			}, authz.NoChart{}, fleettime.New(func() time.Time { return m.at }, nil))
 			spared := presence == authz.PresenceRequiredForOthers &&
 				d.Reason == authz.ReasonSelf
 			if d.Allowed && !spared {

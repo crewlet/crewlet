@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -36,7 +37,7 @@ func TestAGrowthActIsAnsweredByAnAdministratorInPerson(t *testing.T) {
 			{"a machine token holding admin", machine("pipeline", admin), false},
 			{"an agent seat", seat("sre", admin), false},
 		} {
-			got := authz.Decide(t.Context(), c.p, a, object, nimbus(), decidedAt)
+			got := authz.Decide(t.Context(), c.p, a, object, nimbus(), fleettime.New(func() time.Time { return decidedAt }, nil))
 			if got.Allowed != c.allowed {
 				t.Errorf("%s by %s: allowed %v (%s), want %v", a, c.name, got.Allowed, got.Reason, c.allowed)
 			}

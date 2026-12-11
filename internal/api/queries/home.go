@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -638,7 +639,7 @@ type accessChanges struct {
 func newAccessChanges(ctx context.Context, reviews AccessReviews) *accessChanges {
 	principal, how := iam.From(ctx)
 	detailed := how == iam.Resolved && authz.Decide(ctx, principal, authz.ActionSetupRead,
-		authz.Object{}, authz.NoChart{}, authz.DecidedAt(ctx)).Allowed
+		authz.Object{}, authz.NoChart{}, fleettime.New(func() time.Time { return authz.DecidedAt(ctx) }, nil)).Allowed
 	return &accessChanges{reviews: reviews, detailed: detailed, read: map[string]*accessreview.Pending{}}
 }
 

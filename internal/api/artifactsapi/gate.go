@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -250,7 +251,7 @@ func (g Gate) Decide(ctx context.Context, p iam.Principal, action authz.Action,
 
 	object := g.object(head)
 	now := g.decidedAt(ctx)
-	d := authz.Decide(ctx, p, action, object, g.Chart, now)
+	d := authz.Decide(ctx, p, action, object, g.Chart, fleettime.New(func() time.Time { return now }, nil))
 	switch {
 	case d.Unknown():
 		return Admission{}, d.Err
@@ -269,7 +270,7 @@ func (g Gate) Decide(ctx context.Context, p iam.Principal, action authz.Action,
 		// publish stamped with a viewer's role would be refused by the
 		// applier it was admitted to reach.
 		var err error
-		if standing, err = authz.StandingOn(ctx, p, object, g.Chart, now); err != nil {
+		if standing, err = authz.StandingOn(ctx, p, object, g.Chart, fleettime.New(func() time.Time { return now }, nil)); err != nil {
 			return Admission{}, err
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/runanswer"
@@ -119,7 +120,7 @@ func (s Sources) mayTail(ctx context.Context, turnID string) (gone bool, err err
 		return false, unresolved(ctx, "executor_tail")
 	}
 	company := authz.Decide(ctx, principal, authz.ActionAuditRead,
-		authz.Object{Kind: authz.KindCompany}, s.Chart, s.clock())
+		authz.Object{Kind: authz.KindCompany}, s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
 	switch {
 	case company.Allowed:
 		return false, nil
@@ -131,7 +132,7 @@ func (s Sources) mayTail(ctx context.Context, turnID string) (gone bool, err err
 	}
 	first := authz.Decide(ctx, principal, authz.ActionSeatTrailRead, authz.Object{
 		Kind: authz.KindPerson, ID: turnID, Owner: authz.UnresolvedOwner, Unresolved: true,
-	}, s.Chart, s.clock())
+	}, s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
 	switch {
 	case first.Allowed:
 		return false, nil
@@ -218,7 +219,7 @@ func (s Sources) MayWatchBrowser(ctx context.Context, turnID string) (sandbox.Pe
 	}
 	first := authz.Decide(ctx, principal, authz.ActionBrowserWatch, authz.Object{
 		Kind: authz.KindPerson, ID: turnID, Owner: authz.UnresolvedOwner, Unresolved: true,
-	}, s.Chart, s.clock())
+	}, s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
 	switch {
 	case first.Allowed, errors.Is(first.Err, authz.ErrUnresolved):
 		// ADMITTED, or LEADS SOMEBODY: read the record below.
@@ -257,7 +258,7 @@ func (s Sources) WatchDecision(ctx context.Context, handle string) authz.Decisio
 		return authz.Decision{Err: unresolved(ctx, "executor_browser")}
 	}
 	return authz.Decide(ctx, principal, authz.ActionBrowserWatch,
-		authz.Object{Kind: authz.KindPerson, ID: handle, Owner: handle}, s.Chart, s.clock())
+		authz.Object{Kind: authz.KindPerson, ID: handle, Owner: handle}, s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
 }
 
 // executorRows answers the board, or — with `audience=<name>` — the runs whose

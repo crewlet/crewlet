@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/artifactsapi"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
@@ -174,7 +175,7 @@ func (s Sources) composedInbox(ctx context.Context, p Params) (any, error) {
 	}
 	if kept {
 		d := authz.Decide(ctx, principal, authz.ActionInboxRead,
-			authz.Object{Kind: authz.KindPerson, ID: handle, Owner: handle}, s.Chart, s.clock())
+			authz.Object{Kind: authz.KindPerson, ID: handle, Owner: handle}, s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
 		switch {
 		case d.Unknown():
 			return nil, fmt.Errorf("%w: this node cannot decide whether %s's work notices are the caller's to "+
@@ -188,7 +189,7 @@ func (s Sources) composedInbox(ctx context.Context, p Params) (any, error) {
 	// without the app is listed and counted no code notice (ADR-0110). Decided
 	// as Gitlet's rows are ([authz.ActionCodeRead]) — whose inbox it is was
 	// decided for the whole inbox above, so the app is all that is left.
-	codeHalf := authz.Decide(ctx, principal, authz.ActionCodeRead, authz.Object{}, s.Chart, s.clock())
+	codeHalf := authz.Decide(ctx, principal, authz.ActionCodeRead, authz.Object{}, s.Chart, fleettime.New(func() time.Time { return s.clock() }, nil))
 	if codeHalf.Unknown() {
 		return nil, fmt.Errorf("%w: this node cannot decide whether the caller uses Gitlet yet: %w",
 			ErrUnavailable, codeHalf.Err)

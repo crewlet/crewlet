@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -98,7 +99,7 @@ func TestAMachineActorCannotSatisfyAnOwnRecordCheck(t *testing.T) {
 		} {
 			d := authz.Decide(t.Context(), token, action,
 				authz.Object{Kind: authz.KindPerson, Owner: id}, chartLeads,
-				time.Now())
+				fleettime.New(func() time.Time { return time.Now() }, nil))
 			if d.Allowed {
 				t.Errorf("the token %q passed %s on the seat %q's record (%s)",
 					id, action, id, d.Reason)
@@ -112,7 +113,7 @@ func TestAMachineActorCannotSatisfyAnOwnRecordCheck(t *testing.T) {
 		}
 		if d := authz.Decide(t.Context(), bare, authz.ActionInboxMark,
 			authz.Object{Kind: authz.KindPerson, Owner: id}, chartLeads,
-			time.Now()); !d.Allowed {
+			fleettime.New(func() time.Time { return time.Now() }, nil)); !d.Allowed {
 			t.Fatalf("the control was refused (%s), so this test cannot see "+
 				"the collision it guards against", d.Reason)
 		}

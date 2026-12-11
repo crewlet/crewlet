@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -535,7 +536,7 @@ func TestAPageCreatorRenamesTrashesAndRestoresIt(t *testing.T) {
 			"the creator without Doclet": {boundTo("ana", iam.GrantWorklet), false},
 		} {
 			d := authz.Decide(t.Context(), c.caller, action, builtin.PageObject(page),
-				chartRefuses, time.Now())
+				chartRefuses, fleettime.New(func() time.Time { return time.Now() }, nil))
 			if d.Allowed != c.want {
 				t.Errorf("%s on %s = %v (%s), want %v", name, action, d.Allowed,
 					d.Reason, c.want)

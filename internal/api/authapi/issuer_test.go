@@ -914,7 +914,7 @@ func stepUpRoutes(t *testing.T, r *issuerRig) http.Handler {
 		if p.Object != nil {
 			object = p.Object(r)
 		}
-		return authz.Decide(r.Context(), principal, p.Action, object, authz.NoChart{}, clock)
+		return authz.Decide(r.Context(), principal, p.Action, object, authz.NoChart{}, fleettime.New(func() time.Time { return clock }, nil))
 	}
 	router := authz.NewRouter(mux, atClock)
 	reached := func(w http.ResponseWriter, _ *http.Request) {
