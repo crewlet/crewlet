@@ -76,9 +76,9 @@ func (unreadLimits) SetOperatorLimits(context.Context, coord.OperatorLimits) (co
 }
 
 // THE DASHBOARD READS A NOTICE AS THE ENGINE SENDS IT: every member of
-// OperatorNotice and OperatorNoticesAnswer is a JSON key of the Go type, and
-// the reverse, optional exactly where the engine omits it, and the kinds and
-// severities are the engine's closed sets.
+// OperatorNotice, OperatorNoticesAnswer and WithheldFeature is a JSON key of
+// the Go type, and the reverse, optional exactly where the engine omits it, and
+// the kinds, severities and features are the engine's closed sets.
 //
 // Mutation: add a field to coord.OperatorNotice, or a severity, and leave the
 // dashboard's declaration as it is.
@@ -91,6 +91,7 @@ func TestTheDashboardReadsTheOperatorNoticesAsSent(t *testing.T) {
 	}{
 		{"OperatorNotice", reflect.TypeFor[coord.OperatorNotice]()},
 		{"OperatorNoticesAnswer", reflect.TypeFor[queries.OperatorNotices]()},
+		{"WithheldFeature", reflect.TypeFor[queries.WithheldFeature]()},
 	} {
 		members, err := clientsource.Interface(tree, pair.declaration)
 		if err != nil {
@@ -116,6 +117,7 @@ func TestTheDashboardReadsTheOperatorNoticesAsSent(t *testing.T) {
 	}{
 		{"OperatorNoticeKind", words(coord.NoticeKinds)},
 		{"OperatorNoticeSeverity", words(coord.NoticeSeverities)},
+		{"FeatureKey", words(coord.Features)},
 	} {
 		got, err := clientsource.Union(tree, union.declaration)
 		if err != nil {

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -101,5 +102,27 @@ func TestAQuestionOnARevisionThisNodeCannotOpenIsTheRoutesConflict(t *testing.T)
 		body.Detail != refusal.Detail {
 		t.Errorf("a question on a revision this node cannot open answered %d %s, want 409 "+
 			"%s with the refusal's detail", got.Code, got.Body, stream.CodeUnreadableFleetRevision)
+	}
+}
+
+// A QUESTION ABOUT A WITHHELD FEATURE IS ITS OWN CONFLICT on the REST question
+// route, as the socket's frame carries it: 409 feature_withheld, naming the
+// feature and the plan page carrying it as `want` (ADR-0209).
+//
+// Mutation: drop the arm and this answers 500.
+func TestAQuestionAboutAWithheldFeatureIsItsOwnConflict(t *testing.T) {
+	t.Parallel()
+	got := httptest.NewRecorder()
+	writeQueryError(got, httptest.NewRequest(http.MethodGet, "/events", nil), "events",
+		fmt.Errorf("answering events: %w", &coord.FeatureWithheldError{Feature: coord.FeatureAuditLog,
+			PlanPage: "https://console.example.com/plan?want=audit_log"}))
+	var body map[string]any
+	if err := json.Unmarshal(got.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v (%s)", err, got.Body)
+	}
+	if got.Code != http.StatusConflict || body["error"] != "feature_withheld" || body["feature"] != "audit_log" ||
+		body["plan_page"] != "https://console.example.com/plan?want=audit_log" || body["message"] == "" {
+		t.Errorf("a question about a withheld feature answered %d %s, want 409 feature_withheld "+
+			"with its feature and plan link", got.Code, got.Body)
 	}
 }

@@ -405,7 +405,7 @@ func TestTheCapabilitiesNameTheServedVersions(t *testing.T) {
 	}
 	for _, want := range []api.OperateFeature{api.FeatureOperateBackup,
 		api.FeatureOperateMembers, api.FeatureOperateDrain, api.FeatureOperateUsageTotals,
-		api.FeatureOperateGauges} {
+		api.FeatureOperateGauges, api.FeatureOperateWithheld} {
 		if !slices.Contains(doc.Features, want) {
 			t.Errorf("capabilities do not list %q: %v", want, doc.Features)
 		}
@@ -1030,5 +1030,72 @@ func TestOperateHoldIsKeptByAWriteThatLeavesItOut(t *testing.T) {
 	}
 	if last == nil || last.Before.Hold != "limit" || last.After.Hold != "" {
 		t.Errorf("the lifting write's audit says %+v, want the hold's reason before and none after", last)
+	}
+}
+
+// WITHHELD FEATURES AND THE PLAN PAGE ARE KEPT BY A WRITE THAT LEAVES THEM OUT,
+// so a caller written before them never gives a feature back; `[]` and null
+// clear them, the record holds them in one order, and a feature no engine
+// names or a plan page no member could be sent to is refused (ADR-0209).
+//
+// Mutation: start a write from no withheld features, and the storage write
+// gives the audit log back.
+func TestOperateWithheldFeaturesAreKeptByAWriteThatLeavesThemOut(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	read := func() api.OperateLimits {
+		t.Helper()
+		got := do(t, w.app, http.MethodGet, "/operate/v1/limits", operateCredential)
+		var l api.OperateLimits
+		if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &l) != nil {
+			t.Fatalf("limits answered %d: %s", got.status, got.body)
+		}
+		if !strings.Contains(got.body, `"withheld":[`) || !strings.Contains(got.body, `"plan_page":`) {
+			t.Fatalf("limits answered without withheld and plan_page members: %s", got.body)
+		}
+		return l
+	}
+	write := func(body string, want int) {
+		t.Helper()
+		if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits", body); got.status != want {
+			t.Fatalf("PUT %s answered %d, want %d: %s", body, got.status, want, got.body)
+		}
+	}
+	at := func(v uint64) string { return strconv.FormatUint(v, 10) }
+	if l := read(); len(l.Withheld) != 0 || l.PlanPage != nil {
+		t.Fatalf("an unset record reads withheld %v and plan page %v, want none", l.Withheld, l.PlanPage)
+	}
+	const page = "https://console.example.com/companies/c1/plan"
+	write(`{"version": 0, "withheld": ["audit_export", "approvals"], "plan_page": "`+page+`"}`, http.StatusOK)
+	set := read()
+	if !slices.Equal(set.Withheld, []coord.Feature{coord.FeatureApprovals, coord.FeatureAuditExport}) ||
+		set.PlanPage == nil || *set.PlanPage != page {
+		t.Fatalf("the record reads withheld %v and plan page %v, want both in the record's order",
+			set.Withheld, set.PlanPage)
+	}
+	write(`{"max_people": 10, "max_storage_bytes": 1024, "version": `+at(set.Version)+`}`, http.StatusOK)
+	kept := read()
+	if !slices.Equal(kept.Withheld, set.Withheld) || kept.PlanPage == nil || *kept.MaxPeople != 10 {
+		t.Fatalf("a write leaving them out left withheld %v and plan page %v, want both kept",
+			kept.Withheld, kept.PlanPage)
+	}
+	for _, bad := range []string{`"withheld": ["sso"]`, `"withheld": ["approvals", "approvals"]`,
+		`"plan_page": "http://console.example.com/plan"`, `"plan_page": ""`,
+		`"plan_page": "https://console.example.com/plan?want=approvals"`} {
+		write(`{"version": `+at(kept.Version)+`, `+bad+`}`, http.StatusBadRequest)
+	}
+	write(`{"version": `+at(kept.Version)+`, "withheld": [], "plan_page": null}`, http.StatusOK)
+	if l := read(); len(l.Withheld) != 0 || l.PlanPage != nil {
+		t.Errorf("a write of [] and null left withheld %v and plan page %v, want none", l.Withheld, l.PlanPage)
+	}
+	var last *types.LimitsChange
+	for _, r := range w.audit.acted() {
+		if r.Tool == "set_limits" {
+			last = r.Limits
+		}
+	}
+	if last == nil || !slices.Equal(last.Before.Withheld, []string{"approvals", "audit_export"}) ||
+		last.Before.PlanPage != page || last.After.Withheld != nil || last.After.PlanPage != "" {
+		t.Errorf("the clearing write's audit says %+v, want the features and page before and none after", last)
 	}
 }

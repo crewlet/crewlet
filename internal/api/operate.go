@@ -32,6 +32,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/version"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // The operate surface (docs/guides/operate.md); the package doc says why it
@@ -96,6 +97,7 @@ const (
 	FeatureOperateNotices      OperateFeature = "operate.notices"
 	FeatureOperateGauges       OperateFeature = "operate.gauges"
 	FeatureOperateHold         OperateFeature = "operate.hold"
+	FeatureOperateWithheld     OperateFeature = "operate.withheld"
 )
 
 // operateFeatures is every feature this build serves, in the order the
@@ -105,7 +107,7 @@ var operateFeatures = []OperateFeature{
 	FeatureOperateIntegrations, FeatureOperateUsage, FeatureOperateMembers,
 	FeatureOperateSchedule, FeatureOperateBackup, FeatureOperateDrain,
 	FeatureOperateStopBoxes, FeatureOperateLimits, FeatureOperateUsageTotals, FeatureOperateStorageLimit,
-	FeatureOperateNotices, FeatureOperateGauges, FeatureOperateHold,
+	FeatureOperateNotices, FeatureOperateGauges, FeatureOperateHold, FeatureOperateWithheld,
 }
 
 // CapabilitiesSchema is the capabilities document's own version. Fields are
@@ -566,9 +568,13 @@ type OperateLimits struct {
 	StorageCountsBackups bool                   `json:"storage_counts_backups"`
 	Notices              []coord.OperatorNotice `json:"notices"`
 	// Hold is the company's hold, null where none is set.
-	Hold    *coord.OperatorHold `json:"hold"`
-	Version uint64              `json:"version"`
-	SetAt   *time.Time          `json:"set_at,omitempty"`
+	Hold *coord.OperatorHold `json:"hold"`
+	// Withheld is the features withheld from the company, and PlanPage the
+	// page a refusal of one links to, null where none is set.
+	Withheld []coord.Feature `json:"withheld"`
+	PlanPage *string         `json:"plan_page"`
+	Version  uint64          `json:"version"`
+	SetAt    *time.Time      `json:"set_at,omitempty"`
 	// Storage is the last count of what the company stores, absent before
 	// the first: read-only, never part of a write.
 	Storage *OperateStorage `json:"storage,omitempty"`
@@ -589,9 +595,17 @@ func operateLimitsOf(l coord.OperatorLimits, count *coord.StorageCount) OperateL
 	if notices == nil {
 		notices = []coord.OperatorNotice{}
 	}
+	withheld := l.Withheld
+	if withheld == nil {
+		withheld = []coord.Feature{}
+	}
 	out := OperateLimits{MaxPeople: l.MaxPeople, MaxAgentSeats: l.MaxAgentSeats,
 		MaxStorageBytes: l.MaxStorageBytes, StorageCountsBackups: l.StorageCountsBackups, Notices: notices,
-		Hold: l.Hold, Version: l.Version}
+		Hold: l.Hold, Withheld: withheld, Version: l.Version}
+	if l.PlanPage != "" {
+		page := l.PlanPage
+		out.PlanPage = &page
+	}
 	if !l.SetAt.IsZero() {
 		at := l.SetAt.UTC()
 		out.SetAt = &at
@@ -630,8 +644,9 @@ func (a *App) serveOperateLimits(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, operateLimitsOf(held, a.storageCount(r)))
 }
 
-// maxOperateLimitsBody bounds a limits write: four values, a version and
-// every notice at its widest, each escaped byte as a client may spell it.
+// maxOperateLimitsBody bounds a limits write: four values, a version, every
+// notice and the plan page at their widest, each escaped byte as a client may
+// spell it.
 const maxOperateLimitsBody = 32 << 10
 
 // serveOperateSetLimits replaces the limits, at the version the caller read
@@ -652,6 +667,8 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 		StorageCountsBackups *bool                   `json:"storage_counts_backups"`
 		Notices              *[]coord.OperatorNotice `json:"notices"`
 		Hold                 *operateHoldWrite       `json:"hold"`
+		Withheld             *[]coord.Feature        `json:"withheld"`
+		PlanPage             *string                 `json:"plan_page"`
 		Version              uint64                  `json:"version"`
 	}
 	if err = httpjson.DecodeStrict(raw, &asked); err != nil {
@@ -671,7 +688,8 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 	// rewrites the other limits without lifting the storage limit.
 	next := coord.OperatorLimits{MaxPeople: asked.MaxPeople, MaxAgentSeats: asked.MaxAgentSeats,
 		MaxStorageBytes: before.MaxStorageBytes, StorageCountsBackups: before.StorageCountsBackups,
-		Notices: before.Notices, Hold: before.Hold, SetAt: a.now().UTC(), Version: asked.Version}
+		Notices: before.Notices, Hold: before.Hold, Withheld: before.Withheld, PlanPage: before.PlanPage,
+		SetAt: a.now().UTC(), Version: asked.Version}
 	if named(raw, "max_storage_bytes") {
 		next.MaxStorageBytes = asked.MaxStorageBytes
 	}
@@ -693,6 +711,26 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 			if before.Hold != nil {
 				next.Hold.Since = before.Hold.Since
 			}
+		}
+	}
+	// WITHHELD FEATURES AND THE PLAN PAGE LEFT OUT ARE KEPT, so a caller
+	// written before them never gives a feature back; `[]` or null clears
+	// them (ADR-0209).
+	if named(raw, "withheld") {
+		next.Withheld = nil
+		if asked.Withheld != nil {
+			next.Withheld = canonicalWithheld(*asked.Withheld)
+		}
+	}
+	if named(raw, "plan_page") {
+		next.PlanPage = ""
+		if asked.PlanPage != nil {
+			if *asked.PlanPage == "" {
+				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid, map[string]string{
+					"detail": "plan_page is an https address, or null for none"})
+				return
+			}
+			next.PlanPage = *asked.PlanPage
 		}
 	}
 	if err = next.Validate(); err != nil {
@@ -723,7 +761,8 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 		"was_max_storage_bytes", storageWords(before.MaxStorageBytes),
 		"storage_counts_backups", stored.StorageCountsBackups,
 		"notices", len(stored.Notices), "was_notices", len(before.Notices),
-		"hold", holdWords(stored.Hold), "was_hold", holdWords(before.Hold))
+		"hold", holdWords(stored.Hold), "was_hold", holdWords(before.Hold),
+		"withheld", featureWords(stored.Withheld), "was_withheld", featureWords(before.Withheld))
 	a.auditOperateRecord(r, types.OperatorActed{Tool: "set_limits", Outcome: types.AuditApplied,
 		Limits: &types.LimitsChange{Before: limitsSet(before), After: limitsSet(stored)}})
 	writeJSON(w, http.StatusOK, operateLimitsOf(stored, a.storageCount(r)))
@@ -742,6 +781,29 @@ func holdWords(h *coord.OperatorHold) string {
 		return "none"
 	}
 	return string(h.Reason)
+}
+
+// canonicalWithheld is features in the order the record holds them
+// ([coord.Features]), one this engine does not name last, where Validate
+// refuses it; a feature named twice stays twice, refused the same way.
+func canonicalWithheld(features []coord.Feature) []coord.Feature {
+	out := slices.Clone(features)
+	rank := func(f coord.Feature) int {
+		if i := slices.Index(coord.Features, f); i >= 0 {
+			return i
+		}
+		return len(coord.Features)
+	}
+	slices.SortStableFunc(out, func(a, b coord.Feature) int { return rank(a) - rank(b) })
+	return out
+}
+
+// featureWords is the withheld features as a log line says them.
+func featureWords(features []coord.Feature) string {
+	if len(features) == 0 {
+		return "none"
+	}
+	return words.And(features)
 }
 
 // named reports whether a limits write names member, null included, matching
@@ -787,6 +849,10 @@ func limitsSet(l coord.OperatorLimits) types.OperatorLimitsSet {
 	if l.Hold != nil {
 		out.Hold = string(l.Hold.Reason)
 	}
+	for _, f := range l.Withheld {
+		out.Withheld = append(out.Withheld, string(f))
+	}
+	out.PlanPage = l.PlanPage
 	for _, n := range l.Notices {
 		out.Notices = append(out.Notices, n.ID)
 	}

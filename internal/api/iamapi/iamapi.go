@@ -96,6 +96,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -311,6 +312,11 @@ type Options struct {
 	// an invitation's and a token's expiry (ADR-0203), held to
 	// [iam.WindowClockErr]. Required: the engine's FleetTime().
 	Fleet fleettime.Clock
+
+	// Withheld refuses a use of a feature whatever runs the engine
+	// withholds (ADR-0209): the identity trail is the audit log's. Nil
+	// withholds none.
+	Withheld func(coord.Feature) error
 }
 
 // Mailer queues an invitation's mail: the engine names the company and the
@@ -337,6 +343,7 @@ type Service struct {
 	mail      Mailer
 	now       func() time.Time
 	fleet     fleettime.Clock
+	withheld  func(coord.Feature) error
 }
 
 // New builds it, or says which half is missing.
@@ -379,7 +386,7 @@ func New(opts Options) (*Service, error) {
 		audit:   opts.Audit,
 		mail:    opts.Mail,
 		now:     opts.Now,
-		fleet:   opts.Fleet.WithinAtMost(iam.WindowClockErr),
+		fleet:   opts.Fleet.WithinAtMost(iam.WindowClockErr), withheld: opts.Withheld,
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }

@@ -44,6 +44,16 @@ type OperatorLimits struct {
 	// node while running ones finish ([OperatorHold]). Nil holds nothing.
 	Hold *OperatorHold `json:"hold,omitempty"`
 
+	// Withheld is the features whatever runs the engine withholds from the
+	// company, each once, in the order of [Features]; every use of one is
+	// refused ([FeatureWithheldError]).
+	Withheld []Feature `json:"withheld,omitempty"`
+
+	// PlanPage is the https address of the page where the company's plan
+	// is changed, which a refusal of a withheld feature links to with what
+	// was asked ([PlanLink]); empty sets none.
+	PlanPage string `json:"plan_page,omitempty"`
+
 	// SetAt is when the limits were written.
 	SetAt time.Time `json:"set_at"`
 
@@ -56,6 +66,7 @@ type OperatorLimits struct {
 func (l OperatorLimits) UTC() OperatorLimits {
 	l.SetAt = l.SetAt.UTC()
 	l.Notices = slices.Clone(l.Notices)
+	l.Withheld = slices.Clone(l.Withheld)
 	for i, n := range l.Notices {
 		if n.EndsAt != nil {
 			at := n.EndsAt.UTC()
@@ -105,6 +116,12 @@ func (l OperatorLimits) Validate() error {
 			words.Or(NoticeKinds))
 	case l.Hold != nil && l.Hold.Since.IsZero():
 		return fmt.Errorf("%w: a hold needs when it began", ErrInvalidOperatorLimits)
+	}
+	if err := validateWithheld(l.Withheld); err != nil {
+		return fmt.Errorf("%w: withheld: %w", ErrInvalidOperatorLimits, err)
+	}
+	if err := validatePlanPage(l.PlanPage); err != nil {
+		return fmt.Errorf("%w: plan_page %w", ErrInvalidOperatorLimits, err)
 	}
 	for i, n := range l.Notices {
 		if err := n.validate(); err != nil {

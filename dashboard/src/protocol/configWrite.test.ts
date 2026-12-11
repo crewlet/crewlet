@@ -356,6 +356,30 @@ describe("one reading of a /config refusal", () => {
     expect(classifyConfigRefusal({ status, body, fromEngine: true })).toEqual(want);
   });
 
+  // A WITHHELD FEATURE IS NO RACE (ADR-0209): a re-read meets the same
+  // refusal, so it is a problem at the setting the draft took it up in, in the
+  // engine's words, carrying the plan page. Mutation: let it fall to the
+  // 409s, and the screen offers a reload that is refused for ever.
+  test("a withheld feature is a problem carrying its plan page, never a conflict", () => {
+    const refusal = classifyConfigRefusal({
+      status: 409,
+      body: {
+        error: "feature_withheld",
+        message: "This feature is not part of this company's plan, so nothing was done.",
+        feature: "approvals",
+        path: "delegated_decisions",
+        plan_page: "https://console.example.com/plan?want=approvals",
+      },
+      fromEngine: true,
+    });
+    expect(refusal).toMatchObject({
+      kind: "problems",
+      code: "feature_withheld",
+      planPage: "https://console.example.com/plan?want=approvals",
+      problems: [{ path: "delegated_decisions", kind: "feature_withheld" }],
+    });
+  });
+
   // A DRAIN AND A START ARE THE TWO 5xx THAT ARE CERTAIN: each refused before
   // the handler ran, so it stored nothing. Every other 5xx may have been
   // raised after the revision was stored, and reading it as a refusal is how

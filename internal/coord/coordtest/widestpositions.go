@@ -59,6 +59,14 @@ func plain(n int) string   { return strings.Repeat("a", n) }
 // numbered is a plain identifier of n bytes ending in i, so several differ.
 func numbered(i, n int) string { return fmt.Sprintf("a%0*d", n-1, i) }
 
+// widestPlanPage is a plan page at its bound as stored: an address whose query
+// is `&`, the one byte a URI holds that JSON escapes.
+func widestPlanPage() string {
+	const prefix = "https://h/?"
+	page := prefix + strings.Repeat("&", (coord.MaxPlanPageBytes-len(prefix))/6)
+	return page + plain(coord.MaxPlanPageBytes-coord.TextBytes(page))
+}
+
 // storedJSON is a JSON value stored as exactly size bytes, every one it can
 // escaped.
 func storedJSON(size int) json.RawMessage {
@@ -525,8 +533,10 @@ func WidestPositionsRecords() []PositionsWidest {
 	}
 	limits := coord.OperatorLimits{MaxPeople: &widestLimit, MaxAgentSeats: &widestLimit,
 		MaxStorageBytes: &widestStorage, StorageCountsBackups: true, SetAt: widestAt, Notices: notices,
-		// THE LONGEST REASON a hold takes.
-		Hold: &coord.OperatorHold{Reason: coord.NoticeMaintenance, Since: widestAt}}
+		// THE LONGEST REASON a hold takes, every feature withheld and a plan
+		// page of escaped bytes.
+		Hold: &coord.OperatorHold{Reason: coord.NoticeMaintenance, Since: widestAt}, Withheld: coord.Features,
+		PlanPage: widestPlanPage()}
 	add(PositionsWidest{Class: coord.OperatorLimitsClass, Key: coord.OperatorLimitsKey(),
 		Bound: coord.SmallValueBytes, Record: limits,
 		Write: func(ctx context.Context, f coord.Fleet) error {

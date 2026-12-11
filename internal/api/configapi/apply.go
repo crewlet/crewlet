@@ -501,6 +501,12 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 			return nil, err
 		}
 	}
+	// A FEATURE WHATEVER RUNS THE ENGINE WITHHOLDS, before anything is said
+	// about the draft: a problem in a setting the company may not take up
+	// is not the person's to fix (ADR-0209). Every draft, as the seat limit.
+	if err := s.admitWithheld(company, b.prior); err != nil {
+		return nil, err
+	}
 	derived := config.Derive(company)
 	invalid := d.rules(company, b.prior)
 	// A SIGN-IN VALUE PAST THIS NODE'S LIMITS is refused where it is written;
