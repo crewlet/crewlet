@@ -68,3 +68,53 @@ func TestAZeroClockPanicsNamingNew(t *testing.T) {
 	zero.DeadlineIn(time.Minute)
 	t.Fatal("a zero Clock minted a deadline")
 }
+
+// A PINNED CLOCK IS ONE READING: this node's clock and its measure are read
+// once, at the pin, and every later stamp and judgement is made on the edges
+// that reading gave, however far the clock and the measure have moved since.
+func TestAPinnedClockKeepsItsOneReading(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	var reads, measures int
+	live := New(func() time.Time {
+		reads++
+		return at.Add(time.Duration(reads) * time.Minute)
+	}, func() (time.Duration, time.Duration, bool) {
+		measures++
+		return time.Duration(measures) * time.Second, 2 * time.Second, true
+	})
+	pinned := live.Pinned()
+	earliest, latest := at.Add(time.Minute-3*time.Second), at.Add(time.Minute+time.Second)
+	for i := range 3 {
+		if got := pinned.earliest(); !got.Equal(earliest) {
+			t.Errorf("read %d: earliest %s, want the pin's %s", i, got, earliest)
+		}
+		if got := pinned.latest(); !got.Equal(latest) {
+			t.Errorf("read %d: latest %s, want the pin's %s", i, got, latest)
+		}
+	}
+	if reads != 1 || measures != 1 {
+		t.Errorf("pinning then reading six times read the clock %d and the measure %d times, want once each",
+			reads, measures)
+	}
+	if !live.earliest().After(earliest) {
+		t.Error("control: the live clock has not moved past the pin")
+	}
+	if got := New(func() time.Time { return at }, nil).Pinned().latest(); !got.Equal(at) {
+		t.Errorf("an unmeasured clock pinned reads %s, want its own %s", got, at)
+	}
+}
+
+// A ZERO CLOCK PANICS AT THE PIN, as at every other read: pinning it is the
+// wiring fault, found where it is made.
+func TestPinningAZeroClockPanicsNamingNew(t *testing.T) {
+	t.Parallel()
+	defer func() {
+		got, _ := recover().(string)
+		if !strings.Contains(got, "fleettime.New") {
+			t.Fatalf("pinning a zero Clock recovered %q, want a panic naming fleettime.New", got)
+		}
+	}()
+	Clock{}.Pinned()
+	t.Fatal("a zero Clock was pinned")
+}

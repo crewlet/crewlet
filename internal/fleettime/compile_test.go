@@ -86,6 +86,13 @@ func TestTheCompilerRefusesAStampWherePolarityWouldBreak(t *testing.T) {
 			_ = a.Sub(b.Shown())`, "has no field or method Sub"},
 		{"a deadline moved by Add", `
 			_ = c.DeadlineIn(time.Minute).Add(time.Hour)`, "has no field or method Add"},
+		{"control: a proof's window, the sooner of two lapses, a pinned clock", `
+			_ = c.Proved().Lapse(time.Minute).Sooner(c.LapseIn(time.Hour)).Passed(c.Pinned())`, ""},
+		{"a proof's window where a deadline is wanted", `
+			var dl fleettime.Deadline = c.Proved().Lapse(time.Minute)
+			_ = dl`, "as fleettime.Deadline value"},
+		{"a lapse sooner than a deadline", `
+			_ = c.LapseIn(time.Minute).Sooner(c.DeadlineIn(time.Hour))`, "cannot use"},
 		{"a raw edge read off a clock", `
 			_ = c.latest()`, "c.latest undefined"},
 	} {

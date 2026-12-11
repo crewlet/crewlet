@@ -65,6 +65,22 @@ func (c Clock) DeadlinesPassedBy() time.Time { return c.earliest() }
 // a column of lapses.
 func (c Clock) LapsesPassedBy() time.Time { return c.latest() }
 
+// Pinned is c fixed at ONE reading: this node's clock and its measure, read
+// once, here, so every later stamp and judgement of the result is made at that
+// one instant, on the edges it gave. For one decision asked several times, as
+// every check of one request is (internal/authz's DecidedAt), where a second
+// reading could find stale what the first admitted.
+func (c Clock) Pinned() Clock {
+	c.mustBeMade()
+	now := c.now().UTC()
+	pinned := Clock{now: func() time.Time { return now }, most: c.most, made: true}
+	if c.offset != nil {
+		d, within, ok := c.offset()
+		pinned.offset = func() (time.Duration, time.Duration, bool) { return d, within, ok }
+	}
+	return pinned
+}
+
 // latest is the latest the fleet's time can be now.
 func (c Clock) latest() time.Time {
 	t, within := c.read()
@@ -80,9 +96,7 @@ func (c Clock) earliest() time.Time {
 // read is the fleet's time and its error, or this node's clock and none
 // while there is no measure to correct it by.
 func (c Clock) read() (time.Time, time.Duration) {
-	if !c.made {
-		panic("fleettime: a zero Clock was read; build one with fleettime.New")
-	}
+	c.mustBeMade()
 	now := c.now().UTC()
 	if c.offset == nil {
 		return now, 0
@@ -96,4 +110,12 @@ func (c Clock) read() (time.Time, time.Duration) {
 		return now, 0
 	}
 	return now.Add(-d), within
+}
+
+// mustBeMade panics on a Clock [New] did not make (package doc, "Zero values
+// fail closed").
+func (c Clock) mustBeMade() {
+	if !c.made {
+		panic("fleettime: a zero Clock was read; build one with fleettime.New")
+	}
 }

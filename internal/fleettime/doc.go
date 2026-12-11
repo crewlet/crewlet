@@ -14,6 +14,10 @@
 // by two raw clocks' difference, confined to the first beats after a boot and
 // a register outage.
 //
+// A Clock reads afresh at every stamp and judgement. One decision asked
+// several times reads once: [Clock.Pinned] fixes a Clock at one reading, so a
+// later check never finds stale what an earlier one admitted.
+//
 // # Four promises, four types
 //
 // Which edge stamps and which judges is a promise to one side, and getting it
@@ -28,7 +32,8 @@
 //     or a ticket's expiry, a sign-in's state.
 //   - [Lapse] promises its GRANTOR at most L, never late: stamped at the
 //     earliest ([Clock.LapseIn]), passed once the latest reaches it
-//     ([Lapse.Passed]). What the grantor must stop honouring by a bound.
+//     ([Lapse.Passed]). What the grantor must stop honouring by a bound,
+//     such as a step-up proof's window ([Proved.Lapse]).
 //   - [Started] counts an age for its holder, never early: stamped at the
 //     latest ([Clock.Started]), aged from the earliest ([Started.Older]), and
 //     refused as not yet stamped only past the latest ([Started.Ahead]). A
@@ -74,8 +79,8 @@
 //
 // No Sub or Add, and no Before or After but on a start: two stamps compare
 // only through a method naming both types ([Deadline.Sooner],
-// [Started.Deadline], [Started.After], [Started.Before]), which reads no
-// clock, and a stamp judges only against a [Clock]. A raw time.Time edge is
+// [Lapse.Sooner], [Started.Deadline], [Proved.Lapse], [Started.After],
+// [Started.Before]), which reads no clock, and a stamp judges only against a [Clock]. A raw time.Time edge is
 // not exported either: a caller that needs one is a judge this package does
 // not yet name, and gets a method here rather than an escape.
 package fleettime
