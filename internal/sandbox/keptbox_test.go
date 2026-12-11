@@ -717,3 +717,66 @@ func TestAnEndNamesItsKeepingNodeOnlyOnceEveryReaderReadsIt(t *testing.T) {
 		}
 	})
 }
+
+// A NODE WHOSE BUDGET IS 0 KEEPS NO BOX AND HANDS NONE OUT: its settled turn's
+// box is reclaimed before any work on it (the keeper never stops or scrubs
+// it), and a next turn finding a box kept under an earlier, larger budget
+// finds it evicted, never takes it. Mutation: drop keepable's budget check,
+// and the keeper keeps the box first; drop the take's budget pass, and the
+// next turn runs in the box.
+func TestANodeWithABudgetOfZeroKeepsNoBoxAndHandsNoneOut(t *testing.T) {
+	t.Parallel()
+	settle := func(t *testing.T, rig *coordRig, turn string) PendingRun {
+		t.Helper()
+		run0 := rig.get(turn)
+		if stamped, err := rig.pending.StampCapture(t.Context(), turn,
+			SessionCapture{LaunchSeq: run0.LaunchSeq, CaptureSeq: 1, Launch: run0.LaunchID,
+				State: CaptureLanded, Final: true}); err != nil || !stamped {
+			t.Fatalf("StampCapture = %v, %v", stamped, err)
+		}
+		run := rig.get(turn)
+		if !rig.coordinator.settleNoted(t.Context(), run, nil) || !rig.gone(turn) {
+			t.Fatal("the turn's settled ending did not finish")
+		}
+		return run
+	}
+	t.Run("its turn's box", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			rig, logbook, provider, store, _, m := keepingNode(t, 0)
+			launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+			run := settle(t, rig, "t2")
+			if _, kept := provider.keptOf(run.SandboxID); kept {
+				t.Error("the keeper stopped and scrubbed a box a budget of 0 cannot keep")
+			}
+			if !slices.Contains(provider.KilledIDs(), run.SandboxID) {
+				t.Error("the box was not reclaimed")
+			}
+			if r, ok := store.record(run.SandboxID); ok {
+				t.Errorf("a box not kept is recorded: %+v", r)
+			}
+		})
+	})
+	t.Run("a box kept under a larger budget", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			rig, logbook, _, store, meter, m := keepingNode(t, 32<<30)
+			launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+			run := settle(t, rig, "t2")
+			if r, ok := store.record(run.SandboxID); !ok || !r.waiting() {
+				t.Fatalf("the box was not kept under the larger budget: %+v (%v)", r, ok)
+			}
+			m.keptBytes = 0
+			launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
+			if got := rig.get("t3").SandboxID; got == run.SandboxID {
+				t.Fatal("the next turn ran in a box a budget of 0 does not allow")
+			}
+			if r, ok := store.record(run.SandboxID); !ok || r.Gone != executorkeep.BoxEvicted {
+				t.Errorf("its record = %+v (%v), want its tombstone saying evicted", r, ok)
+			}
+			if got := meter.said(); !slices.Equal(got, []string{"fresh/not_kept", "fresh/evicted"}) {
+				t.Errorf("the next turns' boxes were counted %v", got)
+			}
+		})
+	})
+}

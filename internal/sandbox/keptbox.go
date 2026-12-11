@@ -156,14 +156,17 @@ func (c *Coordinator) keeperOf(placement Placement) boxKeeper {
 }
 
 // keepable is why run's box is not kept at its settled end, "" where it may be:
-// the node keeps boxes and the company sessions; the run serves a conversation
-// and its newest capture is not refused; its box is on this node's host, in a
-// cell that keeps boxes, younger than [KeptBoxMaxAge]. Read off the row and
-// this node's configuration alone; the head read is [Coordinator.keepBox]'s.
+// the node keeps boxes (its budget is not 0) and the company sessions; the run
+// serves a conversation and its newest capture is not refused; its box is on
+// this node's host, in a cell that keeps boxes, younger than [KeptBoxMaxAge].
+// Read off the row and this node's configuration alone, before any work on
+// the box; the head read is [Coordinator.keepBox]'s.
 func (c *Coordinator) keepable(run PendingRun) string {
 	switch {
 	case c.kept.store == nil || c.kept.heads == nil:
 		return "this node keeps no box after its turn"
+	case c.keptBudget() == 0:
+		return "this node keeps no box after its turn: providers.sandbox.local.kept_boxes_max_bytes is 0"
 	case c.continuesNoKept() != "":
 		return c.continuesNoKept()
 	case run.SandboxID == "":
@@ -460,6 +463,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: executorkeep.BoxUnkept}
 	}
 	base := opened.Base.Session.Turn
+	// THE BUDGET AS IT STANDS FIRST, as the watch holds it: a record a smaller
+	// budget no longer allows (0 allows none) is evicted, never taken.
+	c.roomFor(ctx, keeper, 0)
 	records, err := c.kept.store.List(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
