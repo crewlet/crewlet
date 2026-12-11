@@ -178,12 +178,15 @@ func (e *Engine) hostsGit(built builtWith) bool {
 // keeps beside Gitlet before its git lanes and background budget are sized
 // ([executor.NodeWork], whose package doc says why they are declared there):
 // a node running seats hosts their boxes, collecting at its turns
-// (node.max_concurrent) and reading them for its peers at [boxReadsHeld]; one
-// serving ingress answers people's transcript reads.
+// (node.max_concurrent) and reading them for its peers at [boxReadsHeld], and
+// seals and restores them where its objects are in a bucket
+// ([boxArchives.Sealing]); one serving ingress answers people's transcript
+// reads.
 func gitWork(profile placement.NodeProfile, boot *config.Bootstrap) executor.NodeWork {
 	w := executor.NodeWork{PersonReads: profile.RunsIngress()}
 	if profile.RunsSeats() {
 		w.Boxes, w.Turns, w.PeerReads = true, node.TurnsAtOnce(boot.Node.MaxConcurrent), boxReadsHeld
+		w.Archives = boot.Store.Objects.BackendOrDefault() == config.ObjectBackendS3
 	}
 	return w
 }

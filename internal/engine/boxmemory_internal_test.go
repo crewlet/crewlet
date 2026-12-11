@@ -295,3 +295,39 @@ func TestARefusalNamesTheMemoryThatBoundTheNode(t *testing.T) {
 		}
 	}
 }
+
+// A NODE RESTORES AT ONCE WHAT ITS LINES COUNT: the coordinator's restores
+// are the lines' figure (nodebudget.Lines.Restores), one before they are
+// sized or where its memory was not read, fixed once a process; a node
+// sealing none (its objects on the broker) sizes none.
+//
+// Mutation: hand the coordinator RestoresAtMost, resize it at a later apply,
+// or size it on a node sealing none, and this goes red.
+func TestANodeRestoresAtOnceWhatItsLinesCount(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		objects config.ObjectBackend
+		lines   *nodebudget.Lines
+		want    int
+	}{
+		{"its lines' figure", config.ObjectBackendS3, &nodebudget.Lines{Restores: 3, RestoresBy: "memory"}, 3},
+		{"its memory unread", config.ObjectBackendS3, nil, 1},
+		{"sealing none", "", &nodebudget.Lines{Restores: 3}, 1},
+	} {
+		boot := testBootstrap(t)
+		boot.Node.Roles, boot.Store.Objects.Backend = []string{"seats"}, tc.objects
+		e := &Engine{profile: boot.Profile("node-a"), restoresAtMost: 8, restoresBy: "turns"}
+		if got := e.restoresAtOnce(); got != 1 {
+			t.Errorf("%s: %d restores at once before the lines are sized, want one", tc.name, got)
+		}
+		e.keepRestores(&boot, tc.lines)
+		e.keepRestores(&boot, &nodebudget.Lines{Restores: 5, RestoresBy: "memory"})
+		if got := e.restoresAtOnce(); got != tc.want {
+			t.Errorf("%s: %d restores at once, want %d", tc.name, got, tc.want)
+		}
+		if got := e.boxRestores.Load(); tc.objects == "" && got != 0 {
+			t.Errorf("%s: a node sealing none sized %d restores", tc.name, got)
+		}
+	}
+}

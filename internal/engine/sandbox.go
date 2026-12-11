@@ -3013,6 +3013,8 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// conversation's next turn to whichever node runs it, where the
 		// company's objects live in a bucket (boxarchives.go, ADR-0204).
 		BoxArchives: boxArchives{engine: e},
+		// As many restores at once as the node's memory lines count.
+		Restores: e.restoresAtOnce,
 	}
 	if e.executorHeads != nil {
 		opts.Heads = keptHeads{heads: e.executorHeads}

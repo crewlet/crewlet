@@ -1189,6 +1189,14 @@ keeps past the floors; elsewhere past the engine's own share.
 up to the cap would need), and the readings' budget, its readings and what
 bounded them (`runs`, `turns` or `memory`).
 
+Where its objects are in a bucket (`store.objects.backend: s3`), a node
+running seats [seals its evicted kept boxes and restores
+them](../concepts/code-sandbox.md#a-box-sealed-to-move) through its heap, so
+its floors keep one seal and one restore too, 117 MiB of the runtime's line,
+and past them it keeps more restores at once, 58 MiB each, up to its turns and
+its cores, in turn with the readings and the sets. `engine_box_restores` logs
+how many and what bounded them (`turns`, `cores` or `memory`).
+
 Inside the limit, the payload answers a node builds for its peers (a read of
 a box, a history or memory page, an assistant replay, a live relay's batches,
 a bridged call's frame, a run's tail, a code search's part, a knowledge
@@ -1276,7 +1284,9 @@ does one hosting boxes with no line of its own (`container` boxes with a
 memory of their own) whose memory cannot hold the engine's lines. On eight
 cores or fewer such a node needs 2 569 MiB with `data`, `ingress` and `seats`
 at the default `node.max_concurrent`, and 2 272 MiB running only seats at
-`node.max_concurrent` 8. Its error names its memory and what bound it (the
+`node.max_concurrent` 8; where its objects are in a bucket
+(`store.objects.backend: s3`), so it seals and restores its kept boxes, each
+needs 124 MiB more. Its error names its memory and what bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
 the readings' floor among it, the runs and the harness, the shortfall, and
