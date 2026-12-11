@@ -3659,7 +3659,7 @@ func pendingRunKeys() map[string]bool { return wireKeys(reflect.TypeFor[PendingR
 // own moves run to owner at epoch, every write that changes a run's owner
 // through it: a run another owner held is dated taken over, so busy time
 // counts its park from here and never recounts what that owner counted
-// (ADR-0204). A first owner takes no run over.
+// (ADR-0207). A first owner takes no run over.
 func (s *CoordStore) own(run *PendingRun, owner string, epoch int64) {
 	if run.Owner != "" && run.Owner != owner {
 		run.ClaimedAt = s.clock().UTC()

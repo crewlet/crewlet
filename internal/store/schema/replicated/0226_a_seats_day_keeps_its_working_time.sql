@@ -1,4 +1,4 @@
--- A seat's day keeps its working time, and a node's day its working time per agent, which the usage totals' `busy_seconds` counts (internal/usage, record version 11; ADR-0204): a turn's segments and the parks between them, its executor's box run included, less the time its run waited on a person's answer.
+-- A seat's day keeps its working time, and a node's day its working time per agent, which the usage totals' `busy_seconds` counts (internal/usage, record version 11; ADR-0207): a turn's segments and the parks between them, its executor's box run included, less the time its run waited on a person's answer.
 -- WHO HAS TO AGREE ON IT: every data node, identically; copied from a seat record's `turns.working_ms` and a meters record's `meters.agents` by the usage applier, and only a record at version 11 carries either, so a build before it retains such a record rather than applies it.
 -- NULL working time is a seat-day whose record counted none.
 ALTER TABLE usage_turns ADD COLUMN working_ms INTEGER;

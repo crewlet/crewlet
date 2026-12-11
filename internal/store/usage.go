@@ -257,7 +257,7 @@ type UsageTurns struct {
 	Busy time.Duration
 
 	// Working is the seat's working time in the window, which the totals'
-	// `busy_seconds` counts (ADR-0204): its turns' segments and the parks
+	// `busy_seconds` counts (ADR-0207): its turns' segments and the parks
 	// between them, executors' box runs included, less what their runs
 	// waited on a person ([DB.usageBusy]).
 	Working time.Duration

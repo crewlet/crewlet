@@ -80,7 +80,7 @@ type UsageTotalsMark struct {
 	Generation uint32           `json:"generation,omitempty"`
 
 	// Agents is the largest busy seconds answered under the epoch per agent,
-	// by its seat's derived id (ADR-0204); at most [MaxUsageAgents].
+	// by its seat's derived id (ADR-0207); at most [MaxUsageAgents].
 	Agents map[string]int64 `json:"agents,omitempty"`
 
 	Sequence uint64 `json:"sequence,omitempty"`
