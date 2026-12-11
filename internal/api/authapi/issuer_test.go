@@ -137,7 +137,10 @@ func newIssuerRigFor(t *testing.T, issuer *oidctest.Issuer, client string,
 		o.Bootstrap.Secrets = config.Secrets{ActiveKeyID: "k1", Keys: []config.SecretKey{{
 			ID: "k1", Material: base64.StdEncoding.EncodeToString(make([]byte, 32))}}}
 		o.Bootstrap.API.Auth.OIDC = config.APIOIDC{Issuer: issuer.URL, ClientID: client}
-		o.Issuer, o.Now, o.Claims = rp, r.clock, memory.NewFleet()
+		// THE CLAIMS' STORE ON THE RIG'S CLOCK, which a notice's claim lapses on.
+		claims := memory.NewFleet()
+		claims.Clock = r.clock
+		o.Issuer, o.Now, o.Claims = rp, r.clock, claims
 		// THE FLEET'S TIME ON THE RIG'S CLOCK too, which a flight is aged on.
 		o.Signer = signerOn(t, r.clock)
 		o.Sessions = o.Directory.(*estate)
