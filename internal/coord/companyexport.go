@@ -96,6 +96,10 @@ type CompanyExport struct {
 	RequestedAt time.Time `json:"requested_at"`
 	EndedAt     time.Time `json:"ended_at,omitzero"`
 	ExpiresAt   time.Time `json:"expires_at,omitzero"`
+	// MailedAt is when the ready export's link was queued to its recipient
+	// through the platform mail hook, zero until then: every node with a
+	// hook queues a ready one that was not.
+	MailedAt time.Time `json:"mailed_at,omitzero"`
 	// Version is the store's version of the record as it was read. Not on
 	// the wire.
 	Version uint64 `json:"-"`
@@ -155,13 +159,13 @@ func (e CompanyExport) Validate() error {
 }
 
 // validateState holds each state to the fields it carries: a building export
-// has not ended, a ready one names its parts, a failed one says why, and an
-// ended one expires after it ended.
+// has not ended or been mailed, a ready one names its parts, a failed one
+// says why, and an ended one expires after it ended.
 func (e CompanyExport) validateState() error {
 	building := e.State == CompanyExportBuilding
 	switch {
-	case building && (!e.EndedAt.IsZero() || !e.ExpiresAt.IsZero() || e.Failure != ""):
-		return errors.New("coord: a building company export has not ended, expired or failed")
+	case building && (!e.EndedAt.IsZero() || !e.ExpiresAt.IsZero() || e.Failure != "" || !e.MailedAt.IsZero()):
+		return errors.New("coord: a building company export has not ended, expired, failed or been mailed")
 	case !building && (e.EndedAt.IsZero() || !e.ExpiresAt.After(e.EndedAt) || e.Holder != ""):
 		return errors.New("coord: an ended company export has when it ended, expires after that, " +
 			"and no holder")

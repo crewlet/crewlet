@@ -233,6 +233,7 @@ var companyExportCases = []fleetCase{{
 			"a building export that ended": mutate(func(e *coord.CompanyExport) {
 				e.EndedAt, e.ExpiresAt = exportAsked, exportAsked.Add(time.Hour)
 			}),
+			"a building export mailed": mutate(func(e *coord.CompanyExport) { e.MailedAt = exportAsked }),
 			"a ready export with no parts": func() coord.CompanyExport {
 				e := ready
 				e.Parts = nil
