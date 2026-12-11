@@ -1197,6 +1197,9 @@ func (s *Service) refuseApply(w http.ResponseWriter, r *http.Request, err error)
 	case errors.As(err, &withheld):
 		detail := httpjson.Detail(withheld.Refused.Detail())
 		detail["path"] = withheld.Path.String()
+		if withheld.Hint != "" {
+			detail["hint"] = withheld.Hint
+		}
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeFeatureWithheld, detail)
 	case errors.As(err, &withheldUnread):
 		log.WarnContext(r.Context(), "config_withheld_unread", "feature", string(withheldUnread.Feature),

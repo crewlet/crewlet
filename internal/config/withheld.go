@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 )
 
 // WHAT A WRITE TAKES UP of a feature whatever runs the engine may withhold
@@ -11,22 +12,79 @@ import (
 // withheld. The API's write path refuses a write that does (configapi).
 
 // DelegationTakenUp reports whether next turns delegated decisions on, or
-// changes them while they are on, over prior (nil: no document to keep).
-// Turned off, or as prior holds them, takes nothing up.
+// changes them while they are on, over prior (nil: no document to keep), by
+// more than narrowing them ([narrowsDelegation]). Turned off, as prior holds
+// them, or narrowed, takes nothing up.
 func DelegationTakenUp(next, prior *Company) bool {
 	if !next.DelegatedDecisions.Enabled {
 		return false
 	}
-	if prior == nil {
+	if prior == nil || !prior.DelegatedDecisions.Enabled {
 		return true
 	}
-	// AS STORED, so a rule list spelled empty and one left out are one value.
-	was, err := json.Marshal(prior.DelegatedDecisions)
+	return !narrowsDelegation(next.DelegatedDecisions, prior.DelegatedDecisions)
+}
+
+// narrowsDelegation reports whether next is was with rules, kinds, delegates
+// or escalation people removed and nothing else changed: each rule of next is
+// one of was's, in was's order, holding a part of its kinds, delegates and
+// escalation people and every other field as it was. Equal narrows nothing.
+func narrowsDelegation(next, was DelegatedDecisions) bool {
+	if !sameStored(withoutRules(next), withoutRules(was)) {
+		return false
+	}
+	at := 0
+	for _, rule := range next.Rules {
+		if len(rule.Kinds) == 0 {
+			return false
+		}
+		found := false
+		for ; at < len(was.Rules); at++ {
+			if slices.Contains(was.Rules[at].Kinds, rule.Kinds[0]) {
+				found = true
+				break
+			}
+		}
+		if !found || !narrowsRule(rule, was.Rules[at]) {
+			return false
+		}
+		at++
+	}
+	return true
+}
+
+// narrowsRule reports whether next is was with kinds, delegates or escalation
+// people removed and every other field as it was.
+func narrowsRule(next, was DelegatedRule) bool {
+	if !partOf(next.Kinds, was.Kinds) || !partOf(next.Delegates, was.Delegates) ||
+		!partOf(next.EscalateTo, was.EscalateTo) {
+		return false
+	}
+	next.Kinds, next.Delegates, next.EscalateTo = nil, nil, nil
+	was.Kinds, was.Delegates, was.EscalateTo = nil, nil, nil
+	return sameStored(next, was)
+}
+
+// partOf reports whether every value of part is one of whole's.
+func partOf[T comparable](part, whole []T) bool {
+	return !slices.ContainsFunc(part, func(v T) bool { return !slices.Contains(whole, v) })
+}
+
+// withoutRules is d with no rules: what a narrowing keeps whole.
+func withoutRules(d DelegatedDecisions) DelegatedDecisions {
+	d.Rules = nil
+	return d
+}
+
+// sameStored reports whether a and b are one value as stored, so a list
+// spelled empty and one left out are one value.
+func sameStored(a, b any) bool {
+	was, err := json.Marshal(a)
 	if err != nil {
-		return true
+		return false
 	}
-	now, err := json.Marshal(next.DelegatedDecisions)
-	return err != nil || !bytes.Equal(was, now)
+	now, err := json.Marshal(b)
+	return err == nil && bytes.Equal(was, now)
 }
 
 // SubCeilingTakenUp is where next adds or changes a token ceiling beneath the

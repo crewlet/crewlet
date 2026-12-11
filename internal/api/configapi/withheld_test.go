@@ -12,18 +12,25 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// withholdingDoc is companyDoc with an agent delegate, a person to escalate to
-// and a seat holding a daily ceiling, delegated decisions as delegation says.
+// withholdingDoc is companyDoc with an agent delegate, two people to escalate
+// to and a seat holding a daily ceiling, delegated decisions as delegation says.
 func withholdingDoc(delegation string) string {
 	return companyDoc + `roles:
   - {name: CEO, handle: ceo, llm: zulu}
   - {name: Reviewer, handle: reviewer, llm: zulu, token_budget: {day: 500000}}
   - {name: Ops Lead, handle: ops-lead, kind: human}
+  - {name: Eng Lead, handle: eng-lead, kind: human}
 delegated_decisions:
   enabled: ` + delegation + `
   rules:
-    - {kinds: [pr_merge], delegates: [reviewer], escalate_to: [ops-lead]}
+    - {kinds: [pr_merge, deploy], delegates: [reviewer], escalate_to: [ops-lead, eng-lead]}
 `
+}
+
+// delegationRule is the fixture's one rule as a merge patch spells it.
+func delegationRule(kinds, escalateTo string) string {
+	return `{"delegated_decisions": {"rules": [{"kinds": [` + kinds + `], "delegates": ["reviewer"], ` +
+		`"escalate_to": [` + escalateTo + `]}]}}`
 }
 
 // withholding is a surface whose host withholds what features holds, with a
@@ -109,6 +116,48 @@ func TestAWriteTurningDelegationOnIsRefusedWhileApprovalsAreWithheld(t *testing.
 	}
 }
 
+// WHILE APPROVALS ARE WITHHELD A WRITE MAY NARROW DELEGATION, never widen or
+// reshape it: removing a kind, an escalation person or the rule saves, and
+// adding one back or changing a rule's other fields is refused, its hint
+// saying to turn delegation off in the same write to change the rules.
+//
+// Mutation: refuse every change while on, and the narrowing writes fail;
+// admit any change, and the widening one saves.
+func TestAWriteNarrowingDelegationSavesWhileApprovalsAreWithheld(t *testing.T) {
+	t.Parallel()
+	s, withhold := withholding(t)
+	s.seed(t, withholdingDoc("true"))
+	withhold(coord.FeatureApprovals)
+	for _, c := range []struct{ name, patch string }{
+		{"an escalation person removed", delegationRule(`"pr_merge", "deploy"`, `"ops-lead"`)},
+		{"a kind removed", delegationRule(`"pr_merge"`, `"ops-lead"`)},
+	} {
+		if res := s.do(t, http.MethodPatch, "/config", c.patch,
+			map[string]string{"X-Summary": "Narrow delegation"}); res.Code != http.StatusCreated {
+			t.Fatalf("%s = %d, want 201: %s", c.name, res.Code, res.Body)
+		}
+	}
+	for _, c := range []struct{ name, patch string }{
+		{"a kind added back", delegationRule(`"pr_merge", "deploy"`, `"ops-lead"`)},
+		{"an escalation person added back", delegationRule(`"pr_merge"`, `"ops-lead", "eng-lead"`)},
+		{"a spot-check rate changed", `{"delegated_decisions": {"rules": [{"kinds": ["pr_merge"], ` +
+			`"delegates": ["reviewer"], "escalate_to": ["ops-lead"], "sample_one_in": 5}]}}`},
+	} {
+		res := s.do(t, http.MethodPatch, "/config", c.patch, map[string]string{"X-Summary": "Widen delegation"})
+		refusedWithheld(t, c.name, res, res.Body.String(), coord.FeatureApprovals, "delegated_decisions")
+		var answer struct{ Hint string }
+		_ = json.Unmarshal(res.Body.Bytes(), &answer)
+		if !strings.Contains(answer.Hint, "off in the same write") {
+			t.Errorf("%s: the hint is %q, want it to say to turn delegation off in the same write", c.name,
+				answer.Hint)
+		}
+	}
+	if res := s.do(t, http.MethodPatch, "/config", `{"delegated_decisions": {"rules": []}}`,
+		map[string]string{"X-Summary": "No rules"}); res.Code != http.StatusCreated {
+		t.Errorf("every rule removed = %d, want 201: %s", res.Code, res.Body)
+	}
+}
+
 // WHILE TEAM BUDGETS ARE WITHHELD NO WRITE ADDS OR CHANGES A CEILING BENEATH
 // THE COMPANY'S OWN, a seat's or each person's Ask Crewlet one, and a ceiling
 // already set is kept, or removed, by any write. Given back, one is added.
@@ -123,7 +172,8 @@ func TestAWriteAddingOrChangingASeatsCeilingIsRefusedWhileTeamBudgetsAreWithheld
 	roles := func(budget string) string {
 		return `{"roles": [{"name": "CEO", "handle": "ceo", "llm": "zulu"},
 			{"name": "Reviewer", "handle": "reviewer", "llm": "zulu"` + budget + `},
-			{"name": "Ops Lead", "handle": "ops-lead", "kind": "human"}]}`
+			{"name": "Ops Lead", "handle": "ops-lead", "kind": "human"},
+			{"name": "Eng Lead", "handle": "eng-lead", "kind": "human"}]}`
 	}
 	for _, c := range []struct{ name, patch, path string }{
 		{"a raised seat ceiling", roles(`, "token_budget": {"day": 900000}`), "roles[1].token_budget"},
