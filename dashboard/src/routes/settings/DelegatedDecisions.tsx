@@ -214,7 +214,7 @@ export function DelegatedDecisions() {
       {held?.withheld && (
         <WithheldNotice feature="approvals" planPage={held.planPage}>
           Every request goes to people meanwhile. The rules are kept, and apply again once the plan
-          includes them.
+          includes them. You can still remove rules, or turn delegated decisions off.
         </WithheldNotice>
       )}
       <QueryState error={error} refusal={refusal} detail={detail} loading={loading && !data}>

@@ -436,7 +436,8 @@ test("a company day moves by whole days", () => {
 
 // APPROVALS WITHHELD FROM THE COMPANY'S PLAN (ADR-0209) are said above the
 // rules, with the plan page to ask for them on: every request goes to people
-// meanwhile, and the rules stay drawn, kept for when the plan includes them.
+// meanwhile, the rules stay drawn, kept for when the plan includes them, and
+// it says the writes the engine still takes: removing rules, or turning off.
 //
 // Mutation: drop the notice, and the screen reads as if delegates still decide.
 test("approvals withheld are said with the plan link, and the rules stay drawn", () => {
@@ -450,6 +451,9 @@ test("approvals withheld are said with the plan link, and the rules stay drawn",
   mount();
   expect(screen.getByText("Delegated decisions aren’t part of this company’s plan")).toBeTruthy();
   expect(screen.getByText(/Every request goes to people meanwhile/)).toBeTruthy();
+  expect(
+    screen.getByText(/You can still remove rules, or turn delegated decisions off/),
+  ).toBeTruthy();
   expect(screen.getByRole("link", { name: /See the plan/ }).getAttribute("href")).toBe(
     "https://console.example.com/plan?want=approvals",
   );
