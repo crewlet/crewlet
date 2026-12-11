@@ -355,8 +355,8 @@ func WidestPositionsRecords() []PositionsWidest {
 		}})
 
 	check := coord.ModelCheck{ID: seat, Entry: escaped(coord.MaxModelEntryBytes), Node: plain(coord.MaxNodeIDBytes),
-		Draft: true, Smoke: true, StartedAt: widestAt, Deadline: widestAt.Add(time.Hour),
-		EndedAt: widestAt.Add(time.Minute), Answer: storedJSON(coord.MaxModelCheckAnswerBytes),
+		Draft: true, Smoke: true, StartedAt: fleetAt(widestAt).Started(), Deadline: fleetAt(widestAt).DeadlineIn(time.Hour),
+		EndedAt: fleetAt(widestAt.Add(time.Minute)).Started(), Answer: storedJSON(coord.MaxModelCheckAnswerBytes),
 		By: actor, ByKind: iam.ActorOperator, OperatorID: credential}
 	add(PositionsWidest{Class: coord.ModelCheckClass, Key: coord.ModelCheckKey(check.Entry),
 		Bound: coord.MaxModelCheckBytes, Record: check,

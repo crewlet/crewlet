@@ -383,6 +383,7 @@ func register() []registration {
 				w, err := iamdomain.NewWriter(iamdomain.WriterDeps{
 					Publisher: publisher, DB: s.estate().Reader(),
 					Actor: s.nodeID, ActorKind: iamdomain.NodeKind,
+					Fleet: s.clock.clock(time.Now),
 				})
 				if err != nil {
 					return nil, err

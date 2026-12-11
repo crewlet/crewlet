@@ -2898,6 +2898,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// AND A SEAT HOLDS UP TO ITS CAP OF RUNS, one per conversation
 		// (ADR-0169).
 		SeatCap: e.seatRunCap,
+		// AND EVERY COLLECTION OF A RUN'S BOX HERE goes on from the node's
+		// reading of the run (executortail.go).
+		Readings: e.readingTaker(),
 		// AND WHILE A RUN HOLDS A SEAT, the seat's held inbox is read and a
 		// wake from the run's requester about its work handed to it. See
 		// wakerouter.go.
@@ -3177,6 +3180,9 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// AND EVERY PASS RECOUNTS THE NODE'S BOX BUDGET from the runs it lists,
 		// and reclaims paused boxes for a launch that waits on it.
 		Boxes: rt.coordinator,
+		// AND EVERY RUN IT FINDS WORKING HAS ITS READING ADVANCED, so its
+		// collection goes on from it (executortail.go).
+		Readings: e.runReadings(),
 		// AND NO PASS RECLAIMS A BOX KEPT for its conversation's next turn,
 		// which the coordinator's own watch does (keptbox.go there).
 		Kept: rt.coordinator,

@@ -284,9 +284,10 @@ type IdentityKeyring struct {
 }
 
 // SealedKeys counts the values this node's identity rows hold that anything
-// opens, by the keyring key each is sealed under, as of now.
+// opens, by the keyring key each is sealed under, an invitation while it is
+// open on the writer's fleet time.
 func (k *IdentityKeyring) SealedKeys(ctx context.Context) (iamdomain.SealedCount, error) {
-	return k.reader.SealedKeys(ctx, time.Now().UTC())
+	return k.reader.SealedKeys(ctx, k.writer.Fleet)
 }
 
 // Reseal moves every person's values onto this node's active keyring key.

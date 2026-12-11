@@ -82,11 +82,28 @@ type assistRig struct {
 
 func newAssistRig(t *testing.T) *assistRig {
 	t.Helper()
+	return newAssistRigAhead(t, 0, 0, 0)
+}
+
+// newAssistRigAhead is [newAssistRig] with the assistant arm on a node whose
+// own clock runs ahead of the fleet's time, measured to within (a zero within
+// leaves it unmeasured), and, for a nonzero idle, the session signed in on a
+// company whose idle limit is idle.
+func newAssistRigAhead(t *testing.T, ahead, within, idle time.Duration) *assistRig {
+	t.Helper()
 	s := newSignedIn(t)
+	if idle > 0 {
+		s.idleAfter(idle)
+	}
 	rig := &assistRig{signedIn: s, t: t, guard: s.guard(),
 		st:    &standings{owner: sessionPerson, live: true},
 		clock: &testClock{at: s.at}}
-	d, err := auth.NewDelegations(sessionKeyring(), rig.st, fleettime.New(rig.clock.now, nil), rig.clock.now)
+	var measured func() (time.Duration, time.Duration, bool)
+	if within > 0 {
+		measured = func() (time.Duration, time.Duration, bool) { return ahead, within, true }
+	}
+	clock := fleettime.New(func() time.Time { return rig.clock.now().Add(ahead) }, measured)
+	d, err := auth.NewDelegations(sessionKeyring(), rig.st, clock)
 	if err != nil {
 		t.Fatalf("NewDelegations: %v", err)
 	}
@@ -456,6 +473,42 @@ func TestAnAssistGrantNeverProvesAFresherIdentityThanItsSession(t *testing.T) {
 	}
 }
 
+// A GRANT NEVER ENDS BEFORE THE SESSION IT WAS CUT FROM. The session's
+// absolute and idle ends were stamped by the node that signed the person in,
+// so an assistant arm whose clock runs ten hours ahead, measured, still takes
+// each end whole and derives until the fleet is surely past it, and not after.
+//
+// Mutations: combine the deadlines with the later one, or judge them on the
+// raw clock, and a half goes red.
+func TestAGrantNeverEndsBeforeTheSessionItWasCutFrom(t *testing.T) {
+	t.Parallel()
+	const ahead, within = 10 * time.Hour, 2 * time.Second
+	for _, tc := range []struct {
+		name string
+		idle time.Duration
+		end  time.Duration
+	}{
+		{"its absolute end", 0, 8 * time.Hour},
+		{"its idle end", time.Hour, time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newAssistRigAhead(t, ahead, within, tc.idle)
+			end := rig.at.Add(tc.end)
+			rig.clock.advance(tc.end - within) // the fleet a measure's width short of it
+			if g := rig.mustDerive(readRequest()); !g.Expires().Equal(end) {
+				t.Errorf("a grant near the session's end expires %s, want that end %s",
+					g.Expires(), end)
+			}
+			rig.clock.advance(4 * within) // the fleet surely past it
+			if g, err := rig.derive(readRequest()); g != nil || !errors.Is(err, auth.ErrAssistRefused) {
+				t.Errorf("once the fleet is surely past the session's end Derive answered "+
+					"%v, %v; want ErrAssistRefused", g, err)
+			}
+		})
+	}
+}
+
 // TestOnlyASessionPersonDerivesAGrant: a grant is derived from a person's own
 // whole session and nothing else, and only for a request shaped for its scope.
 // Mutation: drop any one check and its case derives.
@@ -790,5 +843,25 @@ func TestAGrantReachesNoGitTransport(t *testing.T) {
 	}
 	if auth.AssistRefusedPath(auth.CodePrefix + "repos") {
 		t.Errorf("a grant is refused %srepos, a read its person may make", auth.CodePrefix)
+	}
+}
+
+// A GRANT IS CUT ON THE CAPPED CLOCK: an assistant arm two hours ahead,
+// measured exactly but to within a nanosecond more than [iam.WindowClockErr],
+// stamps a grant's expiry on its raw clock; at the cap, at the fleet's latest.
+//
+// Mutation: build the arm on the clock as handed, and this is red.
+func TestAGrantIsCutOnTheRawClockPastTheMeasuresCap(t *testing.T) {
+	t.Parallel()
+	const ahead = 2 * time.Hour
+	for _, tc := range []struct {
+		within, from time.Duration
+	}{{iam.WindowClockErr, iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, ahead}} {
+		rig := newAssistRigAhead(t, ahead, tc.within, 0)
+		want := rig.at.Add(tc.from + auth.AssistReadLifetime)
+		if g := rig.mustDerive(readRequest()); !g.Expires().Equal(want) {
+			t.Errorf("on a measure within %s a read grant expires %s, want %s",
+				tc.within, g.Expires(), want)
+		}
 	}
 }

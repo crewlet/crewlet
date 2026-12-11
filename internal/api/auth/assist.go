@@ -147,8 +147,9 @@ type AssistClaims struct {
 	// ReauthCeiling is the deriving request's step-up instant; the
 	// re-composed principal's is never later.
 	ReauthCeiling time.Time `json:"r"`
-	// Expires is when the grant stops being accepted.
-	Expires time.Time `json:"e"`
+	// Expires is when the grant stops being accepted, the soonest of its
+	// scope's lifetime and the session's deadlines, on the fleet's time.
+	Expires fleettime.Deadline `json:"e"`
 }
 
 // check refuses claims this build never mints.
@@ -194,7 +195,7 @@ func digestShaped(s string) bool {
 type Delegations struct {
 	signer    *runtoken.Signer
 	standings SessionStandings
-	now       func() time.Time
+	clock     fleettime.Clock
 
 	mu       sync.Mutex
 	lineages *Lineages
@@ -205,33 +206,35 @@ type Delegations struct {
 type liveGrant struct {
 	turn    uuid.UUID
 	scope   iam.AssistScope
-	expires time.Time
+	expires fleettime.Deadline
 	// spent marks an exec grant whose one request has been admitted.
 	spent bool
 }
 
 // NewDelegations builds the minter over the fleet keyring and the read that
-// says whose a session is. clock is the engine's FleetTime(), its token's;
-// now is the registry's, which only this node reads (nil: the wall clock).
+// says whose a session is. clock is the engine's FleetTime(): its token's, and
+// the registry's. The registry is this node's memory, but a grant's expiry is
+// bounded by a session's deadlines another node stamped, so it is a
+// [fleettime.Deadline] and judged as one.
 //
 // THE SESSION READ RATHER THAN A RESOLVER: a grant is re-composed through the
 // API's own guard, which is built inside the API, so the resolver is made when
 // the guard binds this ([Guard.BindDelegations]) and not handed in.
-func NewDelegations(m runtoken.Material, standings SessionStandings, clock fleettime.Clock,
-	now func() time.Time) (*Delegations, error) {
+func NewDelegations(m runtoken.Material, standings SessionStandings,
+	clock fleettime.Clock) (*Delegations, error) {
 
 	if standings == nil {
 		return nil, errors.New("auth: assistant grants need to read whose a session " +
 			"is; without it no grant could be re-composed")
 	}
-	if now == nil {
-		now = func() time.Time { return time.Now().UTC() }
-	}
+	// A GRANT IS A SESSION'S WINDOW, carried: its clock and its token's are
+	// held to the identity windows' measure (ADR-0203).
+	clock = clock.WithinAtMost(iam.WindowClockErr)
 	signer, err := runtoken.New(runtoken.Options{Domain: AssistDomain, Material: m, Clock: clock})
 	if err != nil {
 		return nil, fmt.Errorf("auth: assistant grants: %w", err)
 	}
-	return &Delegations{signer: signer, standings: standings, now: now,
+	return &Delegations{signer: signer, standings: standings, clock: clock,
 		live: map[uuid.UUID]liveGrant{}}, nil
 }
 
@@ -280,7 +283,7 @@ func (d *Delegations) Derive(ctx context.Context, req AssistRequest) (exec.Grant
 		return refuse(reason)
 	}
 	presented, held := presentedSessionOf(ctx)
-	absolute, bounded := Lifetime(ctx)
+	absolute, _, bounded := Lifetime(ctx)
 	switch {
 	case !held || !bounded:
 		return refuse("the request presented no browser session")
@@ -297,13 +300,12 @@ func (d *Delegations) Derive(ctx context.Context, req AssistRequest) (exec.Grant
 		return refuse("no guard accepts these grants")
 	}
 
-	now := d.now()
 	lifetime := AssistReadLifetime
 	if req.Scope == iam.AssistScopeExec {
 		lifetime = AssistExecLifetime
 	}
-	expires := earliest(now.Add(lifetime), absolute, presented.idle).UTC()
-	if !expires.After(now) {
+	expires := soonest(d.clock.DeadlineIn(lifetime), absolute, presented.idle)
+	if expires.Passed(d.clock) {
 		return refuse("the session ends before a grant could be used")
 	}
 	id, err := uuid.NewV7()
@@ -333,7 +335,7 @@ func (d *Delegations) Derive(ctx context.Context, req AssistRequest) (exec.Grant
 	if err != nil {
 		return nil, err
 	}
-	minted, err := d.signer.Mint(subject, expires.Sub(now))
+	minted, err := d.signer.Mint(subject, expires.Until(d.clock))
 	if err != nil {
 		return nil, fmt.Errorf("auth: an assistant grant's token: %w", err)
 	}
@@ -341,7 +343,7 @@ func (d *Delegations) Derive(ctx context.Context, req AssistRequest) (exec.Grant
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.prune(now)
+	d.prune()
 	d.live[id] = liveGrant{turn: req.Turn, scope: req.Scope, expires: expires}
 	return &grant{id: id, expires: expires, token: token, issuer: d}, nil
 }
@@ -404,9 +406,9 @@ func (d *Delegations) RevokeTurn(turn uuid.UUID) {
 
 // prune drops every grant past its expiry, under d.mu. A grant lives minutes at
 // most, so the registry holds no more than the turns running now.
-func (d *Delegations) prune(now time.Time) {
+func (d *Delegations) prune() {
 	for id, g := range d.live {
-		if !now.Before(g.expires) {
+		if g.expires.Passed(d.clock) {
 			delete(d.live, id)
 		}
 	}
@@ -428,15 +430,14 @@ func (d *Delegations) open(token string) (AssistClaims, error) {
 	if err != nil {
 		return AssistClaims{}, err
 	}
-	now := d.now()
-	if !now.Before(claims.Expires) {
+	if claims.Expires.Passed(d.clock) {
 		return AssistClaims{}, errors.New("the grant has expired")
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	held, live := d.live[claims.Grant]
 	switch {
-	case !live || !now.Before(held.expires):
+	case !live || held.expires.Passed(d.clock):
 		return AssistClaims{}, errors.New("the grant was revoked, or never minted on this node")
 	case held.scope != claims.Scope || held.turn != claims.Turn:
 		return AssistClaims{}, errors.New("the grant's claims are not the ones this node minted")
@@ -453,7 +454,7 @@ func (d *Delegations) consume(id uuid.UUID) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	held, live := d.live[id]
-	if !live || held.spent || !d.now().Before(held.expires) {
+	if !live || held.spent || held.expires.Passed(d.clock) {
 		return false
 	}
 	held.spent = true
@@ -490,12 +491,13 @@ func decodeClaims(subject string) (AssistClaims, error) {
 	return c, nil
 }
 
-// earliest is the earliest of the non-zero instants given.
-func earliest(first time.Time, rest ...time.Time) time.Time {
+// soonest is the soonest of the non-zero deadlines given ([fleettime.Deadline.Sooner]):
+// a zero one bounds nothing here, where Sooner would read it as passed.
+func soonest(first fleettime.Deadline, rest ...fleettime.Deadline) fleettime.Deadline {
 	out := first
-	for _, t := range rest {
-		if !t.IsZero() && t.Before(out) {
-			out = t
+	for _, d := range rest {
+		if !d.IsZero() {
+			out = out.Sooner(d)
 		}
 	}
 	return out
@@ -505,13 +507,16 @@ func earliest(first time.Time, rest ...time.Time) time.Time {
 // orchestrator holds only what it can name and time.
 type grant struct {
 	id      uuid.UUID
-	expires time.Time
+	expires fleettime.Deadline
 	token   string
 	issuer  *Delegations
 }
 
-func (g *grant) ID() uuid.UUID      { return g.id }
-func (g *grant) Expires() time.Time { return g.expires }
+func (g *grant) ID() uuid.UUID { return g.id }
+
+// Expires is the grant's deadline as the orchestrator fences a turn and bounds
+// a send's context by it, on this node's clock: a door (fleettime doc, Shown).
+func (g *grant) Expires() time.Time { return g.expires.Shown() }
 
 // String never prints the token, so a grant logged by mistake discloses
 // nothing a request could carry.
@@ -549,7 +554,7 @@ func AssistOf(ctx context.Context) (AssistClaims, bool) {
 // carried, whether it may only enrol a second factor, and whether an issuer's
 // sign-in proved it ([IssuerProved]).
 type presentedSession struct {
-	idle          time.Time
+	idle          fleettime.Deadline
 	enrolmentOnly bool
 	issuer        bool
 }
@@ -651,7 +656,7 @@ func (g *Guard) assist(r *http.Request, candidate string) (*http.Request, *Refus
 		// the flag ([authz.IsCheck]), so nothing a read grant sends stores
 		// anything.
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !authz.AsksCheck(r) {
-			return assisted(r, p, claims), assistRefusal(authz.ReasonAssistScope,
+			return d.assisted(r, p, claims), assistRefusal(authz.ReasonAssistScope,
 				"Ask Crewlet's read access can't send a "+r.Method+" request.")
 		}
 	case iam.AssistScopeExec:
@@ -667,7 +672,7 @@ func (g *Guard) assist(r *http.Request, candidate string) (*http.Request, *Refus
 			subtle.ConstantTimeCompare([]byte(digest), []byte(claims.RequestDigest)) != 1 {
 			log.WarnContext(ctx, "api_assist_request_unbound", "grant", claims.Grant.String(),
 				"route", r.URL.Path)
-			return assisted(r, p, claims), assistRefusal(authz.ReasonAssistScope,
+			return d.assisted(r, p, claims), assistRefusal(authz.ReasonAssistScope,
 				"This request isn't the one that was approved.")
 		}
 		if !d.consume(claims.Grant) {
@@ -675,15 +680,15 @@ func (g *Guard) assist(r *http.Request, candidate string) (*http.Request, *Refus
 			return refused()
 		}
 	}
-	return assisted(r, p, claims), nil
+	return d.assisted(r, p, claims), nil
 }
 
 // assisted is r carrying the re-composed principal, the grant's claims and the
-// instant the grant ends on its own.
-func assisted(r *http.Request, p iam.Principal, claims AssistClaims) *http.Request {
+// deadline the grant ends at on its own, judged on d's clock.
+func (d *Delegations) assisted(r *http.Request, p iam.Principal, claims AssistClaims) *http.Request {
 	ctx := iam.WithPrincipal(r.Context(), p)
 	ctx = context.WithValue(ctx, assistKey{}, claims)
-	return r.WithContext(withLifetime(ctx, claims.Expires))
+	return r.WithContext(withLifetime(ctx, claims.Expires, d.clock))
 }
 
 // assistRefusal is the guard's 403 for a grant that does not reach a request:

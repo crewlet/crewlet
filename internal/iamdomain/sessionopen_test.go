@@ -129,7 +129,7 @@ func enrolForSessions(t *testing.T, rig *writeRig) string {
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "op-enrol-" + person,
+		LinkExpiresAt: firstLinkDeadline, OpID: "op-enrol-" + person,
 		Reason: "a hire",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -198,7 +198,7 @@ func TestASessionsProofIsReadBackAsItsOwnFact(t *testing.T) {
 	if err := rig.enrol(iamdomain.Creation{
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah@example.com", Login: "sarah.chen",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		OpID: "op-enrol", Reason: "a hire",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)

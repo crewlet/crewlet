@@ -362,7 +362,7 @@ func (r *Reader) MachineToken(ctx context.Context, id string) (credential.TokenR
 		out.Found = true
 		out.IsToken = CredentialMethod(method) == MethodToken
 		out.Verifier = string(verifier)
-		out.ExpiresAt = fromMillis(expires)
+		out.ExpiresAt = deadlineAt(expires)
 		out.RevokedAt = fromMillis(revoked)
 		out.Grants = held.Grants
 		out.Epoch = held.Epoch
@@ -781,7 +781,7 @@ type InvitationRow struct {
 	InvitedBy  string
 	Grants     []iam.Grant
 	CreatedAt  time.Time
-	ExpiresAt  time.Time
+	ExpiresAt  fleettime.Deadline
 	RedeemedAt time.Time
 	Person     string
 
@@ -821,16 +821,17 @@ func invitationAdmits(verifier, secret string) bool {
 		[]byte(verifier)) == 1
 }
 
-// Spent reports whether this invitation can NO LONGER be redeemed, at now:
+// Spent reports whether this invitation can NO LONGER be redeemed on fleet:
 // [openInvitation]'s complement, which the directory holds a value against and
-// the listing reads as outstanding.
+// the listing reads as outstanding. Its expiry is the holder's: never spent
+// early ([fleettime.Deadline.Passed]).
 //
 // ONE PREDICATE: redeemed and expired share one remedy and one answer, or a
 // surface would tell somebody whose link aged out it was "already used". NO
 // EXPIRY IS SPENT, never open for ever: no writer forms one, and the retention
 // sweep collects it like an expired one ([Applier.applySweep]).
-func (i InvitationRow) Spent(now time.Time) bool {
-	return !i.RedeemedAt.IsZero() || !now.Before(i.ExpiresAt)
+func (i InvitationRow) Spent(fleet fleettime.Clock) bool {
+	return !i.RedeemedAt.IsZero() || i.ExpiresAt.Passed(windowClock(fleet))
 }
 
 // invitationByIDStatement is one invitation as [scanInvitation] reads it, by
@@ -890,7 +891,7 @@ type ResetRow struct {
 	First bool
 
 	Verifier  string
-	ExpiresAt time.Time
+	ExpiresAt fleettime.Deadline
 	RevokedAt time.Time
 
 	// Ended is a link a counter ended since its issue ([Credential.EndedBy]):
@@ -907,16 +908,17 @@ type ResetRow struct {
 }
 
 // Opens reports whether a secret presented with this link's id is the link's,
-// and the link still sets a password at now: not revoked (spending revokes it),
-// not ended by a counter, not expired, and its person one a reset may reach
+// and the link still sets a password on fleet: not revoked (spending revokes
+// it), not ended by a counter, not expired (never early:
+// [fleettime.Deadline.Passed]), and its person one a reset may reach
 // ([ResetStages]).
 //
 // ONE PREDICATE, for [InvitationRow.Spent]'s reason, and because told apart
 // the ways a link fails would tell a secret-guesser which ids exist.
-func (r ResetRow) Opens(secret string, now time.Time) bool {
+func (r ResetRow) Opens(secret string, fleet fleettime.Clock) bool {
 	return r.ID != "" && r.Kind == iam.KindPerson &&
 		slices.Contains(ResetStages, r.Stage) &&
-		r.RevokedAt.IsZero() && !r.Ended && now.Before(r.ExpiresAt) &&
+		r.RevokedAt.IsZero() && !r.Ended && !r.ExpiresAt.Passed(windowClock(fleet)) &&
 		credential.VerifyReset(r.Verifier, r.ID, secret)
 }
 
@@ -1019,7 +1021,7 @@ func (r *Reader) ResetByID(ctx context.Context, id string, end uint64) (
 		out.First = !holds
 		out.ID = id
 		out.Verifier = string(verifier)
-		out.ExpiresAt = fromMillis(expires)
+		out.ExpiresAt = deadlineAt(expires)
 		out.RevokedAt = fromMillis(revoked)
 		out.Ended = held.EndedBy(counters)
 		out.Kind, out.Stage = iam.Kind(kind), iam.Stage(stage)
@@ -1061,7 +1063,7 @@ func scanInvitation(scan func(...any) error) (InvitationRow, error) {
 	out.Verifier = doc.Verifier
 	out.FirstPerson = doc.FirstPerson
 	out.CreatedAt = fromMillis(created)
-	out.ExpiresAt = fromMillis(expires)
+	out.ExpiresAt = deadlineAt(expires)
 	out.RedeemedAt = fromMillis(redeemed)
 	return out, nil
 }

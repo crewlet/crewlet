@@ -226,6 +226,7 @@ func everySeam(t *testing.T) queries.Sources {
 		Models:        fakeModels{},
 		DeviceSignIns: fakeDevices{},
 		ModelChecks:   fakeModelChecks{},
+		FleetTime:     fleetAt(0),
 		Catalogue:     fakeCatalogue{},
 	}
 }

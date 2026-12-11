@@ -309,7 +309,7 @@ func (a *Applier) writeInvitation(ctx context.Context, tx *sql.Tx,
 		WHERE excluded.version > iam_invites.version`,
 		invitation.ID, invitation.EmailBlind, []byte(invitation.Sealed),
 		invitation.InvitedBy, grants, invitation.Seat,
-		millis(invitation.ExpiresAt),
+		millis(invitation.ExpiresAt.Shown()),
 		at.bucket(), at.unix(), at.packed, document)
 	if err != nil {
 		return 0, fmt.Errorf("iamdomain: write an invitation: %w", err)

@@ -349,9 +349,9 @@ func TestALiveTranscriptsEntriesEndOnTheirWords(t *testing.T) {
 // reads; and every read gives its set back, the free list's one set taken
 // again by the next read and free once the reads are done.
 //
-// Mutation: read without a set ([liveText.resume]), and the waiting read
-// does not wait; or keep the set past the read ([liveText.park]), and the
-// next read waits for ever.
+// Mutation: read without a set ([liveStream.redacting]), and the waiting
+// read does not wait; or keep the set past the read, and the next read waits
+// for ever.
 func TestALiveReadWritesThroughOneOfTheNodesSetsAndGivesItBack(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -398,6 +398,79 @@ func TestALiveReadWritesThroughOneOfTheNodesSetsAndGivesItBack(t *testing.T) {
 		cancel()
 		if _, err := sets.Take(ended); err != nil {
 			t.Fatalf("after the reads, the set is not free: %v", err)
+		}
+	})
+}
+
+// A READING KEEPS NO STAGE BUFFER BETWEEN ITS READS: what a read gathered of
+// the transcript is written and settled while the read holds its set, so its
+// redaction parks after, keeping only what it holds, and the reading is
+// charged less than half a set of stage buffers: neither the stages' buffers
+// nor the node's sets it was lent them from. The first entry is long enough
+// that the redaction runs its stages; the short one after waits to be written.
+//
+// Mutations, each red: settle after the set is given back
+// ([liveStream.readLines]), and the entry is written through stages that
+// allocate buffers and keep them; charge the node's sets ([sharedType]).
+func TestAReadingKeepsNoStageBufferBetweenItsReads(t *testing.T) {
+	t.Parallel()
+	runner := executor.NewOpenCode()
+	b := box(t, runner)
+	reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
+	long := strings.Repeat("words ", 40<<10)
+	b.Put(paths(b).Result(), textEvent(long)+textEvent("second"))
+	if got := read(t, reading, b); !strings.HasSuffix(got.Text, "\nsecond\n") {
+		t.Fatalf("the read did not show the short entry: it ends %q", got.Text[max(0, len(got.Text)-64):])
+	}
+	if held, set := reading.Held(), int64(redact.StageSetBytes()); held >= set/2 {
+		t.Errorf("between reads the reading is charged %d bytes, half a set of stage buffers (%d) or more",
+			held, set)
+	}
+}
+
+// THE READ THAT ENDS A STREAM ENDS ITS REDACTION THROUGH A SET: once the job
+// is done, the read that finds nothing new still closes the stream's
+// redaction, which writes what it held through its stages, so it waits for
+// one of the node's sets like any other and shows the rest once it has one.
+//
+// Mutation: end the stream outside its set ([liveStream.read]), and the read
+// that ends it does not wait.
+func TestTheReadThatEndsAStreamWaitsForASet(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		runner := executor.NewOpenCode()
+		b := box(t, runner)
+		p := paths(b)
+		sets := redact.NewStageBuffers(1)
+		reading := runner.Follow(sandbox.RunHandle{}, sets)
+		b.Put(p.Result(), textEvent("first"))
+		if got := read(t, reading, b); got.Text != "first\n" || got.Finished {
+			t.Fatalf("the premise: the first read showed %q, finished %v", got.Text, got.Finished)
+		}
+		held, err := sets.Take(t.Context())
+		if err != nil {
+			t.Fatalf("the read kept its set: %v", err)
+		}
+		b.Put(p.Done(), "0")
+		got := make(chan sandbox.LiveRead, 1)
+		go func() {
+			r, err := reading.Read(t.Context(), b)
+			if err != nil {
+				t.Errorf("the read that ends the stream: %v", err)
+			}
+			got <- r
+		}()
+		synctest.Wait()
+		select {
+		case r := <-got:
+			t.Fatalf("with no set free, the read that ends the stream ended it, finished %v", r.Finished)
+		default:
+		}
+		s := redact.NewLiveStream(io.Discard)
+		s.Resume(held)
+		s.Park()
+		if r := <-got; !r.Finished {
+			t.Errorf("the read that waited for a set did not end the stream")
 		}
 	})
 }

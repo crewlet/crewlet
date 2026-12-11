@@ -95,7 +95,7 @@ func TestAnOpenConnectionIsNotEndedByItsIdleDeadline(t *testing.T) {
 			"(refusal %v), want its person: a tab left open is activity", how,
 			principal, refusal)
 	}
-	if at, ok := auth.Lifetime(r.Context()); !ok || !at.Equal(o.absolute) {
+	if at, _, ok := auth.Lifetime(r.Context()); !ok || !at.Shown().Equal(o.absolute) {
 		t.Errorf("its lifetime is %v (%v), want the absolute deadline %v", at, ok,
 			o.absolute)
 	}
@@ -131,7 +131,7 @@ func TestACredentialsLifetimeIsItsOwnEnd(t *testing.T) {
 	cookie := httptest.NewRequest(http.MethodGet, auth.SocketPath, nil)
 	s.withCookie(cookie)
 	r, _ := g.Resolve(httptest.NewRecorder(), cookie)
-	if at, ok := auth.Lifetime(r.Context()); !ok || !at.Equal(s.at.Add(8*time.Hour)) {
+	if at, _, ok := auth.Lifetime(r.Context()); !ok || !at.Shown().Equal(s.at.Add(8*time.Hour)) {
 		t.Errorf("a session's lifetime is %v (%v), want its absolute deadline", at, ok)
 	}
 
@@ -141,7 +141,7 @@ func TestACredentialsLifetimeIsItsOwnEnd(t *testing.T) {
 	if _, how := iam.From(r.Context()); how != iam.Resolved {
 		t.Fatalf("the Tier A token did not resolve (%v), so its lifetime says nothing", how)
 	}
-	if at, ok := auth.Lifetime(r.Context()); ok {
+	if at, _, ok := auth.Lifetime(r.Context()); ok {
 		t.Errorf("a Tier A token has a lifetime of %v: it ends when the "+
 			"configuration stops naming it, and no sooner", at)
 	}
@@ -150,7 +150,7 @@ func TestACredentialsLifetimeIsItsOwnEnd(t *testing.T) {
 	pat := httptest.NewRequest(http.MethodGet, auth.SocketPath, nil)
 	pat.Header.Set("Authorization", "Bearer "+m.presented.Value())
 	r, _ = m.guard(nil).Resolve(httptest.NewRecorder(), pat)
-	if at, ok := auth.Lifetime(r.Context()); !ok || !at.Equal(m.row.ExpiresAt) {
+	if at, _, ok := auth.Lifetime(r.Context()); !ok || !at.Equal(m.row.ExpiresAt) {
 		t.Errorf("a machine token's lifetime is %v (%v), want its expiry %v", at, ok,
 			m.row.ExpiresAt)
 	}
@@ -197,7 +197,8 @@ func seatedArms(t *testing.T) (*auth.Guard, []seatedArm) {
 		t.Fatalf("build the session arm: %v", err)
 	}
 	tokens, err := auth.NewTokens(auth.TokensDeps{Directory: machine, Chart: machine.chart,
-		Now: func() time.Time { return machine.at }})
+		Now:   func() time.Time { return machine.at },
+		Fleet: fleettime.New(func() time.Time { return machine.at }, nil)})
 	if err != nil {
 		t.Fatalf("build the token arm: %v", err)
 	}

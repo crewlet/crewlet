@@ -1728,7 +1728,7 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		Queue: e.Backends().Queue,
 		// The directory, so a write taking away a held human seat is refused
 		// naming the holder. Every estate node runs the identity domain.
-		Holders: configapi.DirectoryHolders(e.IAM()),
+		Holders: configapi.DirectoryHolders(e.IAM(), e.FleetTime()),
 		// Who alone may change a managed document (ADR-0030): Tier A's writer
 		// list, the one field of Tier A this surface reads.
 		CompanyWriters: boot.API.Auth.CompanyWriters,
@@ -1884,7 +1884,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// come first. The directory surface above refuses a node with no
 	// identity reader, so one is here.
 	announceUnclaimed(ctx, !boot.API.Auth.Founder.IsZero(), e.AnyPerson, engine.SeatViewOf(e).HumanSeats,
-		e.IAM().SeatClaims)
+		e.IAM().SeatClaims, e.FleetTime())
 
 	// Slack install links, signed under the fleet keyring and spent on the
 	// fleet's claim registry, so any node finishes a link any node minted.

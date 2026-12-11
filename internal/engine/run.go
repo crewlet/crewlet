@@ -500,6 +500,9 @@ type Engine struct {
 	// boxMemory is what the node sized its box line by ([Engine.keepBoxes]),
 	// nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
+	// readingsBudget is the most bytes the readings of its runs hold at
+	// once, sized with its lines ([Engine.limitMemory]); zero until they are.
+	readingsBudget atomic.Int64
 
 	// drainOnce makes the drain one operation however many callers ask:
 	// [Engine.Stop] drains for a caller that did not, and a second run would
@@ -1236,8 +1239,9 @@ type Engine struct {
 	busy busySegments
 
 	// executorTails answers a running executor's live output from the node
-	// that owns it, sandboxFeeds is this node's readings of the runs it owns,
-	// and stopTailServe withdraws this node as an answerer (executortail.go).
+	// that owns it, sandboxFeeds is this node's readings of the runs it owns
+	// ([Engine.buildRunReadings]), and stopTailServe withdraws this node as an
+	// answerer (executortail.go).
 	executorTails *sandbox.TailReader
 	sandboxFeeds  *sandbox.LiveFeeds
 	stopTailServe queue.Unsubscribe
@@ -2140,6 +2144,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	//
 	// Built below the boundary with the rest of what the company configures. A
 	// revision that cannot be built exits the boot here, past the probe.
+	// THIS NODE'S READINGS OF ITS RUNS, before the sandbox runtime that
+	// advances and takes them and the answerer that shows them
+	// (executortail.go).
+	e.buildRunReadings(ctx)
 	var company *Company
 	if opts.Company != nil {
 		// On the node's registry of sign-ins, as every apply's revision is

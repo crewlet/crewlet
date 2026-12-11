@@ -48,7 +48,7 @@ func TestTwoNodesWithSkewedClocksDeleteIdenticalRows(t *testing.T) {
 		// THE FIRST PASSWORD LINK OPEN PAST EVERY SWEEP HERE (they run at the wall
 		// clock): a lapsed link is a credential the sweep collects, making its
 		// bucket due for a reason no case names.
-		LinkExpiresAt: wall.Add(365 * 24 * time.Hour),
+		LinkExpiresAt: fleettime.StoredDeadline(wall.Add(365 * 24 * time.Hour)),
 		OpID:          "enrol-sarah", Reason: "the joiner",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -118,7 +118,7 @@ func TestABucketIsSweptOnlyOnceItIsASlackPastItsHorizon(t *testing.T) {
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
 		// Open past every sweep here, for the case above's reason.
-		LinkExpiresAt: wall.Add(365 * 24 * time.Hour),
+		LinkExpiresAt: fleettime.StoredDeadline(wall.Add(365 * 24 * time.Hour)),
 		OpID:          "enrol-sarah", Reason: "the joiner",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -164,7 +164,7 @@ func TestABucketIsSweptOnlyOnceItIsASlackPastItsHorizon(t *testing.T) {
 			"want exactly the one bucket holding the rows (%s)",
 			report.Published, want)
 	}
-	again, err := late.PlanSweep(t.Context(), defaultHorizons, fleettime.New(late.Now, nil))
+	again, err := late.PlanSweep(t.Context(), defaultHorizons)
 	if err != nil {
 		t.Fatalf("PlanSweep: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestAZeroHorizonIsRefused(t *testing.T) {
 		{Changes: defaultHorizons.Changes},
 		{Sessions: defaultHorizons.Sessions},
 	} {
-		if _, err := rig.sweeper(time.Now()).PlanSweep(t.Context(), h, fleetAt(time.Now())); err == nil {
+		if _, err := rig.sweeper(time.Now()).PlanSweep(t.Context(), h); err == nil {
 			t.Errorf("horizons %+v planned a sweep", h)
 		}
 	}
@@ -211,17 +211,19 @@ func TestAZeroHorizonIsRefused(t *testing.T) {
 
 // --- helpers ---------------------------------------------------------------- //
 
-// sweeper is this rig's writer acting as the node, with its clock at `now`.
+// sweeper is this rig's writer acting as the node, with its clock at `now` and
+// its fleet's time there too, unmeasured: the instant the case set is both
+// edges.
 func (r *writeRig) sweeper(now time.Time) *iamdomain.Writer {
 	w := r.writer.As(principalNamed("node-a", iamdomain.NodeKind, []iam.Grant{iam.GrantAdmin}))
 	w.Now = func() time.Time { return now }
+	w.Fleet = fleetAt(now)
 	return w
 }
 
-// sweepOn is w's sweep on the fleet's time as w's own clock reads it,
-// unmeasured: the instant the case set is both edges.
+// sweepOn is w's sweep on its own fleet's time.
 func sweepOn(ctx context.Context, w *iamdomain.Writer, h iamdomain.Horizons) (iamdomain.SweepReport, error) {
-	return w.Sweep(ctx, h, fleettime.New(w.Now, nil))
+	return w.Sweep(ctx, h)
 }
 
 // openSession opens one session for a person and applies it.
@@ -354,7 +356,7 @@ func TestASessionAnotherNodeStampedIsNeverSweptEarly(t *testing.T) {
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
 		// Open past every sweep here, for TestTwoNodesWithSkewedClocksDeleteIdenticalRows' reason.
-		LinkExpiresAt: wall.Add(365 * 24 * time.Hour),
+		LinkExpiresAt: fleettime.StoredDeadline(wall.Add(365 * 24 * time.Hour)),
 		OpID:          "enrol-sarah", Reason: "the joiner",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -368,7 +370,9 @@ func TestASessionAnotherNodeStampedIsNeverSweptEarly(t *testing.T) {
 		clock := fleettime.New(func() time.Time { return raw },
 			func() (time.Duration, time.Duration, bool) { return ahead, within, true })
 		if err := rig.during(func() error {
-			_, err := rig.sweeper(raw).Sweep(t.Context(), defaultHorizons, clock)
+			w := rig.sweeper(raw)
+			w.Fleet = clock
+			_, err := w.Sweep(t.Context(), defaultHorizons)
 			return err
 		}); err != nil {
 			t.Fatalf("Sweep: %v", err)

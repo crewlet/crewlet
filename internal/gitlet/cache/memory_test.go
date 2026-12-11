@@ -842,10 +842,12 @@ func TestEveryNodesBackgroundHoldsOneCompactionOfTheRepositoryItsTransfersServe(
 // share or the maintenance share by the whole memory.
 func TestTheEnginesPoolsAreKeptBeforeGitletsShares(t *testing.T) {
 	t.Parallel()
+	// Not 2 GiB on one core, which running seats is refused at boot (the
+	// concept page's table).
 	for _, node := range []struct {
 		cores  int
 		memory int64
-	}{{1, 2 << 30}, {2, 4 << 30}, {4, 8 << 30}, {8, 16 << 30}} {
+	}{{2, 4 << 30}, {4, 8 << 30}, {8, 16 << 30}} {
 		sized := func(memory, reserve int64) (budget, maintenance, reserved int64, transfers int) {
 			w := newWorld(t)
 			w.processes, w.memory, w.reserve = node.cores, memory, fixed(reserve)
@@ -1162,6 +1164,7 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 	floorMiB, floorObjects := mib(floor), spaced(cache.FloorObjects)
 	alone, seats := mib(runtimeShare(false, memory)), mib(runtimeShare(true, memory))
 	perSet := mib(executor.LiveAdvancePoolBytes() * 10 / 9)
+	perReading := mib(executor.ReadingPoolBytes(executor.ReadingTypicalBytes) * 10 / 9)
 	lowered := fmt.Sprintf("once the memory is less than the node's lines, its transfers' %s each and the floor, "+
 		"and to nothing once it is less than the lines and the transfers", transfer)
 	restart := "a restart over the lowered memory sizes an unset %s to it, and refuses one set by hand that it " +
@@ -1179,12 +1182,12 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 		"It clears when the node is given that memory back, in place or at a boot; " +
 			fmt.Sprintf(restart, "gitlet.max_transfers"),
 		fmt.Sprintf("first the Go runtime's share for the executor's pools it runs (%s MiB of transcript reads, %s "+
-			"MiB on a node running seats, and %s MiB for each further set of stage buffers its memory backs "+
-			"past its floors) and the answers in flight (%s MiB), the store's page cache (a sixteenth of its "+
-			"memory) and its read lane (%s a core), and on a node whose boxes run harnesses on its host the "+
-			"line it keeps for them, at least one run, which takes what Gitlet's cores leave "+
-			"(docs/guides/deployment.md, The boxes' line), then of the memory they leave", alone, seats, perSet,
-			mib(nodebudget.AnswersLine), amount(t, gitproc.ReadMemory)),
+			"MiB on a node running seats, and %s MiB for each further set of stage buffers and %s MiB for each "+
+			"further reading its memory backs past its floors) and the answers in flight (%s MiB), the store's "+
+			"page cache (a sixteenth of its memory) and its read lane (%s a core), and on a node whose boxes "+
+			"run harnesses on its host the line it keeps for them, at least one run, which takes what Gitlet's "+
+			"cores leave (docs/guides/deployment.md, The boxes' line), then of the memory they leave", alone,
+			seats, perSet, perReading, mib(nodebudget.AnswersLine), amount(t, gitproc.ReadMemory)),
 	} {
 		if !strings.Contains(remedy, want) {
 			t.Errorf("the %s remedy does not say %q: %s", statelog.KindCodeMaintenanceRefused, want, remedy)
@@ -1201,9 +1204,10 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 				"MiB, one compaction of a repository of %s objects)", transfer, serving, core, floorMiB,
 				floorObjects),
 			fmt.Sprintf("both of what the executor's pools (%s MiB, or %s MiB on a node running seats too, and "+
-				"%s MiB for each further set of stage buffers its memory backs past its floors), the answers in "+
-				"flight (%s MiB), the store's [page cache](../guides/deployment.md#the-page-cache) and the read "+
-				"lane (%s a core) leave", alone, seats, perSet, mib(nodebudget.AnswersLine),
+				"%s MiB for each further set of stage buffers and %s MiB for each further reading its memory "+
+				"backs past its floors), the answers in flight (%s MiB), the store's "+
+				"[page cache](../guides/deployment.md#the-page-cache) and the read lane (%s a core) leave", alone,
+				seats, perSet, perReading, mib(nodebudget.AnswersLine),
 				amount(t, gitproc.ReadMemory)),
 			fmt.Sprintf("A figure past the most transfers that leave the floor is refused at boot, naming that "+
 				"most: %d on %s and %s cores without seats", cache.TransfersHeld(memory, keeps(memory)),
@@ -1219,8 +1223,8 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 			fmt.Sprintf("keeps them first and sizes Gitlet by what is left "+
 				"([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), %s MiB for the transcript reads its "+
 				"API answers and %s MiB where it runs seats too, and %s MiB for each further set of stage "+
-				"buffers its memory backs past its floors, %s MiB for the answers in flight", alone, seats, perSet,
-				mib(nodebudget.AnswersLine)),
+				"buffers and %s MiB for each further reading its memory backs past its floors, %s MiB for the "+
+				"answers in flight", alone, seats, perSet, perReading, mib(nodebudget.AnswersLine)),
 			fmt.Sprintf("It is refused at boot: at the default `node.max_concurrent` give a node running seats "+
 				"beside Gitlet %s of memory or more in all", amount(t, seatsFloor(t))),
 		}},
@@ -1428,11 +1432,15 @@ func seatsBesideGitlet(t *testing.T) []string {
 			"and on a node running seats too %s MiB at the default `node.max_concurrent`",
 			mib(runtimeShare(false, 0)), mib(runtimeShare(true, 0))),
 		fmt.Sprintf("reads of its boxes for its peers, %.1f MiB a turn,", float64(turn)/(1<<20)),
-		fmt.Sprintf("its seats' reads, and one set of the stage buffers its "+
-			"[live readings](code-sandbox.md#watching-a-run-live) redact through), and %s MiB more for each "+
-			"set past the first that its memory backs past these lines, its boxes' floor, and Gitlet's "+
-			"transfers and its background's floor, sized once its lanes are, so they never change them, up to "+
-			"its cores and turns", mib(executor.LiveAdvancePoolBytes()*10/9)),
+		fmt.Sprintf("a budget of the bytes they hold at its floor of one reading at its bound and one typical, "+
+			"%s MiB of the line, its seats' reads, and one set of the stage buffers its "+
+			"[live readings](code-sandbox.md#watching-a-run-live) redact through). Of what its memory leaves "+
+			"past these lines, its boxes' floor, and Gitlet's transfers and its background's floor, it keeps "+
+			"%s MiB more for each further reading, one a run it holds, up to its turns, and %s MiB more for "+
+			"each set past the first, up to its cores and turns, one of each in turn, sized once its lanes "+
+			"are, so they never change them", mib(nodebudget.ReadingsFloorLine()),
+			mib(executor.ReadingPoolBytes(executor.ReadingTypicalBytes)*10/9),
+			mib(executor.LiveAdvancePoolBytes()*10/9)),
 		fmt.Sprintf("one compaction of a repository of %s objects at the default limits, %s MiB",
 			spaced(cache.FloorObjects), mib(cache.MaintenanceFloor())),
 		fmt.Sprintf("and its read lane, %s for each read slot (a core)", amount(t, gitproc.ReadMemory)),

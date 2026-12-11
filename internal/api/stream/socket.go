@@ -459,7 +459,7 @@ func (s *Service) KeepDecided(ctx context.Context, conn *websocket.Conn, a *Admi
 	defer containPanic(ctx, "socket_decide", func() {
 		_ = conn.Close(CloseUndecided, "Sign-in could not be decided again. Reconnecting.")
 	})
-	keepDecided(ctx, conn, l, a.cred, s.now, nil, nil)
+	keepDecided(ctx, conn, l, a.cred, nil, nil)
 }
 
 // CrossSite judges a handshake's `Origin` and answers the refusal itself. The
@@ -568,7 +568,7 @@ func serveSocket(ctx context.Context, conn *websocket.Conn,
 		defer containPanic(ctx, "socket_decide", func() {
 			_ = conn.Close(CloseUndecided, "Sign-in could not be decided again. Reconnecting.")
 		})
-		keepDecided(ctx, conn, l, cred, svc.now,
+		keepDecided(ctx, conn, l, cred,
 			func(ctx context.Context, p iam.Principal) bool {
 				return !svc.AudienceFor(ctx, p).Equal(client.Audience())
 			}, func(ctx context.Context) {
@@ -871,10 +871,10 @@ type watching struct {
 	holders iam.Holders
 
 	// now is the service's clock ([Options.Now]), which every decision
-	// here is taken at: the guard that resolved this socket's caller and
-	// the timer that ends its credential read the same one (lifetime.go),
-	// and a watch decided on a private wall-clock reading would judge a
-	// recency window by a different clock from the guard that proved it.
+	// here is taken at: the guard that resolved this socket's caller reads
+	// the same one, and a watch decided on a private wall-clock reading
+	// would judge a recency window by a different clock from the guard
+	// that proved it.
 	now func() time.Time
 }
 

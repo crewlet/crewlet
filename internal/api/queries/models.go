@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/modelcatalog"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -291,16 +292,16 @@ type ModelUse struct {
 
 // ModelDevice is a device sign-in, as the routes and the query answer it.
 type ModelDevice struct {
-	ID        uuid.UUID     `json:"id"`
-	Entry     string        `json:"entry"`
-	Node      string        `json:"node"`
-	URL       string        `json:"url,omitempty"`
-	Code      string        `json:"code,omitempty"`
-	Status    string        `json:"status"`
-	Detail    string        `json:"detail,omitempty"`
-	StartedAt time.Time     `json:"started_at"`
-	ExpiresAt time.Time     `json:"expires_at"`
-	Reload    *DeviceReload `json:"reload,omitempty"`
+	ID        uuid.UUID          `json:"id"`
+	Entry     string             `json:"entry"`
+	Node      string             `json:"node"`
+	URL       string             `json:"url,omitempty"`
+	Code      string             `json:"code,omitempty"`
+	Status    string             `json:"status"`
+	Detail    string             `json:"detail,omitempty"`
+	StartedAt fleettime.Started  `json:"started_at"`
+	ExpiresAt fleettime.Deadline `json:"expires_at"`
+	Reload    *DeviceReload      `json:"reload,omitempty"`
 }
 
 // DeviceReload is the re-activation an approved sign-in made.
@@ -343,32 +344,33 @@ func (s ModelCheckState) Valid() bool { return slices.Contains(ModelCheckStates,
 // ModelCheck is a model check, as `POST /llm/providers/{key}/check` and the
 // `llm_check` question answer it.
 type ModelCheck struct {
-	ID        uuid.UUID       `json:"id"`
-	Entry     string          `json:"entry"`
-	Node      string          `json:"node"`
-	State     ModelCheckState `json:"state"`
-	Draft     bool            `json:"draft"`
-	Smoke     bool            `json:"smoke"`
-	StartedAt time.Time       `json:"started_at"`
-	Deadline  time.Time       `json:"deadline"`
+	ID        uuid.UUID          `json:"id"`
+	Entry     string             `json:"entry"`
+	Node      string             `json:"node"`
+	State     ModelCheckState    `json:"state"`
+	Draft     bool               `json:"draft"`
+	Smoke     bool               `json:"smoke"`
+	StartedAt fleettime.Started  `json:"started_at"`
+	Deadline  fleettime.Deadline `json:"deadline"`
 	// EndedAt is when it ended, null while it runs or once it is lost.
-	EndedAt *time.Time `json:"ended_at"`
-	By      string     `json:"by"`
+	EndedAt *fleettime.Started `json:"ended_at"`
+	By      string             `json:"by"`
 	// Check is what an ended check found, as the check's lines; Failure is
 	// why one ended, or was lost, without finding anything.
 	Check   json.RawMessage `json:"check,omitempty"`
 	Failure string          `json:"failure,omitempty"`
 }
 
-// ModelCheckOf is a check's record as the answers render it at now.
-func ModelCheckOf(c coord.ModelCheck, now time.Time) ModelCheck {
+// ModelCheckOf is a check's record as the answers render it, judged lost on
+// the fleet's time.
+func ModelCheckOf(c coord.ModelCheck, fleet fleettime.Clock) ModelCheck {
 	out := ModelCheck{ID: c.ID, Entry: c.Entry, Node: c.Node, State: ModelCheckRunning, Draft: c.Draft,
 		Smoke: c.Smoke, StartedAt: c.StartedAt, Deadline: c.Deadline, By: c.By}
 	switch {
 	case !c.Running():
 		ended := c.EndedAt
 		out.State, out.EndedAt, out.Check, out.Failure = ModelCheckEnded, &ended, c.Answer, c.Failure
-	case c.Lost(now):
+	case c.Lost(fleet):
 		out.State = ModelCheckLost
 		out.Failure = fmt.Sprintf("the check did not end on node %s by its deadline: the node may have "+
 			"stopped; check again", c.Node)
@@ -473,7 +475,7 @@ func (s Sources) llmEntries(ctx context.Context, _ Params) (any, error) {
 			local[m.Key] = m
 		}
 		usage := s.modelUsage(ctx)
-		devices, err := s.runningDevices(ctx, now)
+		devices, err := s.runningDevices(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -544,8 +546,8 @@ func (s Sources) modelUsage(ctx context.Context) map[string]ModelUsage {
 }
 
 // runningDevices is each entry's device sign-in, the latest one whose record
-// has not lapsed.
-func (s Sources) runningDevices(ctx context.Context, now time.Time) (map[string]coord.DeviceSignIn, error) {
+// has not lapsed on the fleet's time.
+func (s Sources) runningDevices(ctx context.Context) (map[string]coord.DeviceSignIn, error) {
 	out := map[string]coord.DeviceSignIn{}
 	if s.DeviceSignIns == nil {
 		return out, nil
@@ -555,7 +557,7 @@ func (s Sources) runningDevices(ctx context.Context, now time.Time) (map[string]
 		return nil, err
 	}
 	for _, d := range all {
-		if d.Lapsed(now) {
+		if d.Lapsed(s.FleetTime) {
 			continue
 		}
 		if held, ok := out[d.Entry]; !ok || d.StartedAt.After(held.StartedAt) {
@@ -1050,9 +1052,8 @@ func (s Sources) llmDeviceSignIn(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := s.clock()
 	for _, d := range all {
-		if d.ID == id && !d.Lapsed(now) {
+		if d.ID == id && !d.Lapsed(s.FleetTime) {
 			return DeviceOf(d), nil
 		}
 	}
@@ -1073,5 +1074,5 @@ func (s Sources) llmCheck(ctx context.Context, p Params) (any, error) {
 	if !found {
 		return nil, fmt.Errorf("%w: no check of %q is running or recently ended", ErrNotFound, key)
 	}
-	return ModelCheckOf(check, s.clock()), nil
+	return ModelCheckOf(check, s.FleetTime), nil
 }

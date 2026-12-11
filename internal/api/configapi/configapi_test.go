@@ -107,19 +107,17 @@ type surface struct {
 	// held is what the directory this surface asks says holds each seat,
 	// and directoryDown makes every read of it fail; asked is every question
 	// the surface put to it, in order (the seats each admits, read with
-	// [surface.admitted]), and askedAt the instant each was asked at.
+	// [surface.admitted]).
 	held          map[string]configapi.SeatHolder
 	directoryDown error
 	asked         []func(string) bool
-	askedAt       []time.Time
 }
 
 // holders is the directory a case's surface asks, answering from s.held.
-func (s *surface) holders(_ context.Context, asked func(string) bool, now time.Time) (
+func (s *surface) holders(_ context.Context, asked func(string) bool) (
 	map[string]configapi.SeatHolder, error) {
 
 	s.asked = append(s.asked, asked)
-	s.askedAt = append(s.askedAt, now)
 	if s.directoryDown != nil {
 		return nil, s.directoryDown
 	}
@@ -1380,7 +1378,7 @@ func TestNewRefusesAMissingStorePlaneOrKeyring(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	fleet, cipher := coordmemory.NewFleet(), testCipher(t)
 
-	nobody := func(context.Context, func(string) bool, time.Time) (
+	nobody := func(context.Context, func(string) bool) (
 		map[string]configapi.SeatHolder, error) {
 
 		return nil, nil
