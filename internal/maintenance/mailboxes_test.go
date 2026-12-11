@@ -908,7 +908,7 @@ func (l *markLog) UpdateMailbox(ctx context.Context, rec coord.MailboxRecord) (c
 // began looks older to a peer than it is, and a peer that judges it stale
 // resumes or clears a retirement still deleting. So the sweep writes each mark
 // with no stamp of its own, and the registry stamps it as it takes it
-// (ADR-0208), and the work it re-homes is named by that stamp.
+// (ADR-0210), and the work it re-homes is named by that stamp.
 //
 // Mutation: carry the record's earlier RetiringSince into the mark, or stamp
 // it with the tick's instant, and this is red.
@@ -1030,7 +1030,7 @@ func (h *mailboxHarness) markRetiring(handle string, at time.Time) {
 	}
 }
 
-// A NODE AN HOUR AHEAD OF THE REGISTRY JUDGES NO MARK EARLY (ADR-0208): it
+// A NODE AN HOUR AHEAD OF THE REGISTRY JUDGES NO MARK EARLY (ADR-0210): it
 // neither retires a mailbox inside its grace nor resumes a peer's retirement
 // whose mark is still fresh, since both are counted on the registry's clock.
 //

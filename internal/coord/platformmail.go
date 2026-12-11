@@ -28,7 +28,7 @@ type PlatformMail struct {
 	Sealed string `json:"sealed"`
 	// QueuedAt is the instant the register took the mail: written zero, read
 	// as its first revision's stamp, and carried forward by every write
-	// after (ADR-0208).
+	// after (ADR-0210).
 	QueuedAt Stored[InPositions] `json:"queued_at,omitzero"`
 	// DeadlineAfter is how long after QueuedAt it stops being worth sending:
 	// it is dropped then, sent or not.

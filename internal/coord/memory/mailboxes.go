@@ -90,7 +90,7 @@ func (f *Fleet) DeleteMailbox(_ context.Context, seat uuid.UUID, version uint64)
 // storeMailboxLocked writes a record under the held lock with the next
 // store-wide version, a mark written without its stamp taking the twin's
 // stamp now, and answers as the KV backend's write does: the caller's record
-// at that version, no stamp it did not carry (ADR-0208).
+// at that version, no stamp it did not carry (ADR-0210).
 func (f *Fleet) storeMailboxLocked(rec coord.MailboxRecord) coord.MailboxRecord {
 	f.version++
 	rec.Version = f.version

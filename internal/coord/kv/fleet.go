@@ -231,7 +231,7 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 
 // The fleet-shared state on JetStream KV.
 //
-// # Why TWENTY-FIVE buckets and not one
+// # Why TWENTY-SIX buckets and not one
 //
 // A bucket's TTL is its stream's MaxAge and jetstream.KeyTTL is create-only
 // (package doc, "Per-key TTL cannot be used for this"), so retention belongs
@@ -244,6 +244,8 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 
 //	claims     the dedupe window, minutes: covers an app's retries and a
 //	           replay, never a deliberate re-send later
+//	spends     past a setup state's last honouring on any clock: its TTL, both
+//	           sides' error and twice AssumedClockSkew (ADR-0210)
 //	ledger     days: outlasts the redelivery horizon and the catchup floor
 //	status     a minute: a node that stops reporting leaves the fleet view
 //	nodeStatus the same minute: rows rewritten every reconcile interval, so
@@ -252,15 +254,16 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 //	           restart the epoch); an unnamed body goes by the sweep (markers.go)
 //	budgets    thirty-two days, the longest calendar window and a day; the age
 //	           is not the reset, which the charge's roll makes (ADR-0019)
+
 //	channels   none: an age cannot tell an open channel from a closed one, and
 //	           would reap an ask still waiting for its answer
-
 //	follows    ninety days, a thread's last-activity horizon: every re-assert
 //	           rewrites it, and an early expiry costs one missed reply
 //	chatReads  none: a read cursor never meaningfully expires, and an aged-out
 //	           one marks a room unread. Apart from positions for its LOAD: the
 //	           busiest record the fleet writes stays off the trim's raft group
 //	           and leader (coord's chatread.go)
+
 //	fires      the catchup ceiling, days: an earlier expiry runs a fire twice
 //	rebases    a month, the operation ledger's: a rebase is inherited only
 //	           within the mint horizon, so it goes when none can inherit it;
@@ -333,7 +336,7 @@ const (
 )
 
 // FleetConfig is what a [FleetStore] needs at construction. Every duration is
-// a BUCKET's retention; see "Why TWENTY-FIVE buckets" for why each has its own.
+// a BUCKET's retention; see "Why TWENTY-SIX buckets" for why each has its own.
 type FleetConfig struct {
 	// BucketPrefix names every bucket. Empty means "crewlet", matching the
 	// lease store; two companies on one NATS account take different prefixes.
@@ -782,7 +785,7 @@ func (f *FleetStore) Allow(ctx context.Context, bucket string, limit int, window
 	if limit <= 0 || window <= 0 {
 		return false, nil
 	}
-	// THE BUCKET WHOSE AGE OUTLASTS THE WINDOW (see "Why TWENTY-FIVE buckets"):
+	// THE BUCKET WHOSE AGE OUTLASTS THE WINDOW (see "Why TWENTY-SIX buckets"):
 	// one reaped before it closed restarts its count mid-window, so a longer
 	// window is refused loudly.
 	kv, lines := f.rate, &f.rates
@@ -849,7 +852,7 @@ func (f *FleetStore) Claim(ctx context.Context, key string, ttl time.Duration) (
 // in force, named what in a refusal.
 //
 // THE RECORD CARRIES ITS TTL, never an instant: it lapses ttl after the entry's
-// own stamp, judged against the bucket's clock now (ADR-0208), read only when a
+// own stamp, judged against the bucket's clock now (ADR-0210), read only when a
 // create lost, after the record it judges. No caller's clock decides it.
 func claimIn[B coord.StoreBucket](ctx context.Context, f *FleetStore, kv jetstream.KeyValue, trips *roundTrip,
 	maxAge time.Duration, what, key string, ttl time.Duration) (bool, error) {

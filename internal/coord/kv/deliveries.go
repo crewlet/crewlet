@@ -17,7 +17,7 @@ import (
 // under a key of its own family, and the edge's one serving record.
 
 // deliveryRecord is one remembered delivery. Empty: when it was taken is the
-// instant the memory took the entry (ADR-0208).
+// instant the memory took the entry (ADR-0210).
 type deliveryRecord struct{}
 
 // edgeKey holds the edge's serving record; a delivery key never takes it,

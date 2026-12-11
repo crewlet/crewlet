@@ -334,7 +334,7 @@ var chatReadCases = []fleetCase{
 		}
 	}},
 
-	// THE GRACE RUNS ON THE CHAT READS BUCKET'S CLOCK (ADR-0209), from the
+	// THE GRACE RUNS ON THE CHAT READS BUCKET'S CLOCK (ADR-0210), from the
 	// stamp of the revision that set the mark: no sweeper's clock enters it.
 	// A jump moves only the judging clock on coord/kv, so each follows the
 	// mark it ages.

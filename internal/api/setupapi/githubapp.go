@@ -59,9 +59,10 @@ const manifestTTL = coord.SetupOnceRetention
 // honoured until the minter's latest plus [manifestTTL], on clocks corrected
 // within iam.WindowClockErr, and its claim is judged on the spends bucket's
 // clock, which a failover may move twice objstore.AssumedClockSkew ahead
-// (ADR-0201, ADR-0208): so it outlives the state by 2(w_mint + w_spend) and
+// (ADR-0201, ADR-0210): so it outlives the state by 2(w_mint + w_spend) and
 // that jump. A state that outlived its claim would open again, a bearer
-// credential that works as often as it is presented. Held within
+// credential that works as often as it is presented. A node with no measure
+// judges on its raw clock, ADR-0203's accepted case. Held within
 // coord.MaxSpendClaimTTL, which the bucket refuses past, by a test.
 const stateClaimAge = manifestTTL + 4*iam.WindowClockErr + 2*objstore.AssumedClockSkew
 

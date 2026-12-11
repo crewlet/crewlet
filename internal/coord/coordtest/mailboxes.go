@@ -258,7 +258,7 @@ var mailboxCases = []fleetCase{{
 		}
 	},
 }, {
-	// THE STAMPS ARE THE REGISTRY'S (ADR-0208): what the sweep measures a
+	// THE STAMPS ARE THE REGISTRY'S (ADR-0210): what the sweep measures a
 	// grace period against is the instant the registry took each mark, on
 	// the mailboxes bucket's clock, carried unchanged by every later write.
 	//

@@ -371,7 +371,7 @@ func (r *rig) deadClaim(t *testing.T) {
 }
 
 // NODES AN HOUR EITHER SIDE OF THE REGISTER JUDGE EVERY MAIL ON ITS CLOCK
-// (ADR-0208): a node an hour ahead neither takes a dead peer's attempt inside
+// (ADR-0210): a node an hour ahead neither takes a dead peer's attempt inside
 // its claim's hold nor drops a mail inside its deadline, and a node an hour
 // behind attempts none past it.
 //

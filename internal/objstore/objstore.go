@@ -347,10 +347,10 @@ const RecordWithin = 12 * time.Hour
 // under every rule judging an instant one machine stamped by another's clock
 // (collect.PendingGrace against [RecordWithin], gitlet's RetireGrace,
 // PruneGrace, PushDaysKept and holds, sandbox's capture, standby, box-read,
-// ledger, handed-lapse and row-timed waits, the engine's join donors,
-// statelog's ages, signedask's channels, coord.StoodFor), each argued at
-// its rule or in docs/guides/deployment.md. Any TWO held machines differ by up
-// to TWICE it, so each margin takes twice it. Every node is measured (ADR-0201),
+// ledger, handed-lapse and row-timed waits, statelog's ages, signedask's
+// channels), each argued at its rule or in docs/guides/deployment.md; what the
+// coordination store stamps is judged on its bucket's clock (ADR-0210). Any TWO
+// held machines differ by up to TWICE it, so each margin takes twice it. Every node is measured (ADR-0201),
 // an external NATS server not leading the register is not: run NTP on all. AN
 // HOUR: further off means no NTP, and the doubled hour fits every margin.
 const AssumedClockSkew = time.Hour

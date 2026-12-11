@@ -147,7 +147,7 @@ var homeBoardCases = []fleetCase{
 		}
 	}},
 
-	// THE GRACE RUNS ON THE REGISTER'S CLOCK (ADR-0209), from the stamp of
+	// THE GRACE RUNS ON THE REGISTER'S CLOCK (ADR-0210), from the stamp of
 	// the revision that set the mark: no sweeper's clock enters it.
 	//
 	// Mutation: judge the mark against a caller's instant, or forget at

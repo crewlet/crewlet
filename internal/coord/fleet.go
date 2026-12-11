@@ -285,7 +285,7 @@ type Counter interface {
 // and a setup flow's one-shot callback state.
 //
 // A claim lapses `ttl` after the instant the store took it, judged on the
-// store's own clock (ADR-0209), so no caller's clock decides it. A per-key
+// store's own clock (ADR-0210), so no caller's clock decides it. A per-key
 // store TTL cannot do it: a KV's is create-only and an update clears it
 // (internal/coord/kv's package doc). The bucket's age is the ceiling,
 // [MaxClaimTTL]; a longer ask is an error, and reaping removes only records
@@ -1616,7 +1616,7 @@ type MailboxRecord struct {
 
 	// Absent marks the seat missing from the active revision, as a sweep
 	// first found it. AbsentSince is the instant the registry took the mark
-	// (ADR-0208): written zero beside it, read as that revision's stamp, and
+	// (ADR-0210): written zero beside it, read as that revision's stamp, and
 	// carried forward by every write after. Both zero while the seat is in it.
 	Absent      bool
 	AbsentSince Stored[InMailboxes]

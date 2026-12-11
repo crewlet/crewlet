@@ -65,7 +65,7 @@ const (
 )
 
 // Store is the fleet's queue and the register's clock every mail in it is
-// judged on (ADR-0208): coord.Fleet is the implementation.
+// judged on (ADR-0210): coord.Fleet is the implementation.
 type Store interface {
 	coord.PlatformMails
 	coord.StoreClocks
@@ -253,7 +253,7 @@ func (o *Outbox) Run(ctx context.Context) {
 }
 
 // Pass attempts every mail due and drops every mail past its deadline, each
-// judged on the register's clock read after the mail (ADR-0208), and returns
+// judged on the register's clock read after the mail (ADR-0210), and returns
 // how long until the next one falls due. A node that does not sweep attempts
 // only what it queued; the sweepers take what it could not send. An attempt
 // the hook could not take holds the rest off it ([Hook.hold]): after an

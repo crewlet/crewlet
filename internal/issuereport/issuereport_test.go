@@ -1281,7 +1281,7 @@ func TestAStuckClaimLapsesOnItsLease(t *testing.T) {
 }
 
 // A SEND CLAIM IS AGED ON THE REGISTER'S CLOCK, never on the claiming node's
-// stamp nor on the reader's clock (ADR-0208): a node an hour ahead never sends
+// stamp nor on the reader's clock (ADR-0210): a node an hour ahead never sends
 // a report beside a send still under way, and one an hour behind takes a dead
 // claim over once its lease has passed on the register's clock, not later.
 func TestASendClaimIsAgedOnTheStoresClock(t *testing.T) {

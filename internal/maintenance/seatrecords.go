@@ -17,7 +17,7 @@ import (
 //   - ABSENCE IS OBSERVED, NOT INFERRED: the first sweep lacking a seat marks
 //     its record, a sweep finding it back clears the mark, and it is forgotten
 //     once the mark has stood the kind's grace on the record's bucket's clock,
-//     which stamps it ([coord.Absence], ADR-0209), so no holder's clock counts.
+//     which stamps it ([coord.Absence], ADR-0210), so no holder's clock counts.
 //   - UNKNOWN IS NEVER ABSENT: an unreadable roster marks and forgets nothing.
 
 // HumanSeatRoster reads the handle of every HUMAN seat in the company the

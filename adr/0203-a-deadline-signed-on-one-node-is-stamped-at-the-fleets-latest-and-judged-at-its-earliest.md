@@ -141,6 +141,5 @@ A deadline a node signs and judges itself (the assistant's grants, held by a
 node-local registry), tokens with no expiry or a lifelong one (the fleet's
 own signatures, the MCP bridge's), and the long-lived box and OTLP tokens,
 which stay on the verifying node's clock. Records the coordination store
-times on its own clock (leases, `coord.StoodFor`) are ADR-0201's sibling and
-stay as they are. Other coordination records judged on a reader's clock are
-not covered here.
+times on its own clock (leases, and every stamp ADR-0210 judges) are
+ADR-0201's sibling and stay as they are.

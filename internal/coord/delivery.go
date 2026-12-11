@@ -41,7 +41,7 @@ type Deliveries interface {
 // EdgeRecord is when the fleet's webhook edge last served, and the last span
 // in which no node served for at least [EdgeAwayThreshold], every instant the
 // delivery memory's own, as a delivery's is, so the two compare on one clock
-// (ADR-0208).
+// (ADR-0210).
 type EdgeRecord struct {
 	// StoredAt is the instant the memory took this revision: when a node
 	// last reported its edge serving. Zero on a write's answer; not encoded.

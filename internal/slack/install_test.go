@@ -313,7 +313,7 @@ func TestAwaitsInstall(t *testing.T) {
 // fleet's latest on one node and landed at the earliest on another, each
 // measure erring by the most an install's clock may, with the spends bucket's
 // clock jumped twice the assumed skew ahead across a failover, the link's
-// issued claim still stands, so the landing is taken (ADR-0203, ADR-0209).
+// issued claim still stands, so the landing is taken (ADR-0203, ADR-0210).
 //
 // Mutation: hold the claims for coord.MaxClaimTTL, or for InstallTTL, and the
 // landing is refused as a link this fleet never issued.
@@ -343,7 +343,7 @@ func TestALinkIsCompletedAtTheLastInstantAnyNodeHonoursIt(t *testing.T) {
 // another, each measure erring by the most an install's clock may, and the
 // spends bucket's clock jumps twice the assumed skew ahead across a failover
 // after the spend, so a replay at the last instant a third such node still
-// honours the state finds it spent (ADR-0203, ADR-0209).
+// honours the state finds it spent (ADR-0203, ADR-0210).
 //
 // Mutation: complete a link whose spent claim was already taken, and the
 // replay is completed again.

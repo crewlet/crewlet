@@ -23,7 +23,7 @@ import (
 //
 // Each mark rides beside its stamp, a POINTER: the write that sets a mark
 // leaves its stamp out, and a read resolves it to that revision's stamp,
-// which every later write carries (ADR-0208).
+// which every later write carries (ADR-0210).
 type mailboxRecord struct {
 	Handle        string                           `json:"handle,omitempty"`
 	Absent        bool                             `json:"absent,omitempty"`

@@ -85,7 +85,7 @@ var deliveryCases = []fleetCase{{
 		}
 	},
 }, {
-	// THE EDGE'S INSTANTS ARE THE MEMORY'S (ADR-0208): each revision's own
+	// THE EDGE'S INSTANTS ARE THE MEMORY'S (ADR-0210): each revision's own
 	// stamp, the memory's start and an absence's end resolved from the
 	// revision that wrote them without one, then carried forward.
 	//

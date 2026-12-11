@@ -22,7 +22,7 @@ import (
 // after [MailboxRetirementGrace] of absence (the id derives from the handle,
 // ADR-0013). A registry record per seat, written BEFORE its subscription,
 // carries the absence and retirement marks, stamped and judged on the
-// registry's clock (ADR-0208), and the CAS; the broker backstops mailboxes with
+// registry's clock (ADR-0210), and the CAS; the broker backstops mailboxes with
 // no record, found by seat ID (the handle is only a label). Absence is
 // observed, never inferred; unknown is never absent. A retirement marks first
 // (a dead sweep resumes), holds the seat's lease, re-homes its work, ends runs
@@ -111,7 +111,7 @@ var ErrRevisionPropagating = errors.New("maintenance: this node is still applyin
 // MailboxRecords is the slice of the coordination store's mailbox registry this
 // package calls. Declared here, by the consumer, like every other seam in this
 // tree; [coord.Fleet] satisfies it. Its clock is the one every mark is judged
-// on (ADR-0208).
+// on (ADR-0210).
 type MailboxRecords interface {
 	coord.StoreClocks
 	Mailbox(ctx context.Context, seat uuid.UUID) (coord.MailboxRecord, bool, error)

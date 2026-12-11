@@ -443,7 +443,7 @@ func (f *Fleet) ReleaseSpend(_ context.Context, key string) error {
 
 // claimOn takes key in claims at the twin's instant now unless a claim there
 // still holds: each stamped at its own instant and judged on the twin's one
-// clock, as the KV judges a record on its bucket's (ADR-0209). A LAPSED claim
+// clock, as the KV judges a record on its bucket's (ADR-0210). A LAPSED claim
 // is re-claimable, which is what makes a deliberate replay work: the record is
 // not a tombstone, it is a window.
 //

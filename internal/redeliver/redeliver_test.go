@@ -309,7 +309,7 @@ func TestTheSecondRoundAsksAgainOnceAClaimsLifeHasPassed(t *testing.T) {
 }
 
 // AN HOUR WITH NO NODE SERVING IS RECORDED ONCE, AND A SHORTER GAP NEVER,
-// each counted on the delivery memory's clock (ADR-0208): every beat moves
+// each counted on the delivery memory's clock (ADR-0210): every beat moves
 // the record, whichever node writes it, since no node's clock enters it.
 //
 // Mutation: stamp the absence's start or end on a node's clock, or skip a
@@ -350,7 +350,7 @@ func TestABeatAfterAnHourWithNoNodeServingRecordsTheAbsence(t *testing.T) {
 
 // AN APP IS QUIET WHEN IT TOOK NOTHING SINCE THE EDGE CAME BACK, the edge's
 // absence and the app's delivery both stamped by the delivery memory, so they
-// compare on its one clock (ADR-0208).
+// compare on its one clock (ADR-0210).
 func TestQuietAppsNamesTheAppsThatTookNothingSinceTheEdgeReturned(t *testing.T) {
 	t.Parallel()
 	store, set := onRegistry(t0)

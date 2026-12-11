@@ -75,7 +75,7 @@ func TestTheRetentionsOutlastWhatTheyCover(t *testing.T) {
 	// And the spends bucket keeps a spent state's claim past every instant
 	// a node still opens the state: its life, two clock errors at each end,
 	// and the jump the bucket's own clock may take across a failover
-	// (ADR-0201, ADR-0208). Shorter, a replay opens after its record lapsed.
+	// (ADR-0201, ADR-0210). Shorter, a replay opens after its record lapsed.
 	if outlives := coord.SetupOnceRetention + 4*iam.WindowClockErr +
 		2*objstore.AssumedClockSkew; coord.MaxSpendClaimTTL < outlives {
 		t.Errorf("coord.MaxSpendClaimTTL %v is shorter than a setup state's life and "+

@@ -8,7 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// EVERY CLOCK IS READ OFF THE BUCKET WHOSE LEADER STAMPS IT (ADR-0209): a
+// EVERY CLOCK IS READ OFF THE BUCKET WHOSE LEADER STAMPS IT (ADR-0210): a
 // stamp judged against another bucket's leader is off by the two leaders'
 // disagreement, which one embedded server cannot show, so the mapping itself
 // is pinned, and an unknown clock is refused rather than read off any bucket.

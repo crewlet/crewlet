@@ -10,7 +10,7 @@ import (
 // proposes the write (nats-server's commitSingleMsg), and every replica keeps.
 // So it is judged only against that same bucket's clock read now ([StoreNow]),
 // exact while one leader stamps and judges and off by two members' disagreement
-// across a failover, ADR-0201's premise (ADR-0209). The bucket is the type
+// across a failover, ADR-0201's premise (ADR-0210). The bucket is the type
 // parameter: a stamp of one bucket judged against another's clock, or a raw
 // time.Time, does not compile.
 

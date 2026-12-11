@@ -227,7 +227,7 @@ var claimCases = []fleetCase{{
 	// the shortest would offer a seat work before its cooldown ends.
 	//
 	// It jumps the store's clock rather than waiting: the TTL is the
-	// record's, judged on the store's clock (ADR-0208), so a backend that
+	// record's, judged on the store's clock (ADR-0210), so a backend that
 	// judged on its caller's clock could not pass it.
 	name: "a claim lapses at its own ttl and can then be taken again once",
 	fn: func(h *fleetHarness) {

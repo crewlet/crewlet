@@ -276,7 +276,7 @@ func erringAt(at *time.Time, skew, err time.Duration) (func() time.Time, fleetti
 // late, it is presented again on a node erring behind by the whole cap, after
 // the spends bucket's clock jumped twice the assumed skew ahead across a
 // failover: that node still opens the state, so only the claim held for
-// [stateClaimAge] answers it used (ADR-0203, ADR-0208).
+// [stateClaimAge] answers it used (ADR-0203, ADR-0210).
 //
 // Mutation: hold the claim for manifestTTL, or coord.MaxClaimTTL, and the
 // replay is reopened.

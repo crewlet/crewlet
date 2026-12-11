@@ -136,7 +136,7 @@ func HomeBoardHandle(key string) (string, bool) {
 // sweep that finds its seat missing from the company and cleared by one that
 // finds it back. Since is the stamp of the revision that set it, resolved on
 // read and carried by every write after, so the grace runs on the record's
-// bucket's clock and no sweeper's (ADR-0209).
+// bucket's clock and no sweeper's (ADR-0210).
 type Absence[B StoreBucket] struct {
 	Absent bool      `json:"absent,omitempty"`
 	Since  Stored[B] `json:"absent_since,omitzero"`

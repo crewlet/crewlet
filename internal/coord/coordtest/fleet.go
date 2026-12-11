@@ -198,7 +198,7 @@ func (h *fleetHarness) claim(key string, ttl time.Duration) bool {
 
 // StoreClockJumper is the hook every [coord.Fleet] the suite certifies
 // offers, so a case can judge what the store decides on its own clock
-// (ADR-0208) without waiting for that clock to move.
+// (ADR-0210) without waiting for that clock to move.
 //
 // A JUMP, as a failover to a leader d ahead is: it moves the clock the store
 // judges by forward, and every stamp already made stays where it was. Where a

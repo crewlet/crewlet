@@ -2126,7 +2126,7 @@ func joinDonors(now coord.StoreNow[coord.InPositions], own string, ownServing bo
 // [statelog.TrimHoldStale] derives, since a node may miss three and still run
 // its donor. Waiting on a node just dead costs the [statelog.OfferWindow];
 // leaving out a running one costs its offer, maybe the only one. Judged on the
-// register's own clock (ADR-0208), so no node's clock widens it.
+// register's own clock (ADR-0210), so no node's clock widens it.
 const donorRowFresh = 4 * statelog.PositionHeartbeat
 
 // namesArtefact reports whether a register row says its node holds an

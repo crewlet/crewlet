@@ -28,7 +28,7 @@ import (
 type ClaimFunc func(ctx context.Context, key string, ttl time.Duration) (bool, error)
 
 // CheckClaimLapsesAtItsOwnTTL verifies that a delivery claim lapses its own
-// TTL after the store took it, on the store's clock (ADR-0208), and that a
+// TTL after the store took it, on the store's clock (ADR-0210), and that a
 // lapsed claim is taken over by exactly one caller.
 //
 // TWO LENGTHS IN ONE STORE: a webhook claims for [coord.ClaimTTL], a seat's

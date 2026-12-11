@@ -13,7 +13,7 @@ type EdgeReader interface {
 }
 
 // EdgeStore reads and writes the edge's serving record, and the delivery
-// memory's clock it is judged on (ADR-0208).
+// memory's clock it is judged on (ADR-0210).
 type EdgeStore interface {
 	EdgeReader
 	coord.StoreClocks

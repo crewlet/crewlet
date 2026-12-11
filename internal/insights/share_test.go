@@ -394,7 +394,7 @@ func TestAStaleSendReadsAsFailedAndOffClearsIt(t *testing.T) {
 }
 
 // A SEND CLAIM IS AGED ON THE REGISTER'S CLOCK, never on the claiming node's
-// stamp nor on the reader's clock (ADR-0208): a node an hour ahead never fails
+// stamp nor on the reader's clock (ADR-0210): a node an hour ahead never fails
 // a send still under way, which it would then report as never sent, and one an
 // hour behind fails a dead claim once it is StaleSend old on the register's
 // clock, not later.

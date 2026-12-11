@@ -9,7 +9,7 @@ import (
 
 // PlatformMailRecords is the fleet's platform mail queue as the sweep reads
 // it (internal/platformmail), and the register's clock it is judged on
-// (ADR-0208); coord.Fleet is the implementation.
+// (ADR-0210); coord.Fleet is the implementation.
 type PlatformMailRecords interface {
 	ListPlatformMail(ctx context.Context) ([]coord.PlatformMail, error)
 	DeletePlatformMail(ctx context.Context, m coord.PlatformMail) (bool, error)

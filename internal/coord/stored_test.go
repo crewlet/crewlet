@@ -18,7 +18,7 @@ import (
 const coordPath = "github.com/crewlet/crewlet/internal/coord"
 
 // A STAMP IS JUDGED ONLY AGAINST ITS OWN BUCKET'S CLOCK, and the compiler keeps
-// it (ADR-0208): a stamp of one bucket judged against another's clock, against
+// it (ADR-0210): a stamp of one bucket judged against another's clock, against
 // a raw time, converted to another bucket's, or a bucket declared outside the
 // package, does not type-check, and the control beside them does.
 func TestAStampIsJudgedOnlyAgainstItsOwnBucketsClock(t *testing.T) {

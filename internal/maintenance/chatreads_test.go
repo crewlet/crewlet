@@ -165,7 +165,7 @@ func TestASeatThatLeftIsForgottenAGraceAfterItsAbsenceIsSeen(t *testing.T) {
 	}
 }
 
-// A WORKER AN HOUR AHEAD OF THE BUCKET FORGETS NOTHING EARLY (ADR-0209): the
+// A WORKER AN HOUR AHEAD OF THE BUCKET FORGETS NOTHING EARLY (ADR-0210): the
 // mark is the bucket's stamp and the grace runs on its clock, so no duty
 // holder's clock moves a forget, and one an hour behind delays none.
 //

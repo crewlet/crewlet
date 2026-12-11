@@ -38,10 +38,11 @@ const InstallTTL = 15 * time.Minute
 // until the minter's latest plus [InstallTTL], read on each node's clock
 // corrected within iam.WindowClockErr, and the claims are judged on the spends
 // bucket's clock, which a failover may move twice objstore.AssumedClockSkew
-// ahead (ADR-0201, ADR-0209): so the issued claim outlives the state by
+// ahead (ADR-0201, ADR-0210): so the issued claim outlives the state by
 // 2(w_mint + w_spend) and that jump, and every landing a node honours finds it.
 // The spent claim, taken later, lapses later: a replay finds the spend or, past
-// both, no issue. Held within coord.MaxSpendClaimTTL, by a test.
+// both, no issue. A node with no measure judges on its raw clock, ADR-0203's
+// accepted case. Held within coord.MaxSpendClaimTTL, by a test.
 const claimAge = InstallTTL + 4*iam.WindowClockErr + 2*objstore.AssumedClockSkew
 
 // installDomain separates install states from every other token the keyring

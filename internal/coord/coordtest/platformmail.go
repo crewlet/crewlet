@@ -186,7 +186,7 @@ var platformMailCases = []fleetCase{{
 		}
 	},
 }, {
-	// THE QUEUED INSTANT IS THE REGISTER'S, ONCE (ADR-0208): read as the
+	// THE QUEUED INSTANT IS THE REGISTER'S, ONCE (ADR-0210): read as the
 	// first revision's stamp, carried forward unchanged by every update after
 	// a jump of the register's clock, and an update that drops it is refused.
 	//
