@@ -139,3 +139,56 @@ func TestAPageOfSavedMessagesIsMeasuredAsTheWireEncodesIt(t *testing.T) {
 		t.Errorf("paging the saves read %v, want %v", got, want)
 	}
 }
+
+// A PAGE OF A SHARED ROOM'S MESSAGES ENDS AT THE BYTES, AND PAGING ON READS
+// EVERY MESSAGE ONCE.
+//
+// Five messages of a whole body each, under a bound two of them fit: every
+// page is cut short of [chatlet.ExportPage], and its cursor names the last
+// message it holds, so the next page starts at the one refused.
+//
+// Mutations, each red: drop the byte bound and the first page holds all
+// five; set the cursor from the refused message and every refused one is lost.
+func TestASharedRoomsMessagesPageAtTheBytesAndPageOn(t *testing.T) {
+	t.Parallel()
+	h := newReadHarness(t)
+	h.apply(readCreateRoom("room-1", "essays", chatlet.KindPublic, "ada"))
+	var want []string
+	for i := 1; i <= 5; i++ {
+		id := fmt.Sprintf("msg-%d", i)
+		h.apply(readPost("room-1", id, "ada", strings.Repeat("x", chatlet.MaxBody)))
+		want = append(want, id)
+	}
+	ctx := statelog.WithAnswerBytes(t.Context(), 5*chatlet.MaxBody/2)
+	reader := h.reader()
+
+	var got []string
+	var after int64
+	pages := 0
+	for {
+		page, err := reader.SharedRoomMessages(ctx, "room-1", after, h.session())
+		if err != nil {
+			t.Fatalf("messages page %d: %v", pages, err)
+		}
+		if page.Next == 0 {
+			break
+		}
+		pages++
+		if pages == 1 && len(page.Messages) != 2 {
+			t.Errorf("the first page holds %d messages, want the 2 the bound fits", len(page.Messages))
+		}
+		for _, m := range page.Messages {
+			got = append(got, m.ID)
+		}
+		after = page.Next
+		if pages > len(want) {
+			t.Fatal("the cursor never ran out")
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("paging the room's messages read %v, want %v", got, want)
+	}
+	if pages != 3 {
+		t.Errorf("five long messages came back in %d pages, want 3 of at most two", pages)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,27 +25,30 @@ import (
 type fakeChat struct {
 	rooms    []chatlet.Channel
 	messages map[string][]chatlet.ExportedMessage
+	// unreadable is what each page says a newer build wrote.
+	unreadable int
 }
 
-func (f fakeChat) SharedRooms(_ context.Context, after string, _ statelog.Freshness) ([]chatlet.Channel, string, error) {
+func (f fakeChat) SharedRooms(_ context.Context, after string, _ statelog.Freshness) (chatlet.SharedRoomsPage, error) {
 	for i, r := range f.rooms {
 		if r.ID > after {
-			return f.rooms[i : i+1], r.ID, nil
+			return chatlet.SharedRoomsPage{Rooms: f.rooms[i : i+1], Next: r.ID, Unreadable: f.unreadable}, nil
 		}
 	}
-	return nil, "", nil
+	return chatlet.SharedRoomsPage{}, nil
 }
 
 // SharedRoomMessages answers one message a page, so a section reading only
 // the first page misses messages.
 func (f fakeChat) SharedRoomMessages(_ context.Context, room string, after int64,
-	_ statelog.Freshness) ([]chatlet.ExportedMessage, int64, error) {
+	_ statelog.Freshness) (chatlet.SharedMessagesPage, error) {
 	for _, m := range f.messages[room] {
 		if m.Seq > after {
-			return []chatlet.ExportedMessage{m}, m.Seq, nil
+			return chatlet.SharedMessagesPage{Messages: []chatlet.ExportedMessage{m}, Next: m.Seq,
+				Unreadable: f.unreadable}, nil
 		}
 	}
-	return nil, 0, nil
+	return chatlet.SharedMessagesPage{}, nil
 }
 
 // EVERY SHARED ROOM IS EXPORTED WITH EVERY MESSAGE, page after page, oldest
@@ -64,6 +68,28 @@ func TestEverySharedRoomIsExportedWithItsMessages(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(got["room-a/messages.jsonl"]), "\n")
 	if len(lines) != 2 || !strings.Contains(lines[0], `"first"`) || !strings.Contains(lines[1], `"second"`) {
 		t.Errorf("room-a's messages = %q", got["room-a/messages.jsonl"])
+	}
+}
+
+// WHAT A NEWER BUILD WROTE IS COUNTED IN THE MANIFEST: the chat section is
+// short of it, and an archive that does not say so reads as whole.
+func TestChatANewerBuildWroteIsCountedInTheManifest(t *testing.T) {
+	t.Parallel()
+	chat := fakeChat{rooms: []chatlet.Channel{{ID: "room-a", Kind: chatlet.KindPublic}},
+		messages: map[string][]chatlet.ExportedMessage{"room-a": {{Seq: 1}}}, unreadable: 1}
+	var buf bytes.Buffer
+	m, err := Write(t.Context(), &buf, "Acme", "test", time.Now(), []Section{ChatSection(chat)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The room page and the message page holding a row each count one.
+	if !slices.Contains(m.LeftOut, LeftOut{What: "2 chat rooms or messages",
+		Why: "A newer build of the engine wrote them, and the node that built the archive cannot read them."}) {
+		t.Errorf("the rows a newer build wrote are not counted: %+v", m.LeftOut)
+	}
+	chat.unreadable = 0
+	if m, _ := Write(t.Context(), &buf, "Acme", "test", time.Now(), []Section{ChatSection(chat)}); len(m.LeftOut) != len(leftOut) {
+		t.Errorf("a whole chat section is said to have a gap: %+v", m.LeftOut)
 	}
 }
 

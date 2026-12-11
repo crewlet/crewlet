@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync/atomic"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
@@ -56,29 +57,44 @@ func lines(page func(ctx context.Context) ([]any, bool, error)) func(ctx context
 
 // Chat is the rooms every seat may read, as the chat domain answers them.
 type Chat interface {
-	SharedRooms(ctx context.Context, after string, fresh statelog.Freshness) ([]chatlet.Channel, string, error)
+	SharedRooms(ctx context.Context, after string, fresh statelog.Freshness) (chatlet.SharedRoomsPage, error)
 	SharedRoomMessages(ctx context.Context, roomID string, after int64,
-		fresh statelog.Freshness) ([]chatlet.ExportedMessage, int64, error)
+		fresh statelog.Freshness) (chatlet.SharedMessagesPage, error)
 }
 
-type chatSection struct{ chat Chat }
+type chatSection struct {
+	chat Chat
+	// unreadable counts the rooms and messages a newer build wrote, left out.
+	unreadable atomic.Int64
+}
 
 // ChatSection is `chat/<room>/`: each room every seat of the company may read
 // (public and unit rooms, by the chat domain's one rule), as `room.json` and
 // its messages, oldest first, as `messages.jsonl`. Private rooms, groups and
-// direct conversations are never read.
-func ChatSection(c Chat) Section { return chatSection{chat: c} }
+// direct conversations are never read. A room or message a newer build wrote
+// is left out, and the manifest's `left_out` counts them.
+func ChatSection(c Chat) Section { return &chatSection{chat: c} }
 
-func (chatSection) Name() string { return "chat" }
+func (*chatSection) Name() string { return "chat" }
 
-func (s chatSection) Entries(ctx context.Context, emit func(Entry) error) error {
+func (s *chatSection) Gaps() []LeftOut {
+	n := s.unreadable.Load()
+	if n == 0 {
+		return nil
+	}
+	return []LeftOut{{What: fmt.Sprintf("%d chat rooms or messages", n),
+		Why: "A newer build of the engine wrote them, and the node that built the archive cannot read them."}}
+}
+
+func (s *chatSection) Entries(ctx context.Context, emit func(Entry) error) error {
 	after := ""
 	for {
-		rooms, next, err := s.chat.SharedRooms(ctx, after, read)
+		page, err := s.chat.SharedRooms(ctx, after, read)
 		if err != nil {
 			return err
 		}
-		for _, room := range rooms {
+		s.unreadable.Add(int64(page.Unreadable))
+		for _, room := range page.Rooms {
 			raw, err := json.MarshalIndent(room, "", "  ")
 			if err != nil {
 				return fmt.Errorf("encode room %s: %w", room.ID, err)
@@ -90,25 +106,26 @@ func (s chatSection) Entries(ctx context.Context, emit func(Entry) error) error 
 			var seq int64
 			err = emit(Entry{Path: id + "/messages.jsonl", Modified: room.CreatedAt,
 				Open: lines(func(ctx context.Context) ([]any, bool, error) {
-					page, last, readErr := s.chat.SharedRoomMessages(ctx, id, seq, read)
+					messages, readErr := s.chat.SharedRoomMessages(ctx, id, seq, read)
 					if readErr != nil {
 						return nil, false, readErr
 					}
-					seq = last
-					out := make([]any, len(page))
-					for i := range page {
-						out[i] = page[i]
+					s.unreadable.Add(int64(messages.Unreadable))
+					seq = messages.Next
+					out := make([]any, len(messages.Messages))
+					for i := range messages.Messages {
+						out[i] = messages.Messages[i]
 					}
-					return out, last != 0, nil
+					return out, seq != 0, nil
 				})})
 			if err != nil {
 				return err
 			}
 		}
-		if next == "" {
+		if page.Next == "" {
 			return nil
 		}
-		after = next
+		after = page.Next
 	}
 }
 
