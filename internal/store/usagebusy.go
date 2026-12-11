@@ -14,7 +14,7 @@ import (
 // one's counted until the store holds that record (ADR-0202).
 
 // A day's WORKING time, which the totals' `busy_seconds` counts, is the part of
-// every kept completion's working stretch inside it (ADR-0204): from the park
+// every kept completion's working stretch inside it (ADR-0207): from the park
 // the segment resumed from (types.TurnPark), or its own start on a turn's
 // first, to its end, less what its run waited on a person. A live segment
 // counts its stretch the same way, and a turn parked on a run whose seat this

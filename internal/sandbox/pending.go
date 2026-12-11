@@ -1145,7 +1145,7 @@ type PendingRun struct {
 	// ClaimedAt when the current owner took the run over from another
 	// ([PendingStore.ClaimOwnership]), zero while its launching owner holds it.
 	// Busy time counts the park from the later of the two
-	// ([PendingRun.CountedPark], ADR-0204), so a park an owner that left
+	// ([PendingRun.CountedPark], ADR-0207), so a park an owner that left
 	// counted is never counted again by the next.
 	ParkedAt  time.Time `json:"parked_at,omitzero"`
 	ClaimedAt time.Time `json:"claimed_at,omitzero"`
@@ -3514,7 +3514,7 @@ type Suspension struct {
 // launching, where the segment that launched it still runs and counts itself.
 var Parked = []string{StatusRunning, StatusAwaiting, StatusReseed, StatusAnswered, StatusResumed}
 
-// CountedPark is run's park as busy time counts it up to upTo (ADR-0204):
+// CountedPark is run's park as busy time counts it up to upTo (ADR-0207):
 // from the later of [PendingRun.ParkedAt] and [PendingRun.ClaimedAt], less
 // the stretch it waited on a person's answer, from its question to the answer
 // recorded, or to upTo while it still waits ([PendingRun.WaitsOnPerson]).

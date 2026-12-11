@@ -986,7 +986,7 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 	}
 	t.rebasedTo = rebased
 	// THE PARK THIS SEGMENT RESUMES FROM, off the claimed row: its record
-	// states it, and the publisher counts it while the segment runs (ADR-0204).
+	// states it, and the publisher counts it while the segment runs (ADR-0207).
 	if park, ok := in.Run.CountedPark(t.startedAt); ok {
 		t.park = &park
 	}

@@ -1,6 +1,6 @@
 -- A turn segment's completion is found by its working span too.
 --
--- The usage totals' `busy_seconds` counts a turn's working time (ADR-0204):
+-- The usage totals' `busy_seconds` counts a turn's working time (ADR-0207):
 -- its segments and the parks between them, its executor's box run included,
 -- less the time its run waited on a person's answer. Every `turn_completed`
 -- states the park it resumed from or closed (`park`), so it states one

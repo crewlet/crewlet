@@ -186,7 +186,7 @@ func (e *Engine) closeParkedTurn(ctx context.Context, company *Company, run sand
 	tel.startedAt = at
 	// THE PARK IT CLOSES, a wait on a person still open counted to the stop,
 	// stated only by the run's owner, which counted it as it ran: a close
-	// another node finishes would count it again (ADR-0204).
+	// another node finishes would count it again (ADR-0207).
 	tel.park = nil
 	if fence, held := e.launchFence(run.AgentHandle); held && fence.Owner == run.Owner {
 		if park, ok := run.CountedPark(at); ok {

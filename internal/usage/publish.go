@@ -231,7 +231,7 @@ type PublisherDeps struct {
 	Segments Segments
 
 	// Parked is the turns parked on runs whose seats this node holds, read
-	// once a tick, each counted as working from its park (ADR-0204). Nil is none.
+	// once a tick, each counted as working from its park (ADR-0207). Nil is none.
 	Parked func() []store.RunningPark
 
 	// Now is the clock. Nil is [time.Now].

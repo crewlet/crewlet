@@ -1,4 +1,4 @@
-# ADR-0204: Busy seconds are a turn's wall time less its wait on a person, counted per agent
+# ADR-0207: Busy seconds are a turn's wall time less its wait on a person, counted per agent
 
 - **Status:** accepted
 - **Authority:** `internal/usage`

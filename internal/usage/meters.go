@@ -37,7 +37,7 @@ type Meters struct {
 	ToolCalls int64 `json:"tool_calls"`
 
 	// Agents is each seat's working time that day in milliseconds, by its
-	// derived id ([Turns.WorkingMS], ADR-0204): what the totals' per-agent
+	// derived id ([Turns.WorkingMS], ADR-0207): what the totals' per-agent
 	// figures and `busy_seconds` sum. Only seats that worked are named.
 	Agents map[string]int64 `json:"agents,omitempty"`
 }
@@ -113,7 +113,7 @@ func (r Record) validateMeters() error {
 // agentNamed reports a seat id the totals name an agent by: its derived UUID
 // (ADR-0013), in the canonical form every node derives. A seat record under
 // any other id counts toward no agent, so one bad id never refuses a node's
-// day or the totals' answer (ADR-0204).
+// day or the totals' answer (ADR-0207).
 func agentNamed(id string) bool {
 	parsed, err := uuid.Parse(id)
 	return err == nil && parsed.String() == id

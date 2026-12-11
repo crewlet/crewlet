@@ -147,7 +147,7 @@
 // from its start to the tick, and a day it overlaps is derived every tick, so
 // a long turn's seconds reach the totals as they pass.
 //
-// # Working time, per agent (ADR-0204)
+// # Working time, per agent (ADR-0207)
 //
 // A seat-day's working time, which the totals' `busy_seconds` counts, is its
 // turns' wall time less what their runs waited on a person: each completion
