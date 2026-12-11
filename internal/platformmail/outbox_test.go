@@ -405,6 +405,44 @@ func TestTheQueueHoldsTheMailSealedToItsKey(t *testing.T) {
 	}
 }
 
+// THE WIDEST MAIL A TEMPLATE ALLOWS IS QUEUED: every field at its bound, in
+// the characters that encode widest, seals within the record's bound, so a
+// mail Check passes is never refused for its size.
+//
+// Mutation: escape markup in the sealed JSON, where an ampersand is six bytes,
+// and this fails.
+func TestTheWidestInvitationFitsItsRecord(t *testing.T) {
+	t.Parallel()
+	const domain = "@example.com"
+	link := "https://acme.example.com/"
+	for name, c := range map[string]struct{ text, uri string }{
+		"ampersands":      {"&", "&"},
+		"quotes":          {`"`, "'"},
+		"four-byte runes": {"\U0001F600", "&"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, http.StatusAccepted)
+			widest := Invitation{
+				ID:          strings.Repeat("0", coord.MaxPlatformMailKeyBytes-len(InvitationKey(""))),
+				To:          strings.Repeat("&", maxAddressBytes-len(domain)) + domain,
+				CompanyName: strings.Repeat(c.text, maxNameRunes),
+				InviterName: strings.Repeat(c.text, maxNameRunes),
+				Link:        link + strings.Repeat(c.uri, maxLinkBytes-len(link)),
+				ExpiresAt:   contractNow.Add(MaxExpiryAhead),
+				Role:        RoleMember,
+			}
+			if err := r.outbox(true).QueueInvitation(t.Context(), widest); err != nil {
+				t.Fatalf("the widest invitation is not queued: %v", err)
+			}
+			if left := r.queued(); len(left) != 1 || len(left[0].Sealed) > coord.MaxPlatformMailSealedBytes {
+				t.Errorf("the queue holds %d records after the widest invitation; want one within %d bytes",
+					len(left), coord.MaxPlatformMailSealedBytes)
+			}
+		})
+	}
+}
+
 // THE QUEUE IS BOUNDED: past MaxQueued a mail is refused with ErrFull, and
 // its issuer hands the link over instead.
 func TestTheQueueIsBounded(t *testing.T) {

@@ -33,7 +33,21 @@ const (
 	FieldInviterName = "inviter_name"
 	FieldLink        = "link"
 	FieldExpiresAt   = "expires_at"
+	FieldRole        = "role"
 )
+
+// Role is what an invitation makes the person invited, as its mail says it.
+type Role string
+
+// The roles an invitation confers: an administrator holds the `admin` grant,
+// and a member holds only apps.
+const (
+	RoleAdmin  Role = "admin"
+	RoleMember Role = "member"
+)
+
+// Valid reports whether the hook takes r.
+func (r Role) Valid() bool { return r == RoleAdmin || r == RoleMember }
 
 // The wire contract's bounds.
 const (
@@ -79,6 +93,8 @@ type Invitation struct {
 	Link string
 	// ExpiresAt is when the link stops working.
 	ExpiresAt time.Time
+	// Role is what redeeming it makes the person.
+	Role Role
 }
 
 // InvitationKey is the idempotency key of invitation id's mail.
@@ -93,6 +109,7 @@ func (i Invitation) Mail(now time.Time) (Mail, error) {
 			FieldInviterName: strings.TrimSpace(i.InviterName),
 			FieldLink:        i.Link,
 			FieldExpiresAt:   i.ExpiresAt.UTC().Truncate(time.Second).Format(time.RFC3339),
+			FieldRole:        string(i.Role),
 		}}
 	if err := m.Check(now); err != nil {
 		return Mail{}, err
@@ -114,6 +131,7 @@ var templates = map[Template][]field{
 		{name: FieldInviterName, required: true, check: plainText},
 		{name: FieldLink, required: true, check: httpsLink},
 		{name: FieldExpiresAt, check: expiry},
+		{name: FieldRole, required: true, check: role},
 	},
 }
 
@@ -270,6 +288,14 @@ func expiry(v string, now time.Time) error {
 	return nil
 }
 
+// role is one of the roles an invitation confers.
+func role(v string, _ time.Time) error {
+	if !Role(v).Valid() {
+		return fmt.Errorf("must be %s or %s", RoleAdmin, RoleMember)
+	}
+	return nil
+}
+
 // wire is the body's shape, members in the contract's order.
 type wire struct {
 	Version        int               `json:"version"`
@@ -282,16 +308,26 @@ type wire struct {
 // Body is the request body the hook takes for m: the exact bytes signed and
 // sent, never re-encoded after signing.
 func (m Mail) Body() ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(wire{Version: Version, IdempotencyKey: m.IdempotencyKey, Template: m.Template,
-		To: m.To, Fields: m.Fields}); err != nil {
-		return nil, fmt.Errorf("platformmail: encode the mail: %w", err)
+	body, err := compact(wire{Version: Version, IdempotencyKey: m.IdempotencyKey, Template: m.Template,
+		To: m.To, Fields: m.Fields})
+	if err != nil {
+		return nil, err
 	}
-	body := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	if len(body) > MaxBodyBytes {
 		return nil, fmt.Errorf("%w: the body is %d bytes, over %d", ErrRefused, len(body), MaxBodyBytes)
 	}
 	return body, nil
+}
+
+// compact is v's JSON with nothing escaped that JSON does not require: an
+// ampersand escaped as markup is six bytes, which would put the widest mail a
+// template allows past the hook's body and the queue's record.
+func compact(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, fmt.Errorf("platformmail: encode the mail: %w", err)
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }

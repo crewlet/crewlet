@@ -394,9 +394,9 @@ func (o *Outbox) expire(ctx context.Context, m coord.PlatformMail) {
 func sealedFor(key string) string { return "platform_mail/" + key }
 
 func (o *Outbox) seal(m Mail) (string, error) {
-	raw, err := json.Marshal(m)
+	raw, err := compact(m)
 	if err != nil {
-		return "", fmt.Errorf("platformmail: encode the mail: %w", err)
+		return "", err
 	}
 	sealed, err := o.cipher.Encrypt(string(raw), sealedFor(m.IdempotencyKey))
 	if err != nil {
