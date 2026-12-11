@@ -78,7 +78,7 @@ type flight struct {
 	Under string `json:"under,omitempty"`
 
 	// Request is whether the flight went as a signed request object.
-	Request bool `json:"request,omitempty"`
+	Request bool `json:"request"`
 }
 
 // protocol is the flight as internal/oidc reads it.
