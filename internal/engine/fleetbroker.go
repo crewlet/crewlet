@@ -23,7 +23,6 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
-	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -57,8 +56,7 @@ const fleetBrokerChannel = "fleet.broker"
 // until its deadline plus this by its own clock, and only one naming it as it
 // runs now ([brokerRequest.Member]). A copy inside the window is refused by
 // the guard at the process that took it; after a restart it names the
-// member's earlier boot, so it is not addressed, and a removal's id is kept in
-// the member's file besides. A group read is answered from memory.
+// member's earlier boot, so it is not addressed.
 const fleetBrokerClockAllowance = 2 * objstore.AssumedClockSkew
 
 // brokerWire is the broker-membership channel's envelopes: one per node, both
@@ -356,12 +354,6 @@ type brokerRequest struct {
 // Binding is the request's id and deadline ([signedask.Request]).
 func (r brokerRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
-// Writes is true for everything but the group read: a removal replayed at a
-// member that restarted would remove a voter that rejoined under its name
-// (internal/signedask). An operation this build does not know runs nothing,
-// and is counted a write so a newer one is never taken unkept.
-func (r brokerRequest) Writes() bool { return r.Op != brokerOpGroup }
-
 const (
 	brokerOpGroup  = "group"
 	brokerOpRemove = "remove"
@@ -403,10 +395,6 @@ const (
 	// brokerCodeStale is a request the member did not run because it was
 	// not one to take now: past its deadline, unbound, or already taken.
 	brokerCodeStale = "stale"
-	// brokerCodeUnrecorded is a removal the member did not run because its
-	// own file would not keep the request's id ([signedask.Unrecorded]).
-	// Nothing ran, so the asker asks the next member.
-	brokerCodeUnrecorded = "unrecorded"
 	// brokerCodeNotAddressed is a request naming another member
 	// ([brokerRequest.Member]): nothing taken and nothing ran, so the asker
 	// asks the next member.
@@ -431,8 +419,8 @@ const (
 
 // errUnverifiedRequest is a member's answer that it ran nothing because it
 // could not verify what it was sent ([brokerCodeUnauthenticated]), was not to
-// take it now ([brokerCodeStale]) or could not keep its id
-// ([brokerCodeUnrecorded]): nothing ran, so another member may carry it.
+// take it now ([brokerCodeStale]) or was not its to take
+// ([brokerCodeNotAddressed]): nothing ran, so another member may carry it.
 var errUnverifiedRequest = errors.New("engine: the member ran nothing it was sent")
 
 // errorOf turns a member's refusal back into the sentinel it answered from,
@@ -441,7 +429,7 @@ func (r brokerReply) errorOf() error {
 	switch r.Code {
 	case "":
 		return nil
-	case brokerCodeUnauthenticated, brokerCodeStale, brokerCodeUnrecorded, brokerCodeNotAddressed:
+	case brokerCodeUnauthenticated, brokerCodeStale, brokerCodeNotAddressed:
 		return fmt.Errorf("%w (%s)", errUnverifiedRequest, r.Detail)
 	case brokerCodeNoGroup:
 		return fmt.Errorf("%w (%s)", jetstream.ErrNoMetaGroup, r.Detail)
@@ -500,14 +488,10 @@ func (e *Engine) serveFleetBroker(ctx context.Context) error {
 	if e.brokerWire == nil {
 		return errNoBrokerWire
 	}
-	// THE IDS THIS MEMBER HAS TAKEN, a removal's in its own file too, so a
-	// removal replayed after a restart is refused ([brokerRequest.Writes]).
-	// NOT SERVED where the file cannot say what it took: the error ends the
-	// node's start, and every asker meanwhile asks the other members.
-	taken, err := e.brokerWire.KeptGuard(ctx, store.NewTakenRequests(e.backends.Store), time.Now(), idsHeld(e.metrics))
-	if err != nil {
-		return fmt.Errorf("engine: serve the fleet's broker membership: %w", err)
-	}
+	// THE IDS THIS MEMBER HAS TAKEN, in memory: a removal replayed after a
+	// restart names this member's earlier boot ([brokerRequest.Member]), so
+	// it is not addressed and removes nothing.
+	taken := e.brokerWire.Guard(idsHeld(e.metrics))
 	stop, err := e.backends.Queue.Serve(ctx, fleetBrokerSubject(e.id), queue.ConcurrentAnswers,
 		func(ctx context.Context, raw []byte) ([]byte, error) {
 			return e.brokerWire.SealReply(e.answerBroker(ctx, raw, taken, time.Now()))
@@ -539,7 +523,7 @@ func (e *Engine) stopServingFleetBroker(ctx context.Context) {
 func (e *Engine) answerBroker(ctx context.Context, raw []byte, taken *signedask.Guard,
 	now time.Time) brokerReply {
 
-	admitted := e.brokerWire.AdmitTo(ctx, raw, taken, now, func(req brokerRequest) bool {
+	admitted := e.brokerWire.AdmitTo(raw, taken, now, func(req brokerRequest) bool {
 		return req.Member == e.incarnation
 	})
 	switch admitted.Disposition {
@@ -569,11 +553,6 @@ func (e *Engine) answerBroker(ctx context.Context, raw []byte, taken *signedask.
 			"disposition", string(admitted.Disposition), "op", admitted.Request.Op,
 			"from", admitted.Request.From, "detail", admitted.Why)
 		return brokerReply{Node: e.id, Request: admitted.ID, Code: brokerCodeStale,
-			Detail: fmt.Sprintf("%s: %s", e.id, admitted.Why)}
-	case signedask.Unrecorded:
-		// THIS MEMBER'S FILE would not keep the id, logged at error by the
-		// guard: nothing ran, so the asker asks the next member.
-		return brokerReply{Node: e.id, Request: admitted.ID, Code: brokerCodeUnrecorded,
 			Detail: fmt.Sprintf("%s: %s", e.id, admitted.Why)}
 	}
 	req := admitted.Request

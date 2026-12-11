@@ -18,12 +18,9 @@ type ask struct {
 	ID       string    `json:"id"`
 	Deadline time.Time `json:"deadline"`
 	Do       string    `json:"do"`
-	Write    bool      `json:"write,omitempty"`
 }
 
 func (a ask) Binding() (string, time.Time) { return a.ID, a.Deadline }
-
-func (a ask) Writes() bool { return a.Write }
 
 type answer struct {
 	Request string `json:"request,omitempty"`
@@ -67,16 +64,16 @@ func TestARequestTheFleetSignedIsAdmittedOnce(t *testing.T) {
 	guard := c.Guard(signedasktest.Uncounted)
 	sent := sealed(t, c, removal)
 
-	got := c.Admit(t.Context(), sent, guard, instant)
+	got := c.Admit(sent, guard, instant)
 	if got.Disposition != Admitted || got.Request != removal || got.ID != removal.ID || got.Why != "" {
 		t.Fatalf("a request the fleet signed = %+v, want it admitted as sent", got)
 	}
-	again := c.Admit(t.Context(), sent, guard, instant)
+	again := c.Admit(sent, guard, instant)
 	if again.Disposition != Stale || again.ID != removal.ID || !strings.Contains(again.Why, "replay") {
 		t.Fatalf("the same request again = %+v, want it refused as a replay", again)
 	}
 	// A SCATTER HANDS ONE REQUEST TO EVERY NODE, and each takes it once.
-	if other := c.Admit(t.Context(), sent, c.Guard(signedasktest.Uncounted), instant); other.Disposition != Admitted {
+	if other := c.Admit(sent, c.Guard(signedasktest.Uncounted), instant); other.Disposition != Admitted {
 		t.Fatalf("another node's first sight of the request = %+v, want it admitted", other)
 	}
 }
@@ -103,7 +100,7 @@ func TestARequestTheFleetDidNotSignIsBelievedInNothing(t *testing.T) {
 		"signed under somebody else's key": outsider,
 		"altered after it was signed":      altered,
 	} {
-		got := c.Admit(t.Context(), sent, c.Guard(signedasktest.Uncounted), instant)
+		got := c.Admit(sent, c.Guard(signedasktest.Uncounted), instant)
 		if got.Disposition != Tampered || got.ID != "" || got.Request != (ask{}) || got.Why == "" {
 			t.Errorf("%s = %+v, want it tampered with nothing in it believed", name, got)
 		}
@@ -121,7 +118,7 @@ func TestARequestUnderAKeyThisNodeDoesNotHoldNamesItsIDUntrusted(t *testing.T) {
 	}}
 	ahead := channel(t, "test.channel", rotated)
 	behind := channel(t, "test.channel", fleetRing)
-	got := behind.Admit(t.Context(), sealed(t, ahead, removal), behind.Guard(signedasktest.Uncounted), instant)
+	got := behind.Admit(sealed(t, ahead, removal), behind.Guard(signedasktest.Uncounted), instant)
 	if got.Disposition != KeyUnknown || got.ID != removal.ID || got.Request != removal {
 		t.Fatalf("a request under an unheld key = %+v, want it refused naming its id", got)
 	}
@@ -147,7 +144,7 @@ func TestARequestNobodyIsWaitingForIsStale(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := c.Admit(t.Context(), c.requests.Seal(raw), c.Guard(signedasktest.Uncounted), instant)
+		got := c.Admit(c.requests.Seal(raw), c.Guard(signedasktest.Uncounted), instant)
 		if got.Disposition != Stale || got.ID != req.ID || got.Why == "" {
 			t.Errorf("%s = %+v, want it stale and bound to %q", name, got, req.ID)
 		}
@@ -164,7 +161,7 @@ func TestARequestNobodyIsWaitingForIsStale(t *testing.T) {
 func TestARequestThisBuildCannotReadIsUndecodable(t *testing.T) {
 	t.Parallel()
 	c := channel(t, "test.channel", fleetRing)
-	got := c.Admit(t.Context(), c.requests.Seal([]byte(`{"id":7}`)), c.Guard(signedasktest.Uncounted), instant)
+	got := c.Admit(c.requests.Seal([]byte(`{"id":7}`)), c.Guard(signedasktest.Uncounted), instant)
 	if got.Disposition != Undecodable || got.ID != "" || got.Why == "" {
 		t.Fatalf("an undecodable request = %+v", got)
 	}
@@ -175,8 +172,46 @@ func TestARequestThisBuildCannotReadIsUndecodable(t *testing.T) {
 func TestANodeWithoutAGuardTakesNothing(t *testing.T) {
 	t.Parallel()
 	c := channel(t, "test.channel", fleetRing)
-	if got := c.Admit(t.Context(), sealed(t, c, removal), nil, instant); got.Disposition != Stale {
+	if got := c.Admit(sealed(t, c, removal), nil, instant); got.Disposition != Stale {
 		t.Fatalf("a request admitted with no guard = %+v", got)
+	}
+}
+
+// A REQUEST FOR ANOTHER NODE TAKES NOTHING: a scattered request reaches every
+// node, and only the one it names holds its id, so the others take no memory.
+// And the address is asked only of what the fleet signed, so an unsigned
+// request cannot learn which node a request would reach.
+//
+// Mutations: AdmitTo asks addressed after the take (the guard holds the id,
+// red), or before the signature check (the predicate sees the forgery, red).
+func TestARequestForAnotherNodeTakesNothing(t *testing.T) {
+	t.Parallel()
+	c := channel(t, "test.channel", fleetRing)
+	g := c.Guard(signedasktest.Uncounted)
+	stop := ask{ID: "w-1", Deadline: instant.Add(time.Minute), Do: "stop on node-b"}
+	asked := 0
+	elsewhere := func(ask) bool { asked++; return false }
+	if got := c.AdmitTo(sealed(t, c, stop), g, instant, elsewhere); got.Disposition != NotAddressed {
+		t.Fatalf("a request for another node = %+v, want it not addressed", got)
+	}
+	if g.held != 0 {
+		t.Fatalf("a request for another node left %d ids held", g.held)
+	}
+	if got := c.Admit(sealed(t, c, stop), g, instant); got.Disposition != Admitted {
+		t.Errorf("the same request at the node it names = %+v, want it admitted", got)
+	}
+
+	forged := channel(t, "test.channel", recordseal.OneKey("k1", "material outside the fleet"))
+	asked = 0
+	if got := c.AdmitTo(sealed(t, forged, stop), g, instant, elsewhere); got.Disposition != Tampered || asked != 0 {
+		t.Errorf("a forged request = %+v with the address asked %d times, want it tampered and never asked", got, asked)
+	}
+	// NOR UNDER A KEY THIS NODE DOES NOT HOLD, whose body is decoded untrusted.
+	// Mutation: AdmitTo asks addressed of the untrusted request: asked once, red.
+	unheld := channel(t, "test.channel", recordseal.OneKey("k9", "a key this node does not hold"))
+	asked = 0
+	if got := c.AdmitTo(sealed(t, unheld, stop), g, instant, elsewhere); got.Disposition != KeyUnknown || asked != 0 {
+		t.Errorf("a request under an unheld key = %+v with the address asked %d times, want key_unknown and never asked", got, asked)
 	}
 }
 
@@ -249,7 +284,7 @@ func TestEveryChannelSignsInDomainsOfItsOwn(t *testing.T) {
 		"another channel's request": sealed(t, other, removal),
 		"a state-log record":        record.Seal([]byte(`{"id":"r-1"}`)),
 	} {
-		if got := c.Admit(t.Context(), sent, c.Guard(signedasktest.Uncounted), instant); got.Disposition != Tampered {
+		if got := c.Admit(sent, c.Guard(signedasktest.Uncounted), instant); got.Disposition != Tampered {
 			t.Errorf("%s admitted as a request: %+v", name, got)
 		}
 	}
@@ -320,16 +355,16 @@ func TestARequestIsTakenOnceUntilItsDeadlinePlusItsChannelsAllowance(t *testing.
 	guard := c.Guard(signedasktest.Uncounted)
 	sent := sealed(t, c, removal)
 	last := removal.Deadline.Add(apart - time.Nanosecond)
-	if got := c.Admit(t.Context(), sent, guard, last); got.Disposition != Admitted {
+	if got := c.Admit(sent, guard, last); got.Disposition != Admitted {
 		t.Fatalf("a request arriving a nanosecond inside its deadline plus the channel's %v = %+v, "+
 			"want it admitted", apart, got)
 	}
-	if again := c.Admit(t.Context(), sent, guard, last); again.Disposition != Stale ||
+	if again := c.Admit(sent, guard, last); again.Disposition != Stale ||
 		!strings.Contains(again.Why, "taken already") {
 		t.Fatalf("the same request again at that instant = %+v, want it refused as taken already", again)
 	}
 	fresh := ask{ID: "r-fresh", Deadline: removal.Deadline, Do: removal.Do}
-	late := c.Admit(t.Context(), sealed(t, c, fresh), guard, removal.Deadline.Add(apart))
+	late := c.Admit(sealed(t, c, fresh), guard, removal.Deadline.Add(apart))
 	if late.Disposition != Stale || !strings.Contains(late.Why, "had passed") ||
 		!strings.Contains(late.Why, apart.String()) {
 		t.Fatalf("a fresh request arriving at its deadline plus the channel's %v = %+v, want it "+
@@ -342,19 +377,19 @@ func TestARequestIsTakenOnceUntilItsDeadlinePlusItsChannelsAllowance(t *testing.
 	dropping := c.Guard(signedasktest.Uncounted)
 	long := ask{ID: "r-long", Deadline: instant.Add(2 * time.Hour), Do: removal.Do}
 	longSent := sealed(t, c, long)
-	if got := c.Admit(t.Context(), longSent, dropping, instant); got.Disposition != Admitted {
+	if got := c.Admit(longSent, dropping, instant); got.Disposition != Admitted {
 		t.Fatalf("the long request = %+v, want it admitted", got)
 	}
 	short := ask{ID: "r-short", Deadline: instant.Add(time.Second), Do: removal.Do}
-	if got := c.Admit(t.Context(), sealed(t, c, short), dropping, instant); got.Disposition != Admitted {
+	if got := c.Admit(sealed(t, c, short), dropping, instant); got.Disposition != Admitted {
 		t.Fatalf("the short request = %+v, want it admitted", got)
 	}
 	between := long.Deadline.Add(apart / 2)
 	dropper := ask{ID: "r-dropper", Deadline: between.Add(time.Minute), Do: removal.Do}
-	if got := c.Admit(t.Context(), sealed(t, c, dropper), dropping, between); got.Disposition != Admitted {
+	if got := c.Admit(sealed(t, c, dropper), dropping, between); got.Disposition != Admitted {
 		t.Fatalf("the request that drops a bucket = %+v, want it admitted", got)
 	}
-	if replay := c.Admit(t.Context(), longSent, dropping, between); replay.Disposition != Stale ||
+	if replay := c.Admit(longSent, dropping, between); replay.Disposition != Stale ||
 		!strings.Contains(replay.Why, "taken already") {
 		t.Fatalf("a replay of the long request after a bucket was dropped past its deadline, "+
 			"inside its allowance = %+v, want it refused as taken already", replay)

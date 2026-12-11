@@ -740,8 +740,7 @@ func TestAStopOfARowNamingNoProcessIsAnError(t *testing.T) {
 // to the process that took it is refused by its guard. A turn's id is its
 // client's key's, so the turn retried on the restarted node is the one a
 // captured stop names, but the stop names the boot that ran it, which the
-// restarted node is not: it is answered `restarted` and taken by nobody, with
-// no file to keep its id in.
+// restarted node is not: it is answered `restarted` and taken by nobody.
 //
 // Mutations, each red: addressedTo ignores the boot (the replay stops the
 // retried turn); the stop guard forgets every id (the copy stops the turn

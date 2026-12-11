@@ -28,7 +28,7 @@ const twoClocks = 2 * objstore.AssumedClockSkew
 func serveAhead(t *testing.T, f *fleet, node *fakeNode, git LocalGit, ahead time.Duration) {
 	t.Helper()
 	f.nodes[node.name] = node
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
+	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
 		Held:        signedasktest.Uncounted,
 		Incarnation: bootOf(node.name), Local: node, Git: git, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		Now: func() time.Time { return time.Now().Add(ahead) },
@@ -383,7 +383,7 @@ func TestARequestIsAdmittedUntilItsDeadlinePlusTheEstatesAllowance(t *testing.T)
 func serveAt(t *testing.T, f *fleet, node *fakeNode, at time.Time) {
 	t.Helper()
 	f.nodes[node.name] = node
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
+	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: bootOf(node.name), Local: node, Seams: node.seams(),
 		Envelopes: fleetEnvelopes, Now: func() time.Time { return at },
 	})

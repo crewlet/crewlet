@@ -558,7 +558,7 @@ func TestAnMCPTestCrossesWithItsAskersWait(t *testing.T) {
 		}
 		heard := make(chan mcpCheckAsk, 2)
 		stop, err := peer.Serve(t.Context(), topics.MCPCheck, 1, func(ctx context.Context, raw []byte) ([]byte, error) {
-			heard <- checks.wire.Admit(ctx, raw, checks.wire.Guard(signedasktest.Uncounted), time.Now()).Request
+			heard <- checks.wire.Admit(raw, checks.wire.Guard(signedasktest.Uncounted), time.Now()).Request
 			return nil, errors.New("this peer only listens")
 		})
 		if err != nil {

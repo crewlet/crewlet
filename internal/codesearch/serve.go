@@ -117,7 +117,7 @@ func (s *Server) Answer(ctx context.Context, sealed []byte) ([]byte, error) {
 	// wait for a slot (queue.Arrived), on the runtime clock its reads are
 	// counted on; the node's own clock admits it.
 	arrived := queue.Arrived(ctx)
-	adm := s.wire.AdmitTo(ctx, sealed, s.taken, s.now(), func(req Request) bool {
+	adm := s.wire.AdmitTo(sealed, s.taken, s.now(), func(req Request) bool {
 		return len(req.Assign[s.node]) > 0
 	})
 	switch adm.Disposition {

@@ -343,9 +343,9 @@ func TestANodeANoteIsNotForKeepsNoID(t *testing.T) {
 }
 
 // A NOTE REPLAYED AT A NODE THAT RESTARTED OFFERS NOTHING, which is why a
-// note's id is kept in memory only (steer.Request.Writes): the restarted desk
-// holds no turn of the process before it, and every turn it runs is under a
-// run id minted for it, so the replay is no turn's note.
+// note's id need outlive no process (steer.Request.Binding): the restarted
+// desk holds no turn of the process before it, and every turn it runs is under
+// a run id minted for it, so the replay is no turn's note.
 //
 // Mutation: newRunID answers one fixed id, so the restarted node's turn is the
 // one the note named: the replay lands in its box, red.

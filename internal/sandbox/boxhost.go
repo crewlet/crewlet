@@ -340,12 +340,13 @@ type BoxReadRequest struct {
 }
 
 // Binding is the id and the deadline the request was minted under: the replay
-// binding, never the length of the read ([BoxReadRequest.BudgetMS]).
+// binding, never the length of the read ([BoxReadRequest.BudgetMS]). A read
+// names its host's node, not its boot, so a copy replayed at a host that
+// restarted inside the window reads and pauses the box again. That is
+// accepted: the host reads back only what the run's row still licenses it to,
+// and pauses the box as the collection does, so the copy shows the fleet
+// nothing it could not read now and does nothing the collection would not.
 func (r BoxReadRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
-
-// Writes is false: the host reads back what the run's row still licenses it
-// to, and pauses the box as the collection does (internal/signedask).
-func (r BoxReadRequest) Writes() bool { return false }
 
 // AnswerBudget is how long the host may read for a request that reached it
 // waited ago, both on the host's clock: what is left of its share of the
