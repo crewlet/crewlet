@@ -305,7 +305,7 @@ func (c *Client) token(slot string, key Key, method, path string, query url.Valu
 		return t.token, nil
 	}
 	iat := now.Add(-tokenBackdate)
-	tok, err := es256.Sign(key.Key, key.ID, map[string]any{"iss": c.issuer, "iat": iat.Unix(),
+	tok, err := es256.Sign(key.Key, key.ID, "JWT", map[string]any{"iss": c.issuer, "iat": iat.Unix(),
 		"exp": iat.Add(tokenLife).Unix(), "aud": "appstoreconnect-v1", "scope": []string{scope}})
 	if err != nil {
 		return "", fmt.Errorf("appstoreconnect: sign the %s key's token: %w", slot, err)

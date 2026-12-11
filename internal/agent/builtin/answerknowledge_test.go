@@ -134,11 +134,15 @@ type answerBudget struct {
 	refusal  builtin.BudgetRefusal
 	refusing bool
 	err      error
+	// held is the company's hold's reason, empty while none is set.
+	held string
 }
 
 func (b *answerBudget) Refusing(context.Context) (builtin.BudgetRefusal, bool, error) {
 	return b.refusal, b.refusing, b.err
 }
+
+func (b *answerBudget) Held() (string, bool, error) { return b.held, b.held != "", nil }
 
 // answerRig is one operator surface serving answer_knowledge.
 type answerRig struct {
@@ -988,5 +992,27 @@ func TestAFailedAnswerIsToldInWordsNotTheError(t *testing.T) {
 				t.Errorf("%s: told the person %q, which carries %q", name, res.Output, theirs)
 			}
 		}
+	}
+}
+
+// A HELD COMPANY'S ANSWER IS REFUSED BEFORE THE CALL (ADR-0205), naming the
+// hold's reason, and a person reads that the company is on hold: no model is
+// asked and nothing is spent.
+//
+// Mutation: drop the hold from the gate and the model is asked.
+func TestAHeldCompanyRefusesTheAnswerBeforeItIsWritten(t *testing.T) {
+	t.Parallel()
+	rig := newAnswerRig()
+	rig.budget.held = "billing"
+	res, _, _ := ask(t, rig.tool(t), "How do we deploy?")
+	if !res.Failed || tools.RefusalOf(res) != tools.RefusalCompanyHeld ||
+		!strings.Contains(res.Output, "(billing)") || !strings.Contains(res.Output, "nothing was spent") {
+		t.Fatalf("answered %+v, want a conflict naming the hold's reason", res)
+	}
+	if res.PersonRefusal != caveat.CompanyHeld() {
+		t.Errorf("a person is told %+v, want that the company is on hold", res.PersonRefusal)
+	}
+	if rig.model.calls != 0 {
+		t.Errorf("the model was asked %d times on a held company", rig.model.calls)
 	}
 }

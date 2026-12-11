@@ -55,7 +55,7 @@ type hermesEvents struct {
 	transcript transcriptLines
 	// seq numbers the run's tool calls, and calls each started call's number.
 	seq   int
-	calls map[string]int
+	calls peakMap[string, int]
 	// words is the model's text since its last call or answer, said as one
 	// entry when the next call starts or the run ends.
 	words strings.Builder
@@ -144,15 +144,12 @@ func (d *hermesEvents) Line(line []byte) {
 	case "tool_use":
 		d.sayWords()
 		d.seq++
-		if d.calls == nil {
-			d.calls = map[string]int{}
-		}
-		d.calls[ev.CallID] = d.seq
+		d.calls.put(ev.CallID, d.seq)
 		for _, l := range activityline.Call(d.seq, ev.Name, compactInput(ev.Input)) {
 			d.transcript.add(l)
 		}
 	case "tool_result":
-		seq, known := d.calls[ev.CallID]
+		seq, known := d.calls.take(ev.CallID)
 		if !known {
 			d.seq++
 			seq = d.seq
@@ -160,7 +157,6 @@ func (d *hermesEvents) Line(line []byte) {
 				d.transcript.add(l)
 			}
 		}
-		delete(d.calls, ev.CallID)
 		if ev.IsError {
 			d.transcript.add(activityline.Failed(seq, firstNonBlank(ev.Output, "failed"), activityline.Took{}))
 			return

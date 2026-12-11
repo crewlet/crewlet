@@ -193,6 +193,8 @@ type Fleet struct {
 	insightRecords entryRecords[coord.InsightRecord, coord.InsightRecord]
 	// platformMail is the queued platform mail, by idempotency key.
 	platformMail entryRecords[coord.PlatformMail, coord.PlatformMail]
+	// companyExports are the company's exports, by sequence number.
+	companyExports entryRecords[coord.CompanyExport, coord.CompanyExport]
 	// accepted are the definitions MCP tools' levels were decided on, by
 	// their whole key.
 	accepted entryRecords[coord.MCPAcceptedTool, coord.MCPAcceptedUpdate]
@@ -206,6 +208,8 @@ type Fleet struct {
 
 	// operatorLimits is the company's operator limits, nil until written.
 	operatorLimits *coord.OperatorLimits
+	// limitWatchers are the open watches of the limits record.
+	limitWatchers map[*watcher[coord.OperatorLimitsUpdate]]struct{}
 
 	// usageTotals is the usage totals series by entry, each absent until
 	// minted.
@@ -319,6 +323,7 @@ func NewFleet() *Fleet {
 		taken:             map[string]time.Time{},
 		insightRecords:    newInsightRecords(),
 		platformMail:      newPlatformMail(),
+		companyExports:    newCompanyExports(),
 		oauth:             newGrantFamilies(),
 		googleIdentities:  newGoogleIdentityRecords(),
 		accepted:          newAcceptedRecords(),

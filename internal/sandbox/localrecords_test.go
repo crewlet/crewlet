@@ -230,7 +230,7 @@ func TestAWaiterStopsAfterAPollMeetsABoxWithAPipeForARecord(t *testing.T) {
 	rig.seedRunning("t-pipe", box.ID())
 
 	waiter, err := NewWaiter(WaiterOptions{
-		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Interval: 5 * time.Millisecond,
 	})
 	if err != nil {

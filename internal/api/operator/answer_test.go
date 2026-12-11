@@ -90,6 +90,8 @@ func (b *companyWindows) Refusing(context.Context) (builtin.BudgetRefusal, bool,
 	return builtin.BudgetRefusal{Period: "day", Window: "2026-09-25", Used: 10, Limit: 10}, b.spent, nil
 }
 
+func (b *companyWindows) Held() (string, bool, error) { return "", false, nil }
+
 // answerSurface is an operator surface serving answer_knowledge, in
 // [company].
 func answerSurface(t *testing.T, model *countedModel, budget *companyWindows) *operator.Server {

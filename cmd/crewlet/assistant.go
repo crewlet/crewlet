@@ -77,6 +77,7 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 		Acts:         acts,
 		Models:       engine.AssistantModels(e),
 		Budget:       engine.AssistantBudget(e),
+		Hold:         engine.AssistantHold(e),
 		Catalogue:    tools,
 		Transcripts:  e.AssistantReader(),
 		Records:      engine.AssistantRecords(e),
