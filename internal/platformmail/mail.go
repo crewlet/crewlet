@@ -308,16 +308,26 @@ type wire struct {
 // Body is the request body the hook takes for m: the exact bytes signed and
 // sent, never re-encoded after signing.
 func (m Mail) Body() ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(wire{Version: Version, IdempotencyKey: m.IdempotencyKey, Template: m.Template,
-		To: m.To, Fields: m.Fields}); err != nil {
-		return nil, fmt.Errorf("platformmail: encode the mail: %w", err)
+	body, err := compact(wire{Version: Version, IdempotencyKey: m.IdempotencyKey, Template: m.Template,
+		To: m.To, Fields: m.Fields})
+	if err != nil {
+		return nil, err
 	}
-	body := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	if len(body) > MaxBodyBytes {
 		return nil, fmt.Errorf("%w: the body is %d bytes, over %d", ErrRefused, len(body), MaxBodyBytes)
 	}
 	return body, nil
+}
+
+// compact is v's JSON with nothing escaped that JSON does not require: an
+// ampersand escaped as markup is six bytes, which would put the widest mail a
+// template allows past the hook's body and the queue's record.
+func compact(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, fmt.Errorf("platformmail: encode the mail: %w", err)
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
