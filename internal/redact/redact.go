@@ -691,7 +691,7 @@ func findIn[T textual](r rule, text T, from int) (int, int, bool) {
 	return findReadIn(r, text, from, nil)
 }
 
-// findReadIn is [findIn], the password's key read off c where c holds it,
+// findReadIn is [findIn], the keyed rule's key read off c where c holds it,
 // nil or text's own ([keyStarts]).
 func findReadIn[T textual](r rule, text T, from int, c *lineStarts) (int, int, bool) {
 	for {
@@ -713,7 +713,7 @@ func findReadIn[T textual](r rule, text T, from int, c *lineStarts) (int, int, b
 	}
 }
 
-// matchIn is the pattern's first match at or after from, the password's key
+// matchIn is the pattern's first match at or after from, the keyed rule's key
 // read off c where c holds it ([keyStarts]).
 func matchIn[T textual](r rule, text T, from int, c *lineStarts) (int, int, bool) {
 	if r.keyed != nil {
@@ -2722,20 +2722,20 @@ func lineStartAbove[T textual](s T, i int) int {
 // look back could cost the bound a key, the text's length times it in all.
 type lineStarts struct {
 	from, to, nl int
-	// keys is the password's key read at its line starts ([keyStarts]).
+	// keys is the keyed rule's key read at its line starts ([keyStarts]).
 	keys keyStarts
 }
 
-// keyStarts is the password's key as read at the last two line starts of one
+// keyStarts is the keyed rule's key as read at the last two line starts of one
 // text that a read asked about ([keyAtLine]): the line text[p:e], where its
 // key begins (-1 for none) and where the key's match there ends. Its zero
 // value has read none.
 //
-// TWO, AND ONCE A KEY: deciding the key at p_k, the read below it asks the
-// next line, p_k+1, and its value's stop at that line's break the one after,
-// p_k+2 ([keyAfterBreak]); the next decision's search finds p_k+1 and asks
-// p_k+2 again. So each key at a line start is asked three times, never by two
-// asks in a row; one entry would hold the wrong line at every other ask.
+// TWO, NOT ONE: deciding the key at line start p_j asks p_j (its search),
+// p_j+1 (the read of the line below it) and p_j+2 (its value's stop at that
+// line's break, [keyAfterBreak]). So each line is asked on the decisions of
+// keys k-2, k-1 and k, another line start read between each ask, and one
+// entry would hold the wrong line at every other ask.
 type keyStarts struct {
 	at   [2]keyStart
 	last int
@@ -2753,14 +2753,14 @@ type keyAsker int
 const (
 	keyFound     keyAsker = iota // the rule's search for its next match ([findIn])
 	keyBelow                     // the read of a line below a key ([valueRead.lines])
-	keyPastBreak                 // a value's stop at an escaped break ([keyAfterBreak])
+	keyPastBreak                 // a value's stop at a break ([keyAfterBreak])
 )
 
 // keyAsked, where an in-package test sets it, is told each ask of a key at a
 // line start, by whom, and whether it was read afresh.
 var keyAsked func(by keyAsker, fresh bool)
 
-// keyAtLine is where the password's key in text[p:e] begins, relative to p, or
+// keyAtLine is where the keyed rule's key in text[p:e] begins, relative to p, or
 // -1: [keyedIndex] of it, read off c where c holds that line, and kept there
 // where it reads it; nil c reads afresh. Every answer is the line's own bytes'
 // alone, so a line held is the line asked whoever asks it.
@@ -2787,10 +2787,10 @@ func keyAtLine[T textual](c *lineStarts, text T, p, e int, by keyAsker) int {
 	return i
 }
 
-// keyAt is the password's match that begins at i in text, where c holds the
+// keyAt is the keyed rule's match that begins at i in text, where c holds the
 // line starting there with its key at its start: where the match ends, and
 // whether it could tell. The line's reading holds the whole text's up to the
-// line's end, and past it only the trail of escaped and real breaks and
+// line's end, and past it only the trail of breaks and
 // spaces runs on, where the line ends at a break; else it cannot tell.
 func keyAt[T textual](c *lineStarts, text T, i int) (int, bool) {
 	if c == nil {
@@ -3543,7 +3543,7 @@ func keyedNext[T textual](k *keyed, text T, from int) (start, end int, found boo
 	return keyedNextIn(k, text, from, nil)
 }
 
-// keyedNextIn is [keyedNext], the password's key at a line start read off c
+// keyedNextIn is [keyedNext], the keyed rule's key at a line start read off c
 // where c holds it ([keyAt]), its refusal read on text whole.
 func keyedNextIn[T textual](k *keyed, text T, from int, c *lineStarts) (start, end int, found bool) {
 	held := c != nil && k == passwordRule()

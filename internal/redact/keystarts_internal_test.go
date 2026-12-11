@@ -5,12 +5,13 @@ import (
 	"io"
 	"math/rand/v2"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
-// keyStartTexts are texts of a password's keys at line starts, written in
+// keyStartTexts are texts of a keyed rule's keys at line starts, written in
 // every way the key's match reads differently cut at its line's end: each
-// separator and its two-byte forms, quotes, spaces and escaped breaks after
+// separator and its two-byte forms, quotes, spaces and breaks after
 // it, a line that runs past [MaxReach] with its separator or a key at the
 // bound, and the pieces at random.
 func keyStartTexts(r *rand.Rand) map[string]string {
@@ -60,14 +61,23 @@ func keyLineStarts(text string) []int {
 // at random, answers what [keyedIndex] of the line does; and the rule's search
 // for its next match, from each line start and a byte before it, with the
 // record those asks left, finds what [keyedNext] does, of a string and of
-// bytes. And a decision loop over each text decides with one record what it
-// decides with none.
+// bytes, both where it derives the match from the line held and where it reads
+// it again (each counted, both reached). And a decision loop over each text
+// decides with one record what it decides with none.
 //
-// Mutation: hold a line by its start alone, take a match cut at the bound
-// for the text's, or end a match cut at a break at the break, and an answer
-// differs.
+// Mutation: hold a line by its start alone, derive a match without asking
+// whether the line held shows its end, take a match cut at the bound for the
+// text's, or end a match cut at a break at the break, and an answer differs.
 func TestAKeyReadAtALineStartIsTheOneAFreshReadFinds(t *testing.T) {
 	t.Parallel()
+	var derived, reread atomic.Int64
+	t.Cleanup(func() {
+		t.Logf("the search derived %d held keys' matches and read %d again", derived.Load(), reread.Load())
+		if derived.Load() == 0 || reread.Load() == 0 {
+			t.Errorf("the search derived %d held matches and read %d again, want both sides reached",
+				derived.Load(), reread.Load())
+		}
+	})
 	for name, s := range keyStartTexts(rand.New(rand.NewPCG(2511, 11))) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -102,6 +112,12 @@ func TestAKeyReadAtALineStartIsTheOneAFreshReadFinds(t *testing.T) {
 							q.p, q.e, got, want)
 					}
 					for _, from := range []int{q.p, max(0, q.p-1)} {
+						switch keyHeldSide(&str, s, from) {
+						case "derived":
+							derived.Add(1)
+						case "read again":
+							reread.Add(1)
+						}
 						ws, we, wf := keyedNext(k, s, from)
 						if gs, ge, gf := keyedNextIn(k, s, from, &str); gs != ws || ge != we || gf != wf {
 							t.Fatalf("asked %s: from %d the string's record found %d-%d %v, afresh %d-%d %v", order,
@@ -117,6 +133,20 @@ func TestAKeyReadAtALineStartIsTheOneAFreshReadFinds(t *testing.T) {
 			decidesAsAfresh(t, s)
 		})
 	}
+}
+
+// keyHeldSide is which side of [keyAt]'s check the search takes from i, where
+// c holds a key beginning there: "derived" off the line held, or "read again".
+func keyHeldSide(c *lineStarts, text string, i int) string {
+	if _, ok := keyAt(c, text, i); ok {
+		return "derived"
+	}
+	for _, h := range c.keys.at {
+		if h.set && h.p == i && h.i == 0 {
+			return "read again"
+		}
+	}
+	return ""
 }
 
 // decidesAsAfresh has a decision loop over text, as [rule.nextAlso]'s, decide
@@ -150,7 +180,8 @@ func decidesAsAfresh(t *testing.T, text string) {
 // [Secrets] and a [Stream] read each key afresh once, against three times
 // with no record. COUNTED, NOT TIMED. Not parallel: it sets keyAsked.
 //
-// Mutation: never answer from the record, and the fresh reads triple.
+// Mutation: never answer from the record, and the fresh reads triple; hold
+// one line, not two, and each key is read twice.
 func TestAKeyAtALineStartIsReadOnce(t *testing.T) {
 	const keys = 1 << 10 / 6
 	text := strings.Repeat(`pwd=\n`, keys)
