@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -223,4 +224,97 @@ func TestAParkedStreamKeepsNoMoreClaimsThanTheirTerm(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A CLAIMS INDEX TAKES ITS TWO SPARE CHUNKS A QUEUE, and its term counts no
+// more: every queue of every source holding one entry in each of two chunks,
+// the first let go of but for its last, takes within its term
+// ([claimsIndexBytes]) at a cap of what they hold, and within less than one
+// chunk a queue of it, so neither end's chunk is counted short or twice.
+//
+// Mutation: count one spare chunk a queue, or three.
+func TestAClaimsIndexTakesItsTwoSpareChunksAQueue(t *testing.T) {
+	k := &keyStage{}
+	held, chunks := 0, 0
+	for range claimSources() {
+		src := &claimSource{keys: k}
+		k.sources = append(k.sources, src)
+		l := &src.list
+		for _, q := range [][2]int{
+			twoEnds(&l.tokens), twoEnds(&l.words), twoEnds(&l.tokenReach), twoEnds(&l.wordReach), twoEnds(&l.near),
+			twoEnds(&l.far), twoEnds(&l.also), twoEnds(&l.alsoFar), twoEnds(&l.whole), twoEnds(&src.runs),
+		} {
+			held, chunks = held+q[0], chunks+q[1]
+		}
+	}
+	got, term := indexBytes(k), claimsIndexBytes(held)
+	if spare := chunks / 2; got > term || term-got >= spare {
+		t.Errorf("%d sources' queues, each two chunks with an entry in each, take %d bytes, their term %d: more than one chunk a queue, %d, apart, or past it",
+			len(k.sources), got, term, spare)
+	}
+}
+
+// twoEnds fills q to an entry in each of two chunks, the first's last, and
+// answers what the two entries take and what the chunks do.
+func twoEnds[T, H any](q *chunkedQueue[T, H]) [2]int {
+	var v T
+	for range claimsChunk + 1 {
+		q.add(v)
+	}
+	q.dropTo(claimsChunk - 1)
+	return [2]int{2 * sizeOf[T](), len(q.chunks) * sizeOf[queueChunk[T, H]]()}
+}
+
+// A STREAM'S HEAP STAYS WITHIN ITS BOUND THROUGH CLOSE, its claims most of
+// it: a password's seamed key every six bytes among armoured keys' heads, the
+// densest claims a text makes, which have the keys' stage wait on them, leave
+// no more heap past what was live before the stream than [StreamHeldBytes] at
+// any write, any MiB of claims and after Close, read as a forced collection
+// leaves it. 4 MiB, past which the claims no longer grow. Not parallel: the
+// heap is the process's.
+//
+// Mutation: count the claims without what a word holds beside it
+// ([claimList.bytes]).
+func TestAStreamsHeapStaysWithinItsBoundThroughClose(t *testing.T) {
+	text := amongKeyHeads(4<<20, func(int) string { return ":pwd=\n" })
+	before := heapLeft()
+	s := NewStream(io.Discard)
+	var keys *keyStage
+	peak, most, sampled := 0, 0, 0
+	sample := func() { peak = max(peak, heapLeft()-before) }
+	s.observe = &keyObserver{
+		changed: func(c *claimSource, _ int) { keys = c.keys },
+		read: func(*claims[int32], int) {
+			if keys == nil {
+				return
+			}
+			if most = max(most, indexBytes(keys)); most >= sampled+1<<20 {
+				sampled = most
+				sample()
+			}
+		},
+	}
+	for at := 0; at < len(text); at += 64 << 10 {
+		if _, err := s.Write([]byte(text[at:min(len(text), at+64<<10)])); err != nil {
+			t.Fatal(err)
+		}
+		sample()
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sample()
+	if peak > StreamHeldBytes() || 2*most < peak {
+		t.Errorf("the stream left %d KiB of heap at most, its claims %d KiB of it; its bound is %d KiB", peak>>10, most>>10, StreamHeldBytes()>>10)
+	}
+	t.Logf("the stream left %d KiB of heap at most, its claims %d KiB of it; its bound is %d KiB", peak>>10, most>>10, StreamHeldBytes()>>10)
+}
+
+// heapLeft is the heap a forced collection leaves.
+func heapLeft() int {
+	runtime.GC()
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return int(m.HeapAlloc)
 }
