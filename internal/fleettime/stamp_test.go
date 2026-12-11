@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"gopkg.in/yaml.v3"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // node is one node of a two-node fleet: its clock runs skew from the fleet's,
