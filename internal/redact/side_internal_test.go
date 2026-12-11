@@ -98,9 +98,9 @@ func TestNoWordsKeysOverlap(t *testing.T) {
 	aws := 0
 	for i, r := range table {
 		switch {
-		case r.read != nil && i != len(table)-1:
+		case r.read && i != len(table)-1:
 			t.Errorf("rule %d, %s, reads its values but claims none by the reads stage", i, r.pattern)
-		case r.read != nil:
+		case r.read:
 			spellings = append(spellings, r.keyed.words...)
 		case r.value != nil:
 			if aws >= len(awsSecretKeys) || r.pattern.String() != awsSecret(awsSecretKeys[aws].key, awsSecretKeys[aws].what).pattern.String() {
