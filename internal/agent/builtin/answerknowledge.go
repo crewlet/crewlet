@@ -160,6 +160,11 @@ type AnswerBudget interface {
 	// turning that call away (the window's refusal stamp). Never ask it only
 	// to look.
 	Refusing(ctx context.Context) (BudgetRefusal, bool, error)
+
+	// Held reports whether whatever runs the engine holds the company
+	// (ADR-0205), naming its reason: a held company spends on no answer.
+	// THREE-VALUED: a hold not read yet is an error.
+	Held() (reason string, held bool, err error)
 }
 
 // TaskReader reads one work item whole, for the description an answer is
@@ -349,8 +354,18 @@ func (t *answerKnowledge) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		}
 	}
 
-	// THE GATE BEFORE ANY SPEND, failing closed: a counter nobody can read
-	// lets no call through.
+	// THE GATE BEFORE ANY SPEND, failing closed: a counter or a hold nobody
+	// can read lets no call through, and a held company starts no answer.
+	reason, held, err := t.deps.Budget.Held()
+	if err != nil {
+		return nodeFailure(ctx, AnswerKnowledgeTool, err, "Could not read whether the company "+
+			"is on hold", "No answer was written and nothing was spent."), nil
+	}
+	if held {
+		return toPerson(refused(tools.RefusalConflict, fmt.Sprintf("Whatever runs this company "+
+			"holds it (%s), so no answer was written and nothing was spent.", reason)),
+			caveat.CompanyHeld()), nil
+	}
 	refusal, refusing, err := t.deps.Budget.Refusing(ctx)
 	if err != nil {
 		// A CONDITION IS WRITTEN HERE, with the seat, since [nodeFailure]

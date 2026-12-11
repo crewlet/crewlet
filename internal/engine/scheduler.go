@@ -115,7 +115,8 @@ func (e *Engine) armSchedulerLocked(ctx context.Context, c *Company) {
 		// A paused seat's fire, or a held company's, is recorded skipped,
 		// not sent into its held inbox; every node watches both, since the
 		// duty moves.
-		Paused: e.seatPausedOrHeld,
+		Paused: e.seatPaused,
+		Held:   e.scheduleHeld,
 		// Read per tick, as the org is: the loop outlives the apply that
 		// armed it, and a captured zone would go stale.
 		Zone:       e.Zone,
@@ -244,7 +245,8 @@ func (e *Engine) RunScheduleNow(ctx context.Context, ask schedule.ManualAsk) ([]
 	manual, err := schedule.NewManual(schedule.ManualOptions{
 		Publisher: e.wakes(),
 		Ledger:    claimer,
-		Paused:    e.seatPausedOrHeld,
+		Paused:    e.seatPaused,
+		Held:      e.scheduleHeld,
 		Mailboxes: e.mailboxConfirmer(),
 	})
 	if err != nil {

@@ -166,8 +166,8 @@ type Conditions struct {
 	Held bool
 
 	// PauseUnknown is whether this node has not yet read the fleet's
-	// pauses, or the company's hold, at all — the first answer of its watch has not arrived — so
-	// it cannot say whether the seat is paused.
+	// pauses, or the company's hold, at all: the first answer of its watch
+	// has not arrived, so it cannot say whether the seat may work.
 	//
 	// NOT FOLDED INTO Paused, in either direction. Read as "not paused" it
 	// would run a turn on a seat somebody stopped, in the seconds after a

@@ -36,8 +36,10 @@ var companyHoldSpec = parkSpec{
 }
 
 // errHoldUnread reports a question asked before the hold's first complete
-// answer.
-var errHoldUnread = errors.New("engine: this node has not yet read whether the company is on hold")
+// answer: the coordination store not heard yet, a condition a wait clears, as
+// a person is told an unreachable store is (503 with its hint).
+var errHoldUnread = fmt.Errorf("%w: this node has not yet read whether the company is on hold",
+	coord.ErrUnavailable)
 
 // companyHold is this node's watched copy of the company's hold, and the seat
 // inboxes it holds because of it.
@@ -47,6 +49,8 @@ type companyHold struct {
 	// answer, nil while the company is not held.
 	known bool
 	hold  *coord.OperatorHold
+	// lifted is closed when the hold is lifted, nil while none is set.
+	lifted chan struct{}
 
 	// parks is every seat inbox this client holds under the hold, by the
 	// seat's id; no alarm ends one, the lift does.
@@ -64,19 +68,29 @@ func (e *Engine) companyHeld() (*coord.OperatorHold, bool) {
 	return e.hold.hold, e.hold.known
 }
 
-// seatPausedOrHeld is the scheduler's question: a fire on a seat a person
-// paused, or of a company on hold, is recorded skipped rather than sent. An
-// error is a node that has read neither.
-func (e *Engine) seatPausedOrHeld(seat uuid.UUID) (bool, error) {
+// scheduleHeld is the scheduler's question ([schedule.Options.Held]): a held
+// company's fire is recorded skipped_held. An error is a node that has not
+// read the hold yet.
+func (e *Engine) scheduleHeld() (bool, error) {
 	hold, known := e.companyHeld()
-	if hold != nil {
-		return true, nil
-	}
-	paused, err := e.seatPaused(seat)
-	if err == nil && !paused && !known {
+	if !known {
 		return false, errHoldUnread
 	}
-	return paused, err
+	return hold != nil, nil
+}
+
+// liftedAlready is the answer [Engine.holdLifted] gives a company not held.
+var liftedAlready = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
+
+// holdLifted is closed once the company is not held: at once where it is not
+// held now, or this node has not read the hold.
+func (e *Engine) holdLifted() <-chan struct{} {
+	e.hold.mu.Lock()
+	defer e.hold.mu.Unlock()
+	if e.hold.lifted == nil {
+		return liftedAlready
+	}
+	return e.hold.lifted
 }
 
 // holdReason is what a refusal on the hold says.
@@ -135,6 +149,13 @@ func (e *Engine) adoptCompanyHold(ctx context.Context, hold *coord.OperatorHold)
 	e.hold.mu.Lock()
 	was, first := e.hold.hold, !e.hold.known
 	e.hold.hold, e.hold.known = hold, true
+	switch {
+	case hold != nil && e.hold.lifted == nil:
+		e.hold.lifted = make(chan struct{})
+	case hold == nil && e.hold.lifted != nil:
+		close(e.hold.lifted)
+		e.hold.lifted = nil
+	}
 	e.hold.mu.Unlock()
 	if first {
 		// The resumes an unread copy refused wait on the pauses' wait.
@@ -208,14 +229,13 @@ func (e *Engine) startCompanyHold(ctx context.Context) <-chan struct{} {
 	return primed
 }
 
-// awaitCompanyHold waits, within the pauses' budget, for the hold's first
-// complete answer: past it the watch keeps trying and the screening defers.
-func (e *Engine) awaitCompanyHold(ctx context.Context, primed <-chan struct{}) {
-	wait := time.NewTimer(seatPausePrimeBudget)
-	defer wait.Stop()
+// awaitCompanyHold waits, until budget closes ([primeBudget]), for the hold's
+// first complete answer: past it the watch keeps trying and the screening
+// defers.
+func (e *Engine) awaitCompanyHold(ctx context.Context, primed, budget <-chan struct{}) {
 	select {
 	case <-primed:
-	case <-wait.C:
+	case <-budget:
 		log.WarnContext(ctx, "company_hold_unread", "budget_seconds", seatPausePrimeBudget.Seconds(),
 			"detail", "whether the company is on hold could not be read in time; this node's "+
 				"deliveries are deferred until it can, and the watch keeps trying")
@@ -248,11 +268,15 @@ func (e *Engine) watchHoldOnce(ctx context.Context, primed func()) bool {
 	current := false
 	var held *coord.OperatorHold
 	for u := range updates {
-		if u.Limits != nil {
-			held = u.Limits.Hold
-		}
-		if u.Current {
+		switch {
+		case u.Current:
 			current = true
+		case u.Limits != nil:
+			held = u.Limits.Hold
+		case current:
+			// THE RECORD REMOVED after the marker holds nothing, as a
+			// re-watch that finds no record reads it.
+			held = nil
 		}
 		if current {
 			e.adoptCompanyHold(ctx, held)

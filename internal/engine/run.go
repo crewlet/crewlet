@@ -2393,9 +2393,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// ([Engine.Start] runs it), so the first mail this node is handed meets a
 	// node that knows. Bounded: past its budget the watch keeps trying and the
 	// screening defers until it answers.
+	// And whether the company is on hold, within the same one wait.
+	budget, endBudget := primeBudget()
 	holdRead := e.startCompanyHold(ctx)
-	e.startSeatPauses(ctx)
-	e.awaitCompanyHold(ctx, holdRead)
+	e.startSeatPauses(ctx, budget)
+	e.awaitCompanyHold(ctx, holdRead, budget)
+	endBudget()
 	// Where this node can start a box, probed now and kept: what its status
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)

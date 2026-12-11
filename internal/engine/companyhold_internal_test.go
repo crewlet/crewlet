@@ -10,7 +10,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/turn"
-	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
@@ -26,7 +25,9 @@ func holdingEngine(t *testing.T, fleet *coordmem.Fleet) (*Engine, *memory.Queue)
 	t.Helper()
 	e, q := engineOn(t)
 	e.backends.Fleet = fleet
-	e.awaitCompanyHold(t.Context(), e.startCompanyHold(t.Context()))
+	budget, endBudget := primeBudget()
+	defer endBudget()
+	e.awaitCompanyHold(t.Context(), e.startCompanyHold(t.Context()), budget)
 	t.Cleanup(e.stopCompanyHold)
 	// No person paused anything: this engine runs no pause watch.
 	e.pauses.mu.Lock()
@@ -128,8 +129,8 @@ func TestAHeldCompanyAdmitsNoNewTurnOnAnyNodeAndTheLiftResumes(t *testing.T) {
 	if len(ceo.seen()) != 0 || len(cto.seen()) != 0 {
 		t.Fatalf("a held company ran turns: ceo %v, cto %v", ceo.seen(), cto.seen())
 	}
-	if paused, err := one.seatPausedOrHeld(seatOf("ceo")); err != nil || !paused {
-		t.Errorf("a schedule's fire on a held company = (%v, %v), want it recorded skipped", paused, err)
+	if held, err := one.scheduleHeld(); err != nil || !held {
+		t.Errorf("a schedule's fire on a held company = (%v, %v), want it recorded skipped_held", held, err)
 	}
 
 	setHold(t, fleet, nil)
@@ -140,8 +141,8 @@ func TestAHeldCompanyAdmitsNoNewTurnOnAnyNodeAndTheLiftResumes(t *testing.T) {
 	if companyHoldHeld(q1, "ceo") || companyHoldHeld(q2, "cto") {
 		t.Error("the lift left the hold on an inbox")
 	}
-	if paused, err := one.seatPausedOrHeld(seatOf("ceo")); err != nil || paused {
-		t.Errorf("a schedule's fire after the lift = (%v, %v), want it sent", paused, err)
+	if held, err := one.scheduleHeld(); err != nil || held {
+		t.Errorf("a schedule's fire after the lift = (%v, %v), want it sent", held, err)
 	}
 }
 
@@ -215,27 +216,65 @@ func TestAHeldCompanysSeatIsAttachedUnderTheHold(t *testing.T) {
 	}
 }
 
-// A PERSON'S ASSISTANT QUESTION IS REFUSED ON A HELD COMPANY, before any round,
-// naming the hold's reason, and a node that has not read the hold refuses it as
-// unavailable rather than lets it past.
-func TestAHeldCompanyRefusesAPersonsAssistantTurn(t *testing.T) {
+// THE ASSISTANT READS THE HOLD OFF THIS NODE'S COPY: held with its reason while
+// it is set, its lift closing what a waiting resume waits on, and a copy not
+// read yet a coordination-store condition, never "not held".
+func TestTheAssistantReadsTheHoldOffThisNodesCopy(t *testing.T) {
 	t.Parallel()
 	e, _ := assistantEngine(t, assistantCompany(1_000_000, 500))
-	budget := AssistantBudget(e)
+	hold := AssistantHold(e)
+	if _, _, err := hold.Held(); !errors.Is(err, coord.ErrUnavailable) {
+		t.Fatalf("an unread hold = %v, want the coordination store's condition", err)
+	}
 	e.adoptCompanyHold(t.Context(), billingHold())
-	var held *assistant.Held
-	if _, err := budget.Meter(t.Context(), personNamed("grace")); !errors.As(err, &held) ||
-		held.Reason != string(coord.NoticeBilling) {
-		t.Fatalf("a held company's assistant turn = %v, want refused naming billing", err)
+	lifted := hold.Lifted()
+	if reason, held, err := hold.Held(); err != nil || !held || reason != string(coord.NoticeBilling) {
+		t.Fatalf("a held company = (%q, %v, %v), want held for billing", reason, held, err)
+	}
+	select {
+	case <-lifted:
+		t.Fatal("the lift was signalled while the company is held")
+	default:
 	}
 	e.adoptCompanyHold(t.Context(), nil)
-	if _, err := budget.Meter(t.Context(), personNamed("grace")); err != nil {
-		t.Fatalf("after the lift the assistant turn = %v, want it metered", err)
+	select {
+	case <-lifted:
+	default:
+		t.Fatal("the lift did not close what a waiting resume waits on")
 	}
-	e.hold.mu.Lock()
-	e.hold.known = false
-	e.hold.mu.Unlock()
-	if _, err := budget.Meter(t.Context(), personNamed("grace")); !errors.Is(err, assistant.ErrUnavailable) {
-		t.Errorf("an unread hold's assistant turn = %v, want it unavailable", err)
+	if _, held, err := hold.Held(); err != nil || held {
+		t.Errorf("after the lift = (%v, %v), want not held", held, err)
+	}
+}
+
+// LIFTING THE HOLD LEAVES A PERSON'S PAUSE IN FORCE: each holds the inbox under
+// its own key, so the lift takes its own away and the seat a person paused
+// stays held under seat_paused, its mail waiting, until they resume it.
+//
+// Mutation: hold the company under the pause's key, and the lift starts the
+// seat a person stopped.
+func TestLiftingTheHoldLeavesAPersonsPauseInForce(t *testing.T) {
+	t.Parallel()
+	fleet := coordmem.NewFleet()
+	e, q := holdingEngine(t, fleet)
+	budget, endBudget := primeBudget()
+	e.startSeatPauses(t.Context(), budget)
+	endBudget()
+	t.Cleanup(e.stopSeatPauses)
+	turns := attachHeldSeat(t, e, q, "ceo", nil)
+	pauseSeat(t, fleet, ceoSeat, false)
+	setHold(t, fleet, billingHold())
+	waitFor(t, "both holds on the inbox", func() bool {
+		return pauseHeld(q, ceoSeat) && companyHoldHeld(q, "ceo")
+	})
+
+	setHold(t, fleet, nil)
+	waitFor(t, "the lift to take its own hold away", func() bool { return !companyHoldHeld(q, "ceo") })
+	if !pauseHeld(q, ceoSeat) {
+		t.Fatal("the lift took a person's pause off the seat's inbox")
+	}
+	sendTask(t, q, "ceo", "still-paused")
+	if got := turns.seen(); len(got) != 0 {
+		t.Fatalf("a paused seat ran %v after the company's hold was lifted", got)
 	}
 }

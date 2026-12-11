@@ -134,6 +134,33 @@ func (m assistantModels) entry(take bool) (*Company, helperRun, error) {
 	return c, run, err
 }
 
+// AssistantHold is the company's hold as the assistant reads it
+// ([assistant.Hold]): this node's watched copy (companyhold.go), nil on a node
+// with no coordination store, which watches none.
+func AssistantHold(e *Engine) assistant.Hold {
+	if e.backends == nil || e.backends.Fleet == nil {
+		return nil
+	}
+	return assistantHold{e: e}
+}
+
+type assistantHold struct{ e *Engine }
+
+// Held is the hold now; errHoldUnread before this node has read it.
+func (h assistantHold) Held() (string, bool, error) {
+	hold, known := h.e.companyHeld()
+	switch {
+	case !known:
+		return "", false, errHoldUnread
+	case hold == nil:
+		return "", false, nil
+	}
+	return string(hold.Reason), true, nil
+}
+
+// Lifted is closed once the company is not held.
+func (h assistantHold) Lifted() <-chan struct{} { return h.e.holdLifted() }
+
 // AssistantBudget is the meter an assistant turn charges its rounds through.
 func AssistantBudget(e *Engine) assistant.Budget { return assistantBudget{e: e} }
 
@@ -154,17 +181,10 @@ type orgCharger interface {
 // judged charge to company and person, company first, exactly as a seat's
 // round (one gate, not a second for people).
 // An uncapped person is charged to the company alone ([companyMeter]), so the
-// listing holds no row no ceiling can judge. A HELD COMPANY is refused first
-// (ADR-0205); an unread hold is unavailable.
+// listing holds no row no ceiling can judge.
 func (b assistantBudget) Meter(ctx context.Context, person iam.Principal) (toolloop.BudgetMeter, error) {
 	if b.e.backends == nil || b.e.backends.Fleet == nil {
 		return nil, nil
-	}
-	switch hold, known := b.e.companyHeld(); {
-	case hold != nil:
-		return nil, &assistant.Held{Reason: string(hold.Reason)}
-	case !known:
-		return nil, &assistant.Unavailable{Cause: errHoldUnread}
 	}
 	c := b.e.Company()
 	m := &meter{budgets: b.e.budgets(), basis: basisOf(c, nil), now: b.e.now}

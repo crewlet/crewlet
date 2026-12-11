@@ -144,12 +144,12 @@ The limits record also carries the company's **hold**: whatever runs the engine 
 
 While the company is held, every node:
 
-- **starts no new turn on any seat.** A seat's mail waits on its inbox, in order, and is delivered once the hold is lifted, as a [paused seat's](../concepts/agent-runtime.md#pausing-a-seat) is. A turn already running finishes, with its executor's box, and an executor that finishes in its box is collected and reviewed as usual.
+- **starts no new turn on any seat.** A seat's mail waits on its inbox, in order, and is delivered once the hold is lifted, as a [paused seat's](../concepts/agent-runtime.md#pausing-a-seat) is. A turn already running finishes, with its executor's box, and an executor that finishes in its box is collected and reviewed as usual. So does a run parked on `wait_for_run` or on its own calls: the engine's answer carries it on, as behind a person's pause, since it is running work.
 - **resumes no turn waiting on a person's answer.** The answer is recorded and the turn resumes once the hold is lifted.
-- **sends no scheduled run.** A fire that comes due is recorded `skipped_paused`, as on a paused seat, so the lift does not replay a run for every day held. A person asking to run a schedule now is answered `paused`.
-- **answers no new Dashboard Assistant question.** A person is refused `409 company_held`, naming the hold's `reason`.
+- **sends no scheduled run.** A fire that comes due is recorded `skipped_held`, so the lift does not replay a run for every day held, and it never counts as a paused seat's skip. A person asking to run a schedule now is answered `held` for every seat it wakes.
+- **answers no new Dashboard Assistant question,** nor the command palette's answer from the company's knowledge: a person is refused `409 company_held`, naming the hold's `reason`, before any model call. A decision on an assistant turn parked on an approval is recorded, and the turn resumes once the hold is lifted, on the node that took the decision, if that comes before its proposals expire (15 minutes after each was made); past that, or if that node stops, it ends expired.
 
-Lifting the hold (`"hold": null`) resumes admission on every node at once. A node that has not yet read the record waits on it, as it waits to read which seats are paused, and never runs past it. [ADR-0205](../../adr/0205-the-company-hold-is-written-on-the-limits-record-and-every-node-starts-no-new-turn.md) holds the decision.
+Lifting the hold (`"hold": null`) resumes admission on every node at once. A node that has not yet read the record waits on it, as it waits to read which seats are paused, and never runs past it: an assistant question asked meanwhile is answered `503 unavailable` with a `Retry-After`. [ADR-0205](../../adr/0205-the-company-hold-is-written-on-the-limits-record-and-every-node-starts-no-new-turn.md) holds the decision.
 
 Where the limits do not reach:
 
