@@ -61,12 +61,6 @@ const (
 	// BoxFailed is when its record could not be read or taken, or the taken
 	// box could not be started and set up again.
 	BoxFailed BoxLoss = "failed"
-	// BoxNodeGone is when it is kept on another node that is no longer live,
-	// so nothing could seal it for this one.
-	BoxNodeGone BoxLoss = "node_gone"
-	// BoxArchiveSlow is when the node keeping it did not seal it within the
-	// launch's wait, so the turn went on without it.
-	BoxArchiveSlow BoxLoss = "archive_slow"
 	// BoxArchiveMissing is when its sealed archive's object could not be
 	// read whole: gone from the store, or not what its record names.
 	BoxArchiveMissing BoxLoss = "archive_missing"
@@ -90,7 +84,7 @@ const BoxArchiveMaxBytes int64 = 1280 << 20
 
 // BoxLosses are every reason this build names.
 var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
-	BoxFailed, BoxNodeGone, BoxArchiveSlow, BoxArchiveMissing, BoxTooLarge, BoxOverBudget, BoxArchiveOff}
+	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxOverBudget, BoxArchiveOff}
 
 // Valid reports whether l is one this build names.
 func (l BoxLoss) Valid() bool { return slices.Contains(BoxLosses, l) }
