@@ -260,7 +260,11 @@ type FileCursor struct {
 	Project, Path string
 }
 
-// EveryFilePage is how many files one page of [Reader.EveryFile] reads.
+// EveryFilePage is how many files one page of [Reader.EveryFile] reads: one
+// read transaction of index seeks, holding its snapshot for milliseconds as
+// the flow duty's page does, and about 160 KiB of rows (a row is near 325
+// bytes, [DefaultFilePage]'s measure) held while their bytes are copied, so a
+// hundred thousand files are two hundred reads.
 const EveryFilePage = 500
 
 // EveryFile is the files every project holds after cursor, removed ones left
