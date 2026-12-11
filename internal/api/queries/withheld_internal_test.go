@@ -1,40 +1,32 @@
 package queries
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 )
 
-// THE RUNTIME AUDIT IS THE AUDIT LOG'S, refused while it is withheld, list and
-// axis alike, and the rest of the event log is read as before; a record this
-// node has not read is unavailable, never an answer.
+// THE EVENT LOG STAYS OPEN WHILE THE AUDIT LOG IS WITHHELD, the runtime audit's
+// rows (`source=operator`) included: the audit log withheld is the identity
+// trail and the artifact trail, and the event log is the company's record of
+// what ran (ADR-0209). List and axis alike.
 //
-// Mutation: drop the source check from the one filter reader, and the runtime
-// audit is listed while withheld.
-func TestTheRuntimeAuditIsRefusedWhileTheAuditLogIsWithheld(t *testing.T) {
+// Mutation: refuse the runtime audit's source while the audit log is
+// withheld, and its read is refused.
+func TestTheEventLogStaysOpenWhileTheAuditLogIsWithheld(t *testing.T) {
 	t.Parallel()
 	held := coord.Withholding{Features: []coord.Feature{coord.FeatureAuditLog}}
 	s := Sources{Events: newPagedLog(nil), Withheld: held.Refuse}
-	for _, ask := range []func(Params) (any, error){
-		func(p Params) (any, error) { return s.events(t.Context(), p) },
-		func(p Params) (any, error) { return s.eventSeries(t.Context(), p) },
-	} {
-		_, err := ask(Params{values: map[string]any{"source": types.OperatorSource, "bucket": "hour"}})
-		var refused *coord.FeatureWithheldError
-		if !errors.As(err, &refused) || refused.Feature != coord.FeatureAuditLog {
-			t.Errorf("the runtime audit while withheld: %v, want it refused naming the audit log", err)
+	for _, source := range []string{types.OperatorSource, "agent", ""} {
+		params := Params{values: map[string]any{"source": source, "bucket": "hour"}}
+		if _, err := s.events(t.Context(), params); err != nil {
+			t.Errorf("the event log of source %q while the audit log is withheld: %v, want it read", source, err)
 		}
-	}
-	if _, err := s.eventFilters(Params{values: map[string]any{"source": "agent"}}); err != nil {
-		t.Errorf("another source while the audit log is withheld: %v, want it read", err)
-	}
-	unread := Sources{Events: newPagedLog(nil), Withheld: func(coord.Feature) error {
-		return coord.ErrUnavailable
-	}}
-	if _, err := unread.eventFilters(Params{values: map[string]any{"source": types.OperatorSource}}); !errors.Is(err, ErrUnavailable) {
-		t.Errorf("the runtime audit before the record is read: %v, want it unavailable", err)
+		// THE AXIS READS THE SAME FILTERS ([Sources.eventFilters]).
+		if _, err := s.eventFilters(params); err != nil {
+			t.Errorf("the event series' filters of source %q while the audit log is withheld: %v, "+
+				"want them read", source, err)
+		}
 	}
 }

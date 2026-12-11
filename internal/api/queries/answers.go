@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/eventfan"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/knowledge"
@@ -703,10 +702,8 @@ type Sources struct {
 	Code CodeSource
 }
 
-// clock reads the injected time, or the wall clock, in UTC either way. It is
-// the only read of the wall clock in this package — see [Sources.Now].
-// withheld is [Sources.Withheld]'s refusal of a use of f, an unread record
-// unavailable.
+// withheld is [Sources.Withheld]'s refusal of a use of f, a record this node
+// has not read answered unavailable.
 func (s Sources) withheld(f coord.Feature) error {
 	if s.Withheld == nil {
 		return nil
@@ -719,6 +716,8 @@ func (s Sources) withheld(f coord.Feature) error {
 	return err
 }
 
+// clock reads the injected time, or the wall clock, in UTC either way. It is
+// the only read of the wall clock in this package — see [Sources.Now].
 func (s Sources) clock() time.Time {
 	if s.Now == nil {
 		return time.Now().UTC()
@@ -1737,13 +1736,6 @@ func (s Sources) eventSeries(ctx context.Context, p Params) (any, error) {
 // list and forgotten here would draw an axis over a wider set than the rows
 // beneath it, silently.
 func (s Sources) eventFilters(p Params) (store.ListQuery, error) {
-	// THE RUNTIME AUDIT is the audit log's, refused while it is withheld;
-	// the rest of the event log is not (ADR-0209).
-	if p.String("source") == types.OperatorSource {
-		if err := s.withheld(coord.FeatureAuditLog); err != nil {
-			return store.ListQuery{}, err
-		}
-	}
 	q := store.ListQuery{
 		Type:     p.String("type"),
 		Source:   p.String("source"),
