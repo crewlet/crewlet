@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"gopkg.in/yaml.v3"
 )
 
 // node is one node of a two-node fleet: its clock runs skew from the fleet's,
@@ -294,6 +295,51 @@ func TestTheTimeLeftBeforeALapseNeverHonoursItLate(t *testing.T) {
 	}
 	if left := (fleettime.Lapse{}).Until(fleettime.New(func() time.Time { return t0 }, nil)); left != 0 {
 		t.Errorf("the zero Lapse has %s left, want none", left)
+	}
+}
+
+// A LAPSE WRITES ITS YAML AS ITS TIME DID, byte for byte, and reads back the
+// same instant in UTC: a company document a grant's expiry sits in keeps its
+// bytes, and an absent or null one stays unset.
+func TestALapseWritesItsYAMLAsItsTime(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 10, 9, 30, 15, 123456789, time.UTC)
+	type plain struct {
+		A time.Time `yaml:"a"`
+	}
+	type stamped struct {
+		A *fleettime.Lapse `yaml:"a,omitempty"`
+	}
+	l := fleettime.New(func() time.Time { return at }, nil).LapseIn(0)
+	want, err := yaml.Marshal(plain{at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := yaml.Marshal(stamped{&l})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("a lapse writes %q, want %q", got, want)
+	}
+	var back stamped
+	if err := yaml.Unmarshal(got, &back); err != nil || back.A == nil || !back.A.Equal(l) {
+		t.Fatalf("reads back %v (%v), want %s", back.A, err, l.Shown())
+	}
+	whole := fleettime.New(func() time.Time { return at.Truncate(time.Second) }, nil).LapseIn(0)
+	var ahead stamped
+	if err := yaml.Unmarshal([]byte("a: 2026-12-10T10:30:15+01:00\n"), &ahead); err != nil || ahead.A == nil ||
+		ahead.A.Shown().Location() != time.UTC || !ahead.A.Equal(whole) {
+		t.Errorf("an offset instant reads %v (%v), want %s in UTC", ahead.A, err, whole.Shown())
+	}
+	for _, doc := range []string{"{}\n", "a: null\n", "a:\n"} {
+		var unset stamped
+		if err := yaml.Unmarshal([]byte(doc), &unset); err != nil || unset.A != nil {
+			t.Errorf("%q reads %v (%v), want no lapse", doc, unset.A, err)
+		}
+	}
+	if absent, err := yaml.Marshal(stamped{}); err != nil || string(absent) != "{}\n" {
+		t.Errorf("no lapse writes %q (%v), want it left out", absent, err)
 	}
 }
 

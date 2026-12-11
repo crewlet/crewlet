@@ -65,7 +65,9 @@
 //     `//fleettime:decode` marker, so a rebuilt stamp is never minted anywhere
 //     but where its own encoding is read.
 //   - JSON: each type marshals and unmarshals byte for byte as time.Time does,
-//     so a record or a wire body keeps its bytes across the retype.
+//     so a record or a wire body keeps its bytes across the retype. A Lapse
+//     does in YAML too, so a company document that holds one keeps its
+//     bytes as well.
 //   - Started.Age: the least time since a start, a duration read at the
 //     earliest edge, for a record or a window its holder keeps.
 //   - Deadline.Until: the least time left before a deadline, read at the

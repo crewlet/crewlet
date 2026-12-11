@@ -123,6 +123,20 @@ func (l Lapse) MarshalJSON() ([]byte, error) { return l.lapse.MarshalJSON() }
 // UnmarshalJSON is time.Time's, in UTC.
 func (l *Lapse) UnmarshalJSON(b []byte) error { return unmarshal(b, &l.lapse) }
 
+// MarshalYAML is time.Time's, so a document a lapse sits in keeps its bytes.
+func (l Lapse) MarshalYAML() (any, error) { return l.lapse, nil }
+
+// UnmarshalYAML is time.Time's, in UTC. The YAML decoder's callback form, so
+// this package imports no YAML library; a null never reaches it.
+func (l *Lapse) UnmarshalYAML(decode func(any) error) error {
+	var t time.Time
+	if err := decode(&t); err != nil {
+		return err
+	}
+	l.lapse = t.UTC()
+	return nil
+}
+
 // Started is the start of an age counted for its holder: never aged early by
 // any node. The zero Started is never older than anything.
 type Started struct{ started time.Time }
