@@ -2820,7 +2820,7 @@ func (k *keyStage) admit(n int) bool {
 	switch {
 	case k.missed != nil:
 		return false
-	case k.holding+n > claimsCap:
+	case k.holding+n > claimsCap():
 		k.missed = errClaimsBound
 		return false
 	}

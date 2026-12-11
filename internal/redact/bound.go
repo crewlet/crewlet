@@ -71,7 +71,9 @@ func claimsMost() int {
 	return most
 }
 
-var claimsCap = claimsMost()
+// claimsCap is read at first use, not at init: its terms build the rules
+// table, which a push's hook never needs (TestTheHookPaysLittleForTheEnginesInit).
+var claimsCap = sync.OnceValue(claimsMost)
 
 // claimsPerByte is the most bytes of claims the keys' stage holds for a byte
 // of the text: a word's entries within the span its source's next key leaves
