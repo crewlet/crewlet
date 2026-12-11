@@ -2,11 +2,14 @@ package executor
 
 import (
 	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -150,4 +153,137 @@ func (h *heldRead) Read(p []byte) (int, error) {
 		s.heldServed.Store(h.served)
 	}
 	return k, err
+}
+
+// A TAKE CLOSED MID-COPY READS ITS SPOOL NO FURTHER: a take keeping its media
+// apart whose session holds one payload twice, closed while the second reading
+// copies the repeat's member from the spool (each layout: a thread file's
+// line, an export), returns from its close with no file of the spool past the
+// one the read in flight began read to its end, all the room its spool held
+// given back at once, and its large slot and take slot given back. A repeat's
+// member goes to the digest and the meter alone, which never fail a write, so
+// only the scrub's own stop ends its copy. Not parallel.
+//
+// Mutation: drop the spool's endingRead in scrubTar or scrubDocument, and its
+// case copies on to the member's end, draining the spool's later files.
+func TestATakeClosedMidCopyReadsItsSpoolNoFurther(t *testing.T) {
+	payload := mediaPayload(7, 3584<<10)
+	var squeezed bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&squeezed, unitSpoolGzipLevel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = zw.Write([]byte(payload))
+	_ = zw.Close()
+	// THE DRAIN HELD is the first past the first payload's member, so the
+	// copy is in the repeat's, which spans at least one drain more.
+	held := squeezed.Len()/segmentBytes + 1
+	if (held+1)*segmentBytes+256<<10 > 2*squeezed.Len() {
+		t.Fatalf("the premise: a payload spooled in %d bytes leaves no drain past the one held", squeezed.Len())
+	}
+	const session = "ses_0123456789abcdef0123456789abcdef"
+	export := `{"info":{"id":"` + session + `"},"messages":[{"parts":[{"type":"file","mime":"image/png",` +
+		`"url":"data:image/png;base64,` + payload + `"},{"type":"file","mime":"image/png",` +
+		`"url":"data:image/png;base64,` + payload + `"}]}]}`
+	for _, c := range []struct {
+		name    string
+		runner  *Runner
+		record  string
+		archive []byte
+	}{
+		{"a thread file's line", NewClaudeCode(), "id " + ctSession + "\ncontinued no\nrelease 2.1.322 (Claude Code)\n",
+			cntArchive(t, cntThread(cntUser("", "u1", `"the brief"`)), tarMember{h: tar.Header{
+				Name: "projects/p/s/subagents/agent-a1.jsonl", Mode: 0o600, Typeflag: tar.TypeReg},
+				body: claudeRead(payload, true) + "\n"})},
+		{"an export", NewOpenCode(), "id " + session + "\ncontinued no\nrelease opencode v" + openCodeRelease() +
+			"\n", gzipOf(t, export)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			inABubble(t, func(t *testing.T) {
+				box := sandbox.NewFakeSandbox("box-1")
+				p := PathsFor(box)
+				box.Put(p.SessionRecord(), c.record)
+				box.Put(p.SessionCapture(), string(c.archive))
+				spool := &heldSpool{at: held, reached: make(chan struct{}), release: make(chan struct{})}
+				taken, err := c.runner.TakeSession(t.Context(), box, sandbox.SessionTake{MaxBytes: 32 << 20,
+					MediaApart: true, KeepPaceMiB: 64, Spool: spool.of(dir)})
+				if err != nil || taken.Body == nil {
+					t.Fatalf("the take: %v", err)
+				}
+				reading := make(chan error, 1)
+				go func() {
+					_, err := io.Copy(io.Discard, taken.Body)
+					reading <- err
+				}()
+				<-spool.reached
+				closed := make(chan error, 1)
+				go func() { closed <- taken.Body.Close() }()
+				synctest.Wait()
+				close(spool.release)
+				<-closed
+				<-reading
+				spool.mu.Lock()
+				after, used := spool.after, spool.used
+				spool.mu.Unlock()
+				if len(after) != 1 || used != 0 {
+					t.Errorf("after the take's close the spool gave back %v, holding %d bytes still; want all it "+
+						"held given back at once, none of its later files read to their end", after, used)
+				}
+				if large, takes := len(collectionLargeReads), len(sessionTakes); large != 0 || takes != 0 {
+					t.Errorf("once the take was closed, %d large slots and %d take slots are held, want none",
+						large, takes)
+				}
+			})
+		})
+	}
+}
+
+// heldSpool is a take's spool room that holds the second reading at its at-th
+// give, as it drains a file of the spool: reached closed as it begins, until
+// release is closed. used is what the room holds, after every give past the
+// held one.
+type heldSpool struct {
+	at               int
+	reached, release chan struct{}
+
+	mu      sync.Mutex
+	spooled bool
+	drains  int
+	used    int64
+	after   []int64
+}
+
+// of is the room, spooling in dir.
+func (h *heldSpool) of(dir string) sandbox.SessionSpool {
+	return sandbox.SessionSpool{Dir: dir,
+		Take: func(n int64) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.used += n
+			return nil
+		},
+		Give: func(n int64) {
+			h.mu.Lock()
+			h.used -= n
+			hold := false
+			if h.spooled {
+				h.drains++
+				hold = h.drains == h.at
+				if h.drains > h.at {
+					h.after = append(h.after, n)
+				}
+			}
+			h.mu.Unlock()
+			if hold {
+				close(h.reached)
+				<-h.release
+			}
+		},
+		Spooled: func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.spooled = true
+		},
+	}
 }
