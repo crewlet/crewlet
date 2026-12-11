@@ -208,7 +208,6 @@ func TestABoxsHomeComesBackAsItWasArchived(t *testing.T) {
 		t.Errorf("untarred %+v", got)
 	}
 	home := filepath.Join(stage, boxHomeDir)
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(home, "ro"), 0o700) })
 	for name, mode := range map[string]os.FileMode{"ro/inside": 0o640, "bin/tool": 0o755} {
 		fi, err := os.Lstat(filepath.Join(home, name))
 		if err != nil {
