@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -25,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/gitlet/query"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -407,9 +407,9 @@ func (f *SoloFleet) route(t testing.TB) {
 	for i, g := range f.git {
 		// A BOOT OF ITS OWN each time the fleet routes, as a process's start
 		// mints one, and the placement names it so.
-		nodes[i] = estate.Holder{Node: g.o.ID, Owner: config.NewIncarnation(g.o.ID)}
+		nodes[i] = estate.Holder{Node: g.o.ID, Owner: incarnation.New(g.o.ID)}
 		// ON THE FLEET'S BROKER, so a process's death takes its subjects.
-		if _, err := estate.Serve(f.life.Context(), q, estate.ServerOptions{Taken: signedasktest.NewLedger(),
+		if _, err := estate.Serve(f.life.Context(), q, estate.ServerOptions{
 			Incarnation: nodes[i].Owner,
 			Held:        signedasktest.Uncounted,
 			Local:       soloCopy{data: f.data}, Git: g, Envelopes: soloEnvelopes}); err != nil {

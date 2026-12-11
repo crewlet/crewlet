@@ -502,7 +502,7 @@ func TestACaptureTakenAfterARenewalHoldsNoRenewedValue(t *testing.T) {
 		renewed := awsSessionDocument("ASIARENEWEDKEY000001", "the-renewed-secret-key",
 			"the-renewed-session-token", "2026-08-23T12:15:00Z")
 		waiter, err := NewWaiter(WaiterOptions{
-			Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+			Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 			Now: func() time.Time { return rig.now },
 			Refresh: func(ctx context.Context, _ *Manager, _ PendingRun, box Sandbox, record RecordHanded) {
 				if err := record(ctx, renewed, rig.now.Add(15*time.Minute)); err != nil {
@@ -560,7 +560,7 @@ func TestARenewalTheStoreDidNotAnswerIsKeptOutOfTheBox(t *testing.T) {
 		box.Put(file, "the-token-the-launch-wrote")
 		var refused []error
 		waiter, err := NewWaiter(WaiterOptions{
-			Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+			Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 			Now: func() time.Time { return rig.now },
 			Refresh: func(ctx context.Context, _ *Manager, _ PendingRun, box Sandbox, record RecordHanded) {
 				if err := record(ctx, renewed, rig.now.Add(15*time.Minute)); err != nil {

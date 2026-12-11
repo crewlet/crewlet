@@ -1,0 +1,95 @@
+package executor
+
+import (
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// BenchmarkACheckpointAtItsBounds measures what a Claude Code run's reading
+// holds between its reads at its bounds: a last message near
+// [sandbox.MaxFileBytes] with its result not yet written, or an error stream
+// as long, read by a viewer before the transcript said anything. The text is
+// a report with one credential in it, or text the redaction turns into
+// markers end to end (a password every seven bytes, or a key every 54), where
+// internal/redact holds the most beside its windows. The figure is the heap a
+// forced collection leaves past the box, which the reading alone keeps alive,
+// beside what the reading says it holds (charged-B,
+// [sandbox.LiveReading.Held]); readingAtBoundBytes (pools.go) cites the most.
+//
+//	go test -run '^$' -bench '^BenchmarkACheckpointAtItsBounds$' -benchtime 2x ./internal/sandbox/executor/
+func BenchmarkACheckpointAtItsBounds(b *testing.B) {
+	texts := benchBoundTexts()
+	for _, c := range texts {
+		b.Run("a last message of "+c.name, func(b *testing.B) { benchMessageHeld(b, c.text()) })
+	}
+	for _, c := range texts {
+		b.Run("an error stream of "+c.name, func(b *testing.B) { benchErrorStreamHeld(b, c.text()) })
+	}
+}
+
+// benchMessageHeld reports what a reading advanced through a run whose last
+// message's text is text holds.
+func benchMessageHeld(b *testing.B, text string) {
+	message := `{"type":"assistant","message":{"id":"msg_01","type":"message","role":"assistant",` +
+		`"model":"claude-sonnet-4-5","content":[{"type":"text","text":` +
+		benchQuoted(b, text) + `}],"stop_reason":"end_turn",` +
+		`"usage":{"input_tokens":12,"output_tokens":8}},"parent_tool_use_id":null,` +
+		`"session_id":"9a8b7c6d-0000-4000-8000-000000000002"}`
+	if len(message) > sandbox.MaxFileBytes {
+		b.Fatalf("the message runs %d bytes, past the %d a line may: it would be cut, not held", len(message), sandbox.MaxFileBytes)
+	}
+	benchReadingHeld(b, append(runEntries(2000, 1000), message), "", func(reading sandbox.LiveReading,
+		box *sandbox.FakeSandbox) {
+		// Past the reads the stream takes to reach its end under the
+		// reading's share: the rest find nothing new.
+		for range 64 {
+			if err := reading.Advance(b.Context(), box, false); err != nil {
+				b.Fatalf("Advance: %v", err)
+			}
+		}
+	})
+}
+
+// benchErrorStreamHeld reports what a reading a viewer read to the end of an
+// error stream of text holds, its transcript silent.
+func benchErrorStreamHeld(b *testing.B, text string) {
+	benchReadingHeld(b, nil, text, func(reading sandbox.LiveReading, box *sandbox.FakeSandbox) {
+		for reads := 0; ; reads++ {
+			read, err := reading.Read(b.Context(), box)
+			switch {
+			case err != nil:
+				b.Fatalf("Read: %v", err)
+			case read.Source != sandbox.SourceStderr:
+				b.Fatalf("read %d shows %q, want the error stream", reads, read.Source)
+			case read.Behind == 0:
+				return
+			case reads > 10000:
+				b.Fatalf("still %d bytes behind after %d reads", read.Behind, reads)
+			}
+		}
+	})
+}
+
+// benchReadingHeld reports the most a reading of a run of entries and an
+// error stream of errText holds once reach has taken it through them.
+func benchReadingHeld(b *testing.B, entries []string, errText string,
+	reach func(sandbox.LiveReading, *sandbox.FakeSandbox)) {
+	var held uint64
+	var charged int64
+	for range b.N {
+		runner, box, p := claudeRun(b, entries)
+		if len(entries) == 0 {
+			box.Put(p.Stream(), "")
+		}
+		box.Put(p.Err(), errText)
+		sets := redact.NewStageBuffers(1)
+		reading := runner.Follow(sandbox.RunHandle{}, sets)
+		reach(reading, box)
+		charged = max(charged, reading.Held())
+		held = max(held, HeldAlone(&reading, sets, box))
+	}
+	b.ReportMetric(float64(held), "held-B")
+	b.ReportMetric(float64(charged), "charged-B")
+}

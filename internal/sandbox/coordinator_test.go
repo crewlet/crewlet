@@ -1267,9 +1267,7 @@ func TestARelaunchWhoseBoxIsGoneStartsInAFreshOne(t *testing.T) {
 	run := rig.launch("t1")
 	var relaunch LaunchResult
 	rig.resumer.during = func(ctx context.Context, r PendingRun) {
-		rig.provider.mu.Lock()
-		rig.provider.Vanished[run.SandboxID] = true
-		rig.provider.mu.Unlock()
+		rig.provider.Vanish(run.SandboxID, true)
 		res, err := rig.launchVia(ctx, rig.manager, launchReq(r.TurnID))
 		if err != nil {
 			t.Errorf("a relaunch whose box is gone must still run: %v", err)
@@ -2142,10 +2140,10 @@ func TestAFailedRelaunchLeavesNoBoxBehind(t *testing.T) {
 	rig := newCoordRig(t)
 	run := rig.launch("t1")
 	rig.resumer.during = func(ctx context.Context, r PendingRun) {
-		rig.provider.Vanished[run.SandboxID] = true
+		rig.provider.Vanish(run.SandboxID, true)
 		rig.provider.CreateErr = errors.New("no capacity")
 		defer func() {
-			delete(rig.provider.Vanished, run.SandboxID)
+			rig.provider.Vanish(run.SandboxID, false)
 			rig.provider.CreateErr = nil
 		}()
 		if _, err := rig.launchVia(ctx, rig.manager, launchReq(r.TurnID)); err == nil {
@@ -2540,10 +2538,10 @@ func TestAFailedRelaunchDoesNotChargeThePreviousJobAgain(t *testing.T) {
 	coordinator := rig.withResumer(t, relaunchThenBreak{relaunch: func(ctx context.Context, r PendingRun) {
 		// A reattach that failed falls through to a fresh box, and none
 		// could be had either.
-		rig.provider.Vanished[r.SandboxID] = true
+		rig.provider.Vanish(r.SandboxID, true)
 		rig.provider.CreateErr = errors.New("no capacity")
 		defer func() {
-			delete(rig.provider.Vanished, r.SandboxID)
+			rig.provider.Vanish(r.SandboxID, false)
 			rig.provider.CreateErr = nil
 		}()
 		if _, err := rig.launchVia(ctx, rig.manager, launchReq(r.TurnID)); err == nil {

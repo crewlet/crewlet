@@ -155,6 +155,12 @@ type Ending struct {
 	// ([Summary]): its object, never its words. Nil where none was kept. The
 	// log's apply names it on the turn's row, which releases it with the row.
 	Summary *Summary `json:"summary,omitempty"`
+
+	// KeptOn is the node that kept the turn's box for its conversation's next
+	// turn (internal/sandbox's keptbox.go), "" where none did: a next turn
+	// launched on another node is told its box is there. The log's apply keeps
+	// it on the turn's row with the rest of the ending.
+	KeptOn string `json:"kept_on,omitempty"`
 }
 
 // SpentSession is a session a launch of a turn could not go on in, and how
@@ -223,6 +229,7 @@ func (e Ending) Validate() error {
 		{"delivered_to", e.DeliveredTo, WordMaxBytes},
 		{"answer", e.Answer, WordMaxBytes},
 		{"stopped_by", e.StoppedBy, ActorMaxBytes},
+		{"kept_on", e.KeptOn, NodeIDMaxBytes},
 	} {
 		switch {
 		case !utf8.ValidString(word.value):
@@ -356,7 +363,7 @@ func (e Ending) Within() bool {
 	return e.Outcome.Valid() &&
 		len(e.Decision) <= WordMaxBytes && len(e.DeliveredTo) <= WordMaxBytes &&
 		len(e.Answer) <= WordMaxBytes && len(e.StoppedBy) <= ActorMaxBytes &&
-		len(e.CompletedWork) <= CompletedWorkMaxBytes &&
+		len(e.KeptOn) <= NodeIDMaxBytes && len(e.CompletedWork) <= CompletedWorkMaxBytes &&
 		len(e.BlockedOn) <= BlockedOnMaxBytes &&
 		len(e.StopReason) <= StopReasonMaxBytes && len(e.Failure) <= FailureMaxBytes &&
 		(e.Unkept == nil || (e.Unkept.LaunchSeq > 0 && e.Unkept.CaptureSeq > 0 &&

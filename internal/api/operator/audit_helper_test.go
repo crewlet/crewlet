@@ -72,7 +72,7 @@ func nowhereChart() *org.Organization { return nil }
 // a key no node of any case holds.
 var nowhereWire = func() *signedask.Channel[steer.Request, steer.Reply] {
 	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel,
-		recordseal.OneKey("k1", "the operator cases' empty fleet key material"))
+		recordseal.OneKey("k1", "the operator cases' empty fleet key material"), steer.ClockAllowance)
 	if err != nil {
 		panic(err)
 	}

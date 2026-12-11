@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -15,7 +16,7 @@ import (
 // on loopback for a box on this host, and none for any other.
 func hostOnlyBridge(t *testing.T) *mcpbridge.Bridge {
 	t.Helper()
-	return bridgeFor(t, mcpbridge.Options{
+	return bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), HostURL: "http://127.0.0.1:8080",
 	})
 }
@@ -181,7 +182,7 @@ func TestEveryCellAnExecutorCannotReachIsSaidOnceAtApply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the fixture does not parse: %v", err)
 	}
-	both := bridgeFor(t, mcpbridge.Options{
+	both := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), HostURL: "http://127.0.0.1:8080",
 		BaseURL: "https://engine.example.com",
 	})
@@ -191,7 +192,7 @@ func TestEveryCellAnExecutorCannotReachIsSaidOnceAtApply(t *testing.T) {
 		want    map[config.Placement]string
 	}{
 		"an ingress node on api.port 0, the variable set": {
-			offline: true, bridge: bridgeFor(t, mcpbridge.Options{
+			offline: true, bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 				Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 			}),
 			want: map[config.Placement]string{config.PlacementDirect: "api.port",

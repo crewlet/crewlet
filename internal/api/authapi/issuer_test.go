@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -92,7 +93,7 @@ type invitedEstate struct{ *estate }
 func (invitedEstate) InvitationByID(context.Context, string) (iamdomain.InvitationRow, error) {
 	return iamdomain.InvitationRow{
 		ID: invitationID, Blind: "email:dana@example.com", InvitedBy: "founder",
-		Seat: "eng-lead", ExpiresAt: clock.Add(time.Hour), Sealed: "sealed-address",
+		Seat: "eng-lead", ExpiresAt: fleettime.StoredDeadline(clock.Add(time.Hour)), Sealed: "sealed-address",
 		Grants:   []iam.Grant{iam.GrantWorklet},
 		Verifier: iamdomain.InvitationVerifier(invitationSecret), Vouched: true,
 	}, nil
@@ -137,6 +138,8 @@ func newIssuerRigFor(t *testing.T, issuer *oidctest.Issuer, client string,
 			ID: "k1", Material: base64.StdEncoding.EncodeToString(make([]byte, 32))}}}
 		o.Bootstrap.API.Auth.OIDC = config.APIOIDC{Issuer: issuer.URL, ClientID: client}
 		o.Issuer, o.Now, o.Claims = rp, r.clock, memory.NewFleet()
+		// THE FLEET'S TIME ON THE RIG'S CLOCK too, which a flight is aged on.
+		o.Signer = signerOn(t, r.clock)
 		o.Sessions = o.Directory.(*estate)
 		if replace != nil {
 			replace(o)
@@ -690,7 +693,7 @@ func (r *issuerRig) issuerSession(t *testing.T, issuer, restricted bool, proved 
 	r.estate.mu.Unlock()
 	cookie, err := fixtureSigner(t).Mint(session.Mint{
 		Lineage: lineage, Person: r.estate.person.ID, StartPosition: 1,
-		SignedInAt: clock, AbsoluteExpiresAt: clock.Add(72 * time.Hour),
+		SignedInAt: fleettime.StoredStarted(clock), AbsoluteExpiresAt: fleettime.StoredDeadline(clock.Add(72 * time.Hour)),
 		EnrolmentOnly: restricted, Issuer: issuer,
 	})
 	if err != nil {

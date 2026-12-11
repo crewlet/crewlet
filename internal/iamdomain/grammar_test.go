@@ -87,7 +87,7 @@ func TestAnEnrolmentHoldsALoginToItsHoldersKind(t *testing.T) {
 		Kind:     iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "op-person", Reason: "a hire",
+		LinkExpiresAt: firstLinkDeadline, OpID: "op-person", Reason: "a hire",
 	}); err != nil {
 		t.Errorf("a person could not take sarah.chen: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestEveryPersonEnrolsWithALogin(t *testing.T) {
 		PersonID: "018f3a9c-0000-7000-8000-0000000005a2",
 		Kind:     iam.KindPerson, Stage: iam.StageActive,
 		Name: "Dana Sre", Email: "dana@example.com", Login: "dana.sre",
-		Seat: rig.vacantSeat("dana-sre"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("dana-sre"), LinkExpiresAt: firstLinkDeadline,
 		OpID: "op-login", Reason: "a hire",
 	}); err != nil {
 		t.Fatalf("a person with a login was refused: %v", err)
@@ -152,7 +152,7 @@ func TestARenameHoldsALoginToItsHoldersKind(t *testing.T) {
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "op-person",
+		LinkExpiresAt: firstLinkDeadline, OpID: "op-person",
 	}); err != nil {
 		t.Fatalf("enrol the person: %v", err)
 	}

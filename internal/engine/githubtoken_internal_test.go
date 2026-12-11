@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
@@ -525,7 +526,7 @@ roles:
         installation_id: 9001
         private_key: "${GITHUB_APP_KEY_BUILDER}"
 `)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	e.secretsMu.Lock()
@@ -654,6 +655,7 @@ func TestTheWaiterKeepsARunsTokenFileCurrent(t *testing.T) {
 		t.Fatalf("sandboxRuntimeOn: %v", err)
 	}
 	e.useSandbox(rt.pending, rt.coordinator)
+	withRunReadings(t, e)
 	t.Cleanup(e.stopSandbox)
 
 	// ONE RUNNING JOB IN EACH CELL ON THIS NODE AND ONE ANOTHER NODE LAUNCHED,

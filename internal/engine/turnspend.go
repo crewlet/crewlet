@@ -214,6 +214,8 @@ func (t turnTelemetry) closingAfter(parked segmentCharge, at time.Time) turnTele
 	t.uncharged = parked.carry
 	t.soFar = parked.soFar
 	t.closesStop = true
+	// NO PARK: it was refused, and the parking segment counted to its end.
+	t.park = nil
 	return t
 }
 
@@ -303,6 +305,9 @@ type turnRecorder interface {
 func (e *Engine) endSegment(ctx context.Context, tel turnTelemetry, spend runner.Spend,
 	res turn.Result, err error, charge segmentCharge,
 ) {
+	// FROZEN AT ITS MEASURED END, which its record states, before the card
+	// rewrite and the flush below delay that record (ADR-0202).
+	e.busy.end(tel, charge.ended)
 	ready := e.cardsFor(ctx, charge)
 	e.auxSpend.FlushTurn(ctx, tel.runID)
 	e.publishTurnCompleted(ctx, tel, spend, res, err, charge.ended)

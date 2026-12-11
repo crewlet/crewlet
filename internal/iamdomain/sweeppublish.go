@@ -90,8 +90,11 @@ type SweepPlan struct {
 	Sessions uint64
 
 	// Expired is the instant before which a session, an invitation or a
-	// credential that is over is collected: now less [SessionRowGrace],
-	// read once, here.
+	// credential that is over is collected: [SessionRowGrace] before the
+	// fleet's [fleettime.Clock.DeadlinesPassedBy], read once, here. A
+	// session's absolute deadline is a fleettime.Deadline another node
+	// stamped, so its row is never collected before it has passed; every
+	// other row read against the same bound is collected later, never early.
 	Expired time.Time
 
 	// Due are the buckets holding something at least [SweepSlack] past its
@@ -114,7 +117,8 @@ type SweepReport struct {
 	Unknown []Bucket
 }
 
-// PlanSweep resolves one tick's horizons against this node's rows.
+// PlanSweep resolves one tick's horizons against this node's rows, its
+// expiry bound on the writer's [Writer.Fleet].
 //
 // ONE READ TRANSACTION, so the positions, the instant and the due set describe
 // one state rather than three.
@@ -125,7 +129,8 @@ func (w *Writer) PlanSweep(ctx context.Context, horizons Horizons) (SweepPlan, e
 	// THE CLOCK, READ ONCE, at the estate's millisecond resolution, so the
 	// comparison rounds as the record reads.
 	now := w.Now().UTC().Truncate(time.Millisecond)
-	plan := SweepPlan{At: now, Expired: now.Add(-SessionRowGrace)}
+	passed := w.Fleet.DeadlinesPassedBy().UTC().Truncate(time.Millisecond)
+	plan := SweepPlan{At: now, Expired: passed.Add(-SessionRowGrace)}
 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
 		var err error
 		if plan.Changes, err = trailBound(ctx, tx, ClassChange,

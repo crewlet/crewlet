@@ -291,6 +291,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -328,7 +329,7 @@ type Directory interface {
 	// SessionsToSignOut is the live sessions the issuer's back-channel
 	// logout ends, and whether this node vouches for the list at end, the
 	// identity log's end when it arrived ([iamdomain.Reader.SessionsToSignOut]).
-	SessionsToSignOut(ctx context.Context, person, under string, now time.Time,
+	SessionsToSignOut(ctx context.Context, person, under string, fleet fleettime.Clock,
 		end uint64) ([]iamdomain.SessionRecord, bool, error)
 
 	// IdentityLogEnd is the identity log's last sequence, as the broker holds
@@ -357,7 +358,7 @@ type Directory interface {
 	// does, and otherwise the answer is an error — a node behind the log is
 	// missing the row of a session that is still running, and "ended" would
 	// be a lie about it. See [iamdomain.Reader.SessionStanding].
-	SessionStanding(ctx context.Context, lineage string, now time.Time) (
+	SessionStanding(ctx context.Context, lineage string, fleet fleettime.Clock) (
 		owner string, live bool, err error)
 
 	// ResetByID resolves one password reset link by its credential id, on

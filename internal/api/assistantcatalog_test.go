@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/assistanttest"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -56,7 +57,7 @@ func everySurfaceApp(t *testing.T) *api.App {
 	// THE ASSISTANT IS MOUNTED ONLY BESIDE THE GRANTS ITS TURNS CARRY, and
 	// api.New refuses it without them.
 	keys := runtoken.OneKey("k1", "the every-surface fixture's key material")
-	delegations, err := auth.NewDelegations(keys, assistStanding{}, nil)
+	delegations, err := auth.NewDelegations(keys, assistStanding{}, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatalf("auth.NewDelegations: %v", err)
 	}
@@ -71,7 +72,7 @@ func everySurfaceApp(t *testing.T) *api.App {
 		Auth:     &authapi.Service{}, Assistant: &assistantapi.Surface{},
 		Delegations: delegations, Dispatcher: auth.NewDispatcher(delegations),
 		OtelReceiver: otlpReceiver(t, "http://127.0.0.1:1"),
-		Bridge:       bridgeFor(t, mcpbridge.Options{Material: keys, BaseURL: "http://x"}),
+		Bridge:       bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: keys, BaseURL: "http://x"}),
 		// A SEAT'S BROWSER'S CONTROL, mounted beside the run records it is
 		// decided on, as on a node.
 		Runtime: &fakeRuntime{state: api.RuntimeState{Posture: "serve"}, controls: anyControls()},

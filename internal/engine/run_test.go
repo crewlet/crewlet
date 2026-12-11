@@ -31,6 +31,13 @@ import (
 // which seam, and a fake would only assert the test's own wiring.
 func newEngine(t *testing.T, opts engine.Options) *engine.Engine {
 	t.Helper()
+	return newEngineIn(t.Context(), t, opts)
+}
+
+// newEngineIn is [newEngine] booted under ctx: brokertest.GitletMemoryIn for a
+// node that builds Gitlet.
+func newEngineIn(ctx context.Context, t *testing.T, opts engine.Options) *engine.Engine {
+	t.Helper()
 	if opts.Bootstrap == nil {
 		opts.Bootstrap = bootstrap(t, func(b *config.Bootstrap) {
 			brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
@@ -39,11 +46,11 @@ func newEngine(t *testing.T, opts engine.Options) *engine.Engine {
 	if opts.Company == nil {
 		opts.Company = parsedCompany(t, companyDoc)
 	}
-	e, err := engine.New(t.Context(), opts)
+	e, err := engine.New(ctx, opts)
 	if err != nil {
 		t.Fatalf("engine.New: %v", err)
 	}
-	t.Cleanup(func() { e.Stop(context.Background()) })
+	t.Cleanup(func() { e.Stop(context.WithoutCancel(ctx)) })
 	return e
 }
 
@@ -60,6 +67,13 @@ func unconfiguredEngine(t *testing.T) *engine.Engine {
 // the native runtime, since a node booted on a company runs one from boot.
 func unconfiguredEngineWith(t *testing.T, opts engine.Options) *engine.Engine {
 	t.Helper()
+	return unconfiguredEngineIn(t.Context(), t, opts)
+}
+
+// unconfiguredEngineIn is [unconfiguredEngineWith] booted under ctx:
+// brokertest.GitletMemoryIn for a node an activation has host code.
+func unconfiguredEngineIn(ctx context.Context, t *testing.T, opts engine.Options) *engine.Engine {
+	t.Helper()
 	if opts.Company != nil {
 		t.Fatal("unconfiguredEngineWith boots a node with no company; the case named one")
 	}
@@ -68,11 +82,11 @@ func unconfiguredEngineWith(t *testing.T, opts engine.Options) *engine.Engine {
 			brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 		})
 	}
-	e, err := engine.New(t.Context(), opts)
+	e, err := engine.New(ctx, opts)
 	if err != nil {
 		t.Fatalf("an engine with no company was refused: %v", err)
 	}
-	t.Cleanup(func() { e.Stop(context.Background()) })
+	t.Cleanup(func() { e.Stop(context.WithoutCancel(ctx)) })
 	return e
 }
 

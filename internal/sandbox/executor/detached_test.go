@@ -18,7 +18,7 @@ import (
 // builds a mebibyte rather than thirty-two of them. Every case here sizes a
 // file past the cap from [sandbox.FakeSandbox.ReadCap]; that real boxes read
 // to MaxFileBytes is the file contract's to certify.
-func box(t *testing.T, runner *executor.Runner) *sandbox.FakeSandbox {
+func box(t testing.TB, runner *executor.Runner) *sandbox.FakeSandbox {
 	t.Helper()
 	b := sandbox.NewFakeSandbox("box-1").CapReads(boxReadCap)
 	if err := runner.Install(t.Context(), b); err != nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -187,7 +188,7 @@ func (e *estate) Revoke(_ context.Context, person, opID, _ string) (statelog.Res
 	return e.outcome("Revoke", opID, 11), nil
 }
 
-func (e *estate) SessionStanding(context.Context, string, time.Time) (string, bool, error) {
+func (e *estate) SessionStanding(context.Context, string, fleettime.Clock) (string, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.owner, e.owner != "" && !e.over, nil

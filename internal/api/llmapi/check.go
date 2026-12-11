@@ -90,7 +90,7 @@ func (s *Service) check(w http.ResponseWriter, r *http.Request, _ *types.ModelAc
 	switch {
 	case errors.As(err, &running):
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeCheckInProgress,
-			httpjson.Detail{"running": queries.ModelCheckOf(running.Running, s.now())})
+			httpjson.Detail{"running": queries.ModelCheckOf(running.Running, s.fleet)})
 		return
 	case errors.Is(err, ErrModelChecksStopped):
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(StoppingRetryAfter),
@@ -109,7 +109,7 @@ func (s *Service) check(w http.ResponseWriter, r *http.Request, _ *types.ModelAc
 		status = http.StatusAccepted
 		w.Header().Set("Location", "/llm/providers/"+url.PathEscape(key)+"/check")
 	}
-	httpjson.Write(w, status, queries.ModelCheckOf(started, s.now()))
+	httpjson.Write(w, status, queries.ModelCheckOf(started, s.fleet))
 }
 
 // boundedAnswer is a check's answer as its record keeps it: whole where it

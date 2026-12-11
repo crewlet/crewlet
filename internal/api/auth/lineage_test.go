@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/artifactrender"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 )
@@ -36,15 +37,15 @@ type standings struct {
 	live  bool
 	err   error
 	asked []string
-	// at is the instant each ask judged the standing at.
-	at []time.Time
+	// on is the fleet time each ask judged the standing on.
+	on []fleettime.Clock
 }
 
-func (s *standings) SessionStanding(_ context.Context, lineage string, now time.Time) (string, bool, error) {
+func (s *standings) SessionStanding(_ context.Context, lineage string, fleet fleettime.Clock) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.asked = append(s.asked, lineage)
-	s.at = append(s.at, now)
+	s.on = append(s.on, fleet)
 	return s.owner, s.live, s.err
 }
 
@@ -312,13 +313,6 @@ func TestARendersNameStandsForNobodyOnTheOrigin(t *testing.T) {
 	}
 }
 
-// fleetEdges is a node's fleet time: the earliest and the latest the fleet's
-// clock can read, its measure's error either side.
-type fleetEdges struct{ earliest, latest time.Time }
-
-func (e fleetEdges) Latest() time.Time   { return e.latest }
-func (e fleetEdges) Earliest() time.Time { return e.earliest }
-
 // A SESSION'S STANDING IS JUDGED AT THE FLEET'S EARLIEST, as its cookie is:
 // another node stamped the row's absolute expiry at the fleet's latest, so a
 // node whose own clock runs 50 minutes ahead never reads a live session's
@@ -330,8 +324,11 @@ func TestASessionsStandingIsJudgedAtTheFleetsEarliest(t *testing.T) {
 	t.Parallel()
 	s := newSignedIn(t)
 	fleet := s.at
+	// THE FLEET'S EARLIEST IS fleet: the signer's clock reads a second on,
+	// known within a second.
 	signer, err := session.New(session.Options{Material: sessionKeyring(),
-		Clock: fleetEdges{earliest: fleet, latest: fleet.Add(2 * time.Second)}})
+		Clock: fleettime.New(func() time.Time { return fleet.Add(time.Second) },
+			func() (time.Duration, time.Duration, bool) { return 0, time.Second, true })})
 	if err != nil {
 		t.Fatalf("build a signer: %v", err)
 	}
@@ -342,7 +339,11 @@ func TestASessionsStandingIsJudgedAtTheFleetsEarliest(t *testing.T) {
 	if _, how := lineages(t, g, st).Principal(t.Context(), iam.SessionName(s.lineage.String())); how != iam.Resolved {
 		t.Fatalf("a live session's name resolved %v", how)
 	}
-	if len(st.at) != 1 || !st.at[0].Equal(fleet) {
-		t.Errorf("the standing was judged at %v, want the fleet's earliest %s", st.at, fleet)
+	if len(st.on) != 1 {
+		t.Fatalf("the standing was asked %d times, want once", len(st.on))
+	}
+	if judged := st.on[0]; fleettime.StoredDeadline(fleet.Add(time.Nanosecond)).Passed(judged) ||
+		!fleettime.StoredDeadline(fleet).Passed(judged) {
+		t.Errorf("the standing was not judged at the fleet's earliest, %s", fleet)
 	}
 }

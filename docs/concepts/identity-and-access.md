@@ -819,7 +819,10 @@ surface.
 **It stays redeemable for one week**, the security horizon: the link is a bearer
 credential in a mailbox, so the window is how long a compromised mailbox yields
 an account, and a week survives somebody being away. A created person's first
-password link gets the same week.
+password link gets the same week. Both are stamped and judged on
+[fleet time](../guides/deployment.md#signed-on-one-node-judged-on-another), so a
+node whose clock runs ahead never closes one, or frees the seat an invitation
+holds, before the week is out.
 
 **An invitation is listed and withdrawn, never read back.** `GET
 /iam/invitations` (`crewlet iam invitations`) lists invitations nobody has
@@ -1382,7 +1385,9 @@ A Tier A token minting one names the service account (`?person=`, or `-person` o
 **What ends one.**
 - Revoking it (`crewlet iam revoke-credential <id> -person
 <owner>`, or `DELETE /iam/credentials/{id}`): on each node the moment the revocation's record applies there, whatever instant it is stamped with (the stamp is the revoking node's clock, kept so the listing can say when; a node whose clock ran behind would otherwise keep serving the token).
-- Its expiry.
+- Its expiry, stamped and judged on
+  [fleet time](../guides/deployment.md#signed-on-one-node-judged-on-another): a node
+  whose clock runs ahead never refuses it early.
 - Its owner being suspended, retired or removed.
 - Its owner being **signed out everywhere** (`crewlet iam revoke`): a token is minted at its owner's revocation epoch and refused once that moves, which makes offboarding complete.
 - `crewlet iam invalidate-all`: a token is minted at the company's session generation too, for [a restore's reason](#two-counters-and-why-there-are-two).
@@ -1572,7 +1577,7 @@ What each gesture ends is the route's:
 | **New service account** · **Create token** | A machine with a coloned login and the ticked permissions (none by default; `admin` allowed), on a human seat nobody holds if it is to act as one, or none; then a [token](#machine-tokens-a-persons-own-and-a-service-accounts) out of its permissions, shown once |
 | **Edit** | One edit carrying only what changed: name (emptied, it clears), login, seat, access. A name this node's keyring cannot open is not offered for change, since a save would overwrite a name nobody read. A person's seat is chosen among the vacant human seats and their own, with no "No seat": it is moved, never cleared; a service account's may be none. Lowering what somebody holds reaches every token they minted, which carries only what its owner still holds. Taking Admin from yourself, suspending yourself or removing yourself while you are the only active person holding it says so first: afterwards only the deployment's own token (`api.auth.tokens`) could administer people |
 | **Suspend** · **Reactivate** | A suspended person may not act; every session, token and password reset link they hold ends, and their seat (which they keep) is withheld from contact routing. Reactivating restores routing and sign-in, and brings back nothing the suspension ended |
-| **Get reset link** | A [one-time link](#a-forgotten-password-is-a-one-time-link-from-an-administrator), shown once, good for a day, listed among their credentials. Spending it ends every session and token they hold. Every gesture that ends their sessions ends it too, so issue it after them |
+| **Get reset link** | A [one-time link](#a-forgotten-password-is-a-one-time-link-from-an-administrator), shown once, good for a day (on fleet time, never closed early), listed among their credentials. Spending it ends every session and token they hold. Every gesture that ends their sessions ends it too, so issue it after them |
 | **Reset two-step verification** | Clears their authenticator and recovery codes and ends every session, token and password reset link; where a second factor is required they enrol again at next sign-in, where optional they sign in on password alone until they set one up |
 | **Sign out everywhere** | Moves their revocation epoch: every session, personal token and password reset link they hold ends |
 | **Revoke** (a credential) | Ends that one credential: a token, a reset link, or how they prove who they are |

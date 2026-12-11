@@ -14,14 +14,15 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
-	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -49,6 +50,15 @@ const fleetBrokerSubjectPrefix = "crewlet.fleet.broker"
 // route runs on the asking node (package doc, "Broker membership").
 const fleetBrokerChannel = "fleet.broker"
 
+// fleetBrokerClockAllowance is how far the channel lets an asking node's clock
+// and a member's stand apart: twice [objstore.AssumedClockSkew], the most two
+// machines differ before `clock_skew` is raised. A member admits a request
+// until its deadline plus this by its own clock, and only one naming it as it
+// runs now ([brokerRequest.Member]). A copy inside the window is refused by
+// the guard at the process that took it; after a restart it names the
+// member's earlier boot, so it is not addressed.
+const fleetBrokerClockAllowance = 2 * objstore.AssumedClockSkew
+
 // brokerWire is the broker-membership channel's envelopes: one per node, both
 // halves, since a member both asks and answers.
 type brokerWire = signedask.Channel[brokerRequest, brokerReply]
@@ -58,7 +68,7 @@ type brokerWire = signedask.Channel[brokerRequest, brokerReply]
 // every node, so this fails only on a bootstrap [config.Bootstrap.Validate]
 // would already have refused.
 func newBrokerWire(ring recordseal.Keyring) (*brokerWire, error) {
-	wire, err := signedask.New[brokerRequest, brokerReply](fleetBrokerChannel, ring)
+	wire, err := signedask.New[brokerRequest, brokerReply](fleetBrokerChannel, ring, fleetBrokerClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the fleet broker's envelopes: %w", err)
 	}
@@ -321,7 +331,7 @@ type brokerRequest struct {
 	Deadline time.Time `json:"deadline"`
 
 	// Member is the member asked, as it runs now: its incarnation, as its
-	// presence lease names it (config.NewIncarnation). A member admits only a
+	// presence lease names it (incarnation.New). A member admits only a
 	// request naming itself as it runs now ([Engine.answerBroker]). REQUIRED:
 	// one naming no member runs nowhere, as an older unreleased build gets no
 	// compatibility.
@@ -344,12 +354,6 @@ type brokerRequest struct {
 // Binding is the request's id and deadline ([signedask.Request]).
 func (r brokerRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
-// Writes is true for everything but the group read: a removal replayed at a
-// member that restarted would remove a voter that rejoined under its name
-// (internal/signedask). An operation this build does not know runs nothing,
-// and is counted a write so a newer one is never taken unkept.
-func (r brokerRequest) Writes() bool { return r.Op != brokerOpGroup }
-
 const (
 	brokerOpGroup  = "group"
 	brokerOpRemove = "remove"
@@ -366,7 +370,7 @@ type brokerReply struct {
 	Code    string               `json:"code,omitempty"`
 	Detail  string               `json:"detail,omitempty"`
 	// Boot is, on a [brokerCodeRestarted] reply and only there, the boot that
-	// answered (config.NewIncarnation): the one its asker asks again
+	// answered (incarnation.New): the one its asker asks again
 	// ([FleetBroker.ask]).
 	Boot string `json:"boot,omitempty"`
 }
@@ -391,10 +395,6 @@ const (
 	// brokerCodeStale is a request the member did not run because it was
 	// not one to take now: past its deadline, unbound, or already taken.
 	brokerCodeStale = "stale"
-	// brokerCodeUnrecorded is a removal the member did not run because its
-	// own file would not keep the request's id ([signedask.Unrecorded]).
-	// Nothing ran, so the asker asks the next member.
-	brokerCodeUnrecorded = "unrecorded"
 	// brokerCodeNotAddressed is a request naming another member
 	// ([brokerRequest.Member]): nothing taken and nothing ran, so the asker
 	// asks the next member.
@@ -419,8 +419,8 @@ const (
 
 // errUnverifiedRequest is a member's answer that it ran nothing because it
 // could not verify what it was sent ([brokerCodeUnauthenticated]), was not to
-// take it now ([brokerCodeStale]) or could not keep its id
-// ([brokerCodeUnrecorded]): nothing ran, so another member may carry it.
+// take it now ([brokerCodeStale]) or was not its to take
+// ([brokerCodeNotAddressed]): nothing ran, so another member may carry it.
 var errUnverifiedRequest = errors.New("engine: the member ran nothing it was sent")
 
 // errorOf turns a member's refusal back into the sentinel it answered from,
@@ -429,7 +429,7 @@ func (r brokerReply) errorOf() error {
 	switch r.Code {
 	case "":
 		return nil
-	case brokerCodeUnauthenticated, brokerCodeStale, brokerCodeUnrecorded, brokerCodeNotAddressed:
+	case brokerCodeUnauthenticated, brokerCodeStale, brokerCodeNotAddressed:
 		return fmt.Errorf("%w (%s)", errUnverifiedRequest, r.Detail)
 	case brokerCodeNoGroup:
 		return fmt.Errorf("%w (%s)", jetstream.ErrNoMetaGroup, r.Detail)
@@ -488,14 +488,10 @@ func (e *Engine) serveFleetBroker(ctx context.Context) error {
 	if e.brokerWire == nil {
 		return errNoBrokerWire
 	}
-	// THE IDS THIS MEMBER HAS TAKEN, a removal's in its own file too, so a
-	// removal replayed after a restart is refused ([brokerRequest.Writes]).
-	// NOT SERVED where the file cannot say what it took: the error ends the
-	// node's start, and every asker meanwhile asks the other members.
-	taken, err := e.brokerWire.KeptGuard(ctx, store.NewTakenRequests(e.backends.Store), time.Now(), idsHeld(e.metrics))
-	if err != nil {
-		return fmt.Errorf("engine: serve the fleet's broker membership: %w", err)
-	}
+	// THE IDS THIS MEMBER HAS TAKEN, in memory: a removal replayed after a
+	// restart names this member's earlier boot ([brokerRequest.Member]), so
+	// it is not addressed and removes nothing.
+	taken := e.brokerWire.Guard(idsHeld(e.metrics))
 	stop, err := e.backends.Queue.Serve(ctx, fleetBrokerSubject(e.id), queue.ConcurrentAnswers,
 		func(ctx context.Context, raw []byte) ([]byte, error) {
 			return e.brokerWire.SealReply(e.answerBroker(ctx, raw, taken, time.Now()))
@@ -527,7 +523,7 @@ func (e *Engine) stopServingFleetBroker(ctx context.Context) {
 func (e *Engine) answerBroker(ctx context.Context, raw []byte, taken *signedask.Guard,
 	now time.Time) brokerReply {
 
-	admitted := e.brokerWire.AdmitTo(ctx, raw, taken, now, func(req brokerRequest) bool {
+	admitted := e.brokerWire.AdmitTo(raw, taken, now, func(req brokerRequest) bool {
 		return req.Member == e.incarnation
 	})
 	switch admitted.Disposition {
@@ -558,11 +554,6 @@ func (e *Engine) answerBroker(ctx context.Context, raw []byte, taken *signedask.
 			"from", admitted.Request.From, "detail", admitted.Why)
 		return brokerReply{Node: e.id, Request: admitted.ID, Code: brokerCodeStale,
 			Detail: fmt.Sprintf("%s: %s", e.id, admitted.Why)}
-	case signedask.Unrecorded:
-		// THIS MEMBER'S FILE would not keep the id, logged at error by the
-		// guard: nothing ran, so the asker asks the next member.
-		return brokerReply{Node: e.id, Request: admitted.ID, Code: brokerCodeUnrecorded,
-			Detail: fmt.Sprintf("%s: %s", e.id, admitted.Why)}
 	}
 	req := admitted.Request
 	out := e.runBroker(ctx, req)
@@ -572,13 +563,13 @@ func (e *Engine) answerBroker(ctx context.Context, raw []byte, taken *signedask.
 
 // brokerNotAddressed answers a request the fleet signed for some member other
 // than this one as it runs now, which took no id and ran nothing: one naming no
-// member, or no member's boot ([config.SplitIncarnation]), is refused as
+// member, or no member's boot ([incarnation.Split]), is refused as
 // stale; one naming this member under another boot says it restarted, which
 // its asker tells apart from a fault; one naming another member says so.
 func (e *Engine) brokerNotAddressed(ctx context.Context, admitted signedask.Admission[brokerRequest]) brokerReply {
 	req := admitted.Request
 	out := brokerReply{Node: e.id, Request: admitted.ID}
-	to, _, ok := config.SplitIncarnation(req.Member)
+	to, _, ok := incarnation.Split(req.Member)
 	switch {
 	case req.Member == "":
 		out.Code, out.Detail = brokerCodeStale, fmt.Sprintf("%s: the request names no member "+
@@ -647,7 +638,7 @@ func (e *Engine) removeHere(ctx context.Context, peer, node string, by iam.Actor
 }
 
 // presentNode is one live node as its presence lease names it: what it is, and
-// the owner it runs as (config.NewIncarnation), which a request to it names.
+// the owner it runs as (incarnation.New), which a request to it names.
 type presentNode struct {
 	profile placement.NodeProfile
 	owner   string
@@ -794,7 +785,7 @@ func unsentAsk(member askedMember, followed bool, err error) (brokerReply, asked
 // ([twinsLog]); a named boot not of member's shape is logged as malformed.
 func (f *FleetBroker) twinBoots(ctx context.Context, member, named, followed string) string {
 	f.e.metrics.Add(metrics.BrokerDuplicateBoots, 1, metrics.Attrs{"member": member})
-	if of, _, ok := config.SplitIncarnation(named); !ok || of != member {
+	if of, _, ok := incarnation.Split(named); !ok || of != member {
 		named = malformedBoot
 	}
 	pair := strings.Join(slices.Sorted(slices.Values([]string{named, followed})), " ")
@@ -834,10 +825,10 @@ func (t *twinsLog) fresh(member, pair string) bool {
 
 // followMember is the boot a [brokerCodeRestarted] reply from member names,
 // asked once more, or why it is not believed: another boot of member's node
-// ([config.SplitIncarnation]) than the one asked. One naming none, a malformed
+// ([incarnation.Split]) than the one asked. One naming none, a malformed
 // boot, another node's or the same boot is malformed, as an unbelieved reply is.
 func followMember(member askedMember, reply brokerReply) (string, string) {
-	if of, _, ok := config.SplitIncarnation(reply.Boot); !ok || of != member.node || reply.Boot == member.owner {
+	if of, _, ok := incarnation.Split(reply.Boot); !ok || of != member.node || reply.Boot == member.owner {
 		return "", fmt.Sprintf("it said it restarted, naming the boot %q, which is not "+
 			"another boot of %s", reply.Boot, member.node)
 	}

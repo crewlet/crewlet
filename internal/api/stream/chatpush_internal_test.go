@@ -130,7 +130,8 @@ func presenceHub(t *testing.T, broker *memory.Broker, node string) *presence.Hub
 	}
 	t.Cleanup(func() { _ = q.Stop(context.Background()) })
 	wire, err := signedask.NewOneWay[presence.Frame](presence.Channel,
-		recordseal.OneKey("k1", "the chat arm suite's fleet key material"))
+		recordseal.OneKey("k1", "the chat arm suite's fleet key material"),
+		presence.FrameClockAllowance)
 	if err != nil {
 		t.Fatal(err)
 	}

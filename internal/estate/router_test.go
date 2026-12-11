@@ -429,7 +429,8 @@ func (f fakeUsage) ToolsElided(context.Context, string, string) (int64, error) {
 
 func (f fakeUsage) MeterTotals(context.Context) (usage.Totals, error) {
 	return usage.Totals{Meters: usage.Meters{AgentRuns: 11, BusyMS: 12_000, InputTokens: 1_300, OutputTokens: 140,
-		ToolCalls: 15}, At: statelog.Position{Stream: "CREWLET_USAGE_LOG", Generation: 1, Seq: 40}}, nil
+		ToolCalls: 15, Agents: map[string]int64{"seat-1": 30_000}},
+		At: statelog.Position{Stream: "CREWLET_USAGE_LOG", Generation: 1, Seq: 40}}, nil
 }
 
 // fakeReaders are the readers every node's fake usage half holds of a
@@ -695,7 +696,7 @@ func newFleet(t *testing.T, names ...string) *fleet {
 	for _, name := range names {
 		node := &fakeNode{name: name, units: chartOf(name)}
 		f.nodes[name] = node
-		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
+		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
 			Held: signedasktest.Uncounted, Incarnation: bootOf(name), Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		})
 		if err != nil {
@@ -772,7 +773,7 @@ func (s silencer) Serve(ctx context.Context, subject string, answers int,
 	return s.q.Serve(ctx, subject, answers, func(ctx context.Context, raw []byte) ([]byte, error) {
 		// Opened as a fleet member reads it: the zero request where it is
 		// not the fleet's.
-		req := opened(ctx, raw)
+		req := opened(raw)
 		s.node.mu.Lock()
 		s.node.requests++
 		if req.AcceptLagging {
@@ -2914,8 +2915,9 @@ func TestAWrongUsageCopyAnswersNoSpendScreen(t *testing.T) {
 	}
 	totals, err := u.MeterTotals(ctx)
 	if want := (usage.Totals{Meters: usage.Meters{AgentRuns: 11, BusyMS: 12_000, InputTokens: 1_300,
-		OutputTokens: 140, ToolCalls: 15}, At: statelog.Position{Stream: "CREWLET_USAGE_LOG", Generation: 1,
-		Seq: 40}}); err != nil || totals != want || local.askedFor("usage.meter_totals") {
+		OutputTokens: 140, ToolCalls: 15, Agents: map[string]int64{"seat-1": 30_000}},
+		At: statelog.Position{Stream: "CREWLET_USAGE_LOG", Generation: 1, Seq: 40}}); err != nil ||
+		!reflect.DeepEqual(totals, want) || local.askedFor("usage.meter_totals") {
 		t.Fatalf("meter totals = (%+v, %v), want a peer's %+v whole", totals, err, want)
 	}
 	for name, read := range map[string]func() (int, error){

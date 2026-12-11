@@ -27,7 +27,7 @@ func steppedReading(t *testing.T) (*follower, *sandbox.FakeSandbox, Paths) {
 	if err := runner.Install(t.Context(), b); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	return runner.Follow(sandbox.RunHandle{}).(*follower), b, PathsFor(b)
+	return runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)).(*follower), b, PathsFor(b)
 }
 
 // catchUpStream is an error stream many read pieces long, a credential in it.
@@ -146,8 +146,10 @@ func TestAReadingBehindWhenItsJobEndsStillFinishes(t *testing.T) {
 func TestAReadingShowingTheErrorStreamIsBehindByTheUnreadTranscript(t *testing.T) {
 	t.Parallel()
 	f, b, p := steppedReading(t)
-	events := strings.Repeat(`{"type":"crewlet.noise"}`+"\n", 6000)
-	b.Put(f.harness.Output(p).Stdout, events)
+	// Past what one read's share takes in its few looks, a buffer of
+	// [lineChunkBytes] each.
+	events := strings.Repeat(`{"type":"crewlet.noise"}`+"\n", 60000)
+	b.Put(f.runner.harness.Output(p).Stdout, events)
 	b.Put(p.Err(), "starting the run\n")
 	first, err := f.Read(t.Context(), b)
 	if err != nil {
@@ -238,6 +240,7 @@ type refusingLiveRedaction struct {
 	w       io.Writer
 	final   int64
 	refused bool
+	parksAsAStream
 }
 
 const refuse = "refused here"

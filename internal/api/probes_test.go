@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -283,13 +284,13 @@ func TestTheProbeSurfaceServesItsOwnBoxesOnThisHostAlone(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	material := runtoken.OneKey("k", "test-key")
-	bridge, err := mcpbridge.New(mcpbridge.Options{Material: material, HostURL: "http://127.0.0.1:8080"})
+	bridge, err := mcpbridge.New(mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: material, HostURL: "http://127.0.0.1:8080"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	receiver, err := sandbox.BuildOtelReceiver(func(name string) string {
 		return map[string]string{sandbox.OtelUpstreamEndpointVar: upstream.URL}[name]
-	}, material, "http://127.0.0.1:8080")
+	}, material, "http://127.0.0.1:8080", fleettime.New(nil, nil))
 	if err != nil || receiver == nil {
 		t.Fatalf("the receiver: %v, %v", receiver, err)
 	}

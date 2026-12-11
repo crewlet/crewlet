@@ -29,6 +29,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -120,7 +121,7 @@ func launchScreened(t *testing.T, browserSeat bool, ensure string) screenedLaunc
 	t.Helper()
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
-	bridge := bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL})
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL})
 	mux := http.NewServeMux()
 	mux.Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())
 	mux.Handle(mcpbridge.BrowserPattern, bridge.BrowserHandler())
@@ -246,7 +247,7 @@ func TestARecoveredJobsBrowserIsServedAgainFromItsRecord(t *testing.T) {
 func TestAHubWhoseOpeningIsRefusedIsClosed(t *testing.T) {
 	t.Parallel()
 	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
-	refused := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key")}),
+	refused := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key")}),
 		screenLimits: screen.NewLimits(nil), screenPublisher: screenPublisherOn(t, memory.New())}
 	session := screenSession(seat)
 	if _, err := refused.openBridge(t.Context(), session, newBridgeLedger(nil, nil), nil,
@@ -260,7 +261,7 @@ func TestAHubWhoseOpeningIsRefusedIsClosed(t *testing.T) {
 		t.Errorf("the refused opening's screen answers %v, want %v", err, browser.ErrScreenClosed)
 	}
 
-	served := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
+	served := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"),
 		BaseURL: "https://engine.example.com"}), screenLimits: screen.NewLimits(nil),
 		screenPublisher: screenPublisherOn(t, memory.New())}
 	_ = served.bridge.Handler()
@@ -301,7 +302,7 @@ func TestANodeFollowsItsSeatsBrowsersControlOnlyWhereItsStoreOffersTheClass(t *t
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
-			e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
+			e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"),
 				BaseURL: "https://engine.example.com"}), screenLimits: screen.NewLimits(nil),
 				screenPublisher: screenPublisherOn(t, q), screenWires: testScreenWires(),
 				answerBudget: queue.NewAnswerBudget(nil), id: "node-a", incarnation: "node-a:" + uuid.NewString(),
@@ -459,7 +460,7 @@ func TestEveryJobsScreenOnANodeSharesItsLimits(t *testing.T) {
 	one := costlimit.Rates{PrincipalRate: 100, PrincipalBurst: 100, ScopeRate: 1, ScopeBurst: 1}
 	at := time.Now()
 	still := func() time.Time { return at }
-	e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
+	e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"),
 		BaseURL: "https://engine.example.com"}),
 		screenLimits: screen.Limits{Frames: costlimit.New(one, still), States: costlimit.New(one, still),
 			Checkins: costlimit.New(one, still), Outcomes: costlimit.New(one, still)},

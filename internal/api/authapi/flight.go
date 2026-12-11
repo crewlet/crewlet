@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
@@ -32,6 +33,13 @@ const flightCookieName = "__Host-crewlet_oidc_flight"
 // the longest RFC 6749 (section 4.1.2) lets an authorization code live, which
 // covers a sign-in page and its second factor.
 const flightLifetime = 10 * time.Minute
+
+// flightClockErr is the most a measure may err by and still correct a
+// flight's clock ([fleettime.Clock.WithinAtMost]). A start stamped at the
+// latest stands up to twice its node's error past the fleet's time; held to
+// half of [oidc.Skew], the future guard never refuses a live flight and the
+// issuer's `iat` keeps the other half against it.
+const flightClockErr = oidc.Skew / 4
 
 // flightDomain separates the flight's key from every other key the keyring
 // derives (internal/runtoken's rule), and is the seal's associated data.
@@ -59,7 +67,9 @@ type flight struct {
 	State    string        `json:"state"`
 	Nonce    string        `json:"nonce"`
 	Verifier string        `json:"verifier"`
-	Began    time.Time     `json:"began"`
+	// Began is when the flight began, on the fleet's time: the node the
+	// issuer returns the browser to ages it, never early.
+	Began fleettime.Started `json:"began"`
 
 	// Invitation, Secret, Login and Name are a redemption's: the link and
 	// what its form chose, held for the return.
@@ -80,7 +90,9 @@ type flight struct {
 
 // protocol is the flight as internal/oidc reads it.
 func (f flight) protocol() oidc.Flight {
-	return oidc.Flight{State: f.State, Nonce: f.Nonce, Verifier: f.Verifier, Began: f.Began}
+	// Shown: oidc holds the issuer's `iat` to it, and the issuer's clock is
+	// not the fleet's, so only oidc.Skew stands between them.
+	return oidc.Flight{State: f.State, Nonce: f.Nonce, Verifier: f.Verifier, Began: f.Began.Shown()}
 }
 
 // flights seals and opens flight cookies under the fleet keyring.
@@ -135,9 +147,10 @@ func (fs *flights) seal(f flight) (string, error) {
 // under a key this node does not hold, or past [flightLifetime].
 var errFlightLost = errors.New("authapi: no sign-in flight this node can open")
 
-// open reads a cookie value back, refusing one that does not open or that is
-// older than [flightLifetime] at now.
-func (fs *flights) open(value string, now time.Time) (flight, error) {
+// open reads a cookie value back, refusing one that does not open, that is
+// older than [flightLifetime] on the fleet's time, or that began more than
+// [oidc.Skew] past it.
+func (fs *flights) open(value string, fleet fleettime.Clock) (flight, error) {
 	tag, body, ok := strings.Cut(value, ".")
 	aead, held := fs.keys[tag]
 	if !ok || !held {
@@ -156,7 +169,7 @@ func (fs *flights) open(value string, now time.Time) (flight, error) {
 	if err := json.Unmarshal(plain, &f); err != nil {
 		return flight{}, errFlightLost
 	}
-	if f.Began.IsZero() || now.Sub(f.Began) > flightLifetime || f.Began.After(now.Add(oidc.Skew)) {
+	if f.Began.IsZero() || f.Began.Older(fleet, flightLifetime) || f.Began.Ahead(fleet, oidc.Skew) {
 		return flight{}, errFlightLost
 	}
 	return f, nil

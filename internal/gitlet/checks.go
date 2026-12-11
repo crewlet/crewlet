@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -589,8 +590,9 @@ type CheckStarted struct {
 	// later record once it made one.
 	Box string `json:"box,omitempty"`
 	// StartedAt is the claiming node's instant: the claim's key, with
-	// Runner, so two claims of one attempt converge on the lower.
-	StartedAt time.Time `json:"started_at"`
+	// Runner, so two claims of one attempt converge on the lower. Another
+	// node's sweep ages it, so it is a fleettime.Started (ADR-0203).
+	StartedAt fleettime.Started `json:"started_at"`
 	// Required is, on a person's CI's report, whether the target's gate
 	// requires the check, as its decide read it (an engine's attempt says so on
 	// its queue, [CheckQueued.Required]). Version 8 ([GateChecksVersion]).

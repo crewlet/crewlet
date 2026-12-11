@@ -49,3 +49,35 @@ func TestAServedNodesAssistantCountsItsGuardsIntoItsGauge(t *testing.T) {
 		}
 	}
 }
+
+// A DRAINING NODE STOPS ITS TURNS UNTIL THE LAST HAS ENDED: shutdown drains
+// the engine, which gives presence up, and only then closes the assistant
+// (httpSurface.stop), whose fleet answers peers' stops and holds the runner
+// lease. The fleet withdraws only once the service's Close has returned, so
+// a stop arriving while a turn still runs is answered and carried out.
+//
+// Mutation: close the fleet first in closeInOrder, red.
+func TestTheAssistantsFleetWithdrawsOnlyOnceItsTurnsHaveEnded(t *testing.T) {
+	t.Parallel()
+	var turnsEnded bool
+	turns := closeFunc(func(context.Context) error { turnsEnded = true; return nil })
+	var closes, early int
+	fleet := closeFunc(func(context.Context) error {
+		closes++
+		if !turnsEnded {
+			early++
+		}
+		return nil
+	})
+	closeInOrder(t.Context(), turns, fleet, logging.Get("assistant"))
+	if closes == 0 || early != 0 {
+		t.Fatalf("the fleet withdrew %d times, %d of them before the turns had ended; want it "+
+			"withdrawn only after them", closes, early)
+	}
+	closeInOrder(t.Context(), turns, nil, logging.Get("assistant"))
+}
+
+// closeFunc is a Close the case records.
+type closeFunc func(context.Context) error
+
+func (f closeFunc) Close(ctx context.Context) error { return f(ctx) }

@@ -327,8 +327,16 @@ func (s Session) Kept() executorkeep.TurnRow {
 		ContextTokens: s.ContextTokens, Interrupted: s.Interrupted, CapturedAt: s.CapturedAt,
 		WentOn:  s.HasObject() && s.endWentPast(),
 		Lost:    s.Ending != nil && s.Ending.Outcome == executorkeep.OutcomeLost,
-		EndedAt: s.EndedAt, BaseTurn: s.BaseTurn,
+		EndedAt: s.EndedAt, BaseTurn: s.BaseTurn, KeptOn: s.keptOn(),
 	}
+}
+
+// keptOn is the node its end says kept the turn's box ([executorkeep.Ending.KeptOn]).
+func (s Session) keptOn() string {
+	if s.Ending == nil {
+		return ""
+	}
+	return s.Ending.KeptOn
 }
 
 // Kept is the read as a turn's first launch freezes it

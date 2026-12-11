@@ -57,6 +57,25 @@
 // drain, a stop of every box), never the document, the secret store or the
 // directory. Versioned by path; an engine serves its current version and the
 // one before it, and the unversioned capabilities document lists them.
+//
+// # The operate gauges count the company, whichever node answers
+//
+// GET /operate/v1/gauges (operategauges.go) reads each count from a source
+// every node shares. Turns running are the executors' run records in the
+// coordination store: every run whose ending is not decided, but one waiting
+// on a person (sandbox's PendingRun.WaitsOnPerson) or on another run, which
+// counts itself; a run waiting on its own calls still works. A turn parks
+// while its executor works in its box and holds no node's turn slot then, so
+// a sum of the slots (internal/node's InFlightTurns, a presence lease's
+// `in_flight`) misses most of the work, and a draining node's turns with its
+// dropped lease. A `resumed` run counts though the executors panel leaves it
+// out: the panel shows boxes and draws the resumed turn from its live calls,
+// while here the record is the only witness of that turn. The record does not
+// see a turn's first segment before its first launch, and keeps a run of a
+// node that stopped until its seat's next holder takes it over. Agent seats
+// are the active revision's, counted as the seat limit counts them; people
+// are the directory's, proved at the identity log's end, so a copy behind
+// answers 503 rather than too few.
 package api
 
 import (

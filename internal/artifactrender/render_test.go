@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactserve/ticket"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser/chromiumtest"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -183,7 +184,7 @@ func newRig(t *testing.T, chrome string, mode artifacts.OriginMode, external str
 			Manifest: artifacts.Manifest{Entry: "index.html", Files: entries},
 		},
 	}
-	tickets, err := ticket.New(runtoken.OneKey("k1", "the-fleet-key"), nil)
+	tickets, err := ticket.New(runtoken.OneKey("k1", "the-fleet-key"), fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -111,7 +111,7 @@ type Records interface {
 	RecordStep(ctx context.Context, w Write, turn uuid.UUID, s wire.StepEvent) error
 	RecordCard(ctx context.Context, w Write, turn uuid.UUID, c wire.CardEvent, apps []string) error
 	ParkTurn(ctx context.Context, w Write, turn uuid.UUID, parked []byte, steps int) error
-	ResumeTurn(ctx context.Context, w Write, turn uuid.UUID, node string) error
+	ResumeTurn(ctx context.Context, w Write, turn uuid.UUID, node, incarnation string) error
 	CloseTurn(ctx context.Context, w Write, turn uuid.UUID, end assistantdomain.TurnEnd) error
 	// CreateProposal records a proposal a write's preview became
 	// ([proposal.New]), as it is.
@@ -229,9 +229,11 @@ type Remote interface {
 	// Another person's turn is [ErrNotFound].
 	Follow(ctx context.Context, owner, turn uuid.UUID, node string, after uint64,
 		w FrameWriter) (live.Reach, error)
-	// Stop asks node to stop owner's turn, answering the state it ended
-	// in where it was served. Another person's turn is [ErrNotFound].
-	Stop(ctx context.Context, owner, turn uuid.UUID, node string) (wire.TurnState, live.Reach, error)
+	// Stop asks the process to stop owner's turn, its incarnation as the
+	// turn's row names it ([assistantdomain.Turn.Incarnation]), answering
+	// the state it ended in where it was served. Another person's turn is
+	// [ErrNotFound]; a row naming no process is an error, never gone.
+	Stop(ctx context.Context, owner, turn uuid.UUID, incarnation string) (wire.TurnState, live.Reach, error)
 	// LastSeq is the newest seq any node numbered for owner's turn, and the
 	// node holding it: what a segment opened here continues after, so a
 	// client that drew frames from another node never meets a number it has

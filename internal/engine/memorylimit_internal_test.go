@@ -1,16 +1,21 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"runtime/metrics"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
+	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -54,9 +59,10 @@ func runtimeOverhead() int64 {
 // A GITLET NODE'S RESERVE AND ITS GO MEMORY LIMIT KEEP THE SAME LINES, at every
 // shape the concept page's table sizes that holds what it keeps: Gitlet keeps
 // the runtime's share, the page cache and the read lane from its background
-// work, the limit takes the page cache and the read lane out beside git's
-// transfers and that budget, and so the limit holds the executor's pools with
-// the heap's room and the runtime's own overhead.
+// work, its serving share giving way for the budget's floor, the limit takes
+// the page cache and the read lane out beside git's transfers and that budget,
+// and so the limit holds the executor's pools with the heap's room and the
+// runtime's own overhead.
 //
 // Mutations, each red: drop the read lane, the page cache or the tenth from
 // what Gitlet keeps, or the read lane or the page cache from what the limit
@@ -83,16 +89,17 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 			}
 			boot := testBootstrap(t)
 			boot.Node.Roles = shape.roles
-			lines := e.budgetNode(&boot).Of(shape.memory, shape.cores)
-			kept := lines.Kept()
 			transfers := TestGitTransfers * gitproc.TransferMemory
+			lines := e.budgetNode(&boot).WithSets(shape.memory, shape.cores, transfers+cache.MaintenanceFloor())
+			kept := lines.Kept()
 			left := max(0, shape.memory-kept)
 			serving := min(int64(shape.cores)*cache.ServingMemoryPerCore,
-				left/(gitproc.CoreMemory>>20)*(cache.ServingMemoryPerCore>>20))
+				left/(gitproc.CoreMemory>>20)*(cache.ServingMemoryPerCore>>20),
+				max(0, shape.memory-kept-transfers-cache.MaintenanceFloor()))
 			budget := n.gitCache.BackgroundBudget()
 			if want := max(0, shape.memory-kept-transfers-serving); budget != want {
 				t.Errorf("the background budget is %d, want %d: the memory less every line (%+v), the transfers "+
-					"and the serving share", budget, want, lines)
+					"and the serving share, given way for the floor", budget, want, lines)
 			}
 			limit := (shape.memory - transfers - budget - lines.PageCache - lines.ReadLane) / 10 * 9
 			if got := l.seen(); !slices.Equal(got, []int64{limit}) {
@@ -105,6 +112,190 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 					overhead)
 			}
 		})
+	}
+}
+
+// A GITLET NODE'S DEFAULT LANES ARE SIZED BEFORE ITS SETS OF STAGE BUFFERS
+// PAST THE FIRST (nodebudget's package doc, "Gitlet's lanes come first"): a
+// node running seats half a set past four transfers' shares runs those four
+// on its two cores and keeps sets past the first, the cache keeping them
+// beside Gitlet; one half a set past one transfer and the floor keeps one set
+// and its background at the floor. Read through the limit each sets, which
+// takes out its transfers, its budget and its lines held outside.
+//
+// Mutations, each red: count the sets in Gitlet's reserve (a transfer is
+// lost); size them before the lanes or the floor; keep them from the cache.
+func TestAGitletNodesDefaultLanesAreSizedBeforeItsSets(t *testing.T) {
+	t.Parallel()
+	const cores = 2
+	unset := func(o *Options) {
+		o.gitCores, o.Bootstrap.Gitlet.MaxProcesses, o.Bootstrap.Gitlet.MaxTransfers = cores, 0, 0
+	}
+	ctx := SizedByTheMachine(t.Context(), "this case is about the lanes a Gitlet node derives from its memory")
+	boot := func(memory int64, with ...func(*Options)) *Engine {
+		e, err := newSizedCodeNodeIn(ctx, t, nil, memory, append([]func(*Options){unset}, with...)...)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		return e
+	}
+	bootstrap := testBootstrap(t)
+	node := boot(16 << 30).budgetNode(&bootstrap)
+	one := node.Of(0, cores)
+	if one.Boxes != 0 || node.PageCacheSized || node.LiveAdvancesAtMost < 2 {
+		t.Fatalf("the premise: a seats node keeping no box line, its page cache unsized, with room for two "+
+			"sets: %+v at most %d", one, node.LiveAdvancesAtMost)
+	}
+	half, floor := executor.LiveAdvancePoolBytes()*10/9/2, cache.MaintenanceFloor()
+	for _, tc := range []struct {
+		name      string
+		memory    int64
+		transfers int
+		sets      bool
+	}{
+		{"half a set past four transfers' shares", one.Kept() + 4*gitproc.TransferShare + half, 4, true},
+		{"half a set past one transfer and the floor", one.Kept() + gitproc.TransferMemory + floor + half, 1,
+			false},
+	} {
+		var l limitsSet
+		e := boot(tc.memory, l.option)
+		transfers := int64(tc.transfers) * gitproc.TransferMemory
+		lines := node.WithSets(tc.memory, cores, transfers+floor)
+		left := tc.memory - lines.Kept()
+		serving := min(cores*cache.ServingMemoryPerCore,
+			left/(gitproc.CoreMemory>>20)*(cache.ServingMemoryPerCore>>20), max(0, left-transfers-floor))
+		budget := left - transfers - serving
+		limit := nodebudget.Limit(tc.memory, transfers+budget+lines.Outside())
+		kept := 0
+		if s := e.stageSets.Load(); s != nil {
+			kept = s.n
+		}
+		if got := e.native.Load().gitCache.BackgroundBudget(); got != budget || got < floor ||
+			!slices.Equal(l.seen(), []int64{limit}) || kept != lines.LiveAdvances || (kept > 1) != tc.sets {
+			t.Errorf("%s: a budget of %d, limits %v and %d sets; want %d transfers on %d cores, a budget of "+
+				"%d, no less than the floor, a limit of %d, and the %d sets past them (more than one: %v)",
+				tc.name, got, l.seen(), kept, tc.transfers, cores, budget, limit, lines.LiveAdvances, tc.sets)
+		}
+	}
+}
+
+// A GITLET NODE'S DEFAULT LANES MAKE ROOM FOR THE READINGS' FLOOR: the cap
+// search sizes them against the lines at the floors (nodebudget.Node.Of), the
+// readings' floor among them, so a seats node of two cores whose second read
+// slot leaves its one transfer and background floor no room beside that
+// floor, though room without it, runs one slot and boots. Its lanes set by
+// hand to two processes, it is refused naming gitlet.max_processes, the one
+// its memory holds and the shortfall.
+//
+// Mutation: size the lanes against the lines without the readings' floor, and
+// the unset node keeps two slots and is refused.
+func TestAGitletNodesDefaultLanesMakeRoomForTheReadingsFloor(t *testing.T) {
+	t.Parallel()
+	const cores = 2
+	unset := func(o *Options) {
+		o.gitCores, o.Bootstrap.Gitlet.MaxProcesses, o.Bootstrap.Gitlet.MaxTransfers = cores, 0, 0
+	}
+	ctx := SizedByTheMachine(t.Context(), "this case is about the lanes a Gitlet node derives from its memory")
+	e, err := newSizedCodeNodeIn(ctx, t, nil, 16<<30, unset)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	bootstrap := testBootstrap(t)
+	node := e.budgetNode(&bootstrap)
+	two, floor, transfers := node.Of(0, cores), cache.MaintenanceFloor(), gitproc.TransferMemory
+	if two.Boxes != 0 || node.PageCacheSized || two.ReadingBudget == 0 ||
+		two.Kept()-node.Of(0, 1).Kept() <= nodebudget.ReadingsFloorLine()/2 {
+		t.Fatalf("the premise: a seats node keeping no box line, its page cache unsized, its readings' floor "+
+			"kept, a read slot past half that floor: %+v", two)
+	}
+	memory := two.Kept() + transfers + floor - nodebudget.ReadingsFloorLine()/2
+	var l limitsSet
+	e, err = newSizedCodeNodeIn(ctx, t, nil, memory, unset, l.option)
+	if err != nil {
+		t.Fatalf("a node short of a second read slot beside the readings' floor is refused: %v", err)
+	}
+	lines := node.WithSets(memory, 1, transfers+floor)
+	left := memory - lines.Kept()
+	serving := min(cache.ServingMemoryPerCore, left/(gitproc.CoreMemory>>20)*(cache.ServingMemoryPerCore>>20),
+		max(0, left-transfers-floor))
+	budget := left - transfers - serving
+	limit := nodebudget.Limit(memory, transfers+budget+lines.Outside())
+	if got := e.native.Load().gitCache.BackgroundBudget(); got != budget || got < floor ||
+		!slices.Equal(l.seen(), []int64{limit}) {
+		t.Errorf("a budget of %d and limits %v; want one read slot and one transfer, a budget of %d, no less "+
+			"than the floor, and a limit of %d", got, l.seen(), budget, limit)
+	}
+	byHand := func(o *Options) { o.Bootstrap.Gitlet.MaxProcesses = cores }
+	_, err = newSizedCodeNodeIn(ctx, t, nil, memory, unset, byHand)
+	for _, want := range []string{"gitlet.max_processes is 2, past the 1", "Set gitlet.max_processes to 1",
+		fmt.Sprintf("%d MiB short", mibUp(two.Kept()+transfers+floor-memory))} {
+		if !errors.Is(err, ErrMaintenanceFloorShort) || !strings.Contains(fmt.Sprint(err), want) {
+			t.Errorf("two processes set by hand: %v, want %v saying %q", err, ErrMaintenanceFloorShort, want)
+		}
+	}
+}
+
+// A GITLET NODE SHORT OF ITS BACKGROUND'S FLOOR IS REFUSED AS IT BOOTS, never
+// booted to log code_cache_memory_short: 2 GiB running seats beside Gitlet keeps
+// more than its memory for its lines and its one transfer, naming the readings'
+// floor among its lines, and 4 GiB holds them with the floor beside them
+// ([maintenanceFits]).
+//
+// Mutation: drop the check from limitMemory, and the 2 GiB node boots.
+func TestAGitletNodeShortOfItsFloorIsRefusedAsItBoots(t *testing.T) {
+	t.Parallel()
+	one := func(o *Options) { o.Bootstrap.Gitlet.MaxProcesses, o.Bootstrap.Gitlet.MaxTransfers = 1, 1 }
+	_, err := newSizedCodeNode(t, nil, 2<<30, one)
+	readings := fmt.Sprintf("%d MiB the readings' floor", nodebudget.ReadingsFloorLine()>>20)
+	if !errors.Is(err, ErrMaintenanceFloorShort) || !strings.Contains(err.Error(), "MiB short") ||
+		!strings.Contains(err.Error(), readings) {
+		t.Fatalf("2 GiB running seats beside Gitlet booted as %v, want ErrMaintenanceFloorShort naming its "+
+			"shortfall and %q among its lines", err, readings)
+	}
+	bootSizedCodeNode(t, nil, 4<<30, func(o *Options) {
+		o.Bootstrap.Gitlet.MaxProcesses, o.Bootstrap.Gitlet.MaxTransfers = 2, 2
+	})
+}
+
+// AN UNSET gitlet.max_processes BOOTS AT THE READ SLOTS THE MEMORY HOLDS: a
+// node of 64 cores on 8 GiB, whose one slot a core would take all of it for
+// the read lane alone, runs the most whose lanes keep its background work's
+// floor (gitproc's default). Set by hand to 64 it is refused naming that most;
+// set to it, it boots with the lanes and the limit the unset count sized; one
+// past it is refused naming it again.
+//
+// Mutation: size an unset count by the cores alone, and the 64-core node is
+// refused.
+func TestAnUnsetProcessCountBootsAtWhatTheMemoryHolds(t *testing.T) {
+	t.Parallel()
+	const memory = 8 << 30
+	withoutSeats := []string{"data", "gitlet", "ingress", "workers"}
+	processes := func(set int) func(*Options) {
+		return func(o *Options) { o.gitCores, o.Bootstrap.Gitlet.MaxProcesses = 64, set }
+	}
+	var unset limitsSet
+	bootSizedCodeNode(t, withoutSeats, memory, unset.option, processes(0))
+	_, err := newSizedCodeNode(t, withoutSeats, memory, processes(64))
+	const says = "gitlet.max_processes is 64, past the "
+	i := strings.Index(fmt.Sprint(err), says)
+	if !errors.Is(err, ErrMaintenanceFloorShort) || i < 0 {
+		t.Fatalf("64 processes set by hand on 8 GiB booted as %v, want %v saying %q", err,
+			ErrMaintenanceFloorShort, says)
+	}
+	var held int
+	if _, scan := fmt.Sscanf(fmt.Sprint(err)[i+len(says):], "%d", &held); scan != nil || held < 1 || held >= 64 {
+		t.Fatalf("the refusal names %d processes (%v), want the most below 64 that 8 GiB holds: %v", held, scan, err)
+	}
+	var at limitsSet
+	bootSizedCodeNode(t, withoutSeats, memory, at.option, processes(held))
+	if len(unset.seen()) != 1 || !slices.Equal(unset.seen(), at.seen()) {
+		t.Errorf("the unset count set limits %v, and %d set by hand %v: want the lanes the most held sizes",
+			unset.seen(), held, at.seen())
+	}
+	_, err = newSizedCodeNode(t, withoutSeats, memory, processes(held+1))
+	want := fmt.Sprintf("gitlet.max_processes is %d, past the %d", held+1, held)
+	if !errors.Is(err, ErrMaintenanceFloorShort) || !strings.Contains(fmt.Sprint(err), want) {
+		t.Errorf("one process past the most booted as %v, want %v saying %q", err, ErrMaintenanceFloorShort, want)
 	}
 }
 
@@ -132,12 +323,13 @@ func TestANodeWithoutGitletLimitsItsHeapByItsMemory(t *testing.T) {
 }
 
 // AN EXPLICIT GOMEMLIMIT WINS, "off" included: the engine sets none.
+// brokertest.GitletMemory: the fixture's declared shape holds its pinned lanes.
 //
 // Mutation: set the limit whatever GOMEMLIMIT says.
 func TestAnExplicitGOMEMLIMITWins(t *testing.T) {
 	t.Setenv("GOMEMLIMIT", "off")
 	var l limitsSet
-	bootSizedCodeNode(t, nil, 4<<30, l.option)
+	bootSizedCodeNode(t, nil, brokertest.GitletMemory, l.option)
 	if got := l.seen(); len(got) != 0 {
 		t.Errorf("with GOMEMLIMIT=off the engine set limits %v, want none", got)
 	}

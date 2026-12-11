@@ -1,0 +1,367 @@
+package fleettime_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
+)
+
+// node is one node of a two-node fleet: its clock runs skew from the fleet's,
+// and its measure of that is off by err, known within.
+type node struct {
+	skew, err, within time.Duration
+}
+
+// at is n's Clock when the fleet's true time is fleet.
+func (n node) at(fleet time.Time) fleettime.Clock {
+	return fleettime.New(func() time.Time { return fleet.Add(n.skew) },
+		func() (time.Duration, time.Duration, bool) { return n.skew + n.err, n.within, true })
+}
+
+// pairs are a stamping node and a judging node, each ahead, behind or true,
+// each measure off by its whole bound either way: every corner the edges cover.
+func pairs() []struct{ stamp, judge node } {
+	var nodes []node
+	for _, skew := range []time.Duration{40 * time.Minute, -3 * time.Minute, 0} {
+		for _, within := range []time.Duration{2 * time.Second, 500 * time.Millisecond} {
+			for _, sign := range []time.Duration{-1, 0, 1} {
+				nodes = append(nodes, node{skew: skew, err: sign * within, within: within})
+			}
+		}
+	}
+	var out []struct{ stamp, judge node }
+	for _, a := range nodes {
+		for _, b := range nodes {
+			out = append(out, struct{ stamp, judge node }{a, b})
+		}
+	}
+	return out
+}
+
+var (
+	t0     = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	window = 15 * time.Minute
+)
+
+// A DEADLINE ANOTHER NODE STAMPED IS NEVER PASSED EARLY, and is passed once the
+// two measures' bounds have gone by on top of it, whichever node runs ahead.
+func TestADeadlineAnotherNodeStampedIsNeverPassedEarly(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		dl := p.stamp.at(t0).DeadlineIn(window)
+		if dl.Passed(p.judge.at(t0.Add(window - time.Nanosecond))) {
+			t.Errorf("%+v stamped, %+v judged: passed before its window", p.stamp, p.judge)
+		}
+		if late := 2 * (p.stamp.within + p.judge.within); !dl.Passed(p.judge.at(t0.Add(window + late))) {
+			t.Errorf("%+v stamped, %+v judged: still live %s past its window", p.stamp, p.judge, late)
+		}
+	}
+}
+
+// A LAPSE ANOTHER NODE STAMPED IS NEVER HONOURED LATE, and is honoured until
+// the two measures' bounds short of it, whichever node runs ahead.
+func TestALapseAnotherNodeStampedIsNeverHonouredLate(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		l := p.stamp.at(t0).LapseIn(window)
+		if !l.Passed(p.judge.at(t0.Add(window))) {
+			t.Errorf("%+v stamped, %+v judged: honoured past its window", p.stamp, p.judge)
+		}
+		short := 2 * (p.stamp.within + p.judge.within)
+		if l.Passed(p.judge.at(t0.Add(window - short - time.Nanosecond))) {
+			t.Errorf("%+v stamped, %+v judged: refused %s short of its window", p.stamp, p.judge, short)
+		}
+	}
+}
+
+// A START ANOTHER NODE STAMPED IS NEVER AGED EARLY: not older than its window
+// at its window's end, older once the bounds have gone by on top of it.
+func TestAStartAnotherNodeStampedIsNeverAgedEarly(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		s := p.stamp.at(t0).Started()
+		if s.Older(p.judge.at(t0.Add(window)), window) {
+			t.Errorf("%+v stamped, %+v judged: older than its window at its end", p.stamp, p.judge)
+		}
+		late := 2 * (p.stamp.within + p.judge.within)
+		if !s.Older(p.judge.at(t0.Add(window+late+time.Nanosecond)), window) {
+			t.Errorf("%+v stamped, %+v judged: not older %s past its window", p.stamp, p.judge, late)
+		}
+		if s.Deadline(window).Passed(p.judge.at(t0.Add(window - time.Nanosecond))) {
+			t.Errorf("%+v stamped, %+v judged: its deadline passed early", p.stamp, p.judge)
+		}
+	}
+}
+
+// A START ANOTHER NODE STAMPED IS NEVER AHEAD OF A JUDGE early: judged at
+// the latest, a start any node stamped at the same true instant stands at
+// most twice the stamper's error past it, and one stamped later by more than
+// the slack and the judge's own error is ahead.
+func TestAStartAnotherNodeStampedIsNeverAheadEarly(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		slack := 2 * p.stamp.within
+		judge := p.judge.at(t0)
+		if s := p.stamp.at(t0).Started(); s.Ahead(judge, slack) {
+			t.Errorf("%+v stamped, %+v judged: a start of the same instant read ahead", p.stamp, p.judge)
+		}
+		later := p.stamp.at(t0.Add(slack + 2*p.judge.within + time.Nanosecond)).Started()
+		if !later.Ahead(judge, slack) {
+			t.Errorf("%+v stamped, %+v judged: a start past the slack and both errors not ahead", p.stamp, p.judge)
+		}
+	}
+	if (fleettime.Started{}).Ahead(fleettime.New(func() time.Time { return t0 }, nil), -time.Hour) {
+		t.Error("the zero Started read ahead")
+	}
+}
+
+// TWO STAMPS ORDER BY THEMSELVES, with no clock: a later start is After an
+// earlier, neither is After itself, and a start is Before a deadline after it
+// and not one at it.
+func TestStampsOrderByThemselves(t *testing.T) {
+	t.Parallel()
+	at := func(d time.Duration) fleettime.Clock {
+		return fleettime.New(func() time.Time { return t0.Add(d) }, nil)
+	}
+	early, late := at(0).Started(), at(time.Second).Started()
+	if !late.After(early) || early.After(late) || early.After(early) {
+		t.Errorf("After: late>early %v, early>late %v, early>early %v; want true, false, false",
+			late.After(early), early.After(late), early.After(early))
+	}
+	if !early.Before(early.Deadline(time.Nanosecond)) || early.Before(early.Deadline(0)) ||
+		early.Before(early.Deadline(-time.Second)) {
+		t.Error("Before does not hold a start strictly earlier than a deadline")
+	}
+}
+
+// THE TIME LEFT BEFORE A DEADLINE ANOTHER NODE STAMPED NEVER ENDS IT EARLY: a
+// timer set for it at any true instant fires no sooner than the window's end,
+// and at most the two measures' bounds after it; zero once it has passed.
+func TestTheTimeLeftBeforeADeadlineNeverEndsItEarly(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		dl := p.stamp.at(t0).DeadlineIn(window)
+		late := 2 * (p.stamp.within + p.judge.within)
+		for _, set := range []time.Duration{0, window / 2, window - time.Nanosecond} {
+			left := dl.Until(p.judge.at(t0.Add(set)))
+			if fires := set + left; fires < window || fires > window+late {
+				t.Errorf("%+v stamped, %+v judged at %s: a timer of %s fires at %s, want within [%s, %s]",
+					p.stamp, p.judge, set, left, fires, window, window+late)
+			}
+		}
+		if left := dl.Until(p.judge.at(t0.Add(window + late))); left != 0 {
+			t.Errorf("%+v stamped, %+v judged: %s left once it surely passed", p.stamp, p.judge, left)
+		}
+	}
+	if left := (fleettime.Deadline{}).Until(fleettime.New(func() time.Time { return t0 }, nil)); left != 0 {
+		t.Errorf("the zero Deadline has %s left, want none", left)
+	}
+}
+
+// A PROOF ANOTHER NODE STAMPED IS NEVER FRESH LATE: stale at its window's end,
+// fresh until the bounds short of it.
+func TestAProofAnotherNodeStampedIsNeverFreshLate(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		proved := p.stamp.at(t0).Proved()
+		if proved.Fresh(p.judge.at(t0.Add(window)), window) {
+			t.Errorf("%+v stamped, %+v judged: fresh at its window's end", p.stamp, p.judge)
+		}
+		short := 2 * (p.stamp.within + p.judge.within)
+		if !proved.Fresh(p.judge.at(t0.Add(window-short-time.Nanosecond)), window) {
+			t.Errorf("%+v stamped, %+v judged: stale %s short of its window", p.stamp, p.judge, short)
+		}
+	}
+}
+
+// A ZERO DEADLINE HAS PASSED, and stays passed however it is moved or paired:
+// a deadline nobody set fails closed.
+func TestAZeroDeadlineHasPassed(t *testing.T) {
+	t.Parallel()
+	c := fleettime.New(func() time.Time { return t0 }, nil)
+	var zero fleettime.Deadline
+	live := c.DeadlineIn(time.Hour)
+	for name, dl := range map[string]fleettime.Deadline{
+		"zero": zero, "zero plus an hour": zero.Plus(time.Hour),
+		"zero sooner than a live one": zero.Sooner(live), "a live one sooner than zero": live.Sooner(zero),
+	} {
+		if !dl.Passed(c) {
+			t.Errorf("%s: not passed", name)
+		}
+	}
+	if live.Passed(c) {
+		t.Error("control: a deadline an hour off has passed")
+	}
+}
+
+// A ZERO LAPSE HAS PASSED: a grant nobody bounded is honoured by nobody.
+func TestAZeroLapseHasPassed(t *testing.T) {
+	t.Parallel()
+	c := fleettime.New(func() time.Time { return t0 }, nil)
+	if !(fleettime.Lapse{}).Passed(c) {
+		t.Error("the zero Lapse is honoured")
+	}
+	if c.LapseIn(time.Hour).Passed(c) {
+		t.Error("control: a lapse an hour off has passed")
+	}
+}
+
+// A ZERO START IS NEVER OLDER than anything: a missing start ends nothing
+// early. Its deadline, a lifetime counted from nothing, has passed.
+func TestAZeroStartIsNeverOlder(t *testing.T) {
+	t.Parallel()
+	c := fleettime.New(func() time.Time { return t0 }, nil)
+	var zero fleettime.Started
+	if zero.Older(c, 0) || zero.Age(c) != 0 {
+		t.Errorf("the zero Started is older than nothing (age %s)", zero.Age(c))
+	}
+	if !zero.Deadline(time.Hour).Passed(c) {
+		t.Error("a deadline counted from the zero Started is live")
+	}
+	started := fleettime.New(func() time.Time { return t0.Add(-time.Hour) }, nil).Started()
+	if !started.Older(c, time.Minute) || started.Age(c) != time.Hour {
+		t.Errorf("control: a start an hour ago is not older than a minute (age %s)", started.Age(c))
+	}
+}
+
+// A ZERO PROOF IS NEVER FRESH: nothing proved is never recent.
+func TestAZeroProofIsNeverFresh(t *testing.T) {
+	t.Parallel()
+	c := fleettime.New(func() time.Time { return t0 }, nil)
+	if (fleettime.Proved{}).Fresh(c, 100*365*24*time.Hour) {
+		t.Error("the zero Proved is fresh")
+	}
+	if !c.Proved().Fresh(c, time.Minute) {
+		t.Error("control: a proof made now is stale")
+	}
+}
+
+// A STAMP ENCODES AS ITS TIME DID, byte for byte, zero and `omitzero`
+// included, and decodes back to the same instant: a retyped field keeps every
+// record and wire body it was in.
+func TestAStampEncodesByteForByteAsItsTime(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 10, 9, 30, 15, 123456789, time.UTC)
+	c := fleettime.New(func() time.Time { return at }, nil)
+	for _, instant := range []time.Time{at, {}} {
+		type plain struct {
+			A time.Time `json:"a"`
+			B time.Time `json:"b,omitzero"`
+		}
+		want, err := json.Marshal(plain{instant, instant})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []struct {
+			name string
+			in   any
+		}{
+			{"Deadline", stampPair(pick(instant, c.DeadlineIn(0)))},
+			{"Lapse", stampPair(pick(instant, c.LapseIn(0)))},
+			{"Started", stampPair(pick(instant, c.Started()))},
+			{"Proved", stampPair(pick(instant, c.Proved()))},
+		} {
+			got, err := json.Marshal(s.in)
+			if err != nil {
+				t.Fatalf("%s: %v", s.name, err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("%s at %v: encodes %s, want %s", s.name, instant, got, want)
+			}
+			if !roundTrip(t, s.in, got) {
+				t.Errorf("%s at %v: does not decode back to its instant", s.name, instant)
+			}
+		}
+	}
+}
+
+// pick is stamp, or its type's zero value where instant is zero.
+func pick[T any](instant time.Time, stamp T) T {
+	if instant.IsZero() {
+		var zero T
+		return zero
+	}
+	return stamp
+}
+
+// pair is a stamp in the two fields the encoding test compares.
+type pair[T any] struct {
+	A T `json:"a"`
+	B T `json:"b,omitzero"`
+}
+
+func stampPair[T any](s T) *pair[T] { return &pair[T]{A: s, B: s} }
+
+// roundTrip decodes encoded into a fresh value of in's type and reports
+// whether it holds in's instants.
+func roundTrip(t *testing.T, in any, encoded []byte) bool {
+	t.Helper()
+	switch in := in.(type) {
+	case *pair[fleettime.Deadline]:
+		var out pair[fleettime.Deadline]
+		mustDecode(t, encoded, &out)
+		return out.A.Equal(in.A) && out.B.Equal(in.B)
+	case *pair[fleettime.Lapse]:
+		var out pair[fleettime.Lapse]
+		mustDecode(t, encoded, &out)
+		return out.A.Equal(in.A) && out.B.Equal(in.B)
+	case *pair[fleettime.Started]:
+		var out pair[fleettime.Started]
+		mustDecode(t, encoded, &out)
+		return out.A.Equal(in.A) && out.B.Equal(in.B)
+	case *pair[fleettime.Proved]:
+		var out pair[fleettime.Proved]
+		mustDecode(t, encoded, &out)
+		return out.A.Equal(in.A) && out.B.Equal(in.B)
+	}
+	panic(fmt.Sprintf("no round trip for %T", in))
+}
+
+func mustDecode(t *testing.T, encoded []byte, into any) {
+	t.Helper()
+	if err := json.Unmarshal(encoded, into); err != nil {
+		t.Fatalf("decode %s: %v", encoded, err)
+	}
+}
+
+// A STORED STAMP IS THE INSTANT ITS DECODER READ, in UTC: the door rebuilds
+// what was encoded and nothing else.
+func TestAStoredStampIsTheInstantItsDecoderRead(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.FixedZone("ahead", 3600))
+	if got := fleettime.StoredDeadline(at).Shown(); !got.Equal(at) || got.Location() != time.UTC {
+		t.Errorf("StoredDeadline shows %v, want %v in UTC", got, at)
+	}
+	if got := fleettime.StoredStarted(at).Shown(); !got.Equal(at) || got.Location() != time.UTC {
+		t.Errorf("StoredStarted shows %v, want %v in UTC", got, at)
+	}
+}
+
+// A QUERY'S BOUND SELECTS EXACTLY WHAT PASSED WOULD: a row whose deadline is at
+// or before DeadlinesPassedBy has passed, and one after it has not, as a lapse
+// against LapsesPassedBy, at every instant around the window, so a store's
+// sweep never collects a stamp another node still honours.
+func TestAQueryBoundSelectsExactlyTheStampsPassedWould(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		dl, l := p.stamp.at(t0).DeadlineIn(window), p.stamp.at(t0).LapseIn(window)
+		for _, by := range []time.Duration{-time.Hour, -2 * time.Second, -time.Nanosecond, 0, time.Nanosecond,
+			2 * time.Second, time.Hour} {
+			judge := p.judge.at(t0.Add(window + by))
+			selected := !dl.Shown().After(judge.DeadlinesPassedBy()) //fixedwait:stated instants fixed clocks set
+			if selected != dl.Passed(judge) {
+				t.Errorf("%+v stamped, %+v judged %s past: the bound selects the deadline %v, Passed says %v",
+					p.stamp, p.judge, by, selected, dl.Passed(judge))
+			}
+			selected = !l.Shown().After(judge.LapsesPassedBy()) //fixedwait:stated instants fixed clocks set
+			if selected != l.Passed(judge) {
+				t.Errorf("%+v stamped, %+v judged %s past: the bound selects the lapse %v, Passed says %v",
+					p.stamp, p.judge, by, selected, l.Passed(judge))
+			}
+		}
+	}
+}

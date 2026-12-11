@@ -86,7 +86,7 @@ func fullEnding() executorkeep.Ending {
 		NotContinued: []executorkeep.NotContinued{{Loss: executorkeep.LossCaptureLate,
 			Instead: executorkeep.InsteadOlder,
 			Older:   &executorkeep.CapturePlace{LaunchSeq: 1, CaptureSeq: 2}, Detail: "a newer capture was being kept"}},
-		Summary: fullSummary()}
+		Summary: fullSummary(), KeptOn: "node-b"}
 }
 
 // sessionOf is one turn's row with every field set, so a field the wire
@@ -163,7 +163,7 @@ func sameHere[R any](t *testing.T, what string, routed, local R, err error) {
 // serveExecutor makes local answer the fleet as the data node name, on q.
 func serveExecutor(t *testing.T, q Server, name string, local LocalBackends) {
 	t.Helper()
-	stop, err := Serve(t.Context(), q, ServerOptions{Held: signedasktest.Uncounted, Taken: signedasktest.NewLedger(), Incarnation: bootOf(name), Local: local, Envelopes: fleetEnvelopes})
+	stop, err := Serve(t.Context(), q, ServerOptions{Held: signedasktest.Uncounted, Incarnation: bootOf(name), Local: local, Envelopes: fleetEnvelopes})
 	if err != nil {
 		t.Fatalf("serve %s: %v", name, err)
 	}
@@ -1103,7 +1103,7 @@ func TestTheExecutorFacadesAskExactlyTheExecutorOperations(t *testing.T) {
 				t.Errorf("%s.%s asked %d operations, want one", v.Type().Name(), method, len(sent))
 				continue
 			}
-			got[opened(t.Context(), sent[0].payload).Op] = true
+			got[opened(sent[0].payload).Op] = true
 		}
 		want := map[string]bool{}
 		for name, spec := range registry {

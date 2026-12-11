@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -103,10 +104,9 @@ func TestAMintedTokenIsShownOnceAndVerifiesAgainstWhatWasStored(t *testing.T) {
 		t.Errorf("the token carries position %d, want the landed 7",
 			token.Position)
 	}
-	if minted.Label != "release" ||
-		minted.ExpiresAt != at.Add(credential.DefaultTokenLifetime) {
-		t.Errorf("the mint was asked for label %q expiring %s", minted.Label,
-			minted.ExpiresAt)
+	if minted.Label != "release" || minted.Lifetime != credential.DefaultTokenLifetime {
+		t.Errorf("the mint was asked for label %q lasting %s", minted.Label,
+			minted.Lifetime)
 	}
 	// A FRESH OPERATION, never the caller's Idempotency-Key: a replayed
 	// mint would hand back the first attempt's record with this
@@ -527,7 +527,7 @@ func TestAPersonMintsTheirOwnTokenFromTheirSession(t *testing.T) {
 	signer, err := session.New(session.Options{
 		Material: runtoken.Material{ActiveID: "k1",
 			Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "the-active-key-material"}}},
-		Clock: runtoken.LocalClock(func() time.Time { return at }),
+		Clock: fleettime.New(func() time.Time { return at }, nil),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -535,7 +535,7 @@ func TestAPersonMintsTheirOwnTokenFromTheirSession(t *testing.T) {
 	lineage := uuid.Must(uuid.NewV7())
 	cookie, err := signer.Mint(session.Mint{Lineage: lineage,
 		Person: bob.String(), Epoch: 1, StartPosition: 5,
-		SignedInAt: at, AbsoluteExpiresAt: at.Add(8 * time.Hour)})
+		SignedInAt: fleettime.StoredStarted(at), AbsoluteExpiresAt: fleettime.StoredDeadline(at.Add(8 * time.Hour))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,7 +609,7 @@ func aliceToken(t *testing.T) (credential.Token, credential.TokenRow) {
 	return presented, credential.TokenRow{
 		Applied: 10, Found: true, IsToken: true,
 		Verifier:  credential.TokenVerifier(presented.ID, secret),
-		ExpiresAt: time.Now().Add(time.Hour),
+		ExpiresAt: fleettime.StoredDeadline(time.Now().Add(time.Hour)),
 		Grants:    []iam.Grant{iam.GrantAdmin},
 		Owner: credential.TokenOwner{
 			Found: true, ID: alice.String(), Kind: iam.KindPerson,
@@ -628,7 +628,7 @@ func throughTheGuard(t *testing.T, r *rig, row credential.TokenRow, method,
 	b := config.DefaultBootstrap()
 	b.API.Auth.Admin = iam.AdminServe
 	arm, err := auth.NewTokens(auth.TokensDeps{
-		Directory: oneToken{row}, Chart: noSeats{},
+		Directory: oneToken{row}, Chart: noSeats{}, Fleet: fleettime.New(nil, nil),
 	})
 	if err != nil {
 		t.Fatal(err)

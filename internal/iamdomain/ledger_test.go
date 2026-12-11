@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -71,7 +72,7 @@ func TestARetriedSessionStartHandsOutNoCounters(t *testing.T) {
 	lineage := uuid.Must(uuid.NewV7()).String()
 	start := iamdomain.SessionStart{
 		Lineage: lineage, Person: person,
-		AbsoluteExpiresAt: brokerAt.Add(24 * time.Hour),
+		AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour)),
 		OpID:              statelog.StepOpID(lineage, "session"),
 	}
 	if err := rig.during(func() error {
@@ -120,7 +121,7 @@ func TestARetriedMintHandsOutNoGrants(t *testing.T) {
 	credential := uuid.Must(uuid.NewV7()).String()
 	mint := iamdomain.TokenMint{
 		PersonID: machine, ID: credential, Verifier: "sha256:verifier",
-		Label: "release", ExpiresAt: brokerAt.Add(24 * time.Hour),
+		Label: "release", Lifetime: 24 * time.Hour,
 		OpID: statelog.NewOpID(time.Now(), "credentials-mint"), Reason: "a token",
 	}
 	if err := rig.during(func() error {
@@ -199,7 +200,7 @@ func TestAWriteAboutARemovedPersonIsRefusedBeforeItIsPublished(t *testing.T) {
 	err = rig.during(func() error {
 		_, err := rig.writer.OpenSession(rig.t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person,
-			AbsoluteExpiresAt: brokerAt.Add(24 * time.Hour),
+			AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour)),
 			OpID:              statelog.StepOpID(lineage, "session"),
 		})
 		return err
@@ -233,7 +234,7 @@ func TestARetriedIssueOfACollectedInvitationIsAKeyAlreadyUsed(t *testing.T) {
 		Email: "lapsed@example.com", Grants: []iam.Grant{iam.GrantWorklet},
 		Seat: seat,
 		// LAPSED LONG BEFORE THE SWEEP BELOW RUNS, so the sweep collects it.
-		ExpiresAt: brokerAt.Add(168 * time.Hour),
+		ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 		OpID:      operationKey(), Reason: "onboarding",
 	}
 	issue := func() (iamdomain.InviteIssued, error) {
@@ -251,7 +252,7 @@ func TestARetriedIssueOfACollectedInvitationIsAKeyAlreadyUsed(t *testing.T) {
 	}
 	rig.drain()
 	if err := rig.during(func() error {
-		_, err := rig.sweeper(time.Now()).Sweep(t.Context(), defaultHorizons)
+		_, err := sweepOn(t.Context(), rig.sweeper(time.Now()), defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)
@@ -299,7 +300,7 @@ func TestEveryOperationAGestureDerivesCarriesItsMintInstant(t *testing.T) {
 	if err := rig.enrol(iamdomain.Creation{
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com", Login: "sarah.chen",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		OpID: key, Reason: "the joiner",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -308,7 +309,7 @@ func TestEveryOperationAGestureDerivesCarriesItsMintInstant(t *testing.T) {
 	lineage := uuid.Must(uuid.NewV7()).String()
 	if err := rig.during(func() error {
 		_, err := rig.writer.OpenSession(rig.t.Context(), iamdomain.SessionStart{
-			Lineage: lineage, Person: person, AbsoluteExpiresAt: wall.Add(time.Hour),
+			Lineage: lineage, Person: person, AbsoluteExpiresAt: fleettime.StoredDeadline(wall.Add(time.Hour)),
 			OpID: statelog.StepOpID(lineage, "session"),
 		})
 		return err
@@ -318,7 +319,7 @@ func TestEveryOperationAGestureDerivesCarriesItsMintInstant(t *testing.T) {
 	sweeper := rig.sweeper(wall.Add(defaultHorizons.Sessions + 25*time.Hour))
 	var report iamdomain.SweepReport
 	if err := rig.during(func() error {
-		report, err = sweeper.Sweep(t.Context(), defaultHorizons)
+		report, err = sweepOn(t.Context(), sweeper, defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)
@@ -364,7 +365,7 @@ func enrolSomebody(t *testing.T, rig *writeRig, login string) string {
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Some Body", Email: login + "@example.com", Login: login,
 		Seat:          rig.vacantSeat(strings.ReplaceAll(login, ".", "-")),
-		LinkExpiresAt: firstLinkExpiry, OpID: operationKey(), Reason: "a hire",
+		LinkExpiresAt: firstLinkDeadline, OpID: operationKey(), Reason: "a hire",
 	}); err != nil {
 		t.Fatalf("enrol %s: %v", login, err)
 	}

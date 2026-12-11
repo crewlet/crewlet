@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -30,7 +30,7 @@ type Server interface {
 // ServerOptions are a serving node's dependencies.
 type ServerOptions struct {
 	// Incarnation is this node as it runs now, as its presence lease names it
-	// (config.NewIncarnation): its node id is the subjects it answers on, one a
+	// (incarnation.New): its node id is the subjects it answers on, one a
 	// [lane], and the name its replies carry, and it admits only a request
 	// naming the whole of it ([request.To]).
 	Incarnation string
@@ -50,11 +50,6 @@ type ServerOptions struct {
 	// Envelopes verify every request this node is sent and sign every
 	// reply it answers with — required: see [Envelopes].
 	Envelopes *Envelopes
-
-	// Taken is this node's own file as the guard keeps the id of every
-	// write it takes in it, so a write replayed after a restart is refused
-	// (internal/signedask, "A write's id outlives a restart"). Required.
-	Taken signedask.Ledger
 
 	// Now is this node's clock, injected for tests: the one a request's
 	// deadline is admitted on. Nil is the wall clock.
@@ -82,19 +77,16 @@ type ServerOptions struct {
 // push it commits a whole write attempt, and a Gitlet node missing its git
 // reads or engine writes ([gitLanes]) would be a silent home to every walk.
 func Serve(ctx context.Context, q Server, opts ServerOptions) (queue.Unsubscribe, error) {
-	_, _, incarnated := config.SplitIncarnation(opts.Incarnation)
+	_, _, incarnated := incarnation.Split(opts.Incarnation)
 	switch {
 	case q == nil || opts.Local == nil:
 		return nil, errors.New("estate: serve needs a queue and this node's backends")
 	case !incarnated:
 		return nil, fmt.Errorf("estate: serve needs this node's incarnation, its id and its boot "+
-			"(config.NewIncarnation), and was given %q: its id is the subject other nodes ask, and "+
+			"(incarnation.New), and was given %q: its id is the subject other nodes ask, and "+
 			"its boot the one a request must name", opts.Incarnation)
 	case opts.Envelopes == nil:
 		return nil, errNoEnvelopes
-	case opts.Taken == nil:
-		return nil, errors.New("estate: serve needs this node's file to keep the ids of the " +
-			"writes it takes, or a write replayed after a restart would run again")
 	}
 	if opts.Answers == nil {
 		opts.Answers = queue.NewAnswerBudget(nil)
@@ -105,14 +97,11 @@ func Serve(ctx context.Context, q Server, opts ServerOptions) (queue.Unsubscribe
 	}
 	// ONE SERVER FOR EVERY LANE, so one guard remembers every request id
 	// the node has taken whichever lane it arrived on: a replay sent to
-	// another lane's subject is the same replay. NOT SERVED where the file
-	// cannot say what it took before a restart: the error ends the node's
-	// start, and every asker meanwhile asks the other data nodes.
-	self := config.IncarnationNode(opts.Incarnation)
-	seen, err := opts.Envelopes.keptGuard(ctx, opts.Taken, now(), opts.Held)
-	if err != nil {
-		return nil, fmt.Errorf("estate: %s cannot serve: %w", self, err)
-	}
+	// another lane's subject is the same replay. A replay after a restart
+	// names this node's earlier boot ([request.To]), so the guard keeps its
+	// ids in memory alone.
+	self := incarnation.Node(opts.Incarnation)
+	seen := opts.Envelopes.newGuard(opts.Held)
 	srv := server{self: self, incarnation: opts.Incarnation, local: opts.Local, git: opts.Git, seams: opts.Seams,
 		env: opts.Envelopes, now: now, seen: seen, answers: opts.Answers,
 		writes: make(chan struct{}, gitWritesHeld)}
@@ -176,7 +165,7 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 	// wait for a lane's slot (queue.Arrived), on the runtime clock every wait
 	// for it is counted on; the node's own clock admits it.
 	arrived := queue.Arrived(ctx)
-	admitted := s.env.admit(ctx, raw, s.seen, s.now(), s.incarnation)
+	admitted := s.env.admit(raw, s.seen, s.now(), s.incarnation)
 	switch admitted.Disposition {
 	case signedask.NotAddressed:
 		return s.encodeReply(s.notAddressed(ctx, admitted))
@@ -208,12 +197,6 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 		log.WarnContext(ctx, "estate_request_refused", "node", s.self,
 			"from", admitted.Request.From, "op", admitted.Request.Op, "detail", admitted.Why)
 		out.Request, out.Unserved, out.Detail = admitted.ID, unservedStale,
-			fmt.Sprintf("%s: %s", s.self, admitted.Why)
-		return s.encodeReply(out)
-	case signedask.Unrecorded:
-		// A FACT ABOUT THIS NODE'S FILE, logged at error by the guard:
-		// nothing ran, so the router asks the next data node.
-		out.Request, out.Unserved, out.Detail = admitted.ID, unservedUnrecorded,
 			fmt.Sprintf("%s: %s", s.self, admitted.Why)
 		return s.encodeReply(out)
 	}
@@ -338,7 +321,7 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 
 // notAddressed answers a request the fleet signed for some node other than
 // this one as it runs now, which took no id and ran nothing: one naming no
-// node, or no node's boot ([config.SplitIncarnation]), is refused as one
+// node, or no node's boot ([incarnation.Split]), is refused as one
 // carrying no wait is ([signedask.Due]); one naming this
 // node under another boot says it restarted and names the boot that
 // answered, which its asker asks again ([unservedRestarted]); one naming
@@ -346,7 +329,7 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 func (s server) notAddressed(ctx context.Context, admitted signedask.Admission[request]) reply {
 	req := admitted.Request
 	out := reply{Node: s.self, Request: admitted.ID}
-	to, _, ok := config.SplitIncarnation(req.To)
+	to, _, ok := incarnation.Split(req.To)
 	switch {
 	case req.To == "":
 		out.Unserved, out.Detail = unservedStale, fmt.Sprintf("%s: the request names no node to "+

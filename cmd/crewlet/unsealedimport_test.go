@@ -39,7 +39,7 @@ func TestAnImportThroughARunningNodeReplacesAnUnsealedRevision(t *testing.T) {
 	svc, err := configapi.New(configapi.Options{
 		Store: db, Plane: plane, Cipher: fixtureCipher, Node: "core-1",
 		Secrets: fleetsecrets.New(plane, fixtureCipher), Grants: noGrants{},
-		Holders: func(context.Context, func(string) bool, time.Time) (
+		Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 
 			return map[string]configapi.SeatHolder{}, nil

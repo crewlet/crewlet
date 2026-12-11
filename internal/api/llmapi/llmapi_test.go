@@ -24,6 +24,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -32,6 +33,11 @@ import (
 )
 
 var clock = time.Date(2026, 10, 28, 22, 0, 0, 0, time.UTC)
+
+// fleetAt is the fleet's time d past clock, unmeasured.
+func fleetAt(d time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return clock.Add(d) }, nil)
+}
 
 // company is a document with an API-key model, a token model whose sign-in
 // and login directory default shares with aux, and a codex entry.
@@ -120,7 +126,8 @@ func (f *fakeEngine) StartModelCheck(ctx context.Context, ask llmapi.ModelCheckA
 		return coord.ModelCheck{}, startErr
 	}
 	record := coord.ModelCheck{ID: uuid.New(), Entry: ask.Entry, Node: "node-1", Draft: ask.Draft,
-		Smoke: ask.Smoke, StartedAt: clock, Deadline: clock.Add(ask.Budget), By: ask.By.Name, ByKind: ask.By.Kind}
+		Smoke: ask.Smoke, StartedAt: fleetAt(0).Started(), Deadline: fleetAt(0).DeadlineIn(ask.Budget),
+		By: ask.By.Name, ByKind: ask.By.Kind}
 	if hold {
 		f.mu.Lock()
 		f.pending = run
@@ -128,7 +135,7 @@ func (f *fakeEngine) StartModelCheck(ctx context.Context, ask llmapi.ModelCheckA
 		return record, nil
 	}
 	answer, err := run(ctx)
-	record.EndedAt = clock.Add(time.Second)
+	record.EndedAt = fleetAt(time.Second).Started()
 	if err != nil {
 		record.Failure = err.Error()
 	} else {
@@ -409,7 +416,7 @@ func newRigOver(t *testing.T, caller iam.Principal, store *fakeSecrets) *rig {
 		guard: &recordingGuard{deny: map[authz.Action]bool{}}}
 	svc, err := llmapi.New(llmapi.Options{Engine: r.engine, Config: r.config, Secrets: r.secrets,
 		Leases: r.leases, Records: r.records, Audit: r.audit, Node: "node-a", Now: func() time.Time { return clock },
-		Guard: r.guard.decide})
+		FleetTime: fleetAt(0), Guard: r.guard.decide})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -783,7 +790,7 @@ func TestADeviceSignInIsOneAtATime(t *testing.T) {
 	r := newRig(t)
 	r.engine.device = coord.DeviceSignIn{ID: uuid.New(), Entry: "codex-review", Node: "node-a",
 		URL: "https://auth.openai.com/codex/device", Code: "QXJM-7KPD", Status: coord.DevicePending,
-		StartedAt: clock, ExpiresAt: clock.Add(15 * time.Minute)}
+		StartedAt: fleetAt(0).Started(), ExpiresAt: fleetAt(0).DeadlineIn(15 * time.Minute)}
 	code, body := r.do(t, http.MethodPost, "/llm/providers/codex-review/device-sign-in", "{}", nil)
 	if code != http.StatusCreated || body["code"] != "QXJM-7KPD" || body["status"] != "pending" {
 		t.Fatalf("start = %d %v", code, body)
@@ -826,7 +833,7 @@ func TestEveryModelRouteTakesItsVerb(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	svc, err := llmapi.New(llmapi.Options{Engine: r.engine, Config: r.config, Secrets: r.secrets,
-		Leases: r.leases, Records: r.records, Audit: r.audit, Node: "node-a"})
+		Leases: r.leases, Records: r.records, Audit: r.audit, Node: "node-a", FleetTime: fleetAt(0)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -912,7 +919,8 @@ func TestACheckIsAnsweredWhileItRunsOnTheNodesTime(t *testing.T) {
 
 	r.engine.holdCheck = false
 	r.engine.startErr = &llmapi.ModelCheckInProgressError{Running: coord.ModelCheck{ID: uuid.New(),
-		Entry: "default", Node: "node-2", Draft: true, StartedAt: clock, Deadline: clock.Add(llmapi.CheckBudget)}}
+		Entry: "default", Node: "node-2", Draft: true, StartedAt: fleetAt(0).Started(),
+		Deadline: fleetAt(0).DeadlineIn(llmapi.CheckBudget)}}
 	code, body := r.do(t, http.MethodPost, "/llm/providers/default/check", `{"smoke": true}`, nil)
 	if other, _ := body["running"].(map[string]any); code != http.StatusConflict || body["error"] != "check_in_progress" ||
 		other["node"] != "node-2" || other["state"] != "running" {

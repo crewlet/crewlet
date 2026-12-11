@@ -7,6 +7,7 @@ import { afterEach, expect, test } from "vitest";
 import {
   ASSISTANT_PLAN_CHECK_GAP_MS,
   ASSISTANT_PLAN_WATCH_ASK_AFTER_MS,
+  type AssistantPlanCard,
   type AssistantPlanStep,
 } from "~/contract/assistant.ts";
 import type { HandedFile } from "~/lib/desktop/handoff.ts";
@@ -25,14 +26,18 @@ import {
   mayRun,
   nextSend,
   noteAnswered,
+  noteBack,
   noteChecked,
   noteFailed,
+  noteOut,
+  notePresses,
   noteReread,
   noteSaved,
   noteStopped,
   noteWatching,
   onRevision,
   onRunner,
+  outOn,
   proceededOn,
   readHeldOn,
   readRefused,
@@ -51,11 +56,14 @@ import {
   sawDone,
   sawDrawn,
   sawMarked,
+  sawMarkOn,
+  sawPresses,
   startsAnswer,
   stoppedOf,
   takeRun,
   takingRun,
   tookRun,
+  unclaim,
   watchDelay,
   watchedOut,
   watchedOutAt,
@@ -93,6 +101,18 @@ const file = (at: "app" | "downloads"): HandedFile => ({
   plan: "p1",
   step: "s",
   where: at === "app" ? { at: "app", until: 1 } : { at: "downloads" },
+});
+
+/** Plan "p" at `version`, as the engine answered it, holding `steps`. */
+const answered = (version: number, ...steps: AssistantPlanStep[]): AssistantPlanCard => ({
+  plan_id: "p",
+  source: "setup",
+  title: "A plan",
+  from: "",
+  revision: 1,
+  steps,
+  stopped: false,
+  version,
 });
 
 const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
@@ -232,20 +252,78 @@ test("a vendor step its check reads is checked before its browser run", () => {
   });
 
   // ONE PRESS: on a step held for it, the check keeps its ask for the run.
-  arm("p", { own: ["s"] });
+  arm("p", { own: ["s"], at: 1 });
   expect(claim("p", "s", true, "check")).toBe(true);
   expect(checkedHere("p", "s")).toBe(false);
-  noteChecked("p", "s", true);
+  noteChecked("p", "s", nextSend(), answered(2, missing));
   expect(checkedHere("p", "s")).toBe(true);
   expect(claim("p", "s", true, "")).toBe(true);
   expect(claim("p", "s", true, "")).toBe(false);
   // A CHECK THAT LEAVES NOTHING TO DO spends the press, and a press asks anew.
-  arm("p", { own: ["s"] });
+  arm("p", { own: ["s"], at: 1 });
   expect(checkedHere("p", "s")).toBe(false);
   expect(claim("p", "s", true, "check")).toBe(true);
-  noteChecked("p", "s", false);
+  noteChecked("p", "s", nextSend(), answered(3, pending));
   expect(checkedHere("p", "s")).toBe(false);
   expect(mayRun("p", "s", true, "")).toBe(false);
+});
+
+// A CHECK BEFORE A RUN LETS IT START UNTIL A PLAN DRAWN LATER HOLDS NO CHECK
+// OF THE STEP, which a reopen cleared: through a plan drawn older than the
+// answer (still paced) or later still holding a check, and no further than a
+// later one holding none, whatever older version a card draws after. An
+// answer holding no check (read after the engine's 429 inside its gap, a
+// reopen having cleared its reading) lets the run start until a later
+// version is drawn; one refused, or cleared by a reopen drawn before it or
+// after, spends the press. Mutation: keep the mark, or the press's ask, past
+// a later version holding no check, end it at an older one or at one holding
+// a check, or mark a check a plan drawn since cleared, and this fails.
+test("a check before a run lets it start until a plan drawn later holds no check of the step", () => {
+  const bare = step({ kind: "outside", watch: "check" });
+  const missing: AssistantPlanStep = {
+    ...bare,
+    state: "failed",
+    check: { outcome: "missing", said: "", at: "2026-12-01T09:00:00Z" },
+  };
+  const pressed = () => {
+    arm("p", { own: ["s"], at: 1 });
+    expect(claim("p", "s", true, "check")).toBe(true);
+  };
+  pressed();
+  noteChecked("p", "s", nextSend(), answered(3, missing));
+  sawDrawn(answered(2, bare), nextSend());
+  expect(checkedHere("p", "s")).toBe(true);
+  sawDrawn(answered(4, missing), nextSend());
+  expect(checkedHere("p", "s")).toBe(true);
+  expect(mayRun("p", "s", true, "")).toBe(true);
+  // A REOPEN cleared the check: the press is spent, so the step it holds
+  // waits on another, which checks first.
+  sawDrawn(answered(5, bare), nextSend());
+  expect(checkedHere("p", "s")).toBe(false);
+  expect(mayRun("p", "s", true, "")).toBe(false);
+  // ANSWERED AT A VERSION A PLAN DRAWN SINCE CLEARS, an older one drawn after.
+  pressed();
+  sawDrawn(answered(3, missing), nextSend());
+  noteChecked("p", "s", nextSend(), answered(4, missing));
+  expect(checkedHere("p", "s")).toBe(false);
+  expect(mayRun("p", "s", true, "")).toBe(false);
+  // NO CHECK OF THE STEP ON THE ANSWER: the run starts, until a later version holds none.
+  pressed();
+  noteChecked("p", "s", nextSend(), answered(6, bare));
+  expect(checkedHere("p", "s")).toBe(true);
+  sawDrawn(answered(6, bare), nextSend());
+  expect(mayRun("p", "s", true, "")).toBe(true);
+  sawDrawn(answered(7, bare), nextSend());
+  expect(checkedHere("p", "s")).toBe(false);
+  // A CHECK REFUSED spends the press.
+  pressed();
+  noteChecked("p", "s", nextSend(), null);
+  expect(checkedHere("p", "s")).toBe(false);
+  expect(mayRun("p", "s", true, "")).toBe(false);
+  // ON A LATER VERSION THAT KEEPS IT, it stands.
+  pressed();
+  noteChecked("p", "s", nextSend(), answered(8, missing));
+  expect(checkedHere("p", "s")).toBe(true);
 });
 
 // A RUN A PRESS HERE TOOK STAYS ITS STEP'S ACT until the plan drawn can say
@@ -258,13 +336,13 @@ test("a run a press here took stays its step's act until a read sent after its c
   const press = nextSend();
   takeRun("p", "s", press);
   expect(takingRun("p", "s")).toBe(true);
-  sawDrawn("p", nextSend());
+  sawDrawn(answered(1), nextSend());
   expect(takingRun("p", "s")).toBe(true);
   const before = nextSend();
   tookRun("p", "s", press, nextSend());
-  sawDrawn("p", before);
+  sawDrawn(answered(1), before);
   expect(takingRun("p", "s")).toBe(true);
-  sawDrawn("p", nextSend());
+  sawDrawn(answered(1), nextSend());
   expect(takingRun("p", "s")).toBe(false);
   tookRun("p", "t", nextSend(), nextSend());
   expect(takingRun("p", "t")).toBe(false);
@@ -287,13 +365,173 @@ test("a run a later press took outlasts an earlier claim of it", () => {
   takeRun("p", "s", second);
   tookRun("p", "s", first, nextSend());
   tookRun("p", "s", runner, nextSend());
-  sawDrawn("p", nextSend());
+  sawDrawn(answered(1), nextSend());
   expect(takingRun("p", "s")).toBe(true);
   tookRun("p", "s", first, null);
   expect(takingRun("p", "s")).toBe(true);
   tookRun("p", "s", second, nextSend());
-  sawDrawn("p", nextSend());
+  sawDrawn(answered(1), nextSend());
   expect(takingRun("p", "s")).toBe(false);
+});
+
+// AN ANSWER IS ITS OWN PRESS'S (ADR-0186): the check, or the refusal, of an
+// act begun before a newer press asked for its step, made elsewhere and seen
+// here, says nothing of that press: it neither lets the run start nor spends
+// the press, nor is its refusal kept; the act's answers of a press made here,
+// from where the press began, count. Mutation: weigh an answer by when it
+// came back, or place a press's ask after the act it begins, and this fails.
+test("an answer to an act begun before a newer press says nothing of that press", () => {
+  const missing = step({
+    kind: "outside",
+    watch: "check",
+    state: "failed",
+    check: { outcome: "missing", said: "", at: "2026-12-01T09:00:00Z" },
+  });
+  const noCheck = "This node cannot record a check now.";
+  arm("p", { own: ["s"], at: 1 });
+  expect(claim("p", "s", true, "check")).toBe(true);
+  const earlier = nextSend();
+  // A PRESS MADE ELSEWHERE, seen while that check is out.
+  sawPresses("p", new Map([["s", 0]]));
+  sawPresses("p", new Map([["s", 1]]));
+  noteChecked("p", "s", earlier, null);
+  noteFailed("p", "s", "check", earlier, noCheck);
+  expect(failedOf("p", "s", "check")).toBeUndefined();
+  expect(claim("p", "s", true, "check")).toBe(true);
+  noteChecked("p", "s", earlier, answered(2, missing));
+  expect(checkedHere("p", "s")).toBe(false);
+  // A PRESS HERE, from where it began.
+  const pressed = nextSend();
+  arm("p", { own: ["s"], at: 1 }, pressed);
+  expect(claim("p", "s", true, "check")).toBe(true);
+  noteFailed("p", "s", "check", pressed, noCheck);
+  expect(failedOf("p", "s", "check")).toBe(noCheck);
+  noteChecked("p", "s", pressed, answered(3, missing));
+  expect(checkedHere("p", "s")).toBe(true);
+});
+
+// A PRESS'S OWN ACT'S REFUSAL STANDS, WHICHEVER CAME BACK FIRST: the app's
+// question, asked at the press itself and refused before the engine took the
+// press, outlasts the press's ask and its act's claim, both placed where the
+// press began, while an earlier act's refusal goes. Mutation: forget every
+// refusal of the step at a press or a claim, and this fails.
+test("a press keeps its own act's refusal that came back before the engine took it", () => {
+  const [check, run] = ["check", ""];
+  const [noCheck, declined] = ["This node cannot record a check now.", "You declined it."];
+  noteFailed("p", "s", check, nextSend(), noCheck);
+  const pressed = nextSend();
+  noteFailed("p", "s", run, pressed, declined);
+  arm("p", { own: ["s"], at: 1 }, pressed);
+  expect(failedOf("p", "s", check)).toBeUndefined();
+  expect(failedOf("p", "s", run)).toBe(declined);
+  expect(claim("p", "s", false, run, false, pressed)).toBe(true);
+  expect(failedOf("p", "s", run)).toBe(declined);
+});
+
+// ONE PRESS AT A TIME: a step's act is out from when it sends its claim, or
+// the check before its run, until that comes back, with the press that
+// began it, "" for the runner's own; an earlier act's coming back leaves a
+// later one's out. Mutation: end an act's out at another's answer.
+test("a step's act is out until what it sent comes back, a later act's outlasting an earlier's", () => {
+  expect(outOn("p", "s")).toBeUndefined();
+  const runner = nextSend();
+  noteOut("p", "s", runner);
+  expect(outOn("p", "s")).toEqual({ began: runner, press: "" });
+  const press = nextSend();
+  noteOut("p", "s", press, "Try again");
+  noteBack("p", "s", runner);
+  expect(outOn("p", "s")).toEqual({ began: press, press: "Try again" });
+  noteBack("p", "s", press);
+  expect(outOn("p", "s")).toBeUndefined();
+});
+
+// A PRESS SEEN WHILE AN ACT IS OUT IS WEIGHED BY THAT ACT'S ANSWERS
+// (ADR-0186): a count risen on the step while its act is out asks for
+// nothing yet. An answer to the act that counts it (the act's own press,
+// applied before its answer came back, or one the act came after) leaves the
+// act the press's, its refusal kept; a rise no answer to the act counts is a
+// newer press, asked for afresh once the act is back. Mutation: follow a
+// rise seen while an act is out at once, or drop one no answer counted.
+test("a press count seen risen while an act is out waits for that act's answers", () => {
+  const declined = "You declined it.";
+  sawPresses("p", new Map([["s", 0]]));
+  // THE PRESS HERE, its question refused, then a read counting it drawn first.
+  const pressed = nextSend();
+  noteOut("p", "s", pressed, "Try again");
+  noteFailed("p", "s", "", pressed, declined);
+  sawPresses("p", new Map([["s", 1]]));
+  expect(failedOf("p", "s", "")).toBe(declined);
+  notePresses("p", "s", 1);
+  arm("p", { own: ["s"], at: 1 }, pressed);
+  expect(claim("p", "s", false, "", false, pressed)).toBe(true);
+  noteBack("p", "s", pressed);
+  expect(failedOf("p", "s", "")).toBe(declined);
+  expect(mayRun("p", "s", false, "")).toBe(false);
+  // A PRESS MADE AFTER THE NEXT ACT: the act's answer does not count it.
+  const after = nextSend();
+  noteOut("p", "s", after);
+  sawPresses("p", new Map([["s", 2]]));
+  notePresses("p", "s", 1);
+  expect(mayRun("p", "s", false, "")).toBe(false);
+  noteBack("p", "s", after);
+  expect(mayRun("p", "s", false, "")).toBe(true);
+  expect(failedOf("p", "s", "")).toBeUndefined();
+});
+
+// A PRESS AN ANSWER COUNTS LIFTS A HOLD DRAWN BEFORE IT (ADR-0186): the
+// engine lifts a step's hold at each press on it, so a press that an answer
+// to this view's act counts, made since every hold of the step this view saw,
+// lifted them; where the act has still to take what answers it (the run its
+// check lets start), that press asks for it, a step a revision changed
+// included, and a hold that counts the press came after it, and stands.
+// Mutation: lift no mark at a press an answer counts, give it no ask for the
+// act still to take, or lift a hold that counts it.
+test("a press an answer counts lifts a hold drawn before it, never one drawn after", () => {
+  rearm("p");
+  sawPresses("p", new Map([["s", 0]]));
+  sawMarked("p", new Map([["s", 0]]), 2);
+  expect(mayRun("p", "s", false)).toBe(false);
+  // A PRESS MADE ELSEWHERE SINCE, counted by the answer to an act under way.
+  notePresses("p", "s", 1);
+  expect(sawMarkOn("p", "s")).toBe(false);
+  expect(mayRun("p", "s", false)).toBe(true);
+  expect(mayRun("p", "s", true)).toBe(false);
+  // HELD AGAIN, and a press since counted by a check's answer, its run still to take.
+  sawMarked("p", new Map([["s", 1]]), 4);
+  notePresses("p", "s", 2, true);
+  expect(sawMarkOn("p", "s")).toBe(false);
+  expect(mayRun("p", "s", true)).toBe(true);
+  // A HOLD COUNTING THAT PRESS came after it: an answer counting it lifts nothing.
+  sawMarked("p", new Map([["s", 2]]), 6);
+  notePresses("p", "s", 2, true);
+  expect(sawMarkOn("p", "s")).toBe(true);
+  expect(mayRun("p", "s", false)).toBe(false);
+  expect(mayRun("p", "s", true)).toBe(false);
+});
+
+// AN ACT HANDED BACK UNSTARTED RUNS AGAIN FOR THE PRESS THAT ASKED FOR IT
+// (ADR-0186), a step a revision changed included, unless a hold drawn since
+// spent that press, or a new revision forgot it. Mutation: hand back only the
+// act, give back a press a hold spent, or one asked on an earlier revision.
+test("an act handed back unstarted runs again for the press that asked for it", () => {
+  rearm("p");
+  onRevision("p", 2);
+  arm("p", { own: ["s"], at: 3 });
+  expect(claim("p", "s", true)).toBe(true);
+  expect(mayRun("p", "s", true)).toBe(false);
+  unclaim("p", "s", "");
+  expect(mayRun("p", "s", true)).toBe(true);
+  // A HOLD DRAWN SINCE THE PRESS spends it: the act handed back waits for another.
+  expect(claim("p", "s", true)).toBe(true);
+  sawMarked("p", new Map([["s", 1]]), 4);
+  unclaim("p", "s", "");
+  expect(mayRun("p", "s", true)).toBe(false);
+  // A NEW REVISION forgets the press an act took.
+  arm("p", { own: ["s"], at: 5 });
+  expect(claim("p", "s", true)).toBe(true);
+  onRevision("p", 3);
+  unclaim("p", "s", "");
+  expect(mayRun("p", "s", true)).toBe(false);
 });
 
 /** Every shape of step a plan draws, by its kind, words, check, run and key. */
@@ -388,12 +626,12 @@ test("a step's action runs once, and again only at a press of the person's for t
   expect(claim("p1", "s", false)).toBe(false);
   expect(claim("p1", "t", false)).toBe(true);
   noteFailed("p1", "t", "", nextSend(), "You did not confirm it’s you, so the key was not saved.");
-  arm("p1", { own: ["t"] });
+  arm("p1", { own: ["t"], at: 1 });
   expect(failedOf("p1", "t", "")).toBeUndefined();
   expect(claim("p1", "t", false)).toBe(true);
   // A STEP THAT RAN BEFORE, made current again by anything but a press for it.
   expect(claim("p1", "s", false)).toBe(false);
-  arm("p1", { own: ["s"], later: ["t"] });
+  arm("p1", { own: ["s"], later: ["t"], at: 1 });
   expect(claim("p1", "s", false)).toBe(true);
   expect(claim("p1", "t", false)).toBe(true);
   expect(claim("p2", "s", false)).toBe(false);
@@ -447,7 +685,7 @@ test("a read refused with no wait holds its step's watch until a read sent after
   noteReread("p1", "s", "The vendor's words.");
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(holdOf("p1", "s")).toBe("Held.");
-  arm("p1", { own: ["s"] });
+  arm("p1", { own: ["s"], at: 1 });
   expect(failedOf("p1", "s", "")).toBeUndefined();
   expect(rereadFailedOf("p1", "s")).toBeUndefined();
   expect(holdOf("p1", "s")).toBe("Held.");
@@ -606,7 +844,7 @@ test("an act's refusal is read for its own act alone, and goes once the step's a
   // A PRESS, OR A CLAIM, takes back every round's words.
   noteFailed("p1", "t", "fill\u0000", nextSend(), "Ask Crewlet is busy.");
   noteFailed("p1", "t", "prepare\u0000", nextSend(), "Ask Crewlet is busy.");
-  arm("p1", { own: ["t"] });
+  arm("p1", { own: ["t"], at: 1 });
   expect(failedOf("p1", "t", "fill\u0000")).toBeUndefined();
   expect(failedOf("p1", "t", "prepare\u0000")).toBeUndefined();
   noteFailed("p1", "t", "fill\u0000", nextSend(), "Ask Crewlet is busy.");
@@ -670,7 +908,7 @@ test("a check that ended a watch is no refusal of the act, and stands until a lo
   expect(stoppedOf("p1", watch)).toBe("This node cannot record a check now.");
   expect(failedOf("p1", "s", "")).toBeUndefined();
   noteFailed("p1", "s", "", nextSend(), "An act's words.");
-  arm("p1", { own: ["s"] });
+  arm("p1", { own: ["s"], at: 1 });
   expect(failedOf("p1", "s", "")).toBeUndefined();
   expect(claim("p1", "s", false)).toBe(true);
   expect(stoppedOf("p1", watch)).toBe("This node cannot record a check now.");
@@ -736,7 +974,7 @@ test("a press made before the plan left Let Ask Crewlet do it saves no key after
   rearm("p1");
   expect(mayRun("p1", "k", false, "", true)).toBe(false);
   expect(mayRun("p1", "k", false)).toBe(true);
-  arm("p1", { own: ["k"] });
+  arm("p1", { own: ["k"], at: 1 });
   expect(mayRun("p1", "k", false, "", true)).toBe(true);
 });
 
@@ -751,7 +989,7 @@ test("only a press on the step itself lifts the engine's hold, and a new revisio
   arm("p1", { later: ["u"] });
   expect(mayRun("p1", "u", true)).toBe(false);
   expect(mayRun("p1", "u", false)).toBe(true);
-  arm("p1", { own: ["u"] });
+  arm("p1", { own: ["u"], at: 1 });
   expect(mayRun("p1", "u", true)).toBe(true);
   // A NEW REVISION: what was asked on the old one asks nothing now.
   sawDone("p1", ["v"]);
@@ -769,15 +1007,55 @@ test("only a press on the step itself lifts the engine's hold, and a new revisio
 // fails.
 test("a step this view saw the engine hold waits for a press on it, whatever a later answer says", () => {
   arm("p1", { later: ["u", "w"] });
-  sawMarked("p1", ["u", "w"]);
+  sawMarked(
+    "p1",
+    new Map([
+      ["u", 0],
+      ["w", 0],
+    ]),
+    1,
+  );
   expect(mayRun("p1", "u", false)).toBe(false);
   arm("p1", { later: ["u"] });
   expect(mayRun("p1", "u", false)).toBe(false);
-  arm("p1", { own: ["u"] });
+  arm("p1", { own: ["u"], at: 2 });
   expect(mayRun("p1", "u", false)).toBe(true);
   proceededOn("p1", 2);
   arm("p1", { later: ["w"] });
   expect(mayRun("p1", "w", false)).toBe(true);
+});
+
+// A STEP HELD AGAIN AFTER A PRESS ON IT WAITS FOR ANOTHER: the engine lifts a
+// step's hold at each press on it, so a hold drawn at a later version than
+// this view's press was answered at, or counting a press made elsewhere,
+// came after that press (Ask Crewlet's reopen), whichever was seen first; a
+// hold from before the press lifts nothing it asked. Mutation: let a press
+// the hold outlived lift it, or spend one newer, and this fails.
+test("a step held again after a press on it waits for another, whichever was seen first", () => {
+  const held = (step: string, presses: number) => new Map([[step, presses]]);
+  // THIS VIEW'S PRESS, answered at version 3: a hold from before it lifts nothing.
+  arm("p1", { own: ["s"], at: 3 });
+  sawMarked("p1", held("s", 1), 2);
+  expect(mayRun("p1", "s", true)).toBe(true);
+  sawMarked("p1", held("s", 2), 4);
+  expect(mayRun("p1", "s", true)).toBe(false);
+  expect(sawMarkOn("p1", "s")).toBe(true);
+  arm("p1", { own: ["s"], at: 5 });
+  expect(mayRun("p1", "s", true)).toBe(true);
+  // A PRESS MADE ELSEWHERE first seen in the read that holds the step.
+  sawPresses("p1", new Map([["t", 0]]));
+  sawMarked("p1", held("t", 1), 6);
+  sawPresses("p1", new Map([["t", 1]]));
+  expect(mayRun("p1", "t", true)).toBe(false);
+  // ONE SEEN BEFORE THE HOLD, held by a later read that counts it.
+  sawPresses("p1", new Map([["t", 2]]));
+  expect(mayRun("p1", "t", true)).toBe(true);
+  sawMarked("p1", held("t", 2), 7);
+  expect(mayRun("p1", "t", true)).toBe(false);
+  // ONE THE HOLD DRAWN DOES NOT COUNT (an older card's) is newer.
+  sawPresses("p1", new Map([["t", 3]]));
+  sawMarked("p1", held("t", 2), 6);
+  expect(mayRun("p1", "t", true)).toBe(true);
 });
 
 // A NEW REVISION IS HEARD AT ONCE: forgetting the asks redraws the card, so a
@@ -803,7 +1081,7 @@ test("a step seen done and then undone without a press here waits for one", () =
   sawDone("p1", ["a", "b"]);
   sawDone("p1", ["a"]);
   expect(mayRun("p1", "b", false)).toBe(false);
-  arm("p1", { own: ["a"] });
+  arm("p1", { own: ["a"], at: 1 });
   sawDone("p1", []);
   expect(mayRun("p1", "a", false)).toBe(true);
   arm("p1", { later: ["b"] });
@@ -822,7 +1100,7 @@ test("a key saved here is remembered until its step is seen done or pressed on",
   sawDone("p1", ["k"]);
   expect(savedHere("p1", "k")).toBe(false);
   noteSaved("p1", "k");
-  arm("p1", { own: ["k"] });
+  arm("p1", { own: ["k"], at: 1 });
   expect(savedHere("p1", "k")).toBe(false);
   noteSaved("p1", "k");
   let heard = 0;
@@ -1015,7 +1293,7 @@ test("a run again and a question are claimed once for the run they follow", () =
   expect(claim("p1", "s", false, roundOf(ask))).toBe(false);
   // NOT DONE: no round of its own, so it waits for the person's press.
   expect(claim("p1", "s", false, roundOf({ kind: "browser" }))).toBe(false);
-  arm("p1", { own: ["s"] });
+  arm("p1", { own: ["s"], at: 1 });
   expect(claim("p1", "s", false, roundOf(again))).toBe(true);
   expect(claim("p1", "s", false, roundOf({ kind: "browser" }))).toBe(true);
 });
@@ -1062,7 +1340,7 @@ test("a seat goal's revised steps are new steps to the runner", () => {
     change: { tool: "set_seat_access", summary: "SRE gets Read" },
   });
   expect(runnerAct(read, at)).toEqual({ kind: "prepare" });
-  arm("p1", { own: [read.id] });
+  arm("p1", { own: [read.id], at: 1 });
   expect(claim("p1", read.id, false)).toBe(true);
   const sreInvite = ranThen({ id: "seat-invite:aaaaaaaaaa", watch: "read", field: undefined }, 1);
   expect(runnerAct(sreInvite, at)).toEqual({ kind: "confirm" });

@@ -1,0 +1,81 @@
+// Package fleettime is the fleet's time as one node can read it, and the
+// stamps an instant takes whose TYPE is the promise it keeps (ADR-0203).
+//
+// # The rule
+//
+// A node reads the fleet's time as an interval: its own clock less the offset
+// its beat last measured (ADR-0201), the measure's error `within` either side.
+// An instant another node judges is STAMPED at the interval's latest edge, and
+// one another node stamped is JUDGED at its earliest, so a window L is honoured
+// between two measured nodes for [L, L + 2(w_stamp + w_judge)] of true time
+// and no token carries the stamper's error. Unmeasured, or past
+// objstore.AssumedClockSkew (or a tighter cap a window asks,
+// [Clock.WithinAtMost]), both edges are this node's own clock: early or late
+// by two raw clocks' difference, confined to the first beats after a boot and
+// a register outage.
+//
+// # Four promises, four types
+//
+// Which edge stamps and which judges is a promise to one side, and getting it
+// backwards is silent: the code compiles and a deadline ends early on a node
+// whose clock runs ahead. So the edges never leave this package; an instant
+// leaves only as one of four stamps, each minting and judging on the edges its
+// promise needs, and none converts to another or compares with a raw time:
+//
+//   - [Deadline] promises its HOLDER at least L, never early: stamped at the
+//     latest ([Clock.DeadlineIn]), passed only once the earliest reaches it
+//     ([Deadline.Passed]). A session's absolute and idle deadlines, a token's
+//     or a ticket's expiry, a sign-in's state.
+//   - [Lapse] promises its GRANTOR at most L, never late: stamped at the
+//     earliest ([Clock.LapseIn]), passed once the latest reaches it
+//     ([Lapse.Passed]). What the grantor must stop honouring by a bound.
+//   - [Started] counts an age for its holder, never early: stamped at the
+//     latest ([Clock.Started]), aged from the earliest ([Started.Older]), and
+//     refused as not yet stamped only past the latest ([Started.Ahead]). A
+//     check's claim a sweep must not end early; a sign-in a lifetime counts
+//     from ([Started.Deadline]).
+//   - [Proved] counts an age for its grantor, never late: stamped at the
+//     earliest ([Clock.Proved]), fresh only while the latest is within the
+//     window ([Proved.Fresh]).
+//
+// # Zero values fail closed
+//
+// A zero [Clock] (one not made by [New]) panics on first use, naming New: a
+// clock nobody built is a wiring fault, and reading it as the wall clock would
+// silently drop the fleet's correction. A zero [Deadline] and a zero [Lapse]
+// have PASSED; a zero [Started] is never [Started.Older] (a missing start ends
+// nothing early); a zero [Proved] is never [Proved.Fresh]. Each type's IsZero
+// is its time's, so a field tagged `omitzero` is omitted exactly as a
+// time.Time was.
+//
+// # The doors
+//
+// An instant crosses the type boundary only at a door a reader can find:
+//
+//   - Shown, on each type: the instant for display, a log line, or an encoding
+//     (a signed string's Unix seconds, a row's column, a header's max-age).
+//     What it answers is never judged against a clock.
+//   - StoredDeadline and StoredStarted: a stamp a decoder read back from its
+//     own column, string or token. The enclosing function carries a
+//     `//fleettime:decode` marker, so a rebuilt stamp is never minted anywhere
+//     but where its own encoding is read.
+//   - JSON: each type marshals and unmarshals byte for byte as time.Time does,
+//     so a record or a wire body keeps its bytes across the retype.
+//   - Started.Age: the least time since a start, a duration read at the
+//     earliest edge, for a record or a window its holder keeps.
+//   - Deadline.Until: the least time left before a deadline, read at the
+//     earliest edge, for a local timer or a context that must not end first.
+//   - Clock.DeadlinesPassedBy and Clock.LapsesPassedBy: a query's bound for a
+//     column of one polarity, which a store compares where Passed cannot run.
+//     Each is the edge its type's Passed judges at, so a row is selected
+//     exactly when its stamp would read as passed.
+//
+// # What is deliberately absent
+//
+// No Sub or Add, and no Before or After but on a start: two stamps compare
+// only through a method naming both types ([Deadline.Sooner],
+// [Started.Deadline], [Started.After], [Started.Before]), which reads no
+// clock, and a stamp judges only against a [Clock]. A raw time.Time edge is
+// not exported either: a caller that needs one is a judge this package does
+// not yet name, and gets a method here rather than an escape.
+package fleettime

@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -218,7 +219,7 @@ func bridged(t *testing.T, hub mcpbridge.Browser) (string, *mcpbridge.Bridge, uu
 	t.Helper()
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
-	bridge, err := mcpbridge.New(mcpbridge.Options{Material: runtoken.OneKey("k", "cross-key"), BaseURL: server.URL})
+	bridge, err := mcpbridge.New(mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "cross-key"), BaseURL: server.URL})
 	if err != nil {
 		t.Fatalf("mcpbridge.New: %v", err)
 	}

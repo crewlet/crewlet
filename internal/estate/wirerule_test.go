@@ -766,6 +766,9 @@ var zeroByMethod = map[string]string{
 	"time.Time": "the zero instant: a VALUE field's absence decodes as the same instant, which every " +
 		"reader asks IsZero of or compares as an instant (a POINTER at it decodes as nil instead, " +
 		"which zeroThroughPointer holds to a reason of its own)",
+	"fleettime.Started": "the zero instant, as time.Time's: its IsZero is its time's, so a value " +
+		"field's absence decodes as the zero Started, which every reader asks IsZero of or judges " +
+		"through the package, where a zero Started is never older",
 	"statelog.Position": "a position that names nothing (statelog's own definition): its absence " +
 		"decodes as Go's zero, which names nothing too",
 	"statelog.Position.Stream": "a zero position names nothing, so no reader judges its stream: " +
@@ -1015,6 +1018,8 @@ func samplesOf(ty reflect.Type) []reflect.Value {
 // TWO-SIDED, like [carriedByServer].
 var decodesItself = map[string]string{
 	"time.Time": "an RFC 3339 string: it holds no member to drop",
+	"fleettime.Started": "time.Time's RFC 3339 string, decoded by time.Time's own method and " +
+		"made UTC: it holds no member to drop",
 	"jsontext.Value": "json.RawMessage: the bytes as their writer wrote them — a datastore " +
 		"document, a canonical snapshot — which are data, and which nothing on the wire decodes",
 	"estate.Actor": "refuses one there too: it decodes through the decoder it is handed " +

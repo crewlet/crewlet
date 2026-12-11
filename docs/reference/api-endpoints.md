@@ -2289,7 +2289,10 @@ it stopped, or the model was removed while it ran). A check still running past
 its `deadline` is `lost`, its `failure` naming the node, which stopped before it
 could record the end. `GET /llm/providers/{key}/check` answers the latest check
 for ten minutes after it ended, or after its deadline, then `404`; the apply that
-removes the model removes it at once.
+removes the model removes it at once. The deadline and both ten minutes are read
+on [fleet time](../guides/deployment.md#signed-on-one-node-judged-on-another),
+so a node whose clock runs ahead never answers a running check lost, or any
+check gone, early.
 
 **One check of a model at a time, across the fleet.** Asked while one runs, with
 the same `smoke` and no draft, the route answers the running check (`202`)
@@ -9767,7 +9770,7 @@ What a seat *spent over a window you choose* is not here: that is the per-agent 
 Exhaustion is the engine's `refusing`, never a ratio a client computes, so every surface and the [budget park](../concepts/agent-runtime.md#the-budget-park) agree on which windows can take another round. A refused round is counted like any other (the vendor billed it), so a window that refused one reads past its ceiling by that round: the Engineer above had 99 120 of 100 000 when a 3 000-token round was refused, and reads 102 120.
 ### `/operate/*`: the operate grant
 
-The routes whatever runs the engine calls with the operate grant, Tier A's [`operate`](../getting-started/configuration.md#tier-a) block, and with no other credential: `GET /operate/capabilities`, and under `/operate/v1/` the reads `health`, `revision`, `fleet`, `integrations`, `usage`, `usage/totals`, `members`, `schedule` and `limits` and the writes `POST backup`, `POST drain`, `POST stop-boxes` and `PUT limits`. Exempt from the guard, which never resolves the grant, so the grant is `401` on every other route and every other credential is `401` here, a refused one counted as a failed attempt by source. A caller outside `operate.allowed_sources` is answered `404 no_route`, grant or not. Every answer is `no-store`. The guide, [Operating an Engine Through Its Operate Grant](../guides/operate.md), has each answer, the versions and the refusals.
+The routes whatever runs the engine calls with the operate grant, Tier A's [`operate`](../getting-started/configuration.md#tier-a) block, and with no other credential: `GET /operate/capabilities`, and under `/operate/v1/` the reads `health`, `revision`, `fleet`, `integrations`, `usage`, `usage/totals`, `gauges`, `members`, `schedule` and `limits` and the writes `POST backup`, `POST drain`, `POST stop-boxes` and `PUT limits`. Exempt from the guard, which never resolves the grant, so the grant is `401` on every other route and every other credential is `401` here, a refused one counted as a failed attempt by source. A caller outside `operate.allowed_sources` is answered `404 no_route`, grant or not. Every answer is `no-store`. The guide, [Operating an Engine Through Its Operate Grant](../guides/operate.md), has each answer, the versions and the refusals.
 
 ### `POST /backup`
 
