@@ -372,11 +372,12 @@ type rule struct {
 	// match. A value is replaced PIECE BY PIECE ([rule.write]).
 	value *valueFunc
 
-	// read is, for the password's rule, the read [value] is the bounds of:
-	// with where the gutter of the key's line the value was read under ends
-	// ([aValue]), which the keys' blocks are written apart from
-	// ([claims.apart]). Nil for every other rule.
-	read *readFunc
+	// read is whether [value] is the bounds of [readValue]'s read: with where
+	// the gutter of the key's line the value was read under ends ([aValue]),
+	// which the keys' blocks are written apart from ([claims.apart]). A flag
+	// and a direct call, not a function value: an indirect call's arguments
+	// escape, and the decision loop's record ([textReads]) with them.
+	read bool
 
 	// bound is, for a rule whose pattern reads further than [MaxReach]
 	// allows, whether a match the pattern found reads within it, and where
@@ -661,8 +662,8 @@ func decideReadIn[T textual](r rule, text T, from int, prior [][2]int, seen *tex
 			return key, v, false
 		}
 		switch {
-		case r.read != nil:
-			return [2]int{start, end}, callRead(r.read, text, start, end, prior, seen), true
+		case r.read:
+			return [2]int{start, end}, readValue(text, start, end, prior, seen), true
 		case r.value != nil:
 			v.from, v.to = callValue(r.value, text, start, end, prior)
 			return [2]int{start, end}, v, true
@@ -804,7 +805,7 @@ var rules = sync.OnceValue(func() []rule {
 		table = append(table, awsSecret(k.key, k.what))
 	}
 	password := passwordRule().valued(passwordMarker, &valueFunc{passwordValue[string], passwordValue[[]byte]})
-	password.read = &readFunc{readValue[string], readValue[[]byte]}
+	password.read = true
 	password.keyHead = keyHeadOf("(?i)", passwordKeys)
 	return append(table, password)
 })
@@ -1583,8 +1584,16 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 	end = min(end, len(text))
 	sep := start + tIndexAny(text[start:end], ":=") + 1
 	r := valueRead[T]{text: text, whole: whole, start: start, end: end, from: end, prior: prior, pick: pick,
-		starts: lines}
-	defer func() { v.firstQuote = len(r.wrapper) != 0 && !r.later }()
+		held: lines != nil}
+	if r.held {
+		r.starts = *lines
+	}
+	defer func() {
+		v.firstQuote = len(r.wrapper) != 0 && !r.later
+		if r.held {
+			*lines = r.starts
+		}
+	}()
 	if !tContains(text[sep:end], "\n") && !tContains(text[sep:end], `\n`) {
 		// The separator's line goes on: what follows it there, past the
 		// markup that closes what the line opened, its first word read as
@@ -1598,12 +1607,12 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 		word := wordEnd(text, r.from)
 		switch {
 		case word > r.from && isValue(text[r.from:word]):
-			return aValue{from: r.from, to: keyLineValue(whole, text, r.from, lines), decided: end, ran: true}
+			return aValue{from: r.from, to: keyLineValue(whole, text, r.from, r.record()), decided: end, ran: true}
 		case word > r.from:
 			lineEnd, named := lineEndUnnamed(text, word)
 			if named {
 				// Another key on the line: a suffix holds none.
-				return aValue{from: r.from, to: keyLineValue(whole, text, r.from, lines), decided: end, ran: true}
+				return aValue{from: r.from, to: keyLineValue(whole, text, r.from, r.record()), decided: end, ran: true}
 			}
 			r.setSuffix(trimLine(text[r.from:lineEnd]))
 		case r.from > end:
@@ -1623,20 +1632,20 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 		var named bool
 		if next, escaped, named = r.restOfLine(next); named {
 			// Another key on the rest of the line: a suffix holds none.
-			if v, ok := restValue(whole, text, next, lines); ok {
+			if v, ok := restValue(whole, text, next, r.record()); ok {
 				v.decided, v.ran = end, true
 				return v
 			}
-			return aValue{from: r.from, to: valueEnd(whole, r.from, lines), decided: end, ran: true}
+			return aValue{from: r.from, to: valueEnd(whole, r.from, r.record()), decided: end, ran: true}
 		}
 	case escaped && r.markupOnly && r.keyOnRest(next):
 		// The markup closes the key's piece of a string, and the rest of
 		// the line names its own value.
-		if v, ok := restValue(whole, text, next, lines); ok {
+		if v, ok := restValue(whole, text, next, r.record()); ok {
 			v.decided, v.ran = end, true
 			return v
 		}
-		return aValue{from: r.from, to: valueEnd(whole, r.from, lines), decided: end, ran: true}
+		return aValue{from: r.from, to: valueEnd(whole, r.from, r.record()), decided: end, ran: true}
 	}
 	return r.lines(next, escaped)
 }
@@ -1975,9 +1984,13 @@ type valueRead[T textual] struct {
 	// values the rule replaced before it.
 	start, end, from int
 	prior            [][2]int
-	// starts is where the read looks back through the text's lines, nil or
-	// the text's own ([lineStarts]).
-	starts *lineStarts
+	// starts is the read's copy of its text's line record where held, handed
+	// back as the read ends ([readValueAs], [valueRead.record]). By value:
+	// every method that hands on the read's text leaks the struct's pointers
+	// with it, and a pointer here put the decision loop's record on the heap
+	// at every decision.
+	starts lineStarts
+	held   bool
 	// suffix is the wrapping's suffix, or "": a line that does not end in it
 	// is none of the wrapping's lines, and what the key's line holds after its
 	// separator is the value, `***` as much as any. closing is what a list's
@@ -2179,7 +2192,7 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 		lineEnd, next := lineAt(r.text, pos)
 		line := r.text[pos:lineEnd]
 		trimmed := trimLine(line)
-		key := keyAtLine(r.starts, r.text, pos, lineEnd, keyBelow)
+		key := keyAtLine(r.record(), r.text, pos, lineEnd, keyBelow)
 		suffixed := len(r.suffix) != 0
 		if suffixed && r.markupOnly && len(trimmed) != 0 {
 			// A row a pass has replaced a value on closes as the key's
@@ -2246,7 +2259,7 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 			to, ran := from, false
 			if !blank {
 				keyAt := func(w int) bool { return key >= 0 && pos+key < w }
-				to, ran = valueEnd(r.whole, ownMarkup(r.text, from, at+len(content), keyAt), r.starts), true
+				to, ran = valueEnd(r.whole, ownMarkup(r.text, from, at+len(content), keyAt), r.record()), true
 			}
 			if suffixed && to >= at+len(content) {
 				to, ran = at+len(content), false
@@ -2609,7 +2622,7 @@ func (r *valueRead[T]) gutter(crossed bool) T {
 			// A later piece of a string: a line below that opens with what
 			// the string's first piece has up to its quote is a line the
 			// same wrapping wrote, read past it.
-			rl := lineStartIn(r.starts, r.text, r.start)
+			rl := lineStartIn(r.record(), r.text, r.start)
 			first := lo
 			if i := tIndex(r.text[rl:lo], `\n`); i >= 0 {
 				first = rl + i
@@ -2621,7 +2634,7 @@ func (r *valueRead[T]) gutter(crossed bool) T {
 			}
 		}
 		if crossed {
-			lo = lineStartIn(r.starts, r.text, r.start)
+			lo = lineStartIn(r.record(), r.text, r.start)
 			found = lo == 0 || r.text[lo-1] == '\n'
 		}
 		r.gutters[k], r.none[k] = gutterFrom(r.text, lo, found, r.start, r.prior)
@@ -2912,7 +2925,15 @@ func (r *valueRead[T]) unread() (int, int) {
 	if len(r.suffix) == 0 {
 		return r.end, r.end
 	}
-	return r.from, valueEnd(r.whole, r.from, r.starts)
+	return r.from, valueEnd(r.whole, r.from, r.record())
+}
+
+// record is the read's line record, nil where it reads afresh ([lineStarts]).
+func (r *valueRead[T]) record() *lineStarts {
+	if !r.held {
+		return nil
+	}
+	return &r.starts
 }
 
 // isValue reports whether word, the first after a password's separator, is a

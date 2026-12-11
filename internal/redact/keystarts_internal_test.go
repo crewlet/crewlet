@@ -219,3 +219,36 @@ func TestAKeyAtALineStartIsReadOnce(t *testing.T) {
 		}
 	}
 }
+
+// decideAll is a decision loop over text, as a rule stage's: each decision
+// from where the last one's value, or its key, ends.
+func decideAll(r rule, text []byte, seen *textReads) {
+	for from := 0; from <= len(text); {
+		key, v, found := decideReadIn(r, text, from, nil, seen)
+		if !found {
+			return
+		}
+		from = max(v.to, beyond(text, key[0]))
+	}
+}
+
+// A DECISION LOOP'S RECORD OF ITS TEXT STAYS ON ITS STACK: a loop that keeps
+// one ([textReads]) allocates no more than one that reads afresh, so the
+// record costs a rule stage nothing per decision, however much it holds.
+// COUNTED, NOT TIMED.
+//
+// Mutation: hand the record's address on through a function value, or keep a
+// pointer to it beside the text a read hands on, and the loop allocates it.
+func TestADecisionLoopsRecordOfItsTextStaysOnItsStack(t *testing.T) {
+	password := rules()[len(rules())-1]
+	text := []byte(strings.Repeat(`pwd=\n`, 16) + strings.Repeat("pwd=x\n", 16))
+	kept := testing.AllocsPerRun(16, func() {
+		var seen textReads
+		decideAll(password, text, &seen)
+	})
+	afresh := testing.AllocsPerRun(16, func() { decideAll(password, text, nil) })
+	if kept > afresh {
+		t.Errorf("a decision loop keeping its record allocated %v times, %v reading afresh: the record left its stack",
+			kept, afresh)
+	}
+}
