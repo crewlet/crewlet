@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/platformmail"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // realSecret stands in for a credential a company document holds.
@@ -108,6 +110,14 @@ func (d *directory) ExportRecipient(_ context.Context, person string) (string, e
 		return a, nil
 	}
 	return "", ErrNotRecipient
+}
+
+// noDirectory is a node holding no identity directory, one without the data
+// role: it reads no recipient.
+type noDirectory struct{}
+
+func (noDirectory) ExportRecipient(context.Context, string) (string, error) {
+	return "", fmt.Errorf("this node holds no identity directory: %w", store.ErrNoEstate)
 }
 
 // logLines is the process's log as JSON records, for a test that reads it.
@@ -669,6 +679,38 @@ func TestAMailTheHookRefusesFailsTheExportOnce(t *testing.T) { // not parallel: 
 	if failed != 1 || unmailed != 0 {
 		t.Errorf("three passes logged %d failures and %d unmailed; want the failure once, nothing unmailed", failed,
 			unmailed)
+	}
+}
+
+// A NODE WITHOUT THE DIRECTORY LEAVES THE MAIL QUIETLY to one that holds it:
+// a node with a hook but no data role logs no failure on any pass, and the
+// export stays ready for a peer with the directory to mail.
+//
+// Mutation: log a node's missing directory as an unread one, and each of its
+// passes logs company_export_unmailed.
+func TestANodeWithoutTheDirectoryLeavesTheMailQuietly(t *testing.T) { // not parallel: it reads the process's log
+	logs := captureLogs(t)
+	r := newRig(t)
+	built, edge, peer := r.node("node-a", "Acme"), r.node("node-b", "Acme"), r.node("node-c", "Acme")
+	built.o.Mail = nil
+	edge.o.Recipients, edge.o.Sections = noDirectory{}, nil
+	e := r.start(t, built)
+	built.Pass(t.Context())
+	edge.Pass(t.Context())
+	edge.Pass(t.Context())
+	got, _ := edge.Find(t.Context(), e.ID)
+	if got.State != coord.CompanyExportReady || !got.MailedAt.IsZero() {
+		t.Fatalf("after the passes of a node without the directory the export is %+v; want ready, unmailed", got)
+	}
+	if unmailed, elsewhere := logs.count(t, "company_export_unmailed"),
+		logs.count(t, "company_export_mailed_elsewhere"); unmailed != 0 || elsewhere != 2 {
+		t.Fatalf("two passes logged %d unmailed and %d left to a peer; want none unmailed, two left", unmailed,
+			elsewhere)
+	}
+	peer.Pass(t.Context())
+	if got, _ := peer.Find(t.Context(), e.ID); got.MailedAt.IsZero() || r.mail.queued(e.ID) != 1 {
+		t.Errorf("the peer's pass left it mailed at %v, %d queued; want it queued once and marked", got.MailedAt,
+			r.mail.queued(e.ID))
 	}
 }
 

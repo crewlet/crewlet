@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/platformmail"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // Run takes up builds and forgets expired exports until ctx ends: at once,
@@ -377,10 +378,11 @@ func (x *Exporter) fail(ctx context.Context, e coord.CompanyExport, failure stri
 // the directory holds for its recipient now, and marks the record mailed. A
 // recipient no longer an active administrator fails the export, so the link
 // never goes to them, as does a mail the hook's rules refuse (an address it
-// never takes), which no later pass could send. A full queue or an unread
-// directory is logged and the next pass on any node with a hook tries again,
-// the mail's key (exp-<id>) keeping a repeat one mail. An export with no
-// recipient owes none.
+// never takes), which no later pass could send. A node holding no directory
+// (no `data` role) leaves the mail to one that does; a full queue or an
+// unread directory is logged and the next pass on any node with a hook tries
+// again, the mail's key (exp-<id>) keeping a repeat one mail. An export with
+// no recipient owes none.
 func (x *Exporter) mail(ctx context.Context, c *claimed) {
 	if x.o.Mail == nil {
 		return
@@ -398,6 +400,9 @@ func (x *Exporter) mail(ctx context.Context, c *claimed) {
 	switch {
 	case errors.Is(err, ErrNotRecipient):
 		x.end(ctx, c, FailureRecipient, err)
+		return
+	case errors.Is(err, store.ErrNoEstate):
+		log.DebugContext(ctx, "company_export_mailed_elsewhere", "export", e.ID, "error", err.Error())
 		return
 	case err != nil:
 		log.ErrorContext(ctx, "company_export_unmailed", "export", e.ID, "error", err.Error())

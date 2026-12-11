@@ -66,6 +66,7 @@
 //
 // Every node that makes exports runs the loop, and each with a mail hook
 // queues a ready export's link that no node mailed yet and marks its record:
-// the node that built it may run no hook, or stop before it mailed. The
+// the node that built it may run no hook, or stop before it mailed. A node
+// holding no directory (no `data` role) leaves it to one that does. The
 // mail's key, exp-<id>, keeps a repeat one mail.
 package companyexport
