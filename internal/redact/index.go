@@ -315,11 +315,12 @@ func sideNeeds[O offset](w [12]O) uint8 {
 			switch d := int(v) - int(w[0]); {
 			case d > seamNone && d <= math.MaxInt16:
 				near = true
-			case d > -farReach && d < farReach:
-				far = true
 			default:
-				return sideWhole
+				far = true
 			}
+		}
+		if _, packs := packFar(w[0], vs); far && !packs {
+			return sideWhole
 		}
 		switch {
 		case far:
@@ -369,14 +370,9 @@ func (l *claimList[O]) encode(w [12]O, s int, was uint8) claimWord[O] {
 		}
 		return e
 	}
-	far := func(vs []O) (e claimFar) {
-		var p uint64
-		for i, v := range vs {
-			if v != openAt {
-				p |= uint64(int(v)-int(w[0])+farReach) << (21 * i)
-			}
-		}
-		return claimFar{uint32(p), uint32(p >> 32)}
+	far := func(vs []O) claimFar {
+		e, _ := packFar(w[0], vs)
+		return e
 	}
 	switch {
 	case need&sideWhole != 0:
@@ -396,6 +392,25 @@ func (l *claimList[O]) encode(w [12]O, s int, was uint8) claimWord[O] {
 		putSide(l, &l.alsoFar, sideAlsoFar, s, was, claimAlsoFar{[2]int16{e[0], e[1]}, far(w[9:12])})
 	}
 	return cw
+}
+
+// packFar is vs, up to three places of a word whose key is at key, as a
+// [claimFar] holds them, and whether each lies within its reach: one that
+// does not would spill into its neighbour's bits, so [sideNeeds] holds the
+// word whole.
+func packFar[O offset](key O, vs []O) (claimFar, bool) {
+	var p uint64
+	for i, v := range vs {
+		if v == openAt {
+			continue
+		}
+		d := int(v) - int(key)
+		if d <= -farReach || d >= farReach {
+			return claimFar{}, false
+		}
+		p |= uint64(d+farReach) << (21 * i)
+	}
+	return claimFar{uint32(p), uint32(p >> 32)}, true
 }
 
 // putSide writes v, the s-th word's entry in q, its side queue of bit, over

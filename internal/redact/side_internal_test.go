@@ -260,3 +260,34 @@ func TestADenseTextsWordsAreCountedAtWhatTheyTakeAndFitTheirCap(t *testing.T) {
 		}
 	}
 }
+
+// A FAR SEAM OUT OF ITS ENTRY'S REACH HOLDS ITS WORD WHOLE: [packFar] refuses
+// a place [farReach] or more from its key either way, which its 21 bits would
+// spill into the next place's, and packs one just within it to read back as
+// handed; a word holding a seam out of that reach is held in its whole
+// ([sideNeeds]) and reads back as handed, one just within it in a [claimFar].
+//
+// Mutation: let packFar pack a place out of its reach.
+func TestAFarSeamOutOfItsEntrysReachHoldsItsWordWhole(t *testing.T) {
+	const key = int32(1 << 24)
+	for _, d := range []int32{farReach, -farReach, farReach + 9} {
+		if _, ok := packFar(key, []int32{openAt, key + d, openAt}); ok {
+			t.Errorf("a seam %d from its key packed into a far entry, whose reach is %d", d, farReach)
+		}
+	}
+	for _, c := range []struct {
+		d    int32
+		side uint8
+	}{{farReach - 1, sideFar}, {-farReach + 1, sideFar}, {farReach, sideWhole}, {-farReach, sideWhole}, {1 << 22, sideWhole}} {
+		w := [12]int32{key, key + 4, key + 4, key + 9}
+		for i := 4; i < len(w); i++ {
+			w[i] = openAt
+		}
+		w[4], w[5] = key+c.d, key+3
+		var l claimList[int32]
+		l.addWord(w)
+		if got := l.words.at(0).side; got != c.side || l.word(0) != w {
+			t.Errorf("a word with a seam %d from its key holds %05b beside it, not %05b, and reads back %v, handed %v", c.d, got, c.side, l.word(0), w)
+		}
+	}
+}
