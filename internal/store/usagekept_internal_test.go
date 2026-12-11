@@ -334,8 +334,8 @@ func probesInFlightPerRow(t *testing.T, name, plan string) {
 	}
 }
 
-// spanColumn is the span a plan step seeks: a segment's (node/0074) or a
-// working stretch's (node/0075).
+// spanColumn is the span a plan step seeks: a segment's (node/0076) or a
+// working stretch's (node/0077).
 func spanColumn(step string) string {
 	if strings.Contains(step, "crewlet_events_work_") {
 		return "work"

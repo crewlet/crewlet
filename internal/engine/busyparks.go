@@ -10,7 +10,7 @@ import (
 
 // parkedTurns is the turns parked on runs whose seats this process holds, off
 // the waiter's newest listing of the fleet's runs, each counted as working to
-// that listing's instant (ADR-0204).
+// that listing's instant (ADR-0207).
 func (e *Engine) parkedTurns() []store.RunningPark {
 	w := e.sandboxWaiter.Load()
 	if w == nil {
