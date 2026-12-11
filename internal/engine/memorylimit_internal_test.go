@@ -263,9 +263,8 @@ func TestANodeWithoutGitletLimitsItsHeapByItsMemory(t *testing.T) {
 	}
 }
 
-// AN EXPLICIT GOMEMLIMIT WINS, "off" included: the engine sets none, on the
-// node fixture's declared shape (brokertest.GitletMemory beside
-// brokertest.GitletCacheIn), which holds its lanes and every role.
+// AN EXPLICIT GOMEMLIMIT WINS, "off" included: the engine sets none.
+// brokertest.GitletMemory: the fixture's declared shape holds its pinned lanes.
 //
 // Mutation: set the limit whatever GOMEMLIMIT says.
 func TestAnExplicitGOMEMLIMITWins(t *testing.T) {
