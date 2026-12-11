@@ -33,7 +33,21 @@ const (
 	FieldInviterName = "inviter_name"
 	FieldLink        = "link"
 	FieldExpiresAt   = "expires_at"
+	FieldRole        = "role"
 )
+
+// Role is what an invitation makes the person invited, as its mail says it.
+type Role string
+
+// The roles an invitation confers: an administrator holds the `admin` grant,
+// and a member holds only apps.
+const (
+	RoleAdmin  Role = "admin"
+	RoleMember Role = "member"
+)
+
+// Valid reports whether the hook takes r.
+func (r Role) Valid() bool { return r == RoleAdmin || r == RoleMember }
 
 // The wire contract's bounds.
 const (
@@ -79,6 +93,8 @@ type Invitation struct {
 	Link string
 	// ExpiresAt is when the link stops working.
 	ExpiresAt time.Time
+	// Role is what redeeming it makes the person.
+	Role Role
 }
 
 // InvitationKey is the idempotency key of invitation id's mail.
@@ -93,6 +109,7 @@ func (i Invitation) Mail(now time.Time) (Mail, error) {
 			FieldInviterName: strings.TrimSpace(i.InviterName),
 			FieldLink:        i.Link,
 			FieldExpiresAt:   i.ExpiresAt.UTC().Truncate(time.Second).Format(time.RFC3339),
+			FieldRole:        string(i.Role),
 		}}
 	if err := m.Check(now); err != nil {
 		return Mail{}, err
@@ -114,6 +131,7 @@ var templates = map[Template][]field{
 		{name: FieldInviterName, required: true, check: plainText},
 		{name: FieldLink, required: true, check: httpsLink},
 		{name: FieldExpiresAt, check: expiry},
+		{name: FieldRole, required: true, check: role},
 	},
 }
 
@@ -266,6 +284,14 @@ func expiry(v string, now time.Time) error {
 	}
 	if !t.After(now) || t.Sub(now) > MaxExpiryAhead {
 		return fmt.Errorf("must be in the future and at most %s ahead", MaxExpiryAhead)
+	}
+	return nil
+}
+
+// role is one of the roles an invitation confers.
+func role(v string, _ time.Time) error {
+	if !Role(v).Valid() {
+		return fmt.Errorf("must be %s or %s", RoleAdmin, RoleMember)
 	}
 	return nil
 }
