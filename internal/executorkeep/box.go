@@ -61,11 +61,36 @@ const (
 	// BoxFailed is when its record could not be read or taken, or the taken
 	// box could not be started and set up again.
 	BoxFailed BoxLoss = "failed"
+	// BoxNodeGone is when it is kept on another node that is no longer live,
+	// so nothing could seal it for this one.
+	BoxNodeGone BoxLoss = "node_gone"
+	// BoxArchiveSlow is when the node keeping it did not seal it within the
+	// launch's wait, so the turn went on without it.
+	BoxArchiveSlow BoxLoss = "archive_slow"
+	// BoxArchiveMissing is when its sealed archive's object could not be
+	// read whole: gone from the store, or not what its record names.
+	BoxArchiveMissing BoxLoss = "archive_missing"
+	// BoxTooLarge is when it sealed past [BoxArchiveMaxBytes], so it was
+	// deleted rather than moved.
+	BoxTooLarge BoxLoss = "too_large"
+	// BoxOverBudget is when its archive was released for a newer one past
+	// the seat's box archive budget.
+	BoxOverBudget BoxLoss = "seat_budget"
+	// BoxArchiveOff is when it is kept on another node and the company's
+	// object store keeps no archive (only s3 does), so it could not move.
+	BoxArchiveOff BoxLoss = "archive_off"
 )
+
+// BoxArchiveMaxBytes is the most one sealed box archive may hold: 1,280 MiB,
+// a Go build's measured home (1,253 MB sealed) with a little room. A box
+// sealing past it is deleted ([BoxTooLarge]), since a larger one costs its next
+// turn more to fetch than to rebuild; config.BoxArchiveBytesPerSeatFloor equals
+// it, and a test in internal/executordomain holds the two together.
+const BoxArchiveMaxBytes int64 = 1280 << 20
 
 // BoxLosses are every reason this build names.
 var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
-	BoxFailed}
+	BoxFailed, BoxNodeGone, BoxArchiveSlow, BoxArchiveMissing, BoxTooLarge, BoxOverBudget, BoxArchiveOff}
 
 // Valid reports whether l is one this build names.
 func (l BoxLoss) Valid() bool { return slices.Contains(BoxLosses, l) }
