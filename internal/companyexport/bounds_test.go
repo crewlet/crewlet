@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -90,6 +91,46 @@ func TestAPartMintedTooLongAgoIsNeverNamed(t *testing.T) {
 	got, _ := x.Find(t.Context(), e.ID)
 	if got.State != coord.CompanyExportFailed || got.Failure != FailureTimedOut || len(got.Parts) != 0 {
 		t.Errorf("an export whose part was minted too long ago is %+v; want failed, naming no part", got)
+	}
+}
+
+// lateNaming is the company's records failing the first write that names a
+// second part, the rig's clock moving past objstore.RecordWithin as it fails:
+// a store that holds a part's naming back until its key is stale.
+type lateNaming struct {
+	*memory.Fleet
+	clock  *clock
+	failed atomic.Bool
+}
+
+func (f *lateNaming) UpdateCompanyExport(ctx context.Context, e coord.CompanyExport) (coord.CompanyExport, bool,
+	error) {
+	if len(e.Parts) == 2 && f.failed.CompareAndSwap(false, true) {
+		f.clock.advance(objstore.RecordWithin + time.Minute)
+		return coord.CompanyExport{}, false, errors.New("the coordination store is electing a leader")
+	}
+	return f.Fleet.UpdateCompanyExport(ctx, e)
+}
+
+// A PART HELD BACK PAST objstore.RecordWithin NEVER LEAVES THE ARCHIVE SHORT:
+// a write that lands once the key is stale names nothing, and the export
+// fails instead of serving the parts either side of it as the archive.
+//
+// Mutation: take the landed write for the part's naming, and the export ends
+// ready without its second part.
+func TestAPartHeldBackPastItsBoundFailsTheExport(t *testing.T) {
+	t.Parallel()
+	size := archiveSize(t)
+	r := newRig(t)
+	x := r.node("node-a", "Acme")
+	x.o.Exports, x.renewEvery = &lateNaming{Fleet: r.fleet, clock: r.clock}, time.Millisecond
+	x.partBytes = size/3 + 1 // three parts
+	e := r.start(t, x)
+	x.Pass(t.Context())
+	got, _ := x.Find(t.Context(), e.ID)
+	if got.State != coord.CompanyExportFailed || got.Failure != FailureTimedOut || len(got.Parts) != 0 {
+		t.Errorf("an export whose second part was named too late is %s %q with %d parts; want failed %s, "+
+			"naming no part", got.State, got.Failure, len(got.Parts), FailureTimedOut)
 	}
 }
 

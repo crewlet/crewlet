@@ -262,11 +262,17 @@ func (x *Exporter) build(parent context.Context, e coord.CompanyExport, sections
 		if x.o.Now().Sub(part.Key.Minted()) > objstore.RecordWithin {
 			return ErrStalePart
 		}
-		return x.retrying(ctx, c, 0, func(n *coord.CompanyExport) {
+		err := x.retrying(ctx, c, 0, func(n *coord.CompanyExport) {
 			if x.o.Now().Sub(part.Key.Minted()) <= objstore.RecordWithin && !slices.Contains(n.Parts, part) {
 				n.Parts = append(n.Parts, part)
 			}
 		})
+		if err == nil && !c.named(part) {
+			// A STORE THAT HELD THE NAMING BACK until the key went stale
+			// landed a write without it: the build stops, never ends short.
+			return ErrStalePart
+		}
+		return err
 	})
 	// THE BUILD'S GOROUTINES END BEFORE IT DOES: the writer at the closed
 	// pipe, the renewal at the cancel, so no renewal follows the end.
@@ -319,6 +325,13 @@ func (c *claimed) isLost() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.lost
+}
+
+// named reports whether the record as last written names part.
+func (c *claimed) named(part objstore.Object) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Contains(c.e.Parts, part)
 }
 
 // end records a build's outcome, ready or failed with why, and mails a ready
