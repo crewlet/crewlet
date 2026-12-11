@@ -123,11 +123,7 @@ func (f floors) fit(boot *config.Bootstrap) error {
 	if f.boxes == 0 || short <= 0 {
 		return nil
 	}
-	levers := "give the node more memory (its container's or EngineClass's memory limit"
-	if f.memory.From != "" {
-		levers += ", read from " + f.memory.From
-	}
-	levers += ")"
+	levers := moreMemory(f.memory)
 	if f.turns > 0 {
 		levers += fmt.Sprintf(", set node.max_concurrent to %d or fewer", f.turns)
 	}
@@ -184,7 +180,7 @@ func maintenanceFits(boot *config.Bootstrap, git *gitletMemory, seats bool) erro
 			ErrMaintenanceFloorShort, boot.Gitlet.MaxTransfers, held, memory>>20, kept>>20, transfers>>20,
 			mibUp(short), floor>>20, cache.FloorObjects, held, refusedWhen)
 	}
-	levers, boxes := "give the node more memory (its container's or EngineClass's memory limit)", ""
+	levers, boxes := moreMemory(git.memory), ""
 	if seats {
 		levers += ", lower node.max_concurrent"
 	}
@@ -214,6 +210,20 @@ func maintenanceFits(boot *config.Bootstrap, git *gitletMemory, seats bool) erro
 // size the same memory the same way ([applyRetries]).
 const refusedWhen = " (refused as the node boots on a company or, on a node that has run none, at the " +
 	"activation that first sizes its lines, which no retry of that activation clears)"
+
+// moreMemory is the lever of more memory for a node of m, named by what bound
+// it: its container's limit, or the machine's own memory where none is less.
+func moreMemory(m nodememory.Memory) string {
+	switch {
+	case m.Machines():
+		return "give the node more memory (the machine's own memory, read from " + m.From +
+			"; no container limit is less)"
+	case m.From != "":
+		return "give the node more memory (its container's or EngineClass's memory limit, read from " +
+			m.From + ")"
+	}
+	return "give the node more memory"
+}
 
 // mibUp is n bytes in whole mebibytes, rounded up: a shortfall named one less
 // would leave the node short.

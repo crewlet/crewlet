@@ -257,3 +257,39 @@ func TestALiveReadingsSetPastTheFloorsIsKeptOnlyWhereTheMemoryBacksIt(t *testing
 			err, want)
 	}
 }
+
+// A REFUSAL NAMES THE MEMORY THAT BOUND THE NODE (nodememory.Memory.From): its
+// container's or EngineClass's limit where that is the least, else the
+// machine's own memory, for a node short of its floors and a Gitlet node
+// short of its background's floor alike.
+//
+// Mutation: name the container's limit whatever bound the node, and it goes
+// red.
+func TestARefusalNamesTheMemoryThatBoundTheNode(t *testing.T) {
+	t.Parallel()
+	const limit = "/sys/fs/cgroup/memory.max"
+	container := "its container's or EngineClass's memory limit, read from " + limit
+	machine := "the machine's own memory, read from " + nodememory.FromMemTotal + "; no container limit is less"
+	n := boxShape(0, "opencode")
+	at := n.Of(0, 0)
+	floor, _ := n.BoxFloor()
+	short := at.Kept() - at.Boxes + floor - 1
+	boot := &config.Bootstrap{}
+	lines := nodebudget.Lines{Runtime: 2000 << 20}
+	for _, tc := range []struct{ from, want, not string }{
+		{limit, container, "the machine's own memory"},
+		{nodememory.FromMemTotal, machine, "memory limit, read from"},
+	} {
+		m := nodememory.Memory{Bytes: short, From: tc.from}
+		gitShort := &gitletMemory{memory: nodememory.Memory{Bytes: lines.Kept(), From: tc.from}, transfers: 1,
+			lines: lines, needed: lines.Kept() + gitproc.TransferMemory + cache.MaintenanceFloor()}
+		for name, err := range map[string]error{
+			"short of its floors":     floorsOf(n, boot, m, n.WithSets(short, 0, 0)).fit(boot),
+			"short of Gitlet's floor": maintenanceFits(boot, gitShort, true),
+		} {
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), tc.not) {
+				t.Errorf("a node %s, its memory from %s: %v, want it to say %q", name, tc.from, err, tc.want)
+			}
+		}
+	}
+}

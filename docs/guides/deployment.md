@@ -1263,8 +1263,9 @@ resumes and the memory to add ([Alarms](../reference/alarms.md)).
 
 A node whose memory cannot hold the engine's lines, the readings' floor and
 the first set among them, and one run (or the set line) does not start. Its
-error names its memory and where it was read (the
-container's limit, `memory.max`, where one is set), what the engine keeps and
+error names its memory and what bound it (the container's or EngineClass's
+limit, `memory.max`, where that is the least, else the machine's own memory,
+MemTotal), what the engine keeps and
 the readings' floor among it, the runs and the harness, the shortfall, and
 what to change, each with the most that fits: more memory, a lower
 `node.max_concurrent`, a lower `node.max_box_runs` where it is set, or fewer
