@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
@@ -22,24 +21,24 @@ import (
 // HANDLE, not an identity, rides the value so a reader or a retirement log
 // line knows whose mailbox it is.
 //
-// Both stamps are POINTERS, as channelRecord.ClosedAt is: the zero instant
-// means "not absent" / "not retiring", and an absent field is the one encoding
-// a decoder cannot mistake for an instant.
+// Each mark rides beside its stamp, a POINTER: the write that sets a mark
+// leaves its stamp out, and a read resolves it to that revision's stamp,
+// which every later write carries (ADR-0208).
 type mailboxRecord struct {
-	Handle        string     `json:"handle,omitempty"`
-	AbsentSince   *time.Time `json:"absent_since,omitempty"`
-	RetiringSince *time.Time `json:"retiring_since,omitempty"`
+	Handle        string                           `json:"handle,omitempty"`
+	Absent        bool                             `json:"absent,omitempty"`
+	AbsentSince   *coord.Stored[coord.InMailboxes] `json:"absent_since,omitempty"`
+	Retiring      bool                             `json:"retiring,omitempty"`
+	RetiringSince *coord.Stored[coord.InMailboxes] `json:"retiring_since,omitempty"`
 }
 
 func encodeMailbox(rec coord.MailboxRecord) ([]byte, error) {
-	wire := mailboxRecord{Handle: rec.Handle}
+	wire := mailboxRecord{Handle: rec.Handle, Absent: rec.Absent, Retiring: rec.Retiring}
 	if !rec.AbsentSince.IsZero() {
-		at := rec.AbsentSince.UTC()
-		wire.AbsentSince = &at
+		wire.AbsentSince = &rec.AbsentSince
 	}
 	if !rec.RetiringSince.IsZero() {
-		at := rec.RetiringSince.UTC()
-		wire.RetiringSince = &at
+		wire.RetiringSince = &rec.RetiringSince
 	}
 	raw, err := json.Marshal(wire)
 	if err != nil {
@@ -48,19 +47,32 @@ func encodeMailbox(rec coord.MailboxRecord) ([]byte, error) {
 	return raw, nil
 }
 
-func decodeMailbox(seat uuid.UUID, raw []byte, version uint64) (coord.MailboxRecord, error) {
+// decodeMailbox reads a registry entry, resolving a mark written without its
+// stamp to the entry's own.
+func decodeMailbox(seat uuid.UUID, kve jetstream.KeyValueEntry) (coord.MailboxRecord, error) {
 	var wire mailboxRecord
-	if err := json.Unmarshal(raw, &wire); err != nil {
+	if err := json.Unmarshal(kve.Value(), &wire); err != nil {
 		return coord.MailboxRecord{}, unavailable("decode the mailbox record", err)
 	}
-	rec := coord.MailboxRecord{Seat: seat, Handle: wire.Handle, Version: version}
-	if wire.AbsentSince != nil {
-		rec.AbsentSince = wire.AbsentSince.UTC()
-	}
-	if wire.RetiringSince != nil {
-		rec.RetiringSince = wire.RetiringSince.UTC()
-	}
+	rec := coord.MailboxRecord{Seat: seat, Handle: wire.Handle, Absent: wire.Absent, Retiring: wire.Retiring,
+		Version: kve.Revision()}
+	rec.AbsentSince = resolveMark(wire.Absent, wire.AbsentSince, kve)
+	rec.RetiringSince = resolveMark(wire.Retiring, wire.RetiringSince, kve)
 	return rec, nil
+}
+
+// resolveMark is a mark's stamp: the one carried, else the revision's own
+// where the mark is set, else none.
+func resolveMark(marked bool, carried *coord.Stored[coord.InMailboxes],
+	kve jetstream.KeyValueEntry,
+) coord.Stored[coord.InMailboxes] {
+	switch {
+	case !marked:
+		return coord.Stored[coord.InMailboxes]{}
+	case carried != nil:
+		return *carried
+	}
+	return stampOf[coord.InMailboxes](kve)
 }
 
 // seatOfKey reads a registry key back as its seat id: a canonical uuid only,
@@ -89,7 +101,7 @@ func (f *FleetStore) Mailbox(ctx context.Context, seat uuid.UUID) (coord.Mailbox
 	case err != nil:
 		return coord.MailboxRecord{}, false, unavailable("read the mailbox record", err)
 	}
-	rec, err := decodeMailbox(seat, entry.Value(), entry.Revision())
+	rec, err := decodeMailbox(seat, entry)
 	if err != nil {
 		return coord.MailboxRecord{}, false, err
 	}
@@ -112,7 +124,7 @@ func (f *FleetStore) Mailboxes(ctx context.Context) ([]coord.MailboxRecord, erro
 			return nil
 		}
 		// RAISED, never skipped: a dropped record is a record left out.
-		rec, err := decodeMailbox(seat, kve.Value(), kve.Revision())
+		rec, err := decodeMailbox(seat, kve)
 		if err != nil {
 			return err
 		}
@@ -211,15 +223,10 @@ func (f *FleetStore) DeleteMailbox(ctx context.Context, seat uuid.UUID, version 
 	}
 }
 
-// storedMailbox is what a successful write stored: the caller's stamps as the
-// wire carries them, and the revision the store assigned.
+// storedMailbox is what a successful write answers: the caller's record at the
+// revision the store assigned, its stamps as written (a mark's stamp the
+// registry takes is told only to a read).
 func storedMailbox(rec coord.MailboxRecord, revision uint64) coord.MailboxRecord {
 	rec.Version = revision
-	if !rec.AbsentSince.IsZero() {
-		rec.AbsentSince = rec.AbsentSince.UTC()
-	}
-	if !rec.RetiringSince.IsZero() {
-		rec.RetiringSince = rec.RetiringSince.UTC()
-	}
 	return rec
 }

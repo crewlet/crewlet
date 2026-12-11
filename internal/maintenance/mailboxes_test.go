@@ -309,8 +309,11 @@ func (r *workRetirements) fail(err error) {
 }
 
 type mailboxHarness struct {
-	t        *testing.T
-	records  *coordmem.Fleet
+	t       *testing.T
+	records *coordmem.Fleet
+	// registry is the registry's clock, in Unix nanoseconds: a tick sets it,
+	// and the registry stamps every mark on it.
+	registry atomic.Int64
 	queue    *gatedQueue
 	leases   coord.Backend
 	roster   *roster
@@ -341,8 +344,19 @@ func newMailboxHarness(t *testing.T, tune func(*maintenance.MailboxOptions)) *ma
 		leases: &coordmem.Backend{}, roster: &roster{}, runs: runs,
 		work: &workRetirements{runs: runs}, sessions: &sessionRetirements{runs: runs},
 	}
+	h.records.Clock = h.registryNow
+	h.setRegistry(base)
 	h.m = h.build(tune)
 	return h
+}
+
+func (h *mailboxHarness) registryNow() time.Time { return time.Unix(0, h.registry.Load()).UTC() }
+
+func (h *mailboxHarness) setRegistry(at time.Time) { h.registry.Store(at.UnixNano()) }
+
+// stamped is the registry's stamp of a mark it took at at.
+func stamped(at time.Time) coord.Stored[coord.InMailboxes] {
+	return coord.StoredOn[coord.InMailboxes](at)
 }
 
 // build makes a Mailboxes over the harness's shared stores, as a second node
@@ -459,10 +473,16 @@ func (h *mailboxHarness) record(handle string) (coord.MailboxRecord, bool) {
 	return rec, found
 }
 
-// tick runs the sweep through a real worker at a pinned instant, so the
-// cutoff is the one the worker derives from the job's own horizon.
+// tick runs the sweep through a real worker with the registry's clock at at,
+// the sweeping node's own clock at at too.
 func (h *mailboxHarness) tick(m *maintenance.Mailboxes, at time.Time) (int64, error) {
-	w := newWorker(h.t, maintenance.Options{Now: fixed(at), Jobs: m.Jobs()})
+	return h.tickOn(m, at, 0)
+}
+
+// tickOn is tick on a node whose own clock runs skew from the registry's.
+func (h *mailboxHarness) tickOn(m *maintenance.Mailboxes, at time.Time, skew time.Duration) (int64, error) {
+	h.setRegistry(at)
+	w := newWorker(h.t, maintenance.Options{Now: fixed(at.Add(skew)), Jobs: m.Jobs()})
 	swept, err := w.Tick(h.t.Context())
 	return swept["seat_mailboxes"], err
 }
@@ -487,8 +507,9 @@ func (h *mailboxHarness) removed() {
 		h.t.Fatalf("the first sweep to see the absence retired %d mailboxes", n)
 	}
 	rec, _ := h.record("swe")
-	if !rec.AbsentSince.Equal(base) {
-		h.t.Fatalf("the absence was stamped %v, want the sweep's own instant %v", rec.AbsentSince, base)
+	if !rec.AbsentSince.Equal(stamped(base)) {
+		h.t.Fatalf("the absence was stamped %v, want the registry's clock at the tick that saw it (%v)",
+			rec.AbsentSince, base)
 	}
 }
 
@@ -510,7 +531,7 @@ func TestARemovedSeatsMailboxSurvivesTheGracePeriod(t *testing.T) {
 			t.Fatalf("at %s the removed seat's control or reflection subscription is gone", at.Sub(base))
 		}
 		rec, found := h.record("swe")
-		if !found || !rec.AbsentSince.Equal(base) || rec.Retiring() {
+		if !found || !rec.AbsentSince.Equal(stamped(base)) || rec.Retiring {
 			t.Fatalf("at %s the record is %+v (found %v), want it still absent since %s",
 				at.Sub(base), rec, found, base)
 		}
@@ -687,7 +708,7 @@ func TestNothingIsRetiredWhileTheActiveRevisionCannotBeRead(t *testing.T) {
 			t.Fatalf("a sweep with no roster deleted mail: %d letters left, %d deletes",
 				got, h.queue.deletes.Load())
 		}
-		if rec, _ := h.record("swe"); rec.Retiring() || !rec.AbsentSince.Equal(base) {
+		if rec, _ := h.record("swe"); rec.Retiring || !rec.AbsentSince.Equal(stamped(base)) {
 			t.Fatalf("a sweep with no roster changed the record: %+v", rec)
 		}
 	})
@@ -741,7 +762,7 @@ func TestNothingIsRetiredWhileTheActiveRevisionCannotBeRead(t *testing.T) {
 		if got := h.held("swe"); got != 1 {
 			t.Fatalf("a retirement went ahead without knowing who holds the seat: %d letters left", got)
 		}
-		if rec, _ := h.record("swe"); rec.Retiring() {
+		if rec, _ := h.record("swe"); rec.Retiring {
 			t.Fatalf("the record was marked for a retirement that could not be judged: %+v", rec)
 		}
 	})
@@ -844,35 +865,37 @@ func TestARetirementEndsWhileItsSeatLeaseIsStillLive(t *testing.T) {
 	if took := time.Since(started); took >= leaseTTL {
 		t.Fatalf("the retirement acted for %v, past the %v lease that excluded a claiming node", took, leaseTTL)
 	}
-	if rec, _ := h.record("swe"); rec.Retiring() {
+	if rec, _ := h.record("swe"); rec.Retiring {
 		t.Fatalf("a retirement that ran out of time left its mark: %+v", rec)
 	}
 }
 
-// slowSeatLeases makes the claim of one seat's lease take a while, standing in
-// for a broker that answers slowly while a sweep works through its records.
-type slowSeatLeases struct {
+// movingSeatLeases moves the registry's clock on while one seat's lease is
+// claimed, standing in for a broker that answers slowly while a sweep works
+// through its records.
+type movingSeatLeases struct {
 	coord.Backend
 	resource string
-	delay    time.Duration
+	move     func()
 }
 
-func (l *slowSeatLeases) TryAcquire(ctx context.Context, resource string, opts coord.AcquireOptions) (*coord.Lease, coord.Refusal, error) {
+func (l *movingSeatLeases) TryAcquire(ctx context.Context, resource string, opts coord.AcquireOptions) (*coord.Lease, coord.Refusal, error) {
 	if resource == l.resource {
-		time.Sleep(l.delay)
+		l.move()
 	}
 	return l.Backend.TryAcquire(ctx, resource, opts)
 }
 
-// markLog records every retirement mark written, by handle.
+// markLog records every retirement mark written, by handle: the stamp the
+// sweep wrote with it, which the registry alone sets.
 type markLog struct {
 	maintenance.MailboxRecords
 	mu    sync.Mutex
-	marks map[string]time.Time
+	marks map[string]coord.Stored[coord.InMailboxes]
 }
 
 func (l *markLog) UpdateMailbox(ctx context.Context, rec coord.MailboxRecord) (coord.MailboxRecord, bool, error) {
-	if rec.Retiring() {
+	if rec.Retiring {
 		l.mu.Lock()
 		l.marks[rec.Handle] = rec.RetiringSince
 		l.mu.Unlock()
@@ -883,33 +906,45 @@ func (l *markLog) UpdateMailbox(ctx context.Context, rec coord.MailboxRecord) (c
 // A sweep is not an instant: it retires one seat after another, and a slow
 // broker stretches that to minutes. A mark stamped with the instant the tick
 // began looks older to a peer than it is, and a peer that judges it stale
-// resumes or clears a retirement still deleting. Each mark carries the time it
-// was written.
-func TestARetirementMarkCarriesTheTimeItWasWritten(t *testing.T) {
-	const delay = 50 * time.Millisecond
+// resumes or clears a retirement still deleting. So the sweep writes each mark
+// with no stamp of its own, and the registry stamps it as it takes it
+// (ADR-0208), and the work it re-homes is named by that stamp.
+//
+// Mutation: carry the record's earlier RetiringSince into the mark, or stamp
+// it with the tick's instant, and this is red.
+func TestARetirementMarkIsStampedByTheRegistryAsItIsWritten(t *testing.T) {
+	const moved = time.Minute
 	h := newMailboxHarness(t, nil)
-	marks := &markLog{MailboxRecords: h.records, marks: map[string]time.Time{}}
+	marks := &markLog{MailboxRecords: h.records, marks: map[string]coord.Stored[coord.InMailboxes]{}}
+	at := base.Add(grace + time.Minute)
 	m := h.build(func(o *maintenance.MailboxOptions) {
 		o.Records = marks
 		// The first record in handle order is slow to claim, so the second
-		// is marked at least that long after the tick began.
-		o.Leases = &slowSeatLeases{Backend: h.leases, resource: coord.SeatResource(seatID("aaa")), delay: delay}
+		// is marked a minute of the registry's clock after the tick began.
+		o.Leases = &movingSeatLeases{Backend: h.leases, resource: coord.SeatResource(seatID("aaa")),
+			move: func() { h.setRegistry(at.Add(moved)) }}
 	})
 	h.seat("aaa")
 	h.removed()
 
-	at := base.Add(grace + time.Minute)
 	n, err := h.tick(m, at)
 	if err != nil || n != 2 {
 		t.Fatalf("tick = (%d, %v), want both removed seats retired", n, err)
 	}
-	marked, ok := marks.marks["swe"]
-	if !ok {
-		t.Fatal("seat swe was retired without a mark")
+	for handle, written := range marks.marks {
+		if !written.IsZero() {
+			t.Errorf("seat %s's mark was written stamped %v; only the registry stamps it", handle, written)
+		}
 	}
-	if marked.Before(at.Add(delay)) {
-		t.Fatalf("seat swe was marked at %v, %v into a tick that had already spent %v on seat aaa: "+
-			"a peer would read the mark as older than it is", marked, marked.Sub(at), delay)
+	var swe workRetirement
+	for _, call := range h.work.recorded() {
+		if call.seat == seatID("swe") {
+			swe = call
+		}
+	}
+	if !swe.retiring.Equal(at.Add(moved)) {
+		t.Fatalf("seat swe's retirement is named %v, want the registry's stamp of its mark (%v)",
+			swe.retiring, at.Add(moved))
 	}
 }
 
@@ -931,7 +966,7 @@ func TestARegistrationWaitsForARetirementInFlight(t *testing.T) {
 		retired <- n
 	}()
 	<-entered
-	if rec, _ := h.record("swe"); !rec.Retiring() {
+	if rec, _ := h.record("swe"); !rec.Retiring {
 		t.Fatalf("the retirement is deleting without having marked the record: %+v", rec)
 	}
 
@@ -988,9 +1023,56 @@ func (h *mailboxHarness) markRetiring(handle string, at time.Time) {
 	if !found {
 		h.t.Fatalf("no record for %s to mark", handle)
 	}
-	rec.RetiringSince = at
+	h.setRegistry(at)
+	rec.Retiring, rec.RetiringSince = true, coord.Stored[coord.InMailboxes]{}
 	if _, ok, err := h.records.UpdateMailbox(h.t.Context(), rec); err != nil || !ok {
 		h.t.Fatalf("mark %s retiring = (%v, %v)", handle, ok, err)
+	}
+}
+
+// A NODE AN HOUR AHEAD OF THE REGISTRY JUDGES NO MARK EARLY (ADR-0208): it
+// neither retires a mailbox inside its grace nor resumes a peer's retirement
+// whose mark is still fresh, since both are counted on the registry's clock.
+//
+// Mutation: judge a mark against the tick's own instant or its cutoff, and
+// this is red.
+func TestANodeAnHourAheadJudgesEveryMarkOnTheRegistrysClock(t *testing.T) {
+	h := newMailboxHarness(t, nil)
+	h.removed()
+	if n, err := h.tickOn(h.m, base.Add(grace-time.Minute), time.Hour); err != nil || n != 0 {
+		t.Fatalf("a node an hour ahead retired %d mailboxes (%v) a minute inside the grace", n, err)
+	}
+	marked := base.Add(grace)
+	h.markRetiring("swe", marked)
+	if n, err := h.tickOn(h.m, marked.Add(time.Minute), time.Hour); err != nil || n != 0 || h.held("swe") != 1 {
+		t.Fatalf("a node an hour ahead resumed a peer's fresh retirement (%d retired, %v)", n, err)
+	}
+	if rec, _ := h.record("swe"); !rec.Retiring || !rec.RetiringSince.Equal(stamped(marked)) {
+		t.Fatalf("a node an hour ahead changed a peer's fresh mark: %+v", rec)
+	}
+}
+
+// A MARK ONE NODE STAMPED IS JUDGED BY ANOTHER ON THE REGISTRY'S CLOCK ALONE
+// (ADR-0210): a node an hour behind sees the absence, one an hour ahead sweeps
+// a minute inside the grace, their clocks twice the assumed skew apart, and
+// nothing is retired; at the grace, on either node, it is.
+//
+// Mutation: stamp the mark or judge it on the sweeping node's own clock, and
+// this is red.
+func TestAMarkStampedOnOneNodeIsJudgedOnAnotherByTheRegistrysClock(t *testing.T) {
+	h := newMailboxHarness(t, nil)
+	h.seat("ceo")
+	h.seat("swe")
+	h.roster.set("ceo")
+	if n, err := h.tickOn(h.m, base, -time.Hour); err != nil || n != 0 {
+		t.Fatalf("the sweep an hour behind that saw the absence retired %d mailboxes (%v)", n, err)
+	}
+	if n, err := h.tickOn(h.m, base.Add(grace-time.Minute), time.Hour); err != nil || n != 0 || !h.inboxExists("swe") {
+		t.Fatalf("a node an hour ahead retired %d mailboxes (%v) a minute inside a grace one an hour behind began",
+			n, err)
+	}
+	if n, err := h.tickOn(h.m, base.Add(grace+time.Minute), -time.Hour); err != nil || n != 1 {
+		t.Fatalf("a node an hour behind, past the grace, retired %d mailboxes (%v), want 1", n, err)
 	}
 }
 
@@ -1027,7 +1109,7 @@ func TestASweepLeavesAPeersFreshRetirementOfAReturningSeatAlone(t *testing.T) {
 	h.roster.set("ceo", "swe")
 
 	h.mustTick(marked.Add(time.Minute))
-	if rec, _ := h.record("swe"); !rec.Retiring() || !rec.RetiringSince.Equal(marked) {
+	if rec, _ := h.record("swe"); !rec.Retiring || !rec.RetiringSince.Equal(stamped(marked)) {
 		t.Fatalf("a sweep interfered with a peer's retirement in flight: the record is %+v", rec)
 	}
 }
@@ -1075,7 +1157,8 @@ func TestARetirementThatLosesItsRecordRestoresTheInbox(t *testing.T) {
 	// The takeover a registering node performs once a retirement outlives
 	// its budget, and the inbox it then creates.
 	rec, _ := h.record("swe")
-	rec.AbsentSince, rec.RetiringSince = time.Time{}, time.Time{}
+	rec.Absent, rec.AbsentSince = false, coord.Stored[coord.InMailboxes]{}
+	rec.Retiring, rec.RetiringSince = false, coord.Stored[coord.InMailboxes]{}
 	if _, ok, err := h.records.UpdateMailbox(t.Context(), rec); err != nil || !ok {
 		t.Fatalf("take over = (%v, %v)", ok, err)
 	}
@@ -1114,7 +1197,7 @@ func TestARetirementThatLosesItsRecordToAPeerRetirementRestoresNothing(t *testin
 	<-entered
 	// A peer's own mark over this retirement's.
 	rec, _ := h.record("swe")
-	rec.RetiringSince = rec.RetiringSince.Add(time.Second)
+	rec.RetiringSince = coord.Stored[coord.InMailboxes]{}
 	if _, ok, err := h.records.UpdateMailbox(t.Context(), rec); err != nil || !ok {
 		t.Fatalf("peer mark = (%v, %v)", ok, err)
 	}
@@ -1176,7 +1259,7 @@ func TestAFailedRetirementIsRetriedOnTheNextTick(t *testing.T) {
 	if _, err := h.tick(h.m, base.Add(grace+time.Minute)); !errors.Is(err, broker) {
 		t.Fatalf("tick = %v, want the broker's refusal", err)
 	}
-	if rec, _ := h.record("swe"); rec.Retiring() || !rec.AbsentSince.Equal(base) {
+	if rec, _ := h.record("swe"); rec.Retiring || !rec.AbsentSince.Equal(stamped(base)) {
 		t.Fatalf("a failed retirement left the record %+v, want it absent since %s and unmarked", rec, base)
 	}
 
@@ -1293,7 +1376,7 @@ func TestARetirementThatCannotReHomeTheSeatsWorkIsRetried(t *testing.T) {
 		t.Fatalf("the seat's runs were ended (%+v) although its work, which reads them, was not re-homed",
 			runs)
 	}
-	if rec, _ := h.record("swe"); rec.Retiring() || !rec.AbsentSince.Equal(base) {
+	if rec, _ := h.record("swe"); rec.Retiring || !rec.AbsentSince.Equal(stamped(base)) {
 		t.Fatalf("the record is %+v, want it absent since %s and unmarked", rec, base)
 	}
 
@@ -1328,7 +1411,7 @@ func TestARetirementThatCannotEndTheSeatsRunsIsRetried(t *testing.T) {
 	if !h.inboxExists("swe") || !h.controlExists("swe") || !h.reflectExists("swe") {
 		t.Fatal("the seat's subscriptions are gone although its runs were not ended")
 	}
-	if rec, _ := h.record("swe"); rec.Retiring() || !rec.AbsentSince.Equal(base) {
+	if rec, _ := h.record("swe"); rec.Retiring || !rec.AbsentSince.Equal(stamped(base)) {
 		t.Fatalf("the record is %+v, want it absent since %s and unmarked", rec, base)
 	}
 
@@ -1368,7 +1451,7 @@ func TestARetirementWaitingOnACallKeepsTheMailboxWithoutFailingTheTick(t *testin
 	if !h.inboxExists("swe") || !h.controlExists("swe") || !h.reflectExists("swe") {
 		t.Fatal("the seat's subscriptions are gone although a run of the seat still waits on its call")
 	}
-	if rec, _ := h.record("swe"); rec.Retiring() || !rec.AbsentSince.Equal(base) {
+	if rec, _ := h.record("swe"); rec.Retiring || !rec.AbsentSince.Equal(stamped(base)) {
 		t.Fatalf("the record is %+v, want it absent since %s and unmarked", rec, base)
 	}
 	written, mark := logs.since(mark)
@@ -1421,7 +1504,7 @@ func TestARetirementFailingBesideAWaitFailsTheTick(t *testing.T) {
 	if got := h.queue.deletes.Load(); got != 0 {
 		t.Fatalf("%d subscriptions were deleted although the seat's runs were not ended", got)
 	}
-	if rec, _ := h.record("swe"); rec.Retiring() || !rec.AbsentSince.Equal(base) {
+	if rec, _ := h.record("swe"); rec.Retiring || !rec.AbsentSince.Equal(stamped(base)) {
 		t.Fatalf("the record is %+v, want it absent since %s and unmarked", rec, base)
 	}
 }
@@ -1484,7 +1567,7 @@ func TestARetirementThatCannotRemoveTheSeatsSessionsIsRetried(t *testing.T) {
 	if got := h.queue.deletes.Load(); got != 0 {
 		t.Fatalf("%d subscriptions were deleted although the seat's sessions were not removed", got)
 	}
-	if rec, _ := h.record("swe"); rec.Retiring() || !rec.AbsentSince.Equal(base) {
+	if rec, _ := h.record("swe"); rec.Retiring || !rec.AbsentSince.Equal(stamped(base)) {
 		t.Fatalf("the record is %+v, want it absent since %s and unmarked", rec, base)
 	}
 
@@ -1690,7 +1773,7 @@ func TestAMailboxTheRegistryMissedIsFoundAndRetired(t *testing.T) {
 				t.Fatalf("the tick that found the mailbox retired %d, want it kept through the grace", n)
 			}
 			rec, found := h.record("ghost")
-			if !found || !rec.AbsentSince.Equal(base) || rec.Retiring() {
+			if !found || !rec.AbsentSince.Equal(stamped(base)) || rec.Retiring {
 				t.Fatalf("the found mailbox's record is %+v (found %v), want it absent since %s",
 					rec, found, base)
 			}

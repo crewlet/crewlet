@@ -1614,13 +1614,19 @@ type MailboxRecord struct {
 	// written label never goes stale.
 	Handle string
 
-	// AbsentSince is when a sweep first found the seat missing from the
-	// active revision. Zero while the seat is in it.
-	AbsentSince time.Time
+	// Absent marks the seat missing from the active revision, as a sweep
+	// first found it. AbsentSince is the instant the registry took the mark
+	// (ADR-0208): written zero beside it, read as that revision's stamp, and
+	// carried forward by every write after. Both zero while the seat is in it.
+	Absent      bool
+	AbsentSince Stored[InMailboxes]
 
-	// RetiringSince is when a sweep began deleting the mailbox. Zero unless
-	// a retirement is in flight or was abandoned part way.
-	RetiringSince time.Time
+	// Retiring marks a retirement begun, in flight or abandoned part way.
+	// RetiringSince is the instant the registry took the mark, as AbsentSince
+	// is; a sweep that marks again writes it zero, so each attempt's mark is
+	// its own.
+	Retiring      bool
+	RetiringSince Stored[InMailboxes]
 
 	// Version is the store's version of the record as it was read. OPAQUE,
 	// like [Record.Version]: pass back exactly what a read or a write handed
@@ -1630,12 +1636,7 @@ type MailboxRecord struct {
 
 // Present reports whether the record describes a seat in the active revision
 // with no retirement begun.
-func (r MailboxRecord) Present() bool {
-	return r.AbsentSince.IsZero() && r.RetiringSince.IsZero()
-}
-
-// Retiring reports whether a sweep has begun deleting the mailbox.
-func (r MailboxRecord) Retiring() bool { return !r.RetiringSince.IsZero() }
+func (r MailboxRecord) Present() bool { return !r.Absent && !r.Retiring }
 
 // Mailboxes is the fleet's registry of seat mailboxes, behind the retirement of
 // a removed seat's mailbox.
@@ -1657,13 +1658,14 @@ type Mailboxes interface {
 	// answer a sweep in the same order.
 	Mailboxes(ctx context.Context) ([]MailboxRecord, error)
 
-	// CreateMailbox writes a new record and returns it as stored, with the
-	// version its next write must carry. A seat that already has a record
+	// CreateMailbox writes a new record and returns it as written, with the
+	// version its next write must carry: a write's answer is told no stamp
+	// of the registry's, which only a read resolves. A seat that already has a record
 	// is left alone and reports false: the existing record may be mid-way
 	// through a retirement, and only a conditional update may change it.
 	CreateMailbox(ctx context.Context, rec MailboxRecord) (MailboxRecord, bool, error)
 
-	// UpdateMailbox writes rec at rec.Version and returns it as stored,
+	// UpdateMailbox writes rec at rec.Version and returns it as written,
 	// reporting false when that version no longer holds, including when the
 	// record is gone.
 	UpdateMailbox(ctx context.Context, rec MailboxRecord) (MailboxRecord, bool, error)

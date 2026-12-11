@@ -21,13 +21,13 @@ import (
 // acked, so a seat leaving the agent seats leaks its mailbox unless retired
 // after [MailboxRetirementGrace] of absence (the id derives from the handle,
 // ADR-0013). A registry record per seat, written BEFORE its subscription,
-// carries the absence stamp, retirement mark and CAS; the broker backstops
-// mailboxes with no record, found by seat ID (the handle is only a label).
-// Absence is observed, never inferred; unknown is never absent; every write is
-// a CAS. A retirement marks first (a dead sweep resumes), holds the seat's
-// lease, re-homes its work ([SeatWorkRehomer]), ends runs ([SeatRunRetirer])
-// then sessions ([SeatSessionRetirer]) before deleting any subscription, and
-// is undone and retried if it cannot. Memory is not retired.
+// carries the absence and retirement marks, stamped and judged on the
+// registry's clock (ADR-0208), and the CAS; the broker backstops mailboxes with
+// no record, found by seat ID (the handle is only a label). Absence is
+// observed, never inferred; unknown is never absent. A retirement marks first
+// (a dead sweep resumes), holds the seat's lease, re-homes its work, ends runs
+// then sessions before deleting any subscription, and is undone and retried
+// if it cannot. Memory is not retired.
 
 // MailboxRetirementGrace is how long a seat must have been absent from the
 // active revision before its mailbox is deleted.
@@ -36,9 +36,10 @@ import (
 // made an agent's again within a working day (the one departure that can be
 // undone, since a removal retires the address and identity for good) finds its
 // backlog intact; short enough that mail for a seat nobody runs is kept about a
-// day. The clock starts when a sweep FIRST OBSERVES the absence, so the delay
-// is this plus up to one [Interval], longer while no duty holder can read the
-// active revision: never early, which is the safe direction for a delete.
+// day. The clock starts when the registry takes the absence a sweep FIRST
+// OBSERVES, and runs on the registry's own clock, so the delay is this plus up
+// to one [Interval], longer while no duty holder can read the active revision:
+// never early, whichever node holds the duty, the safe direction for a delete.
 const MailboxRetirementGrace = 24 * time.Hour
 
 // mailboxRetireBudget bounds the work of one retirement, from before its mark
@@ -59,9 +60,9 @@ const mailboxRetireBudget = 30 * time.Second
 //
 // One [Interval], orders of magnitude past [mailboxRetireBudget], so a sweep
 // that is merely slow has long finished or given up before a peer resumes its
-// work, and far past any clock skew between the node that stamped the mark and
-// the node reading it. The cost of the margin is one tick of delay on a
-// retirement whose sweep died, which is nothing against a grace of a day.
+// work. Stamped and judged on the registry's clock, no node's skew enters it.
+// The cost of the margin is one tick of delay on a retirement whose sweep
+// died, which is nothing against a grace of a day.
 const mailboxRetireStale = Interval
 
 // mailboxRegisterPoll is how often a registering node re-reads a record whose
@@ -109,8 +110,10 @@ var ErrRevisionPropagating = errors.New("maintenance: this node is still applyin
 
 // MailboxRecords is the slice of the coordination store's mailbox registry this
 // package calls. Declared here, by the consumer, like every other seam in this
-// tree; [coord.Mailboxes] satisfies it.
+// tree; [coord.Fleet] satisfies it. Its clock is the one every mark is judged
+// on (ADR-0208).
 type MailboxRecords interface {
+	coord.StoreClocks
 	Mailbox(ctx context.Context, seat uuid.UUID) (coord.MailboxRecord, bool, error)
 	Mailboxes(ctx context.Context) ([]coord.MailboxRecord, error)
 	CreateMailbox(ctx context.Context, rec coord.MailboxRecord) (coord.MailboxRecord, bool, error)
@@ -342,15 +345,14 @@ func NewMailboxes(opts MailboxOptions) (*Mailboxes, error) {
 	return m, nil
 }
 
-// Jobs is the sweep, for [Options.Jobs]. Its horizon is the grace period, so
-// the cutoff a tick hands it is the instant before which an absence has lasted
-// long enough.
+// Jobs is the sweep, for [Options.Jobs]. It carries its own horizon, the grace
+// period on the registry's clock, and ignores the tick's instant and cutoff.
 func (m *Mailboxes) Jobs() []Job {
 	// [Fleet]: what this deletes is BROKER state — a seat's durable
 	// subscriptions and the mail they hold — which the whole company shares
 	// one copy of, so a second node running it would be deleting what the
 	// first already did. It is the one job here whose rows are not rows.
-	return []Job{{Name: mailboxesJobName, Scope: Fleet, Horizon: Fixed(MailboxRetirementGrace), Run: m.sweep}}
+	return []Job{{Name: mailboxesJobName, Scope: Fleet, Run: m.sweep}}
 }
 
 // Register records that a seat's mailbox exists or is about to, and returns
@@ -391,7 +393,7 @@ func (m *Mailboxes) Register(ctx context.Context, seat placement.Seat) error {
 		if rec.Present() && rec.Handle == handle {
 			return nil
 		}
-		if rec.Retiring() {
+		if rec.Retiring {
 			if retiringSeen.IsZero() {
 				retiringSeen = time.Now()
 			}
@@ -426,34 +428,11 @@ func (m *Mailboxes) Register(ctx context.Context, seat placement.Seat) error {
 		handle, mailboxCASRetries)
 }
 
-// sweepClock is one tick's clock: the instant the worker handed the tick,
-// carried forward by how long this process has spent on it since.
-//
-// A tick is not an instant. It walks every record in turn, and each retirement
-// may take up to its work limit, so on a slow broker a sweep that retires many
-// seats runs for minutes. A retirement MARK stamped with the tick's starting
-// instant would then look older to a peer than it is, and a mark that looks
-// stale is one a peer resumes or clears while this sweep is still deleting
-// under it: exactly the overlap the staleness threshold exists to rule out. So
-// a mark is stamped when it is written, and a peer's mark is judged against
-// the time it is read. The tick's own instant stays the base, so a clock a
-// caller injects into the worker still decides every comparison.
-type sweepClock struct {
-	at      time.Time
-	started time.Time
-}
-
-func newSweepClock(at time.Time) sweepClock {
-	return sweepClock{at: at, started: time.Now()}
-}
-
-// now is the tick's instant plus the monotonic time elapsed since it began.
-func (c sweepClock) now() time.Time { return c.at.Add(time.Since(c.started)) }
-
-// sweep is the job: register what the roster has, stamp what it lacks, and
-// retire what has been absent past the cutoff.
-func (m *Mailboxes) sweep(ctx context.Context, now, cutoff time.Time) (int64, error) {
-	clock := newSweepClock(now)
+// sweep is the job: register what the roster has, mark absent what it lacks,
+// and retire what has been absent past the grace, every mark judged on the
+// registry's clock read after the records. A tick runs for minutes, so a mark
+// a peer wrote since reads younger than it is: judged later, never earlier.
+func (m *Mailboxes) sweep(ctx context.Context, _, _ time.Time) (int64, error) {
 	roster, err := m.roster(ctx)
 	if errors.Is(err, ErrNoActiveRevision) || errors.Is(err, ErrRevisionPropagating) {
 		log.DebugContext(ctx, "seat_mailboxes_not_judged", "reason", err.Error())
@@ -471,6 +450,10 @@ func (m *Mailboxes) sweep(ctx context.Context, now, cutoff time.Time) (int64, er
 	if err != nil {
 		return 0, fmt.Errorf("the mailbox registry could not be read: %w", err)
 	}
+	now, err := coord.ReadStoreNow[coord.InMailboxes](ctx, m.records)
+	if err != nil {
+		return 0, fmt.Errorf("the mailbox registry's clock could not be read, so no mark is judged: %w", err)
+	}
 
 	var retired int64
 	var errs []error
@@ -478,12 +461,12 @@ func (m *Mailboxes) sweep(ctx context.Context, now, cutoff time.Time) (int64, er
 	for _, rec := range records {
 		registered[rec.Seat] = true
 		if seat, in := present[rec.Seat]; in {
-			if err := m.keep(ctx, rec, seat, clock); err != nil {
+			if err := m.keep(ctx, rec, seat, now); err != nil {
 				errs = append(errs, err)
 			}
 			continue
 		}
-		done, err := m.judge(ctx, rec, clock, cutoff)
+		done, err := m.judge(ctx, rec, now)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -505,7 +488,7 @@ func (m *Mailboxes) sweep(ctx context.Context, now, cutoff time.Time) (int64, er
 			errs = append(errs, fmt.Errorf("register the mailbox of seat %q: %w", s.Handle, err))
 		}
 	}
-	if err := m.discover(ctx, present, registered, clock, cutoff); err != nil {
+	if err := m.discover(ctx, present, registered, now); err != nil {
 		errs = append(errs, err)
 	}
 	return retired, errors.Join(errs...)
@@ -524,7 +507,7 @@ func (m *Mailboxes) sweep(ctx context.Context, now, cutoff time.Time) (int64, er
 // the registry's own mailboxes were judged above regardless, and a mailbox
 // that escaped the registry has waited this long already.
 func (m *Mailboxes) discover(ctx context.Context, present map[uuid.UUID]placement.Seat,
-	registered map[uuid.UUID]bool, clock sweepClock, cutoff time.Time,
+	registered map[uuid.UUID]bool, now coord.StoreNow[coord.InMailboxes],
 ) error {
 	subs, err := m.queue.ListSubscriptions(ctx, topics.AgentInboxPrefix+">")
 	if errors.Is(err, queue.ErrNotLive) {
@@ -571,7 +554,7 @@ func (m *Mailboxes) discover(ctx context.Context, present map[uuid.UUID]placemen
 			"detail", "the broker holds a mailbox for a seat that is not in the active revision and "+
 				"had no registry record (a registration that failed); it is registered now and "+
 				"retired after the grace period like any other removed seat's")
-		if _, err := m.judge(ctx, rec, clock, cutoff); err != nil {
+		if _, err := m.judge(ctx, rec, now); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -581,11 +564,13 @@ func (m *Mailboxes) discover(ctx context.Context, present map[uuid.UUID]placemen
 // keep handles a record whose seat is in the active revision: it clears an
 // absence, and gives a record the sweep registered with no handle the one the
 // roster names.
-func (m *Mailboxes) keep(ctx context.Context, rec coord.MailboxRecord, seat placement.Seat, clock sweepClock) error {
+func (m *Mailboxes) keep(ctx context.Context, rec coord.MailboxRecord, seat placement.Seat,
+	now coord.StoreNow[coord.InMailboxes],
+) error {
 	switch {
 	case rec.Present() && rec.Handle == seat.Handle:
 		return nil
-	case rec.Retiring() && clock.now().Sub(rec.RetiringSince) < mailboxRetireStale:
+	case rec.Retiring && !rec.RetiringSince.StoodFor(now, mailboxRetireStale):
 		// A PEER'S RETIREMENT IN FLIGHT, started from a roster older than
 		// this one. Left to it: that sweep re-reads the roster when it
 		// finishes and restores the mailbox of a seat that came back, and
@@ -605,7 +590,7 @@ func (m *Mailboxes) keep(ctx context.Context, rec coord.MailboxRecord, seat plac
 		log.InfoContext(ctx, "seat_mailbox_returned", "handle", cleared.Handle,
 			"absent_since", rec.AbsentSince, "by", "sweep")
 	}
-	if rec.Retiring() {
+	if rec.Retiring {
 		// AN ABANDONED RETIREMENT of a seat that is back. It may have
 		// deleted the inbox before it died, and the seat's mail is dropped
 		// until something creates it again.
@@ -616,10 +601,10 @@ func (m *Mailboxes) keep(ctx context.Context, rec coord.MailboxRecord, seat plac
 
 // judge handles a record whose seat is not in the active revision, reporting
 // whether this call retired its mailbox.
-func (m *Mailboxes) judge(ctx context.Context, rec coord.MailboxRecord, clock sweepClock, cutoff time.Time) (bool, error) {
+func (m *Mailboxes) judge(ctx context.Context, rec coord.MailboxRecord, now coord.StoreNow[coord.InMailboxes]) (bool, error) {
 	switch {
-	case rec.Retiring():
-		if clock.now().Sub(rec.RetiringSince) < mailboxRetireStale {
+	case rec.Retiring:
+		if !rec.RetiringSince.StoodFor(now, mailboxRetireStale) {
 			// A peer sweep's retirement in flight. Two sweeps overlapping
 			// during a duty handoff must retire a mailbox once.
 			return false, nil
@@ -627,27 +612,27 @@ func (m *Mailboxes) judge(ctx context.Context, rec coord.MailboxRecord, clock sw
 		log.WarnContext(ctx, "seat_mailbox_retirement_resumed", "handle", recordLabel(rec),
 			"retiring_since", rec.RetiringSince,
 			"detail", "a previous sweep marked this mailbox for retirement and did not finish")
-		return m.retire(ctx, rec, clock)
-	case rec.AbsentSince.IsZero():
-		// THE TICK'S OWN INSTANT, not the clock's current reading: the
-		// roster that showed the seat missing was read when the tick began,
-		// and an absence is never observed later than the read that saw it.
+		return m.retire(ctx, rec)
+	case !rec.Absent:
+		// THE REGISTRY STAMPS THE MARK as it takes it: later than the roster
+		// read that saw the seat missing, which delays a retirement, never
+		// hastens it.
 		stamped := rec
-		stamped.AbsentSince = clock.at
+		stamped.Absent = true
 		if _, ok, err := m.records.UpdateMailbox(ctx, stamped); err != nil {
 			return false, fmt.Errorf("record the absence of seat %q: %w", recordLabel(rec), err)
 		} else if ok {
 			log.InfoContext(ctx, "seat_mailbox_absent", "handle", recordLabel(rec),
-				"retire_after", clock.at.Add(MailboxRetirementGrace),
+				"retire_after", MailboxRetirementGrace.String(),
 				"detail", "the seat is not in the active revision; its mailbox and the mail it "+
 					"holds are kept until the grace period ends, and a seat restored under the "+
 					"same handle before then finds both")
 		}
 		return false, nil
-	case rec.AbsentSince.After(cutoff):
+	case !rec.AbsentSince.StoodFor(now, MailboxRetirementGrace):
 		return false, nil
 	default:
-		return m.retire(ctx, rec, clock)
+		return m.retire(ctx, rec)
 	}
 }
 
@@ -656,7 +641,7 @@ func (m *Mailboxes) judge(ctx context.Context, rec coord.MailboxRecord, clock sw
 // Everything it acts on — the lease, the executors, the subscriptions, the
 // record — is found by the seat's ID; the handle names the seat in what it says
 // and nowhere else, since a discovered record has none.
-func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord, clock sweepClock) (bool, error) {
+func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord) (bool, error) {
 	handle := recordLabel(rec)
 
 	// THE BUDGET STARTS BEFORE THE CLAIM AND THE MARK, so a registering node
@@ -705,10 +690,13 @@ func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord, clock s
 	}
 	defer m.releaseSeat(ctx, *lease)
 
-	// STAMPED AS IT IS WRITTEN, after the claim: see [sweepClock].
+	// STAMPED BY THE REGISTRY AS IT TAKES THE MARK, after the claim, and
+	// stamped afresh on a resumed retirement: a peer judges this attempt's
+	// mark from when it was written, not when the tick or an earlier attempt
+	// began. Read back for the stamp, which a write is not told.
 	mark := rec
-	mark.RetiringSince = clock.now()
-	marked, ok, err := m.records.UpdateMailbox(work, mark)
+	mark.Retiring, mark.RetiringSince = true, coord.Stored[coord.InMailboxes]{}
+	written, ok, err := m.records.UpdateMailbox(work, mark)
 	if err != nil {
 		return false, fmt.Errorf("mark the mailbox of seat %q for retirement: %w", handle, err)
 	}
@@ -717,10 +705,19 @@ func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord, clock s
 		// is back or somebody else is retiring it; neither is this call's.
 		return false, nil
 	}
+	marked, found, err := m.records.Mailbox(work, rec.Seat)
+	switch {
+	case err != nil:
+		m.unmark(ctx, written)
+		return false, fmt.Errorf("read back the retirement mark of seat %q: %w", handle, err)
+	case !found || marked.Version != written.Version:
+		// WRITTEN OVER since: as a lost mark, not this call's.
+		return false, nil
+	}
 
 	// THE SEAT'S WORK FIRST, under the lease, while its runs are still facts
 	// ([SeatWorkRehomer]): once the record is deleted nothing re-homes it.
-	if workErr := m.work(work, rec.Seat, rec.Handle, marked.RetiringSince); workErr != nil {
+	if workErr := m.work(work, rec.Seat, rec.Handle, marked.RetiringSince.Shown()); workErr != nil {
 		m.unmark(ctx, marked)
 		return false, fmt.Errorf("re-home the work of retired seat %q: %w", handle, workErr)
 	}
@@ -746,7 +743,7 @@ func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord, clock s
 	}
 	// AND ITS SESSIONS, once nothing can capture another: its runs are
 	// ended, and the lease keeps any node from starting one.
-	if sessionsErr := m.sessions(work, rec.Seat, rec.Handle, marked.RetiringSince); sessionsErr != nil {
+	if sessionsErr := m.sessions(work, rec.Seat, rec.Handle, marked.RetiringSince.Shown()); sessionsErr != nil {
 		m.unmark(ctx, marked)
 		return false, fmt.Errorf("remove the executor sessions of retired seat %q: %w",
 			handle, sessionsErr)
@@ -854,7 +851,7 @@ func (m *Mailboxes) afterLostDelete(ctx context.Context, rec coord.MailboxRecord
 	if err != nil {
 		return fmt.Errorf("re-read the mailbox record of seat %q after a lost retirement: %w", handle, err)
 	}
-	if !found || current.Retiring() {
+	if !found || current.Retiring {
 		return nil
 	}
 	log.WarnContext(ctx, "seat_mailbox_retirement_raced", "handle", recordLabel(current),
@@ -886,7 +883,7 @@ func (m *Mailboxes) unmark(ctx context.Context, marked coord.MailboxRecord) {
 	rollback, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.budget)
 	defer cancel()
 	absent := marked
-	absent.RetiringSince = time.Time{}
+	absent.Retiring, absent.RetiringSince = false, coord.Stored[coord.InMailboxes]{}
 	if _, _, err := m.records.UpdateMailbox(rollback, absent); err != nil {
 		log.WarnContext(ctx, "seat_mailbox_unmark_failed", "handle", recordLabel(marked), "error", err.Error(),
 			"detail", "the retirement mark stays until a later sweep resumes it")
@@ -951,7 +948,8 @@ func (m *Mailboxes) restoreInbox(ctx context.Context, seat placement.Seat) error
 // id is derived from it), so writing it over a label that is already there
 // writes the same value.
 func presentRecord(rec coord.MailboxRecord, seat placement.Seat) coord.MailboxRecord {
-	rec.AbsentSince, rec.RetiringSince = time.Time{}, time.Time{}
+	rec.Absent, rec.AbsentSince = false, coord.Stored[coord.InMailboxes]{}
+	rec.Retiring, rec.RetiringSince = false, coord.Stored[coord.InMailboxes]{}
 	rec.Handle = seat.Handle
 	return rec
 }

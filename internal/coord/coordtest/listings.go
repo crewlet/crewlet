@@ -193,7 +193,7 @@ var listingCases = []fleetCase{{
 		c := startChurn([]string{"ceo", "eng", "pm"}, func(handle string) error {
 			cell := records[handle]
 			next := cell.rec
-			next.AbsentSince = h.now().Add(time.Duration(next.Version) * time.Second)
+			next.Absent = next.Version%2 == 0
 			stored, ok, err := h.f.UpdateMailbox(h.ctx, next)
 			if err == nil && !ok {
 				err = fmt.Errorf("lost a race nobody else was in, at version %d", next.Version)

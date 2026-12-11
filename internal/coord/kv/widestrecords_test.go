@@ -95,7 +95,8 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		{"a follow", chatterHolding, encodeKey("follow"), must(json.Marshal(followRecord{
 			Reason: widestText(coord.MaxFollowReasonBytes), At: widestInstant}))},
 		{"a mailbox record", chatterHolding, encodeKey(uuid.NewString()), must(encodeMailbox(
-			coord.MailboxRecord{Handle: party, AbsentSince: widestInstant, RetiringSince: widestInstant}))},
+			coord.MailboxRecord{Handle: party, Absent: true, AbsentSince: coord.StoredOn[coord.InMailboxes](widestInstant),
+				Retiring: true, RetiringSince: coord.StoredOn[coord.InMailboxes](widestInstant)}))},
 		{"the agreed object store", objectsHolding, objectBackendKey, []byte(s3.Identity())},
 		{"a lease", leaseHolding, encodeResource(lease.Resource), must(encodeValue(lease))},
 		{"an epoch", epochsHolding, encodeResource(lease.Resource), must(encodeValue(resourceValue{

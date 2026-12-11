@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -89,24 +88,19 @@ func (f *Fleet) DeleteMailbox(_ context.Context, seat uuid.UUID, version uint64)
 }
 
 // storeMailboxLocked writes a record under the held lock with the next
-// store-wide version, normalising both stamps to UTC.
-//
-// UTC explicitly, because the KV backend gets it for free from a JSON round
-// trip and the two must not disagree about a stamp a caller handed in with a
-// zone. A zero stamp stays zero: it is the "not absent" and "not retiring"
-// value, and converting it would move it off the zero instant.
+// store-wide version, a mark written without its stamp taking the twin's
+// stamp now, and answers as the KV backend's write does: the caller's record
+// at that version, no stamp it did not carry (ADR-0208).
 func (f *Fleet) storeMailboxLocked(rec coord.MailboxRecord) coord.MailboxRecord {
 	f.version++
 	rec.Version = f.version
-	rec.AbsentSince = utcUnlessZero(rec.AbsentSince)
-	rec.RetiringSince = utcUnlessZero(rec.RetiringSince)
-	f.mailboxes[rec.Seat] = rec
-	return rec
-}
-
-func utcUnlessZero(t time.Time) time.Time {
-	if t.IsZero() {
-		return time.Time{}
+	stored := rec
+	if stored.Absent && stored.AbsentSince.IsZero() {
+		stored.AbsentSince = stamp[coord.InMailboxes](f)
 	}
-	return t.UTC()
+	if stored.Retiring && stored.RetiringSince.IsZero() {
+		stored.RetiringSince = stamp[coord.InMailboxes](f)
+	}
+	f.mailboxes[rec.Seat] = stored
+	return rec
 }
