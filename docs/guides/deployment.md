@@ -1251,10 +1251,10 @@ logged as `sandbox_reading_dropped` with what it held, and that run's
 collection reads its event stream
 from the first byte, as it would with no reading: slower, never wrong. A
 capped run's reading goes last, demoted to its turn cap's count, which is never
-let go: about 51 bytes a request on a base of about 160 KB, so below a cap of
-about 238 000 requests a count holds less than a typical reading. Counts alone
-past the budget raise `reading_counts_over_budget`: give the node more memory,
-or lower the caps.
+let go: it is charged about 76 bytes a request on a base of about 68 KB, so
+below a cap of about 162 000 requests a count is charged less than a typical
+reading. Counts alone past the budget raise `reading_counts_over_budget`: give
+the node more memory, or lower the caps.
 
 Each launch into such a cell waits, in arrival order, until its run fits in the
 line beside the runs already holding it, each weighed at the session it resumes.

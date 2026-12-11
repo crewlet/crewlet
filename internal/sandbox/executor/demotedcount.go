@@ -17,11 +17,11 @@ import (
 // as a reading does ([liveReadShare]); another version of the stream is read
 // from its first byte by a fresh decoder, the watch holding the count.
 //
-// BOUNDED BY THE RUN'S OWN CAP: a decoder holds about 51 bytes a request on a
-// base of about 160 KB (BenchmarkADemotedCountHeldBetweenReads), and the run
-// is ended past its cap. Under about 238 000 requests that is below a typical
-// reading, of which a box-line node keeps one a run; a cap above leaves it to
-// the counts-over-budget alarm (internal/sandbox's LiveFeeds).
+// BOUNDED BY THE RUN'S OWN CAP: a decoder is charged about 76 bytes a request
+// on 68 KB, holding 50 on 107 KB (BenchmarkADemotedCountHeldBetweenReads), and
+// the run is ended past its cap. Under about 162 000 requests that is below a
+// typical reading, of which a box-line node keeps one a run; a cap above
+// leaves it to the counts-over-budget alarm (internal/sandbox's LiveFeeds).
 type demotedCount struct {
 	runner *Runner
 	now    func() time.Time

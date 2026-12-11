@@ -1908,8 +1908,8 @@ var table = []rule{
 				r.ReadingBudget > 0 && r.ReadingCountsHeld > r.ReadingBudget
 		},
 		remedy: "A capped run's request count is never let go while it runs: past the budget, the node " +
-			"lets go of its runs' readings and keeps each capped run's count alone, which holds about 51 " +
-			"bytes a request it counted on a base of about 160 KB, bounded by the run's cap. Give the node " +
+			"lets go of its runs' readings and keeps each capped run's count alone, which is charged about " +
+			"76 bytes a request it counted on a base of about 68 KB, bounded by the run's cap. Give the node " +
 			"more memory (the readings' budget is sized with its memory lines) and restart it, or lower " +
 			"the round caps of the seats it runs (role.sandbox.max_turns, " +
 			"providers.sandbox.default_max_turns). Each crossing is counted on " +
