@@ -138,6 +138,7 @@ func HomeBoardHandle(key string) (string, bool) {
 // read and carried by every write after, so the grace runs on the record's
 // bucket's clock and no sweeper's (ADR-0210).
 type Absence[B StoreBucket] struct {
+	//wiregate:absent-is-false a record no sweep found missing carries no mark
 	Absent bool      `json:"absent,omitempty"`
 	Since  Stored[B] `json:"absent_since,omitzero"`
 }
