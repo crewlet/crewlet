@@ -16,7 +16,7 @@ import (
 var companyExportClass = entryClass[coord.CompanyExport]{
 	name:   "the company exports",
 	filter: coord.DocumentFilter(coord.CompanyExportClass),
-	key:    func(entry string) string { return coord.DocumentKey(coord.CompanyExportClass, entry) },
+	key:    coord.CompanyExportKey,
 	entry: func(key string) (string, bool) {
 		seq, ok := coord.CompanyExportSeqOf(key)
 		return coord.CompanyExportEntry(seq), ok

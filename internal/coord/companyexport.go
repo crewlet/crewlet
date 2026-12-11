@@ -178,10 +178,9 @@ const CompanyExportClass = "company_export"
 // entries list in the numbers' order.
 func CompanyExportEntry(seq uint64) string { return fmt.Sprintf("%020d", seq) }
 
-// CompanyExportKey is the key of the export numbered seq.
-func CompanyExportKey(seq uint64) string {
-	return DocumentKey(CompanyExportClass, CompanyExportEntry(seq))
-}
+// CompanyExportKey is the key of the export whose entry is entry
+// ([CompanyExportEntry]).
+func CompanyExportKey(entry string) string { return DocumentKey(CompanyExportClass, entry) }
 
 // CompanyExportSeqOf recovers the sequence number from a key of this class,
 // reporting false for a key of another class or one this grammar did not write.

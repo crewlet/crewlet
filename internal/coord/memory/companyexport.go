@@ -50,7 +50,7 @@ func (f *Fleet) StartCompanyExport(_ context.Context, e coord.CompanyExport) (co
 	if err := e.Validate(); err != nil {
 		return coord.CompanyExport{}, false, err
 	}
-	if err := holdRecord(coord.CompanyExportKey(e.Seq), e, coord.SmallValueBytes); err != nil {
+	if err := holdRecord(coord.CompanyExportKey(coord.CompanyExportEntry(e.Seq)), e, coord.SmallValueBytes); err != nil {
 		return coord.CompanyExport{}, false, err
 	}
 	entry := coord.CompanyExportEntry(e.Seq)
@@ -68,7 +68,7 @@ func (f *Fleet) UpdateCompanyExport(_ context.Context, e coord.CompanyExport) (c
 	if err := e.Validate(); err != nil {
 		return coord.CompanyExport{}, false, err
 	}
-	if err := holdRecord(coord.CompanyExportKey(e.Seq), e, coord.SmallValueBytes); err != nil {
+	if err := holdRecord(coord.CompanyExportKey(coord.CompanyExportEntry(e.Seq)), e, coord.SmallValueBytes); err != nil {
 		return coord.CompanyExport{}, false, err
 	}
 	entry := coord.CompanyExportEntry(e.Seq)

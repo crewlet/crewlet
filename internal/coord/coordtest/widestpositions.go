@@ -495,7 +495,7 @@ func WidestPositionsRecords() []PositionsWidest {
 			Key:  objstore.KeyAt(widestAt.Add(time.Duration(i) * time.Millisecond)),
 			Hash: objstore.Hash(strings.Repeat("f", 64)), Size: math.MaxInt64})
 	}
-	add(PositionsWidest{Class: coord.CompanyExportClass, Key: coord.CompanyExportKey(widestExport.Seq),
+	add(PositionsWidest{Class: coord.CompanyExportClass, Key: coord.CompanyExportKey(coord.CompanyExportEntry(widestExport.Seq)),
 		Bound: coord.SmallValueBytes, Record: widestExport,
 		Write: func(ctx context.Context, f coord.Fleet) error {
 			_, _, err := f.StartCompanyExport(ctx, widestExport)
