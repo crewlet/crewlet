@@ -111,7 +111,7 @@ func TestAWriteTurningDelegationOnIsRefusedWhileApprovalsAreWithheld(t *testing.
 
 // WHILE TEAM BUDGETS ARE WITHHELD NO WRITE ADDS OR CHANGES A CEILING BENEATH
 // THE COMPANY'S OWN, a seat's or each person's Ask Crewlet one, and a ceiling
-// already set is kept, or removed, by any write.
+// already set is kept, or removed, by any write. Given back, one is added.
 //
 // Mutation: drop the team budgets arm of the gate, and the seat's ceiling is
 // raised.
@@ -141,6 +141,11 @@ func TestAWriteAddingOrChangingASeatsCeilingIsRefusedWhileTeamBudgetsAreWithheld
 	if res := s.do(t, http.MethodPatch, "/config", roles(""),
 		map[string]string{"X-Summary": "No seat ceiling"}); res.Code != http.StatusCreated {
 		t.Errorf("removing the seat's ceiling = %d, want 201: %s", res.Code, res.Body)
+	}
+	withhold()
+	if res := s.do(t, http.MethodPatch, "/config", roles(`, "token_budget": {"day": 900000}`),
+		map[string]string{"X-Summary": "Budgets"}); res.Code != http.StatusCreated {
+		t.Errorf("a seat ceiling with budgets per team given back = %d, want 201: %s", res.Code, res.Body)
 	}
 }
 

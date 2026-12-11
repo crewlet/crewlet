@@ -2704,8 +2704,9 @@ func TestABodyThatDoesNotDecodeIsToldInWords(t *testing.T) {
 }
 
 // THE IDENTITY TRAIL IS THE AUDIT LOG'S, refused while it is withheld with the
-// feature and the plan page carrying it as `want`, nothing read; a node that
-// has not read the record is unavailable, never an answer.
+// feature and the plan page carrying it as `want`, nothing read, and read once
+// it is given back; a node that has not read the record is unavailable, never
+// an answer.
 //
 // Mutation: drop the trail's withheld check, and the administrator reads it.
 func TestTheIdentityTrailIsRefusedWhileTheAuditLogIsWithheld(t *testing.T) {
@@ -2725,6 +2726,11 @@ func TestTheIdentityTrailIsRefusedWhileTheAuditLogIsWithheld(t *testing.T) {
 	}
 	if _, read := got.body["events"]; read {
 		t.Error("the refused trail served its entries")
+	}
+	given := newRig(t, func(o *iamapi.Options) { o.Withheld = coord.Withholding{}.Refuse })
+	given.directory.history = r.directory.history
+	if got := given.as(administrator(), http.MethodGet, "/iam/audit", nil); got.status != http.StatusOK {
+		t.Errorf("the trail with the audit log given back = %d %v, want 200", got.status, got.body)
 	}
 	unread := newRig(t, func(o *iamapi.Options) {
 		o.Withheld = func(coord.Feature) error { return coord.ErrUnavailable }
