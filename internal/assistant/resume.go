@@ -158,7 +158,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	if provenance.Boundary(keep.Boundary).Valid() {
 		t.boundary = provenance.Boundary(keep.Boundary)
 	}
-	if err = s.records.ResumeTurn(ctx, t.write().Step("resume"), r.Turn, s.node); err != nil {
+	if err = s.records.ResumeTurn(ctx, t.write().Step("resume"), r.Turn, s.node, s.incarnation); err != nil {
 		t.cancel(nil)
 		return wire.TurnAccepted{}, s.writeFailure(err)
 	}

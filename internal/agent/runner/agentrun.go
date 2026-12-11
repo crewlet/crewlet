@@ -357,9 +357,14 @@ type SessionDecision struct {
 	Continues, Kept, NewBox bool
 
 	// Base says the session is the one the conversation's last turn left
-	// ([SessionBasis.Base]) — always in a new box, and never one whose
-	// skills this turn's guard holds, so the guard is armed empty.
-	Base bool
+	// ([SessionBasis.Base]) — never one whose skills this turn's guard holds,
+	// so the guard is armed empty; InPlace that it is continued in the box
+	// that turn left ([SessionContinuation.Brief]), Recreated that box's
+	// container made again ([SessionContinuation.Recreated]); and Moved why it
+	// is not, where the brief handed says so ([SessionContinuation.Taken],
+	// [SessionContinuation.Elsewhere], [SessionContinuation.Gone]).
+	Base, InPlace, Recreated bool
+	Moved                    executorkeep.BoxLoss
 
 	// Exact says the brief the launch handed is the one told by a reading
 	// of what the kept session holds ([SessionContinuation.Exact]): its
@@ -400,9 +405,13 @@ type SessionContinuation struct {
 
 	// Brief is the run's prompt in the box the session was last worked in,
 	// and Replaced in any other — Brief and what a box that replaced that
-	// one changes (continued.go). A session the conversation's last turn
-	// left is continued only in a box of its own, so its Brief is empty.
-	Brief, Replaced string
+	// one changes (continued.go). Of a session the conversation's last turn
+	// left, Brief is for the box that turn left, kept where it ran, "" where
+	// none is kept on this node ([BaseBasis.Box]), and Recreated for it with
+	// its container made again; Taken for a new box where another turn took
+	// that one first, Gone where its home is gone, and Elsewhere where another
+	// node keeps it ([BaseBasis.KeptOn]).
+	Brief, Replaced, Taken, Elsewhere, Recreated, Gone string
 
 	// Told is what Brief and Replaced told of the round the launch carries
 	// on, which is the same for both: the reads they counted without listing
@@ -756,6 +765,20 @@ type BaseBasis struct {
 	CapturedAt    time.Time
 	WentOn        bool
 	Lost          bool
+
+	// Box is the box that turn left, where it is kept on this node for the
+	// launch to take (internal/sandbox's KeptBoxOf); nil where none is. KeptOn
+	// is the node its end says keeps it, "" for none.
+	Box    *KeptBoxBasis
+	KeptOn string
+}
+
+// KeptBoxBasis is the box a conversation's last turn left, kept where it ran:
+// the paths its credential scan removed, which the run is told, and how many
+// more than those.
+type KeptBoxBasis struct {
+	Removed     []string `untrusted:"name"`
+	RemovedMore int
 }
 
 // SessionProber is an [AgentLauncher] that says, before a launch writes its

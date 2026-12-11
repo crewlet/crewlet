@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -312,7 +313,7 @@ func (e *Engine) openCapacity(ctx context.Context, req CapacityRequest,
 	}
 	op := coord.MaintenanceOperation{
 		Stream:           req.Stream,
-		OperationID:      config.NewIncarnation("capacity"),
+		OperationID:      incarnation.New("capacity"),
 		TargetMaxBytes:   req.TargetMaxBytes,
 		OriginalMaxBytes: current.MaxBytes,
 		Phase:            coord.PhaseOpened,

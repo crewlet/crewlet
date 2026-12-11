@@ -149,7 +149,7 @@ func (noRunRecords) File(context.Context, string, steer.Note) (builtin.RunFiled,
 // seatControlWire is the steer channel [withSeatControls] signs on.
 var seatControlWire = func() *signedask.Channel[steer.Request, steer.Reply] {
 	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel,
-		recordseal.OneKey("k1", "the api cases' seat-control key material"))
+		recordseal.OneKey("k1", "the api cases' seat-control key material"), steer.ClockAllowance)
 	if err != nil {
 		panic(err)
 	}

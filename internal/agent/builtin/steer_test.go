@@ -41,7 +41,7 @@ var (
 )
 
 func mustSteerWire(ring recordseal.Keyring) *signedask.Channel[steer.Request, steer.Reply] {
-	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel, ring)
+	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel, ring, steer.ClockAllowance)
 	if err != nil {
 		panic(err)
 	}
@@ -74,7 +74,7 @@ type fleetAsker struct {
 
 func (a *fleetAsker) Ask(ctx context.Context, subject string, request []byte, want int) ([][]byte, error) {
 	a.subject, a.want = subject, want
-	admitted := steerWire.Admit(ctx, request, steerWire.Guard(signedasktest.Uncounted), time.Now())
+	admitted := steerWire.Admit(request, steerWire.Guard(signedasktest.Uncounted), time.Now())
 	if admitted.Disposition != signedask.Admitted {
 		return nil, fmt.Errorf("the tool sent a request the fleet cannot take: %s", admitted.Why)
 	}

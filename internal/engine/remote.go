@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/store"
 )
 
 // The native backends on a node that holds no data.
@@ -229,7 +228,7 @@ func (e *Engine) serveEstate(ctx context.Context) error {
 	}
 	opts := estate.ServerOptions{
 		Incarnation: e.incarnation, Local: e.local, Seams: e.serverSeams(), Envelopes: e.envelopes,
-		Answers: e.answerBudget, Taken: store.NewTakenRequests(e.backends.Store), Held: idsHeld(e.metrics),
+		Answers: e.answerBudget, Held: idsHeld(e.metrics),
 	}
 	if e.profile.Roles.Has(placement.RoleGitlet) {
 		opts.Git = e.localGit()

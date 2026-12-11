@@ -156,12 +156,12 @@ func applyTurnOpened(ctx context.Context, tx *sql.Tx, c applyContext, id string,
 	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO assistant_turns
-			(id, conversation_id, owner_id, seq, state, node, started_at,
+			(id, conversation_id, owner_id, seq, state, node, incarnation, started_at,
 			 prompt_version, model, provider_key, trace_id, page_title_sealed,
 			 page_screen, browser_plan, browser_step, asked_plan, asked_step, asked_act, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO NOTHING`,
-		p.Turn, id, p.Owner, p.Seq, string(wire.TurnRunning), p.Node, c.at(),
+		p.Turn, id, p.Owner, p.Seq, string(wire.TurnRunning), p.Node, p.Incarnation, c.at(),
 		p.PromptVersion, p.Model, p.ProviderKey, p.TraceID, p.PageTitleSealed,
 		p.PageScreen, browserPlan, browserStep, askedPlan, askedStep, askedAct, c.packed)
 	if err != nil {

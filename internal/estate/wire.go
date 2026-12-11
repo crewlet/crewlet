@@ -285,7 +285,7 @@ type request struct {
 	Op string `json:"op"`
 
 	// To is the node asked, as it runs now: its incarnation, as its presence
-	// lease names it (config.NewIncarnation, [Holder.Owner]). A node admits
+	// lease names it (incarnation.New, [Holder.Owner]). A node admits
 	// only a request naming itself as it runs now ([Envelopes.admit]): another
 	// node's is [unservedNotAddressed], another boot's [unservedRestarted].
 	// REQUIRED: a request naming no node runs nowhere, as an older unreleased
@@ -342,15 +342,6 @@ type request struct {
 // Binding is the request's id and deadline, as its envelope binds them
 // ([signedask.Request]).
 func (r request) Binding() (string, time.Time) { return r.ID, r.Deadline }
-
-// Writes is true for every operation but a declared read, the git arm's
-// writes included: a write replayed at a node that restarted would run again
-// as the actor it names (internal/signedask). An operation this build does not
-// declare runs nothing, and is counted a write so it is never taken unkept.
-func (r request) Writes() bool {
-	spec, known := registry[r.Op]
-	return !known || spec.class != opRead
-}
 
 // unservedReason is why a node answered without running an operation.
 type unservedReason string
@@ -419,12 +410,6 @@ const (
 	// node has already taken its id ([signedask.Guard]). Nothing ran.
 	unservedStale unservedReason = "stale"
 
-	// unservedUnrecorded: the request is a write and this node's own file
-	// would not keep its id ([signedask.Unrecorded]), so it ran nothing
-	// rather than run a write a replay after a restart could run again.
-	// Every class moves on.
-	unservedUnrecorded unservedReason = "unrecorded"
-
 	// unservedNotAddressed: the request names another node ([request.To]), so
 	// this one took nothing and ran nothing. Every class moves on.
 	unservedNotAddressed unservedReason = "not_addressed"
@@ -467,7 +452,7 @@ type reply struct {
 	Detail   string         `json:"detail,omitempty"`
 
 	// Boot is, on a [unservedRestarted] reply and only there, the boot that
-	// answered (config.NewIncarnation): the one its asker asks again
+	// answered (incarnation.New): the one its asker asks again
 	// ([Router.ask]).
 	Boot string `json:"boot,omitempty"`
 

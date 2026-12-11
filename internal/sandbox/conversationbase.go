@@ -126,6 +126,11 @@ type BaseSession struct {
 	// begins.
 	EndedAt time.Time `json:"ended_at,omitzero"`
 
+	// KeptOn is the node that kept its turn's box for this turn
+	// ([executorkeep.Ending.KeptOn]): a launch on another node starts in a new
+	// box, its run told the box is there.
+	KeptOn string `json:"kept_on,omitempty"`
+
 	// Extra is every key of the section this build does not know (wirekeys.go).
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -191,7 +196,8 @@ func baseSessionOf(row executorkeep.TurnRow) BaseSession {
 		SessionID: row.SessionID, ArchiveFormat: row.ArchiveFormat, Entry: row.Entry,
 		Home: row.Home, Workspace: row.Workspace,
 		ContextTokens: row.ContextTokens, Interrupted: row.Interrupted, PlainBytes: row.PlainBytes,
-		CapturedAt: row.CapturedAt, WentOn: row.WentOn, Lost: row.Lost, EndedAt: row.EndedAt}
+		CapturedAt: row.CapturedAt, WentOn: row.WentOn, Lost: row.Lost, EndedAt: row.EndedAt,
+		KeptOn: row.KeptOn}
 }
 
 // archive is the base as a runner's restore takes it ([ArchiveOf]).

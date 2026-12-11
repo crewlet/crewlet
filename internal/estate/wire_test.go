@@ -711,7 +711,7 @@ func TestAdmissionsPingIsTheOneTheEnvelopePins(t *testing.T) {
 	}
 	// ADDRESSED TO THE BOOT THE PLACEMENT NAMED: data-a's server, running as
 	// bootOf("data-a"), admits it.
-	admitted := fleetEnvelopes.admit(t.Context(), sent[0].payload, fleetEnvelopes.guard(), time.Now(),
+	admitted := fleetEnvelopes.admit(sent[0].payload, fleetEnvelopes.guard(), time.Now(),
 		bootOf("data-a"))
 	if admitted.Disposition != signedask.Admitted {
 		t.Fatalf("the ping does not open as a request the fleet signed for data-a as it runs: %s (%s)",
@@ -764,7 +764,7 @@ func (a *recordingAsker) Ask(ctx context.Context, subject string, payload []byte
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sent = append(a.sent, sentRequest{subject: subject, payload: slices.Clone(payload)})
-	req := opened(ctx, payload)
+	req := opened(payload)
 	if req.ID == "" {
 		return nil, errors.New("a request that does not open as the fleet's")
 	}

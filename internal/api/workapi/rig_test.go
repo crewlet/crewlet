@@ -567,7 +567,7 @@ func (r *rig) operator(c authz.Chart, halves func() (workapi.Halves, bool)) *ope
 	// a key no node holds and run records no turn has: no case here calls one.
 	fleet, queue := coordmemory.NewFleet(), queuememory.New()
 	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel,
-		recordseal.OneKey("k1", "the work surface cases' seat-control key material"))
+		recordseal.OneKey("k1", "the work surface cases' seat-control key material"), steer.ClockAllowance)
 	if err != nil {
 		r.t.Fatalf("the steer channel: %v", err)
 	}

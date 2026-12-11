@@ -283,8 +283,8 @@ const BoxReadAnswerShare = answerShare
 const BoxReadChannel = "sandbox.box_read"
 
 // BoxReadClockAllowance is how far apart the box-read channel allows the two
-// nodes' clocks to stand (internal/signedask's ClockAllowance): the most any
-// two machines stand apart while no node raises `clock_skew`
+// nodes' clocks to stand (the allowance internal/signedask's New takes): the
+// most any two machines stand apart while no node raises `clock_skew`
 // ([objstore.AssumedClockSkew], twice). A host ahead of its asker by up to that
 // still takes the read, whose length the request's wait sets on the host's
 // clock ([BoxReadRequest.BudgetMS]); past it the operator must fix the clock.
@@ -340,12 +340,13 @@ type BoxReadRequest struct {
 }
 
 // Binding is the id and the deadline the request was minted under: the replay
-// binding, never the length of the read ([BoxReadRequest.BudgetMS]).
+// binding, never the length of the read ([BoxReadRequest.BudgetMS]). A read
+// names its host's node, not its boot, so a copy replayed at a host that
+// restarted inside the window reads and pauses the box again. That is
+// accepted: the host reads back only what the run's row still licenses it to,
+// and pauses the box as the collection does, so the copy shows the fleet
+// nothing it could not read now and does nothing the collection would not.
 func (r BoxReadRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
-
-// Writes is false: the host reads back what the run's row still licenses it
-// to, and pauses the box as the collection does (internal/signedask).
-func (r BoxReadRequest) Writes() bool { return false }
 
 // AnswerBudget is how long the host may read for a request that reached it
 // waited ago, both on the host's clock: what is left of its share of the

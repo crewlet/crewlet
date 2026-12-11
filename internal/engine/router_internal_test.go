@@ -682,7 +682,7 @@ func statelessOver(t *testing.T) (*Engine, func(estate.Served)) {
 	}
 	envelopes := routerEnvelopes(t)
 	data := &servedHalves{}
-	stop, err := estate.Serve(t.Context(), started(), estate.ServerOptions{Taken: signedasktest.NewLedger(),
+	stop, err := estate.Serve(t.Context(), started(), estate.ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: testBoot("data-1"), Local: data, Envelopes: envelopes,
 	})
 	if err != nil {

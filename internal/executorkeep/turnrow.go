@@ -107,6 +107,10 @@ type TurnRow struct {
 	// release ("" where it holds none): a relaunch of a turn that has kept
 	// nothing continues that base only while its own row holds it.
 	BaseTurn string
+
+	// KeptOn is the node that kept the turn's box for its conversation's next
+	// turn ([Ending.KeptOn]), "" where none did.
+	KeptOn string
 }
 
 // BaseHeld reports whether a turn's row, by what it says, still holds the base

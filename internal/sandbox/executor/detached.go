@@ -646,6 +646,28 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 	return nil
 }
 
+// ForgetSessions readies a box to be kept after its turn for its
+// conversation's next turn (ADR-0204): what [Runner.ClearArtifacts] removes,
+// and what it leaves for a run continuing in place, the box's
+// [Paths.SessionDigests]: that next turn continues the session kept on the
+// log, which replaces the box's copy ([sandbox.CarriedSession.Replace]), so
+// the box holds no record of a session of its own; and the capture, an
+// archive no credential scan reads into, goes with the rest.
+func (r *Runner) ForgetSessions(ctx context.Context, box sandbox.Sandbox) error {
+	if err := r.ClearArtifacts(ctx, box); err != nil {
+		return err
+	}
+	p := PathsFor(box)
+	res, err := box.Exec(ctx, "rm -f "+shellword.Quote(p.SessionDigests()), sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return fmt.Errorf("executor: forgetting the box's session digests: %w", err)
+	}
+	return nil
+}
+
 // heldInBox reports whether path is there in box, a held copy of a home file
 // a run has not put back yet ([homeMender]).
 func heldInBox(ctx context.Context, box sandbox.Sandbox, path string) (bool, error) {

@@ -240,6 +240,9 @@ const (
 	ExecutorCollectWithheld      = "crewlet.executor.collect.withheld"
 
 	ExecutorHomeCuts = "crewlet.executor.home.cuts"
+
+	ExecutorNextTurnBox    = "crewlet.executor.next_turn.box"
+	ExecutorKeptBoxesBytes = "crewlet.executor.kept_boxes.bytes"
 )
 
 // THE AUXILIARY PASSES' BUDGET GATE, which internal/engine asks before each
@@ -269,8 +272,10 @@ const (
 )
 
 // TWO PROCESSES UNDER ONE NODE ID, as an asker meets them: internal/estate's
-// router and internal/engine's fleet broker record these.
+// router, internal/engine's fleet broker and internal/assistant/live's stop
+// record these.
 const (
-	BrokerDuplicateBoots = "crewlet.broker.duplicate_boots"
-	EstateDuplicateBoots = "crewlet.estate.duplicate_boots"
+	AssistantDuplicateBoots = "crewlet.assistant.duplicate_boots"
+	BrokerDuplicateBoots    = "crewlet.broker.duplicate_boots"
+	EstateDuplicateBoots    = "crewlet.estate.duplicate_boots"
 )

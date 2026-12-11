@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/caveat"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/rendezvous"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -53,7 +53,7 @@ type Holder struct {
 	// Node is the node's id: what orders it and the subject it is asked on.
 	Node string
 
-	// Owner is the node's incarnation (config.NewIncarnation), as its
+	// Owner is the node's incarnation (incarnation.New), as its
 	// presence lease names it: the boot a request to it is addressed to
 	// ([request.To]), which it refuses under any other.
 	Owner string
@@ -1510,7 +1510,7 @@ func unsent(node, boot string, followed bool, err error) (reply, heard, error) {
 // ([twinsLogged]); a named boot not of node's shape is logged as malformed.
 func (r *Router) twinBoots(ctx context.Context, node, named, followed string) string {
 	r.metrics.Add(metrics.EstateDuplicateBoots, 1, metrics.Attrs{"node": node})
-	if of, _, ok := config.SplitIncarnation(named); !ok || of != node {
+	if of, _, ok := incarnation.Split(named); !ok || of != node {
 		named = malformedBoot
 	}
 	pair := strings.Join(slices.Sorted(slices.Values([]string{named, followed})), " ")
@@ -1533,10 +1533,10 @@ const malformedBoot = "(malformed boot)"
 
 // followBoot is the boot a [unservedRestarted] reply from node names, asked
 // once more in place of asked, or why it is not believed: another boot of node
-// ([config.SplitIncarnation]) than the one asked. One naming none, a malformed
+// ([incarnation.Split]) than the one asked. One naming none, a malformed
 // boot, another node's or the same boot is no answer ([Router.unheard]).
 func followBoot(node, asked string, rep reply) (string, string) {
-	if of, _, ok := config.SplitIncarnation(rep.Boot); !ok || of != node || rep.Boot == asked {
+	if of, _, ok := incarnation.Split(rep.Boot); !ok || of != node || rep.Boot == asked {
 		return "", fmt.Sprintf("it answered that it restarted, naming the boot %q, "+
 			"which is not another boot of %s", rep.Boot, node)
 	}

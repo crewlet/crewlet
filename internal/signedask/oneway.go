@@ -18,7 +18,7 @@ import (
 // frame, in a key domain of its own ([OneWay.Domain]), and its body carries the
 // instant it EXPIRES, inside the MAC: a sender sets the short validity its
 // channel is worth, and a receiver refuses the frame once that instant and the
-// allowance its channel states for two clocks ([ClockAllowance]) have passed.
+// allowance its channel states for two clocks ([NewOneWay]'s apart) have passed.
 // No id is remembered: every node is meant to hear it, and a repeat says only
 // what the original said, for no longer than the original could.
 
@@ -26,7 +26,7 @@ import (
 type Message interface {
 	// Expires is the instant, by the sending node's clock, after which no
 	// node may believe the frame, judged on the receiving node's clock
-	// within its channel's allowance for two clocks ([ClockAllowance]).
+	// within its channel's allowance for two clocks ([NewOneWay]'s apart).
 	// A FIELD OF THE BODY, so it is under the signature: there is no part
 	// of a frame a sender can set that the MAC does not cover.
 	Expires() time.Time
@@ -43,25 +43,25 @@ type OneWay[M Message] struct {
 	open   *recordseal.Verifier
 
 	// apart is how far this channel lets the sending and the receiving
-	// node's clocks stand apart ([ClockAllowance]); zero unless it was built
-	// with one.
+	// node's clocks stand apart, as [NewOneWay] was given it.
 	apart time.Duration
 }
 
 // NewOneWay builds a node's half of the one-way channel name from the fleet
-// keyring, with the choices opts make ([ClockAllowance]), refusing a keyring
-// that names no active key or holds none, and a negative clock allowance, for
-// [New]'s reasons.
-func NewOneWay[M Message](name string, ring recordseal.Keyring, opts ...Option) (*OneWay[M], error) {
+// keyring, allowing the sending and the receiving node's clocks to stand up to
+// apart: a frame is believed until its expiry plus apart by the receiving
+// node's clock. It refuses a keyring that names no active key or holds none,
+// and a negative apart, for [New]'s reasons.
+func NewOneWay[M Message](name string, ring recordseal.Keyring, apart time.Duration) (*OneWay[M], error) {
 	if name == "" {
 		return nil, errors.New("signedask: a one-way channel needs a name: it is the key " +
 			"domain its frames are sealed under")
 	}
-	chosen, err := choose(name, opts)
-	if err != nil {
+	if err := refuseNegative(name, apart); err != nil {
 		return nil, err
 	}
-	w := &OneWay[M]{domain: name, apart: chosen.apart}
+	w := &OneWay[M]{domain: name, apart: apart}
+	var err error
 	if w.seal, err = recordseal.NewSigner(name, ring); err != nil {
 		return nil, fmt.Errorf("signedask: %s: seal the frames this node sends: %w", name, err)
 	}
