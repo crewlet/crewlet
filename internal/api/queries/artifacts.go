@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -70,12 +71,15 @@ type CommentAnswers interface {
 type artifactsAnswers struct {
 	ArtifactsSource
 	now func() time.Time
+	// withheld is [Sources.withheld], for the trail the audit log reads.
+	withheld func(coord.Feature) error
 }
 
 // registerArtifacts registers the artifacts' questions.
-func registerArtifacts(r *Registry, src ArtifactsSource, now func() time.Time) {
+func registerArtifacts(r *Registry, src ArtifactsSource, now func() time.Time,
+	withheld func(coord.Feature) error) {
 	src.Gate.Now = now
-	s := artifactsAnswers{ArtifactsSource: src, now: now}
+	s := artifactsAnswers{ArtifactsSource: src, now: now, withheld: withheld}
 	r.Register("artifacts", Everybody(), s.list)
 	// THE FOLDER TREE A READER SEES: everybody's question, filtered folder
 	// by folder as the listing is row by row.
@@ -417,6 +421,10 @@ func (s artifactsAnswers) trail(ctx context.Context, p Params) (any, error) {
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, d.Err)
 	case !d.Allowed:
 		return nil, NewRefusal("artifact_trail", d)
+	}
+	// THE AUDIT LOG'S, refused while it is withheld (ADR-0209).
+	if err = s.withheld(coord.FeatureAuditLog); err != nil {
+		return nil, err
 	}
 	page, err := s.Reads.Trail(ctx, artifactsdomain.TrailQuery{
 		Op: artifactsdomain.OpKind(p.String("op")), Cursor: p.String("cursor"),

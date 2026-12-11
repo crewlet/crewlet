@@ -126,6 +126,53 @@ var operatorLimitsCases = []fleetCase{{
 		}
 	},
 }, {
+	// WITHHELD FEATURES AND THE PLAN PAGE RIDE THE RECORD, read by every node
+	// through the watch as the hold is: withholding one and giving it back each
+	// reach every watch as a write, and a feature no engine names is refused.
+	name: "the operator limits carry withheld features and a plan page, which every watch sees change",
+	fn: func(h *fleetHarness) {
+		ctx, cancel := context.WithCancel(h.ctx)
+		defer cancel()
+		updates, err := h.f.WatchOperatorLimits(ctx)
+		if err != nil {
+			h.t.Fatalf("WatchOperatorLimits: %v", err)
+		}
+		if u := next(h, updates, "operator limits"); !u.Current || u.Limits != nil {
+			h.t.Fatalf("an empty store's first answer = %+v, want the marker alone", u)
+		}
+		const page = "https://console.example.com/companies/c1/plan"
+		stored, ok, err := h.f.SetOperatorLimits(h.ctx, coord.OperatorLimits{SetAt: h.now(),
+			Withheld: []coord.Feature{coord.FeatureApprovals, coord.FeatureAuditLog}, PlanPage: page})
+		if err != nil || !ok || len(stored.Withheld) != 2 || stored.PlanPage != page {
+			h.t.Fatalf("SetOperatorLimits withholding two features = (%+v, %v, %v)", stored, ok, err)
+		}
+		u := next(h, updates, "operator limits")
+		if u.Limits == nil || u.Limits.Version != stored.Version {
+			h.t.Fatalf("the watch saw %+v, want the record withholding two features", u)
+		}
+		var withheld *coord.FeatureWithheldError
+		if refused := u.Limits.Withholding().Refuse(coord.FeatureAuditLog); !errors.As(refused, &withheld) ||
+			withheld.PlanPage != page+"?want=audit_log" {
+			h.t.Fatalf("the watched record refuses the audit log with %v, want a link to the plan page", refused)
+		}
+		given := stored
+		given.Withheld = []coord.Feature{coord.FeatureAuditLog}
+		given, ok, err = h.f.SetOperatorLimits(h.ctx, given)
+		if err != nil || !ok {
+			h.t.Fatalf("giving approvals back = (%v, %v)", ok, err)
+		}
+		u = next(h, updates, "operator limits")
+		if u.Limits == nil || u.Limits.Version != given.Version ||
+			u.Limits.Withholding().Refuse(coord.FeatureApprovals) != nil {
+			h.t.Fatalf("the watch saw %+v, want approvals given back", u)
+		}
+		bad := given
+		bad.Withheld = []coord.Feature{"sso"}
+		if _, _, badErr := h.f.SetOperatorLimits(h.ctx, bad); !errors.Is(badErr, coord.ErrInvalidOperatorLimits) {
+			h.t.Errorf("withholding a feature no engine names = %v, want it refused", badErr)
+		}
+	},
+}, {
 	// THE LAST COUNT IS THE ANSWER, whoever counted: the duty moves between
 	// data nodes, and every node's object store reads the latest.
 	name: "the storage count is replaced by each count and refuses one nobody could read",

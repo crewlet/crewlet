@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -408,6 +409,11 @@ func (s Sources) waiting(ctx context.Context, run sandbox.PendingRun, record str
 func (s Sources) delegating(run sandbox.PendingRun) bool {
 	held := run.HeldCall
 	if held == nil || !held.Delegated() || s.Company == nil {
+		return false
+	}
+	// APPROVALS WITHHELD put it in front of people as delegation off does
+	// (ADR-0209), as does a record this node has not read.
+	if s.withheld(coord.FeatureApprovals) != nil {
 		return false
 	}
 	company, _ := s.Company()

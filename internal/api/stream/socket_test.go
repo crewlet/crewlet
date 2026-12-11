@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -566,6 +567,33 @@ func TestEachQueryFailureCarriesItsOwnCode(t *testing.T) {
 		if errors.As(tc.err, &revision) && got["detail"] != revision.Detail {
 			t.Errorf("a revision refusal carried detail %v, want %q", got["detail"],
 				revision.Detail)
+		}
+	}
+}
+
+// A WITHHELD FEATURE'S FRAME NAMES THE FEATURE AND THE PLAN PAGE, beside its
+// code, as the REST envelope does, so the dashboard links a person to where it
+// is asked for; with no plan page set, the frame carries none (ADR-0209).
+//
+// Mutation: answer the refusal as a bare code, and the screen has no link.
+func TestAWithheldFeaturesFrameNamesTheFeatureAndThePlanPage(t *testing.T) {
+	t.Parallel()
+	for _, page := range []string{"https://console.example.com/plan?want=audit_log", ""} {
+		f := newSocket(t, nil, func(context.Context, string, map[string]any) (any, error) {
+			return nil, fmt.Errorf("the runtime audit: %w",
+				&coord.FeatureWithheldError{Feature: coord.FeatureAuditLog, PlanPage: page})
+		})
+		conn, _, err := f.dial(t, "")
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		next(t, conn)
+		write(t, conn, map[string]any{"kind": "query", "id": 1, "what": "events"})
+		got := next(t, conn)
+		linked, hasLink := got["plan_page"]
+		if kindOf(got) != stream.KindError || got["error"] != stream.CodeFeatureWithheld ||
+			got["feature"] != "audit_log" || (page != "" && linked != page) || (page == "" && hasLink) {
+			t.Errorf("a withheld feature under plan page %q answered %v", page, got)
 		}
 	}
 }

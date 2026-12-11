@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -45,10 +46,12 @@ var delegatedNamespace = uuid.NewSHA1(uuid.NameSpaceOID, []byte("crewlet.delegat
 type delegatedRules struct{ engine *Engine }
 
 // Rule is the live rule for kind: its delegates, its number and its
-// spot-check rate.
+// spot-check rate. None while approvals are withheld, or this node has not
+// read whether they are: every request goes to people, as with delegation off
+// (ADR-0209).
 func (r delegatedRules) Rule(kind delegated.Kind) ([]string, int, int, bool) {
 	c := r.engine.Company()
-	if c == nil || c.Config == nil {
+	if c == nil || c.Config == nil || r.engine.Withheld(coord.FeatureApprovals) != nil {
 		return nil, 0, 0, false
 	}
 	rule, n, ok := c.Config.DelegatedDecisions.RuleFor(kind)
@@ -642,8 +645,16 @@ func (s *delegatedSweep) holds(ctx context.Context) (bool, error) {
 func (s *delegatedSweep) pass(ctx context.Context) {
 	rules := delegatedRules{engine: s.engine}
 	store := sandbox.NewCoordStore(s.engine.backends.Fleet)
-	sweepDelegated(ctx, store, rules, rules.Limits().Deadline,
-		sshServers{engine: s.engine}, delegatedDesk{engine: s.engine}.RawArguments, s.seen, s.now())
+	// AN UNREAD RECORD ESCALATES NOTHING: its rules read as none, so every
+	// request waiting on its delegates would go to people on a node that has
+	// only not heard whether approvals are withheld yet.
+	if err := s.engine.Withheld(coord.FeatureApprovals); errors.Is(err, coord.ErrUnavailable) {
+		log.WarnContext(ctx, "delegated_sweep_deferred", "error", err.Error())
+	} else {
+		sweepDelegated(ctx, store, rules, rules.Limits().Deadline,
+			sshServers{engine: s.engine}, delegatedDesk{engine: s.engine}.RawArguments, s.seen, s.now(),
+			err != nil)
+	}
 	sweepLapsed(ctx, store, delegatedDesk{engine: s.engine}.answerAsEngine, s.now())
 }
 
@@ -680,10 +691,11 @@ type delegatedRecorder interface {
 
 // sweepDelegated puts to people every active held call that waited on its
 // delegates past deadline, timed on seen's clock ([heldSightings]), or whose
-// delegation the live rules no longer hold, each through escalateHeld.
+// delegation the live rules no longer hold, each through escalateHeld;
+// withheld is whether that is because the company's plan withholds approvals.
 func sweepDelegated(ctx context.Context, store sandbox.PendingStore, rules builtin.DelegatedRules,
 	deadline time.Duration, audit delegatedRecorder, open func(sandbox.PendingRun) (map[string]any, error),
-	seen *heldSightings, now time.Time) {
+	seen *heldSightings, now time.Time, withheld bool) {
 
 	runs, err := store.ListActive(ctx)
 	if err != nil {
@@ -706,7 +718,7 @@ func sweepDelegated(ctx context.Context, store sandbox.PendingStore, rules built
 		word, said := ownRequest(run)
 		if word == "" {
 			delegates, _, _, live := rules.Rule(delegated.Kind(held.Act))
-			word, said = dueEscalation(*held, delegates, live, deadline, clock, since, now)
+			word, said = dueEscalation(*held, delegates, live, withheld, deadline, clock, since, now)
 		}
 		if word == "" {
 			continue
@@ -771,13 +783,17 @@ func escalateHeld(ctx context.Context, store sandbox.PendingStore, audit delegat
 
 // dueEscalation is why a call waiting on its delegates goes to people now, as
 // the closed word and the sentence people read, "" for one that still waits:
-// its kind no longer delegated (live false), a delegate it was put to no
-// longer the rule's, or the company's deadline passed since it was held, by
-// the clock of the process clock names, which first saw it waiting at seen
-// ([sandbox.HeldCall.WaitedFor]).
-func dueEscalation(held sandbox.HeldCall, delegates []string, live bool, deadline time.Duration,
+// its kind no longer delegated (live false, said apart where the company's
+// plan withholds approvals), a delegate it was put to no longer the rule's, or
+// the company's deadline passed since it was held, by the clock of the process
+// clock names, which first saw it waiting at seen ([sandbox.HeldCall.WaitedFor]).
+func dueEscalation(held sandbox.HeldCall, delegates []string, live, withheld bool, deadline time.Duration,
 	clock string, seen, now time.Time) (string, string) {
-	if !live {
+	switch {
+	case !live && withheld:
+		return delegated.OverruledOff, "This company's plan does not include delegated decisions now, " +
+			"so the request came to people."
+	case !live:
 		return delegated.OverruledOff, "Delegated decisions for " + held.Act + " were turned off, so the " +
 			"request came to people."
 	}

@@ -366,6 +366,9 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 	}
 	surface, err := iamapi.New(iamapi.Options{
 		Directory: reader, Fleet: e.FleetTime(),
+		// What whatever runs the engine withholds: the identity trail is
+		// the audit log's (ADR-0209).
+		Withheld: engine.WithheldFeatures(e),
 		// ONE WRITER PER CALLER. The node's own writer acts as the
 		// DEPLOYMENT, which is right for a bootstrap and wrong for
 		// everything here: a directory whose author field is the node

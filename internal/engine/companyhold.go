@@ -276,18 +276,22 @@ func (e *Engine) watchHoldOnce(ctx context.Context, primed func()) bool {
 	}
 	current := false
 	var held *coord.OperatorHold
+	var withheld coord.Withholding
 	for u := range updates {
 		switch {
 		case u.Current:
 			current = true
 		case u.Limits != nil:
-			held = u.Limits.Hold
+			held, withheld = u.Limits.Hold, u.Limits.Withholding()
 		case current:
 			// THE RECORD REMOVED after the marker holds nothing, as a
 			// re-watch that finds no record reads it.
-			held = nil
+			held, withheld = nil, coord.Withholding{}
 		}
 		if current {
+			// The features first, so a node primed by this answer never
+			// admits a use the record withholds (withheld.go).
+			e.adoptWithholding(ctx, withheld)
 			e.adoptCompanyHold(ctx, held)
 			primed()
 		}

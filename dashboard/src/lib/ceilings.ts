@@ -225,7 +225,7 @@ export function ceilingSummary(
 export function refusalWords(
   refusal: ConfigRefusal | { readonly kind: "missing" } | { readonly kind: "none" },
   scope: CeilingScope,
-): { message: string; reload: boolean } {
+): { message: string; reload: boolean; planPage?: string } {
   if (refusal.kind === "missing") {
     return {
       message:
@@ -235,9 +235,9 @@ export function refusalWords(
       reload: true,
     };
   }
-  const { message, reload } = configRefusalWords(
+  const { message, reload, planPage } = configRefusalWords(
     refusal,
     "Reload to see the ceilings as they are now.",
   );
-  return { message, reload };
+  return { message, reload, ...(planPage ? { planPage } : {}) };
 }
