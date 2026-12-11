@@ -88,7 +88,7 @@ func TestADeliveryAnotherRequestHoldsAndNobodyTookIsAnswered503(t *testing.T) {
 	t.Parallel()
 	e, memory, _ := rememberingEdge(t)
 	key := redeliver.DeliveryKey("github", "delivery-1")
-	if won, err := e.claims.Claim(t.Context(), key, coord.ClaimTTL, pinned); err != nil || !won {
+	if won, err := e.claims.Claim(t.Context(), key, coord.ClaimTTL); err != nil || !won {
 		t.Fatalf("the other request's claim: %v, %v", won, err)
 	}
 	res := e.post(t, "/webhooks/github", issueBody, githubDelivery(issueBody, "gh-secret"))

@@ -68,7 +68,7 @@ type Memory interface {
 
 // Claims is the fleet claim a credential is drained under ([coord.Claims]).
 type Claims interface {
-	Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error)
+	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
 	Release(ctx context.Context, key string) error
 }
 
@@ -180,7 +180,7 @@ func (c *CatchUp) drain(ctx context.Context, since time.Time, hooks []Target) {
 		return
 	}
 	key := claimPrefix + credential
-	won, err := c.Claims.Claim(ctx, key, coord.MaxClaimTTL, time.Now())
+	won, err := c.Claims.Claim(ctx, key, coord.MaxClaimTTL)
 	switch {
 	case err != nil:
 		// FAILS CLOSED, unlike the edge's claim: a skipped drain costs a

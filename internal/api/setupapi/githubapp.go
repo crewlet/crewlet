@@ -177,8 +177,8 @@ type AppFlow struct {
 // [coord.MaxClaimTTL] is an error this flow refuses on.
 type StateClaims interface {
 	// Claim records key and reports whether THIS caller was first. It
-	// lapses ttl after now, judged against the now the next caller passes.
-	Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error)
+	// lapses ttl after the store took it, on the store's clock.
+	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
 }
 
 // newAppFlow builds the completer the webhook mux serves. See
@@ -210,10 +210,7 @@ func (f *AppFlow) clock() fleettime.Clock { return f.service.fleet.WithinAtMost(
 func (f *AppFlow) spend(ctx context.Context, state string) (used bool, err error) {
 	digest := sha256.Sum256([]byte(state))
 	key := "github-app-state:" + hex.EncodeToString(digest[:])
-	// JUDGED AT THE EARLIEST, the spent claim stamped there too: the bound
-	// on [stateClockErr] is worked for exactly that. The registry takes an
-	// instant, so it is the one a Proved stamps at, shown.
-	first, err := f.spent.Claim(ctx, key, stateClaimAge, f.clock().Proved().Shown())
+	first, err := f.spent.Claim(ctx, key, stateClaimAge)
 	if err != nil {
 		// CLOSED. See [StateClaims]: a registry that could not answer has
 		// not told us this state is unspent.

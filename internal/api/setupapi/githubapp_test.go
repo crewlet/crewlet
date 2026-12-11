@@ -112,7 +112,7 @@ var beganBy = iam.Actor{Name: "jane.doe", Kind: iam.ActorOperator,
 // blindClaims is a registry that cannot answer.
 type blindClaims struct{}
 
-func (blindClaims) Claim(context.Context, string, time.Duration, time.Time) (bool, error) {
+func (blindClaims) Claim(context.Context, string, time.Duration) (bool, error) {
 	return false, errors.New("the coordination store could not be reached")
 }
 

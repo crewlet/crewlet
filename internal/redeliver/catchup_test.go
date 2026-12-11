@@ -95,14 +95,14 @@ type recordingClaims struct {
 	released []string
 }
 
-func (r *recordingClaims) Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (r *recordingClaims) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.err != nil {
 		return false, r.err
 	}
 	r.claimed = append(r.claimed, key)
-	return r.Fleet.Claim(ctx, key, ttl, now)
+	return r.Fleet.Claim(ctx, key, ttl)
 }
 
 func (r *recordingClaims) Release(ctx context.Context, key string) error {

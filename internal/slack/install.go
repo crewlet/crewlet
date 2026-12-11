@@ -60,7 +60,7 @@ const stateSep = "~"
 // link from a log or browser history cannot be presented twice on any node. A
 // registry that cannot answer refuses: this is an authorization check.
 type Claims interface {
-	Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error)
+	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
 	Release(ctx context.Context, key string) error
 }
 
@@ -192,9 +192,7 @@ func (i *Installs) Link(ctx context.Context, handle, appID string) (string, erro
 	// fleet never handed out is still refused at the landing. And after the
 	// state is minted, so a subject the signer refuses records no nonce: a
 	// state not recorded is one never handed out.
-	// THE REGISTRY TAKES AN INSTANT, not a stamp: the issued claim is
-	// stamped where a Started is, at the fleet's latest, shown.
-	first, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), claimAge, i.opts.Clock.Started().Shown())
+	first, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), claimAge)
 	if err != nil {
 		return "", registryDown("this engine could not record the install link", err)
 	}
@@ -262,11 +260,7 @@ func (i *Installs) open(state string) (handle, appID, nonce string, ok bool) {
 // minted, and must not have been spent. FAILS CLOSED on a registry that
 // cannot answer.
 func (i *Installs) spend(ctx context.Context, nonce string) error {
-	// JUDGED AT THE EARLIEST, the spent claim stamped there too: the bound
-	// on [installClockErr] is worked for exactly that. The registry takes
-	// an instant, so it is the one a Proved stamps at, shown.
-	now := i.opts.Clock.Proved().Shown()
-	unissued, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), claimAge, now)
+	unissued, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), claimAge)
 	if err != nil {
 		return registryDown(unusedUnconfirmed, err)
 	}
@@ -278,7 +272,7 @@ func (i *Installs) spend(ctx context.Context, nonce string) error {
 		}
 		return refusedLink
 	}
-	first, err := i.opts.Claims.Claim(ctx, spentKey(nonce), claimAge, now)
+	first, err := i.opts.Claims.Claim(ctx, spentKey(nonce), claimAge)
 	if err != nil {
 		return registryDown(unusedUnconfirmed, err)
 	}

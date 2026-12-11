@@ -19,23 +19,29 @@ import (
 	"github.com/crewlet/crewlet/internal/slack"
 )
 
-// claims is an in-memory first-claim-wins registry, a claim held until the
-// instant it was stamped at plus its ttl, judged at the instant asked at, as
-// the fleet's coord.Claims holds one.
+// claims is an in-memory first-claim-wins registry, a claim held its ttl from
+// the instant it was stamped at, on the registry's own clock, as the fleet's
+// coord.Claims holds one.
 type claims struct {
 	mu   sync.Mutex
 	held map[string]time.Time
 	err  error
+
+	// now is the registry's clock.
+	now func() time.Time
 }
 
-func newClaims() *claims { return &claims{held: map[string]time.Time{}} }
+func newClaims(now func() time.Time) *claims {
+	return &claims{held: map[string]time.Time{}, now: now}
+}
 
-func (c *claims) Claim(_ context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (c *claims) Claim(_ context.Context, key string, ttl time.Duration) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
 		return false, c.err
 	}
+	now := c.now()
 	if until, ok := c.held[key]; ok && until.After(now) { //fixedwait:stated instants a case sets, no wall clock between them
 		return false, nil
 	}
@@ -66,10 +72,11 @@ type installRig struct {
 func newInstallRig(t *testing.T) *installRig {
 	t.Helper()
 	r := &installRig{
-		ws: newWorkspace(t), claims: newClaims(), sink: newSink(),
+		ws: newWorkspace(t), sink: newSink(),
 		now:    time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC),
 		sealed: config.MapSource{"SLACK_CLIENT_ID_SWE": "1.2", "SLACK_CLIENT_SECRET_SWE": "cs"},
 	}
+	r.claims = newClaims(func() time.Time { return r.now })
 	r.installs = r.build(t, r.claims)
 	return r
 }

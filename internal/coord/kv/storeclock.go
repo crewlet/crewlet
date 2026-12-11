@@ -17,7 +17,11 @@ func (f *FleetStore) StoreClock(ctx context.Context, bucket coord.BucketClock) (
 	if err != nil {
 		return time.Time{}, err
 	}
-	return streamClock(ctx, f.js, bucketStream(kv))
+	now, err := streamClock(ctx, f.js, bucketStream(kv))
+	if err != nil || f.jumped == nil {
+		return now, err
+	}
+	return now.Add(time.Duration(f.jumped.Load())), nil
 }
 
 // clockedBucket is the bucket whose leader stamps what bucket names.

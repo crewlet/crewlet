@@ -490,7 +490,7 @@ func TestADiscardSomebodyElseAccountedForFirstSaysItDiscardedNothing(t *testing.
 	work := changefeed.DeadLetterSubject(workFeed)
 	seq := box.keep(work, letterBytes(t, letterOn(workFeed, 9, now)), now, now.Add(time.Hour))
 	claims := coordmem.NewFleet()
-	if won, err := claims.Claim(t.Context(), goneKey(letterAt{work, seq}), expiredClaimTTL, now); err != nil || !won {
+	if won, err := claims.Claim(t.Context(), goneKey(letterAt{work, seq}), expiredClaimTTL); err != nil || !won {
 		t.Fatalf("the replay's claim on the entry's going: %v, %v", won, err)
 	}
 	rec, err := metrics.New()

@@ -190,20 +190,18 @@ var claimCases = []fleetCase{{
 	// claim on the node-local store, and the same push woke the seat twice.
 	name: "only the first caller claims a delivery",
 	fn: func(h *fleetHarness) {
-		at := h.now()
-		if !h.claim("gitlab|abc123", time.Minute, at) {
+		if !h.claim("gitlab|abc123", time.Minute) {
 			h.t.Fatal("the first claim was refused")
 		}
-		if h.claim("gitlab|abc123", time.Minute, at) {
+		if h.claim("gitlab|abc123", time.Minute) {
 			h.t.Fatal("a second caller claimed the same delivery")
 		}
 	},
 }, {
 	name: "different deliveries do not collide",
 	fn: func(h *fleetHarness) {
-		at := h.now()
-		h.claim("gitlab|abc123", time.Minute, at)
-		if !h.claim("gitlab|def456", time.Minute, at) {
+		h.claim("gitlab|abc123", time.Minute)
+		if !h.claim("gitlab|def456", time.Minute) {
 			h.t.Fatal("one delivery's claim suppressed another")
 		}
 	},
@@ -213,12 +211,11 @@ var claimCases = []fleetCase{{
 	// retention window, which is the failure mode a purge exists to avoid.
 	name: "a released claim can be made again",
 	fn: func(h *fleetHarness) {
-		at := h.now()
-		h.claim("plane|xyz", time.Minute, at)
+		h.claim("plane|xyz", time.Minute)
 		if err := h.f.Release(h.ctx, "plane|xyz"); err != nil {
 			h.t.Fatalf("Release: %v", err)
 		}
-		if !h.claim("plane|xyz", time.Minute, at) {
+		if !h.claim("plane|xyz", time.Minute) {
 			h.t.Fatal("a released delivery could not be claimed again")
 		}
 	},
@@ -229,19 +226,19 @@ var claimCases = []fleetCase{{
 	// replay for the cooldown's window, and one that held every claim for
 	// the shortest would offer a seat work before its cooldown ends.
 	//
-	// It travels the clock rather than waiting: the deadline is the
-	// record's, judged against the `now` the next caller passes, so a
-	// backend that reaped on its own clock instead could not pass it.
+	// It jumps the store's clock rather than waiting: the TTL is the
+	// record's, judged on the store's clock (ADR-0208), so a backend that
+	// judged on its caller's clock could not pass it.
 	name: "a claim lapses at its own ttl and can then be taken again once",
 	fn: func(h *fleetHarness) {
-		h.report(CheckClaimLapsesAtItsOwnTTL(h.ctx, h.f, h.now()))
+		h.report(CheckClaimLapsesAtItsOwnTTL(h.ctx, h.f, h.jump))
 	},
 }, {
 	// REFUSED, never clamped: a claim the store cannot keep for as long as
 	// it was asked lets through the duplicate it was sized to stop.
 	name: "a claim longer than the store can keep is refused",
 	fn: func(h *fleetHarness) {
-		won, err := h.f.Claim(h.ctx, "gitlab|forever", 1000*time.Hour, h.now())
+		won, err := h.f.Claim(h.ctx, "gitlab|forever", 1000*time.Hour)
 		if !errors.Is(err, coord.ErrTTLTooLong) {
 			h.t.Fatalf("Claim(1000h) = (%v, %v), want an error wrapping coord.ErrTTLTooLong", won, err)
 		}
@@ -261,7 +258,7 @@ var claimCases = []fleetCase{{
 	// race and a store that could not answer are distinguishable. An empty
 	// key is the one argument fault a backend can catch locally.
 	name: "an unnamed record is an error, not a race somebody else won",
-	fn:   func(h *fleetHarness) { h.report(CheckUnnamedRecordsAreRefused(h.ctx, h.f, h.now())) },
+	fn:   func(h *fleetHarness) { h.report(CheckUnnamedRecordsAreRefused(h.ctx, h.f)) },
 }, {
 	// AND A RACE SOMEBODY ELSE WON IS NOT AN OUTAGE, above all over a
 	// record just removed: a create over the marker a removal leaves is a
@@ -276,12 +273,11 @@ var claimCases = []fleetCase{{
 }, {
 	name: "exactly one of many concurrent callers claims",
 	fn: func(h *fleetHarness) {
-		at := h.now()
 		var wg sync.WaitGroup
 		won := make(chan bool, 16)
 		for range 16 {
 			wg.Go(func() {
-				ok, err := h.f.Claim(h.ctx, "slack|race", time.Minute, at)
+				ok, err := h.f.Claim(h.ctx, "slack|race", time.Minute)
 				won <- err == nil && ok
 			})
 		}

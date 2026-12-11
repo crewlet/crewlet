@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,9 +23,9 @@ import (
 // A SEMANTIC twin, held to the KV backend's suite, so it models what a naive
 // map would not:
 //
-//   - Expiry against a stored deadline and the caller's clock, so a lapsed
-//     claim is gone unswept; refused beyond [coord.MaxClaimTTL] as the KV's
-//     bucket refuses it.
+//   - Expiry of a claim's TTL from its own stamp on the twin's clock, so a
+//     lapsed claim is gone unswept; refused beyond [coord.MaxClaimTTL] as the
+//     KV's bucket refuses it.
 //   - A monotonic activation epoch surviving every write: it is a fencing
 //     token, and a restarted counter would reissue a number.
 //   - A rate window keyed by its start instant, so callers in one window share
@@ -35,10 +36,13 @@ type Fleet struct {
 	// every bucket's alike. Nil means time.Now. Set before the twin is shared.
 	Clock func() time.Time
 
+	// jumped is how far [Fleet.JumpStoreClock] has moved Clock forward.
+	jumped atomic.Int64
+
 	mu sync.Mutex
 
 	windows   map[windowKey]int
-	claims    map[string]time.Time
+	claims    map[string]claimEntry[coord.InClaims]
 	worked    map[string]workedEntry
 	applies   map[string]coord.NodeApply
 	budgets   map[string]coord.Tally
@@ -260,11 +264,18 @@ var _ coord.Fleet = (*Fleet)(nil)
 
 // storedNow is the instant the twin stores a record at, on its own clock.
 func (f *Fleet) storedNow() time.Time {
+	now := time.Now()
 	if f.Clock != nil {
-		return f.Clock().UTC()
+		now = f.Clock()
 	}
-	return time.Now().UTC()
+	return now.Add(time.Duration(f.jumped.Load())).UTC()
 }
+
+// JumpStoreClock moves the twin's one clock forward by d, as a failover to a
+// leader d ahead moves a bucket's ([coordtest.StoreClockJumper]): every stamp
+// already made stays where it was, and every later one and every judgment is
+// on the moved clock.
+func (f *Fleet) JumpStoreClock(d time.Duration) { f.jumped.Add(int64(d)) }
 
 // stamp is the twin's clock now as a stamp of bucket B: every bucket's stamps
 // are on its one clock.
@@ -286,7 +297,7 @@ func (f *Fleet) StoreClock(_ context.Context, bucket coord.BucketClock) (time.Ti
 func NewFleet() *Fleet {
 	return &Fleet{
 		windows:           map[windowKey]int{},
-		claims:            map[string]time.Time{},
+		claims:            map[string]claimEntry[coord.InClaims]{},
 		worked:            map[string]workedEntry{},
 		applies:           map[string]coord.NodeApply{},
 		budgets:           map[string]coord.Tally{},
@@ -383,7 +394,7 @@ func (f *Fleet) Allow(_ context.Context, bucket string, limit int, window time.D
 //
 // An empty key is an ERROR rather than (false, nil), as [coord.Claims] states:
 // a caller that named nothing has not lost a race to anybody.
-func (f *Fleet) Claim(_ context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (f *Fleet) Claim(_ context.Context, key string, ttl time.Duration) (bool, error) {
 	if key == "" {
 		return false, errors.New("coord/memory: a claim needs a key")
 	}
@@ -399,14 +410,31 @@ func (f *Fleet) Claim(_ context.Context, key string, ttl time.Duration, now time
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return claimOn(f.claims, key, ttl, f.storedNow()), nil
+}
 
-	if until, held := f.claims[key]; held && until.After(now) {
-		return false, nil
+// claimOn takes key in claims at the twin's instant now unless a claim there
+// still holds: each stamped at its own instant and judged on the twin's one
+// clock, as the KV judges a record on its bucket's (ADR-0208). A LAPSED claim
+// is re-claimable, which is what makes a deliberate replay work: the record is
+// not a tombstone, it is a window.
+//
+//coord:storeclock
+func claimOn[B coord.StoreBucket](claims map[string]claimEntry[B], key string, ttl time.Duration,
+	now time.Time) bool {
+
+	if held, ok := claims[key]; ok && !held.at.StoodFor(coord.StoreNowOn[B](now), held.ttl) {
+		return false
 	}
-	// A LAPSED claim is re-claimable, which is what makes a deliberate
-	// replay work: the record is not a tombstone, it is a window.
-	f.claims[key] = now.Add(ttl)
-	return true, nil
+	claims[key] = claimEntry[B]{at: coord.StoredOn[B](now), ttl: ttl}
+	return true
+}
+
+// claimEntry is one claim as the twin holds it: when it was stamped, and how
+// long it holds.
+type claimEntry[B coord.StoreBucket] struct {
+	at  coord.Stored[B]
+	ttl time.Duration
 }
 
 // Release drops a claim.

@@ -35,8 +35,8 @@ import (
 // Each is a bucket's age, not a per-call TTL, because that is all a KV backend
 // can enforce (internal/coord/kv's package doc), so it is fixed at creation and
 // a longer ask is refused, never clamped. The exception is the claim TTL,
-// [ClaimTTL]: a deadline in the claim's own record, bounded by the claims
-// bucket's age, [MaxClaimTTL]. [SetupOnceRetention] is no bucket's: it sizes a
+// [ClaimTTL]: a TTL in the claim's own record, bounded by the claims bucket's
+// age, [MaxClaimTTL]. [SetupOnceRetention] is no bucket's: it sizes a
 // setup state's life, under that age.
 //
 // Each is sized from the cadence of the subsystem that reads it. A backend
@@ -84,7 +84,7 @@ const (
 	ClaimTTL = 5 * time.Minute
 
 	// MaxClaimTTL is the longest TTL a [Claims] claim may ask for, and so the
-	// claims bucket's age; shorter claims lapse at their own deadline. A longer
+	// claims bucket's age; shorter claims lapse at their own TTL. A longer
 	// ask is refused with [ErrTTLTooLong], not clamped, because a clamped
 	// dedupe window lets through the duplicate it was sized to stop.
 	//
@@ -273,12 +273,12 @@ type Counter interface {
 // deduplication, the change feed's wake dedupe, a seat's work-pickup cooldown
 // and a setup flow's one-shot callback state.
 //
-// A claim lapses at the deadline its record carries (its writer's `now` plus
-// `ttl`), judged against the next caller's `now`, so no node compares its clock
-// to the store's reaping. A per-key store TTL cannot do it: a KV's is
-// create-only and an update clears it (internal/coord/kv's package doc). The
-// bucket's age is the ceiling, [MaxClaimTTL]; a longer ask is an error. `now`
-// is never a deadline: reaping removes only records already past theirs.
+// A claim lapses `ttl` after the instant the store took it, judged on the
+// store's own clock (ADR-0208), so no caller's clock decides it. A per-key
+// store TTL cannot do it: a KV's is create-only and an update clears it
+// (internal/coord/kv's package doc). The bucket's age is the ceiling,
+// [MaxClaimTTL]; a longer ask is an error, and reaping removes only records
+// already past their TTL.
 // Polarity belongs to the caller: webhook dedupe fails open; a setup flow's
 // callback state is an authorization check and fails closed.
 type Claims interface {
@@ -288,12 +288,12 @@ type Claims interface {
 	// delivery, since a push suppressed by a store blink is a wake nobody
 	// notices, while a duplicate is a turn the completion ledger collapses.
 	//
-	// The claim lapses at now+ttl, judged against the next caller's `now`. A
+	// The claim lapses ttl after the store took it, on the store's clock. A
 	// ttl beyond [MaxClaimTTL], or a backend's shorter ceiling, is an error
 	// wrapping [ErrTTLTooLong], never a clamp. An empty key is an error, not
 	// (false, nil): naming nothing loses no race, and "somebody else took it"
 	// would drop the delivery.
-	Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error)
+	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
 
 	// Release drops a claim, so a deliberate replay of the same delivery
 	// is not suppressed by the first attempt's own record.

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -343,7 +344,7 @@ type FleetConfig struct {
 
 	// MaxClaimTTL is the longest claim the claims bucket holds, and so its
 	// age ([coord.MaxClaimTTL] in every deployment). Each claim lapses at the
-	// deadline its record carries; the age only reaps the lapsed.
+	// TTL its record carries; the age only reaps the lapsed.
 	MaxClaimTTL time.Duration
 
 	// LedgerRetention is how long a turn completion is remembered.
@@ -530,6 +531,12 @@ type FleetStore struct {
 	// the positions register's (feed marks, MCP checks and restarts).
 	claimTrips, custodyTrips, objectTrips, followTrips, runTrips, chatReadTrips roundTrip
 	positionTrips, nodeStatusTrips                                              roundTrip
+
+	// jumped, set only by this package's tests, is how far every handle on one
+	// store has moved the clock [FleetStore.StoreClock] reads forward
+	// (coordtest.StoreClockJumper); nil wherever a node serves, since a
+	// broker's own clock cannot be moved.
+	jumped *atomic.Int64
 }
 
 var _ coord.Fleet = (*FleetStore)(nil)
@@ -604,7 +611,7 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 			"Crewlet counter windows up to a day wide; the bucket TTL reaps a closed window",
 			coord.MaxCounterWindow * rateBucketFactor, counterHolding},
 		{&store.claims, claimsSuffix,
-			"Crewlet inbound-delivery claims; each record carries its own deadline, and the " +
+			"Crewlet inbound-delivery claims; each record carries its own TTL, and the " +
 				"bucket age is the longest claim's",
 			cfg.MaxClaimTTL, claimHolding},
 		{&store.deliveries, deliveriesSuffix,
@@ -812,7 +819,19 @@ func decodeRate(raw []byte) (rateRecord, error) {
 // ---- the delivery claims ----------------------------------------------- //
 
 // Claim records a key and reports whether this caller was first.
-func (f *FleetStore) Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (f *FleetStore) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	return claimIn[coord.InClaims](ctx, f, f.claims, &f.claimTrips, f.maxClaim, "claims", key, ttl)
+}
+
+// claimIn is [FleetStore.Claim] over one bucket, B its clock and maxAge its age
+// in force, named what in a refusal.
+//
+// THE RECORD CARRIES ITS TTL, never an instant: it lapses ttl after the entry's
+// own stamp, judged against the bucket's clock now (ADR-0208), read only when a
+// create lost, after the record it judges. No caller's clock decides it.
+func claimIn[B coord.StoreBucket](ctx context.Context, f *FleetStore, kv jetstream.KeyValue, trips *roundTrip,
+	maxAge time.Duration, what, key string, ttl time.Duration) (bool, error) {
+
 	if key == "" {
 		return false, errors.New("coord/kv: a claim needs a key")
 	}
@@ -822,42 +841,46 @@ func (f *FleetStore) Claim(ctx context.Context, key string, ttl time.Duration, n
 	// REFUSED, never clamped: the bucket keeps a record for its age and no
 	// longer, so a longer claim would lapse early and let through the very
 	// duplicate it was sized to stop.
-	if f.maxClaim > 0 && ttl > f.maxClaim {
-		return false, fmt.Errorf("coord/kv: a %v claim exceeds the claims bucket's age %v: %w",
-			ttl, f.maxClaim, coord.ErrTTLTooLong)
+	if maxAge > 0 && ttl > maxAge {
+		return false, fmt.Errorf("coord/kv: a %v claim exceeds the %s bucket's age %v: %w",
+			ttl, what, maxAge, coord.ErrTTLTooLong)
 	}
 	encoded := encodeKey(key)
-	value := mustEncodeClaim(claimRecord{At: now.UTC(), Until: now.Add(ttl).UTC()})
+	value := mustEncodeClaim(claimRecord{TTL: ttl})
 	// A ROUND REPEATS ONLY WHEN THE KEY MOVED between this caller's create and
 	// its read or take-over (reaped, released, or taken over by another
 	// receiver), so rounds stay far below the shared bound ([fleetCASAttempts]).
 	var first bool
-	settled, err := casRetry(ctx, &f.claimTrips, "claim the delivery", func() (bool, error) {
+	settled, err := casRetry(ctx, trips, "claim in the "+what+" bucket", func() (bool, error) {
 		// Create fails when the key exists, so the FIRST caller wins.
-		_, err := f.create(ctx, f.claims, encoded, value)
+		_, err := f.create(ctx, kv, encoded, value)
 		if err == nil {
 			first = true
 			return true, nil
 		}
 		if !errors.Is(err, jetstream.ErrKeyExists) {
-			return false, unavailable("claim the delivery", err)
+			return false, unavailable("claim in the "+what+" bucket", err)
 		}
 		// A KEY THAT EXISTS IS NOT YET A CLAIM THAT HOLDS: the bucket's age is
-		// the longest claim's, so each lapses at the deadline its record carries.
-		entry, err := f.get(ctx, f.claims, encoded)
+		// the longest claim's, so each lapses at the TTL its record carries.
+		entry, err := f.get(ctx, kv, encoded)
 		switch {
 		case errors.Is(err, jetstream.ErrKeyNotFound):
 			// Reaped or released since the create lost: ask again.
 			return false, nil
 		case err != nil:
-			return false, unavailable("read the delivery claim", err)
+			return false, unavailable("read the "+what+" claim", err)
 		}
-		if decodeClaim(entry.Value()).Until.After(now) {
+		now, err := coord.ReadStoreNow[B](ctx, f)
+		if err != nil {
+			return false, err
+		}
+		if held := decodeClaim(entry.Value()).TTL; held > 0 && !stampOf[B](entry).StoodFor(now, held) {
 			return true, nil
 		}
-		// LAPSED, or naming no deadline (the contract fails open): taken over
-		// at the revision just read, so two callers cannot both win it.
-		_, err = f.claims.Update(ctx, encoded, value, entry.Revision())
+		// LAPSED, or naming no TTL (the contract fails open): taken over at
+		// the revision just read, so two callers cannot both win it.
+		_, err = kv.Update(ctx, encoded, value, entry.Revision())
 		switch {
 		case err == nil:
 			first = true
@@ -865,7 +888,7 @@ func (f *FleetStore) Claim(ctx context.Context, key string, ttl time.Duration, n
 		case errors.Is(err, jetstream.ErrKeyRevisionMismatch):
 			return false, nil
 		default:
-			return false, unavailable("take over the lapsed delivery claim", err)
+			return false, unavailable("take over the lapsed "+what+" claim", err)
 		}
 	})
 	switch {
@@ -879,14 +902,15 @@ func (f *FleetStore) Claim(ctx context.Context, key string, ttl time.Duration, n
 	return first, nil
 }
 
-// claimRecord is one delivery claim: when it was taken and when it lapses.
+// claimRecord is one claim: how long it holds from the instant its bucket's
+// leader stamped it. Decoded as JSON, so a later build's extra field is
+// tolerated; a record naming no TTL reads as lapsed.
 type claimRecord struct {
-	At    time.Time `json:"at"`
-	Until time.Time `json:"until"`
+	TTL time.Duration `json:"ttl"`
 }
 
 // decodeClaim reads a claim record: the zero record, which has lapsed, for a
-// value that names no deadline.
+// value that names no TTL.
 func decodeClaim(raw []byte) claimRecord {
 	var record claimRecord
 	if json.Unmarshal(raw, &record) != nil {
@@ -896,21 +920,26 @@ func decodeClaim(raw []byte) claimRecord {
 }
 
 func mustEncodeClaim(record claimRecord) []byte {
-	// Two times cannot fail to encode.
+	// A duration cannot fail to encode.
 	raw, _ := json.Marshal(record)
 	return raw
 }
 
 // Release drops a claim.
 func (f *FleetStore) Release(ctx context.Context, key string) error {
+	return release(ctx, f.claims, key)
+}
+
+// release drops key's claim from kv. Purged: the marker ages out with the
+// bucket and createKey writes over it, so a released claim is re-claimable at
+// once.
+func release(ctx context.Context, kv jetstream.KeyValue, key string) error {
 	if key == "" {
 		return nil
 	}
-	// Purged: the marker ages out with the bucket and createKey writes over
-	// it, so a released claim is re-claimable at once.
-	if err := f.claims.Purge(ctx, encodeKey(key)); err != nil &&
+	if err := kv.Purge(ctx, encodeKey(key)); err != nil &&
 		!errors.Is(err, jetstream.ErrKeyNotFound) {
-		return unavailable("release the delivery claim", err)
+		return unavailable("release the claim", err)
 	}
 	return nil
 }
