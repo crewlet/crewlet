@@ -9,7 +9,7 @@ import (
 
 // EVERY WRITE THAT MOVES A RUN TO A NEW OWNER DATES THE TAKEOVER, so the next
 // owner counts the run's park from there and never recounts what the owner
-// before it counted (ADR-0204): a claim to resume, a revived answer, a claimed
+// before it counted (ADR-0207): a claim to resume, a revived answer, a claimed
 // or revived wait the engine answers, a relaunch, a fence; and a write by the
 // owner already holding the run dates nothing. Mutation: move the owner in
 // any one path without [CoordStore.own], and its case fails.

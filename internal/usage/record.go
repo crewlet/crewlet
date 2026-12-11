@@ -591,7 +591,7 @@ type Turns struct {
 	BusyMS *int64 `json:"busy_ms,omitempty"`
 
 	// WorkingMS is the seat's working time that day on its node, in
-	// milliseconds, which the totals' `busy_seconds` counts (ADR-0204): its
+	// milliseconds, which the totals' `busy_seconds` counts (ADR-0207): its
 	// turns' segments and the parks between them, executors' box runs
 	// included, less what their runs waited on a person. Nil where the day
 	// counted none, so a day without it stays the format every build reads.

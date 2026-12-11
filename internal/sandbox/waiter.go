@@ -1262,7 +1262,7 @@ func (w *Waiter) publishCompletion(ctx context.Context, run PendingRun, public b
 
 // Listed is the newest pass's listing of the fleet's runs and when the store
 // was asked for it, zero before the first: what this node counts its parked
-// turns' busy time from (ADR-0204), never past that instant, so a run that
+// turns' busy time from (ADR-0207), never past that instant, so a run that
 // moved on since is never counted past what the listing saw.
 func (w *Waiter) Listed() ([]PendingRun, time.Time) {
 	w.mu.Lock()

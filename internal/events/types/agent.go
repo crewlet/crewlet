@@ -494,7 +494,7 @@ type TurnCompleted struct {
 	EndedAt    time.Time `json:"ended_at"`
 	DurationMS int       `json:"duration_ms"`
 	// Park is the park this segment resumed from or closed, as the totals'
-	// busy time counts it ([TurnPark], ADR-0204); absent on a turn's first
+	// busy time counts it ([TurnPark], ADR-0207); absent on a turn's first
 	// segment and on one whose run recorded no park instant.
 	Park *TurnPark `json:"park,omitempty"`
 	// TaskSummary is the one-line LABEL of the event that woke the turn —
@@ -579,7 +579,7 @@ type TurnCompleted struct {
 	Turn *TurnTally `json:"turn,omitempty"`
 }
 
-// TurnPark is a turn's park as busy time counts it (ADR-0204): from Since,
+// TurnPark is a turn's park as busy time counts it (ADR-0207): from Since,
 // when the turn parked on its run or the node holding its seat took the run
 // over, to the start of the segment that states it, less the stretch from
 // PersonFrom to PersonTo its run waited on a person's answer (both zero for

@@ -25,7 +25,7 @@ type OperateUsageTotals struct {
 	Meters     []OperateMeter `json:"meters"`
 	// Agents is every agent's busy seconds, by id, at most
 	// [coord.MaxUsageAgents]; AgentsElided how many more the estate holds,
-	// whose seconds are in `busy_seconds` alone (ADR-0204).
+	// whose seconds are in `busy_seconds` alone (ADR-0207).
 	Agents       []OperateAgent `json:"agents"`
 	AgentsElided int            `json:"agents_elided"`
 }
@@ -153,7 +153,7 @@ func below(seen, held map[string]int64) bool {
 }
 
 // settleUsageTotals is what an answer from a copy and the box meter makes of
-// the epoch's high-water mark (ADR-0190, ADR-0197, ADR-0204): the next mark,
+// the epoch's high-water mark (ADR-0190, ADR-0197, ADR-0207): the next mark,
 // how many agents it left out, whether it must be written, and whether either
 // proves the totals went back, which mints a new epoch. boxes must be read
 // after mark: the box meter's figures only grow and are read from the store's
