@@ -43,6 +43,11 @@ export type QueryErrorCode =
   | "unreadable_fleet_revision"
   | "unsealed_fleet_revision"
   | "unknown_seal_revision"
+  /** A question about a feature whatever runs the engine withholds from the
+   *  company (ADR-0209): the REST routes' `409 feature_withheld`. The frame
+   *  names the feature and the plan page to ask for it on; a screen shows the
+   *  notice with that link and never retries. */
+  | "feature_withheld"
   | "timeout"
   | "closed";
 

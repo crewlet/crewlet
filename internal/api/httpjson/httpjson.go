@@ -746,6 +746,10 @@ const (
 	// CodeLimitReached is a write refused at a limit whatever runs the engine
 	// set (the operate surface's limits); `limit` names which. 409.
 	CodeLimitReached Code = "limit_reached"
+	// CodeFeatureWithheld is a use of a feature whatever runs the engine
+	// withholds from the company (ADR-0209); 409, its detail naming the
+	// `feature` and, where one is set, the `plan_page` to ask for it on.
+	CodeFeatureWithheld Code = "feature_withheld"
 	// CodeBackupLimit is an operate backup refused because its directory holds
 	// as many as Tier A's operate.backup_limit allows. 409.
 	CodeBackupLimit Code = "backup_limit"
@@ -1404,6 +1408,8 @@ var codes = map[Code]string{
 		"one once it finishes.",
 	CodeLimitReached: "This would go past a limit set for this company. Make room " +
 		"within it first.",
+	CodeFeatureWithheld: "This feature is not part of this company's plan, so " +
+		"nothing was done. Whoever runs this engine decides which features it has.",
 	CodeBackupLimit: "The directory operate backups are written under already " +
 		"holds as many as it may. Move one away or remove it, then take this one.",
 	CodeRecordUnreadable: "The backup was refused because a log it replays " +

@@ -1,11 +1,13 @@
 package iamapi
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
@@ -48,6 +50,11 @@ type AuditRow struct {
 // directory from a lagging node. Without it an empty page is ambiguous in the
 // one direction that matters: nothing happened, or this node has not seen it.
 func (s *Service) GetAudit(w http.ResponseWriter, r *http.Request) {
+	// THE AUDIT LOG'S, refused while it is withheld; every record is still
+	// written, so giving it back shows the whole trail (ADR-0209).
+	if !s.admitAuditLog(w, r) {
+		return
+	}
 	query := r.URL.Query()
 	q := iamdomain.HistoryQuery{
 		Person: query.Get("person"),
@@ -121,4 +128,32 @@ func (s *Service) GetAudit(w http.ResponseWriter, r *http.Request) {
 		"next":     page.Next,
 		"position": page.At.String(),
 	})
+}
+
+// withheldUnreadRetrySeconds is how long a caller waits on a node that has
+// not read the limits record yet: the health tick's five seconds, as a query
+// answers a coordination store it could not reach.
+const withheldUnreadRetrySeconds = 5
+
+// admitAuditLog reports whether the audit log may be read, answering the
+// refusal where it may not: `409 feature_withheld` while it is withheld, 503
+// before this node has read whether it is.
+func (s *Service) admitAuditLog(w http.ResponseWriter, r *http.Request) bool {
+	if s.withheld == nil {
+		return true
+	}
+	err := s.withheld(coord.FeatureAuditLog)
+	var refused *coord.FeatureWithheldError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &refused):
+		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeFeatureWithheld, refused.Detail())
+	default:
+		log.WarnContext(r.Context(), "api_iam_audit_unread", "error", err)
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, withheldUnreadRetrySeconds,
+			httpjson.Detail{"detail": "this node has not yet read whether the audit log is " +
+				"part of this company's plan; ask again in a moment"})
+	}
+	return false
 }

@@ -386,6 +386,10 @@ type Engine struct {
 	// holds taken for it. See companyhold.go.
 	hold companyHold
 
+	// withheld is this node's watched copy of the features whatever runs
+	// the company withholds, off the same watch. See withheld.go.
+	withheld withheldFeatures
+
 	// runners is this node's executor-cell readiness and its loop
 	// ([runnerProbe]), published on the node's status record.
 	runners runnerProbe

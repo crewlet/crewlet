@@ -73,6 +73,19 @@ func TestARefusalWithNothingBesideTheCodeIsLeftAlone(t *testing.T) {
 	}
 }
 
+// A WITHHELD FEATURE'S REFUSAL NAMES THE PLAN PAGE, on its own line after the
+// sentence, so an operator at a terminal has the address to ask for it at
+// (ADR-0209). Mutation: drop the plan page from the words, and it is lost.
+func TestAWithheldFeaturesRefusalNamesThePlanPageToTheOperator(t *testing.T) {
+	t.Parallel()
+	words := answerWords(map[string]any{"error": "feature_withheld", "message": "Not part of the plan.",
+		"feature": "audit_log", "plan_page": "https://console.example.com/plan?want=audit_log"})
+	if got, want := withRefusalDetail("feature_withheld", words), "feature_withheld\n  Not part of "+
+		"the plan.\n  the plan page: https://console.example.com/plan?want=audit_log"; got != want {
+		t.Errorf("withRefusalDetail = %q, want %q", got, want)
+	}
+}
+
 // A REFUSAL NOBODY WORDED FOR A PERSON SAYS ITS CODE'S OWN SENTENCE, and one
 // the node did word says that instead: the detail is the same refusal said of
 // this request, so the two never stand one under the other. Mutation: drop the

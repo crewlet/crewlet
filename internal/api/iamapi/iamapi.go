@@ -96,6 +96,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -308,6 +309,11 @@ type Options struct {
 	// Fleet is the fleet's time a session's liveness is judged at, its
 	// earliest, as the session's own standing is (ADR-0203); nil is Now.
 	Fleet Clock
+
+	// Withheld refuses a use of a feature whatever runs the engine
+	// withholds (ADR-0209): the identity trail is the audit log's. Nil
+	// withholds none.
+	Withheld func(coord.Feature) error
 }
 
 // Clock is the fleet's time (coord.FleetTime), read at its earliest.
@@ -342,6 +348,7 @@ type Service struct {
 	mail      Mailer
 	now       func() time.Time
 	fleet     Clock
+	withheld  func(coord.Feature) error
 }
 
 // New builds it, or says which half is missing.
@@ -382,7 +389,7 @@ func New(opts Options) (*Service, error) {
 		audit:   opts.Audit,
 		mail:    opts.Mail,
 		now:     opts.Now,
-		fleet:   opts.Fleet,
+		fleet:   opts.Fleet, withheld: opts.Withheld,
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -45,10 +46,12 @@ var delegatedNamespace = uuid.NewSHA1(uuid.NameSpaceOID, []byte("crewlet.delegat
 type delegatedRules struct{ engine *Engine }
 
 // Rule is the live rule for kind: its delegates, its number and its
-// spot-check rate.
+// spot-check rate. None while approvals are withheld, or this node has not
+// read whether they are: every request goes to people, as with delegation off
+// (ADR-0209).
 func (r delegatedRules) Rule(kind delegated.Kind) ([]string, int, int, bool) {
 	c := r.engine.Company()
-	if c == nil || c.Config == nil {
+	if c == nil || c.Config == nil || r.engine.Withheld(coord.FeatureApprovals) != nil {
 		return nil, 0, 0, false
 	}
 	rule, n, ok := c.Config.DelegatedDecisions.RuleFor(kind)
@@ -641,8 +644,15 @@ func (s *delegatedSweep) holds(ctx context.Context) (bool, error) {
 func (s *delegatedSweep) pass(ctx context.Context) {
 	rules := delegatedRules{engine: s.engine}
 	store := sandbox.NewCoordStore(s.engine.backends.Fleet)
-	sweepDelegated(ctx, store, rules, rules.Limits().Deadline,
-		sshServers{engine: s.engine}, delegatedDesk{engine: s.engine}.RawArguments, s.seen, s.now())
+	// AN UNREAD RECORD ESCALATES NOTHING: its rules read as none, so every
+	// request waiting on its delegates would go to people on a node that has
+	// only not heard whether approvals are withheld yet.
+	if err := s.engine.Withheld(coord.FeatureApprovals); errors.Is(err, coord.ErrUnavailable) {
+		log.WarnContext(ctx, "delegated_sweep_deferred", "error", err.Error())
+	} else {
+		sweepDelegated(ctx, store, rules, rules.Limits().Deadline,
+			sshServers{engine: s.engine}, delegatedDesk{engine: s.engine}.RawArguments, s.seen, s.now())
+	}
 	sweepLapsed(ctx, store, delegatedDesk{engine: s.engine}.answerAsEngine, s.now())
 }
 

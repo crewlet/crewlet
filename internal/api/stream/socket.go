@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/presence"
@@ -117,6 +118,11 @@ const (
 	CodeUnreadableFleetRevision = "unreadable_fleet_revision"
 	CodeUnsealedFleetRevision   = "unsealed_fleet_revision"
 	CodeUnknownSealRevision     = "unknown_seal_revision"
+
+	// CodeFeatureWithheld is a question about a feature whatever runs the
+	// engine withholds from the company (ADR-0209): the REST routes' `409
+	// feature_withheld`, its feature and plan page on the frame ([Withheld]).
+	CodeFeatureWithheld = "feature_withheld"
 )
 
 // The failures a query surface reports precisely; everything else is a
@@ -1106,11 +1112,16 @@ func runQuery(ctx context.Context, client *Client, query Query, req request) {
 	}
 	var refused *RefusedError
 	var revision *RevisionError
+	var withheld *coord.FeatureWithheldError
 	switch {
 	case err == nil:
 		client.Reply(Envelope{Kind: KindResult, ID: req.ID, What: req.What, Data: data})
 	case errors.Is(err, ErrUnknownQuery):
 		client.Reply(queryError(req, CodeUnknownQuery))
+	case errors.As(err, &withheld):
+		env := queryError(req, CodeFeatureWithheld)
+		env.Withheld = &Withheld{Feature: string(withheld.Feature), PlanPage: withheld.PlanPage}
+		client.Reply(env)
 	case errors.As(err, &refused):
 		// THE MAPPING'S CODE AND FIELDS, carried whole from [RefusedFor]. A
 		// bare [ErrUnauthorized] names no decision, so it is answered by the

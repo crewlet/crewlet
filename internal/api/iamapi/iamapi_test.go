@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -2699,5 +2700,36 @@ func TestABodyThatDoesNotDecodeIsToldInWords(t *testing.T) {
 			t.Errorf("%s answered %d %v, want 400 invalid_body saying %q", tc.body,
 				got.status, got.body, tc.says)
 		}
+	}
+}
+
+// THE IDENTITY TRAIL IS THE AUDIT LOG'S, refused while it is withheld with the
+// feature and the plan page carrying it as `want`, nothing read; a node that
+// has not read the record is unavailable, never an answer.
+//
+// Mutation: drop the trail's withheld check, and the administrator reads it.
+func TestTheIdentityTrailIsRefusedWhileTheAuditLogIsWithheld(t *testing.T) {
+	t.Parallel()
+	held := coord.Withholding{Features: []coord.Feature{coord.FeatureAuditLog},
+		PlanPage: "https://console.example.com/plan"}
+	r := newRig(t, func(o *iamapi.Options) { o.Withheld = held.Refuse })
+	r.directory.history = []iamdomain.HistoryRow{{ID: "e1", Class: iamdomain.ClassChange,
+		Op: iamdomain.OpRemove, PersonID: bob.String(), Actor: "alice.admin",
+		ActorKind: iam.KindPerson, Version: 1}}
+	got := r.as(administrator(), http.MethodGet, "/iam/audit", nil)
+	if got.status != http.StatusConflict || got.body["error"] != "feature_withheld" ||
+		got.body["feature"] != "audit_log" ||
+		got.body["plan_page"] != "https://console.example.com/plan?want=audit_log" {
+		t.Errorf("the trail while the audit log is withheld = %d %v, want 409 feature_withheld "+
+			"with its plan link", got.status, got.body)
+	}
+	if _, read := got.body["events"]; read {
+		t.Error("the refused trail served its entries")
+	}
+	unread := newRig(t, func(o *iamapi.Options) {
+		o.Withheld = func(coord.Feature) error { return coord.ErrUnavailable }
+	})
+	if got := unread.as(administrator(), http.MethodGet, "/iam/audit", nil); got.status != http.StatusServiceUnavailable {
+		t.Errorf("the trail before the record is read = %d %v, want 503", got.status, got.body)
 	}
 }
