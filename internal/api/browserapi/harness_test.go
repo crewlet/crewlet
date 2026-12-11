@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -79,7 +80,7 @@ type signedIn struct {
 func signIn(t *testing.T) *signedIn {
 	t.Helper()
 	at := time.Now().UTC()
-	signer, err := session.New(session.Options{Material: keyring(), Now: time.Now})
+	signer, err := session.New(session.Options{Material: keyring(), Clock: fleettime.New(time.Now, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func signIn(t *testing.T) *signedIn {
 			t.Fatal(err)
 		}
 		cookie, err := signer.Mint(session.Mint{Lineage: lineage, Person: p.ID.String(), Epoch: 3, Generation: 1,
-			StartPosition: 1, SignedInAt: at, AbsoluteExpiresAt: at.Add(8 * time.Hour)})
+			StartPosition: 1, SignedInAt: fleettime.StoredStarted(at), AbsoluteExpiresAt: fleettime.StoredDeadline(at.Add(8 * time.Hour))})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,7 +110,7 @@ func keyring() runtoken.Material {
 // guard resolves each person's cookie through s.
 func (s *signedIn) guard(t *testing.T, b *config.Bootstrap) *auth.Guard {
 	t.Helper()
-	signer, err := session.New(session.Options{Material: keyring(), Now: time.Now})
+	signer, err := session.New(session.Options{Material: keyring(), Clock: fleettime.New(time.Now, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}

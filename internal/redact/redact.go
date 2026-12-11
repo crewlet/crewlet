@@ -3066,14 +3066,19 @@ func valueBack[T textual](text T, at, i int) int {
 	return i
 }
 
-// escapedBreakAt is how long the escaped line break beginning at i is — `\n`,
-// or `\r` and `\n` — or 0.
+// escapedBreaks are the spellings of an escaped line break: what a password's
+// value is read on across ([valueStop]), and what a value is written apart at,
+// a marker for each piece between them ([writeValue]), which [GrowthBound]
+// counts.
+var escapedBreaks = [...]string{`\n`, `\r\n`}
+
+// escapedBreakAt is how long the escaped line break beginning at i is
+// ([escapedBreaks]), or 0.
 func escapedBreakAt[T textual](text T, i int) int {
-	switch {
-	case tHasPrefix(text[i:], `\n`):
-		return 2
-	case tHasPrefix(text[i:], `\r\n`):
-		return 4
+	for _, b := range escapedBreaks {
+		if tHasPrefix(text[i:], b) {
+			return len(b)
+		}
 	}
 	return 0
 }

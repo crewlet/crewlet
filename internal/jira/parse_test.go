@@ -35,7 +35,7 @@ func registry(t *testing.T) *notify.Registry {
 			{Name: "QA", DeclaredHandle: "qa"},
 			{Name: "Founder", DeclaredHandle: "founder", Kind: org.KindHuman,
 				Email:   founderMail,
-				Contact: &org.HumanContact{MattermostUserID: "founder"}},
+				Contact: &org.HumanContact{SlackUserID: "U0FOUNDER"}},
 		},
 	}
 	o.Normalize()

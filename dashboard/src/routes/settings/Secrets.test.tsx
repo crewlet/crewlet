@@ -784,7 +784,7 @@ describe("the credentials table", () => {
   });
 
   // LAID OUT, as the browser measured each column at its content in the
-  // harness: the longest name (MATTERMOST_ADMIN_TOKEN) with its padding, every
+  // harness: the longest name (a 22-character token's) with its padding, every
   // other column at its head or its value. A peek at 1440 leaves the table
   // 486px, a 1280 window 746px.
   describe("laid out", () => {

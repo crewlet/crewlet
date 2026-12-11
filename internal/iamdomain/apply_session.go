@@ -57,7 +57,7 @@ func (a *Applier) writeSessionOpen(ctx context.Context, tx *sql.Tx,
 			document = excluded.document
 		WHERE excluded.version > iam_sessions.version`,
 		at.record.Subject.ID, session.Person, int64(session.Epoch), at.packed,
-		millis(session.AbsoluteExpiresAt), session.IssuerSession, at.bucket(), at.unix(), at.packed,
+		millis(session.AbsoluteExpiresAt.Shown()), session.IssuerSession, at.bucket(), at.unix(), at.packed,
 		document)
 	if err != nil {
 		return 0, fmt.Errorf("iamdomain: open session %s: %w",

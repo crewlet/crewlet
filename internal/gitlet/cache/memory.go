@@ -27,7 +27,8 @@ import (
 // chargeOver is what a git process the cache starts or admits is charged at:
 // perObject bytes an object of the stepObjects it covers, and room for one
 // transfer of roomObjects (gitproc.TransferBytesPerObject). The transfer lane's
-// reserve is sized for repositories of about 100 000 objects, while a clone of
+// reserve is sized for repositories of about 100 000 objects (FloorObjects,
+// whose compaction every node keeps room for), while a clone of
 // the largest, walked without a bitmap, holds a third of what its bitmap does;
 // so every step keeps room for a clone of the whole repository (roomObjects is
 // the repository's), even the node's tip and a publication's steps, whose own
@@ -55,25 +56,50 @@ func perBackedCore(cores int, memory, share int64) int64 {
 }
 
 // memoryReserve is what a node of memory bytes keeps from its background work:
-// engine, what the engine keeps beside Gitlet (gitproc.Pool.Reserved:
-// internal/nodebudget's lines), first; gitproc.TransferMemory
-// for each of transfers; and ServingMemoryPerCore for each core what engine
-// leaves backs.
+// engine, what the engine keeps beside Gitlet (gitproc.Pool.Reserved and
+// Options.KeptPastLanes: internal/nodebudget's lines), first; gitproc.TransferMemory for each of
+// transfers; and the serving share, ServingMemoryPerCore for each core what
+// engine leaves backs, but only of what leaves MaintenanceFloor to the
+// background. The share gives way down to nothing, its only floor: it holds
+// no figure of its own (ServingMemoryPerCore), and a budget short of the floor
+// refuses the compaction of a repository the transfers serve.
 func memoryReserve(transfers, cores int, memory, engine int64) int64 {
-	return engine + int64(transfers)*gitproc.TransferMemory +
-		perBackedCore(cores, max(0, memory-engine), ServingMemoryPerCore)
+	fixed := engine + int64(transfers)*gitproc.TransferMemory
+	return heldReserve(fixed, perBackedCore(cores, max(0, memory-engine), ServingMemoryPerCore), memory)
 }
 
-// memoryNeeded is the least memory at and past which a node keeping
-// engine(memory) beside Gitlet, with transfers transfers on cores read slots,
-// holds memoryReserve within it: what code_cache_memory_short tells it to have.
-// The serving share is of what engine leaves, and keeps ServingMemoryPerCore of
-// each CoreMemory of it, so the node holds from the least room left past engine
-// at which it does beside nothing (neededBeside); engine grows more slowly than
-// the memory (the store's page cache is a share of it), so that room only grows
-// with the memory, and the memory that leaves it is found by halving.
-func memoryNeeded(transfers, cores int, engine func(memory int64) int64) int64 {
-	room := neededBeside(transfers, cores)
+// heldReserve is fixed and as much of serving as memory leaves past
+// MaintenanceFloor: memoryReserve once its share is sized, and the reserve a
+// memory read again holds the floor by (Cache.reserveAt).
+func heldReserve(fixed, serving, memory int64) int64 {
+	return fixed + min(serving, max(0, memory-fixed-MaintenanceFloor()))
+}
+
+// FloorShortfall is how far a node of memory bytes, keeping kept beside Gitlet
+// (gitproc.Pool.Reserved) and transfers transfers, is short of keeping
+// MaintenanceFloor for its background with its serving share given way
+// whole; zero or less where it holds it. internal/engine refuses such a node.
+func FloorShortfall(memory, kept int64, transfers int) int64 {
+	return kept + int64(transfers)*gitproc.TransferMemory + MaintenanceFloor() - memory
+}
+
+// TransfersHeld is the most transfers a node of memory bytes keeping kept
+// beside Gitlet holds with MaintenanceFloor left to its background: the
+// largest gitlet.max_transfers internal/engine admits there.
+func TransfersHeld(memory, kept int64) int64 {
+	return max(0, memory-kept-MaintenanceFloor()) / gitproc.TransferMemory
+}
+
+// MemoryNeeded is the least memory at and past which a node keeping
+// engine(memory) beside Gitlet (gitproc.Pool.ReservedAt), with transfers
+// transfers, keeps MaintenanceFloor for its background: what internal/engine
+// tells a node it refuses to have. The serving share gives way for the floor
+// (memoryReserve), so the room it needs past engine is its transfers and the
+// floor; engine grows more slowly than the memory (the store's page cache is a
+// share of it), so that room only grows with the memory, and the memory that
+// leaves it is found by halving.
+func MemoryNeeded(transfers int, engine func(memory int64) int64) int64 {
+	room := int64(transfers)*gitproc.TransferMemory + MaintenanceFloor()
 	lo, hi := int64(0), max(room, 1)
 	for hi-engine(hi) < room {
 		lo, hi = hi, 2*hi
@@ -88,74 +114,71 @@ func memoryNeeded(transfers, cores int, engine func(memory int64) int64) int64 {
 	return hi
 }
 
-// neededBeside is memoryNeeded beside nothing: a step of perBackedCore's at a
-// time, or the share's cap where that comes first. At the default lanes only a
-// node of one transfer is short, and it needs no second at this memory, so the
-// next boot keeps the same.
-func neededBeside(transfers, cores int) int64 {
-	fixed := int64(transfers) * gitproc.TransferMemory
-	step, share := gitproc.CoreMemory>>20, ServingMemoryPerCore>>20
-	steps := max(1, (fixed+step-share-1)/(step-share))
-	return min(fixed+int64(cores)*ServingMemoryPerCore, fixed+(steps-1)*share)
-}
-
 // maintenanceBudget is what a node of mem gives its background work after
-// reserve, never below zero. Zero (a gitlet.max_transfers whose TransferMemory
-// takes the memory, or memory lowered in place below what the lanes were sized
-// by) refuses every step and raises the alarm rather than refusing to boot:
-// what the node serves it still serves.
+// reserve, never below zero. Short of MaintenanceFloor only where the memory
+// was lowered in place below what the lanes were sized by: a node that boots
+// short is refused (internal/engine), and one lowered serves on, refusing the
+// steps past its budget, and says so (code_cache_memory_short).
 func maintenanceBudget(mem, reserve int64) int64 {
 	return max(0, mem-reserve)
 }
 
 // initMemory is Open's: the memory the pool's lanes were sized by, the reserve
-// fixed from them and the engine's pools, MaintenanceMemoryPerCore for each
-// core what those pools leave backs, the budget left, and where each pass
-// re-reads the memory.
-func (c *Cache) initMemory(pool *gitproc.Pool) {
-	m, engine := pool.Memory(), pool.Reserved()
-	cores := pool.Slots(gitproc.ClassRead)
-	c.memReserve = memoryReserve(pool.Slots(gitproc.ClassTransfer), cores, m.Bytes, engine)
+// fixed from them and what the engine keeps (the pool's Reserved and past,
+// Options.KeptPastLanes), MaintenanceMemoryPerCore for each core what those
+// leave backs, the budget left, and where each pass re-reads the memory.
+func (c *Cache) initMemory(pool *gitproc.Pool, past int64) {
+	m, engine := pool.Memory(), pool.Reserved()+past
+	cores, transfers := pool.Slots(gitproc.ClassRead), pool.Slots(gitproc.ClassTransfer)
+	c.memKept, c.memTransfers = engine, transfers
+	c.memFixed = engine + int64(transfers)*gitproc.TransferMemory
+	c.memServing = perBackedCore(cores, max(0, m.Bytes-engine), ServingMemoryPerCore)
 	c.maintMemory = perBackedCore(cores, max(0, m.Bytes-engine), MaintenanceMemoryPerCore)
 	c.memSource = pool.ReadMemory
 	c.memory = m
-	c.maint.setBudget(maintenanceBudget(m.Bytes, c.memReserve))
+	c.maint.setBudget(maintenanceBudget(m.Bytes, c.reserveAt(m.Bytes)))
 }
 
-// warnShort is Open's: a node whose memory is short of what it keeps
-// (memoryReserve: the engine's lines, its transfers and its serving share)
-// says so once, at boot, with the shortfall, the memory that holds it
-// (memoryNeeded) and what follows. It is not refused: a small or development
-// node runs seats beside Gitlet on 2 GiB, and serves while it is not at every
-// worst case at once (docs/concepts/gitlet.md, "The budget"). Where the memory
-// less its transfers is short of the engine's lines, the Go limit (nine tenths
-// of that, nodebudget.Limit) is below what the runtime's lines keep.
-func (c *Cache) warnShort(pool *gitproc.Pool) {
-	if short := c.memReserve - c.memory.Bytes; short > 0 {
-		transfers := pool.Slots(gitproc.ClassTransfer)
-		remedy := shortRemedy
-		if c.memory.Bytes-int64(transfers)*gitproc.TransferMemory < pool.Reserved() {
-			remedy = shortPoolsRemedy
-		}
-		c.log.Warn("code_cache_memory_short", "memory", c.memory.Bytes, "memory_from", c.memory.From,
-			"kept", pool.Reserved(), "transfer_slots", transfers, "memory_reserved", c.memReserve,
-			"shortfall", short,
-			"memory_needed", memoryNeeded(transfers, pool.Slots(gitproc.ClassRead), pool.ReservedAt),
-			"remedy", remedy)
+// reserveAt is what the node keeps from its background work at memory bytes:
+// its lines and transfers, and the serving share sized at Open, given way for
+// MaintenanceFloor as memoryReserve gives it, so a memory lowered in place
+// takes the share before the floor.
+func (c *Cache) reserveAt(memory int64) int64 { return heldReserve(c.memFixed, c.memServing, memory) }
+
+// sayShort is rereadMemory's, under memMu: a memory lowered in place below
+// what keeps MaintenanceFloor beside the node's lines and transfers says so
+// once, as it goes short, with the shortfall, the memory that holds it in
+// place (its lines, transfers and the floor) and what follows; back at the floor, it may say so again. A
+// node never boots short (internal/engine refuses it), so this is the one way
+// a node comes to be. Where the memory less its transfers is short of the
+// engine's lines, the Go limit set at boot is past what the node now has.
+func (c *Cache) sayShort(budget int64) {
+	short := MaintenanceFloor() - budget
+	if short <= 0 || c.memShort {
+		c.memShort = short > 0
+		return
 	}
+	c.memShort = true
+	remedy := shortRemedy
+	if c.memory.Bytes-int64(c.memTransfers)*gitproc.TransferMemory < c.memKept {
+		remedy = shortPoolsRemedy
+	}
+	c.log.Warn("code_cache_memory_short", "memory", c.memory.Bytes, "memory_from", c.memory.From,
+		"kept", c.memKept, "transfer_slots", c.memTransfers, "memory_reserved", c.reserveAt(c.memory.Bytes),
+		"maintenance_budget", budget, "shortfall", short, "memory_needed", c.memFixed+MaintenanceFloor(), "remedy", remedy)
 }
 
 // What code_cache_memory_short says follows, and the fix: the engine's pools
-// past what the node leaves the runtime, or its git lanes past the rest.
+// past what the lowered memory leaves the runtime, or its git lanes past the
+// rest.
 const (
-	shortPoolsRemedy = "under concurrent load at its bounds the engine's pools exceed this node, and the " +
-		"Go memory limit sits below them: expect GC pressure, then the out-of-memory killer. Give it " +
-		"memory_needed or more, 4 GiB or more in all where it runs seats beside Gitlet at the default " +
-		"node.max_concurrent, or run Gitlet on a node of its own"
-	shortRemedy = "under concurrent load at its bounds its git transfers and serving share beside the " +
-		"engine's pools exceed this node: expect the out-of-memory killer. Give it memory_needed or more; " +
-		"or, where gitlet.max_transfers is set, fewer transfers; or, on a node running seats, a lower " +
-		"node.max_concurrent"
+	shortPoolsRemedy = "this node's memory was lowered below what it booted with, and its engine's pools " +
+		"now exceed it: expect GC pressure, then the out-of-memory killer. Give it memory_needed or more " +
+		"again, or restart it, which sizes its lanes and the Go memory limit by the memory it now has"
+	shortRemedy = "this node's memory was lowered below what it booted with, so its git transfers beside " +
+		"the engine's pools leave its background work less than one compaction of a repository its " +
+		"transfers are sized for: expect compactions refused and, in time, pushes refused compaction_behind. " +
+		"Give it memory_needed or more again, or restart it, which sizes its transfers by the memory it now has"
 )
 
 // rereadMemory is each maintainer pass's first step: a container's limit can
@@ -184,10 +207,11 @@ func (c *Cache) rereadMemory() {
 	}
 	was := c.memory
 	c.memory = m
-	budget := maintenanceBudget(m.Bytes, c.memReserve)
+	budget := maintenanceBudget(m.Bytes, c.reserveAt(m.Bytes))
 	c.maint.setBudget(budget)
 	c.log.Info("code_cache_memory_changed", "memory", m.Bytes, "memory_from", m.From, "was", was.Bytes,
-		"was_from", was.From, "reserved", c.memReserve, "maintenance_budget", budget)
+		"was_from", was.From, "reserved", c.reserveAt(m.Bytes), "maintenance_budget", budget)
+	c.sayShort(budget)
 }
 
 // BackgroundBudget is what this node gives its background work now, as of the
@@ -334,7 +358,7 @@ func (c *Cache) noteRefusals(w refusalWalk) {
 func (c *Cache) logRefusal(r refusal) {
 	m := c.nodeMemory()
 	c.log.Warn("code_cache_maintenance_refused", "repo", r.repo, "step", r.name, "estimate", r.charge,
-		"budget", c.maint.budgetNow(), "memory", m.Bytes, "memory_from", m.From, "reserved", c.memReserve)
+		"budget", c.maint.budgetNow(), "memory", m.Bytes, "memory_from", m.From, "reserved", c.reserveAt(m.Bytes))
 	if c.metrics != nil {
 		c.metrics.Add(metrics.CodeCacheMaintenanceRefusals, 1,
 			metrics.Attrs{"reason": refusedForMemory, "step": r.name})

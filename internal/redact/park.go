@@ -97,12 +97,23 @@ func (b *StageBuffers) give(set *StageSet) {
 // A set's buffers are the stages' own while a stream writes through it, so
 // n sets in use hold n times this beside what their streams keep.
 var StageSetBytes = sync.OnceValue(func() int {
-	p := newPipeline(&endSink{}, true, holdBytes())
 	n := pages(pieceBytes)
-	for _, f := range p.feeds() {
-		n += pages(f.bound)
+	for _, most := range stageSlots() {
+		n += pages(most)
 	}
 	return n
+})
+
+// stageSlots is the most each of a set's buffers for a stage's input may hold,
+// in [pipeline.feeds]' order: the stage's bound in the pipeline every stream
+// builds, at [holdBytes]. [StageSetBytes] counts each at it, so a set keeps
+// no buffer past it, which a stream holding more would make ([feed.park]).
+var stageSlots = sync.OnceValue(func() []int {
+	var most []int
+	for _, f := range newPipeline(&endSink{}, true, holdBytes()).feeds() {
+		most = append(most, f.bound)
+	}
+	return most
 })
 
 // pages is n bytes in the runtime's whole 8 KiB pages, as it allocates a
@@ -122,6 +133,7 @@ func (s *Stream) Resume(set *StageSet) {
 	}
 	s.set = set
 	if s.p != nil {
+		defer func() { s.contained(recover()) }()
 		s.p.lend(set)
 	}
 }
@@ -158,23 +170,30 @@ func (p *pipeline) lend(set *StageSet) {
 }
 
 // park has every stage keep only what it holds, set, if not nil, keeping
-// each buffer a stage read from, the larger where a stage outgrew it.
+// each buffer a stage read from, the larger where a stage outgrew it, but
+// none past what [StageSetBytes] counts it at.
 func (p *pipeline) park(set *StageSet) {
+	slots := stageSlots()
 	for i, f := range p.feeds() {
 		var slot *[]byte
+		most := 0
 		if set != nil {
 			slot = &set.bufs[i]
 		}
-		f.park(slot)
+		if i < len(slots) {
+			most = slots[i]
+		}
+		f.park(slot, most)
 	}
-	if set != nil && cap(p.carry) > cap(set.carry) {
+	if set != nil && cap(p.carry) > cap(set.carry) && cap(p.carry) <= pieceBytes {
 		set.carry = p.carry[:0]
 	}
 	p.carry = clipped(p.carry)
 }
 
 // lend has the feed read from *slot, allocated where it is smaller than the
-// buffer the feed would grow into for what it holds ([feed.reserve]).
+// buffer the feed would grow into for what it holds, never past [feedMost]
+// ([feed.reserve]).
 func (f *feed) lend(slot *[]byte) {
 	held := f.end - f.base + f.staged
 	want := f.bound
@@ -182,6 +201,9 @@ func (f *feed) lend(slot *[]byte) {
 		want = f.grow
 	}
 	if cap(*slot) < want {
+		if want > feedMost {
+			panic(&pastBound{n: want - held, held: held, bound: feedMost})
+		}
 		*slot = make([]byte, want)
 	}
 	buf := (*slot)[:cap(*slot)]
@@ -190,10 +212,17 @@ func (f *feed) lend(slot *[]byte) {
 }
 
 // park has the feed keep only what it holds, *slot, where slot is not nil,
-// keeping the buffer it read from where it is the larger.
-func (f *feed) park(slot *[]byte) {
-	if slot != nil && cap(f.buf) > cap(*slot) {
-		*slot = f.buf[:cap(f.buf)]
+// keeping the buffer it read from where it is the larger, and dropping
+// whichever it keeps where that is past most bytes, so a set never holds more
+// than it is counted at ([stageSlots]).
+func (f *feed) park(slot *[]byte, most int) {
+	if slot != nil {
+		if cap(f.buf) > cap(*slot) {
+			*slot = f.buf[:cap(f.buf)]
+		}
+		if cap(*slot) > most {
+			*slot = nil
+		}
 	}
 	f.buf, f.off = clipped(f.buf[f.off:f.off+f.end-f.base+f.staged]), 0
 }

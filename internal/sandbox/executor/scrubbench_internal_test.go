@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -28,16 +29,16 @@ import (
 // shapes a harness writes that set SessionScrubWait: a tool result's string of
 // `pwd=x `, one of `pwd=` lines torn by a take mid-write, a tool result's file
 // of `pwd=x` lines, and a string of `password: x `. Each reports s/scrub, the
-// plaintext and archive in MiB, and held-MiB, the heap in use after a
-// collection at every sixty-fourth read less the heap before ([heapSampler]);
-// the package doc's "The scrub's bounds, and what it holds" has the figures.
+// plaintext and archive in MiB, and held-MiB, the most live heap a scrub held
+// above the heap before it ([benchHeld]); the package doc's "The scrub's
+// bounds, and what it holds" has the figures.
 //
 //	go test -run '^$' -bench '^BenchmarkTheScrubAtThePlaintextBound$' -benchtime 1x -timeout 60m
 func BenchmarkTheScrubAtThePlaintextBound(b *testing.B) {
 	bounds := plainBounds(scrubPlainMax)
 	// Room for the tar's header and its end, and the line's own words.
 	body := int(bounds.plain) - 64<<10
-	s := newScrubber([]string{longValue})
+	s := newScrubber([]string{longValue}).cuttingDefinitions(true)
 	for _, bc := range []struct {
 		name   string
 		member string
@@ -250,23 +251,29 @@ func writeBenchArchive(b *testing.B, file, member string, write func(io.Writer, 
 	return size + 3*512, gzipped
 }
 
-// benchHeld is what one more scrub of file held at most, read as
-// [holdsLiveBytes] reads it.
+// benchHeld is the most live heap one more scrub of file held, above the
+// live heap before it: read as each GC cycle ends ([watchLiveHeap]), at GOGC=1,
+// so a peak is marked within 1% of the heap. Never on the archive's reads,
+// which a well-compressed archive makes a few hundred of across a pass, too
+// few to land on a peak. A concurrent mark counts what is allocated during it
+// as live, so the reading errs high, never low.
 func benchHeld(b *testing.B, file string, scrub func(io.Reader, func() (io.ReadCloser, error)) error) uint64 {
 	b.Helper()
-	archive, err := os.ReadFile(file)
+	defer debug.SetGCPercent(debug.SetGCPercent(1))
+	open := func() (io.ReadCloser, error) { return os.Open(file) }
+	f, err := open()
 	if err != nil {
 		b.Fatal(err)
 	}
-	runtime.GC()
-	var before runtime.MemStats
-	runtime.ReadMemStats(&before)
-	most := before.HeapAlloc
-	reopen := func() (io.ReadCloser, error) { return io.NopCloser(&heapSampler{b: archive, most: &most}), nil }
-	if err = scrub(&heapSampler{b: archive, most: &most}, reopen); err != nil {
+	defer func() { _ = f.Close() }()
+	before := liveNow()
+	held := watchLiveHeap()
+	err = scrub(f, open)
+	most := held.stop()
+	if err != nil {
 		b.Fatal(err)
 	}
-	return most - before.HeapAlloc
+	return max(most, before) - before
 }
 
 // BenchmarkASecondTakeOfAPDFSession takes a session whose main thread holds a

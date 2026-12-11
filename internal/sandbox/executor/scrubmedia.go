@@ -408,11 +408,21 @@ func (p *mediaPlan) inlinePast(spooled int64) error {
 		inline -= f.n
 	}
 	if inline > p.textMax {
-		return fmt.Errorf("executor: the session keeps at least %d bytes of text inline, past the %d its "+
-			"text is kept at: %w", inline, p.textMax, executorkeep.ErrSessionTooLarge)
+		return &textPastError{inline: inline, most: p.textMax}
 	}
 	return nil
 }
+
+// textPastError is a take [mediaPlan.inlinePast] refused: at least inline
+// bytes of text kept inline, past most.
+type textPastError struct{ inline, most int64 }
+
+func (e *textPastError) Error() string {
+	return fmt.Sprintf("executor: the session keeps at least %d bytes of text inline, past the %d its text is "+
+		"kept at: %v", e.inline, e.most, executorkeep.ErrSessionTooLarge)
+}
+
+func (e *textPastError) Unwrap() error { return executorkeep.ErrSessionTooLarge }
 
 // paceUnits is how many mebibytes begun n bytes are, the store's pace unit.
 func paceUnits(n int64) int64 { return (n + objstore.MiB - 1) / objstore.MiB }
@@ -438,6 +448,13 @@ type mediaSplit struct {
 // beside the archive whole its scrub writes.
 func (b scrubBounds) splitting(body io.Writer, allowance, pace int64) scrubBounds {
 	b.split = mediaSplit{body: body, allowance: allowance, pace: pace, textMax: executorkeep.SessionMaxBytes}
+	return b
+}
+
+// keepingText is b, splitting, refusing a take that keeps more than most bytes
+// of text inline ([mediaPlan.inlinePast]).
+func (b scrubBounds) keepingText(most int64) scrubBounds {
+	b.split.textMax = most
 	return b
 }
 

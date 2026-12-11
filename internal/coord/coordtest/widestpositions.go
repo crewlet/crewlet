@@ -94,7 +94,7 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	node := coord.NodePositions{NodeID: plain(coord.MaxNodeIDBytes), At: widestAt,
 		EngineVersion: plain(coord.MaxEngineVersionBytes), Domains: map[string]coord.DomainPosition{},
-		SnapshotBytes: math.MinInt64, SnapshotSkip: plain(coord.MaxSnapshotSkipBytes)}
+		SnapshotBytes: math.MinInt64, SnapshotSkip: plain(coord.MaxSnapshotSkipBytes), AckWithin: math.MaxInt64}
 	for i := range coord.MaxLogDomains {
 		node.Domains[numbered(i, coord.MaxDomainNameBytes)] = coord.DomainPosition{
 			Seq: math.MaxUint64, Generation: math.MaxUint32, AppliedThrough: math.MaxUint64,
@@ -211,6 +211,16 @@ func WidestPositionsRecords() []PositionsWidest {
 			past := stamp
 			past.NodeID += "a"
 			return f.PutCaptureStamp(ctx, past)
+		}})
+
+	clock := coord.NodeClock{NodeID: plain(coord.MaxNodeIDBytes), At: widestAt, AckWithin: math.MaxInt64}
+	add(PositionsWidest{Class: coord.ClockClass, Key: coord.ClockKey(clock.NodeID),
+		Bound: coord.SmallValueBytes, Record: clock,
+		Write: func(ctx context.Context, f coord.Fleet) error { return f.PutClock(ctx, clock) },
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := clock
+			past.NodeID += "a"
+			return f.PutClock(ctx, past)
 		}})
 
 	mark := coord.FeedMark{Stream: plain(coord.MaxStreamNameBytes), Group: plain(coord.MaxDomainNameBytes),
@@ -650,8 +660,9 @@ func widestGrant() coord.OAuthGrant {
 func widestSignIn() coord.OAuthSignIn {
 	return coord.OAuthSignIn{ID: uuid.MustParse("01938a6e-7a3e-7cd1-9b2a-0f1e2d3c4b5c"),
 		Name: plain(coord.MaxGrantNameBytes), Status: coord.OAuthSignInCompleting,
-		Detail: escaped(coord.MaxGrantWords), StartedAt: widestAt, ExpiresAt: widestAt.Add(time.Hour),
-		Sealed: plain(coord.MaxOAuthSealedBytes), By: plain(coord.MaxActorBytes), ByKind: iam.ActorOperator,
+		Detail: escaped(coord.MaxGrantWords), StartedAt: fleetAt(widestAt).Started(),
+		ExpiresAt: fleetAt(widestAt).DeadlineIn(time.Hour),
+		Sealed:    plain(coord.MaxOAuthSealedBytes), By: plain(coord.MaxActorBytes), ByKind: iam.ActorOperator,
 		OperatorID: plain(coord.MaxActorBytes)}
 }
 

@@ -44,7 +44,7 @@ func TestCodeHoldsReadsRowsAndEverySeatHolder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
 	}
-	e, err := New(t.Context(), Options{Bootstrap: &boot, Company: company})
+	e, err := New(brokertest.GitletMemoryIn(t.Context()), Options{Bootstrap: &boot, Company: company})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

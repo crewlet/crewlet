@@ -91,10 +91,10 @@ func TestTheSuiteCatchesAClaimThatDoesNotLapseAtItsOwnTTL(t *testing.T) {
 		want    string
 	}{
 		// Every claim held for the claims bucket's age: a webhook replay
-		// swallowed for the chat socket's window.
+		// swallowed for the cooldown's window.
 		{"held for the bucket's age", coord.MaxClaimTTL, "still claimed a second past its own"},
-		// Every claim held for the shortest horizon anybody asks for: the
-		// socket's claim lapses while a reconnecting seat still replays.
+		// Every claim held for the shortest horizon anybody asks for: a
+		// seat's cooldown lapses while it should still hold.
 		{"held for the shortest horizon", time.Minute, "lets the duplicate through"},
 	} {
 		lying := &oneHorizon{wholeFleet: memory.NewFleet(), horizon: c.horizon,

@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -422,7 +423,7 @@ func newConversingLaunch(t *testing.T, ceiling, spent int) conversingLaunch {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	bridge := bridgeFor(t, mcpbridge.Options{
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	})
 	_ = bridge.Handler()

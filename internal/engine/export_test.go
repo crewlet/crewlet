@@ -220,16 +220,6 @@ func WithCacheDisk(opts Options, free, broker int64) Options {
 	return opts
 }
 
-// WithGitMemory is opts with the git pool sizing its lanes, and the code cache
-// budgeting its background work, from a node of memory bytes rather than from
-// the memory of the machine running the case ([gitproc.Options.Memory]), for a
-// case outside the package whose subject is what a node's memory leaves its
-// git cache.
-func WithGitMemory(opts Options, memory int64) Options {
-	opts.gitMemory = memory
-	return opts
-}
-
 // WithCompactorEstate is opts with wrap standing between a Gitlet node's
 // compactor and the router's code seam it lists and proposes through
 // ([gitletcompact.Options.Estate]), for a case outside the package whose subject
@@ -266,18 +256,20 @@ func WithMirrorSeams(opts Options, wrap func(mirror.Options) mirror.Options) Opt
 // [brokertest.GitTransfers], the one figure every node fixture's lane is.
 const TestGitTransfers = brokertest.GitTransfers
 
-// PinGitLanes sets b's gitlet.max_transfers to [TestGitTransfers], for every
-// case booting a node that may build Gitlet beside a broker that derives
-// its own limit. The lane sizes the request spools the cache's room is taken
-// out of (host.SpoolAllowance), and unset it follows the machine's cores: beside
-// a broker claiming three quarters of the free space, a sixteen-core machine's
-// 4 GiB of spools left no room under 16 GiB free, a property of the machine,
-// never of the case. Pinned, the room is a quarter of the free space less
-// 768 MiB (256 MiB request spools, 512 MiB patch spools,
+// PinGitLanes sets b's gitlet.max_transfers to [TestGitTransfers] and its
+// gitlet.max_processes to [brokertest.GitProcesses], for every case booting a
+// node that may build Gitlet beside a broker that derives its own limit.
+// Unset, the lanes follow the machine's cores: the transfer lane sizes the
+// request spools the cache's room is taken out of (host.SpoolAllowance), so a
+// sixteen-core machine's 4 GiB of spools left no room under 16 GiB free beside
+// a broker claiming three quarters of it. Pinned, the room is a quarter of the
+// free space less 768 MiB (256 MiB request spools, 512 MiB patch spools,
 // query.PatchSpoolAllowance), which every volume has. A node whose broker
 // [brokertest.StoreIn] sized declares its cache with [brokertest.GitletCacheIn]
-// instead, which pins this lane and a budget.
-func PinGitLanes(b *config.Bootstrap) { b.Gitlet.MaxTransfers = TestGitTransfers }
+// instead, which pins these lanes and a budget.
+func PinGitLanes(b *config.Bootstrap) {
+	b.Gitlet.MaxTransfers, b.Gitlet.MaxProcesses = TestGitTransfers, brokertest.GitProcesses
+}
 
 // RequireNodeGit holds the git the suite runs to the node floor
 // ([gittest.RequireNode]) where a boot over b for company builds Gitlet —

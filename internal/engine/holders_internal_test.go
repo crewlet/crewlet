@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -77,8 +78,12 @@ func TestTheHoldersAreTheLiveDataNodes(t *testing.T) {
 
 // THE ROUTED DATA NODES ARE THE ROUTER'S OWN PLACEMENT: every live data node the
 // WATCHED view names, sorted (the set a keyed operation's rendezvous order is
-// computed over), never a node without `data`; and an unlisted view is UNKNOWN,
-// never "none", or a caller waiting for whole routing reads a fleet of nobody.
+// computed over), never a node without `data`, each under the owner its
+// presence lease names, the boot a request to it is addressed to; and an
+// unlisted view is UNKNOWN, never "none", or a caller waiting for whole routing
+// reads a fleet of nobody.
+//
+// Mutation: dataHoldersOf names a holder with no owner, red.
 func TestTheRoutedDataNodesAreTheRoutersPlacement(t *testing.T) {
 	t.Parallel()
 	backend := coordmem.New()
@@ -107,18 +112,20 @@ func TestTheRoutedDataNodesAreTheRoutersPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"data-a", "data-b"}; !slices.Equal(nodes, want) || !slices.Equal(nodes, placed) {
-		t.Errorf("the router asks %v by RoutedDataNodes and %v by its placement, want both %v",
+	want := []estate.Holder{{Node: "data-a", Owner: "data-a:1"}, {Node: "data-b", Owner: "data-b:1"}}
+	if !slices.Equal(nodes, holderIDs(want)) || !slices.Equal(placed, want) {
+		t.Errorf("the router asks %v by RoutedDataNodes and %+v by its placement, want %+v",
 			nodes, placed, want)
 	}
 }
 
 // THE GIT PLACEMENT IS THE LIVE GITLET NODES: every node the router's WATCHED
 // view names with the gitlet role, sorted (the set a repository's git order is
-// computed over, ADR-0089) — a node declaring no roles has every role; a data
-// node listing roles without gitlet, or a seats-only node, is out. It reads the
-// data placement's view, so the two cannot disagree on who is live, and is
-// UNKNOWN before the view has listed, never a fleet of no Gitlet node.
+// computed over, ADR-0089), each under the owner its presence lease names; a
+// node declaring no roles has every role; a data node listing roles without
+// gitlet, or a seats-only node, is out. It reads the data placement's view, so
+// the two cannot disagree on who is live, and is UNKNOWN before the view has
+// listed, never a fleet of no Gitlet node.
 //
 // Mutation: read the data role for the gitlet one — the data node listing no
 // gitlet role is named a Gitlet node, red.
@@ -147,8 +154,8 @@ func TestTheGitPlacementIsTheLiveGitletNodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the git placement: %v", err)
 	}
-	if want := []string{"every-a", "git-b"}; !slices.Equal(nodes, want) {
-		t.Errorf("the git placement names %v, want every live node with the gitlet role %v", nodes, want)
+	if want := []estate.Holder{{Node: "every-a", Owner: "every-a:1"}, {Node: "git-b", Owner: "git-b:1"}}; !slices.Equal(nodes, want) {
+		t.Errorf("the git placement names %+v, want every live node with the gitlet role %+v", nodes, want)
 	}
 }
 
@@ -200,7 +207,7 @@ func TestTheGitListingIsWhatEachGitletNodesPresenceSays(t *testing.T) {
 		t.Fatalf("the git placement: %v", err)
 	}
 	want := []string{"every-a", "git-cold", "git-large", "git-quiet"}
-	if !slices.Equal(listing.Nodes, want) || !slices.Equal(holders, want) {
+	if !slices.Equal(listing.Nodes, want) || !slices.Equal(holderIDs(holders), want) {
 		t.Errorf("the git listing names %v and the git placement %v, want both every live Gitlet node %v",
 			listing.Nodes, holders, want)
 	}

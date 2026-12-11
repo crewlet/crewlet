@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A PRINCIPAL'S CHECK WRITES — a rerun a seat or a person asks for
@@ -91,11 +93,15 @@ type CheckReported struct {
 
 // record is the record r, reported by reporter, decides at instant at, required
 // where the target's gate requires its check: the attempt's claim while it
-// runs, its ending once it ended.
+// runs, its ending once it ended. A CI's claim starts at the decide's own
+// instant, which no sweep ages (a CI's attempt has no runner to lose).
+//
+//fleettime:decode
 func (r CheckReported) record(reporter Principal, at time.Time, required bool) (OpKind, any) {
 	if r.State == CheckStateRunning {
-		return OpCheckStarted, CheckStarted{CheckKey: r.CheckKey, Placement: PlacementExternal, StartedAt: at,
-			Required: required}
+		return OpCheckStarted, CheckStarted{CheckKey: r.CheckKey, Placement: PlacementExternal,
+			StartedAt: fleettime.StoredStarted(at),
+			Required:  required}
 	}
 	return OpCheckFinished, CheckFinished{CheckKey: r.CheckKey, State: r.State, Reason: CheckReasonReported,
 		DurationMs: r.DurationMs, Summary: r.Summary, Tail: r.Tail, Failures: r.Failures,

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -28,7 +27,6 @@ type Integrations struct {
 	Jira            *Jira            `yaml:"jira,omitempty" json:"jira,omitempty" desc:"Jira instance or Cloud site, org read account and webhook secret. Absent = disabled."`
 	Confluence      *Confluence      `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."`
 	Slack           *Slack           `yaml:"slack,omitempty" json:"slack,omitempty" desc:"Slack working-indicator settings. Each seat carries its own app under role.integrations.slack. Absent = disabled."`
-	Mattermost      *Mattermost      `yaml:"mattermost,omitempty" json:"mattermost,omitempty" desc:"Mattermost instance and team. Absent = disabled."`
 	GitHub          *GitHub          `yaml:"github,omitempty" json:"github,omitempty" desc:"GitHub.com or Enterprise Server, webhook secret and provisioning. Absent = disabled."`
 	GitLab          *GitLab          `yaml:"gitlab,omitempty" json:"gitlab,omitempty" desc:"GitLab instance, webhook signing and provisioning. Absent = disabled."`
 	Datadog         *Datadog         `yaml:"datadog,omitempty" json:"datadog,omitempty" desc:"Datadog monitor alerts delivered as inbound events. Absent = disabled."`
@@ -193,9 +191,6 @@ func (i *Integrations) validate(path Path) error {
 	}
 	if i.Confluence != nil {
 		p.wrap(i.Confluence.validate(at(path, "confluence"), i.DiscoversAtlassianSite(), i.Atlassian.Declared()))
-	}
-	if i.Mattermost != nil {
-		p.wrap(i.Mattermost.validate(at(path, "mattermost")))
 	}
 	if i.GitHub != nil {
 		p.wrap(i.GitHub.validate(at(path, "github")))
@@ -563,9 +558,8 @@ var WorkingStatuses = []WorkingStatus{StatusAlways, StatusAddressed}
 
 // validate refuses a status outside the set, at the path it was written.
 //
-// ONE RULE for both chat blocks. Mattermost's had it inline and Slack's had
-// no validator at all, so `typing_status: alwyas` validated clean and then
-// degraded silently to the default: the indicator appears on some turns and
+// Without it `typing_status: alwyas` validates clean and then degrades
+// silently to the default: the indicator appears on some turns and
 // not others, and the operator concludes the feature is flaky rather than
 // that they typed it wrong. Empty is valid — it is how a block takes the
 // default.
@@ -650,116 +644,6 @@ type StatusPhrases struct {
 func (s StatusPhrases) IsZero() bool {
 	return len(s.Onboarding) == 0 && len(s.Execute) == 0 &&
 		len(s.Review) == 0 && len(s.Default) == 0
-}
-
-// Mattermost is the org-level block for the self-hosted chat backend.
-//
-// One structural difference shapes the whole integration: MATTERMOST HAS NO
-// USABLE INBOUND WEBHOOK. Its outgoing webhooks fire only in public
-// channels and carry no thread root, no channel type and no mention list,
-// so DMs, private channels and thread attribution are all unreachable
-// through them. The engine holds one websocket per Mattermost-enabled seat
-// instead — which is also why there is no webhook secret here, and why a
-// seat needs only ONE credential: the bot's token drives the websocket, the
-// REST calls and the MCP tool server alike.
-type Mattermost struct {
-	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Turn the integration on."`
-
-	// URL is the instance base URL. Required when enabled: the websocket
-	// endpoint, the REST calls and provisioning all derive from it.
-	//
-	// It is the address the ENGINE reaches the server at, which need not be
-	// the Site URL people browse: any route to the same server works (an
-	// in-cluster Service, a private name), because the engine's sockets
-	// carry no Origin and nothing a person opens is built from this value.
-	// What it must be is an address the server answers its API at without a
-	// redirect — under the Site URL's path, which the server routes on
-	// whatever host a request arrives at — because the engine follows none
-	// (internal/mattermost/client.go says why).
-	URL string `yaml:"url,omitempty" json:"url,omitempty" desc:"Instance base URL, e.g. https://chat.example.com."`
-
-	// Team is the team slug agents belong to. Required when enabled —
-	// channels are team-scoped, so the provisioner cannot place a bot
-	// without it.
-	Team string `yaml:"team,omitempty" json:"team,omitempty" desc:"Team slug the agent bots belong to."`
-
-	// TypingStatus defaults to always, the same as Slack — but this is the
-	// backend where that default costs most, so an operator has a real
-	// reason to choose `addressed`.
-	//
-	// Mattermost's indicator has a fixed vocabulary ("is typing…"), so it
-	// conveys only BUSY where Slack's carries the phase, and it must be
-	// re-asserted every few seconds against Slack's 45 — a multi-minute
-	// turn costs one to two orders of magnitude more requests for strictly
-	// less information. There is deliberately no status_phrases analogue:
-	// no text this backend accepts would ever be rendered.
-	TypingStatus WorkingStatus `yaml:"typing_status,omitempty" json:"typing_status,omitempty" js:"enum=always|addressed" desc:"When to show the typing indicator (default always); it costs a request every few seconds per thinking seat."`
-
-	// Provisioning is read by the engine's own reconcile loop AND by the
-	// provisioning CLI, which is a reversal this field's doc outlived: it
-	// said the engine "never looks at it", and it was true until the loop
-	// started provisioning. A reader who believed it would put a value here
-	// expecting nothing to act on it.
-	Provisioning *MattermostProvisioning `yaml:"provisioning,omitempty" json:"provisioning,omitempty" desc:"Inputs the reconcile loop and the provisioning CLI both read."`
-}
-
-// Status is the indicator mode, applying the always default.
-func (m *Mattermost) Status() WorkingStatus {
-	if m.TypingStatus == "" {
-		return StatusAlways
-	}
-	return m.TypingStatus
-}
-
-// APIBase is the REST base derived from URL.
-func (m *Mattermost) APIBase() string { return strings.TrimRight(m.URL, "/") + "/api/v4" }
-
-// MattermostProvisioning is the provisioning CLI's inputs.
-type MattermostProvisioning struct {
-	// UsernamePrefix is prepended to each agent handle to form the bot's
-	// username — set it when the server is shared with humans and a handle
-	// could collide with a person's.
-	UsernamePrefix string `yaml:"username_prefix,omitempty" json:"username_prefix,omitempty" desc:"Prefix on each bot username, e.g. agent-."`
-
-	// AdminToken is the system-administrator credential the provisioning
-	// and the teardown both authenticate with. Held for the same reason
-	// GitLab's is, and with the same consequence: see
-	// [GitLabProvisioning.AdminToken].
-	AdminToken string `secret:"true" yaml:"admin_token,omitempty" json:"admin_token,omitempty" desc:"System-admin token used to create and to disable the bots."`
-
-	// Channels are channel NAMES (the URL slug) every bot joins, on top of
-	// whatever each seat names. A bot only receives messages from channels
-	// it is a member of.
-	Channels []string `yaml:"channels,omitempty" json:"channels,omitempty" desc:"Channels every bot joins."`
-
-	// DisplayNameSuffix marks agents apart from colleagues at a glance.
-	DisplayNameSuffix string `yaml:"display_name_suffix,omitempty" json:"display_name_suffix,omitempty" desc:"Suffix on each bot display name, e.g. \" (AI)\"."`
-}
-
-func (m *Mattermost) validate(path Path) error {
-	var p problems
-	p.wrap(m.TypingStatus.validate(at(path, "typing_status")))
-	if !m.Enabled {
-		return p.err()
-	}
-	if strings.TrimSpace(m.URL) == "" {
-		p.add(at(path, "url"), ErrMissing, "required when mattermost is enabled")
-	} else if !hasHTTPScheme(m.URL) {
-		// A schemeless URL produces no useful error anywhere: the HTTP
-		// client rejects the base at the first request and the websocket
-		// dialer rejects a URI with no ws scheme, both long after
-		// validation passed. An unresolved ${VAR} is let through — the
-		// reference resolves later, and rejecting it here would forbid
-		// configuring the URL from the environment.
-		p.add(at(path, "url"), ErrUnknownValue,
-			"%q must start with http:// or https://: it is the address the "+
-				"engine dials for its websockets and REST calls", m.URL)
-	}
-	if strings.TrimSpace(m.Team) == "" {
-		p.add(at(path, "team"), ErrMissing,
-			"required when mattermost is enabled: channels are team-scoped")
-	}
-	return p.err()
 }
 
 // atlassianDeployment is the deployment a Jira or Confluence block is on as far
@@ -886,8 +770,7 @@ type GitHub struct {
 	Token string `secret:"true" yaml:"token,omitempty" json:"token,omitempty" desc:"Organization token with admin:org_hook, for one organization-wide hook. Empty means each agent's own app carries its own."`
 
 	// Provisioning is read by the engine's own reconcile loop as well as by
-	// the provisioning CLI — see [Mattermost.Provisioning], whose doc made
-	// the same claim about the same reversal.
+	// the provisioning CLI, so a value here is acted on.
 	Provisioning *GitHubProvisioning `yaml:"provisioning,omitempty" json:"provisioning,omitempty" desc:"Inputs the reconcile loop and the provisioning CLI both read."`
 }
 
@@ -1037,7 +920,7 @@ type GitLab struct {
 	WebhookName string `yaml:"webhook_name,omitempty" json:"webhook_name,omitempty" desc:"Name every hook the engine registers on this instance carries; give two deployments watching one instance two names (default crewlet)."`
 
 	// Provisioning is read by the engine's own reconcile loop as well as by
-	// the provisioning CLI — see [Mattermost.Provisioning]. [GitLabMode] is
+	// the provisioning CLI — see [GitHub.Provisioning]. [GitLabMode] is
 	// what that reversal cost while this said otherwise.
 	Provisioning *GitLabProvisioning `yaml:"provisioning,omitempty" json:"provisioning,omitempty" desc:"Inputs the reconcile loop and the provisioning CLI both read."`
 }
@@ -1260,12 +1143,6 @@ func (g *GitLab) validate(path Path) error {
 	}
 	return p.err()
 }
-
-// mattermostUsername is what the Mattermost server itself accepts:
-// lowercase, alphanumeric plus '.', '-' and '_'. Checked at config load so
-// a bad username fails on the line that authored it rather than midway
-// through a provisioning run that has already created half the fleet.
-var mattermostUsername = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 // The two Atlassian deployments, as [Atlassian.Deployment] spells them.
 const (

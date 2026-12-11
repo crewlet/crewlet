@@ -27,8 +27,8 @@ import (
 //
 // A VALUE RATHER THAN AN ENUM, because the kind alone answers the wrong
 // question: any tool that reaches anybody satisfies "somebody is waiting on a
-// tool", so a seat woken by a Mattermost DM discharged it with a work-item
-// write and closed `done` having answered nobody listening. Kind and surface
+// tool", so a seat woken by a Slack DM could discharge it with a work-item
+// write and close `done` having answered nobody listening. Kind and surface
 // travel together or the gate compares one against nothing.
 type Reply struct {
 	// Kind is the shape of the obligation.
@@ -121,7 +121,7 @@ const itemMark = "@"
 
 // String encodes the obligation for the one place it is stored rather than
 // passed: a parked run's row, which outlives the process that
-// parked it. `tool:mattermost`, the bare kind when no surface is named, and
+// parked it. `tool:slack`, the bare kind when no surface is named, and
 // `tool@<item>` for a pickup's.
 func (r Reply) String() string {
 	out := string(r.Kind)
@@ -246,7 +246,7 @@ func KnownDelivered(calls []ledger.Call, s Surface) bool {
 // DeliveredTo reports whether this turn's record shows a call that reached the
 // party who is waiting, ON THE SURFACE THEY ARE WAITING ON.
 //
-// The flat [Delivered] let a Mattermost DM's turn discharge its obligation by
+// The flat [Delivered] lets a Slack DM's turn discharge its obligation by
 // filing a work item. NARROWED ONLY WHERE IT CAN BE; both fallbacks use the
 // flat question, so this is never stricter than the seat can satisfy:
 //

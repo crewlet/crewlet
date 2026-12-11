@@ -103,6 +103,9 @@ func (a *attempt) logUnkept(ctx context.Context, limit int64, err error) string 
 	case errors.Is(err, redact.ErrDecidedEarly):
 		r.withheld(withheldLog, sandbox.WithheldRefused)
 		return "its log was not kept: its text could not be redacted in one pass"
+	case errors.Is(err, redact.ErrStageBound):
+		r.withheld(withheldLog, sandbox.WithheldRefused)
+		return "its log was not kept: a stage of its redaction was handed more than its bound"
 	case errors.Is(err, errLogUnsettled):
 		r.withheld(withheldLog, sandbox.WithheldUnsettled)
 		return "its log was not kept: no line of its output's end could be redacted as the whole output is"

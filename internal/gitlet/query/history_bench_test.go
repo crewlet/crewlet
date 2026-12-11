@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
+	"github.com/crewlet/crewlet/internal/nodememory"
 )
 
 // BenchmarkBlame is code_blame of a file, git run as blame.go runs it with the
@@ -105,7 +106,7 @@ func historyReads(b *testing.B, read func(path, tip string) []string) {
 				gittest.Large(b, "a 1 GB history fast-imported, its commit-graph written nine ways")
 			}
 			pool, err := gitproc.New(b.Context(), gitproc.Options{Home: filepath.Join(b.TempDir(), "home"),
-				MaxProcesses: runtime.NumCPU(), Memory: 1 << 40})
+				MaxProcesses: runtime.NumCPU(), ReadMemory: nodememory.Fixed(1 << 40)})
 			if err != nil {
 				b.Fatal(err)
 			}

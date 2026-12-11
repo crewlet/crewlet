@@ -122,7 +122,6 @@ func (s Settings) derive(at time.Time) *builder {
 // account the company holds, or for SSH the servers it declares.
 var integrationRows = map[integration.Kind]func(b *builder, c *config.Company, zones map[string]atlas.Ref){
 	integration.KindSlack:           slack,
-	integration.KindMattermost:      mattermost,
 	integration.KindJira:            jira,
 	integration.KindConfluence:      confluence,
 	integration.KindGitHub:          github,
@@ -192,18 +191,6 @@ func slack(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 		return
 	}
 	b.account("integrations.slack", atlas.VendorSlack, "", "", "Slack", true, atlas.CapabilityChat)
-}
-
-func mattermost(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	m := c.Integrations.Mattermost
-	if m == nil {
-		return
-	}
-	const where = "integrations.mattermost.url"
-	if r, ok := b.account(where, atlas.VendorMattermost, hostOf(m.URL), "", "Mattermost", m.Enabled,
-		atlas.CapabilityChat); ok {
-		b.says(where, r, atlas.FactSite, m.URL)
-	}
 }
 
 // atlassianSite claims an Atlassian site the tracker or the knowledge base

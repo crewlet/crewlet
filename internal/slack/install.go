@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -30,6 +32,18 @@ import (
 // InstallTTL is how long an install link stays good: a browser round trip to
 // Slack and one click, with room for a person to read the approval page.
 const InstallTTL = 15 * time.Minute
+
+// claimAge is how long a link's nonce claims are held: the claims bucket's
+// whole age, so a spent nonce outlives every state still honoured past
+// [InstallTTL] by the two nodes' clock errors ([installClockErr]).
+const claimAge = coord.MaxClaimTTL
+
+// installClockErr is the most a measure may err by and still correct an
+// install's clock. A state is honoured until the minter's latest plus
+// [InstallTTL], and its spent claim, stamped and judged at the earliest,
+// until the spender's earliest plus [claimAge]; the claim outlives the state
+// while 2(w_mint + w_spend) stays within claimAge - InstallTTL (ADR-0203).
+const installClockErr = (claimAge - InstallTTL) / 4
 
 // installDomain separates install states from every other token the keyring
 // signs, so a per-run token never opens as an install state.
@@ -76,8 +90,9 @@ type InstallOptions struct {
 	Admin *Admin
 	HTTP  *http.Client
 
-	// Now is the clock. Nil takes wall-clock time.
-	Now func() time.Time
+	// Clock is the fleet's time, required: the engine's FleetTime(). A link
+	// is minted on one node and landed on whichever the browser reaches.
+	Clock fleettime.Clock
 }
 
 // Installs mints install links and completes the installs they return.
@@ -94,15 +109,15 @@ func NewInstalls(opts InstallOptions) (*Installs, error) {
 		return nil, errors.New("slack: no claim registry to record install links in")
 	case opts.Base == nil || opts.Resolve == nil || opts.Sink == nil:
 		return nil, errors.New("slack: an install needs the public base, the sealed store and a sink")
+	case opts.Clock.IsZero():
+		return nil, errors.New("slack: InstallOptions.Clock is unset; pass the engine's FleetTime()")
 	}
-	if opts.Now == nil {
-		opts.Now = time.Now
-	}
+	opts.Clock = opts.Clock.WithinAtMost(installClockErr)
 	if opts.Admin == nil {
 		opts.Admin = NewAdmin(nil)
 	}
 	signer, err := runtoken.New(runtoken.Options{
-		Domain: installDomain, Material: opts.Material, Now: opts.Now,
+		Domain: installDomain, Material: opts.Material, Clock: opts.Clock,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("slack: %w", err)
@@ -177,7 +192,9 @@ func (i *Installs) Link(ctx context.Context, handle, appID string) (string, erro
 	// fleet never handed out is still refused at the landing. And after the
 	// state is minted, so a subject the signer refuses records no nonce: a
 	// state not recorded is one never handed out.
-	first, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), InstallTTL, i.opts.Now())
+	// THE REGISTRY TAKES AN INSTANT, not a stamp: the issued claim is
+	// stamped where a Started is, at the fleet's latest, shown.
+	first, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), claimAge, i.opts.Clock.Started().Shown())
 	if err != nil {
 		return "", registryDown("this engine could not record the install link", err)
 	}
@@ -245,8 +262,11 @@ func (i *Installs) open(state string) (handle, appID, nonce string, ok bool) {
 // minted, and must not have been spent. FAILS CLOSED on a registry that
 // cannot answer.
 func (i *Installs) spend(ctx context.Context, nonce string) error {
-	now := i.opts.Now()
-	unissued, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), InstallTTL, now)
+	// JUDGED AT THE EARLIEST, the spent claim stamped there too: the bound
+	// on [installClockErr] is worked for exactly that. The registry takes
+	// an instant, so it is the one a Proved stamps at, shown.
+	now := i.opts.Clock.Proved().Shown()
+	unissued, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), claimAge, now)
 	if err != nil {
 		return registryDown(unusedUnconfirmed, err)
 	}
@@ -258,7 +278,7 @@ func (i *Installs) spend(ctx context.Context, nonce string) error {
 		}
 		return refusedLink
 	}
-	first, err := i.opts.Claims.Claim(ctx, spentKey(nonce), InstallTTL, now)
+	first, err := i.opts.Claims.Claim(ctx, spentKey(nonce), claimAge, now)
 	if err != nil {
 		return registryDown(unusedUnconfirmed, err)
 	}

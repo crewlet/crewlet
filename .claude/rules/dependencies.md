@@ -38,7 +38,7 @@ Dependabot watches every manifest (the workflows, `go.mod`, `dashboard/package.j
 - **Every action is pinned by full commit SHA**, its release in a trailing comment (`@<sha> # v7.2.3`) that Dependabot rewrites with the pin (`CONTRIBUTING.md`, "Dependency updates"): a version tag can be moved under the workflow, and a branch ref gets no update pull requests.
 
 ## What `scripts/` holds
-- The two vendor dev-loop bootstraps.
+- The GitLab dev-loop bootstrap.
 - The DCO gate, `check-signoff.sh`, and its suite `check-signoff_test.sh`.
 - The git the engine runs: `git-pin.env` (the pins), `git.sh` (the one recipe that builds them), `git-pin-check.sh` (the weekly check above, with `git-signing-key.asc`), and their suite `git-pin_test.sh`.
 - The Chromiums the suite drives: `chromium-pin.env` (the Chrome for Testing pins), `chromium.sh` (the one recipe that fetches them), `chromium-pin-check.sh` (the weekly check above), and their suite `chromium-pin_test.sh`.

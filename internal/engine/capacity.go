@@ -1636,10 +1636,10 @@ func (e *Engine) brokerVoters(ctx context.Context, now *fleetNow) error {
 	if e.backends.broker == nil || e.profile.Broker == placement.BrokerClient {
 		return nil
 	}
-	live := map[string]placement.NodeProfile{e.id: e.profile}
+	live := map[string]presentNode{e.id: {profile: e.profile, owner: e.incarnation}}
 	for _, lease := range now.held {
 		if profile, ok := placement.FromLease(lease); ok && profile.ID != e.id {
-			live[profile.ID] = profile
+			live[profile.ID] = presentNode{profile: profile, owner: lease.Owner}
 		}
 	}
 	group, _, why, solo := (&FleetBroker{e: e}).readGroup(ctx, live)

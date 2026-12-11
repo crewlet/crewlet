@@ -291,7 +291,7 @@ A durable subscription **is** the mailbox, and it exists whether or not anyone i
 
 So every node creates the subscription behind **every agent seat in the company** as it starts, before it claims a single one, and again whenever an applied revision adds a role. Not its own share: a mailbox is a fact about the company, and the node that ends up serving a seat may not be the one that made its mailbox. Creating one is idempotent, so a fleet doing it N times costs N−1 no-ops.
 
-**No wake is published before its mailbox exists.** A boot makes every seat's mailbox (its inbox and its [priority lane](#a-person-waiting-goes-first-the-priority-lane)) and the inbound edge's own mailbox (the router's group on the notifications stream, which is interest-retention too) before it starts anything that publishes: the scheduler, the change feeds, the Mattermost transport and the inbound router. A revision's new seats get their mailboxes **before** its parties are indexed, since from that moment a delivery naming a new seat resolves to it. The node's **wake queue** is the backstop for a create the broker refused. Every producer of a seat's wake (the inbound router, the scheduler, agent-to-agent asks and a park's requeue) publishes through it, and it confirms the seat's mailbox against the node's own set before the wake is sent (a map lookup, no broker call once confirmed; otherwise it runs the mailbox pass on demand). A mailbox it still cannot confirm refuses the wake with a retryable error instead of handing it to a stream that would discard it, and no producer drops a refused wake:
+**No wake is published before its mailbox exists.** A boot makes every seat's mailbox (its inbox and its [priority lane](#a-person-waiting-goes-first-the-priority-lane)) and the inbound edge's own mailbox (the router's group on the notifications stream, which is interest-retention too) before it starts anything that publishes: the scheduler, the change feeds and the inbound router. A revision's new seats get their mailboxes **before** its parties are indexed, since from that moment a delivery naming a new seat resolves to it. The node's **wake queue** is the backstop for a create the broker refused. Every producer of a seat's wake (the inbound router, the scheduler, agent-to-agent asks and a park's requeue) publishes through it, and it confirms the seat's mailbox against the node's own set before the wake is sent (a map lookup, no broker call once confirmed; otherwise it runs the mailbox pass on demand). A mailbox it still cannot confirm refuses the wake with a retryable error instead of handing it to a stream that would discard it, and no producer drops a refused wake:
 
 - the inbound router NAKs the delivery and the broker redelivers it;
 - a park's NAK returns the partition;
@@ -452,7 +452,7 @@ With the window at `0`, an idle-agent burst worst-cases at **two** turns (the fi
 
 The one burst it paces rather than drops is a REPLAY's ([Dead letters](#dead-letters)): the inbound group's unhandled deliveries and a wake feed's dead letters, whose wakes it marks. A wake the valve refuses waits for its one-second window to reopen and is asked once more; one still refused is kept for a later replay, or, relayed by a feed's replay, failed as the node's own for its group to redeliver; never skipped. Replayed wakes count in a bucket of their own at the same limit, so a replay never spends a slot the live path would drop a wake for: during one, a seat can be woken up to twice its limit a second.
 
-DACI discussion happens in the team channel on the company's chat surface (the engine's own, Mattermost or Slack), with the [Chatlet](chatlet.md) tools or each agent's own chat MCP tools. The decision itself, when somebody has to choose, is a **structured ask** on a work item: a tracker comment carrying the options, answered by a `choice`, arriving as an ordinary tracker wake (`asked`, then `answered`). The engine runs no workflow over it. See [Decision Framework](decision-framework.md) for details.
+DACI discussion happens in the team channel on the company's chat surface (the engine's own or Slack), with the [Chatlet](chatlet.md) tools or each agent's own chat MCP tools. The decision itself, when somebody has to choose, is a **structured ask** on a work item: a tracker comment carrying the options, answered by a `choice`, arriving as an ordinary tracker wake (`asked`, then `answered`). The engine runs no workflow over it. See [Decision Framework](decision-framework.md) for details.
 
 ---
 
@@ -1065,10 +1065,9 @@ statelog_record_tampered        # a record whose signature fails under a key
                                 # this node holds; the applier stopped
 
 # webhook: inbound_delivery — one delivery presented to one seat, counted
-#          once across the fleet, from a webhook route or a Mattermost
-#          socket. The ONE type whose rows do not carry its name: each is
+#          once across the fleet, from a webhook route. The ONE type whose rows do not carry its name: each is
 #          filed under the delivery's own label (webhook:<event>,
-#          forge:<event>, socket:posted) with the provider's exact bytes as
+#          forge:<event>) with the provider's exact bytes as
 #          the payload, because that is what an operator matches against
 #          their provider's console. Published rather than written, so a
 #          stateless node's socket reaches a data node through custody
@@ -1436,7 +1435,7 @@ the span above. A turn does not republish its trigger's span id as its own: that
 would make every event in a turn look like the same span and collapse the
 dashboard's tree onto the wake that started it.
 
-**When a delivery addressed to somebody is dropped** (its payload cannot be read, its source was disconnected, nothing parses its source, its parser refuses the payload, no seat matches its recipient, the routing gate refuses it, or the rate valve is shut) a `NotificationSkipped` event is emitted with the reason, visible in the trace. Its `reason` is always one of a fixed set of phrases, so a reader can match it exactly; what the gate said about this delivery (the parser's error, for a refused payload) is in `detail`. A chat parser's own filtering is **not** a skip: an agent's own post, a thread reply the seat does not follow, a system post or a deleted one concerns nobody, so it is logged at debug (`slack_event_skipped`, `mattermost_post_skipped`) rather than recorded, which would bury the drops that matter under a busy channel's ordinary traffic.
+**When a delivery addressed to somebody is dropped** (its payload cannot be read, its source was disconnected, nothing parses its source, its parser refuses the payload, no seat matches its recipient, the routing gate refuses it, or the rate valve is shut) a `NotificationSkipped` event is emitted with the reason, visible in the trace. Its `reason` is always one of a fixed set of phrases, so a reader can match it exactly; what the gate said about this delivery (the parser's error, for a refused payload) is in `detail`. A chat parser's own filtering is **not** a skip: an agent's own post, a thread reply the seat does not follow, a system post or a deleted one concerns nobody, so it is logged at debug (`slack_event_skipped`) rather than recorded, which would bury the drops that matter under a busy channel's ordinary traffic.
 
 The dashboard groups events by `trace_id` into collapsible trace trees. See [Deployment — Tracing](../guides/deployment.md#tracing) for OTLP export configuration.
 
@@ -1477,7 +1476,7 @@ The JetStream backend runs both on **core NATS** publish and subscribe, outside 
 
 Two communication systems, and the first has two implementations.
 
-### Channels (the engine's own, or Slack / Mattermost)
+### Channels (the engine's own, or Slack)
 
 Org-wide announcements, department coordination and team discussions happen in
 channels: one room per unit, plus whatever the company opens. [`chat.backend`](chatlet.md) picks the product that
@@ -1488,9 +1487,9 @@ home, or a person replies where the agents are not reading.
 - **Department**: leads-only coordination (via the department's `channel`)
 - **Team**: team coordination and DACI discussion (via the unit's `channel`)
 
-On a **vendor** backend the rooms are Slack or Mattermost channels: agents post
+On a **vendor** backend the rooms are Slack channels: agents post
 with their own MCP tools, and the notification service routes what arrives (a
-Slack webhook, a Mattermost socket event) to agent inboxes.
+Slack webhook) to agent inboxes.
 
 On Chatlet the rooms are the engine's own, and the path is
 shorter in one way: a message is a

@@ -19,6 +19,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -145,7 +146,7 @@ func TestANodesHoldBookNamesEachTraceByItsRunsRecord(t *testing.T) {
 		}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
-	e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
+	e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"),
 		BaseURL: "https://engine.example.com"}), screenLimits: screen.NewLimits(nil),
 		screenPublisher: screenPublisherOn(t, q), screenWires: testScreenWires(),
 		answerBudget: queue.NewAnswerBudget(nil), id: "node-a", incarnation: "node-a:" + uuid.NewString(),

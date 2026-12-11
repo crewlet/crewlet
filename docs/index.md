@@ -69,7 +69,7 @@ How the engine works, one subsystem per page:
 ## Integrations
 
 Connecting the external surfaces agents work on. The tracker, the knowledge
-base and chat are **optional**: the engine ships its own (Worklet, Doclet and Chatlet) and runs them by default, so Jira, Confluence, Slack and Mattermost are for when your *people* already live there.
+base and chat are **optional**: the engine ships its own (Worklet, Doclet and Chatlet) and runs them by default, so Jira, Confluence and Slack are for when your *people* already live there.
 
 - **[Jira](integrations/jira.md)**: An alternative to Worklet. Cloud or Data Center: webhook routing by mention / assignee / watcher / project lead, derived seat account ids, per-role MCP tools, and `crewlet jira provision`
 - **[Confluence](integrations/confluence.md)**: An alternative to Doclet; it searches as the asking seat, so Confluence's own page permissions are the boundary. Cloud or Data Center: live CQL search, page-change routing, tool-skill pages, and `crewlet confluence import`
@@ -93,7 +93,6 @@ base and chat are **optional**: the engine ships its own (Worklet, Doclet and Ch
 - **[Google Play](integrations/google-play.md)**: Google Play through engine tools, as each agent's own Google growth identity, every Android Developer and Reporting API method and the monthly reports, replies, listings, releases, prices and refunds asked of an administrator first
 - **[AWS](integrations/aws.md)**: one IAM role per agent in the company's AWS account, created through a CloudFormation stack and IAM Roles Anywhere with no stored access key, at a `read`, `operate` or `administer` level; each session is issued at use for 15 minutes, for the AWS CLI in its box and AWS's MCP Server, which the engine signs as the agent
 - **[Slack](integrations/slack.md)**: one app per agent, created from a manifest and kept in line by the engine while a person approves each install; per-seat webhook routing with thread follows, a text-carrying working indicator, and the Slack MCP tool server
-- **[Mattermost](integrations/mattermost.md)** — Self-hosted open-source chat: one bot account per agent with its own roles and channels, set on the Agents tab, a websocket event fleet instead of webhooks (no public URL needed), and thread routing
 
 ## Guides
 

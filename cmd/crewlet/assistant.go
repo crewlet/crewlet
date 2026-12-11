@@ -47,7 +47,7 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 	if err != nil {
 		return nil, fmt.Errorf("assistant: grants: %w", err)
 	}
-	delegations, err := auth.NewDelegations(material, e, nil)
+	delegations, err := auth.NewDelegations(material, e, e.FleetTime(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("assistant: grants: %w", err)
 	}

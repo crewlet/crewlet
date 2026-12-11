@@ -15,7 +15,7 @@ import (
 func TestASuiteNodeSizesItselfByItsDeclaredMemory(t *testing.T) {
 	f := gitlettest.SoloNode(t, gitlettest.SoloOptions{})
 	g := f.GitletNode(0)
-	if got := gitlettest.PoolMemory(g); got.Bytes != gitlettest.NodeMemory || got.From != "gitproc.Options.Memory" {
+	if got := gitlettest.PoolMemory(g); got.Bytes != gitlettest.NodeMemory || got.From != "declared" {
 		t.Fatalf("a suite node's pool sized its lanes by %d bytes from %q; want the declared %d",
 			got.Bytes, got.From, gitlettest.NodeMemory)
 	}

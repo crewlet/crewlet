@@ -27,17 +27,17 @@ import (
 // deadline its own record carries — the `now` it was made at plus the ttl it
 // asked for — and that a lapsed claim is taken over by exactly one caller.
 //
-// TWO LENGTHS IN ONE STORE: a webhook claims for [coord.ClaimTTL], the chat
-// socket up to [coord.MaxClaimTTL]. Holding every claim for the bucket's age
-// swallows a webhook replay for the socket's window; for the shortest horizon,
-// a reconnecting seat delivers twice. A MINUTE AND THREE stay inside any
-// ceiling ([coord.Claims] may refuse longer). It TRAVELS THE CLOCK it passes
+// TWO LENGTHS IN ONE STORE: a webhook claims for [coord.ClaimTTL], a seat's
+// work-pickup cooldown up to [coord.MaxClaimTTL]. Holding every claim for the
+// bucket's age swallows a webhook replay for the cooldown's window; for the
+// shortest horizon, a seat is offered work again before its cooldown ends. A
+// MINUTE AND THREE stay inside any ceiling ([coord.Claims] may refuse longer). It TRAVELS THE CLOCK it passes
 // and never waits: the deadline is the record's, judged against the next
 // caller's `now`, so a backend reaping on its own clock could not pass.
 func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, f coord.Fleet, at time.Time) []error {
 	const (
 		short = "gitlab|lapsing"
-		long  = "mattermost|alice|p1"
+		long  = "pickup|seat|alice"
 	)
 	shortTTL, longTTL := time.Minute, 3*time.Minute
 	claim := func(key string, ttl time.Duration, now time.Time) (bool, error) {

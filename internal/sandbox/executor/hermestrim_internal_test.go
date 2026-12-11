@@ -667,14 +667,14 @@ func TestEveryHermesPackTrimsAtTheTakesBounds(t *testing.T) {
 	nothing := fmt.Sprintf("exit %d", packNothing)
 	for name, c := range map[string]struct{ script, staged, want string }{
 		"end": {hermesFinish(p), p.SessionStaging(), "finish() {\npacked= " + trimRelVar + "=$n\n" +
-			hermesPackAt(p, p.SessionStaging(), p.SessionCapture(), ":", trimAt)},
+			hermesPackAt(p, p.SessionStaging(), p.SessionCapture(), ":", trimAt())},
 		"stop": {Hermes{}.Pack(p, hermesFixtureTitle, p.SessionPackStaging("1"), p.SessionPackHeld("1"), true),
-			p.SessionPackStaging("1"), hermesPackAt(p, p.SessionPackStaging("1"), p.SessionPackHeld("1"), nothing, trimAt)},
+			p.SessionPackStaging("1"), hermesPackAt(p, p.SessionPackStaging("1"), p.SessionPackHeld("1"), nothing, trimAt())},
 		"save": {save, p.SessionSaveStaging("t", "1"), hermesPackAt(p, p.SessionSaveStaging("t", "1"),
-			p.SessionSave("t", "1"), nothing, trimAt)},
+			p.SessionSave("t", "1"), nothing, trimAt())},
 	} {
 		member := shellword.Quote(c.staged + "/in/" + hermesArchiveMember)
-		if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, trimStaged(Hermes{}, trimAt, member)) {
+		if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, trimStaged(Hermes{}, trimAt(), member)) {
 			t.Errorf("the %s pack does not trim at the take's bounds by its release", name)
 		}
 	}
@@ -729,7 +729,8 @@ func TestATrimmedHermesTakeIsSaidSoAndStillBounded(t *testing.T) {
 		t.Errorf("reading the take: %v", err)
 	}
 	_ = taken.Body.Close()
-	want := sandbox.ArchiveTrim{RecordBytes: int64(len(whole)), KeptBytes: int64(len(member))}
+	want := sandbox.ArchiveTrim{RecordBytes: int64(len(whole)), KeptBytes: int64(len(member)),
+		Whole: sandbox.WholeUnsaid}
 	if !want.Trimmed() || taken.Archive.Trim != want {
 		t.Errorf("the take describes its archive's trim as %+v, want %+v", taken.Archive.Trim, want)
 	}

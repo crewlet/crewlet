@@ -342,6 +342,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -737,6 +738,10 @@ type Options struct {
 	// refused ([runtoken.Options]).
 	Material runtoken.Material
 
+	// Clock is the fleet's time its signer is built on, required: the
+	// engine's FleetTime(). A job's token is lifelong and reads none.
+	Clock fleettime.Clock
+
 	// BaseURL is where a box reaches the fleet's bridge, e.g.
 	// "https://engine.example.com" ([BaseURLVar]). Empty mints no endpoint for a
 	// box that does not share this node's loopback, reported as an absent bridge.
@@ -755,7 +760,8 @@ type Options struct {
 func New(opts Options) (*Bridge, error) {
 	// LIFELONG: a job's token ends with its opening, never at a time (package
 	// doc, "A job's token ends with its opening").
-	signer, err := runtoken.New(runtoken.Options{Domain: KeyDomain, Material: opts.Material, Lifelong: true})
+	signer, err := runtoken.New(runtoken.Options{Domain: KeyDomain, Material: opts.Material, Clock: opts.Clock,
+		Lifelong: true})
 	if err != nil {
 		return nil, fmt.Errorf("mcpbridge: %w", err)
 	}

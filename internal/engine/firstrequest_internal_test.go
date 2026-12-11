@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -54,7 +55,7 @@ func TestTheProbeJudgesUnderTheChainsSmallestStandardWindow(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
-			e, _ := launchRigRestoring(t, c, bridgeFor(t, mcpbridge.Options{
+			e, _ := launchRigRestoring(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 				Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 			}), &keptLog{rows: map[string]executordomain.Session{}, archives: map[string][]byte{}})
 			if got := launcherOn(e, c, seat, "t1").continuationWindow(); !sameWindow(got, tc.want) {

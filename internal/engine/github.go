@@ -66,7 +66,7 @@ func (g *githubIdentities) register(reg *notify.Registry, c *Company, env *confi
 	//
 	// TWO SPELLINGS: a mention types the slug, a payload carries `slug[bot]`.
 	// The registry is a bijection per namespace, so the bot login goes in the
-	// companion namespace, as Slack's and Mattermost's do.
+	// companion namespace, as Slack's does.
 	for seat := range c.Org.AllRoles() {
 		app := seat.GitHub
 		if !seat.IsAgent() || app == nil {

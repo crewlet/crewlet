@@ -98,7 +98,7 @@ func TestEveryRecordRefusalSaysWhetherAPermissionLiftsIt(t *testing.T) {
 			return err
 		}, []iam.Grant{iam.GrantAdmin}, false, false},
 		{"a sweep by a party without admin", func() error {
-			_, err := user.Sweep(ctx, defaultHorizons)
+			_, err := sweepOn(ctx, user, defaultHorizons)
 			return err
 		}, []iam.Grant{iam.GrantAdmin}, false, false},
 		{"a service account's token minted without admin", func() error {

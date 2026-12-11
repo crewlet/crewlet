@@ -104,7 +104,7 @@ func TestAParkedStreamWritesWhatOneNeverParkedDoes(t *testing.T) {
 // saying the same.
 func sameAnswer(a, b error) bool {
 	if a == nil || b == nil {
-		return a == b
+		return a == nil && b == nil
 	}
 	return a.Error() == b.Error() && errors.Is(a, redact.ErrDecidedEarly) == errors.Is(b, redact.ErrDecidedEarly)
 }
@@ -334,9 +334,10 @@ func liveHeap() int64 {
 // with a parked live stream alive, past the heap before it was made, is what
 // [redact.Stream.Retained] reports, within 16 KiB and a 128th (the runtime's
 // rounding of its small objects), over a transcript of 4 MiB, 2 MiB of
-// markers end to end, and a key's BEGIN before 1 MiB of password's keys,
-// whose claims the keys' stage waits on; its set, filled by a stream before
-// it, is the free list's. Not parallel: the heap is the process's.
+// markers end to end, and a key's BEGIN before 1 MiB of password's keys or of
+// every keyed rule's shortest text ([redact.ClaimsHeavy]), whose claims the
+// keys' stage waits on; its set, filled by a stream before it, is the free
+// list's. Not parallel: the heap is the process's.
 //
 // Mutation: leave the stages' inputs, or the claims' words, out of
 // [redact.Stream.Retained], or keep a stage's buffer as it parks
@@ -351,6 +352,8 @@ func TestAParkedStreamRetainsWhatItReports(t *testing.T) {
 		{"2 MiB of markers end to end", []byte(markersEndToEnd(2 << 20))},
 		{"a key's BEGIN, then 1 MiB of password's keys",
 			[]byte("-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("pwd:a\n", 1<<20/6))},
+		{"a key's armour, then 1 MiB of every keyed rule's shortest text",
+			[]byte(redact.ClaimsHeavy(t, 1<<20))},
 	} {
 		sets := redact.NewStageBuffers(1)
 		advanceParked(t, redact.NewLiveStream(io.Discard), sets, c.text)

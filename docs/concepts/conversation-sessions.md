@@ -209,7 +209,7 @@ own box holds, which went on past every capture of it.
   whose run's record is gone by its end (finished by the seat's next holder, or
   a launch its fence refused) tells its conversation nothing, since the record
   held what it lost; each launch's own record still says it on the turn's page.
-  A reply the seat posts on another surface (Slack, Mattermost, an issue) is the
+  A reply the seat posts on another surface (Slack, an issue) is the
   seat's own words, to which the engine adds nothing; the turn's page and its
   Sessions say it there;
 - `crewlet.executor.session.not_continued{reason, instead, summary}` counts each
@@ -401,7 +401,9 @@ row says, in the engine's one sentence (`trimmed_note`), that the history before
 that compaction was trimmed and its transcript begins there; a seat's
 `read_session` and `list_sessions` say the same. The session is kept and continues
 as the whole one would: nothing is lost to the next turn, only to a reader of its
-earlier history.
+earlier history. A session whose bulk is large payloads (files the harness read
+whole) and whose text fits is kept whole instead, at the kept bound, and reads as
+any other ([At the kept bound](code-sandbox.md#each-launchs-session-kept)).
 
 ## Schedules
 

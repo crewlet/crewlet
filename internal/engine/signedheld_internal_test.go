@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/live"
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/queue"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
@@ -185,7 +186,7 @@ func TestEveryGuardANodeBuildsAsItBootsCountsIntoItsGauge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bridge, err := mcpbridge.New(mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
+	bridge, err := mcpbridge.New(mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"),
 		BaseURL: "http://127.0.0.1:1"})
 	if err != nil {
 		t.Fatal(err)

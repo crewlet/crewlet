@@ -165,7 +165,7 @@ type Deps struct {
 	Withdraw WithdrawDeps
 
 	// Chat is Chatlet. Every half nil omits all nine tools, as a company on
-	// Slack or Mattermost has: there the vendor's own MCP server is the
+	// Slack has: there the vendor's own MCP server is the
 	// colleague surface, and `post_message` would answer into a room nobody
 	// reads.
 	Chat ChatDeps

@@ -938,7 +938,7 @@ func TestTheOrgProjectionNamesTheServicesTheCompanyRuns(t *testing.T) {
 			Integrations: config.Integrations{
 				Jira:       &config.Jira{URL: "https://jira.example.com"},
 				Confluence: &config.Confluence{URL: "https://wiki.example.com"},
-				Mattermost: &config.Mattermost{URL: "https://chat.example.com"},
+				Slack:      &config.Slack{},
 			}}, "jira", "confluence", "vendor", "none"},
 		{"all named none", &config.Company{Name: "Acme",
 			Tracker:   config.Tracker{Backend: config.TrackerNone},
@@ -1112,9 +1112,9 @@ func TestTheOrgServicesAreTheBackendsClosedSets(t *testing.T) {
 		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{
 			Company: companySource(t, &config.Company{Name: "Acme",
 				Chat: config.Chat{Backend: b},
-				Integrations: config.Integrations{Mattermost: func() *config.Mattermost {
+				Integrations: config.Integrations{Slack: func() *config.Slack {
 					if b == config.ChatVendor {
-						return &config.Mattermost{URL: "https://chat.example.com"}
+						return &config.Slack{}
 					}
 					return nil
 				}()}}),

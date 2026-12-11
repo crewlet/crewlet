@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -134,7 +135,7 @@ func TestEachLaneIsServedOnItsOwnSubjectWithItsOwnBound(t *testing.T) {
 		{"a Gitlet node", gitHalf{node: &fakeGit{name: "data.a"}}, withGit},
 	} {
 		srv := newLaneServer(t, "", nil)
-		stop, err := Serve(t.Context(), srv, ServerOptions{Taken: signedasktest.NewLedger(), Self: "data.a",
+		stop, err := Serve(t.Context(), srv, ServerOptions{Taken: signedasktest.NewLedger(), Incarnation: bootOf("data.a"),
 			Held: signedasktest.Uncounted, Local: &fakeNode{name: "data.a"}, Git: tc.git, Envelopes: fleetEnvelopes})
 		if err != nil {
 			t.Fatalf("%s: serve: %v", tc.name, err)
@@ -236,7 +237,7 @@ func TestEveryHolderOnTheProposalLaneHasItsShareAtOnce(t *testing.T) {
 					RepoID: fmt.Sprintf("019a0c2e-0000-7000-8000-%012d", 200_000+i),
 					OID:    "1111111111111111111111111111111111111111", Name: "unit", Attempt: 1},
 					Runner: "git-1", Placement: gitlet.PlacementContainer,
-					StartedAt: time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)}})
+					StartedAt: fleettime.StoredStarted(time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC))}})
 			return err
 		})
 	}
@@ -306,7 +307,7 @@ func TestAServeThatCannotRegisterALaneWithdrawsTheOthers(t *testing.T) {
 	t.Parallel()
 	refused := errors.New("this broker registers no answerer there")
 	srv := newLaneServer(t, ProposalSubject("data-a"), refused)
-	if _, err := Serve(t.Context(), srv, ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-a",
+	if _, err := Serve(t.Context(), srv, ServerOptions{Taken: signedasktest.NewLedger(), Incarnation: bootOf("data-a"),
 		Held:  signedasktest.Uncounted,
 		Local: &fakeNode{name: "data-a"}, Envelopes: fleetEnvelopes}); !errors.Is(err, refused) {
 		t.Fatalf("serve with a lane the broker refuses = %v, want the refusal", err)
@@ -316,7 +317,7 @@ func TestAServeThatCannotRegisterALaneWithdrawsTheOthers(t *testing.T) {
 			"registered", got)
 	}
 	gitletNode := newLaneServer(t, laneGitReads.subject("data-a"), refused)
-	if _, err := Serve(t.Context(), gitletNode, ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-a",
+	if _, err := Serve(t.Context(), gitletNode, ServerOptions{Taken: signedasktest.NewLedger(), Incarnation: bootOf("data-a"),
 		Held: signedasktest.Uncounted, Local: &fakeNode{name: "data-a"}, Git: gitHalf{node: &fakeGit{name: "data-a"}},
 		Envelopes: fleetEnvelopes}); !errors.Is(err, refused) {
 		t.Fatalf("serve with a git lane the broker refuses = %v, want the refusal", err)
@@ -326,7 +327,7 @@ func TestAServeThatCannotRegisterALaneWithdrawsTheOthers(t *testing.T) {
 			"shared lanes it had registered", got)
 	}
 	writesRefused := newLaneServer(t, laneGitWrites.subject("data-a"), refused)
-	if _, err := Serve(t.Context(), writesRefused, ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-a",
+	if _, err := Serve(t.Context(), writesRefused, ServerOptions{Taken: signedasktest.NewLedger(), Incarnation: bootOf("data-a"),
 		Held: signedasktest.Uncounted, Local: &fakeNode{name: "data-a"}, Git: gitHalf{node: &fakeGit{name: "data-a"}},
 		Envelopes: fleetEnvelopes}); !errors.Is(err, refused) {
 		t.Fatalf("serve with a git writes' lane the broker refuses = %v, want the refusal", err)

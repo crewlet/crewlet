@@ -119,7 +119,7 @@ func TestAToolPrefixLeavesRoomForAName(t *testing.T) {
 	if room != MaxMCPToolPrefix() {
 		t.Fatalf("MaxMCPToolPrefix() = %d, want %d: one less than the longest tool name", MaxMCPToolPrefix(), room)
 	}
-	for _, ok := range []string{"docs_", "Mattermost-", "gh", strings.Repeat("p", room)} {
+	for _, ok := range []string{"docs_", "Slack-", "gh", strings.Repeat("p", room)} {
 		mustCompany(t, namedDoc(prefixed(ok), ""))
 	}
 	for _, tc := range []struct {
@@ -389,7 +389,7 @@ func TestTheSchemaStatesANameAndAPrefixAsTheValidatorDoes(t *testing.T) {
 			t.Errorf("%s maxLength = %v, the validator's bound is %d", tc.field, bound, tc.bound)
 		}
 	}
-	for _, prefix := range []string{"docs_", "Mattermost-", "gh"} {
+	for _, prefix := range []string{"docs_", "Slack-", "gh"} {
 		if !harnessprofile.ToolNameChars(prefix) {
 			t.Errorf("the schema's prefix pattern admits %q and the validator does not", prefix)
 		}

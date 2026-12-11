@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -75,7 +76,7 @@ func startedQueue(t *testing.T, broker *memory.Broker) *memory.Queue {
 func joinNode(t *testing.T, broker *memory.Broker, leases *coordmemory.Backend, wires *screen.Wires, node,
 	address string, server *httptest.Server) *fleetNode {
 	t.Helper()
-	bridge, err := mcpbridge.New(mcpbridge.Options{Material: runtoken.OneKey("k", "fleet-key"), BaseURL: address})
+	bridge, err := mcpbridge.New(mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "fleet-key"), BaseURL: address})
 	if err != nil {
 		t.Fatalf("mcpbridge.New: %v", err)
 	}

@@ -38,7 +38,7 @@ Rules for each part, the caps and the tools' arguments are in [Asking for a deci
 
 **An executor asks in the same shape.** A seat's executor is its harness in a box; a question it cannot go on without parks it. It calls `ask_and_wait` with the question, context, and the same options, recommendation, rationale, role and evidence a decision takes ([Mid-run clarification](code-sandbox.md#mid-run-clarification-ask_and_wait), [ADR-0068](../../adr/0068-a-run-asks-a-person-in-the-shape-a-decision-is-asked.md)). The person reads both in one layout in the Inbox and answers both with one press: a work item's ask with `comment_on_work_item{answers, choice}`, an executor's with `answer_executor{turn_id, choice}`, which carries the executor on with the option chosen. The executor's ask lives on its own record, because its turn need not be on a work item and a company on another tracker has none. It carries no `inform`: its answer resumes the executor itself, not a turn that could be held to a promise.
 
-The team channel is set on the unit (`channel`) and is integration-neutral. On the engine's [own chat](chatlet.md) it opens the unit's room and needs nothing else; every agent seat posts there as itself. On a vendor's, a seat's transport identity is its own bot: a [Mattermost](../integrations/mattermost.md) bot token, or a [Slack](../integrations/slack.md) app:
+The team channel is set on the unit (`channel`) and is integration-neutral. On the engine's [own chat](chatlet.md) it opens the unit's room and needs nothing else; every agent seat posts there as itself. On a vendor's, a seat's transport identity is its own [Slack](../integrations/slack.md) app:
 
 ```yaml
 units:
@@ -50,21 +50,15 @@ units:
     roles:
       - name: CTO
         integrations:                                  # per-agent transport identity
-          mattermost:
-            bot_token: "${MATTERMOST_BOT_TOKEN_CTO}"
-        mcp_env:
-          mattermost:
-            MATTERMOST_TOKEN: "${MATTERMOST_BOT_TOKEN_CTO}"  # same token, the chat MCP
+          slack:
+            enabled: true                              # the engine names and binds its credentials
       - name: Engineer
         integrations:
-          mattermost:
-            bot_token: "${MATTERMOST_BOT_TOKEN_ENG}"
-        mcp_env:
-          mattermost:
-            MATTERMOST_TOKEN: "${MATTERMOST_BOT_TOKEN_ENG}"
+          slack:
+            enabled: true
 ```
 
-One credential per seat, not two: a Mattermost bot's personal access token covers the websocket, the REST calls and the MCP server, and there is no inbound webhook to verify.
+One app per seat: the engine binds its sealed bot token to both the transport and the seat's Slack MCP server, so neither is named in the document ([Slack § Configure in YAML](../integrations/slack.md#configure-in-yaml)).
 
 Each agent's system prompt includes its team channel, with guidance to use it for team discussions and decisions.
 
@@ -75,7 +69,7 @@ Each agent's system prompt includes its team channel, with guidance to use it fo
 An ask (see [Asking for a decision](../guides/worklet.md#asking-for-a-decision)) can name the channel the asker will report the outcome in, `inform: {surface, channel}`. That is the **Informed** role made concrete, and one of the two things enforced about a decision (the other: a choice names an option of the ask it answers):
 
 - **Only an agent seat may promise it.** The engine keeps the promise by holding the asker's turn; a person asking from the dashboard or an assistant has no turn to hold.
-- **The channel is the chart's.** The surface must be one the company runs and the asking seat can post on (a bot it holds on Mattermost or Slack, or the seat itself on the engine's own chat, `chat`), and the channel one a unit declares with `channel`.
+- **The channel is the chart's.** The surface must be one the company runs and the asking seat can post on (a bot it holds on Slack, or the seat itself on the engine's own chat, `chat`), and the channel one a unit declares with `channel`.
 - **The answer owes the post.** The asker is woken by the answer owing that chat surface, and its turn is not finished until a tool there has posted; a comment on the work item does not discharge it.
 
 The person answering sees the consequence on the card: *"&lt;asker&gt; is woken with your answer and posts it to #&lt;channel&gt;"*, or, with no inform, *"&lt;asker&gt; continues from your answer"*.
@@ -137,7 +131,7 @@ The decision, put to the approver on the work item, is the engineer's `comment_o
     "recommended": "jwt-revocable",
     "rationale": "Keeps the API stateless and meets the compliance requirement the PM raised.",
     "role": "approver",
-    "inform": {"surface": "mattermost", "channel": "core-engineering"}
+    "inform": {"surface": "slack", "channel": "core-engineering"}
   }
 }
 ```

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/compact"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
@@ -89,7 +90,7 @@ func (h *gitHome) passCheck(key gitlet.CheckKey) {
 	served := h.f.Data().Served()
 	for _, req := range []gitlet.ChecksRequest{
 		{OpID: statelog.NewOpID(time.Now(), "code_check_claim"), Started: &gitlet.CheckStarted{CheckKey: key,
-			Runner: h.node().ID(), Placement: gitlet.PlacementContainer, StartedAt: time.Now()}},
+			Runner: h.node().ID(), Placement: gitlet.PlacementContainer, StartedAt: fleettime.StoredStarted(time.Now())}},
 		{OpID: statelog.NewOpID(time.Now(), "code_check_end"), Finished: &gitlet.CheckFinished{CheckKey: key,
 			State: gitlet.CheckStatePassed, Reason: gitlet.CheckReasonExit, ExitCode: &exit, DurationMs: 1_000,
 			FinishedAt: time.Now()}},

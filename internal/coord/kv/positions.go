@@ -600,6 +600,45 @@ func (f *FleetStore) CaptureStamps(ctx context.Context) ([]coord.CaptureStampRec
 	return out, err
 }
 
+// PutClock writes a node's clock row at its own key ([coord.ClockKey]). A
+// plain put: only the node writes its key.
+func (f *FleetStore) PutClock(ctx context.Context, c coord.NodeClock) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if c.At.IsZero() {
+		c.At = time.Now().UTC()
+	}
+	body, err := json.Marshal(c)
+	if err != nil {
+		return fmt.Errorf("coord: encode node %s's clock row: %w", c.NodeID, err)
+	}
+	if _, err := f.positions.Put(ctx, coord.ClockKey(c.NodeID), body); err != nil {
+		return unavailable("write the node's clock row", err)
+	}
+	return nil
+}
+
+// Clocks reads every node's clock row, each with the instant the register's
+// stream leader stored it, the clock the positions rows are stored by.
+//
+// A DECODE FAILURE IS RAISED: a row skipped here is a node whose clock goes
+// unmeasured with nothing to say why.
+func (f *FleetStore) Clocks(ctx context.Context) ([]coord.NodeClock, error) {
+	var out []coord.NodeClock
+	err := f.eachPositionKey(ctx, coord.ClockClass, "the clock rows",
+		func(key string, value []byte, stored time.Time) error {
+			var c coord.NodeClock
+			if err := json.Unmarshal(value, &c); err != nil {
+				return fmt.Errorf("coord: the clock row at %s does not decode: %w", key, err)
+			}
+			c.StoredAt = stored
+			out = append(out, c)
+			return nil
+		})
+	return out, err
+}
+
 // eachPositionKey walks one key class of the positions register, handing fn
 // each key, its value and the instant the broker stored that value.
 //

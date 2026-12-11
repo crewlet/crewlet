@@ -294,25 +294,53 @@ that node's clock stands from the one broker member leading the register, which
 stores every row, and the median of them is the **fleet's clock**: the median
 of every data node's. A node whose own clock stands more than an hour from the
 fleet's raises [`clock_skew`](../reference/alarms.md) about itself, and every
-node raises it about the broker member once that member's clock does — on an
-embedded broker one of the data nodes, which then raises it about its own clock
-too; on an external NATS cluster the server leading the register's stream. So
-while no node raises it, every data node and that member keep within an hour of
-the fleet's clock, and any two of them — every member of an embedded broker
-among them — within two hours of each other, inside every margin above. A rule
-judged on the clock of a node that runs seats or serves the dashboard, a turn's
-hold, a capture's or a standby's age, a box read's, a watch's or an MCP test's
-admission, a stop's or a run's give-up, or a frame's or a screen message's
-expiry above, rests on a clock the alarm measures only where that node holds
-data too: a node without the `data` role writes no row to the register, so
-nothing measures its clock, and NTP on it is all that keeps it inside the
-bound. With two data nodes
+data node raises it about the broker member once that member's clock does — on
+an embedded broker one of the data nodes, which then raises it about its own
+clock too; on an external NATS cluster the server leading the register's
+stream. A node without the `data` role writes a clock row of its own to the
+same register on the same beat and is measured against that median, which its
+row never joins, so no number of such nodes outvotes the nodes holding the
+estate; it raises `clock_skew` about its own clock and leaves the member's to
+the data nodes. So while no node raises it, every node and that member keep
+within an hour of the fleet's clock, and any two of them — every member of an
+embedded broker among them — within two hours of each other, inside every
+margin above. Each node also keeps its offset from the fleet's clock with the
+most it can err by: each row's stamp-to-ack, and how far the store's clock
+moved against the node's own between two of its rows, a broker leader change
+among them (the reasoning is
+[ADR-0201](../../adr/0201-every-node-reads-its-clock-against-the-data-nodes-and-knows-how-far-it-can-trust-it.md)).
+With two data nodes
 neither clock outvotes the other, so both are named once they stand more than
 two hours apart. The alarm names a clock that has already drifted rather than
 keeping one from drifting, and it cannot see the other servers of an external
 NATS cluster disagree with the one it reads, so run an NTP client (chrony,
 systemd-timesyncd) everywhere the engine or its broker runs. [Watching a
 fleet](fleet.md#watching-a-fleet) says how to read the alarm across the nodes.
+
+#### Signed on one node, judged on another
+
+A deadline one node signs and another judges is read on **fleet time** where
+the measure holds: a person's [session](../concepts/identity-and-access.md#the-session-cookie) (its idle
+and absolute deadlines, wherever its row's standing is read), an artifact's ticket and preview, an MCP server's
+OAuth sign-in (its state and its record) and a seat's
+[Slack install link](../integrations/slack.md#per-agent-access-from-the-agents-tab) (its state and the claims on
+its nonce). The signing node stamps the deadline at the latest the fleet's
+time can be (its clock less its offset, plus the most the measure can err
+by) and the judging node reads it at the earliest, so two clocks' errors make
+a deadline late by at most twice the sum of the two bounds and never early,
+however far either clock stands from the fleet's. A check's
+[running attempt](../concepts/gitlet.md#who-runs-a-check) is stamped and aged the same
+way, so a home whose clock runs ahead never ends a live check; a check box's
+own token is taken two hours past its expiry, since the attempt's row is what
+ends its reads. The reasoning is
+[ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md).
+
+**Unmeasured, each side reads its own clock**, as before fleet time: the
+first beats after a node boots, while it cannot reach the register, or while
+its measure errs by more than an hour (a Slack install link: by more than
+3 minutes 45 seconds). Then a deadline is honoured late, or refused early, by
+the difference between the two raw clocks, and a signing node ahead of the
+fleet stamps a later expiry than it should.
 
 ### The room the stream's volume needs
 
@@ -474,13 +502,11 @@ so a bare `docker compose up` brings up nothing:
 ```bash
 cp .env.example .env                              # first time only
 docker compose --profile gitlab up -d             # GitLab (code host)
-docker compose --profile mattermost up -d --wait  # Mattermost (chat)
 ```
 
 | Service | Port | Details |
 |---------|------|---------|
 | GitLab | 8929 / 2424 | `gitlab/gitlab-ee`, configured `external_url http://gitlab.local:8929`: the published port and the URL GitLab builds its own links from are deliberately the same number. 2424 is git-over-SSH and optional; HTTPS plus a token is the path the engine takes |
-| Mattermost | 8065 | `${MATTERMOST_LISTEN_PORT:-8065}`. Mattermost accepts a websocket upgrade only from a browser whose `Origin` matches `MM_SERVICESETTINGS_SITEURL` exactly, host and scheme, so move the port and the site URL together or the page loads with the event stream silently dead |
 
 ---
 
@@ -556,7 +582,7 @@ stream:
 
 **`node.id` is this member's identity in the cluster and must survive a restart.** It is the NATS server name, which must be unique (a route from a name the cluster already knows is rejected) and stable, because **JetStream places replicas by server name**. A node back under a fresh name is a new peer: its old replicas are orphaned and the stream sits short of quorum waiting for a server that never returns. So a clustered member with no name is refused at startup rather than given a generated one (unique, but only half the requirement).
 
-**It is the resolved id, so the environment is enough.** The precedence is `node.id` in the file, then `CREWLET_NODE_ID`, then the default, so an orchestrator injecting a pod name needs no `node:` block. `node.id: "${CREWLET_NODE_ID}"` (or `"${HOSTNAME}"`) means the same: Tier A expands `${VAR}` before it decodes. A reference expands anywhere in a text field, but must be the whole value of a number or boolean (a port, `stream.replicas`) (see [Environment Variable References](../getting-started/configuration.md#environment-variable-references)).
+**It is the resolved id, so the environment is enough.** The precedence is `node.id` in the file, then `CREWLET_NODE_ID`, then the default, so an orchestrator injecting a pod name needs no `node:` block. `node.id: "${CREWLET_NODE_ID}"` (or `"${HOSTNAME}"`, where the host name is stable: a StatefulSet pod's, never a Deployment's, whose every restart is a new name, a new peer and one more of the per-node records the coordination store keeps without an age) means the same: Tier A expands `${VAR}` before it decodes. A reference expands anywhere in a text field, but must be the whole value of a number or boolean (a port, `stream.replicas`) (see [Environment Variable References](../getting-started/configuration.md#environment-variable-references)).
 
 **One node or three, never two.** Two embedded-KV members have no quorum without each other, so the fleet stops when either restarts, and a rolling upgrade restarts them one at a time. Tier A refuses a two-member config by name, counting this node and the **other** members `stream.cluster.peers` names: an entry recognisably this node's own route, or a repeat, is left out with a warning; an alias of this host it cannot recognise counts as a member. See [Running a Fleet](fleet.md#what-a-fleet-needs).
 
@@ -840,7 +866,7 @@ crewlet run -config crewlet.yaml    # engine + embedded API on :80
 
 (`-api-port 8000` on the command line does the same.) Every single-host walkthrough in these docs uses this shape, and the embedded server **is** the webhook target the integrations register (e.g. `http://host.docker.internal:8000/webhooks/gitlab`). **Port 80 buys exactly one thing**: a webhook URL with no `:port` suffix, which matters when the address is pasted into a vendor's UI by hand or must survive a proxy that rewrites ports. It costs a privileged bind: as a non-root process on Linux that needs `sudo sysctl net.ipv4.ip_unprivileged_port_start=80` (persist in `/etc/sysctl.d/`) or `CAP_NET_BIND_SERVICE`.
 
-A company with no inbound webhook at all (chat on Mattermost or the engine's own, no vendor code host or tracker) gets nothing for the privileged bind: the bundled example, `examples/nimbus.config.yaml`, runs every surface on the engine itself and takes `api.port: 8000`. A company that registers a vendor's webhooks is the one port 80 pays for. Either way the seats' `direct` boxes dial that port on loopback for their tools, at the address the node derives from the socket it binds, so nothing has to match it; `CREWLET_MCP_BRIDGE_URL` comes in only once an entry places its runs in `container`, or on a node without `ingress`. Make sure nothing else already owns the port you pick.
+A company with no inbound webhook at all (chat on the engine's own, no vendor code host or tracker) gets nothing for the privileged bind: the bundled example, `examples/nimbus.config.yaml`, runs every surface on the engine itself and takes `api.port: 8000`. A company that registers a vendor's webhooks is the one port 80 pays for. Either way the seats' `direct` boxes dial that port on loopback for their tools, at the address the node derives from the socket it binds, so nothing has to match it; `CREWLET_MCP_BRIDGE_URL` comes in only once an entry places its runs in `container`, or on a node without `ingress`. Make sure nothing else already owns the port you pick.
 
 Do **not** also start a second node on the same host with such a file: both read the same `api.port`, and the second binder hits `EADDRINUSE` and fails its boot at once, naming the address, before it has recovered anything.
 
@@ -1095,9 +1121,11 @@ runtime's line) for the reads of its [live readings](../concepts/code-sandbox.md
 beside its other floors; a node whose boxes run on its own host and whose memory
 cannot hold it beside them and its boxes' floor is refused at boot, naming the
 shortfall. It keeps one set more
-for each 38 MiB its memory leaves past those floors (its boxes' line past its
-floor, or past Gitlet's 2 GiB a core or the engine's own share), up to its
-turns and its cores. `engine_live_advances` logs how many and what bounded
+for each 38 MiB its memory leaves past those floors, up to its turns and its
+cores: its boxes' line past its floor; on a Gitlet node, past the transfers its
+lanes were sized to and its background's floor, counted once the lanes are, so
+a node's default lanes are the same whatever sets it keeps; elsewhere past the
+engine's own share. `engine_live_advances` logs how many and what bounded
 them (`turns`, `cores` or `memory`); where memory did, it names the memory one
 more set and every set up to the cap would need.
 
@@ -1130,7 +1158,8 @@ the memory leaves, in this order of keeping:
    keeps for those holders on each core it serves;
 3. one run at that peak, the least a node running seats exists for;
 4. on a Gitlet node, Gitlet's 2 GiB for each core the rest backs whole, and never
-   less than the 512 MiB of the one transfer it always runs
+   less than the one transfer it always runs (224 MiB) and its background's
+   floor beside it (375 MiB), 599 MiB
    ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node));
 5. the live readings' sets of stage buffers past the first, 38 MiB each, up to
    the node's turns and cores ([The engine's memory limit](#the-engines-memory-limit));
@@ -1993,12 +2022,11 @@ transcript reads its API answers and 1 997 MiB where it runs seats too, and 38 M
 sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
 running seats also holds its harness calls and boxes
 ([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools
-alone take it past its memory, and its Go memory limit sits below them: under
-concurrent load at the bounds expect GC pressure, then the out-of-memory killer.
-It still boots and serves, logging
-`code_cache_memory_short` once, but at the default `node.max_concurrent` give a
-node running seats beside Gitlet 4 GiB of memory or more in all, or run Gitlet
-on a node of its own.
+alone take it past its memory, leaving nothing for its background work's
+floor ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
+It is refused at boot: at the default `node.max_concurrent` give a node running
+seats beside Gitlet 4 GiB of memory or more in all, or run Gitlet on a node of
+its own.
 
 The node that publishes also holds:
 
@@ -2139,7 +2167,7 @@ from that map — a guard test fails if the two drift.
 | `notification` | `external_notification`, `notification_skipped`, `notifications_coalesced`, `turn_trigger_skipped`, `wake_held` |
 | `system` | `agent_phase_completed`, `agent_phase_started`, `agent_turn_browser_held`, `agent_turn_completed`, `agent_turn_joined`, `agent_turn_started`, `agent_turn_steered`, `agent_turn_stopped`, `auxiliary_spend`, `budget_exhausted`, `executor_collected`, `change_merged`, `change_opened`, `code_check_finished`, `code_expunged`, `code_fetched`, `code_imported`, `code_mirror_pushed`, `code_queue_ejected`, `code_target_broken`, `llm_fleet_full`, `llm_fleet_moved`, `llm_fleet_room`, `llm_unavailable`, `phase.tool_skill_blocked`, `prompt.size`, `provider_fallback`, `review_submitted`, `seat_placed`, `seat_provider_parked`, `seat_provider_released`, `seat_released`, `skill_telemetry_write_failed`, `subagent_batched`, `turn.guard_breach` |
 | `task` | `executor_asked`, `executor_answered`, `executor_finished`, `executor_failed`, `executor_launched`, `executor_stopped`, `scheduled_fire_superseded`, `scheduled_task_fired`, `task_assigned`, `work_pickup`, `delegated_review` |
-| `webhook` | `inbound_delivery` — one row per delivery presented to one seat, from a [webhook route](../reference/api-endpoints.md) or a [Mattermost socket](../integrations/mattermost.md#running-on-a-fleet). The row is filed under the delivery's own label (`webhook:<event>`, `forge:<event>`, `socket:posted`) rather than under `inbound_delivery`, with the provider's exact bytes as its payload |
+| `webhook` | `inbound_delivery` — one row per delivery presented to one seat, from a [webhook route](../reference/api-endpoints.md). The row is filed under the delivery's own label (`webhook:<event>`, `forge:<event>`) rather than under `inbound_delivery`, with the provider's exact bytes as its payload |
 
 **The map is also the admission list.** A type that is not in it is not written
 and does not reach the activity feed — so the exclusions below are
