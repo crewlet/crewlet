@@ -17,7 +17,7 @@ func TestEveryBoxOutcomeAndLossThisBuildNamesIsValid(t *testing.T) {
 	}
 	seen = map[string]bool{}
 	for _, l := range []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted,
-		BoxAged, BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxOverBudget, BoxArchiveOff} {
+		BoxAged, BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff} {
 		if !l.Valid() || seen[string(l)] {
 			t.Errorf("loss %q: valid %v, said before %v", l, l.Valid(), seen[string(l)])
 		}
