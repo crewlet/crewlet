@@ -218,3 +218,30 @@ func TestAPanicThroughAResumedStreamGoesOnAndItsSetComesBack(t *testing.T) {
 			got, back, after)
 	}
 }
+
+// A STAGE'S INPUT IS NEVER LENT A BUFFER PAST feedMost, as reserve never
+// makes one: a stream resumed with a stage whose bound a seam moved past it
+// answers [ErrStageBound] from then on, and its set holds nothing for it.
+//
+// Mutation: make the lent buffer whatever its size ([feed.lend]).
+func TestAStageIsNeverLentABufferPastFeedMost(t *testing.T) {
+	t.Parallel()
+	sets := NewStageBuffers(1)
+	set, err := sets.Take(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewStream(io.Discard)
+	if _, err := s.Write([]byte(strings.Repeat("a\n", wholeBytes/2+1))); err != nil || s.p == nil {
+		t.Fatalf("the premise: a write past the length redacted whole builds the stages (%v)", err)
+	}
+	f := s.p.feeds()[0]
+	f.bound, f.grow = feedMost+1, 0 // THE SEAM
+	s.Resume(set)
+	_, _, got := s.Flush()
+	if !errors.Is(got, ErrStageBound) || len(set.bufs) > 0 && cap(set.bufs[0]) > feedMost {
+		t.Errorf("a stage bound at %d bytes, resumed: the stream answered %v and its set holds %d bytes for "+
+			"it; want %v and nothing past %d", feedMost+1, got, cap(set.bufs[0]), ErrStageBound, feedMost)
+	}
+	s.Park()
+}
