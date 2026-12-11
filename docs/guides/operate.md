@@ -203,7 +203,7 @@ An export is one zip archive of the company, for the person who asked to take it
 | `pages/<container>/<id>.md` | Every live page, its title as the heading. |
 | `files/<project>/<path>` | Every project's files, each checked against its recorded SHA-256 as it is copied. |
 | `work/<project>/<key>/item.json`, `comments.jsonl`, `history.jsonl`, `flow.jsonl` | Every live work item with its links, and all of its comments, changes and flow records, each newest first. An item whose key another claimed first is under its id. |
-| `chat/<room>/room.json`, `messages.jsonl` | Each room every seat may read (public and unit rooms) and its messages, oldest first. |
+| `chat/<room>/room.json`, `messages.jsonl` | Each room every seat may read (public and unit rooms) and its messages, oldest first. A room or message a newer build of the engine wrote is left out and counted in `left_out`. |
 | `history/<handle>/turns.jsonl` | Each agent seat's turns, every phase's record whole (prompts, responses, tool calls), newest first, as far back as the event logs keep them (30 days). Read by each seat's handle today: a removed seat's turns, and a seat's under an earlier handle, are not exported. A node that did not answer is named in `left_out`. |
 | `artifacts/<id>/artifact.json`, `files/<path>`, `assets/<asset id>`, `data/<collection>.csv` | Every live artifact's head version and its files, its assets (`artifact.json` names each), and each datastore collection but a private one, as its CSV export writes it. |
 
