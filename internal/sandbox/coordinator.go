@@ -766,9 +766,9 @@ type CoordinatorOptions struct {
 	// Now is the clock, injectable for tests.
 	Now func() time.Time
 
-	// Fleet is the fleet's time a run's turn cap ([PendingRun.Deadline]) and a
-	// held call's lapse ([HeldCall.LapsesAt]) are judged on, read at each
-	// judgement: the engine's FleetTime. Required.
+	// Fleet is the fleet's time a run's turn cap ([PendingRun.Deadline]), a
+	// held call's lapse ([HeldCall.LapsesAt]) and a seat's save allowance are
+	// judged on, read at each judgement: the engine's FleetTime. Required.
 	Fleet func() fleettime.Clock
 }
 

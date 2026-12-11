@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -224,8 +227,52 @@ func TestAGrowthActsLapseIsShapedAgainstItsHold(t *testing.T) {
 	}
 }
 
-// THE RETYPED STAMPS KEEP THEIR BYTES: a run's cap and a held call's lapse are
-// written as the instant always was, omitted where zero, and
+// A SAVE IS COUNTED AGAINST ITS SEAT NO SHORTER THAN ITS UNTIL ON ANY NODE:
+// minted as a save mints it, judged wherever the seat is charged next.
+//
+// Mutation: judge an entry on the fleet's latest edge, and a node whose
+// measure errs late stops counting it early.
+func TestASaveIsCountedNoShorterThanItsUntilOnAnyNode(t *testing.T) {
+	t.Parallel()
+	for _, minter := range fleetNodes() {
+		ledger := saveLedger{V: saveLedgerVersion, Entries: []savedEntry{{ID: uuid.New(),
+			Until: windowClock(minter.at(fleetBegan)).DeadlineIn(saveLedgerHold), Bytes: 1}}}
+		for _, judge := range fleetNodes() {
+			if live := ledger.live(judge.at(fleetBegan.Add(saveLedgerHold - time.Nanosecond))); len(live) != 1 {
+				t.Errorf("a save minted on %+v stopped counting early on %+v", minter, judge)
+			}
+			if live := ledger.live(judge.at(fleetBegan.Add(saveLedgerHold + 4*iam.WindowClockErr))); len(live) != 0 {
+				t.Errorf("a save minted on %+v still counts on %+v four caps past its end", minter, judge)
+			}
+		}
+	}
+}
+
+// A SEAT'S ROOM COUNTS A SAVE ON THE FLEET'S TIME, never the node's own clock:
+// a node whose clock runs forty minutes ahead still counts a save another
+// node's ledger holds to the fleet's next minute.
+//
+// Mutation: read the ledger on the coordinator's raw clock (its Now), and the
+// room is the whole budget.
+func TestASeatsSaveRoomIsReadOnTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	ahead := fleetNode{skew: 40 * time.Minute, within: time.Second}
+	ledger := memory.NewFleet()
+	co := &Coordinator{now: func() time.Time { return fleetBegan.Add(ahead.skew) },
+		fleet: func() fleettime.Clock { return ahead.at(fleetBegan) }, saves: saveState{ledger: ledger}}
+	writeLedger(t, ledger, "swe", ledgerEntries(t, 1, 100, fleetBegan.Add(time.Minute)))
+	room, err := co.seatSaveRoom(t.Context(), "swe", 1000)
+	if err != nil {
+		t.Fatalf("seatSaveRoom: %v", err)
+	}
+	if room != 900 {
+		t.Errorf("the seat's room is %d, want 900: the save holds its 100 bytes until the fleet's next minute",
+			room)
+	}
+}
+
+// THE RETYPED STAMPS KEEP THEIR BYTES: a run's cap, a held call's lapse and a
+// save's end are written as the instant always was, omitted where zero, and
 // read back as the same instant.
 //
 // Mutation: drop omitzero from PendingRun.Deadline or HeldCall.LapsesAt, or
@@ -265,5 +312,13 @@ func TestTheFleetStampsKeepTheirWireBytes(t *testing.T) {
 	}
 	if none, _ := json.Marshal(HeldCall{ID: "h1", HeldAt: at}); bytes.Contains(none, []byte(`"lapses_at"`)) {
 		t.Errorf("a call with no lapse writes one: %s", none)
+	}
+
+	entry, err := json.Marshal(savedEntry{Until: fleettime.StoredDeadline(at)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(entry, append([]byte(`"until":`), instant...)) {
+		t.Errorf("a save's end is written %s, want its instant %s", entry, instant)
 	}
 }

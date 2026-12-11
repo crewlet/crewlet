@@ -73,6 +73,8 @@
   - `internal/sandbox.TestAHeldCallsLapseIsNeverHonouredLateOnAnyNode`
   - `internal/sandbox.TestACallWithNoLapseNeverLapses`
   - `internal/sandbox.TestAGrowthActsLapseIsShapedAgainstItsHold`
+  - `internal/sandbox.TestASaveIsCountedNoShorterThanItsUntilOnAnyNode`
+  - `internal/sandbox.TestASeatsSaveRoomIsReadOnTheFleetsTime`
   - `internal/sandbox.TestTheFleetStampsKeepTheirWireBytes`
   - `internal/agent/turn.TestTheLoopJudgesTheTurnsCapAtItsEdge`
   - `internal/agent/turn.TestATurnsCapIsNeverReachedEarlyOnANodeAhead`
@@ -136,7 +138,9 @@ cap (a `Deadline` minted where the turn begins, judged by its segments, the
 completion poll and the collection, which end it never early), a spend, public
 or admin act's held call (its `LapsesAt` a `Lapse`, minted where it is held and
 judged by the approval route, the coordinator and the lapse sweep, so no node
-honours it late), and an OpenID Connect flight
+honours it late), a seat's save of a running session (its entry's `Until` on
+the seat's save ledger a `Deadline`, so no node that charges the seat stops
+counting it early), and an OpenID Connect flight
 (aged at the earliest, its start refused as not yet
 stamped only past the latest plus `oidc.Skew`, each side's bound capped at a
 quarter of that skew). A check box's
@@ -167,14 +171,14 @@ step-up's cap and polarity: never late, ended at most 40 s early, where an
 hour a side would end a one-hour grant as it is minted. The cap is applied in
 the grant's one mint (`config.SeatGrantLapseIn`, and `config.SeatGrantedAt`
 beside it) and its judges (`SeatGrant.Live`, `SeatGrant.Left`), each held to
-`iam.WindowClockErr`. A turn's cap and a held call's lapse take it too, each
-minted and judged on a clock held to it (the turn cap's
+`iam.WindowClockErr`. A turn's cap, a held call's lapse and a save's count take
+it too, each minted and judged on a clock held to it (the turn cap's
 `engine.wallClockDeadline` and `turn.Settings`, `sandbox.PendingRun.PastDeadline`,
-`sandbox.HeldLapseIn` and `HeldCall.Lapsed`): a turn's cap ends never early and
-at most 40 s late, a held call's lapse never late and at most 40 s early. A
-held call's `HeldAt` stays on its node's raw clock, so its lapse is checked
-against it as a shape alone: within `objstore.AssumedClockSkew` and twice the
-cap of a day after it.
+`sandbox.HeldLapseIn` and `HeldCall.Lapsed`, the save ledger's mint and
+`live`): a turn's cap and a save end never early and at most 40 s late, a held
+call's lapse never late and at most 40 s early. A held call's `HeldAt` stays
+on its node's raw clock, so its lapse is checked against it as a shape alone:
+within `objstore.AssumedClockSkew` and twice the cap of a day after it.
 
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the
