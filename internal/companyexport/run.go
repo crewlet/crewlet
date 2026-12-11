@@ -3,6 +3,7 @@ package companyexport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -85,71 +86,80 @@ type claimed struct {
 	lost bool
 }
 
-// write applies change to the record at the version last written, and
-// reports whether the claim still held.
-func (c *claimed) write(ctx context.Context, x *Exporter, change func(*coord.CompanyExport)) bool {
+// write applies change to the record at the version last written. Once
+// another node holds the claim it is [errClaimLost]; where ctx ended it is
+// ctx's own error and the claim stands, for the caller to hand back or end;
+// a store that failed otherwise leaves the claim to lapse.
+func (c *claimed) write(ctx context.Context, x *Exporter, change func(*coord.CompanyExport)) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.lost {
-		return false
+		return errClaimLost
 	}
 	next := c.e
 	next.Parts = append([]objstore.Object(nil), c.e.Parts...)
 	change(&next)
 	stored, won, err := x.o.Exports.UpdateCompanyExport(ctx, next)
-	if err != nil || !won {
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return err
+	case err != nil:
 		c.lost = true
-		return false
+		return fmt.Errorf("companyexport: write the export's record: %w", err)
+	case !won:
+		c.lost = true
+		return errClaimLost
 	}
 	c.e = stored
-	return true
+	return nil
 }
 
 // build streams the archive into the store's parts, naming each on the record
 // as it lands, while a renewal keeps the claim; a lost claim stops it, and
-// the node that holds it then has the build.
-func (x *Exporter) build(ctx context.Context, e coord.CompanyExport, sections []Section) {
-	ctx, cancel := context.WithTimeout(ctx, e.RequestedAt.Add(BuildWithin).Sub(x.o.Now()))
+// the node that holds it then has the build. Where parent ends first (this
+// node stops) the build is handed back, never failed.
+func (x *Exporter) build(parent context.Context, e coord.CompanyExport, sections []Section) {
+	ctx, cancel := context.WithTimeout(parent, e.RequestedAt.Add(BuildWithin).Sub(x.o.Now()))
+	defer cancel()
 	c := &claimed{e: e}
-	var renewal sync.WaitGroup
-	renewal.Go(func() {
+	var running sync.WaitGroup
+	running.Go(func() {
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(renewEvery):
 			}
-			if !c.write(ctx, x, func(n *coord.CompanyExport) { n.HeldUntil = x.o.Now().Add(ClaimHold).UTC() }) {
+			if c.write(ctx, x, func(n *coord.CompanyExport) { n.HeldUntil = x.o.Now().Add(ClaimHold).UTC() }) != nil {
 				cancel()
 				return
 			}
 		}
 	})
-	defer func() {
-		cancel()
-		renewal.Wait()
-	}()
-
 	pr, pw := io.Pipe()
-	go func() {
+	running.Go(func() {
 		_, err := Write(ctx, pw, x.o.Company(), x.o.EngineVersion, x.o.Now(), sections)
 		_ = pw.CloseWithError(err)
-	}()
+	})
 	err := putParts(ctx, x.o.Objects, pr, PartBytes, coord.MaxCompanyExportParts, func(part objstore.Object) error {
 		// ADR-0206: a part is named only within objstore.RecordWithin of its
 		// key's minting, or the collector may have judged it already.
 		if x.o.Now().Sub(part.Key.Minted()) > objstore.RecordWithin {
 			return ErrStalePart
 		}
-		if !c.write(ctx, x, func(n *coord.CompanyExport) { n.Parts = append(n.Parts, part) }) {
-			return errClaimLost
-		}
-		return nil
+		return c.write(ctx, x, func(n *coord.CompanyExport) { n.Parts = append(n.Parts, part) })
 	})
+	// THE BUILD'S GOROUTINES END BEFORE IT DOES: the writer at the closed
+	// pipe, the renewal at the cancel, so no renewal follows the end.
 	_ = pr.CloseWithError(errClaimLost)
+	cancel()
+	running.Wait()
 	switch {
 	case c.isLost() || errors.Is(err, errClaimLost):
-		log.WarnContext(ctx, "company_export_claim_lost", "export", e.ID)
+		log.WarnContext(ctx, "company_export_claim_lost", "export", e.ID, "error", fmt.Sprint(err))
+		return
+	case err != nil && parent.Err() != nil:
+		x.release(parent, c)
 		return
 	case errors.Is(err, ErrTooLarge):
 		x.end(ctx, c, FailureTooLarge, err)
@@ -167,6 +177,23 @@ func (x *Exporter) build(ctx context.Context, e coord.CompanyExport, sections []
 	x.end(ctx, c, "", nil)
 }
 
+// release hands back a build this node stopped before it ended: the claim
+// cleared, so a peer takes it up at its next pass, and its attempt with it,
+// since the node stopped and the archive did not stop it. What it stored is
+// the collector's.
+func (x *Exporter) release(ctx context.Context, c *claimed) {
+	ctx = context.WithoutCancel(ctx)
+	err := c.write(ctx, x, func(n *coord.CompanyExport) {
+		n.Holder, n.HeldUntil, n.Parts = "", time.Time{}, nil
+		n.Attempts--
+	})
+	if err != nil {
+		log.WarnContext(ctx, "company_export_unreleased", "export", c.e.ID, "error", err.Error())
+		return
+	}
+	log.InfoContext(ctx, "company_export_released", "export", c.e.ID)
+}
+
 var errClaimLost = errors.New("companyexport: another node holds the build")
 
 func (c *claimed) isLost() bool {
@@ -180,7 +207,7 @@ func (c *claimed) isLost() bool {
 func (x *Exporter) end(ctx context.Context, c *claimed, failure string, cause error) {
 	ctx = context.WithoutCancel(ctx)
 	now := x.o.Now().UTC()
-	ok := c.write(ctx, x, func(n *coord.CompanyExport) {
+	err := c.write(ctx, x, func(n *coord.CompanyExport) {
 		n.Holder, n.HeldUntil = "", time.Time{}
 		n.EndedAt, n.ExpiresAt = now, now.Add(Lifetime)
 		n.State = coord.CompanyExportReady
@@ -188,7 +215,10 @@ func (x *Exporter) end(ctx context.Context, c *claimed, failure string, cause er
 			n.State, n.Failure = coord.CompanyExportFailed, failure
 		}
 	})
-	if !ok {
+	if err != nil {
+		if !errors.Is(err, errClaimLost) { // a peer that wrote first ended it
+			log.WarnContext(ctx, "company_export_unended", "export", c.e.ID, "error", err.Error())
+		}
 		return
 	}
 	if failure != "" {

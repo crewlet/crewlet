@@ -31,9 +31,9 @@ const (
 	// hold, so a slow store write never lets a live build lapse.
 	ClaimHold  = 2 * time.Minute
 	renewEvery = ClaimHold / 4
-	// MaxAttempts is how many builds an export begins before it fails: a
-	// node that stops mid-build is taken over, an archive that stops every
-	// node that builds it is not tried for ever.
+	// MaxAttempts is how many builds an export begins and does not get back
+	// before it fails: a node that dies mid-build is taken over, an archive
+	// that kills every node that builds it is not tried for ever.
 	MaxAttempts = 3
 	// pollEvery is how often a node looks for a build to take up and an
 	// export to forget, besides being woken by a start of its own.

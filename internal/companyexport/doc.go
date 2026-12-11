@@ -28,8 +28,9 @@
 //
 // # A build survives its node or fails visibly
 //
-// A node that builds claims the record for [ClaimHold] and renews the claim;
-// a node that stops loses it, and a node with workers takes the build up again
+// A node that builds claims the record for [ClaimHold] and renews the claim.
+// A node that stops hands the build back, its attempt with it; one that dies
+// loses the claim. Either way a node with workers takes the build up again
 // from the start, at most [MaxAttempts] builds, then the export fails as
 // node_lost. One nobody can build fails as timed_out at [BuildWithin]. Every
 // failure says why in one word on the record, which the status read answers.

@@ -324,6 +324,48 @@ func TestABuildANodeLeftIsTakenUpOrFailsVisibly(t *testing.T) {
 	}
 }
 
+// stall is a section that reads until its node stops, saying when it began.
+type stall struct{ began chan<- struct{} }
+
+func (stall) Name() string { return "stall" }
+func (s stall) Entries(ctx context.Context, _ func(Entry) error) error {
+	close(s.began)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A NODE THAT STOPS MID-BUILD HANDS THE BUILD BACK, its claim cleared and its
+// attempt given back, and a peer's next pass builds it: a stop never fails an
+// export.
+//
+// Mutation: end the build when its pass's context ends, and the export fails
+// as build_failed.
+func TestANodeThatStopsMidBuildHandsItToAPeer(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	a, b := r.node("node-a", "Acme"), r.node("node-b", "Acme")
+	began := make(chan struct{})
+	a.o.Sections = func() []Section { return []Section{stall{began: began}} }
+	e := r.start(t, a)
+	ctx, stop := context.WithCancel(t.Context())
+	passed := make(chan struct{})
+	go func() {
+		defer close(passed)
+		a.Pass(ctx)
+	}()
+	<-began
+	stop()
+	<-passed
+	if got, _ := b.Find(t.Context(), e.ID); got.State != coord.CompanyExportBuilding || got.Holder != "" ||
+		got.Attempts != 0 {
+		t.Fatalf("a build its node stopped is %+v; want it building, held by nobody, no attempt spent", got)
+	}
+	b.Pass(t.Context())
+	if got, _ := b.Find(t.Context(), e.ID); got.State != coord.CompanyExportReady || got.Attempts != 1 {
+		t.Errorf("the peer's pass left %+v; want it built", got)
+	}
+}
+
 // PAST THE KEPT EXPORTS THE OLDEST ENDED ONE IS FORGOTTEN, so the company
 // keeps a bounded number.
 func TestTheCompanyKeepsABoundedNumberOfExports(t *testing.T) {

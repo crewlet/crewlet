@@ -82,7 +82,8 @@ type CompanyExport struct {
 	// so the secret itself is never compared from the record.
 	Verifier string `json:"verifier"`
 	// Holder is the node building it and HeldUntil when its claim lapses,
-	// both empty while no node holds it; Attempts counts the builds begun.
+	// both empty while no node holds it; Attempts counts the builds begun
+	// and not handed back.
 	Holder    string    `json:"holder,omitempty"`
 	HeldUntil time.Time `json:"held_until,omitzero"`
 	Attempts  int       `json:"attempts,omitempty"`

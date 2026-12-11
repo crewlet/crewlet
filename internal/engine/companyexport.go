@@ -86,8 +86,8 @@ func (e *Engine) startExports(ctx context.Context) {
 	}
 }
 
-// stopExports ends the exporter's loop, a build under way included: its
-// claim lapses and a peer takes the build up. Safe where none started.
+// stopExports ends the exporter's loop, a build under way included, which
+// it hands back for a peer to take up. Safe where none started.
 func (e *Engine) stopExports() {
 	if e.endExports != nil {
 		e.endExports()
