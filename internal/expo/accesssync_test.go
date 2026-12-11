@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/expo"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -76,6 +77,7 @@ func (w *syncWorld) open() seataccess.OpenInput {
 func (w *syncWorld) syncAsking(asks map[string]seataccess.Ask) seataccess.SyncReport {
 	w.t.Helper()
 	report, err := seataccess.Sync(context.Background(), seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: w.vendor, Ledger: w.ledger, Sink: w.sink, Pass: "test", By: "test", Asks: asks,
 		Open:    w.open(),
 		OnDrift: func(_ context.Context, d seataccess.DriftRestored) { w.drift = append(w.drift, d) },
@@ -378,6 +380,7 @@ func TestAnExpoDisconnectKeepsNoToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := seataccess.Sync(context.Background(), seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: w.vendor, Ledger: w.ledger, Sink: w.sink, Pass: "test", By: "test",
 		Open: w.open(), Disconnect: true,
 	}); err != nil {

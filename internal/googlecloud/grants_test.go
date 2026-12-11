@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -43,9 +44,17 @@ func grantsList(f *fakeGoogle, project string, roles ...string) {
 // gcpGrant is a stored grant of role on projects, as the Agents tab writes it.
 func gcpGrant(id, role string, expires time.Time, projects ...string) config.SeatGrant {
 	return config.SeatGrant{
-		ID: id, Permission: role, Scope: projects, ExpiresAt: expires,
+		ID: id, Permission: role, Scope: projects, ExpiresAt: lapseOf(expires),
 		GrantedBy: "Ada", GrantedAt: time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC), Reason: "a topic for the release",
 	}
+}
+
+// lapseOf is an expiry at t, nil for the zero time: a permanent grant.
+func lapseOf(t time.Time) *fleettime.Lapse {
+	if t.IsZero() {
+		return nil
+	}
+	return config.SeatGrantLapseIn(fleettime.New(func() time.Time { return t }, nil), 0)
 }
 
 const pubsubEditor = "roles/pubsub.editor"

@@ -91,6 +91,23 @@ func (l Lapse) Sooner(other Lapse) Lapse {
 	return l
 }
 
+// After reports whether l passes later than other, by the two stamps alone
+// and no clock: which of two grants outlasts the other, or a lapse held to a
+// bound minted beside it. The zero Lapse has passed, so it is After none, and
+// every other Lapse is After it.
+func (l Lapse) After(other Lapse) bool { return l.lapse.After(other.lapse) }
+
+// Until is the most time left before l passes on c, counted to the latest the
+// fleet's time can be, the edge [Lapse.Passed] judges at, never negative: zero
+// exactly when Passed. A DOOR (package doc): a duration leaves here for a
+// local timer that must fire no later than l does. Zero for the zero Lapse.
+func (l Lapse) Until(c Clock) time.Duration {
+	if l.lapse.IsZero() {
+		return 0
+	}
+	return max(l.lapse.Sub(c.latest()), 0)
+}
+
 // IsZero reports the zero Lapse, as its time's IsZero does.
 func (l Lapse) IsZero() bool { return l.lapse.IsZero() }
 
@@ -105,6 +122,20 @@ func (l Lapse) MarshalJSON() ([]byte, error) { return l.lapse.MarshalJSON() }
 
 // UnmarshalJSON is time.Time's, in UTC.
 func (l *Lapse) UnmarshalJSON(b []byte) error { return unmarshal(b, &l.lapse) }
+
+// MarshalYAML is time.Time's, so a document a lapse sits in keeps its bytes.
+func (l Lapse) MarshalYAML() (any, error) { return l.lapse, nil }
+
+// UnmarshalYAML is time.Time's, in UTC. The YAML decoder's callback form, so
+// this package imports no YAML library; a null never reaches it.
+func (l *Lapse) UnmarshalYAML(decode func(any) error) error {
+	var t time.Time
+	if err := decode(&t); err != nil {
+		return err
+	}
+	l.lapse = t.UTC()
+	return nil
+}
 
 // Started is the start of an age counted for its holder: never aged early by
 // any node. The zero Started is never older than anything.

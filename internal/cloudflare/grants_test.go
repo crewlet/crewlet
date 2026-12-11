@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -17,9 +18,17 @@ import (
 // permanent), as the Agents tab's save writes one.
 func grantOf(id, group string, expires time.Time, zones ...string) config.SeatGrant {
 	return config.SeatGrant{
-		ID: id, Permission: group, Scope: zones, ExpiresAt: expires,
+		ID: id, Permission: group, Scope: zones, ExpiresAt: lapseOf(expires),
 		GrantedBy: "Ada", GrantedAt: time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC), Reason: "an origin rule",
 	}
+}
+
+// lapseOf is an expiry at t, nil for the zero time: a permanent grant.
+func lapseOf(t time.Time) *fleettime.Lapse {
+	if t.IsZero() {
+		return nil
+	}
+	return config.SeatGrantLapseIn(fleettime.New(func() time.Time { return t }, nil), 0)
 }
 
 // holdsOn reports whether a token's policy allows group on exactly the

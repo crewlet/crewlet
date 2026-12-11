@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -96,7 +97,8 @@ func syncWith(t *testing.T, v seataccess.Vendor, ledger *seataccesstest.Ledger, 
 	c *config.Company, ask ...*seataccess.IdentityAsk) *seataccess.IdentityRecord {
 	t.Helper()
 	in := seataccess.SyncInput{Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: ledger,
-		Pass: "pass-1", By: "test", Now: func() time.Time { return at }}
+		Fleet: fleettime.New(func() time.Time { return at }, nil),
+		Pass:  "pass-1", By: "test", Now: func() time.Time { return at }}
 	if sink != nil {
 		in.Sink = sink
 	}

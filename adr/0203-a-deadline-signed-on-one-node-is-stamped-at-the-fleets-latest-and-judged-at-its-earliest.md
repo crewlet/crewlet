@@ -59,6 +59,13 @@
   - `internal/api/auth.TestATierATokensProofIsStampedOnTheCappedClock`
   - `internal/authz.TestEveryCheckOfARequestIsDecidedOnItsRoutesReading`
   - `internal/authz.TestARouterWithNoClockNeverDecidesOnTheWallClock`
+  - `internal/fleettime.TestTwoLapsesOrderByThemselves`
+  - `internal/fleettime.TestTheTimeLeftBeforeALapseNeverHonoursItLate`
+  - `internal/fleettime.TestTheTimeLeftBeforeALapseRunsOutExactlyAsItPasses`
+  - `internal/fleettime.TestALapseWritesItsYAMLAsItsTime`
+  - `internal/config.TestAGrantIsNeverHonouredPastItsExpiryOnAnyNode`
+  - `internal/config.TestAGrantsClockCountsNoMeasureErringPastItsCap`
+  - `internal/config.TestAGrantWithNoExpiryIsPermanentOnEveryClock`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -106,8 +113,11 @@ quarter of that less the link's life, so the spent claim outlives every
 honoured state), a check's running attempt (its `StartedAt` stamped at
 the runner's latest, aged by the home's sweep at its earliest), a model's
 device sign-in and check (each record's deadline and linger), a GitHub App
-creation's state (its spent claim held as the install link's is), and an
-OpenID Connect flight (aged at the earliest, its start refused as not yet
+creation's state (its spent claim held as the install link's is), an agent
+seat's grant beside its level (its expiry a `Lapse`, minted at the earliest
+and judged at the latest, so no node honours it late, and off the credential
+`seataccess.LapseLead` before it at the latest), and an OpenID Connect flight
+(aged at the earliest, its start refused as not yet
 stamped only past the latest plus `oidc.Skew`, each side's bound capped at a
 quarter of that skew). A check box's
 token is a backstop the attempt's row gates, so it is taken twice
@@ -121,18 +131,23 @@ invitation's, a session's absolute and idle ends, and every end carried from
 them (an assistant grant, a live view's timer, an artifact frame's ticket).
 Each side's bound counts only up to it, so one is honoured at most 40 s late,
 where `objstore.AssumedClockSkew` per side would allow four hours, twice the
-raw clocks' two. A step-up proof takes the same cap the other way: never
-late, refused at most 40 s early, where an hour a side would end a
-five-minute window as it is taken. A healthy measure errs by about a second across regions
-(two stamp-to-acks and the store clock's drift, ADR-0201); one wider is
-puts taking seconds, or a round trip someone on the path inflated to stretch
-a credential's life, and reads the raw clock instead. The cap is applied
-where each window's clock enters: `iamdomain.NewWriter` and every row
-predicate and SQL bound, `credential`'s expiry check, `session.New`,
-`auth.NewTokens` and `auth.NewDelegations`, `iamapi.New`, `ticket.New`, the
-founder seed, `auth.New` (the guard's proofs) and `iam.Principal.Fresh`,
-which caps whatever clock it is handed: a route's pinned reading keeps its
-one instant, held to the cap only where freshness is judged.
+raw clocks' two. A step-up proof takes the same cap the other way: never late,
+refused at most 40 s early, where an hour a side would end a five-minute
+window as it is taken. A healthy measure errs by about a second across regions
+(two stamp-to-acks and the store clock's drift, ADR-0201); one wider is puts
+taking seconds, or a round trip someone on the path inflated to stretch a
+credential's life, and reads the raw clock instead. The cap is applied where
+each window's clock enters: `iamdomain.NewWriter` and every row predicate and
+SQL bound, `credential`'s expiry check, `session.New`, `auth.NewTokens` and
+`auth.NewDelegations`, `iamapi.New`, `ticket.New`, the founder seed,
+`auth.New` (the guard's proofs) and `iam.Principal.Fresh`, which caps whatever
+clock it is handed: a route's pinned reading keeps its one instant, held to
+the cap only where freshness is judged. An agent seat's grant takes the
+step-up's cap and polarity: never late, ended at most 40 s early, where an
+hour a side would end a one-hour grant as it is minted. The cap is applied in
+the grant's one mint (`config.SeatGrantLapseIn`, and `config.SeatGrantedAt`
+beside it) and its judges (`SeatGrant.Live`, `SeatGrant.Left`), each held to
+`iam.WindowClockErr`.
 
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/configapi"
@@ -65,9 +64,11 @@ func (s *Service) saveRequestedGrant(ctx context.Context, req seataccess.GrantRe
 			seataccess.LaneName(req.Lane)}
 	}
 	before := seat.Lanes[req.Lane].Desired
-	now := time.Now().UTC()
+	// ONE READING OF THE FLEET'S TIME mints the grant, stamps it and judges
+	// it, so a grant asked for its whole bound is held to that same bound.
+	fleet := s.fleet.Pinned()
 	if slices.ContainsFunc(before.Grants, func(g seataccess.Grant) bool {
-		return g.Request == req.ID && g.Live(now) && g.ExpiresAt.IsZero() == permanent
+		return g.Request == req.ID && g.Live(fleet) && (g.ExpiresAt == nil) == permanent
 	}) {
 		return nil
 	}
@@ -77,8 +78,8 @@ func (s *Service) saveRequestedGrant(ctx context.Context, req seataccess.GrantRe
 	}
 	by := auth.AttributionOf(ctx)
 	after := before
-	after.Grants = append(slices.Clone(before.Grants), req.Grant(permanent, now))
-	stamped, err := seataccess.StampGrants(before, after, by.Name, now)
+	after.Grants = append(slices.Clone(before.Grants), req.Grant(permanent, fleet))
+	stamped, err := seataccess.StampGrants(before, after, by.Name, fleet)
 	if err != nil {
 		return &seataccess.GrantRefused{Reason: err.Error()}
 	}
@@ -88,7 +89,7 @@ func (s *Service) saveRequestedGrant(ctx context.Context, req seataccess.GrantRe
 			offer = o
 		}
 	}
-	if refusal := grantRefusal(offer, before, stamped); refusal != nil {
+	if refusal := grantRefusal(offer, before, stamped, fleet); refusal != nil {
 		return &seataccess.GrantRefused{Reason: refusal.Detail}
 	}
 	if err = admit(seataccess.NeedsStepUp(offer, before, stamped)); err != nil {

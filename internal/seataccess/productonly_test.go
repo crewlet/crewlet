@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -41,6 +42,7 @@ func atlassianSync(t *testing.T, block *config.RoleJira) (*seataccesstest.Vendor
 		Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{Jira: block},
 	}}}
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC) }, nil),
 		Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: seataccesstest.NewLedger(),
 		Sink: seataccesstest.NewSink(), Pass: "pass-1", By: "reconcile loop",
 		Now: func() time.Time { return time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC) },
