@@ -17,6 +17,7 @@
   - `internal/api/configapi.TestAWriteNarrowingDelegationSavesWhileApprovalsAreWithheld`
   - `internal/config.TestOnlyRemovingNarrowsDelegation`
   - `internal/engine.TestTurningDelegationOffReturnsEveryRequestToPeople`
+  - `internal/engine.TestAMaintenanceModeNodeLearnsWhatTheCompanyIsWithheld`
 - **Tag-status:** unreleased
 
 ## The decision
