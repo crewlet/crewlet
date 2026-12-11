@@ -691,8 +691,15 @@ func (fs *LiveFeeds) countKept(ctx context.Context, run PendingRun, c *liveCount
 		if err != nil {
 			return at.RequestCount, fmt.Errorf("sandbox: count the requests of run %s: %w", run.TurnID, err)
 		}
-		if at.Behind == 0 || ctx.Err() != nil {
+		if at.Behind == 0 {
 			return at.RequestCount, nil
+		}
+		select {
+		case <-ctx.Done():
+			// WHERE CTX ENDS FIRST, the read that landed, as a reading's count
+			// answers ([liveFeed.count]).
+			return at.RequestCount, nil
+		default:
 		}
 	}
 }
