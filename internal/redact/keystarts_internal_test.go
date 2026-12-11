@@ -57,13 +57,11 @@ func keyLineStarts(text string) []int {
 
 // A KEY READ AT A LINE START IS THE ONE A FRESH READ FINDS: over texts of keys
 // at line starts cut every way ([keyStartTexts]), [keyAtLine] asked of each
-// line to its break, to the bound and to the text's end, in order, again and
-// at random, answers what [keyedIndex] of the line does; and the rule's search
-// for its next match, from each line start and a byte before it, with the
-// record those asks left, finds what [keyedNext] does, of a string and of
-// bytes, both where it derives the match from the line held and where it reads
-// it again (each counted, both reached). And a decision loop over each text
-// decides with one record what it decides with none.
+// line to its break, the bound and the text's end, in order, again and at
+// random, answers what [keyedIndex] does; the rule's search from each line
+// start and a byte before it finds what [keyedNext] does, of a string and of
+// bytes, both deriving the match from the line held and reading it again (each
+// counted, both reached); and a decision loop decides with a record as without.
 //
 // Mutation: hold a line by its start alone, derive a match without asking
 // whether the line held shows its end, take a match cut at the bound for the

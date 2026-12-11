@@ -3149,10 +3149,7 @@ func isSpace(c byte) bool { return c == ' ' || c == '\t' }
 // value runs on across it and is replaced around it ([rule.write]), the text
 // not saying which a break is. ONE READ OF THE VALUE, HOWEVER MANY BREAKS IT
 // HOLDS: whether a letter or digit follows a break is read only as far as the
-// first one ([wordAfter]).
-//
-// c is where the keys after its breaks are read off, nil or text's own
-// ([keyStarts]).
+// first one ([wordAfter]). c holds what the keys after them read ([keyStarts]).
 func valueEnd[T textual](text T, at int, c *lineStarts) int {
 	for i := at; i < len(text); i++ {
 		if valueStop(text, i, c) {
