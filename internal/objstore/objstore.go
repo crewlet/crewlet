@@ -476,9 +476,8 @@ func JoinOwner(owner ...string) string { return strings.Join(owner, "/") }
 //	Derived     yes, while named      no       no                   yes                     no
 //	Expendable  yes, while named      no       no                   no                      no
 //
-// A backup recurs and is rarely restored, so it skips rebuildable bytes; a
-// move is made once. NO DEFAULT: the zero value is refused
-// ([ReferenceTable.Validate]), as a live table read as retired is unaudited.
+// A backup recurs and is rarely restored, so it skips rebuildable bytes. NO
+// DEFAULT: the zero value is refused ([ReferenceTable.Validate]).
 type Standing string
 
 const (
