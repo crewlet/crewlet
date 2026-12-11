@@ -143,7 +143,7 @@ func (s *CoordStore) ClaimWaitOver(ctx context.Context, turnID, launch string, f
 		run.WaitOver = &over
 		run.Status = StatusResumed
 		if fence.Fenced() {
-			run.Owner, run.OwnerEpoch = fence.Owner, fence.Epoch
+			s.own(run, fence.Owner, fence.Epoch)
 		}
 		return true
 	})
@@ -198,7 +198,7 @@ func (s *CoordStore) ReviveWaitOver(ctx context.Context, turnID string, revival 
 		}
 		run.Status, run.WaitOver = over.From, &over
 		if fence.Fenced() {
-			run.Owner, run.OwnerEpoch = fence.Owner, fence.Epoch
+			s.own(run, fence.Owner, fence.Epoch)
 		}
 		return true
 	})

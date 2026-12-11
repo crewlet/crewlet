@@ -232,16 +232,16 @@ func callValue[T textual](f *valueFunc, text T, start, end int, prior [][2]int) 
 }
 
 type readFunc struct {
-	s func(string, int, int, [][2]int) aValue
-	b func([]byte, int, int, [][2]int) aValue
+	s func(string, int, int, [][2]int, *textReads) aValue
+	b func([]byte, int, int, [][2]int, *textReads) aValue
 }
 
-func callRead[T textual](f *readFunc, text T, start, end int, prior [][2]int) aValue {
+func callRead[T textual](f *readFunc, text T, start, end int, prior [][2]int, seen *textReads) aValue {
 	switch v := any(text).(type) {
 	case string:
-		return f.s(v, start, end, prior)
+		return f.s(v, start, end, prior, seen)
 	case []byte:
-		return f.b(v, start, end, prior)
+		return f.b(v, start, end, prior, seen)
 	}
 	panic("redact: unreachable")
 }

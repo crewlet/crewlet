@@ -34,8 +34,10 @@ func (e *Engine) armExecutorTails(ctx context.Context) error {
 	// THE READINGS OUTLIVE THE REQUESTS THAT START THEM and end in
 	// stopExecutorTails: a read of a box is shared by everybody watching the
 	// run and runs under its own budget.
+	// ITS SETS OF STAGE BUFFERS, made with its memory lines after this
+	// ([Engine.keepLiveAdvances]), so resolved per reading.
 	e.sandboxFeeds = sandbox.NewLiveFeeds(context.WithoutCancel(ctx), sandbox.LiveFeedsOptions{
-		Manager: e.sandboxManager,
+		Manager: e.sandboxManager, Sets: e.liveStageSets,
 	})
 	var q sandboxTailQueue
 	if e.backends.Queue != nil {

@@ -493,7 +493,7 @@ type Runner struct {
 	// ([Runner.tailRedaction]): nil, [redact.NewStream], in every runner New
 	// builds; a field so a case stands a stream that refuses in a way no text
 	// reaches.
-	newTailRedaction func(io.Writer) liveRedaction
+	newTailRedaction func(io.Writer) tailStream
 }
 
 var _ sandbox.Runner = (*Runner)(nil)

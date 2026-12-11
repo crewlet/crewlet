@@ -311,6 +311,7 @@ func (e *events) turn(at time.Time, agent, handle, turn string, failed bool,
 	})
 	e.add("turn_completed", at, agent, "Dev", map[string]any{
 		"agent_id": agent, "agent_handle": handle, "role": "Dev", "turn_id": turn,
+		"started_at": at.Add(-duration).UTC(), "ended_at": at.UTC(),
 		"duration_ms": duration.Milliseconds(), "turn": whole,
 	})
 }
@@ -320,6 +321,7 @@ func (e *events) turn(at time.Time, agent, handle, turn string, failed bool,
 func (e *events) turnCalling(at time.Time, agent, handle, turn string, tools ...map[string]any) {
 	e.add("turn_completed", at, agent, "Dev", map[string]any{
 		"agent_id": agent, "agent_handle": handle, "role": "Dev", "turn_id": turn,
+		"started_at": at.Add(-time.Second).UTC(), "ended_at": at.UTC(),
 		"duration_ms": 1000, "turn": map[string]any{"duration_ms": 1000, "tools": tools},
 	})
 }

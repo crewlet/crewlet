@@ -1,12 +1,16 @@
 package redact
 
-import "sync"
+import (
+	"sync"
+	"unsafe"
+)
 
-// StreamHeldBytes is the most a [Stream] holds: its stages' windows as text
-// and as entries ([streamBound]), and for a moment the keys' stage's buffer it
-// outgrows beside the new one ([keysBytes]). Derived from the code, as
-// TestAStreamHoldsNoMoreThanItsStagesWindows holds every stream to it, so a
-// caller counting a stream's memory follows the table as it grows.
+// StreamHeldBytes is the most a [Stream] holds while it writes: its stages'
+// windows as text and as entries ([streamBound]), and for a moment the keys'
+// stage's buffer it outgrows beside the new one ([keysBytes]). Derived from
+// the code, as TestAStreamHoldsNoMoreThanItsStagesWindows holds every stream
+// to it, so a caller counting a stream's memory follows the table as it
+// grows. A parked stream holds less ([Stream.Retained]).
 func StreamHeldBytes() int {
 	text, entries := streamBound()
 	return text + entries + keysBytes
@@ -42,11 +46,11 @@ func longestMarker() int {
 // [streamWindow]; the keys' stage holds what lies behind where it reads (four
 // blocks' reach) and a step past it, and while it waits on claims the text
 // every claims stage holds past its resume. An edit stands for a marker,
-// fifteen bytes of input at least, at 32 bytes; a value, six bytes, at 16, as
-// many again while trimmed; a claim, five bytes (`pwd:` and a break), at 96;
-// the early windows, [earlyWindows] at 32 in each of two lists and at 16 in
-// the list of what was written at each; and the room for the edits the claims
-// stages hand on ([handedEdits]).
+// fifteen bytes of input at least, at its 40 bytes; a value, six bytes, at 16,
+// as many again while trimmed; a claim, five bytes (`pwd:` and a break), at
+// 96; the early windows, [earlyWindows] at 32 in each of two lists and at 16
+// in the list of what was written at each; and the room for the edits the
+// claims stages hand on ([handedEdits]).
 func streamBound() (text, entries int) {
 	table := len(rules())
 	readers := 1
@@ -59,20 +63,33 @@ func streamBound() (text, entries int) {
 	keys := keysBytes
 	lag := (table - 1 + 1) * (stageStep + pieceBytes + longestMarker())
 	text = (table+tracking)*streamWindow() + keys + lag + pieceBytes
-	entries = tracking*streamWindow()*32/15 + 2*2*16*((stageReach+8)/6+1) + (keys+stageStep)*96/5 + 2*32*earlyWindows + 16*earlyWindows +
-		32*handedEdits()
+	edit := editBytes()
+	entries = tracking*streamWindow()*edit/15 + 2*2*16*((stageReach+8)/6+1) + (keys+stageStep)*96/5 + 2*32*earlyWindows + 16*earlyWindows +
+		edit*handedEdits()
 	return text, entries
 }
 
 // handedEdits is the most edits the claims stages keep room for, which they
 // share ([ruleStage.hand]): those in a piece and a marker of output, each a
 // marker, at append's growth past 256 (a quarter and 192), rounded up to a
-// page of 32-byte edits.
+// page of edits.
 func handedEdits() int {
 	shortest := len(keyMarker)
 	for _, m := range ruleMarkers() {
 		shortest = min(shortest, len(m))
 	}
 	n := (pieceBytes+longestMarker())/shortest + 2
-	return n + n/4 + 192 + 8192/32
+	return n + n/4 + 192 + 8192/editBytes()
 }
+
+// editBytes is the bytes an [edit] takes, its five ints: 40 on a 64-bit build.
+func editBytes() int { return sizeOf[edit]() }
+
+// sizeOf is the bytes a T takes.
+func sizeOf[T any]() int {
+	var v T
+	return int(unsafe.Sizeof(v))
+}
+
+// capBytes is the bytes s's backing array takes, at its capacity.
+func capBytes[S ~[]E, E any](s S) int { return cap(s) * sizeOf[E]() }

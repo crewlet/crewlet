@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/testbinary"
 )
@@ -45,7 +46,8 @@ func (e *Engine) budgetNode(boot *config.Bootstrap) nodebudget.Node {
 	}
 	return nodebudget.Node{Work: gitWork(e.profile, boot),
 		Conns: storeOptions(boot, nil, 0).NodeConnections(heldLogs(boot)), PageCacheSized: pageCacheSized(),
-		Harnesses: harnesses, BoxRuns: boot.Node.MaxBoxRuns}
+		Harnesses: harnesses, BoxRuns: boot.Node.MaxBoxRuns,
+		LiveAdvancesAtMost: e.liveAdvancesAtMost, LiveAdvancesAtMostBy: e.liveAdvancesBy}
 }
 
 // holdBoxHarnesses keeps the harnesses c runs in boxes on this node's host as
@@ -78,9 +80,10 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 		var err error
 		if m, err = nodememory.Read(); err != nil {
 			log.Warn("engine_memory_limit_unset", "error", err)
+			e.keepLiveAdvances(boot, nodememory.Memory{}, nil)
 			return nil
 		}
-		lines = e.budgetNode(boot).Of(m.Bytes, 0)
+		lines = e.budgetNode(boot).WithSets(m.Bytes, 0, 0)
 	}
 	outside = held + lines.Outside()
 	if err := e.keepBoxes(boot, m, lines); err != nil {
@@ -91,6 +94,7 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 			return err
 		}
 	}
+	e.keepLiveAdvances(boot, m, &lines)
 	limit := nodebudget.Limit(m.Bytes, outside)
 	if v, ok := os.LookupEnv("GOMEMLIMIT"); ok {
 		explicitLimitSaid.Do(func() {
@@ -114,5 +118,57 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 	set(limit)
 	log.Info("engine_memory_limit", "limit", limit, "memory", m.Bytes, "memory_from", m.From,
 		"git_held", held, "outside", outside, "boxes", lines.Boxes)
+	return nil
+}
+
+// keepLiveAdvances makes the sets of stage buffers this node's live readings
+// redact through, once a process, as many as [liveAdvancesSaid] counts, and
+// logs them. Nothing on a node hosting no boxes.
+func (e *Engine) keepLiveAdvances(boot *config.Bootstrap, m nodememory.Memory, lines *nodebudget.Lines) {
+	if !gitWork(e.profile, boot).Boxes {
+		return
+	}
+	n, attrs := liveAdvancesSaid(m, lines, e.liveAdvancesAtMost, e.liveAdvancesBy)
+	if e.stageSets.CompareAndSwap(nil, &stageSets{list: redact.NewStageBuffers(n), n: n}) {
+		log.Info("engine_live_advances", attrs...)
+	}
+}
+
+// stageSets is the free list of a node's sets of stage buffers and how many
+// it holds, the figure its memory lines counted.
+type stageSets struct {
+	list *redact.StageBuffers
+	n    int
+}
+
+// liveAdvancesSaid is how many sets a node of m keeps, as many as its lines
+// count ([nodebudget.Lines.LiveAdvances]) so the free list and the budget
+// hold one figure, or one where the memory was not read (no lines: the first
+// set, its floor); and what engine_live_advances says of them: how many, what
+// bounded them, and where its memory did, what more memory would give.
+func liveAdvancesSaid(m nodememory.Memory, lines *nodebudget.Lines, atMost int, atMostBy string) (int, []any) {
+	n, by := 1, "memory"
+	if lines != nil {
+		n, by = lines.LiveAdvances, lines.LiveAdvancesBy
+	}
+	attrs := []any{"advances", n, "bounded_by", by, "at_most", atMost, "at_most_by", atMostBy,
+		"set_bytes", redact.StageSetBytes(), "memory", m.Bytes}
+	switch {
+	case lines == nil:
+		attrs = append(attrs, "detail", "the node's memory could not be read, so its live readings "+
+			"redact through the one set its floors keep")
+	case by == "memory":
+		attrs = append(attrs, "past_floors", lines.PastFloors,
+			"more_memory_for_one_more", lines.MoreForLiveAdvances(n+1),
+			"more_memory_for_at_most", lines.MoreForLiveAdvances(atMost))
+	}
+	return n, attrs
+}
+
+// liveStageSets is the sets [Engine.keepLiveAdvances] made, nil before.
+func (e *Engine) liveStageSets() *redact.StageBuffers {
+	if s := e.stageSets.Load(); s != nil {
+		return s.list
+	}
 	return nil
 }

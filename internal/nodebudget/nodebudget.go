@@ -34,6 +34,28 @@
 // ([Node.Of]'s order of keeping). Each launch is admitted against it by the
 // weight of the session it resumes (#1771).
 //
+// # The live readings' stage buffers
+//
+// A read of a live reading redacts through a set of stage buffers
+// (executor.NodeWork.LiveAdvances, in the runtime's line). The first set is a
+// floor, kept beside the box floor: a node whose memory cannot hold it beside
+// the engine's other lines and the box floor is refused at boot with them
+// (internal/engine's keepBoxes). The sets past it are concurrency, up to
+// [Node.LiveAdvancesAtMost], and come only from what the memory leaves past
+// the floors ([Node.WithSets]): on a node whose box line the memory sizes,
+// the line past its floor; elsewhere what is left past the other lines and
+// the engine's share where Gitlet serves none, or, where it serves, past its
+// lanes as they resolved and its background's floor beside them.
+//
+// GITLET'S LANES COME FIRST: they are sized against [Node.Of], the lines with
+// the first set alone (gitproc's Options.Reserve, and the read slots an unset
+// gitlet.max_processes searches), and the sets past it are sized once, after
+// them. So a node's default lanes are the same whatever sets it could keep,
+// and the sets take from Gitlet's serving share and its background past the
+// floor (internal/gitlet/cache's KeptPastLanes), elastic shares that give way
+// by themselves, never from a transfer or the floor. [Lines.LiveAdvances] is
+// what the memory backs, and what the free list holds: one figure for both.
+//
 // # The answers in flight
 //
 // Every payload answer the node builds for a peer, and every collection of a
@@ -81,7 +103,28 @@ type Lines struct {
 	// other lines and Gitlet's own shape, never below [Node.BoxFloor]; zero on
 	// a node hosting none of its company's boxes on its own host.
 	Boxes int64
+	// LiveAdvances is how many reads of the node's live readings redact at
+	// once, the sets of stage buffers [Lines.Runtime] counts: at least one,
+	// at most [Node.LiveAdvancesAtMost], the rest what the memory past the
+	// floors backs; zero on a node hosting no boxes. LiveAdvancesBy is what
+	// bounded it: "turns", "cores" or "memory".
+	LiveAdvances   int
+	LiveAdvancesBy string
+	// PastFloors is what the memory left past the floors with one set
+	// counted, which the sets past the first took from ([Node.WithSets]).
+	PastFloors int64
 }
+
+// MoreForLiveAdvances is how much more memory would back n sets on the node
+// these lines are of: zero where they are backed.
+func (l Lines) MoreForLiveAdvances(n int) int64 {
+	return max(0, int64(n-1)*liveAdvanceLine()-l.PastFloors)
+}
+
+// liveAdvanceLine is the most one more set adds to the runtime's line: its
+// pool over nine tenths, rounded up, since the line rounds the whole sum down
+// and k sets at the rounded-down figure could take a byte past what they had.
+func liveAdvanceLine() int64 { return (executor.LiveAdvancePoolBytes()*10 + 8) / 9 }
 
 // Node is what a node's lines are computed from.
 type Node struct {
@@ -101,6 +144,12 @@ type Node struct {
 	// the largest one-turn peak among Harnesses; zero sizes the line by what
 	// the node's memory leaves ([Node.Of]).
 	BoxRuns int
+	// LiveAdvancesAtMost is the most reads of its live readings may redact at
+	// once, and LiveAdvancesAtMostBy what bounds it
+	// (executor.LiveAdvancesAtMost); [Node.WithSets] keeps as many as its
+	// memory backs. Work.LiveAdvances is not read: Of and WithSets set it.
+	LiveAdvancesAtMost   int
+	LiveAdvancesAtMostBy string
 }
 
 // BoxFloor is the least n keeps for its boxes' harness runs, and the harness
@@ -125,13 +174,15 @@ func (n Node) BoxFloor() (int64, string) {
 // boxes is n's box line on a node of memory bytes keeping engine of it, with
 // readSlots read slots of Gitlet (zero where it serves none). THE ORDER OF
 // KEEPING (#1771): the engine's lines (with its own share where Gitlet serves
-// none, [Lines.Serving]), then the box floor ([Node.BoxFloor]), the
-// run a seats node exists for, then Gitlet's own shape, gitproc.CoreMemory for
-// each read slot what is left backs whole and never less than one
-// gitproc.TransferShare (the one transfer Gitlet always runs), then the boxes
-// the rest. A set [Node.BoxRuns] is the line exactly, the rest Gitlet's as
-// before. Each figure is Gitlet's own, so no share is invented; a node short of
-// the floor keeps it all the same and is refused at boot (internal/engine).
+// none, [Lines.Serving]), the box floor ([Node.BoxFloor]), the run a seats
+// node exists for, then Gitlet's own shape, gitproc.CoreMemory for each read
+// slot what is left backs whole, never less than its one transfer and its
+// background's floor (gitproc.TransferMemory, cache.MaintenanceFloor: a node
+// is refused at boot without them), then the sets past the first, of the
+// line past its floor ([Node.WithSets]), then the boxes the rest. A set
+// [Node.BoxRuns] is the line exactly, the rest Gitlet's. Each figure is
+// Gitlet's own, so no share is invented; a node short of the floor keeps it
+// all the same and is refused at boot (internal/engine).
 func (n Node) boxes(memory, engine int64, readSlots int) int64 {
 	floor, _ := n.BoxFloor()
 	if floor == 0 || n.BoxRuns > 0 {
@@ -140,23 +191,81 @@ func (n Node) boxes(memory, engine int64, readSlots int) int64 {
 	var gitlet int64
 	if readSlots > 0 {
 		backed := min(int64(readSlots), max(0, memory-engine-floor)/gitproc.CoreMemory)
-		gitlet = max(backed*gitproc.CoreMemory, gitproc.TransferShare)
+		gitlet = max(backed*gitproc.CoreMemory, gitproc.TransferMemory+cache.MaintenanceFloor())
 	}
 	return max(floor, memory-engine-gitlet)
 }
 
 // Of is n's lines on a node of memory bytes whose Gitlet read lane is
-// readSlots wide (zero where it serves none).
+// readSlots wide (zero where it serves none), with the first set of stage
+// buffers alone where it hosts boxes: the floors, what Gitlet's lanes are sized
+// against (the package doc's "Gitlet's lanes come first").
 func (n Node) Of(memory int64, readSlots int) Lines {
+	if !n.Work.Boxes {
+		return n.at(memory, readSlots, 0)
+	}
+	return n.at(memory, readSlots, 1)
+}
+
+// WithSets is n's lines on a node of memory bytes once Gitlet's lanes are
+// sized, readSlots wide and keeping lanes bytes beside the lines (their
+// transfers and the background's floor; zero where it serves none): [Node.Of]'s,
+// with as many sets of stage buffers past the first as what the memory leaves
+// past those floors backs ([Node.pastFloors]).
+func (n Node) WithSets(memory int64, readSlots int, lanes int64) Lines {
+	l := n.Of(memory, readSlots)
+	if !n.Work.Boxes {
+		return l
+	}
+	past := n.pastFloors(memory, readSlots, lanes, l)
+	// WHAT IS PAST THE FLOORS IS SPENT HERE, and only here: the sets past the
+	// first take what it backs of them. Whatever else grows into it takes its
+	// turn in this one place.
+	most := max(1, n.LiveAdvancesAtMost)
+	more := min(most-1, int(past/liveAdvanceLine()))
+	if more > 0 {
+		l = n.at(memory, readSlots, 1+more)
+	}
+	l.PastFloors, l.LiveAdvancesBy = past, n.LiveAdvancesAtMostBy
+	if l.LiveAdvances < most {
+		l.LiveAdvancesBy = "memory"
+	}
+	return l
+}
+
+// pastFloors is what a node of memory bytes leaves past its floors, given its
+// lines l at one set: the box line past its floor where the memory sizes the
+// line (Gitlet's shape is kept ahead of it, [Node.boxes]), else what is left
+// past l and lanes where Gitlet serves, or past l and the engine's share where
+// it serves none ([cache.ServingMemoryPerCore]).
+func (n Node) pastFloors(memory int64, readSlots int, lanes int64, l Lines) int64 {
+	if floor, _ := n.BoxFloor(); floor > 0 && n.BoxRuns == 0 {
+		return l.Boxes - floor
+	}
+	left := memory - l.Kept()
+	switch {
+	case readSlots > 0:
+		left -= lanes
+	case l.Serving == 0:
+		left -= cache.ServingMemoryPerCore
+	}
+	return max(0, left)
+}
+
+// at is n's lines on a node of memory bytes with readSlots read slots and
+// advances sets of stage buffers.
+func (n Node) at(memory int64, readSlots, advances int) Lines {
 	sizedBy := int64(0)
 	if n.PageCacheSized {
 		sizedBy = memory
 	}
+	n.Work.LiveAdvances = advances
 	l := Lines{
-		Runtime:   n.Work.MemoryPools(memory) * 10 / 9,
-		Answers:   AnswersLine,
-		PageCache: store.PageCacheShare(sizedBy, n.Conns),
-		ReadLane:  int64(readSlots) * gitproc.ReadMemory,
+		Runtime:      n.Work.MemoryPools(memory) * 10 / 9,
+		Answers:      AnswersLine,
+		PageCache:    store.PageCacheShare(sizedBy, n.Conns),
+		ReadLane:     int64(readSlots) * gitproc.ReadMemory,
+		LiveAdvances: advances,
 	}
 	if floor, _ := n.BoxFloor(); floor > 0 && readSlots == 0 {
 		l.Serving = cache.ServingMemoryPerCore

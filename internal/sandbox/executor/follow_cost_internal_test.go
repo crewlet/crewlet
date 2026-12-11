@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -72,8 +73,9 @@ func TestALiveReadAddsItsEntriesOnce(t *testing.T) {
 	}
 	read := func(dec func() Decoder) (objects, bytes uint64, text string) {
 		var s liveStream
+		sets := redact.NewStageBuffers(1)
 		objects, bytes = allocationsOf(t, func() {
-			s = liveStream{account: "transcript", bound: maxLineBytes, newDec: dec}
+			s = liveStream{account: "transcript", bound: maxLineBytes, newDec: dec, sets: sets}
 			if err := s.read(t.Context(), b, p.Stream(), time.Now().Add(time.Hour), false, time.Now); err != nil {
 				t.Fatalf("read: %v", err)
 			}

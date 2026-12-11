@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
 // A GITLET NODE SHORT OF ITS BACKGROUND'S FLOOR IS REFUSED AT BOOT, naming
@@ -155,5 +156,49 @@ func TestANodeShortOfItsBoxesFloorIsRefusedNamingWhatToChange(t *testing.T) {
 				t.Errorf("runs %d: the refusal %q names %q, a lever this node does not have", tc.runs, err, a)
 			}
 		}
+	}
+}
+
+// A NODE SHORT OF A SECOND SET OF STAGE BUFFERS PAST ITS FLOORS BOOTS WITH ONE
+// AND SAYS ITS MEMORY BOUNDED IT; ONE SHORT OF EVEN THE FIRST IS REFUSED,
+// NAMING THE SHORTFALL. The first set is a floor beside the box floor; the
+// rest come from what the memory leaves past them (nodebudget's package doc).
+// The node is 4 GiB on two cores serving no Gitlet, its boxes OpenCode's.
+//
+// Mutations, each red: count a set per core whatever the memory; keep no
+// first set; take the sets past the first before the box floor.
+func TestALiveReadingsSetPastTheFloorsIsKeptOnlyWhereTheMemoryBacksIt(t *testing.T) {
+	t.Parallel()
+	const memory = int64(4) << 30
+	node := nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true},
+		Conns: 32, PageCacheSized: true, Harnesses: []string{"claude-code", "opencode"},
+		LiveAdvancesAtMost: 2, LiveAdvancesAtMostBy: "cores"}
+	floor, by := node.BoxFloor()
+	l := node.WithSets(memory, 0, 0)
+	if err := boxesFit(&config.Bootstrap{}, memory, l.Kept()-l.Boxes, floor, by, false); err != nil {
+		t.Fatalf("the 4 GiB node is refused: %v", err)
+	}
+	n, attrs := liveAdvancesSaid(nodememory.Memory{Bytes: memory}, &l, 2, "cores")
+	said := map[string]any{}
+	for i := 0; i+1 < len(attrs); i += 2 {
+		said[attrs[i].(string)] = attrs[i+1]
+	}
+	if more, _ := said["more_memory_for_one_more"].(int64); n != 1 || said["bounded_by"] != "memory" || more <= 0 {
+		t.Errorf("the 4 GiB node keeps %d sets and says %v, want one, bounded by memory, naming what more "+
+			"memory a second needs", n, said)
+	}
+	set := executor.LiveAdvancePoolBytes() * 10 / 9
+	short := l.Kept() - l.Boxes + floor - set/2
+	sl := node.Of(short, 0)
+	engine := sl.Kept() - sl.Boxes
+	if engine-set+floor > short {
+		t.Fatalf("the premise: %d bytes hold the floors but the first set (%d past them)", short,
+			engine-set+floor-short)
+	}
+	want := fmt.Sprintf("%d MiB short", (engine+floor-short)>>20)
+	if err := boxesFit(&config.Bootstrap{}, short, engine, floor, by, false); !errors.Is(err, ErrBoxMemoryShort) ||
+		!strings.Contains(err.Error(), want) {
+		t.Errorf("a node holding its floors but not the first set answered %v, want ErrBoxMemoryShort saying %q",
+			err, want)
 	}
 }

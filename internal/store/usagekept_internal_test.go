@@ -40,6 +40,8 @@ func TestEveryUsageCountSeeksItsWindow(t *testing.T) {
 		{"the spend", usageTokensSQL},
 		{"a person's spend", usagePeopleSQL},
 		{"the ended turns", usageEndedTurnsSQL},
+		{"the turn segments", usageSegmentsSQL},
+		{"the working stretches", usageWorkSQL},
 		{"the reads", usageReadsSQL},
 		{"the repository reads", usageRepoReadsSQL},
 		{"the changes and reviews", usageCodeSQL},
@@ -277,6 +279,22 @@ func seeksWindowProbingEachRow(t *testing.T, name, plan string) {
 			strings.HasPrefix(step, "SCAN u"), strings.Contains(step, "LIST SUBQUERY"),
 			strings.Contains(step, "custody_unsettled_rows") && !strings.HasPrefix(step, "SEARCH u "):
 			t.Errorf("%s: the plan is %q: step %q walks what it should seek", name, plan, step)
+		case strings.HasPrefix(step, "SEARCH e ") && (strings.Contains(step, "crewlet_events_segment_start_idx") ||
+			strings.Contains(step, "crewlet_events_work_start_idx")):
+			logSteps++
+			col := spanColumn(step)
+			if !strings.Contains(step, col+"_start>") || !strings.Contains(step, col+"_start<") {
+				t.Errorf("%s: the plan is %q: step %q does not seek the spans' starts within "+
+					"both bounds, so it walks every span that began before the day", name, plan, step)
+			}
+		case strings.HasPrefix(step, "SEARCH e ") && (strings.Contains(step, "crewlet_events_segment_ms_idx") ||
+			strings.Contains(step, "crewlet_events_work_ms_idx")):
+			// THE SPANS LONGER THAN A DAY, the one seek bounded below alone.
+			logSteps++
+			if !strings.Contains(step, spanColumn(step)+"_ms>") {
+				t.Errorf("%s: the plan is %q: step %q does not seek the spans by their length",
+					name, plan, step)
+			}
 		case strings.HasPrefix(step, "SEARCH e ") || strings.HasPrefix(step, "SEARCH crewlet_events"):
 			logSteps++
 			if !strings.Contains(step, "event_time>") || !strings.Contains(step, "event_time<") {
@@ -314,4 +332,13 @@ func probesInFlightPerRow(t *testing.T, name, plan string) {
 			t.Errorf("%s: the plan is %q: step %q reads the in-flight table whole", name, plan, step)
 		}
 	}
+}
+
+// spanColumn is the span a plan step seeks: a segment's (node/0074) or a
+// working stretch's (node/0075).
+func spanColumn(step string) string {
+	if strings.Contains(step, "crewlet_events_work_") {
+		return "work"
+	}
+	return "segment"
 }

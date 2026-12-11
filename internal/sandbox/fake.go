@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // The in-process test doubles live in the package, not a _test.go file: the
@@ -1328,7 +1329,7 @@ func (r *FakeRunner) Collect(ctx context.Context, box Sandbox, handle RunHandle,
 // (another owner on the same build) continues where an earlier one stopped.
 // [FakeRunner.Rewrite] is the other case: a build whose parser or redaction
 // derives different text under the same origin.
-func (r *FakeRunner) Follow(handle RunHandle) LiveReading {
+func (r *FakeRunner) Follow(RunHandle, *redact.StageBuffers) LiveReading {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return &fakeReading{runner: r}
