@@ -278,8 +278,7 @@ func (p *pipeline) retained() int {
 				n += sizeOf[rawMap]() + capBytes(st.raw.edits)
 			}
 			if c := st.src; c != nil {
-				n += sizeOf[claimSource]() + c.tokens.room*sizeOf[claimSpan[int32]]() + capBytes(c.tokens.chunks) +
-					c.words.room*sizeOf[claimWord[int32]]() + capBytes(c.words.chunks) + capBytes(c.runs)
+				n += sizeOf[claimSource]() + c.list.bytes() + c.runs.bytes()
 			}
 			walk(st.to)
 		case fanout:

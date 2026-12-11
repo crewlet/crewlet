@@ -1119,21 +1119,18 @@ type claimSource struct {
 	// every claim it makes that begins before it is here, and each one's
 	// end is too, or lies at it or past it where it is -1.
 	frontier int
-	// tokens and words are the claims the keys' stage holds, as an index reads
-	// them ([claimList]), each place an int32 from the stage's origin
-	// ([keyStage.rebase]): less than [indexSpan] past it, as the stage lets claims
-	// go, and the claims' lag, far inside int32 ([keyStage.view]). words are each
-	// password's or AWS secret's key, its separator's end, and its value's start
-	// and end, still to come ([openAt]) while so, its seams, its second range and
-	// that range's seams ([aValue]). A start still to come stays so: only a word
-	// that names no value is claimed without one, and the window reads it past its
-	// end, as none ([claims.password]).
-	tokens held[claimSpan[int32]]
-	words  held[claimWord[int32]]
+	// list is the claims the keys' stage holds, as an index reads them
+	// ([claimList]), each place an int32 from the stage's origin
+	// ([keyStage.rebase]): less than [indexSpan] past it, as the stage lets
+	// claims go, and the claims' lag, far inside int32 ([keyStage.view]). A
+	// word's places still to come are [openAt] while so. A start still to
+	// come stays so: only a word that names no value is claimed without one,
+	// and the window reads it past its end, as none ([claims.password]).
+	list claimList[int32]
 	// runs are the stretches of a key's last run each word's value was read
 	// past, beside the word's key ([claims.keyRuns]): the window that reads
 	// where that key begins writes them as blocks ([keyStage.runsIn]).
-	runs [][3]int
+	runs claimQueue[[3]int]
 	// keys is the keys' stage that reads the claims: a claim that ends at
 	// or before where its next window begins ([keyStage.floor]) is asked
 	// of no window, and is not kept.
@@ -1144,8 +1141,10 @@ type claimSource struct {
 func (c *claimSource) token(t [2]int) {
 	k := c.keys
 	k.handed(c, t[0], t[1], false, 0, false)
-	if (t[1] < 0 || t[1] > k.floor) && k.admit() {
-		c.tokens.add(spanOf([2]int32{k.place(t[0]), k.place(t[1])}, c.tokens.last()))
+	if (t[1] < 0 || t[1] > k.floor) && k.admit(tokenBytes) {
+		k.added++
+		k.touched++
+		c.list.addToken([2]int32{k.place(t[0]), k.place(t[1])})
 	}
 }
 
@@ -1172,15 +1171,18 @@ func (c *claimSource) valued(k [3]int, start int, seams [6]int, also [2]int, run
 	}
 	keys := c.keys
 	keys.handed(c, w[0], end, true, w[3], len(runs) > 0)
-	if (w[3] < 0 || max(w[3], w[8]) > keys.floor) && keys.admit() {
-		var at [12]int32
-		for i, v := range w {
-			at[i] = keys.place(v)
-		}
-		c.words.add(wordOf(at, c.words.last()))
+	if w[3] >= 0 && max(w[3], w[8]) <= keys.floor {
+		return
 	}
+	at := keys.places(w)
+	if !keys.admit(wordBytes + sideBytes(sideNeeds(at)) + len(runs)*runBytes) {
+		return
+	}
+	keys.added++
+	keys.touched++
+	c.list.addWord(at)
 	for _, r := range runs {
-		c.runs = append(c.runs, [3]int{w[0], r[0], r[1]})
+		c.runs.add([3]int{w[0], r[0], r[1]})
 	}
 }
 
@@ -1191,27 +1193,29 @@ func (c *claimSource) endToken(end int) {
 	if k.missed != nil {
 		return
 	}
-	t, prev := c.tokens.lastTwo()
-	at := t.at
-	at[1] = k.place(end)
-	*t = spanOf(at, prev)
+	c.list.endToken(k.place(end))
 	k.ended(c, end)
 }
 
 // endWord sets the ends of the word claimed last, claimed while open: its
-// separator's, where sep is not -1, and its value's.
+// separator's, where sep is not -1, and its value's. One that comes to lie
+// out of its key's reach takes its whole beside it ([claimWord]).
 func (c *claimSource) endWord(sep, end int) {
 	k := c.keys
 	if k.missed != nil {
 		return
 	}
-	w, prev := c.words.lastTwo()
-	at := w.w
+	l := &c.list
+	s := l.words.end - 1
+	w := l.word(s)
 	if sep >= 0 {
-		at[1] = k.place(sep)
+		w[1] = k.place(sep)
 	}
-	at[3] = k.place(end)
-	*w = wordOf(at, prev)
+	w[3] = k.place(end)
+	if was, now := l.words.at(s).side, sideNeeds(w); now > was && !k.admit(sideBytes(now)) {
+		return
+	}
+	l.setWord(w)
 	k.ended(c, end)
 }
 
@@ -1220,94 +1224,51 @@ func (c *claimSource) endWord(sep, end int) {
 // as a window reads only the claims that end past where it begins
 // ([claims.holds]), and goes with those before it.
 func (c *claimSource) release(floor int) {
-	k := c.keys
-	f := floor - c.keys.origin
-	n := c.tokens.dead(func(t *claimSpan[int32]) bool { return t.at[1] != openAt && int(t.at[1]) <= f })
-	m := c.words.dead(func(w *claimWord[int32]) bool {
-		return w.w[3] != openAt && int(max(w.w[3], w.w[8])) <= f
-	})
-	c.tokens.drop(n)
-	c.words.drop(m)
-	k.holding -= n + m
-	c.runs = slices.DeleteFunc(c.runs, func(r [3]int) bool { return r[0] < floor })
-}
-
-// held is a source's claims of one kind a keys' stage holds, the oldest first,
-// in chunks it never moves ([keyStage.view]): a claim goes into the last, and a
-// full last is followed by one with room for as many as it holds in all, eight
-// at least, so it holds a few chunks however many claims; a chunk goes once all
-// in it are let go of. n is how many it holds, room how many its chunks take,
-// and off how many the first had let go of.
-type held[T any] struct {
-	chunks       [][]T
-	n, room, off int
-}
-
-// add holds v.
-func (h *held[T]) add(v T) {
-	last := len(h.chunks) - 1
-	if last < 0 || len(h.chunks[last]) == cap(h.chunks[last]) {
-		size := max(8, h.n)
-		h.chunks = append(h.chunks, make([]T, 0, size))
-		h.room += size
-		last++
-	}
-	h.chunks[last] = append(h.chunks[last], v)
-	h.n++
-}
-
-// last is the claim held last, or nil.
-func (h *held[T]) last() *T {
-	v, _ := h.lastTwo()
-	return v
-}
-
-// lastTwo is the claim held last and the one before it, each or nil.
-func (h *held[T]) lastTwo() (last, prev *T) {
-	for i := len(h.chunks) - 1; i >= 0 && prev == nil; i-- {
-		for j := len(h.chunks[i]) - 1; j >= 0 && prev == nil; j-- {
-			if last == nil {
-				last = &h.chunks[i][j]
-			} else {
-				prev = &h.chunks[i][j]
-			}
+	l := &c.list
+	f := int32(min(max(floor-c.keys.origin, math.MinInt32+1), math.MaxInt32-1))
+	freed := 0
+	t := l.tokens.gone
+	for ; t < l.tokens.end; t++ {
+		if e := l.tokens.at(t)[1]; e == openAt || e > f {
+			break
 		}
 	}
-	return last, prev
+	freed += (t - l.tokens.gone) * tokenBytes
+	l.dropTokens(t)
+	w := l.words.gone
+	for ; w < l.words.end; w++ {
+		if end, open := l.ends(w); open || end > f {
+			break
+		}
+		freed += wordBytes + sideBytes(l.words.at(w).side)
+	}
+	l.dropWords(w)
+	r := c.runs.gone
+	for r < c.runs.end && c.runs.at(r)[0] < floor {
+		r++
+	}
+	freed += (r - c.runs.gone) * runBytes
+	c.runs.dropTo(r)
+	c.keys.holding -= freed
 }
 
-// dead is how many of the claims held first gone answers true for, up to
-// the first it answers false for.
-func (h *held[T]) dead(gone func(*T) bool) int {
-	n := 0
-	for _, c := range h.chunks {
-		for i := range c {
-			if !gone(&c[i]) {
-				return n
-			}
-			n++
-		}
-	}
-	return n
-}
+// The bytes a keys' stage counts a claim at ([keyStage.admit]): a token's
+// stretch, a word, and each run beside one, as its queues hold them.
+var (
+	tokenBytes = sizeOf[[2]int32]()
+	wordBytes  = sizeOf[claimWord[int32]]()
+	runBytes   = sizeOf[[3]int]()
+)
 
-// drop lets go of the first n claims held, and of each chunk that held only
-// those.
-func (h *held[T]) drop(n int) {
-	h.n -= n
-	for n > 0 {
-		c := h.chunks[0]
-		if n < len(c) {
-			h.chunks[0], h.off = c[n:], h.off+n
-			return
-		}
-		n -= len(c)
-		h.room -= cap(c) + h.off
-		h.chunks[0], h.chunks, h.off = nil, h.chunks[1:], 0
+// sideBytes is what a word holds beside it as side says ([claimWord]).
+func sideBytes(side uint8) int {
+	switch side {
+	case sideSeams:
+		return sizeOf[claimSeams]()
+	case sideWhole:
+		return sizeOf[claimWhole[int32]]()
 	}
-	if h.n == 0 {
-		h.chunks, h.room, h.off = nil, 0, 0
-	}
+	return 0
 }
 
 // stageMode is what a rule's stage does with what it decides.
@@ -2808,8 +2769,8 @@ func (k *keyStage) readArmours(text string, lo, readTo int, c *claims[int32], ea
 func (k *keyStage) runsIn(from, to int) [][2]int {
 	var runs [][2]int
 	for _, s := range k.sources {
-		for _, r := range s.runs {
-			if from <= r[0] && r[0] < to {
+		for i := s.runs.gone; i < s.runs.end; i++ {
+			if r := s.runs.at(i); from <= r[0] && r[0] < to {
 				runs = append(runs, [2]int{r[1], r[2]})
 			}
 		}
@@ -2832,46 +2793,32 @@ func (k *keyStage) forwardIn(lo int) [][2]int {
 // past it one past the window's, and a value beginning past it beginning at
 // its end, so it reads as a value ([claims.password]). ONE INDEX, NOT A COPY
 // FOR EACH WINDOW, which costs a window every claim held: a source hands its
-// claims in the order they begin ([ruleStage.apply]), so a list keeps the
-// furthest any so far reaches and a window asks by binary search
-// ([claims.covers]); chunks never move ([held]); places are int32 from an
-// origin that follows the floor ([keyStage.rebase]); and past [claimsMost]
-// the stage stops ([errClaimsBound]), as a claim let go of shows its value.
+// claims in the order they begin ([ruleStage.apply]), so a list keeps how far
+// they reach and a window asks by binary search ([claims.covers]); a claim
+// is written once ([claimQueue]); places are int32 from an origin that
+// follows the floor ([keyStage.rebase]); and past [claimsMost] the stage
+// stops ([errClaimsBound]), as a claim let go of shows its value.
 func (k *keyStage) view(text string, lo int) *claims[int32] {
 	c := &claims[int32]{text: text, read: true, base: k.origin - lo, upTo: len(text) + 1}
 	for _, s := range k.sources {
-		// A chunk whose first claim begins past the window holds none it
-		// reads.
-		for _, ts := range s.tokens.chunks {
-			if len(ts) == 0 || c.past(c.at(ts[0].at[0])) {
-				break
-			}
-			c.lists = append(c.lists, claimList[int32]{tokens: ts})
-		}
-		for _, ws := range s.words.chunks {
-			if len(ws) == 0 || c.past(c.at(ws[0].w[0])) {
-				break
-			}
-			c.lists = append(c.lists, claimList[int32]{words: ws})
-		}
+		c.lists = append(c.lists, &s.list)
 	}
 	return c
 }
 
-// admit reports whether the stage holds one more claim, and stops it,
-// answering [errClaimsBound], where it holds [claimsMost] already: a claim
-// let go of would leave what it covers to pass unredacted.
-func (k *keyStage) admit() bool {
+// admit reports whether the stage holds n more bytes of claims, and stops
+// it, answering [errClaimsBound], where they would take it past
+// [claimsMost]: a claim let go of would leave what it covers to pass
+// unredacted.
+func (k *keyStage) admit(n int) bool {
 	switch {
 	case k.missed != nil:
 		return false
-	case k.holding >= claimsCap:
+	case k.holding+n > claimsCap:
 		k.missed = errClaimsBound
 		return false
 	}
-	k.holding++
-	k.added++
-	k.touched++
+	k.holding += n
 	return true
 }
 
@@ -2883,6 +2830,20 @@ func (k *keyStage) place(p int) int32 {
 		return openAt
 	}
 	return int32(max(p-k.origin, -indexSpan))
+}
+
+// places is w, a word's claim in the text as written, as the stage's index
+// holds it ([keyStage.place]): a seam or a second range's place that is 0,
+// none, [openAt].
+func (k *keyStage) places(w [12]int) [12]int32 {
+	var at [12]int32
+	for i, v := range w {
+		at[i] = k.place(v)
+		if i >= 4 && v <= 0 {
+			at[i] = openAt
+		}
+	}
+	return at
 }
 
 // rebase moves the index's origin to the floor once the stage has let go of
@@ -2900,22 +2861,7 @@ func (k *keyStage) rebase() {
 		return int32(max(int(v)-d, -indexSpan))
 	}
 	for _, s := range k.sources {
-		for _, ts := range s.tokens.chunks {
-			for i := range ts {
-				t := &ts[i]
-				t.at[0], t.at[1], t.most = shift(t.at[0]), shift(t.at[1]), shift(t.most)
-			}
-		}
-		for _, ws := range s.words.chunks {
-			for i := range ws {
-				w := &ws[i]
-				for j := range w.w {
-					w.w[j] = shift(w.w[j])
-				}
-				w.named, w.most = shift(w.named), shift(w.most)
-			}
-		}
-		k.touched += s.tokens.n + s.words.n
+		k.touched += s.list.shift(shift)
 	}
 	k.origin = k.floor
 }
@@ -3020,8 +2966,8 @@ func (k *keyStage) write(text []byte, lo, writeTo int, c *claims[int32]) {
 	keepFrom := k.floor
 	for _, s := range k.sources {
 		s.release(k.floor)
-		if s.words.n > 0 {
-			keepFrom = min(keepFrom, k.origin+int(s.words.chunks[0][0].w[0]))
+		if l := &s.list; l.words.len() > 0 {
+			keepFrom = min(keepFrom, k.origin+int(l.key(l.words.gone)))
 		}
 	}
 	k.rebase()

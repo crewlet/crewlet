@@ -158,19 +158,20 @@ func (k *keyStage) heldClaims() (tokens [][2]int, words [][12]int) {
 		return int(v) + k.origin
 	}
 	for _, s := range k.sources {
-		for _, ts := range s.tokens.chunks {
-			for _, t := range ts {
-				tokens = append(tokens, [2]int{abs(t.at[0]), abs(t.at[1])})
-			}
+		l := &s.list
+		for i := l.tokens.gone; i < l.tokens.end; i++ {
+			t := l.tokens.at(i)
+			tokens = append(tokens, [2]int{abs(t[0]), abs(t[1])})
 		}
-		for _, ws := range s.words.chunks {
-			for _, w := range ws {
-				var a [12]int
-				for i, v := range w.w {
-					a[i] = abs(v)
+		for i := l.words.gone; i < l.words.end; i++ {
+			var a [12]int
+			for j, v := range l.word(i) {
+				a[j] = abs(v)
+				if j >= 4 && v == openAt {
+					a[j] = 0
 				}
-				words = append(words, a)
 			}
+			words = append(words, a)
 		}
 	}
 	return tokens, words
@@ -182,11 +183,16 @@ func (k *keyStage) heldClaims() (tokens [][2]int, words [][12]int) {
 func inOrder(t *testing.T, k *keyStage) {
 	t.Helper()
 	for i, s := range k.sources {
-		ts := slices.Concat(s.tokens.chunks...)
-		ws := slices.Concat(s.words.chunks...)
-		if !slices.IsSortedFunc(ts, func(x, y claimSpan[int32]) int { return cmp.Compare(x.at[0], y.at[0]) }) ||
-			!slices.IsSortedFunc(ws, func(x, y claimWord[int32]) int { return cmp.Compare(x.w[0], y.w[0]) }) {
-			t.Errorf("source %d holds a claim beginning before the one before it", i)
+		l := &s.list
+		for j := l.tokens.gone + 1; j < l.tokens.end; j++ {
+			if l.tokens.at(j)[0] < l.tokens.at(j - 1)[0] {
+				t.Errorf("source %d holds a token beginning before the one before it", i)
+			}
+		}
+		for j := l.words.gone + 1; j < l.words.end; j++ {
+			if l.key(j) < l.key(j-1) {
+				t.Errorf("source %d holds a word beginning before the one before it", i)
+			}
 		}
 	}
 }
@@ -334,7 +340,8 @@ func indexText(r *rand.Rand, n int) string {
 // drawnSource is one source's claims, drawn in the order a source hands them:
 // each beginning at or past where the one before it began, as a rule reads
 // on from where it wrote ([ruleStage.apply]), some overlapping it, some read
-// open and ended once the next is due.
+// open and ended once the next is due, some with seams or a second range, and
+// some ending past what a word's record reaches ([claimWord]).
 type drawnSource struct {
 	src    *claimSource
 	at     int
@@ -372,6 +379,10 @@ func (d *drawnSource) next(r *rand.Rand, from int, words bool) {
 		also[0] = end + r.IntN(8)
 		also[1] = also[0] + 1 + r.IntN(16)
 	}
+	if r.IntN(32) == 0 {
+		// A value past what its key's record reaches ([claimWord]).
+		end += wordOpen
+	}
 	switch r.IntN(8) {
 	case 0:
 		end, d.open = -1, 2
@@ -399,7 +410,7 @@ func (d *drawnSource) end(r *rand.Rand) {
 			w[3] = w[1]
 			d.src.endWord(w[1], w[1])
 		} else {
-			w[3] = w[2] + r.IntN(400)
+			w[3] = w[2] + r.IntN(400) + r.IntN(2)*r.IntN(2)*wordOpen
 			d.src.endWord(-1, w[3])
 		}
 	}
@@ -430,8 +441,8 @@ func drawIndex(r *rand.Rand, k *keyStage, text string, origin int, read func(c *
 			}
 		}
 		k.floor = max(k.floor, lo-r.IntN(2)*window/8)
-		if ts := sources[0].src.tokens; r.IntN(2) == 0 && ts.n > 0 && ts.chunks[0][0].at[1] != openAt {
-			k.floor = max(k.floor, min(lo, k.origin+int(ts.chunks[0][0].at[1])-1))
+		if ts := &sources[0].src.list.tokens; r.IntN(2) == 0 && ts.len() > 0 && ts.at(ts.gone)[1] != openAt {
+			k.floor = max(k.floor, min(lo, k.origin+int(ts.at(ts.gone)[1])-1))
 		}
 		for _, s := range k.sources {
 			s.release(k.floor)
@@ -571,13 +582,13 @@ func TestAStreamsWindowsReadTheClaimsTheirStageHoldsAsCopiedAndBuilt(t *testing.
 }
 
 // A KEYS' STAGE WRITES EACH CLAIM ONCE: it holds a claim where it was put
-// until the floor passes its end ([held]), and reads each window where the claims lie
+// until the floor passes its end ([claimQueue]), and reads each window where the claims lie
 // ([keyStage.view]), so each claim it takes is written once and never copied
 // or moved after: over password keys among the heads of armoured keys, and
 // where sources interleave and claims come a lag late. The bound is two
 // writes a claim; the index makes it one.
 //
-// Mutation: move the claims as a list grows ([held.add]), let go of a claim
+// Mutation: move the claims as a list grows ([claimQueue.add]), let go of a claim
 // before the floor passes its end ([claimSource.release]), or count a claim
 // taken twice.
 func TestAKeysStageWritesEachClaimOnce(t *testing.T) {
@@ -622,37 +633,38 @@ func TestAKeysStageWritesEachClaimOnce(t *testing.T) {
 	})
 }
 
-// heldBy is every claim s holds, by where it lies in memory.
-func heldBy(s *claimSource) map[any]bool {
-	at := map[any]bool{}
-	for _, ts := range s.tokens.chunks {
-		for i := range ts {
-			at[&ts[i]] = true
+// heldBy is every claim s holds, by where it lies in memory, with where it
+// ends in the text as its source lets go of it ([claimSource.release]), read
+// there when asked: a word at the later of its value's end and its second
+// range's, and a claim still open at [math.MaxInt].
+func heldBy(k *keyStage, s *claimSource) map[any]func() int {
+	at := map[any]func() int{}
+	end := func(v, also int32) int {
+		if v == openAt {
+			return math.MaxInt
 		}
+		return int(max(v, also)) + k.origin
 	}
-	for _, ws := range s.words.chunks {
-		for i := range ws {
-			at[&ws[i]] = true
+	l := &s.list
+	for i := l.tokens.gone; i < l.tokens.end; i++ {
+		t := l.tokens.at(i)
+		at[t] = func() int { return end(t[1], openAt) }
+	}
+	for i := l.words.gone; i < l.words.end; i++ {
+		w := l.words.at(i)
+		if w.side == sideWhole {
+			e := sideAt(&l.whole, i, func(e *claimWhole[int32]) uint32 { return e.seq })
+			at[w] = func() int { return end(e.w[3], e.w[8]) }
+			continue
+		}
+		at[w] = func() int {
+			if w.to[2] == wordOpen {
+				return math.MaxInt
+			}
+			return end(w.key+int32(w.to[2]), openAt)
 		}
 	}
 	return at
-}
-
-// endOf is where the claim at p ends in the text as its source lets go of it
-// ([claimSource.release]): a word at the later of its value's end and its
-// second range's, and a claim still open at [math.MaxInt].
-func endOf(k *keyStage, p any) int {
-	var v, also int32 = openAt, openAt
-	switch c := p.(type) {
-	case *claimSpan[int32]:
-		v = c.at[1]
-	case *claimWord[int32]:
-		v, also = c.w[3], c.w[8]
-	}
-	if v == openAt {
-		return math.MaxInt
-	}
-	return int(max(v, also)) + k.origin
 }
 
 // keptInPlace answers a check, called at each window k reads, that reports
@@ -661,17 +673,17 @@ func endOf(k *keyStage, p any) int {
 // window after the origin moved ([keyStage.rebase]) begins afresh.
 func keptInPlace(t *testing.T, k *keyStage) func() {
 	t.Helper()
-	was, origin := map[*claimSource]map[any]bool{}, k.origin
+	was, origin := map[*claimSource]map[any]func() int{}, k.origin
 	return func() {
 		t.Helper()
 		if k.origin != origin {
-			was, origin = map[*claimSource]map[any]bool{}, k.origin
+			was, origin = map[*claimSource]map[any]func() int{}, k.origin
 		}
 		for i, s := range k.sources {
-			now := heldBy(s)
-			for p := range was[s] {
-				if end := endOf(k, p); !now[p] && end > k.floor {
-					t.Errorf("source %d moved or let go of a claim ending at %d, past the floor at %d", i, end, k.floor)
+			now := heldBy(k, s)
+			for p, endOf := range was[s] {
+				if _, held := now[p]; !held && endOf() > k.floor {
+					t.Errorf("source %d moved or let go of a claim ending at %d, past the floor at %d", i, endOf(), k.floor)
 					return
 				}
 			}
@@ -680,7 +692,7 @@ func keptInPlace(t *testing.T, k *keyStage) func() {
 	}
 }
 
-// lowerClaimsCap has the keys' stage hold at most n claims until t ends: a
+// lowerClaimsCap has the keys' stage hold at most n bytes of claims until t ends: a
 // test that calls it runs alone, before the package's parallel tests.
 func lowerClaimsCap(t *testing.T, n int) {
 	was := claimsCap
@@ -688,31 +700,181 @@ func lowerClaimsCap(t *testing.T, n int) {
 	t.Cleanup(func() { claimsCap = was })
 }
 
-// A KEYS' STAGE HOLDS CLAIMS UP TO ITS BOUND AND STOPS PAST IT: it takes as
-// many as [claimsMost] counts, room let go of behind the floor taken again,
-// and refuses the next, stopping with [errClaimsBound] and holding no claim
-// it was handed since ([keyStage.admit]).
+// A CLAIMS LIST READS EACH CLAIM AS HANDED AND FINDS THE FIRST THAT REACHES
+// PAST A PLACE: a word held in its record and what it needs beside it
+// ([claimWord]) reads back whole, with how far it reaches and where it ends;
+// and a search by reach ([reaching]) answers as reading every claim from the
+// first held does, and after claims are let go of passes none held that
+// reaches past the place. Drawn: words handed open and ended, separators
+// and values near and past a record's reach, seams near and far, second
+// ranges, and tokens overlapping, some open, the last word left open.
 //
-// Mutation: hold one claim past the bound, or none up to it.
+// Mutation: hold a place past a record's reach in it, read a seam, an end or
+// a reach otherwise, or count an end in its entry of reach otherwise.
+func TestAClaimsListReadsEachClaimAsHandedAndFindsTheFirstThatReachesPastAPlace(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(2511, 5))
+	var l claimList[int32]
+	var words [][12]int32
+	var tokens [][2]int32
+	past := func(from int32) int32 {
+		if r.IntN(5) == 0 {
+			return from + wordOpen + int32(r.IntN(64))
+		}
+		return from + int32(r.IntN(48))
+	}
+	seam := func(key int32) int32 {
+		switch r.IntN(4) {
+		case 0:
+			return openAt
+		case 1:
+			return key - int32(r.IntN(1<<16))
+		}
+		return key + int32(r.IntN(96)) - 8
+	}
+	const n = 3000
+	for i := range n {
+		key := int32(i*6 + r.IntN(6))
+		w := [12]int32{key}
+		for j := 1; j < len(w); j++ {
+			w[j] = openAt
+		}
+		w[1] = past(key + 1)
+		if r.IntN(8) != 0 {
+			w[2] = w[1] + int32(r.IntN(4))
+		}
+		w[3] = past(max(w[1], w[2]))
+		if r.IntN(3) == 0 {
+			w[4], w[5], w[6] = seam(key), seam(key), seam(key)
+		}
+		if r.IntN(8) == 0 {
+			w[7] = w[3] + int32(r.IntN(8))
+			w[8] = w[7] + 1 + int32(r.IntN(16))
+			w[9], w[10], w[11] = seam(key), seam(key), seam(key)
+		}
+		open := w
+		open[3] = openAt
+		if r.IntN(2) == 0 {
+			open[1] = openAt
+		}
+		switch {
+		case i == n-1:
+			w = open
+			l.addWord(w)
+		case r.IntN(4) == 0:
+			l.addWord(open)
+			l.setWord(w)
+		default:
+			l.addWord(w)
+		}
+		words = append(words, w)
+		tok := [2]int32{int32(i * 6), int32(i*6 + r.IntN(200))}
+		if r.IntN(4) == 0 {
+			l.addToken([2]int32{tok[0], openAt})
+			l.endToken(tok[1])
+		} else {
+			l.addToken(tok)
+		}
+		tokens = append(tokens, tok)
+	}
+	c := &claims[int32]{lists: []*claimList[int32]{&l}}
+	check := func(when string, exact bool) {
+		t.Helper()
+		for s := l.words.gone; s < l.words.end; s++ {
+			w := words[s]
+			end, open := l.ends(s)
+			if got := l.word(s); got != w || l.reach(s) != wordReach(w) || open != (w[3] == openAt) || !open && end != max(w[3], w[8]) {
+				t.Fatalf("%s: word %d reads %v, reaching %v and ending at %d (open %v), handed %v", when, s, got, l.reach(s), end, open, w)
+			}
+		}
+		for range 400 {
+			at := r.IntN(n*6+wordOpen+256) - 8
+			for i, named := range []bool{false, true} {
+				first, run := l.words.end, int32(openAt)
+				for s := l.words.gone; s < l.words.end; s++ {
+					if run = max(run, wordReach(words[s])[i]); run > int32(at) {
+						first = s
+						break
+					}
+				}
+				if got := c.wordsReaching(&l, at, l.words.end, named); got > first || exact && got != first {
+					t.Fatalf("%s: the first word reaching past %d (named %v) found at %d, read at %d", when, at, named, got, first)
+				}
+			}
+			first, run := l.tokens.end, int32(openAt)
+			for s := l.tokens.gone; s < l.tokens.end; s++ {
+				if run = max(run, tokens[s][1]); run > int32(at) {
+					first = s
+					break
+				}
+			}
+			if got := c.spansReaching(&l, at, l.tokens.end); got > first || exact && got != first {
+				t.Fatalf("%s: the first token reaching past %d found at %d, read at %d", when, at, got, first)
+			}
+		}
+	}
+	check("all held", true)
+	l.dropWords(n/3 + 5)
+	l.dropTokens(n/2 + 3)
+	check("some let go of", false)
+}
+
+// A KEYS' STAGE HOLDS CLAIMS UP TO ITS BOUND AND STOPS PAST IT: it takes as
+// many bytes of claims as [claimsMost] counts, a word's with what it holds
+// beside it, room let go of behind the floor taken again, and refuses the
+// next, stopping with [errClaimsBound] and holding no claim it was handed
+// since ([keyStage.admit]).
+//
+// Mutation: hold one claim past the bound, or none up to it, or let go of a
+// word without what it holds beside it.
 func TestAKeysStageHoldsClaimsUpToItsBoundAndStopsPastIt(t *testing.T) {
-	lowerClaimsCap(t, 3)
+	seamed := wordBytes + sideBytes(sideSeams)
+	lowerClaimsCap(t, 2*tokenBytes+seamed)
 	k := &keyStage{hold: 1 << 40, floor: -1}
 	src := &claimSource{keys: k}
 	k.sources = []*claimSource{src}
-	for i := range 3 {
-		src.token([2]int{10 * i, 10*i + 5})
-	}
-	k.floor = 6
+	src.valued([3]int{0, 4, 6}, 4, [6]int{1}, [2]int{}, nil)
+	src.token([2]int{10, 15})
+	src.token([2]int{20, 25})
+	k.floor = 7
 	src.release(k.floor)
-	src.token([2]int{30, 35})
-	if k.missed != nil || src.tokens.n != 3 {
-		t.Fatalf("three claims, one let go of, then one more: stopped with %v, holding %d", k.missed, src.tokens.n)
+	src.valued([3]int{30, 34, 36}, 34, [6]int{31}, [2]int{}, nil)
+	l := &src.list
+	if k.missed != nil || l.tokens.len() != 2 || l.words.len() != 1 || l.seams.len() != 1 {
+		t.Fatalf("a word with a seam, two tokens, the word let go of, then another: stopped with %v, holding %d tokens and %d words",
+			k.missed, l.tokens.len(), l.words.len())
 	}
-	src.word([3]int{40, 45, 45})
 	src.token([2]int{50, -1})
 	src.endToken(60)
-	if !errors.Is(k.missed, errClaimsBound) || src.tokens.n != 3 || src.words.n != 0 {
-		t.Fatalf("a claim past the bound: stopped with %v, holding %d tokens and %d words", k.missed, src.tokens.n, src.words.n)
+	src.word([3]int{70, 75, 75})
+	if !errors.Is(k.missed, errClaimsBound) || l.tokens.len() != 2 || l.words.len() != 1 {
+		t.Fatalf("a claim past the bound: stopped with %v, holding %d tokens and %d words", k.missed, l.tokens.len(), l.words.len())
+	}
+}
+
+// A KEYS' STAGE HOLDS EVERY CLAIM OVER ITS FULL LEAD: a stream's claims lie
+// past its keys' stage's floor and within what has arrived, keysBytes and the
+// stages' hold past it ([keyStage.in]), and with every source of a stream's
+// keys' stage that far ahead, a password's key every five bytes over all of
+// it, the densest a text claims ([claimsBound]), alternately in each source,
+// open and ended, the stage holds every one and stops on none.
+//
+// Mutation: count the bound a hold short, over keysBytes alone.
+func TestAKeysStageHoldsEveryClaimOverItsFullLead(t *testing.T) {
+	t.Parallel()
+	k := newPipeline(&endSink{}, true, holdBytes()).keys
+	lead := k.in.bound
+	for i, at := 0, 0; at+5 <= lead; i, at = i+1, at+5 {
+		src := k.sources[i%len(k.sources)]
+		if i%2 == 0 {
+			src.word([3]int{at, at + 4, at + 4})
+			continue
+		}
+		src.valued([3]int{at, at + 4, -1}, at+4, [6]int{}, [2]int{}, nil)
+		src.endWord(-1, at+4)
+	}
+	if k.missed != nil || k.added != lead/5 {
+		t.Fatalf("over a lead of %d bytes, the stage took %d of %d claims and stopped with %v", lead, k.added, lead/5, k.missed)
 	}
 }
 
@@ -726,7 +888,7 @@ func TestAKeysStageHoldsClaimsUpToItsBoundAndStopsPastIt(t *testing.T) {
 //
 // Mutation: drop the bound, or let a stopped stream write on.
 func TestNothingPastTheClaimsBoundIsWritten(t *testing.T) {
-	lowerClaimsCap(t, 256)
+	lowerClaimsCap(t, 256*wordBytes)
 	text := strings.Repeat("the build passed ok\n", (256<<10)/20)
 	var values strings.Builder
 	for i := range 4000 {
@@ -802,7 +964,7 @@ func TestAWindowsViewCopiesNoClaim(t *testing.T) {
 		}
 		return least
 	}
-	// A copy of 8000 claims is some 270 KiB; their twenty chunks' names a few.
+	// A copy of 8000 claims is some 270 KiB; the view names a list a source.
 	few, many := viewBytes(8), viewBytes(4000)
 	if many > 16<<10 {
 		t.Errorf("a view over 8000 claims made %d bytes, over 16 %d: it copies what the stage holds", many, few)

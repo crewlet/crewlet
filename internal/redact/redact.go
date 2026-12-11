@@ -5007,7 +5007,7 @@ type claims[O offset] struct {
 	// place a list holds lies at itself and base in the text. Where upTo is
 	// not 0, the text is a keys' stage's window, which a claim's end at or
 	// past upTo, or still to come, reads as upTo ([keyStage.view]).
-	lists      []claimList[O]
+	lists      []*claimList[O]
 	base, upTo int
 	// taken are the blocks read forward from a BEGIN ([claims.take]).
 	taken [][2]int
@@ -5032,64 +5032,6 @@ const (
 	openAt = math.MinInt32
 	runsOn = math.MaxInt32
 )
-
-// claimList is one source's claims as an index reads them: its tokens in the
-// order they begin and its words in the order of their keys, each with how far
-// it or any before it reaches (most; named, a word's separator alone), so that
-// a search by place stops where no earlier claim reaches it. A source's
-// claims may overlap, never come out of that order ([claimSource]).
-type claimList[O offset] struct {
-	tokens []claimSpan[O]
-	words  []claimWord[O]
-}
-
-// claimSpan is a token's stretch in a claims index ([claimList]).
-type claimSpan[O offset] struct {
-	at   [2]O
-	most O
-}
-
-// claimWord is a password's or an AWS secret's claim in a claims index, as
-// [claims.passwords] holds one ([claimList]).
-type claimWord[O offset] struct {
-	w           [12]O
-	named, most O
-}
-
-// spanOf is t, a token's stretch, as a claims index holds it after prev, or
-// first where prev is nil.
-func spanOf[O offset](t [2]O, prev *claimSpan[O]) claimSpan[O] {
-	most := t[1]
-	if t[1] == openAt {
-		most = runsOn
-	}
-	if prev != nil {
-		most = max(most, prev.most)
-	}
-	return claimSpan[O]{t, most}
-}
-
-// wordOf is w, a word's claim, as a claims index holds it after prev: the
-// furthest any of its places lies, or runsOn while its separator or its
-// value is still to come.
-func wordOf[O offset](w [12]O, prev *claimWord[O]) claimWord[O] {
-	named, most := O(runsOn), O(runsOn)
-	if w[1] != openAt {
-		named = w[1]
-		if w[3] != openAt {
-			most = named
-			for _, v := range w {
-				if v != openAt {
-					most = max(most, v)
-				}
-			}
-		}
-	}
-	if prev != nil {
-		named, most = max(named, prev.named), max(most, prev.most)
-	}
-	return claimWord[O]{w, named, most}
-}
 
 // at is where v, a place the index holds, lies in the text.
 func (c *claims[O]) at(v O) int { return int(v) + c.base }
@@ -5261,22 +5203,21 @@ func (c *claims[O]) build() {
 	slices.SortFunc(c.passwords, func(a, b [12]int) int { return cmp.Compare(a[0], b[0]) })
 	tokens := slices.Clone(c.tokens)
 	slices.SortFunc(tokens, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
-	l := claimList[O]{tokens: make([]claimSpan[O], 0, len(tokens)), words: make([]claimWord[O], 0, len(c.passwords))}
-	var prevSpan *claimSpan[O]
+	l := &claimList[O]{}
 	for _, t := range tokens {
-		l.tokens = append(l.tokens, spanOf([2]O{O(t[0]), O(t[1])}, prevSpan))
-		prevSpan = &l.tokens[len(l.tokens)-1]
+		l.addToken([2]O{O(t[0]), O(t[1])})
 	}
-	var prevWord *claimWord[O]
 	for _, p := range c.passwords {
 		var w [12]O
 		for i, v := range p {
 			w[i] = O(v)
+			if i >= 4 && v <= 0 {
+				w[i] = openAt
+			}
 		}
-		l.words = append(l.words, wordOf(w, prevWord))
-		prevWord = &l.words[len(l.words)-1]
+		l.addWord(w)
 	}
-	c.lists, c.base, c.upTo = []claimList[O]{l}, 0, 0
+	c.lists, c.base, c.upTo = []*claimList[O]{l}, 0, 0
 }
 
 // covers reports whether a claim takes any of [start, end): whole, what a
@@ -5286,18 +5227,13 @@ func (c *claims[O]) build() {
 // of the ranges merged, and a place lies strictly inside one where it lies
 // strictly inside one of them, since each place inside it but its start is.
 func (c *claims[O]) covers(start, end int, whole bool) bool {
-	for i := range c.lists {
-		l := &c.lists[i]
-		if n := c.spansBefore(l.tokens, end); n > 0 && c.at(l.tokens[n-1].most) > max(start, 0) {
+	for _, l := range c.lists {
+		if n := c.spansBefore(l, end); c.spansReaching(l, max(start, 0), n) < n {
 			return true
 		}
-		ws := l.words
-		n := c.keysBefore(ws, end)
-		if n == 0 || c.at(ws[n-1].most) <= start {
-			continue
-		}
-		for j := c.wordsReaching(ws[:n], start, false); j < n; j++ {
-			if c.takes(&ws[j].w, start, end, whole) {
+		n := c.keysBefore(l, end)
+		for j := c.wordsReaching(l, start, n, false); j < n; j++ {
+			if w := l.word(j); c.takes(&w, start, end, whole) {
 				return true
 			}
 		}
@@ -5323,12 +5259,12 @@ func (c *claims[O]) takes(w *[12]O, start, end int, whole bool) bool {
 	return p[2] < end && p[3] > start || p[8] > p[7] && p[7] < end && p[8] > start
 }
 
-// spansBefore is how many of ts begin before at.
-func (c *claims[O]) spansBefore(ts []claimSpan[O], at int) int {
-	lo, hi := 0, len(ts)
+// spansBefore is the first of l's tokens that begins at or past at.
+func (c *claims[O]) spansBefore(l *claimList[O], at int) int {
+	lo, hi := l.tokens.gone, l.tokens.end
 	for lo < hi {
 		m := int(uint(lo+hi) >> 1)
-		if c.at(ts[m].at[0]) < at {
+		if c.at(l.tokens.at(m)[0]) < at {
 			lo = m + 1
 		} else {
 			hi = m
@@ -5337,12 +5273,19 @@ func (c *claims[O]) spansBefore(ts []claimSpan[O], at int) int {
 	return lo
 }
 
-// spansReaching is the first of ts that, or one before it, reaches past at.
-func (c *claims[O]) spansReaching(ts []claimSpan[O], at int) int {
-	lo, hi := 0, len(ts)
+// spansReaching is the first of l's tokens before to that, or one before it,
+// reaches past at, or to.
+func (c *claims[O]) spansReaching(l *claimList[O], at, to int) int {
+	return reaching(at, l.tokens.gone, to, &l.tokenReach, 0, c.base,
+		func(s int) [2]O { return spanReach(*l.tokens.at(s)) })
+}
+
+// keysBefore is the first of l's words whose key lies at or past at.
+func (c *claims[O]) keysBefore(l *claimList[O], at int) int {
+	lo, hi := l.words.gone, l.words.end
 	for lo < hi {
 		m := int(uint(lo+hi) >> 1)
-		if c.at(ts[m].most) <= at {
+		if c.at(l.key(m)) < at {
 			lo = m + 1
 		} else {
 			hi = m
@@ -5351,37 +5294,15 @@ func (c *claims[O]) spansReaching(ts []claimSpan[O], at int) int {
 	return lo
 }
 
-// keysBefore is how many of ws have their key before at.
-func (c *claims[O]) keysBefore(ws []claimWord[O], at int) int {
-	lo, hi := 0, len(ws)
-	for lo < hi {
-		m := int(uint(lo+hi) >> 1)
-		if c.at(ws[m].w[0]) < at {
-			lo = m + 1
-		} else {
-			hi = m
-		}
+// wordsReaching is the first of l's words before to that, or one before it,
+// reaches past at, by its separator alone where named, or to.
+func (c *claims[O]) wordsReaching(l *claimList[O], at, to int, named bool) int {
+	i := 0
+	if named {
+		i = 1
 	}
-	return lo
-}
-
-// wordsReaching is the first of ws that, or one before it, reaches past at:
-// by its separator alone where named.
-func (c *claims[O]) wordsReaching(ws []claimWord[O], at int, named bool) int {
-	lo, hi := 0, len(ws)
-	for lo < hi {
-		m := int(uint(lo+hi) >> 1)
-		reach := ws[m].most
-		if named {
-			reach = ws[m].named
-		}
-		if c.at(reach) <= at {
-			lo = m + 1
-		} else {
-			hi = m
-		}
-	}
-	return lo
+	return reaching(at, l.words.gone, to, &l.wordReach, i, c.base,
+		l.reach)
 }
 
 // within is where the stretch of what names claims ([claims.names]), merged,
@@ -5393,14 +5314,12 @@ func (c *claims[O]) within(at int) (int, bool) {
 	from := at
 	for {
 		next := from
-		for i := range c.lists {
-			l := &c.lists[i]
-			if j := c.spansReaching(l.tokens, max(from, 0)); j < len(l.tokens) {
-				next = min(next, c.at(l.tokens[j].at[0]))
+		for _, l := range c.lists {
+			if j := c.spansReaching(l, max(from, 0), l.tokens.end); j < l.tokens.end {
+				next = min(next, c.at(l.tokens.at(j)[0]))
 			}
-			ws := l.words
-			for j := c.wordsReaching(ws, from, true); j < len(ws) && c.at(ws[j].w[0]) < next; j++ {
-				if w := &ws[j].w; c.holds(w) && c.end(w[1]) > from {
+			for j := c.wordsReaching(l, from, l.words.end, true); j < l.words.end && c.at(l.key(j)) < next; j++ {
+				if w := l.word(j); c.holds(&w) && c.end(w[1]) > from {
 					next = c.at(w[0])
 					break
 				}
@@ -5420,14 +5339,14 @@ func (c *claims[O]) keyed(from, to int) iter.Seq[[12]int] {
 	return func(yield func([12]int) bool) {
 		var room [8]int
 		next := room[:0]
-		for i := range c.lists {
-			next = append(next, c.keysBefore(c.lists[i].words, from))
+		for _, l := range c.lists {
+			next = append(next, c.keysBefore(l, from))
 		}
 		for {
 			pick, key := -1, 0
 			for i, j := range next {
-				if ws := c.lists[i].words; j < len(ws) {
-					if k := c.at(ws[j].w[0]); k <= to && (pick < 0 || k < key) {
+				if l := c.lists[i]; j < l.words.end {
+					if k := c.at(l.key(j)); k <= to && (pick < 0 || k < key) {
 						pick, key = i, k
 					}
 				}
@@ -5435,9 +5354,9 @@ func (c *claims[O]) keyed(from, to int) iter.Seq[[12]int] {
 			if pick < 0 {
 				return
 			}
-			w := &c.lists[pick].words[next[pick]].w
+			w := c.lists[pick].word(next[pick])
 			next[pick]++
-			if c.holds(w) && !yield(c.password(w)) {
+			if c.holds(&w) && !yield(c.password(&w)) {
 				return
 			}
 		}
@@ -5456,14 +5375,13 @@ func (c *claims[O]) endingsOn(lineS, lineEnd int) [][2]int {
 			c.ends = append(c.ends, e)
 		}
 	}
-	for i := range c.lists {
-		ws := c.lists[i].words
-		for j := c.wordsReaching(ws, lineS-1, false); j < len(ws) && c.at(ws[j].w[0]) <= lineEnd+1; j++ {
-			w := &ws[j].w
-			if !c.holds(w) {
+	for _, l := range c.lists {
+		for j := c.wordsReaching(l, lineS-1, l.words.end, false); j < l.words.end && c.at(l.key(j)) <= lineEnd+1; j++ {
+			w := l.word(j)
+			if !c.holds(&w) {
 				continue
 			}
-			p := c.password(w)
+			p := c.password(&w)
 			if p[5] > 0 && p[3] > p[2] {
 				on([2]int{p[5], p[3]})
 			}

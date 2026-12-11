@@ -53,13 +53,7 @@ func longestMarker() int {
 // ([handedEdits]).
 func streamBound() (text, entries int) {
 	table := len(rules())
-	readers := 1
-	for _, r := range rules() {
-		if r.value != nil && r.keyed != passwordRule() {
-			readers++
-		}
-	}
-	tracking := table - 1 + readers
+	tracking := claimSources()
 	keys := keysBytes
 	lag := (table - 1 + 1) * (stageStep + pieceBytes + longestMarker())
 	text = (table+tracking)*streamWindow() + keys + lag + pieceBytes
@@ -70,8 +64,8 @@ func streamBound() (text, entries int) {
 	return text, entries
 }
 
-// claimsMost is the most claims the keys' stage holds ([keyStage.admit]), and
-// claimsCap what it reads, which a test lowers.
+// claimsMost is the most bytes of claims the keys' stage holds
+// ([keyStage.admit]), and claimsCap what it reads, which a test lowers.
 func claimsMost() int {
 	most, _ := claimsBound()
 	return most
@@ -79,13 +73,36 @@ func claimsMost() int {
 
 var claimsCap = claimsMost()
 
-// claimsBound is the most claims the keys' stage holds, and the bytes
-// [streamBound] counts them at: one for every five bytes (`pwd:` and a break)
-// of what lies behind where it reads and a step past it, each at 96, where
-// its index holds a word in 56 and a token in 12 ([claimList]).
+// claimsBound is the most bytes of claims the keys' stage holds, and what its
+// index takes holding them ([claimList]). Its claims lie past its floor and
+// within what has arrived, keysBytes and the stages' hold past it
+// ([keyStage.in]), a word for every five bytes of it at the most (`pwd:` and
+// a break; a token takes twenty, and a claim over another's bytes as many of
+// its own), each at [wordBytes]. Beside them: an entry of reach for every
+// [reachEvery] claims of a token's bytes, two chunks of each of a source's
+// seven queues, and the queues' lists, three pointers a chunk at most while
+// one grows.
 func claimsBound() (most, bytes int) {
-	held := keysBytes + stageStep
-	return held / 5, held * 96 / 5
+	held := keysBytes + holdBytes()
+	most = held / 5 * wordBytes
+	reach := most / tokenBytes / reachEvery * sizeOf[[2]int32]()
+	chunks := 3*sizeOf[[claimsChunk][2]int32]() + sizeOf[[claimsChunk]claimWord[int32]]() + sizeOf[[claimsChunk]claimSeams]() +
+		sizeOf[[claimsChunk]claimWhole[int32]]() + sizeOf[[claimsChunk][3]int]()
+	queues := most + reach + 2*claimSources()*chunks
+	return most, queues + queues*3*8/(claimsChunk*tokenBytes)
+}
+
+// claimSources is how many sources hand the keys' stage claims
+// ([newPipeline]): every rule's stage but the password's, a reader for each
+// rule with a value but the password's, and the password's reader.
+func claimSources() int {
+	n := len(rules())
+	for _, r := range rules() {
+		if r.value != nil && r.keyed != passwordRule() {
+			n++
+		}
+	}
+	return n
 }
 
 // indexSpan is how far the keys' stage lets go past its index's origin
