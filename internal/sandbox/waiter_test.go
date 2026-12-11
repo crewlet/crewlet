@@ -123,7 +123,7 @@ func newWaiterRigIn(t *testing.T, cell Placement) *waiterRig {
 	rig.manager = manager
 	rig.current.Store(manager)
 	waiter, err := NewWaiter(WaiterOptions{
-		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Now: func() time.Time { return rig.now },
 	})
 	if err != nil {
@@ -500,7 +500,7 @@ func TestAnAnnouncementSaysWhenItsRowWasRead(t *testing.T) {
 	rig.launch("t1")
 	clock := &stepClock{at: rig.now}
 	waiter, err := NewWaiter(WaiterOptions{
-		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Now: clock.now,
 	})
 	if err != nil {
@@ -595,7 +595,7 @@ func TestEveryRoadsAnnouncementSaysWhenItsStoreWasAsked(t *testing.T) {
 		}
 		waiter, err := NewWaiter(WaiterOptions{
 			Queue: rig.queue, Pending: &steppingRows{PendingStore: rig.pending, clock: clock, step: time.Second},
-			Manager: rig.managers, Now: clock.now,
+			Manager: rig.managers, Readings: nodeReadings(t, rig.managers), Now: clock.now,
 		})
 		if err != nil {
 			t.Fatalf("NewWaiter: %v", err)
@@ -709,7 +709,7 @@ func TestTheGiveUpWindowDoesNotShrinkWithTheCadence(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	fast, err := NewWaiter(WaiterOptions{
-		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Interval: 100 * time.Millisecond,
 		Now:      func() time.Time { return rig.now },
 	})
@@ -1214,7 +1214,7 @@ func TestTheLoopTicksAndStopsCleanly(t *testing.T) {
 
 		const interval = 5 * time.Millisecond
 		waiter, err := NewWaiter(WaiterOptions{
-			Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+			Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 			Interval: interval,
 		})
 		if err != nil {
@@ -1248,7 +1248,7 @@ func TestAPassLeavesNoChildOfItsContextBehind(t *testing.T) {
 	rig := newWaiterRig(t)
 	rig.launchWith("t1", func(run *PendingRun) { run.LaunchNode = "node-a" })
 	waiter, err := NewWaiter(WaiterOptions{
-		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Node: "node-a",
+		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers), Node: "node-a",
 		Now:       func() time.Time { return rig.now },
 		Roster:    &roster{},
 		ClaimDuty: func(context.Context) (bool, error) { return true, nil },
@@ -1393,10 +1393,24 @@ func (r *waiterRig) seedRunning(turnID, sandboxID string) {
 	r.suspend(turnID)
 }
 
+// A WAITER NEEDS ITS COLLABORATORS, THE NODE'S READINGS AMONG THEM: a capped
+// run's count is read off its reading ([WaiterOptions.Readings]), so a waiter
+// without them would watch no capped run's stream.
+//
+// Mutation: accept a waiter with no readings, and the second check goes red.
 func TestAWaiterNeedsItsCollaborators(t *testing.T) {
 	t.Parallel()
 	if _, err := NewWaiter(WaiterOptions{}); err == nil {
 		t.Fatal("a waiter with no queue, store or manager was accepted")
+	}
+	rig := newWaiterRig(t)
+	opts := WaiterOptions{Queue: rig.queue, Pending: rig.pending, Manager: rig.managers}
+	if _, err := NewWaiter(opts); err == nil {
+		t.Error("a waiter with no readings of its node's runs was accepted: it would count no capped run")
+	}
+	opts.Readings = nodeReadings(t, rig.managers)
+	if _, err := NewWaiter(opts); err != nil {
+		t.Errorf("a waiter with every collaborator was refused: %v", err)
 	}
 }
 
@@ -1411,7 +1425,7 @@ func TestAWaiterThatRefreshesIsRefusedWithoutARecorder(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	opts := WaiterOptions{
-		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Refresh: func(context.Context, *Manager, PendingRun, Sandbox, RecordHanded) {},
 	}
 	if _, err := NewWaiter(opts); err == nil {

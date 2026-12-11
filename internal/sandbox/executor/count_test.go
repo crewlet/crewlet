@@ -1,10 +1,11 @@
 package executor_test
 
 import (
-	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -27,18 +28,52 @@ func countedStream(t *testing.T, h executor.Harness, made int) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// A LIVE COUNT IS ITS COLLECTION'S COUNT, HOWEVER THE STREAM ARRIVES: for
-// every runner counted off its stream, the stream read as it grows (split
-// mid-line, and inside a line past the bound), a few bytes a read, and after a
-// rewrite that shrank it, ends on exactly the requests, in-flight
-// allowance and undecided lines [executor.Runner.Collect] counts of the
-// whole; no read's count is ever below the one before; and a read takes only
-// the bytes the stream grew by since the last.
+// countedOff advances reading for a turn cap's count until it stands at the
+// stream's end, and is what it counted.
+func countedOff(t *testing.T, reading sandbox.LiveReading, b sandbox.Sandbox) (sandbox.RequestCount, int) {
+	t.Helper()
+	for reads := 1; ; reads++ {
+		if err := reading.Advance(t.Context(), b, true); err != nil {
+			t.Fatalf("Advance: %v", err)
+		}
+		if c := reading.Count(); c.Behind == 0 {
+			return c.RequestCount, reads
+		}
+		if reads > 1<<12 {
+			t.Fatalf("the count still stands %d bytes behind after %d reads", reading.Count().Behind, reads)
+		}
+	}
+}
+
+// keptOn reads kept on until it stands at the stream's end, and is what it
+// counted.
+func keptOn(t *testing.T, kept sandbox.KeptCount, b sandbox.Sandbox) sandbox.RequestCount {
+	t.Helper()
+	for reads := 1; ; reads++ {
+		c, err := kept.Read(t.Context(), b)
+		if err != nil {
+			t.Fatalf("Read: %v", err)
+		}
+		if c.Behind == 0 {
+			return c.RequestCount
+		}
+		if reads > 1<<12 {
+			t.Fatalf("the count still stands %d bytes behind after %d reads", c.Behind, reads)
+		}
+	}
+}
+
+// A LIVE COUNT IS ITS COLLECTION'S COUNT, HOWEVER THE STREAM ARRIVES, OFF THE
+// RUN'S READING: for every runner counted off its stream, its reading read for
+// the count as the stream grows (split mid-line, and inside a line past the
+// bound), stopping on its time, demoted to its count halfway and read on, or
+// after a cut and a rewrite, ends on exactly what [executor.Runner.Collect]
+// counts of the whole; a demoted count's read takes only what the stream grew.
 //
-// Mutation: read from the stream's end as the display does, drop a read's
-// backlog past its bound, keep no partial line between reads, read a line
-// past the bound otherwise than Collect, let a shrink lower the count, or
-// read the stream from its start each time, and a runner's row fails.
+// Mutation: demote a reading to a fresh decoder read from the stream's start,
+// read a demoted count from the stream's start each time, keep no partial
+// line between a demoted count's reads, read a line past the bound otherwise
+// than Collect, or go on across a cut, and a runner's row fails.
 func TestALiveCountIsItsCollectionsCountHoweverTheStreamArrives(t *testing.T) {
 	t.Parallel()
 	const made = 6
@@ -57,84 +92,93 @@ func TestALiveCountIsItsCollectionsCountHoweverTheStreamArrives(t *testing.T) {
 			if want.Requests < made-1 {
 				t.Fatalf("the premise: the collection counts %+v of a stream of %d requests", want, made)
 			}
-			b := box(t, runner)
-			out := h.Output(paths(b))
-			read := func(c sandbox.Counter, last sandbox.RequestCount, what string) sandbox.RequestCount {
-				t.Helper()
-				got, err := c.Read(t.Context(), b)
-				if err != nil {
-					t.Fatalf("%s: Read: %v", what, err)
-				}
-				if got.Requests < last.Requests || got.Undecided < last.Undecided {
-					t.Fatalf("%s: the count went from %+v down to %+v", what, last, got)
-				}
-				return got
+			if streamed, boxed := runner.Count(sandbox.RunHandle{}).Sources(); !streamed {
+				t.Fatalf("the runner's live count reads the stream %v and the box %v; want the stream", streamed,
+					boxed)
+			}
+			noise := strings.Repeat(`{"type":"crewlet.noise"}`+"\n", (1<<20)/16)
+			follow := func(r *executor.Runner) sandbox.LiveReading {
+				return r.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 			}
 
 			t.Run("as it grows", func(t *testing.T) {
-				c := executor.CountingBy(runner, executor.CountReadBytes)
-				var got sandbox.RequestCount
-				for end := 0; end < len(stream); end += 97 {
-					b.Put(out.Stdout, stream[:end])
-					got = read(c, got, "grown to "+strconv.Itoa(end))
+				b := box(t, runner)
+				out := h.Output(paths(b))
+				reading := follow(runner)
+				for end := 97; end < len(stream); end += 97 {
+					grow(t, b, out.Stdout, stream[:end])
+					countedOff(t, reading, b)
 				}
-				b.Put(out.Stdout, stream)
-				if got = read(c, got, "whole"); got != want {
+				grow(t, b, out.Stdout, stream)
+				if got, _ := countedOff(t, reading, b); got != want {
 					t.Fatalf("read as it grew: %+v; the collection counts %+v", got, want)
 				}
 			})
-			t.Run("a few bytes a read", func(t *testing.T) {
-				c := executor.CountingBy(runner, 61)
-				b.Put(out.Stdout, stream)
-				var got sandbox.RequestCount
-				for range len(stream)/61 + 1 {
-					got = read(c, got, "a read")
+			t.Run("on its time", func(t *testing.T) {
+				// A MEBIBYTE OF NOISE AFTER THE REQUESTS, read a few batches a
+				// read as a backlog is.
+				var now time.Time
+				stepped := executor.Clocked(executor.Bounded(executor.New(h), sandbox.MaxFailureBytes,
+					countLineBound), func() time.Time {
+					now = now.Add(time.Second / 4)
+					return now
+				})
+				b := box(t, stepped)
+				b.Put(h.Output(paths(b)).Stdout, stream+noise)
+				got, reads := countedOff(t, follow(stepped), b)
+				if reads < 3 {
+					t.Fatalf("the stream took %d reads; the case needs several that stop on time", reads)
 				}
 				if got != want {
-					t.Fatalf("read 61 bytes at a time: %+v; the collection counts %+v", got, want)
+					t.Fatalf("read on its time: %+v; the collection counts %+v", got, want)
 				}
 			})
-			t.Run("a mebibyte before the stream's end", func(t *testing.T) {
-				// THE REQUESTS ARE ALL A MEBIBYTE BEFORE THE STREAM'S END, as a
-				// long run's early requests are.
-				noise := strings.Repeat(`{"type":"crewlet.noise"}`+"\n", (1<<20)/16)
-				long := stream + noise
-				whole, err := executor.CollectedCount(runner, []byte(long))
-				if err != nil || whole != want {
-					t.Fatalf("the premise: the collection counts %+v, %v of the stream and its noise; want %+v",
-						whole, err, want)
+			t.Run("demoted halfway", func(t *testing.T) {
+				b := box(t, runner)
+				out := h.Output(paths(b))
+				reading := follow(runner)
+				grow(t, b, out.Stdout, stream[:len(stream)/2])
+				countedOff(t, reading, b)
+				kept := reading.Demote()
+				if kept == nil {
+					t.Fatal("a reading that began its stream was demoted to no count")
 				}
-				c := executor.CountingBy(runner, executor.CountReadBytes)
-				b.Put(out.Stdout, long)
-				if got := read(c, sandbox.RequestCount{}, "whole"); got != want {
-					t.Fatalf("read a mebibyte before the end: %+v; the collection counts %+v", got, want)
+				b.AppendInPlace(out.Stdout, []byte(stream[len(stream)/2:]+noise))
+				demoted := b.Delivered()
+				if got := keptOn(t, kept, b); got != want {
+					t.Fatalf("read on once demoted: %+v; the collection counts %+v", got, want)
 				}
-			})
-			t.Run("a read takes what grew", func(t *testing.T) {
-				// A RUN HOURS LONG costs each tick what it wrote since the
-				// last, never its whole stream again.
-				c := executor.CountingBy(runner, executor.CountReadBytes)
-				noise := strings.Repeat(`{"type":"crewlet.noise"}`+"\n", (1<<20)/16)
-				b.Put(out.Stdout, stream+noise)
-				got := read(c, sandbox.RequestCount{}, "whole")
+				if took := b.Delivered() - demoted; took >= int64(len(stream+noise)) {
+					t.Fatalf("the demoted count read %d bytes of the %d-byte stream: it began again from the "+
+						"first byte rather than where its reading stood", took, len(stream+noise))
+				}
 				grew := `{"type":"crewlet.noise","grew":true}` + "\n"
 				before := b.Delivered()
-				b.Put(out.Stdout, stream+noise+grew)
-				read(c, got, "grown")
+				b.AppendInPlace(out.Stdout, []byte(grew))
+				keptOn(t, kept, b)
 				if took := b.Delivered() - before; took != int64(len(grew)) {
-					t.Fatalf("a read after the stream grew %d bytes took %d of its %d", len(grew), took,
-						len(stream+noise+grew))
+					t.Fatalf("a demoted count's read after the stream grew %d bytes took %d of its %d", len(grew),
+						took, len(stream+noise+grew))
 				}
 			})
-			t.Run("rewritten shorter", func(t *testing.T) {
-				c := executor.CountingBy(runner, executor.CountReadBytes)
-				b.Put(out.Stdout, stream)
-				before := read(c, sandbox.RequestCount{}, "whole")
-				b.Put(out.Stdout, stream[:len(stream)/4])
-				read(c, before, "shrunk")
-				b.Put(out.Stdout, stream)
-				if got := read(c, before, "written again"); got != want {
-					t.Fatalf("read again after a shrink: %+v; the collection counts %+v", got, want)
+			t.Run("cut and written again", func(t *testing.T) {
+				b := box(t, runner)
+				out := h.Output(paths(b))
+				reading := follow(runner)
+				grow(t, b, out.Stdout, stream)
+				countedOff(t, reading, b)
+				kept := follow(runner)
+				countedOff(t, kept, b)
+				demoted := kept.Demote()
+				b.TruncateInPlace(out.Stdout, len(stream)/4)
+				countedOff(t, reading, b)
+				keptOn(t, demoted, b)
+				b.AppendInPlace(out.Stdout, []byte(stream[len(stream)/4:]))
+				if got, _ := countedOff(t, reading, b); got != want {
+					t.Fatalf("the reading after a cut: %+v; the collection counts %+v", got, want)
+				}
+				if got := keptOn(t, demoted, b); got != want {
+					t.Fatalf("the demoted count after a cut: %+v; the collection counts %+v", got, want)
 				}
 			})
 		})

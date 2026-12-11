@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -37,12 +38,19 @@ type LiveReading interface {
 	// signalled or cleared in it.
 	Read(ctx context.Context, box Sandbox) (LiveRead, error)
 	// Advance reads on in the job's event stream for its collection alone,
-	// as Read does and under the same share of time, showing nothing: what
-	// it settles is the next Read's.
-	Advance(ctx context.Context, box Sandbox) error
+	// or for its turn cap's count where count says so, as Read does and
+	// under the same share of time, showing nothing: what it settles is the
+	// next Read's.
+	Advance(ctx context.Context, box Sandbox, count bool) error
 	// Held is the bytes the reading holds between its reads, measured off
 	// what it holds, never a bound: what [LiveFeeds] charges it after each.
 	Held() int64
+	// Count is what the reading's event-stream decoder has counted.
+	Count() LiveCount
+	// Demote is the reading let go of but for its count, which goes on from
+	// where it stands ([KeptCount]); nil where it has begun no event stream.
+	// The reading is spent.
+	Demote() KeptCount
 }
 
 // LiveRead is what one [LiveReading.Read] added.
@@ -118,13 +126,12 @@ const LiveHoldBytes = 2 * MaxRunTextBytes
 // its collection takes ([LiveFeeds.Take]); one a viewer asks about is made
 // then too.
 //
-// A POOL OF BYTES, CHARGED WHAT EACH READING HOLDS: after every read, a
-// reading is charged what it then holds ([LiveReading.Held]) and the text the
-// host keeps of it, and the pool is fitted to its budget
-// ([LiveFeedsOptions.Budget]): the readings least recently advanced are let go
-// until it fits, and one that alone holds past the budget is let go itself,
-// so the pool never stands over it. A reading let go costs only a re-read: its
-// collection reads its event stream from the first byte.
+// A POOL OF BYTES, CHARGED WHAT EACH READING HOLDS ([LiveReading.Held], and
+// the host's text of it), fitted to its budget after every read
+// ([LiveFeeds.fit]): readings are let go, least recently advanced first, a
+// capped run's last and then only DEMOTED to its count, never let go
+// ([LiveFeeds.Count]). A reading let go costs only a re-read: its collection
+// reads its event stream from the first byte.
 type LiveFeeds struct {
 	manager func() *Manager
 	now     func() time.Time
@@ -143,11 +150,19 @@ type LiveFeeds struct {
 
 	mu    sync.Mutex
 	feeds map[feedKey]*liveFeed
-	// charged is what the kept readings were charged, summed
-	// ([liveFeed.charged]); dropped how many readings the budget let go of
-	// since the node started.
+	// charged is what the kept readings and counts were charged, summed
+	// ([liveFeed.charged], [liveCount.charged]); dropped how many readings
+	// the budget let go of since the node started.
 	charged int64
 	dropped int
+	// counts are the launches the turn caps' watch counts; countsCharged is
+	// their share of charged, and countsOver whether it stands past the
+	// budget, said once a crossing ([LiveFeeds.sayCounts]).
+	counts        map[feedKey]*liveCount
+	countsCharged int64
+	countsOver    bool
+	// demoting are the demotions under way ([LiveFeeds.landDemotion]).
+	demoting sync.WaitGroup
 }
 
 type feedKey struct{ turn, launch string }
@@ -184,9 +199,11 @@ type LiveFeedsOptions struct {
 
 // ReadingMeter is told of each reading the node's budget let go
 // ([LiveFeedsOptions.Budget]), whose run's collection then reads its event
-// stream from the first byte.
+// stream from the first byte, and of each time the counts of capped runs
+// alone came to hold past it ([LiveFeeds.Count]).
 type ReadingMeter interface {
 	ReadingDropped()
+	CountsOverBudget()
 }
 
 // NewLiveFeeds builds a node's readings and starts their sweep, every read of
@@ -206,7 +223,7 @@ func startLiveFeeds(ctx context.Context, opts LiveFeedsOptions, ticks <-chan tim
 	fs := &LiveFeeds{
 		manager: opts.Manager, now: now, budget: opts.Budget, meter: opts.Meter,
 		idle: readingIdlePolls * cmp.Or(opts.PollInterval, DefaultPollInterval), base: base, end: end,
-		swept: make(chan struct{}), feeds: map[feedKey]*liveFeed{},
+		swept: make(chan struct{}), feeds: map[feedKey]*liveFeed{}, counts: map[feedKey]*liveCount{},
 		sets: opts.Sets,
 	}
 	go fs.sweep(ticks)
@@ -261,19 +278,46 @@ func (fs *LiveFeeds) Stop() {
 	fs.end()
 	<-fs.swept
 	fs.mu.Lock()
-	defer fs.mu.Unlock()
 	for key := range fs.feeds {
 		fs.let(key)
 	}
+	for key := range fs.counts {
+		fs.uncount(key)
+	}
+	fs.mu.Unlock()
+	fs.demoting.Wait()
 }
 
-// Forget drops a launch's reading: it stopped running, or ended without a
-// collection on this node, so nobody can ask about it or collect from it
-// again.
+// Forget drops a launch's reading and count: it stopped running, or ended
+// without a collection on this node, so nobody can ask about it or collect
+// from it again.
 func (fs *LiveFeeds) Forget(turnID, launchID string) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	fs.let(feedKey{turnID, launchID})
+	fs.uncount(feedKey{turnID, launchID})
+}
+
+// Uncount says the turn caps' watch no longer counts a launch: a count the
+// budget demoted it to is let go, and its reading, if kept, is a reading
+// like any other.
+func (fs *LiveFeeds) Uncount(turnID, launchID string) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	fs.uncount(feedKey{turnID, launchID})
+}
+
+// uncount forgets the count of key and its charge; the caller holds mu.
+func (fs *LiveFeeds) uncount(key feedKey) {
+	c, ok := fs.counts[key]
+	if !ok {
+		return
+	}
+	fs.chargeCount(c, 0)
+	delete(fs.counts, key)
+	if fs.budget != nil {
+		fs.sayCounts(fs.budget())
+	}
 }
 
 // Advance has a running launch's reading read on in its event stream for its
@@ -292,6 +336,7 @@ func (fs *LiveFeeds) Take(run PendingRun) LiveReading {
 	fs.mu.Lock()
 	feed, ok := fs.feeds[key]
 	fs.let(key)
+	fs.uncount(key)
 	fs.mu.Unlock()
 	if !ok {
 		return nil
@@ -365,9 +410,9 @@ func (fs *LiveFeeds) let(key feedKey) {
 }
 
 // charge charges feed, after a read, what it now holds, and fits the pool to
-// its budget: a reading that alone holds past it is let go itself, else the
-// others least recently advanced until the pool fits. Nothing where the feed
-// is no longer kept (taken, swept or let go while it read).
+// its budget ([LiveFeeds.fit]): a reading that alone holds past it is let go
+// itself. Nothing where the feed is no longer kept (taken, swept or let go
+// while it read).
 func (fs *LiveFeeds) charge(feed *liveFeed, held int64) {
 	key := feedKey{feed.run.TurnID, feed.run.LaunchID}
 	fs.mu.Lock()
@@ -383,40 +428,273 @@ func (fs *LiveFeeds) charge(feed *liveFeed, held int64) {
 	budget := fs.budget()
 	if held > budget {
 		fs.drop(key, budget, "it alone holds past the budget")
-		return
 	}
-	// Feed fits alone, so the others, charged, hold the rest of the sum; one
-	// charged nothing yet would free nothing.
+	fs.fit(budget)
+}
+
+// chargeCount charges c held in place of its last charge; the caller holds mu.
+func (fs *LiveFeeds) chargeCount(c *liveCount, held int64) {
+	fs.charged += held - c.charged
+	fs.countsCharged += held - c.charged
+	c.charged = held
+}
+
+// fit lets go of readings until the pool fits budget, or none is left to let
+// go: first those of runs nobody counts, then those of counted runs, each
+// demoted to its count ([LiveFeeds.drop]); the least recently advanced first
+// within each. A count is never let go: what they alone hold past the
+// budget is said ([LiveFeeds.sayCounts]). The caller holds mu.
+func (fs *LiveFeeds) fit(budget int64) {
 	for fs.charged > budget {
 		var oldest feedKey
 		var at time.Time
-		found := false
+		counted, found := false, false
 		for k, f := range fs.feeds {
-			if _, advanced := f.times(); k != key && f.charged > 0 && (!found || advanced.Before(at)) {
-				oldest, at, found = k, advanced, true
+			if f.charged == 0 {
+				// Charged nothing yet, it would free nothing.
+				continue
+			}
+			_, advanced := f.times()
+			_, isCounted := fs.counts[k]
+			if !found || counted && !isCounted || counted == isCounted && advanced.Before(at) {
+				oldest, at, counted, found = k, advanced, isCounted, true
 			}
 		}
 		if !found {
-			return
+			break
 		}
-		fs.drop(oldest, budget, "it was advanced least recently")
+		why := "it was advanced least recently"
+		if counted {
+			why = "every reading of a run nobody counts was let go, and it was advanced least recently"
+		}
+		fs.drop(oldest, budget, why)
 	}
+	fs.sayCounts(budget)
+}
+
+// sayCounts says, once a crossing, that the counts of capped runs alone hold
+// past budget: none is let go, so the pool stands over it. The caller holds
+// mu.
+func (fs *LiveFeeds) sayCounts(budget int64) {
+	over := fs.countsCharged > budget
+	if over && !fs.countsOver {
+		if fs.meter != nil {
+			fs.meter.CountsOverBudget()
+		}
+		log.WarnContext(fs.base, "sandbox_reading_counts_over_budget", "counts", len(fs.counts),
+			"counts_bytes", fs.countsCharged, "budget_bytes", budget, "detail", "the turn caps' counts of this "+
+				"node's capped runs hold past the budget its memory lines size for its readings, and a count is "+
+				"never let go, so the node holds more than it sized: give it more memory, or lower the runs' "+
+				"turn caps, each of which bounds its count")
+	}
+	fs.countsOver = over
+}
+
+// CountsHeld is the counts of capped runs the readings keep apart from a
+// reading ([KeptCount]), what they hold, and the budget, zero where none is
+// set: past it, they alone stand over the budget.
+func (fs *LiveFeeds) CountsHeld() (counts int, held, budget int64) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if fs.budget != nil {
+		budget = fs.budget()
+	}
+	for _, c := range fs.counts {
+		if c.charged > 0 {
+			counts++
+		}
+	}
+	return counts, fs.countsCharged, budget
 }
 
 // drop lets go of the reading of key for the budget, counted and said: its
-// collection reads from the first byte. The caller holds mu.
+// collection reads from the first byte. A counted run's is demoted to its
+// count, unless it is kept already ([LiveFeeds.demote]). The caller holds mu.
 func (fs *LiveFeeds) drop(key feedKey, budget int64, why string) {
-	held := fs.feeds[key].charged
+	feed := fs.feeds[key]
+	held := feed.charged
 	fs.let(key)
 	fs.dropped++
 	if fs.meter != nil {
 		fs.meter.ReadingDropped()
 	}
+	detail := "the node's readings of its runs hold no more than the budget its memory lines size, and this " +
+		"one was let go because " + why + ", so its collection reads the run's event stream from its first byte"
+	if c, ok := fs.counts[key]; ok {
+		detail += ", while its turn cap's count goes on from where the reading stood"
+		if c.kept == nil && c.demoting == nil {
+			fs.demote(key, feed, c)
+		}
+	}
 	log.InfoContext(fs.base, "sandbox_reading_dropped", "turn_id", key.turn, "launch_id", key.launch,
 		"held_bytes", held, "kept", len(fs.feeds), "charged_bytes", fs.charged, "budget_bytes", budget,
-		"dropped", fs.dropped, "detail", "the node's readings of its runs hold no more than the budget its "+
-			"memory lines size, and this one was let go because "+why+", so its collection reads the run's "+
-			"event stream from its first byte")
+		"dropped", fs.dropped, "detail", detail)
+}
+
+// demote has the reading of feed, let go, kept as c's count: once its read in
+// flight ends, or at once where none is; no read uses it after. The caller
+// holds mu.
+func (fs *LiveFeeds) demote(key feedKey, feed *liveFeed, c *liveCount) {
+	c.demoting = make(chan struct{})
+	feed.mu.Lock()
+	defer feed.mu.Unlock()
+	feed.taken = true
+	if feed.inflight != nil {
+		feed.demoteTo = c
+		return
+	}
+	reading := feed.reading
+	fs.demoting.Add(1)
+	go func() {
+		defer fs.demoting.Done()
+		fs.landDemotion(key, c, reading)
+	}()
+}
+
+// landDemotion keeps reading's count as c's, charged what it holds, if the
+// watch still counts key, and fits the pool again.
+func (fs *LiveFeeds) landDemotion(key feedKey, c *liveCount, reading LiveReading) {
+	var kept KeptCount
+	var at LiveCount
+	var held int64
+	if reading != nil {
+		at = reading.Count()
+		if kept = reading.Demote(); kept != nil {
+			held = kept.Held()
+		}
+	}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if fs.counts[key] == c && kept != nil {
+		c.kept, c.at = kept, at
+		fs.chargeCount(c, held)
+	}
+	close(c.demoting)
+	c.demoting = nil
+	if fs.budget != nil {
+		fs.fit(fs.budget())
+	}
+}
+
+// liveCount is one launch the turn caps' watch counts ([LiveFeeds.Count]):
+// counted off its reading, or, once the budget demoted that, off what it was
+// demoted to (kept), at where kept last stood (at), charged what kept holds.
+// Under the feeds' mu; read is held by the one Count reading it at a time.
+type liveCount struct {
+	kept    KeptCount
+	at      LiveCount
+	charged int64
+	// demoting is closed once a demotion under way has landed, nil while
+	// none is.
+	demoting chan struct{}
+	read     sync.Mutex
+}
+
+// errReadingLetGo is a count's read of a reading the budget let go of
+// meanwhile: the count goes on from what it was demoted to.
+var errReadingLetGo = errors.New("sandbox: the reading was let go while it was counted")
+
+// errUncounted is a count whose run was uncounted while it read: taken by its
+// collection, forgotten or no longer watched, so no reading is begun for it.
+var errUncounted = errors.New("sandbox: the run is no longer counted")
+
+// Count is what a capped run's event stream shows, counted by the node's
+// reading of it ([LiveReading.Count]), the decoder its collection goes on
+// from: as of a read begun for the count (the watch's tick is its pace), read
+// on at once while the last stopped on its time with bytes left, until ctx
+// ends. The launch is COUNTED from then until [LiveFeeds.Uncount]:
+// its reading is demoted rather than let go, so its count never reads its
+// stream again from the first byte, and goes on from where it was demoted
+// until a reading made since has counted as far ([LiveCount.Reaches]).
+func (fs *LiveFeeds) Count(ctx context.Context, run PendingRun) (RequestCount, error) {
+	key := feedKey{run.TurnID, run.LaunchID}
+	fs.mu.Lock()
+	if err := fs.base.Err(); err != nil {
+		fs.mu.Unlock()
+		return RequestCount{}, fmt.Errorf("sandbox: counting run %s: the node's readings have ended: %w",
+			run.TurnID, err)
+	}
+	c, ok := fs.counts[key]
+	if !ok {
+		c = &liveCount{}
+		fs.counts[key] = c
+	}
+	fs.mu.Unlock()
+	c.read.Lock()
+	defer c.read.Unlock()
+	for {
+		if err := cmp.Or(ctx.Err(), fs.base.Err()); err != nil {
+			return RequestCount{}, fmt.Errorf("sandbox: counting run %s: %w", run.TurnID, err)
+		}
+		fs.mu.Lock()
+		if fs.counts[key] != c {
+			fs.mu.Unlock()
+			return RequestCount{}, fmt.Errorf("sandbox: counting run %s: %w", run.TurnID, errUncounted)
+		}
+		feed, demoting, kept, at := fs.feeds[key], c.demoting, c.kept, c.at
+		fs.mu.Unlock()
+		switch {
+		case demoting != nil:
+			select {
+			case <-demoting:
+				continue
+			case <-ctx.Done():
+				return RequestCount{}, fmt.Errorf("sandbox: counting run %s: %w", run.TurnID, ctx.Err())
+			}
+		case kept != nil && feed != nil && feed.counted().Reaches(at):
+			// A READING MADE SINCE HAS COUNTED AS FAR: the count is its again.
+			fs.mu.Lock()
+			if fs.counts[key] == c {
+				fs.chargeCount(c, 0)
+			}
+			c.kept, c.at = nil, LiveCount{}
+			fs.mu.Unlock()
+			continue
+		case kept != nil:
+			return fs.countKept(ctx, run, c, kept)
+		}
+		count, err := fs.feed(run, false).count(ctx)
+		if errors.Is(err, errReadingLetGo) {
+			continue
+		}
+		return count, err
+	}
+}
+
+// countKept reads on c's demoted count, kept, until it stands at the stream's
+// end or ctx ends, charging it what it then holds after each read.
+func (fs *LiveFeeds) countKept(ctx context.Context, run PendingRun, c *liveCount, kept KeptCount) (RequestCount, error) {
+	var m *Manager
+	if fs.manager != nil {
+		m = fs.manager()
+	}
+	if m == nil {
+		return c.at.RequestCount, errNoBackend()
+	}
+	box, _, err := m.Attach(ctx, Placement(run.Placement), run.SandboxID, run.Harness)
+	if err != nil {
+		return c.at.RequestCount, fmt.Errorf("sandbox: reach the box of run %s: %w", run.TurnID, err)
+	}
+	key := feedKey{run.TurnID, run.LaunchID}
+	for {
+		at, err := kept.Read(ctx, box)
+		held := kept.Held()
+		fs.mu.Lock()
+		if fs.counts[key] == c && c.kept == kept {
+			c.at = at
+			fs.chargeCount(c, held)
+			if fs.budget != nil {
+				fs.fit(fs.budget())
+			}
+		}
+		fs.mu.Unlock()
+		if err != nil {
+			return at.RequestCount, fmt.Errorf("sandbox: count the requests of run %s: %w", run.TurnID, err)
+		}
+		if at.Behind == 0 || ctx.Err() != nil {
+			return at.RequestCount, nil
+		}
+	}
 }
 
 // liveFeed is one launch's reading and everything it has settled.
@@ -429,6 +707,9 @@ type liveFeed struct {
 	// charged is what [LiveFeeds.charge] last charged it, under the feeds'
 	// mu, not this one's.
 	charged int64
+	// demoteTo is the count its reading is demoted to once the read in
+	// flight ends ([LiveFeeds.demote]); nil where it is not.
+	demoteTo *liveCount
 
 	mu sync.Mutex
 	// viewed is when somebody last asked about it, advanced when it last
@@ -446,6 +727,10 @@ type liveFeed struct {
 	readAt, shownAt time.Time
 	shown           bool
 	snap            liveSnapshot
+	// counts is what the reading counted as of its last read that landed,
+	// at countAt ([LiveReading.Count]).
+	counts  LiveCount
+	countAt time.Time
 	// err is the last attempt's failure, answered until another lands.
 	err error
 }
@@ -497,15 +782,74 @@ func (f *liveFeed) advance() {
 	if f.inflight != nil || !f.readAt.IsZero() && f.feeds.now().Sub(f.readAt) < LiveReuse {
 		return
 	}
-	f.start(false)
+	f.start(readAdvance)
 }
 
-// start begins a read of the box, a viewer's or only the collection's; the
-// caller holds mu.
-func (f *liveFeed) start(viewed bool) {
+// readKind is what a read of the box is for.
+type readKind int
+
+const (
+	// readAdvance is the collection's alone, readView a viewer's, readForCount
+	// a turn cap's count's ([LiveReading.Advance]).
+	readAdvance readKind = iota
+	readView
+	readForCount
+)
+
+// start begins a read of the box; the caller holds mu.
+func (f *liveFeed) start(kind readKind) {
 	done := make(chan struct{})
 	f.inflight, f.advanced = done, f.feeds.now()
-	go f.refresh(done, viewed)
+	go f.refresh(done, kind)
+}
+
+// counted is what the reading counted as of its last read that landed.
+func (f *liveFeed) counted() LiveCount {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.counts
+}
+
+// count is what the reading counted as of a read begun for it once any read
+// in flight ended, read on at once while the last stopped behind the stream's
+// end; where ctx ends first, the last read that landed, if any.
+// errReadingLetGo where the reading was let go meanwhile.
+func (f *liveFeed) count(ctx context.Context) (RequestCount, error) {
+	began := false
+	for {
+		f.mu.Lock()
+		if f.taken || f.ctx.Err() != nil {
+			f.mu.Unlock()
+			return RequestCount{}, errReadingLetGo
+		}
+		if f.inflight == nil {
+			switch {
+			case began && f.err != nil:
+				err := f.err
+				f.mu.Unlock()
+				return RequestCount{}, err
+			case began && f.counts.Behind == 0:
+				counts := f.counts.RequestCount
+				f.mu.Unlock()
+				return counts, nil
+			}
+			//nolint:contextcheck // The read is the READING's, under its own context and budget, as a viewer's is.
+			f.start(readForCount)
+			began = true
+		}
+		wait := f.inflight
+		f.mu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if !f.countAt.IsZero() {
+				return f.counts.RequestCount, nil
+			}
+			return RequestCount{}, fmt.Errorf("sandbox: counting run %s: %w", f.run.TurnID, ctx.Err())
+		}
+	}
 }
 
 // current is the reading as of no more than [LiveReuse] ago, read now if it is
@@ -527,7 +871,7 @@ func (f *liveFeed) current(ctx context.Context) (liveSnapshot, error) {
 			return snap, nil
 		case f.inflight == nil:
 			//nolint:contextcheck // The read is the READING's, not this request's: it runs under the reading's own context and budget so an abandoned request leaves it to finish for the next.
-			f.start(true)
+			f.start(readView)
 		}
 		wait := f.inflight
 		f.mu.Unlock()
@@ -563,19 +907,23 @@ func (f *liveFeed) last(ctx context.Context) (liveSnapshot, error) {
 // waits in the reading for the next viewer's. A read that lands charges the
 // feed what the reading and the host's text then hold ([LiveFeeds.charge]),
 // measured while the read is still in flight, so no take or read is in it.
-func (f *liveFeed) refresh(done chan struct{}, viewed bool) {
+func (f *liveFeed) refresh(done chan struct{}, kind readKind) {
 	ctx, cancel := context.WithTimeout(f.ctx, liveRefreshBudget)
 	defer cancel()
-	read, err := f.readBox(ctx, viewed)
+	read, err := f.readBox(ctx, kind)
 	var held int64
+	var counts LiveCount
 	if err == nil {
-		held = f.reading.Held()
+		held, counts = f.reading.Held(), f.reading.Count()
 	}
 
 	f.mu.Lock()
 	f.readAt = f.feeds.now()
 	f.err = err
-	if err == nil && viewed {
+	if err == nil {
+		f.counts, f.countAt = counts, f.readAt
+	}
+	if err == nil && kind == readView {
 		f.shown, f.shownAt = true, f.readAt
 		f.snap.apply(read)
 	}
@@ -587,13 +935,18 @@ func (f *liveFeed) refresh(done chan struct{}, viewed bool) {
 	f.mu.Lock()
 	f.inflight = nil
 	close(done)
+	demoteTo, reading := f.demoteTo, f.reading
+	f.demoteTo = nil
 	f.mu.Unlock()
+	if demoteTo != nil {
+		f.feeds.landDemotion(feedKey{f.run.TurnID, f.run.LaunchID}, demoteTo, reading)
+	}
 }
 
 // readBox attaches to the run's box — never resuming it — and advances the
 // reading from it: a viewer's read, or the event stream alone, which answers
 // nothing.
-func (f *liveFeed) readBox(ctx context.Context, viewed bool) (LiveRead, error) {
+func (f *liveFeed) readBox(ctx context.Context, kind readKind) (LiveRead, error) {
 	// A reading that ended (the node stopped, or the launch was let go)
 	// reads nothing, whatever a backend would make of a dead context. A WAIT
 	// CLEARS IT ([ErrTailUnanswered]): the node's seats go elsewhere, or the
@@ -636,10 +989,10 @@ func (f *liveFeed) readBox(ctx context.Context, viewed bool) (LiveRead, error) {
 	reading := f.reading
 	f.mu.Unlock()
 	var read LiveRead
-	if viewed {
+	if kind == readView {
 		read, err = reading.Read(ctx, box)
 	} else {
-		err = reading.Advance(ctx, box)
+		err = reading.Advance(ctx, box, kind == readForCount)
 	}
 	if err != nil {
 		return LiveRead{}, fmt.Errorf("sandbox: read the box of run %s: %w", run.TurnID, err)

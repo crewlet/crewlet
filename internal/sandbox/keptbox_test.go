@@ -429,7 +429,8 @@ func TestNoSweepReclaimsAKeptBox(t *testing.T) {
 		provider.hosts(run.SandboxID, "t2")
 		finish(t, rig, "t2")
 		waiter, err := NewWaiter(WaiterOptions{Queue: rig.queue, Pending: rig.pending,
-			Manager: func() *Manager { return m }, Kept: rig.coordinator})
+			Manager: func() *Manager { return m }, Kept: rig.coordinator,
+			Readings: nodeReadings(t, func() *Manager { return m })})
 		if err != nil {
 			t.Fatalf("NewWaiter: %v", err)
 		}

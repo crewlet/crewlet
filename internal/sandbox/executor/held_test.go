@@ -28,7 +28,7 @@ func TestAReadingsChargeCostsTheSameHoweverManyRequests(t *testing.T) {
 			runner, box := reportedRun(t, h, stream(n))
 			reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 			for range 64 {
-				if err := reading.Advance(t.Context(), box); err != nil {
+				if err := reading.Advance(t.Context(), box, false); err != nil {
 					t.Fatalf("%s: Advance: %v", h.Name(), err)
 				}
 			}

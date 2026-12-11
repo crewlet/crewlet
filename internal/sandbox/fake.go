@@ -936,7 +936,9 @@ type FakeRunner struct {
 	LiveGate chan struct{}
 	// LiveHeld is what every live reading says it holds ([LiveReading.Held]),
 	// asked after each read: a suite sets it before the read it charges.
-	LiveHeld atomic.Int64
+	// CountHeld is what every count a reading was demoted to holds
+	// ([KeptCount.Held]).
+	LiveHeld, CountHeld atomic.Int64
 
 	// Uncounted makes [FakeRunner.Count] answer no count: the harness this fake
 	// stands in for shows its requests only once it exits. Set it before the
@@ -946,6 +948,12 @@ type FakeRunner struct {
 	Uncounted bool
 	shown     RequestCount
 	counted   []RunHandle
+	// countReads is how many reads of a reading were a count's, demotions
+	// how many readings were demoted to their count, keptReads how many
+	// reads such a count made.
+	countReads, demotions, keptReads int
+	// follows is how many readings were begun ([FakeRunner.Follow]).
+	follows int
 
 	// EndFunc, when set, answers every request to end a job
 	// ([FakeRunner.AskEnd]) in place of the default (a script that hears it
@@ -1349,7 +1357,15 @@ func (r *FakeRunner) Collect(ctx context.Context, box Sandbox, handle RunHandle,
 func (r *FakeRunner) Follow(RunHandle, *redact.StageBuffers) LiveReading {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.follows++
 	return &fakeReading{runner: r}
+}
+
+// Follows is how many live readings were begun.
+func (r *FakeRunner) Follows() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.follows
 }
 
 // Count begins a live count of what the job's stand-in stream shows
@@ -1371,25 +1387,66 @@ func (r *FakeRunner) Show(count RequestCount) {
 	r.shown = count
 }
 
-// Counted is each handle a live count read a job's box for, in order.
+// Counted is each handle a live count was read for, in order.
 func (r *FakeRunner) Counted() []RunHandle {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.counted)
 }
 
-// fakeCounter is one live count of a job's stand-in stream.
+// CountReads is how many reads of a live reading were a turn cap's count's;
+// Demotions how many readings were demoted to their count; KeptReads how many
+// reads those counts made ([KeptCount]).
+func (r *FakeRunner) CountReads() (reads, demotions, keptReads int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.countReads, r.demotions, r.keptReads
+}
+
+// fakeCounter is one live count of a job's stand-in stream, off its reading.
 type fakeCounter struct {
 	runner *FakeRunner
 	handle RunHandle
 }
 
-// Read implements [Counter].
-func (c fakeCounter) Read(context.Context, Sandbox) (RequestCount, error) {
+// Sources implements [Counter]: the stream alone.
+func (fakeCounter) Sources() (streamed, boxed bool) { return true, false }
+
+// Read implements [Counter]: the reading's count.
+func (c fakeCounter) Read(_ context.Context, _ Sandbox, stream RequestCount) (RequestCount, error) {
 	c.runner.mu.Lock()
 	defer c.runner.mu.Unlock()
 	c.runner.counted = append(c.runner.counted, c.handle)
-	return c.runner.shown, nil
+	return stream, nil
+}
+
+// fakeStream is the file every stand-in stream is.
+var fakeStream = FileIdentity{Dev: 1, Ino: 1}
+
+// fakeKept is the count a [fakeReading] was demoted to: what the stand-in
+// stream shows, read on.
+type fakeKept struct {
+	runner *FakeRunner
+	seen   RequestCount
+}
+
+// Read implements [KeptCount].
+func (k *fakeKept) Read(context.Context, Sandbox) (LiveCount, error) {
+	r := k.runner
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.keptReads++
+	k.seen = r.shown
+	return fakeCount(k.seen), nil
+}
+
+// Held implements [KeptCount]: [FakeRunner.CountHeld] as it stands.
+func (k *fakeKept) Held() int64 { return k.runner.CountHeld.Load() }
+
+// fakeCount is seen as a reading's count, as far into the stand-in stream as
+// it shows requests.
+func fakeCount(seen RequestCount) LiveCount {
+	return LiveCount{RequestCount: seen, Counted: true, File: fakeStream, At: int64(seen.Requests)}
 }
 
 // Say is the job writing more of its account, from source, under the current
@@ -1440,7 +1497,7 @@ func (r *FakeRunner) Advances() int {
 
 // Advance implements [LiveReading]: held at [FakeRunner.LiveGate] as a read
 // is, counted, and answering what a read would fail with.
-func (f *fakeReading) Advance(ctx context.Context, _ Sandbox) error {
+func (f *fakeReading) Advance(ctx context.Context, _ Sandbox, count bool) error {
 	if err := f.gate(ctx); err != nil {
 		return err
 	}
@@ -1449,7 +1506,26 @@ func (f *fakeReading) Advance(ctx context.Context, _ Sandbox) error {
 	defer r.mu.Unlock()
 	r.waiting--
 	r.advances++
+	if count {
+		r.countReads++
+	}
+	if r.LiveErr == nil {
+		f.seen = r.shown
+	}
 	return r.LiveErr
+}
+
+// Count implements [LiveReading]: what the stand-in stream showed at the
+// reading's last read.
+func (f *fakeReading) Count() LiveCount { return fakeCount(f.seen) }
+
+// Demote implements [LiveReading]: a count going on from the reading's.
+func (f *fakeReading) Demote() KeptCount {
+	r := f.runner
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.demotions++
+	return &fakeKept{runner: r, seen: f.seen}
 }
 
 // Held implements [LiveReading]: [FakeRunner.LiveHeld] as it stands.
@@ -1482,6 +1558,8 @@ type fakeReading struct {
 	runner *FakeRunner
 	origin string
 	at     int
+	// seen is what the stand-in stream showed at its last read.
+	seen RequestCount
 }
 
 func (f *fakeReading) Read(ctx context.Context, _ Sandbox) (LiveRead, error) {
@@ -1508,7 +1586,7 @@ func (f *fakeReading) Read(ctx context.Context, _ Sandbox) (LiveRead, error) {
 		source = SourceNone
 	}
 	text := r.account[f.at:]
-	f.at = len(r.account)
+	f.at, f.seen = len(r.account), r.shown
 	return LiveRead{Origin: origin, Source: source, Text: text, Finished: r.done, Behind: r.behind}, nil
 }
 
