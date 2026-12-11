@@ -1751,6 +1751,7 @@ type Fleet interface {
 	UploadReservations
 	SaveAllowances
 	Deliveries
+	StoreClocks
 }
 
 // ErrObjectBackendMoved is a move of the fleet's object backend from a store

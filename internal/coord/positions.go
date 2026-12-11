@@ -104,7 +104,7 @@ type NodePositions struct {
 	// clocks stand from each other: the engine's `clock_skew` alarm
 	// (internal/engine, clockskew.go). ZERO ON A ROW NOTHING READ BACK, which a
 	// reader takes as nothing measured.
-	StoredAt time.Time `json:"-"`
+	StoredAt Stored[InPositions] `json:"-"`
 
 	// AckWithin is how long this node's PREVIOUS write of its row took from
 	// its stamp (At) to the store's acknowledgement, on its monotonic clock:

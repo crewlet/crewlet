@@ -31,8 +31,8 @@ import (
 //     a counter and the next starts at zero with nothing to delete.
 type Fleet struct {
 	// Clock is the store's clock, which a record's stored instant is read
-	// off ([coord.StoodFor]), as the broker stamps an entry with its
-	// leader's. Nil means time.Now. Set before the twin is shared.
+	// off ([coord.Stored]), as the broker stamps an entry with its leader's,
+	// every bucket's alike. Nil means time.Now. Set before the twin is shared.
 	Clock func() time.Time
 
 	mu sync.Mutex
@@ -264,6 +264,22 @@ func (f *Fleet) storedNow() time.Time {
 		return f.Clock().UTC()
 	}
 	return time.Now().UTC()
+}
+
+// stamp is the twin's clock now as a stamp of bucket B: every bucket's stamps
+// are on its one clock.
+//
+//coord:storeclock
+func stamp[B coord.StoreBucket](f *Fleet) coord.Stored[B] { return coord.StoredOn[B](f.storedNow()) }
+
+// StoreClock reads the twin's one clock, which every bucket's stamps are on.
+func (f *Fleet) StoreClock(_ context.Context, bucket coord.BucketClock) (time.Time, error) {
+	switch bucket {
+	case coord.PositionsClock, coord.MailboxesClock, coord.DeliveriesClock, coord.ClaimsClock,
+		coord.SpendsClock:
+		return f.storedNow(), nil
+	}
+	return time.Time{}, fmt.Errorf("coord/memory: no bucket keeps the %q clock", bucket)
 }
 
 // NewFleet returns an empty twin.

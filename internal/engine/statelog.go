@@ -26,7 +26,6 @@ import (
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/maintenance"
-	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -2076,13 +2075,18 @@ func (e *Engine) joinExpectation(s *stateLog) func(context.Context) ([]string, e
 		}
 		// No register, no rows: nobody a row could add.
 		var rows []coord.NodePositions
+		var stored coord.StoreNow[coord.InPositions]
 		if s.fleet != nil {
 			if rows, err = s.fleet.Positions(ctx); err != nil {
 				return nil, fmt.Errorf("read the positions register: %w", err)
 			}
+			// AFTER THE ROWS, so no row reads older than it is.
+			if stored, err = coord.ReadStoreNow[coord.InPositions](ctx, s.fleet); err != nil {
+				return nil, fmt.Errorf("read the positions register's clock: %w", err)
+			}
 		}
 		own := s.donor.Load()
-		return joinDonors(time.Now(), s.nodeID, own != nil && own.Serving(), live, rows), nil
+		return joinDonors(stored, s.nodeID, own != nil && own.Serving(), live, rows), nil
 	}
 }
 
@@ -2091,13 +2095,13 @@ func (e *Engine) joinExpectation(s *stateLog) func(context.Context) ([]string, e
 // ([statelog.CollectOffers]). Sorted, so one fleet is one expectation:
 //
 //   - every live data node, each running a donor (its row may lag a beat);
-//   - every node whose row the store took lately and names an artefact
-//     ([donorRowWithin]), whatever its presence: a draining node gives
+//   - every node whose row the register took within [donorRowFresh] of now,
+//     on its own clock, and names an artefact, whatever its presence: a draining node gives
 //     presence up first but serves its donor until its state log stops, and
 //     in a rolling upgrade it likely holds the newest artefact;
 //   - this node only when its own donor serves (ownServing): the boot's join
 //     runs before any donor starts and would wait the whole window on itself.
-func joinDonors(now time.Time, own string, ownServing bool,
+func joinDonors(now coord.StoreNow[coord.InPositions], own string, ownServing bool,
 	live []statelog.Presence, rows []coord.NodePositions) []string {
 
 	named := make(map[string]bool, len(live)+len(rows)+1)
@@ -2105,7 +2109,7 @@ func joinDonors(now time.Time, own string, ownServing bool,
 		named[p.NodeID] = true
 	}
 	for _, row := range rows {
-		if namesArtefact(row) && (row.StoredAt.IsZero() || now.Sub(row.StoredAt) <= donorRowWithin) {
+		if namesArtefact(row) && (row.StoredAt.IsZero() || !row.StoredAt.StoodFor(now, donorRowFresh)) {
 			named[row.NodeID] = true
 		}
 	}
@@ -2121,18 +2125,9 @@ func joinDonors(now time.Time, own string, ownServing bool,
 // register row for a join to wait on the artefact it names: four heartbeats, as
 // [statelog.TrimHoldStale] derives, since a node may miss three and still run
 // its donor. Waiting on a node just dead costs the [statelog.OfferWindow];
-// leaving out a running one costs its offer, maybe the only one. Judged across
-// two clocks as [donorRowWithin].
+// leaving out a running one costs its offer, maybe the only one. Judged on the
+// register's own clock (ADR-0208), so no node's clock widens it.
 const donorRowFresh = 4 * statelog.PositionHeartbeat
-
-// donorRowWithin is how long ago, by this node's clock, the store may have
-// taken a row for [joinDonors] to name its node: [donorRowFresh] plus twice
-// [objstore.AssumedClockSkew], since the stored instant is the store leader's
-// clock and this node's may stand the skew the other way. A joiner reads once
-// and has nothing to watch, and at boot nothing has measured its clock yet. Too
-// long costs a stopped node's [statelog.OfferWindow]; too short leaves out a
-// draining donor's offer.
-const donorRowWithin = donorRowFresh + 2*objstore.AssumedClockSkew
 
 // namesArtefact reports whether a register row says its node holds an
 // artefact of the estate ([stampSnapshot]): a size on the row, or a snapshot

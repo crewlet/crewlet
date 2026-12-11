@@ -78,7 +78,7 @@ var listingCases = []fleetCase{{
 				NodeID: "n0", At: h.now(),
 				// AN INSTANT THE WRITER MAY NOT SET: nothing put here is
 				// stored.
-				StoredAt: h.now().Add(-time.Hour),
+				StoredAt: coord.StoredOn[coord.InPositions](h.now().Add(-time.Hour)),
 				Domains:  map[string]coord.DomainPosition{"tracker": {Seq: 1, AppliedThrough: 1}},
 			}); err != nil {
 				h.t.Fatalf("PutPositions (write %d): %v", write+1, err)
@@ -98,15 +98,16 @@ var listingCases = []fleetCase{{
 			}
 			// EACH WRITE'S OWN INSTANT, the second's after the first's: the
 			// instant of the row as it stands, never of the first write.
-			if row.StoredAt.Before(before) || row.StoredAt.After(after) {
+			stored := row.StoredAt.Shown()
+			if stored.Before(before) || stored.After(after) {
 				h.t.Errorf("write %d: the row came back stored at %v, outside the "+
 					"%v to %v its put took — the writer's stamp or the instant "+
-					"it offered stands in for the store's", write+1, row.StoredAt,
+					"it offered stands in for the store's", write+1, stored,
 					before, after)
 			}
-			if row.StoredAt.Location() != time.UTC {
+			if stored.Location() != time.UTC {
 				h.t.Errorf("write %d: the stored instant is in %v, want UTC as every "+
-					"instant the store answers", write+1, row.StoredAt.Location())
+					"instant the store answers", write+1, stored.Location())
 			}
 		}
 	},
