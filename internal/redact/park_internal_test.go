@@ -186,7 +186,8 @@ func sharesMemory(a, b []byte) bool {
 // panicking as the stream writes or closes, with [Stream.Park] deferred
 // around both as a live read defers it, lets its own panic go on, never one
 // of reading the stages it interrupted; the set is back on the list, and the
-// stream answers an error from then on rather than run those stages again.
+// stream answers an error from then on rather than run those stages again,
+// resumed with the set, written to and parked again as a later read would.
 //
 // Mutations, each red: keep the stages past another panic
 // ([Stream.contained]); park them inside close, before Close contains it.
@@ -210,12 +211,19 @@ func TestAPanicThroughAResumedStreamGoesOnAndItsSetComesBack(t *testing.T) {
 	}()
 	done, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, back := sets.Take(done)
+	again, back := sets.Take(done)
 	_, _, after := s.Flush()
 	if e, ok := got.(error); !ok || !errors.Is(e, own) || back != nil || after == nil {
-		t.Errorf("a writer panicking with %v: the stream let %v (%T) go on, its set taken again: %v, "+
+		t.Fatalf("a writer panicking with %v: the stream let %v (%T) go on, its set taken again: %v, "+
 			"a flush after it answered %v; want the writer's panic, the set back and an error", own, got,
 			got, back, after)
+	}
+	s.Resume(again)
+	_, wrote := s.Write(text)
+	s.Park()
+	if _, back := sets.Take(done); wrote == nil || back != nil {
+		t.Errorf("resumed after the panic: a write answered %v and its set was taken again: %v; want an "+
+			"error and the set back", wrote, back)
 	}
 }
 
