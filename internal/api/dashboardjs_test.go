@@ -1054,9 +1054,7 @@ const (
 	// can draw. It began at 300 KiB, under two seconds on a 1.5 Mbit/s link
 	// (the slow end of a phone tether), and has moved up with each kit release
 	// and frame feature; the last measure was 459.1 KiB, about 2.51 seconds,
-	// on kit 0.208.0, with the shell's layer region, Ask Crewlet's plan moves,
-	// the banners of the notices whatever runs the engine sets and the notice
-	// of a feature it withholds, which every screen's read state may draw.
+	// on kit 0.208.0 (docs/reference/dashboard-design.md lists what rode it).
 	// The one sheet carries every design-system rule by rule (see
 	// TestNoLazyStylesheetCarriesTheDesignSystem), so kit releases grow it even
 	// when no screen joins the entry. A raise names the measured size and its
