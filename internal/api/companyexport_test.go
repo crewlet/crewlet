@@ -21,6 +21,9 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/companyexport"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/platformmail"
@@ -88,8 +91,14 @@ func newExportWorld(t *testing.T, mails bool) exportWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return exportWorld{operateWorld: newOperateWorld(t, api.Options{Exports: x}), exports: x, mail: mail, clock: clk}
+	w := exportWorld{operateWorld: newOperateWorld(t, api.Options{Exports: x}), exports: x, mail: mail, clock: clk}
+	w.people.byAddress = map[string]iamdomain.Sighting{"ada@example.com": adminAda}
+	return w
 }
+
+// adminAda is the company's administrator whose address an export names.
+var adminAda = iamdomain.Sighting{ID: "p-ada", Kind: iam.KindPerson, Stage: iam.StageActive,
+	Grants: []iam.Grant{iam.GrantAdmin}}
 
 func (w exportWorld) send(t *testing.T, method, path, body string, header http.Header) operateCall {
 	t.Helper()
@@ -140,6 +149,48 @@ func TestTheHostAsksForAnExportAndNeverSeesItsLink(t *testing.T) {
 		if strings.Contains(answer, secret) || strings.Contains(answer, "ada@example.com") {
 			t.Errorf("an operate answer carries the link or the address: %s", answer)
 		}
+	}
+}
+
+// AN OPERATE EXPORT GOES ONLY TO AN ACTIVE ADMINISTRATOR: the operate grant
+// reads none of the company's work, so it may send the archive's link only to
+// a person who may read all of it. Every other address is refused and starts
+// nothing; an administrator's is taken, and the audit names them by id.
+//
+// Mutation: check only that mail_to is an address, and every case starts.
+func TestAnOperateExportGoesOnlyToAnActiveAdministrator(t *testing.T) {
+	t.Parallel()
+	w := newExportWorld(t, true)
+	member := adminAda
+	member.ID, member.Grants = "p-bob", nil
+	removed := adminAda
+	removed.ID, removed.Stage = "p-cy", iam.StageRetired
+	machine := adminAda
+	machine.ID, machine.Kind = "p-bot", iam.KindMachine
+	w.people.byAddress["bob@example.com"] = member
+	w.people.byAddress["cy@example.com"] = removed
+	w.people.byAddress["bot@example.com"] = machine
+	asJSON := http.Header{"Authorization": {"Bearer " + operateCredential}, "Content-Type": {"application/json"}}
+	for _, address := range []string{"nobody@example.com", "bob@example.com", "cy@example.com", "bot@example.com"} {
+		got := w.send(t, http.MethodPost, "/operate/v1/exports", `{"mail_to":"`+address+`"}`, asJSON)
+		if got.status != http.StatusUnprocessableEntity || !strings.Contains(got.body, "export_recipient_not_admin") {
+			t.Errorf("an export to %s = %d %s; want 422 export_recipient_not_admin", address, got.status, got.body)
+		}
+	}
+	if all, _ := w.exports.List(t.Context()); len(all) != 0 {
+		t.Fatalf("a refused recipient started %+v", all)
+	}
+	if got := w.start(t); got.status != http.StatusAccepted {
+		t.Fatalf("an export to the administrator = %d %s", got.status, got.body)
+	}
+	var applied []types.OperatorActed
+	for _, rec := range w.audit.acted() {
+		if rec.Tool == "export" && rec.Outcome == types.AuditApplied {
+			applied = append(applied, rec)
+		}
+	}
+	if len(applied) != 1 || applied[0].Recipient != adminAda.ID {
+		t.Errorf("the start's audit = %+v; want one applied export naming %s", applied, adminAda.ID)
 	}
 }
 

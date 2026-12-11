@@ -2,8 +2,9 @@
 // every credential masked, each agent seat's block and instructions, its
 // pages and its project files, in a zip whose manifest (written last) says
 // what it holds and what it leaves out and why. Whatever runs the engine asks
-// for one through the operate grant; the archive's link is mailed to the
-// person who asked, through the platform mail hook, and opens nothing else.
+// for one through the operate grant, naming an active administrator (the API
+// checks it); the archive's link is mailed to them through the platform mail
+// hook, and opens nothing else.
 //
 // # Where it lives
 //

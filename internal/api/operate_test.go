@@ -89,14 +89,17 @@ func (f *fakeOperateNode) touched() bool {
 	return f.drains > 0 || len(f.stops) > 0
 }
 
-// fakeOperatePeople is a directory page and count a case states, or the
-// errors they answer.
+// fakeOperatePeople is a directory page, count and people by address a case
+// states, or the errors they answer.
 type fakeOperatePeople struct {
 	page     iamdomain.PeoplePage
 	err      error
 	asked    []iamdomain.PeopleQuery
 	count    int
 	countErr error
+	// byAddress is each person by address, folded as the directory folds
+	// one (iam.NormalizeEmail).
+	byAddress map[string]iamdomain.Sighting
 }
 
 func (f *fakeOperatePeople) People(_ context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error) {
@@ -105,6 +108,10 @@ func (f *fakeOperatePeople) People(_ context.Context, q iamdomain.PeopleQuery) (
 }
 
 func (f *fakeOperatePeople) PeopleCount(context.Context) (int, error) { return f.count, f.countErr }
+
+func (f *fakeOperatePeople) PersonByAddress(_ context.Context, address string) (iamdomain.Sighting, error) {
+	return f.byAddress[iam.NormalizeEmail(address)], nil
+}
 
 // fakeOperateDocument is an active revision a case states.
 type fakeOperateDocument struct{}

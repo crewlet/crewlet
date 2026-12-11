@@ -761,6 +761,10 @@ const (
 	// make one: no api.external_url, no object store, or, through the
 	// operate grant, no platform_mail to send the link by. 409.
 	CodeExportsUnavailable Code = "exports_unavailable"
+	// CodeExportRecipientNotAdmin is an operate export whose mail_to is not
+	// the address of an active administrator in the company's identity
+	// directory. 422.
+	CodeExportRecipientNotAdmin Code = "export_recipient_not_admin"
 	// CodeRecordUnreadable is a backup refused because a log it replays holds a
 	// record a newer build wrote. 409: a node running that build takes the backup.
 	CodeRecordUnreadable Code = "record_unreadable"
@@ -1425,6 +1429,8 @@ var codes = map[Code]string{
 	CodeExportExpired: "This export's link has expired. Ask for a new export.",
 	CodeExportsUnavailable: "This engine cannot make an export as it is set up. " +
 		"The detail says which setting is missing.",
+	CodeExportRecipientNotAdmin: "An export's link goes only to an active administrator " +
+		"of the company. Name the address of a person who holds admin in it.",
 	CodeRecordUnreadable: "The backup was refused because a log it replays " +
 		"holds a record a newer build wrote, which this node's build cannot " +
 		"read. Take the backup from a node running that build, or from this " +

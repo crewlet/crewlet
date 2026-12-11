@@ -3,17 +3,23 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/companyexport"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/platformmail"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // The company's exports (internal/companyexport): whatever runs the engine
@@ -72,8 +78,10 @@ func exportsUnavailable(w http.ResponseWriter, detail string) {
 }
 
 // serveOperateStartExport is `POST /operate/v1/exports`: an export whose link
-// is mailed to `mail_to`, the person who asked. The link is never answered:
-// the operate surface reads no content and hands out no way to it.
+// is mailed to `mail_to`, which must be an active administrator's address in
+// the company's identity directory, since the archive is the company's work
+// and the operate grant reads none of it. The link is never answered, and the
+// audit names the administrator by id, never the address.
 func (a *App) serveOperateStartExport(w http.ResponseWriter, r *http.Request) {
 	if a.exports == nil {
 		exportsUnavailable(w, "This node makes no exports: set api.external_url, and run it with "+
@@ -98,6 +106,21 @@ func (a *App) serveOperateStartExport(w http.ResponseWriter, r *http.Request) {
 			"detail": "Send {\"mail_to\": \"<address>\"}: one bare address of the person the link is for."})
 		return
 	}
+	person, err := a.operate.People.PersonByAddress(r.Context(), asked.MailTo)
+	if errors.Is(err, store.ErrNoEstate) {
+		err = fmt.Errorf("%w: %w", queries.ErrUnavailable, err)
+	}
+	if err != nil {
+		writeQueryError(w, r, "operate export", queries.ClassifyFailure(err))
+		return
+	}
+	if !exportRecipient(person) {
+		httpjson.FailWith(w, http.StatusUnprocessableEntity, httpjson.CodeExportRecipientNotAdmin,
+			map[string]string{"detail": "mail_to is not the address of an active person who holds admin " +
+				"in this company's identity directory."})
+		a.auditOperate(r, "export", types.AuditRefused, 0)
+		return
+	}
 	e, err := a.exports.Start(r.Context(), coord.CompanyExportByOperate, asked.MailTo)
 	switch {
 	case errors.Is(err, companyexport.ErrRunning):
@@ -112,8 +135,15 @@ func (a *App) serveOperateStartExport(w http.ResponseWriter, r *http.Request) {
 		writeQueryError(w, r, "operate export", err)
 		return
 	}
-	a.auditOperate(r, "export", types.AuditApplied, 0)
+	a.auditOperateRecord(r, types.OperatorActed{Tool: "export", Outcome: types.AuditApplied, Recipient: person.ID})
 	writeJSON(w, http.StatusAccepted, operateExportOf(e, a.now()))
+}
+
+// exportRecipient reports whether an operate export's link may go to person:
+// an active person, never a machine, who holds admin.
+func exportRecipient(person iamdomain.Sighting) bool {
+	return person.ID != "" && person.Kind == iam.KindPerson && person.Stage == iam.StageActive &&
+		slices.Contains(person.Grants, iam.GrantAdmin)
 }
 
 // serveOperateExports is `GET /operate/v1/exports`: every export kept, oldest
