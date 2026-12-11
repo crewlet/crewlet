@@ -2,6 +2,7 @@ package artifactsdomain_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
@@ -41,5 +42,18 @@ func TestEveryLiveArtifactIsWalked(t *testing.T) {
 	after, _, err := n.reader.LiveHeads(t.Context(), want[0], fresh)
 	if err != nil || len(after) != 1 || after[0].ID.String() != want[1] {
 		t.Errorf("after %s = %+v, %v", want[0], after, err)
+	}
+}
+
+// AN EXPORT'S WALK NAMES ITS LEVEL: the export resolves its own, and a default
+// chosen here would be chosen for every caller at once.
+//
+// Mutation: default an absent level to stale again, and the walk is served.
+func TestTheLiveArtifactWalkRefusesAnAbsentLevel(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	if _, _, err := n.reader.LiveHeads(t.Context(), "", statelog.Freshness{}); err == nil ||
+		!strings.Contains(err.Error(), "names no level") {
+		t.Errorf("a walk naming no level answered %v", err)
 	}
 }

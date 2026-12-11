@@ -3,6 +3,7 @@ package artifactsdomain
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
@@ -25,9 +26,13 @@ type LiveHead struct {
 // reader of the whole company (internal/companyexport) walks, reading each
 // head version through [Reader.Version]. A trashed artifact is left out.
 func (r *Reader) LiveHeads(ctx context.Context, after string, fresh statelog.Freshness) ([]LiveHead, string, error) {
+	if fresh.Level == "" {
+		return nil, "", errors.New("artifactsdomain: this read names no level: a surface " +
+			"resolves an absent read_level to its own default before it reads")
+	}
 	var out []LiveHead
 	var next string
-	_, err := r.log.Read(ctx, staleFresh(fresh).Query(DomainScope(), true), func(tx *sql.Tx) error {
+	_, err := r.log.Read(ctx, fresh.Query(DomainScope(), true), func(tx *sql.Tx) error {
 		out, next = nil, ""
 		rows, err := tx.QueryContext(ctx, `SELECT id, title, head_number, status FROM artifacts
 			WHERE id > ? ORDER BY id LIMIT ?`, after, ExportPage)
