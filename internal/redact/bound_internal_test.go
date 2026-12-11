@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -107,4 +108,111 @@ func refusesAByte(f *feed) (refused bool) {
 	defer func() { refused = recover() != nil }()
 	f.reserve(1)
 	return false
+}
+
+// A STREAM DECIDES ITS DENSEST CLAIMS WITHIN THEIR BOUND, through a flush and
+// Close: a password's key with a seam every six bytes, a bare one every five,
+// and AWS key ids of both kinds in turn, among the heads of armoured keys,
+// which have the keys' stage wait on its claims, written to a live stream,
+// flushed halfway and closed, are written whole, and the claims' index takes
+// no more than its term at the bound ([claimsIndexBytes]). The seamed text is
+// 1 MiB, past which its claims outgrow a bound a hold short; the others are
+// a quarter of that, to hold the suite's time under the race detector.
+//
+// Mutation: count the bound a hold short.
+func TestAStreamDecidesItsDensestClaimsWithinTheirBound(t *testing.T) {
+	t.Parallel()
+	for _, sh := range []struct {
+		name string
+		n    int
+		line func(i int) string
+	}{
+		{"a seamed password's key", 1 << 20, func(int) string { return ":pwd=\n" }},
+		{"a bare password's key", 256 << 10, func(int) string { return "pwd=\n" }},
+		{"AWS key ids in turn", 256 << 10, func(i int) string { return fmt.Sprintf("%s%016d\n", [2]string{"AKIA", "ASIA"}[i%2], i) }},
+	} {
+		text := amongKeyHeads(sh.n, sh.line)
+		s := NewLiveStream(io.Discard)
+		var keys *keyStage
+		most := 0
+		s.observe = &keyObserver{
+			changed: func(c *claimSource, _ int) { keys = c.keys },
+			read: func(*claims[int32], int) {
+				if keys != nil {
+					most = max(most, indexBytes(keys))
+				}
+			},
+		}
+		var err error
+		for at := 0; at < len(text) && err == nil; at += 32 << 10 {
+			_, err = s.Write([]byte(text[at:min(len(text), at+32<<10)]))
+			if err == nil && at == len(text)/2&^(32<<10-1) {
+				_, _, err = s.Flush()
+			}
+		}
+		if err == nil {
+			err = s.Close()
+		}
+		if err != nil {
+			t.Fatalf("%s: the stream answered %v", sh.name, err)
+		}
+		if term := claimsIndexBytes(claimsCap); most > term {
+			t.Errorf("%s: the claims' index took %d bytes, past its term of %d", sh.name, most, term)
+		}
+		t.Logf("%s: the claims' index took %d KiB at most, of a term of %d KiB", sh.name, most>>10,
+			claimsIndexBytes(claimsCap)>>10)
+	}
+}
+
+// amongKeyHeads is n bytes of line's lines, the head of an armoured key every
+// 64 KiB.
+func amongKeyHeads(n int, line func(i int) string) string {
+	const head = "-----BEGIN RSA PRIVATE KEY-----\nthe key is kept in the vault, not here\n"
+	var b strings.Builder
+	for i, next := 0, 0; b.Len() < n; i++ {
+		if b.Len() >= next {
+			b.WriteString(head)
+			next += 64 << 10
+		}
+		b.WriteString(line(i))
+	}
+	return b.String()
+}
+
+// A PARKED STREAM KEEPS NO MORE CLAIMS THAN THEIR TERM: written in parts,
+// flushed and parked after each, over a third more claims than their term, a
+// stream keeps its claims, as [Stream.Retained] counts them, within the
+// index's term ([claimsIndexBytes]): each chunk goes with its claims. The
+// bound is lowered to a seamed key every six bytes of the keys' stage's own
+// bytes, which a stream that never waits on its claims stays within.
+//
+// Mutation: let go of a queue's entries and keep their chunks
+// ([claimQueue.dropTo]).
+func TestAParkedStreamKeepsNoMoreClaimsThanTheirTerm(t *testing.T) {
+	lowerClaimsCap(t, keysBytes/6*(wordBytes+sideBytes(sideSeams)))
+	term := claimsIndexBytes(claimsCap)
+	text := []byte(strings.Repeat(":pwd=\n", term/3/6))
+	s := NewLiveStream(io.Discard)
+	for at := 0; at < len(text); at += 64 << 10 {
+		if _, err := s.Write(text[at:min(len(text), at+64<<10)]); err != nil {
+			t.Fatalf("after %d bytes the stream answered %v", at, err)
+		}
+		if _, _, err := s.Flush(); err != nil {
+			t.Fatalf("after %d bytes the flush answered %v", at, err)
+		}
+		s.Park()
+		kept := 0
+		if s.p != nil {
+			for _, src := range s.p.sources {
+				kept += src.list.bytes() + src.runs.bytes()
+			}
+		}
+		if kept > term {
+			t.Fatalf("parked after %d bytes, the stream keeps %d bytes of claims, past their term of %d",
+				at+64<<10, kept, term)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
