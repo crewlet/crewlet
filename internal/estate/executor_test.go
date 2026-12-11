@@ -86,7 +86,7 @@ func fullEnding() executorkeep.Ending {
 		NotContinued: []executorkeep.NotContinued{{Loss: executorkeep.LossCaptureLate,
 			Instead: executorkeep.InsteadOlder,
 			Older:   &executorkeep.CapturePlace{LaunchSeq: 1, CaptureSeq: 2}, Detail: "a newer capture was being kept"}},
-		Summary: fullSummary()}
+		Summary: fullSummary(), KeptOn: "node-b"}
 }
 
 // sessionOf is one turn's row with every field set, so a field the wire

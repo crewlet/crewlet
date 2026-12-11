@@ -45,9 +45,9 @@ platform_mail:
 POST /v1/mail HTTP/1.1
 Content-Type: application/json
 User-Agent: crewlet-engine
-Crewlet-Signature: t=1764755400,k=6f1c0a9e2b7d4c3a8e5f1b2c3d4e5f60,v1=f40984e6e0f70495221e7b3be796cd45feed8fb45f82af9a881d605e289ef705
+Crewlet-Signature: t=1764755400,k=6f1c0a9e2b7d4c3a8e5f1b2c3d4e5f60,v1=176faf786af7111bc5de8140f20401215bf79d4a473185eecffcc71d73a62713
 
-{"version":1,"idempotency_key":"inv-01JEX3Q4M2T8V6N0B5R7K9C1D3","template":"invitation","to":"ada@example.com","fields":{"company_name":"Acme","expires_at":"2026-12-10T09:00:00Z","inviter_name":"Grace Hopper","link":"https://acme.example.com/dashboard#/invite/7Yx2kQ"}}
+{"version":1,"idempotency_key":"inv-01JEX3Q4M2T8V6N0B5R7K9C1D3","template":"invitation","to":"ada@example.com","fields":{"company_name":"Acme","expires_at":"2026-12-10T09:00:00Z","inviter_name":"Grace Hopper","link":"https://acme.example.com/dashboard#/invite/7Yx2kQ","role":"member"}}
 ```
 
 | Member | Rule |
@@ -78,10 +78,13 @@ header = "Crewlet-Signature: t=" <t> ",k=" <key_id> ",v1=" <v1>
 | | `inviter_name` | The name the org chart gives the issuer's seat, or the company's name for an issuer that holds no seat (a Tier A token, a service account). Plain text, 1 to 100 characters. |
 | | `link` | The invitation's link: `https`, on the default port, built on `api.external_url`, only the characters RFC 3986 allows in a URI. At most 2,048 bytes. |
 | | `expires_at` | When the link stops working: RFC 3339 in UTC, at most 30 days ahead. |
+| | `role` | What redeeming the invitation makes the person: `admin` where it confers the [`admin`](../concepts/identity-and-access.md#access-admin-and-one-permission-per-app) grant, `member` where it confers only apps or nothing. |
 | `export_ready` | `company_name` | As the invitation's. |
 | | `link` | The export's link, as the invitation's link is held. |
 | | `expires_at` | When the link stops working, a week after the archive was ready. Required. |
 | | `size_bytes` | The archive's size in bytes, decimal digits. |
+
+A template may gain a field within version 1, so a hook renders the fields it knows and ignores any other.
 
 **Plain text** is text a mail client cannot turn into markup or into a link:
 

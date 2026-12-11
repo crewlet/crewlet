@@ -9,8 +9,10 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
+	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
 // A GITLET NODE SHORT OF ITS BACKGROUND'S FLOOR IS REFUSED AT BOOT, naming
@@ -109,50 +111,186 @@ func TestAGitletNodePastTheProcessesItsMemoryHoldsIsRefusedNamingThem(t *testing
 	}
 }
 
-// A NODE SHORT OF ITS BOXES' FLOOR IS REFUSED, NAMING WHAT TO CHANGE: its
-// memory, what the engine keeps, the floor's runs and harness, the shortfall,
-// and each lever it has (more memory; a lower node.max_box_runs where it is
-// set; fewer Gitlet processes where Gitlet serves). A node whose memory holds
-// the floor, or that hosts no box runs, is not refused.
+// boxShape is a node hosting harnesses' boxes on its own host, node.max_box_runs
+// runs, its turns the default's, its page cache at its floor as a test binary
+// keeps it.
+func boxShape(runs int, harnesses ...string) nodebudget.Node {
+	return nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: node.TurnsAtOnce(0), PeerReads: 64,
+		PersonReads: true}, Conns: 32, Harnesses: harnesses, BoxRuns: runs, LiveAdvancesAtMost: 2,
+		LiveAdvancesAtMostBy: "cores"}
+}
+
+// A NODE ONE BYTE SHORT OF ITS FLOORS IS REFUSED, NAMING WHAT TO CHANGE; ONE
+// AT THEM BOOTS. The floors come from the constants: the engine's lines with
+// the readings' floor among them, and the box line's floor (none with no line
+// of its own). The refusal names the memory and where it was read, the
+// readings' floor, the shortfall, and each lever with the most that fits:
+// node.max_concurrent, node.max_box_runs where set, gitlet.max_processes where
+// Gitlet serves. A node hosting no boxes is not refused.
 //
-// Mutations, each red: refuse a node that fits; let a short one through; name
-// a lever the node does not have, or leave one out.
-func TestANodeShortOfItsBoxesFloorIsRefusedNamingWhatToChange(t *testing.T) {
+// Mutations, each red: refuse a node at its floors; let one a byte short
+// through; drop the typical reading from the readings' floor; name a turn or
+// run count that does not fit, or less than the most that does; name a lever
+// the node lacks, or leave one out.
+func TestANodeOneByteShortOfItsFloorsIsRefusedNamingWhatToChange(t *testing.T) {
 	t.Parallel()
-	const mib = int64(1) << 20
-	boot := func(runs int) *config.Bootstrap {
-		b := &config.Bootstrap{}
-		b.Node.MaxBoxRuns = runs
-		return b
-	}
-	if err := boxesFit(boot(0), 4096*mib, 2048*mib, 626*mib, "opencode", false); err != nil {
-		t.Errorf("a node holding its floor is refused: %v", err)
-	}
-	if err := boxesFit(boot(0), 1024*mib, 2048*mib, 0, "", false); err != nil {
-		t.Errorf("a node hosting no box runs is refused: %v", err)
-	}
+	const from = "/sys/fs/cgroup/memory.max"
+	readings := executor.ReadingPoolBytes(executor.ReadingAtBoundBytes()+executor.ReadingTypicalBytes) * 10 / 9
 	for _, tc := range []struct {
-		runs   int
-		gitlet bool
+		name   string
+		node   nodebudget.Node
+		slots  int
+		err    error
 		want   []string
 		absent []string
 	}{
-		{0, false, []string{"1 run(s) of opencode", "626 MiB short", "more memory"},
-			[]string{"node.max_box_runs", "gitlet.max_processes"}},
-		{3, true, []string{"3 run(s) of opencode", "node.max_box_runs from 3", "gitlet.max_processes"}, nil},
+		{"a box line", boxShape(0, "claude-code", "opencode"), 0, ErrBoxMemoryShort,
+			[]string{"1 run(s) of opencode"}, []string{"node.max_box_runs", "gitlet.max_processes"}},
+		{"node.max_box_runs 3 beside Gitlet", boxShape(3, "opencode"), 2, ErrBoxMemoryShort,
+			[]string{"3 run(s) of opencode", "lower node.max_box_runs from 3 to 2 or fewer",
+				"gitlet.max_processes"}, nil},
+		{"no box line of its own", boxShape(0), 0, ErrRunsFloorShort, nil,
+			[]string{"node.max_box_runs", "gitlet.max_processes", "run(s) of"}},
 	} {
-		err := boxesFit(boot(tc.runs), 2048*mib, 2048*mib, 626*mib, "opencode", tc.gitlet)
-		if !errors.Is(err, ErrBoxMemoryShort) {
-			t.Fatalf("runs %d: a node 626 MiB short answered %v, want ErrBoxMemoryShort", tc.runs, err)
+		boot := &config.Bootstrap{}
+		boot.Node.MaxBoxRuns = tc.node.BoxRuns
+		at := tc.node.Of(0, tc.slots)
+		floor, _ := tc.node.BoxFloor()
+		memory := at.Kept() - at.Boxes + floor
+		if l := tc.node.Of(memory, tc.slots); l.Kept() != memory {
+			t.Fatalf("%s: the premise: the lines at the floors keep %d at %d bytes", tc.name, l.Kept(), memory)
 		}
-		for _, w := range tc.want {
+		fits := func(memory int64) error {
+			lines := tc.node.WithSets(memory, tc.slots, 0)
+			return floorsOf(tc.node, boot, nodememory.Memory{Bytes: memory, From: from}, lines).fit(boot)
+		}
+		if err := fits(memory); err != nil {
+			t.Errorf("%s: a node at its floors, %d bytes, is refused: %v", tc.name, memory, err)
+		}
+		err := fits(memory - 1)
+		if !errors.Is(err, tc.err) {
+			t.Fatalf("%s: a node a byte short of its floors answered %v, want %v", tc.name, err, tc.err)
+		}
+		for _, w := range append(tc.want, "1 MiB short", "read from "+from,
+			fmt.Sprintf("%d MiB of them the readings' floor", readings>>20)) {
 			if !strings.Contains(err.Error(), w) {
-				t.Errorf("runs %d: the refusal %q does not say %q", tc.runs, err, w)
+				t.Errorf("%s: the refusal %q does not say %q", tc.name, err, w)
 			}
 		}
 		for _, a := range tc.absent {
 			if strings.Contains(err.Error(), a) {
-				t.Errorf("runs %d: the refusal %q names %q, a lever this node does not have", tc.runs, err, a)
+				t.Errorf("%s: the refusal %q names %q, a lever this node does not have", tc.name, err, a)
+			}
+		}
+		const says = "set node.max_concurrent to "
+		i := strings.Index(err.Error(), says)
+		var turns int
+		if i < 0 {
+			t.Fatalf("%s: the refusal %q names no turn count that fits", tc.name, err)
+		}
+		if _, scan := fmt.Sscanf(err.Error()[i+len(says):], "%d", &turns); scan != nil {
+			t.Fatalf("%s: the refusal %q names no turn count: %v", tc.name, err, scan)
+		}
+		held := func(turns int) bool {
+			n := tc.node
+			n.Work.Turns = turns
+			l := n.Of(memory-1, tc.slots)
+			return l.Kept()-l.Boxes+floor <= memory-1
+		}
+		if !held(turns) || held(turns+1) && turns+1 < node.TurnsAtOnce(0) {
+			t.Errorf("%s: the refusal names %d turns, want the most below the node's own that fit", tc.name, turns)
+		}
+	}
+	if err := (floors{memory: nodememory.Memory{Bytes: 1 << 20}, engine: 2 << 30}).fit(&config.Bootstrap{}); err != nil {
+		t.Errorf("a node hosting no boxes is refused: %v", err)
+	}
+}
+
+// A NODE SHORT OF A SECOND SET OF STAGE BUFFERS PAST ITS FLOORS BOOTS WITH ONE
+// AND SAYS ITS MEMORY BOUNDED IT; ONE SHORT OF EVEN THE FIRST IS REFUSED,
+// NAMING THE SHORTFALL. The first set is a floor beside the box floor and the
+// readings' floor; the rest come from what the memory leaves past them
+// (nodebudget's package doc). The node is the smallest of two cores serving no
+// Gitlet that holds its floors, its boxes OpenCode's.
+//
+// Mutations, each red: count a set per core whatever the memory; keep no
+// first set; take the sets past the first before the box floor.
+func TestALiveReadingsSetPastTheFloorsIsKeptOnlyWhereTheMemoryBacksIt(t *testing.T) {
+	t.Parallel()
+	const mib = int64(1) << 20
+	n := nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true},
+		Conns: 32, PageCacheSized: true, Harnesses: []string{"claude-code", "opencode"},
+		LiveAdvancesAtMost: 2, LiveAdvancesAtMostBy: "cores"}
+	lo, memory := int64(0), int64(256)<<30
+	for memory-lo > mib {
+		if mid := (lo + memory) / 2 / mib * mib; n.Of(mid, 0).Kept() <= mid {
+			memory = mid
+		} else {
+			lo = mid
+		}
+	}
+	floor, _ := n.BoxFloor()
+	boot := &config.Bootstrap{}
+	l := n.WithSets(memory, 0, 0)
+	if err := floorsOf(n, boot, nodememory.Memory{Bytes: memory}, l).fit(boot); err != nil {
+		t.Fatalf("the %d MiB node is refused: %v", memory>>20, err)
+	}
+	said, attrs := liveAdvancesSaid(nodememory.Memory{Bytes: memory}, &l, 2, "cores")
+	kv := map[string]any{}
+	for i := 0; i+1 < len(attrs); i += 2 {
+		kv[attrs[i].(string)] = attrs[i+1]
+	}
+	if more, _ := kv["more_memory_for_one_more"].(int64); said != 1 || kv["bounded_by"] != "memory" || more <= 0 {
+		t.Errorf("the %d MiB node keeps %d sets and says %v, want one, bounded by memory, naming what more "+
+			"memory a second needs", memory>>20, said, kv)
+	}
+	set := executor.LiveAdvancePoolBytes() * 10 / 9
+	short := l.Kept() - l.Boxes + floor - set/2
+	sl := n.Of(short, 0)
+	engine := sl.Kept() - sl.Boxes
+	if engine-set+floor > short {
+		t.Fatalf("the premise: %d bytes hold the floors but the first set (%d past them)", short,
+			engine-set+floor-short)
+	}
+	want := fmt.Sprintf("%d MiB short", mibUp(engine+floor-short))
+	err := floorsOf(n, boot, nodememory.Memory{Bytes: short}, n.WithSets(short, 0, 0)).fit(boot)
+	if !errors.Is(err, ErrBoxMemoryShort) || !strings.Contains(err.Error(), want) {
+		t.Errorf("a node holding its floors but not the first set answered %v, want ErrBoxMemoryShort saying %q",
+			err, want)
+	}
+}
+
+// A REFUSAL NAMES THE MEMORY THAT BOUND THE NODE (nodememory.Memory.From): its
+// container's or EngineClass's limit where that is the least, else the
+// machine's own memory, for a node short of its floors and a Gitlet node
+// short of its background's floor alike.
+//
+// Mutation: name the container's limit whatever bound the node, and it goes
+// red.
+func TestARefusalNamesTheMemoryThatBoundTheNode(t *testing.T) {
+	t.Parallel()
+	const limit = "/sys/fs/cgroup/memory.max"
+	container := "its container's or EngineClass's memory limit, read from " + limit
+	machine := "the machine's own memory, read from " + nodememory.FromMemTotal + "; no container limit is less"
+	n := boxShape(0, "opencode")
+	at := n.Of(0, 0)
+	floor, _ := n.BoxFloor()
+	short := at.Kept() - at.Boxes + floor - 1
+	boot := &config.Bootstrap{}
+	lines := nodebudget.Lines{Runtime: 2000 << 20}
+	for _, tc := range []struct{ from, want, not string }{
+		{limit, container, "the machine's own memory"},
+		{nodememory.FromMemTotal, machine, "memory limit, read from"},
+	} {
+		m := nodememory.Memory{Bytes: short, From: tc.from}
+		gitShort := &gitletMemory{memory: nodememory.Memory{Bytes: lines.Kept(), From: tc.from}, transfers: 1,
+			lines: lines, needed: lines.Kept() + gitproc.TransferMemory + cache.MaintenanceFloor()}
+		for name, err := range map[string]error{
+			"short of its floors":     floorsOf(n, boot, m, n.WithSets(short, 0, 0)).fit(boot),
+			"short of Gitlet's floor": maintenanceFits(boot, gitShort, true),
+		} {
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), tc.not) {
+				t.Errorf("a node %s, its memory from %s: %v, want it to say %q", name, tc.from, err, tc.want)
 			}
 		}
 	}

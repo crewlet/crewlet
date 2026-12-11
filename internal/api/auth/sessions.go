@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -441,7 +442,7 @@ type sessionAnswer struct {
 
 	// lifetime is the served session's absolute deadline, which no
 	// re-issue moves — see [Lifetime].
-	lifetime time.Time
+	lifetime fleettime.Deadline
 
 	// session is what the presented bearer says about when it ends besides
 	// its absolute deadline, for an assistant grant derived from it.
@@ -518,7 +519,7 @@ func (s *Sessions) resolve(w http.ResponseWriter, r *http.Request,
 			s.reissue(w, v)
 			return sessionAnswer{how: iam.Resolved, presented: true, tierA: &entry,
 				via:      iam.SessionName(v.Bearer.Lineage.String()),
-				lifetime: v.Ends.Absolute.Shown(), session: presentedOf(v)}
+				lifetime: v.Ends.Absolute, session: presentedOf(v)}
 		}
 	}
 
@@ -564,7 +565,7 @@ func (s *Sessions) resolve(w http.ResponseWriter, r *http.Request,
 	}
 	return sessionAnswer{
 		principal: s.principal(v, binding, admin, proof), how: iam.Resolved,
-		refusal: refusal, presented: true, lifetime: v.Ends.Absolute.Shown(),
+		refusal: refusal, presented: true, lifetime: v.Ends.Absolute,
 		session: presentedOf(v),
 	}
 }
@@ -576,7 +577,7 @@ func (s *Sessions) resolve(w http.ResponseWriter, r *http.Request,
 // later, so a grant bounded by the presented one never outlives the cookie the
 // browser actually held.
 func presentedOf(v session.Validation) presentedSession {
-	return presentedSession{idle: v.Ends.Idle.Shown(), enrolmentOnly: v.EnrolmentOnly(),
+	return presentedSession{idle: v.Ends.Idle, enrolmentOnly: v.EnrolmentOnly(),
 		issuer: v.Bearer.Issuer}
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/iamapi"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -41,13 +42,13 @@ func seatsRig(t *testing.T) *rig {
 	r.directory.seatInvites = []iamdomain.SeatInvitation{
 		{Invitation: "inv-open", Seat: "support", Sealed: "sealed",
 			InvitedBy: "founder", CreatedAt: at.Add(-time.Hour),
-			ExpiresAt: at.Add(time.Hour)},
+			ExpiresAt: fleettime.StoredDeadline(at.Add(time.Hour))},
 		// AGED OUT AT THE SURFACE'S CLOCK, and open at any later one —
 		// which is what a surface asking at the wrong clock would hold
 		// against the seat.
 		{Invitation: "inv-lapsed", Seat: "sales", Sealed: "sealed",
 			InvitedBy: "founder", CreatedAt: at.Add(-200 * time.Hour),
-			ExpiresAt: at.Add(-time.Minute)},
+			ExpiresAt: fleettime.StoredDeadline(at.Add(-time.Minute))},
 	}
 	return r
 }
@@ -255,7 +256,7 @@ func TestIamSeatsRefusesWhatItCannotRead(t *testing.T) {
 	}
 	r.directory.seatInvites = append(r.directory.seatInvites, iamdomain.SeatInvitation{
 		Invitation: "inv-newer", Seat: "support", Sealed: "sealed",
-		CreatedAt: at, ExpiresAt: at.Add(2 * time.Hour)})
+		CreatedAt: at, ExpiresAt: fleettime.StoredDeadline(at.Add(2 * time.Hour))})
 	if got := part(seatsOf(t, r.as(administrator(), http.MethodGet, "/iam/seats",
 		nil))["support"], "invitation"); got["id"] != "inv-newer" {
 		t.Errorf("a seat two open invitations name lists %v, want the newest", got)

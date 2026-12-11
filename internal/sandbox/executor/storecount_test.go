@@ -45,7 +45,7 @@ func TestAHermesRunIsCountedOffItsSessionStore(t *testing.T) {
 	t.Parallel()
 	runner := executor.New(executor.Hermes{})
 	b, asked := storeBox(t, runner, 3, 5, 4)
-	c := runner.Count(sandbox.RunHandle{TurnCap: 3})
+	c := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 3}))
 	if got, err := c.Read(t.Context(), b); err != nil || got.Requests != 0 || *asked != 0 {
 		t.Fatalf("before the run's start is recorded: %+v (%v), %d asks; want nothing, none asked", got, err, *asked)
 	}
@@ -91,7 +91,7 @@ func TestACappedHermesRunIsLeftToItsSummaryAndNoFurther(t *testing.T) {
 		b, _ := storeBox(t, runner, c.store)
 		p := executor.PathsFor(b)
 		b.Put(p.HermesRunStart(), fixtureSession+" 0\n")
-		got, err := runner.Count(sandbox.RunHandle{TurnCap: turnCap}).Read(t.Context(), b)
+		got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: turnCap})).Read(t.Context(), b)
 		if err != nil || got.PastCap(turnCap) != c.past {
 			t.Errorf("%d in the store under a cap of %d: live %+v (%v), past the cap %v; want %v", c.store, turnCap,
 				got, err, got.PastCap(turnCap), c.past)
@@ -138,7 +138,7 @@ func TestAHermesCountTheBoxCouldNotTakeIsAnError(t *testing.T) {
 			}
 			return sandbox.ExecResult{}, nil
 		}
-		if got, err := runner.Count(sandbox.RunHandle{TurnCap: 3}).Read(t.Context(), b); err == nil {
+		if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 3})).Read(t.Context(), b); err == nil {
 			t.Errorf("%s: the live read is %+v with no error", c.name, got)
 		}
 		b.Put(executor.Hermes{}.Output(p).Stdout, requestStreams[executor.HermesName](1))

@@ -30,6 +30,7 @@ func (s *Surface) fail(w http.ResponseWriter, r *http.Request, err error) {
 		unavailable *assistant.Unavailable
 		refused     *assistant.NotAvailable
 		budget      *assistant.BudgetRefused
+		held        *assistant.Held
 		notReady    *assistant.ModelNotReady
 		throttled   *assistant.PlanThrottled
 		setup       *assistant.PlanRefused
@@ -56,6 +57,9 @@ func (s *Surface) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &busy):
 		httpjson.ThrottledWith(w, httpjson.CodeAssistantBusy, busy.RetryAfter,
 			httpjson.Detail{"detail": busy.Reason})
+	case errors.As(err, &held):
+		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeCompanyHeld,
+			httpjson.Detail{"reason": held.Reason})
 	case errors.As(err, &budget):
 		detail := httpjson.Detail{"scope": budget.Scope, "window": budget.Window}
 		// WHERE THE CEILING THAT REFUSED IT IS RAISED (ADR-0060), so the

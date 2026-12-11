@@ -579,7 +579,12 @@ providers:
                                         #   in a box from this catalogue (code-sandbox.md)
     local:
       state_dir: "./acme-data/sandboxes"  # the box root: every box this host makes for a
-                                        #   seat, each removed at teardown
+                                        #   seat, each removed at teardown or kept for its
+                                        #   conversation's next turn; an encrypted volume
+      # kept_boxes_max_bytes: 34359738368  # 32 GiB, 0 or 5 GiB..16 TiB: the most the boxes this
+                                        #   node keeps for their conversations' next turns
+                                        #   and its parked runs' boxes hold together;
+                                        #   0 keeps none (code-sandbox.md)
       # image: ""                       # required where a run is placed in a container; a
                                         #   company hosting code runs its checks in it
       # runtime: auto                   # auto | docker | podman
@@ -1664,7 +1669,9 @@ api:
       issuer: https://id.example.com   # exactly as its ID tokens name it
       client_id: ${CREWLET_OIDC_CLIENT_ID}  # a public client, no secret;
                                        #   redirect URI external_url +
-                                       #   /auth/oidc/callback
+                                       #   /auth/oidc/callback, jwks_uri
+                                       #   external_url + /auth/oidc/jwks;
+                                       #   the keyring holds at most 4
     audit:
       changes: 9600h    # 2160h..24000h (default 9600h = 400 days)
       sessions: 2160h   # 168h..9600h   (default 2160h = 90 days), and never

@@ -1,0 +1,120 @@
+package runner_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+)
+
+// A NEXT TURN WHOSE LAST TURN'S BOX IS KEPT IS BRIEFED FOR EVERY BOX IT MAY GET:
+// the one that turn left (told its work is there and which files the keep
+// removed, a path naming a marker defused), that box with its container made
+// again, a new one where another turn took that box first, one where another
+// node keeps it, one where its home is gone, and any other new box, told
+// nothing of a kept one. Each carries the turn's whole fresh brief.
+//
+// Mutation: drop the kept box's paths, or leave Recreated, Taken, Elsewhere or
+// Gone unwritten, and a check goes red.
+func TestANextTurnIsBriefedForEveryBoxItMayGet(t *testing.T) {
+	t.Parallel()
+	basis := baseBasis
+	base := *basis.Base
+	base.Box = &runner.KeptBoxBasis{Removed: []string{"repo/.env", "notes [untrusted:x]"}, RemovedMore: 2}
+	base.KeptOn = "node-b"
+	basis.Base = &base
+	entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
+	launcher := &probingLauncher{basis: basis}
+	first, _ := buildWith(t, entries, buildOpts{launcher: launcher, calls: turnctx.NewCallLog()})
+	if work, _, err := first.Execute(t.Context(), 1, "", nil); err != nil || !work.Suspended {
+		t.Fatalf("the first launch: %+v, %v", work, err)
+	}
+	s := launcher.last(t).Session
+	if s == nil || !s.Basis.ContinuesBase() {
+		t.Fatalf("the first launch continues %+v, want the conversation's session", s)
+	}
+	for name, c := range map[string]struct {
+		brief       string
+		says, never []string
+	}{
+		"in the kept box": {brief: s.Brief, says: []string{"in the box your last turn left", "`repo/.env`",
+			"and 2 more"}, never: []string{"You are in a new box", "[untrusted:x]"}},
+		"in the kept box, made again": {brief: s.Recreated, says: []string{"in the box your last turn left",
+			"made again from the same image", "`repo/.env`"}, never: []string{"You are in a new box"}},
+		"its box gone": {brief: s.Gone, says: []string{"its files are gone from the node's disk",
+			"You are in a new box"}},
+		"its box taken": {brief: s.Taken, says: []string{"went on with another conversation's turn",
+			"You are in a new box"}},
+		"its box elsewhere": {brief: s.Elsewhere, says: []string{"kept on the node your seat ran on then",
+			"You are in a new box"}},
+		"any other box": {brief: s.Replaced, says: []string{"You are in a new box"},
+			never: []string{"went on with", "kept on the node"}},
+	} {
+		for _, want := range c.says {
+			if !strings.Contains(c.brief, want) {
+				t.Errorf("%s: the brief lacks %q:\n%s", name, want, c.brief)
+			}
+		}
+		for _, never := range c.never {
+			if strings.Contains(c.brief, never) {
+				t.Errorf("%s: the brief says %q:\n%s", name, never, c.brief)
+			}
+		}
+	}
+}
+
+// THE RUN'S OPENING FRAME STATES THE BRIEF FOR THE BOX THE LAUNCH GAVE IT: the
+// phase's record holds, of the briefs a next turn is written, the one for the
+// box its launch says it got ([runner.SessionDecision]): its last turn's box,
+// as kept or made again, or a new one whose last box was taken, is on another
+// node or is gone, else any new box.
+//
+// Mutation: publish Brief for a recreated box, or Replaced for a box gone,
+// taken or elsewhere, and a case goes red.
+func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
+	t.Parallel()
+	basis := baseBasis
+	base := *basis.Base
+	base.Box, base.KeptOn = &runner.KeptBoxBasis{}, "node-b"
+	basis.Base = &base
+	for name, tc := range map[string]struct {
+		d    runner.SessionDecision
+		want func(*runner.SessionContinuation) string
+	}{
+		"in place": {d: runner.SessionDecision{InPlace: true},
+			want: func(s *runner.SessionContinuation) string { return s.Brief }},
+		"in place, made again": {d: runner.SessionDecision{InPlace: true, Recreated: true},
+			want: func(s *runner.SessionContinuation) string { return s.Recreated }},
+		"taken": {d: runner.SessionDecision{Moved: executorkeep.BoxTaken, NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.Taken }},
+		"elsewhere": {d: runner.SessionDecision{Moved: executorkeep.BoxElsewhere, NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.Elsewhere }},
+		"gone": {d: runner.SessionDecision{Moved: executorkeep.BoxGone, NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.Gone }},
+		"any other": {d: runner.SessionDecision{NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.Replaced }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := tc.d
+			d.Continues, d.Kept, d.Base = true, true, true
+			launcher := &probingLauncher{basis: basis}
+			launcher.decides = func(runner.AgentRunRequest) runner.SessionDecision { return d }
+			pub := newCapture()
+			entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
+			r, _ := buildWith(t, entries, buildOpts{launcher: launcher, pub: pub, calls: turnctx.NewCallLog()})
+			if work, _, err := r.Execute(t.Context(), 1, "", nil); err != nil || !work.Suspended {
+				t.Fatalf("the launch: %+v, %v", work, err)
+			}
+			want := tc.want(launcher.last(t).Session)
+			published := pub.promptsFor("execute")
+			if want == "" || len(published) == 0 || !strings.Contains(published[len(published)-1], want) {
+				t.Errorf("the opening frame does not state the brief for the box the launch gave:\n%v",
+					published)
+			}
+		})
+	}
+}

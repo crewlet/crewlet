@@ -108,7 +108,7 @@ func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, 
 	}
 	// AND THE THIRD CREDENTIAL, a machine token the directory minted.
 	tokens, err := auth.NewTokens(auth.TokensDeps{
-		Directory: e, Chart: engine.SeatViewOf(e),
+		Directory: e, Chart: engine.SeatViewOf(e), Fleet: e.FleetTime(),
 	})
 	if err != nil {
 		return HumanSurfaces{}, fmt.Errorf("api: the machine-token arm: %w", err)

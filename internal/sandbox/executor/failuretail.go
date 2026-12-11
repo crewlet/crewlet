@@ -162,7 +162,7 @@ func (r *Runner) readFailureTail(ctx context.Context, p *piece, keep int, readBy
 // ([redact.Stream.Flush]), the ring holding 2*keep+1 bytes so a stretch of up
 // to keep not yet final still leaves keep+1 that are. Past that, or where no
 // whole line settled, the tail is withheld as unsettled.
-func settledTail(p *piece, tail failureTail, s liveRedaction, end *endRing, raw []byte,
+func settledTail(p *piece, tail failureTail, s tailStream, end *endRing, raw []byte,
 	keep int) (failureTail, error) {
 	text, before := "", int64(0)
 	if raw != nil {
@@ -192,9 +192,18 @@ func settledTail(p *piece, tail failureTail, s liveRedaction, end *endRing, raw 
 	return tail, nil
 }
 
+// tailStream is what a failure's tail is redacted through, a [redact.Stream]
+// read as it is written: never lent a set of stage buffers, which only a live
+// reading's advances take ([liveRedaction]).
+type tailStream interface {
+	io.Writer
+	Flush() (final int64, held int, err error)
+	Close() error
+}
+
 // tailRedaction is the stream a failure's tail is redacted through, writing
 // to w: [redact.NewStream], or a case's own ([Runner.newTailRedaction]).
-func (r *Runner) tailRedaction(w io.Writer) liveRedaction {
+func (r *Runner) tailRedaction(w io.Writer) tailStream {
 	if r.newTailRedaction != nil {
 		return r.newTailRedaction(w)
 	}

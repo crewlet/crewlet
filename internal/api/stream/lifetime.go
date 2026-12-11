@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -46,10 +47,10 @@ import (
 // undecided; and what each holds is decided again ([watching.recheck]).
 
 // A credential's own end ([auth.Lifetime]: a session's absolute deadline, a
-// machine token's expiry) writes no record, so a timer per connection decides
-// it by the guard. Each is also decided ONCE as it is registered: its opening
-// preceded the listening, so a record committed between would be heard by
-// nobody.
+// machine token's expiry) writes no record, so a timer per connection, waiting
+// on the guard's clock at the fleet's earliest (ADR-0203), decides it by the
+// guard. Each is also decided ONCE as it is registered: its opening preceded
+// the listening, so a record committed between would be heard by nobody.
 //
 // A guard decision resolved as the same principal keeps the connection and
 // decides again what it holds. As SOMEBODY ELSE, or UNKNOWN, it ends it
@@ -238,8 +239,11 @@ type credential struct {
 	// opened is what the identity estate names the credential by.
 	opened opened
 
-	// ends is when the credential ends on its own, zero for never.
-	ends time.Time
+	// ends is when the credential ends on its own, zero for never, and clock
+	// the fleet's time the guard judges it on ([auth.Lifetime]): another node
+	// minted it, so the timer counting to it reads that clock too.
+	ends  fleettime.Deadline
+	clock fleettime.Clock
 
 	// decide is the guard, over the request the connection was opened with.
 	decide decideFunc
@@ -262,15 +266,21 @@ type credential struct {
 // handshake ([Admit]) and a held request ([Service.Hold]), so the two cannot
 // come to be decided by different rules.
 func credentialOf(guard *auth.Guard, r *http.Request, principal iam.Principal) credential {
-	ends, _ := auth.Lifetime(r.Context())
+	ends, clock, _ := auth.Lifetime(r.Context())
 	return credential{
 		who:    &asking{principal: principal},
 		opened: openedWith(principal),
 		ends:   ends,
+		clock:  clock,
 		decide: deciderFor(guard, r),
 		seat:   guard.SeatRefusal,
 	}
 }
+
+// timeLeft is how long a timer waits for c's own end: the least time left on
+// its clock, read at the earliest ([fleettime.Deadline.Until]), so it never
+// fires before the guard, judging at the same edge, would refuse it.
+func (c credential) timeLeft() time.Duration { return c.ends.Until(c.clock) }
 
 // deciderFor is the decision an open connection repeats: the guard's
 // [auth.Guard.ResolveOpen] over the ORIGINAL request it was opened with.
@@ -403,7 +413,7 @@ func (s *Service) CredentialsMoved(m Moved) {
 // now, after each decision that keeps the principal and each published company
 // that keeps its seat; a socket's watch never closes it.
 func keepDecided(ctx context.Context, conn *websocket.Conn, l *listener,
-	cred credential, now func() time.Time,
+	cred credential,
 	audienceMoved func(context.Context, iam.Principal) bool,
 	rewatch func(context.Context)) {
 
@@ -414,7 +424,7 @@ func keepDecided(ctx context.Context, conn *websocket.Conn, l *listener,
 			return Ending{}, true
 		}
 	}
-	if e := holdDecided(ctx, l, cred, now, audienceMoved, kept); e.Kind.Valid() {
+	if e := holdDecided(ctx, l, cred, audienceMoved, kept); e.Kind.Valid() {
 		_ = conn.Close(closeFor(e))
 	}
 }
@@ -427,10 +437,10 @@ func keepDecided(ctx context.Context, conn *websocket.Conn, l *listener,
 // with it ([Service.AudienceFor]), nil asking nothing. kept runs, as whoever is
 // asking now, after each decision that keeps the principal and each published
 // company that keeps its seat, and a false from it ends the connection; nil
-// keeps it. now is the service's clock, the one the guard reads: a timer on a
-// private wall-clock reading re-decided every socket once a second on a node
-// handed a clock it did not read.
-func holdDecided(ctx context.Context, l *listener, cred credential, now func() time.Time,
+// keeps it. The timer reads the credential's own clock, the one the guard
+// judges it on: a timer on a private wall-clock reading re-decided every
+// socket once a second on a node handed a clock it did not read.
+func holdDecided(ctx context.Context, l *listener, cred credential,
 	audienceMoved func(context.Context, iam.Principal) bool,
 	kept func(context.Context) (Ending, bool)) Ending {
 
@@ -439,15 +449,16 @@ func holdDecided(ctx context.Context, l *listener, cred credential, now func() t
 	// start.
 	//
 	// AND ARMED AGAIN WHEN THE GUARD STILL SERVES IT, because the timer runs
-	// on the monotonic clock and the guard compares the WALL clock: a wall
-	// clock stepped back after the arming (an NTP correction, a VM resumed)
-	// fires the timer while the guard still sees the credential live, and a
-	// timer dropped there left the connection with no deadline at all.
+	// on the monotonic clock and the guard reads the fleet's time off the
+	// WALL clock: a wall clock stepped back or an offset measured anew after
+	// the arming (an NTP correction, a VM resumed) fires the timer while the
+	// guard still sees the credential live, and a timer dropped there left
+	// the connection with no deadline at all.
 	// Re-armed for that clock's own distance, floored at [expiryRetry].
 	var timer *time.Timer
 	var expiry <-chan time.Time
 	if !cred.ends.IsZero() {
-		timer = time.NewTimer(cred.ends.Sub(now()))
+		timer = time.NewTimer(cred.timeLeft())
 		defer timer.Stop()
 		expiry = timer.C
 	}
@@ -504,7 +515,7 @@ func holdDecided(ctx context.Context, l *listener, cred credential, now func() t
 			if e, held := decide(); !held {
 				return e
 			}
-			timer.Reset(max(cred.ends.Sub(now()), expiryRetry))
+			timer.Reset(max(cred.timeLeft(), expiryRetry))
 		}
 	}
 }

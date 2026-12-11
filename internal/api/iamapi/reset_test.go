@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -34,7 +35,7 @@ func TestAResetLinkIsShownOnceAndRevokesTheOneBefore(t *testing.T) {
 		Credentials: []iamdomain.Credential{
 			{ID: "pw", Method: iamdomain.MethodPassword, Verifier: "argon"},
 			{ID: "earlier", Method: iamdomain.MethodReset, Verifier: "old",
-				ExpiresAt: at.Add(time.Hour)},
+				ExpiresAt: fleettime.StoredDeadline(at.Add(time.Hour))},
 		},
 	}
 	got := r.as(administrator(), http.MethodPost,
@@ -72,8 +73,8 @@ func TestAResetLinkIsShownOnceAndRevokesTheOneBefore(t *testing.T) {
 		issued.Verifier != credential.ResetVerifier(id, secret):
 		t.Errorf("the stored verifier is %q, want the SHA-256 the link's "+
 			"secret is checked against", issued.Verifier)
-	case !issued.ExpiresAt.Equal(at.Add(credential.ResetLinkLifetime)):
-		t.Errorf("the credential expires %s", issued.ExpiresAt)
+	case !issued.ExpiresAt.Shown().Equal(at.Add(credential.ResetLinkLifetime)):
+		t.Errorf("the credential expires %s", issued.ExpiresAt.Shown())
 	}
 	if earlier.RevokedAt.IsZero() {
 		t.Error("the person's earlier link is still live: they hold two")

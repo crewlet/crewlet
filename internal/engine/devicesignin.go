@@ -210,10 +210,11 @@ func (e *Engine) StartDeviceSignIn(ctx context.Context, key string, by iam.Actor
 	if e.backends == nil || e.backends.Fleet == nil {
 		return coord.DeviceSignIn{}, errors.New("engine: this node has no coordination store to hold the session")
 	}
-	now := e.now().UTC()
+	// ON THE FLEET'S TIME: a status read or a sweep on another node judges it.
+	started := e.FleetTime().Started()
 	record := coord.DeviceSignIn{
 		ID: uuid.New(), Entry: key, Node: e.selfNode(), Status: coord.DeviceStarting,
-		StartedAt: now, ExpiresAt: now.Add(deviceCodeWait + deviceCodeLifetime),
+		StartedAt: started, ExpiresAt: started.Deadline(deviceCodeWait + deviceCodeLifetime),
 		By: by.Name, ByKind: by.Kind, OperatorID: by.OperatorID,
 	}
 	session, login, err := e.reserveDeviceSession(record)
@@ -241,8 +242,8 @@ func (e *Engine) StartDeviceSignIn(ctx context.Context, key string, by iam.Actor
 					return false
 				}
 				s.URL, s.Code = code.URL, code.Code
-				if !code.ExpiresAt.IsZero() {
-					s.ExpiresAt = code.ExpiresAt.UTC()
+				if code.Lifetime > 0 {
+					s.ExpiresAt = e.FleetTime().DeadlineIn(code.Lifetime)
 				}
 				if s.Status == coord.DeviceStarting {
 					s.Status = coord.DevicePending
@@ -441,7 +442,7 @@ func (e *Engine) claimDeviceSignIn(ctx context.Context, record coord.DeviceSignI
 // UNKNOWN IS NOT DEAD, and judged so, a start would replace a session a person
 // is typing the code of.
 func (e *Engine) sessionOver(s coord.DeviceSignIn, live map[string]bool) bool {
-	if s.Status.Ended() || s.Lapsed(e.now()) {
+	if s.Status.Ended() || s.Lapsed(e.FleetTime()) {
 		return true
 	}
 	if s.Node == e.selfNode() {
@@ -705,7 +706,7 @@ func (e *Engine) DeviceSignIn(ctx context.Context, id uuid.UUID) (coord.DeviceSi
 		return coord.DeviceSignIn{}, err
 	}
 	for _, s := range all {
-		if s.ID == id && !s.Lapsed(e.now()) {
+		if s.ID == id && !s.Lapsed(e.FleetTime()) {
 			return s, nil
 		}
 	}
@@ -748,7 +749,7 @@ func (e *Engine) sweepDeviceSignIns(ctx context.Context) {
 	}
 	for _, s := range all {
 		switch {
-		case s.Lapsed(e.now()):
+		case s.Lapsed(e.FleetTime()):
 			if _, err := fleet.DeleteDeviceSignIn(ctx, s.Entry, s.Version); err != nil {
 				log.WarnContext(ctx, "device_sign_in_not_removed", "provider", s.Entry,
 					"session", s.ID.String(), "error", err,

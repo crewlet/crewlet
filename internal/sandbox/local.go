@@ -1261,7 +1261,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 	}
 
 	name := l.containerName(id)
-	result, err := runHost(ctx, l.cli.command(0, l.runArgv(ctx, layout, name)...))
+	result, err := runHost(ctx, l.cli.command(0, l.runArgv(ctx, layout, name, l.opts.Image)...))
 	if err != nil || result.ExitCode != 0 {
 		// A RUN THAT FAILED MAY STILL HAVE MADE ITS CONTAINER, created and never
 		// started or started as its CLI was cut off, which only this box's record
@@ -1306,12 +1306,13 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 	return box, nil
 }
 
-// runArgv is the container-run command line for one box, after the binary.
+// runArgv is the container-run command line for one box from image, after the
+// binary: the configured image, or a kept box's own made again ([Local.TakeBox]).
 //
 // Separated from Create so the argument order is assertable without a running
 // daemon: what an operator's own run_args may override is a function of where
 // they are spliced, and nothing else says it.
-func (l *Local) runArgv(ctx context.Context, layout boxLayout, name string) []string {
+func (l *Local) runArgv(ctx context.Context, layout boxLayout, name, image string) []string {
 	argv := []string{
 		"run", "-d",
 		"--name", name,
@@ -1350,7 +1351,7 @@ func (l *Local) runArgv(ctx context.Context, layout boxLayout, name string) []st
 	// PID 1 exists only to hold the namespace open; every command is an
 	// `exec` into it, which is what makes a launch's detached job survive the
 	// turn that started it.
-	return append(argv, l.opts.Image, "sleep", "infinity")
+	return append(argv, image, "sleep", "infinity")
 }
 
 // Connect reattaches to an existing box by id, live or paused.

@@ -8,8 +8,9 @@ import (
 // # The turn cap's watch
 //
 // The node that launched a capped run counts its model requests WHILE IT RUNS
-// ([Runner.Count]), from the same stream and with the same decoder its
-// collection counts with, and ends its job once the count already makes that
+// ([Runner.Count]): off its event stream through the node's reading of the
+// run ([LiveFeeds.Count]), the decoder its collection goes on from, never a
+// second one, and ends its job once the count already makes that
 // collection fail it as past its cap ([RequestCount.PastCap]): recorded on the
 // job's record ([LaunchRecord.EndedAtTurnCap]), then announced as a passed
 // deadline is, and its collection ends the job before it reads it. Without it,
@@ -20,9 +21,12 @@ import (
 // livefeed's cadence and callsDrainTick's. MEASURED against an instant stand-in
 // model, the fastest pinned harness made about 31 requests in 2 s, and no
 // runner's in-flight allowance is above 1, so a run whose cap nothing in its
-// box held runs past cap+InFlight by about one tick's requests at most. A TIMER, because no box (direct, container, e2b) offers a
-// signal that its stream grew, and a read of a stream that did not grow costs
-// one open that hands over nothing ([Counter]).
+// box held runs past cap+InFlight by about one tick's requests and its count's
+// read: its new bytes take the stage buffers' first line, waiting one batch
+// per set ahead, never one per read queued ([LiveFeeds.Count]). A TIMER,
+// because no box (direct, container, e2b) offers a signal that its stream
+// grew, and a read of a stream that did not grow costs one open that hands
+// over nothing ([Counter]).
 const capWatchTick = 2 * time.Second
 
 // capWatchReads is how many runs' counts are read at once, [MaxConcurrentPolls]
@@ -60,14 +64,43 @@ func (c RequestCount) Unjudged(turnCap int) bool {
 // first would erase that stop from its stream.
 func (c RequestCount) PastCap(turnCap int) bool { return c.Exceeds(turnCap) || c.Unjudged(turnCap) }
 
-// Counter is a LIVE COUNT of the model requests one running job's stream shows
-// ([Runner.Count]). Each Read takes, from a box attached for the purpose
-// ([Provider.Attach]), only what the stream grew by, up to a bound per read,
-// and never skips: what it leaves is taken by the next. The count it answers
-// never goes down, a stream rewritten shorter included. Not safe for
-// concurrent use: one reading, one reader.
+// Counter is a LIVE COUNT of the model requests one running job shows
+// ([Runner.Count]): its event stream's, as the node's reading of the run
+// counted it, where Sources says streamed, and what Read reads of the box
+// beside it (a record, a store), from a box attached for the purpose
+// ([Provider.Attach]) where it says boxed, else a nil box. A part read off the
+// box takes only what it grew by and never goes down. Not safe for
+// concurrent use: one count, one reader.
 type Counter interface {
-	Read(ctx context.Context, box Sandbox) (RequestCount, error)
+	Sources() (streamed, boxed bool)
+	Read(ctx context.Context, box Sandbox, stream RequestCount) (RequestCount, error)
+}
+
+// LiveCount is what a reading's event-stream decoder has counted
+// ([LiveReading.Count]): nothing Counted where it has begun no event stream;
+// else the version of the stream counted (File), how far into it (At), and
+// how much of it the last read left unread (Behind).
+type LiveCount struct {
+	RequestCount
+	Counted    bool
+	File       FileIdentity
+	At, Behind int64
+}
+
+// Reaches reports whether c has counted as far as o in the same version of
+// the stream.
+func (c LiveCount) Reaches(o LiveCount) bool {
+	return c.Counted && o.Counted && c.File.SameFile(o.File) && c.At >= o.At
+}
+
+// KeptCount is a reading the node's budget let go of while the watch counts
+// its run, DEMOTED to its count ([LiveReading.Demote]): its decoder and its
+// place in the stream, read on from there, nothing shown or redacted, so the
+// count never reads its stream again from the first byte. Held is what it
+// holds between reads, measured, which [LiveFeeds] charges it.
+type KeptCount interface {
+	Read(ctx context.Context, box Sandbox) (LiveCount, error)
+	Held() int64
 }
 
 // capWatch is one capped running run the watch counts, for the life of its
@@ -85,6 +118,9 @@ type capWatch struct {
 	counter   Counter
 	uncounted bool
 	busy      bool
+	// most is the most each figure of any read came to, so neither a stream
+	// rewritten shorter nor a reading begun again lowers the count.
+	most RequestCount
 }
 
 // watchable reports whether run is one the watch counts: a running job of this
@@ -120,6 +156,7 @@ func (w *Waiter) track(runs []PendingRun, listed time.Time, gen uint64) {
 	for turnID, c := range w.watched {
 		if !seen[turnID] && c.since < gen {
 			delete(w.watched, turnID)
+			w.readings.Uncount(c.run.TurnID, c.run.LaunchID)
 		}
 	}
 }
@@ -130,6 +167,8 @@ func (w *Waiter) watchLocked(run PendingRun, listed time.Time) {
 	if c, ok := w.watched[run.TurnID]; ok && c.run.LaunchID == run.LaunchID {
 		c.run, c.listed, c.since = run, listed, w.listings
 		return
+	} else if ok {
+		w.readings.Uncount(c.run.TurnID, c.run.LaunchID)
 	}
 	w.watched[run.TurnID] = &capWatch{run: run, listed: listed, since: w.listings}
 }
@@ -262,16 +301,36 @@ func (w *Waiter) countOne(ctx, taskCtx context.Context, manager *Manager, c *cap
 			return false
 		}
 	}
-	box, _, err := manager.Attach(taskCtx, Placement(run.Placement), run.SandboxID, run.Harness)
-	if err != nil {
-		log.DebugContext(ctx, "sandbox_cap_watch_unreached", "turn_id", run.TurnID, "error", err.Error())
-		return false
+	streamed, boxed := counter.Sources()
+	var stream RequestCount
+	if streamed {
+		// OFF THE RUN'S READING, the decoder its collection goes on from.
+		read, err := w.readings.Count(taskCtx, run)
+		if err != nil {
+			log.DebugContext(ctx, "sandbox_cap_watch_unread", "turn_id", run.TurnID, "error", err.Error())
+			return false
+		}
+		stream = read
 	}
-	count, err := counter.Read(taskCtx, box)
+	var box Sandbox
+	if boxed {
+		attached, _, err := manager.Attach(taskCtx, Placement(run.Placement), run.SandboxID, run.Harness)
+		if err != nil {
+			log.DebugContext(ctx, "sandbox_cap_watch_unreached", "turn_id", run.TurnID, "error", err.Error())
+			return false
+		}
+		box = attached
+	}
+	read, err := counter.Read(taskCtx, box, stream)
 	if err != nil {
 		log.DebugContext(ctx, "sandbox_cap_watch_unread", "turn_id", run.TurnID, "error", err.Error())
 		return false
 	}
+	w.mu.Lock()
+	c.most = RequestCount{Requests: max(c.most.Requests, read.Requests),
+		InFlight: max(c.most.InFlight, read.InFlight), Undecided: max(c.most.Undecided, read.Undecided)}
+	count := c.most
+	w.mu.Unlock()
 	if !count.PastCap(run.Launch.TurnCap) {
 		return false
 	}
@@ -315,5 +374,6 @@ func (w *Waiter) unwatch(run PendingRun) {
 	defer w.mu.Unlock()
 	if c, ok := w.watched[run.TurnID]; ok && c.run.LaunchID == run.LaunchID {
 		delete(w.watched, run.TurnID)
+		w.readings.Uncount(run.TurnID, run.LaunchID)
 	}
 }

@@ -204,7 +204,7 @@ func (l *Lineages) machineToken(ctx context.Context, name string) (iam.Principal
 			"error", err)
 		return iam.Principal{}, iam.Unknown
 	}
-	check := credential.CheckHeld(row, now, statelog.StallGrace)
+	check := credential.CheckHeld(row, t.fleet, statelog.StallGrace)
 	switch check.Answer {
 	case credential.TokenValid:
 	case credential.TokenUnknown:

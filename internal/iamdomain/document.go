@@ -155,10 +155,10 @@ type Invitation struct {
 	// ([Writer.Invite]).
 	Seat string `json:"seat,omitempty"`
 
-	// ExpiresAt is when it stops being redeemable. The redemption compares
-	// it against the BROKER's instant, never the writer's clock, so two
-	// nodes reach the same verdict.
-	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	// ExpiresAt is when it stops being redeemable, on the fleet's time: the
+	// issuing node stamps it at its latest and every node judges it at its
+	// earliest, so none ends it early (ADR-0203).
+	ExpiresAt fleettime.Deadline `json:"expires_at,omitzero"`
 
 	// FirstPerson marks an invitation asked only while nobody is enrolled
 	// ([InviteMint.Unclaimed]): its redemption is refused once anybody is.
@@ -242,8 +242,12 @@ type Credential struct {
 	// ([MethodTOTP] says why that one is a secret).
 	Verifier string `json:"verifier,omitempty"`
 
-	ExpiresAt time.Time `json:"expires_at,omitzero"`
-	RevokedAt time.Time `json:"revoked_at,omitzero"`
+	// ExpiresAt is when a reset link, a first password link or a machine
+	// token stops verifying, on the fleet's time (ADR-0203); zero on a
+	// method that does not expire. RevokedAt is a fact, not a window: set is
+	// revoked, whatever instant it names.
+	ExpiresAt fleettime.Deadline `json:"expires_at,omitzero"`
+	RevokedAt time.Time          `json:"revoked_at,omitzero"`
 
 	// Label is what the mint called this credential, so somebody holding
 	// four tokens knows which to revoke. Free text, not an identity: labels
@@ -339,9 +343,10 @@ func stampIssued(before, after []Credential, counters Counters) []Credential {
 }
 
 // fitHeld is set as a write lands it: unchanged within [MaxHeldCredentials],
-// otherwise without the credentials that LAPSED EARLIEST (revoked, expired, or
-// ended by a counter at counters, [Credential.EndedBy]) until it fits. It
-// refuses with cause only when the live credentials alone are past the cap.
+// otherwise without the credentials that LAPSED EARLIEST (revoked, expired on
+// fleet, or ended by a counter at counters, [Credential.EndedBy]) until it
+// fits. It refuses with cause only when the live credentials alone are past
+// the cap.
 //
 // A lapsed credential verifies nothing and is kept only for the listing until
 // the sweep collects it; counted as live, a person at the cap was refused a
@@ -349,7 +354,7 @@ func stampIssued(before, after []Credential, counters Counters) []Credential {
 // by when each stopped verifying (set order breaking ties), drops what the
 // sweep would collect first. A counter-ended one writes no `revoked_at` and
 // the sweep keeps it until expiry (up to a year), so it counts as earliest.
-func fitHeld(set []Credential, now time.Time, counters Counters,
+func fitHeld(set []Credential, fleet fleettime.Clock, counters Counters,
 	cause error) ([]Credential, error) {
 
 	over := len(set) - MaxHeldCredentials
@@ -362,7 +367,7 @@ func fitHeld(set []Credential, now time.Time, counters Counters,
 	}
 	var lapsed []lapse
 	for i, c := range set {
-		at, gone := lapsedAt(c, now, counters)
+		at, gone := lapsedAt(c, fleet, counters)
 		if gone {
 			lapsed = append(lapsed, lapse{index: i, at: at})
 		}
@@ -389,22 +394,25 @@ func fitHeld(set []Credential, now time.Time, counters Counters,
 
 // lapsedAt is when c stopped verifying — its revocation or its expiry,
 // whichever came first, and the zero instant for one a counter ended — and
-// false for a credential that still verifies at now and counters.
-func lapsedAt(c Credential, now time.Time, counters Counters) (time.Time, bool) {
+// false for a credential that still verifies on fleet and counters. Its
+// expiry is a holder's window, so it lapses only once surely passed; the
+// instant answered only orders what to drop, and is never judged.
+func lapsedAt(c Credential, fleet fleettime.Clock, counters Counters) (time.Time, bool) {
 	if c.EndedBy(counters) {
 		return time.Time{}, true
 	}
-	expired := !c.ExpiresAt.IsZero() && !c.ExpiresAt.After(now)
+	expires := c.ExpiresAt.Shown()
+	expired := !c.ExpiresAt.IsZero() && c.ExpiresAt.Passed(fleet)
 	switch revoked := !c.RevokedAt.IsZero(); {
 	case revoked && expired:
-		if c.ExpiresAt.Before(c.RevokedAt) {
-			return c.ExpiresAt, true
+		if expires.Before(c.RevokedAt) {
+			return expires, true
 		}
 		return c.RevokedAt, true
 	case revoked:
 		return c.RevokedAt, true
 	case expired:
-		return c.ExpiresAt, true
+		return expires, true
 	}
 	return time.Time{}, false
 }

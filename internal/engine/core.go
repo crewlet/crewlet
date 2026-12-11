@@ -357,6 +357,8 @@ func (c *core) openIAM(e *Engine, sl *stateLog, nodeID string) error {
 		// The limit whatever runs the engine set through its operate grant,
 		// read from the fleet's record at each invitation or create.
 		PeopleLimit: e.peopleLimit,
+		// Every link, invitation and token expiry it mints or judges.
+		Fleet: e.FleetTime(),
 	})
 	if err != nil {
 		return fmt.Errorf("engine: iam writer: %w", err)
@@ -401,6 +403,23 @@ func (e *Engine) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain
 			"directory; ask a node with the data role: %w", store.ErrNoEstate)
 	}
 	return reader.People(ctx, q)
+}
+
+// PeopleCount is how many people the company has ([iamdomain.Reader.PeopleCount]),
+// proved at the identity log's end, read first, for [Engine.AnyPerson]'s
+// reason: rows behind it would count too few. A node without `data` holds no
+// directory and answers [store.ErrNoEstate], as [Engine.People] does.
+func (e *Engine) PeopleCount(ctx context.Context) (int, error) {
+	reader := e.IAM()
+	if reader == nil {
+		return 0, fmt.Errorf("engine: this node holds no identity directory; ask a node "+
+			"with the data role: %w", store.ErrNoEstate)
+	}
+	end, err := e.IdentityLogEnd(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
+	}
+	return reader.PeopleCount(ctx, end)
 }
 
 // AnyPerson reports whether this company has a person enrolled (a service

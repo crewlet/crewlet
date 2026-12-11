@@ -281,6 +281,14 @@ type SessionPolicy struct {
 	// nodes cannot be read, a capture states none and its launch is weighed
 	// as one whose size is unknown, never deferred on an older applier.
 	PlainRead bool
+
+	// KeptOnRead says every node applying the executor log reads an end naming
+	// the node that kept its turn's box (executordomain.KeptOnEndVersion), read
+	// in the same pass: until then an end names none ([Coordinator.keptOn]),
+	// and a next turn finding no record of its box cannot tell one kept on
+	// another node from none kept ([executorkeep.BoxUnknownHost]). It lasts
+	// only a rolling upgrade.
+	KeptOnRead bool
 }
 
 // kept says a take under p keeps the kept bound: KeptBound, and never without
@@ -3218,7 +3226,9 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 	// THE RELEASE ALONE: a failed Collect leaves it "", which confirms nothing.
 	var result Result
 	if asksMainThread(run, BoxReadLoss, ThreadTraitsOf(runner)) {
-		collected, err := runner.Collect(ctx, box, run.Handle(), c.answerBudget)
+		handle := run.Handle()
+		handle.Reading = c.takeReading(run)
+		collected, err := runner.Collect(ctx, box, handle, c.answerBudget)
 		countWithheld(c.collectMeter, collected.Withheld)
 		if err == nil {
 			result.HarnessVersion = collected.HarnessVersion
@@ -4575,7 +4585,7 @@ func (c *Coordinator) publishEnd(ctx context.Context, run PendingRun) (PendingRu
 		run = c.settleUnresolved(ctx, run, askEvery)
 		ending.Unkept, ending.WentOn, ending.LastWord = unkeptOf(run), wentOnPast(run), lastWordOf(run)
 		ending.SpentSessions, ending.NotContinued = slices.Clone(run.SpentSessions), run.turnVerdicts()
-		ending.Summary = c.summaryOf(ctx, run)
+		ending.Summary, ending.KeptOn = c.summaryOf(ctx, run), c.keptOn(ctx, run)
 		if recordErr := c.recordEnd(ctx, c.turnEndOf(ctx, run, ending)); recordErr != nil {
 			return run, recordErr
 		}

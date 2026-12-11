@@ -311,7 +311,7 @@ func Open(ctx context.Context, o Options) (*Cache, error) {
 	}
 	c.image = im
 
-	c.initMemory(o.Git)
+	c.initMemory(o.Git, o.KeptPastLanes)
 	if err = c.clearBoot(); err != nil {
 		return nil, err
 	}
