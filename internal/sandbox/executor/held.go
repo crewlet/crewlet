@@ -37,12 +37,12 @@ func heldBytes(v any) int64 {
 	return m.pointer(reflect.ValueOf(v))
 }
 
-// streamRetained is what a redaction stream holds between writes: the seam
-// internal/redact's own report of its retained bytes (#1569) takes. Until
-// then it is the stream's stages as they stand, their buffers at the
-// capacity they hold, measured as [heldBytes] measures the rest.
-func streamRetained(m *measure, s reflect.Value) int64 {
-	return m.own(s)
+// streamRetained is what a redaction stream holds, s a pointer to one:
+// internal/redact's own report ([redact.Stream.Retained]), its stages'
+// content alone where it is parked between reads. Its writer is the
+// reading's, counted where the reading holds it.
+func streamRetained(s reflect.Value) int64 {
+	return int64((*redact.Stream)(s.UnsafePointer()).Retained())
 }
 
 var (
@@ -103,7 +103,7 @@ func (m *measure) pointer(p reflect.Value) int64 {
 	m.seen[at] = true
 	switch {
 	case p.Type() == streamType:
-		return streamRetained(m, p)
+		return streamRetained(p)
 	case sharedType(at.t):
 		return 0
 	}
