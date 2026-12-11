@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -262,13 +263,15 @@ func TestANodeWithoutGitletLimitsItsHeapByItsMemory(t *testing.T) {
 	}
 }
 
-// AN EXPLICIT GOMEMLIMIT WINS, "off" included: the engine sets none.
+// AN EXPLICIT GOMEMLIMIT WINS, "off" included: the engine sets none, on the
+// node fixture's declared shape (brokertest.GitletMemory beside
+// brokertest.GitletCacheIn), which holds its lanes and every role.
 //
 // Mutation: set the limit whatever GOMEMLIMIT says.
 func TestAnExplicitGOMEMLIMITWins(t *testing.T) {
 	t.Setenv("GOMEMLIMIT", "off")
 	var l limitsSet
-	bootSizedCodeNode(t, nil, 4<<30, l.option)
+	bootSizedCodeNode(t, nil, brokertest.GitletMemory, l.option)
 	if got := l.seen(); len(got) != 0 {
 		t.Errorf("with GOMEMLIMIT=off the engine set limits %v, want none", got)
 	}
