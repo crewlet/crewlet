@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -355,7 +356,7 @@ func TestTheApplierSignalsTheDirectoryOnlyWhenAStandingMoved(t *testing.T) {
 		{"a sign-in", false, func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 				Lineage: uuid.NewString(), Person: person, OpID: "op-session",
-				AbsoluteExpiresAt: brokerAt.Add(12 * time.Hour),
+				AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(12 * time.Hour)),
 			})
 			return err
 		}},

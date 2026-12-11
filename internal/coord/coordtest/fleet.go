@@ -89,6 +89,7 @@ func RunFleet(t *testing.T, newFleet func(t *testing.T) (node func() coord.Fleet
 		{"maintenance", maintenanceCases},
 		{"retirements", retirementCases},
 		{"capture_stamps", captureStampCases},
+		{"clocks", clockCases},
 		{"backups", backupCases},
 		{"feed_marks", feedMarkCases},
 		{"listings", listingCases},

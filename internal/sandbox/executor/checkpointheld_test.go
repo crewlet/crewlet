@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -36,7 +37,7 @@ func BenchmarkACheckpointHeldBetweenReads(b *testing.B) {
 					var before, after runtime.MemStats
 					runtime.GC()
 					runtime.ReadMemStats(&before)
-					reading := runner.Follow(sandbox.RunHandle{})
+					reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 					// Past the reads a stream this long takes to reach its end
 					// under the reading's share: the rest find nothing new.
 					for range 64 {

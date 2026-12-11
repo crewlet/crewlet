@@ -24,8 +24,7 @@
  * every key it does not model.
  *
  * A FIELD FOR A TOOL IS DRAWN ONLY WHERE THE TOOL IS. A seat's GitHub
- * repositories, Mattermost channel and GitLab access level mean something only
- * when the company has connected that tool, so each says "<Tool> is not
+ * repositories and GitLab access level mean something only when the company has connected that tool, so each says "<Tool> is not
  * connected" instead of offering a setting that does nothing. A seat's code
  * access is drawn only where Gitlet reads it (`code.backend: gitlet`): GitHub never
  * reads it, since a seat's app is registered with the seat's own
@@ -56,7 +55,6 @@ import { readCeiling } from "~/lib/budget.ts";
 import { fmtCount, formatPhaseLLM, plural } from "~/lib/format.ts";
 import { ConfigField, HelperOnFocus, type FieldChoice } from "~/components/ConfigField.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
-import { isWholeReference } from "~/lib/references.ts";
 import { handleLabel } from "~/lib/seats.ts";
 import { SEAT_JOB_WORDS, jobOfField } from "~/lib/seatJobs.ts";
 import {
@@ -158,7 +156,6 @@ import {
   hasGitLabProvisioning,
   identityProblemOf,
   isConnected,
-  mattermostBotUsername,
   nameOfHandle,
   providerOrder,
   readsCodeAccess,
@@ -1139,8 +1136,6 @@ function UnitEditor({
 
 const CODE_ACCESS: Segment[] = ["code", "access"];
 const GITHUB_REPOS: Segment[] = ["integrations", "github", "repos"];
-const MATTERMOST_CHANNEL: Segment[] = ["integrations", "mattermost", "channel"];
-const MATTERMOST_USERNAME: Segment[] = ["integrations", "mattermost", "username"];
 
 /** The field paths a seat's form draws; see [unitFieldPaths] for why it matters. */
 function seatFieldPaths(
@@ -1148,8 +1143,6 @@ function seatFieldPaths(
   data: ConfigRole,
   { human, minted }: { human: boolean; minted: boolean },
 ): Segment[][] {
-  const seatBlock = (tool: "mattermost") =>
-    isConnected(company, tool) && isRecord(getPath(data, ["integrations", tool]));
   return [
     ["name"],
     // An existing seat's handle is a read-only fact, so a problem about it
@@ -1175,7 +1168,6 @@ function seatFieldPaths(
           ...(schedulesOf(data).length > 0 ? [["schedules"] as Segment[]] : []),
           ...(readsCodeAccess(company) ? [CODE_ACCESS] : []),
           ...(isConnected(company, "github") ? [GITHUB_REPOS] : []),
-          ...(seatBlock("mattermost") ? [MATTERMOST_CHANNEL, MATTERMOST_USERNAME] : []),
           ...ownsFieldPaths(company),
         ]),
   ];
@@ -1414,8 +1406,7 @@ function SeatEditor({
               {/* OPTIONAL, AND SAID SO: a person who works only through the
                   dashboard has no other system's account to declare, and the
                   engine admits a human seat with none — warning only where it
-                  costs something, on a company talking on Mattermost or
-                  Slack. Not "how agents mention them": on the engine's own
+                  costs something, on a company talking on Slack. Not "how agents mention them": on the engine's own
                   chat an agent mentions a person by their seat. */}
               <EditorSection
                 title="Contact identities"
@@ -1578,7 +1569,6 @@ function SeatEditor({
               )}
               <IntegrationsSection
                 data={data}
-                handle={handle}
                 minted={minted}
                 form={form}
                 set={set}
@@ -2116,7 +2106,6 @@ function ceilingHelp(period: BudgetWindow, typed: string): string {
 
 function IntegrationsSection({
   data,
-  handle,
   minted,
   form,
   set,
@@ -2124,7 +2113,6 @@ function IntegrationsSection({
   disabled,
 }: {
   data: ConfigRole;
-  handle: string;
   minted: boolean;
   form: SeatForm;
   set: (patch: Partial<SeatForm>) => void;
@@ -2141,22 +2129,14 @@ function IntegrationsSection({
   // what a raise past the app's registration waits for at GitHub.
   const enrolling = !isRecord(github) && form.githubRepos.length > 0;
   const slack = getPath(data, ["integrations", "slack"]);
-  const mattermost = getPath(data, ["integrations", "mattermost"]);
-  // A BOT IS THE ENGINE'S ONLY WHERE ITS TOKEN NAMES A SECRET STORE ENTRY.
-  // The provisioner mints into the entry a whole `${VAR}` points at and skips
-  // every other seat with a note (`mattermost.PlanFor`), so a literal token,
-  // which reaches this screen as its mask, is a bot somebody manages by hand
-  // and whose username is theirs to correct.
-  const provisioned = isRecord(mattermost) && isWholeReference(mattermost.bot_token);
-  const defaultUsername = mattermostBotUsername(company, handle);
   const gitlabDefault = defaultGitLabAccessLevel(company);
 
   const integrations = useQuery("integrations", undefined, {});
   const tools = integrations.data?.tools;
-  const used = (["github", "slack", "mattermost", "gitlab"] as const).filter((tool) =>
+  const used = (["github", "slack", "gitlab"] as const).filter((tool) =>
     isConnected(company, tool),
   );
-  const unused = (["github", "slack", "mattermost", "gitlab"] as const).filter(
+  const unused = (["github", "slack", "gitlab"] as const).filter(
     (tool) => !isConnected(company, tool),
   );
   const installed =
@@ -2250,52 +2230,6 @@ function IntegrationsSection({
         </ToolCard>
       )}
 
-      {used.includes("mattermost") && (
-        <ToolCard tool="mattermost" tools={tools}>
-          {isRecord(mattermost) ? (
-            <div className="builder-pair">
-              <ConfigField
-                label="Channel"
-                value={form.mattermostChannel}
-                onChange={(mattermostChannel) => set({ mattermostChannel })}
-                required={false}
-                disabled={disabled}
-                help="The name of this seat's default channel."
-                error={errorFor(MATTERMOST_CHANNEL)}
-              />
-              {provisioned ? (
-                <ReadOnlyFact
-                  label="Bot username"
-                  reason="Managed by the engine. Changing it would create a second bot."
-                >
-                  <InlineCode>{form.mattermostUsername || defaultUsername}</InlineCode>
-                </ReadOnlyFact>
-              ) : (
-                <ConfigField
-                  label="Bot username"
-                  kind="id"
-                  value={form.mattermostUsername}
-                  onChange={(mattermostUsername) => set({ mattermostUsername })}
-                  required={false}
-                  disabled={disabled}
-                  help={
-                    defaultUsername
-                      ? `Managed by hand. Leave empty for ${defaultUsername}.`
-                      : "Managed by hand."
-                  }
-                  error={errorFor(MATTERMOST_USERNAME)}
-                />
-              )}
-            </div>
-          ) : (
-            <p className="builder-note muted">
-              No Mattermost bot for this seat.{" "}
-              <ScreenLink to="integrations">Open Integrations</ScreenLink>
-            </p>
-          )}
-        </ToolCard>
-      )}
-
       {/* A TOOL THE COMPANY DOES NOT USE IS ONE LINE, not a section each: its
           mark drained of colour, its name, and the way to connect it. */}
       {unused.length > 0 && (
@@ -2323,7 +2257,7 @@ function ToolCard({
   tools,
   children,
 }: {
-  tool: "github" | "gitlab" | "slack" | "mattermost";
+  tool: "github" | "gitlab" | "slack";
   tools: readonly IntegrationTool[] | undefined;
   children: ReactNode;
 }) {
@@ -2389,7 +2323,6 @@ function DeleteNode({
 /** The mark each contact identity is drawn with. */
 const CONTACT_VENDOR: Readonly<Record<HumanContactKey, Vendor>> = {
   slack_user_id: "slack",
-  mattermost_user_id: "mattermost",
   atlassian_account_id: "atlassian",
   github_login: "github",
   gitlab_username: "gitlab",

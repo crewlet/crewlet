@@ -137,7 +137,7 @@ func TestQuickstartCompanyLoads(t *testing.T) {
 	}
 	// VALIDATION NO LONGER ASKS FOR A CONTACT, so this is what keeps the page
 	// teaching a founder the company's agents can actually @-mention: the
-	// quickstart wires Mattermost further down, and a founder seat with no
+	// quickstart connects a vendor chat further down, and a founder seat with no
 	// identity there is one every escalation reaches and nobody reads.
 	if humans[0].Contact.IsEmpty() {
 		t.Fatal("the quickstart's founder seat carries no contact identity, " +

@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // rigRun is the tail rig's run under another turn and launch, in the same box.
@@ -71,6 +73,7 @@ func poolOf(feeds *LiveFeeds) (kept, sum int64, dropped int) {
 func byteFeeds(t *testing.T, rig *tailRig, clock *stepClock, meter ReadingMeter, budget int64) *LiveFeeds {
 	t.Helper()
 	feeds := startLiveFeeds(t.Context(), LiveFeedsOptions{
+		Sets:    oneSet(),
 		Manager: func() *Manager { return rig.manager }, Now: clock.now,
 		Budget: func() int64 { return budget }, Meter: meter,
 	}, make(chan time.Time))
@@ -161,7 +164,7 @@ func (d *dropCounter) ReadingDropped() { d.dropped.Add(1) }
 func TestACollectionTakesItsRunsReadingMoved(t *testing.T) {
 	t.Parallel()
 	rig := newTailRig(t)
-	feeds := NewLiveFeeds(t.Context(), LiveFeedsOptions{Manager: func() *Manager { return rig.manager }})
+	feeds := NewLiveFeeds(t.Context(), LiveFeedsOptions{Manager: func() *Manager { return rig.manager }, Sets: oneSet()})
 	t.Cleanup(feeds.Stop)
 	run := rigRun(t, rig, "t9")
 	advanceAndWait(t, feeds, rig, run, 0)
@@ -273,7 +276,7 @@ func (s *takerSpy) Take(run PendingRun) LiveReading {
 func TestAHostsCollectionGoesOnFromTheRunsReading(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
-	spy := &takerSpy{reading: rig.runner.Follow(RunHandle{})}
+	spy := &takerSpy{reading: rig.runner.Follow(RunHandle{}, redact.NewStageBuffers(1))}
 	host, err := NewCoordinator(CoordinatorOptions{
 		Answers: rigAnswers(), Queue: rig.queue, Pending: rig.pending, Manager: rig.manager, Pushes: rig.pushes,
 		Resume: &resumeSpy{}, Audience: &audienceSpy{}, Node: "node-a", Readings: spy,

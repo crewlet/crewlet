@@ -73,13 +73,12 @@ func TestTheBundledMentionsSkillGatesEveryNativeWrite(t *testing.T) {
 	}
 }
 
-// THE CHAT PRACTICE SKILLS REACH A SEAT ON THE COMPANY'S OWN CHAT. Each was
-// written for Mattermost and triggered on its tools alone, so a company on
-// Chatlet — the default when no vendor block is declared — posted,
-// replied, opened a DM, listed its rooms and joined one without ever being
-// offered how to hand a problem to its manager, where to share a standing
-// rule or which room to choose. Each must be catalogued on a surface holding
-// one Chatlet tool and nothing else.
+// THE CHAT PRACTICE SKILLS REACH A SEAT ON THE COMPANY'S OWN CHAT. Triggered
+// on a vendor chat's tools alone, a seat of a company on Chatlet — the default
+// when no vendor block is declared — would post, reply, open a DM, list its
+// rooms and join one without ever being offered how to hand a problem to its
+// manager, where to share a standing rule or which room to choose. Each must
+// be catalogued on a surface holding one Chatlet tool and nothing else.
 func TestTheBundledChatPracticeSkillsFireOnChatlet(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

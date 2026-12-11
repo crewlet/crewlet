@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -77,22 +78,28 @@ const (
 // of the keyring, the claims and the clock.
 type Codec struct {
 	signer *runtoken.Signer
-	now    func() time.Time
+	clock  fleettime.Clock
 }
 
 // New builds a codec over the fleet's keyring, or refuses one that cannot sign
-// for the fleet (runtoken.ErrNoKeyring). now is the clock; nil takes UTC wall
-// time.
-func New(m runtoken.Material, now func() time.Time) (*Codec, error) {
-	if now == nil {
-		now = func() time.Time { return time.Now().UTC() }
+// for the fleet (runtoken.ErrNoKeyring) or an unset clock. clock is the fleet's
+// time, the engine's FleetTime(): a ticket is minted on the node serving its
+// frame and opened on whichever node serves its origin, so its expiry is a
+// fleettime.Deadline (ADR-0203).
+func New(m runtoken.Material, clock fleettime.Clock) (*Codec, error) {
+	if clock.IsZero() {
+		return nil, errors.New("ticket: New's clock is unset; pass the engine's FleetTime()")
 	}
-	signer, err := runtoken.New(runtoken.Options{Domain: Domain, Material: m, Now: now})
+	signer, err := runtoken.New(runtoken.Options{Domain: Domain, Material: m, Clock: clock})
 	if err != nil {
 		return nil, fmt.Errorf("ticket: %w", err)
 	}
-	return &Codec{signer: signer, now: now}, nil
+	return &Codec{signer: signer, clock: clock}, nil
 }
+
+// Clock is the fleet's time a ticket's expiry is minted and judged on, which
+// a frame's expiry is built from ([fleettime.Clock.DeadlineIn]).
+func (c *Codec) Clock() fleettime.Clock { return c.clock }
 
 // Mint signs claims into a ticket.
 //
@@ -111,14 +118,16 @@ func (c *Codec) Mint(claims artifacts.TicketClaims) (string, error) {
 	if err := check(claims); err != nil {
 		return "", err
 	}
-	now := c.now()
+	// THE FURTHEST A MINT REACHES, a second past the lifetime for the
+	// expiry's cut to whole seconds: an expiry later than it is not one.
+	furthest := c.clock.DeadlineIn(lifetimeOf(claims.Purpose) + time.Second)
 	switch {
-	case !claims.Expires.After(now):
-		return "", fmt.Errorf("%w: expires %s, which is not after now (%s)",
-			ErrInvalidClaims, claims.Expires.Format(time.RFC3339), now.Format(time.RFC3339))
-	case claims.Expires.Sub(now) > lifetimeOf(claims.Purpose)+time.Second:
+	case claims.Expires.Passed(c.clock):
+		return "", fmt.Errorf("%w: expires %s, which has passed", ErrInvalidClaims,
+			claims.Expires.Shown().Format(time.RFC3339))
+	case !claims.Expires.Sooner(furthest).Equal(claims.Expires):
 		return "", fmt.Errorf("%w: expires %s, more than the ticket lifetime of %s "+
-			"from now", ErrInvalidClaims, claims.Expires.Format(time.RFC3339),
+			"from now", ErrInvalidClaims, claims.Expires.Shown().Format(time.RFC3339),
 			lifetimeOf(claims.Purpose))
 	}
 	subject, err := encode(claims)
@@ -128,7 +137,7 @@ func (c *Codec) Mint(claims artifacts.TicketClaims) (string, error) {
 	// THE GRACE RIDES ON THE TOKEN, never on the claims: the token outlives
 	// the claims by the grace, so a ticket that simply ran out still
 	// verifies and is answered Expired rather than Invalid.
-	token, err := c.signer.Mint(subject, claims.Expires.Sub(now)+artifacts.TicketExpiredGrace)
+	token, err := c.signer.MintUntil(subject, claims.Expires.Plus(artifacts.TicketExpiredGrace))
 	if err != nil {
 		return "", fmt.Errorf("ticket: a token over the claims: %w", err)
 	}
@@ -161,16 +170,20 @@ func (c *Codec) Open(token string) (artifacts.TicketClaims, Verdict, error) {
 	if err != nil {
 		return artifacts.TicketClaims{}, Invalid, err
 	}
-	if !c.now().Before(claims.Expires) {
+	if claims.Expires.Passed(c.clock) {
 		return claims, Expired, nil
 	}
 	return claims, Valid, nil
 }
 
-// normalise is claims in the one form they are signed in.
+// normalise is claims in the one form they are signed in, which [decode]
+// reads back: the expiry rebuilt from its whole seconds, as the token carries
+// its own.
+//
+//fleettime:decode
 func normalise(claims artifacts.TicketClaims) artifacts.TicketClaims {
 	if !claims.Expires.IsZero() {
-		claims.Expires = time.Unix(claims.Expires.Unix(), 0).UTC()
+		claims.Expires = fleettime.StoredDeadline(time.Unix(claims.Expires.Shown().Unix(), 0))
 	}
 	if len(claims.Capabilities) > 0 {
 		caps := slices.Clone(claims.Capabilities)

@@ -11,8 +11,8 @@ paths:
 cmd/crewlet/          # Its commands: run / validate / schema / migrate / budgets /
                       #   backup / restore / retention / worklet / objects / fleet /
                       #   feeds / doctor / seats / artifacts / chatlet / secrets / config /
-                      #   iam / llm / search / assistant / gitlet, the six vendor
-                      #   CLIs (gitlab, github, jira, slack, confluence, mattermost)
+                      #   iam / llm / search / assistant / gitlet, the five vendor
+                      #   CLIs (gitlab, github, jira, slack, confluence)
                       #   and mcp-relay (started by a seat's coding harness, not a
                       #   person)
 ```

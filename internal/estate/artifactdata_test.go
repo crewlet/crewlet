@@ -140,7 +140,7 @@ func TestEveryDatastoreOperationCrossesWhole(t *testing.T) {
 	f := newFleet(t)
 	l := &ledger{}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: "data-d", Local: l, Envelopes: fleetEnvelopes,
+		Held: signedasktest.Uncounted, Incarnation: bootOf("data-d"), Local: l, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)

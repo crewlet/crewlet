@@ -301,12 +301,12 @@ type transcriptLines struct {
 	// ([transcriptLines.settled]).
 	unended bool
 	// newStream is [redact.NewLiveStream] where nil; a suite injects a refusal.
-	newStream func(io.Writer) transcriptStream
+	newStream func(io.Writer) liveRedaction
 	// stream is made at the first entry past the hold, or the first of a
 	// watched transcript; out is what it writes to, and
 	// fedBytes and fedBreaks are the transcript's bytes and the breaks
 	// joining its entries, the last entry's own break not counted.
-	stream              transcriptStream
+	stream              liveRedaction
 	out                 transcriptOut
 	fedBytes, fedBreaks int
 	// pending is entries not written yet, written a chunk at a time
@@ -318,13 +318,6 @@ type transcriptLines struct {
 	skipped      int
 	skippedBytes int64
 	skippedBound int
-}
-
-// transcriptStream is a [redact.Stream] made by [redact.NewLiveStream].
-type transcriptStream interface {
-	io.Writer
-	Flush() (final int64, held int, err error)
-	Close() error
 }
 
 // add adds entry in its own words, trimmed. One with NO WORDS IS NONE: it
@@ -359,7 +352,7 @@ func (t *transcriptLines) push(entry string) {
 func (t *transcriptLines) startStream() {
 	newStream := t.newStream
 	if newStream == nil {
-		newStream = func(w io.Writer) transcriptStream { return redact.NewLiveStream(w) }
+		newStream = func(w io.Writer) liveRedaction { return redact.NewLiveStream(w) }
 	}
 	t.stream = newStream(&t.out)
 	for _, line := range t.lines {
@@ -521,6 +514,20 @@ func (t *transcriptLines) settle() {
 	}
 	v.show(final)
 	v.held = held
+}
+
+// lent is the redaction a live reading's read lends a set of stage buffers
+// to ([liveStream.redacting]): the watched transcript's stream, begun here
+// where it has none yet, so its first entry is redacted through the set too;
+// nil where nothing is watched or the stream is closed.
+func (t *transcriptLines) lent() liveRedaction {
+	if t.out.view == nil || t.out.closed {
+		return nil
+	}
+	if t.stream == nil {
+		t.startStream()
+	}
+	return t.stream
 }
 
 // unwatch has nothing more kept to be shown: a reading its collection took.

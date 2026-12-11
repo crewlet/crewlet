@@ -130,7 +130,7 @@ func TestAnUploadRecordsTheTypeAFileIsServedAs(t *testing.T) {
 // ledger change releasing it early.
 //
 // Mutation: let close delete an offered file or one the landed version names,
-// drop takeClaim's marks, or let releaseAbandoned delete an offered file, and
+// drop takeOver's marks, or let releaseAbandoned delete an offered file, and
 // the landed version names an object the store no longer holds.
 func TestARetryAnsweredWithWhatItsFirstAttemptLandedLeavesItStored(t *testing.T) {
 	t.Parallel()
@@ -432,7 +432,7 @@ func TestARefusalTakesBackOnlyItsOwnAssetOffer(t *testing.T) {
 // publish of the upload that does not name the second file deletes it and
 // releases its hold.
 //
-// Mutation: let takeClaim count the offer against every held file, pending
+// Mutation: let takeOver count the offer against every held file, pending
 // ones included, and the second file stays stored and held.
 func TestOnlyAStoredFileCountsAnUnansweredWritesOffer(t *testing.T) {
 	t.Parallel()
@@ -554,14 +554,15 @@ func (b *heldPut) Put(ctx context.Context, name string, r io.Reader, m objstore.
 }
 
 // A REFUSAL DELETES ONLY WHAT ITS OWN RUN STAGED: a keyed publish stores its
-// notes and stalls before its record calls them stored, so a retry past its
-// claim's lease finds them pending, never offered. The retry is refused (the
-// store full for its own copy) and deletes only the object it minted; the
-// stalled attempt then lands naming its notes, which are still stored.
+// notes and stalls before its record calls them stored, past its claim's
+// lease, so a retry takes the claim up and finds them pending, never offered.
+// The retry is refused (the store full for its own copy) and deletes only the
+// object it minted; the stalled attempt, its claim taken, answers its lapse,
+// and the notes it stored stay stored and held for the operation's next
+// retry, which lands.
 //
 // Mutation: let owns take any generated file for the run's, not only one in
-// run.staged, and the landed version names an object the store no longer
-// holds.
+// run.staged, and the stalled attempt's notes are deleted under its hold.
 func TestARefusalDeletesOnlyWhatItsOwnRunStaged(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{fillable: true})
@@ -572,10 +573,17 @@ func TestARefusalDeletesOnlyWhatItsOwnRunStaged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stalled := h.node(objects, h.fleet)
+	leases := newRenewals(h, h.clock.Now().Add(caseTTL), unanswered)
+	deps := h.deps
+	deps.Objects, deps.Leases, deps.FinalizeTTL = objects, leases, caseTTL
+	stalled, err := artifactupload.New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
 	k := h.person("ada", h.opKey("publish"))
 	req := artifactupload.PublishRequest{Artifact: id, Base: 1, Mode: manifest.ModePatch,
 		Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("stalled notes")}}}
+	before := h.stored()
 	first := make(chan error, 1)
 	go func() {
 		_, _, err := stalled.Publish(context.WithoutCancel(ctx), k, req)
@@ -586,23 +594,40 @@ func TestARefusalDeletesOnlyWhatItsOwnRunStaged(t *testing.T) {
 	case err := <-first:
 		t.Fatalf("premise: the first attempt answered %v before storing its notes", err)
 	}
-	h.clock.advance(artifactupload.ClaimLease)
+	var notes []objstore.Key
+	for key := range h.stored() {
+		if _, ok := before[key]; !ok {
+			notes = append(notes, key)
+		}
+	}
+	h.clock.advance(caseTTL)
+	<-leases.settled
 	h.fillable.full.Store(true)
 	_, _, retried := h.svc.Publish(ctx, k, req)
 	h.fillable.full.Store(false)
 	close(gate.released)
-	landed := <-first
+	lapsed := <-first
 	var full *artifactupload.StoreFull
 	if !errors.As(retried, &full) {
 		t.Fatalf("premise: the retry answered %v, want the store full", retried)
 	}
-	if landed != nil {
-		t.Fatalf("premise: the stalled attempt answered %v, want it landed", landed)
+	if !errors.Is(lapsed, artifactupload.ErrFinalizeLapsed) {
+		t.Fatalf("premise: the stalled attempt answered %v, want its claim lapsed", lapsed)
 	}
-	if gone := h.gone(); len(gone) > 0 {
-		t.Errorf("rows name %v, which the store no longer holds", gone)
+	stored := h.stored()
+	if len(notes) != 1 {
+		t.Fatalf("premise: the stalled attempt stored %v, want its notes alone", notes)
+	}
+	if _, ok := stored[notes[0]]; !ok {
+		t.Error("the retry's refusal deleted the notes the stalled attempt stored")
+	}
+	if got, _, err := h.svc.Publish(ctx, k, req); err != nil || got.Number != 2 {
+		t.Fatalf("the next retry answered version %d, %v; want it landed", got.Number, err)
 	}
 	if got := h.file(h.version(id, 2), "notes.txt"); got != "stalled notes" {
 		t.Errorf("the landed version's notes read %q", got)
+	}
+	if gone := h.gone(); len(gone) > 0 {
+		t.Errorf("rows name %v, which the store no longer holds", gone)
 	}
 }

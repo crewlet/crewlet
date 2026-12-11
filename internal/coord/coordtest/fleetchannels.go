@@ -338,8 +338,8 @@ var followCases = []fleetCase{{
 	// can see is a thread reply that reaches its seat by chance.
 	name: "a follow one caller records is visible to every other",
 	fn: func(h *fleetHarness) {
-		h.follow("mattermost", "agent-swe", "town-square", "root-1", "mention")
-		reason, ok := h.following("mattermost", "agent-swe", "town-square", "root-1")
+		h.follow("slack", "agent-swe", "C0GENERAL", "root-1", "mention")
+		reason, ok := h.following("slack", "agent-swe", "C0GENERAL", "root-1")
 		if !ok {
 			h.t.Fatal("the follow is not readable, so a reply on another node is dropped")
 		}
@@ -442,7 +442,7 @@ var followCases = []fleetCase{{
 	fn: func(h *fleetHarness) {
 		h.follow("slack", "agent-swe", "C1", "t-1", "mention")
 
-		if _, ok := h.following("mattermost", "agent-swe", "C1", "t-1"); ok {
+		if _, ok := h.following("chatlet", "agent-swe", "C1", "t-1"); ok {
 			h.t.Error("another backend's thread id read as the same thread")
 		}
 		if _, ok := h.following("slack", "agent-pm", "C1", "t-1"); ok {

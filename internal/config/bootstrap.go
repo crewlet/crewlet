@@ -1138,6 +1138,15 @@ func IncarnationNode(owner string) string {
 	return node
 }
 
+// SplitIncarnation is owner's node and boot, ok only where owner has the
+// shape [NewIncarnation] writes: a node, the separator, and a boot, neither
+// empty. A reader that addresses one boot refuses any other shape, where
+// [IncarnationNode] would read "node" or "node:" as a boot of node.
+func SplitIncarnation(owner string) (node, boot string, ok bool) {
+	node, boot, ok = strings.Cut(owner, incarnationSep)
+	return node, boot, ok && node != "" && boot != ""
+}
+
 // ---- store ----------------------------------------------------------- //
 
 // DefaultStorePath is where a company with nothing configured keeps its

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -382,7 +383,7 @@ func firstLine(command string) string {
 // https://engine.internal.
 func testReceiver(t *testing.T) *OtelReceiver {
 	t.Helper()
-	tokens, err := NewOtelTokens(OtelTokenOptions{Domain: OtelKeyDomain, Material: runtoken.OneKey("k1", "material")})
+	tokens, err := NewOtelTokens(OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: OtelKeyDomain, Material: runtoken.OneKey("k1", "material")})
 	if err != nil {
 		t.Fatalf("NewOtelTokens: %v", err)
 	}

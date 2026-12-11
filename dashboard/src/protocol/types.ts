@@ -1668,16 +1668,11 @@ export interface ConfigRole {
 
 /**
  * The identities a human seat's `contact` holds, as `org.HumanContact` names
- * them: a Slack member ID, a Mattermost USERNAME (the key says user id, the
- * value is the name a mention renders), an Atlassian account ID, a GitHub
- * login and a GitLab username. The engine refuses a human seat with none.
+ * them: a Slack member ID, an Atlassian account ID, a GitHub login and a
+ * GitLab username. The engine refuses a human seat with none.
  */
 export type HumanContactKey =
-  | "slack_user_id"
-  | "mattermost_user_id"
-  | "atlassian_account_id"
-  | "github_login"
-  | "gitlab_username";
+  "slack_user_id" | "atlassian_account_id" | "github_login" | "gitlab_username";
 
 /**
  * A seat's own integration blocks, as `config.RoleIntegrations` writes them:
@@ -1695,7 +1690,6 @@ export interface ConfigRoleIntegrations {
     [key: string]: unknown;
   };
   slack?: { bot_token?: string; signing_secret?: string; [key: string]: unknown };
-  mattermost?: { bot_token?: string; username?: string; channel?: string; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -2783,7 +2777,7 @@ export interface RetentionGateDomain {
   /** This log's own operation, derived from the gesture's. */
   op_id: string;
   /**
-   * The write's three-valued outcome (D134), ABSENT when `error` is set: a
+   * The write's three-valued outcome (the state log's), ABSENT when `error` is set: a
    * refusal is not one of the three. `applied` is durable AND in this node's
    * rows; `pending` is durable at the position and unapplied HERE; `unknown`
    * may or may not be on the log.
@@ -6876,9 +6870,9 @@ export interface Viewer {
    *  client reads as off (`assistantUnavailable`). */
   assistant?: AssistantViewerAssistant;
   /** On a company whose chat is a vendor's (`services.chat` is `vendor` on
-   *  the org projection), the vendor surfaces it declares (`mattermost`,
-   *  `slack`), in that order: told to a caller holding the Chatlet app, and
-   *  empty for anybody else and everywhere else. */
+   *  the org projection), the vendor surfaces it declares (`slack`): told to
+   *  a caller holding the Chatlet app, and empty for anybody else and
+   *  everywhere else. */
   chat_vendors: string[];
   /** Whether this deployment names an artifact origin, so a framed kind's page
    *  can be opened at all (Tier A's `api.artifacts.external_url`). */

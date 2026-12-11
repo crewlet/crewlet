@@ -274,7 +274,7 @@ func (c *collectionPieces) weight() int64 {
 // keep+1 of its start held raw while it is no longer, or, for a stream short
 // enough to be redacted whole, [collectHeldMultiple] times it.
 func stderrHeld(size int64, keep int) int64 {
-	return min(collectHeldMultiple*size, streamHeldBytes+3*int64(keep)+2)
+	return min(collectHeldMultiple*size, streamHeldBytes()+3*int64(keep)+2)
 }
 
 // openCollection opens every piece a collection of the run in box reads, in

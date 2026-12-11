@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // The in-process test doubles live in the package, not a _test.go file: the
@@ -859,6 +860,12 @@ type FakeRunner struct {
 	// launch.
 	Fresh bool
 
+	// Refuses is what [FakeRunner.RefusesResume] answers, and RefusedSaid what
+	// [FakeRunner.FellBackRefused] reads off any box: the harness this fake
+	// stands in for refuses a session at its script. Set them before the
+	// first launch.
+	Refuses, RefusedSaid bool
+
 	// Exports is what [FakeRunner.ExportsTelemetry] answers: the harness this
 	// fake stands in for exports its run's OTLP to the engine's receiver.
 	// Set it before the first launch.
@@ -1326,7 +1333,7 @@ func (r *FakeRunner) Collect(ctx context.Context, box Sandbox, handle RunHandle,
 // (another owner on the same build) continues where an earlier one stopped.
 // [FakeRunner.Rewrite] is the other case: a build whose parser or redaction
 // derives different text under the same origin.
-func (r *FakeRunner) Follow(handle RunHandle) LiveReading {
+func (r *FakeRunner) Follow(RunHandle, *redact.StageBuffers) LiveReading {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return &fakeReading{runner: r}
@@ -1585,6 +1592,11 @@ type FakeSession struct {
 	// ([TakenSession.ResumeRead]).
 	ResumeRead bool
 
+	// Fallback and FellBackTo are what the take says came of a whole archive
+	// its scrub refused ([TakenSession.Fallback]): "" for none.
+	Fallback   CarryFallback
+	FellBackTo SessionArchive
+
 	// Taking, where set, runs with the take's context as a take reads the
 	// box, after the capture placed the session from the run's log and before
 	// the archive is handed over: a case lands a call between the two there,
@@ -1729,6 +1741,7 @@ func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionT
 			}
 			return session.Plain
 		}),
+		Fallback: func() (CarryFallback, SessionArchive) { return session.Fallback, session.FellBackTo },
 		Keep: func(ctx context.Context) error {
 			if session.Keeping != nil {
 				session.Keeping(ctx)
@@ -2138,6 +2151,22 @@ func (r *FakeRunner) StartsFresh() bool {
 	defer r.mu.Unlock()
 	return r.Fresh
 }
+
+// RefusesResume implements [ResumeRefuser].
+func (r *FakeRunner) RefusesResume() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.Refuses
+}
+
+// FellBackRefused implements [ResumeRefuser].
+func (r *FakeRunner) FellBackRefused(context.Context, Sandbox) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.RefusedSaid, nil
+}
+
+var _ ResumeRefuser = (*FakeRunner)(nil)
 
 // ExportsTelemetry answers [FakeRunner.Exports].
 func (r *FakeRunner) ExportsTelemetry() bool {

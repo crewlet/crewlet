@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -117,7 +118,7 @@ func rigRunsOn(t *testing.T, e *Engine, pending sandbox.PendingStore, play fakeP
 	t.Helper()
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
-	bridge := bridgeFor(t, mcpbridge.Options{
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL,
 	})
 	// Every bridge route, as internal/api's mountBridge mounts them.

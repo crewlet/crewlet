@@ -218,6 +218,7 @@ type carrySpy struct {
 	told      []*executorkeep.NotContinued
 	handovers []SummaryHandover
 	trimmed   []string
+	fallbacks []string
 }
 
 func (s *carrySpy) SessionCarried(verdict *executorkeep.NotContinued, handover SummaryHandover) {
@@ -226,10 +227,22 @@ func (s *carrySpy) SessionCarried(verdict *executorkeep.NotContinued, handover S
 	s.told, s.handovers = append(s.told, verdict), append(s.handovers, handover)
 }
 
-func (s *carrySpy) SessionTrimmed(harness string) {
+func (s *carrySpy) SessionTrimmed(harness string, _ WholeOutcome) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.trimmed = append(s.trimmed, harness)
+}
+
+func (s *carrySpy) SessionFallback(harness string, fallback CarryFallback) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fallbacks = append(s.fallbacks, harness+" "+string(fallback))
+}
+
+func (s *carrySpy) fallen() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.fallbacks)
 }
 
 func (s *carrySpy) trims() []string {
@@ -279,6 +292,51 @@ func TestAFellBackRunIsRestoreFailedAndCountedOnce(t *testing.T) {
 	}
 	if told := spy.verdicts(); len(told) != 1 || told[0] == nil || told[0].Loss != executorkeep.LossRestoreFailed {
 		t.Errorf("the meter was told %v, want the one restore that failed, once", told)
+	}
+}
+
+// A RUN WHOSE BOX SAID ITS HARNESS WOULD NOT LOAD THE SESSION IS A REFUSED
+// RESUME, not a failed restore: on its launch's record with its script's
+// reason, to the meter, and in the verdict its turn ends with, read off the
+// row its collection writes. Nothing is retired: the run started its own.
+//
+// Mutation: read the box's word into either verdict, or onto the row, as a
+// failed restore, and a case goes red.
+func TestARunWhoseHarnessWouldNotLoadItsSessionIsAResumeRefused(t *testing.T) {
+	t.Parallel()
+	spy := &carrySpy{}
+	rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.Carries = spy })
+	rig.launch("t1")
+	rig.coordinator.countRun("swe", StatusRunning)
+	const why = "its history is 9437184 bytes as Hermes resumes it"
+	rig.runner.Finish(Result{Success: true, Text: "done", FellBack: why, FellBackRefused: true})
+	rig.resumer.failWith(errors.New("held for the case to read the row"))
+	payload, ev := rig.completion("t1")
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
+		t.Fatal("the held resume was acked")
+	}
+	recs := rig.collected()
+	if len(recs) != 1 || recs[0].SessionNotContinued == nil ||
+		recs[0].SessionNotContinued.Loss != executorkeep.LossResumeRefused ||
+		recs[0].SessionNotContinued.Instead != executorkeep.InsteadFresh ||
+		!strings.Contains(recs[0].SessionNotContinued.Detail, why) {
+		t.Fatalf("the launch's records are %+v, want one saying its resume was refused, the run fresh, and why", recs)
+	}
+	if told := spy.verdicts(); len(told) != 1 || told[0] == nil || told[0].Loss != executorkeep.LossResumeRefused {
+		t.Errorf("the meter was told %v, want the one refused resume", told)
+	}
+	run := rig.get("t1")
+	if !run.Launch.FellBackRefused || len(run.SpentSessions) != 0 {
+		t.Fatalf("the row says refused %v and retired %v, want the box's word kept and nothing retired",
+			run.Launch.FellBackRefused, run.SpentSessions)
+	}
+	run.Launch.Brief, run.Launch.SessionStart = BriefContinued, SessionStartFresh
+	if v := run.launchVerdict(); v == nil || v.Loss != executorkeep.LossResumeRefused {
+		t.Errorf("the turn's end says %+v, want a refused resume", v)
+	}
+	run.Launch.FellBackRefused = false
+	if v := run.launchVerdict(); v == nil || v.Loss != executorkeep.LossRestoreFailed {
+		t.Errorf("a box that fell back saying nothing more ends its turn on %+v, want a failed restore", v)
 	}
 }
 

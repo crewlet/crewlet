@@ -289,13 +289,15 @@ type liveRelay struct {
 	out []string
 }
 
-// newLiveRelay builds a relay with a fresh epoch, judging domains.
+// newLiveRelay builds a relay with a fresh epoch, judging domains, taking the
+// asks it serves in taken, wire's guard ([signedask.Channel.Guard]).
 func newLiveRelay(self string, q relayQueue, wire *relayWire,
 	roster func(context.Context) ([]string, error), domains []string,
 	outOfService func(context.Context, ...string) []string, listening func() bool,
-	deliver func(liveBatch), gap func([]string), answers *queue.AnswerBudget) *liveRelay {
+	deliver func(liveBatch), gap func([]string), answers *queue.AnswerBudget,
+	taken *signedask.Guard) *liveRelay {
 
-	return &liveRelay{self: self, queue: q, wire: wire, taken: signedask.NewGuard(),
+	return &liveRelay{self: self, queue: q, wire: wire, taken: taken,
 		roster: roster, domains: domains, outOfService: outOfService,
 		listening: listening, deliver: deliver, gap: gap, answers: answers, epoch: rand.Text(),
 		moved: make(chan struct{})}
@@ -831,7 +833,8 @@ func (e *Engine) armLiveRelay(ctx context.Context) error {
 		return nil
 	}
 	relay := newLiveRelay(e.id, e.backends.Queue, e.relayWire, e.dataRoster,
-		liveDomains(), e.local.outOfService, e.liveListening, e.deliverLive, e.liveGap, e.answerBudget)
+		liveDomains(), e.local.outOfService, e.liveListening, e.deliverLive, e.liveGap, e.answerBudget,
+		e.relayWire.Guard(idsHeld(e.metrics)))
 	stop, err := relay.serve(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: serve the live relay: %w", err)

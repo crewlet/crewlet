@@ -556,6 +556,18 @@ func selfStatus(failedAttempts int) configplane.ApplyStatus {
 func (r *Reconciler) Tick(ctx context.Context) error {
 	r.engine.following.Lock()
 	defer r.engine.following.Unlock()
+	// THE PENDING FOLLOW STEPS LAST, on every return, so neither an
+	// unreachable pointer nor a company never activated keeps them waiting,
+	// and their waits (a broker election each, under a stall) never hold the
+	// tick's own work ([Engine.retryFollowSteps]). None after an apply
+	// attempt: a pass that ran has just run every step, and one refused
+	// before its pass leaves them to the next tick.
+	attempted := false
+	defer func() {
+		if !attempted {
+			r.engine.retryFollowSteps(ctx)
+		}
+	}()
 	target, found, err := r.plane.Target(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: reconcile: %w", err)
@@ -608,6 +620,7 @@ func (r *Reconciler) Tick(ctx context.Context) error {
 	// then succeeds ([applyProgress]).
 	progress.attemptStarted = r.now()
 	r.publish(progress)
+	attempted = true
 	return r.apply(ctx, target)
 }
 
@@ -627,11 +640,14 @@ func (r *Reconciler) apply(ctx context.Context, target coord.Activation) error {
 	status, revision, applied, err := r.applyRevision(ctx, target)
 	progress := r.snapshot()
 	progress.attemptStarted = time.Time{}
-	if status == configplane.StatusOK {
+	switch {
+	case status == configplane.StatusOK:
 		progress.applied, progress.attempts, progress.behindSince = target.Epoch, 0, time.Time{}
 		r.served.Store(&revision)
-	} else {
+	case applyRetries(err):
 		progress.attempts++
+	default:
+		progress.attempts = configplane.MaxApplyAttempts
 	}
 	r.publish(progress)
 	if status == configplane.StatusOK {
@@ -642,6 +658,16 @@ func (r *Reconciler) apply(ctx context.Context, target coord.Activation) error {
 		r.onApply(target.Epoch, status)
 	}
 	return err
+}
+
+// applyRetries is whether a retry of the activation err refused may apply it:
+// not where the node's memory cannot hold the lines it sizes, which a retry
+// sizes from the same memory the same way ([ErrMaintenanceFloorShort],
+// [ErrBoxMemoryShort]). Such a refusal spends the epoch's attempts at once,
+// rebuilding nothing again; a restart with the change, or a new activation
+// that fits, is what applies.
+func applyRetries(err error) bool {
+	return !errors.Is(err, ErrMaintenanceFloorShort) && !errors.Is(err, ErrBoxMemoryShort)
 }
 
 // note keeps the fleet's row on the pointer's revision: the repair of a keep

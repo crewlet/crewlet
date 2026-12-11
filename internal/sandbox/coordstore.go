@@ -3174,12 +3174,15 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 		next, measure := run.Launch.HarnessEnd.after(read.End), run.Launch.measured(read.Request, launch)
 		count, provider, release := run.Launch.counted(read.Count, read.CountProvider, read.CountRelease)
 		estimate := run.Launch.nextRequested(read.Next)
+		refused := run.Launch.FellBackRefused || read.FellBackRefused
 		if next == run.Launch.HarnessEnd && measure.same(run.Launch.Context) &&
 			count.same(run.Launch.ResumedCount) && provider == run.Launch.CountProvider &&
-			release == run.Launch.CountRelease && estimate == run.Launch.NextRequest() {
+			release == run.Launch.CountRelease && estimate == run.Launch.NextRequest() &&
+			refused == run.Launch.FellBackRefused {
 			return false
 		}
 		run.Launch.HarnessEnd, run.Launch.Context, run.Launch.ResumedCount = next, measure, count
+		run.Launch.FellBackRefused = refused
 		run.Launch.CountProvider, run.Launch.CountRelease = provider, release
 		run.Launch.setNextRequest(estimate)
 		return true

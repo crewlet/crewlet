@@ -503,9 +503,13 @@ func (k replayKV) Watch(context.Context, string, ...jetstream.WatchOpt) (jetstre
 	return stubWatcher{ch: ch}, nil
 }
 
-// watchHeaders is [replayKV.Watch]: a recorded pass is handed whole.
-func (k replayKV) watchHeaders(ctx context.Context, keys string, _ time.Duration) (jetstream.KeyWatcher, error) {
-	return k.Watch(ctx, keys)
+// askTerm is the wrapped bucket's, so its sweep purges as the bucket's own would.
+func (k replayKV) askTerm() time.Duration { return k.KeyValue.(askTermer).askTerm() }
+
+// watchHeaders is [replayKV.Watch] of the one filter its sweep watches: a
+// recorded pass is handed whole.
+func (k replayKV) watchHeaders(ctx context.Context, keys []string, _ time.Duration) (jetstream.KeyWatcher, error) {
+	return k.Watch(ctx, keys[0])
 }
 
 // recordPass is the pass kv delivers now, markers included, for a replayKV to
@@ -743,7 +747,7 @@ func TestAListingThatCannotBeCertifiedIsUnavailable(t *testing.T) {
 		}
 		var visited int
 		err = listUnder(ctx, f.js, read, probeKV{KeyValue: f.budgets, lose: encodeKey("seat-a")},
-			jetstream.AllKeys, "the budgets", false,
+			[]string{jetstream.AllKeys}, "the budgets", false,
 			func(jetstream.KeyValueEntry) error { visited++; return nil })
 		if !errors.Is(err, coord.ErrUnavailable) || !errors.Is(err, nats.ErrNoResponders) {
 			t.Fatalf("err = %v, want ErrUnavailable wrapping the read's own "+

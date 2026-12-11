@@ -27,7 +27,7 @@ func steppedReading(t *testing.T) (*follower, *sandbox.FakeSandbox, Paths) {
 	if err := runner.Install(t.Context(), b); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	return runner.Follow(sandbox.RunHandle{}).(*follower), b, PathsFor(b)
+	return runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)).(*follower), b, PathsFor(b)
 }
 
 // catchUpStream is an error stream many read pieces long, a credential in it.
@@ -240,6 +240,7 @@ type refusingLiveRedaction struct {
 	w       io.Writer
 	final   int64
 	refused bool
+	parksAsAStream
 }
 
 const refuse = "refused here"

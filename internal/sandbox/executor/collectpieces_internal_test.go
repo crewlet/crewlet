@@ -62,7 +62,7 @@ func TestACollectionWeighsWhatItsOpensHold(t *testing.T) {
 				want += int64(size)
 			}
 		}
-		read := min(collectHeldMultiple*int64(errBytes), streamHeldBytes+3*int64(r.failureBound)+2)
+		read := min(collectHeldMultiple*int64(errBytes), streamHeldBytes()+3*int64(r.failureBound)+2)
 		// And the event stream's last line, which Claude Code's collection
 		// reads again to stand in for an empty result file: here the whole
 		// stream.
@@ -74,7 +74,7 @@ func TestACollectionWeighsWhatItsOpensHold(t *testing.T) {
 		}
 		c.close()
 	}
-	if got, want := stderrHeld(64<<20, 2<<20), int64(streamHeldBytes+6<<20+2); got != want {
+	if got, want := stderrHeld(64<<20, 2<<20), streamHeldBytes()+6<<20+2; got != want {
 		t.Errorf("a long error stream's read weighs %d, want one redaction stream and its ring, %d", got, want)
 	}
 	for _, tc := range []struct{ sizes, want int64 }{

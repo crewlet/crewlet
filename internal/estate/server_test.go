@@ -41,7 +41,7 @@ func askDirectly(t *testing.T, f *fleet, node string, floors []statelog.Position
 	ctx, cancel := context.WithTimeout(t.Context(), gitlet.ReplyMargin+askerSlack)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
-	req, sealed := signed(t, fleetEnvelopes, request{Op: opTasks.spec.name, Args: args,
+	req, sealed := signed(t, fleetEnvelopes, request{Op: opTasks.spec.name, To: bootOf(node), Args: args,
 		Floors: floors, Deadline: deadline, BudgetMS: signedask.WaitMS(gitlet.ReplyMargin + askerSlack),
 		From: "agent-9"})
 	replies, err := f.start(t).Ask(ctx, Subject(node), sealed, 1)

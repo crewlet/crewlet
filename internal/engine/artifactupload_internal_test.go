@@ -49,8 +49,8 @@ func TestANodeBuildsOnePipelineOverItsRouter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &Engine{objects: &objectStore{store: store},
-		backends: &Backends{Fleet: coordmemory.NewFleet()}, router: router}
+	e := &Engine{objects: &objectStore{store: store}, router: router, leaseTTL: 45 * time.Second,
+		incarnation: "node-1:1", backends: &Backends{Fleet: coordmemory.NewFleet(), Coord: coordmemory.New()}}
 	first, err := e.ArtifactUploads()
 	if err != nil {
 		t.Fatalf("the pipeline was not built: %v", err)

@@ -91,7 +91,8 @@ func (e *Engine) dataRoster(context.Context) ([]string, error) {
 // for each member to name the others, so a caller that must see the routing
 // whole (a test asserting where pushes meet) waits for this to name every one.
 func (e *Engine) RoutedDataNodes() ([]string, error) {
-	return e.estatePlacement().Holders()
+	holders, err := e.estatePlacement().Holders()
+	return holderIDs(holders), err
 }
 
 // newDataView builds the watched view of the fleet's presence leases, or nil
@@ -156,43 +157,60 @@ func dataNodes(ctx context.Context, leases liveLeases) ([]string, error) {
 	return dataNodesOf(held), nil
 }
 
-// dataNodesOf is the data nodes among a listing of presence leases.
-func dataNodesOf(held []coord.Lease) []string {
-	out := make([]string, 0, len(held))
+// dataNodesOf is the data nodes among a listing of presence leases, by id.
+func dataNodesOf(held []coord.Lease) []string { return holderIDs(dataHoldersOf(held)) }
+
+// dataHoldersOf is the data nodes among a listing of presence leases, each
+// with the owner its lease names: the boot a request to it is addressed to.
+func dataHoldersOf(held []coord.Lease) []estate.Holder {
+	out := make([]estate.Holder, 0, len(held))
 	for _, lease := range held {
 		if profile, ok := placement.FromLease(lease); ok && profile.HoldsData() {
-			out = append(out, profile.ID)
+			out = append(out, estate.Holder{Node: profile.ID, Owner: lease.Owner})
 		}
 	}
 	return out
 }
 
 // gitletNodesOf is the nodes with the gitlet role among a listing of presence
-// leases: the Gitlet nodes a repository's git work is asked of (ADR-0089). A
-// row this build cannot read is every role, so such a peer is asked too and
-// answers `no_backend` where it is none, which the walk then asks last for half
-// a minute.
-func gitletNodesOf(held []coord.Lease) []string {
-	out := make([]string, 0, len(held))
+// leases, by id ([gitletHoldersOf]).
+func gitletNodesOf(held []coord.Lease) []string { return holderIDs(gitletHoldersOf(held)) }
+
+// gitletHoldersOf is the nodes with the gitlet role among a listing of presence
+// leases, each with the owner its lease names: the Gitlet nodes a repository's
+// git work is asked of (ADR-0089). A row this build cannot read is every role,
+// so such a peer is asked too and answers `no_backend` where it is none, which
+// the walk then asks last for half a minute.
+func gitletHoldersOf(held []coord.Lease) []estate.Holder {
+	out := make([]estate.Holder, 0, len(held))
 	for _, lease := range held {
-		if node, ok := gitletNodeOf(lease); ok {
-			out = append(out, node)
+		if holder, ok := gitletHolderOf(lease); ok {
+			out = append(out, holder)
 		}
 	}
 	return out
 }
 
-// gitletNodeOf is the node a presence lease names where it has the gitlet role,
-// by [gitletNodesOf]'s rule: the ONE rule a git listing
+// gitletHolderOf is the node a presence lease names, with its owner, where it
+// has the gitlet role, by [gitletHoldersOf]'s rule: the ONE rule a git listing
 // ([presenceRoster.GitListing]) reads a peer's row by too, so the nodes a
 // repository's reads are asked of and its maintenance is weighed among are one
 // set.
-func gitletNodeOf(lease coord.Lease) (string, bool) {
+func gitletHolderOf(lease coord.Lease) (estate.Holder, bool) {
 	profile, ok := placement.FromLease(lease)
 	if !ok || !profile.Roles.Has(placement.RoleGitlet) {
-		return "", false
+		return estate.Holder{}, false
 	}
-	return profile.ID, true
+	return estate.Holder{Node: profile.ID, Owner: lease.Owner}, true
+}
+
+// holderIDs is the node ids of holders, in their order.
+func holderIDs(holders []estate.Holder) []string {
+	out := make([]string, 0, len(holders))
+	for _, h := range holders {
+		out = append(out, h.Node)
+	}
+	return out
 }
 
 // serveEstate makes this data node answer the fleet from its copy of the
@@ -210,8 +228,8 @@ func (e *Engine) serveEstate(ctx context.Context) error {
 		return nil
 	}
 	opts := estate.ServerOptions{
-		Self: e.id, Local: e.local, Seams: e.serverSeams(), Envelopes: e.envelopes,
-		Answers: e.answerBudget, Taken: store.NewTakenRequests(e.backends.Store),
+		Incarnation: e.incarnation, Local: e.local, Seams: e.serverSeams(), Envelopes: e.envelopes,
+		Answers: e.answerBudget, Taken: store.NewTakenRequests(e.backends.Store), Held: idsHeld(e.metrics),
 	}
 	if e.profile.Roles.Has(placement.RoleGitlet) {
 		opts.Git = e.localGit()

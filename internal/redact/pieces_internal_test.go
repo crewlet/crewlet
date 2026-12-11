@@ -24,7 +24,7 @@ func mainStages(s *Stream) []*ruleStage {
 // no place in the text as written past the claims they always kept, its keys'
 // stage hands no edit, and its end hands no piece, so Secrets and a plain
 // stream run the code they ran before piece streams were; a piece stream's
-// stages each keep theirs (D1009's first condition).
+// stages each keep theirs.
 //
 // Mutation: build a plain stream's stages as a piece stream's, and the case
 // goes red.

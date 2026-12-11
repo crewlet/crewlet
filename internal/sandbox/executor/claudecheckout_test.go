@@ -350,7 +350,7 @@ func TestAClaudeCodeRunSaysWhatItsHookLeftOutOnceItStops(t *testing.T) {
 }
 
 // A BARE RUN WHOSE BOX SWITCHES HOOKS OFF IS STILL HANDED ITS CHECKOUTS AT
-// LAUNCH (D685): on a real box whose home sets disableAllHooks, a run with no
+// LAUNCH: on a real box whose home sets disableAllHooks, a run with no
 // bridge, notes or skills starts, its checkout's CLAUDE.md imported, without
 // the checkouts' plugin, and its skip log says once, after the harness ran,
 // that a checkout cloned during the run is not handed its skills, naming the
@@ -396,7 +396,7 @@ func TestABareRunWhoseBoxSwitchesHooksOffIsHandedItsCheckoutsAtLaunch(t *testing
 }
 
 // A RUN WHOSE CHECKOUTS' HOOK WOULD BE ITS ONLY HOOK STARTS WITHOUT IT WHERE
-// THE BOX SWITCHES HOOKS OFF, AND ONE WITH ANOTHER HOOK IS REFUSED (D685):
+// THE BOX SWITCHES HOOKS OFF, AND ONE WITH ANOTHER HOOK IS REFUSED:
 // with the launch's findings written ([executor.Paths.ClaudeHooksOff],
 // [executor.Paths.ClaudeHooksOffBy]), a run on 2.1.310 with the helper and no
 // other hook of the engine's starts without the checkouts' plugin, its skip

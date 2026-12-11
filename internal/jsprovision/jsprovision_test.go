@@ -1435,6 +1435,37 @@ func TestAskStopsWhenTheCallersOwnDeadlineExpires(t *testing.T) {
 	}
 }
 
+// A WRITE WHOSE CALLER SET NO DEADLINE STOPS AT THE BUDGET: asked again while
+// unanswered, it would otherwise ask a broker that never answers for good
+// (#2482). Never answered here, it returns the silence once the budget ends.
+//
+// Mutation: ask without the budget's ceiling, and it never returns.
+func TestAWriteWithNoDeadlineStopsAtTheBudget(t *testing.T) {
+	t.Parallel()
+	tm := fast
+	tm.Budget = 10 * tm.AskTerm
+	var asks atomic.Int64
+	done := make(chan error, 1)
+	go func() {
+		done <- tm.Write(context.WithoutCancel(t.Context()), func(ctx context.Context) error {
+			asks.Add(1)
+			<-ctx.Done()
+			return nats.ErrTimeout
+		}, nil)
+	}()
+	select {
+	case err := <-done:
+		if !Unanswered(t.Context(), err) {
+			t.Fatalf("the write returned %v, want the silence it met", err)
+		}
+	case <-time.After(fast.Budget): //fixedwait:liveness
+		t.Fatalf("the write was still asking %v after its budget of %v", fast.Budget, tm.Budget)
+	}
+	if asks.Load() < 1 {
+		t.Fatal("the write never asked")
+	}
+}
+
 // AND A CREATE THE BROKER NEVER ANSWERED IS RE-ISSUED THROUGH [Place].
 //
 // This is the path the end-to-end failure actually died on: the create sat on

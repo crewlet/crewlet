@@ -8,6 +8,7 @@ import (
 	"time"
 	"weak"
 
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -29,7 +30,7 @@ func TestAReadingLateAtEveryLookGoesOnALineARead(t *testing.T) {
 		return at
 	}
 	size := int64(len(strings.Join(entries, "\n")) + 1)
-	f := runner.Follow(sandbox.RunHandle{}).(*follower)
+	f := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)).(*follower)
 	for reads := 1; f.events.pos < size; reads++ {
 		if reads > len(entries)+1 {
 			t.Fatalf("after %d late reads the reading stands at byte %d of %d", reads, f.events.pos, size)
@@ -56,7 +57,7 @@ func TestAReadingHoldsNoMoreThanItsRedactionHasNotSettled(t *testing.T) {
 	t.Parallel()
 	entries := runEntries(20000)
 	runner, b, p := claudeRun(t, entries[:1])
-	f := runner.Follow(sandbox.RunHandle{}).(*follower)
+	f := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)).(*follower)
 	if err := f.Advance(t.Context(), b); err != nil {
 		t.Fatalf("Advance: %v", err)
 	}
@@ -88,9 +89,9 @@ func TestAReadingHoldsNoMoreThanItsRedactionHasNotSettled(t *testing.T) {
 func TestAReadingHoldsNoMoreThanTwiceItsViewOfWhatIsNotFinal(t *testing.T) {
 	t.Parallel()
 	entries := runEntries(20000)
-	read := func(stream func(*transcriptLines) transcriptStream) *transcriptLines {
+	read := func(stream func(*transcriptLines) liveRedaction) *transcriptLines {
 		runner, b, p := claudeRun(t, entries[:1])
-		f := runner.Follow(sandbox.RunHandle{}).(*follower)
+		f := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)).(*follower)
 		if err := f.Advance(t.Context(), b); err != nil {
 			t.Fatalf("Advance: %v", err)
 		}
@@ -104,7 +105,7 @@ func TestAReadingHoldsNoMoreThanTwiceItsViewOfWhatIsNotFinal(t *testing.T) {
 		}
 		return tr
 	}
-	tr := read(func(tr *transcriptLines) transcriptStream { return &stuckStream{w: &tr.out} })
+	tr := read(func(tr *transcriptLines) liveRedaction { return &stuckStream{w: &tr.out} })
 	if tr.out.written < 4*sandbox.LiveHoldBytes {
 		t.Fatalf("the redaction wrote %d bytes, too few to pass the view's bound twice over", tr.out.written)
 	}
@@ -112,7 +113,7 @@ func TestAReadingHoldsNoMoreThanTwiceItsViewOfWhatIsNotFinal(t *testing.T) {
 		t.Errorf("the reading holds %d bytes (%d in use) of the %d its redaction wrote and made none final; "+
 			"want at most %d", cap(w), len(w), tr.out.written, 2*sandbox.LiveHoldBytes)
 	}
-	settled := read(func(tr *transcriptLines) transcriptStream {
+	settled := read(func(tr *transcriptLines) liveRedaction {
 		return &settledStream{w: &tr.out, written: tr.out.written}
 	})
 	text, lines, bytes := tr.out.halves.Bounded()
@@ -137,7 +138,7 @@ func TestAReadingLetsGoOfItsErrorStreamOnceItsTranscriptSpeaks(t *testing.T) {
 		runner, b, p := claudeRun(t, nil)
 		b.Put(p.Stream(), "")
 		b.Put(p.Err(), "starting the run\n")
-		f := runner.Follow(sandbox.RunHandle{}).(*follower)
+		f := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)).(*follower)
 		first, err := f.Read(t.Context(), b)
 		if err != nil {
 			t.Fatalf("%s: the first read: %v", heard, err)
@@ -169,6 +170,7 @@ func TestAReadingLetsGoOfItsErrorStreamOnceItsTranscriptSpeaks(t *testing.T) {
 type settledStream struct {
 	w       io.Writer
 	written int64
+	parksAsAStream
 }
 
 func (s *settledStream) Write(p []byte) (int, error) {
@@ -198,7 +200,7 @@ func TestAReadingKeptBetweenReadsHoldsNoReadOfTheBox(t *testing.T) {
 		reads = append(reads, weak.Make(read))
 		return read
 	}
-	f := runner.Follow(sandbox.RunHandle{}).(*follower)
+	f := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)).(*follower)
 	if err := f.Advance(t.Context(), b); err != nil {
 		t.Fatalf("Advance: %v", err)
 	}

@@ -58,7 +58,7 @@ func TestACollectionDecodesALongTextOnce(t *testing.T) {
 	// what is counted is the line's decode, not its redaction's stream.
 	unredacted := func() *claudeEvents {
 		d := &claudeEvents{}
-		d.transcript.newStream = func(io.Writer) transcriptStream { return &discardStream{} }
+		d.transcript.newStream = func(io.Writer) liveRedaction { return &discardStream{} }
 		return d
 	}
 	for _, c := range []struct {

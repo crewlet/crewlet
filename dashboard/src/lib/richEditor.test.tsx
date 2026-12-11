@@ -207,7 +207,7 @@ describe("the rich editor's round trip", () => {
     const after = seen(canonicalMarkdown(text));
     expect(after.elements).toEqual(before.elements);
     expect(after.text).toBe(before.text);
-    expect(after.text).toContain("- name: mattermost");
+    expect(after.text).toContain("- name: slack");
     expect(after.text).toContain("It is pinned to a release (see the catalogue)");
   });
 

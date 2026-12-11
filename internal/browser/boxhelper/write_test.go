@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
+	"github.com/crewlet/crewlet/internal/browser/boxhelper/control"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/live"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/seat"
@@ -152,24 +153,31 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 	frames, _ := config["frames"].(map[string]any)
 	state, _ := config["state"].(map[string]any)
 	relay, _ := config["relay"].(map[string]any)
+	mcp, _ := config["mcp"].(map[string]any)
 	// A person's control's bounds are read where they are declared: the lease
 	// class's TTL and its count of ends from coord, never a copy, so a box
 	// keeps a hold no longer than the seat's holder states one, and as many
-	// ends untold as the hub keeps for it; and the dialogs a state lists from
-	// the bounds the hub reads them to.
+	// ends untold as the hub keeps for it; the dialogs a state lists, and a
+	// person's input, from the bounds the hub reads them to; a person's event
+	// bounded as the model's action is; and the guard's depth, control's own.
 	for block, want := range map[string]map[string]any{
 		"control": {"arm_limit_ms": int(browser.ArmLimit / time.Millisecond),
 			"ttl_max_ms": int(coord.BrowserControlTTL / time.Millisecond), "words_bytes": browser.MaxHoldWordsBytes,
 			"untold": coord.MaxBrowserControlEnds, "report_bytes": browser.MaxOutcomeBytes - len(`,"hubs":`) - 16,
 			"report_origins": browser.MaxReportOrigins, "origin_bytes": browser.MaxOriginBytes,
 			"report_tabs": browser.MaxReportTabs, "dialogs": browser.MaxDialogs,
-			"dialog_chars": browser.MaxDialogMessageChars, "default_chars": browser.MaxTitleChars},
+			"dialog_chars": browser.MaxDialogMessageChars, "default_chars": browser.MaxTitleChars,
+			"gap_ms": int(browser.InputBudget / time.Millisecond), "records": browser.MaxOutcomeRecords,
+			"event_ms": count(mcp, "action_ms"), "batch_events": browser.MaxBatchEvents,
+			"clicks": browser.MaxClicks, "wheel_delta": browser.MaxWheelDelta, "options": browser.MaxSelectOptions,
+			"label_chars": browser.MaxTitleChars, "value_bytes": browser.MaxOptionValueBytes,
+			"text_chars": browser.MaxTextChars, "guard_frames": control.GuardFrames, "guard_roots": control.GuardRoots},
 		"frames": {"quality": browser.FrameQuality, "max_width": browser.MaxFrameWidth,
 			"max_height": browser.MaxFrameHeight, "max_bytes": browser.MaxFrameBytes,
 			"meta_bytes": browser.MaxFrameMetaBytes, "jpeg_header_bytes": browser.JPEGHeaderBytes,
 			"device_max": browser.MaxDeviceSize, "scale_min": browser.MinPageScale, "scale_max": browser.MaxPageScale,
 			"watch_fps": browser.WatchFPS, "oversize_quality": live.OversizeQuality,
-			"oversize_scale": live.OversizeScale},
+			"oversize_scale": live.OversizeScale, "kept": live.FramesKept},
 		"state": {"max_bytes": browser.MaxStateBytes, "max_tabs": browser.MaxTabs,
 			"title_chars": browser.MaxTitleChars, "url_bytes": browser.MaxURLBytes, "title_ms": live.TitleMS},
 		"relay": {"wiring_v": browser.RelayWiringVersion, "header_bytes": live.MaxHeaderBytes,
@@ -283,8 +291,9 @@ func TestASandboxNobodyResolvedIsRefusedNeverReadAsEither(t *testing.T) {
 // or holds a key missing, of another type, or past its range, a closing
 // sentence past a sentence's bound among them, naming the key, so a box never
 // runs its live view, a person's hold or the dialogs it lists on a bound it
-// guessed, nor tells the model words of its own; the engine's own is read. On
-// each Node, whose JSON and numbers the helper reads them with.
+// guessed, the guard's depth among them, nor tells the model words of its
+// own; the engine's own is read. On each Node, whose JSON and numbers the
+// helper reads them with.
 //
 // Mutations, each red: read frames without holding it to its shape; read
 // control so; read words so.
@@ -299,7 +308,7 @@ func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
 		{"frames", "meta_bytes", -1}, {"frames", "jpeg_header_bytes", 3}, {"frames", "device_max", 0},
 		{"frames", "scale_min", 0}, {"frames", "scale_max", 0.05}, {"frames", "watch_fps", 0},
 		{"frames", "watch_fps", 61}, {"frames", "oversize_quality", nil}, {"frames", "oversize_scale", 1.5},
-		{"frames", "oversize_scale", 0},
+		{"frames", "oversize_scale", 0}, {"frames", "kept", 0}, {"frames", "kept", 1001}, {"frames", "kept", nil},
 		{"state", "max_bytes", 0}, {"state", "max_tabs", 1001}, {"state", "title_chars", -1},
 		{"state", "url_bytes", nil}, {"state", "title_ms", 0}, {"relay", "header_bytes", 1},
 		{"relay", "wiring_v", 0}, {"relay", "retry_base_ms", nil}, {"relay", "retry_ceiling_ms", 50},
@@ -314,7 +323,13 @@ func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
 		{"control", "origin_bytes", 0}, {"control", "report_tabs", "16"},
 		{"control", "dialogs", 0}, {"control", "dialogs", 1001}, {"control", "dialogs", nil},
 		{"control", "dialog_chars", -1}, {"control", "dialog_chars", "1000"}, {"control", "default_chars", nil},
-		{"control", "default_chars", 1.5},
+		{"control", "default_chars", 1.5}, {"control", "gap_ms", 0}, {"control", "gap_ms", nil},
+		{"control", "records", 0}, {"control", "records", 1001}, {"control", "event_ms", "5000"},
+		{"control", "batch_events", 0}, {"control", "batch_events", 1001}, {"control", "clicks", 11},
+		{"control", "clicks", 0}, {"control", "wheel_delta", 100_001}, {"control", "options", nil},
+		{"control", "options", 1001}, {"control", "label_chars", 0}, {"control", "value_bytes", -1},
+		{"control", "text_chars", 0}, {"control", "text_chars", "2000"}, {"control", "guard_frames", 0},
+		{"control", "guard_frames", 1001}, {"control", "guard_roots", nil}, {"control", "guard_roots", 1001},
 		{"words", "", nil}, {"words", "closing", nil}, {"words", "closing", ""}, {"words", "closing", 4},
 		{"words", "closing", strings.Repeat("x", browser.MaxHoldWordsBytes+1)}, {"words", "tabs", nil},
 		{"words", "opened", ""}, {"words", "closed", 4}, {"words", "more", "And more tabs."},

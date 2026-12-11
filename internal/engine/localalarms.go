@@ -74,6 +74,9 @@ func (m nodeMeasures) read(out *statelog.Reading, now time.Time, window []metric
 // and the episodes it hands each transition to, and the loop evaluating it.
 type localAlarms struct {
 	measures nodeMeasures
+	// clock is the engine's measure of this node's clock, which the clock
+	// beat started beside the loop writes ([Engine.runClock]).
+	clock    *fleetClock
 	tracker  *statelog.Tracker
 	wakes    *alarmOutbox
 	episodes *alarmEpisodes
@@ -108,7 +111,7 @@ func (e *Engine) ownMeasures() nodeMeasures {
 func (e *Engine) newLocalAlarms(measures nodeMeasures,
 	writes func() (estate.AdvisorWriter, bool)) *localAlarms {
 	now := func() time.Time { return e.now().UTC() }
-	l := &localAlarms{measures: measures, now: now, tracker: statelog.NewTracker(e.metrics, now)}
+	l := &localAlarms{measures: measures, clock: e.fleetTime, now: now, tracker: statelog.NewTracker(e.metrics, now)}
 	// AS THE RETENTION HEARTBEAT HANDS THEM ON ([Engine.startRetention]): the
 	// wakes told of a raise where a broker takes it, the episodes otherwise.
 	// No Remember: this node's store is scratch, deleted at every boot.
@@ -144,6 +147,9 @@ func (l *localAlarms) start(ctx context.Context, e *Engine) {
 		l.done.Go(func() { l.wakes.run(loop) })
 	}
 	l.done.Go(func() { l.episodes.run(loop) })
+	if e.backends != nil && e.backends.Fleet != nil {
+		l.done.Go(func() { e.runClock(loop, e.backends.Fleet) })
+	}
 }
 
 // stopLocalAlarms ends the loop, its wakes and its episodes, waiting for a
@@ -184,5 +190,6 @@ func (l *localAlarms) beat(ctx context.Context) {
 	// against the wider bound while it stands ([statelog.Reading.Up]).
 	reading.Up, _ = l.tracker.Standing()
 	l.measures.read(&reading, l.now(), l.measures.window())
+	l.clock.skewReading(&reading)
 	l.tracker.Observe(ctx, statelog.EvaluateLocal(reading))
 }

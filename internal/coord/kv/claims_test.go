@@ -61,10 +61,10 @@ func TestAClaimIsCappedByTheClaimsBucketAgeInForce(t *testing.T) {
 			if got := status.TTL(); got != tc.existing {
 				t.Fatalf("claims bucket age after OpenFleet = %v, want it adopted at %v", got, tc.existing)
 			}
-			if won, err := store.Claim(ctx, "mattermost|alice|p1", tc.existing, time.Now()); err != nil || !won {
+			if won, err := store.Claim(ctx, "slack|alice|p1", tc.existing, time.Now()); err != nil || !won {
 				t.Fatalf("a claim at the age in force = (%v, %v), want a win", won, err)
 			}
-			_, err = store.Claim(ctx, "mattermost|alice|p2", tc.existing+time.Second, time.Now())
+			_, err = store.Claim(ctx, "slack|alice|p2", tc.existing+time.Second, time.Now())
 			if !errors.Is(err, coord.ErrTTLTooLong) {
 				t.Fatalf("a claim past the age in force = %v, want coord.ErrTTLTooLong", err)
 			}

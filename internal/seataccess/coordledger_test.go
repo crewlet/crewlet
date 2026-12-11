@@ -3,6 +3,7 @@ package seataccess_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -52,10 +53,16 @@ func TestASeatsRecordReadsPastAnotherSeatsUnreadableOne(t *testing.T) {
 	}
 }
 
-// listingsCounted is the seat access ledger counting its listings.
+// listingsCounted is the seat access ledger counting its listings: of one
+// integration (listed), and of the whole ledger (listedWhole).
 type listingsCounted struct {
 	coord.SeatAccess
-	listed atomic.Int32
+	listed, listedWhole atomic.Int32
+}
+
+func (l *listingsCounted) AllSeatAccessRecords(ctx context.Context) (map[string]map[string][]byte, error) {
+	l.listedWhole.Add(1)
+	return l.SeatAccess.AllSeatAccessRecords(ctx)
 }
 
 func (l *listingsCounted) SeatAccessRecords(ctx context.Context, kind string) (map[string][]byte, error) {
@@ -92,5 +99,53 @@ func TestASeatsRecordIsReadAlone(t *testing.T) {
 	}
 	if n := store.listed.Load(); n != 0 {
 		t.Errorf("reading one seat's record listed its integration's ledger %d times", n)
+	}
+}
+
+// THE WHOLE LEDGER IS ONE LISTING, however many integrations hold records:
+// the atlas reads it on every turn, and a listing per integration was a pass
+// over the bucket each, one after another (crewlet/crewlet#2037). An
+// integration holding a record this build cannot decode is raised and left
+// out, and every other one is still answered, as its own listing would be.
+//
+// Mutation: read AllRecords through Records for each integration, and the
+// listings are counted.
+func TestTheWholeLedgerIsReadInOneListing(t *testing.T) {
+	t.Parallel()
+	fleet := memory.NewFleet()
+	store := &listingsCounted{SeatAccess: fleet}
+	ledger, err := seataccess.NewCoordLedger(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := integration.Kinds[:4]
+	for _, kind := range kinds {
+		value, err := json.Marshal(seataccess.Record{Kind: kind, Handle: "sre"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fleet.PutSeatAccessRecord(t.Context(), string(kind), "sre", value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unreadable := kinds[0]
+	if err := fleet.PutSeatAccessRecord(t.Context(), string(unreadable), "cto", []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	all, err := ledger.AllRecords(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "cto's "+string(unreadable)) {
+		t.Errorf("reading past cto's unreadable %s record answered %v, want an error naming it", unreadable, err)
+	}
+	for _, kind := range kinds[1:] {
+		if rec, held := all[kind]["sre"]; !held || rec.Kind != kind || rec.Handle != "sre" {
+			t.Errorf("%s's record reads %+v (held %v), want sre's", kind, rec, held)
+		}
+	}
+	if _, held := all[unreadable]; held {
+		t.Errorf("%s, holding an unreadable record, was answered as read", unreadable)
+	}
+	if whole, one := store.listedWhole.Load(), store.listed.Load(); whole != 1 || one != 0 {
+		t.Errorf("reading the whole ledger of %d integrations listed it whole %d times and one "+
+			"integration at a time %d times, want once and never", len(kinds), whole, one)
 	}
 }

@@ -62,8 +62,6 @@ func (c *Company) SeatAccessConnected(kind string) bool {
 		return in.GitLab != nil
 	case "atlassian":
 		return in.Jira != nil || in.Confluence != nil
-	case "mattermost":
-		return in.Mattermost != nil
 	case "github":
 		return in.GitHub != nil
 	case "slack":

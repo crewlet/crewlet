@@ -167,7 +167,6 @@ func (b *kubeBox) inHome(p string) (string, error) {
 const (
 	kubeAbsent     = "crewlet-absent"
 	kubeNotRegular = "crewlet-notregular"
-	kubeTooLarge   = "crewlet-toolarge"
 	kubeFile       = "crewlet-file"
 )
 
@@ -197,7 +196,32 @@ const kubeRegular = `if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; }; then `
 func staging(abs, stage string) string {
 	q := shellword.Quote
 	return "p=" + q(abs) + "; t=" + q(stage) + "\nmkdir -p -- " + q(path.Dir(abs)) + " || exit 1\n" + kubeRegular +
-		"umask 077\ntrap 'rm -f -- \"$t\"' EXIT\ncat > \"$t\" || exit 1\ns=$(wc -c < \"$t\") || exit 1; s=$((s + 0))\n"
+		"umask 077\ntrap 'rm -f -- \"$t\"' EXIT\ncat > \"$t\" || exit 1\n" + kubeStagedSize + "\n"
+}
+
+// kubeStagedSize sets s to the size of the staged $t, its digits alone (a
+// wc may pad them). A write compares it with what it sent AS TEXT
+// ([kubeSizeIs]), never as a number: a box's sh may be mksh, whose integers
+// wrap at 2³¹, so a staged file of 4 GiB and ten bytes would read as ten.
+const kubeStagedSize = `s=$(wc -c < "$t") || exit 1; s=${s##*[!0-9]}`
+
+// kubeSizeIs is the shell test that the staged size s is n bytes.
+func kubeSizeIs(n int64) string { return `[ "$s" = ` + strconv.FormatInt(n, 10) + ` ]` }
+
+// kubeWriting is WriteFile's script: content of n bytes staged beside abs as
+// stage, held to its length and renamed over a regular file or nothing.
+func kubeWriting(abs, stage string, n int64) string {
+	return staging(abs, stage) + `if ! ` + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" +
+		kubeRegular + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
+}
+
+// kubeLanding is WriteStream's second script: the staged file, n bytes as
+// the engine sent it, renamed over a regular file or nothing.
+func kubeLanding(abs, stage string, n int64) string {
+	q := shellword.Quote
+	return "p=" + q(abs) + "; t=" + q(stage) + "\ntrap 'rm -f -- \"$t\"' EXIT\n" + kubeStagedSize + "; if ! " +
+		kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" + kubeRegular +
+		`mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
 }
 
 // kubeStage is a fresh name to stage a write of abs under, beside it.
@@ -220,9 +244,7 @@ func (b *kubeBox) WriteFile(ctx context.Context, p string, content []byte) error
 	if err != nil {
 		return err
 	}
-	script := staging(abs, stage) + `if [ "$s" -ne ` + strconv.Itoa(len(content)) + ` ]; then echo "short $s" >&2; ` +
-		"exit 1; fi\n" + kubeRegular + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
-	return b.write(ctx, p, script, bytes.NewReader(content))
+	return b.write(ctx, p, kubeWriting(abs, stage, int64(len(content))), bytes.NewReader(content))
 }
 
 // write runs a write's script with payload on stdin, answering its refusal
@@ -283,11 +305,7 @@ func (b *kubeBox) WriteStream(ctx context.Context, p string, content io.Reader) 
 		unstage()
 		return fmt.Errorf("sandbox: kubernetes box %s staged %s before its content ended", b.id, p)
 	}
-	script := "p=" + q(abs) + "; t=" + q(stage) + "\ntrap 'rm -f -- \"$t\"' EXIT\n" +
-		`s=$(wc -c < "$t") || exit 1; if [ "$((s + 0))" -ne ` + strconv.FormatInt(n, 10) +
-		` ]; then echo "short $s" >&2; exit 1; fi` + "\n" + kubeRegular + `mv -f -- "$t" "$p" || exit 1` +
-		"\necho " + kubeWritten + "\n"
-	return b.write(context.WithoutCancel(ctx), p, script, nil)
+	return b.write(context.WithoutCancel(ctx), p, kubeLanding(abs, stage, n), nil)
 }
 
 // kubeCounted counts what a write's content yields, and whether it ended.

@@ -60,9 +60,9 @@ func (c *Company) validateSeatBlocks() error {
 			}
 			here := at(base, b.lane)
 			if role.Kind == org.KindHuman {
-				// GitHub's, Slack's and Mattermost's are refused for a human
-				// seat already, each with its own remedy: the GitHub App by
-				// [Company.validateHumanSeatCode], the chat apps by the org
+				// GitHub's and Slack's are refused for a human seat already,
+				// each with its own remedy: the GitHub App by
+				// [Company.validateHumanSeatCode], the chat app by the org
 				// model's agent-only rule.
 				if slices.Contains([]string{"datadog", "gitlab", "jira", "confluence", "cloudflare", "expo", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, b.lane) ||
 					isGrowthSeat(b.lane) {
@@ -96,7 +96,6 @@ func (c *Company) validateSeatBlocks() error {
 		c.checkJira(&p, at(base, "jira"), in.Jira, projects)
 		c.checkConfluence(&p, at(base, "confluence"), in.Confluence, spaces)
 		c.checkGitHubAccess(&p, at(base, "github"), in.GitHub)
-		c.checkMattermost(&p, at(base, "mattermost"), in.Mattermost)
 		c.checkCloudflare(&p, at(base, "cloudflare"), in.Cloudflare)
 		c.checkScaleway(&p, at(base, "scaleway"), in.Scaleway)
 		c.checkExpo(&p, at(base, "expo"), in.Expo)
@@ -115,10 +114,9 @@ func (c *Company) validateSeatBlocks() error {
 }
 
 // connected reports whether the company holds the connection a lane cannot
-// work without, where there is one: Mattermost's server and team, which the
-// agent's bot posts through, and Jira's and Confluence's sites, which the
+// work without, where there is one: Jira's and Confluence's sites, which the
 // engine's own tools read (a Data Center site included, whose seats'
-// credentials are external, D4b).
+// credentials are external, D4b), and the company's SSH block.
 //
 // THE OTHER LANES NEED NONE OF THEIR OWN. Where the engine provisions Slack,
 // GitHub, GitLab or Datadog the company block is there by definition
@@ -128,8 +126,6 @@ func (c *Company) validateSeatBlocks() error {
 func (c *Company) connected(lane string) bool {
 	in := c.Integrations
 	switch lane {
-	case "mattermost":
-		return in.Mattermost != nil && in.Mattermost.Enabled
 	case "jira":
 		return in.Jira != nil
 	case "confluence":
@@ -309,48 +305,6 @@ func (c *Company) checkGitHubAccess(p *problems, path Path, b *RoleGitHub) {
 		"integrations.github.provisioning.repos")
 }
 
-func (c *Company) checkMattermost(p *problems, path Path, b *RoleMattermost) {
-	if b == nil {
-		return
-	}
-	if len(b.Roles) > 0 {
-		held := normalRoleSet(b.Roles)
-		offered := slices.ContainsFunc(MattermostRoleSets(), func(set []string) bool {
-			return slices.Equal(normalRoleSet(set), held)
-		})
-		if !offered {
-			sets := make([]words.Said, 0, len(MattermostRoleSets()))
-			for _, set := range MattermostRoleSets() {
-				sets = append(sets, roleSetAsWritten(set))
-			}
-			p.add(at(path, "roles"), ErrUnknownValue,
-				"%s is not a set of Mattermost roles this engine offers a bot; give %s",
-				roleSetAsWritten(b.Roles), words.Or(sets))
-		}
-	}
-	if SeatAccessOn(b.Enabled) && len(b.Roles) == 0 && c.levelRequired("mattermost") {
-		p.add(at(path, "roles"), ErrMissing,
-			"required while this agent is on: the Mattermost roles its bot holds")
-	}
-	var reach []string
-	if mm := c.Integrations.Mattermost; mm != nil && mm.Provisioning != nil {
-		reach = mm.Provisioning.Channels
-	}
-	withinReach(p, at(path, "channels"), b.Channels, reach, strings.TrimSpace, "channel",
-		"integrations.mattermost.provisioning.channels")
-}
-
-func normalRoleSet(roles []string) []string {
-	out := make([]string, 0, len(roles))
-	for _, r := range roles {
-		if r = strings.TrimSpace(r); r != "" {
-			out = append(out, r)
-		}
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
 // EngineWrittenChanges is every engine-written field next changes from prior,
 // as a document path: a GitHub App's `app_id`, `app_slug` and
 // `installation_id`, which only the engine writes after GitHub has answered,
@@ -404,11 +358,4 @@ func sameSet(a, b []string) bool {
 	slices.Sort(a)
 	slices.Sort(b)
 	return slices.Equal(slices.Compact(a), slices.Compact(b))
-}
-
-// roleSetAsWritten is a set of Mattermost roles as the company file writes
-// it, `[system_user, system_post_all]`, which is how a refusal names both the
-// set it was given and the sets it offers.
-func roleSetAsWritten(roles []string) words.Said {
-	return words.Said("[" + strings.Join(roles, ", ") + "]")
 }

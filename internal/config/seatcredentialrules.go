@@ -45,8 +45,6 @@ func seatFields(kind string) []seatField {
 		return []seatField{{"TOKEN", true}}
 	case "atlassian":
 		return []seatField{{"TOKEN", true}, {"EMAIL", true}}
-	case "mattermost":
-		return []seatField{{"BOT_TOKEN", true}}
 	case "slack":
 		return []seatField{{"BOT_TOKEN", true}, {"SIGNING_SECRET", false},
 			{"CLIENT_SECRET", false}, {"CLIENT_ID", false}}
@@ -156,9 +154,6 @@ func (r *Role) credentialPositions() []credentialPosition {
 	if s := in.Slack; s != nil {
 		add("slack", "BOT_TOKEN", "integrations.slack.bot_token", s.BotToken)
 		add("slack", "SIGNING_SECRET", "integrations.slack.signing_secret", s.SigningSecret)
-	}
-	if m := in.Mattermost; m != nil {
-		add("mattermost", "BOT_TOKEN", "integrations.mattermost.bot_token", m.BotToken)
 	}
 	if g := in.GitHub; g != nil {
 		add("github", "APP_KEY", "integrations.github.private_key", g.PrivateKey)

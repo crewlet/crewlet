@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -48,7 +49,7 @@ func newSkillsFixture(t *testing.T, skills map[string]string,
 		[]string{"read_page", toolname.LoadToolSkill}).ForTurn(seatTurn())
 	f.server = httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(f.server.Close)
-	f.bridge = bridgeFor(t, mcpbridge.Options{
+	f.bridge = bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: f.server.URL,
 	})
 	mux := http.NewServeMux()

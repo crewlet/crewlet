@@ -277,7 +277,7 @@ func TestTheSurfaceHandedToTheTurnSaysWhichToolsSitBehindDiscovery(t *testing.T)
 		tools.Annotations{}, tools.DeliversTo("work")); err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.RegisterWith(stubTool("mattermost_post_message"), tools.Origin("mattermost"),
+	if err := reg.RegisterWith(stubTool("slack_post_message"), tools.Origin("slack"),
 		tools.Annotations{}); err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestTheSurfaceHandedToTheTurnSaysWhichToolsSitBehindDiscovery(t *testing.T)
 		[]string{"comment_on_work_item", toolname.Activate})
 
 	got := describe(surface)
-	if !slices.Contains(got.Discoverable, "mattermost_post_message") {
+	if !slices.Contains(got.Discoverable, "slack_post_message") {
 		t.Errorf("Discoverable = %v, want the MCP tool in it", got.Discoverable)
 	}
 	if slices.Contains(got.Discoverable, "comment_on_work_item") {
@@ -299,7 +299,7 @@ func TestTheSurfaceHandedToTheTurnSaysWhichToolsSitBehindDiscovery(t *testing.T)
 	}
 
 	held := tools.NewSurface("execute", reg.Snapshot(),
-		[]string{"comment_on_work_item", "mattermost_post_message"})
+		[]string{"comment_on_work_item", "slack_post_message"})
 	if got := describe(held).Discoverable; len(got) != 0 {
 		t.Errorf("Discoverable = %v on a surface that holds every tool and no way to discover one",
 			got)

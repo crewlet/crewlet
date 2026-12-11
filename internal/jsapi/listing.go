@@ -349,6 +349,7 @@ func NewMeta(js jetstream.JetStream) (*Meta, error) {
 	if err != nil {
 		return nil, err
 	}
+	//metaterm:bound a listing's page, hedged at the read term (ReadBoundedWith; this file's head)
 	names, err := api.Subject(server.JSApiStreams)
 	if err != nil {
 		return nil, err
@@ -425,6 +426,7 @@ func (e *UnreadError) Error() string {
 // counted its pages by the infos they carried, so the consumer after it was
 // listed twice and the one it stood for not at all.
 func (m *Meta) Consumers(ctx context.Context, stream string, visit func(Consumer) error) error {
+	//metaterm:bound a listing's page, hedged at the read term (ReadBoundedWith; this file's head)
 	subject, err := m.api.Subject(fmt.Sprintf(server.JSApiConsumerListT, stream))
 	if err != nil {
 		return err

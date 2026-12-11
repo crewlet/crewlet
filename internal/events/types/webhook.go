@@ -101,51 +101,39 @@ func (e RawWebhook) SummaryFor(actor string) string {
 // company, the row Company › Integrations counts and lists. [RawWebhook] is
 // the wake and is not stored (internal/events says why); this is the audit row.
 //
-// Both inbound edges publish it and the store's listener files it (through
+// The webhook edge publishes it and the store's listener files it (through
 // custody on a node without `data`, whose scratch store would lose a direct
 // write), under [InboundDelivery.Label] as its type with [InboundDelivery.Body]
 // as payload (internal/observe).
 //
 // A delivery is ONE PRESENTATION TO ONE SEAT, counted once across the fleet: a
-// message two agents' apps both receive is two, while every node reading one
-// bot's socket is one, because the fleet claims the post before publishing.
+// message two agents' apps both receive is two, while a redelivery the fleet
+// already claimed is none.
 type InboundDelivery struct {
 	// Label is what the delivery is filed under: `webhook:<event>` from a
-	// webhook route, `forge:<event>` from the Forge relay and
-	// `socket:posted` from a Mattermost socket.
+	// webhook route and `forge:<event>` from the Forge relay.
 	Label string `json:"label"`
 
 	// Route is the INGRESS that authenticated the delivery, which is not
 	// always the integration it belongs to (the envelope's source): the
 	// Forge relay hands Jira and Confluence events on under its own token,
-	// so a relayed Jira event has source `jira` and route `forge`. A socket
-	// delivery's route is its surface, `mattermost`.
+	// so a relayed Jira event has source `jira` and route `forge`.
 	Route string `json:"route"`
 
 	// Text is the one-line account a listing shows.
 	Text string `json:"summary"`
 
 	// Recipient is the seat a per-seat delivery was addressed to — a Slack
-	// or GitHub app's seat, or the bot whose socket read a Mattermost post.
-	// Empty for a company-wide delivery, which the notification spine
-	// routes rather than the URL addresses.
+	// or GitHub app's seat. Empty for a company-wide delivery, which the
+	// notification spine routes rather than the URL addresses.
 	Recipient string `json:"recipient,omitempty"`
 
-	// DeliveryKey is the provider's own identity for the delivery — the id
-	// it sends in a header, or a Mattermost post id — which is what an
-	// operator has in front of them in the provider's console. Empty when
-	// the provider sends none.
+	// DeliveryKey is the provider's own identity for the delivery, the id it
+	// sends in a header: what an operator has in front of them in the
+	// provider's console. Empty when the provider sends none.
 	DeliveryKey string `json:"delivery_key,omitempty"`
 
-	// Channel is the chat channel a socket delivery was posted in.
-	Channel string `json:"channel,omitempty"`
-
-	// Replayed marks a post a reconnecting socket read back from the gap it
-	// was away for, rather than one it heard live.
-	Replayed bool `json:"replayed,omitempty"`
-
-	// Body is what the provider sent, exactly: a webhook's signed bytes, or
-	// a socket post as the socket carried it.
+	// Body is what the provider sent, exactly: a webhook's signed bytes.
 	Body json.RawMessage `json:"body,omitempty"`
 }
 

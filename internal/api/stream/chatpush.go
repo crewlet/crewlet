@@ -1291,7 +1291,7 @@ func (h *ChatHub) presenceChanged(c presence.Change) {
 // editing, focused on the thread its answer lands in, the phrase as status,
 // raised on the node running the turn.
 //
-// Driven by [notify.StatusDriver], shared with Slack's and Mattermost's; this
+// Driven by [notify.StatusDriver], shared with Slack's; this
 // is the BACKEND half. `chat.chatlet.typing_status` is the driver's mode and
 // [chatlet.AddressRule] is what `addressed` means.
 

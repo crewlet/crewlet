@@ -268,10 +268,10 @@ jobs:
             \( -name '.*' -o \( ! -type d ! \( -type f \( \
               -name '*.html' -o -name '*.js' -o -name '*.css' -o \
               -name '*.woff2' -o -name '*.txt' -o -name '*.svg' -o \
-              -name '*.ico' \) \) \) \))"
+              -name '*.ico' -o -name '*.png' \) \) \) \))"
           if [ -n "$bad" ]; then
             echo "$bad"
-            echo "::error::the rebuilt bundle holds a file that is not one of the bundle's own kinds (.html .js .css .woff2 .txt .svg .ico, no hidden names). Refusing to commit it."
+            echo "::error::the rebuilt bundle holds a file that is not one of the bundle's own kinds (.html .js .css .woff2 .txt .svg .ico .png, no hidden names). Refusing to commit it."
             exit 1
           fi
 

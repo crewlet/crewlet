@@ -192,7 +192,7 @@ func nodeLogged(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Ser
 		t.Fatal(err)
 	}
 	sp := &spy{Broker: q}
-	f, err := NewFleet(FleetOptions{Node: id, Broker: sp, Roster: roster{"node-a": true,
+	f, err := NewFleet(FleetOptions{Held: signedasktest.Uncounted, Node: id, Broker: sp, Roster: roster{"node-a": true,
 		"node-b": true}, Cipher: keys.cipher, Frames: frames, Replays: replays, Stops: stops,
 		Taken: file, Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {
@@ -518,7 +518,7 @@ func TestTheRunnerRefusesAnotherPersonsTurn(t *testing.T) {
 // captured stop names, and the node's own file still holds the stop's id. And
 // a stop whose id the file will not keep stops nothing either.
 //
-// Mutation: build the stop guard with signedask.NewGuard and keep nothing:
+// Mutation: build the stop guard with signedask.Channel.Guard and keep nothing:
 // every stop is refused unrecorded, so the first is not carried out, red.
 // Mutation: KeptGuard starts empty: the replay stops the retried turn, red.
 func TestAStopReplayedAfterARestartStopsNothing(t *testing.T) {

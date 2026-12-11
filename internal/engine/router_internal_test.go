@@ -683,7 +683,7 @@ func statelessOver(t *testing.T) (*Engine, func(estate.Served)) {
 	envelopes := routerEnvelopes(t)
 	data := &servedHalves{}
 	stop, err := estate.Serve(t.Context(), started(), estate.ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: "data-1", Local: data, Envelopes: envelopes,
+		Held: signedasktest.Uncounted, Incarnation: testBoot("data-1"), Local: data, Envelopes: envelopes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -705,17 +705,23 @@ func statelessOver(t *testing.T) (*Engine, func(estate.Served)) {
 	}
 }
 
-// oneDataNode is a fleet with one data node in it.
+// testBoot is node's incarnation in these cases: the owner a placement names
+// it running under, and the one its estate server admits requests naming.
+func testBoot(node string) string { return node + ":boot-1" }
+
+// oneDataNode is a fleet with one data node in it, never restarted.
 type oneDataNode struct{}
 
-func (oneDataNode) Holders() ([]string, error) { return []string{"data-1"}, nil }
-func (oneDataNode) Unanswered(string)          {}
+func (oneDataNode) Holders() ([]estate.Holder, error) {
+	return []estate.Holder{{Node: "data-1", Owner: testBoot("data-1")}}, nil
+}
+func (oneDataNode) Unanswered(string) {}
 
 // noGitletNodes is the git placement of a fleet with no gitlet node: a router
 // requires one, and an empty listing is how a fleet says it has none.
 type noGitletNodes struct{}
 
-func (noGitletNodes) Holders() ([]string, error)          { return nil, nil }
+func (noGitletNodes) Holders() ([]estate.Holder, error)   { return nil, nil }
 func (noGitletNodes) Unanswered(string)                   {}
 func (noGitletNodes) Listing() (estate.GitListing, error) { return estate.GitListing{}, nil }
 

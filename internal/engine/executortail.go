@@ -51,13 +51,15 @@ func (e *Engine) armExecutorTails(ctx context.Context) error {
 // its waiter advances and its coordinator takes. THE READINGS OUTLIVE THE
 // REQUESTS AND POLLS THAT START THEM and end in stopExecutorTails: a read of a
 // box is shared by everybody watching the run and runs under its own budget.
+// ITS SETS OF STAGE BUFFERS are made with its memory lines after this
+// ([Engine.keepLiveAdvances]), so resolved per reading.
 func (e *Engine) buildRunReadings(ctx context.Context) {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
 	e.sandboxFeeds = sandbox.NewLiveFeeds(context.WithoutCancel(ctx), sandbox.LiveFeedsOptions{
-		Manager: e.sandboxManager, Budget: e.readingBudget, PollInterval: e.sandboxPollInterval,
-		Meter: readingMeter{metrics: e.metrics},
+		Manager: e.sandboxManager, Sets: e.liveStageSets, Budget: e.readingBudget,
+		PollInterval: e.sandboxPollInterval, Meter: readingMeter{metrics: e.metrics},
 	})
 }
 

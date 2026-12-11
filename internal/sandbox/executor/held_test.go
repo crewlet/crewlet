@@ -3,6 +3,7 @@ package executor_test
 import (
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -25,7 +26,7 @@ func TestAReadingsChargeCostsTheSameHoweverManyRequests(t *testing.T) {
 		}
 		allocs := func(n int) float64 {
 			runner, box := reportedRun(t, h, stream(n))
-			reading := runner.Follow(sandbox.RunHandle{})
+			reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 			for range 64 {
 				if err := reading.Advance(t.Context(), box); err != nil {
 					t.Fatalf("%s: Advance: %v", h.Name(), err)

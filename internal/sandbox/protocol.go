@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -467,6 +468,13 @@ type Result struct {
 	// runner reads it and again as the launch's record is published
 	// ([BoundFellBack]): the line it is read from is a file in the box.
 	FellBack string
+
+	// FellBackRefused says the run fell back ([Result.FellBack]) because its
+	// harness would not load the session's history, which its script judged
+	// before the harness started (Hermes Agent's alone, a history past its
+	// client's frame): [executorkeep.LossResumeRefused] rather than
+	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). The box's word.
+	FellBackRefused bool
 
 	// HarnessVersion is the release of the harness that ran, as its `--version` gave
 	// it ("2.1.310"), read by the run's script in the box; "" where it
@@ -1161,8 +1169,10 @@ type Runner interface {
 	// job has written since, settled and redacted, without ending, pausing
 	// or otherwise touching the job. Safe on a job in any state: one that
 	// has finished says so, and one that has said nothing yet reads as
-	// nothing rather than as an error.
-	Follow(handle RunHandle) LiveReading
+	// nothing rather than as an error. Each read redacts through one of
+	// sets, the node's stage buffers for its live readings, waiting while
+	// none is free ([LiveFeedsOptions.Sets]).
+	Follow(handle RunHandle, sets *redact.StageBuffers) LiveReading
 
 	// Count begins a LIVE COUNT of the model requests a running job shows
 	// ([Counter]), for the watch that ends a run past its turn cap
@@ -1246,6 +1256,14 @@ type RunRequest struct {
 	// script hands its harness the one its restore's outcome chose. Empty
 	// where Resume is: a run that starts a session is handed Brief.
 	FreshBrief string
+
+	// RefusedBrief is FreshBrief told under resume_refused, for a runner whose
+	// script starts a session of its own where its harness would not load the
+	// one continued ([ResumeRefuser]): the script hands it in FreshBrief's
+	// place on that verdict alone, so the model reads the loss the record
+	// says ([Result.FellBackRefused]). Empty for every other runner, and
+	// where FreshBrief is.
+	RefusedBrief string
 
 	Env map[string]string
 

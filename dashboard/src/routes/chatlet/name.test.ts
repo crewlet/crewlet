@@ -17,8 +17,8 @@ import { nameRefusal, normalizeName, startable, validName } from "./name.ts";
 
 describe("what the field accepts", () => {
   test("a plain name, a hyphenated one, an underscored one and a digit are all addresses", () => {
-    // The underscore is the vendors' as much as the engine's: a company on
-    // Slack or Mattermost whose real channel is `dev_ops` names it as written.
+    // The underscore is the vendor's as much as the engine's: a company on
+    // Slack whose real channel is `dev_ops` names it as written.
     for (const name of ["launch", "launch-2026", "dev_ops", "q3", "a", "9"]) {
       expect(nameRefusal(name)).toBe("");
       expect(startable(name)).toBe(true);

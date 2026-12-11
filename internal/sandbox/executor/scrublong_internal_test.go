@@ -240,7 +240,7 @@ func TestARewritesFrameIsWithinTheFigureTheScrubStates(t *testing.T) {
 func TestTheScrubWritesTheSameHoweverItsInputIsCut(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1170, 5))
-	s := newScrubber([]string{longValue, ltServer})
+	s := newScrubber([]string{longValue, ltServer}).cuttingDefinitions(true)
 	long := base64Run(r, 3*textWholeBytes, 10, textWholeBytes-3, 2*textWholeBytes+1)
 	lines := []string{
 		`{"type":"user","message":{"content":"` + long + `"}}`,
@@ -361,7 +361,7 @@ func slicesEqual(a, b []bool) bool {
 // edit before it, and the plan or the size is otherwise.
 func TestTheFirstReadingDecidesALinesCutAndTheSecondAppliesIt(t *testing.T) {
 	t.Parallel()
-	s := newScrubber([]string{ltServer})
+	s := newScrubber([]string{ltServer}).cuttingDefinitions(true)
 	first := `{"a":1}`
 	record := ltRecord("2.1.310", "", ltEcho, ltRenamed, ltSend, ltRenamed)
 	twice := strings.Replace(record, `"entries":[`, `"entries":[`+ltRenamed+`],"entries":[`, 1)
@@ -590,128 +590,134 @@ type refusingWriter struct{ err error }
 
 func (f refusingWriter) Write([]byte) (int, error) { return 0, f.err }
 
-var _ = holdsScrubTerm("streams", "TestTheScrubHoldsNoMoreThanItsStatedFigure")
+var _ = holdsScrubTerm("streams", "TestOneStreamHoldsNoMoreThanItsShareOfTheFigure")
 
 // THE SCRUB HOLDS NO MORE THAN THE FIGURE ITS DOC STATES: at a test's
 // plaintext bound, the shape nearest it, a password-dense string read both
-// ways, holds with what one GC step hides at most scrubHeldBytes, and one
-// redaction stream over the string's start at most the "streams" term's
-// share. Its one job is the whole above the miss: each term's membership is
-// the table's ([TestEveryScrubTermIsHeldByATestOfItsOwn]) and its value its
-// own test's. Under the miss, so no sampler holds them: the pieces, encoders,
-// rewrites, spool and plan blocks. In live bytes ([atLiveBytes]), off a
-// child's GC trace under GODEBUG=gcstoptheworld=1,gctrace=1.
+// ways, holds with what one GC step hides at most scrubHeldBytes. Its one job
+// is the whole above the miss: each term's membership is the table's
+// ([TestEveryScrubTermIsHeldByATestOfItsOwn]) and its value its own test's.
+// Under the miss, so no sampler holds them: the pieces, encoders, rewrites,
+// spool and plan blocks. In live bytes ([atLiveBytes]), off a child's GC trace
+// under GODEBUG=gcstoptheworld=1,gctrace=1.
 //
 // Mutation: count the streams' term at 8 MiB a stream.
 func TestTheScrubHoldsNoMoreThanItsStatedFigure(t *testing.T) {
-	if os.Getenv(liveBytesChild) != "" {
-		scrubBoundShapes(t)
-		return
-	}
-	held := runLiveBytesChild(t)
-	for _, sh := range boundShapes() {
-		h, ok := held[sh.name]
-		if !ok {
-			t.Fatalf("the child read no live heap for %s", sh.name)
-		}
-		figure := sh.figure(t)
-		// THE MISS: between two marks the heap grows by at most liveBytesGOGC
-		// percent of what the last one found, at most the heap before and the
-		// figure on it; a peak that rises and falls inside that step is never
-		// marked.
-		miss := (h.before + figure) * liveBytesGOGC / 100
-		t.Logf("%s held %d KiB, %d KiB unseen at most, of a figure of %d KiB", sh.name, h.high>>10, miss>>10,
-			figure>>10)
-		if h.high+miss > figure {
-			t.Errorf("%s held %d bytes, and %d more can rise unseen, past the %d its doc states", sh.name, h.high,
-				miss, figure)
-		}
-	}
-}
-
-// boundShape is a reading [TestTheScrubHoldsNoMoreThanItsStatedFigure] takes
-// in its child, and the figure it is held to: input builds what the reading
-// reads, outside it, and hands back the reading.
-type boundShape struct {
-	name   string
-	figure func(t testing.TB) int64
-	input  func(t *testing.T) func()
-}
-
-// boundShapes are the readings: a password-dense string read both ways
-// scrubbed at liveBytesPlain, the shape nearest scrubHeldBytes, and one
-// redaction stream over the first 12 MiB of it, past a stream's windows.
-func boundShapes() []boundShape {
-	body := liveBytesPlain - 64<<10
-	dense := func(t *testing.T) string {
-		var b strings.Builder
-		b.WriteString("a line of text\n")
-		if err := benchOneString(&b, body-64, "pwd=x "); err != nil {
-			t.Fatal(err)
-		}
-		return b.String()
-	}
-	scrubbed := func(text func(t *testing.T) string) func(t *testing.T) func() {
-		return func(t *testing.T) func() {
-			archive := tarOf(t, map[string]string{benchTranscript: text(t)})
+	t.Parallel()
+	holdsLiveBytes(t, boundShape{
+		name:   "a line of text, then a password-dense string both ways",
+		figure: scrubHeldBytes(liveBytesPlain, len(jsonEscaped(longValue))),
+		input: func(t *testing.T) func() {
+			archive := tarOf(t, map[string]string{benchTranscript: denseText(t)})
 			return func() {
 				if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), io.Discard,
 					newScrubber([]string{longValue}), scrubBounds{plain: liveBytesPlain}); err != nil {
 					t.Fatalf("the scrub refused the session: %v", err)
 				}
 			}
-		}
-	}
-	whole := func(testing.TB) int64 { return scrubHeldBytes(liveBytesPlain, len(jsonEscaped(longValue))) }
-	stream := func(t *testing.T) func() {
-		text := dense(t)[:12<<20]
-		return func() {
-			s := redact.NewStream(io.Discard)
-			for at := 0; at < len(text); at += 32 << 10 {
-				if _, err := io.WriteString(s, text[at:min(len(text), at+32<<10)]); err != nil {
+		},
+	})
+}
+
+// ONE REDACTION STREAM HOLDS NO MORE THAN ITS SHARE OF THE FIGURE: over the
+// first 12 MiB of the password-dense string, past a stream's windows, half the
+// "streams" term. Its own test, so the partition deals its child to a shard
+// apart from the scrub's: the two in one test were one unit no race shard
+// could end under (internal/solo/partition).
+//
+// Mutation: count the streams' term at 8 MiB a stream.
+func TestOneStreamHoldsNoMoreThanItsShareOfTheFigure(t *testing.T) {
+	t.Parallel()
+	holdsLiveBytes(t, boundShape{
+		name:   "one redaction stream over a password-dense string",
+		figure: termFigure(t, "streams", liveBytesPlain, 0) / 2,
+		input: func(t *testing.T) func() {
+			text := denseText(t)[:12<<20]
+			return func() {
+				s := redact.NewStream(io.Discard)
+				for at := 0; at < len(text); at += 32 << 10 {
+					if _, err := io.WriteString(s, text[at:min(len(text), at+32<<10)]); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := s.Close(); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := s.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
+		},
+	})
+}
+
+// boundShape is a reading a live-bytes test takes in its child, and the
+// figure it is held to: input builds what the reading reads, outside it, and
+// hands back the reading.
+type boundShape struct {
+	name   string
+	figure int64
+	input  func(t *testing.T) func()
+}
+
+// denseText is a line of text, then a password-dense string, liveBytesPlain
+// less a tar's room in all.
+func denseText(t *testing.T) string {
+	var b strings.Builder
+	b.WriteString("a line of text\n")
+	if err := benchOneString(&b, liveBytesPlain-64<<10-64, "pwd=x "); err != nil {
+		t.Fatal(err)
 	}
-	return []boundShape{
-		{"a line of text, then a password-dense string both ways", whole, scrubbed(dense)},
-		{"one redaction stream over a password-dense string", func(t testing.TB) int64 {
-			return termFigure(t, "streams", liveBytesPlain, 0) / 2
-		}, stream},
+	return b.String()
+}
+
+// holdsLiveBytes runs t again in a child of this binary, which reads sh there
+// ([readBoundShape]), and fails t where what sh held, with what one GC step
+// hides, passes its figure.
+func holdsLiveBytes(t *testing.T, sh boundShape) {
+	if os.Getenv(liveBytesChild) != "" {
+		readBoundShape(t, sh)
+		return
+	}
+	h := runLiveBytesChild(t)
+	figure := sh.figure
+	// THE MISS: between two marks the heap grows by at most liveBytesGOGC
+	// percent of what the last one found, at most the heap before and the
+	// figure on it; a peak that rises and falls inside that step is never
+	// marked.
+	miss := (h.before + figure) * liveBytesGOGC / 100
+	t.Logf("%s held %d KiB, %d KiB unseen at most, of a figure of %d KiB", sh.name, h.high>>10, miss>>10,
+		figure>>10)
+	if h.high+miss > figure {
+		t.Errorf("%s held %d bytes, and %d more can rise unseen, past the %d its doc states", sh.name, h.high,
+			miss, figure)
 	}
 }
 
-// scrubBoundShapes scrubs each of [boundShapes] in the child, marking on
-// stdout, apart from the GC trace on stderr, the live heap before each and
-// the GC cycles it began and ended after.
-func scrubBoundShapes(t *testing.T) {
+// readBoundShape reads sh in the child, marking on stdout, apart from the GC
+// trace on stderr, the live heap before it and the GC cycles it began and
+// ended after.
+func readBoundShape(t *testing.T, sh boundShape) {
 	for _, want := range []string{"gcstoptheworld=1", "gctrace=1"} {
 		if !strings.Contains(os.Getenv("GODEBUG"), want) {
 			t.Fatalf("the child reads live bytes only under GODEBUG naming %s, which its env does not", want)
 		}
 	}
 	defer debug.SetGCPercent(debug.SetGCPercent(liveBytesGOGC))
-	for _, sh := range boundShapes() {
-		reading := sh.input(t)
-		before := liveNow()
-		fmt.Printf("%s %d %d %s\n", liveBytesMark, before, gcCycles(), sh.name)
-		reading()
-		fmt.Printf("%s %d\n", liveBytesMark, gcCycles())
-	}
+	reading := sh.input(t)
+	before := liveNow()
+	fmt.Printf("%s %d %d\n", liveBytesMark, before, gcCycles())
+	reading()
+	fmt.Printf("%s %d\n", liveBytesMark, gcCycles())
 }
 
-// liveBytesChild marks the child [TestTheScrubHoldsNoMoreThanItsStatedFigure]
-// runs itself in, and liveBytesMark its lines on stdout;
-// liveBytesGOGC is the child's GC percent, the finest a step of heap growth
-// between two marks can be; liveBytesPlain is the shapes' plaintext bound.
-// liveBytesChildTimeout is the child's own hang detector: 25 minutes, 1.9
-// times its slowest measured run (775 s under -race on a two-core slot, where
-// CI's four-vCPU runners took 520 s for twice the readings), and under make
-// test's 45, so a child that hangs fails with its own goroutine dump.
+// liveBytesChild marks the child a live-bytes test ([holdsLiveBytes]) runs
+// itself in, and liveBytesMark its lines on stdout; liveBytesGOGC is the
+// child's GC percent, the finest a step of heap growth between two marks can
+// be; liveBytesPlain is the shapes' plaintext bound, which a stream's held
+// bytes grow with below its windows, so a smaller one would let the tests'
+// mutation pass. liveBytesChildTimeout is the child's own hang detector:
+// 25 minutes, 1.9 times the slowest run of both shapes in one child (775 s
+// under -race on a two-core slot; the scrub's alone took 216 s of their 242 s
+// on a four-core one), and under make test's 45, so a child that hangs fails
+// with its own goroutine dump.
 const liveBytesChildTimeout = 25 * time.Minute
 
 const (
@@ -729,9 +735,9 @@ var gcTraceLive = regexp.MustCompile(`^gc (\d+) @.*, \d+->\d+->(\d+) MB, `)
 type shapeHeld struct{ high, before int64 }
 
 // runLiveBytesChild runs t's test again in a child of this binary under
-// GODEBUG=gcstoptheworld=1,gctrace=1 and reads each shape's live high-water off
+// GODEBUG=gcstoptheworld=1,gctrace=1 and reads its shape's live high-water off
 // its trace, failing t where the child fails or never ran it.
-func runLiveBytesChild(t *testing.T) map[string]shapeHeld {
+func runLiveBytesChild(t *testing.T) shapeHeld {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -759,38 +765,32 @@ func runLiveBytesChild(t *testing.T) map[string]shapeHeld {
 			live[cycle] = mib
 		}
 	}
-	held := map[string]shapeHeld{}
-	var name string
-	var shape shapeHeld
-	var from int64
+	var marks []string
 	for line := range strings.Lines(stdout.String()) {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(line), liveBytesMark+" ")
-		if !ok {
-			continue
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), liveBytesMark+" "); ok {
+			marks = append(marks, rest)
 		}
-		var before, cycles int64
-		if name == "" {
-			if _, scanErr := fmt.Sscanf(rest, "%d %d", &before, &cycles); scanErr != nil {
-				t.Fatalf("the child's mark %q: %v", line, scanErr)
-			}
-			name, from = strings.SplitN(rest, " ", 3)[2], cycles
-			shape = shapeHeld{before: before}
-			continue
-		}
-		if _, scanErr := fmt.Sscanf(rest, "%d", &cycles); scanErr != nil {
-			t.Fatalf("the child's mark %q: %v", line, scanErr)
-		}
-		for c := from + 1; c <= cycles; c++ {
-			mib, traced := live[c]
-			if !traced {
-				t.Fatalf("%s: the child's GC trace has no line for cycle %d", name, c)
-			}
-			// THE TRACE'S MIB ARE CUT DOWN, so each is read one up.
-			shape.high = max(shape.high, (mib+1)<<20-shape.before)
-		}
-		held[name], name = shape, ""
 	}
-	return held
+	var shape shapeHeld
+	var from, to int64
+	if len(marks) != 2 {
+		t.Fatalf("the child marked %d lines, want its shape's two:\n%s", len(marks), stdout.String())
+	}
+	if _, err = fmt.Sscanf(marks[0], "%d %d", &shape.before, &from); err != nil {
+		t.Fatalf("the child's mark %q: %v", marks[0], err)
+	}
+	if _, err = fmt.Sscanf(marks[1], "%d", &to); err != nil {
+		t.Fatalf("the child's mark %q: %v", marks[1], err)
+	}
+	for c := from + 1; c <= to; c++ {
+		mib, traced := live[c]
+		if !traced {
+			t.Fatalf("the child's GC trace has no line for cycle %d", c)
+		}
+		// THE TRACE'S MIB ARE CUT DOWN, so each is read one up.
+		shape.high = max(shape.high, (mib+1)<<20-shape.before)
+	}
+	return shape
 }
 
 // gcCycles is how many GC cycles this process has completed.
@@ -806,30 +806,6 @@ func liveNow() uint64 {
 	s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
 	metrics.Read(s)
 	return s[0].Value.Uint64()
-}
-
-// heapSampler hands b over in reads, and reads the heap in use after a
-// collection at every sixty-fourth, keeping the most in most.
-type heapSampler struct {
-	b     []byte
-	reads int
-	most  *uint64
-}
-
-func (h *heapSampler) Read(p []byte) (int, error) {
-	if len(h.b) == 0 {
-		return 0, io.EOF
-	}
-	if h.reads%64 == 0 {
-		runtime.GC()
-		var m runtime.MemStats
-		runtime.ReadMemStats(&m)
-		*h.most = max(*h.most, m.HeapAlloc)
-	}
-	h.reads++
-	n := copy(p, h.b)
-	h.b = h.b[n:]
-	return n, nil
 }
 
 // untarLines is the kept transcript of archive, member name, split into its
@@ -892,7 +868,7 @@ var (
 // none, and the plan holds past the figure.
 func TestThePlanHoldsAtMostASixteenthOfThePlaintext(t *testing.T) {
 	t.Parallel()
-	s := newScrubber([]string{longValue})
+	s := newScrubber([]string{longValue}).cuttingDefinitions(true)
 	cut := `{"attachment":{"type":"deferred_tools_record","entries":[1]},"m":"[REDACTED:x]"}` + "\n"
 	for name, members := range map[string][]tarMember{
 		"a transcript of 20,000 lines that each lose a definition": {{h: tar.Header{

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -286,11 +287,16 @@ func (m *member) route(t testing.TB) {
 	m.router.Store(r)
 	// ON THE CLUSTER'S CONTEXT: the registration outlives the case that
 	// restarted the member.
+	// A BOOT OF ITS OWN each time it routes, as a process's start mints one,
+	// which the placement names from then on.
+	incarnation := config.NewIncarnation(m.id)
 	withdraw, err := estate.Serve(m.c.life.Context(), m.q, estate.ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: m.id, Local: memberCopy{m}, Git: memberGit{m}, Envelopes: clusterEnvelopes})
+		Held:        signedasktest.Uncounted,
+		Incarnation: incarnation, Local: memberCopy{m}, Git: memberGit{m}, Envelopes: clusterEnvelopes})
 	if err != nil {
 		t.Fatalf("gitletcluster: %s serves the estate: %v", m.id, err)
 	}
+	m.c.placement.boot(m.id, incarnation)
 	m.withdraw = withdraw
 }
 
@@ -541,16 +547,33 @@ func (c *cluster) Revoke(t testing.TB, seat, behind string) (restore func()) {
 // the same listing. A STOPPED member gives its presence back FIRST, as the
 // engine's drain does, and is listed again on restart. How the view learns of
 // either is the engine's to test; this suite tests the router's walk over it.
+//
+// A member is named under the boot it last routed with ([placement.boot]).
 type placement struct {
 	mu         sync.Mutex
 	listed     []string
 	unanswered map[string]int
+	owners     map[string]string
 }
 
-func (p *placement) Holders() ([]string, error) {
+func (p *placement) Holders() ([]estate.Holder, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.Clone(p.listed), nil
+	out := make([]estate.Holder, 0, len(p.listed))
+	for _, n := range p.listed {
+		out = append(out, estate.Holder{Node: n, Owner: p.owners[n]})
+	}
+	return out, nil
+}
+
+// boot names node under owner from now on, as its new presence does.
+func (p *placement) boot(node, owner string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.owners == nil {
+		p.owners = map[string]string{}
+	}
+	p.owners[node] = owner
 }
 
 func (p *placement) Unanswered(node string) {

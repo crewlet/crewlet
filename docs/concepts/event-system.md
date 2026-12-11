@@ -164,7 +164,7 @@ A link that carries the write alone at the floor or faster never fails it, the c
 
 **Two numbers, because one cannot answer both questions.** A partition's messages sit at different counts: a conversation whose earlier message was handed back a dozen times keeps collecting fresh replies, each with a whole budget. So a handler is told the **partition's** headroom (the smallest of its messages', which answers "will handing this batch back dead-letter something", since one outcome covers all) *and* **each message's own**, which a handler deciding about one event must read. Reading the first where the second is meant bounds a caller by the worst message in its batch; reading the second where the first is meant hands a batch back believing it costs nothing. Both backends state the per-message counts in the contract's convention (the two brokers count deliveries and redeliveries respectively), the contract folds the partition's from them, and the conformance suite certifies both, including a partition at mixed counts. The one caller today is the [mid-run clarification](code-sandbox.md#mid-run-clarification-ask_and_wait) answer route, which reads *the reply's own* headroom and stops offering it to a parked executor while deliveries are still left, rather than handing it back until the broker dead-letters it.
 
-**The returns keep different places, and that is the choice a handler makes.** A failure (Nak) and a pass return *behind* never-delivered messages; a hand-back (Defer) returns at the head. A handler whose message must keep its place (a later message of its conversation would otherwise be taken for it) does not Nak: it defers, when what failed is the node or its store rather than the message, or it settles the message durably and retries the work itself. The engine does both: a pause or a budget park the queue refused, and a parked executor's answer that could not be recorded, are deferred, and an answer that *was* recorded is retried by the sandbox coordinator rather than redelivered (see [Mid-run clarification](code-sandbox.md#mid-run-clarification-ask_and_wait)). **Within one handler call**, order comes from the events' own timestamps, which is why the batch layer sorts by them; nothing orders two calls.
+**The returns keep different places, and that is the choice a handler makes.** A failure (Nak) and a pass return *behind* never-delivered messages; a hand-back (Defer) returns at the head, ahead even of mail a stalled leaf link delivered late, which waits unspent on the attachment until the deferred message comes back and settles. A handler whose message must keep its place (a later message of its conversation would otherwise be taken for it) does not Nak: it defers, when what failed is the node or its store rather than the message, or it settles the message durably and retries the work itself. The engine does both: a pause or a budget park the queue refused, and a parked executor's answer that could not be recorded, are deferred, and an answer that *was* recorded is retried by the sandbox coordinator rather than redelivered (see [Mid-run clarification](code-sandbox.md#mid-run-clarification-ask_and_wait)). **Within one handler call**, order comes from the events' own timestamps, which is why the batch layer sorts by them; nothing orders two calls.
 
 ### Dead letters
 
@@ -291,7 +291,7 @@ A durable subscription **is** the mailbox, and it exists whether or not anyone i
 
 So every node creates the subscription behind **every agent seat in the company** as it starts, before it claims a single one, and again whenever an applied revision adds a role. Not its own share: a mailbox is a fact about the company, and the node that ends up serving a seat may not be the one that made its mailbox. Creating one is idempotent, so a fleet doing it N times costs N−1 no-ops.
 
-**No wake is published before its mailbox exists.** A boot makes every seat's mailbox (its inbox and its [priority lane](#a-person-waiting-goes-first-the-priority-lane)) and the inbound edge's own mailbox (the router's group on the notifications stream, which is interest-retention too) before it starts anything that publishes: the scheduler, the change feeds, the Mattermost transport and the inbound router. A revision's new seats get their mailboxes **before** its parties are indexed, since from that moment a delivery naming a new seat resolves to it. The node's **wake queue** is the backstop for a create the broker refused. Every producer of a seat's wake (the inbound router, the scheduler, agent-to-agent asks and a park's requeue) publishes through it, and it confirms the seat's mailbox against the node's own set before the wake is sent (a map lookup, no broker call once confirmed; otherwise it runs the mailbox pass on demand). A mailbox it still cannot confirm refuses the wake with a retryable error instead of handing it to a stream that would discard it, and no producer drops a refused wake:
+**No wake is published before its mailbox exists.** A boot makes every seat's mailbox (its inbox and its [priority lane](#a-person-waiting-goes-first-the-priority-lane)) and the inbound edge's own mailbox (the router's group on the notifications stream, which is interest-retention too) before it starts anything that publishes: the scheduler, the change feeds and the inbound router. A revision's new seats get their mailboxes **before** its parties are indexed, since from that moment a delivery naming a new seat resolves to it. The node's **wake queue** is the backstop for a create the broker refused. Every producer of a seat's wake (the inbound router, the scheduler, agent-to-agent asks and a park's requeue) publishes through it, and it confirms the seat's mailbox against the node's own set before the wake is sent (a map lookup, no broker call once confirmed; otherwise it runs the mailbox pass on demand). A mailbox it still cannot confirm refuses the wake with a retryable error instead of handing it to a stream that would discard it, and no producer drops a refused wake:
 
 - the inbound router NAKs the delivery and the broker redelivers it;
 - a park's NAK returns the partition;
@@ -352,7 +352,7 @@ A drain reads only the head of a seat's inbox, so aging cannot help a message ou
 
 So a seat's inbox is **two mailboxes under one subscription**. The notification service marks a wake (`queue.Prioritize`) when the seat owes an answer by the backend's own address rule (a direct message, a mention, a question put to it, a thread it is in for one of those reasons) **and** a person wrote what it answers. A source may narrow this: on Worklet only a person's comment (a mention, a question, a reply, a remark on the seat's task) rides the lane; a task a person files, assigns or moves is the seat's work, which the [work pickup](scheduling.md#the-work-pickup) hands in order, and rides with the background.
 
-A marked wake goes to the inbox's priority lane (`<inbox>.lane`), every other wake to the inbox. Every drain takes the lane first, without waiting, then fills from the inbox; a partition holding a priority wake dispatches ahead of the rest, and the lane is asked again before each partition, so a priority wake landing mid-turn is the next turn. A colleague's mention, a tracker notice, a room's news and a schedule's fire are background, ordered as before. The work pickup puts an urgent or due item on a busy seat's lane only while nothing waits there, so a person's message waits behind at most one such turn.
+A marked wake goes to the inbox's priority lane (`<inbox>.lane`), every other wake to the inbox. Every drain takes the lane first, without waiting, then fills from the inbox; a partition holding a priority wake dispatches ahead of the rest, and the lane is asked again before each partition, so a priority wake landing mid-turn is the next turn. Each read ends on the broker's answer, never on the node's own timeout: a read the broker does not answer within a third of the ack window (ten minutes by default) ends the drain, and what it held waits, its deliveries unspent, for the next drain, which reads the lane first. A colleague's mention, a tracker notice, a room's news and a schedule's fire are background, ordered as before. The work pickup puts an urgent or due item on a busy seat's lane only while nothing waits there, so a person's message waits behind at most one such turn.
 
 The lane is **part of the inbox's subscription**: `EnsureSubscription` creates both durable consumers, `DeleteSubscription` deletes both, and every hold (a person's pause, a provider or budget park, an executor holding the seat), quiesce and detach stops both. The mark rides the event, so a parked or requeued wake returns to its lane. A mailbox listed without its lane (made before lanes existed, or its lane consumer deleted) is reported partial by `ListSubscriptions`; the node's mailbox pass ensures it again, so the first wake the node's wake queue publishes to it completes it before the wake is sent.
 
@@ -452,7 +452,7 @@ With the window at `0`, an idle-agent burst worst-cases at **two** turns (the fi
 
 The one burst it paces rather than drops is a REPLAY's ([Dead letters](#dead-letters)): the inbound group's unhandled deliveries and a wake feed's dead letters, whose wakes it marks. A wake the valve refuses waits for its one-second window to reopen and is asked once more; one still refused is kept for a later replay, or, relayed by a feed's replay, failed as the node's own for its group to redeliver; never skipped. Replayed wakes count in a bucket of their own at the same limit, so a replay never spends a slot the live path would drop a wake for: during one, a seat can be woken up to twice its limit a second.
 
-DACI discussion happens in the team channel on the company's chat surface (the engine's own, Mattermost or Slack), with the [Chatlet](chatlet.md) tools or each agent's own chat MCP tools. The decision itself, when somebody has to choose, is a **structured ask** on a work item: a tracker comment carrying the options, answered by a `choice`, arriving as an ordinary tracker wake (`asked`, then `answered`). The engine runs no workflow over it. See [Decision Framework](decision-framework.md) for details.
+DACI discussion happens in the team channel on the company's chat surface (the engine's own or Slack), with the [Chatlet](chatlet.md) tools or each agent's own chat MCP tools. The decision itself, when somebody has to choose, is a **structured ask** on a work item: a tracker comment carrying the options, answered by a `choice`, arriving as an ordinary tracker wake (`asked`, then `answered`). The engine runs no workflow over it. See [Decision Framework](decision-framework.md) for details.
 
 ---
 
@@ -1065,10 +1065,9 @@ statelog_record_tampered        # a record whose signature fails under a key
                                 # this node holds; the applier stopped
 
 # webhook: inbound_delivery — one delivery presented to one seat, counted
-#          once across the fleet, from a webhook route or a Mattermost
-#          socket. The ONE type whose rows do not carry its name: each is
+#          once across the fleet, from a webhook route. The ONE type whose rows do not carry its name: each is
 #          filed under the delivery's own label (webhook:<event>,
-#          forge:<event>, socket:posted) with the provider's exact bytes as
+#          forge:<event>) with the provider's exact bytes as
 #          the payload, because that is what an operator matches against
 #          their provider's console. Published rather than written, so a
 #          stateless node's socket reaches a data node through custody
@@ -1436,7 +1435,7 @@ the span above. A turn does not republish its trigger's span id as its own: that
 would make every event in a turn look like the same span and collapse the
 dashboard's tree onto the wake that started it.
 
-**When a delivery addressed to somebody is dropped** (its payload cannot be read, its source was disconnected, nothing parses its source, its parser refuses the payload, no seat matches its recipient, the routing gate refuses it, or the rate valve is shut) a `NotificationSkipped` event is emitted with the reason, visible in the trace. Its `reason` is always one of a fixed set of phrases, so a reader can match it exactly; what the gate said about this delivery (the parser's error, for a refused payload) is in `detail`. A chat parser's own filtering is **not** a skip: an agent's own post, a thread reply the seat does not follow, a system post or a deleted one concerns nobody, so it is logged at debug (`slack_event_skipped`, `mattermost_post_skipped`) rather than recorded, which would bury the drops that matter under a busy channel's ordinary traffic.
+**When a delivery addressed to somebody is dropped** (its payload cannot be read, its source was disconnected, nothing parses its source, its parser refuses the payload, no seat matches its recipient, the routing gate refuses it, or the rate valve is shut) a `NotificationSkipped` event is emitted with the reason, visible in the trace. Its `reason` is always one of a fixed set of phrases, so a reader can match it exactly; what the gate said about this delivery (the parser's error, for a refused payload) is in `detail`. A chat parser's own filtering is **not** a skip: an agent's own post, a thread reply the seat does not follow, a system post or a deleted one concerns nobody, so it is logged at debug (`slack_event_skipped`) rather than recorded, which would bury the drops that matter under a busy channel's ordinary traffic.
 
 The dashboard groups events by `trace_id` into collapsible trace trees. See [Deployment — Tracing](../guides/deployment.md#tracing) for OTLP export configuration.
 
@@ -1477,7 +1476,7 @@ The JetStream backend runs both on **core NATS** publish and subscribe, outside 
 
 Two communication systems, and the first has two implementations.
 
-### Channels (the engine's own, or Slack / Mattermost)
+### Channels (the engine's own, or Slack)
 
 Org-wide announcements, department coordination and team discussions happen in
 channels: one room per unit, plus whatever the company opens. [`chat.backend`](chatlet.md) picks the product that
@@ -1488,9 +1487,9 @@ home, or a person replies where the agents are not reading.
 - **Department**: leads-only coordination (via the department's `channel`)
 - **Team**: team coordination and DACI discussion (via the unit's `channel`)
 
-On a **vendor** backend the rooms are Slack or Mattermost channels: agents post
+On a **vendor** backend the rooms are Slack channels: agents post
 with their own MCP tools, and the notification service routes what arrives (a
-Slack webhook, a Mattermost socket event) to agent inboxes.
+Slack webhook) to agent inboxes.
 
 On Chatlet the rooms are the engine's own, and the path is
 shorter in one way: a message is a

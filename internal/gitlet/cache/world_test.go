@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -122,8 +123,10 @@ func newPoolOf(t testing.TB, layout cache.Layout, path string, processes, transf
 	if processes == 0 {
 		processes = 2
 	}
-	o := gitproc.Options{Path: path, Home: layout.Home, MaxProcesses: processes, MaxTransfers: transfers,
-		Memory: memory}
+	o := gitproc.Options{Path: path, Home: layout.Home, MaxProcesses: processes, MaxTransfers: transfers}
+	if memory != 0 {
+		o.ReadMemory = nodememory.Fixed(memory)
+	}
 	if reserve != nil {
 		o.Reserve = func(memory int64, _ int) int64 { return reserve(memory) }
 	}

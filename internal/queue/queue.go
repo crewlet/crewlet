@@ -881,9 +881,12 @@ type EventQueue interface {
 	// ack per partition. A failing partition never blocks or replays another.
 	// On a laned topic a drain takes the lane's mail first and again before each
 	// partition ([JoinLane]), and a partition holding a priority event goes
-	// first ([OrderForDispatch]). An event deeper than the drain's cap is
-	// delivered in its own turn, exactly once (see lane.go). opts is read live
-	// each cycle, so a reload changes linger and batch size without resubscribing.
+	// first ([OrderForDispatch]). Each read ends on the broker's answer, so an
+	// event [Waiting] counts on the lane while a partition runs is the next
+	// partition; an event deeper than the drain's cap is delivered in its own
+	// turn, exactly once; a read the broker does not answer ends the drain (all
+	// in lane.go). opts is read live each cycle, so a reload changes linger and
+	// batch size without resubscribing.
 	SubscribeBatch(ctx context.Context, topic, group string, h BatchHandler, key BatchKeyFunc, opts *BatchOptions) error
 
 	// Quiesce stops taking NEW work on topic/group while staying
@@ -953,17 +956,16 @@ type EventQueue interface {
 	ListSubscriptions(ctx context.Context, topicPattern string) ([]Subscription, error)
 
 	// Waiting reports the mail a subscription holds that no handler of THIS
-	// client is running on, per mailbox of a laned topic ([Waiting]): what
-	// is waiting for the subscription's consumer, whether it was never
+	// client is running on, per mailbox of a laned topic ([Waiting]): never
 	// delivered, fetched and not yet dispatched, handed back or set aside
-	// ([OutcomeAside]). The mail a handler of this client is running on is not
-	// waiting and is not counted, which is why the count is asked of the
-	// client that holds the subscription's attachment: any other client
-	// counts that mail too.
+	// ([OutcomeAside]). Mail a handler of this client runs on is not counted,
+	// so the count is asked of the client that holds the attachment.
 	//
-	// A DISPLAY, NOT A LEDGER. A backend may answer from consumer state
-	// that trails a publish by a moment; nothing may decide delivery on it.
-	// A subscription that does not exist waits for nothing.
+	// A DISPLAY, NOT A LEDGER: a backend may answer from consumer state that
+	// trails a publish by a moment, and nothing may decide delivery on it. Its
+	// Priority is the count a drain's lane read takes from, so what it counts
+	// the drain's next read takes (lane.go). A subscription that does not exist
+	// waits for nothing.
 	Waiting(ctx context.Context, topic, group string) (Waiting, error)
 
 	// Backlog reads the mail a subscription holds WITHOUT CONSUMING IT: no
@@ -1230,9 +1232,9 @@ func NewBatchOptions(lingerSeconds float64, maxBatch int) *BatchOptions {
 	return &BatchOptions{lingerSeconds: lingerSeconds, maxBatch: maxBatch}
 }
 
-// DefaultBatchOptions is the engine's default: no linger (still drains
-// everything already locally available, so backlog accumulated while a
-// previous handler ran coalesces at zero added latency) and 20 events.
+// DefaultBatchOptions is the engine's default: no linger (still drains what
+// the broker holds once the first event is in hand, so backlog accumulated
+// while a previous handler ran coalesces at zero added latency) and 20 events.
 func DefaultBatchOptions() *BatchOptions { return NewBatchOptions(0, 20) }
 
 // Set replaces both knobs atomically.

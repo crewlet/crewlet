@@ -316,7 +316,8 @@ func TestEveryOperatorOperationCrossesWhole(t *testing.T) {
 	f := newFleet(t)
 	d := &desk{units: chartOf("data-d")}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: "data-d", Local: d, Seams: ServerSeams{Units: d.units}, Envelopes: fleetEnvelopes,
+		Held:        signedasktest.Uncounted,
+		Incarnation: bootOf("data-d"), Local: d, Seams: ServerSeams{Units: d.units}, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)

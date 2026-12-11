@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -87,7 +88,7 @@ func benchReadingHeld(b *testing.B, entries []string, errText string,
 		var before, after runtime.MemStats
 		runtime.GC()
 		runtime.ReadMemStats(&before)
-		reading := runner.Follow(sandbox.RunHandle{})
+		reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 		reach(reading, box)
 		runtime.GC()
 		runtime.ReadMemStats(&after)

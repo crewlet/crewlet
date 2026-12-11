@@ -45,12 +45,20 @@ const liveReadShare = time.Duration(float64(sandbox.TailReadBudget)*sandbox.BoxR
 // box, and the answer's own composing.
 const liveAnswerRoom = 500 * time.Millisecond
 
+// liveBatchBytes is how much of the box a read reads before it redacts it
+// through a set of stage buffers, taken for that batch alone: a take and a
+// park copy what the text holds (about 4.4 MiB after 4 MiB of a session,
+// 0.6 ms measured), against about 10 ms to redact 128 KiB, so 6% where a
+// batch of one piece (failureReadPiece) would cost a quarter; and a read
+// waiting for a set holds no more than this.
+const liveBatchBytes = 4 * failureReadPiece
+
 // liveRangeAll asks [sandbox.Sandbox.OpenRange] for all a file holds past an
 // offset, short of overflowing one.
 const liveRangeAll = math.MaxInt64 / 2
 
 // Follow implements [sandbox.Runner].
-func (r *Runner) Follow(sandbox.RunHandle) sandbox.LiveReading {
+func (r *Runner) Follow(_ sandbox.RunHandle, sets *redact.StageBuffers) sandbox.LiveReading {
 	now := r.now
 	if now == nil {
 		now = time.Now
@@ -58,8 +66,8 @@ func (r *Runner) Follow(sandbox.RunHandle) sandbox.LiveReading {
 	return &follower{
 		runner: r,
 		now:    now,
-		events: liveStream{account: "transcript", events: r},
-		errs:   liveStream{account: "stderr"},
+		events: liveStream{account: "transcript", events: r, sets: sets},
+		errs:   liveStream{account: "stderr", sets: sets},
 	}
 }
 
@@ -162,7 +170,10 @@ type liveStream struct {
 	keepLast bool
 	// newRed is the redaction a stream shown as written is made final
 	// through: [redact.NewLiveStream] where nil; a suite injects a refusal.
+	// sets are the node's stage buffers each read redacts through
+	// ([liveStream.redacting]).
 	newRed func(io.Writer) liveRedaction
+	sets   *redact.StageBuffers
 
 	// began is whether a version of the stream is being read: id is the
 	// file it is, as its last open found it, and versions how many the
@@ -231,9 +242,6 @@ func (s *liveStream) read(ctx context.Context, box sandbox.Sandbox, path string,
 	src := io.LimitReader(body, size-s.pos)
 	var whole bool
 	if s.events != nil {
-		// SETTLED AFTER EVERY READ, whatever ends it: what the view keeps
-		// between reads is then bounded ([transcriptLines.settle]).
-		defer func() { s.decoded.transcript().settle() }()
 		whole, err = s.readLines(ctx, src, size, by, now)
 	} else {
 		whole, err = s.readText(ctx, src, size, by, now)
@@ -252,7 +260,7 @@ func (s *liveStream) read(ctx context.Context, box sandbox.Sandbox, path string,
 		// TWO VERSIONS ARE NEVER JOINED: the next read begins anew.
 		s.restart()
 	case done && change == sandbox.FileUnchanged:
-		s.end()
+		return s.redacting(ctx, s.end)
 	default:
 		s.letGo()
 	}
@@ -268,31 +276,41 @@ func (s *liveStream) letGo() {
 	}
 }
 
-// readText reads a stream shown as written on from pos, a piece at a time,
+// readText reads a stream shown as written on from pos, a batch at a time,
 // until size or by; whole reports whether it read to size, false where it
 // stopped on time, and where the file held less than its open's size it
 // begins anew.
 func (s *liveStream) readText(ctx context.Context, src io.Reader, size int64, by time.Time,
 	now func() time.Time) (bool, error) {
-	buf := make([]byte, min(failureReadPiece, max(size-s.pos, 1)))
-	for s.pos < size && !s.text.declined {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return false, fmt.Errorf("executor: reading the %s: %w", s.account, ctxErr)
+	buf := make([]byte, min(liveBatchBytes, max(size-s.pos, 1)))
+	for ended := false; s.pos < size && !s.text.declined && !ended; {
+		n, late := 0, false
+		for n < len(buf) {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				// Unfed, the batch is read again from s.pos next time.
+				return false, fmt.Errorf("executor: reading the %s: %w", s.account, ctxErr)
+			}
+			if late = !now().Before(by); late {
+				// ON TIME, never an error: the next read resumes here.
+				break
+			}
+			k, readErr := src.Read(buf[n:min(len(buf), n+failureReadPiece)])
+			n += k
+			if ended = errors.Is(readErr, io.EOF); ended {
+				break
+			}
+			if readErr != nil {
+				return false, fmt.Errorf("executor: reading the %s: %w", s.account, readErr)
+			}
 		}
-		if !now().Before(by) {
-			// ON TIME, never an error: the next read resumes here.
-			return false, nil
-		}
-		n, readErr := src.Read(buf)
 		if n > 0 {
-			s.text.write(buf[:n])
+			if err := s.redacting(ctx, func() { s.text.write(buf[:n]) }); err != nil {
+				return false, err
+			}
 			s.pos += int64(n)
 		}
-		if errors.Is(readErr, io.EOF) {
-			break
-		}
-		if readErr != nil {
-			return false, fmt.Errorf("executor: reading the %s: %w", s.account, readErr)
+		if late {
+			return false, nil
 		}
 	}
 	if s.text.declined {
@@ -306,20 +324,42 @@ func (s *liveStream) readText(ctx context.Context, src io.Reader, size int64, by
 }
 
 // readLines feeds the decoder an event stream's lines on from pos until size,
-// or once by has passed until a line ends ([pacedLines]); whole reports
-// whether it read to size. A line it leaves unended is the caller's to let go
-// of or end ([liveStream.letGo], [liveStream.end]).
+// or once by has passed until a line ends ([pacedLines]), a batch at a time;
+// whole reports whether it read to size. A line it leaves unended is the
+// caller's to let go of or end ([liveStream.letGo], [liveStream.end]).
+//
+// SETTLED AFTER EVERY BATCH, in the batch's redaction: what the view keeps
+// between reads is then bounded however the read ends
+// ([transcriptLines.settle]).
 func (s *liveStream) readLines(ctx context.Context, src io.Reader, size int64, by time.Time,
 	now func() time.Time) (bool, error) {
 	paced := &pacedLines{ctx: ctx, src: src, by: by, now: now, lines: &s.decoded.lines}
-	s.br.Reset(paced)
-	err := s.decoded.feed(s.br, false)
-	// Let go of the open between reads: a reading kept for hours holds no
-	// read of the box.
-	s.br.Reset(nil)
-	s.pos = s.decoded.lines.taken
-	if err != nil {
-		return false, fmt.Errorf("executor: reading the %s: %w", s.account, err)
+	buf := make([]byte, min(liveBatchBytes, max(size-s.pos, 1)))
+	tr := s.decoded.transcript()
+	for {
+		n, readErr := io.ReadFull(paced, buf)
+		if n > 0 {
+			var feedErr error
+			err := s.redacting(ctx, func() {
+				s.br.Reset(bytes.NewReader(buf[:n]))
+				feedErr = s.decoded.feed(s.br, false)
+				tr.settle()
+			})
+			s.br.Reset(nil)
+			s.pos = s.decoded.lines.taken
+			if err == nil {
+				err = feedErr
+			}
+			if err != nil {
+				return false, fmt.Errorf("executor: reading the %s: %w", s.account, err)
+			}
+		}
+		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+			break
+		}
+		if readErr != nil {
+			return false, fmt.Errorf("executor: reading the %s: %w", s.account, readErr)
+		}
 	}
 	switch {
 	case !paced.eof:
@@ -376,6 +416,39 @@ func (p *pacedLines) Read(b []byte) (int, error) {
 		p.eof = true
 	}
 	return n, err
+}
+
+// redacting runs f, which writes the text, with its redaction resumed with
+// one of the node's sets of stage buffers and parked after, the set waited
+// for under ctx: a set is held while a read decodes and redacts, never while
+// it reads the box.
+func (s *liveStream) redacting(ctx context.Context, f func()) error {
+	red := s.redaction()
+	if red == nil {
+		f()
+		return nil
+	}
+	set, err := s.sets.Take(ctx)
+	if err != nil {
+		return fmt.Errorf("executor: reading the %s: %w", s.account, err)
+	}
+	red.Resume(set)
+	defer red.Park()
+	f()
+	return nil
+}
+
+// redaction is the stream's redaction a read lends a set to: an event
+// stream's transcript's ([transcriptLines.lent]), or the text's own; nil
+// where it has refused the text, whose writes it no longer redacts.
+func (s *liveStream) redaction() liveRedaction {
+	if s.events != nil {
+		return s.decoded.transcript().lent()
+	}
+	if s.text.declined {
+		return nil
+	}
+	return s.text.red
 }
 
 // restart has the next read begin the stream anew, under another origin.
@@ -590,11 +663,13 @@ type liveText struct {
 	declined bool
 }
 
-// liveRedaction is a live [redact.Stream].
+// liveRedaction is a live [redact.Stream] read as it is written, lent a set
+// of stage buffers for each advance ([liveStream.redacting]): a failure
+// tail's stream ([tailStream]) that resumes and parks.
 type liveRedaction interface {
-	io.Writer
-	Flush() (final int64, held int, err error)
-	Close() error
+	tailStream
+	Resume(set *redact.StageSet)
+	Park()
 }
 
 // newLiveText is a text made final through newRed, [redact.NewLiveStream]
@@ -681,17 +756,24 @@ type writtenText struct {
 // twice keep, in a buffer never larger than that.
 func (w *writtenText) Write(p []byte) (int, error) {
 	n := len(p)
-	if len(w.b)+len(p) > 2*w.keep {
-		drop := len(w.b) + len(p) - w.keep
-		w.base += int64(drop)
-		if drop >= len(w.b) {
-			p, w.b = p[drop-len(w.b):], w.b[:0]
+	if len(p) > 2*w.keep-len(w.b) {
+		if len(p) >= w.keep {
+			w.base += int64(len(w.b)) + int64(len(p)-w.keep)
+			p, w.b = p[len(p)-w.keep:], w.b[:0]
 		} else {
+			drop := len(w.b) - (w.keep - len(p))
+			w.base += int64(drop)
 			w.b = append(w.b[:0], w.b[drop:]...)
 		}
 	}
-	if need := len(w.b) + len(p); need > cap(w.b) {
-		grown := make([]byte, len(w.b), min(2*w.keep, max(need, 2*cap(w.b))))
+	// The capacity doubles from what the buffer has, never from p's length,
+	// so no size reaches an allocation but one twice keep bounds.
+	if len(p) > cap(w.b)-len(w.b) {
+		c := max(1, 2*cap(w.b))
+		for c-len(w.b) < len(p) && c < 2*w.keep {
+			c *= 2
+		}
+		grown := make([]byte, len(w.b), min(c, 2*w.keep))
 		w.b = grown[:copy(grown, w.b)]
 	}
 	w.b = append(w.b, p...)

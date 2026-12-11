@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -44,6 +45,9 @@ type SweeperOptions struct {
 	// Logger nil is the package's own; Now nil the wall clock in UTC.
 	Logger *slog.Logger
 	Now    func() time.Time
+	// Clock is the fleet's time a runner's StartedAt is aged on. Required:
+	// the engine's FleetTime().
+	Clock fleettime.Clock
 }
 
 // Sweeper is a repository's HOME's sweep of the checks whose runner is gone:
@@ -68,6 +72,9 @@ func NewSweeper(o SweeperOptions) (*Sweeper, error) {
 	}
 	if o.Poll <= 0 {
 		missing = append(missing, "Poll")
+	}
+	if o.Clock.IsZero() {
+		missing = append(missing, "Clock")
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("%w: %s", ErrOptions, strings.Join(missing, ", "))
@@ -146,21 +153,24 @@ func (s *Sweeper) lost(row gitlet.CheckRow, order []string) string {
 	case !slices.Contains(order, row.Runner):
 		return fmt.Sprintf("its runner %s left the repository's Gitlet nodes while it ran", row.Runner)
 	}
+	// AGED ON THE FLEET'S TIME: another node stamped the claim, a
+	// fleettime.Started, so a sweep ahead of it never ends a live check.
 	budget := time.Duration(row.TimeoutSeconds)*time.Second + gitlet.CheckBoxGrace + SweepPolls*s.o.Poll
-	if s.now().Sub(row.StartedAt) > budget {
+	if row.StartedAt.Older(s.o.Clock, budget) {
+		held := row.StartedAt.Age(s.o.Clock)
 		return fmt.Sprintf("its runner %s held it %s past its timeout and its box's setup without ending it",
-			row.Runner, (s.now().Sub(row.StartedAt) - budget + SweepPolls*s.o.Poll).Round(time.Second))
+			row.Runner, (held - budget + SweepPolls*s.o.Poll).Round(time.Second))
 	}
 	return ""
 }
 
 // end records row's attempt `errored runner_lost` with why.
 func (s *Sweeper) end(ctx context.Context, row gitlet.CheckRow, why string) error {
-	opID := statelog.DeriveOpID(row.StartedAt, "code_check_lost", row.RepoID, row.OID, row.Target, row.Name,
+	opID := statelog.DeriveOpID(row.StartedAt.Shown(), "code_check_lost", row.RepoID, row.OID, row.Target, row.Name,
 		strconv.Itoa(row.Attempt), row.Runner)
 	res, err := s.o.Estate.Checks(ctx, gitlet.ChecksRequest{OpID: opID, Finished: &gitlet.CheckFinished{
 		CheckKey: row.CheckKey, State: gitlet.CheckStateErrored, Reason: gitlet.CheckReasonRunnerLost,
-		DurationMs: max(s.now().Sub(row.StartedAt).Milliseconds(), 0), Summary: summaryOf(why),
+		DurationMs: row.StartedAt.Age(s.o.Clock).Milliseconds(), Summary: summaryOf(why),
 		FinishedAt: s.now()}})
 	switch {
 	case err != nil:

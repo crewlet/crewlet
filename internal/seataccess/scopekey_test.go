@@ -42,7 +42,7 @@ func TestAKeyIsWithinReachAsItsVendorMatchesIt(t *testing.T) {
 	if !slices.Equal(d.Scope, []string{"ENG", "~Bob"}) {
 		t.Errorf("NormalizedFor = %v", d.Scope)
 	}
-	if got := seataccess.ScopeKey(seataccess.LaneMattermost, " Town-Square "); got != "Town-Square" {
+	if got := seataccess.ScopeKey(seataccess.LaneGitLab, " Acme/API "); got != "Acme/API" {
 		t.Errorf("another lane's entry = %q, want it trimmed and otherwise as written", got)
 	}
 }

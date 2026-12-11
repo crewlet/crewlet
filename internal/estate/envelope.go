@@ -13,15 +13,15 @@ import (
 // Every request and reply on the estate's subjects is signed under the fleet
 // keyring by internal/signedask's rule, never a copy of it (ADR-0008); why:
 // package doc, "Every envelope is signed, and bound to its question". ADMITTED
-// is dispatched as the actor (or for the viewer) in the verified body; TAMPERED
-// is [unservedUnauthenticated], bound to no request, logged at error; KEY
-// UNKNOWN the same but bound to the asker's id, so the router asks a node with
-// the key; UNDECODABLE is an error (a build that disagrees, not an outsider);
-// STALE is [unservedStale], bound to the request it repeats; UNRECORDED is
-// [unservedUnrecorded]. The domains `estate.request` and `estate.reply`
-// ([channelName]) keep other channels' envelopes and state-log records from
-// verifying here. Custody batches are event envelopes, unsigned: observations,
-// not an instruction run as somebody (the event spine's call).
+// is dispatched as the actor (or viewer) in the verified body; TAMPERED is
+// [unservedUnauthenticated], bound to no request, logged at error; KEY UNKNOWN
+// the same, bound to the asker's id; UNDECODABLE an error; STALE
+// [unservedStale]; UNRECORDED [unservedUnrecorded]; NOT ADDRESSED
+// [unservedRestarted] for this node's other boot, [unservedNotAddressed] for
+// another node, [unservedStale] for none or no node's boot. The domains
+// `estate.request` and `estate.reply` ([channelName]) keep other channels'
+// envelopes and state-log records from verifying. Custody batches are unsigned
+// event envelopes, observations rather than orders (the event spine's call).
 
 // channelName is the estate's channel, and so the stem of its two key domains.
 const channelName = "estate"
@@ -66,16 +66,21 @@ func (e *Envelopes) sealRequest(req request) ([]byte, error) {
 }
 
 // admit opens one request a data node was sent and decides what it may do with
-// it — see [signedask.Channel.Admit].
+// it ([signedask.Channel.AdmitTo]): only a request naming incarnation, this node
+// as it runs now ([request.To]), is addressed to it; any other, one naming no
+// node included, is [signedask.NotAddressed] and takes nothing.
 func (e *Envelopes) admit(ctx context.Context, sealed []byte, seen *signedask.Guard,
-	now time.Time) signedask.Admission[request] {
-	return e.channel.Admit(ctx, sealed, seen, now)
+	now time.Time, incarnation string) signedask.Admission[request] {
+	return e.channel.AdmitTo(ctx, sealed, seen, now, func(req request) bool {
+		return req.To == incarnation
+	})
 }
 
 // keptGuard is a serving node's guard over its own file
-// ([signedask.Channel.KeptGuard]).
-func (e *Envelopes) keptGuard(ctx context.Context, file signedask.Ledger, now time.Time) (*signedask.Guard, error) {
-	return e.channel.KeptGuard(ctx, file, now)
+// ([signedask.Channel.KeptGuard]), telling held how many ids it holds.
+func (e *Envelopes) keptGuard(ctx context.Context, file signedask.Ledger, now time.Time,
+	held signedask.Meter) (*signedask.Guard, error) {
+	return e.channel.KeptGuard(ctx, file, now, held)
 }
 
 // sealReply encodes and signs one reply. It never fails: every field of a reply

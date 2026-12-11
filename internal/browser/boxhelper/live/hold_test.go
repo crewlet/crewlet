@@ -90,19 +90,32 @@ func TestTheRelayHandsItsSupervisorTheHoldItsHubStates(t *testing.T) {
 	})
 }
 
-// EVERY RECORD OF A HOLD FITS RELAY.SOCK'S HEADER BOUND: a hold whose three
-// sentences each run browser.MaxHoldWordsBytes of a character JSON escapes
-// to six bytes, the worst a sentence the box takes can be, and an ended whose
-// words run so, each cross relay.sock within live.MaxHeaderBytes with their
-// records' own fields, and arrive whole; and a hold's report the supervisor
-// sends at the most the relay posts, browser.MaxOutcomeBytes with its hubs,
-// crosses whole and is posted so. On each Node, whose JSON writes them.
+// EVERY RECORD OF A HOLD FITS RELAY.SOCK'S HEADER BOUND: a batch queued from
+// a body at browser.MaxBatchBytes, a hold whose three sentences each run
+// browser.MaxHoldWordsBytes, and an ended whose words run so, each of a
+// character JSON escapes to six bytes, the longest it writes any, cross
+// relay.sock within live.MaxHeaderBytes with their records' own fields, and
+// arrive whole; a hold's report the supervisor sends at the most the relay
+// posts, browser.MaxOutcomeBytes with its hubs, and an answer copying
+// browser.MaxTextChars four-byte code points cross whole and are posted so.
+// On each Node, whose JSON writes them.
 //
-// Mutations, each red: bound a header at 64 KiB; bound it at 16 KiB, under
-// the worst ended; bound it at 63 KiB, under the worst report.
+// Mutations, each red: bound a header at 64 KiB; at 16, 20 and 63 KiB, under
+// the worst batch, ended and report; copy 30,000 code points.
 func TestEveryRecordOfAHoldFitsRelaySocksHeaderBound(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		r := relayOn(t, env, boxhelpertest.Options{})
+		batch := worstBatch(t, 1)
+		r.bridge.Command(batch.Command(1))
+		queued := r.conn.Next("batch", "the worst batch", func(boxhelpertest.Record) bool { return true })
+		var b batchRecord
+		queued.Decode(t, &b)
+		if b.T != "batch" || b.Epoch != 1 || b.Seq != batch.Seq || b.Boot != batch.Boot ||
+			!reflect.DeepEqual(b.Events, batch.Events) {
+			t.Errorf("the worst batch arrived as epoch %d, seq %d with %d events, want epoch 1, seq %d with its %d "+
+				"events as queued", b.Epoch, b.Seq, len(b.Events), batch.Seq, len(batch.Events))
+		}
+		t.Logf("the worst batch's record takes %d bytes of a header's %d", len(queued.Header), live.MaxHeaderBytes)
 		worst := strings.Repeat("\x01", browser.MaxHoldWordsBytes)
 		r.bridge.Release(endedCmd(1, worst))
 		ended := r.conn.Next("ended", "the worst ended", func(boxhelpertest.Record) bool { return true })
@@ -139,7 +152,54 @@ func TestEveryRecordOfAHoldFitsRelaySocksHeaderBound(t *testing.T) {
 		if err := json.Unmarshal(mustJSON(t, report), &sent); err != nil || !reflect.DeepEqual(got, sent) {
 			t.Errorf("the worst report was posted as %+v, want it as sent with the one hub that stated it", got)
 		}
+		copied := strings.Repeat("\U0001D11E", browser.MaxTextChars)
+		r.conn.Send(map[string]any{"t": "outcome", "v": 1, "epoch": 2, "seq": 1, "result": "applied", "applied": 1,
+			"copied": copied, "copied_cut": true})
+		answered := r.bridge.Await("the widest copy's answer", posted.N, boxhelpertest.Verb("outcome"))
+		var o struct {
+			Seq       int64  `json:"seq"`
+			Copied    string `json:"copied"`
+			CopiedCut bool   `json:"copied_cut"`
+		}
+		if err := json.Unmarshal(answered.Body, &o); err != nil || o.Seq != 1 || o.Copied != copied || !o.CopiedCut {
+			t.Errorf("the widest copy's answer was posted as %d bytes (%v), want its %d code points whole",
+				len(answered.Body), err, browser.MaxTextChars)
+		}
+		t.Logf("the widest copy's answer takes %d bytes of a header's %d", len(answered.Body), live.MaxHeaderBytes)
 	})
+}
+
+// batchRecord is a batch record on relay.sock, as a relay hands one on.
+type batchRecord struct {
+	T     string `json:"t"`
+	V     int    `json:"v"`
+	Epoch int64  `json:"epoch"`
+	browser.Batch
+}
+
+// worstBatch is a batch of seq whose body takes browser.MaxBatchBytes as JSON
+// writes it: select events, each choosing a value of a control character JSON
+// writes as six bytes, MaxOptionValueBytes of them but the last's, which runs
+// to the bound, its last few bytes plain where six do not divide what is left.
+func worstBatch(t *testing.T, seq int64) browser.Batch {
+	t.Helper()
+	chosen := func(value string) browser.Event {
+		return browser.Event{Kind: browser.EventSelect, Select: "s1", Value: value}
+	}
+	b := browser.Batch{Seq: seq, Boot: aBoot}
+	for len(mustJSON(t, b)) <= browser.MaxBatchBytes {
+		b.Events = append(b.Events, chosen(strings.Repeat("\x01", browser.MaxOptionValueBytes)))
+	}
+	b.Events[len(b.Events)-1] = chosen("a")
+	pad := browser.MaxBatchBytes - len(mustJSON(t, b)) + 1
+	last := strings.Repeat("\x01", pad/6) + strings.Repeat("a", pad%6)
+	b.Events[len(b.Events)-1] = chosen(last)
+	if got := len(mustJSON(t, b)); got != browser.MaxBatchBytes || len(last) > browser.MaxOptionValueBytes ||
+		len(b.Events) > browser.MaxBatchEvents {
+		t.Fatalf("the worst batch takes %d bytes in %d events, its last value %d, want %d within the bounds", got,
+			len(b.Events), len(last), browser.MaxBatchBytes)
+	}
+	return b
 }
 
 // worstReport is a hold's report of epoch, as the supervisor sends it,

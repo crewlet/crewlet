@@ -12,6 +12,7 @@ type writeCounter struct {
 	w               io.Writer
 	written         int64
 	writes, flushes int
+	parksAsAStream
 }
 
 func (c *writeCounter) Write(p []byte) (int, error) {
@@ -39,7 +40,7 @@ func TestATranscriptWritesItsEntriesToItsRedactionAChunkAtATime(t *testing.T) {
 	const many = 20000
 	var counter *writeCounter
 	// Held to a byte, so it streams from its first entry.
-	tr := transcriptLines{hold: 1, newStream: func(w io.Writer) transcriptStream {
+	tr := transcriptLines{hold: 1, newStream: func(w io.Writer) liveRedaction {
 		counter = &writeCounter{w: w}
 		return counter
 	}}

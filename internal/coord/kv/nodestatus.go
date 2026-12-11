@@ -76,45 +76,33 @@ func (f *FleetStore) PutNodeStatusRow(ctx context.Context, row coord.NodeStatusR
 	return nil
 }
 
-// NodeStatusRecords returns every node's record, ordered by node: a pass over
-// the nodes' own rows, one over each class read names, and the own rows again,
-// never the whole bucket.
+// NodeStatusRecords returns every node's record, ordered by node, from ONE
+// pass over the classes read names, filtered at the broker: never the whole
+// bucket, and never a pass per class, which were four listings in sequence
+// for the atlas's read where this is one. One pass is one read of every row
+// it returns ([coord.AssembleNodeStatusRecords]).
 func (f *FleetStore) NodeStatusRecords(ctx context.Context, read coord.NodeStatusRead) ([]coord.NodeStatusRecord, error) {
-	var rows []coord.NodeStatusRow
 	classes := read.Classes()
-	// THE OWN ROWS AGAIN, LAST: a node whose own row went or moved while
-	// the other classes were read is not counted whole
-	// ([coord.AssembleNodeStatusRecords]).
-	if len(classes) > 1 {
-		classes = append(classes, coord.NodeStatusOwn)
-	}
-	reread := []coord.NodeStatusRow{}
+	filters := make([]string, len(classes))
 	for i, class := range classes {
-		err := f.eachUnder(ctx, f.nodeStatus, coord.DocumentFilter(string(class)), "the nodes' "+string(class)+" rows",
-			func(kve jetstream.KeyValueEntry) error {
-				key, ok := coord.ParseNodeStatusKey(kve.Key())
-				if !ok || key.Class != class {
-					// A key this backend did not write names no row.
-					return nil
-				}
-				// COPIED: the entry's buffer belongs to the client.
-				row := coord.NodeStatusRow{Key: key, Value: bytes.Clone(kve.Value())}
-				if i > 0 && class == coord.NodeStatusOwn {
-					reread = append(reread, row)
-				} else {
-					rows = append(rows, row)
-				}
+		filters[i] = coord.DocumentFilter(string(class))
+	}
+	var rows []coord.NodeStatusRow
+	err := eachEntryUnderAny(ctx, f.js, f.nodeStatus, filters, "the nodes' status rows",
+		func(kve jetstream.KeyValueEntry) error {
+			key, ok := coord.ParseNodeStatusKey(kve.Key())
+			if !ok {
+				// A key this backend did not write names no row.
 				return nil
-			})
-		if err != nil {
-			return nil, err
-		}
+			}
+			// COPIED: the entry's buffer belongs to the client.
+			rows = append(rows, coord.NodeStatusRow{Key: key, Value: bytes.Clone(kve.Value())})
+			return nil
+		})
+	if err != nil {
+		return nil, err
 	}
-	if len(classes) == 1 {
-		// ONE PASS IS ONE READ of every row it returns.
-		return coord.AssembleNodeStatusRecords(rows, nil), nil
-	}
-	return coord.AssembleNodeStatusRecords(rows, reread), nil
+	return coord.AssembleNodeStatusRecords(rows), nil
 }
 
 // RemoveNodeStatusRow removes one row where it was written at an epoch no
@@ -157,11 +145,11 @@ func (f *FleetStore) removeNodeStatusEntry(ctx context.Context, kve jetstream.Ke
 }
 
 // DeleteNodeStatus removes every row of a node written at an epoch no later
-// than through: its own row FIRST, so a listing that met it before reads it
-// gone when it reads the own rows again after its other passes, and counts
-// none of the node ([coord.AssembleNodeStatusRecords]); then its growth row,
-// then a pass over each named class under the node. One that is not there, or is a later epoch's, is no
-// error.
+// than through: its own row FIRST, so a listing whose pass meets the removal
+// reads the own row gone before any other, and counts none of the node rather
+// than part of it ([coord.AssembleNodeStatusRecords]); then its growth row,
+// then one pass over its named classes. One that is not there, or is a later
+// epoch's, is no error.
 func (f *FleetStore) DeleteNodeStatus(ctx context.Context, node string, through int64) error {
 	if node == "" {
 		return fmt.Errorf("%w (removing one)", coord.ErrNoNodeStatus)
@@ -171,20 +159,20 @@ func (f *FleetStore) DeleteNodeStatus(ctx context.Context, node string, through 
 			return err
 		}
 	}
-	for _, class := range []coord.NodeStatusClass{coord.NodeStatusMCP, coord.NodeStatusModel} {
-		var found []jetstream.KeyValueEntry
-		err := f.eachUnder(ctx, f.nodeStatus, coord.DocumentFilter(string(class), node),
-			"the "+string(class)+" rows of "+node+" to remove them", func(kve jetstream.KeyValueEntry) error {
-				found = append(found, kve)
-				return nil
-			})
-		if err != nil {
+	var found []jetstream.KeyValueEntry
+	err := eachEntryUnderAny(ctx, f.js, f.nodeStatus, []string{
+		coord.DocumentFilter(string(coord.NodeStatusMCP), node),
+		coord.DocumentFilter(string(coord.NodeStatusModel), node),
+	}, "the named rows of "+node+" to remove them", func(kve jetstream.KeyValueEntry) error {
+		found = append(found, kve)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, kve := range found {
+		if err := f.removeNodeStatusEntry(ctx, kve, through); err != nil {
 			return err
-		}
-		for _, kve := range found {
-			if err := f.removeNodeStatusEntry(ctx, kve, through); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

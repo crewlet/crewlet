@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -66,7 +67,7 @@ func TestACollectionGoesOnFromItsReadingAsFromTheFirstByte(t *testing.T) {
 				runner, b := reportedRun(t, h, whole)
 				out := h.Output(executor.PathsFor(b))
 				b.TruncateInPlace(out.Stdout, cut)
-				reading := runner.Follow(sandbox.RunHandle{})
+				reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 				if err := reading.Advance(t.Context(), b); err != nil {
 					t.Fatalf("%s: Advance: %v", name, err)
 				}
@@ -132,7 +133,7 @@ func TestAStreamReplacedSinceItsReadingIsReadFromItsFirstByte(t *testing.T) {
 				want, _ := collectedFrom(t, runner, b, nil)
 				runner, b = reportedRun(t, h, before)
 				out := h.Output(executor.PathsFor(b))
-				reading := runner.Follow(sandbox.RunHandle{})
+				reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 				if err := reading.Advance(t.Context(), b); err != nil {
 					t.Fatalf("%s: Advance: %v", name, err)
 				}

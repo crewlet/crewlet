@@ -224,10 +224,10 @@ var claimCases = []fleetCase{{
 	},
 }, {
 	// EACH CLAIM LAPSES AT ITS OWN TTL. A webhook claims for five minutes
-	// and a Mattermost socket for thirty, in one store; a backend that
-	// held every claim for its bucket's age swallowed a webhook replay for
-	// the socket's window, and one that held every claim for the shortest
-	// let a reconnecting seat deliver a post twice.
+	// and a seat's pickup cooldown for up to thirty, in one store; a backend
+	// that held every claim for its bucket's age would swallow a webhook
+	// replay for the cooldown's window, and one that held every claim for
+	// the shortest would offer a seat work before its cooldown ends.
 	//
 	// It travels the clock rather than waiting: the deadline is the
 	// record's, judged against the `now` the next caller passes, so a
@@ -281,7 +281,7 @@ var claimCases = []fleetCase{{
 		won := make(chan bool, 16)
 		for range 16 {
 			wg.Go(func() {
-				ok, err := h.f.Claim(h.ctx, "mattermost|race", time.Minute, at)
+				ok, err := h.f.Claim(h.ctx, "slack|race", time.Minute, at)
 				won <- err == nil && ok
 			})
 		}

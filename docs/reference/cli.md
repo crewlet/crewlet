@@ -83,7 +83,6 @@ subcommand below is served by it.
 | `crewlet jira provision <company.yaml>` | Report a [Jira](../integrations/jira.md) instance against the config: which account each seat's credential authenticates as, whether every org-chart project exists and agrees about its lead, and on Data Center register the inbound webhook with a minted secret. Jira issues no credentials for a provisioner, so it reports far more than it changes |
 | `crewlet gitlab provision <company.yaml>` | Reconcile GitLab's company-level half: group check, the provisioning token's expiry warning, the webhook with its signing secret. Each agent's account, role and token are per-agent access, applied by the engine. `-dry-run` reports without touching anything. |
 | `crewlet github provision <company.yaml>` | Report a [GitHub](../integrations/github.md) deployment against the config (which account each seat's credential authenticates as) and register the inbound webhooks with a minted secret: one on the organization where the credential may, else one per named repository. GitHub issues no credentials for a provisioner, so it reports more than it changes |
-| `crewlet mattermost doctor <company.yaml>` | Check a [Mattermost](../integrations/mattermost.md) install end to end: reachability, the Site URL every browser inherits (against the address people browse, given `-browser-url`), a browser-shaped websocket upgrade, one real authenticated socket per agent seat |
 | `crewlet mcp-relay <socket>` | Not for people: the MCP server a seat's harness starts, relaying the harness's stdio to the engine's tool socket and back; see [`crewlet mcp-relay`](#crewlet-mcp-relay) |
 | `crewlet speech prepare -dir <DIR> [-platform GOOS/GOARCH]` | Download the pinned [dictation](../guides/dictation.md) recognizer, a platform's library (this machine's by default) and the model, and verify every file against its SHA-256, into `DIR`: for `dictation.recognizer_dir` on a host with no route to the releases, or a container image |
 | `crewlet speech-worker` | Not for people: the dictation recognizer the engine starts from its own binary as a child process; see [Voice Dictation](../guides/dictation.md#how-it-works) |
@@ -116,8 +115,7 @@ subcommand below is served by it.
 ### Where a command reads the company's values
 
 **Every command that reads the Tier B company document** (`crewlet llm`, every
-`crewlet <vendor> provision`, `mattermost doctor`, `confluence import` and
-`confluence resync`) resolves `${VAR}` as the engine does:
+`crewlet <vendor> provision`, `confluence import` and `confluence resync`) resolves `${VAR}` as the engine does:
 **the secret store first, the process environment behind it**. The environment
 alone would give an empty string for every value rotated into the store, and for
 `integrations.gitlab.signing_secret` empty means *mint*, so a rerun would replace a
@@ -165,8 +163,6 @@ command reads held there` (`the external broker at <host:port>` on
   with `-secret-store` each planned seat's token variable, which the sink reads
   back to decide whether to keep the seat's token (`-rotate` and
   `-dry-run` read none back).
-- **`mattermost doctor`** `integrations.mattermost.url`, `.team` and each
-  agent seat's `mattermost.bot_token` that is one whole `${VAR}`.
 - **`github provision`** `integrations.github.url`, `.token` and
   `.webhook_secret`, and the token spellings its identity scan tries in each
   agent seat's `mcp_env.github` (its own, or its unit's).
@@ -934,7 +930,7 @@ unit keys, bad cron expressions, invalid timezones, two seats declaring one
 contact identity, and a knowledge scope with no backend all fail here rather
 than at run time. A human seat with **no** contact identity is not among them
 (a person who works only through the dashboard has no chat account to name):
-validation admits it, and on a company that talks on Mattermost or Slack
+validation admits it, and on a company that talks on Slack
 prints a warning at its `contact` when it names no account on that workspace.
 On the engine's own chat, or no chat, there is no such warning. It reads **no
 environment**: Tier B keeps `${VAR}` references verbatim, so a config validates
@@ -2613,9 +2609,7 @@ same verdict:
 - **A Tier B reference as the literal text it is.** The company keeps a
   reference verbatim and resolves it only where a provider or transport is
   built, so a field with a pattern or closed set (an enum, a handle, a unit id)
-  refuses one as it would any text that is not a value of it. Exception: a
-  field whose consumer resolves a **whole** reference takes exactly one beside
-  its own rule; today that is a Mattermost seat's `username`. See
+  refuses one as it would any text that is not a value of it. See
   [Environment Variable References](../getting-started/configuration.md#environment-variable-references).
 
 ### Credential positions: `x-crewlet-secret`
@@ -3310,47 +3304,6 @@ and the record a tool call always has. See [LLM Backends](../concepts/llm-backen
   stdin it half-closes, so the answer to a call already sent still arrives.
 - It cannot reach a socket? It prints one line on stderr naming the path, and
   exits 1 — which the harness reports as an MCP server that failed to start.
-
-## `crewlet mattermost provision` (retired)
-
-Each agent's Mattermost bot, its roles, its channels and its token are managed
-from the Mattermost integration's **Agents** tab and applied by the reconcile
-loop, which seals each bot's token under the name the engine derives for the
-seat. The command answers with that and changes nothing. To check an install,
-use [`crewlet mattermost doctor`](#crewlet-mattermost-doctor); see
-[Each agent's access](../integrations/mattermost.md#each-agents-access-roles-and-channels).
-
-## `crewlet mattermost doctor`
-
-```
-crewlet mattermost doctor <company.yaml> [-browser-url URL] [-admin-token TOKEN]
-                                         [-config PATH] [-api URL]
-```
-
-Checks a Mattermost install by exercising what actually breaks, in the order it breaks — and **no operator credential is required**: the seat tokens already in the config are what the engine authenticates with, so they are the honest thing to check with, and minting an admin token to find out whether a company works is a step that exists only to be skipped. Pass `-admin-token` (or export `MATTERMOST_ADMIN_TOKEN`) to run the shared checks as somebody else.
-
-**Where people browse is an input.** The server reports where it *believes* it is browsed — its Site URL — and `integrations.mattermost.url` may be any route to it (an in-cluster Service, say), so neither tells the doctor the address people actually type. `-browser-url` does, and falls back to `$MATTERMOST_PUBLIC_URL`, the variable the compose stack sets the Site URL from. Given it, the Site URL is held to it and the browser probe is sent there; without it, the Site URL is judged on its own, the probe can stand in only for a browser at the Site URL, and the `site url` line says what was not asked.
-
-| Flag | Description |
-|------|-------------|
-| `-browser-url` | The address people type into their browser to reach Mattermost. Falls back to `$MATTERMOST_PUBLIC_URL`; must be an absolute `http` or `https` address. |
-| `-admin-token` | A Mattermost token to run the shared checks as. Falls back to `$MATTERMOST_ADMIN_TOKEN`, and failing that borrows a seat's own. |
-| `-config` | Tier A config naming this node's store and keyring, for resolving the company's `${VAR}`s. |
-| `-api URL` | The node to read the company's stored values through — a node that holds data, from a `seats` node, a member of a cluster whose engine is stopped, or a machine that is not a node. Default: this node's engine when it runs, and the fleet's store itself when it is stopped ([Where a command reads the company's values](#where-a-command-reads-the-companys-values)). |
-
-| Check | What it catches |
-|---|---|
-| `GET /system/ping`, **unauthenticated** | Wrong URL, no route from here — and a `url` the server redirects, or answers with its web app's page, which names the `url` to set (the engine follows no redirect; see [The address the engine dials](../integrations/mattermost.md#the-address-the-engine-dials)). First and without a credential, because a bad token must not make a healthy server look dead — the two have completely different remedies. |
-| `ServiceSettings.SiteURL` | The setting with no error message: unset, not an absolute `http(s)` address, a default port spelled out, or — given `-browser-url` — not the address people type. Mattermost accepts a **browser's** websocket only when its `Origin` matches the Site URL's scheme and host, so a wrong one silently costs every human live updates while the agents, whose sockets carry no `Origin`, keep working. The Site URL is never compared with `integrations.mattermost.url`: people browse the one and the engine dials the other. See [The Site URL](../integrations/mattermost.md#the-site-url). |
-| A websocket upgrade sent **with** a browser's `Origin` | What every human's live feed does, `AllowCorsFrom` included. Given `-browser-url`, a browser there: sent to that address under the Site URL's path, so a reverse proxy that drops `Upgrade` fails it too. Without it, it carries the Site URL's own `Origin` to `url` and sees nothing in front of the server. The `Origin` is what a browser sends: scheme and host, no path, no default port. |
-| The configured team | Channels are team-scoped, so a team that does not resolve is a company where no bot can be placed. |
-| Per seat: its own credential, a real socket, its channels | A revoked token, a disabled bot, a `${VAR}` that never reached this deployment, or a bot in **no channel** — which hears only direct messages while its account looks perfectly healthy. |
-
-Each seat is checked with **its own** credential, because "the server accepts sockets" and "this bot wakes" are different questions and only the second delivers a message. A seat that fails early is not asked the later ones: one whose token did not resolve is never dialled, and one whose credential is refused is never asked about its channels — reporting those as separate failures would send an operator after faults nobody observed. The same rule governs the run as a whole: an unreachable server, an unreadable server config or a missing credential **stops** the checks and says so, because one failing line with nothing after it otherwise reads as "one thing is wrong" when it means "nothing else was even asked".
-
-Read-only. Exits non-zero when any check fails, so it drops into a deploy script — and without `-browser-url` or `$MATTERMOST_PUBLIC_URL`, a pass has not asked whether people browse the Site URL.
-
----
 
 ## `crewlet gitlab provision`
 

@@ -135,11 +135,15 @@
 // holds MaxReach behind where it resumes and a step past it, about 290 KiB, in
 // one buffer it reads in place; the keys' stage four blocks' reach and a step,
 // and, waiting on its claims, at most the claims' lag, about 5.3 MiB. That is
-// at most about 23 MiB of text, and about 33 MiB of the edits, values and
+// at most about 23 MiB of text, and about 38 MiB of the edits, values and
 // claims beside it, where a text is markers end to end. So a stream allocates
 // its buffers, about 16 MiB, and past them under a quarter of a byte a byte of
 // a session or a PDF, a few where passwords are dense. Tests hold each. A live
 // stream also holds its text past the settled point, [liveHeldBytes] at most.
+//
+// A STREAM KEPT BETWEEN WRITES PARKS ([Stream.Park]): each stage keeps only
+// what it holds ([Stream.Retained]), and its buffers serve the next write
+// from a bounded free list ([StageBuffers]).
 //
 // A WINDOW DECIDED EARLY IS CHECKED, AND A STREAM THAT FINDS IT READ A CLAIM
 // OTHERWISE REFUSES ([ErrDecidedEarly]). Every token's and AWS secret's claim,
@@ -2959,14 +2963,19 @@ func valueBack[T textual](text T, at, i int) int {
 	return i
 }
 
-// escapedBreakAt is how long the escaped line break beginning at i is — `\n`,
-// or `\r` and `\n` — or 0.
+// escapedBreaks are the spellings of an escaped line break: what a password's
+// value is read on across ([valueStop]), and what a value is written apart at,
+// a marker for each piece between them ([writeValue]), which [GrowthBound]
+// counts.
+var escapedBreaks = [...]string{`\n`, `\r\n`}
+
+// escapedBreakAt is how long the escaped line break beginning at i is
+// ([escapedBreaks]), or 0.
 func escapedBreakAt[T textual](text T, i int) int {
-	switch {
-	case tHasPrefix(text[i:], `\n`):
-		return 2
-	case tHasPrefix(text[i:], `\r\n`):
-		return 4
+	for _, b := range escapedBreaks {
+		if tHasPrefix(text[i:], b) {
+			return len(b)
+		}
 	}
 	return 0
 }

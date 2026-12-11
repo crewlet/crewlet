@@ -337,7 +337,7 @@ func TestAnInformChannelMustBeOneTheChartDeclares(t *testing.T) {
 		refusal          string
 	}{
 		"an undeclared channel": {"slack", "random", "releases, product"},
-		"a surface not held":    {"mattermost", "releases", "slack"},
+		"a surface not held":    {"chat", "releases", "slack"},
 	} {
 		trk := newFakeTracker()
 		got := callWork(t, informRegistry(t, trk, nil), builtin.CommentOnWorkTool,

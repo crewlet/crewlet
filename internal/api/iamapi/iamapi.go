@@ -97,6 +97,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -304,6 +305,11 @@ type Options struct {
 
 	// Now is the clock, injectable so a case can pin an expiry.
 	Now func() time.Time
+
+	// Fleet is the fleet's time a session's liveness is judged on, as the
+	// session's own standing is (ADR-0203). Required: the engine's
+	// FleetTime().
+	Fleet fleettime.Clock
 }
 
 // Mailer queues an invitation's mail: the engine names the company and the
@@ -329,6 +335,7 @@ type Service struct {
 	audit     Audit
 	mail      Mailer
 	now       func() time.Time
+	fleet     fleettime.Clock
 }
 
 // New builds it, or says which half is missing.
@@ -359,6 +366,8 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("iamapi: this surface needs the company this " +
 			"node runs: /iam/seats lists its human seats, and an empty list " +
 			"would read as a company with none")
+	case opts.Fleet.IsZero():
+		return nil, errors.New("iamapi: Options.Fleet is unset; pass the engine's FleetTime()")
 	}
 	s := &Service{
 		directory: opts.Directory, authority: opts.Authority,
@@ -369,6 +378,7 @@ func New(opts Options) (*Service, error) {
 		audit:   opts.Audit,
 		mail:    opts.Mail,
 		now:     opts.Now,
+		fleet:   opts.Fleet,
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }

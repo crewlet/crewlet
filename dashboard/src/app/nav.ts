@@ -957,9 +957,8 @@ export const WORKSPACES: WorkspaceRow[] = [
     // in place of every chat page for a reader without it. What the screen
     // answers is only what is chat's own: a credential acting as no seat.
     grants: ["chatlet"],
-    // AND CHATLET'S: a company talking on Mattermost or Slack, or on
-    // nothing, has no room here to read, so the row is hidden as Worklet is on
-    // Jira, and its addresses say where the company's chat is instead
+    // AND CHATLET'S: a company talking on Slack, or on nothing, has no room
+    // here to read, so the row is hidden as Worklet is on Jira, and its addresses say where the company's chat is instead
     // (`ServiceNotice.tsx`).
     service: "chat",
     sections: [

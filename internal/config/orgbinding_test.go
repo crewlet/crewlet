@@ -7,8 +7,8 @@ import (
 	"github.com/crewlet/crewlet/internal/envref"
 )
 
-// orgCompany is a company whose Datadog and Mattermost integrations hold their
-// own values, with one seat on at both and one off.
+// orgCompany is a company whose Datadog integration holds its own values, with
+// one seat on there and one off.
 func orgCompany(servers ...config.MCPServer) *config.Company {
 	on, off := true, false
 	return &config.Company{
@@ -16,13 +16,11 @@ func orgCompany(servers ...config.MCPServer) *config.Company {
 		Integrations: config.Integrations{
 			Datadog: &config.Datadog{Enabled: true, Provisioning: &config.DatadogProvisioning{
 				Site: "datadoghq.com", APIKey: "${DATADOG_API_KEY}", AppKey: "${DATADOG_APP_KEY}"}},
-			Mattermost: &config.Mattermost{Enabled: true, URL: "https://chat.example.com", Team: "acme"},
 		},
 		MCPServers: servers,
 		Roles: []config.Role{
 			{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
-				Datadog:    &config.RoleDatadog{Enabled: &on},
-				Mattermost: &config.RoleMattermost{Enabled: &on}}},
+				Datadog: &config.RoleDatadog{Enabled: &on}}},
 			{Name: "Designer", Handle: "designer", Integrations: config.RoleIntegrations{
 				Datadog: &config.RoleDatadog{Enabled: &off}}},
 		},
@@ -34,8 +32,7 @@ func orgCompany(servers ...config.MCPServer) *config.Company {
 // the seat's server is started without DD_API_KEY.
 func TestTheIntegrationHandsEverySeatItsOwnValuesBesideTheSeatsKey(t *testing.T) {
 	t.Parallel()
-	cfg := orgCompany(remote("datadog", "https://mcp.datadoghq.com/v1/mcp"),
-		stdio("mattermost", "uvx", "mcp-server-mattermost==0.6.1"))
+	cfg := orgCompany(remote("datadog", "https://mcp.datadoghq.com/v1/mcp"))
 	o, err := cfg.Organization()
 	if err != nil {
 		t.Fatal(err)
@@ -45,9 +42,6 @@ func TestTheIntegrationHandsEverySeatItsOwnValuesBesideTheSeatsKey(t *testing.T)
 	if len(dd) != 2 || dd["DD_API_KEY"] != "${DATADOG_API_KEY}" ||
 		dd["DD_APPLICATION_KEY"] != "${"+envref.SealedName("datadog", "APP_KEY", "sre")+"}" {
 		t.Errorf("Datadog's server is handed %v, want the organization's key beside the seat's own", dd)
-	}
-	if got := sre.MCPEnv["mattermost"]["MATTERMOST_URL"]; got != "https://chat.example.com" {
-		t.Errorf("Mattermost's server is handed the address %q, want the integration's", got)
 	}
 	if designer := o.AgentSeatByHandle("designer"); len(designer.MCPEnv["datadog"]) != 0 {
 		t.Errorf("a seat that is off was handed %v", designer.MCPEnv["datadog"])

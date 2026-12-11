@@ -12,17 +12,15 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// mattermostBlock is a Mattermost integration written the way a real company
-// writes it — enabled, with the two fields that are required then — so a case
-// about the chat axis cannot pass by leaving the vendor block invalid.
-const mattermostBlock = "integrations:\n  mattermost:\n    enabled: true\n" +
-	"    url: https://chat.example.com\n    team: acme\n"
+// slackBlock is the org-level Slack integration, which is how a company
+// declares the vendor chat surface with no seat carrying an app.
+const slackBlock = "integrations:\n  slack: {typing_status: addressed}\n"
 
 // THE THIRD AXIS DERIVES FROM THE VENDOR IT WOULD DUPLICATE, as the tracker
 // and the knowledge base do.
 //
 // The signal is the BLOCK'S PRESENCE and nothing inside it, because every
-// setting a chat block carries has a default: `mattermost: {}` says where a
+// setting a chat block carries has a default: `slack: {}` says where a
 // company's people are, and writing nothing says its seats need somewhere to
 // talk.
 //
@@ -47,20 +45,15 @@ func TestTheChatBackendDerivesFromTheVendorPresent(t *testing.T) {
 		"a company that configures nothing talks natively": {
 			"name: Acme\n", ChatChatlet, "",
 		},
-		"an enabled mattermost block is a vendor surface": {
-			"name: Acme\n" + mattermostBlock, ChatVendor, "integrations.mattermost",
-		},
-		// A BLOCK THAT IS NOT ENABLED STILL COUNTS, because the derivation
-		// asks where this company's conversations live rather than whether
-		// the transport is running today: switching a paused Mattermost
-		// company to Chatlet behind its operator's back is how a team
-		// comes back to two histories.
-		"a mattermost block with nothing in it is a vendor surface": {
-			"name: Acme\nintegrations:\n  mattermost: {}\n", ChatVendor, "integrations.mattermost",
-		},
 		"an org-level slack block is a vendor surface": {
-			"name: Acme\nintegrations:\n  slack: {typing_status: addressed}\n", ChatVendor,
-			"integrations.slack",
+			"name: Acme\n" + slackBlock, ChatVendor, "integrations.slack",
+		},
+		// A BLOCK WITH NOTHING IN IT STILL COUNTS, because the derivation
+		// asks where this company's conversations live rather than what the
+		// block tunes: switching such a company to Chatlet behind its
+		// operator's back is how a team comes back to two histories.
+		"a slack block with nothing in it is a vendor surface": {
+			"name: Acme\nintegrations:\n  slack: {}\n", ChatVendor, "integrations.slack",
 		},
 		// SLACK IS THE ONE THAT HIDES. Every credential is per seat, and the
 		// org-level block holds working-indicator settings a company may
@@ -79,7 +72,7 @@ func TestTheChatBackendDerivesFromTheVendorPresent(t *testing.T) {
 			ChatVendor, "the seats' Slack apps",
 		},
 		"a named backend wins over the derivation": {
-			"name: Acme\nchat: {backend: none}\n" + mattermostBlock, ChatNone, "",
+			"name: Acme\nchat: {backend: none}\n" + slackBlock, ChatNone, "",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -110,8 +103,7 @@ func TestEveryVendorChatSurfaceIsReadFromOneStatement(t *testing.T) {
 	// table with no document here fails rather than passing over a company
 	// that declares nothing.
 	declaring := map[string]string{
-		"mattermost": "name: Acme\n" + mattermostBlock,
-		"slack":      "name: Acme\nintegrations:\n  slack: {typing_status: addressed}\n",
+		"slack": "name: Acme\n" + slackBlock,
 	}
 	if len(chatVendors) != len(declaring) {
 		t.Errorf("%d chat vendors and %d declaring documents: a vendor was "+
@@ -167,12 +159,12 @@ func TestTheChatAxisRefusesWhatItCannotResolve(t *testing.T) {
 	// one surface and the agents are reading the other.
 	t.Run("Chatlet beside a vendor chat surface is refused", func(t *testing.T) {
 		t.Parallel()
-		err := rejects(t, "name: Acme\nchat: {backend: chatlet}\n"+mattermostBlock,
+		err := rejects(t, "name: Acme\nchat: {backend: chatlet}\n"+slackBlock,
 			"chat.backend")
 		if !errors.Is(err, ErrConflict) {
 			t.Fatalf("want ErrConflict, got %v", err)
 		}
-		for _, want := range []string{"integrations.mattermost", "Remove one"} {
+		for _, want := range []string{"integrations.slack", "Remove one"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("refusal = %q, want it to say %q", err, want)
 			}
@@ -187,16 +179,6 @@ func TestTheChatAxisRefusesWhatItCannotResolve(t *testing.T) {
 		if !strings.Contains(err.Error(), "roles[0].integrations.slack") {
 			t.Errorf("refusal = %q, want it to name the seat's own app", err)
 		}
-		// AND TWO VENDOR SURFACES ARE ONE SIDE, not two members of a pair:
-		// "Remove one" is Chatlet or both blocks, and "both" is Chatlet and
-		// the vendor chat, never three things.
-		err = rejects(t, "name: Acme\nchat: {backend: chatlet}\n"+mattermostBlock+
-			"  slack: {typing_status: addressed}\n", "chat.backend")
-		const both = "Chatlet and the vendor surfaces at integrations.mattermost and " +
-			"integrations.slack can't both run"
-		if !strings.Contains(err.Error(), both) {
-			t.Errorf("refusal = %q, want it to say %q", err, both)
-		}
 	})
 
 	t.Run("a vendor backend with no vendor block is refused", func(t *testing.T) {
@@ -205,7 +187,7 @@ func TestTheChatAxisRefusesWhatItCannotResolve(t *testing.T) {
 		if !errors.Is(err, ErrConflict) {
 			t.Fatalf("want ErrConflict, got %v", err)
 		}
-		if !strings.Contains(err.Error(), "integrations.mattermost") {
+		if !strings.Contains(err.Error(), "integrations.slack") {
 			t.Errorf("refusal = %q, want it to name a surface to add", err)
 		}
 	})
@@ -216,7 +198,7 @@ func TestTheChatAxisRefusesWhatItCannotResolve(t *testing.T) {
 	t.Run("a Chatlet block on a vendor company is refused", func(t *testing.T) {
 		t.Parallel()
 		err := rejects(t, "name: Acme\nchat:\n  chatlet:\n    message_retention_days: 90\n"+
-			mattermostBlock, "chat.chatlet")
+			slackBlock, "chat.chatlet")
 		if !errors.Is(err, ErrConflict) {
 			t.Fatalf("want ErrConflict, got %v", err)
 		}
@@ -229,7 +211,7 @@ func TestTheChatAxisRefusesWhatItCannotResolve(t *testing.T) {
 
 	t.Run("a backend outside the closed set is refused", func(t *testing.T) {
 		t.Parallel()
-		err := rejects(t, "name: Acme\nchat: {backend: mattermost}\n", "chat.backend")
+		err := rejects(t, "name: Acme\nchat: {backend: slack}\n", "chat.backend")
 		if !errors.Is(err, ErrShape) {
 			t.Fatalf("want ErrShape, got %v", err)
 		}
@@ -276,11 +258,11 @@ func TestTheChatAxisRefusesInShortSentences(t *testing.T) {
 			"      - name: Ann\n  - name: Beta\n    channel: eng\n    roles:\n      - name: Bob\n"
 	)
 	refusals := []struct{ name, doc, path string }{
-		{"a backend outside the set", "name: Acme\nchat: {backend: mattermost}\n", "chat.backend"},
-		{"Chatlet beside a vendor", "name: Acme\nchat: {backend: chatlet}\n" + mattermostBlock, "chat.backend"},
+		{"a backend outside the set", "name: Acme\nchat: {backend: slack}\n", "chat.backend"},
+		{"Chatlet beside a vendor", "name: Acme\nchat: {backend: chatlet}\n" + slackBlock, "chat.backend"},
 		{"a vendor with no surface", "name: Acme\nchat: {backend: vendor}\n", "chat.backend"},
 		{"a Chatlet block on a vendor company",
-			"name: Acme\nchat:\n  chatlet:\n    message_retention_days: 90\n" + mattermostBlock, "chat.chatlet"},
+			"name: Acme\nchat:\n  chatlet:\n    message_retention_days: 90\n" + slackBlock, "chat.chatlet"},
 		{"a retention out of range",
 			"name: Acme\nchat:\n  chatlet:\n    message_retention_days: 3\n", "chat.chatlet.message_retention_days"},
 		{"two units on one channel", twoTeams, "units[0].channel"},
@@ -511,7 +493,7 @@ func TestAUnitChannelIsAnAddressWithAGrammar(t *testing.T) {
 		"a hyphenated name":          "core-engineering",
 		"digits":                     "team-42",
 		"a name starting in a digit": "2fa-rollout",
-		// THE UNDERSCORE IS EVERY VENDOR'S: a Slack or Mattermost company
+		// THE UNDERSCORE IS EVERY VENDOR'S: a Slack company
 		// whose real channel is `core_engineering` names it as written.
 		"an underscore":   "core_engineering",
 		"the longest one": strings.Repeat("e", 64),
@@ -565,13 +547,13 @@ func TestAUnitChannelIsAnAddressWithAGrammar(t *testing.T) {
 // on only one cannot tell which.
 //
 // A warning rather than a refusal THERE: two teams that genuinely stand up
-// together in one Mattermost channel is a real company, and so is a unit split
+// together in one Slack channel is a real company, and so is a unit split
 // in the chart before its own room exists. On Chatlet the engine builds
 // the room and a room belongs to one unit, so the same shape is an admission
 // rule instead (unitrooms_test.go).
 func TestAChannelTwoUnitsDeclareIsWarnedAboutBesideBoth(t *testing.T) {
 	t.Parallel()
-	c := mustCompany(t, "name: Acme\n"+mattermostBlock+"units:\n"+
+	c := mustCompany(t, "name: Acme\n"+slackBlock+"units:\n"+
 		"  - name: Product\n    id: product\n    channel: delivery\n"+
 		"    roles:\n      - name: PM\n"+
 		"  - name: Engineering\n    id: engineering\n    channel: delivery\n"+
@@ -606,7 +588,7 @@ func TestAChannelTwoUnitsDeclareIsWarnedAboutBesideBoth(t *testing.T) {
 	// AND A CHILD THAT INHERITS ITS PARENT'S IS NOT A COLLISION. Inheritance
 	// is the feature: reading the effective channel rather than the declared
 	// one would warn about every team in a division that named a room once.
-	inherits := mustCompany(t, "name: Acme\n"+mattermostBlock+"units:\n"+
+	inherits := mustCompany(t, "name: Acme\n"+slackBlock+"units:\n"+
 		"  - name: Engineering\n    id: engineering\n    channel: delivery\n"+
 		"    roles:\n      - name: CTO\n"+
 		"    children:\n      - name: Platform\n        id: platform\n"+
@@ -666,9 +648,9 @@ func TestAChatletCompanyWithNoChannelsIsWarnedAbout(t *testing.T) {
 	}
 
 	// AND A VENDOR COMPANY IS NOT WARNED, because the rooms are already
-	// there: somebody made them in Mattermost, and a unit that names none
+	// there: somebody made them in Slack, and a unit that names none
 	// costs a line in a prompt rather than a place to talk.
-	if got := channelWarnings(mustCompany(t, chart+mattermostBlock)); len(got) != 0 {
+	if got := channelWarnings(mustCompany(t, chart+slackBlock)); len(got) != 0 {
 		t.Errorf("a vendor-chat company warned about channels: %v", got)
 	}
 

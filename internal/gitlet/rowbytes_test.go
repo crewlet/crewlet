@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -178,11 +179,19 @@ func TestARowsComputedSizeIsItsEncodingsLength(t *testing.T) {
 // omitempty field are measured; a slice and a pointer are nil a quarter of the
 // time too.
 func fill(rng *rand.Rand, v reflect.Value) {
+	instant := func() time.Time {
+		nanos := []int{0, 1, 120_000_000, 999_999_999, 500_000}[rng.IntN(5)]
+		return time.Unix(rng.Int64N(4_000_000_000), int64(nanos)).UTC()
+	}
 	switch v.Type() {
 	case reflect.TypeFor[time.Time]():
 		if rng.IntN(4) > 0 {
-			nanos := []int{0, 1, 120_000_000, 999_999_999, 500_000}[rng.IntN(5)]
-			v.Set(reflect.ValueOf(time.Unix(rng.Int64N(4_000_000_000), int64(nanos)).UTC()))
+			v.Set(reflect.ValueOf(instant()))
+		}
+		return
+	case reflect.TypeFor[fleettime.Started]():
+		if rng.IntN(4) > 0 {
+			v.Set(reflect.ValueOf(fleettime.StoredStarted(instant())))
 		}
 		return
 	case reflect.TypeFor[objstore.Key]():

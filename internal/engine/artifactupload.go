@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	"github.com/crewlet/crewlet/internal/artifactupload/vendor"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/static"
 )
 
@@ -55,8 +56,9 @@ func (e *Engine) buildArtifactUploads() (*artifactupload.Service, error) {
 	switch {
 	case e.objects == nil:
 		return nil, fmt.Errorf("%w: it runs no object store", ErrNoUploads)
-	case e.backends == nil || e.backends.Fleet == nil:
-		return nil, fmt.Errorf("%w: it runs no coordination store to reserve bytes in", ErrNoUploads)
+	case e.backends == nil || e.backends.Fleet == nil || e.backends.Coord == nil:
+		return nil, fmt.Errorf("%w: it runs no coordination store to reserve bytes and hold uploads in",
+			ErrNoUploads)
 	case e.router == nil:
 		return nil, fmt.Errorf("%w: it reaches no artifacts estate", ErrNoUploads)
 	}
@@ -75,8 +77,13 @@ func (e *Engine) buildArtifactUploads() (*artifactupload.Service, error) {
 	}
 	store := e.objects.store
 	estate := e.router.Artifacts()
+	// A KEYED FINALIZE'S LEASE at the seat lease TTL, the bound a dead node's
+	// work moves in, so a retry after a node died waits that long; its release
+	// is a step of the stop, as a duty's is ([holdLeases]).
 	deps := artifactupload.Deps{
 		Objects: store, Reservations: e.backends.Fleet, Writes: estate, Reads: estate,
+		Leases:      holdLeases{Backend: e.backends.Coord, engine: e},
+		FinalizeTTL: min(e.leaseTTL, coord.MaxDutyTTL), Holder: e.incarnation,
 		Limits: e.artifactLimits, Vendor: cache, Hosts: hosts, Runtimes: runtimes, Kits: kits,
 	}
 	// A DIRECT PUT ONLY WHERE THE BACKEND PROVED IT: the s3 backend's boot

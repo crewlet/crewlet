@@ -560,7 +560,6 @@ func codeNodeStore(t *testing.T) config.Bootstrap {
 	b.Store.Path = filepath.Join(dir, "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(dir, "stream"))
 	brokertest.GitletCacheIn(&b.Gitlet)
-	PinGitLanes(&b)
 	SeedStore(t, &b)
 	return b
 }
@@ -594,7 +593,7 @@ func bootCodeNode(t *testing.T, b *config.Bootstrap, company *config.Company,
 		t.Fatalf("OpenBackends: %v", err)
 	}
 	t.Cleanup(func() { back.Close(context.Background()) })
-	e, err := New(t.Context(), Options{Bootstrap: b, Company: company, Backends: back,
+	e, err := New(brokertest.GitletMemoryIn(t.Context()), Options{Bootstrap: b, Company: company, Backends: back,
 		ActivatedAt: activatedAt})
 	if err != nil {
 		t.Fatalf("New: %v", err)

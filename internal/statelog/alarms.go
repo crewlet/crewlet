@@ -593,6 +593,10 @@ type Reading struct {
 	ClockSkew, BrokerClockSkew time.Duration
 	ClockSkewNodes             int
 	ClockSkewBound             time.Duration
+	// ClockSkewApart is a measure whose ClockSkewNodes leave this node out: a
+	// node without `data`, measured off a clock row its own that never joins
+	// the median, leaving the member's half to the data nodes.
+	ClockSkewApart bool
 
 	// BoxLineHarness is the harness this node's company runs in boxes on its
 	// host whose run resuming the largest session it resumes would hold more
@@ -1778,6 +1782,7 @@ var table = []rule{
 		// the one to fix; measured against the member alone, a node read the
 		// member's drift as its own.
 		kind:  KindClockSkew,
+		local: true,
 		title: "A server clock is wrong",
 		person: "A server's clock is far off the others', so cleanup may delete files in use " +
 			"and timed decisions go wrong. Turn on time sync there.",
@@ -1788,7 +1793,7 @@ var table = []rule{
 			// Two clauses, not a list: each has its own verb and the second reads
 			// the first's fleet as "it", joined by ", and"; words.And would run
 			// them together without the comma.
-			fleet := fleetClock(r.ClockSkewNodes)
+			fleet := fleetClock(r.ClockSkewNodes, r.ClockSkewApart)
 			var off string
 			if magnitude(r.ClockSkew) > r.ClockSkewBound {
 				off = fmt.Sprintf("this node's clock runs %s %s %s",
@@ -1814,8 +1819,8 @@ var table = []rule{
 		},
 		remedy: "Run an NTP client (chrony, systemd-timesyncd) on the machine whose clock " +
 			"the alarm names. Where it names this node's clock, that is this node. Where it " +
-			"names the clock of the broker member leading the position register, every node " +
-			"raises it alike and the clock to fix is that member's alone: on an embedded " +
+			"names the clock of the broker member leading the position register, every data " +
+			"node raises it alike and the clock to fix is that member's alone: on an embedded " +
 			"broker one of the data nodes — the one also raising this alarm about its own " +
 			"clock — and on an external NATS cluster the server leading the register's " +
 			"stream, which `nats stream info KV_crewlet_statelog_positions` names. With two " +
@@ -1831,7 +1836,10 @@ var table = []rule{
 			"read on every heartbeat: each data node's row carries the instant the node stamped on it and the " +
 			"instant the broker stored it, so each says how far that node's clock stands from " +
 			"the member's, and the median of them is the fleet's clock, off by no more than a " +
-			"heartbeat's own work between the two instants. See docs/guides/deployment.md.",
+			"heartbeat's own work between the two instants. A node without the `data` role writes " +
+			"a clock row of its own in the same register every heartbeat and is measured against " +
+			"that median, which its row never joins, so it raises this alarm about its own clock " +
+			"and leaves the member's to the data nodes. See docs/guides/deployment.md.",
 	},
 	{
 		// Judged against the line the node kept at its start and the harnesses
@@ -1915,8 +1923,8 @@ var table = []rule{
 			"its new limit within ten seconds, without a restart. Or, where " +
 			"gitlet.max_transfers is set, give it fewer transfers. What the node " +
 			"keeps is fixed when it boots: first the Go runtime's share for the " +
-			"executor's pools it runs (107 MiB of transcript reads, 3 107 MiB on " +
-			"a node running seats) and the answers in flight (284 MiB), the " +
+			"executor's pools it runs (107 MiB of transcript reads, 3 213 MiB on " +
+			"a node running seats, and 38 MiB for each further set of stage buffers its memory backs past its floors) and the answers in flight (284 MiB), the " +
 			"store's page cache (a sixteenth of its " +
 			"memory) and its read lane (128 MiB a core), and on a node whose boxes " +
 			"run harnesses on its host the line it keeps for them, at least one " +
@@ -1924,22 +1932,23 @@ var table = []rule{
 			"The boxes' line), then of " +
 			"the memory they leave 224 MiB for every transfer its git " +
 			"lane admits, whatever it serves, and 896 MiB for each core its " +
-			"memory backs at 2 GiB a core. An unset gitlet.max_transfers is sized " +
-			"to that memory, no more than one for every 512 MiB, and leaves the " +
-			"background work 256 MiB for each backed core; a figure set by hand " +
-			"is kept as written, and leaves it nothing once its transfers' " +
-			"224 MiB each reach the memory less the cores' 896 MiB each: at as " +
-			"little as 56% of the transfers the memory holds at 224 MiB each, " +
-			"where the node has a core for every 2 GiB of it or more. A budget " +
-			"of zero clears when gitlet.max_transfers is lowered or unset, or when " +
-			"the node is given memory past what it keeps, in place or at a " +
-			"boot. A restart alone keeps the same lanes over the same memory, " +
-			"and clears it only where gitlet.max_transfers is unset and the memory " +
-			"was lowered after the node booted, since the lanes are then sized " +
-			"to what it has. A node whose boot logged `code_cache_memory_short` " +
-			"keeps more than its memory, so its budget is zero: give it the " +
-			"`memory_needed` that line names, 4 GiB or more in all where it runs " +
-			"seats beside Gitlet at the default node.max_concurrent. See " +
+			"memory backs at 2 GiB a core, less what keeps the background work its " +
+			"floor, 375 MiB (one compaction of a repository of 100 000 objects). " +
+			"An unset gitlet.max_transfers is sized to that memory, no more than " +
+			"one for every 512 MiB, and leaves the background work 256 MiB for " +
+			"each backed core, or the floor where that is more. A node that " +
+			"cannot keep the floor beside its lines and its transfers is refused " +
+			"at boot, a gitlet.max_transfers set by hand past the most that keep " +
+			"it naming that most, so a budget short of the floor is a memory " +
+			"lowered after the node booted: the serving share gives way first, and " +
+			"the budget falls short of the floor once the memory is less than the " +
+			"node's lines, its transfers' 224 MiB each and the floor, and to " +
+			"nothing once it is less than the lines and the transfers. The node " +
+			"then logs `code_cache_memory_short` once, naming the " +
+			"`memory_needed` that holds its floor. It clears when the node is " +
+			"given that memory back, in place or at a boot; a restart over the " +
+			"lowered memory sizes an unset gitlet.max_transfers to it, and refuses " +
+			"one set by hand that it no longer holds. See " +
 			"docs/concepts/gitlet.md.",
 	},
 	{
@@ -3036,8 +3045,15 @@ func clockSide(d time.Duration) string {
 
 // fleetClock names the fleet's clock a `clock_skew` measure stands against:
 // the median of the data nodes' clocks the position register holds a recent
-// row of, which with one node is that node's own.
-func fleetClock(nodes int) string {
+// row of, which with one node is that node's own, or, apart from them, the
+// one data node's.
+func fleetClock(nodes int, apart bool) string {
+	if apart {
+		if nodes == 1 {
+			return "the fleet's clock (its one data node's)"
+		}
+		return fmt.Sprintf("the fleet's clock (the median of %d data nodes')", nodes)
+	}
 	if nodes <= 1 {
 		return "the fleet's clock (this node's own: the register holds no other data " +
 			"node's recent row)"

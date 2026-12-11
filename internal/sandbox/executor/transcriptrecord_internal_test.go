@@ -159,6 +159,7 @@ type discardStream struct {
 	w      io.Writer
 	fed    int
 	refuse bool
+	parksAsAStream
 }
 
 const refusedWrite = "written before the refusal"
@@ -193,7 +194,7 @@ func (s *discardStream) Close() error {
 func TestATranscriptPastItsHoldHoldsOnlyItsHalves(t *testing.T) {
 	t.Parallel()
 	stream := &discardStream{}
-	tr := transcriptLines{newStream: func(w io.Writer) transcriptStream {
+	tr := transcriptLines{newStream: func(w io.Writer) liveRedaction {
 		stream.w = w
 		return stream
 	}}
@@ -218,7 +219,7 @@ func TestATranscriptPastItsHoldHoldsOnlyItsHalves(t *testing.T) {
 // are all it was fed, and nothing the stream wrote is kept.
 func TestATranscriptTheStreamRefusesIsWithheld(t *testing.T) {
 	t.Parallel()
-	tr := transcriptLines{hold: 1 << 10, newStream: func(w io.Writer) transcriptStream {
+	tr := transcriptLines{hold: 1 << 10, newStream: func(w io.Writer) liveRedaction {
 		return &discardStream{w: w, refuse: true}
 	}}
 	entries := runEntries(200)
@@ -252,7 +253,7 @@ func TestALiveReadingShowsTheRecordFromItsFirstRead(t *testing.T) {
 	join := strings.Join(entries, "\n")
 	runner, b, p := claudeRun(t, entries)
 	b.Put(p.Done(), "0")
-	reading := runner.Follow(sandbox.RunHandle{})
+	reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 	got, err := reading.Read(t.Context(), b)
 	if err != nil {
 		t.Fatalf("Read: %v", err)

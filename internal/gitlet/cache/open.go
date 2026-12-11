@@ -146,17 +146,20 @@ type Cache struct {
 	// can narrow it. A pass admits a run against both (maintain.go).
 	maint       maintFlight
 	maintMemory int64
-	// memReserve is the memory the node keeps for everything but its background
-	// work, fixed at Open from the pool's lanes (memory.go). Under memMu: memory,
-	// as last read; memSource, where each maintainer pass rereads it (the pool's
-	// ReadMemory, or the suite's figure); memFailing, that the last read failed
+	// What the node keeps for everything but its background work, fixed at
+	// Open from the pool's lanes (memory.go, reserveAt): the engine's lines
+	// (memKept) and transfers, together memFixed, and the serving share. Under
+	// memMu: memory, as last read; memSource, where each maintainer pass
+	// rereads it (the pool's ReadMemory, or the suite's figure); memFailing and
+	// memShort, that the last read failed or left the budget short of the floor
 	// and said so. refusals is what the maintainer's latest walk found refused.
-	memReserve int64
-	memMu      sync.Mutex
-	memory     nodememory.Memory
-	memSource  func() (nodememory.Memory, error)
-	memFailing bool
-	refusals   memoryRefusals
+	memKept, memFixed, memServing int64
+	memTransfers                  int
+	memMu                         sync.Mutex
+	memory                        nodememory.Memory
+	memSource                     func() (nodememory.Memory, error)
+	memFailing, memShort          bool
+	refusals                      memoryRefusals
 	// mark is the code log as this process has seen it answered, and rereads
 	// counts the marks made for whole reads (Cache.reread): one log under every
 	// repository, so what one round learns of it reaches all.
@@ -308,7 +311,7 @@ func Open(ctx context.Context, o Options) (*Cache, error) {
 	}
 	c.image = im
 
-	c.initMemory(o.Git)
+	c.initMemory(o.Git, o.KeptPastLanes)
 	if err = c.clearBoot(); err != nil {
 		return nil, err
 	}
@@ -324,8 +327,8 @@ func Open(ctx context.Context, o Options) (*Cache, error) {
 	}
 	c.log.Info("code_cache_opened", "dir", c.dir, "repos", len(c.entries), "bytes", c.heldBytes.Load(),
 		"budget", o.MaxBytes, "trashed", trashed, "memory", c.memory.Bytes, "memory_from", c.memory.From,
-		"memory_reserved", c.memReserve, "maintenance_budget", c.maint.budgetNow(), "mapped_runs", c.maps.most)
-	c.warnShort(o.Git)
+		"memory_reserved", c.reserveAt(c.memory.Bytes), "maintenance_budget", c.maint.budgetNow(),
+		"mapped_runs", c.maps.most)
 	c.setGauges()
 	// THE OBSERVER, last: every pool run from now on reports what it named to
 	// this cache (report.go). One cache a pool, given back by Stop, so a cache

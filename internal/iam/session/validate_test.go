@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -372,7 +373,7 @@ func TestClockSkewBetweenNodesNeverEndsASession(t *testing.T) {
 			// The other node: the same keyring, its own clock.
 			elsewhere := &clock{at: rig.clock.now().Add(skew)}
 			other, err := session.New(session.Options{
-				Material: keyring(), Now: elsewhere.now,
+				Material: keyring(), Clock: fleettime.New(elsewhere.now, nil),
 			})
 			if err != nil {
 				t.Fatalf("build the other node's signer: %v", err)
@@ -382,7 +383,7 @@ func TestClockSkewBetweenNodesNeverEndsASession(t *testing.T) {
 			cookie, err := other.Mint(session.Mint{
 				Lineage: lineageAt(t, elsewhere.now()), Person: personID, Epoch: 3,
 				Generation: 1, StartPosition: startPos,
-				SignedInAt: elsewhere.now(), AbsoluteExpiresAt: elsewhere.now().Add(absolute),
+				SignedInAt: fleettime.StoredStarted(elsewhere.now()), AbsoluteExpiresAt: fleettime.StoredDeadline(elsewhere.now().Add(absolute)),
 			})
 			if err != nil {
 				t.Fatalf("mint on the other node: %v", err)
@@ -683,7 +684,7 @@ func TestADeadlineEndsASessionBeforeAnyRowIsRead(t *testing.T) {
 			cookie, err := s.signer.Mint(session.Mint{
 				Lineage: s.lineage, Person: personID, Epoch: 3, Generation: 1,
 				StartPosition: startPos,
-				SignedInAt:    s.clock.at, AbsoluteExpiresAt: s.clock.at.Add(30 * 24 * time.Hour),
+				SignedInAt:    fleettime.StoredStarted(s.clock.at), AbsoluteExpiresAt: fleettime.StoredDeadline(s.clock.at.Add(30 * 24 * time.Hour)),
 			})
 			if err != nil {
 				s.t.Fatalf("mint: %v", err)
@@ -730,7 +731,7 @@ func TestAnOpenConnectionsBearerOutlivesOnlyItsIdleDeadline(t *testing.T) {
 	lifetime := config.DefaultIdleTimeout + 12*time.Hour
 	cookie, err := rig.signer.Mint(session.Mint{
 		Lineage: rig.lineage, Person: personID, Epoch: 3, Generation: 1,
-		StartPosition: startPos, SignedInAt: rig.clock.at, AbsoluteExpiresAt: rig.clock.at.Add(lifetime),
+		StartPosition: startPos, SignedInAt: fleettime.StoredStarted(rig.clock.at), AbsoluteExpiresAt: fleettime.StoredDeadline(rig.clock.at.Add(lifetime)),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)

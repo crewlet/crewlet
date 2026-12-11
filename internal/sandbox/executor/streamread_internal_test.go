@@ -132,7 +132,7 @@ func TestEveryRunnersDecoderEndsItsTranscriptWhereItsStreamSettled(t *testing.T)
 func TestATranscriptOfAStreamStillBeingWrittenKeepsWhatSettled(t *testing.T) {
 	t.Parallel()
 	entries := []string{"compiling the build", "linking the build", "the deploy's password:"}
-	refused := func(w io.Writer) transcriptStream { return &discardStream{w: w, refuse: true} }
+	refused := func(w io.Writer) liveRedaction { return &discardStream{w: w, refuse: true} }
 	for name, c := range map[string]struct {
 		tr   transcriptLines
 		want string
