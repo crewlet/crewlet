@@ -2353,6 +2353,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		return nil, fmt.Errorf("engine: serve the tool bridge to the fleet: %w", err)
 	}
 
+	// THE LIMITS RECORD'S WATCH, in every mode: it publishes nothing, and a
+	// maintenance node's API still refuses what the company is withheld
+	// (withheld.go), which an unread record would answer 503 for the whole
+	// window. Its first answer is awaited below, beside the pauses'.
+	holdRead := e.startCompanyHold(ctx)
+
 	// Everything below this line publishes, and a maintenance-mode node starts
 	// none of it (duties, scheduler, change feeds, notifications, retention,
 	// reflection). The node above is not one: [Engine.Start] starts it in every
@@ -2399,7 +2405,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// screening defers until it answers.
 	// And whether the company is on hold, within the same one wait.
 	budget, endBudget := primeBudget()
-	holdRead := e.startCompanyHold(ctx)
 	e.startSeatPauses(ctx, budget)
 	e.awaitCompanyHold(ctx, holdRead, budget)
 	endBudget()

@@ -99,12 +99,12 @@ func TestADelegatedRequestReachesPeopleAtItsDeadline(t *testing.T) {
 		sandboxtest.DelegatedParked(t, store, "t-late", []string{"security-a"}, heldAt)
 		rules, audit := sweepRules{delegates: []string{"security-a"}, live: true}, &sweepAudit{}
 
-		sweepDelegated(t.Context(), store, rules, c.deadline, audit, openHeld(t), holdingSweep(), heldAt.Add(c.deadline-time.Second))
+		sweepDelegated(t.Context(), store, rules, c.deadline, audit, openHeld(t), holdingSweep(), heldAt.Add(c.deadline-time.Second), false)
 		if e := escalation(t, store, "t-late"); e != nil || len(audit.verdicts) != 0 {
 			t.Fatalf("%v: a request a second before its deadline went to people: %+v, %+v", c.deadline, e,
 				audit.verdicts)
 		}
-		sweepDelegated(t.Context(), store, rules, c.deadline, audit, openHeld(t), holdingSweep(), heldAt.Add(c.deadline))
+		sweepDelegated(t.Context(), store, rules, c.deadline, audit, openHeld(t), holdingSweep(), heldAt.Add(c.deadline), false)
 		e := escalation(t, store, "t-late")
 		if e == nil || !slices.Equal(e.Overruled, []string{delegated.OverruledDeadline}) {
 			t.Fatalf("%v: a request at its deadline: %+v, want it put to people for the deadline", c.deadline, e)
@@ -121,7 +121,7 @@ func TestADelegatedRequestReachesPeopleAtItsDeadline(t *testing.T) {
 		if v := audit.verdicts[0]; v.Host != "api-1" || v.Subject != "sudo systemctl restart api" {
 			t.Fatalf("the engine's escalation names %q on %q, want the command it decided on api-1", v.Subject, v.Host)
 		}
-		sweepDelegated(t.Context(), store, rules, c.deadline, audit, openHeld(t), holdingSweep(), heldAt.Add(2*c.deadline))
+		sweepDelegated(t.Context(), store, rules, c.deadline, audit, openHeld(t), holdingSweep(), heldAt.Add(2*c.deadline), false)
 		if len(audit.verdicts) != 1 {
 			t.Fatalf("a second sweep recorded again: %+v", audit.verdicts)
 		}
@@ -143,22 +143,22 @@ func TestTheSweepTimesACallAnotherNodeHeldOnItsOwnClock(t *testing.T) {
 	rules, audit := sweepRules{delegates: []string{"security-a"}, live: true}, &sweepAudit{}
 	seen := &heldSightings{clock: "node-b:2"}
 	ahead := heldAt.Add(30*time.Minute + time.Second)
-	sweepDelegated(t.Context(), store, rules, delegated.DefaultDeadline, audit, openHeld(t), seen, ahead)
+	sweepDelegated(t.Context(), store, rules, delegated.DefaultDeadline, audit, openHeld(t), seen, ahead, false)
 	if e := escalation(t, store, "t-ahead"); e != nil {
 		t.Fatalf("a request a second old went to people on a duty half an hour ahead: %+v", e)
 	}
 	sweepDelegated(t.Context(), store, rules, delegated.DefaultDeadline, audit, openHeld(t), seen,
-		ahead.Add(delegated.DefaultDeadline-time.Second))
+		ahead.Add(delegated.DefaultDeadline-time.Second), false)
 	if e := escalation(t, store, "t-ahead"); e != nil {
 		t.Fatalf("a request went to people before its deadline on the duty's own clock: %+v", e)
 	}
 	sweepDelegated(t.Context(), store, rules, delegated.DefaultDeadline, audit, openHeld(t), seen,
-		ahead.Add(delegated.DefaultDeadline))
+		ahead.Add(delegated.DefaultDeadline), false)
 	if e := escalation(t, store, "t-ahead"); e == nil || !slices.Equal(e.Overruled, []string{delegated.OverruledDeadline}) {
 		t.Fatalf("a request the deadline past the duty first saw it reads %+v, want it put to people", e)
 	}
 	sweepDelegated(t.Context(), store, rules, delegated.DefaultDeadline, audit, openHeld(t), seen,
-		ahead.Add(2*delegated.DefaultDeadline))
+		ahead.Add(2*delegated.DefaultDeadline), false)
 	if len(seen.first) != 0 {
 		t.Errorf("the sweep still keeps %d calls no longer waiting on their delegates", len(seen.first))
 	}
@@ -184,17 +184,28 @@ func TestTurningDelegationOffReturnsEveryRequestToPeople(t *testing.T) {
 		sandboxtest.DelegatedParked(t, store, "t-off", []string{"security-a"}, heldAt)
 		audit := &sweepAudit{}
 		sweepDelegated(t.Context(), store, c.rules, delegated.DefaultDeadline, audit, openHeld(t),
-			holdingSweep(), heldAt.Add(time.Minute))
+			holdingSweep(), heldAt.Add(time.Minute), false)
 		e := escalation(t, store, "t-off")
 		if e == nil || !slices.Equal(e.Overruled, []string{delegated.OverruledOff}) || len(audit.verdicts) != 1 {
 			t.Errorf("%s: the request reads %+v with %d records, want it put to people for delegation_off",
 				c.name, e, len(audit.verdicts))
 		}
 	}
+	// APPROVALS WITHHELD move it the same way, in a sentence of their own: the
+	// company turned nothing off. Mutation: say "turned off", and this fails.
+	withheld := sandbox.NewCoordStore(memory.NewFleet())
+	sandboxtest.DelegatedParked(t, withheld, "t-withheld", []string{"security-a"}, heldAt)
+	sweepDelegated(t.Context(), withheld, sweepRules{live: false}, delegated.DefaultDeadline, &sweepAudit{},
+		openHeld(t), holdingSweep(), heldAt.Add(time.Minute), true)
+	if e := escalation(t, withheld, "t-withheld"); e == nil ||
+		!slices.Equal(e.Overruled, []string{delegated.OverruledOff}) || len(e.Engine) != 1 ||
+		!strings.Contains(e.Engine[0], "plan") || strings.Contains(e.Engine[0], "turned off") {
+		t.Errorf("a request with approvals withheld reads %+v, want it put to people saying the plan", e)
+	}
 	store := sandbox.NewCoordStore(memory.NewFleet())
 	sandboxtest.DelegatedParked(t, store, "t-on", []string{"security-a"}, heldAt)
 	sweepDelegated(t.Context(), store, sweepRules{delegates: []string{"security-a"}, live: true},
-		delegated.DefaultDeadline, &sweepAudit{}, openHeld(t), holdingSweep(), heldAt.Add(time.Minute))
+		delegated.DefaultDeadline, &sweepAudit{}, openHeld(t), holdingSweep(), heldAt.Add(time.Minute), false)
 	if e := escalation(t, store, "t-on"); e != nil {
 		t.Errorf("a request its live rule still delegates went to people early: %+v", e)
 	}
@@ -215,7 +226,7 @@ func TestADelegatesOwnRequestReachesPeopleAtOnce(t *testing.T) {
 	sandboxtest.DelegatedParked(t, store, "t-own", []string{"swe", "security-b"}, heldAt)
 	audit := &sweepAudit{}
 	sweepDelegated(t.Context(), store, sweepRules{delegates: []string{"swe", "security-b"}, live: true},
-		delegated.DefaultDeadline, audit, openHeld(t), holdingSweep(), heldAt.Add(time.Second))
+		delegated.DefaultDeadline, audit, openHeld(t), holdingSweep(), heldAt.Add(time.Second), false)
 	e := escalation(t, store, "t-own")
 	if e == nil || !slices.Equal(e.Overruled, []string{delegated.OverruledSelf}) || len(audit.verdicts) != 1 ||
 		audit.verdicts[0].Subject == "" {
