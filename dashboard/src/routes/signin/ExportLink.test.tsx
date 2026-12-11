@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ExportLink } from "./ExportLink.tsx";
 import { auth, RestError } from "~/protocol/index.ts";
 
@@ -18,7 +18,33 @@ describe("an export link", () => {
     await screen.findByText("Your company export is ready");
     expect(view).toHaveBeenCalledWith("0192f4c8-0000-7000-8000-000000000001", "s3cret");
     fireEvent.click(screen.getByRole("button", { name: "Download the archive" }));
-    expect(download).toHaveBeenCalledWith("0192f4c8-0000-7000-8000-000000000001", "s3cret");
+    await waitFor(() =>
+      expect(download).toHaveBeenCalledWith("0192f4c8-0000-7000-8000-000000000001", "s3cret"),
+    );
+    expect(view).toHaveBeenCalledTimes(2);
+  });
+
+  it("says what a download met when the export moved on since the screen opened, and posts nothing", async () => {
+    vi.spyOn(auth, "viewExport")
+      .mockResolvedValueOnce({
+        id: "0192f4c8-0000-7000-8000-000000000001",
+        state: "ready",
+        size_bytes: 2048,
+        expires_at: "2030-01-08T09:00:00Z",
+      })
+      .mockRejectedValueOnce(
+        new RestError(
+          410,
+          { error: "export_expired", message: "This export's link has expired." },
+          null,
+          true,
+        ),
+      );
+    const download = vi.spyOn(auth, "downloadExport").mockImplementation(() => undefined);
+    render(<ExportLink link="0192f4c8-0000-7000-8000-000000000001.s3cret" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Download the archive" }));
+    await screen.findByText("This export link has expired");
+    expect(download).not.toHaveBeenCalled();
   });
 
   it("says an expired link has expired", async () => {
