@@ -84,7 +84,7 @@ func TestABoxGoneFromWhereItRanIsALoss(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	run := rig.launch("t1")
-	rig.provider.Vanished[run.SandboxID] = true
+	rig.provider.Vanish(run.SandboxID, true)
 
 	for range MinConnectFailures {
 		rig.tick()

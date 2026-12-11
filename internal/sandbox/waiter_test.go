@@ -683,7 +683,7 @@ func TestAVanishedBoxFiresCompletionOnceTheStreakIsLongEnough(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	run := rig.launch("t1")
-	rig.provider.Vanished[run.SandboxID] = true
+	rig.provider.Vanish(run.SandboxID, true)
 
 	// Two failures, but no time has passed: giving up is TERMINAL for the
 	// job — the completion fires, and a box that is gone has its job lost
@@ -717,7 +717,7 @@ func TestTheGiveUpWindowDoesNotShrinkWithTheCadence(t *testing.T) {
 		t.Fatalf("NewWaiter: %v", err)
 	}
 	run := rig.launch("t1")
-	rig.provider.Vanished[run.SandboxID] = true
+	rig.provider.Vanish(run.SandboxID, true)
 
 	// Far more probes than the old count, across the whole of a fast
 	// waiter's tick budget for that many ticks.
@@ -739,7 +739,7 @@ func TestOneProbeNeverGivesUpHoweverOldTheRunIs(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	run := rig.launch("t1")
-	rig.provider.Vanished[run.SandboxID] = true
+	rig.provider.Vanish(run.SandboxID, true)
 	rig.now = rig.now.Add(100 * time.Hour)
 
 	if fired := rig.tick(); fired != 0 {
@@ -758,13 +758,13 @@ func TestASuccessfulReconnectClearsTheFailureStreak(t *testing.T) {
 	rig := newWaiterRig(t)
 	run := rig.launch("t1")
 
-	rig.provider.Vanished[run.SandboxID] = true
+	rig.provider.Vanish(run.SandboxID, true)
 	rig.tick()
 	rig.now = rig.now.Add(ConnectGiveUp)
-	delete(rig.provider.Vanished, run.SandboxID)
+	rig.provider.Vanish(run.SandboxID, false)
 	rig.tick() // reachable again — the streak, and its clock, start over
 
-	rig.provider.Vanished[run.SandboxID] = true
+	rig.provider.Vanish(run.SandboxID, true)
 	for i := range MinConnectFailures + 1 {
 		if fired := rig.tick(); fired != 0 {
 			t.Fatalf("the old streak carried over: gave up on probe %d", i+1)

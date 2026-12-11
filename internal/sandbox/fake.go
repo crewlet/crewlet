@@ -603,9 +603,8 @@ type FakeProvider struct {
 
 	// CreateErr, when set, fails every Create.
 	CreateErr error
-	// Vanished are box ids Connect refuses, standing in for a box the
-	// provider reclaimed under the engine.
-	Vanished map[string]bool
+	// vanished are box ids Connect and Attach refuse ([FakeProvider.Vanish]).
+	vanished map[string]bool
 	// Killed records every Kill, in order — the pause reaper's assertion.
 	Killed []string
 	// KillErr, when set, fails every Kill after recording it, standing in
@@ -641,7 +640,7 @@ var _ Provider = (*FakeProvider)(nil)
 
 // NewFakeProvider returns an empty provider.
 func NewFakeProvider() *FakeProvider {
-	return &FakeProvider{boxes: map[string]*FakeSandbox{}, Vanished: map[string]bool{}}
+	return &FakeProvider{boxes: map[string]*FakeSandbox{}, vanished: map[string]bool{}}
 }
 
 // Create mints a box and remembers it, so a later Connect hands back the
@@ -714,11 +713,25 @@ func (p *FakeProvider) CheckBoxes(context.Context) ([]CheckBox, error) {
 	return out, nil
 }
 
+// Vanish has Connect and Attach refuse the box sandboxID as gone, or answer
+// it again where gone is false, standing in for a box the provider reclaimed
+// under the engine: under the provider's lock, since a node's readings attach
+// its boxes in the background.
+func (p *FakeProvider) Vanish(sandboxID string, gone bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if gone {
+		p.vanished[sandboxID] = true
+	} else {
+		delete(p.vanished, sandboxID)
+	}
+}
+
 // Connect returns a previously created box, resumed.
 func (p *FakeProvider) Connect(ctx context.Context, sandboxID string) (Sandbox, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.Vanished[sandboxID] {
+	if p.vanished[sandboxID] {
 		return nil, boxGone{fmt.Errorf("sandbox %q is gone", sandboxID)}
 	}
 	box, ok := p.boxes[sandboxID]
@@ -748,7 +761,7 @@ func (p *FakeProvider) Attach(ctx context.Context, sandboxID string) (Sandbox, e
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	box, ok := p.boxes[sandboxID]
-	if p.Vanished[sandboxID] || !ok {
+	if p.vanished[sandboxID] || !ok {
 		return nil, boxGone{fmt.Errorf("sandbox %q is gone", sandboxID)}
 	}
 	if box.Paused() {
