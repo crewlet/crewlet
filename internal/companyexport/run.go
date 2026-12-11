@@ -376,9 +376,11 @@ func (x *Exporter) fail(ctx context.Context, e coord.CompanyExport, failure stri
 // mail queues a ready export's link through this node's hook to the address
 // the directory holds for its recipient now, and marks the record mailed. A
 // recipient no longer an active administrator fails the export, so the link
-// never goes to them; a refusal or an unread directory is logged and the next
-// pass on any node with a hook tries again, the mail's key (exp-<id>) keeping
-// a repeat one mail. An export with no recipient owes none.
+// never goes to them, as does a mail the hook's rules refuse (an address it
+// never takes), which no later pass could send. A full queue or an unread
+// directory is logged and the next pass on any node with a hook tries again,
+// the mail's key (exp-<id>) keeping a repeat one mail. An export with no
+// recipient owes none.
 func (x *Exporter) mail(ctx context.Context, c *claimed) {
 	if x.o.Mail == nil {
 		return
@@ -404,7 +406,11 @@ func (x *Exporter) mail(ctx context.Context, c *claimed) {
 	err = x.o.Mail.QueueExportReady(ctx, platformmail.ExportReady{ID: e.ID.String(), To: address,
 		CompanyName: x.o.Company(), Link: Link(x.o.ExternalURL, e.ID, s.Secret), ExpiresAt: e.ExpiresAt,
 		SizeBytes: e.Size()})
-	if err != nil {
+	switch {
+	case errors.Is(err, platformmail.ErrRefused):
+		x.end(ctx, c, FailureMailRefused, err)
+		return
+	case err != nil:
 		log.ErrorContext(ctx, "company_export_unmailed", "export", e.ID, "error", err.Error())
 		return
 	}

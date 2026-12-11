@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/platformmail"
@@ -55,7 +58,9 @@ func (c *clock) advance(d time.Duration) {
 	c.at = c.at.Add(d)
 }
 
-// mailer records the export mails it was handed, refusing the first refuse.
+// mailer records the export mails it was handed, the first refuse refused as
+// a full queue, and one to an address the hook's rules refuse refused as the
+// outbox does.
 type mailer struct {
 	mu     sync.Mutex
 	sent   []platformmail.ExportReady
@@ -68,6 +73,9 @@ func (m *mailer) QueueExportReady(_ context.Context, e platformmail.ExportReady)
 	if m.refuse > 0 {
 		m.refuse--
 		return platformmail.ErrFull
+	}
+	if err := platformmail.CheckAddress(e.To); err != nil {
+		return err
 	}
 	m.sent = append(m.sent, e)
 	return nil
@@ -100,6 +108,50 @@ func (d *directory) ExportRecipient(_ context.Context, person string) (string, e
 		return a, nil
 	}
 	return "", ErrNotRecipient
+}
+
+// logLines is the process's log as JSON records, for a test that reads it.
+type logLines struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logLines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+// captureLogs sends the process's log, debug records included, to the lines
+// it answers until t ends. The log is the process's, so t never runs in
+// parallel: every parallel test waits until the sequential ones have ended.
+func captureLogs(t *testing.T) *logLines {
+	t.Helper()
+	l := &logLines{}
+	logging.Configure(slog.LevelDebug, logging.FormatJSON, l)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	return l
+}
+
+// count is how many records say msg.
+func (l *logLines) count(t *testing.T, msg string) int {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for line := range strings.SplitSeq(strings.TrimSpace(l.buf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("a log line is not JSON: %q: %v", line, err)
+		}
+		if record["msg"] == msg {
+			n++
+		}
+	}
+	return n
 }
 
 // demote takes person off the people an export's link may go to.
@@ -588,6 +640,35 @@ func TestARefusedMailIsQueuedAgain(t *testing.T) {
 	x.Pass(t.Context())
 	if got, _ := x.Find(t.Context(), e.ID); got.MailedAt.IsZero() || r.mail.queued(e.ID) != 1 {
 		t.Errorf("the next pass left it mailed at %v, %d queued; want it queued", got.MailedAt, r.mail.queued(e.ID))
+	}
+}
+
+// A MAIL THE HOOK NEVER TAKES FAILS THE EXPORT, ONCE: an address the
+// directory holds that the hook's rules refuse ends the export as
+// mail_refused, its parts freed and the failure logged once, and no pass on
+// any node queues it again.
+//
+// Mutation: take the refusal for one a later pass may clear, and the export
+// stays ready while every pass logs company_export_unmailed.
+func TestAMailTheHookRefusesFailsTheExportOnce(t *testing.T) { // not parallel: it reads the process's log
+	logs := captureLogs(t)
+	r := newRig(t)
+	r.people.address[ada] = "adá@example.com" // the hook takes printable ASCII alone
+	a, b := r.node("node-a", "Acme"), r.node("node-b", "Acme")
+	e := r.start(t, a)
+	a.Pass(t.Context())
+	b.Pass(t.Context())
+	a.Pass(t.Context())
+	got, _ := a.Find(t.Context(), e.ID)
+	if got.State != coord.CompanyExportFailed || got.Failure != FailureMailRefused || len(got.Parts) != 0 ||
+		r.mail.queued(e.ID) != 0 {
+		t.Errorf("an export whose mail the hook refuses is %s %q with %d parts, mailed %d times; want failed %s, "+
+			"naming no part", got.State, got.Failure, len(got.Parts), r.mail.queued(e.ID), FailureMailRefused)
+	}
+	failed, unmailed := logs.count(t, "company_export_failed"), logs.count(t, "company_export_unmailed")
+	if failed != 1 || unmailed != 0 {
+		t.Errorf("three passes logged %d failures and %d unmailed; want the failure once, nothing unmailed", failed,
+			unmailed)
 	}
 }
 

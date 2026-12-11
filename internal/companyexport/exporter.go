@@ -61,6 +61,9 @@ const (
 	// FailureRecipient is a ready archive whose recipient was no longer an
 	// active administrator when its link was to be mailed.
 	FailureRecipient = "recipient_not_admin"
+	// FailureMailRefused is a ready archive whose link's mail the hook's
+	// rules refuse (its address, say), so no later pass could send it.
+	FailureMailRefused = "mail_refused"
 )
 
 // BuildWithin bounds an export from its ask to its archive: a part's key may

@@ -5,7 +5,8 @@
 // for one through the operate grant, naming an active administrator (the API
 // checks it); the archive's link is mailed to them through the platform mail
 // hook, at the address the directory holds when it goes, and opens nothing
-// else. One no longer an active administrator then fails the export.
+// else. One no longer an active administrator then fails the export, as does
+// a mail the hook's rules refuse, which no later try could send.
 //
 // # Where it lives
 //
