@@ -212,10 +212,10 @@ func (s *Service) PostCredentials(w http.ResponseWriter, r *http.Request) {
 	// (`crewlet iam token -login`).
 	minted, err := writer.MintToken(r.Context(), iamdomain.TokenMint{
 		PersonID: owner, ID: id,
-		Verifier:  credential.TokenVerifier(id, secret),
-		Label:     strings.TrimSpace(in.Label),
-		Grants:    in.Grants,
-		ExpiresAt: s.fleet.DeadlineIn(lifetime),
+		Verifier: credential.TokenVerifier(id, secret),
+		Label:    strings.TrimSpace(in.Label),
+		Grants:   in.Grants,
+		Lifetime: lifetime,
 		// A FRESH OPERATION EVERY TIME, and never the caller's
 		// Idempotency-Key. The key makes a retry land ONCE, which for a
 		// mint would hand back the first attempt's record — whose secret

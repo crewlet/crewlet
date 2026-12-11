@@ -551,14 +551,15 @@ func (w *fakeWriter) MintToken(_ context.Context, in iamdomain.TokenMint) (
 
 	w.minted = in
 	w.op("mint", in.OpID)
-	at, err := w.did("mint")
-	if err == nil && at.Collapsed {
+	result, err := w.did("mint")
+	if err == nil && result.Collapsed {
 		// THE DOMAIN'S OWN ANSWER to a collapsed mint: what it granted is
 		// the decide's, and none of it is handed back.
-		return iamdomain.TokenMinted{Result: at}, iamdomain.ErrCollapsed
+		return iamdomain.TokenMinted{Result: result}, iamdomain.ErrCollapsed
 	}
-	return iamdomain.TokenMinted{Result: at, Grants: in.Grants,
-		ExpiresAt: in.ExpiresAt}, err
+	// The domain stamps the expiry from the lifetime, on the rig's clock.
+	return iamdomain.TokenMinted{Result: result, Grants: in.Grants,
+		ExpiresAt: fleettime.StoredDeadline(at.Add(in.Lifetime))}, err
 }
 
 func (w *fakeWriter) SetIdentity(_ context.Context, in iamdomain.IdentityEdit) (

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,8 +57,8 @@ func mintFor(t *testing.T, rig *writeRig, w *iamdomain.Writer,
 	if in.OpID == "" {
 		in.OpID = "op-mint-" + in.ID
 	}
-	if in.ExpiresAt.IsZero() {
-		in.ExpiresAt = fleettime.StoredDeadline(brokerAt.Add(credential.DefaultTokenLifetime))
+	if in.Lifetime == 0 {
+		in.Lifetime = credential.DefaultTokenLifetime
 	}
 	in.Verifier = credential.TokenVerifier(in.ID, secret)
 	var minted iamdomain.TokenMinted
@@ -151,10 +152,10 @@ func TestAMintRefusesWhatATokenMayNotCarry(t *testing.T) {
 			asOwner(rig, owner, iam.GrantWorklet),
 			iamdomain.TokenMint{Grants: []iam.Grant{iam.GrantDoclet}},
 			iamdomain.ErrRefused},
-		{"an expiry already past", asOwner(rig, owner), iamdomain.TokenMint{
-			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(-time.Minute))}, iamdomain.ErrInvalidToken},
-		{"an expiry past a year", asOwner(rig, owner), iamdomain.TokenMint{
-			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(credential.MaxTokenLifetime + time.Hour))},
+		{"a lifetime below zero", asOwner(rig, owner), iamdomain.TokenMint{
+			Lifetime: -time.Minute}, iamdomain.ErrInvalidToken},
+		{"a lifetime past a year", asOwner(rig, owner), iamdomain.TokenMint{
+			Lifetime: credential.MaxTokenLifetime + time.Nanosecond},
 			iamdomain.ErrInvalidToken},
 	} {
 		tc.in.PersonID = owner
@@ -623,5 +624,38 @@ func TestATokenAskedForNothingCarriesWhatItsMinterMayConfer(t *testing.T) {
 			t.Errorf("on a node that will %s admin, the token carries %v, want %v",
 				tc.posture, minted.Grants, tc.want)
 		}
+	}
+}
+
+// A MINT ASKING THE LONGEST LIFETIME STANDS, whatever the node's measure does
+// between readings: the lifetime is held to its ceiling as a duration and the
+// expiry stamped once, so no second stamp on a measure that moved back can
+// find the first past a ceiling. The answer is the landed row's own stamp.
+// Mutation: hold the stamp to a second DeadlineIn(credential.MaxTokenLifetime)
+// and the mint is refused.
+func TestAMintAskingTheLongestLifetimeStandsWhileTheMeasureMoves(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	owner := tokenOwner(t, rig, "jane.doe")
+	w := asOwner(rig, owner)
+	// EVERY READING puts the fleet's time a second further back than the last.
+	var readings atomic.Int64
+	w.Fleet = fleettime.New(func() time.Time { return brokerAt },
+		func() (time.Duration, time.Duration, bool) {
+			return time.Duration(readings.Add(1)) * time.Second, time.Second, true
+		})
+	minted, token, err := mintFor(t, rig, w, iamdomain.TokenMint{
+		PersonID: owner, Lifetime: credential.MaxTokenLifetime})
+	if err != nil {
+		t.Fatalf("a mint asking the ceiling's %s answered %v",
+			credential.MaxTokenLifetime, err)
+	}
+	row, err := rig.reader(t).MachineToken(t.Context(), token.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if minted.ExpiresAt.IsZero() || !row.ExpiresAt.Equal(minted.ExpiresAt) {
+		t.Errorf("the mint answered an expiry of %s, and its row landed %s",
+			minted.ExpiresAt.Shown(), row.ExpiresAt.Shown())
 	}
 }

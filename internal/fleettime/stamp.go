@@ -38,11 +38,6 @@ func (d Deadline) Sooner(other Deadline) Deadline {
 	return d
 }
 
-// After reports whether d is later than other, by the two stamps alone and
-// no clock: a requested deadline held to a ceiling another names. Two nodes'
-// stamps order within their measures' error.
-func (d Deadline) After(other Deadline) bool { return d.deadline.After(other.deadline) }
-
 // Until is the least time left before d passes on c, read at the earliest
 // the fleet's time can be, never negative: zero once [Deadline.Passed]. A
 // DOOR (package doc): a duration leaves here for a local timer or a context

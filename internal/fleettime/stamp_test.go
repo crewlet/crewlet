@@ -120,8 +120,8 @@ func TestAStartAnotherNodeStampedIsNeverAheadEarly(t *testing.T) {
 }
 
 // TWO STAMPS ORDER BY THEMSELVES, with no clock: a later start is After an
-// earlier, neither is After itself, a start is Before a deadline after it and
-// not one at it, and a later deadline is After an earlier.
+// earlier, neither is After itself, and a start is Before a deadline after it
+// and not one at it.
 func TestStampsOrderByThemselves(t *testing.T) {
 	t.Parallel()
 	at := func(d time.Duration) fleettime.Clock {
@@ -135,11 +135,6 @@ func TestStampsOrderByThemselves(t *testing.T) {
 	if !early.Before(early.Deadline(time.Nanosecond)) || early.Before(early.Deadline(0)) ||
 		early.Before(early.Deadline(-time.Second)) {
 		t.Error("Before does not hold a start strictly earlier than a deadline")
-	}
-	soon, later := at(0).DeadlineIn(time.Minute), at(0).DeadlineIn(time.Hour)
-	if !later.After(soon) || soon.After(later) || soon.After(soon) {
-		t.Errorf("Deadline.After: later>soon %v, soon>later %v, soon>soon %v; want true, false, false",
-			later.After(soon), soon.After(later), soon.After(soon))
 	}
 }
 

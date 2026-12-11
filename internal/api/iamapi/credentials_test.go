@@ -104,10 +104,9 @@ func TestAMintedTokenIsShownOnceAndVerifiesAgainstWhatWasStored(t *testing.T) {
 		t.Errorf("the token carries position %d, want the landed 7",
 			token.Position)
 	}
-	if minted.Label != "release" ||
-		!minted.ExpiresAt.Shown().Equal(at.Add(credential.DefaultTokenLifetime)) {
-		t.Errorf("the mint was asked for label %q expiring %s", minted.Label,
-			minted.ExpiresAt.Shown())
+	if minted.Label != "release" || minted.Lifetime != credential.DefaultTokenLifetime {
+		t.Errorf("the mint was asked for label %q lasting %s", minted.Label,
+			minted.Lifetime)
 	}
 	// A FRESH OPERATION, never the caller's Idempotency-Key: a replayed
 	// mint would hand back the first attempt's record with this

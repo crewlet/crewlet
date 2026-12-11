@@ -1703,7 +1703,7 @@ type CredentialSet struct {
 // gestures by internal/authz and [Writer.mayAdminister]) or the minting party
 // lacks ([Writer.MayConfer]), another person's mint or a service account's
 // without admin ([Writer.mayMintFor]), an owner who may not act or binds a Tier
-// A token, and an expiry missing, past or beyond [credential.MaxTokenLifetime].
+// A token, and a lifetime missing or beyond [credential.MaxTokenLifetime].
 // Stamped with the owner's epoch and the company's generation, it ends when
 // either moves; nil grants resolve here ([Writer.tokenGrants]).
 func (w *Writer) MintToken(ctx context.Context, in TokenMint) (TokenMinted, error) {
@@ -1719,18 +1719,10 @@ func (w *Writer) MintToken(ctx context.Context, in TokenMint) (TokenMinted, erro
 		return TokenMinted{}, fmt.Errorf("%w: the token label is %d bytes, "+
 			"and the limit is %d", ErrInvalidToken,
 			len(in.Label), MaxTokenLabel)
-	case in.ExpiresAt.IsZero():
-		return TokenMinted{}, fmt.Errorf("%w: a token needs an expiry date",
-			ErrInvalidToken)
-	}
-	switch {
-	case in.ExpiresAt.Passed(w.Fleet):
-		return TokenMinted{}, fmt.Errorf("%w: the expiry date %s "+
-			"has already passed",
-			ErrInvalidToken, in.ExpiresAt.Shown().Format(time.RFC3339))
-	case in.ExpiresAt.After(w.Fleet.DeadlineIn(credential.MaxTokenLifetime)):
-		// THE CEILING IS STAMPED AS THE MINT WAS, at the latest and after
-		// it, so a mint asking the longest lifetime stands.
+	case in.Lifetime <= 0:
+		return TokenMinted{}, fmt.Errorf("%w: a token needs a lifetime "+
+			"above zero", ErrInvalidToken)
+	case in.Lifetime > credential.MaxTokenLifetime:
 		return TokenMinted{}, fmt.Errorf("%w: a token can last %d days at most",
 			ErrInvalidToken, int(credential.MaxTokenLifetime/(24*time.Hour)))
 	}
@@ -1773,9 +1765,13 @@ func (w *Writer) MintToken(ctx context.Context, in TokenMint) (TokenMinted, erro
 			return err
 		}
 		epoch, generation := counters.Epoch, counters.Generation
+		// ONE READING, as SetPassword's w.Now(): the lifetime was held to its
+		// ceiling as a duration, and a second stamp to compare it with would
+		// be a second measure, which can refuse the longest lifetime.
+		expires := w.Fleet.DeadlineIn(in.Lifetime)
 		token := Credential{
 			V: DocumentVersion, ID: in.ID, Method: MethodToken,
-			Verifier: in.Verifier, Label: in.Label, ExpiresAt: in.ExpiresAt,
+			Verifier: in.Verifier, Label: in.Label, ExpiresAt: expires,
 			Grants: grants, Epoch: epoch, Generation: generation,
 		}
 		kept := make([]Credential, 0, len(owner.Credentials)+1)
@@ -1793,7 +1789,7 @@ func (w *Writer) MintToken(ctx context.Context, in TokenMint) (TokenMinted, erro
 		if owner.Credentials, err = fitHeld(kept, w.Fleet, counters, ErrInvalidToken); err != nil {
 			return err
 		}
-		minted = TokenMinted{Grants: grants, ExpiresAt: in.ExpiresAt,
+		minted = TokenMinted{Grants: grants, ExpiresAt: expires,
 			Epoch: epoch, Generation: generation}
 		rec.Mutation, err = EncodePerson(owner)
 		return err
@@ -1831,9 +1827,11 @@ type TokenMint struct {
 	// holds that the minting party may confer. See [Writer.MintToken].
 	Grants []iam.Grant
 
-	// ExpiresAt is REQUIRED, and at most [credential.MaxTokenLifetime]
-	// away on the fleet's time ([fleettime.Clock.DeadlineIn]).
-	ExpiresAt fleettime.Deadline
+	// Lifetime is how long the token lasts: REQUIRED, and at most
+	// [credential.MaxTokenLifetime]. The mint stamps its expiry from it on
+	// the fleet's time ([fleettime.Clock.DeadlineIn]) and answers it in
+	// [TokenMinted.ExpiresAt].
+	Lifetime time.Duration
 
 	OpID   string
 	Reason string

@@ -121,7 +121,7 @@ func TestARetriedMintHandsOutNoGrants(t *testing.T) {
 	credential := uuid.Must(uuid.NewV7()).String()
 	mint := iamdomain.TokenMint{
 		PersonID: machine, ID: credential, Verifier: "sha256:verifier",
-		Label: "release", ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour)),
+		Label: "release", Lifetime: 24 * time.Hour,
 		OpID: statelog.NewOpID(time.Now(), "credentials-mint"), Reason: "a token",
 	}
 	if err := rig.during(func() error {
