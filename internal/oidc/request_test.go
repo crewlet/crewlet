@@ -244,7 +244,13 @@ func TestAnInvitationTheIssuerWouldRefuseIsNeverSigned(t *testing.T) {
 		"an inviter's address in words": func(i *oidc.Invitation) { i.InviterEmail = "Jane <jane@example.com>" },
 		"no invited address":            func(i *oidc.Invitation) { i.Email = "" },
 		"an unknown role":               func(i *oidc.Invitation) { i.Role = "owner" },
-		"no end":                        func(i *oidc.Invitation) { i.ExpiresAt = time.Time{} },
+		"an inviter's address past 254 bytes": func(i *oidc.Invitation) {
+			i.InviterEmail = strings.Repeat("j", 243) + "@example.com"
+		},
+		"an invited address past 254 bytes": func(i *oidc.Invitation) {
+			i.Email = strings.Repeat("d", 243) + "@example.com"
+		},
+		"no end": func(i *oidc.Invitation) { i.ExpiresAt = time.Time{} },
 	} {
 		inv := r.invitation()
 		edit(&inv)
@@ -256,7 +262,10 @@ func TestAnInvitationTheIssuerWouldRefuseIsNeverSigned(t *testing.T) {
 		t.Error("a request was signed with no key")
 	}
 	if !oidc.ValidInviterName(strings.Repeat("é", 200)) {
-		t.Error("a name of 200 characters, the issuer's bound, was refused")
+		t.Error("a name of 200 characters, the bound, was refused")
+	}
+	if !oidc.ValidAddress(strings.Repeat("d", 242) + "@example.com") {
+		t.Error("an address of 254 bytes, the bound, was refused")
 	}
 }
 
@@ -281,5 +290,51 @@ func TestAnAddressIsFoldedAsTheIssuerFoldsIt(t *testing.T) {
 		if got := oidc.FoldEmail(tc.a) == oidc.FoldEmail(tc.b); got != tc.same {
 			t.Errorf("%q and %q fold alike: %v, want %v", tc.a, tc.b, got, tc.same)
 		}
+	}
+}
+
+// AN ISSUER THAT ADVERTISES NO ES256 REQUEST OBJECT IS SENT NONE: the
+// parameter defaults to false (Discovery 1.0 section 3), and a list of
+// algorithms without ES256 refuses this engine's. A document that lists no
+// algorithms but reads request objects takes one.
+//
+// Mutation: sign for every issuer, or ignore the algorithms, and a case goes red.
+func TestAnIssuerThatAdvertisesNoRequestObjectsIsSentNone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		edit  func(map[string]any)
+		reads bool
+	}{
+		{"none advertised", func(doc map[string]any) {
+			delete(doc, "request_parameter_supported")
+			delete(doc, "request_object_signing_alg_values_supported")
+		}, false},
+		{"no ES256", func(doc map[string]any) {
+			doc["request_object_signing_alg_values_supported"] = []string{"RS256"}
+		}, false},
+		{"no algorithms listed", func(doc map[string]any) {
+			delete(doc, "request_object_signing_alg_values_supported")
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			key, set := requestKey(t)
+			r.issuer.RegisterKeys(clientID, func() ([]byte, error) { return set, nil })
+			r.issuer.Document(tc.edit)
+			reads, err := r.rp.ReadsRequestObjects(context.Background())
+			if err != nil || reads != tc.reads {
+				t.Fatalf("reads request objects: %v (%v), want %v", reads, err, tc.reads)
+			}
+			f, err := oidc.NewFlight(r.clock.now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = r.rp.InvitationURL(context.Background(), f, r.invitation(), key)
+			if tc.reads != (err == nil) || (!tc.reads && !errors.Is(err, oidc.ErrNoRequestObjects)) {
+				t.Errorf("signed: %v, want ErrNoRequestObjects unless the issuer reads them", err)
+			}
+		})
 	}
 }

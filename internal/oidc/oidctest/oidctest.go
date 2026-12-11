@@ -11,7 +11,7 @@
 // [Issuer.Authorize] stands in for the person at the issuer's sign-in page,
 // and reads an engine's request object for an invitation as the issuer's
 // contract for engines does, under the key set the client registers
-// ([Issuer.RegisterKeys]).
+// ([Issuer.RegisterKeys]), which its discovery document then advertises.
 //
 // Subjects are PAIRWISE by default, as ADR-0185 expects of an issuer: one person
 // is a different subject to each client ([Issuer.Subject]). A test reshapes the
@@ -341,10 +341,9 @@ func (i *Issuer) count(r *http.Request) {
 	i.served[r.URL.Path]++
 }
 
-// Authorize stands in for p at the issuer's sign-in page: it reads the
-// authorization request a relying party built, its parameters or a request
-// object ([Issuer.RegisterKeys]), and answers what the issuer redirects the
-// browser back with.
+// Authorize stands in for p at the issuer's sign-in page: it reads the request
+// a relying party built, parameters or a request object ([Issuer.RegisterKeys]),
+// and answers what the issuer redirects the browser back with.
 func (i *Issuer) Authorize(authorizationURL string, p Person) (Callback, error) {
 	u, err := url.Parse(authorizationURL)
 	if err != nil {
@@ -397,8 +396,12 @@ func (i *Issuer) serveDocument(w http.ResponseWriter, r *http.Request) {
 		"scopes_supported":                      []string{"openid", "email"},
 	}
 	i.mu.Lock()
-	edit := i.document
+	edit, reads := i.document, len(i.clientKeys) > 0
 	i.mu.Unlock()
+	if reads {
+		doc["request_parameter_supported"] = true
+		doc["request_object_signing_alg_values_supported"] = []string{"ES256", "RS256"}
+	}
 	if edit != nil {
 		edit(doc)
 	}

@@ -23,24 +23,29 @@ import (
 // section 10.8), so no other token this engine signs passes as one.
 const RequestType = "oauth-authz-req+jwt"
 
-// RequestLifetime is how long a request object is good for after it is
-// signed. The browser goes to the issuer as the answer arrives, so five
-// minutes covers the issuer's 60 seconds of skew and a slow redirect, half
-// the 10 minutes the issuer takes at most.
+// RequestLifetime is how long a request object is good for: the browser goes
+// at once, and five minutes leaves room for an issuer's clock skew and a slow
+// redirect, within the ten an issuer that reads invitations may allow.
 const RequestLifetime = 5 * time.Minute
 
-// The issuer's bounds on what it reads of an engine (its contract for
-// engines), which the engine holds itself to before it publishes or signs.
+// The engine's own bounds on what it publishes and signs (ADR-0208), each one
+// an issuer that reads invitations may also hold it to.
 const (
-	// MaxRequestKeys is how many keys the published key set may hold.
+	// MaxRequestKeys is the most keys the published key set holds.
 	MaxRequestKeys = 4
-	// MaxRequestKeySetBytes is the most of the key set the issuer reads.
+	// MaxRequestKeySetBytes is the most bytes the published key set takes.
 	MaxRequestKeySetBytes = 16 << 10
-	// maxRequestObject is the longest request object the issuer reads.
+	// maxRequestObject is the longest request object it signs.
 	maxRequestObject = 8 << 10
 	// maxInviterName is the longest inviter's name, in characters.
 	maxInviterName = 200
+	// maxAddress is the longest address, RFC 5321's path less its brackets.
+	maxAddress = 254
 )
+
+// ErrNoRequestObjects is an issuer whose discovery document does not offer an
+// ES256 request object by value: an invitation goes to it as a sign-in does.
+var ErrNoRequestObjects = errors.New("oidc: the issuer does not read request objects")
 
 // Role is what an invitation makes the person, as the issuer's pages say it.
 type Role string
@@ -52,45 +57,52 @@ const (
 	RoleMember Role = "member"
 )
 
-// Valid reports whether the issuer takes r.
+// Valid reports whether r is one of the roles.
 func (r Role) Valid() bool { return r == RoleAdmin || r == RoleMember }
 
 // Invitation is what a request object tells the issuer of the invitation a
-// person is opening: the issuer shows it, signs in only its address, and
-// mails the inviter when the person asks for a new one. It names no company:
-// the issuer shows the name the client is registered under.
+// person is opening, so it can show it and sign in only its address.
 type Invitation struct {
-	// InviterName and InviterEmail are who sent it ([ValidInviterName]).
+	// InviterName and InviterEmail are who sent it ([ValidInviterName],
+	// [ValidAddress]).
 	InviterName  string
 	InviterEmail string
 	// Role is what redeeming it makes the person.
 	Role Role
 	// Email is the address it was issued to.
 	Email string
-	// ExpiresAt is when it ends; an ended one is signed too, so the issuer
-	// shows its expired page.
+	// ExpiresAt is when it ends, signed for an ended one too.
 	ExpiresAt time.Time
 }
 
-// ValidInviterName reports whether the issuer shows name as an inviter's: 1 to
-// 200 characters of text, no control or bidirectional characters, no outer
-// spaces.
+// ValidInviterName reports whether name can stand as an inviter's: 1 to 200
+// characters of text, no control or bidirectional characters, no outer spaces.
 func ValidInviterName(name string) bool {
 	return name != "" && plainText(name) && utf8.RuneCountInString(name) <= maxInviterName &&
 		strings.TrimSpace(name) == name
 }
 
-// check refuses an invitation the issuer would answer
-// `invalid_request_object`, naming the rule and never a value.
+// ValidAddress reports whether s is one bare address of at most 254 bytes, and
+// nothing else, as a request object's addresses must be.
+func ValidAddress(s string) bool {
+	if s == "" || len(s) > maxAddress {
+		return false
+	}
+	parsed, err := mail.ParseAddress(s)
+	return err == nil && parsed.Name == "" && parsed.Address == s
+}
+
+// check refuses an invitation a request object cannot carry, naming the rule
+// and never a value.
 func (inv Invitation) check() error {
 	switch {
 	case !ValidInviterName(inv.InviterName):
 		return errors.New("oidc: an invitation's inviter needs a name of 1 to 200 characters of text")
-	case !bareAddress(inv.InviterEmail):
+	case !ValidAddress(inv.InviterEmail):
 		return errors.New("oidc: an invitation's inviter needs an address")
 	case !inv.Role.Valid():
 		return fmt.Errorf("oidc: an invitation's role is %s or %s", RoleAdmin, RoleMember)
-	case !bareAddress(inv.Email):
+	case !ValidAddress(inv.Email):
 		return errors.New("oidc: an invitation needs the address it was issued to")
 	case inv.ExpiresAt.Unix() <= 0:
 		return errors.New("oidc: an invitation needs its end")
@@ -98,18 +110,20 @@ func (inv Invitation) check() error {
 	return nil
 }
 
-// bareAddress reports whether s is one address and nothing else.
-func bareAddress(s string) bool {
-	parsed, err := mail.ParseAddress(s)
-	return err == nil && parsed.Address == s
-}
-
-// FoldEmail is an address as the issuer stores it and as its ID token's
-// `email` names an invited person: Unicode NFC, then Unicode case folding,
-// outer spaces removed. An invitation's address is compared with the token's
-// folded so, never by a fold a mailbox provider might make.
+// FoldEmail is an address folded as an issuer that reads invitations folds the
+// one its ID token names: Unicode NFC, then case folding, outer spaces removed.
 func FoldEmail(address string) string {
 	return cases.Fold().String(norm.NFC.String(strings.TrimSpace(address)))
+}
+
+// ReadsRequestObjects reports whether the issuer advertises an ES256 request
+// object by value, reading its discovery document as a sign-in does.
+func (rp *RelyingParty) ReadsRequestObjects(ctx context.Context) (bool, error) {
+	doc, err := rp.discovered(ctx)
+	if err != nil {
+		return false, err
+	}
+	return doc.requests, nil
 }
 
 // RequestKey is the key a request object is signed with: its id in the key set
@@ -119,9 +133,8 @@ type RequestKey struct {
 	Key *ecdsa.PrivateKey
 }
 
-// requestObject is a request object's claims, every member the issuer reads
-// and no other, since it refuses any it does not. No `nbf` and no `prompt`: an
-// invitation asks nothing of the issuer's session.
+// requestObject is a request object's claims and no other member, since an
+// issuer may refuse one it does not read; no `nbf` or `prompt`.
 type requestObject struct {
 	Iss                 string           `json:"iss"`
 	Aud                 string           `json:"aud"`
@@ -151,15 +164,13 @@ type inviterMember struct {
 	Email string `json:"email"`
 }
 
-// jtiBytes is a request object's id's entropy: unique per object, never
-// tracked by the issuer, so 128 random bits are plenty.
+// jtiBytes is a request object's id's entropy: 128 random bits keep each
+// object's id its own.
 const jtiBytes = 16
 
-// InvitationURL is where a flight opening an invitation sends the person: the
-// issuer's authorization endpoint carrying the client id and a request object
-// (RFC 9101, by value) signed with key, which holds the flight's parameters
-// and inv. The parameters ride in the object alone, never beside it in the
-// query, where the issuer would ignore them.
+// InvitationURL is where a flight opening inv sends the person: the client id
+// and a request object signed with key, which carries every parameter (RFC
+// 9101, by value). [ErrNoRequestObjects] where the issuer reads none.
 func (rp *RelyingParty) InvitationURL(ctx context.Context, f Flight, inv Invitation, key RequestKey) (
 	string, error) {
 
@@ -175,6 +186,9 @@ func (rp *RelyingParty) InvitationURL(ctx context.Context, f Flight, inv Invitat
 	doc, err := rp.discovered(ctx)
 	if err != nil {
 		return "", err
+	}
+	if !doc.requests {
+		return "", ErrNoRequestObjects
 	}
 	u, err := url.Parse(doc.authorization)
 	if err != nil {
@@ -201,7 +215,7 @@ func (rp *RelyingParty) InvitationURL(ctx context.Context, f Flight, inv Invitat
 		return "", fmt.Errorf("oidc: signing an invitation's request: %w", err)
 	}
 	if len(object) > maxRequestObject {
-		return "", fmt.Errorf("oidc: an invitation's request is %d bytes, past the %d the issuer reads",
+		return "", fmt.Errorf("oidc: an invitation's request is %d bytes, past the %d it may take",
 			len(object), maxRequestObject)
 	}
 	q := u.Query()

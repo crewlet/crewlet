@@ -18,11 +18,9 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// THE REQUEST OBJECTS AN ENGINE SENDS FOR AN INVITATION, read as the issuer's
-// contract for engines says, spelled here apart from internal/oidc so a test
-// proves what the engine sends rather than what it meant to: a compact ES256
-// JWS typed `oauth-authz-req+jwt`, verified under the key set the client
-// registers, carrying exactly the members the issuer reads.
+// A REQUEST OBJECT FOR AN INVITATION, read as the issuer's contract for
+// engines says and spelled apart from internal/oidc, so a test proves what
+// the engine sends rather than what it meant to.
 
 // ErrInvitationEnded is a request for an ended invitation: the issuer shows
 // its expired page, where the person asks the inviter for a new one, and signs
@@ -49,8 +47,8 @@ const (
 )
 
 // RegisterKeys registers the key set clientID signs its request objects
-// under, read through keySet at every request as the issuer reads a client's
-// `jwks_uri`.
+// under, read through keySet at every request as a client's `jwks_uri` is,
+// and advertises request objects from the next discovery read.
 func (i *Issuer) RegisterKeys(clientID string, keySet func() ([]byte, error)) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -99,10 +97,9 @@ type invitationClaims struct {
 	ExpiresAt *int64 `json:"expires_at"`
 }
 
-// authorizeRequest answers a request object for p: a refusal on the issuer's
-// page as an error, a refusal of the object's claims at the redirect URI as
-// `invalid_request_object`, and otherwise a code, in a sign-in limited to the
-// invited address.
+// authorizeRequest answers a request object for p: a page's refusal as an
+// error, a claim's as `invalid_request_object`, else a code for the invited
+// address alone.
 func (i *Issuer) authorizeRequest(q url.Values, p Person) (Callback, error) {
 	for name, values := range q {
 		if len(values) != 1 {

@@ -24,13 +24,14 @@
 //
 // # An invitation's request
 //
-// [RelyingParty.InvitationURL] sends an invitation's flight to the issuer as a
-// request object by value (RFC 9101): an ES256 JWS typed [RequestType], signed
-// with the key the caller derives ([RequestKey]), holding the flight's
-// parameters and the [Invitation], and no other member, since the issuer
-// refuses any it does not read. It lives [RequestLifetime]. An invitation the
-// issuer would refuse is never signed. The issuer returns the invited address
-// folded, and [FoldEmail] folds the invitation's the same way (ADR-0208).
+// [RelyingParty.InvitationURL] sends an invitation's flight, to an issuer whose
+// discovery document advertises them ([RelyingParty.ReadsRequestObjects]), as
+// a request object by value (RFC 9101): an ES256 JWS typed [RequestType],
+// signed with the key the caller derives ([RequestKey]), holding the flight's
+// parameters and the [Invitation] and no other member. It lives
+// [RequestLifetime]; one a request cannot carry is never signed. An issuer
+// that reads invitations returns the invited address folded, and [FoldEmail]
+// folds the invitation's the same way (ADR-0208).
 //
 // # What an ID token must be
 //
