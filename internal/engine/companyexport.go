@@ -72,8 +72,16 @@ func (e *Engine) exportSections() []companyexport.Section {
 	if history := e.History(); history != nil {
 		sections = append(sections, companyexport.HistorySection(history, c.Config))
 	}
-	if artifacts := e.ArtifactsReader(); artifacts != nil {
-		sections = append(sections, companyexport.ArtifactsSection(artifacts, e.objects.store))
+	if artifacts, data := e.ArtifactsReader(), e.ArtifactDataReader(); artifacts != nil && data != nil {
+		sections = append(sections, companyexport.ArtifactsSection(artifacts, data, func(handle string) string {
+			if c.Org == nil {
+				return handle
+			}
+			if seat := c.Org.SeatByHandle(handle); seat != nil && seat.Name != "" {
+				return seat.Name
+			}
+			return handle
+		}, e.objects.store))
 	}
 	return sections
 }

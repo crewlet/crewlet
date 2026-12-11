@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
@@ -253,6 +254,7 @@ func TestEachAgentsHistoryIsExportedAndAGapIsSaid(t *testing.T) {
 type fakeArtifacts struct {
 	heads    []artifactsdomain.LiveHead
 	versions map[string]artifactsdomain.Version
+	assets   map[string][]artifactsdomain.Asset
 }
 
 func (f fakeArtifacts) LiveHeads(_ context.Context, after string, _ statelog.Freshness) ([]artifactsdomain.LiveHead, string, error) {
@@ -266,24 +268,70 @@ func (f fakeArtifacts) Version(_ context.Context, id artifacts.ID, _ int) (artif
 	return f.versions[id.String()], nil
 }
 
-// EVERY LIVE ARTIFACT'S HEAD VERSION IS EXPORTED, its files read from the
-// store.
+func (f fakeArtifacts) Assets(_ context.Context, id artifacts.ID) ([]artifactsdomain.Asset, error) {
+	return f.assets[id.String()], nil
+}
+
+// fakeData is one artifact's datastore: a shared collection one row a page,
+// and a private one no export may read.
+type fakeData struct {
+	t    *testing.T
+	rows []artifactdata.Doc
+}
+
+func (fakeData) Schema(context.Context, artifacts.ID) ([]artifacts.Collection, error) {
+	return []artifacts.Collection{{Name: "notes", Read: artifacts.ReadAll},
+		{Name: "mine", Read: artifacts.ReadPrivate}}, nil
+}
+
+func (f fakeData) Docs(_ context.Context, _ artifacts.ID, rd artifactdata.Reading, collection string,
+	_ int64, cursor string, _ int) (artifactdata.DocPage, error) {
+	if collection != "notes" || !artifactdata.Readable(artifacts.ReadEditors, rd, "") {
+		f.t.Errorf("the export read collection %q as %+v", collection, rd)
+		return artifactdata.DocPage{}, artifactdata.ErrNotFound
+	}
+	after, rows := page(cursor, f.rows)
+	return artifactdata.DocPage{Docs: rows, After: after}, nil
+}
+
+// EVERY LIVE ARTIFACT'S HEAD VERSION IS EXPORTED, its files and assets read
+// from the store, and each datastore collection but a private one, every page
+// of it: a sheet's content is its datastore.
+//
+// Mutations, each red: leave the assets out, or the collections, and their
+// files are missing; export a private collection and the fake refuses it.
 func TestEveryLiveArtifactIsExported(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	o, err := r.store.Put(t.Context(), strings.NewReader("<p>hi</p>"), 1<<20, objstore.PutMeta{})
-	if err != nil {
-		t.Fatal(err)
+	put := func(content string) objstore.Object {
+		o, err := r.store.Put(t.Context(), strings.NewReader(content), 1<<20, objstore.PutMeta{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
 	}
-	id := artifacts.ID(uuid.New())
+	id, logo := artifacts.ID(uuid.New()), uuid.New()
 	var v artifactsdomain.Version
-	v.Manifest.Files = []artifacts.Entry{{Path: "index.html", Object: o}}
+	v.Manifest.Files = []artifacts.Entry{{Path: "index.html", Object: put("<p>hi</p>")}}
+	note := func(id, title string) artifactdata.Doc {
+		return artifactdata.Doc{Collection: "notes", ID: id, Fields: json.RawMessage(`{"title":"` + title + `"}`)}
+	}
 	got := entries(t, ArtifactsSection(fakeArtifacts{
 		heads:    []artifactsdomain.LiveHead{{ID: id, Title: "Home", Head: 3}},
 		versions: map[string]artifactsdomain.Version{id.String(): v},
-	}, r.store))
-	if got[id.String()+"/files/index.html"] != "<p>hi</p>" || !strings.Contains(got[id.String()+"/artifact.json"], `"Home"`) {
+		assets: map[string][]artifactsdomain.Asset{id.String(): {{ID: logo, Name: "logo.png",
+			ContentType: "image/png", Object: put("png bytes")}}},
+	}, fakeData{t: t, rows: []artifactdata.Doc{note("d-1", "Ship it"), note("d-2", "Plan it")}}, nil, r.store))
+	dir := id.String() + "/"
+	if got[dir+"files/index.html"] != "<p>hi</p>" || !strings.Contains(got[dir+"artifact.json"], `"Home"`) ||
+		!strings.Contains(got[dir+"artifact.json"], `"logo.png"`) || got[dir+"assets/"+logo.String()] != "png bytes" {
 		t.Errorf("the artifacts exported are %v", got)
+	}
+	if csv := got[dir+"data/notes.csv"]; !strings.Contains(csv, "Ship it") || !strings.Contains(csv, "Plan it") {
+		t.Errorf("the shared collection exported is %q", csv)
+	}
+	if _, ok := got[dir+"data/mine.csv"]; ok || len(got) != 4 {
+		t.Errorf("the artifact's files are %v; want no private collection", keys(got))
 	}
 }
 

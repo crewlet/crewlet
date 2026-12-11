@@ -78,6 +78,8 @@ var leftOut = []LeftOut{
 	{"executor sessions", "The harnesses' own transcripts of each turn are sealed for the seat that " +
 		"ran it, and reading one is an audited read."},
 	{"git repositories", "Clone them with git, or use `crewlet gitlet export`."},
+	{"private datastore collections", "An artifact's private collections, each viewer's own page " +
+		"state among them, are each writer's alone."},
 	{"older turns", fmt.Sprintf("Each agent's turns are exported as far back as the event logs keep "+
 		"them, %d days, read by each seat's handle today: a removed seat's turns, and a seat's under an "+
 		"earlier handle, are not exported.", store.EventHistory/(24*time.Hour))},

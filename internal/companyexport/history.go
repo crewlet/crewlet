@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
@@ -298,17 +299,23 @@ func (s *historySection) Entries(ctx context.Context, emit func(Entry) error) er
 type Artifacts interface {
 	LiveHeads(ctx context.Context, after string, fresh statelog.Freshness) ([]artifactsdomain.LiveHead, string, error)
 	Version(ctx context.Context, id artifacts.ID, number int) (artifactsdomain.Version, error)
+	Assets(ctx context.Context, id artifacts.ID) ([]artifactsdomain.Asset, error)
 }
 
 type artifactsSection struct {
 	artifacts Artifacts
+	data      artifactdata.ExportSource
+	names     artifactdata.Names
 	store     *objstore.Store
 }
 
 // ArtifactsSection is `artifacts/<id>/`: every live artifact's head version,
-// its files as published and `artifact.json` naming it.
-func ArtifactsSection(a Artifacts, store *objstore.Store) Section {
-	return artifactsSection{artifacts: a, store: store}
+// its files as published, its assets under their ids, each datastore
+// collection but a private one as `data/<collection>.csv` (its CSV export, a
+// person cell named by names), and `artifact.json` naming it and its assets.
+func ArtifactsSection(a Artifacts, data artifactdata.ExportSource, names artifactdata.Names,
+	store *objstore.Store) Section {
+	return artifactsSection{artifacts: a, data: data, names: names, store: store}
 }
 
 func (artifactsSection) Name() string { return "artifacts" }
@@ -321,25 +328,8 @@ func (s artifactsSection) Entries(ctx context.Context, emit func(Entry) error) e
 			return err
 		}
 		for _, h := range heads {
-			v, err := s.artifacts.Version(ctx, h.ID, h.Head)
-			if err != nil {
+			if err := s.artifact(ctx, h, emit); err != nil {
 				return err
-			}
-			id := h.ID.String()
-			about, err := json.MarshalIndent(map[string]any{"id": id, "title": h.Title, "version": h.Head}, "", "  ")
-			if err != nil {
-				return err
-			}
-			if err := emit(text(id+"/artifact.json", v.CreatedAt, about)); err != nil {
-				return err
-			}
-			for _, f := range v.Manifest.Files {
-				object := f.Object
-				err := emit(Entry{Path: id + "/files/" + f.Path, Modified: v.CreatedAt,
-					Open: func(ctx context.Context) (io.ReadCloser, error) { return s.store.Open(ctx, object) }})
-				if err != nil {
-					return err
-				}
 			}
 		}
 		if next == "" {
@@ -347,4 +337,75 @@ func (s artifactsSection) Entries(ctx context.Context, emit func(Entry) error) e
 		}
 		after = next
 	}
+}
+
+// exportedAsset is an asset as `artifact.json` names it.
+type exportedAsset struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ContentType string `json:"content_type"`
+	Size        int64  `json:"size"`
+}
+
+// artifact emits one live artifact's files.
+func (s artifactsSection) artifact(ctx context.Context, h artifactsdomain.LiveHead, emit func(Entry) error) error {
+	v, err := s.artifacts.Version(ctx, h.ID, h.Head)
+	if err != nil {
+		return err
+	}
+	assets, err := s.artifacts.Assets(ctx, h.ID)
+	if err != nil {
+		return err
+	}
+	schema, err := s.data.Schema(ctx, h.ID)
+	if err != nil {
+		return err
+	}
+	id := h.ID.String()
+	named := make([]exportedAsset, len(assets))
+	for i, a := range assets {
+		named[i] = exportedAsset{ID: a.ID.String(), Name: a.Name, ContentType: a.ContentType, Size: a.Object.Size}
+	}
+	about, err := json.MarshalIndent(map[string]any{"id": id, "title": h.Title, "version": h.Head,
+		"assets": named}, "", "  ")
+	if err != nil {
+		return err
+	}
+	entries := []Entry{text(id+"/artifact.json", v.CreatedAt, about)}
+	for _, f := range v.Manifest.Files {
+		entries = append(entries, s.object(id+"/files/"+f.Path, v.CreatedAt, f.Object))
+	}
+	for _, a := range assets {
+		entries = append(entries, s.object(id+"/assets/"+a.ID.String(), a.AddedAt, a.Object))
+	}
+	for _, c := range schema {
+		if c.Read == artifacts.ReadPrivate {
+			continue
+		}
+		name := c.Name
+		entries = append(entries, Entry{Path: id + "/data/" + name + ".csv", Modified: v.CreatedAt,
+			Open: func(ctx context.Context) (io.ReadCloser, error) {
+				pr, pw := io.Pipe()
+				go func() {
+					pw.CloseWithError(artifactdata.Export(ctx, s.data, h.ID, datastoreReading, name, s.names, pw))
+				}()
+				return pr, nil
+			}})
+	}
+	for _, e := range entries {
+		if err := emit(e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// datastoreReading reads every row of a collection but a private one, which
+// is each writer's alone: an editor's reading, naming nobody's own rows.
+var datastoreReading = artifactdata.Reading{Role: artifacts.RoleEditor, Fresh: read}
+
+// object is an entry holding an object's bytes.
+func (s artifactsSection) object(path string, modified time.Time, o objstore.Object) Entry {
+	return Entry{Path: path, Modified: modified,
+		Open: func(ctx context.Context) (io.ReadCloser, error) { return s.store.Open(ctx, o) }}
 }
