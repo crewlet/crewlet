@@ -2,9 +2,12 @@ package estate
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -40,6 +43,9 @@ type ExecutorReader interface {
 	SessionHeld(ctx context.Context, sessionID string, fresh statelog.Freshness) (bool, error)
 	HandlesPage(ctx context.Context, after string, fresh statelog.Freshness) (executordomain.HandlesPage, error)
 	SealedKeys(ctx context.Context) (executordomain.SealedCount, error)
+	BoxArchive(ctx context.Context, handle, turn string,
+		fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error)
+	AgedBoxArchives(ctx context.Context, before time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
 }
 
 // ExecutorWriter is the executor log's write side: exactly the domain writer's
@@ -57,6 +63,12 @@ type ExecutorWriter interface {
 	ExpireRemoval(ctx context.Context, c executordomain.Call, handle string,
 		cutoff time.Time) (statelog.Result, error)
 	DeleteSeat(ctx context.Context, c executordomain.Call, handle string) (statelog.Result, error)
+	NameBoxArchive(ctx context.Context, c executordomain.Call,
+		n executordomain.NewBoxArchive) (statelog.Result, error)
+	TakeBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
+		object objstore.Key, by string) (statelog.Result, error)
+	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
+		object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error)
 }
 
 // The domain's own sides are what a data node serves the log with.
@@ -232,6 +244,32 @@ var opExecutorSealedKeys = define("executor.sealed_keys", opRead, executorDomain
 		return r.SealedKeys(ctx)
 	}).oneAnswer()
 
+type executorBoxArchiveArgs struct {
+	Handle string
+	Turn   string
+	Fresh  statelog.Freshness
+}
+
+// The sealed box a turn left, which its conversation's next turn restores: a
+// launch reads it `linearizable`, as it reads its conversation's head.
+var opExecutorBoxArchive = define("executor.box_archive", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorBoxArchiveArgs) (executorkeep.BoxArchiveRow, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executorkeep.BoxArchiveRow{}, err
+		}
+		return r.BoxArchive(ctx, a.Handle, a.Turn, a.Fresh)
+	}).oneAnswer()
+
+var opExecutorAgedBoxArchives = define("executor.aged_box_archives", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorListingArgs) ([]executorkeep.BoxArchiveRow, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return nil, err
+		}
+		return r.AgedBoxArchives(ctx, a.At, a.Limit)
+	}).perAsked()
+
 // ---- the writes: the engine's, each under the operation it carries ---------- //
 
 type executorBeginArgs struct {
@@ -340,6 +378,65 @@ var opExecutorDeleteSeat = define("executor.delete_seat", opIdempotentWrite, exe
 		return w.DeleteSeat(ctx, a.Call, a.Handle)
 	}).byEngine()
 
+type executorNameBoxArgs struct {
+	Call executordomain.Call
+	Box  executordomain.NewBoxArchive
+}
+
+var opExecutorNameBoxArchive = define("executor.name_box_archive", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorNameBoxArgs) (statelog.Result, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return statelog.Result{}, err
+		}
+		return w.NameBoxArchive(ctx, a.Call, a.Box)
+	}).byEngine()
+
+type executorBoxActArgs struct {
+	Call            executordomain.Call
+	Handle          string
+	ConversationKey string
+	Turn            string
+	Object          string
+	By              string
+	Reason          executorkeep.BoxRelease
+}
+
+// key is a's object as the domain names it, refused where it names none.
+func (a executorBoxActArgs) key() (objstore.Key, error) {
+	key, err := objstore.ParseKey(a.Object)
+	if err != nil {
+		return objstore.Key{}, fmt.Errorf("%w: the sealed box's object: %w", executordomain.ErrInvalid, err)
+	}
+	return key, nil
+}
+
+var opExecutorTakeBoxArchive = define("executor.take_box_archive", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorBoxActArgs) (statelog.Result, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return statelog.Result{}, err
+		}
+		key, err := a.key()
+		if err != nil {
+			return statelog.Result{}, err
+		}
+		return w.TakeBoxArchive(ctx, a.Call, a.Handle, a.ConversationKey, a.Turn, key, a.By)
+	}).byEngine()
+
+var opExecutorReleaseBoxArchive = define("executor.release_box_archive", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorBoxActArgs) (statelog.Result, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return statelog.Result{}, err
+		}
+		key, err := a.key()
+		if err != nil {
+			return statelog.Result{}, err
+		}
+		return w.ReleaseBoxArchive(ctx, a.Call, a.Handle, a.ConversationKey, a.Turn, key, a.Reason)
+	}).byEngine()
+
 // ---- the asking half ---------------------------------------------------- //
 
 // ExecutorReads is the executor log's reads, answered by a data node whose copy
@@ -438,6 +535,20 @@ func (x ExecutorReads) SealedKeys(ctx context.Context) (executordomain.SealedCou
 	return out, err
 }
 
+// BoxArchive answers the sealed box a turn left, at the level fresh asks for.
+func (x ExecutorReads) BoxArchive(ctx context.Context, handle, turn string,
+	fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error) {
+	return call(ctx, x.r, opExecutorBoxArchive, nil, executorBoxArchiveArgs{Handle: handle, Turn: turn,
+		Fresh: fresh})
+}
+
+// AgedBoxArchives answers at most limit sealed boxes first attached at or
+// before before, the oldest first.
+func (x ExecutorReads) AgedBoxArchives(ctx context.Context, before time.Time,
+	limit int) ([]executorkeep.BoxArchiveRow, error) {
+	return call(ctx, x.r, opExecutorAgedBoxArchives, nil, executorListingArgs{At: before, Limit: limit})
+}
+
 // ExecutorWrites is the executor log's writes, answered by a data node whose
 // copy serves (this one where it does): exactly the domain writer's method
 // set, so a consumer cannot tell local from routed.
@@ -502,6 +613,26 @@ func (x ExecutorWrites) ExpireRemoval(ctx context.Context, c executordomain.Call
 func (x ExecutorWrites) DeleteSeat(ctx context.Context, c executordomain.Call,
 	handle string) (statelog.Result, error) {
 	return x.written(call(ctx, x.r, opExecutorDeleteSeat, nil, executorSeatArgs{Call: c, Handle: handle}))
+}
+
+// NameBoxArchive names the sealed box a turn left.
+func (x ExecutorWrites) NameBoxArchive(ctx context.Context, c executordomain.Call,
+	n executordomain.NewBoxArchive) (statelog.Result, error) {
+	return x.written(call(ctx, x.r, opExecutorNameBoxArchive, nil, executorNameBoxArgs{Call: c, Box: n}))
+}
+
+// TakeBoxArchive records the next turn restoring a sealed box.
+func (x ExecutorWrites) TakeBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey,
+	turn string, object objstore.Key, by string) (statelog.Result, error) {
+	return x.written(call(ctx, x.r, opExecutorTakeBoxArchive, nil, executorBoxActArgs{Call: c, Handle: handle,
+		ConversationKey: conversationKey, Turn: turn, Object: object.String(), By: by}))
+}
+
+// ReleaseBoxArchive takes a sealed box's row off, for reason.
+func (x ExecutorWrites) ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle,
+	conversationKey, turn string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
+	return x.written(call(ctx, x.r, opExecutorReleaseBoxArchive, nil, executorBoxActArgs{Call: c,
+		Handle: handle, ConversationKey: conversationKey, Turn: turn, Object: object.String(), Reason: reason}))
 }
 
 // written observes a write's position as the next read's floor.
