@@ -552,9 +552,10 @@ const (
 	// agent and no assistant ever takes it ([assistantNever]).
 	ActionBrowserWatch Action = "executors.browser.watch"
 	// ActionBrowserControl is a person TAKING ONE SEAT'S BROWSER, which holds
-	// its agent off it (internal/api/browserapi). DOTTED: no tool takes a
-	// browser. ITS OWN VERB rather than the watch's: the people who may are
-	// the steer's, each in person, and never the assistant ([assistantNever]).
+	// its agent off it, and acting in it while they hold it
+	// (internal/api/browserapi). DOTTED: no tool takes or acts in a browser.
+	// ITS OWN VERB rather than the watch's: the people who may are the
+	// steer's, each in person, and never the assistant ([assistantNever]).
 	ActionBrowserControl Action = "executors.browser.control"
 
 	// --- the identity directory -------------------------------------- //

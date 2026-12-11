@@ -42,12 +42,13 @@ const (
 // epoch, under 150 bytes, so 1 KiB refuses nothing a caller sends.
 const MaxControlBodyBytes = 1 << 10
 
-// controlRetry is the wait a take names when it is answered 503 before the
-// seat's holder can say whether the box can hold (a box not yet checked in, a
-// holder that did not answer): coord.HolderRetryCeiling, the pace a caller
-// waiting on a seat's holder reads again at. A store that could not be read
-// names the refusal's own wait (stream.UnavailableOf), and a seal that does
-// not open names none ([Service.seatOf]).
+// controlRetry is the wait a take, a hand-back or a batch names when it is
+// answered 503 before the seat's holder can carry it out or say whether the
+// box can hold (a box not yet checked in, a holder that did not answer or
+// reads no batch): coord.HolderRetryCeiling, the pace a caller waiting on a
+// seat's holder reads again at. A store that could not be read names the
+// refusal's own wait (stream.UnavailableOf), and a seal that does not open
+// names none ([Service.seatOf]).
 const controlRetry = coord.HolderRetryCeiling
 
 // seatCacheTurns bounds the turns whose seats a node keeps for renewals: far
@@ -222,15 +223,11 @@ func (s *Service) renew(w http.ResponseWriter, r *http.Request, p iam.Principal,
 }
 
 // ownTenure holds a renewal and a hand-back by p to the caller's own live
-// tenure of the path's run, g's, the verb decided again on the run's seat on
-// the one reading of the fleet's time the route pinned, as a take's admission
-// is, answering the request itself otherwise: 409 control_not_held naming how
-// the tenure ended, recorded where a gesture of theirs ended it; 503 where the
-// store, the run's record or the verb could not be read or decided, or the
-// record's seal names no seat ([Service.seatOf], which alone reports why); 409
-// not_running where the record is gone; and the verb's refusal, ending the
-// tenure `revoked`, the one change it stores, told to the views. g as decided
-// otherwise, its seat and handle the anchor's.
+// tenure of the path's run, g's, the verb decided again on the run's seat
+// ([Service.seatDecided]), answering the request itself otherwise: 409
+// control_not_held naming how the tenure ended, recorded where a gesture of
+// theirs ended it; 503 where the store could not be read; and seatDecided's
+// answers. g as decided otherwise.
 func (s *Service) ownTenure(w http.ResponseWriter, r *http.Request, p iam.Principal, g gesture,
 	owner coord.BrowserControlOwner) (gesture, bool) {
 
@@ -251,10 +248,26 @@ func (s *Service) ownTenure(w http.ResponseWriter, r *http.Request, p iam.Princi
 		notHeld(w, tenureEnd(c, owner, g.epoch))
 		return g, false
 	}
+	return s.seatDecided(w, r, p, g, owner)
+}
+
+// seatDecided decides the verb again for p on the seat of g's run, a gesture
+// under the caller's tenure, on the one reading of the fleet's time the route
+// pinned, as a take's admission is: the seat as this node keeps it for the
+// run's turn, else read from the run's record. It answers the request itself
+// otherwise: 503 where the record or the verb could not be read or decided,
+// or the record's seal names no seat ([Service.seatOf], which alone reports
+// why); 409 not_running where the record is gone; and the verb's refusal,
+// ending the tenure `revoked`, the one change it stores, told to the views.
+// The seat is kept, never the decision. g as decided otherwise, its seat and
+// handle the anchor's.
+func (s *Service) seatDecided(w http.ResponseWriter, r *http.Request, p iam.Principal, g gesture,
+	owner coord.BrowserControlOwner) (gesture, bool) {
+
+	ctx := r.Context()
 	seat, cached := s.seats.get(g.turn.String())
 	if !cached {
-		var run sandbox.PendingRun
-		run, found, err = s.o.Runs.Get(ctx, g.turn.String())
+		run, found, err := s.o.Runs.Get(ctx, g.turn.String())
 		switch {
 		case err != nil:
 			unavailable(ctx, w, "executor_browser_control_unread", err, g.turn.String(), g.launch)
@@ -270,6 +283,7 @@ func (s *Service) ownTenure(w http.ResponseWriter, r *http.Request, p iam.Princi
 		}
 		s.seats.put(g.turn.String(), seat)
 	}
+	g.agent, _ = uuid.Parse(seat.Agent)
 	g.handle, _ = seat.Owner(s.o.Company())
 	d := s.decide(ctx, p, authz.Object{Kind: authz.KindPerson, ID: g.turn.String(), Owner: g.handle},
 		authz.DecidedAt(ctx, s.o.Clock))
@@ -364,8 +378,7 @@ type admission struct {
 func (s *Service) admit(ctx context.Context, p iam.Principal, turn string, launch uuid.UUID, at fleettime.Clock,
 	read func(context.Context) (sandbox.PendingRun, bool, error)) (admission, unadmitted) {
 
-	if d := s.decide(ctx, p, authz.Object{Kind: authz.KindPerson, ID: turn, Owner: authz.UnresolvedOwner,
-		Unresolved: true}, at); !d.Allowed && !errors.Is(d.Err, authz.ErrUnresolved) {
+	if d, named := s.asNamed(ctx, p, turn, at); !named {
 		return admission{}, refusedBy(d)
 	}
 	run, found, err := read(ctx)
@@ -388,6 +401,18 @@ func (s *Service) admit(ctx context.Context, p iam.Principal, turn string, launc
 		return admission{}, refusedBy(d)
 	}
 	return admission{run: run, seat: seat, handle: handle}, nil
+}
+
+// asNamed is a take's and a batch's first decision, the verb on the run of
+// turn as named (authz.UnresolvedOwner) on at, which refuses a caller who
+// leads nobody before any record is read: the decision, and whether the
+// gesture goes on to be decided on the run's seat.
+func (s *Service) asNamed(ctx context.Context, p iam.Principal, turn string, at fleettime.Clock) (authz.Decision,
+	bool) {
+
+	d := s.decide(ctx, p, authz.Object{Kind: authz.KindPerson, ID: turn, Owner: authz.UnresolvedOwner,
+		Unresolved: true}, at)
+	return d, d.Allowed || errors.Is(d.Err, authz.ErrUnresolved)
 }
 
 // refusedBy answers a gesture the verb refused, or could not decide, as its

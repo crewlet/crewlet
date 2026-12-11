@@ -402,16 +402,16 @@ func takenAndHeard(t *testing.T, f *twoNodes) uuid.UUID {
 
 // EVERY CHANGE A GESTURE STORES IS TOLD TO THE NODE'S VIEWS, AND NOTHING ELSE
 // IS. A take answered taken or an end answered ended (a release, a revocation,
-// a take let go, a hand-back its holder or this node ended) tells the views of
-// its launch once and last, the store holding it, every record published. A
-// take kept or held, a renewal, a gesture refused before it stores anything, a
-// repeated release or hand-back, one found handed back or ended otherwise, and
-// one the store did not answer tell nothing.
+// a take let go, a hand-back its holder or this node ended) tells its launch's
+// views once and last, the store holding it, every record published. A take
+// kept or held, a renewal, a batch whatever its holder says, a gesture refused
+// before it stores anything, a repeated release or hand-back, one found ended,
+// and one the store did not answer tell nothing.
 //
 // Mutations, each red: tell before the store answers or the record; tell of a
-// take kept, a gesture refused, an end the store did not answer or a hand-back
-// found handed back; tell nothing of a release, a revocation, a take let go or
-// a hand-back, or of a take let go only where the store answered its end.
+// take kept, a refusal, an unanswered end, a hand-back found handed back or a
+// batch; tell nothing of a release, a revocation, a take let go or a hand-back,
+// or of a take let go only where the store answered its end.
 func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t, &watches{})
@@ -740,6 +740,90 @@ func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	s.controls.failing("end", answered)
 	s.chart.lead("ana", "swe")
 	tells("a hand-back the verb refuses whose end the store does not answer")
+	status("its release", s.release(t, ana, turn, launch, take, at), http.StatusNoContent)
+	tells("its release", ended(at, coord.ControlReleased))
+
+	// A BATCH, on a take of its own: whatever the box or its holder answers,
+	// or a batch refused before anything is asked, stores nothing a read
+	// shows, and tells nothing; one under a tenure ended already reads its
+	// end, recording it, and tells nothing; one the verb refuses revokes the
+	// tenure, told, unless the store does not answer that end.
+	act := func(gesture string, take uuid.UUID, epoch, seq int64,
+		answer func(context.Context, *holder, control.Input) control.InputHeard, want int) {
+
+		t.Helper()
+		s.holder.answering(answer)
+		code, _, body := s.act(t, ana, turn, launch, take, epoch, seq, typed("hello"))
+		s.holder.answering(nil)
+		if code != want {
+			t.Fatalf("%s answered %d %v, want %d", gesture, code, body, want)
+		}
+	}
+	take, at = takeAnew("a batch")
+	act("a batch the box applies", take, at, 1, nil, http.StatusOK)
+	tells("a batch the box applies")
+	for _, c := range []struct {
+		name   string
+		answer func(context.Context, *holder, control.Input) control.InputHeard
+		want   int
+	}{
+		{"a batch the box refuses", saying(control.InputRefused), http.StatusOK},
+		{"a batch out of order", saying(control.InputOutOfOrder), http.StatusConflict},
+		{"a batch while the box arms", saying(control.InputArming), http.StatusConflict},
+		{"a batch past its bucket", saying(control.InputTooFast), http.StatusTooManyRequests},
+		{"a batch with no room beside those waiting", saying(control.InputBusy), http.StatusServiceUnavailable},
+		{"a batch its box has not answered yet", saying(control.InputPending), http.StatusServiceUnavailable},
+		{"a batch whose holder's answer was lost", func(context.Context, *holder, control.Input) control.InputHeard {
+			return control.InputHeard{Holder: "node-b:incarnation", Node: "node-b"}
+		}, http.StatusServiceUnavailable},
+		{"a batch nobody hears", silent, http.StatusServiceUnavailable},
+		{"a batch its holder cannot play yet", saying(control.InputUnavailable), http.StatusServiceUnavailable},
+		{"a batch its holder's build cannot read", saying(control.InputUndeclared), http.StatusServiceUnavailable},
+		{"a batch its holder finds invalid", saying(control.InputInvalid), http.StatusServiceUnavailable},
+		{"a batch for a box that plays none", saying(control.InputControlUnavailable), http.StatusConflict},
+		{"a batch of a job its holder no longer runs", saying(control.InputNotRunning), http.StatusConflict},
+	} {
+		act(c.name, take, at, 2, c.answer, c.want)
+		tells(c.name)
+	}
+	code, _, _ := s.answerAt(t, ana, http.MethodPost, turn.String(), "input",
+		sent{contentType: "application/json", body: []byte(`{"launch_id":`)})
+	status("a batch whose body cannot be read", code, http.StatusBadRequest)
+	tells("a batch whose body cannot be read")
+	code, _, _ = s.act(t, ana, unsealed, launch, take, at, 2, typed("hello"))
+	status("a batch whose run's seal vouches for no seat", code, http.StatusServiceUnavailable)
+	tells("a batch whose run's seal vouches for no seat")
+	s.chart.mu.Lock()
+	s.chart.unread = errors.New("the company cannot be read")
+	s.chart.mu.Unlock()
+	act("a batch whose verb cannot be decided", take, at, 2, nil, http.StatusServiceUnavailable)
+	s.chart.mu.Lock()
+	s.chart.unread = nil
+	s.chart.mu.Unlock()
+	tells("a batch whose verb cannot be decided")
+	s.chart.lead("ana", "ops")
+	act("a batch the verb refuses", take, at, 2, nil, http.StatusForbidden)
+	s.chart.lead("ana", "swe")
+	tells("a batch the verb refuses, which revoked it", ended(at, coord.ControlRevoked))
+	act("a batch under the tenure it revoked", take, at, 3, nil, http.StatusConflict)
+	tells("a batch under the tenure it revoked")
+	take, at = takeAnew("a batch the job's end beat")
+	act("a batch the job's end beat", take, at, 1,
+		func(ctx context.Context, h *holder, in control.Input) control.InputHeard {
+			if _, _, err := h.controls.Backend.EndBrowserControl(ctx, in.Launch, in.Owner, in.Epoch,
+				coord.ControlJobEnded); err != nil {
+				panic(err)
+			}
+			return plays(ctx, h, in)
+		}, http.StatusConflict)
+	tells("a batch the job's end beat")
+	take, at = takeAnew("a batch the verb refuses, its end unanswered")
+	s.chart.lead("ana", "ops")
+	s.controls.failing("end", down)
+	act("a batch the verb refuses, its end unanswered", take, at, 1, nil, http.StatusForbidden)
+	s.controls.failing("end", answered)
+	s.chart.lead("ana", "swe")
+	tells("a batch the verb refuses whose end the store does not answer")
 	status("its release", s.release(t, ana, turn, launch, take, at), http.StatusNoContent)
 	tells("its release", ended(at, coord.ControlReleased))
 

@@ -634,7 +634,7 @@ A request the node **cannot decide** (it holds no company yet) is `503 unavailab
 | `admin` | Running the company and the engine, and **host access**, conferred like it: the configuration it writes runs commands on every engine host (an `mcp_servers` entry, a seat's `mcp_env`, a `providers.llm` model (a harness the host runs) and a `direct` cell, an entry's `run_in` or `providers.sandbox.default_run_in`, which runs agent seats' executors there as fully permissioned harnesses), so a holder can run anything there and read whatever a process there can, the keyring included (see [Identity and Access](../concepts/identity-and-access.md#what-admin-runs)). Every route under `/config*` (the org chart's leads may also read and write what is inside the units they lead: [A lead edits their own team](#a-lead-edits-their-own-team)), `/integrations`, the administrator's reading of `/mcp-servers`, `/mcp-servers/{name}` and `/mcp-catalogue` and a restart (`POST /mcp-servers/{name}/retry`), `/setup`, every `/secrets` route, every `/iam/*` route about anybody but the caller, the deployment's own controls (`/fleet`, `/fleet/broker*`, `/fleet/time`, every `/worklet/retention*` route, `/feeds/dead-letters*`, `/backup`, `/backups`), the company-wide trail (`/events*`, the socket's `event` push and the snapshot's `events` section, the turn, phase, trace and A2A-channel questions, `/iam/audit`, `/artifacts/trail`), a seat's resolved model chain and tool sources on `/org`, the workspace catalogue's writes, a page in the tool-skills container, the artifacts' quota counters (`GET /artifacts/usage`), the three purges (`/worklet/items/{key}/purge`, `/doclet/pages/{id}/purge`, `/artifacts/{id}/purge`) and chat's three destructions (`/chatlet/channels/{channel_id}/erase`, `/prune` and `/retention`). It **includes every app**, and it is the **admin path** of every relation rule: a holder is admitted where a lead or an owner would be |
 | `audit.seat.read` | One seat's own trail: `/agents/{id}/memory`, `/agents/{id}/memory/episodes/{episode}`, `memory_overview` (filtered to the seats the caller may read), `turns?seat=` and `phases?seat=`, an executor's tail (`/executors/{turn_id}/tail`), and the seat's executor sessions with each one's transcript (`/agents/{id}/sessions`, `/agents/{id}/sessions/{turn_id}`). Decided per seat: **its lead**, or `admin` |
 | `executors.browser.watch` | One seat's browser: the state it is in (`/executors/{turn_id}/browser`, `executor_browser`) and its screen (`/executors/{turn_id}/browser/frames`). Decided per seat: **its lead**, or `admin`. A person's alone: an agent seat is refused it (`seat_refused`), and Ask Crewlet never takes it (`assist_refused`), since a page, a title or an address can show a credential in clear |
-| `executors.browser.control` | Taking one seat's browser from its agent, renewing, letting go of and handing back the hold (`PUT` and `DELETE /executors/{turn_id}/browser/control`, `POST /executors/{turn_id}/browser/control/hand-back`). Decided per seat at every take, renewal and hand-back: **its lead**, or `admin`; letting go of one's own hold asks nothing more. Only a person at their own dashboard session takes it: a machine token and a credential acting as itself are refused (`token_refused`), an agent seat (`seat_refused`), a person's own token or a session exchanged from one `403 forbidden`, and Ask Crewlet never takes it (`assist_refused`), since the agent, its run's record and its reviewer are told a person held it |
+| `executors.browser.control` | Taking one seat's browser from its agent, renewing, letting go of and handing back the hold, and acting in the browser while holding it (`PUT` and `DELETE /executors/{turn_id}/browser/control`, `POST /executors/{turn_id}/browser/control/hand-back`, `POST /executors/{turn_id}/browser/input`). Decided per seat at every take, renewal, hand-back and batch: **its lead**, or `admin`; letting go of one's own hold asks nothing more. Only a person at their own dashboard session takes it: a machine token and a credential acting as itself are refused (`token_refused`), an agent seat (`seat_refused`), a person's own token or a session exchanged from one `403 forbidden`, and Ask Crewlet never takes it (`assist_refused`), since the agent, its run's record and its reviewer are told a person held it |
 
 A question asked on the socket is decided by the same declaration as the REST route (one registry, both transports), so a channel is no way round a permission.
 
@@ -3771,7 +3771,7 @@ or not it went through:
 | `assistant_conversation_read` | Every administrator's compliance read of a person's Ask Crewlet conversation: the reader, `conversation_id`, `owner_id` and the reason given, and `file_id` for a compliance download of one file. The conversation itself is never copied here |
 | `assistant_turn_completed` | Every segment of a person's Ask Crewlet turn: answered, stopped, failed, out of budget, or parked on a proposal. It names the conversation, the turn (`assistant_turn_id`, never a seat's `turn_id`), how it ended and every step's tool, route pattern, outcome, HTTP status and bytes read; never an argument, an answer or the person's question |
 | `executor_browser_watched` | Every [watch of a seat's browser](#get-executorsturn_idbrowserframes), twice: `phase` `started`, before the seat's holder is asked, and `ended`. Both name the watch's `session`, the seat (`agent_id`, `agent_handle`), the run as `run_turn_id` (never `turn_id`: a watch is no row of the run's turn) and its `launch_id`; the end adds `ended_by` (`closed`, `not_running`, `no_browser`, `refused`, `draining`, `too_slow`, `failed` or `superseded`) and `duration_ms`, which a start sends as `""` and `0`. Never anything the box showed |
-| `executor_browser_controlled` | Every [hold of a seat's browser](#put-executorsturn_idbrowsercontrol) a person took and how it ended at their hand: `phase` `taken` (published before the take is answered, one row however often it is asked), `released` (let go by their `DELETE`, or for them where their take's answer was lost), `revoked` (a renewal or a hand-back the verb refused) or `handed_back` ([handed back](#post-executorsturn_idbrowsercontrolhand-back), whichever node ended it), which adds `result` (`done` or `couldnt`) and `noted`, whether they left a note. Each names the seat (`agent_id`, `agent_handle`), the run as `run_turn_id`, its `launch_id` and the hold's `epoch`. Never anything done in the browser, and never the note |
+| `executor_browser_controlled` | Every [hold of a seat's browser](#put-executorsturn_idbrowsercontrol) a person took and how it ended at their hand: `phase` `taken` (published before the take is answered, one row however often it is asked), `released` (let go by their `DELETE`, or for them where their take's answer was lost), `revoked` (a renewal, a hand-back or a batch of input the verb refused) or `handed_back` ([handed back](#post-executorsturn_idbrowsercontrolhand-back), whichever node ended it), which adds `result` (`done` or `couldnt`) and `noted`, whether they left a note. Each names the seat (`agent_id`, `agent_handle`), the run as `run_turn_id`, its `launch_id` and the hold's `epoch`. Never anything done in the browser, and never the note |
 
 Each carries `source: "operator"` on the envelope, so
 `GET /events?source=operator` is the runtime audit alone. It stays readable
@@ -9688,21 +9688,21 @@ run's record keep. Each record is written once, so a gesture asked again after
 its answer was lost records nothing twice and nothing less.
 
 **A read after a gesture shows it.** A take stored at a new epoch, and a hold
-ended by a release, a renewal or hand-back that revokes it, a take let go or a
-[hand-back](#post-executorsturn_idbrowsercontrolhand-back), end the 10 s that
-`executor_browser` reads of the job on the same node share one answer, as the
-gesture's last step before its answer: the next read there asks the node
-holding the seat afresh. That node hears of the change as its stream does,
-within milliseconds of the coordination store's write while its watch and reads
-of the store work. A take's `202`, a release's `204`, a hand-back's `200` and
-the refusal of a gesture that revokes come only after the gesture's record, and
-the caller's next read a round trip after its answer. A read that reaches the
-node holding the seat before it has heard of the change, its watch or reads of
-the store failing or slower than the gesture, is answered the hold as it was,
-and that answer is shared for 10 s, the stream showing the change once that
-node hears of it. A change a gesture on another node stored, one the node
-holding the seat made on its own (`idle`, `job_ended`), one whose answer was
-lost, and the box's `held` reach a read within 10 s, and the stream at once.
+ended by a release, a renewal, hand-back or batch of input that revokes it, a
+take let go or a [hand-back](#post-executorsturn_idbrowsercontrolhand-back), end
+the 10 s that `executor_browser` reads of the job on the same node share one
+answer, as the gesture's last step before its answer: the next read there asks
+the node holding the seat afresh. That node hears of the change as its stream
+does, within milliseconds of the coordination store's write while its watch and
+reads of the store work. A take's `202`, a release's `204`, a hand-back's `200`
+and the refusal of a gesture that revokes come only after the gesture's record,
+and the caller's next read a round trip after its answer. A read that reaches
+the node holding the seat before it has heard of the change, its watch or reads
+of the store failing or slower than the gesture, is answered the hold as it was,
+and that answer is shared for 10 s, the stream showing the change once that node
+hears of it. A change a gesture on another node stored, one the node holding the
+seat made on its own (`idle`, `job_ended`), one whose answer was lost, and the
+box's `held` reach a read within 10 s, and the stream at once.
 
 ### `DELETE /executors/{turn_id}/browser/control`
 
@@ -9759,6 +9759,106 @@ job on the same node shows it ended, as
 offered again (`may_control`) to a reader whose take would be admitted. A hold
 found handed back already (`unknown`, or `none` where no note was left)
 reaches a read within 10 s, as an end whose answer was lost does.
+
+### `POST /executors/{turn_id}/browser/input`
+
+Plays a batch of the caller's input in the browser of one job whose hold they
+have: a point pressed or moved, the wheel, a key, text, the tab in view, back,
+forward or reload, a page's dialog or select answered, a field let in, a copy.
+The node holding the seat queues it for the job's box, which applies it in
+order under that hold and answers what it did. No dashboard screen offers it
+yet.
+
+**Who may.** As for [a renewal](#put-executorsturn_idbrowsercontrol):
+`executors.browser.control` on the run's seat, and only a person signed in
+through their own dashboard session, refused before the body is read
+otherwise. The verb is decided again at every batch: first as at a take, a
+caller who leads nobody refused `403` before the run's record is read, ending
+nothing, then on the seat the run's record names under its seal, where one it
+now refuses ends the hold `revoked` and answers that `403`, nothing played.
+Whose hold is live is decided by the node holding the seat, on its own reads
+of the coordination store.
+
+**The body**, at most 16 KiB of `application/json`, is `{"launch_id", "take",
+"epoch", "seq", "boot", "events"}`: the hold as a renewal names it; `seq`, the
+batch's number, from 1 in each hold; `boot`, the 16 hex digits of the frames
+and the state its ids and points were read from; and 1 to 64 `events`, played
+in order, each `{"kind", …}` with its kind's members and no other:
+
+| `kind` | Members | Plays |
+|---|---|---|
+| `mouse` | `action` (`move`, `down`, `up` or `click`), `x`, `y` and `frame`; `button` (`left`, `middle` or `right`), on all but a `move`; `clicks`, 1 to 3, on a `down` or a `click`; `modifiers` | a pointer at `x`, `y`, in CSS pixels of the viewport from 0 to 8,192, as the frame `{"boot", "seq"}` named showed it |
+| `wheel` | `x`, `y`, `dx`, `dy` (each within ±10,000) and `frame`; `modifiers` | a scroll at that point |
+| `key` | `action` (`down`, `up` or `press`); `key`, a key that types nothing (`Enter`, `Tab`, `Backspace`, `Delete`, `Escape`, the arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1` to `F12`, `Shift`, `Control`, `Alt`, `Meta`, `ContextMenu`), or `code` (`KeyA` to `KeyZ`, `Digit0` to `Digit9`) only with `Alt`, `Control` or `Meta` held, never both; `modifiers` | a key in the page in view, a shortcut by `code` |
+| `text` | `text`, 1 to 2,000 characters, its only controls the line feed and the tab; `source`, `typed`, `paste` or `ime` | the text committed into the field in focus |
+| `tab` | `tab`, a tab's id | puts that tab in view |
+| `nav` | `action`: `back`, `forward` or `reload` | the tab in view |
+| `dialog` | `dialog`, a dialog's id, and `action`, `accept` or `dismiss`; `text`, a prompt's answer, only accepting | answers that dialog |
+| `select` | `select`, the select's id; `value`, the one option chosen, at most 256 bytes, left out for an option whose value is empty | chooses it |
+| `confirm_field` | `field`, the id a refusal named | lets the person's text into that field while the hold lasts |
+| `copy` | none | answers the page's selection as `copied` |
+| `release` | none | lets go of every key and button held |
+
+`modifiers` are `Alt`, `Control`, `Meta` and `Shift`, each at most once. Ids
+are those [the stream's view](#get-executorsturn_idbrowserframes) names: a
+tab's `t`, a dialog's `d`, a select's `s` and a field's `f` or `d`, each
+followed by 1 to 9 digits.
+
+**A body it cannot read** is `415 unsupported_media_type` where it is not
+declared JSON, `413 body_too_large` past 16 KiB, and `400 invalid_body` with
+`why`, and `index` where the fault is in an event, never what the body
+carried: `body`, no JSON object of these members; `keys`, a member this build
+does not declare, one its kind or action does not take, or both `key` and
+`code`; `count`, no event or more than 64; `kind`; `missing`, a member left
+out that is required, `launch_id`, `take`, `seq` and `boot` among them, a
+`seq` of 0 read as left out; `value`, a value off its list, a modifier named
+twice, a `code` without `Alt`, `Control` or `Meta`, or text holding another
+control; `bounds`, a number or a text past its bound, an `epoch` left out or
+below 1 and a negative `seq` among them; and `id`, an id off its grammar or a
+`frame` of another `boot`. A `turn_id` that is not a UUID is `400
+bad_params`.
+
+**It answers** what the node holding the seat said of the batch:
+
+| Status | Body | When |
+|---|---|---|
+| `200` | `{"result": "applied", "applied", "copied_cut"}` | the box applied every event, `applied` of them. A copy's text is `copied`, at most 2,000 characters, `copied_cut` where the box cut it to fit |
+| `200` | `{"result": "refused", "applied", "index", "reason", "copied_cut"}` | the box applied the `applied` events before `index`, refused that one for `reason` (below) and applied none after it; `field`, for `unknown_field`, names the field a `confirm_field` lets in, and `copied` is any copy's before it |
+| `409 out_of_order` | `{"expected"}` | the box gave this `seq` up and applies none of it, now or later: a batch before it did not reach the box within 2 s, so the box gave it up with every `seq` before it still to come, or it came after the box gave its `seq` up. Carry on from `expected`, the next `seq` the box takes, past every `seq` it gave up |
+| `409 control_not_held` | `{"ended_by"}` | the hold is not the caller's own live one, as for a renewal |
+| `409 control_arming` | | the box has not yet held the agent off, the agent's browser call still running: send it again once [`control.phase`](#get-executorsturn_idbrowserframes) is `held` |
+| `409 not_running` | | the node holding the seat holds no open job of the run |
+| `409 control_unavailable` | `{"why": "box", "play": "batch"}` | the job's box's helper checked in playing no input; waiting does not change it |
+| `429 too_fast` | `Retry-After` | past the job's 20 batches a second, a burst of 4, or the node's 200 |
+| `503 unavailable` | `{"outcome": "unknown", "epoch", "seq"}`, `Retry-After: 1` | the node holding the seat queued the batch, or may have, and the box did not answer within 2 s: send it again with the same `seq`, which is answered once, from what the box did |
+| `503 unavailable` | `Retry-After: 1` | as many of the hold's batches wait for the box as it keeps answers of, 64 |
+| `503 unavailable` | `Retry-After: 2` | nothing holds the seat, its lease could not be read, the node holding it could not read the hold yet or has not heard the box's helper check in, as just after a seat moves, or runs a build that plays no batch |
+| `503 unavailable` | a `Retry-After` from the refusal, or none | the run's record could not be read, or its seal does not open, as for a take |
+
+**Why the box refused an event** (`reason`): `dialog_open`, a point or a choice
+on a tab whose page shows a dialog; `tab_changed`, a point read from a tab no
+longer in view; `frame_unknown`, a point read from a frame older than the last
+the box keeps, or of another boot; `out_of_view`, a point outside its frame;
+`sensitive_field`, a key, text or copy where the focus is on a field the box
+reads as holding a secret, which nothing lets text into; `unknown_field`, one
+it cannot read, or a prompt's answer, until a `confirm_field` names it;
+`no_selection`, a copy with nothing selected; `picker_hidden`, a press, a key
+or text that would open a date, time or colour picker or a select's popup,
+which the screen does not show (a select is offered in the view instead);
+`no_dialog`, `no_select` and `no_tab`, an id the box does not have open, or a
+page when none is in view; `option_unknown`, a `value` the select did not
+offer; `nav_failed`, a navigation that did not commit; `page_crashed`;
+`boot_changed`, a batch read from another boot of the browser, at its first
+event; `not_held`, no held hold of the batch's epoch; `page_unresponsive`, an
+event the browser did not finish in time; and `undeclared`, a batch the box's
+build cannot read whole.
+
+**Retry rule.** Send one batch at a time for a hold, each the next `seq`. A
+batch answered `503` with `outcome: unknown`, or not answered at all, is sent
+again unchanged, the same `seq` and events: the box applies a batch once and
+keeps its answer. After `out_of_order`, number the next batch `expected`, past
+every `seq` the box gave up; after `boot_changed`, read the stream's view again
+before acting. No batch is recorded in the runtime audit.
 
 ### `GET /budgets`
 
