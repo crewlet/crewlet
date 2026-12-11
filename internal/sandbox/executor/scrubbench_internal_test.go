@@ -86,8 +86,10 @@ func BenchmarkTheScrubAtThePlaintextBound(b *testing.B) {
 		// THE SHAPES THAT SET THE WAIT: short assignments the redaction weighs
 		// at every `=`, in a tool result's string, in one torn at its last line
 		// as a take mid-write finds it, and in a tool result's file, by lines
-		// and as one unbroken line; and a password's key and value repeated
-		// in a string.
+		// and as one unbroken line; a password's key and value repeated in a
+		// string; and the densest in values, torn: the shortest key and
+		// separator, and a punctuation byte, a value only beside the next key,
+		// six bytes a value, the fewest a key with a value of its own takes.
 		{"pwd_spaced_string", benchTranscript, func(w io.Writer, _ *rand.Rand) error {
 			return benchOneString(w, body, "pwd=x ")
 		}},
@@ -103,6 +105,13 @@ func BenchmarkTheScrubAtThePlaintextBound(b *testing.B) {
 		}},
 		{"value_dense_unbroken_line_file", "projects/p/s/tool-results/out.txt", func(w io.Writer, _ *rand.Rand) error {
 			return benchRepeatTo(w, body, `pwd=\n`)
+		}},
+		{"punctuation_values_torn", benchTranscript, func(w io.Writer, _ *rand.Rand) error {
+			if err := benchOneString(w, body-64, "pwd=; "); err != nil {
+				return err
+			}
+			_, err := io.WriteString(w, `{"type":"user","message":`)
+			return err
 		}},
 		{"password_spaced_string", benchTranscript, func(w io.Writer, _ *rand.Rand) error {
 			return benchOneString(w, body, "password: x ")
