@@ -41,7 +41,8 @@ func (d Deadline) Sooner(other Deadline) Deadline {
 // Until is the least time left before d passes on c, read at the earliest
 // the fleet's time can be, never negative: zero once [Deadline.Passed]. A
 // DOOR (package doc): a duration leaves here for a local timer or a context
-// that must not end before d does. Zero for the zero Deadline.
+// that must not end before d does, or a header's max-age that must not
+// outlive [Deadline.Passed] on c. Zero for the zero Deadline.
 func (d Deadline) Until(c Clock) time.Duration {
 	if d.deadline.IsZero() {
 		return 0
