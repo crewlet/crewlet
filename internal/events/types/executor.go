@@ -357,6 +357,12 @@ const (
 	// session carries): the error is the provider's own message, the session
 	// is retired as one out of context is, and it is never the run's report.
 	ExecutorErrorRequestRefused = "request_refused"
+	// ExecutorErrorResumeRefused is a run whose harness refused to resume the
+	// session it continued before making a model request (Hermes Agent's
+	// client dropping a resume answer past its frame bound): every later
+	// launch of that session meets it again, so the session is retired as one
+	// out of context is (internal/sandbox's resumeRefused).
+	ExecutorErrorResumeRefused = "resume_refused"
 	// ExecutorErrorOutOfMemory is a run whose harness the kernel killed for
 	// memory: its box's ceiling, which the same work meets again until the
 	// box is larger or a person changes the work.

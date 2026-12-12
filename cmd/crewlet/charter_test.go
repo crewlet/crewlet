@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -141,10 +142,10 @@ func TestAnImportToARunningNodeWarnsAboutTheCharter(t *testing.T) {
 	t.Parallel()
 	db := seedStore(t)
 	fleet := coordmemory.NewFleet()
-	svc, err := configapi.New(configapi.Options{
+	svc, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil),
 		Store: db, Plane: fleet, Cipher: fixtureCipher, Node: "core-1",
 		Secrets: fleetsecrets.New(fleet, fixtureCipher), Grants: noGrants{},
-		Holders: func(context.Context, func(string) bool, time.Time) (map[string]configapi.SeatHolder, error) {
+		Holders: func(context.Context, func(string) bool) (map[string]configapi.SeatHolder, error) {
 			return map[string]configapi.SeatHolder{}, nil
 		},
 	})
@@ -159,7 +160,7 @@ func TestAnImportToARunningNodeWarnsAboutTheCharter(t *testing.T) {
 	operator := iam.Principal{
 		ID: uuid.NewSHA1(auth.TokenNamespace, []byte("ops")), Login: iam.TokenLogin("ops"),
 		Kind: iam.KindMachine, Stage: iam.StageActive, Grants: iam.AllGrants,
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mux.ServeHTTP(w, r.WithContext(iam.WithPrincipal(r.Context(), operator)))

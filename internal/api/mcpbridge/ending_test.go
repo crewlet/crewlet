@@ -20,6 +20,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -75,7 +76,7 @@ func openBubbledWith(t *testing.T, l *ledger, led mcpbridge.Ledger, ready func(*
 	turn := seatTurn()
 	turn.Calls = turnctx.NewCallLog()
 	turn.Written = &turnctx.Written{}
-	b := &bubbled{ledger: l, bridge: bridgeFor(t, mcpbridge.Options{
+	b := &bubbled{ledger: l, bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	})}
 	// MOUNTED, as a node with a listener mounts it: a bridge nothing reaches
@@ -1214,7 +1215,7 @@ func openParked(t *testing.T) *parkedOpening {
 	o := &parkedOpening{fixture: newFixture(t), parked: newParkedFence()}
 	t.Cleanup(o.parked.letGo)
 	o.session.Started = func(context.Context, bool) { _ = o.parked.fence() }
-	o.bridge = bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"), BaseURL: o.server.URL})
+	o.bridge = bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"), BaseURL: o.server.URL})
 	mux := http.NewServeMux()
 	mux.Handle(mcpbridge.PathPrefix+"{token}", o.bridge.Handler())
 	mux.Handle(mcpbridge.ServerPattern, o.bridge.Handler())

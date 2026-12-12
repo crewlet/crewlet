@@ -2,24 +2,29 @@ package runner
 
 import (
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// Refused is a run whose job ended on a request its provider refused as built
-// (sandbox.Result.RequestRefused) in a session the job CONTINUED: what a
-// resume carries the round on from ([Resume.Refused]).
+// Refused is a run whose job's CONTINUED session was refused before the model
+// read a word: its provider refused the request the session makes
+// (sandbox.Result.RequestRefused), or its harness refused to resume it
+// (sandbox.Result.ResumeRefused). What a resume carries the round on from
+// ([Resume.Refused]).
 //
-// A continued session resends what it holds, so one holding what the provider
-// no longer takes (a tool name outside its pattern, a message shape) is
-// refused before the model reads a word, which says nothing of the round's
-// work. So the session is retired (internal/sandbox's sessionSpent) and the
-// executor relaunched for the same round in a fresh session, ONCE: the
-// relaunch is recorded as a follow-up, and a follow-up refused again, or a job
-// refused in a session it started, is collected and ends the turn with the
-// provider's message ([Resume.RequestRefused]) rather than relaunching forever.
+// Either says nothing of the round's work, and every later launch of that
+// session meets it again. So the session is retired (internal/sandbox's
+// sessionSpent) and the executor relaunched for the same round in a fresh
+// session, ONCE whatever the cause: the relaunch is recorded as a follow-up,
+// and a follow-up refused again is collected rather than relaunched forever (a
+// provider's refusal ending the turn with its message, [Resume.RequestRefused]).
 type Refused struct {
-	// Said is the provider's message, redacted.
+	// Cause is how the session was refused: [executorkeep.LossRequestRefused]
+	// or [executorkeep.LossResumeRefused].
+	Cause executorkeep.Loss
+
+	// Said is the provider's message, redacted; empty for a refused resume.
 	Said string
 
 	// BoxKept is whether the refused job's box is still there.
@@ -28,10 +33,14 @@ type Refused struct {
 
 // Reseed is what the fresh run carrying the round on is told beside its brief.
 func (r Refused) Reseed() string {
+	why := "the model's provider refused every request that session made"
+	if r.Cause == executorkeep.LossResumeRefused {
+		why = "its harness could not resume that session"
+	}
 	out := "## A run before you on this task could not start its work\n\n" +
-		"It continued an earlier session of this conversation, and the model's provider refused " +
-		"every request that session made, so it did nothing. That session is retired and you are " +
-		"in a new one: what earlier turns did reaches you through this brief, not a transcript.\n\n"
+		"It continued an earlier session of this conversation, and " + why + ", so it did nothing. " +
+		"That session is retired and you are in a new one: what earlier turns did reaches you " +
+		"through this brief, not a transcript.\n\n"
 	if r.BoxKept {
 		out += "If a working tree is in front of you, read `git status`, `git diff` and `git log` " +
 			"before anything else.\n\n"
@@ -53,7 +62,7 @@ func (r *Refused) keeps() bool                             { return false }
 func (r *Refused) branch() string                          { return "" }
 func (r *Refused) refusal() error                          { return nil }
 func (r *Refused) what() string {
-	return "carrying on the round whose continued session its provider refused"
+	return "carrying on the round whose continued session was refused"
 }
 
 // isRefused reports whether a carried round is one a refused session cut off.

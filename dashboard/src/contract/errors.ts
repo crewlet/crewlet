@@ -43,6 +43,11 @@ export type QueryErrorCode =
   | "unreadable_fleet_revision"
   | "unsealed_fleet_revision"
   | "unknown_seal_revision"
+  /** A question about a feature whatever runs the engine withholds from the
+   *  company (ADR-0209): the REST routes' `409 feature_withheld`. The frame
+   *  names the feature and the plan page to ask for it on; a screen shows the
+   *  notice with that link and never retries. */
+  | "feature_withheld"
   | "timeout"
   | "closed";
 
@@ -140,6 +145,8 @@ export const ACT_ERRORS = {
   not_running: "It is not running any more.",
   budget_exhausted:
     "The token budget for this window is spent. Raise it, or wait for the window to reset.",
+  company_held:
+    "This company is on hold, so nothing new was started. It starts again once the hold is lifted.",
   store_full:
     "The company’s file store is full, so nothing was saved. Ask an operator to make room; trying again won’t help until then.",
   unavailable: "This node could not make the change just now. Try again in a moment.",

@@ -90,6 +90,12 @@ type ManagerOptions struct {
 	// from inside the box, an ordinary configuration: the run's lifecycle
 	// events and transcript remain the observability surface.
 	Telemetry *OtelReceiver
+
+	// KeptBoxesMaxBytes is the node's kept-box budget
+	// (providers.sandbox.local.kept_boxes_max_bytes, its default resolved by the
+	// config): the bytes its boxes kept for their conversation's next turn
+	// may hold (keptbox.go). Zero keeps none.
+	KeptBoxesMaxBytes int64
 }
 
 // Manager is the engine-held sandbox lifecycle.
@@ -116,7 +122,13 @@ type Manager struct {
 
 	// attributes is [ManagerOptions.AttributeCommits].
 	attributes bool
+
+	// keptBytes is [ManagerOptions.KeptBoxesMaxBytes].
+	keptBytes int64
 }
+
+// KeptBoxesMaxBytes is the node's kept-box budget ([ManagerOptions.KeptBoxesMaxBytes]).
+func (m *Manager) KeptBoxesMaxBytes() int64 { return m.keptBytes }
 
 // NewManager validates the options and returns the manager.
 func NewManager(opts ManagerOptions) (*Manager, error) {
@@ -146,6 +158,7 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		telemetry: opts.Telemetry,
 
 		attributes: opts.AttributeCommits,
+		keptBytes:  max(opts.KeptBoxesMaxBytes, 0),
 	}
 	if m.placement == "" && len(m.providers) == 1 {
 		// One backend is not a choice. More than one without a default is a
@@ -254,8 +267,8 @@ func (m *Manager) CellOf(run PendingRun) Placement {
 }
 
 // runBoxLister is a backend that can list the boxes this node made with the
-// run each was made for: the local one's box root ([Local]), a box service's
-// boxes made under this node ([BoxService]).
+// run each was made for: the local one's box root ([Local]), the kubernetes
+// cell's pods made under this node ([KubeBoxes]).
 type runBoxLister interface {
 	RunBoxes(ctx context.Context) ([]HostBox, error)
 }
@@ -284,7 +297,7 @@ func (m *Manager) Room(ctx context.Context, placement Placement) (bounded bool, 
 }
 
 // checkBoxLister is a backend that can list the boxes this node made with the
-// check attempt each was made for ([Local.CheckBoxes], [BoxService.CheckBoxes]).
+// check attempt each was made for ([Local.CheckBoxes], [KubeBoxes.CheckBoxes]).
 type checkBoxLister interface {
 	CheckBoxes(ctx context.Context) ([]CheckBox, error)
 }
@@ -294,8 +307,8 @@ type checkBoxLister interface {
 // still there), each once however many backends share a root.
 //
 // A BACKEND THAT CANNOT LIST holds back only its own boxes: the error names it,
-// and the boxes every other backend listed are still answered, so a box service
-// that does not answer keeps no box on this host from its sweep. A box that is
+// and the boxes every other backend listed are still answered, so a Kubernetes
+// API that does not answer keeps no box on this host from its sweep. A box that is
 // not listed is never reclaimed, so a partial listing reclaims nothing wrongly.
 func (m *Manager) HostBoxes(ctx context.Context) ([]HostBox, error) {
 	seen := map[string]bool{}

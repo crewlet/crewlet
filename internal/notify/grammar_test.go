@@ -2,24 +2,18 @@ package notify_test
 
 import (
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/notify"
 )
 
-// The two real grammars, declared the way a third-party app's package will
-// declare them, so these tests exercise the shapes that actually ship.
-var (
-	markup = notify.MarkupGrammar{
-		Name:       "slack",
-		User:       regexp.MustCompile(`<@([UW][A-Z0-9_]+)>`),
-		Collective: regexp.MustCompile(`<!(?:channel|here)(?:\|[^>]*)?>`),
-	}
-	literal = notify.LiteralGrammar{
-		Name:        "mattermost",
-		Collectives: []string{"all", "channel", "here"},
-	}
-)
+// Slack's markup, declared the way a third-party app's package declares it.
+var markup = notify.MarkupGrammar{
+	Name:       "slack",
+	User:       regexp.MustCompile(`<@([UW][A-Z0-9_]+)>`),
+	Collective: regexp.MustCompile(`<!(?:channel|here)(?:\|[^>]*)?>`),
+}
 
 func TestMarkupMentionsAreExact(t *testing.T) {
 	cases := []struct {
@@ -58,57 +52,41 @@ func TestMarkupMentionsAreExact(t *testing.T) {
 	}
 }
 
-func TestLiteralMentionsRespectWordBoundaries(t *testing.T) {
+// A mention is the WHOLE handle after an `@` that begins one.
+func TestMentionsRespectWordBoundaries(t *testing.T) {
 	cases := []struct {
-		text, self string
-		want       notify.FollowReason
+		text string
+		want []string
 	}{
-		{"hey @agent-swe can you look", "agent-swe", notify.FollowMention},
+		{"hey @agent-swe can you look", []string{"agent-swe"}},
 		// Trailing sentence punctuation still names the seat.
-		{"thanks @agent-swe!", "agent-swe", notify.FollowMention},
-		{"thanks @agent-swe.", "agent-swe", notify.FollowMention},
-		{"(@agent-swe)", "agent-swe", notify.FollowMention},
-		{"@agent-swe", "agent-swe", notify.FollowMention},
+		{"thanks @agent-swe!", []string{"agent-swe"}},
+		{"thanks @agent-swe.", []string{"agent-swe"}},
+		{"(@agent-swe)", []string{"agent-swe"}},
+		{"@agent-swe", []string{"agent-swe"}},
+		{"@here.", []string{"here"}},
 		// A PREFIX must not match: on a backend where a seat is
-		// addressed by username, that is one seat reading another's
-		// mail. This is the case RE2's missing lookahead costs.
-		{"hey @agent-swe2", "agent-swe", ""},
-		{"hey @agent-swerve", "agent-swe", ""},
-		{"hey @agent-swe.qa", "agent-swe", ""},
+		// addressed by handle, that is one seat reading another's mail.
+		// This is the case RE2's missing lookahead costs.
+		{"hey @agent-swe2", []string{"agent-swe2"}},
+		{"hey @agent-swerve", []string{"agent-swerve"}},
+		{"hey @agent-swe.qa", []string{"agent-swe.qa"}},
+		{"@channel-ops please", []string{"channel-ops"}},
 		// An email address is not a mention — the missing lookBEHIND.
-		{"mail agent-swe@example.com", "example", ""},
-		{"reach me at bo@agent-swe.com", "agent-swe", ""},
+		{"mail agent-swe@example.com", nil},
+		{"reach me at bo@agent-swe.com", nil},
 		// A doubled @ is already consumed by the first.
-		{"@@agent-swe", "agent-swe", ""},
-		// Case-insensitive, and a leading @ on the identity is
-		// tolerated: a transport handing back "@name" is a spelling,
-		// not a different seat.
-		{"hey @Agent-SWE", "agent-swe", notify.FollowMention},
-		{"hey @agent-swe", "@agent-swe", notify.FollowMention},
-		{"@all standup", "agent-swe", notify.FollowCollective},
-		{"@Channel please read", "agent-swe", notify.FollowCollective},
-		{"@here now", "agent-swe", notify.FollowCollective},
-		{"@here.", "agent-swe", notify.FollowCollective},
-		// A collective word that is part of a longer name is a name.
-		{"@channels are noisy", "agent-swe", ""},
-		{"@channel-ops please", "agent-swe", ""},
-		// A personal mention outranks a collective ANYWHERE in the
-		// message, including after it.
-		{"@channel and @agent-swe specifically", "agent-swe", notify.FollowMention},
-		{"@agent-swe and also @channel", "agent-swe", notify.FollowMention},
-		{"nothing here", "agent-swe", ""},
-		{"a bare @ sign", "agent-swe", ""},
+		{"@@agent-swe", nil},
+		// Lowercased, deduplicated, in the order they appear.
+		{"hey @Agent-SWE", []string{"agent-swe"}},
+		{"@ops and @agent-swe and @OPS", []string{"ops", "agent-swe"}},
+		{"nothing here", nil},
+		{"a bare @ sign", nil},
+		{"@. and @-", nil},
 	}
 	for _, c := range cases {
-		got, ok := literal.Detect(c.text, c.self)
-		if c.want == "" {
-			if ok {
-				t.Errorf("Detect(%q, %q) = %q, want no trigger", c.text, c.self, got)
-			}
-			continue
-		}
-		if !ok || got != c.want {
-			t.Errorf("Detect(%q, %q) = %q/%v, want %q", c.text, c.self, got, ok, c.want)
+		if got := notify.Mentions(c.text); !slices.Equal(got, c.want) {
+			t.Errorf("Mentions(%q) = %q, want %q", c.text, got, c.want)
 		}
 	}
 }
@@ -116,39 +94,35 @@ func TestLiteralMentionsRespectWordBoundaries(t *testing.T) {
 // An unresolved identity must fall through to the collective check rather
 // than matching everything.
 func TestAnUnresolvedIdentityMatchesNoOne(t *testing.T) {
-	for _, g := range []notify.MentionGrammar{markup, literal} {
-		if _, ok := g.Detect("hey @agent-swe and <@U123>", ""); ok {
-			t.Errorf("%s matched a personal mention with no identity", g.Backend())
-		}
-	}
-	if r, ok := literal.Detect("@here anyone?", ""); !ok || r != notify.FollowCollective {
-		t.Errorf("a collective was missed with no identity: %q/%v", r, ok)
+	if _, ok := markup.Detect("hey <@U123>", ""); ok {
+		t.Error("a personal mention matched with no identity")
 	}
 	if r, ok := markup.Detect("<!here> anyone?", ""); !ok || r != notify.FollowCollective {
 		t.Errorf("a collective was missed with no identity: %q/%v", r, ok)
 	}
 }
 
-// A name that genuinely ends in '.' or '-' stays matchable — which is why
-// the raw token is compared before the trimmed one.
-func TestANameEndingInPunctuationStillMatches(t *testing.T) {
-	if r, ok := literal.Detect("hey @jr. about that", "jr."); !ok || r != notify.FollowMention {
-		t.Fatalf("a name ending in a dot did not match: %q/%v", r, ok)
+// A trailing '.' or '-' is punctuation, never part of the handle: a handle
+// cannot end in either ([org.ValidHandle]).
+func TestATrailingDotOrDashIsPunctuation(t *testing.T) {
+	got := notify.Mentions("hey @jr. about that, @agent-swe--")
+	if want := []string{"jr", "agent-swe"}; !slices.Equal(got, want) {
+		t.Fatalf("Mentions = %q, want %q", got, want)
 	}
 }
 
 // A multi-byte rune can only END a token, never appear inside one.
 func TestNonASCIITextDoesNotConfuseTheScanner(t *testing.T) {
-	if r, ok := literal.Detect("héllo @agent-swe — thanks", "agent-swe"); !ok || r != notify.FollowMention {
-		t.Fatalf("a mention among non-ASCII text was missed: %q/%v", r, ok)
+	if got := notify.Mentions("héllo @agent-swe — thanks"); !slices.Equal(got, []string{"agent-swe"}) {
+		t.Fatalf("a mention among non-ASCII text read as %q", got)
 	}
-	if _, ok := literal.Detect("@agent-swé", "agent-swe"); ok {
-		t.Fatal("a token ending in a multi-byte rune matched a shorter name")
+	if got := notify.Mentions("@agent-swé"); !slices.Equal(got, []string{"agent-sw"}) {
+		t.Fatalf("a token ending in a multi-byte rune read as %q", got)
 	}
 }
 
 func TestEachGrammarNamesItsBackend(t *testing.T) {
-	if markup.Backend() != "slack" || literal.Backend() != "mattermost" {
-		t.Fatalf("backends are %q and %q", markup.Backend(), literal.Backend())
+	if markup.Backend() != "slack" {
+		t.Fatalf("backend is %q", markup.Backend())
 	}
 }

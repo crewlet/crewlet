@@ -9,10 +9,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -220,7 +220,7 @@ func undecidedRelaunches(n int, why string) []sandbox.RelaunchTarget {
 func (r relaunchTargets) ask(ctx context.Context, owner, handle string,
 	asks []sandbox.RelaunchAsk) []sandbox.RelaunchTarget {
 
-	node := config.IncarnationNode(owner)
+	node := incarnation.Node(owner)
 	question := relaunchAsk{Version: relaunchWireVersion, Owner: owner, Handle: handle}
 	for _, a := range asks {
 		question.Sessions = append(question.Sessions, relaunchSession{Turn: a.Turn,

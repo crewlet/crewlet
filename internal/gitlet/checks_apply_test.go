@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -42,7 +43,7 @@ func queuedRec(t testing.TB, key CheckKey, at time.Time) built {
 // the claim itself).
 func startedRec(t testing.TB, key CheckKey, runner, box string, at time.Time) built {
 	return checkRec(t, OpCheckStarted, CheckStarted{CheckKey: key, Runner: runner,
-		Placement: PlacementContainer, Box: box, StartedAt: at})
+		Placement: PlacementContainer, Box: box, StartedAt: fleettime.StoredStarted(at)})
 }
 
 // endedRec ends key in state for reason at the instant at, keeping log where

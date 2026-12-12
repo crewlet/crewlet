@@ -1008,7 +1008,7 @@ func (c *geminiCounting) count(marks countMarks, taken int64) *sandbox.ResumedCo
 // bound no estimate of the next request (the launch's floor reads none).
 func (GeminiCLI) meter(ctx context.Context, r io.Reader, _, release string, large *passBudget) (meterReading,
 	error) {
-	return chatMeter(ctx, newGeminiCounting(), r, geminiChatMember, release, geminiRelease, large)
+	return chatMeter(ctx, newGeminiCounting(), r, geminiChatMember, release, geminiRelease(), large)
 }
 
 // sessionTraits is how a relaunch judges a Gemini CLI session: in the box the

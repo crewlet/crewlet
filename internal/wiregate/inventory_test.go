@@ -147,7 +147,7 @@ var omittedInventory = map[string][]string{
 		"ExecutorCollected.pushed_refs_elided", "ExecutorCollected.session_taken_bytes",
 		"ExternalNotification.addressed", "ExternalNotification.subject_is_label",
 		"IAMLoginFailures.overflow", "IAMPasswordReset.first", "IAMPasswordResetIssued.first",
-		"InboundDelivery.replayed", "KnowledgeReadPage.rank", "MCPServerActed.draft",
+		"KnowledgeReadPage.rank", "MCPServerActed.draft",
 		"MCPServerActed.dry_run", "MCPServerActed.failed", "ModelActed.dry_run", "ModelActed.failed",
 		"OperatorActed.failed", "PromptSection.headed", "ProviderFallback.from_subscription",
 		"RawWebhook.first_party", "RawWebhook.replayed", "SeatPaused.stop_running",
@@ -240,7 +240,7 @@ var omittedInventory = map[string][]string{
 		"BridgeCall.abandoned", "BridgeCall.appended", "BridgeCall.approved",
 		"BridgeCall.args_bytes", "BridgeCall.args_unparsed", "BridgeCall.duration_ms",
 		"BridgeCall.failed", "BridgeCall.held", "BridgeCall.late", "BridgeCall.output_bytes",
-		"BridgeCall.seq", "ElidedCall.failed", "Output.front", "Output.held", "Output.reset",
+		"BridgeCall.seq", "ElidedCall.failed", "Output.held", "Output.reset",
 	},
 	"internal/sandbox/executor": {
 		"TranscriptEntry.cut", "TranscriptEntry.failed",

@@ -190,7 +190,8 @@ func TestTheLoopKeepsEveryOtherBoxsCadenceWhileOneIsHeld(t *testing.T) {
 	stuck := rig.launch("t-1-stuck")
 	rig.launch("t-2-healthy")
 	waiter, err := NewWaiter(WaiterOptions{
-		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+		Fleet: fleetOf(func() time.Time { return rig.now }),
+		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Interval: 20 * time.Millisecond, Now: func() time.Time { return rig.now },
 	})
 	if err != nil {

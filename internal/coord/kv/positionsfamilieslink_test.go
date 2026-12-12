@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
@@ -72,9 +73,9 @@ func putModelCheck(ctx context.Context, t *testing.T, member *kv.FleetStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC()
+	now := fleettime.New(nil, nil).Started()
 	c := coord.ModelCheck{ID: uuid.New(), Entry: "anthropic/claude", Node: "node-a", StartedAt: now,
-		Deadline: now.Add(time.Hour), EndedAt: now, Answer: answer, By: "jane-doe", ByKind: iam.ActorHuman}
+		Deadline: now.Deadline(time.Hour), EndedAt: now, Answer: answer, By: "jane-doe", ByKind: iam.ActorHuman}
 	if _, created, err := member.CreateModelCheck(ctx, c); err != nil || !created {
 		t.Fatalf("store a model check at its bound = %v, %v", created, err)
 	}
@@ -103,7 +104,7 @@ func putSignIn(ctx context.Context, t *testing.T, member *kv.FleetStore) {
 	t.Helper()
 	now := time.Now().UTC()
 	s := coord.OAuthSignIn{ID: uuid.New(), Name: "gitlab", Status: coord.OAuthSignInPending,
-		Detail: randomText(t, coord.MaxGrantWords), StartedAt: now, ExpiresAt: now.Add(time.Hour),
+		Detail: randomText(t, coord.MaxGrantWords), StartedAt: fleettime.StoredStarted(now), ExpiresAt: fleettime.StoredDeadline(now.Add(time.Hour)),
 		Sealed: randomText(t, coord.MaxOAuthSealedBytes), By: "jane-doe", ByKind: iam.ActorHuman}
 	if _, created, err := member.CreateOAuthSignIn(ctx, coord.IntegrationGrantFamily, s); err != nil || !created {
 		t.Fatalf("store an OAuth sign-in at its widest = %v, %v", created, err)

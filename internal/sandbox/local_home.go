@@ -50,20 +50,27 @@ func (l *Local) homeCache() (*homecache.Cache, error) {
 // CreateProvisioned is [Local.Create] for a run's box whose home starts from
 // this node's cache of steps ([homecache]): in the container cell, the first
 // cached of steps are already in its home, and it says how many. Elsewhere,
-// or where the cache cannot answer, it is Create and none.
+// or where the cache cannot answer, it is Create and none. Either way the box
+// records the setup key steps make ([Local.SetupKey]), which a next turn takes
+// it back by (local_kept.go).
 func (l *Local) CreateProvisioned(ctx context.Context, spec Spec, steps []SetupStep) (Sandbox, int, error) {
-	if l.opts.Placement != Container || len(steps) == 0 {
-		box, err := l.Create(ctx, spec)
-		return box, 0, err
-	}
+	var box Sandbox
 	var cached int
-	box, err := l.create(ctx, spec, createOptions{fill: func(home string) error {
-		var err error
-		cached, err = l.provisionHome(ctx, spec, steps, home)
-		return err
-	}})
+	var err error
+	if l.opts.Placement != Container || len(steps) == 0 {
+		box, err = l.Create(ctx, spec)
+	} else {
+		box, err = l.create(ctx, spec, createOptions{fill: func(home string) error {
+			var ferr error
+			cached, ferr = l.provisionHome(ctx, spec, steps, home)
+			return ferr
+		}})
+	}
 	if err != nil {
 		return nil, 0, err
+	}
+	if layout, lerr := l.layout(box.ID()); lerr == nil {
+		l.recordSetup(ctx, layout, spec, steps)
 	}
 	return box, cached, nil
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/executorread"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -155,7 +156,7 @@ func sessionSources(t *testing.T, reads *stubSessions, objects queries.SessionOb
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	return queries.Sources{Company: companySource(t, cfg), Chart: flatChart{},
+	return queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg), Chart: flatChart{},
 		ExecutorSessions: reads, SessionObjects: objects}
 }
 

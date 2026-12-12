@@ -2,44 +2,55 @@ package sandbox_test
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/crewlet/crewlet/internal/boxproto"
-	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-const kubeMiB = 1 << 20
-
-// use has the helper of box say it used cpu millicores and memory MiB.
-func (f *kubeFixture) use(box sandbox.Sandbox, cpu, memory int64) {
+// use has one meter pass of boxes read a sample of box using cpu millicores
+// and memory MiB, a second after the last; nothing where both are zero.
+func (f *kubeFixture) use(t *testing.T, boxes *sandbox.KubeBoxes, box sandbox.Sandbox, cpu, memory int64) {
+	t.Helper()
 	if cpu == 0 && memory == 0 {
-		f.helpers.SetUsage(box.ID(), nil)
 		return
 	}
-	f.helpers.SetUsage(box.ID(), &boxproto.Usage{CPUPeakMillicores: cpu, MemoryPeakBytes: memory * kubeMiB})
+	f.cluster.Advance(time.Second)
+	f.cluster.SetMetrics(box.ID(), strconv.FormatInt(cpu, 10)+"m", strconv.FormatInt(memory, 10)+"Mi",
+		15*time.Second)
+	if err := boxes.Meter(t.Context(), nil); err != nil {
+		t.Fatalf("Meter: %v", err)
+	}
+	f.cluster.ClearMetrics()
 }
+
+// millis and mebis are q as the cases write a request: "500m", "1024Mi".
+func millis(q resource.Quantity) string { return strconv.FormatInt(q.MilliValue(), 10) + "m" }
+func mebis(q resource.Quantity) string  { return strconv.FormatInt(q.Value()>>20, 10) + "Mi" }
 
 // requested is what box's pod requests.
 func (f *kubeFixture) requested(t *testing.T, box sandbox.Sandbox) (cpu, memory string) {
 	t.Helper()
-	pod, ok := f.api.Pod(box.ID())
+	pod, ok := f.cluster.Pod(box.ID())
 	if !ok {
 		t.Fatalf("no pod named %s", box.ID())
 	}
 	r := pod.Spec.Containers[0].Resources
-	if r.Limits["cpu"] != "2000m" || r.Limits["memory"] != "4096Mi" {
+	if millis(*r.Limits.Cpu()) != "2000m" || mebis(*r.Limits.Memory()) != "4096Mi" {
 		t.Errorf("the pod's limits = %v, want the ceiling", r.Limits)
 	}
-	return r.Requests["cpu"], r.Requests["memory"]
+	return millis(*r.Requests.Cpu()), mebis(*r.Requests.Memory())
 }
 
-// runBox makes a box for seat's run, has a poll find it used cpu and memory,
-// and ends it.
+// runBox makes a box for seat's run, has the meter find it used cpu and
+// memory, and ends it.
 func (f *kubeFixture) runBox(t *testing.T, boxes *sandbox.KubeBoxes, seat uuid.UUID, cpu, memory int64) {
 	t.Helper()
 	ctx := t.Context()
@@ -48,11 +59,7 @@ func (f *kubeFixture) runBox(t *testing.T, boxes *sandbox.KubeBoxes, seat uuid.U
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	f.use(box, cpu, memory)
-	if _, err := boxes.Attach(ctx, box.ID()); err != nil {
-		t.Fatalf("Attach: %v", err)
-	}
-	f.use(box, 0, 0)
+	f.use(t, boxes, box, cpu, memory)
 	if err := box.Close(ctx); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -126,11 +133,12 @@ func TestAKubernetesBoxAsksWhatItsSeatsBoxesUsed(t *testing.T) {
 }
 
 // A BOX ANOTHER ENGINE MADE IS SIZED FOR ITS SEAT ALL THE SAME: the seat rides
-// the pod, so an engine that restarted or applied a new configuration keeps
-// what the box used, read on its polls and once more as it is killed.
+// the pod and the peaks ride the fleet's box meter, so an engine that
+// restarted keeps the most each sample said the box used, CPU and memory
+// each from the sample that read it highest.
 //
-// Mutation: keep the seat in the making engine's memory alone, or skip the
-// read at the kill, and this fails.
+// Mutation: keep the seat in the making engine's memory alone, keep the last
+// sample rather than the peaks, or keep the peaks in memory, and this fails.
 func TestABoxAnotherEngineMadeIsSizedForItsSeat(t *testing.T) {
 	t.Parallel()
 	f := newKube(t)
@@ -140,20 +148,18 @@ func TestABoxAnotherEngineMadeIsSizedForItsSeat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if pod, _ := f.api.Pod(box.ID()); pod.Metadata.Annotations["crewlet.ai/box-seat"] != seat.String() {
-		t.Fatalf("the pod's annotations = %v, want its seat named", pod.Metadata.Annotations)
+	if pod, _ := f.cluster.Pod(box.ID()); pod.Annotations["crewlet.ai/box-seat"] != seat.String() {
+		t.Fatalf("the pod's annotations = %v, want its seat named", pod.Annotations)
 	}
+	f.use(t, f.boxes, box, 1, 2000)
 	restarted := f.engine(t)
-	f.use(box, 0, 2000)
-	if _, err := restarted.Attach(ctx, box.ID()); err != nil {
-		t.Fatalf("Attach from a restarted engine: %v", err)
-	}
-	f.use(box, 900, 1500)
+	f.use(t, restarted, box, 900, 1500)
 	if err := restarted.Kill(ctx, box.ID()); err != nil {
 		t.Fatalf("Kill: %v", err)
 	}
 	if cpu, memory := f.next(t, restarted, sandbox.Spec{Seat: seat.String()}); cpu != "1100m" || memory != "2304Mi" {
-		t.Errorf("the seat's next box requests %s and %s, want the poll's memory and the kill's CPU", cpu, memory)
+		t.Errorf("the seat's next box requests %s and %s, want the first sample's memory and the second's CPU",
+			cpu, memory)
 	}
 }
 
@@ -175,13 +181,14 @@ func TestABoxTheKernelEndedForItsMemorySaysItReachedItsCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	f.api.SetPod(box.ID(), func(p *kubeapi.Pod) {
+	f.cluster.SetPod(box.ID(), func(p *corev1.Pod) {
 		ended := p.Status.StartTime.Add(time.Minute)
-		p.Status.Phase = kubeapi.PodFailed
-		p.Status.Containers = []kubeapi.ContainerStatus{{Name: "box", State: kubeapi.ContainerState{
-			Terminated: &kubeapi.ContainerTerminated{Reason: "OOMKilled", ExitCode: 137, FinishedAt: &ended}}}}
+		p.Status.Phase = corev1.PodFailed
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "box", State: corev1.ContainerState{
+			Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137,
+				FinishedAt: metav1.NewTime(ended)}}}}
 	})
-	f.api.Advance(2 * time.Minute)
+	f.cluster.Advance(2 * time.Minute)
 	for i := range 3 {
 		refusing.ok = i == 2
 		_, err := f.boxes.Attach(ctx, box.ID())
@@ -189,7 +196,7 @@ func TestABoxTheKernelEndedForItsMemorySaysItReachedItsCeiling(t *testing.T) {
 			!strings.Contains(err.Error(), "memory ceiling of 4096 MiB (providers.sandbox.kubernetes.ceiling)") {
 			t.Fatalf("Attach of a box the kernel ended for its memory = %v, want it gone at its ceiling", err)
 		}
-		if _, held := f.api.Pod(box.ID()); held != (i < 2) {
+		if _, held := f.cluster.Pod(box.ID()); held != (i < 2) {
 			t.Fatalf("reach %d: the pod held = %v, want it held until its end is counted", i, held)
 		}
 	}
@@ -207,23 +214,26 @@ func TestABoxTheKernelEndedForItsMemorySaysItReachedItsCeiling(t *testing.T) {
 // The seat's next box on that node starts at the default with no attempt at
 // the learned size, though the cluster would now grant it, while another node
 // asks for it. Where the default is not granted either, the run's words name
-// both, and a box that asked for the default is not asked for again.
+// both, a box at the default is not asked for again, and a quota that had
+// room for neither leaves the seat's next box at its learned size.
 //
 // Mutation: hold the run on the learned size, ask again for a box already at
-// the default, keep the ungranted pod, or note no refusal, and this fails.
+// the default, keep the ungranted pod, note no refusal, or note a quota's
+// refusal of both sizes, and this fails.
 func TestALearnedSizeTheClusterDoesNotGrantIsAskedForAtTheDefault(t *testing.T) {
 	t.Parallel()
 	for name, arm := range map[string]func(t *testing.T, f *kubeFixture){
-		"a quota with no room for it": func(_ *testing.T, f *kubeFixture) { f.api.RequestsMemoryMiB = 2048 },
-		"no node that takes it": func(t *testing.T, f *kubeFixture) {
+		"a quota with no room for it": func(_ *testing.T, f *kubeFixture) { f.cluster.SetRequestsMemoryMiB(2048) },
+		"no node that takes it": func(_ *testing.T, f *kubeFixture) {
 			f.budget = 50 * time.Millisecond
-			f.start = func(pod kubeapi.Pod, secret kubeapi.Secret) {
-				if pod.Spec.Containers[0].Resources.Requests["memory"] == "1024Mi" {
-					f.serve(t, pod, secret)
+			f.start = func(pod corev1.Pod, _ corev1.Secret) {
+				if mebis(*pod.Spec.Containers[0].Resources.Requests.Memory()) == "1024Mi" {
+					f.cluster.Ready(pod.Name)
 					return
 				}
-				f.api.SetPod(pod.Metadata.Name, func(p *kubeapi.Pod) {
-					p.Status.Conditions = []kubeapi.PodCondition{{Type: "PodScheduled", Status: "False"}}
+				f.cluster.SetPod(pod.Name, func(p *corev1.Pod) {
+					p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled,
+						Status: corev1.ConditionFalse}}
 				})
 			}
 		},
@@ -243,14 +253,14 @@ func TestALearnedSizeTheClusterDoesNotGrantIsAskedForAtTheDefault(t *testing.T) 
 			if cpu, memory := f.requested(t, box); cpu != "500m" || memory != "1024Mi" {
 				t.Errorf("the box requests %s and %s, want the default size", cpu, memory)
 			}
-			if pods := f.api.Pods(); len(pods) != 1 || pods[0] != box.ID() {
+			if pods := f.cluster.Pods(); len(pods) != 1 || pods[0] != box.ID() {
 				t.Errorf("the namespace holds pods %v, want the box's alone", pods)
 			}
 
 			f.mu.Lock()
 			f.start = nil
 			f.mu.Unlock()
-			f.api.RequestsMemoryMiB = 0
+			f.cluster.SetRequestsMemoryMiB(0)
 			if cpu, memory := f.next(t, f.boxes, sandbox.Spec{Seat: seat.String()}); cpu != "500m" || memory != "1024Mi" {
 				t.Errorf("the seat's next box on this node requests %s and %s, want the default", cpu, memory)
 			}
@@ -263,7 +273,7 @@ func TestALearnedSizeTheClusterDoesNotGrantIsAskedForAtTheDefault(t *testing.T) 
 	f := newKube(t)
 	seat := uuid.New()
 	f.runBox(t, f.boxes, seat, 1200, 3000)
-	f.api.RequestsMemoryMiB = 512
+	f.cluster.SetRequestsMemoryMiB(512)
 	_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-h",
 		Seat: seat.String()})
 	if why, _ := sandbox.WhyOf(err); why != sandbox.WhyProviderUnavailable ||
@@ -275,6 +285,11 @@ func TestALearnedSizeTheClusterDoesNotGrantIsAskedForAtTheDefault(t *testing.T) 
 		Seat: uuid.NewString()})
 	if err == nil || strings.Contains(err.Error(), "learned size") {
 		t.Errorf("Create of a box at the default with no room = %v, want the wait for room alone", err)
+	}
+	f.cluster.SetRequestsMemoryMiB(0)
+	if cpu, memory := f.next(t, f.boxes, sandbox.Spec{Seat: seat.String()}); cpu != "1400m" || memory != "3456Mi" {
+		t.Errorf("after a quota with room for neither size, the seat's next box requests %s and %s, "+
+			"want its learned size", cpu, memory)
 	}
 }
 
@@ -293,10 +308,10 @@ func TestABoxTheKernelEndedForItsMemoryIsKeptByAnEngineThatDidNotMakeIt(t *testi
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	f.api.SetPod(box.ID(), func(p *kubeapi.Pod) {
-		p.Status.Phase = kubeapi.PodFailed
-		p.Status.Containers = []kubeapi.ContainerStatus{{Name: "box", State: kubeapi.ContainerState{
-			Terminated: &kubeapi.ContainerTerminated{Reason: "OOMKilled", ExitCode: 137}}}}
+	f.cluster.SetPod(box.ID(), func(p *corev1.Pod) {
+		p.Status.Phase = corev1.PodFailed
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "box", State: corev1.ContainerState{
+			Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137}}}}
 	})
 	if _, err := f.engine(t).Attach(ctx, box.ID()); !errors.Is(err, sandbox.ErrBoxOutOfMemory) {
 		t.Fatalf("Attach from a restarted engine = %v, want the box gone at its ceiling", err)

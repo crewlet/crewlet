@@ -34,9 +34,8 @@ func (answering) Apply(context.Context, seataccess.ApplyInput) (seataccess.StepR
 func listingCompany() *config.Company {
 	return &config.Company{
 		Integrations: config.Integrations{
-			GitLab:     &config.GitLab{Provisioning: &config.GitLabProvisioning{Projects: []string{"acme/api"}}},
-			GitHub:     &config.GitHub{Provisioning: &config.GitHubProvisioning{Repos: []string{"acme/web"}}},
-			Mattermost: &config.Mattermost{Provisioning: &config.MattermostProvisioning{Channels: []string{"ops"}}},
+			GitLab: &config.GitLab{Provisioning: &config.GitLabProvisioning{Projects: []string{"acme/api"}}},
+			GitHub: &config.GitHub{Provisioning: &config.GitHubProvisioning{Repos: []string{"acme/web"}}},
 			SSH: &config.SSH{Enabled: true, Hosts: []config.SSHHost{{ID: "api-1"}},
 				Provisioning: &config.SSHProvisioning{CertificateAuthority: "${SSH_CA}"}},
 			GoogleCloud:     &config.GoogleCloud{Enabled: true, Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-identity"}},
@@ -60,7 +59,6 @@ func openCompany() *config.Company {
 	c := listingCompany()
 	i := &c.Integrations
 	i.GitLab.Provisioning.Projects, i.GitHub.Provisioning.Repos = nil, nil
-	i.Mattermost.Provisioning.Channels = nil
 	i.AppleAds.AdAccounts, i.MetaAds.AdAccounts = nil, nil
 	i.AdSense.Accounts, i.AdMob.Accounts, i.GoogleAnalytics.Properties = nil, nil, nil
 	i.GoogleAds.Customers, i.GooglePlay.Apps, i.SearchConsole.Sites = nil, nil, nil

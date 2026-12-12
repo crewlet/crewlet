@@ -56,7 +56,7 @@ func (c consentSignIns) ConsentHeld(ctx context.Context, kind integration.Kind) 
 // sealed half.
 func consentAnswer(s coord.OAuthSignIn) setupapi.ConsentSignIn {
 	return setupapi.ConsentSignIn{ID: s.ID, Kind: s.Name, Status: string(s.Status), Detail: s.Detail,
-		StartedAt: s.StartedAt, ExpiresAt: s.ExpiresAt}
+		StartedAt: s.StartedAt.Shown(), ExpiresAt: s.ExpiresAt.Shown()}
 }
 
 // consentErr is an engine refusal of a consent gesture as the routes answer it.

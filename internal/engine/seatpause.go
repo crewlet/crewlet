@@ -128,6 +128,16 @@ func (e *Engine) seatPaused(seat uuid.UUID) (bool, error) {
 // taken REFUSES the seat. The package doc's "A person's pause, carried out by
 // whichever node holds the seat" says why.
 func (e *Engine) acquireInbox(ctx context.Context, seat uuid.UUID, at queue.Attachment) error {
+	if err := e.acquirePausedInbox(ctx, seat, at); err != nil {
+		return err
+	}
+	// AND THE COMPANY'S HOLD, outside the pauses' lock: its take reads the
+	// attachment recorded above ([Engine.acquireCompanyHold]).
+	return e.acquireCompanyHold(ctx, seat)
+}
+
+// acquirePausedInbox is [Engine.acquireInbox]'s record and a person's pause.
+func (e *Engine) acquirePausedInbox(ctx context.Context, seat uuid.UUID, at queue.Attachment) error {
 	e.pauses.mu.Lock()
 	defer e.pauses.mu.Unlock()
 	e.attachInbox(seat, at)
@@ -273,7 +283,9 @@ func (e *Engine) seatLabel(seat uuid.UUID) string {
 // Detached from the caller's context like every other loop the node runs: a
 // watch bound to a signal context would stop at SIGTERM while turns are still
 // finishing, and a pause that asked to stop one of them must still reach it.
-func (e *Engine) startSeatPauses(ctx context.Context) {
+//
+// budget closes when the wait ends, shared with the hold's ([primeBudget]).
+func (e *Engine) startSeatPauses(ctx context.Context, budget <-chan struct{}) {
 	loopCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	primed := make(chan struct{})
 	e.pauses.cancel = cancel
@@ -282,17 +294,23 @@ func (e *Engine) startSeatPauses(ctx context.Context) {
 		defer close(e.pauses.done)
 		e.watchSeatPauses(loopCtx, primed)
 	}()
-	wait := time.NewTimer(seatPausePrimeBudget)
-	defer wait.Stop()
 	select {
 	case <-primed:
-	case <-wait.C:
+	case <-budget:
 		log.WarnContext(ctx, "seat_pauses_unread",
 			"budget_seconds", seatPausePrimeBudget.Seconds(),
 			"detail", "which seats are paused could not be read in time; this node's "+
 				"deliveries are deferred until it can, and the watch keeps trying")
 	case <-ctx.Done():
 	}
+}
+
+// primeBudget is the one wait a booting node gives its first reads of the
+// pauses and the company's hold together: closed [seatPausePrimeBudget] on,
+// so the two watches, started at once, never wait twice. The release ends it.
+func primeBudget() (<-chan struct{}, context.CancelFunc) {
+	budget, cancel := context.WithTimeout(context.Background(), seatPausePrimeBudget)
+	return budget.Done(), cancel
 }
 
 // stopSeatPauses ends the watch and waits for it.

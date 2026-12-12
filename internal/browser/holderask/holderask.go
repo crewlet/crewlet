@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/signedask"
 )
 
@@ -186,7 +186,7 @@ func (a *Asker[Q, R]) readable(rep R) R {
 // of holder's node, which can serve its subject for a moment, is kept only
 // where holder says nothing.
 func (a *Asker[Q, R]) once(ctx context.Context, turn, holder string, q Q) Heard[R] {
-	h := Heard[R]{Holder: holder, Node: config.IncarnationNode(holder)}
+	h := Heard[R]{Holder: holder, Node: incarnation.Node(holder)}
 	deadline, _ := ctx.Deadline()
 	wait := time.Until(deadline)
 	if wait <= 0 {

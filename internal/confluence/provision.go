@@ -529,11 +529,11 @@ func mintInto(
 	// SAID IN THE NOTES, which is the one place a reader looks. There was a
 	// Result.Recorded counter beside this line as well, and nothing read it:
 	// printConfluenceHooks renders Deployment, Account, Hooks and Notes, and
-	// the Recorded counts that are read are GitLab's, Mattermost's and
-	// Slack's, each deciding its own report's Next: line. A second, silent
-	// record of the same fact is a field waiting for its first reader to
-	// trust a number nothing keeps true, so the note below is the whole
-	// report and the counter is gone.
+	// the Recorded counts that are read are GitLab's and Slack's, each
+	// deciding its own report's Next: line. A second, silent record of the
+	// same fact is a field waiting for its first reader to trust a number
+	// nothing keeps true, so the note below is the whole report and the
+	// counter is gone.
 	note := fmt.Sprintf("a fresh value was minted into %s (%s), and %s",
 		variable, role, opts.Sink.NextStep())
 	if opts.Recreate.Asked() {
@@ -615,7 +615,7 @@ func (r *Result) Findings() []integration.Finding {
 // Status reports the HTTP status a call was refused with, or 0 when the
 // failure was not an API error.
 //
-// The same accessor GitLab and Mattermost export, for the same reason: a
+// The same accessor GitLab and Jira export, for the same reason: a
 // caller deciding what a refusal MEANS needs the number, and the meaning is
 // decided once, in [integration.Reject], rather than per integration.
 func Status(err error) int {

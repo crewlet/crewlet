@@ -151,7 +151,7 @@ func (s *roomScreen) seenAt(region string) (time.Time, bool) {
 // startPresence starts one node's hubs on q.
 func startPresence(b *testing.B, q *js.Queue, id string) *presenceNode {
 	b.Helper()
-	wire, err := signedask.NewOneWay[presence.Frame](presence.Channel, spikeRing)
+	wire, err := signedask.NewOneWay[presence.Frame](presence.Channel, spikeRing, presence.FrameClockAllowance)
 	if err != nil {
 		b.Fatalf("%s: build the presence wire: %v", id, err)
 	}

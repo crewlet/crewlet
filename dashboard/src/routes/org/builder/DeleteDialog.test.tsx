@@ -163,14 +163,14 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      mattermost: { enabled: true, url: "https://chat.example.com", team: "acme" },
+      slack: { enabled: true },
       datadog: { enabled: true, route_to: "sre", provisioning: { site: "datadoghq.eu" } },
     };
     doc.units![0]!.roles![1] = {
       name: "Dev",
       integrations: {
         github: { app_slug: "acme-dev", private_key: "${DEV_GITHUB_KEY}" },
-        mattermost: { bot_token: "${DEV_MM_TOKEN}", username: "dev-bot" },
+        slack: { bot_token: "${DEV_SLACK_TOKEN}" },
         gitlab: { enabled: true, access_level: 30 },
         datadog: { enabled: true, role: "r-ro" },
         jira: { enabled: true },
@@ -180,15 +180,15 @@ describe("outside the chart", () => {
     const view = open(keyedState(doc), "seat:dev");
     expect(screen.getByText(/These stay until you decommission them./)).toBeDefined();
     const entry = screen.getByText(/the GitHub App acme-dev/);
-    expect(entry.textContent).toContain("its Mattermost bot");
+    expect(entry.textContent).toContain("its Slack app");
     expect(entry.textContent).toContain("its GitLab service account");
     expect(entry.textContent).toContain("its Datadog service account");
     expect(entry.textContent).toContain("its Atlassian account");
     expect(entry.textContent).toContain("DEV_GITHUB_KEY");
-    expect(entry.textContent).toContain("DEV_MM_TOKEN");
+    expect(entry.textContent).toContain("DEV_SLACK_TOKEN");
     // Named as the kit's code chips, which cut with the whole name on hover.
     expect([...entry.querySelectorAll(".crewlet-resource-name")].map((c) => c.textContent)).toEqual(
-      ["DEV_GITHUB_KEY", "DEV_MM_TOKEN"],
+      ["DEV_GITHUB_KEY", "DEV_SLACK_TOKEN"],
     );
     const html = view.container.ownerDocument.body.innerHTML;
     expect(html).not.toContain("__redacted__");

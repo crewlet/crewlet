@@ -10,7 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
-// A HOME SKILL MAY NOT HIDE A GROK RUN'S SEAT SKILL UNSEEN. Grok Build 1.0.92
+// A HOME SKILL MAY NOT HIDE A GROK RUN'S SEAT SKILL UNSEEN. Grok Build 1.0
 // lists `crewlet:mcp-github` as `crewlet-mcp-github`, and drops it with no
 // word where a home skill's name and directory both rewrite to that, its own
 // directory winning the name (measured), so the run is refused before Grok
@@ -95,7 +95,7 @@ func TestAGrokHomeSkillMayNotHideASeatSkillUnseen(t *testing.T) {
 }
 
 // A HOME'S GROK SETTINGS CANNOT SWITCH A SEAT SKILL OFF UNSEEN. Grok Build
-// 1.0.92 hides a skill whose listed name `[skills] disabled` names (the raw
+// 1.0 hides a skill whose listed name `[skills] disabled` names (the raw
 // `crewlet:<name>` matching nothing) or whose directory `[skills] ignore`
 // names, `~/` for the home, with no word (measured), so a run handed that
 // skill is refused before it starts, naming the file and the entry; another

@@ -83,6 +83,7 @@ import { scopeAt } from "./scope.ts";
 import { PeekHost, PeekNeighbours } from "./frame/PeekHost.tsx";
 import { usePeek } from "./frame/peekAddress.ts";
 import { peekable } from "./frame/peeks.tsx";
+import { OperatorNotices } from "./frame/OperatorNotices.tsx";
 import { StateBar, degradationOf } from "./frame/StateBar.tsx";
 import { useClient, useConnection, useEngineHealth } from "~/lib/store-hooks.ts";
 import { LinkHostsProvider } from "~/lib/linkHosts.ts";
@@ -1024,6 +1025,7 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
                   <div ref={setHeaderSlot} />
                   {pageRefusals.place}
                   <StateBar degraded={degraded} coverage={coverage} />
+                  <OperatorNotices />
                 </div>
               ) : (
                 <PageHeader
@@ -1042,6 +1044,7 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
                   {pageRefusals.place}
                   {/* THE FIRST DIAL IS THE BAR'S, said above as a chip. */}
                   <StateBar degraded={degraded?.firstDial ? null : degraded} coverage={coverage} />
+                  <OperatorNotices />
                 </PageHeader>
               )
             }

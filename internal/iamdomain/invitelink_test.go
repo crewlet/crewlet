@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -24,7 +25,7 @@ func inviteFor(t *testing.T, rig *writeRig, address, seat string) (
 		var err error
 		issued, err = rig.writer.Invite(t.Context(), iamdomain.InviteMint{
 			Email: address, Grants: []iam.Grant{iam.GrantWorklet},
-			Seat: seat, ExpiresAt: brokerAt.Add(168 * time.Hour),
+			Seat: seat, ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 			OpID: operationKey(), Reason: "onboarding",
 		})
 		return err
@@ -229,7 +230,7 @@ func TestAnInvitationBindsOnlyAHumanSeatNobodyHolds(t *testing.T) {
 	if err := rig.enrol(iamdomain.Creation{
 		PersonID: colleague, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Colleague", Email: "colleague@example.com", Login: "col.league",
-		Seat: rig.vacantSeat("held-seat"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("held-seat"), LinkExpiresAt: firstLinkDeadline,
 		OpID: "op-colleague",
 	}); err != nil {
 		t.Fatalf("enrol the colleague: %v", err)
@@ -357,7 +358,7 @@ func TestASeatBoundSinceTheIssueRefusesTheRedemptionBeforeAnything(t *testing.T)
 	if err := rig.enrol(iamdomain.Creation{
 		PersonID: colleague, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Colleague", Email: "colleague@example.com", Login: "col.league",
-		Seat: rig.vacantSeat("colleague-desk"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("colleague-desk"), LinkExpiresAt: firstLinkDeadline,
 		OpID: "op-colleague",
 	}); err != nil {
 		t.Fatalf("enrol the colleague: %v", err)

@@ -63,8 +63,8 @@ func copilotLaunchCompose(paths Paths, args string) string {
 	q := shellword.Quote
 	var b strings.Builder
 	fmt.Fprintf(&b, `if [ -n "$hk" ]; then n=$(%s -adapter copilot-launch -config %s %s < /dev/null) || `+
-		`{ echo 'crewlet: the run could not compose its repositories'"'"' instructions' >&2; exit 1; }; fi`+"\n",
-		q(h.helper), q(h.launch), args)
+		`{ echo 'crewlet: the run could not compose its repositories'"'"' instructions' >&2; exit 1; }; %s || n=0; fi`+"\n",
+		q(h.helper), q(h.launch), args, countHeld("n"))
 	b.WriteString(h.compose())
 	b.WriteString(copilotInstructionDirs(h.state) + "\n")
 	return b.String()
@@ -131,10 +131,16 @@ func copilotAttempts(paths Paths, harness string) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`[ ! -s %s ] || [ ! -d "$rr" ] || cat %[1]s >> "$rr/skipped"`, q(paths.CopilotExtensionOff()))
-	line(`ks=%s/"$s"/%s; kf=-keep kv=-1 n=0 at=0`, sessions, copilotKeptSets)
-	line(`[ "$k" = no ] || { kf=-kept; kv=$ks; }`)
-	line(`refused() { tail -c +"$((so + 1))" %[1]s 2> /dev/null | grep -qF '"warningType":"%[2]s"' && `+
-		`! tail -c +"$((so + 1))" %[1]s 2> /dev/null | grep -qF '"type":"assistant.message"'; }`, res, copilotStaticBlocked)
+	// THE SETS KEPT (ka): a count (kv, -1 for all) or, on a resume, the file
+	// naming them, kept apart so the count holds only numbers.
+	line(`ks=%s/"$s"/%s; kf=-keep kv=-1 ka=-1 n=0 at=0`, sessions, copilotKeptSets)
+	line(`[ "$k" = no ] || { kf=-kept; ka=$ks; }`)
+	// WHAT THIS ATTEMPT WROTE, past the so bytes the result held at its launch:
+	// from the last of them, which the second tail drops, so the shell adds
+	// nothing to a size (mksh's integers wrap at 2³¹).
+	line(`fresh() { if [ "$so" = 0 ]; then cat %[1]s; else tail -c +"$so" %[1]s | tail -c +2; fi 2> /dev/null; }`, res)
+	line(`refused() { fresh | grep -qF '"warningType":"%[1]s"' && ! fresh | grep -qF '"type":"assistant.message"'; }`,
+		copilotStaticBlocked)
 	// THE STORE CHECK'S NODE, asked only once a relaunch is due: node:sqlite
 	// loads without a flag from Node 22.13 and 23.4, and Copilot names no floor
 	// (a standalone Copilot needs no node at all), so a launch that fits needs none.
@@ -146,14 +152,14 @@ func copilotAttempts(paths Paths, harness string) string {
 		q(paths.CopilotHome()+"/session-store.db"))
 	line(`while :; do`)
 	line(`at=$((at + 1))`)
-	b.WriteString(copilotLaunchCompose(paths, `"$kf" "$kv"`))
+	b.WriteString(copilotLaunchCompose(paths, `"$kf" "$ka"`))
 	line(`printf '%%s\n' "$at" > %s && rm -f %s || exit 1`, q(paths.CopilotAttempt()), q(paths.CopilotArmed()))
 	line(`[ "$at" = 1 ] || exec < "$bf"`)
-	line(`so=$(wc -c < %s 2> /dev/null) || so=0`, res)
+	line(`so=$(wc -c < %s 2> /dev/null | tr -d ' '); case $so in ''|*[!0-9]*) so=0;; esac`, res)
 	b.WriteString(launchHarness(harness, paths))
 	line(`{ [ -z "$endedas" ] && [ "$code" != 0 ] && refused; } || break`)
 	line(`if [ "$k" = yes ]; then %s; break; fi`, refused("resume"))
-	line(`left=$((n)); [ "$kv" = -1 ] || left=$kv`)
+	line(`left=$n; [ "$kv" = -1 ] || left=$kv`)
 	line(`if [ "$left" -le 0 ]; then %s; break; fi`, refused("alone"))
 	// NO RELAUNCH WITHOUT THE EXTENSION'S DELETE: switched off as the guard saw
 	// it, or not run at all, as its missing mark says (it writes one as the
@@ -162,8 +168,8 @@ func copilotAttempts(paths Paths, harness string) string {
 		refused("extension"))
 	line(`sqlite || break`)
 	line(`gone || break`)
-	line(`kv=$((left - 1))`)
-	line(`printf '{"type":"%s","data":{"kept":%%d,"sets":%%d}}\n' "$kv" "$((n))"`, copilotRelaunchMark)
+	line(`kv=$((left - 1)); ka=$kv`)
+	line(`printf '{"type":"%s","data":{"kept":%%d,"sets":%%d}}\n' "$kv" "$n"`, copilotRelaunchMark)
 	line(`done`)
 	// A CHECKOUT EXTENSION THAT NEVER RAN, said once: written, not switched off
 	// as the guard saw it, its session's mark missing, and that session begun
@@ -171,9 +177,9 @@ func copilotAttempts(paths Paths, harness string) string {
 	// en rotations): a Copilot that exits before its session starts (a failed
 	// sign-in, an unknown model) ran no extension through no setting's doing.
 	line(`if [ -n "$hk" ] && [ -d "$rr" ] && [ ! -f %s ] && [ -f %s ] && [ "$endedas" != before ] && [ ! -f %s ] && `+
-		`[ -s "$ev" ] && { [ "$(($(wc -l < "$ev")))" -gt "$((el))" ] || { %s; [ "$rx" -gt "$((en))" ]; }; }; then `+
+		`[ -s "$ev" ] && { { ec=$(wc -l < "$ev" | tr -d ' ') && %s; } || { %s; [ "$rx" -gt "$en" ]; }; }; then `+
 		`printf '%%s\n' %s >> "$rr/skipped"; fi`, q(paths.CopilotExtensionOff()), q(paths.CopilotExtension()+"/extension.mjs"),
-		q(paths.CopilotArmed()), copilotLastRotated("rx"), q(copilotExtensionNotRun))
+		q(paths.CopilotArmed()), sizeBelow("el", "ec"), copilotLastRotated("rx"), q(copilotExtensionNotRun))
 	return b.String()
 }
 

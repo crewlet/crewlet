@@ -106,7 +106,7 @@ func writeClaudeCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.
 // the checkouts' plugin. It sets no hk of its own: where it would be the
 // run's only hook of the engine's (no earlier gate set hk) and the box's
 // settings switch hooks off ([Paths.ClaudeHooksOffBy]), it is not started and
-// the run is not refused for it (D685); the launch still hands what is there,
+// the run is not refused for it; the launch still hands what is there,
 // and the skip log says a repository cloned later is not handed its skills.
 // After the skills', notes' and guard's gates, before the pin's
 // ([claudePinGate]). The script's end prints the skip log before it puts the

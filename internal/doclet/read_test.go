@@ -11,7 +11,7 @@ import (
 
 // NO READ HERE TOUCHES THE BARE CONNECTION.
 //
-// D119: every multi-statement answer runs inside one `BEGIN DEFERRED`, or a
+// Every multi-statement answer runs inside one `BEGIN DEFERRED`, or a
 // `Get` reads head, comments, history, children and ancestors at different
 // instants (a comment thread from after the revision it reported). The
 // transaction comes from [statelog.Reader.Read], so this guard protects the

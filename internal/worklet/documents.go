@@ -52,7 +52,7 @@ func documentSelect(s Subject) (query string, args []any, err error) {
 // readDocument reads one whole-document object and its stored version.
 //
 // The version is what `if_match` compares against, NEVER an expectation: that
-// is the log's anchor, read by the framework in this same transaction (D153).
+// is the log's anchor, read by the framework in this same transaction.
 // Arbitrating on the row's version would judge against what this node has
 // applied rather than what the log holds.
 func readDocument[T any](ctx context.Context, tx *sql.Tx, s Subject,

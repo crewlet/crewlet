@@ -2,6 +2,7 @@ package queries_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -165,11 +167,15 @@ type noUnits struct{}
 func (noUnits) Units(context.Context) ([]string, error)                  { return nil, nil }
 func (noUnits) Seats(context.Context) ([]artifactsapi.RosterSeat, error) { return nil, nil }
 
+// qaBase is the deployment's external address the questions' links are on.
+const qaBase = "https://crewlet.example.com"
+
 // artifactsSeam is the artifacts' source over e.
 func artifactsSeam(e *artifactsEstate) *queries.ArtifactsSource {
 	return &queries.ArtifactsSource{
-		Gate: artifactsapi.Gate{Heads: e, Chart: authz.NoChart{}, Marks: e, Roster: noUnits{},
-			Limits: func() artifacts.Limits { return artifacts.Limits{CompanyBytes: 1, Artifacts: 1} }},
+		Gate: artifactsapi.Gate{Clock: fleettime.New(nil, nil), Heads: e, Chart: authz.NoChart{}, Marks: e, Roster: noUnits{},
+			Limits:       func() artifacts.Limits { return artifacts.Limits{CompanyBytes: 1, Artifacts: 1} },
+			ExternalBase: qaBase},
 		Reads: e,
 	}
 }
@@ -179,7 +185,7 @@ func seated(t *testing.T, seat string, grants ...iam.Grant) context.Context {
 	t.Helper()
 	return iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.NewSHA1(uuid.Nil, []byte(seat)),
 		Login: seat + ".person", Kind: iam.KindPerson, Seat: seat, Grants: grants, Stage: iam.StageActive,
-		ReauthAt: time.Now().Add(time.Hour)})
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)})
 }
 
 // EVERY ARTIFACTS QUESTION DECLARES WHO ASKS IT: the listing everybody, every
@@ -209,8 +215,8 @@ func TestEveryArtifactsQuestionDeclaresWhoAsksIt(t *testing.T) {
 		"inbox": "decided_by:" + string(authz.ActionInbox),
 	}
 	bare, r := queries.NewRegistry(), queries.NewRegistry()
-	queries.Register(bare, queries.Sources{})
-	queries.Register(r, queries.Sources{Artifacts: artifactsSeam(&artifactsEstate{})})
+	queries.Register(bare, queries.Sources{FleetTime: fleettime.New(nil, nil)})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Artifacts: artifactsSeam(&artifactsEstate{})})
 	added := 0
 	for _, what := range r.Names() {
 		if slices.Contains(bare.Names(), what) {
@@ -232,7 +238,7 @@ func TestTheArtifactsQuestionsAnswerThroughTheOneAdmission(t *testing.T) {
 	t.Parallel()
 	e := &artifactsEstate{}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Artifacts: artifactsSeam(e)})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Artifacts: artifactsSeam(e)})
 
 	// A CALLER WITH NO RELATION IS TOLD IT IS NOT FOUND, as an unknown id.
 	for _, id := range []artifacts.ID{qaPrivate, artifacts.IDFor("nothing")} {
@@ -298,6 +304,57 @@ func TestTheArtifactsQuestionsAnswerThroughTheOneAdmission(t *testing.T) {
 	}
 }
 
+// AN ARTIFACT IS ANSWERED WITH ITS LINK (ADR-0200), on its own page and in a
+// listing, as [artifacts.ID.Link] builds it: the address the dashboard's Copy
+// link copies, so no client spells it. Read off the wire, where the dashboard
+// reads it. Mutation: shape a head without its link, or build it by hand on
+// the dashboard's address, and both fail.
+func TestAnArtifactIsAnsweredWithItsLink(t *testing.T) {
+	t.Parallel()
+	r := queries.NewRegistry()
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Artifacts: artifactsSeam(&artifactsEstate{})})
+	want := qaPage.Link(qaBase)
+
+	detail, err := r.Answer(seated(t, "bob"), "artifact", map[string]any{"id": qaPage.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Link string `json:"link"`
+	}
+	wire(t, detail, &page)
+	if page.Link != want {
+		t.Errorf("the artifact question answered the link %q, want %q", page.Link, want)
+	}
+
+	list, err := r.Answer(seated(t, "bob"), "artifacts", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed struct {
+		Contents []struct {
+			ID   string `json:"id"`
+			Link string `json:"link"`
+		} `json:"contents"`
+	}
+	wire(t, list, &listed)
+	if len(listed.Contents) != 1 || listed.Contents[0].Link != want {
+		t.Errorf("the listing answered %+v, want %s's link %q", listed.Contents, qaPage, want)
+	}
+}
+
+// wire is answer as a client decodes it, read into out.
+func wire(t *testing.T, answer, out any) {
+	t.Helper()
+	b, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, out); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // THE COMPANY TRAIL LISTS EVERY ARTIFACT'S RECORDS TO AN ADMINISTRATOR (D09): an
 // elevated read of kim's private page, which nobody but kim's editors would
 // otherwise find, is answered to whoever reads the company-wide trail, narrowed
@@ -309,7 +366,7 @@ func TestTheCompanyTrailListsEveryArtifactsRecordsToAnAdministrator(t *testing.T
 	t.Parallel()
 	e := &artifactsEstate{}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Artifacts: artifactsSeam(e)})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Artifacts: artifactsSeam(e)})
 	if _, err := r.Answer(seated(t, "bob", iam.GrantArtifacts), "artifact_trail", nil); !errors.Is(err,
 		queries.ErrUnauthorized) {
 		t.Errorf("a person asking the company trail: %v, want refused", err)

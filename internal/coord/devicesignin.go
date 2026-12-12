@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -94,9 +95,10 @@ type DeviceSignIn struct {
 	Status DeviceSignInStatus `json:"status"`
 	Detail string             `json:"detail,omitempty"`
 
-	// StartedAt is when it started and ExpiresAt when its code runs out.
-	StartedAt time.Time `json:"started_at"`
-	ExpiresAt time.Time `json:"expires_at"`
+	// StartedAt is when it started and ExpiresAt when its code runs out, on
+	// the fleet's time: another node judges both.
+	StartedAt fleettime.Started  `json:"started_at"`
+	ExpiresAt fleettime.Deadline `json:"expires_at"`
 
 	// RevisionID and Epoch are the activation the approved login's
 	// re-activation produced, empty when it produced none.
@@ -140,11 +142,11 @@ func (s DeviceSignIn) Validate() error {
 // EncodedSize is how many bytes the session is stored as.
 func (s DeviceSignIn) EncodedSize() int { return encodedLen(s) }
 
-// Lapsed reports whether the record is past its lifetime at now: its code
-// expired more than [DeviceSignInLinger] ago. A lapsed record is read as
-// absent everywhere.
-func (s DeviceSignIn) Lapsed(now time.Time) bool {
-	return now.After(s.ExpiresAt.Add(DeviceSignInLinger))
+// Lapsed reports whether the record is past its lifetime on the fleet's
+// time: its code expired more than [DeviceSignInLinger] ago. A lapsed record
+// is read as absent everywhere; a holder's window, so never early.
+func (s DeviceSignIn) Lapsed(fleet fleettime.Clock) bool {
+	return s.ExpiresAt.Plus(DeviceSignInLinger).Passed(fleet)
 }
 
 // DeviceSignInClass is the key class a session is filed under in the positions
@@ -179,7 +181,7 @@ type DeviceSignInUpdate struct {
 // DeviceSignIns is the fleet's record of the device sign-ins in progress.
 //
 // The store answers what it holds; whether a record has [DeviceSignIn.Lapsed]
-// is the reader's to judge against its own clock, since the store has none.
+// is the reader's to judge on the fleet's time, since the store has no clock.
 type DeviceSignIns interface {
 	// DeviceSignIn reads one entry's session.
 	DeviceSignIn(ctx context.Context, entry string) (DeviceSignIn, bool, error)

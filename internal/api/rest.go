@@ -100,6 +100,10 @@ var namedRoutes = []struct {
 	{method: "GET", pattern: "/advisor/snapshot", what: "advisor_snapshot"},
 	{method: "GET", pattern: "/advisor/capacity", what: "advisor_capacity"},
 	{method: "GET", pattern: "/advisor/notices", what: "advisor_notices"},
+	// WHAT WHATEVER RUNS THE ENGINE TELLS EVERY MEMBER, set through the
+	// operate grant on the limits record: not the advisor's, read off a
+	// condition an administrator fixes.
+	{method: "GET", pattern: "/operator-notices", what: "operator_notices"},
 	// THE CHANGE AN ACCESS REQUEST WOULD MAKE, `seat=` and `access=`.
 	{method: "GET", pattern: "/advisor/access", what: "advisor_access"},
 	{method: "GET", pattern: "/advisor/review", what: "go_live_review"},

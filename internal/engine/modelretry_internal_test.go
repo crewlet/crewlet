@@ -55,11 +55,12 @@ var person = iam.Actor{Name: "jane-doe", Kind: iam.ActorHuman, OperatorID: "sess
 
 // A RETRY CLEARS EVERY NODE'S SIT-OUT, FOR THE REPORTS BEFORE IT AND NONE AFTER.
 // A clear through one node reaches every node's own memory of the limit; a
-// report after the request stands, and hearing the record again (a re-watch,
-// a restart) clears nothing more: the rule is the stamp, not the delivery.
+// report after the request stands, and hearing the record again after a
+// restart clears nothing more: the rule is the ask, carried back from the
+// hearing by the record's age, not the delivery.
 //
-// Mutation: clear without the stamp (everything), apply on the taking node
-// alone, or clear again on a re-delivered record, and this fails.
+// Mutation: clear everything, apply on the taking node alone, or clear at the
+// hearing of a re-delivered record, and this fails.
 func TestARetryClearsEveryNodesSitOut(t *testing.T) {
 	t.Parallel()
 	fleet := coordmemory.NewFleet()
@@ -84,11 +85,13 @@ func TestARetryClearsEveryNodesSitOut(t *testing.T) {
 	}
 
 	record, found, err := fleet.ModelRetry(t.Context(), "plan")
-	if err != nil || !found || record.By != person.Name || record.Mode != coord.RetryClear {
-		t.Fatalf("the record = %+v (found %v, %v), want jane's clear", record, found, err)
+	if err != nil || !found || record.By != person.Name || record.Mode != coord.RetryClear ||
+		record.Ask == uuid.Nil {
+		t.Fatalf("the record = %+v (found %v, %v), want jane's clear, naming its ask", record, found, err)
 	}
-	spend(t, c2, record.At.Add(time.Second))
+	spend(t, c2, time.Now())
 	two := epochEngine(c2)
+	two.backends = &Backends{Fleet: fleet}
 	two.applyModelRetry(t.Context(), record)
 	if planOf(t, c2).SittingOut() == nil {
 		t.Error("a record heard again cleared a limit the vendor reported after the request")

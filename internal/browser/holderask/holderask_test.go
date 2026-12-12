@@ -15,12 +15,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/browser/holderask"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // The loop over a channel of the suite's own, apart from every channel the
@@ -112,7 +113,7 @@ var suiteWire = sync.OnceValue(func() *signedask.Channel[question, response] { r
 
 // wireOf is the suite channel's signature under ring, its replies read as R.
 func wireOf[R signedask.Reply](ring recordseal.Keyring) *signedask.Channel[question, R] {
-	w, err := signedask.New[question, R]("holderask.suite", ring)
+	w, err := signedask.New[question, R]("holderask.suite", ring, 0)
 	if err != nil {
 		panic(err)
 	}
@@ -179,9 +180,9 @@ type standIn struct {
 func serve(t *testing.T, broker *memory.Broker, process string, a answer) *standIn {
 	t.Helper()
 	s := &standIn{answer: a}
-	guard := signedask.NewGuard()
-	unsub, err := startedClient(t, broker).Serve(t.Context(), suiteSubject(config.IncarnationNode(process)),
-		queue.ConcurrentAnswers, func(_ context.Context, raw []byte) ([]byte, error) {
+	guard := suiteWire().Guard(signedasktest.Uncounted)
+	unsub, err := startedClient(t, broker).Serve(t.Context(), suiteSubject(incarnation.Node(process)),
+		queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
 			admitted := suiteWire().Admit(raw, guard, time.Now())
 			if admitted.Disposition != signedask.Admitted {
 				return nil, errors.New(admitted.Why)

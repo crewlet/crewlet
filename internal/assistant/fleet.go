@@ -118,9 +118,9 @@ func (r fleetRemote) Follow(ctx context.Context, owner, turnID uuid.UUID, node s
 }
 
 func (r fleetRemote) Stop(ctx context.Context, owner, turnID uuid.UUID,
-	node string) (wire.TurnState, live.Reach, error) {
+	incarnation string) (wire.TurnState, live.Reach, error) {
 
-	state, reach, err := r.f.Stop(ctx, owner, turnID, node)
+	state, reach, err := r.f.Stop(ctx, owner, turnID, incarnation)
 	return state, reach, notFound(err, turnID)
 }
 

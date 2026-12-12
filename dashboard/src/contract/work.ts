@@ -310,7 +310,7 @@ export const ITEM_CONVERSATION_PREFIX = "work:task:";
 /**
  * The chat surfaces a structured ask's `inform` may name — where the asker
  * said it would report what was decided — as the engine's `InformSurfaces`
- * names them: `mattermost`, `slack`, and `chat`, the engine's own.
+ * names them: `slack`, and `chat`, the engine's own.
  *
  * A copy the dashboard keeps because a separate build cannot import a Go
  * identifier, held against the engine's in both directions by
@@ -319,7 +319,7 @@ export const ITEM_CONVERSATION_PREFIX = "work:task:";
  * on a company running its own chat carried a surface the type said could not
  * occur.
  */
-export type InformSurface = "mattermost" | "slack" | "chat";
+export type InformSurface = "slack" | "chat";
 
 /**
  * Why an item in progress is or is not moving (ADR-0162): the engine's flow

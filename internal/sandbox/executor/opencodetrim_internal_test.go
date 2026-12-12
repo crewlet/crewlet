@@ -257,7 +257,7 @@ func TestATrimmedOpenCodePackKeepsWhatItsResumeLoads(t *testing.T) {
 						len(ocTrimFixture(t, c.measured)))
 				}
 			}
-			kept, size, mark := openCodePackRun(t, c.whole, openCodeRelease, "0", trimEverything)
+			kept, size, mark := openCodePackRun(t, c.whole, openCodeRelease(), "0", trimEverything)
 			if !bytes.Equal(kept, want) {
 				t.Errorf("the pack kept %d bytes of the export, want the %d its resume loads", len(kept), len(want))
 			}
@@ -347,7 +347,7 @@ func TestAnOpenCodePackWithNothingToTrimIsPackedWhole(t *testing.T) {
 			if c.ruled && !bytes.Equal(openCodeResumeLoads(t, c.export, ""), c.export) {
 				t.Fatal("the rule finds a compaction to trim at in the case")
 			}
-			kept, _, mark := openCodePackRun(t, c.export, openCodeRelease, "0", trimEverything)
+			kept, _, mark := openCodePackRun(t, c.export, openCodeRelease(), "0", trimEverything)
 			if !bytes.Equal(kept, c.export) || mark != "" {
 				t.Errorf("the pack kept %d of %d bytes and said %q, want it whole and unsaid", len(kept),
 					len(c.export), mark)
@@ -365,7 +365,7 @@ func TestAnOpenCodePackWithNothingToTrimIsPackedWhole(t *testing.T) {
 func TestOnlyTheMeasuredOpenCodeReleaseIsTrimmed(t *testing.T) {
 	t.Parallel()
 	export := ocTrimFixture(t, "kept-turns.json")
-	for _, release := range []string{"", "2.3.1", "2.3.3", "2.4.0", openCodeRelease + "1"} {
+	for _, release := range []string{"", "2.3.1", "2.3.3", "2.4.0", openCodeRelease() + "1"} {
 		t.Run(release, func(t *testing.T) {
 			t.Parallel()
 			kept, _, mark := openCodePackRun(t, export, release, "0", trimEverything)
@@ -428,7 +428,7 @@ func TestAnOpenCodeTrimKeepsTheRunsStart(t *testing.T) {
 			if got := runStartOf(c.start); got != c.take {
 				t.Fatalf("the take reads the start as %q, want %q", got, c.take)
 			}
-			got, _, mark := openCodePackRun(t, whole, openCodeRelease, c.start, trimEverything)
+			got, _, mark := openCodePackRun(t, whole, openCodeRelease(), c.start, trimEverything)
 			if c.whole {
 				if !bytes.Equal(got, whole) || mark != "" {
 					t.Errorf("the pack kept %d of %d bytes and said %q, want it whole", len(got), len(whole), mark)
@@ -443,12 +443,12 @@ func TestAnOpenCodeTrimKeepsTheRunsStart(t *testing.T) {
 		})
 	}
 	ask := sandbox.HoldingsAsk{Calls: []sandbox.LoggedCall{ohCall(1, "echo", `{"t":1}`, "done")},
-		Resumer: openCodeRelease}
+		Resumer: openCodeRelease()}
 	read := func(export []byte, start sandbox.RunStart) (sandbox.SessionHoldings, error) {
 		return readOpenCodeHoldings(t.Context(), bytes.NewReader(export), info.ID, start, ask)
 	}
 	for start, cut := range map[sandbox.RunStart]string{{After: early}: ocStartCursor(early), {Began: true}: "0"} {
-		got, _, _ := openCodePackRun(t, whole, openCodeRelease, cut, trimEverything)
+		got, _, _ := openCodePackRun(t, whole, openCodeRelease(), cut, trimEverything)
 		want, err := read(whole, start)
 		if err != nil {
 			t.Fatalf("the whole export does not read from %+v: %v", start, err)
@@ -474,17 +474,17 @@ func TestATrimmedOpenCodeExportReadsAsTheWholeOne(t *testing.T) {
 		t.Run(fixture, func(t *testing.T) {
 			t.Parallel()
 			whole := ocTrimFixture(t, fixture)
-			cut, _, _ := openCodePackRun(t, whole, openCodeRelease, "0", trimEverything)
+			cut, _, _ := openCodePackRun(t, whole, openCodeRelease(), "0", trimEverything)
 			if bytes.Equal(cut, whole) {
 				t.Fatal("the pack trimmed nothing")
 			}
 			var wholeSummary, cutSummary summaryRead
-			wholeRead, err := meterExport(t.Context(), bytes.NewReader(gzipOf(t, string(whole))), openCodeRelease,
+			wholeRead, err := meterExport(t.Context(), bytes.NewReader(gzipOf(t, string(whole))), openCodeRelease(),
 				&wholeSummary)
 			if err != nil || !wholeSummary.found {
 				t.Fatalf("the whole export reads no summary (%v)", err)
 			}
-			cutRead, err := meterExport(t.Context(), bytes.NewReader(gzipOf(t, string(cut))), openCodeRelease,
+			cutRead, err := meterExport(t.Context(), bytes.NewReader(gzipOf(t, string(cut))), openCodeRelease(),
 				&cutSummary)
 			if err != nil || !reflect.DeepEqual(cutRead, wholeRead) || cutSummary != wholeSummary {
 				t.Errorf("the meter reads the trimmed export as %+v and %+v (%v), the whole as %+v and %+v", cutRead,
@@ -516,7 +516,7 @@ func TestATrimmedOpenCodeExportReadsAsTheWholeOne(t *testing.T) {
 func TestAnOpenCodePackPastThePackedPointIsTrimmed(t *testing.T) {
 	t.Parallel()
 	whole := ocTrimFixture(t, "compacted-twice.json")
-	kept, size, mark := openCodePackRun(t, whole, openCodeRelease, "0", trimPoints{plain: 1 << 40, packed: 1})
+	kept, size, mark := openCodePackRun(t, whole, openCodeRelease(), "0", trimPoints{plain: 1 << 40, packed: 1})
 	if want := openCodeResumeLoads(t, whole, ""); !bytes.Equal(kept, want) {
 		t.Errorf("the archive holds %d bytes, want the %d its resume loads", len(kept), len(want))
 	}
@@ -548,17 +548,17 @@ func TestEveryOpenCodePackTrimsAtTheTakesBounds(t *testing.T) {
 	for name, c := range map[string]struct{ script, want string }{
 		"end": {openCodeCapture(p, times), bareReleaseShell(trimRelVar) + openCodePackAt(p, p.SessionStaging(),
 			p.SessionCapture(), `--server "$url"`, fmt.Sprintf("bounded export %d - ", secs(times.sessionCall)),
-			false, trimAt)},
+			false, trimAt())},
 		"stop": {stop, openCodePackAt(p, p.SessionPackStaging("1"), p.SessionPackHeld("1"), "--standalone", "",
-			true, trimAt)},
+			true, trimAt())},
 		"save": {save, openCodePackAt(p, p.SessionSaveStaging("t", "1"), p.SessionSave("t", "1"), "--standalone",
-			"", true, trimAt)},
+			"", true, trimAt())},
 	} {
 		if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, fmt.Sprint(trimPlainPoint)) {
 			t.Errorf("the %s pack does not trim at the take's bounds by its release", name)
 		}
 	}
-	staged := trimStaged(OpenCode{}, trimAt, shellword.Quote(p.SessionPackStaging("1")+"/export.json"))
+	staged := trimStaged(OpenCode{}, trimAt(), shellword.Quote(p.SessionPackStaging("1")+"/export.json"))
 	if trim, bound := strings.Index(stop, staged), strings.Index(stop, "a kept session's scrub reads"); trim < 0 ||
 		bound < trim {
 		t.Error("a pack on demand bounds its export before it trims it")
@@ -608,7 +608,7 @@ func TestEveryOpenCodePackTrimsAtTheTakesBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	execs := box.Execs()
-	for _, want := range []string{trimRelVar + "=" + shellword.Quote(openCodeRelease) + "\n",
+	for _, want := range []string{trimRelVar + "=" + shellword.Quote(openCodeRelease()) + "\n",
 		trimStartVar + "=" + cursor + "\n"} {
 		if len(execs) == 0 || !strings.Contains(execs[len(execs)-1].Command, strings.ReplaceAll(want, "'", `'\''`)) {
 			t.Errorf("a save names no %q off its record to trim by", want)

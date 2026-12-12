@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -241,7 +242,7 @@ func TestAChangesRecordsCostTheLogWhatTheCodeLogsDayPricesThemAt(t *testing.T) {
 		Heads:    []gitlet.DispatchedHead{{OID: oidOf("B"), ChangeID: change, Revision: 1}},
 		Attempts: attempts, DispatchedAt: harnessAt})
 	started := gitlet.CheckStarted{CheckKey: key, Runner: "git-a", Placement: gitlet.PlacementContainer,
-		StartedAt: harnessAt}
+		StartedAt: fleettime.StoredStarted(harnessAt)}
 	checked("check_started", gitlet.OpCheckStarted, started)
 	started.Box = "crewlet-check-" + uuid.NewSHA1(uuid.NameSpaceOID, []byte("the box")).String()
 	checked("check_named", gitlet.OpCheckStarted, started)
@@ -279,7 +280,7 @@ func TestAChangesRecordsCostTheLogWhatTheCodeLogsDayPricesThemAt(t *testing.T) {
 		payload any
 	}{
 		{gitlet.OpCheckStarted, gitlet.CheckStarted{CheckKey: candidateKey, Runner: "git-a",
-			Placement: gitlet.PlacementContainer, StartedAt: harnessAt}},
+			Placement: gitlet.PlacementContainer, StartedAt: fleettime.StoredStarted(harnessAt)}},
 		{gitlet.OpCheckFinished, gitlet.CheckFinished{CheckKey: candidateKey, State: gitlet.CheckStatePassed,
 			Reason: gitlet.CheckReasonExit, ExitCode: &exit, DurationMs: 41_200, Summary: "exit 0 after 41s",
 			FinishedAt: harnessAt.Add(41 * time.Second)}},

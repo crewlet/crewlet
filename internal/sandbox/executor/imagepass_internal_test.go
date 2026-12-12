@@ -256,6 +256,14 @@ func TestAnImageIsShownByItsPlaceAndSize(t *testing.T) {
 // case fails.
 func TestALinePastTheBoundOnItsImagesIsReadThemPassed(t *testing.T) {
 	t.Parallel()
+	// ONE READ OF [atBound] FOR THE WHOLE: a 100 MiB image and its copies are
+	// live at once (#2474).
+	atBound.read(t, func() { linePastTheBoundOnItsImages(t) })
+}
+
+// linePastTheBoundOnItsImages is the body of
+// [TestALinePastTheBoundOnItsImagesIsReadThemPassed].
+func linePastTheBoundOnItsImages(t *testing.T) {
 	for _, size := range []int{12 << 20, 100 << 20} {
 		url := imageURL(size)
 		shown := imagePlaceholder(int64(size))

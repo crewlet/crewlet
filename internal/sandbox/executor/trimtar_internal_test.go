@@ -51,7 +51,7 @@ func trimTarRun(t *testing.T, record []byte, release string, at trimPoints) (mem
 	tar := `tar -czf ` + q(staged+"/capture") + ` -C ` + q(home) + ` "$@"`
 	script := trimRelVar + "=" + q(release) + "\n" + `set -- ` + trimTarMember + ` ` + filepath.Dir(trimTarBeside) + "\n" +
 		`rm -rf ` + q(staged) + ` && mkdir -p ` + q(staged) + ` && ` +
-		trimTar(trimLastLine{}, at, q(home), trimTarMember, staged, tar) + ` && ` + trimUnmark(dest) + ` && mv -f ` +
+		trimTar(trimLastLine{}, at, q(home), trimTarMember, staged, tar) + ` && ` + packUnmark(dest) + ` && mv -f ` +
 		q(staged+"/capture") + ` ` + q(dest) + ` && ` + trimMarked(dest)
 	if _, errText, code := codexShell(t, home, script); code != 0 {
 		t.Fatalf("the pack exited %d: %s", code, errText)

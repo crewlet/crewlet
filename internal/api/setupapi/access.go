@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/envref"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
@@ -356,7 +357,10 @@ func (s *Service) accessPlan(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.settleGrants(w, r, current, &draft) || !checkDraft(w, kind, q.Company, current, draft) {
+	// ONE READING OF THE FLEET'S TIME stamps the draft's grants and judges
+	// them, so a grant minted for its whole bound is held to that same bound.
+	fleet := s.fleet.Pinned()
+	if !s.settleGrants(w, r, current, &draft, fleet) || !checkDraft(w, kind, q.Company, current, draft, fleet) {
 		return
 	}
 	plan, err := s.access.Plan(r.Context(), q, seataccess.Draft{Seats: draft.Seats})
@@ -403,7 +407,8 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.settleGrants(w, r, current, &draft) || !checkDraft(w, kind, q.Company, current, draft) {
+	fleet := s.fleet.Pinned()
+	if !s.settleGrants(w, r, current, &draft, fleet) || !checkDraft(w, kind, q.Company, current, draft, fleet) {
 		return
 	}
 	edits, changed := draftEdits(current, draft)
@@ -695,7 +700,7 @@ func accessSavePolicy() authz.Policy {
 // address names no integration that manages an account per agent: what the
 // route refuses such a kind with, and what it declares ([authz.Absent]).
 const accessElsewhere = "an agent's access is set on an integration that manages one " +
-	"account per agent (slack, mattermost, atlassian for Jira and Confluence, github, " +
+	"account per agent (slack, atlassian for Jira and Confluence, github, " +
 	"gitlab, datadog, cloudflare, expo, digitalocean, scaleway, aws, google_cloud, ssh, google_analytics, admob, adsense, google_ads, search_console, google_play); connect one with POST /setup/integrations/{kind}/inputs first"
 
 // accessAct serves POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}.
@@ -976,15 +981,15 @@ func readAccessDraft(w http.ResponseWriter, r *http.Request) (accessDraft, bool)
 }
 
 // checkDraft refuses a draft naming a seat the tab does not list, a lane the
-// integration does not grant, or access the vendor does not offer now, and
-// reports whether it may go on.
+// integration does not grant, or access the vendor does not offer now, its
+// grants judged on fleet, and reports whether it may go on.
 //
 // WHAT THE VENDOR OFFERS NOW, from the same answer the tab drew its pickers
 // from. Where a lane's levels could not be read live, the static list is all
 // there is, and a live-listed id it does not hold is left to the document's
 // rules and the sync's finding rather than refused on a guess.
 func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Company,
-	current seataccess.Answer, draft accessDraft) bool {
+	current seataccess.Answer, draft accessDraft, fleet fleettime.Clock) bool {
 
 	if len(draft.Seats) == 0 {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody, map[string]string{
@@ -1027,7 +1032,7 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 			}
 			refusal := notOffered(kind, lane, offers[lane], within(company, lane), draft.Seats[handle][lane])
 			if refusal == nil {
-				refusal = grantRefusal(offers[lane], seat.Lanes[lane].Desired, draft.Seats[handle][lane])
+				refusal = grantRefusal(offers[lane], seat.Lanes[lane].Desired, draft.Seats[handle][lane], fleet)
 			}
 			if refusal != nil {
 				refusal.Seat, refusal.Lane = handle, lane

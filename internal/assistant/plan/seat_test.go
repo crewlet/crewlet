@@ -28,7 +28,6 @@ import (
 	"github.com/crewlet/crewlet/internal/googleanalytics"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/googleplay"
-	"github.com/crewlet/crewlet/internal/mattermost"
 	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/scaleway"
@@ -197,7 +196,6 @@ func guides() []plan.Input {
 		in("apple_ads", appleads.Guide(), appleads.Requirements(nil, nothing)),
 		in("google_cloud", googlecloud.Guide(), googlecloud.Requirements("Acme", nil, nothing)),
 		in("aws", aws.Guide(), aws.Requirements(nil, "Acme", nothing)),
-		in("mattermost", mattermost.Guide(), mattermost.Requirements(nil, nothing)),
 		in("app_store_connect", appstoreconnect.Guide(), appstoreconnect.Requirements(nil, nothing)),
 	}
 }

@@ -228,6 +228,12 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		c := captureOf(id, 1)
 		c.Media, c.ArchiveBytes = suiteMedia(id), 9<<20
 		op, scope, payload = executordomain.OpCapture, seatScope(id), c
+	case "Capture.PlainBytes":
+		// A SESSION SAYING THE PLAINTEXT ITS ARCHIVE EXPANDS TO: an older build
+		// retains the capture rather than weigh its launch at the bound.
+		c := captureOf(id, 1)
+		c.PlainBytes = 9 << 20
+		op, scope, payload = executordomain.OpCapture, seatScope(id), c
 	case "End.Ending.SpentSessions":
 		// A TURN WHOSE LAUNCH SPENT ITS SESSION, naming how: an older build
 		// retains the end rather than leave the session on its rows alone.
@@ -250,6 +256,12 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
 		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Summary: summary}}
+	case "End.Ending.KeptOn":
+		// A TURN WHOSE BOX ITS NODE KEPT for the conversation's next turn: an
+		// older build retains the end rather than lose where the box is.
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, KeptOn: "node-a"}}
 	case "End.Ending.WentOn":
 		// A STOP WHOSE BOX WAS GONE, its turn having gone on past the session
 		// its row names: the end that says so, and nothing else newer.

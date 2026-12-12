@@ -76,8 +76,9 @@ interface SessionUnkept {
 
 /**
  * A session a launch of a turn spent (`executorkeep.SpentSession`): out of its
- * model's context (`context_exhausted`) or refused by its provider
- * (`request_refused`). Retired: no launch continues it.
+ * model's context (`context_exhausted`), refused by its provider
+ * (`request_refused`), or its resume refused by its harness
+ * (`resume_refused`). Retired: no launch continues it.
  */
 interface SessionSpent {
   session: string;
@@ -86,9 +87,9 @@ interface SessionSpent {
 
 /**
  * Why a run did not continue the newest session its turn or conversation left
- * (`executorkeep.Losses`): a fault, or one of the five deliberate losses
- * (`context_exhausted`, `request_refused`, `harness_changed`, `budget_floor`,
- * `entry_changed`).
+ * (`executorkeep.Losses`): a fault, or one of the seven deliberate losses
+ * (`context_exhausted`, `request_refused`, `resume_refused`, `harness_changed`,
+ * `budget_floor`, `entry_changed`, `node_memory`).
  * A newer engine may send one this build does not name, said as
  * `SESSION_UNNAMED_LOSS`.
  */
@@ -105,9 +106,11 @@ export type SessionLoss =
   | "box_lost"
   | "context_exhausted"
   | "request_refused"
+  | "resume_refused"
   | "harness_changed"
   | "budget_floor"
-  | "entry_changed";
+  | "entry_changed"
+  | "node_memory";
 
 /** What the run did instead (`executorkeep.Insteads`): a fresh session, or an
  *  older one, which ends before the work the lost one held. */
@@ -130,10 +133,12 @@ export const SESSION_LOSS_WORDS: Record<SessionLoss, string> = {
   box_lost: "its box was lost before its session was kept",
   context_exhausted: "its session ran out of its model's context",
   request_refused: "its model's provider refused the request its session makes",
+  resume_refused: "its harness refused to resume its session",
   harness_changed:
     "the seat now runs another harness, which cannot continue a session this one wrote",
   budget_floor: "the seat's budget windows cannot carry what its session sends again",
   entry_changed: "the launch runs under another providers.llm entry than its session ran under",
+  node_memory: "resuming it would take more of the node's memory than the node keeps for its runs",
 };
 
 /** How a loss this build does not name is said (`executorkeep.UnnamedLossWords`). */

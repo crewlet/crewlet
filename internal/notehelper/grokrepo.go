@@ -11,20 +11,22 @@ import (
 	"unicode/utf8"
 )
 
-// grokNestedChars is the most characters of a hook's answer Grok Build 1.0.92
-// hands its model: past 10,000 it hands the first 10,000 and "… [+N chars]",
-// each hook's answer its own reminder cut on its own (measured, rows k and
-// g4k2), counting code points (row g4k3: 8,003 code points of 12,003 UTF-16
-// units and 24,003 bytes reached the model whole).
-const grokNestedChars = 10000
+// grokNestedChars is the most characters of a hook's answer Grok Build hands
+// its model whole: 10,000 with the head it names the hook by counted, past
+// which it keeps what fits and "…" (measured on 2.0.15: a 9,990-character
+// answer cut to 9,935 under a 64-character head), each hook's answer its own
+// reminder cut on its own. The head is counted at its places' most digits
+// (four each), and code points are counted, as 1.0 counted them (untested on
+// 2.0.15).
+const grokNestedChars = 10000 - len("Context from PostToolUse hook 'user:post_tool_use[0000].hooks[0000]':\n") - 1
 
 // grokListingCut ends a grok-nested answer's listings cut at
 // [grokNestedChars].
 const grokListingCut = "(The rest of this listing passes what one hook answer holds and is not shown.)"
 
 // grokNestedInput is the part of a Grok Build hook's input grok-nested reads:
-// subagentType, which 1.0.92 sets on a subagent's calls alone (measured,
-// row k).
+// subagentType, which 2.0.15 sets on a subagent's calls alone (measured:
+// "general-purpose").
 type grokNestedInput struct {
 	SubagentType *string `json:"subagentType"`
 }

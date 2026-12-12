@@ -14,13 +14,16 @@
  * - every render here ran inside React's own `act` with no act environment
  *   declared, which React answers with "The current testing environment is
  *   not configured to support act(...)".
+ *
+ * And a reference chart that never stops observing new boxes is refused in
+ * the harness's own words, rather than laid out for ever.
  */
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Tag } from "@crewlethq/ui";
-import { drawnClasses, installWindow, treeCanvasParts } from "~/testing.tsx";
+import { drawnClasses, installWindow, measuring, treeCanvasParts } from "~/testing.tsx";
 
 afterEach(() => {
   cleanup();
@@ -45,6 +48,46 @@ test("the observer the chart is measured with is the suite's own again afterward
   const before = globalThis.ResizeObserver;
   treeCanvasParts();
   expect(globalThis.ResizeObserver).toBe(before);
+});
+
+/**
+ * A chart measured by [measuring]: it observes one box, and one new box in
+ * answer to each of its first `answers` reports. How many reports it has had.
+ */
+function chartObservingNew(answers: number): () => number {
+  let reports = 0;
+  const observer = new ResizeObserver(() => {
+    if (++reports <= answers) observer.observe(document.createElement("div"));
+  });
+  observer.observe(document.createElement("div"));
+  return () => reports;
+}
+
+// A CHART WHOSE EIGHTH LAYOUT STILL FINDS NEW BOXES is refused in the
+// harness's words, rather than laid out for ever inside act, which no case's
+// bound can stop. Each chart stops observing a set number of reports in, so a
+// give-up gone or moved fails the case rather than hanging it. Mutations:
+// never give up, or a layout later, and the second chart is laid out; a
+// layout sooner, and the first is refused.
+test("the reference chart is laid out until a layout finds nothing new, and refused if its eighth still does", () => {
+  const settles = measuring();
+  try {
+    const reports = chartObservingNew(6);
+    settles.settle();
+    expect(reports(), "seven layouts found new boxes, and the eighth none").toBe(7);
+  } finally {
+    settles.stop();
+  }
+  const refused = measuring();
+  try {
+    const reports = chartObservingNew(7);
+    expect(() => refused.settle()).toThrow(
+      "the reference chart's eighth layout still found new boxes",
+    );
+    expect(reports(), "eight layouts, each finding new boxes").toBe(8);
+  } finally {
+    refused.stop();
+  }
 });
 
 test("a component's classes are read without a warning", () => {

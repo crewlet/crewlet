@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -186,7 +187,7 @@ func TestAPersonsAtlasWriteFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	f := newFleet(t)
 	desk := &atlasDesk{}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{
-		Self: "data-d", Local: desk, Envelopes: fleetEnvelopes,
+		Held: signedasktest.Uncounted, Incarnation: bootOf("data-d"), Local: desk, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +252,7 @@ func TestAnAgentsAtlasRecordFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	f := newFleet(t)
 	desk := &atlasDesk{}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{
-		Self: "data-d", Local: desk, Envelopes: fleetEnvelopes,
+		Held: signedasktest.Uncounted, Incarnation: bootOf("data-d"), Local: desk, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +296,7 @@ func TestTheAtlasLogReadFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	f := newFleet(t)
 	desk := &atlasDesk{}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{
-		Self: "data-d", Local: desk, Envelopes: fleetEnvelopes,
+		Held: signedasktest.Uncounted, Incarnation: bootOf("data-d"), Local: desk, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)

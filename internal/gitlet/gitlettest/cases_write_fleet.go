@@ -179,7 +179,10 @@ func aRevokedSeatIsRefusedOnceTheLaggingCommitterSheds(t *testing.T, c Cluster) 
 	}
 
 	next := p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
-	rc.mustPush(p, work, via, "main")
+	// ONCE: a 503 from the member behind is the regression this looks for.
+	if res := p.PushOnce(rc.ctx, work, rc.url(via), "main"); res.Err != nil {
+		t.Fatalf("a person's push beside the member behind: %s", res)
+	}
 	if got := rc.rows().Refs["refs/heads/main"]; got != next {
 		t.Errorf("main is at %s after a person's push beside the member behind, want %s", got, next)
 	}

@@ -2,15 +2,14 @@ package sandbox
 
 import (
 	"context"
-	"math"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
+	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
@@ -76,17 +75,30 @@ func TestAUseDatedAheadOfTheFleetsClocksDoesNotCount(t *testing.T) {
 	}
 }
 
-// A READING NEAR ITS LARGEST IS KEPT IN WHOLE MIB: the conversion divides
-// before it rounds up, so no reading wraps to a negative size.
+// A METRICS SAMPLE IS READ IN WHOLE MILLICORES AND MIB, ROUNDED DOWN, from
+// whatever unit the metrics API writes it in (nanocores, cores, a byte
+// count, Ki, Ei).
 //
-// Mutation: round up before dividing, and this fails.
-func TestAReadingNearItsLargestIsKeptInWholeMiB(t *testing.T) {
+// Mutation: read CPU with MilliValue (which rounds up) or memory by rounding
+// up, and this fails.
+func TestAMetricsSampleIsReadInWholeMillicoresAndMiBRoundedDown(t *testing.T) {
 	t.Parallel()
-	if got := kubeUseOf(&boxproto.Usage{MemoryPeakBytes: math.MaxInt64}).MemoryMiB; got != math.MaxInt64>>20+1 {
-		t.Errorf("the largest reading is kept as %d MiB, want %d", got, int64(math.MaxInt64>>20+1))
-	}
-	if got := kubeUseOf(&boxproto.Usage{MemoryPeakBytes: 3<<20 + 1}).MemoryMiB; got != 4 {
-		t.Errorf("a reading a byte past 3 MiB is kept as %d MiB, want 4", got)
+	for _, c := range []struct {
+		cpu, memory   string
+		millis, mebis int64
+	}{
+		{"1500m", "2Gi", 1500, 2048},
+		{"123456789n", "3145729", 123, 3},
+		{"999999n", "1048575", 0, 0},
+		{"2", "4096Ki", 2000, 4},
+		{"64", "1Ei", 64_000, 1 << 40},
+	} {
+		if got := kubeMillicores(resource.MustParse(c.cpu)); got != c.millis {
+			t.Errorf("%s of CPU is read as %dm, want %dm", c.cpu, got, c.millis)
+		}
+		if got := kubeMiB(resource.MustParse(c.memory)); got != c.mebis {
+			t.Errorf("%s of memory is read as %d MiB, want %d", c.memory, got, c.mebis)
+		}
 	}
 }
 

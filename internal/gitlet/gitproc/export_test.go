@@ -63,11 +63,9 @@ func SeeGrace(p *Pool, armed func(grace time.Duration) <-chan time.Time) {
 // only on its caller's Read. Call before any Run.
 func OnDrain(p *Pool, fn func(stream string)) { p.draining = fn }
 
-// ResolveMemory is what New sizes the lanes by under o, reading the node's
-// memory with read.
-func ResolveMemory(o Options, read func() (nodememory.Memory, error)) (nodememory.Memory, error) {
-	return resolveMemory(o, read)
-}
+// ResolveMemory is what New sizes the lanes by, reading the node's memory with
+// read.
+func ResolveMemory(read nodememory.Reader) (nodememory.Memory, error) { return resolveMemory(read) }
 
 // SetCaptureMax scales CaptureMax for the overflow case.
 func SetCaptureMax(p *Pool, n int) { p.captureMax = n }

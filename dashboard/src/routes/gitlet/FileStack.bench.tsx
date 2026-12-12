@@ -4,9 +4,10 @@
 import { cleanup } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { WINDOW_FROM_ROWS } from "@crewlethq/ui";
+import { language, load } from "~/lib/syntax/index.ts";
 import type { CodeChangeDetail, CodeDiffFile } from "~/protocol/index.ts";
 import { CODE_POSITION, jsonAnswer, mountCode, stubCodeEngine } from "~/test/codeScreens.tsx";
-import { afterMicrotasks } from "~/test/settle.ts";
+import { settled } from "~/test/settle.ts";
 import { SAMPLES } from "~/test/syntax.ts";
 import { FOLD_FROM_LINES, FileStack, type StackSource } from "./FileStack.tsx";
 import { ChangeLines, StackNotesContext, type StackNotesOf } from "./change/StackNotes.tsx";
@@ -75,7 +76,7 @@ const stackOf = (last: number, plain = false) =>
     ] as const
   ).map(([path, rows], i) => fileOf(plain ? path.replace(/\.\w+$/, ".txt") : path, rows, i));
 
-/** The engine: the walk in one page, and each blob whole. */
+/** The engine: the walk in one page, and each blob whole. Returns every URL it is asked. */
 function answer(files: ReturnType<typeof stackOf>) {
   const blobs = new Map<string, (typeof files)[number]>(
     files.flatMap((f, i) => [[`o${i}`, f] as const, [`n${i}`, f] as const]),
@@ -100,7 +101,7 @@ function answer(files: ReturnType<typeof stackOf>) {
         })),
       },
     });
-  stubCodeEngine({
+  return stubCodeEngine({
     "/query/code_change": walk,
     "/query/code_diff": walk,
     "/query/code_blob": (url) => {
@@ -122,9 +123,19 @@ function answer(files: ReturnType<typeof stackOf>) {
   });
 }
 
-/** Mount the stack and wait, a task at a time, until its five sections draw their diffs. */
+/**
+ * Mount the stack, wait until the engine's reads stop moving ([settled]), and refuse a stack that
+ * has not drawn its five diffs by then. The grammars its paths are coloured with are loaded first:
+ * a chunk on its way moves no count, so the reads could settle before its colours land.
+ */
 async function draw(files: ReturnType<typeof stackOf>, coloured: boolean, source = BY_CHANGE) {
-  answer(files);
+  const asked = answer(files);
+  await Promise.all(
+    files.flatMap((f) => {
+      const lang = language(f.entry.path);
+      return lang ? [load(lang)] : [];
+    }),
+  );
   const entries = files.map((f) => f.entry);
   const change = source.kind === "change";
   mountCode(
@@ -147,36 +158,40 @@ async function draw(files: ReturnType<typeof stackOf>, coloured: boolean, source
       />
     </StackNotesContext.Provider>,
   );
-  const done = () =>
+  await settled(() => asked.length);
+  const drawn =
     document.querySelectorAll(".code-file .code-file__diff").length === 5 &&
     (!coloured || document.querySelectorAll(".code-file [class*='code-syn-']").length > 0);
-  for (let pass = 0; !done(); pass++) {
-    if (pass > 500) throw new Error("the stack never drew its five files");
-    await afterMicrotasks();
-  }
+  if (!drawn) throw new Error("the stack's reads settled before it drew its five files");
 }
 
-test("the real stack of five files, plain and coloured, and with one file at the threshold", async ({
-  bench,
-}) => {
-  const small = stackOf(64);
+// ONE BENCH A TEST: a bench takes its count of draws however long each takes,
+// and a benchmark's case bound (`test/bounds.ts`) is sized for the longest
+// bench alone, the threshold's, not for three end to end. A bench's warm-up
+// draws load what a first draw does, so no draw comes before them.
+test("the real stack of five files, plain", async ({ bench }) => {
   const plain = stackOf(64, true);
-  // 800 LINES, A QUARTER EDITED: the window's 1,000 rows, and the fold's 400 changed lines.
-  const large = stackOf(800);
-  expect(800 * 1.25).toBe(WINDOW_FROM_ROWS);
-  expect(800 / 2).toBe(FOLD_FROM_LINES);
-  await draw(small, true);
-  expect(document.querySelectorAll(".code-file .code-file__diff")).toHaveLength(5);
-  cleanup();
-
   await bench("plain", async () => {
     await draw(plain, false);
     cleanup();
   }).run(bounded);
+});
+
+test("the real stack of five files, coloured", async ({ bench }) => {
+  const small = stackOf(64);
   await bench("coloured", async () => {
     await draw(small, true);
     cleanup();
   }).run(bounded);
+});
+
+test("the real stack of five files, coloured, with one file at the threshold", async ({
+  bench,
+}) => {
+  // 800 LINES, A QUARTER EDITED: the window's 1,000 rows, and the fold's 400 changed lines.
+  const large = stackOf(800);
+  expect(800 * 1.25).toBe(WINDOW_FROM_ROWS);
+  expect(800 / 2).toBe(FOLD_FROM_LINES);
   await bench("coloured, one file at the threshold", async () => {
     await draw(large, true);
     cleanup();

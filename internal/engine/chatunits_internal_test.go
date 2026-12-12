@@ -594,7 +594,8 @@ func TestTheUnitRoomReconcileWritesOnlyForAnActivatedChatletCompany(t *testing.T
 			t.Parallel()
 			c := companyWith(t, strings.Replace(unitRoomChart, "CHAT", tc.chat, 1))
 			node := newNodeRooms("a", newFleetRooms())
-			failuresOf(t, applyCompanyRooms(t.Context(), node, node, c, tc.activated))
+			failuresOf(t, applyCompanyRooms(t.Context(), node, node, c, tc.activated,
+				&followRun{}))
 			if wrote := node.calls > 0; wrote != tc.writes {
 				t.Errorf("the reconcile asked the store for %d write(s), want "+
 					"writes=%v", node.calls, tc.writes)

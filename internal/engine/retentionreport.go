@@ -526,13 +526,14 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	// FLEET'S, as the position heartbeat last measured them — read back,
 	// since the heartbeat is the loop that holds the register's instants and
 	// decides how long a measure stands (clockskew.go).
-	r.state.skewReading(&out)
+	r.state.clockOf().skewReading(&out)
 	return out
 }
 
 // measures is this node's own measures as [nodeMeasures] reads them.
 func (r *retention) measures() nodeMeasures {
-	return nodeMeasures{db: r.db, metrics: r.metrics, objectives: r.objectives, volumes: r.volumes}
+	return nodeMeasures{db: r.db, metrics: r.metrics, objectives: r.objectives, boxes: r.boxes,
+		volumes: r.volumes}
 }
 
 // domainHealth is one domain's readiness as the report read it, or why it

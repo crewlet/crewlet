@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/compact"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -351,7 +352,7 @@ func publishRoot(b *testing.B, pool *gitproc.Pool, dir, tip string, packs []stri
 func floorPool(b *testing.B) *gitproc.Pool {
 	b.Helper()
 	pool, err := gitproc.New(b.Context(), gitproc.Options{Path: gittest.NodeFloor(b),
-		Home: filepath.Join(b.TempDir(), "home"), MaxProcesses: runtime.NumCPU(), Memory: 1 << 40})
+		Home: filepath.Join(b.TempDir(), "home"), MaxProcesses: runtime.NumCPU(), ReadMemory: nodememory.Fixed(1 << 40)})
 	if err != nil {
 		b.Fatalf("a pool over the node floor's git: %v", err)
 	}

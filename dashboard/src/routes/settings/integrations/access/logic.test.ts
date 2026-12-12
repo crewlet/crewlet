@@ -13,7 +13,6 @@ import {
   GOOGLE_CLOUD_LANE,
   JIRA_LANE,
   GITHUB_LANE,
-  MATTERMOST_LANE,
   NEUTRAL_LANE,
   SCALEWAY_LANE,
   datadogAnswer,
@@ -299,16 +298,6 @@ test("an agent that left the company reads as such, whatever its sync", () => {
     label: "Agent left",
     tone: "warning",
   });
-});
-
-test("an empty Mattermost channel list is literal: no channels, and a hint while on", () => {
-  expect(scopeWords(MATTERMOST_LANE, [])).toBe("No channels");
-  expect(emptyScopeHint(MATTERMOST_LANE, { enabled: true, scope: [] })).toMatch(
-    /cannot read or post anywhere/,
-  );
-  expect(emptyScopeHint(MATTERMOST_LANE, { enabled: false })).toBeNull();
-  expect(emptyScopeHint(MATTERMOST_LANE, { enabled: true, scope: ["incidents"] })).toBeNull();
-  expect(emptyScopeHint(GITHUB_LANE, { enabled: true })).toBeNull();
 });
 
 test("an operator-written document holds only a reader who is not an admin; any other managed one holds all", () => {
@@ -640,6 +629,8 @@ test("a lane whose empty scope reaches nothing refuses an agent that is on with 
   expect(emptyScopeHint(required, { enabled: true })).toBe(
     "Not in any repository yet, so it can reach nothing. Choose its repositories.",
   );
+  expect(emptyScopeHint(required, { enabled: false })).toBeNull();
+  expect(emptyScopeHint(required, { enabled: true, scope: ["acme/backend"] })).toBeNull();
   expect(emptyScopeHint(GITHUB_LANE, { enabled: true })).toBeNull();
 });
 

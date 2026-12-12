@@ -16,8 +16,8 @@ import (
 // the seat named by its handle; see [coord.Follows].
 //
 // The key is four segments, not a composed string: a key is a subject token
-// path, and a Mattermost root-post id, a seat handle or a backend's thread id
-// may carry bytes a token cannot. [coord.DocumentKey] escapes and joins each
+// path, and a seat handle or a backend's channel or thread id may carry bytes
+// a token cannot. [coord.DocumentKey] escapes and joins each
 // segment, so `a.b` stays distinct from one segment spelling it (coord/keys.go).
 //
 // There is no purge and no delete: the bucket's age is the retention. Every

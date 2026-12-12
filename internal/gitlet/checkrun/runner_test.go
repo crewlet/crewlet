@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/checkrun"
 	"github.com/crewlet/crewlet/internal/gitlet/gitletfault"
@@ -290,7 +291,7 @@ func TestADeadRunnersCheckRunsAtMostThreeAttempts(t *testing.T) {
 	f.faults.Arm(gitletfault.CheckAfterClaim, gitletfault.Action{Err: errors.New("the runner died")})
 	f.runner(f.options("git-dead", 1, &order{nodes: []string{"git-dead"}}))
 	gone := &order{nodes: []string{"git-home"}}
-	sweep, err := checkrun.NewSweeper(checkrun.SweeperOptions{Estate: estate{f.d}, Order: gone, Poll: fast.Poll})
+	sweep, err := checkrun.NewSweeper(checkrun.SweeperOptions{Clock: fleettime.New(nil, nil), Estate: estate{f.d}, Order: gone, Poll: fast.Poll})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,9 +611,25 @@ func TestARunnerNeedsBothBoxBases(t *testing.T) {
 	}
 }
 
+// A RUNNER AND A SWEEPER ARE NEVER BUILT OFF THE FLEET'S TIME: an unset Clock
+// is refused by name, never read as this node's own, on which a claim another
+// node stamped would be swept early (ADR-0203).
+func TestARunnerAndASweeperNeedTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	o := wholeOptions()
+	o.Clock = fleettime.Clock{}
+	if _, err := checkrun.New(o); !errors.Is(err, checkrun.ErrOptions) || !strings.Contains(err.Error(), "Clock") {
+		t.Errorf("New with no Clock = %v, want ErrOptions naming Clock", err)
+	}
+	_, err := checkrun.NewSweeper(checkrun.SweeperOptions{Estate: estate{}, Order: &order{}, Poll: time.Second})
+	if !errors.Is(err, checkrun.ErrOptions) || !strings.Contains(err.Error(), "Clock") {
+		t.Errorf("NewSweeper with no Clock = %v, want ErrOptions naming Clock", err)
+	}
+}
+
 // wholeOptions are a runner's options with every one New requires.
 func wholeOptions() checkrun.Options {
-	return checkrun.Options{NodeID: "git-a", Estate: estate{}, Order: &order{},
+	return checkrun.Options{Clock: fleettime.New(nil, nil), NodeID: "git-a", Estate: estate{}, Order: &order{},
 		Boxes:   func() (checkrun.Boxes, bool) { return nil, false },
 		Company: func() (checkrun.Company, bool) { return checkrun.Company{}, false }, Tokens: tokens{},
 		GitBase: gitBase, CodeBase: codeBase}
@@ -641,4 +658,28 @@ func TestARunnerTakesAWholeTimingOrNone(t *testing.T) {
 			t.Errorf("New with %s: %v", name, err)
 		}
 	}
+}
+
+// A RUNNER STAMPS ITS CLAIM ON THE FLEET'S TIME: the running row's StartedAt is
+// the latest its fleet time reads, which another node's sweep ages, never its
+// own clock, here 40 minutes off; and the record naming its box repeats that
+// claim, so the box is named.
+//
+// Mutation: stamp the claim, or the box's record, on the runner's own clock,
+// and the row's StartedAt, or its box, is wrong, red.
+func TestARunnerStampsItsClaimOnTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	stamp := time.Now().UTC().Add(-40 * time.Minute).Truncate(time.Second)
+	o := f.options("git-a", 1, &order{nodes: []string{"git-a"}})
+	o.Clock = fleetAt(stamp.Add(-time.Second), time.Second)
+	f.runner(o)
+	check := f.queue(oidOf("a"), def("unit", time.Minute))
+	box := f.container.box(t)
+	running := f.await(check, "named its box", func(r gitlet.CheckRow) bool { return r.Box == box.ID() })
+	if !running.StartedAt.Shown().Equal(stamp) {
+		t.Errorf("the running row's StartedAt = %s, want the fleet's latest %s", running.StartedAt.Shown(), stamp)
+	}
+	f.container.end(box, 0, "ok\n")
+	f.ended(check)
 }

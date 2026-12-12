@@ -16,7 +16,7 @@ import (
 )
 
 // grokLoads, Grok Build's row: A GROK RUN LOADS WHAT A PERSON'S GROK LOADS.
-// A real box whose home holds what Grok Build 1.0.92 loads from a home that is
+// A real box whose home holds what Grok Build 1.0 loads from a home that is
 // its working directory: as `grok` starts, every such file is whole, logins and
 // sessions too, and only a skill an earlier run wrote (`crewlet:*`) is gone;
 // nothing above the home is touched; each compatibility switch reaches it as
@@ -38,7 +38,7 @@ func grokLoads(t *testing.T) {
 			".bashrc", "workspace/checkout/AGENTS.md"},
 	}
 	runner, box := standInBox(t, executor.NewGrok(), map[string]string{"grok": "#!/bin/sh\n" +
-		"case \"$1\" in --version) echo 'grok 1.0.92 (b06756fd6256)'; exit 0;; inspect) exit 1;; esac\n" +
+		"case \"$1\" in --version) echo 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; inspect) exit 1;; esac\n" +
 		"cp \"$HOME/.grok/config.toml\" \"$HOME/observed.config.toml\"\n" + observedRun})
 	above := fillHome(t, box, c)
 	const settings = "[compat.claude]\nmcps = false\n\n[mcp_servers.docs]\nurl = \"https://docs.example.com/mcp\"\n"
@@ -108,7 +108,7 @@ func grokLoads(t *testing.T) {
 }
 
 // A GROK RUN'S REQUESTS GO WHERE A PERSON'S WOULD: each variable measured on
-// 1.0.92 to move or sign its requests reaches `grok` as the box's login
+// 1.0 to move or sign its requests reaches `grok` as the box's login
 // profile or the entry sets it, and an operator's own exporter set in the
 // run's environment reaches it untouched.
 //
@@ -117,14 +117,14 @@ func grokLoads(t *testing.T) {
 func TestAGrokRunsRequestsGoWhereAPersonsWould(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewGrok(), map[string]string{"grok": "#!/bin/sh\n" +
-		"case \"$1\" in --version) echo 'grok 1.0.92 (b06756fd6256)'; exit 0;; inspect) exit 1;; esac\n" + observedRun})
+		"case \"$1\" in --version) echo 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; inspect) exit 1;; esac\n" + observedRun})
 	const entry, image = "https://gateway.example.com/v1", "http://image.example.com"
 	// THE MEASURED LIST, kept here, and the runner's declaration held to it.
 	routing := []string{"GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL", "GROK_CODE_XAI_API_KEY",
 		"GROK_AUTH_PROVIDER_COMMAND"}
 	if got := slices.Sorted(slices.Values(executor.GrokRouting)); !slices.Equal(got,
 		slices.Sorted(slices.Values(routing))) {
-		t.Errorf("the Grok runner declares %v, and 1.0.92 was measured routing by %v", got, routing)
+		t.Errorf("the Grok runner declares %v, and 1.0 was measured routing by %v", got, routing)
 	}
 	var profile strings.Builder
 	for _, name := range routing {
@@ -168,7 +168,7 @@ func TestAGrokRunsRequestsGoWhereAPersonsWould(t *testing.T) {
 func TestAGrokRunCutOffLeavesNoTableOfItsOwnInTheBoxsSettings(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewGrok(), map[string]string{"grok": "#!/bin/sh\n" +
-		"case \"$1\" in --version) echo 'grok 1.0.92 (b06756fd6256)'; exit 0;; inspect) exit 1;; esac\n" +
+		"case \"$1\" in --version) echo 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; inspect) exit 1;; esac\n" +
 		"cp \"$HOME/.grok/config.toml\" \"$HOME/seen.toml\"\n" +
 		"if [ -e \"$HOME/cut\" ]; then rm -f \"$HOME/cut\"; kill -KILL \"$PPID\"; exit 1; fi\n" + observedRun})
 	p := executor.PathsFor(box)

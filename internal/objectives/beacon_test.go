@@ -6,7 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/artifactserve/ticket"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objectives"
+	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -16,17 +21,19 @@ func beaconAt(t *testing.T) (*objectives.Beacon, *objectives.Meter, *recorded, *
 	c := newClock()
 	rec := newRecorded()
 	m := objectives.NewMeter(rec, c.now)
-	b, err := objectives.NewBeacon(m, c.now)
+	b, err := objectives.NewBeacon(m, c.now, fleettime.New(c.now, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return b, m, rec, c
 }
 
-// report is a plausible report of frame by viewer, minted a minute before now.
+// report is a plausible report of frame by viewer, its ticket minted a
+// minute before now on c's own clock.
 func report(c *clock, viewer, frame string, outcome objectives.ReadyOutcome, elapsed time.Duration) objectives.ReadyReport {
-	return objectives.ReadyReport{Viewer: viewer, Frame: frame, Minted: c.now().Add(-time.Minute),
-		Expires: c.now().Add(59 * time.Minute), Outcome: outcome, Elapsed: elapsed}
+	return objectives.ReadyReport{Viewer: viewer, Frame: frame,
+		Expires: fleettime.New(c.now, nil).DeadlineIn(artifacts.TicketLifetime - time.Minute),
+		Outcome: outcome, Elapsed: elapsed}
 }
 
 // AN ADMITTED REPORT IS ONE EVENT: the histogram by outcome and one
@@ -76,9 +83,9 @@ func TestAnImplausibleReportIsRefused(t *testing.T) {
 	t.Parallel()
 	b, _, rec, c := beaconAt(t)
 	ended := report(c, "jane", "f5", objectives.ReadyOK, time.Second)
-	ended.Expires = c.now()
+	ended.Expires = fleettime.New(c.now, nil).DeadlineIn(0)
 	for name, r := range map[string]objectives.ReadyReport{
-		"longer than the frame has existed": report(c, "jane", "f1", objectives.ReadyOK, 2*time.Minute),
+		"longer than the frame has existed": report(c, "jane", "f1", objectives.ReadyOK, 3*time.Minute),
 		"a negative time":                   report(c, "jane", "f2", objectives.ReadyOK, -time.Second),
 		"an outcome outside the set":        report(c, "jane", "f3", "rendered", time.Second),
 		"no viewer":                         report(c, " ", "f4", objectives.ReadyOK, time.Second),
@@ -120,10 +127,94 @@ func TestOneCredentialIsHeldToItsRate(t *testing.T) {
 	}
 }
 
-// THE BEACON NEEDS A METER.
-func TestTheBeaconNeedsAMeter(t *testing.T) {
+// THE BEACON NEEDS A METER AND THE FLEET'S TIME: a beacon judging a ticket on
+// no clock would read this node's own, which a node ahead of the minter reads
+// as ended early.
+func TestTheBeaconNeedsAMeterAndAClock(t *testing.T) {
 	t.Parallel()
-	if _, err := objectives.NewBeacon(nil, nil); err == nil {
+	if _, err := objectives.NewBeacon(nil, nil, fleettime.New(nil, nil)); err == nil {
 		t.Error("a beacon with no meter was built")
+	}
+	if _, err := objectives.NewBeacon(objectives.NewMeter(nil, nil), nil, fleettime.Clock{}); err == nil {
+		t.Error("a beacon with no clock was built")
+	}
+}
+
+// edge is a node's fleet time at the fleet's own instant at, its measure
+// saying it stands off by off, to within err.
+func edge(at time.Time, off, err time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at },
+		func() (time.Duration, time.Duration, bool) { return off, err, true })
+}
+
+// AN HONEST REPORT IS ADMITTED WITH BOTH EDGES AT THE CAP, and one a
+// nanosecond longer is not: the minter's measure errs iam.WindowClockErr late
+// (its latest stamps two caps past the fleet's time) and the judge's as far
+// early (its earliest reads two caps short), so the lifetime less the time
+// left undercounts the true time by four caps, which the bound gives back.
+//
+// Mutation: drop the four caps, and the honest report is refused.
+func TestAnHonestReportIsAdmittedWithBothEdgesAtTheCap(t *testing.T) {
+	t.Parallel()
+	minted := time.Date(2026, 10, 18, 9, 0, 0, 0, time.UTC)
+	const elapsed = 10 * time.Minute
+	expires := edge(minted, -iam.WindowClockErr, iam.WindowClockErr).DeadlineIn(artifacts.TicketLifetime)
+	judge := edge(minted.Add(elapsed), iam.WindowClockErr, iam.WindowClockErr)
+	for _, tc := range []struct {
+		elapsed time.Duration
+		admit   bool
+	}{{elapsed, true}, {elapsed + time.Nanosecond, false}} {
+		b, err := objectives.NewBeacon(objectives.NewMeter(nil, nil), nil, judge)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = b.Accept(objectives.ReadyReport{Viewer: "jane", Frame: "f1", Expires: expires,
+			Outcome: objectives.ReadyOK, Elapsed: tc.elapsed})
+		if admitted := err == nil; admitted != tc.admit || (!admitted && !errors.Is(err, objectives.ErrImplausible)) {
+			t.Errorf("a report of %s, the true time %s: %v, want admitted %t", tc.elapsed, elapsed, err, tc.admit)
+		}
+	}
+}
+
+// A REPORT WHOSE TICKET OPENS IS NEVER REFUSED AS ENDED on a node ahead of
+// the minter: the ticket's codec and the beacon judge its expiry on one
+// fleet's time, so a node whose own clock runs half an hour ahead, measured,
+// admits the report of a ticket with ten minutes left.
+//
+// Mutation: judge the expiry on the node's own clock, and it is refused.
+func TestAReportWhoseTicketOpensIsNeverRefusedAsEndedOnANodeAhead(t *testing.T) {
+	t.Parallel()
+	minted := time.Date(2026, 10, 18, 9, 0, 0, 0, time.UTC)
+	const ahead = 30 * time.Minute
+	m := runtoken.OneKey("k1", "the-fleet-key")
+	minter, err := ticket.New(m, edge(minted, 0, time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := artifacts.TicketClaims{Artifact: artifacts.IDFor("op-1"), Version: 1, Principal: "designer",
+		Lineage: "session:6f2c4d0e-8a40-4c55-9a4f-0d7f1b2a3c4d", Document: "index.html",
+		Nonce: "q3yC1bRrX0m9t2vKpZ8wLg", Expires: minter.Clock().DeadlineIn(artifacts.TicketLifetime)}
+	tok, err := minter.Mint(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := minted.Add(50*time.Minute + ahead)
+	judge := fleettime.New(func() time.Time { return at },
+		func() (time.Duration, time.Duration, bool) { return ahead, time.Second, true })
+	server, err := ticket.New(m, judge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, verdict, err := server.Open(tok)
+	if verdict != ticket.Valid {
+		t.Fatalf("the ticket opened %v (%v) on the node ahead, want valid", verdict, err)
+	}
+	b, err := objectives.NewBeacon(objectives.NewMeter(nil, nil), nil, judge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Accept(objectives.ReadyReport{Viewer: claims.Lineage, Frame: claims.Nonce,
+		Expires: claims.Expires, Outcome: objectives.ReadyOK, Elapsed: 2 * time.Second}); err != nil {
+		t.Errorf("a report of a ticket the node opened: %v, want admitted", err)
 	}
 }

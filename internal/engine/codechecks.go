@@ -39,7 +39,7 @@ func (e *Engine) buildChecks(nodeID string, boot *config.Bootstrap, home *gitlet
 
 	seam := e.router.Code()
 	sweeper, err := checkrun.NewSweeper(checkrun.SweeperOptions{Estate: seam, Order: e.router,
-		Poll: checkrun.CheckPoll})
+		Poll: checkrun.CheckPoll, Clock: e.FleetTime()})
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func (e *Engine) buildChecks(nodeID string, boot *config.Bootstrap, home *gitlet
 	o := checkrun.Options{
 		NodeID: nodeID, Estate: seam, Order: e.router, Boxes: e.checkBoxes, Company: e.checkCompany,
 		Tokens: checkTokens{tokens: e.checkTokens}, GitBase: e.boxGitURL, CodeBase: checkCodeBase(e.boxGitURL),
-		Slots: boot.Gitlet.MaxChecksFor(runtime.GOMAXPROCS(0)), Timing: checkrun.Production(),
+		Slots: boot.Gitlet.MaxChecksFor(runtime.GOMAXPROCS(0)), Timing: checkrun.Production(), Clock: e.FleetTime(),
 		Nudges: checkNudges{nudges: codeNudges{log: codeLog.log, runner: codeLog.runner}}, Metrics: e.metrics,
 		Unread: unreadAnywhere,
 	}

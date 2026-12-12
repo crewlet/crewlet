@@ -1,0 +1,12 @@
+-- A kept session says the plaintext its archive expands to (#1771): what a
+-- resume of it loads, which the node's memory weighs the run continuing it by.
+--
+-- WHO HAS TO AGREE ON IT: every data node, identically, derived from the
+-- CREWLET_EXECUTOR_LOG stream by its one applier, as 0073 states for the rest of
+-- executor_sessions.
+--
+-- `plain_bytes` is the plaintext the row's session archive expands to, as its
+-- newest capture's take read it. 0 where that capture stated none (one taken
+-- before the count, or while a node read no capture carrying it) and for a row
+-- whose object went.
+ALTER TABLE executor_sessions ADD COLUMN plain_bytes INTEGER NOT NULL DEFAULT 0;

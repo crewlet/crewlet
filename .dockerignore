@@ -1,0 +1,14 @@
+# The image's build context is the repository root after goreleaser has run
+# (Dockerfile). Everything is excluded but what its COPY lines read: the linux
+# binaries in dist/, the before hooks' build/ output, the notices, and the git
+# pin and recipe. A COPY of a path not admitted here fails the build.
+*
+!dist/crewlet_linux_*/crewlet
+!build/notehelper/notehelper-linux-amd64
+!build/notehelper/notehelper-linux-arm64
+!build/notices/THIRD_PARTY_NOTICES.txt
+!LICENSE
+!NOTICE
+!static/dashboard/THIRD_PARTY_NOTICES.txt
+!scripts/git-pin.env
+!scripts/git.sh

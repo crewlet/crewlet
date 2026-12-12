@@ -23,12 +23,14 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/toolsession/toolsessiontest"
 )
 
@@ -88,7 +90,7 @@ func newFleetKeyed(t *testing.T, leases *coordmemory.Backend, keys []runtoken.Ma
 		t.Cleanup(servers[i].Close)
 	}
 	for i := range n {
-		bridge := bridgeFor(t, mcpbridge.Options{Material: keys[i], BaseURL: servers[0].URL})
+		bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: keys[i], BaseURL: servers[0].URL})
 		muxes[i].Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())
 		muxes[i].Handle(mcpbridge.ServerPattern, bridge.Handler())
 		node := "node-" + string(rune('a'+i))
@@ -109,6 +111,7 @@ func (f *fleetOf) join(t *testing.T, m *member, holderWait time.Duration) {
 	}
 	m.owner = m.node + ":" + uuid.NewString()
 	leave, err := m.bridge.Join(t.Context(), mcpbridge.FleetOptions{
+		Held:   signedasktest.Uncounted,
 		Fabric: q, Leases: f.leases, Node: m.node, Owner: m.owner,
 		Keyring: recordseal.OneKey("k", "fleet-key"), HolderWait: holderWait,
 		Answers: queue.NewAnswerBudget(nil),
@@ -624,7 +627,7 @@ func waitInABubble(t *testing.T, c waitCase) waited {
 	entry := openBubbled(t, &ledger{})
 	asks := &askTimes{Fabric: started()}
 	leave, err := entry.bridge.Join(t.Context(), mcpbridge.FleetOptions{Fabric: asks, Leases: leases,
-		Node: "node-a", Owner: "node-a:entry", Keyring: keys, HolderWait: c.holderWait,
+		Held: signedasktest.Uncounted, Node: "node-a", Owner: "node-a:entry", Keyring: keys, HolderWait: c.holderWait,
 		Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {
 		t.Fatalf("Join: %v", err)
@@ -638,7 +641,7 @@ func waitInABubble(t *testing.T, c waitCase) waited {
 		owner = "node-z:gone"
 	case answeringHolder:
 		holder, err := httprelay.New(httprelay.Options{Fabric: started(), Name: mcpbridge.RelayName,
-			Node: "node-b", Owner: "node-b:holder", Keyring: keys,
+			Held: signedasktest.Uncounted, Node: "node-b", Owner: "node-b:holder", Keyring: keys,
 			Admit:   func(*http.Request) httprelay.Verdict { return httprelay.Serve },
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "held") }),
 			Answers: queue.NewAnswerBudget(nil)})

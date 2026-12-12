@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -205,10 +206,10 @@ func principalOf(w http.ResponseWriter, r *http.Request) (*iam.Principal, bool) 
 // `config.write`, when the write changes the chart: it bars an agent's seat
 // whatever it holds ([authz.ActionOrgWrite] is human-only), while entity routes
 // outside the chart decide only `config.write`, which bars nobody.
-func admit(ctx context.Context, p iam.Principal, prior, next *config.Company,
+func admit(ctx context.Context, own fleettime.Clock, p iam.Principal, prior, next *config.Company,
 	addressedCheck, charter bool) error {
 
-	at := authz.DecidedAt(ctx)
+	at := authz.DecidedAt(ctx, own)
 	if charter {
 		if diff := config.DiffOrg(prior, next); charterOnly(diff) {
 			d := authz.Decide(ctx, p, authz.ActionPrinciplesWrite,
@@ -358,7 +359,7 @@ func (s *Service) mayReach(w http.ResponseWriter, r *http.Request, a authz.Actio
 	}
 	d := authz.Decide(r.Context(), *p, a,
 		authz.Object{Kind: authz.KindUnit, ID: id, Container: placeOf(o, kind, id)},
-		orgchart.Of(o), authz.DecidedAt(r.Context()))
+		orgchart.Of(o), authz.DecidedAt(r.Context(), s.clock))
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, authz.Policy{Action: a}, d)
 		return false

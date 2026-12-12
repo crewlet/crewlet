@@ -3,7 +3,8 @@
 // cheapest first: the image the runtime holds under its tag; else the tar a
 // cache directory keeps, loaded; else one built, then saved to that directory.
 // CI restores a cache before the suite and saves it after, so a run needs no
-// package mirror (ci.yml's `test` job says why images rather than archives).
+// package mirror: a cached apt archive would still need `apt-get update`
+// against the live mirror, and a restored image needs none.
 //
 // THE TAG NAMES THE TEXT: an image's tag carries a hash of its Dockerfile, so
 // an image held or kept under it was built from exactly that text, and a
@@ -15,6 +16,10 @@
 // THE CACHE IS ONLY A SHORTCUT: a tar that will not load is built over, and a
 // save that fails is logged, never a failure. A tar is written whole or not at
 // all, so a directory that holds one holds the image.
+//
+// A BUILD RIDES OUT A MIRROR MID-SYNC: a Dockerfile that fetches from apt runs
+// its apt step under [AptRetry], which runs it again from empty lists while
+// apt names a mirror mid-sync, and sets [AptFetchRetries] for a single fetch.
 //
 // It needs a usable docker or podman. Where neither answers, [Require] skips
 // the case, and internal/skipgate declares each such skip as an environment

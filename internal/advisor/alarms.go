@@ -15,11 +15,14 @@ import (
 // fleet's heartbeat says only what stands now.
 
 // ClassPoolWaits is the owner's: a node whose callers queued for a database
-// connection again and again, or for long. ClassFalseAlarm is the engine's: an
-// objective alarm that fired and cleared within minutes, time after time.
+// connection again and again, or for long. ClassBoxMemoryHeld is the owner's
+// too: a node whose launches waited for its box line the same way.
+// ClassFalseAlarm is the engine's: an objective alarm that fired and cleared
+// within minutes, time after time.
 const (
-	ClassPoolWaits  Class = "store.pool_waits"
-	ClassFalseAlarm Class = "objective.false_alarm"
+	ClassPoolWaits     Class = "store.pool_waits"
+	ClassBoxMemoryHeld Class = "sandbox.box_memory_held"
+	ClassFalseAlarm    Class = "objective.false_alarm"
 )
 
 // The alarm kinds these classes read, as the published alarm table names them
@@ -27,6 +30,7 @@ const (
 // them equal).
 const (
 	AlarmPoolStarved   = "pool_starved"
+	AlarmBoxMemoryHeld = "box_memory_held"
 	AlarmObjectiveBurn = "objective_burn"
 )
 
@@ -34,13 +38,14 @@ const (
 const SubjectNode SubjectKind = "node"
 
 // The thresholds: three waits in a day, or an hour of them in a week, is a
-// pool below its node's load; five objective alarms in a week each gone in ten
-// minutes is an objective judging bursts the node recovers from.
+// node's pool or box line below its load; five objective alarms in a week
+// each gone in ten minutes is an objective judging bursts the node recovers
+// from.
 const (
-	minPoolWaitsADay = 3
-	minPoolWaitTotal = time.Hour
-	minQuickClears   = 5
-	quickClear       = 10 * time.Minute
+	minWaitsADay   = 3
+	minWaitTotal   = time.Hour
+	minQuickClears = 5
+	quickClear     = 10 * time.Minute
 )
 
 // AlarmEpisode is one stretch an alarm instance stood on a node: from its
@@ -73,12 +78,19 @@ func episodesOf(ev Evidence, kind string) ([]string, map[string][]AlarmEpisode) 
 	return slices.Sorted(maps.Keys(by)), by
 }
 
-// poolWaits is one finding per node whose `pool_starved` alarm was raised
-// [minPoolWaitsADay] times in the last day, or stood [minPoolWaitTotal] in all
-// over the week.
-func poolWaits(ev Evidence, _ func(string) SeatKind) []Finding {
-	nodes, by := episodesOf(ev, AlarmPoolStarved)
-	var out []Finding
+// waitedOn is one node whose wait alarm was raised [minWaitsADay] times in the
+// last day, or stood [minWaitTotal] in all over the week: how many raises in
+// the day, and the minutes it stood in the week.
+type waitedOn struct {
+	node         string
+	day, minutes int64
+}
+
+// waitsOf is every node whose alarm of kind stood often or long enough to be
+// its own load, not a burst ([waitedOn]), the nodes sorted.
+func waitsOf(ev Evidence, kind string) []waitedOn {
+	nodes, by := episodesOf(ev, kind)
+	var out []waitedOn
 	for _, node := range nodes {
 		var day int64
 		var total time.Duration
@@ -88,19 +100,50 @@ func poolWaits(ev Evidence, _ func(string) SeatKind) []Finding {
 			}
 			total += e.stood(ev.Until.Add(-Window), ev.Until)
 		}
-		if day < minPoolWaitsADay && total < minPoolWaitTotal {
+		if day < minWaitsADay && total < minWaitTotal {
 			continue
 		}
-		minutes := int64(total / time.Minute)
-		f := stallFinding(ClassPoolWaits, AreaSetup, Subject{Kind: SubjectNode, Name: node},
-			fmt.Sprintf("%s in the last day, %s this week", words.Count(int(day), "wait", "waits"),
-				words.Count(int(minutes), "minute", "minutes")),
-			[]Fact{{Key: "waits_day", Value: day}, {Key: "minutes", Value: minutes}}, nil,
+		out = append(out, waitedOn{node: node, day: day, minutes: int64(total / time.Minute)})
+	}
+	return out
+}
+
+// waitedItem is a node's waits as a finding's item and facts.
+func (w waitedOn) waitedItem() (string, []Fact) {
+	return fmt.Sprintf("%s in the last day, %s this week", words.Count(int(w.day), "wait", "waits"),
+			words.Count(int(w.minutes), "minute", "minutes")),
+		[]Fact{{Key: "waits_day", Value: w.day}, {Key: "minutes", Value: w.minutes}}
+}
+
+// poolWaits is one finding per node whose `pool_starved` alarm stood often or
+// long enough ([waitsOf]).
+func poolWaits(ev Evidence, _ func(string) SeatKind) []Finding {
+	var out []Finding
+	for _, w := range waitsOf(ev, AlarmPoolStarved) {
+		item, facts := w.waitedItem()
+		out = append(out, stallFinding(ClassPoolWaits, AreaSetup, Subject{Kind: SubjectNode, Name: w.node},
+			item, facts, nil,
 			Fix{Kind: FixExternalStep, Options: []Option{}, Setting: "store.max_open_conns",
 				Sentence: fmt.Sprintf("On %s, raise store.max_open_conns in its bootstrap file and restart it, "+
-					"or move work off it.", node),
-				Unchanged: "Callers keep queuing for a connection whenever the node is this busy."})
-		out = append(out, f)
+					"or move work off it.", w.node),
+				Unchanged: "Callers keep queuing for a connection whenever the node is this busy."}))
+	}
+	return out
+}
+
+// boxMemoryHeld is one finding per node whose `box_memory_held` alarm stood
+// often or long enough ([waitsOf]): its launches waited for the memory it
+// keeps for its boxes' harness runs, held by other runs' boxes.
+func boxMemoryHeld(ev Evidence, _ func(string) SeatKind) []Finding {
+	var out []Finding
+	for _, w := range waitsOf(ev, AlarmBoxMemoryHeld) {
+		item, facts := w.waitedItem()
+		out = append(out, stallFinding(ClassBoxMemoryHeld, AreaSetup, Subject{Kind: SubjectNode, Name: w.node},
+			item, facts, nil,
+			Fix{Kind: FixExternalStep, Options: []Option{}, Setting: "node.max_box_runs",
+				Sentence: fmt.Sprintf("Give %s more memory and restart it (raising node.max_box_runs where it "+
+					"is set), or run the seats it holds in a cell whose boxes have memory of their own.", w.node),
+				Unchanged: "Launches keep waiting for memory whenever the node runs this many agents at once."}))
 	}
 	return out
 }

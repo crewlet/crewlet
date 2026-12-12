@@ -120,9 +120,9 @@ func TestTheRoutersOutcomesAndRulesAreClosed(t *testing.T) {
 // dropWorked's, and this goes red.
 func TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy(t *testing.T) {
 	t.Parallel()
-	inThread := events.New(types.ExternalNotification{NotificationSource: "mattermost",
+	inThread := events.New(types.ExternalNotification{NotificationSource: "slack",
 		SourceEventType: "message", Sender: "lead", Body: "use staging",
-		Metadata: map[string]string{notify.TransportField: "mattermost", "channel": "C9",
+		Metadata: map[string]string{notify.TransportField: "slack", "channel": "C9",
 			"thread_ts": "root-post", "ts": "post-2"}}, events.TraceContext{})
 	plain := events.New(types.A2ARequest{Requester: "lead", Content: "and the old flag"}, events.TraceContext{})
 	for name, ev := range map[string]*events.Event{"chat in a thread": inThread, "a colleague's ask": plain} {

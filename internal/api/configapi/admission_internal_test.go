@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -107,11 +108,11 @@ var (
 // on the whole document and an admin's seat is admitted.
 func TestAnAdmissionRefusalSaysTheRuleThatDecidedIt(t *testing.T) {
 	t.Parallel()
-	fresh := time.Now().Add(time.Hour)
+	fresh := fleettime.New(nil, nil).LapseIn(time.Hour)
 	lead := iam.Principal{ID: uuid.New(), Login: "pat.lead", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Seat: "platform-lead", ReauthAt: fresh}
 	lapsed := lead
-	lapsed.ReauthAt = time.Now().Add(-time.Minute)
+	lapsed.ReauthAt = fleettime.New(nil, nil).LapseIn(-time.Minute)
 	agent := iam.Principal{ID: uuid.New(), Kind: iam.KindSeat, Seat: "staff-eng",
 		Stage: iam.StageActive, Grants: slices.Clone(iam.Apps), ReauthAt: fresh}
 	adminSeat := agent
@@ -158,7 +159,7 @@ func TestAnAdmissionRefusalSaysTheRuleThatDecidedIt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := admit(context.Background(), tc.p, admissionCompany(t),
+			err := admit(context.Background(), fleettime.New(nil, nil), tc.p, admissionCompany(t),
 				admissionCompany(t, tc.edits...), false, false)
 			if tc.admitted {
 				if err != nil {

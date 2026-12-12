@@ -856,7 +856,7 @@ var peoplelessAdvice = says("Nobody can join this company",
 // person reads rooms on the dashboard as their seat, and `none` has no surface.
 // Said everywhere, it falsely told every Chatlet founder their people were
 // unreachable. JUDGED AGAINST THE DECLARED SURFACES ([chatVendors]), not the
-// whole contact block: a GitHub login says nothing about a Mattermost mention.
+// whole contact block: a GitHub login says nothing about a Slack mention.
 //
 // A WARNING AND NOT A RULE: a dashboard-only person has no chat account.
 // Located AT the seat's `contact`. The HANDLE IS QUOTED: a reader that

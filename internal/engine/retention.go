@@ -116,6 +116,10 @@ type retention struct {
 	// reads as nothing burning.
 	objectives *objectives.Meter
 
+	// boxes reads this node's box line and the launches waiting for it
+	// ([Engine.boxReading]); nil (a test's retention) reads none.
+	boxes func(now time.Time, out *statelog.Reading)
+
 	// volumes identifies the volume a directory is on and measures what it
 	// has free ([measureVolume], nil); a parameter for the tests.
 	volumes func(dir string) (volume string, free int64, err error)
@@ -305,6 +309,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		backupOwner: boot.Retention.BackupOwner,
 		metrics:     e.metrics,
 		objectives:  e.objectives,
+		boxes:       e.boxReading,
 		claim:       e.workerDuty(retentionDutyName, retentionDutyTTL),
 		giveBack:    e.workerGiveBack(retentionDutyName),
 		copies:      e.copyOutOfService,

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	gitletcompact "github.com/crewlet/crewlet/internal/gitlet/compact"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
 // listings is a Gitlet node's compactor's code seam, counting the due listings
@@ -66,7 +67,7 @@ func TestTheEngineStartsAndStopsEveryMaintenanceLoop(t *testing.T) {
 	engine.RequireNodeGit(t, b, parsedCompany(t, gitCompany))
 	before := compactorLoops()
 	seam := &listings{kinds: map[gitlet.ReadKind]int{}}
-	e, err := engine.New(t.Context(), engine.WithCompactorEstate(engine.Options{
+	e, err := engine.New(brokertest.GitletMemoryIn(t.Context()), engine.WithCompactorEstate(engine.Options{
 		Bootstrap: b, Company: parsedCompany(t, gitCompany),
 		ActivatedAt: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 		GitHook:     gitlettest.HookCommand(t),

@@ -309,6 +309,21 @@ const CompactBytesPerObject = 550
 // epoch's limit, since what it holds follows the blobs' size.
 func CompactWindowBytes(limits gitlet.Limits) int64 { return 6 * limits.MaxBlobBytes }
 
+// FloorObjects is the repository whose compaction every Gitlet node keeps room
+// for in its background budget ([MaintenanceFloor]): the one of about 100 000
+// objects the transfer lane's reserve is sized for ([chargeOver]), so a node
+// that serves its clone also merges its packs, and its pushes are never
+// refused compaction_behind for want of memory.
+const FloorObjects = 100_000
+
+// MaintenanceFloor is the least background budget a Gitlet node keeps beside
+// its transfers, its serving share giving way for it ([memoryReserve]): one
+// compaction of [FloorObjects] at the default limits, 375.3 MiB. SIZED AT THE
+// DEFAULTS: placement ([Cache.MaintenanceCharge]) and admission follow the
+// epoch's max_blob_bytes, so a raised limit moves a repository's maintenance
+// to a node that holds it rather than raising every node's floor.
+func MaintenanceFloor() int64 { return compactionCharge(FloorObjects, gitlet.DefaultLimits()) }
+
 // RowReadAttempt bounds a read of a repository's rows the cache makes for its
 // own work, with no asker's deadline to inherit: one estate read attempt
 // (estate.ReadAttempt), which holds a linearizable read's barrier through an

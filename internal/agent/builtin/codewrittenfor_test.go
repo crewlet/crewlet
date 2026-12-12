@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -190,7 +191,7 @@ func TestEveryCodeWriteStatesWhomItIsMadeFor(t *testing.T) {
 		deps := writeDeps(host, writer)
 		deps.Actor = builtin.PrincipalActor
 		for _, call := range codeWriteCalls() {
-			tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+			tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 				call.tool)
 			if got, err := tool.CallForTurn(asBoundPerson(), nil, call.args); err != nil || got.Failed {
 				t.Fatalf("the person's %s answered %v %q", call.tool, err, got.Output)

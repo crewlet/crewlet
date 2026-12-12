@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/chatlet"
@@ -23,11 +24,11 @@ import (
 // context (`work_item`, `page`, `artifact`), so posture, authority and shape
 // are those questions' own: a record the caller may not open is not previewed.
 //
-// A link is a record only when its origin is this deployment's
-// (`api.external_url`, [Sources.DashboardBase]) and its fragment is an address
-// the link table builds ([cards.ScreenOf]). The same fragment under another
-// origin is somebody else's page, which a preview would vouch for. Everything
-// else is absent from the answer.
+// A link is a record only on this deployment's origin (`api.external_url`,
+// [Sources.DashboardBase]), as a fragment the link table builds
+// ([cards.ScreenOf]) or an artifact's link ([artifacts.LinkPrefix]). The same
+// address on another origin is somebody else's page, which a preview would
+// vouch for. Everything else is absent from the answer.
 
 // PullRequestReader reads one pull request for a preview, through the
 // company's own GitHub wiring, cached briefly by its implementation.
@@ -187,7 +188,7 @@ var unfurlRecords = map[string]struct {
 
 // ownAddress is the record screen a link names when it is one of this
 // dashboard's own addresses: same scheme and host as base, and a fragment the
-// link table builds.
+// link table builds, or an artifact's link under base exactly (ADR-0200).
 func ownAddress(base, raw string) (string, map[string]string, bool) {
 	if base == "" {
 		return "", nil, false
@@ -198,10 +199,18 @@ func ownAddress(base, raw string) (string, map[string]string, bool) {
 	}
 	link, err := url.Parse(raw)
 	if err != nil || !strings.EqualFold(link.Scheme, own.Scheme) ||
-		!strings.EqualFold(link.Host, own.Host) || link.Fragment == "" {
+		!strings.EqualFold(link.Host, own.Host) {
 		return "", nil, false
 	}
-	return cards.ScreenOf("#" + link.Fragment)
+	if link.Fragment != "" {
+		return cards.ScreenOf("#" + link.Fragment)
+	}
+	rest, under := strings.CutPrefix(link.Path, strings.TrimRight(own.Path, "/"))
+	id, linked := artifacts.LinkedAt(rest)
+	if !under || !linked || link.RawQuery != "" {
+		return "", nil, false
+	}
+	return "artifact", map[string]string{"id": id.String()}, true
 }
 
 // unansweredRecord reports a record question refused or not found for this

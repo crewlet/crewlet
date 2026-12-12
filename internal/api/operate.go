@@ -28,9 +28,11 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/version"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // The operate surface (docs/guides/operate.md); the package doc says why it
@@ -91,6 +93,11 @@ const (
 	FeatureOperateStopBoxes    OperateFeature = "operate.stop_boxes"
 	FeatureOperateLimits       OperateFeature = "operate.limits"
 	FeatureOperateUsageTotals  OperateFeature = "operate.usage_totals"
+	FeatureOperateStorageLimit OperateFeature = "operate.storage_limit"
+	FeatureOperateNotices      OperateFeature = "operate.notices"
+	FeatureOperateGauges       OperateFeature = "operate.gauges"
+	FeatureOperateHold         OperateFeature = "operate.hold"
+	FeatureOperateWithheld     OperateFeature = "operate.withheld"
 )
 
 // operateFeatures is every feature this build serves, in the order the
@@ -99,7 +106,8 @@ var operateFeatures = []OperateFeature{
 	FeatureOperateHealth, FeatureOperateRevision, FeatureOperateFleet,
 	FeatureOperateIntegrations, FeatureOperateUsage, FeatureOperateMembers,
 	FeatureOperateSchedule, FeatureOperateBackup, FeatureOperateDrain,
-	FeatureOperateStopBoxes, FeatureOperateLimits, FeatureOperateUsageTotals,
+	FeatureOperateStopBoxes, FeatureOperateLimits, FeatureOperateUsageTotals, FeatureOperateStorageLimit,
+	FeatureOperateNotices, FeatureOperateGauges, FeatureOperateHold, FeatureOperateWithheld,
 }
 
 // CapabilitiesSchema is the capabilities document's own version. Fields are
@@ -134,13 +142,17 @@ type OperateSources struct {
 	// Document is the active revision, redacted
 	// ([configapi.Service.DocumentOf]).
 	Document operateDocument
-	// People pages the identity directory ([engine.Engine.People]).
+	// People pages and counts the identity directory ([engine.Engine.People],
+	// [engine.Engine.PeopleCount]).
 	People operatePeople
 	// Node drains this node and stops its boxes ([engine.Engine]).
 	Node operateNode
 	// Limits is the company's operator limits record
 	// ([coord.OperatorLimitsRecords]), written here and nowhere else.
 	Limits coord.OperatorLimitsRecords
+	// Storage is the last storage count ([coord.StorageCounts]), answered
+	// beside the limits; nil answers none.
+	Storage coord.StorageCounts
 	// Totals is the series the usage totals are counted in
 	// ([coord.UsageTotalsRecords]).
 	Totals coord.UsageTotalsRecords
@@ -148,6 +160,9 @@ type OperateSources struct {
 	// box meters sum; nil lists them at zero, as a company with no
 	// kubernetes boxes counts.
 	Boxes coord.BoxMeters
+	// Runs is the fleet's record of its executors' runs
+	// ([sandbox.CoordStore]), which the gauges count turns running from.
+	Runs operateRuns
 }
 
 // operateDocument is the active company document and its revision, redacted.
@@ -155,9 +170,11 @@ type operateDocument interface {
 	DocumentOf(ctx context.Context) (*config.Company, store.Revision, error)
 }
 
-// operatePeople is one page of the identity directory.
+// operatePeople is one page of the identity directory, and its count of
+// people.
 type operatePeople interface {
 	People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error)
+	PeopleCount(ctx context.Context) (int, error)
 }
 
 // operateNode is the node's half of the operate writes.
@@ -180,6 +197,7 @@ func (s OperateSources) missing() []string {
 		{"Operate.Node", s.Node == nil},
 		{"Operate.Limits", s.Limits == nil},
 		{"Operate.Totals", s.Totals == nil},
+		{"Operate.Runs", s.Runs == nil},
 	} {
 		if field.absent {
 			names = append(names, "Options."+field.name)
@@ -250,13 +268,13 @@ func (a *App) mountOperate(mux httpjson.Router, grant config.Operate, sources Op
 		// the grant learns nothing of which operate routes exist.
 		client := a.guard.Client(r)
 		if !grant.Allows(client) {
-			log.Warn("operate_refused_source", "route", r.URL.Path, "remote", client)
+			log.WarnContext(r.Context(), "operate_refused_source", "route", r.URL.Path, logging.Remote(auth.ClientOf(r)))
 			httpjson.NoRoute(w, r)
 			return
 		}
 		presented := a.guard.Credential(r)
 		if !grant.Admits(presented) {
-			a.refuseOperate(w, r, presented, client)
+			a.refuseOperate(w, r, presented)
 			return
 		}
 		routes.ServeHTTP(w, r)
@@ -267,14 +285,14 @@ func (a *App) mountOperate(mux httpjson.Router, grant config.Operate, sources Op
 // refuseOperate answers a request the grant did not admit, 401. A refused
 // credential is a failed attempt, counted by source as the guard counts one;
 // nothing presented is a caller that has not tried, and only logged.
-func (a *App) refuseOperate(w http.ResponseWriter, r *http.Request, presented, client string) {
+func (a *App) refuseOperate(w http.ResponseWriter, r *http.Request, presented string) {
 	if presented == "" {
-		log.Debug("operate_refused", "route", r.URL.Path, "method", r.Method,
-			"remote", client, "reason", "no credential")
+		log.DebugContext(r.Context(), "operate_refused", "route", r.URL.Path, "method", r.Method,
+			logging.Remote(auth.ClientOf(r)), "reason", "no credential")
 	} else {
 		a.guard.CountFailed(r)
-		log.Warn("operate_refused", "route", r.URL.Path, "method", r.Method,
-			"remote", client, "reason", "credential refused")
+		log.WarnContext(r.Context(), "operate_refused", "route", r.URL.Path, "method", r.Method,
+			logging.Remote(auth.ClientOf(r)), "reason", "credential refused")
 	}
 	httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
 }
@@ -288,6 +306,7 @@ func (a *App) operateV1(mount func(string, http.HandlerFunc)) {
 	mount("GET "+v+"integrations", a.serveOperateIntegrations)
 	mount("GET "+v+"usage", a.serveOperateUsage)
 	mount("GET "+v+"usage/totals", a.serveOperateUsageTotals)
+	mount("GET "+v+"gauges", a.serveOperateGauges)
 	mount("GET "+v+"members", a.serveOperateMembers)
 	mount("GET "+v+"schedule", a.serveOperateSchedule)
 	mount("POST "+v+"backup", a.serveOperateBackup)
@@ -454,8 +473,8 @@ const operateBackupLayout = "20060102T150405.000000000Z"
 func (a *App) serveOperateBackup(w http.ResponseWriter, r *http.Request) {
 	held, err := operateBackups(a.operateStaging)
 	if err != nil {
-		log.Warn("api_backup_failed", "by", operateActor.Name, "dir", a.operateStaging,
-			"remote", a.guard.Client(r), "error", err)
+		log.WarnContext(r.Context(), "api_backup_failed", "by", operateActor.Name, "dir", a.operateStaging,
+			logging.Remote(auth.ClientOf(r)), "error", err)
 		httpjson.FailWith(w, unnamedDestination.status, unnamedDestination.code,
 			map[string]string{"hint": unnamedDestination.hint})
 		return
@@ -499,8 +518,7 @@ type OperateDrain struct {
 // finishes the turns running here and hands the seats back, and /ready and
 // GET /operate/v1/health say how far it has got. One way, as SIGTERM's is.
 func (a *App) serveOperateDrain(w http.ResponseWriter, r *http.Request) {
-	client := a.guard.Client(r)
-	log.Info("operate_drain_asked", "by", operateActor.Name, "remote", client,
+	log.InfoContext(r.Context(), "operate_drain_asked", "by", operateActor.Name, logging.Remote(auth.ClientOf(r)),
 		"draining", a.runtime.ShuttingDown())
 	a.operateDrain.begin(a.operate.Node)
 	a.auditOperate(r, "drain", types.AuditApplied, 0)
@@ -518,7 +536,7 @@ func (a *App) serveOperateStopBoxes(w http.ResponseWriter, r *http.Request) {
 	if len(stopped.Failed) > 0 {
 		outcome = types.AuditFailed
 	}
-	log.Info("operate_boxes_stopped", "remote", a.guard.Client(r),
+	log.InfoContext(r.Context(), "operate_boxes_stopped", logging.Remote(auth.ClientOf(r)),
 		"seats", len(stopped.Seats), "failed", len(stopped.Failed))
 	a.auditOperate(r, "stop_boxes", outcome, len(stopped.Seats))
 	writeJSON(w, http.StatusOK, map[string]any{"seats": stopped.Seats, "failed": stopped.Failed})
@@ -544,20 +562,77 @@ func (a *App) auditOperateRecord(r *http.Request, rec types.OperatorActed) {
 // and writes them: each limit, null where none is set, and the version a
 // write states it read.
 type OperateLimits struct {
-	MaxPeople     *int       `json:"max_people"`
-	MaxAgentSeats *int       `json:"max_agent_seats"`
-	Version       uint64     `json:"version"`
-	SetAt         *time.Time `json:"set_at,omitempty"`
+	MaxPeople            *int                   `json:"max_people"`
+	MaxAgentSeats        *int                   `json:"max_agent_seats"`
+	MaxStorageBytes      *int64                 `json:"max_storage_bytes"`
+	StorageCountsBackups bool                   `json:"storage_counts_backups"`
+	Notices              []coord.OperatorNotice `json:"notices"`
+	// Hold is the company's hold, null where none is set.
+	Hold *coord.OperatorHold `json:"hold"`
+	// Withheld is the features withheld from the company, and PlanPage the
+	// page a refusal of one links to, null where none is set.
+	Withheld []coord.Feature `json:"withheld"`
+	PlanPage *string         `json:"plan_page"`
+	Version  uint64          `json:"version"`
+	SetAt    *time.Time      `json:"set_at,omitempty"`
+	// Storage is the last count of what the company stores, absent before
+	// the first: read-only, never part of a write.
+	Storage *OperateStorage `json:"storage,omitempty"`
 }
 
-// operateLimitsOf is a record as the surface answers it.
-func operateLimitsOf(l coord.OperatorLimits) OperateLimits {
-	out := OperateLimits{MaxPeople: l.MaxPeople, MaxAgentSeats: l.MaxAgentSeats, Version: l.Version}
+// OperateStorage is the last storage count ([coord.StorageCount]).
+type OperateStorage struct {
+	Bytes       int64     `json:"bytes"`
+	BackupBytes int64     `json:"backup_bytes"`
+	CountedAt   time.Time `json:"counted_at"`
+}
+
+// operateLimitsOf is a record as the surface answers it, with the last count
+// where there is one: every notice it holds, closed ones included, since only
+// the writer removes them.
+func operateLimitsOf(l coord.OperatorLimits, count *coord.StorageCount) OperateLimits {
+	notices := l.Notices
+	if notices == nil {
+		notices = []coord.OperatorNotice{}
+	}
+	withheld := l.Withheld
+	if withheld == nil {
+		withheld = []coord.Feature{}
+	}
+	out := OperateLimits{MaxPeople: l.MaxPeople, MaxAgentSeats: l.MaxAgentSeats,
+		MaxStorageBytes: l.MaxStorageBytes, StorageCountsBackups: l.StorageCountsBackups, Notices: notices,
+		Hold: l.Hold, Withheld: withheld, Version: l.Version}
+	if l.PlanPage != "" {
+		page := l.PlanPage
+		out.PlanPage = &page
+	}
 	if !l.SetAt.IsZero() {
 		at := l.SetAt.UTC()
 		out.SetAt = &at
 	}
+	if count != nil {
+		out.Storage = &OperateStorage{Bytes: count.Bytes, BackupBytes: count.BackupBytes,
+			CountedAt: count.CountedAt.UTC()}
+	}
 	return out
+}
+
+// storageCount is the last count for an answer, nil where none was taken or
+// none can be read: the limits are answered either way, and an unread count
+// is logged.
+func (a *App) storageCount(r *http.Request) *coord.StorageCount {
+	if a.operate.Storage == nil {
+		return nil
+	}
+	count, found, err := a.operate.Storage.StorageCount(r.Context())
+	if err != nil {
+		log.WarnContext(r.Context(), "operate_storage_count_unread", "error", err)
+		return nil
+	}
+	if !found {
+		return nil
+	}
+	return &count
 }
 
 func (a *App) serveOperateLimits(w http.ResponseWriter, r *http.Request) {
@@ -566,11 +641,13 @@ func (a *App) serveOperateLimits(w http.ResponseWriter, r *http.Request) {
 		writeQueryError(w, r, "operate limits", queries.ClassifyFailure(err))
 		return
 	}
-	writeJSON(w, http.StatusOK, operateLimitsOf(held))
+	writeJSON(w, http.StatusOK, operateLimitsOf(held, a.storageCount(r)))
 }
 
-// maxOperateLimitsBody bounds a limits write: two numbers and a version.
-const maxOperateLimitsBody = 1 << 10
+// maxOperateLimitsBody bounds a limits write: four values, a version, every
+// notice and the plan page at their widest, each escaped byte as a client may
+// spell it.
+const maxOperateLimitsBody = 32 << 10
 
 // serveOperateSetLimits replaces the limits, at the version the caller read
 // (0 before any is set): a write that lost its race to another is refused
@@ -581,28 +658,84 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 		httpjson.Refuse(w, err)
 		return
 	}
+	// NOTICES LEFT OUT ARE KEPT, so a caller written before they existed
+	// rewrites the limits without clearing them; `[]` or null clears them.
 	var asked struct {
-		MaxPeople     *int   `json:"max_people"`
-		MaxAgentSeats *int   `json:"max_agent_seats"`
-		Version       uint64 `json:"version"`
+		MaxPeople            *int                    `json:"max_people"`
+		MaxAgentSeats        *int                    `json:"max_agent_seats"`
+		MaxStorageBytes      *int64                  `json:"max_storage_bytes"`
+		StorageCountsBackups *bool                   `json:"storage_counts_backups"`
+		Notices              *[]coord.OperatorNotice `json:"notices"`
+		Hold                 *operateHoldWrite       `json:"hold"`
+		Withheld             *[]coord.Feature        `json:"withheld"`
+		PlanPage             *string                 `json:"plan_page"`
+		Version              uint64                  `json:"version"`
 	}
 	if err = httpjson.DecodeStrict(raw, &asked); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid,
 			map[string]string{"detail": err.Error()})
 		return
 	}
-	next := coord.OperatorLimits{MaxPeople: asked.MaxPeople, MaxAgentSeats: asked.MaxAgentSeats,
-		SetAt: a.now().UTC(), Version: asked.Version}
-	if err = next.Validate(); err != nil {
-		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid,
-			map[string]string{"detail": err.Error()})
-		return
-	}
-	// THE LIMITS AS THEY STOOD, for the audit's before; a write at another
-	// version is refused below by the store whatever this read saw.
+	// THE LIMITS AS THEY STOOD, for the audit's before and the storage
+	// members and notices a write leaves out; a write at another version is
+	// refused below by the store whatever this read saw.
 	before, _, err := a.operate.Limits.OperatorLimits(r.Context())
 	if err != nil {
 		writeQueryError(w, r, "operate limits", queries.ClassifyFailure(err))
+		return
+	}
+	// STORAGE MEMBERS LEFT OUT ARE KEPT, so a caller written before them
+	// rewrites the other limits without lifting the storage limit.
+	next := coord.OperatorLimits{MaxPeople: asked.MaxPeople, MaxAgentSeats: asked.MaxAgentSeats,
+		MaxStorageBytes: before.MaxStorageBytes, StorageCountsBackups: before.StorageCountsBackups,
+		Notices: before.Notices, Hold: before.Hold, Withheld: before.Withheld, PlanPage: before.PlanPage,
+		SetAt: a.now().UTC(), Version: asked.Version}
+	if named(raw, "max_storage_bytes") {
+		next.MaxStorageBytes = asked.MaxStorageBytes
+	}
+	if asked.StorageCountsBackups != nil {
+		next.StorageCountsBackups = *asked.StorageCountsBackups
+	}
+	if asked.Notices != nil || noticesNull(raw) {
+		next.Notices = nil
+		if asked.Notices != nil && len(*asked.Notices) > 0 {
+			next.Notices = *asked.Notices
+		}
+	}
+	// THE HOLD LEFT OUT IS KEPT, so a caller written before it never lifts
+	// it; null lifts it, and a hold kept keeps when it began (ADR-0205).
+	if named(raw, "hold") {
+		next.Hold = nil
+		if asked.Hold != nil {
+			next.Hold = &coord.OperatorHold{Reason: asked.Hold.Reason, Since: next.SetAt}
+			if before.Hold != nil {
+				next.Hold.Since = before.Hold.Since
+			}
+		}
+	}
+	// WITHHELD FEATURES AND THE PLAN PAGE LEFT OUT ARE KEPT, so a caller
+	// written before them never gives a feature back; `[]` or null clears
+	// them (ADR-0209).
+	if named(raw, "withheld") {
+		next.Withheld = nil
+		if asked.Withheld != nil {
+			next.Withheld = canonicalWithheld(*asked.Withheld)
+		}
+	}
+	if named(raw, "plan_page") {
+		next.PlanPage = ""
+		if asked.PlanPage != nil {
+			if *asked.PlanPage == "" {
+				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid, map[string]string{
+					"detail": "plan_page is an https address, or null for none"})
+				return
+			}
+			next.PlanPage = *asked.PlanPage
+		}
+	}
+	if err = next.Validate(); err != nil {
+		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid,
+			map[string]string{"detail": err.Error()})
 		return
 	}
 	stored, ok, err := a.operate.Limits.SetOperatorLimits(r.Context(), next)
@@ -620,16 +753,110 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeStaleVersion, detail)
 		return
 	}
-	log.Info("operate_limits_set", "remote", a.guard.Client(r), "version", stored.Version,
+	log.InfoContext(r.Context(), "operate_limits_set", logging.Remote(auth.ClientOf(r)), "version", stored.Version,
 		"max_people", limitWords(stored.MaxPeople), "max_agent_seats", limitWords(stored.MaxAgentSeats),
 		"was_max_people", limitWords(before.MaxPeople),
-		"was_max_agent_seats", limitWords(before.MaxAgentSeats))
+		"was_max_agent_seats", limitWords(before.MaxAgentSeats),
+		"max_storage_bytes", storageWords(stored.MaxStorageBytes),
+		"was_max_storage_bytes", storageWords(before.MaxStorageBytes),
+		"storage_counts_backups", stored.StorageCountsBackups,
+		"notices", len(stored.Notices), "was_notices", len(before.Notices),
+		"hold", holdWords(stored.Hold), "was_hold", holdWords(before.Hold),
+		"withheld", featureWords(stored.Withheld), "was_withheld", featureWords(before.Withheld))
 	a.auditOperateRecord(r, types.OperatorActed{Tool: "set_limits", Outcome: types.AuditApplied,
-		Limits: &types.LimitsChange{
-			Before: types.OperatorLimitsSet{MaxPeople: before.MaxPeople, MaxAgentSeats: before.MaxAgentSeats},
-			After:  types.OperatorLimitsSet{MaxPeople: stored.MaxPeople, MaxAgentSeats: stored.MaxAgentSeats},
-		}})
-	writeJSON(w, http.StatusOK, operateLimitsOf(stored))
+		Limits: &types.LimitsChange{Before: limitsSet(before), After: limitsSet(stored)}})
+	writeJSON(w, http.StatusOK, operateLimitsOf(stored, a.storageCount(r)))
+}
+
+// operateHoldWrite is the hold a limits write sets: its reason alone, since
+// when it began is the engine's to keep.
+type operateHoldWrite struct {
+	Reason coord.NoticeKind `json:"reason"`
+}
+
+// holdWords is the hold as a log line and the audit say it: its reason, or
+// none.
+func holdWords(h *coord.OperatorHold) string {
+	if h == nil {
+		return "none"
+	}
+	return string(h.Reason)
+}
+
+// canonicalWithheld is features in the order the record holds them
+// ([coord.Features]), one this engine does not name last, where Validate
+// refuses it; a feature named twice stays twice, refused the same way.
+func canonicalWithheld(features []coord.Feature) []coord.Feature {
+	out := slices.Clone(features)
+	rank := func(f coord.Feature) int {
+		if i := slices.Index(coord.Features, f); i >= 0 {
+			return i
+		}
+		return len(coord.Features)
+	}
+	slices.SortStableFunc(out, func(a, b coord.Feature) int { return rank(a) - rank(b) })
+	return out
+}
+
+// featureWords is the withheld features as a log line says them.
+func featureWords(features []coord.Feature) string {
+	if len(features) == 0 {
+		return "none"
+	}
+	return words.And(features)
+}
+
+// named reports whether a limits write names member, null included, matching
+// keys without regard to case as encoding/json does, so a key the decode
+// took is never read as left out.
+func named(raw []byte, member string) bool {
+	var members map[string]json.RawMessage
+	if json.Unmarshal(raw, &members) != nil {
+		return false
+	}
+	for k := range members {
+		if strings.EqualFold(k, member) {
+			return true
+		}
+	}
+	return false
+}
+
+// storageWords is the storage limit as a log line says it.
+func storageWords(limit *int64) string {
+	if limit == nil {
+		return "none"
+	}
+	return strconv.FormatInt(*limit, 10)
+}
+
+// noticesNull reports a limits write that names `notices` as null, which
+// clears them where leaving the member out keeps them.
+func noticesNull(raw []byte) bool {
+	var members map[string]json.RawMessage
+	if json.Unmarshal(raw, &members) != nil {
+		return false
+	}
+	value, named := members["notices"]
+	return named && string(value) == "null"
+}
+
+// limitsSet is the limits as the audit records them: each notice by its id
+// alone, since its words are the writer's to keep.
+func limitsSet(l coord.OperatorLimits) types.OperatorLimitsSet {
+	out := types.OperatorLimitsSet{MaxPeople: l.MaxPeople, MaxAgentSeats: l.MaxAgentSeats,
+		MaxStorageBytes: l.MaxStorageBytes, StorageCountsBackups: l.StorageCountsBackups}
+	if l.Hold != nil {
+		out.Hold = string(l.Hold.Reason)
+	}
+	for _, f := range l.Withheld {
+		out.Withheld = append(out.Withheld, string(f))
+	}
+	out.PlanPage = l.PlanPage
+	for _, n := range l.Notices {
+		out.Notices = append(out.Notices, n.ID)
+	}
+	return out
 }
 
 // limitWords is a limit as a log line says it: its number, or none.

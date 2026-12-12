@@ -2,6 +2,7 @@ package operator
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -40,7 +41,21 @@ type AuditPublisher interface {
 // EXACTLY when the caller has gone (a closed tab's call may still have
 // landed), bounded by the broker's default publish deadline.
 func Publish(ctx context.Context, pub AuditPublisher, data events.Payload) error {
-	_, err := publish(ctx, pub, data)
+	return PublishOnce(ctx, pub, data, Once{})
+}
+
+// Once is the identity a record of one fact is published under, which its
+// caller derives from that fact: the event log keys a row on both, so the
+// record published again, by a request asked again after its answer was lost
+// or by another node, is the one row. The zero Once mints a record of its own.
+type Once struct {
+	ID uuid.UUID
+	At time.Time
+}
+
+// PublishOnce is [Publish] under once.
+func PublishOnce(ctx context.Context, pub AuditPublisher, data events.Payload, once Once) error {
+	_, err := publish(ctx, pub, data, once)
 	return err
 }
 
@@ -52,7 +67,7 @@ func Publish(ctx context.Context, pub AuditPublisher, data events.Payload) error
 // The call has already happened: failing its answer would tell the caller a
 // write that landed did not.
 func Audit(ctx context.Context, pub AuditPublisher, data events.Payload) {
-	if ev, err := publish(ctx, pub, data); err != nil {
+	if ev, err := publish(ctx, pub, data, Once{}); err != nil {
 		log.ErrorContext(context.WithoutCancel(ctx), "operator_audit_not_published",
 			"type", ev.Type, "actor", ev.Actor(), "error", err,
 			"detail", "the call was made and its answer sent; only its "+
@@ -60,11 +75,14 @@ func Audit(ctx context.Context, pub AuditPublisher, data events.Payload) {
 	}
 }
 
-// publish is [Publish], answering the record it built: the one construction
-// of a runtime audit record's envelope.
-func publish(ctx context.Context, pub AuditPublisher, data events.Payload) (*events.Event, error) {
+// publish is [PublishOnce], answering the record it built: the one
+// construction of a runtime audit record's envelope.
+func publish(ctx context.Context, pub AuditPublisher, data events.Payload, once Once) (*events.Event, error) {
 	ev := events.NewFrom(data, tracing.TraceOf(ctx))
 	ev.Source = types.OperatorSource
+	if once.ID != uuid.Nil {
+		ev.ID, ev.Timestamp = once.ID, once.At.UTC()
+	}
 	return ev, pub.Publish(context.WithoutCancel(ctx), topics.Event(ev.Type), ev)
 }
 

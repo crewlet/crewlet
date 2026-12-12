@@ -331,12 +331,12 @@ func TestNothingWatchesASettledBucketThroughTheClient(t *testing.T) {
 }
 
 // EVERY CLIENT WATCH A SETTLED BUCKET'S HANDLE WOULD PROMOTE IS REFUSED. The
-// client serves WatchFiltered, Keys, ListKeys, ListKeysFiltered and History
-// through its own KV watch, whose heartbeat cuts a value still crossing a
-// link; a call to one compiles and passes on one server, so each is refused
-// on every server alike ([errClientWatch]).
+// client serves Keys, ListKeys, ListKeysFiltered and History through its own
+// KV watch, whose heartbeat cuts a value still crossing a link; a call to one
+// compiles and passes on one server, so each is refused on every server alike
+// ([errClientWatch]). WatchFiltered is served by the bucket's own watcher.
 //
-// Mutation: drop any of the five overrides, and the client's answer comes back.
+// Mutation: drop any of the four overrides, and the client's answer comes back.
 func TestEveryClientWatchOfASettledBucketIsRefused(t *testing.T) {
 	t.Parallel()
 	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
@@ -346,13 +346,6 @@ func TestEveryClientWatchOfASettledBucketIsRefused(t *testing.T) {
 		t.Fatalf("put: %v", err)
 	}
 	for method, call := range map[string]func() error{
-		"WatchFiltered": func() error {
-			w, err := f.runs.WatchFiltered(ctx, []string{key})
-			if w != nil {
-				_ = w.Stop()
-			}
-			return err
-		},
 		"Keys": func() error { _, err := f.runs.Keys(ctx); return err },
 		"ListKeys": func() error {
 			l, err := f.runs.ListKeys(ctx)

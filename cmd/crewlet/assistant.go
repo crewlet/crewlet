@@ -43,7 +43,11 @@ func assistantOwnURLs(a config.API) []string {
 // request a listener's grace would otherwise wait out whole.
 func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	opts *api.Options) (*assistantNode, error) {
-	delegations, err := auth.NewDelegations(boot.Secrets.TokenMaterial(), e, nil)
+	material, err := boot.Secrets.TokenMaterial()
+	if err != nil {
+		return nil, fmt.Errorf("assistant: grants: %w", err)
+	}
+	delegations, err := auth.NewDelegations(material, e, e.FleetTime())
 	if err != nil {
 		return nil, fmt.Errorf("assistant: grants: %w", err)
 	}
@@ -66,12 +70,15 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 	// THE CATALOGUE: the curated tools now, and the generic API tools once
 	// the API this node builds next binds its route table ([bindRoutes]).
 	tools := &catalog.API{}
+	logClock := engine.AssistantLogClock(e)
 	svc, err := assistant.New(assistant.Deps{
 		Node:         e.Node().ID(),
+		Incarnation:  e.Incarnation(),
 		Company:      func() (*config.Company, *org.Organization) { return companyConfig(e) },
 		Acts:         acts,
 		Models:       engine.AssistantModels(e),
 		Budget:       engine.AssistantBudget(e),
+		Hold:         engine.AssistantHold(e),
 		Catalogue:    tools,
 		Transcripts:  e.AssistantReader(),
 		Records:      engine.AssistantRecords(e),
@@ -85,6 +92,8 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 		Instructions: engine.AssistantInstructions(e),
 		Sessions:     engine.AssistantToolSessions(e),
 		Checks:       engine.AssistantCheckReads(e),
+		Clock:        e.FleetTime(),
+		LogClock:     logClock,
 		OwnURLs:      assistantOwnURLs(boot.API),
 	})
 	if err != nil {
@@ -107,6 +116,8 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 		},
 		StepOp:   statelog.StepOpID,
 		DomainOf: engine.LogDomain,
+		Clock:    e.FleetTime(),
+		LogClock: logClock,
 	})
 	if err != nil {
 		return nil, err
@@ -134,7 +145,7 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 	surface, err := assistantapi.New(assistantapi.Options{
 		Service: svc, Grants: grants, Tables: tabular.Tables{},
 		Chart: engine.ChartAuthorityOf(e), Decisions: decisions,
-		Files: engine.AssistantFiles(e),
+		Files: engine.AssistantFiles(e), Clock: e.FleetTime(),
 	})
 	if err != nil {
 		return nil, err
@@ -175,24 +186,41 @@ func (n *assistantNode) bindRoutes(app *api.App) error {
 func noActs(context.Context, iam.Principal) ([]string, error) { return nil, nil }
 
 // closeAssistant stops every turn the service runs, within the API's shutdown
-// grace, saying so when one did not record its end in time, and then
-// withdraws this node from the fleet stream, so the frames those ends wrote
-// are told first. Nil-safe.
+// grace, and then withdraws this node from the fleet stream ([closeInOrder]).
+// Nil-safe.
 func closeAssistant(ctx context.Context, n *assistantNode, log *slog.Logger) {
 	if n == nil {
 		return
 	}
 	grace, cancel := context.WithTimeout(context.WithoutCancel(ctx), apiShutdownGrace)
 	defer cancel()
-	if err := n.svc.Close(grace); err != nil {
+	var fleet assistantCloser
+	if n.fleet != nil {
+		fleet = n.fleet
+	}
+	closeInOrder(grace, n.svc, fleet, log)
+}
+
+// assistantCloser is what [closeInOrder] ends: the assistant's service, then its fleet.
+type assistantCloser interface {
+	Close(ctx context.Context) error
+}
+
+// closeInOrder ends every turn (turns) before the fleet withdraws (fleet, nil
+// on a node with none). The fleet answers the stops of this process's turns
+// and holds its runner lease until then, so a peer's stop is carried out, and
+// a silent one reads unreachable, until the last turn has ended; the frames
+// those ends wrote are told first.
+func closeInOrder(ctx context.Context, turns, fleet assistantCloser, log *slog.Logger) {
+	if err := turns.Close(ctx); err != nil {
 		log.WarnContext(ctx, "assistant_close_incomplete", "error", err,
 			"hint", "a turn this node was running may not have recorded that it was "+
 				"interrupted before the shutdown grace ran out")
 	}
-	if n.fleet == nil {
+	if fleet == nil {
 		return
 	}
-	if err := n.fleet.Close(grace); err != nil {
+	if err := fleet.Close(ctx); err != nil {
 		log.WarnContext(ctx, "assistant_fleet_not_withdrawn", "error", err,
 			"hint", "this node may still be named as an answerer of the fleet's replays "+
 				"and stops until its broker connection closes")

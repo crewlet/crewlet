@@ -137,6 +137,14 @@ func (d AtlasDeps) AtlasRead(ctx context.Context, reads gather.GitletReads, unre
 	if !running {
 		return gather.Answer{}, false
 	}
+	return d.AtlasReadAs(ctx, settings, reads, unread, asker, fresh, now), true
+}
+
+// AtlasReadAs is [AtlasDeps.AtlasRead] of settings a caller already read, so
+// a caller that needs them too (the systems prefetch) reads them once: the
+// settings read waits on the coordination store as every source does.
+func (d AtlasDeps) AtlasReadAs(ctx context.Context, settings AtlasSettings, reads gather.GitletReads, unread string,
+	asker gitlet.Principal, fresh statelog.Freshness, now time.Time) gather.Answer {
 	var sources gather.Sources
 	if d.Records != nil {
 		sources = d.Records(ctx)
@@ -145,7 +153,7 @@ func (d AtlasDeps) AtlasRead(ctx context.Context, reads gather.GitletReads, unre
 	return gather.Read(ctx, sources, gather.Request{
 		Company: settings.Company, Revision: settings.Revision, Deployment: settings.Deployment,
 		Asker: asker, GitletUnread: unread, Fresh: fresh, Now: now,
-	}), true
+	})
 }
 
 // atlasReader is what the atlas tools share: the atlas read as the caller.

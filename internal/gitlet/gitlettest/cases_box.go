@@ -57,7 +57,7 @@ func aBoxPushesAndFetchesItsGrants(t *testing.T, newFleet NewFleet) {
 	clone := box.Clone(c.BoxURL(0))
 	head := box.Commit(clone, map[string]string{"src/a.go": "package a\n"}, "the box's work")
 	branch := gitlet.SeatNamespace(FixtureAlice) + "work"
-	if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err != nil {
+	if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err != nil {
 		t.Fatalf("the box's push of %s: %s", branch, res)
 	}
 	if got := box.LsRemote(c.BoxURL(0), 2)[branch]; got != head {
@@ -121,7 +121,7 @@ func aBoxPushIsRecordedByItsRunWhateverItsTrailersSay(t *testing.T, newFleet New
 	}
 	for i, message := range messages {
 		box.Commit(clone, map[string]string{fmt.Sprintf("src/%d.txt", i): "the box's work\n"}, message)
-		if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err != nil {
+		if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err != nil {
 			t.Fatalf("the box's push %d: %s", i, res)
 		}
 	}
@@ -299,7 +299,7 @@ func (s boxScene) pushesOnTopOfWhatAnotherNodeShowed() {
 	head := box.Commit(clone, map[string]string{"src/b.go": "package b\n"}, "on top of two")
 	branch := gitlet.SeatNamespace(FixtureAlice) + "work"
 	split := SplitURL(s.t, s.a, s.b, "/box/git/"+s.repo)
-	if res := box.Push(s.ctx, clone, split, "HEAD:"+branch); res.Err != nil {
+	if res := box.PushOnce(s.ctx, clone, split, "HEAD:"+branch); res.Err != nil {
 		s.t.Fatalf("the box's push advertised by %s and received by %s: %s", s.a.ID(), s.b.ID(), res)
 	}
 	if got := p.LsRemote(s.personURL(s.a), 0)[branch]; got != head {

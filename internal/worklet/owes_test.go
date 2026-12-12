@@ -79,13 +79,13 @@ func TestAnOwedWakeIsItsOwnPartitionOfTheTask(t *testing.T) {
 		return m
 	}
 	slack := meta(worklet.ReasonAnswered, `{"surface":"slack","channel":"releases"}`)
-	mattermost := meta(worklet.ReasonAnswered, `{"surface":"mattermost","channel":"eng"}`)
+	chat := meta(worklet.ReasonAnswered, `{"surface":"chat","channel":"eng"}`)
 	plain := meta(worklet.ReasonAnswered, "")
 	watcher := meta(worklet.ReasonWatcher, `{"surface":"slack","channel":"releases"}`)
 
 	keys := map[string]string{}
 	for name, m := range map[string]map[string]string{
-		"slack": slack, "mattermost": mattermost, "plain": plain,
+		"slack": slack, "chat": chat, "plain": plain,
 	} {
 		key := (worklet.Prompt{}).PartitionKey(m, "")
 		if other, clash := keys[key]; clash {

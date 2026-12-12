@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -101,7 +102,7 @@ func TestASeatsCallIsServedUnderTheHostAProxyPassesOn(t *testing.T) {
 		t.Fatal("no endpoint was minted")
 	}
 	// FORGED: the same run, job and shape, signed under another keyring.
-	other := bridgeFor(t, mcpbridge.Options{
+	other := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "another-key"), BaseURL: f.server.URL,
 	})
 	// MOUNTED, as Open requires before it mints, and served by nothing: only

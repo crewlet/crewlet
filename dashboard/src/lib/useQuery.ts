@@ -32,6 +32,7 @@ import {
   type QueryMap,
   type QueryName,
   type QueryRefusal,
+  type WithheldRefusal,
 } from "~/protocol/index.ts";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import { APPLIED_REVISION, session, SessionFloors } from "~/protocol/session.ts";
@@ -67,6 +68,12 @@ export interface QueryResult<T> {
    * word of why left them nothing to change it to.
    */
   detail?: string;
+  /**
+   * On `feature_withheld`, the feature whatever runs the engine withholds and
+   * the plan page to ask for it on (ADR-0209), which `QueryState` draws as
+   * the notice; absent on every other answer.
+   */
+  featureWithheld?: WithheldRefusal;
   /**
    * Ask again now.
    *
@@ -227,6 +234,7 @@ export function useQuery<K extends QueryName>(
     error: QueryErrorCode | null;
     refusal: QueryRefusal | LogRefusal | null;
     detail?: string;
+    featureWithheld?: WithheldRefusal;
     /**
      * The question this state's answer or refusal is for, written as an ask
      * settles: null before one has, and while the question is off. Never
@@ -322,6 +330,7 @@ export function useQuery<K extends QueryName>(
         if (code === "unavailable") next = retryDelayMs(code, err);
         const detail = err instanceof QueryError && err.detail ? err.detail : undefined;
         const refusal = err instanceof QueryError ? err.refusal : null;
+        const withheld = err instanceof QueryError ? err.withheld : null;
         setState((prev) => ({
           // KEEP the last good answer through a FAILURE TO ANSWER. A screen
           // that blanks on one failed poll tells the reader less than one
@@ -337,6 +346,7 @@ export function useQuery<K extends QueryName>(
           error: code,
           refusal,
           ...(detail ? { detail } : {}),
+          ...(withheld ? { featureWithheld: withheld } : {}),
           question,
         }));
       } finally {
@@ -447,6 +457,7 @@ export function useQuery<K extends QueryName>(
     error,
     refusal: current ? state.refusal : null,
     ...(current && state.detail ? { detail: state.detail } : {}),
+    ...(current && state.featureWithheld ? { featureWithheld: state.featureWithheld } : {}),
     refetch,
     moved,
   };

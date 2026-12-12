@@ -340,7 +340,7 @@ EOF
 	cat <<EOF
 A bump replaces a pin's two lines in scripts/git-pin.env, runs \`make git\` (it builds the new git from the
 tarball the digest names) and \`make check\` (the suite on it), and lands as its own pull request under the title
-above. The pull request runs the snapshot job, which builds the engine image's git from the new pin on both
+above. The pull request runs release-check.yml's snapshot, which builds the engine image's git from the new pin on both
 platforms. A pin left behind a security release of its series is a release to hold (RELEASING.md).
 EOF
 	exit 1

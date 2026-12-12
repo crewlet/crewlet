@@ -163,9 +163,7 @@ test("a turn's label is the lead of its summary, not the whole account", async (
       turn_id: TURN,
       truncated: false,
       nodes: [],
-      events: [
-        turnRecord("Replied in the thread. Then activated mattermost_post_message to confirm."),
-      ],
+      events: [turnRecord("Replied in the thread. Then activated slack_post_message to confirm.")],
     },
   });
   await settle();

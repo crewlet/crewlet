@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
@@ -123,12 +124,13 @@ func (r GrantRequest) StoredBytes() int {
 	return len(raw)
 }
 
-// Grant is the grant a person's choice of option makes from the request at
-// now: for its hours, or for good.
-func (r GrantRequest) Grant(permanent bool, now time.Time) Grant {
+// Grant is the grant a person's choice of option makes from the request on
+// c: for its hours from now, minted as a grant's expiry is
+// ([config.SeatGrantLapseIn]) so no node honours it late, or for good.
+func (r GrantRequest) Grant(permanent bool, c fleettime.Clock) Grant {
 	g := Grant{Permission: r.Permission, Scope: normalSet(r.Scope), Reason: r.Reason, Request: r.ID, Target: r.Target}
 	if !permanent {
-		g.ExpiresAt = now.UTC().Add(time.Duration(r.Hours) * time.Hour)
+		g.ExpiresAt = config.SeatGrantLapseIn(c, time.Duration(r.Hours)*time.Hour)
 	}
 	return g
 }

@@ -175,7 +175,7 @@ test("the effort control offers the levels the harness takes on the model", () =
 test("a harness with no effort setting says why", () => {
   render(
     <ModelStep
-      draft={{ ...emptyDraft(EXECUTORS), harness: "cursor-agent", model: "gpt-5.5" }}
+      draft={{ ...emptyDraft(EXECUTORS), harness: "qwen-code", model: "qwen3-coder-plus" }}
       error={undefined}
       effortError={undefined}
       onChange={() => {}}
@@ -185,7 +185,7 @@ test("a harness with no effort setting says why", () => {
   expect(screen.queryByRole("combobox", { name: /Reasoning effort/ })).toBeNull();
   expect(
     screen.getByText(
-      /No reasoning effort setting here. Cursor Agent takes effort as part of the model id/,
+      /No reasoning effort setting here. Qwen Code reads its reasoning effort only from its own settings file/,
     ),
   ).toBeTruthy();
 });

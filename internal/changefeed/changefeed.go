@@ -6,9 +6,8 @@
 // outlives the writer — never published by the writer's own goroutine as a
 // courtesy. That sentence is ADR-0012.
 //
-// The engine has both failure modes already: the Mattermost socket path
-// swallows a failed publish, and the webhook path is safe only because the
-// vendor retries. A native write has no vendor to retry it, so the
+// The webhook path is safe only because the vendor retries a delivery the
+// engine failed to publish. A native write has no vendor to retry it, so the
 // durable record is the retry: the record is committed, and a fleet-wide
 // consumer over it is what eventually reaches a seat. A node that dies
 // between the write and the publish costs a redelivery, not a lost wake.
@@ -378,7 +377,7 @@ type DeadLetters interface {
 // "publish anyway", which is the opposite of what a naive reading suggests.
 // See the package doc.
 type Claims interface {
-	Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error)
+	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
 	Release(ctx context.Context, key string) error
 }
 
@@ -1008,7 +1007,7 @@ func (f *Feed) countsDeadLetter(ctx context.Context, src Source, rec Record) boo
 	if f.claims == nil {
 		return true
 	}
-	won, err := f.claims.Claim(ctx, deadLetterClaimKey(keepID(src, rec)), queue.DeadLetterWindow, f.now())
+	won, err := f.claims.Claim(ctx, deadLetterClaimKey(keepID(src, rec)), queue.DeadLetterWindow)
 	if err != nil {
 		log.WarnContext(ctx, "changefeed_dead_letter_claim_unavailable", "source", src.Name,
 			"key", rec.Key, "position", rec.Position, "stream", rec.Stream,
@@ -1268,7 +1267,7 @@ func (f *Feed) claim(ctx context.Context, id string) bool {
 	if f.claims == nil {
 		return true
 	}
-	won, err := f.claims.Claim(ctx, ClaimKey(f.translator.Source().Name, id), ClaimTTL, f.now())
+	won, err := f.claims.Claim(ctx, ClaimKey(f.translator.Source().Name, id), ClaimTTL)
 	if err != nil {
 		log.WarnContext(ctx, "changefeed_claim_unavailable", "change", id,
 			"error", err.Error(),

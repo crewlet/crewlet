@@ -10,7 +10,6 @@ import type { ToldBox, ToldIntegration, ToldToolServer } from "~/protocol/goLive
 const CELL_WORDS: Record<RunnerCellName, string> = {
   direct: "A directory on the engine host, as the engine's user",
   container: "A container on the engine host",
-  remote: "A box on the company's box service, on another machine",
   kubernetes: "A pod the engine started in its cluster, on another machine",
 };
 

@@ -26,6 +26,7 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { CONFIG_WRITE_REASONS } from "~/lib/useWriteAccess.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type { BudgetWindow, BudgetsAnswer } from "~/protocol/index.ts";
+import { asWritten } from "~/test/cssom.ts";
 import { healthFrame } from "~/test/health.ts";
 import { withDerived } from "~/test/org.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
@@ -276,7 +277,10 @@ test("the company's row and the seats' table share their tracks", async () => {
     .getByText("Agent seats")
     .closest(".crewlet-card")!
     .querySelector<HTMLElement>(".crewlet-data-grid")!;
-  expect(row.style.getPropertyValue("--budget-tracks")).toBe(table.style.gridTemplateColumns);
+  // A custom property keeps its words as written; the table's tracks are read
+  // back through the CSSOM, so the row's are taken the same way to compare.
+  const tracks = row.style.getPropertyValue("--budget-tracks");
+  expect(asWritten("grid-template-columns", tracks)).toBe(table.style.gridTemplateColumns);
   expect(row.children).toHaveLength(4);
   // The resets are said once, in the company row, and not again over the seats.
   expect(screen.getAllByText(/Resets today at midnight/)).toHaveLength(1);

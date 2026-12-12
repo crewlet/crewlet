@@ -150,8 +150,7 @@ func looksLikeEventType(s string) bool {
 // integration counts select on the category, so the record of a delivery has
 // to land there — and only the record: the wake beside it categorised too would
 // store every delivery twice, and a second type filed under `webhook` would be
-// a second idea of what a delivery is, which is the shape the Mattermost socket
-// had when it wrote no row at all and its count was a null.
+// a second idea of what a delivery is.
 func TestEveryDeliveryIsOneWebhookRow(t *testing.T) {
 	t.Parallel()
 	if !slices.Contains(events.CategoryNames(), events.WebhookCategory) {

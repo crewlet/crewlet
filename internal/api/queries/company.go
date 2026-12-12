@@ -173,19 +173,13 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 			"skipped":   countOrNil(seen.skipped, kind),
 			"coalesced": countOrNil(seen.coalesced, kind),
 		}
-		// WHERE A DELIVERY ARRIVES, and null where none ever does.
-		//
-		// The default used to be `webhook` at `/webhooks/<kind>`, which is
-		// the route for five of the eight and a fabrication for the rest.
-		// Atlassian is the one it fabricated: the organization receives
-		// nothing at all, so the row advertised `/webhooks/atlassian` — a
-		// path webhooks.go does not register and never has — for an
-		// operator to check their settings page against. See
-		// [integration.Kind.Ingests].
-		row["inbound_kind"], row["inbound_path"] = nil, nil
+		// WHERE A DELIVERY ARRIVES, and null where none ever does: a
+		// surface that ingests nothing (Atlassian's organization) given
+		// `/webhooks/<kind>` would advertise a path webhooks.go does not
+		// register for an operator to check their settings page against.
+		// See [integration.Kind.Ingests].
+		row["inbound_path"] = nil
 		if integration.Kind(kind).Ingests() {
-			row["inbound_kind"] = map[bool]string{
-				true: "websocket", false: "webhook"}[readOverASocket(kind)]
 			row["inbound_path"] = inboundPath(kind)
 		}
 		// Rendered as a relative time, so an absent one has to be absent
@@ -299,9 +293,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 	// of a disconnect that had removed the block and left the seats.
 	if in.Slack != nil {
 		add("slack", true, boolPtr(seatSecrets(company, roster, "slack") > 0), nil)
-	}
-	if in.Mattermost != nil {
-		add("mattermost", true, nil, map[string]any{"url": in.Mattermost.URL})
 	}
 	// GitHub, on the same terms as Slack and for the same reason: the org
 	// block is what turns the surface on, and a company whose agents each
@@ -516,8 +507,7 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		// `enabled` switch. NO DELIVERY SECRET: the organization key is a
 		// PROVISIONING credential, and `secret` means the value a delivery is
 		// verified with; passed as the key, the row drew "secret unresolved"
-		// and "routes nowhere" over a working organization. Mattermost, the
-		// other surface with no inbound address, passes nil.
+		// and "routes nowhere" over a working organization.
 		add("atlassian", true, nil,
 			map[string]any{
 				"deployment": in.Atlassian.DeploymentOrDefault(),
@@ -618,8 +608,6 @@ func deliversAs(kind string) []string {
 // a kind reaching it has a `/webhooks/<kind>` route unless it is named above.
 func inboundPath(kind string) string {
 	switch kind {
-	case "mattermost":
-		return "" // one outbound websocket per seat; nothing arrives here
 	case "slack":
 		return "/webhooks/slack/{handle}"
 	case "github":
@@ -784,7 +772,7 @@ func (s Sources) countOutcomes(ctx context.Context, out *traffic, at time.Time) 
 // seatsFor lists the handles that carry this surface in their own config:
 // LISTED, not counted, since "which seats reach GitLab" is followed at once by
 // "which ones". A seat carries a surface by its OWN field for it (a Slack
-// app, a Mattermost identity, a per-seat project or space); one with none is
+// app, a per-seat project or space); one with none is
 // served by the company-wide account.
 //
 // THE WALK IS THE COMPANY'S OWN ORG, not the document's `roles:`, which holds
@@ -800,8 +788,6 @@ func seatsFor(roster *org.Organization, kind string) []string {
 		switch kind {
 		case "slack":
 			carries = !r.Slack.IsZero()
-		case "mattermost":
-			carries = !r.Mattermost.IsZero()
 		case "jira":
 			// A seat's own PROJECT, which is vendor-neutral now: the same
 			// key names a Worklet project and a Jira one, and this answer
@@ -1032,7 +1018,7 @@ func (s Sources) memoryOverview(ctx context.Context, _ Params) (any, error) {
 			}
 			d := authz.Decide(ctx, principal, authz.ActionSeatTrailRead,
 				authz.Object{Kind: authz.KindPerson, ID: seat.Handle, Owner: seat.Handle},
-				s.Chart, s.clock())
+				s.Chart, s.FleetTime)
 			switch {
 			case d.Unknown():
 				return nil, fmt.Errorf("%w: this node cannot yet decide whose "+
@@ -1046,10 +1032,6 @@ func (s Sources) memoryOverview(ctx context.Context, _ Params) (any, error) {
 	slices.SortFunc(seats, func(a, b memread.Seat) int { return cmp.Compare(a.Handle, b.Handle) })
 	return s.Memory.Overview(ctx, seats)
 }
-
-// readOverASocket reports whether a surface's arrivals come over a websocket the
-// engine holds open — Mattermost's, one per seat — rather than to a route.
-func readOverASocket(kind string) bool { return kind == "mattermost" }
 
 // countOrNil renders an outcome count, or null when nothing was counted.
 func countOrNil(counts map[string]int, kind string) any {

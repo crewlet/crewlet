@@ -143,6 +143,28 @@ func TestBoxMeterFiguresAreHeldAtTheLargest(t *testing.T) {
 	}
 }
 
+// A BOX'S PEAK IS NEVER NEGATIVE: the store refuses a shard whose entry says
+// a box used less than nothing, as it refuses a negative figure, so no seat is
+// sized from one.
+//
+// Mutation: drop the peaks from the entry's negative check, and this fails.
+func TestABoxMeterEntrysPeakIsNeverNegative(t *testing.T) {
+	t.Parallel()
+	for name, e := range map[string]coord.BoxMeterEntry{
+		"cpu":    {UID: uidIn(3, 0), PeakCPUMillicores: -1},
+		"memory": {UID: uidIn(3, 0), PeakMemoryMiB: -1},
+	} {
+		s := coord.BoxMeterShard{Shard: 3, Boxes: []coord.BoxMeterEntry{e}}
+		if err := s.Validate(); err == nil {
+			t.Errorf("a negative %s peak was kept", name)
+		}
+	}
+	held := coord.BoxMeterEntry{UID: uidIn(3, 0), PeakCPUMillicores: 250, PeakMemoryMiB: 900}
+	if got := held.Peak(); got.CPUMillicores != 250 || got.MemoryMiB != 900 {
+		t.Fatalf("Peak = %+v", got)
+	}
+}
+
 // THE WIDEST SHARD FITS A SMALL VALUE: every box filed with the longest UID,
 // the largest figures and both instants, beside the folded figures and the
 // last pass.
@@ -159,7 +181,8 @@ func TestTheWidestBoxMeterShardFitsASmallValue(t *testing.T) {
 		if coord.BoxMeterShardOf(uid) != s.Shard {
 			continue
 		}
-		s.Boxes = append(s.Boxes, coord.BoxMeterEntry{UID: uid, BoxMeterFigures: largest, Sampled: at, Gone: at})
+		s.Boxes = append(s.Boxes, coord.BoxMeterEntry{UID: uid, BoxMeterFigures: largest,
+			PeakCPUMillicores: math.MaxInt64, PeakMemoryMiB: math.MaxInt64, Sampled: at, Gone: at})
 	}
 	if err := s.Validate(); err != nil {
 		t.Fatal(err)

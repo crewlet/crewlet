@@ -129,12 +129,12 @@ func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 			read := mediaFleet{rosterFleet: fleet}
 			for node, version := range tc.stamps {
 				read.stamps = append(read.stamps, coord.CaptureStampRecord{NodeID: node,
-					CaptureStampVersion: version, StoredAt: recorded})
+					CaptureStampVersion: version, StoredAt: coord.StoredOn[coord.InPositions](recorded)})
 			}
 			for at, nodes := range map[time.Time][]string{recorded.Add(time.Hour): tc.retired,
 				recorded.Add(-time.Hour): tc.retiredBefore} {
 				for _, node := range nodes {
-					read.retired = append(read.retired, coord.NodeRetirement{NodeID: node, StoredAt: at})
+					read.retired = append(read.retired, coord.NodeRetirement{NodeID: node, StoredAt: coord.StoredOn[coord.InPositions](at)})
 				}
 			}
 			e := mediaNode(t, fleet, leases)
@@ -147,6 +147,94 @@ func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 				t.Errorf("the readers unread says %q, want unread %v", got.MediaUnread, tc.unread)
 			case tc.below != "" && !strings.HasPrefix(got.MediaBelow, "node "+tc.below+" "):
 				t.Errorf("the node below reads %q, want it to name %s", got.MediaBelow, tc.below)
+			}
+		})
+	}
+}
+
+// AN END NAMES THE NODE THAT KEPT ITS BOX ONLY ONCE EVERY LOG READER READS
+// ONE: every node the executor log counts at executordomain.KeptOnEndVersion,
+// read in the media gate's pass; a reader below it (one reading a plaintext
+// count, a version before) or one that has not said keeps the node off every
+// end, so no older applier defers one, which lasts only a rolling upgrade.
+//
+// Mutation: answer the readers read whatever, tie it to the plaintext's
+// version, or read a reader at zero as reading it, and a case goes red.
+func TestAnEndNamesItsKeepingNodeOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	keptOn, stamp := executordomain.KeptOnEndVersion, sandbox.MediaStampVersion
+	data, seats := placement.Roles(placement.RoleData, placement.RoleSeats), placement.Roles(placement.RoleSeats)
+	for name, tc := range map[string]struct {
+		rows []coord.NodePositions
+		want bool
+	}{
+		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", keptOn),
+			mediaRow("data-b", keptOn+1)}, want: true},
+		"a log reader at the plaintext's": {rows: []coord.NodePositions{mediaRow("data-a", keptOn),
+			mediaRow("data-b", executordomain.PlainCaptureVersion)}},
+		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", keptOn)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
+			for _, row := range tc.rows {
+				if err := fleet.PutPositions(t.Context(), row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sayStamp(t, leases, "data-a", data, stamp)
+			sayStamp(t, leases, "data-b", data, stamp)
+			sayStamp(t, leases, "seats-c", seats, stamp)
+			e := mediaNode(t, fleet, leases)
+			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+			if got := mediaPolicy(t, e); got.KeptOnRead != tc.want {
+				t.Errorf("an end names its keeping node: %v, want %v (%+v)", got.KeptOnRead, tc.want, got)
+			}
+		})
+	}
+}
+
+// A TAKE COUNTS ITS PLAINTEXT ONLY ONCE EVERY LOG READER READS IT: every node
+// the executor log counts at executordomain.PlainCaptureVersion, read in the
+// media gate's pass, whatever the stamp readers answer; a reader below it, or
+// one that has not said, keeps the count off every capture, so no older
+// applier defers one.
+//
+// Mutation: answer plain whatever, read a reader at zero as reading it, or
+// tie plain to the media answer, and a case goes red.
+func TestATakeCountsItsPlaintextOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	plain, stamp := executordomain.PlainCaptureVersion, sandbox.MediaStampVersion
+	data, seats := placement.Roles(placement.RoleData, placement.RoleSeats), placement.Roles(placement.RoleSeats)
+	for name, tc := range map[string]struct {
+		rows      []coord.NodePositions
+		seatStamp int
+		want      bool
+	}{
+		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", plain),
+			mediaRow("data-b", plain+1)}, seatStamp: stamp, want: true},
+		"a log reader below it": {rows: []coord.NodePositions{mediaRow("data-a", plain),
+			mediaRow("data-b", plain-1)}, seatStamp: stamp},
+		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", plain)},
+			seatStamp: stamp},
+		"every log reader at it, a stamp reader below the media's": {rows: []coord.NodePositions{
+			mediaRow("data-a", plain), mediaRow("data-b", plain)}, seatStamp: 0, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
+			for _, row := range tc.rows {
+				if err := fleet.PutPositions(t.Context(), row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sayStamp(t, leases, "data-a", data, stamp)
+			sayStamp(t, leases, "data-b", data, stamp)
+			sayStamp(t, leases, "seats-c", seats, tc.seatStamp)
+			e := mediaNode(t, fleet, leases)
+			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+			if got := mediaPolicy(t, e); got.PlainRead != tc.want {
+				t.Errorf("the take counts its plaintext: %v, want %v (%+v)", got.PlainRead, tc.want, got)
 			}
 		})
 	}
@@ -479,7 +567,7 @@ func TestATakeKeepsTheKeptBoundOnlyOnceEveryStampReaderSaysIt(t *testing.T) {
 			read := mediaFleet{rosterFleet: fleet}
 			for node, version := range tc.stamps {
 				read.stamps = append(read.stamps, coord.CaptureStampRecord{NodeID: node, CaptureStampVersion: version,
-					StoredAt: time.Now().UTC()})
+					StoredAt: coord.StoredOn[coord.InPositions](time.Now())})
 			}
 			e := mediaNode(t, fleet, leases)
 			e.backends.Fleet = read

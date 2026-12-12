@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -116,7 +117,7 @@ func TestAPersonalVerbWithNoHandleIsAboutTheCaller(t *testing.T) {
 // system does not catch. Revert [gate] to returning values and this panics.
 func TestAGatedToolIsComparable(t *testing.T) {
 	t.Parallel()
-	authorize := Decide(authz.NoChart{})
+	authorize := Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	for _, tool := range toolsWithArguments() {
 		first, second := gate(tool, authorize, nil), gate(tool, authorize, nil)
 		if first == second {

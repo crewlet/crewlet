@@ -52,6 +52,13 @@ const (
 	// 2026-11-25), so a tab's title lags a script's by at most a second, for
 	// one browser-process call a second that touches no page.
 	TitleMS = 1000
+	// FramesKept is how many of the frames it sent the screen keeps, to read
+	// a person's point on the one it was mapped on: 64 outlast a point's
+	// two-second budget (browser.InputBudget) and a second of a retry's round
+	// trips even at the most a hub takes of a job's frames, twenty a second
+	// with a burst of four (internal/browser/screen); an older frame shows
+	// nothing the person still sees.
+	FramesKept = 64
 )
 
 // The relay's own knobs, which config.json carries as the relay block beside

@@ -500,10 +500,6 @@ integrations:
     enabled: true
     token: "${GITHUB_ORG_TOKEN}"
     webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
-  mattermost:
-    enabled: true
-    url: "${MATTERMOST_URL}"
-    team: acme
   confluence:
     url: "${CONFLUENCE_URL}"
     email: "${CONFLUENCE_EMAIL}"
@@ -512,10 +508,6 @@ roles:
   - name: Chief Executive
     handle: ceo
     llm: default
-    integrations:
-      mattermost:
-        enabled: false
-        bot_token: "${MATTERMOST_BOT_CEO}"
 units:
   - name: Engineering
     lead: ceo
@@ -541,10 +533,6 @@ units:
                 JIRA_API_TOKEN: "${JIRA_TOKEN_SWE}"
               atlassian:
                 CONFLUENCE_PERSONAL_TOKEN: "${CONFLUENCE_PAT_SWE}"
-            integrations:
-              mattermost:
-                enabled: false
-                bot_token: "${MATTERMOST_BOT_SWE}"
   - name: Research
     lead: ceo
     mcp_env:
@@ -570,7 +558,6 @@ func scopeNode(t *testing.T) *revealNode {
 		"CREWLET_LLM_CLI_METERED_CREDENTIALS", "GITLAB_URL", "GITLAB_READ_TOKEN",
 		"GITLAB_SIGNING_SECRET", "GITHUB_ORG_TOKEN", "GITHUB_WEBHOOK_SECRET",
 		"GITHUB_TOKEN_ENG", "GITHUB_HOST", "GITHUB_TOKEN_RESEARCH", "GHE_TOKEN",
-		"MATTERMOST_URL", "MATTERMOST_BOT_CEO", "MATTERMOST_BOT_SWE",
 		"JIRA_TOKEN_SWE", "CONFLUENCE_PAT_SWE", "CONFLUENCE_URL",
 		"CONFLUENCE_EMAIL", "CONFLUENCE_TOKEN", "READ_BY_NOTHING",
 	} {
@@ -639,11 +626,6 @@ func TestARunningEngineRevealsOnlyWhatTheCommandReads(t *testing.T) {
 		{
 			"crewlet jira provision", jiraProvisionReads(&config.Jira{}, organization),
 			[]string{"JIRA_TOKEN_SWE"},
-		},
-		{
-			// A bot token at the root and two units down.
-			"crewlet mattermost doctor", mattermostDoctorReads(integrations.Mattermost, organization),
-			[]string{"MATTERMOST_BOT_CEO", "MATTERMOST_BOT_SWE", "MATTERMOST_URL"},
 		},
 		{
 			"crewlet confluence import", confluenceReads(integrations.Confluence),
@@ -1154,7 +1136,6 @@ func TestEveryCommandThatReadsTheCompanyTakesAPI(t *testing.T) {
 	for _, command := range [][]string{
 		{"confluence", "import"}, {"confluence", "resync"}, {"confluence", "provision"},
 		{"github", "provision"}, {"jira", "provision"}, {"gitlab", "provision"},
-		{"mattermost", "doctor"},
 		{"llm", "list"},
 	} {
 		var out, errs bytes.Buffer

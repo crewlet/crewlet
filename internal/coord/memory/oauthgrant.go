@@ -28,7 +28,7 @@ func newGrantRecords() *entryRecords[coord.OAuthGrant, coord.OAuthGrantUpdate] {
 func newOAuthSignInRecords() *entryRecords[coord.OAuthSignIn, coord.OAuthSignIn] {
 	return &entryRecords[coord.OAuthSignIn, coord.OAuthSignIn]{
 		stamp: func(v coord.OAuthSignIn, version uint64) coord.OAuthSignIn {
-			v.StartedAt, v.ExpiresAt, v.Version = v.StartedAt.UTC(), v.ExpiresAt.UTC(), version
+			v.Version = version
 			return v
 		},
 		update: func(v *coord.OAuthSignIn, _ string, _ bool) coord.OAuthSignIn {

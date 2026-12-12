@@ -25,6 +25,8 @@ var signingAlgorithms = []string{
 type document struct {
 	authorization, token, keys string
 	algorithms                 []string
+	// requests is whether the issuer reads an ES256 request object by value.
+	requests bool
 }
 
 // discovered answers the issuer's document, reading it when none is kept or
@@ -80,6 +82,8 @@ func (rp *RelyingParty) discover(ctx context.Context) (*document, error) {
 		ResponseTypes []string  `json:"response_types_supported"`
 		Methods       *[]string `json:"code_challenge_methods_supported"`
 		Algorithms    []string  `json:"id_token_signing_alg_values_supported"`
+		Requests      bool      `json:"request_parameter_supported"`
+		RequestAlgs   *[]string `json:"request_object_signing_alg_values_supported"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, fmt.Errorf("%w: it is not a JSON object: %w", ErrUnusable, err)
@@ -102,7 +106,10 @@ func (rp *RelyingParty) discover(ctx context.Context) (*document, error) {
 	if raw.Methods != nil && !slices.Contains(*raw.Methods, MethodS256) {
 		return nil, fmt.Errorf("%w: it lists PKCE methods and S256 is not among them", ErrUnusable)
 	}
-	doc := &document{authorization: raw.Authorization, token: raw.Token, keys: raw.Keys}
+	// REQUEST OBJECTS ONLY WHERE ADVERTISED (Discovery 1.0 section 3: the
+	// parameter defaults to false), and signed with ES256 where it lists algorithms.
+	doc := &document{authorization: raw.Authorization, token: raw.Token, keys: raw.Keys,
+		requests: raw.Requests && (raw.RequestAlgs == nil || slices.Contains(*raw.RequestAlgs, "ES256"))}
 	for _, alg := range signingAlgorithms {
 		if slices.Contains(raw.Algorithms, alg) {
 			doc.algorithms = append(doc.algorithms, alg)

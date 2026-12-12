@@ -15,14 +15,16 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // TestMain silences the engine logger: every Open logs a line per applied
 // schema file, hundreds of lines ahead of the one that says what failed. It
 // also runs a box's teardown loop when re-executed as one
-// ([runWriteBackWriter]).
+// ([runWriteBackWriter]), and a stand-in pod's reaper (kubetest).
 func TestMain(m *testing.M) {
+	kubetest.RunReaper()
 	logging.Configure(slog.LevelError, logging.FormatText, io.Discard)
 	if dir := os.Getenv(writeBackWriterEnv); dir != "" {
 		runWriteBackWriter(dir)

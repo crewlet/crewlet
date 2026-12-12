@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -350,7 +351,7 @@ func boundedSurface(t *testing.T, bounds ...time.Duration) *tools.Surface {
 // out, and a box gives up a call the bridge could still answer.
 func TestABoxWaitsAsLongAsTheBridgeCanTakeToAnswer(t *testing.T) {
 	t.Parallel()
-	alone := bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key")})
+	alone := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key")})
 	floor, margin := crewletmcp.DefaultRequestTimeout, mcpbridge.CallMargin
 	for _, tc := range []struct {
 		name    string

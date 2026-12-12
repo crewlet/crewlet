@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitref"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -42,6 +44,11 @@ const (
 // base64url is runtoken's own signature alphabet, holding neither `.` nor `~`.
 var checkSubjectEncoding = base64.RawURLEncoding
 
+// CheckTokenAllowance is how long past its expiry a check's token is taken:
+// twice [objstore.AssumedClockSkew], the two nodes' clocks each that far from
+// the fleet's the opposite ways, as a box read's (ADR-0203).
+const CheckTokenAllowance = 2 * objstore.AssumedClockSkew
+
 // CheckTokens mints and verifies a check's box's credential. Safe for
 // concurrent use.
 type CheckTokens struct{ signer *runtoken.Signer }
@@ -49,9 +56,14 @@ type CheckTokens struct{ signer *runtoken.Signer }
 // NewCheckTokens builds them over the fleet's keyring under BoxKeyDomain, so
 // the node whose runner mints a token and the node its box dials derive one
 // key, as for a run's token; it refuses a keyring that cannot sign for the
-// fleet (runtoken.ErrNoKeyring). now nil is the wall clock.
-func NewCheckTokens(m runtoken.Material, now func() time.Time) (*CheckTokens, error) {
-	signer, err := runtoken.New(runtoken.Options{Domain: BoxKeyDomain, Material: m, Now: now})
+// fleet (runtoken.ErrNoKeyring). clock is the engine's FleetTime().
+//
+// ITS EXPIRY IS A BACKSTOP, taken [CheckTokenAllowance] past on the verifying
+// node's fleet time: every use is admitted by the attempt's row as well, and a
+// row ends for good, on fleet time where it ends by age (ADR-0203).
+func NewCheckTokens(m runtoken.Material, clock fleettime.Clock) (*CheckTokens, error) {
+	signer, err := runtoken.New(runtoken.Options{Domain: BoxKeyDomain, Material: m, Clock: clock,
+		Allowance: CheckTokenAllowance})
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,4 @@
+Error: Internal error: {
+  "message": "API error (status 402 Payment Required): Payment required: Your team 0000 is out of credits. Purchase more credits at https://console.x.ai.",
+  "http_status": 402
+}

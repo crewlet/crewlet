@@ -28,13 +28,6 @@
 // and a vendor renaming --output-format must be an operator's config edit
 // rather than a Crewlet release.
 //
-// # Platforms
-//
-// A built-in may carry a `platforms` section ([Platforms]: darwin, linux),
-// merged in BEFORE the operator's `overrides`, so an operator's field outranks
-// it. Every built-in is validated as each platform reads it, not only the one
-// CI runs on.
-//
 // # Admission and apply
 //
 // A credential no variable of the harness carries, or one handed over in a

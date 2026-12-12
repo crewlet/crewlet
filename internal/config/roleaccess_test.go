@@ -13,11 +13,6 @@ func TestASeatAccessBlockIsHeldToItsVendorsTerms(t *testing.T) {
 		name, doc, path string
 		kind            error
 	}{
-		{"a seat on at Mattermost with no server to post through", `
-name: Acme
-roles:
-  - {name: SRE, handle: sre, integrations: {mattermost: {enabled: true, roles: [system_user]}}}
-`, "roles[0].integrations.mattermost.enabled", ErrConflict},
 		{"a seat on at Jira with no site", `
 name: Acme
 roles:
@@ -33,11 +28,6 @@ name: Acme
 roles:
   - {name: SRE, handle: sre, integrations: {gitlab: {enabled: false, access_level: 30, member_role_id: 4}}}
 `, "roles[0].integrations.gitlab.member_role_id", ErrConflict},
-		{"Mattermost roles it does not offer a bot", `
-name: Acme
-roles:
-  - {name: SRE, handle: sre, integrations: {mattermost: {enabled: false, roles: [system_admin]}}}
-`, "roles[0].integrations.mattermost.roles", ErrUnknownValue},
 		{"a GitHub permission an agent's app does not hold", `
 name: Acme
 roles:
@@ -316,16 +306,16 @@ func TestADisconnectTurnsOffOnlyTheAgentsOnThroughIt(t *testing.T) {
 	const doc = `
 name: Acme
 integrations:
-  mattermost: {enabled: true, url: "https://chat.example.com", team: acme}
+  jira: {url: "https://acme.example.com", token: t, webhook_secret: s}
 roles:
-  - {name: SRE, handle: sre, integrations: {mattermost: {enabled: true, roles: [system_user], channels: [engineering]}, slack: {enabled: true}}}
-  - {name: Builder, handle: builder, integrations: {mattermost: {enabled: true, roles: [system_user]}}}
-  - {name: Writer, handle: writer, integrations: {mattermost: {enabled: false, roles: [system_user]}}}
+  - {name: SRE, handle: sre, project: ENG, integrations: {jira: {enabled: true, project_role: "10101", projects: [ENG]}, slack: {enabled: true}}}
+  - {name: Builder, handle: builder, integrations: {jira: {enabled: true}}}
+  - {name: Writer, handle: writer, integrations: {jira: {enabled: false}}}
   - {name: Reviewer, handle: reviewer}
 `
 	prior := parsedDoc(t, doc)
 	next := parsedDoc(t, doc)
-	next.Integrations.Mattermost = nil
+	next.Integrations.Jira = nil
 	if err := next.validateSeatBlocks(); err == nil {
 		t.Fatal("the block removed with agents still on was accepted, so the case asserts nothing")
 	}
@@ -341,14 +331,14 @@ roles:
 	for role := range next.EachRole() {
 		roles[role.Handle] = role
 	}
-	if mm := roles["sre"].Integrations.Mattermost; mm == nil || SeatAccessOn(mm.Enabled) ||
-		!slices.Contains(mm.Channels, "engineering") {
-		t.Errorf("sre's Mattermost block is %+v, want it off with its channels kept", mm)
+	if jira := roles["sre"].Integrations.Jira; jira == nil || SeatAccessOn(jira.Enabled) ||
+		!slices.Contains(jira.Projects, "ENG") {
+		t.Errorf("sre's Jira block is %+v, want it off with its projects kept", jira)
 	}
 	if !SeatAccessOn(roles["sre"].Integrations.Slack.Enabled) {
 		t.Error("sre was turned off at Slack, whose connection the disconnect did not touch")
 	}
-	if roles["reviewer"].Integrations.Mattermost != nil {
+	if roles["reviewer"].Integrations.Jira != nil {
 		t.Error("the reviewer, who had no block, was given one")
 	}
 	if again := next.TurnOffDisconnected(next); len(again) != 0 {

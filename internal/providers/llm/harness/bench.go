@@ -35,8 +35,8 @@ import (
 // harness reported failed, in its own failure event, or where it OPENS what a
 // clean run said, and nowhere else. A seat writing about the GitHub rate limit,
 // or a tool call carrying "Usage limit reached", is an answer. That rule makes
-// the generic, unmeasured sentinels (Copilot's "rate limit", Cursor's "quota")
-// safe to bench on.
+// the generic, unmeasured sentinels (Copilot's "rate limit") safe to bench
+// on.
 
 // The bench ends at the reset instant the vendor named ([harnessprofile.ResetReading]),
 // however far: the plan's status read ([Provider.ReadPlan]) brings it back sooner

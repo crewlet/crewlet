@@ -82,7 +82,7 @@ func TestAPushARuleRefusesWholeIsRecordedWithWhatItOffered(t *testing.T) {
 	stored, rows := len(objects(t, c)), len(pushRows(t, c))
 
 	direct := p.Commit(work, map[string]string{"a.txt": "a\n"}, "a")
-	res := p.Push(c.Ctx, work, c.URL(0), "HEAD:refs/heads/locked")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "HEAD:refs/heads/locked")
 	want := map[string]gitlet.Refusal{"refs/heads/locked": gitlet.RefusalProtectedDirect}
 	refusedAs(t, res, want)
 	attemptRow(t, c, rows, want, 1)
@@ -91,13 +91,13 @@ func TestAPushARuleRefusesWholeIsRecordedWithWhatItOffered(t *testing.T) {
 	p.Git().Run(t, work, "reset", "--quiet", "--hard", "HEAD~3")
 	p.Commit(work, map[string]string{"x.txt": "x\n"}, "x")
 	p.Commit(work, map[string]string{"y.txt": "y\n"}, "y")
-	res = p.PushArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main")
+	res = p.PushOnceArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main")
 	want = map[string]gitlet.Refusal{"refs/heads/main": gitlet.RefusalProtectedForce}
 	refusedAs(t, res, want)
 	attemptRow(t, c, rows, want, 2)
 	rows++
 
-	res = p.Push(c.Ctx, work, c.URL(0), ":refs/heads/main")
+	res = p.PushOnce(c.Ctx, work, c.URL(0), ":refs/heads/main")
 	want = map[string]gitlet.Refusal{"refs/heads/main": gitlet.RefusalProtectedDelete}
 	refusedAs(t, res, want)
 	attemptRow(t, c, rows, want, 0)
@@ -105,7 +105,7 @@ func TestAPushARuleRefusesWholeIsRecordedWithWhatItOffered(t *testing.T) {
 
 	p.Git().Run(t, work, "checkout", "--quiet", "-B", "side", base)
 	side := p.Commit(work, map[string]string{"s.txt": "s\n"}, "s")
-	res = p.PushArgs(c.Ctx, work, []string{"--atomic"}, c.URL(0), direct+":refs/heads/locked",
+	res = p.PushOnceArgs(c.Ctx, work, []string{"--atomic"}, c.URL(0), direct+":refs/heads/locked",
 		side+":refs/heads/topic")
 	want = map[string]gitlet.Refusal{"refs/heads/locked": gitlet.RefusalProtectedDirect,
 		"refs/heads/topic": gitlet.RefusalAtomic}
@@ -129,7 +129,7 @@ func TestAPushARuleRefusesWholeIsRecordedWithWhatItOffered(t *testing.T) {
 	}
 
 	p.Commit(work, map[string]string{"big.bin": strings.Repeat("b", 2<<10)}, "big")
-	res = p.Push(c.Ctx, work, c.URL(0), "HEAD:refs/heads/topic")
+	res = p.PushOnce(c.Ctx, work, c.URL(0), "HEAD:refs/heads/topic")
 	refusedAs(t, res, map[string]gitlet.Refusal{"refs/heads/topic": gitlet.RefusalBlobTooLarge})
 	if n := len(pushRows(t, c)); n != rows {
 		t.Errorf("a push refused for its blob was recorded: %d rows, want %d", n, rows)
@@ -150,7 +150,7 @@ func TestAnAttemptIsAnsweredItsRefusalWhateverItsRecordComesTo(t *testing.T) {
 	c.Fleet.Faults().Arm(gitletfault.CommitterBeforeAdmit, gitletfault.Action{Err: unread})
 	p.Commit(work, map[string]string{"a.txt": "a\n"}, "a")
 	before := len(c.Fleet.Audited())
-	res := p.Push(c.Ctx, work, c.URL(0), "HEAD:refs/heads/locked")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "HEAD:refs/heads/locked")
 	refusedAs(t, res, map[string]gitlet.Refusal{"refs/heads/locked": gitlet.RefusalProtectedDirect})
 	audited := c.Fleet.Audited()[before:]
 	if len(audited) != 1 || audited[0].Outcome != types.AuditRefused ||
@@ -177,7 +177,7 @@ func TestAnAttemptsCountTheListingCannotMakeIsRecordedUncounted(t *testing.T) {
 	rows := len(pushRows(t, c))
 	c.Fleet.Faults().Arm(gitletfault.HostBeforeOffered, gitletfault.Action{Err: errors.New("the listing ran out")})
 	p.Commit(work, map[string]string{"a.txt": "a\n"}, "a")
-	res := p.Push(c.Ctx, work, c.URL(0), "HEAD:refs/heads/locked")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "HEAD:refs/heads/locked")
 	want := map[string]gitlet.Refusal{"refs/heads/locked": gitlet.RefusalProtectedDirect}
 	refusedAs(t, res, want)
 	attemptRow(t, c, rows, want, 0)

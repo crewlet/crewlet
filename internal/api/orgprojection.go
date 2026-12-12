@@ -91,8 +91,8 @@ type OrgProjection struct {
 // AN OVERVIEW FIELD, the one narrow exception to the guarded `tracker:`,
 // `knowledge:`, `chat:` and `code:` blocks: which surfaces exist depends on it.
 // NOTHING ELSE of any block reaches this audience (see the classification
-// test). CHAT NAMES A POSTURE, NOT A PRODUCT: `vendor` may be Mattermost, Slack
-// or both, told to a Chat holder on the `viewer` answer (`chat_vendors`).
+// test). CHAT NAMES A POSTURE, NOT A PRODUCT: `vendor` is a vendor's chat, which
+// a Chat holder is told on the `viewer` answer (`chat_vendors`).
 type OrgServices struct {
 	// Tracker is `worklet`, `jira` or `none`.
 	Tracker string `json:"tracker"`

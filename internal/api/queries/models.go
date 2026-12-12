@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/modelcatalog"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -291,16 +292,16 @@ type ModelUse struct {
 
 // ModelDevice is a device sign-in, as the routes and the query answer it.
 type ModelDevice struct {
-	ID        uuid.UUID     `json:"id"`
-	Entry     string        `json:"entry"`
-	Node      string        `json:"node"`
-	URL       string        `json:"url,omitempty"`
-	Code      string        `json:"code,omitempty"`
-	Status    string        `json:"status"`
-	Detail    string        `json:"detail,omitempty"`
-	StartedAt time.Time     `json:"started_at"`
-	ExpiresAt time.Time     `json:"expires_at"`
-	Reload    *DeviceReload `json:"reload,omitempty"`
+	ID        uuid.UUID          `json:"id"`
+	Entry     string             `json:"entry"`
+	Node      string             `json:"node"`
+	URL       string             `json:"url,omitempty"`
+	Code      string             `json:"code,omitempty"`
+	Status    string             `json:"status"`
+	Detail    string             `json:"detail,omitempty"`
+	StartedAt fleettime.Started  `json:"started_at"`
+	ExpiresAt fleettime.Deadline `json:"expires_at"`
+	Reload    *DeviceReload      `json:"reload,omitempty"`
 }
 
 // DeviceReload is the re-activation an approved sign-in made.
@@ -343,32 +344,33 @@ func (s ModelCheckState) Valid() bool { return slices.Contains(ModelCheckStates,
 // ModelCheck is a model check, as `POST /llm/providers/{key}/check` and the
 // `llm_check` question answer it.
 type ModelCheck struct {
-	ID        uuid.UUID       `json:"id"`
-	Entry     string          `json:"entry"`
-	Node      string          `json:"node"`
-	State     ModelCheckState `json:"state"`
-	Draft     bool            `json:"draft"`
-	Smoke     bool            `json:"smoke"`
-	StartedAt time.Time       `json:"started_at"`
-	Deadline  time.Time       `json:"deadline"`
+	ID        uuid.UUID          `json:"id"`
+	Entry     string             `json:"entry"`
+	Node      string             `json:"node"`
+	State     ModelCheckState    `json:"state"`
+	Draft     bool               `json:"draft"`
+	Smoke     bool               `json:"smoke"`
+	StartedAt fleettime.Started  `json:"started_at"`
+	Deadline  fleettime.Deadline `json:"deadline"`
 	// EndedAt is when it ended, null while it runs or once it is lost.
-	EndedAt *time.Time `json:"ended_at"`
-	By      string     `json:"by"`
+	EndedAt *fleettime.Started `json:"ended_at"`
+	By      string             `json:"by"`
 	// Check is what an ended check found, as the check's lines; Failure is
 	// why one ended, or was lost, without finding anything.
 	Check   json.RawMessage `json:"check,omitempty"`
 	Failure string          `json:"failure,omitempty"`
 }
 
-// ModelCheckOf is a check's record as the answers render it at now.
-func ModelCheckOf(c coord.ModelCheck, now time.Time) ModelCheck {
+// ModelCheckOf is a check's record as the answers render it, judged lost on
+// the fleet's time.
+func ModelCheckOf(c coord.ModelCheck, fleet fleettime.Clock) ModelCheck {
 	out := ModelCheck{ID: c.ID, Entry: c.Entry, Node: c.Node, State: ModelCheckRunning, Draft: c.Draft,
 		Smoke: c.Smoke, StartedAt: c.StartedAt, Deadline: c.Deadline, By: c.By}
 	switch {
 	case !c.Running():
 		ended := c.EndedAt
 		out.State, out.EndedAt, out.Check, out.Failure = ModelCheckEnded, &ended, c.Answer, c.Failure
-	case c.Lost(now):
+	case c.Lost(fleet):
 		out.State = ModelCheckLost
 		out.Failure = fmt.Sprintf("the check did not end on node %s by its deadline: the node may have "+
 			"stopped; check again", c.Node)
@@ -418,13 +420,19 @@ type nodeModels struct {
 	models   map[string]coord.ModelStatus
 }
 
-// modelReports is every live node's model rows, ordered by node id. The lease
-// table and the status records are the answer, so an unreadable one is an
-// error rather than a fleet with no nodes.
-func (s Sources) modelReports(ctx context.Context) ([]nodeModels, error) {
+// modelReports is every live node's model rows, ordered by node id, and the
+// node status bucket's clock read after them, which their windows are judged
+// on ([coord.ModelStatus.SitOutLeft]). The lease table, the status records
+// and the clock are the answer, so an unreadable one is an error rather than
+// a fleet with no nodes or a window judged on another clock.
+func (s Sources) modelReports(ctx context.Context) ([]nodeModels, coord.StoreNow[coord.InNodeStatus], error) {
+	var statusNow coord.StoreNow[coord.InNodeStatus]
 	leases, records, err := s.liveStatuses(ctx, coord.NodeStatusRead{Models: true})
 	if err != nil {
-		return nil, err
+		return nil, statusNow, err
+	}
+	if statusNow, err = coord.ReadStoreNow[coord.InNodeStatus](ctx, s.NodeStatuses); err != nil {
+		return nil, statusNow, err
 	}
 	out := make([]nodeModels, 0, len(leases))
 	for _, lease := range leases {
@@ -439,7 +447,7 @@ func (s Sources) modelReports(ctx context.Context) ([]nodeModels, error) {
 		out = append(out, r)
 	}
 	slices.SortFunc(out, func(a, b nodeModels) int { return cmp.Compare(a.node, b.node) })
-	return out, nil
+	return out, statusNow, nil
 }
 
 // llmEntries answers what each configured model is doing, across the fleet.
@@ -455,7 +463,7 @@ func (s Sources) modelReports(ctx context.Context) ([]nodeModels, error) {
 // reads each model's condition with nothing that names a credential, an
 // account, a vendor's sentence or a cost.
 func (s Sources) llmEntries(ctx context.Context, _ Params) (any, error) {
-	reports, err := s.modelReports(ctx)
+	reports, statusNow, err := s.modelReports(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -473,13 +481,13 @@ func (s Sources) llmEntries(ctx context.Context, _ Params) (any, error) {
 			local[m.Key] = m
 		}
 		usage := s.modelUsage(ctx)
-		devices, err := s.runningDevices(ctx, now)
+		devices, err := s.runningDevices(ctx)
 		if err != nil {
 			return nil, err
 		}
 		for _, key := range company.Providers.ProviderOrder() {
 			entry := company.Providers.LLM[key]
-			e := s.modelEntry(company, organization, key, &entry, local[key], reports,
+			e := s.modelEntry(company, organization, key, &entry, local[key], reports, statusNow,
 				usage[key], now)
 			if d, ok := devices[key]; ok {
 				view := DeviceOf(d)
@@ -544,8 +552,8 @@ func (s Sources) modelUsage(ctx context.Context) map[string]ModelUsage {
 }
 
 // runningDevices is each entry's device sign-in, the latest one whose record
-// has not lapsed.
-func (s Sources) runningDevices(ctx context.Context, now time.Time) (map[string]coord.DeviceSignIn, error) {
+// has not lapsed on the fleet's time.
+func (s Sources) runningDevices(ctx context.Context) (map[string]coord.DeviceSignIn, error) {
 	out := map[string]coord.DeviceSignIn{}
 	if s.DeviceSignIns == nil {
 		return out, nil
@@ -555,7 +563,7 @@ func (s Sources) runningDevices(ctx context.Context, now time.Time) (map[string]
 		return nil, err
 	}
 	for _, d := range all {
-		if d.Lapsed(now) {
+		if d.Lapsed(s.FleetTime) {
 			continue
 		}
 		if held, ok := out[d.Entry]; !ok || d.StartedAt.After(held.StartedAt) {
@@ -565,10 +573,17 @@ func (s Sources) runningDevices(ctx context.Context, now time.Time) (map[string]
 	return out, nil
 }
 
-// modelEntry is one entry's admin reading.
+// modelEntry is one entry's admin reading, its window judged at statusNow
+// and restated at now, read right after it.
+//
+// THE WINDOW WITH THE MOST LEFT ON THE BUCKET'S CLOCK, shown as ending at now
+// plus what is left: the writer's Until is its own clock's, so by it a node an
+// hour ahead would show its window an hour late, and the latest by Until is
+// the latest by whose clock runs ahead. now follows the clock's read, so the
+// shown end is late by at most that read, never early.
 func (s Sources) modelEntry(company *config.Company, organization *org.Organization, key string,
 	entry *config.LLMProvider, local LocalModel, reports []nodeModels,
-	usage ModelUsage, now time.Time) ModelEntry {
+	statusNow coord.StoreNow[coord.InNodeStatus], usage ModelUsage, now time.Time) ModelEntry {
 
 	e := ModelEntry{Key: key, Harness: string(cmp.Or(entry.Harness, config.Harness("claude-code"))),
 		Model: entry.Model, UsedBy: usedBy(company, key),
@@ -617,6 +632,7 @@ func (s Sources) modelEntry(company *config.Company, organization *org.Organizat
 				strconv.Itoa(int(local.TokenLifetime/(24*time.Hour))) + "d")
 		}
 	}
+	var most time.Duration
 	for _, r := range reports {
 		m, ok := r.models[key]
 		if !ok {
@@ -635,13 +651,14 @@ func (s Sources) modelEntry(company *config.Company, organization *org.Organizat
 			}
 			e.SignIn.HostLogins = append(e.SignIn.HostLogins, h)
 		}
-		if out := m.SittingOut; out != nil && out.Until.After(now) {
-			if e.SittingOut == nil || out.Until.After(e.SittingOut.Until) {
+		if out, left := m.SittingOut, m.SitOutLeft(statusNow); left > 0 {
+			if e.SittingOut == nil || left > most {
 				nodes := []string{}
 				if e.SittingOut != nil {
 					nodes = e.SittingOut.Nodes
 				}
-				e.SittingOut = &ModelSittingOut{Until: out.Until, Window: out.Window,
+				most = left
+				e.SittingOut = &ModelSittingOut{Until: now.Add(left), Window: out.Window,
 					Said: out.Said, Since: out.Since, Nodes: nodes}
 				if !out.ResetsAt.IsZero() {
 					resets := out.ResetsAt
@@ -865,7 +882,6 @@ type RunnerNode struct {
 	Reported  bool            `json:"reported"`
 	Direct    *RunnerNodeCell `json:"direct"`
 	Container *RunnerNodeCell `json:"container"`
-	Remote    *RunnerNodeCell `json:"remote"`
 	// Kubernetes is the kubernetes cell's probe.
 	Kubernetes *RunnerNodeCell `json:"kubernetes"`
 }
@@ -900,7 +916,7 @@ func (s Sources) llmRunners(ctx context.Context, _ Params) (any, error) {
 			node.Reported = true
 			for p, cell := range map[config.Placement]coord.RunnerCell{
 				config.PlacementDirect: record.Runners.Direct, config.PlacementContainer: record.Runners.Container,
-				config.PlacementRemote: record.Runners.Remote, config.PlacementKubernetes: record.Runners.Kubernetes,
+				config.PlacementKubernetes: record.Runners.Kubernetes,
 			} {
 				view := &RunnerNodeCell{State: string(cell.State), Detail: cell.Detail, Fix: optional(cell.Fix)}
 				if !cell.CheckedAt.IsZero() {
@@ -912,8 +928,6 @@ func (s Sources) llmRunners(ctx context.Context, _ Params) (any, error) {
 					node.Direct = view
 				case config.PlacementContainer:
 					node.Container = view
-				case config.PlacementRemote:
-					node.Remote = view
 				case config.PlacementKubernetes:
 					node.Kubernetes = view
 				}
@@ -1053,9 +1067,8 @@ func (s Sources) llmDeviceSignIn(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := s.clock()
 	for _, d := range all {
-		if d.ID == id && !d.Lapsed(now) {
+		if d.ID == id && !d.Lapsed(s.FleetTime) {
 			return DeviceOf(d), nil
 		}
 	}
@@ -1076,5 +1089,5 @@ func (s Sources) llmCheck(ctx context.Context, p Params) (any, error) {
 	if !found {
 		return nil, fmt.Errorf("%w: no check of %q is running or recently ended", ErrNotFound, key)
 	}
-	return ModelCheckOf(check, s.clock()), nil
+	return ModelCheckOf(check, s.FleetTime), nil
 }

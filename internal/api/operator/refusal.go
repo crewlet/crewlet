@@ -107,6 +107,7 @@ var classAnswers = map[crewletmcp.Refusal]classAnswer{
 	crewletmcp.RefusalNotesSpent:         {http.StatusConflict, httpjson.CodeNotesSpent},
 	crewletmcp.RefusalNotRunning:         {http.StatusConflict, httpjson.CodeNotRunning},
 	crewletmcp.RefusalBudgetExhausted:    {http.StatusConflict, httpjson.CodeBudgetExhausted},
+	crewletmcp.RefusalCompanyHeld:        {http.StatusConflict, httpjson.CodeCompanyHeld},
 	crewletmcp.RefusalStoreFull:          {http.StatusInsufficientStorage, httpjson.CodeStoreFull},
 	crewletmcp.RefusalUnavailable:        {0, httpjson.CodeUnavailable},
 	crewletmcp.RefusalInternalError:      {http.StatusInternalServerError, httpjson.CodeInternalError},

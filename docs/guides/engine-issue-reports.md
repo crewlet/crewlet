@@ -121,7 +121,7 @@ The catalogue is one table in `internal/issuereport`, published as [`schema/issu
 
 ## How often
 
-A fingerprint is sent at most once in seven days per company, however many nodes detect it: the record is shared in the coordination store and one node wins the right to send. The relay finds the open issue by fingerprint and files nothing new, which the Reports list shows as `duplicate`. A report the relay never accepted shows as `failed` and may go again a day later.
+A fingerprint is sent at most once in seven days per company, however many nodes detect it: the record is shared in the coordination store and one node wins the right to send. The relay finds the open issue by fingerprint and files nothing new, which the Reports list shows as `duplicate`. A report the relay never accepted shows as `failed` and may go again a day later. A send whose node stopped before it settled is taken over three hours after the coordination store took its claim, by the clock of the node taking it over: an hour, and two for [the clocks](deployment.md#every-machines-clock).
 
 Reporting never slows a turn or fails the engine: the queue is bounded and a report past it is dropped until the defect next occurs. Sending retries a few times with jittered backoff, then stops; a failure is logged without report content.
 

@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // opening is the holder's bridge as its view server finds a job's hub: it
@@ -77,6 +78,7 @@ func fleetOf(t *testing.T, records *runs) (*surface, *screen.Hub) {
 	}
 	t.Cleanup(func() { hub.Close(false) })
 	stop, err := screen.ServeViews(t.Context(), screen.ViewServerOptions{Node: "node-b", Owner: owner,
+		Held:   signedasktest.Uncounted,
 		Broker: started(t, broker), Wires: wires, Openings: opening{hub}, Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {
 		t.Fatal(err)

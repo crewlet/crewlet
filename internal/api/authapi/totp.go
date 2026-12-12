@@ -313,7 +313,8 @@ func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request,
 		Login: principal.Login, Seat: principal.Seat,
 	}, signIn{
 		method: method, factor: types.FactorTOTP, issuer: replaced.Bearer.Issuer,
-		stepUp: true, replaces: replaced.Bearer.Lineage.String(),
+		issuerSession: replaced.Session.IssuerSession,
+		stepUp:        true, replaces: replaced.Bearer.Lineage.String(),
 		signedIn: replaced.Bearer.SignedInAt,
 		absolute: replaced.Bearer.AbsoluteExpiresAt,
 		provedAt: &proved,
@@ -463,7 +464,7 @@ func (s *Service) mayChangeProof(w http.ResponseWriter, r *http.Request) (iam.Pr
 	}
 	d := authz.Decide(r.Context(), principal, authz.ActionCredentialProof,
 		authz.Object{Kind: authz.KindPerson, Owner: principal.ID.String()},
-		authz.NoChart{}, s.now())
+		authz.NoChart{}, s.signer.Clock())
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, authz.Policy{}, d)
 		return iam.Principal{}, false

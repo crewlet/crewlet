@@ -356,7 +356,7 @@ func (w refusingWriter) Disconnect(context.Context, integration.Kind, string, ia
 func TestADisconnectTheSettingsRefuseSaysTheSettingsHoldIt(t *testing.T) {
 	e, company := sealingEngine(t, "https://jira.example.com")
 	e.epoch.current.Store(company)
-	refused := errors.New("units[0].roles[0].integrations.mattermost.enabled: conflicting settings")
+	refused := errors.New("units[0].roles[0].integrations.slack.bot_token: conflicting settings")
 	e.UseConfigWriter(refusingWriter{err: refused})
 
 	pass := &removingPass{}

@@ -14,11 +14,10 @@
  * - A removed seat's GitLab access level is removed with it: the entry is
  *   keyed by handle, and left behind it would grant its level to the next
  *   seat the engine gives that handle.
- * - What exists for the seat at the vendors (a GitHub App, a Slack app, a
- *   Mattermost bot, the GitLab, Datadog or Atlassian account it is enrolled
- *   for) and the secret store entries it references stay until someone
- *   decommissions them, and the dialog lists them by name
- *   (`vendorIdentities`).
+ * - What exists for the seat at the vendors (a GitHub App, a Slack app, the
+ *   GitLab, Datadog or Atlassian account it is enrolled for) and the secret
+ *   store entries it references stay until someone decommissions them, and
+ *   the dialog lists them by name (`vendorIdentities`).
  * - The seat's mailbox is retired 24 hours after the engine applies the
  *   removal, its executor is ended then, and its memory is kept and
  *   reattaches to a seat added later under the same handle

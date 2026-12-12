@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -47,7 +48,7 @@ func TestAMachineTokenManagesNoProof(t *testing.T) {
 	row := credential.TokenRow{
 		Applied: 10, Found: true, IsToken: true,
 		Verifier:  credential.TokenVerifier(presented.ID, secret),
-		ExpiresAt: clock.Add(time.Hour),
+		ExpiresAt: fleettime.StoredDeadline(clock.Add(time.Hour)),
 		Grants:    []iam.Grant{iam.GrantAdmin},
 		Owner: credential.TokenOwner{
 			Found: true, ID: owner.String(), Kind: iam.KindPerson,
@@ -58,7 +59,7 @@ func TestAMachineTokenManagesNoProof(t *testing.T) {
 	b := bootstrapFor(t)
 	arm, err := auth.NewTokens(auth.TokensDeps{
 		Directory: oneTokenRow{row}, Chart: &seatChart{},
-		Now: func() time.Time { return clock },
+		Fleet: fleettime.New(func() time.Time { return clock }, nil),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +67,7 @@ func TestAMachineTokenManagesNoProof(t *testing.T) {
 	writer := &credentialCounter{}
 	mux := http.NewServeMux()
 	buildWith(t, b, func(o *authapi.Options) { o.Writer = writer }).Routes(mux)
-	guarded := auth.New(&b).WithTokens(arm).Middleware(mux)
+	guarded := auth.New(&b, fleettime.New(nil, nil)).WithTokens(arm).Middleware(mux)
 
 	for path, reason := range map[string]authz.Reason{
 		"/auth/totp/recovery": authz.ReasonTokenRefused,
@@ -99,7 +100,7 @@ func TestAMachineTokenManagesNoProof(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/auth/totp/recovery", nil)
 	req = req.WithContext(iam.WithPrincipal(req.Context(), iam.Principal{
 		ID: owner, Login: "jane.doe", Kind: iam.KindPerson,
-		Stage: iam.StageActive, ReauthAt: clock.Add(time.Minute),
+		Stage: iam.StageActive, ReauthAt: fleettime.New(func() time.Time { return clock }, nil).LapseIn(time.Minute),
 	}))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)

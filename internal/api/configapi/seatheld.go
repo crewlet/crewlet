@@ -5,9 +5,9 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/org"
@@ -52,8 +52,8 @@ type SeatHolder struct {
 	// bound to it.
 	Invitation string `json:"invitation,omitempty"`
 	// ExpiresAt is when that invitation lapses and frees the seat on its
-	// own.
-	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	// own, on the fleet's time.
+	ExpiresAt fleettime.Deadline `json:"expires_at,omitzero"`
 }
 
 // held names the holder as a refusal's sentence does.
@@ -67,18 +67,18 @@ func (h SeatHolder) held() string {
 	return cmp.Or(h.Login, h.Person)
 }
 
-// Holders answers what holds each seat the asked predicate admits at now,
-// keyed by the seat's handle — one holder per seat ([SeatHolder]): whoever the
-// identity directory binds to it at any stage short of removal, or else an
-// invitation open at now. A seat nothing holds, and a seat the predicate does
-// not admit, is absent. An error is UNKNOWN, never "nobody".
+// Holders answers what holds each seat the asked predicate admits, keyed by
+// the seat's handle — one holder per seat ([SeatHolder]): whoever the identity
+// directory binds to it at any stage short of removal, or else an invitation
+// still open on the fleet's time. A seat nothing holds, and a seat the
+// predicate does not admit, is absent. An error is UNKNOWN, never "nobody".
 //
 // A FUNCTION, not the directory: the directory's types are the identity
 // estate's and this surface needs one question of it. THE SEATS ASKED ARE A
 // PREDICATE because a whole document over an unsealed revision asks about
-// seats it cannot list. NOW IS THE CALLER'S: the directory keeps no clock, so
-// the surface passes [Service.now] and a case pinning it pins the answer.
-type Holders func(ctx context.Context, asked func(seat string) bool, now time.Time) (
+// seats it cannot list. THE CLOCK IS THE FOLD'S ([DirectoryHolders]): an
+// invitation holds its seat until the fleet is surely past it (ADR-0203).
+type Holders func(ctx context.Context, asked func(seat string) bool) (
 	map[string]SeatHolder, error)
 
 // DirectoryHolders is [Holders] over this node's identity directory, or nil
@@ -90,22 +90,24 @@ type Holders func(ctx context.Context, asked func(seat string) bool, now time.Ti
 // and binds its person in one record: read apart, one landing between the two
 // reads showed its seat as held by neither, and the write it was asked about
 // took the seat from the person who had just arrived.
-func DirectoryHolders(directory *iamdomain.Reader) Holders {
+//
+// Fleet is the engine's FleetTime(), which every open invitation is judged on.
+func DirectoryHolders(directory *iamdomain.Reader, fleet fleettime.Clock) Holders {
 	if directory == nil {
 		return nil
 	}
-	return claimHolders(directory.SeatClaims)
+	return claimHolders(directory.SeatClaims, fleet)
 }
 
 // claimHolders is [Holders] over any one-snapshot read of the seat claims —
-// the directory's, or a case's — folded by [holdersOf].
-func claimHolders(read func(context.Context, time.Time) (iamdomain.SeatClaims,
-	error)) Holders {
+// the directory's, or a case's — on fleet, folded by [holdersOf].
+func claimHolders(read func(context.Context, fleettime.Clock) (iamdomain.SeatClaims,
+	error), fleet fleettime.Clock) Holders {
 
-	return func(ctx context.Context, asked func(string) bool, now time.Time) (
+	return func(ctx context.Context, asked func(string) bool) (
 		map[string]SeatHolder, error) {
 
-		claims, err := read(ctx, now)
+		claims, err := read(ctx, fleet)
 		if err != nil {
 			return nil, err
 		}
@@ -231,7 +233,7 @@ func (s *Service) checkHeldSeats(ctx context.Context, b base, next *config.Compa
 			return found
 		}
 	}
-	held, err := s.holders(ctx, asked, s.now())
+	held, err := s.holders(ctx, asked)
 	if err != nil {
 		return &HoldersUnavailableError{Seats: leaving, Replacing: b.unsealed, Err: err}
 	}

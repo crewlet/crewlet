@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -42,6 +43,9 @@ type CallHold struct {
 	acting ActedDecisions
 	rules  DelegatedRules
 	now    func() time.Time
+	// fleet is the fleet's time a growth act's lapse is minted on
+	// ([sandbox.HeldLapseIn]), read at each hold.
+	fleet func() fleettime.Clock
 	// clock is this process's incarnation, whose clock dates every call held
 	// here ([sandbox.HeldCall.HeldClock]); "" in a test's holder.
 	clock string
@@ -74,17 +78,19 @@ type ActedDecisions interface {
 
 var _ tools.Holder = (*CallHold)(nil)
 
-// NewCallHold is the holder over desk (where the question is recorded) and
-// seal (what the arguments are sealed under), or nil without either: a
-// surface with no holder refuses every call to a tool at Needs approval,
-// which is the safe reading of a node that cannot record one.
+// NewCallHold is the holder over desk (where the question is recorded), seal
+// (what the arguments are sealed under) and fleet (the fleet's time a growth
+// act's lapse is minted on, the engine's FleetTime), or nil without any of
+// them: a surface with no holder refuses every call to a tool at Needs
+// approval, which is the safe reading of a node that cannot record one.
 // A nil acting names no decision on any held call, and nil rules delegate
 // nothing.
-func NewCallHold(desk HeldDesk, seal *sandbox.CallSeal, acting ActedDecisions, rules DelegatedRules) *CallHold {
-	if desk == nil || seal == nil {
+func NewCallHold(desk HeldDesk, seal *sandbox.CallSeal, acting ActedDecisions, rules DelegatedRules,
+	fleet func() fleettime.Clock) *CallHold {
+	if desk == nil || seal == nil || fleet == nil {
 		return nil
 	}
-	return &CallHold{desk: desk, seal: seal, acting: acting, rules: rules, now: time.Now}
+	return &CallHold{desk: desk, seal: seal, acting: acting, rules: rules, now: time.Now, fleet: fleet}
 }
 
 // OnIncarnation is h holding calls in the process incarnation names, whose
@@ -249,7 +255,7 @@ func (h *CallHold) holdFixed(ctx context.Context, turn *turnctx.Turn, runID, lau
 		Subject: prep.Subject,
 	}
 	if held.Approvers == sandbox.HeldApproversAdmin {
-		held.LapsesAt = held.HeldAt.Add(sandbox.HeldLapse)
+		held.LapsesAt = sandbox.HeldLapseIn(h.fleet())
 	}
 	if res, ok := h.sealArgs(ctx, runID, &held, call); !ok {
 		return res, false

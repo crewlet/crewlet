@@ -6,7 +6,7 @@
  * it is what a person types after `#` and an agent types back into a tool
  * call. That is why the grammar is so narrow: lower-case letters, digits,
  * hyphens and underscores, which every chat backend accepts, so one name
- * serves the engine's own rooms, Slack and Mattermost alike.
+ * serves the engine's own rooms and Slack alike.
  *
  * THE RULE IS MIRRORED FROM `internal/chatlet`, deliberately, and the two halves
  * are not equals. `NormalizeName` lower-cases and trims; `namePattern` and

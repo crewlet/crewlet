@@ -347,7 +347,7 @@ func TestBusySlotsAre503WithTheirRetryAfter(t *testing.T) {
 	held, reached := make(chan struct{}), make(chan struct{})
 	c.Fleet.Faults().Arm(gitletfault.HostHookAdmitted, gitletfault.Action{Once: true, Block: held, Reached: reached})
 	pushed := make(chan gitlettest.Pushed, 1)
-	go func() { pushed <- p.Push(c.Ctx, work, c.URL(0), "main") }()
+	go func() { pushed <- p.PushOnce(c.Ctx, work, c.URL(0), "main") }()
 	reachedFirst(t, reached, pushed)
 	var (
 		wg              sync.WaitGroup

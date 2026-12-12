@@ -12,26 +12,26 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 )
 
-// TestTheHostPassesTheSuite runs Gitlet's suite over one data node with
-// each object store backend: the in-memory twin, and S3 through an in-process
-// bucket speaking its wire (puts in parts, reads in ranges).
+// TestTheHostPassesTheSuite runs Gitlet's suite over one data node with the
+// in-memory object store, and TestTheHostPassesTheSuiteOverS3 with S3 through
+// an in-process bucket speaking its wire (puts in parts, reads in ranges).
 //
-// BOTH PASSES RUN IN PARALLEL, with each other and the package's other
-// parallel tests, for TestTheGitFloorsPassTheSuite's reason: each is a whole
-// pass of the suite, and run serially they were most of the serial prefix
-// that bounds the package's wall time (once past CI's 30-minute slot).
+// ONE TOP-LEVEL TEST A PASS, each parallel with the package's others: CI's
+// test plan deals a heavy package by top-level test (internal/solo/partition),
+// so two passes in one test were one unit no shard could end under, the
+// longest of every race shard. Run serially they were most of the serial
+// prefix bounding the package's wall time (TestTheGitFloorsPassTheSuite's
+// reason).
 func TestTheHostPassesTheSuite(t *testing.T) {
 	t.Parallel()
-	t.Run("memobj", func(t *testing.T) {
-		t.Parallel()
-		gitlettest.Run(t, gitlettest.Solo(gitlettest.SoloOptions{}, func(*testing.T) objstore.Backend {
-			return memobj.New()
-		}))
-	})
-	t.Run("s3fake", func(t *testing.T) {
-		t.Parallel()
-		gitlettest.Run(t, gitlettest.Solo(gitlettest.SoloOptions{}, s3Backend))
-	})
+	gitlettest.Run(t, gitlettest.Solo(gitlettest.SoloOptions{}, func(*testing.T) objstore.Backend {
+		return memobj.New()
+	}))
+}
+
+func TestTheHostPassesTheSuiteOverS3(t *testing.T) {
+	t.Parallel()
+	gitlettest.Run(t, gitlettest.Solo(gitlettest.SoloOptions{}, s3Backend))
 }
 
 // THE GIT FLOORS PASS THE SUITE: every case one data node can run, its pools on

@@ -266,6 +266,16 @@ var allowed = []Allowance{
 			"case that runs a browser seat's job in a container box end to end; the parts are proven apart in " +
 			"screen, mcpbridge, sandbox/executor and browserapi.",
 	},
+	{
+		Package: "internal/e2e",
+		Test:    "TestAPersonTakesASeatsBrowserFromItsAgentInAContainer",
+		When:    Environment,
+		Why: "Needs what the watch's case above needs: a usable docker or podman on a Linux host, the " +
+			"runtime's default network's gateway an address of the host, and the host's firewall letting a " +
+			"container on that network connect to it. The one case that takes a seat's browser from its " +
+			"agent in a container box end to end; the parts are proven apart in browser/control, screen, " +
+			"browserapi and the box helper's control.",
+	},
 
 	// -----------------------------------------------------------------
 	// Environment: a container runtime (imagetest.Require), to build a test

@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
 
@@ -31,8 +32,8 @@ func TestASessionThatMayOnlyEnrolIsReadBackAsOne(t *testing.T) {
 			if err := rig.draining(func() error {
 				_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 					Lineage: lineage, Person: person,
-					AbsoluteExpiresAt: time.Now().UTC().Add(time.Hour),
-					ProvedAt:          time.Now().UTC(),
+					AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
+					ProvedAt:          fleettime.New(nil, nil).Proved(),
 					EnrolmentOnly:     tc.restricted, OpID: "session:" + lineage,
 				})
 				return err

@@ -353,47 +353,6 @@ func TestAnExternalCredentialStaysWhereTheSeatNamesIt(t *testing.T) {
 	}
 }
 
-// A MATTERMOST BOT'S CHANNELS ARE WRITTEN OUT, since an empty list now means no
-// channels: the company's list and the seat's own channel, as the old plan
-// applied them, or, where the plan named none, the channels the bot is in
-// today. Mutation: leave the list empty and the bot is taken out of every
-// channel on its next sync.
-func TestAMattermostBotsChannelsAreWrittenOut(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		company []any
-		member  []string
-		own     string
-		want    []string
-	}{
-		"the company's list and the seat's own": {company: []any{"town-square", "incidents"},
-			own: "releases", want: []string{"incidents", "releases", "town-square"}},
-		"the bot's own, where the plan named none": {member: []string{"engineering", "town-square"},
-			want: []string{"engineering", "town-square"}},
-	} {
-		root := acme(t)
-		provisioning := map[string]any{"team": "acme"}
-		if tc.company != nil {
-			provisioning["channels"] = tc.company
-		}
-		root["integrations"].(map[string]any)["mattermost"] = map[string]any{
-			"enabled": true, "url": "https://chat.example.invalid", "provisioning": provisioning}
-		block := map[string]any{"bot_token": "${MATTERMOST_BOT_TOKEN_QA}"}
-		if tc.own != "" {
-			block["channel"] = tc.own
-		}
-		seat(t, root, "qa")["integrations"].(map[string]any)["mattermost"] = block
-		vs := acmeVendors()
-		vs.accounts[integration.KindMattermost] = seataccess.Observation{"qa": {
-			seataccess.LaneMattermost: {Exists: true, Enabled: true, AccountID: "mm-qa",
-				Scope: tc.member}}}
-		got := plan(t, root, vs).Seats["qa"][seataccess.LaneMattermost]
-		if !got.Enabled || !slices.Equal(got.Scope, tc.want) || got.Level != "system_user" {
-			t.Errorf("%s: the QA bot = %+v, want on in %v", name, got, tc.want)
-		}
-	}
-}
-
 // RUN SEALS AND SEEDS BEFORE THE REVISION THAT OPENS THE GATE, never moves a
 // shared value, and writes one revision however often it runs.
 func TestRunSealsAndSeedsBeforeTheGatingRevision(t *testing.T) {

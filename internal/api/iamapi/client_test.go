@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -293,9 +294,9 @@ func TestTheSeatSurfacesReadWhatTheSeatListingSends(t *testing.T) {
 	r.directory.seatInvites = []iamdomain.SeatInvitation{
 		{Invitation: "inv-open", Seat: "support", Sealed: "sealed",
 			InvitedBy: "founder", CreatedAt: at.Add(-time.Hour),
-			ExpiresAt: at.Add(time.Hour)},
+			ExpiresAt: fleettime.StoredDeadline(at.Add(time.Hour))},
 		{Invitation: "inv-foreign", Seat: "sales", Sealed: "foreign",
-			CreatedAt: at, ExpiresAt: at.Add(time.Hour)},
+			CreatedAt: at, ExpiresAt: fleettime.StoredDeadline(at.Add(time.Hour))},
 	}
 	admin := proved(iam.Principal{ID: alice, Login: "alice.admin",
 		Kind: iam.KindPerson, Stage: iam.StageActive, Seat: "founder",

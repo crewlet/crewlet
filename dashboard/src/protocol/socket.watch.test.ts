@@ -319,6 +319,40 @@ describe("a query frame", () => {
     expect(answered).toBe(false);
   });
 
+  // A WITHHELD FEATURE SAYS WHICH, AND WHERE TO ASK FOR IT (ADR-0209): the
+  // engine's frame names the feature and the plan page, and the rejection a
+  // screen catches carries both, the plan page null where the frame named
+  // none. Mutation: drop the frame's fields, and the notice has no link.
+  test("a withheld feature carries its feature and its plan page to the screen", async () => {
+    const store = new Store();
+    const socket = new LiveSocket(store);
+    socket.start();
+    dial(0).open();
+    const refusedWith = async (extra: Record<string, unknown>) => {
+      const asked = socket.query("events");
+      const frames = dial(0).sent.map((raw) => JSON.parse(raw) as { kind: string; id?: number });
+      const id = frames.filter((frame) => frame.kind === "query").at(-1)?.id;
+      socket.onMessage(
+        JSON.stringify({ kind: "error", id, what: "events", error: "feature_withheld", ...extra }),
+      );
+      return asked.then(
+        () => null,
+        (err: unknown) => err as QueryError,
+      );
+    };
+    const linked = await refusedWith({
+      feature: "audit_log",
+      plan_page: "https://console.example.com/plan?want=audit_log",
+    });
+    expect(linked?.message).toBe("feature_withheld");
+    expect(linked?.withheld).toEqual({
+      feature: "audit_log",
+      planPage: "https://console.example.com/plan?want=audit_log",
+    });
+    const bare = await refusedWith({ feature: "audit_log" });
+    expect(bare?.withheld).toEqual({ feature: "audit_log", planPage: null });
+  });
+
   // A REFUSAL ON AUTHORITY SAYS WHY over the socket as it does over REST: the
   // engine's error frame carries the rule and the grants that would have
   // admitted the reader, and the rejection a screen catches carries them too.

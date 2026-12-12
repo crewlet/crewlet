@@ -62,8 +62,7 @@ var managedServers = []string{"datadog", "gitlab", "atlassian", "jira", "conflue
 
 // blockPositions are the seat block fields that held a seat's credential.
 var blockPositions = map[seataccess.Lane][]envKey{
-	seataccess.LaneSlack:      {{"bot_token", "BOT_TOKEN"}, {"signing_secret", "SIGNING_SECRET"}},
-	seataccess.LaneMattermost: {{"bot_token", "BOT_TOKEN"}},
+	seataccess.LaneSlack: {{"bot_token", "BOT_TOKEN"}, {"signing_secret", "SIGNING_SECRET"}},
 	seataccess.LaneGitHub: {{"private_key", "APP_KEY"},
 		{"webhook_secret", "APP_WEBHOOK_SECRET"}},
 }
@@ -71,8 +70,8 @@ var blockPositions = map[seataccess.Lane][]envKey{
 // primaryField is the field whose presence put a seat in a kind's plan.
 var primaryField = map[integration.Kind]string{
 	integration.KindDatadog: "APP_KEY", integration.KindGitLab: "TOKEN",
-	integration.KindAtlassian: "TOKEN", integration.KindMattermost: "BOT_TOKEN",
-	integration.KindSlack: "BOT_TOKEN", integration.KindGitHub: "APP_KEY",
+	integration.KindAtlassian: "TOKEN", integration.KindSlack: "BOT_TOKEN",
+	integration.KindGitHub: "APP_KEY",
 }
 
 // desiredKeys are the block keys a lane's [seataccess.Desired] is written in,
@@ -83,7 +82,6 @@ var desiredKeys = map[seataccess.Lane][]string{
 	seataccess.LaneGitLab:          {"enabled", "access_level", "member_role_id", "projects"},
 	seataccess.LaneJira:            {"enabled", "project_role", "projects"},
 	seataccess.LaneConfluence:      {"enabled", "space_role", "spaces"},
-	seataccess.LaneMattermost:      {"enabled", "roles", "channels"},
 	seataccess.LaneGitHub:          {"enabled", "permissions", "repos"},
 	seataccess.LaneSlack:           {"enabled"},
 	seataccess.LaneCloudflare:      {"enabled", "level"},
@@ -153,8 +151,7 @@ func seatPositions(seat, unit map[string]any, handle string,
 				from: name, server: server, key: k.key, inUnit: inUnit})
 		}
 	}
-	for _, lane := range []seataccess.Lane{seataccess.LaneSlack, seataccess.LaneMattermost,
-		seataccess.LaneGitHub} {
+	for _, lane := range []seataccess.Lane{seataccess.LaneSlack, seataccess.LaneGitHub} {
 		if !connected(lane.Kind()) {
 			continue
 		}

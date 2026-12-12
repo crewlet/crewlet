@@ -1,6 +1,7 @@
 package setupapi
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -41,9 +46,15 @@ func freshKey(t *testing.T) []byte {
 	return key
 }
 
-// flowAt is a flow over cipher whose clock reads *now.
+// flowAt is a flow over cipher whose clock, and fleet time, read *now.
 func flowAt(cipher secrets.Cipher, now *time.Time) *AppFlow {
-	return newAppFlow(&Service{clock: func() time.Time { return *now }}, cipher, nil)
+	at := func() time.Time { return *now }
+	return flowOn(cipher, at, fleettime.New(at, nil))
+}
+
+// flowOn is a flow over cipher on its own clock and fleet time.
+func flowOn(cipher secrets.Cipher, now func() time.Time, fleet fleettime.Clock) *AppFlow {
+	return newAppFlow(&Service{clock: now, fleet: fleet}, cipher, nil)
 }
 
 // began is a person who began a creation through their own machine token, so
@@ -105,7 +116,7 @@ func TestAStateIsRefusedUnlessThisFleetSealedItForThisFlow(t *testing.T) {
 		}
 		return base64.RawURLEncoding.EncodeToString([]byte(sealed))
 	}
-	valid := appState{Seat: "sre-lead", ExpiresAt: now.Add(time.Minute),
+	valid := appState{Seat: "sre-lead", ExpiresAt: fleettime.StoredDeadline(now.Add(time.Minute)),
 		By: began.Name, ByKind: string(began.Kind), OperatorID: began.OperatorID}
 	tampered := append([]byte(nil), raw...)
 	tampered[len(tampered)-3] ^= 0x01
@@ -124,14 +135,14 @@ func TestAStateIsRefusedUnlessThisFleetSealedItForThisFlow(t *testing.T) {
 		"another purpose": sealAs(ring(t, map[string][]byte{"k1": key}, "k1"),
 			"GITLAB_TOKEN", valid),
 		"lapsed": sealAs(ring(t, map[string][]byte{"k1": key}, "k1"), stateAAD,
-			appState{Seat: "sre-lead", ExpiresAt: now, By: began.Name,
+			appState{Seat: "sre-lead", ExpiresAt: fleettime.StoredDeadline(now), By: began.Name,
 				ByKind: string(began.Kind)}),
 		// A STATE THAT NAMES NOBODY, which this flow never mints: its
 		// writes would record nobody.
 		"no beginner": sealAs(ring(t, map[string][]byte{"k1": key}, "k1"), stateAAD,
-			appState{Seat: "sre-lead", ExpiresAt: now.Add(time.Minute)}),
+			appState{Seat: "sre-lead", ExpiresAt: fleettime.StoredDeadline(now.Add(time.Minute))}),
 		"no seat": sealAs(ring(t, map[string][]byte{"k1": key}, "k1"), stateAAD,
-			appState{ExpiresAt: now.Add(time.Minute), By: began.Name}),
+			appState{ExpiresAt: fleettime.StoredDeadline(now.Add(time.Minute)), By: began.Name}),
 	} {
 		if _, err := flow.openState(state); !errors.Is(err, ErrStateRefused) {
 			t.Errorf("%s: opened with %v, want %v", name, err, ErrStateRefused)
@@ -210,5 +221,138 @@ func TestTwoNodesOfOneFleetAgreeOnAStateAcrossARotation(t *testing.T) {
 	}
 	if _, err := before.openState(state); !errors.Is(err, ErrStateRefused) {
 		t.Errorf("a node without the active key opened a state sealed under it: %v", err)
+	}
+}
+
+// measuredAt is a node's fleet time when the fleet's true time is *at: its
+// clock runs skew from the fleet's, measured exactly, within 2 s.
+func measuredAt(at *time.Time, skew time.Duration) (func() time.Time, fleettime.Clock) {
+	now := func() time.Time { return at.Add(skew) }
+	return now, fleettime.New(now, func() (time.Duration, time.Duration, bool) { return skew, 2 * time.Second, true })
+}
+
+// A STATE ANOTHER NODE MINTED IS NEVER REFUSED EARLY on a node whose clock
+// runs ahead of the fleet's by more than its whole window, and is refused
+// once the fleet is surely past it: the link is its holder's, stamped at the
+// minting node's latest and judged at the callback's earliest (ADR-0203).
+//
+// Mutation: stamp the state at the minter's earliest, or judge it on the
+// callback node's own clock, and this is red.
+func TestAStateAnotherNodeMintedIsNeverRefusedEarly(t *testing.T) {
+	t.Parallel()
+	cipher := ring(t, map[string][]byte{"k1": freshKey(t)}, "k1")
+	truth := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	mintNow, mintFleet := measuredAt(&truth, -3*time.Minute)
+	backNow, backFleet := measuredAt(&truth, 2*manifestTTL)
+	minter, callback := flowOn(cipher, mintNow, mintFleet), flowOn(cipher, backNow, backFleet)
+	state, err := minter.mintState("sre-lead", began)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	start := truth
+	truth = start.Add(manifestTTL)
+	if _, err := callback.openState(state); err != nil {
+		t.Errorf("a state at the end of its window by the fleet's time was refused on a node "+
+			"%s ahead: %v", 2*manifestTTL, err)
+	}
+	truth = start.Add(manifestTTL + 8*time.Second)
+	if _, err := callback.openState(state); !errors.Is(err, ErrStateRefused) {
+		t.Errorf("a state the fleet is surely past opened (%v), want it lapsed", err)
+	}
+}
+
+// erringAt is a node's fleet time when the fleet's true time is *at: its
+// clock runs skew from the fleet's, and its measure errs by err within
+// iam.WindowClockErr, the most a state's clock counts.
+func erringAt(at *time.Time, skew, err time.Duration) (func() time.Time, fleettime.Clock) {
+	now := func() time.Time { return at.Add(skew) }
+	return now, fleettime.New(now, func() (time.Duration, time.Duration, bool) {
+		return skew - err, iam.WindowClockErr, true
+	})
+}
+
+// A SPENT STATE STAYS USED WHILE ANY NODE STILL OPENS IT. Spent at its mint on
+// a node whose measure errs ahead by the whole cap, so the state is stamped
+// late, it is presented again on a node erring behind by the whole cap, after
+// the spends bucket's clock jumped twice the assumed skew ahead across a
+// failover: that node still opens the state, so only the claim held for
+// [stateClaimAge] answers it used (ADR-0203, ADR-0210).
+//
+// Mutation: hold the claim for manifestTTL, or coord.MaxClaimTTL, and the
+// replay is reopened.
+func TestASpentStateStaysUsedWhileAnyNodeStillOpensIt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cipher := ring(t, map[string][]byte{"k1": freshKey(t)}, "k1")
+	claims := coordmemory.NewFleet()
+	truth := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	claims.Clock = func() time.Time { return truth }
+	aheadNow, aheadFleet := erringAt(&truth, 90*time.Second, iam.WindowClockErr)
+	behindNow, behindFleet := erringAt(&truth, -4*time.Minute, -iam.WindowClockErr)
+	minter := newAppFlow(&Service{clock: aheadNow, fleet: aheadFleet}, cipher, claims)
+	replay := newAppFlow(&Service{clock: behindNow, fleet: behindFleet}, cipher, claims)
+
+	state, err := minter.mintState("sre-lead", began)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	if used, err := minter.spend(ctx, state); err != nil || used {
+		t.Fatalf("the first spend answered used=%v, %v; want unused", used, err)
+	}
+	truth = truth.Add(manifestTTL + 4*iam.WindowClockErr - time.Second)
+	claims.JumpStoreClock(2 * objstore.AssumedClockSkew)
+	if _, err := replay.openState(state); err != nil {
+		t.Fatalf("the node erring behind refused the state (%v); the replay this "+
+			"holds off has to be one that still opens", err)
+	}
+	used, err := replay.spend(ctx, state)
+	if err != nil {
+		t.Fatalf("spend: %v", err)
+	}
+	if !used {
+		t.Errorf("a state spent at its mint was reopened %v later on a node erring "+
+			"%v behind, the spends bucket's clock %v ahead, while that node still "+
+			"opens it: a replay", manifestTTL+4*iam.WindowClockErr-time.Second,
+			iam.WindowClockErr, 2*objstore.AssumedClockSkew)
+	}
+}
+
+// A STATE'S CLOCK COUNTS NO MEASURE ERRING PAST iam.WindowClockErr: the spent
+// claim outlives the state only within that bound, so a node whose measure
+// errs by more stamps the state on its own clock, as an unmeasured node does.
+//
+// Mutation: drop the cap from [AppFlow.clock], and this is red.
+func TestAStatesClockCountsNoMeasureErringPastItsCap(t *testing.T) {
+	t.Parallel()
+	cipher := ring(t, map[string][]byte{"k1": freshKey(t)}, "k1")
+	truth := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	skew := 2 * time.Minute
+	now := func() time.Time { return truth.Add(skew) }
+	fleet := fleettime.New(now, func() (time.Duration, time.Duration, bool) {
+		return skew, iam.WindowClockErr + time.Second, true
+	})
+	flow := flowOn(cipher, now, fleet)
+	state, err := flow.mintState("sre-lead", began)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	opened, err := flow.openState(state)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if own := fleettime.StoredDeadline(now().Add(manifestTTL)); !opened.ExpiresAt.Equal(own) {
+		t.Errorf("a state minted on a measure erring %v past the cap lapses at %v, "+
+			"want %v on the node's own clock", time.Second, opened.ExpiresAt.Shown(), own.Shown())
+	}
+}
+
+// A STATE'S SPENT CLAIM FITS THE SPENDS BUCKET: its age is the longest spend
+// claim it keeps, and a longer one is refused, so every callback would be
+// refused. Mutation: lower coord.MaxSpendClaimTTL below stateClaimAge.
+func TestAStatesSpentClaimFitsTheSpendsBucket(t *testing.T) {
+	t.Parallel()
+	if stateClaimAge > coord.MaxSpendClaimTTL {
+		t.Errorf("a state's spent claim is held %v, past the spends bucket's age "+
+			"coord.MaxSpendClaimTTL %v, which refuses it", stateClaimAge, coord.MaxSpendClaimTTL)
 	}
 }

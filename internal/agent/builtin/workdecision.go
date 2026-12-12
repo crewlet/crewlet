@@ -393,12 +393,12 @@ func (l evidenceLookup) OwnArtifact(ref string) (string, bool) {
 		return "", false
 	}
 	ref = strings.TrimSpace(ref)
-	i := strings.LastIndex(ref, artifactAddress)
+	i := strings.LastIndex(ref, artifacts.LinkPrefix)
 	if i < 0 {
 		return "", false
 	}
-	id, err := artifacts.ParseID(ref[i+len(artifactAddress):])
-	if err != nil {
+	id, ok := artifacts.LinkedAt(ref[i:])
+	if !ok {
 		return "", false
 	}
 	if link := l.work.ArtifactLink(id); link == "" || link != ref {

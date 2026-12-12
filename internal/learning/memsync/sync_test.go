@@ -240,6 +240,71 @@ func TestAHydrationWhoseBarrierAMemberDropsAsksAgain(t *testing.T) {
 	}
 }
 
+// unservedFirst is the changelog's copies with the first replay's pulls asked
+// where no server serves them: in a JetStream domain the case's broker does
+// not serve, so the server finds no interest and answers each pull's inbox
+// with its own `503`, as a member does for a consumer whose leader is not yet
+// up or whose interest has not yet crossed the route the pull took. Every
+// replay after it is the changelog's own.
+type unservedFirst struct {
+	changelogCopies
+	opened atomic.Int32
+}
+
+func (c *unservedFirst) open(ctx context.Context, cfg jetstream.ConsumerConfig) (replayPulls, error) {
+	if c.opened.Add(1) > 1 {
+		return c.changelogCopies.open(ctx, cfg)
+	}
+	cons, err := c.s.createConsumer(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	pulls, err := jsapi.NewPulls(c.s.js.Conn(), jsapi.Embedded(), topics.MemoryStream, cons, c.s.timing)
+	if err != nil {
+		return nil, err
+	}
+	return namedPulls{Pulls: pulls, name: cfg.Name}, nil
+}
+
+// A REPLAY WHOSE PULL NOBODY SERVED IS PLACED AGAIN RATHER THAN REFUSING THE
+// SEAT.
+//
+// A replay's consumer is new, and under load the member the pull reaches may
+// not yet serve it: the broker answers `503`, which the client hands over as
+// nats.ErrNoResponders. Read as the replay's own failure, it refused the seat,
+// and every member that tried it backed off a lease's length
+// (crewlet/crewlet#2037). The pull's end is the broker's refusal
+// ([jsapi.Refused]), and the replay is placed again on a fresh consumer.
+//
+// Mutation: hand nats.ErrNoResponders back as jsapi.Pulls.Next's error, and
+// this goes red.
+func TestAReplayWhosePullNobodyServedIsPlacedAgain(t *testing.T) {
+	t.Parallel()
+	conn := broker(t)
+	ctx := context.Background()
+	oldOwner := openStore(t)
+	seedMemory(t, oldOwner)
+	if _, err := syncerOn(t, oldOwner, conn).PublishOwn(ctx, seat.Handle); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+
+	syncer := syncerOn(t, openStore(t), conn)
+	copies := &unservedFirst{changelogCopies: changelogCopies{s: syncer}}
+	syncer.copies = copies
+	carried, err := syncer.Hydrate(ctx, seat.Handle)
+	if err != nil {
+		t.Fatalf("a replay whose first pull nobody served refused the seat rather than "+
+			"being placed again: %v", err)
+	}
+	if carried != len(tables) {
+		t.Errorf("hydrated %d rows, want %d", carried, len(tables))
+	}
+	if n := int(copies.opened.Load()); n != len(tables)+1 {
+		t.Errorf("%d replays were opened, want one per table and the one placed again: %d",
+			n, len(tables)+1)
+	}
+}
+
 // noLeaderOnceJS is a JetStream whose first publish to the seat's barrier
 // subject found no stream leader: the client's own retries, on `no
 // responders`, all met none, and it answered [jetstream.ErrNoStreamResponse].

@@ -244,6 +244,13 @@ type Options struct {
 	// paused.
 	Paused func(seat uuid.UUID) (bool, error)
 
+	// Held reports whether whatever runs the engine holds the whole company
+	// (ADR-0205), so every fire is recorded [OutcomeSkippedHeld] instead of
+	// dispatched, for the reason a paused seat's is. Nil holds nothing. An
+	// ERROR IS UNKNOWN and the fire is dispatched, as for [Options.Paused]:
+	// a held company's inbox holds it.
+	Held func() (bool, error)
+
 	// Mailboxes confirms a runner seat's mailbox before a fire for it is
 	// claimed. Nil confirms nothing, and every fire is claimed as before.
 	//
@@ -282,6 +289,7 @@ type Scheduler struct {
 	admits func() bool
 	duty   DutyFunc
 	paused func(seat uuid.UUID) (bool, error)
+	held   func() (bool, error)
 	trace  func(context.Context) events.TraceContext
 
 	mailboxes Mailboxes
@@ -344,6 +352,7 @@ func New(opts Options) (*Scheduler, error) {
 		admits:     opts.Admits,
 		duty:       opts.Duty,
 		paused:     opts.Paused,
+		held:       opts.Held,
 		trace:      cmpOrFunc(opts.Trace, newTrace),
 		mailboxes:  opts.Mailboxes,
 
@@ -662,8 +671,14 @@ func (s *Scheduler) fire(ctx context.Context, company *org.Organization, e Entry
 	}
 
 	label := FireLabel(fireUTC, loc)
+	if companyHeld(ctx, s.held, e.Schedule.Name, handle) {
+		s.recordSkipped(ctx, e, handle, fireUTC, label, OutcomeSkippedHeld, "schedule_skipped_held",
+			"whatever runs this company holds it, so the fire was recorded and not sent")
+		return fireNotSent
+	}
 	if s.pausedSeat(ctx, agentID, handle, e) {
-		s.recordPaused(ctx, e, handle, fireUTC, label)
+		s.recordSkipped(ctx, e, handle, fireUTC, label, OutcomeSkippedPaused, "schedule_skipped_paused",
+			"a person has this seat paused, so the fire was recorded and not sent")
 		return fireNotSent
 	}
 	// THE MAILBOX BEFORE THE CLAIM: see [Options.Mailboxes].
@@ -946,14 +961,32 @@ func (s *Scheduler) pausedSeat(ctx context.Context, seat uuid.UUID, handle strin
 	return paused
 }
 
-// recordPaused claims a fire that came due on a paused seat without
-// dispatching it, so the resume does not replay it.
+// companyHeld reports whether held says the company is on hold, dispatching on
+// an unknown ([Options.Held]). The names are for the log line only.
+func companyHeld(ctx context.Context, held func() (bool, error), schedule, handle string) bool {
+	if held == nil {
+		return false
+	}
+	on, err := held()
+	if err != nil {
+		log.WarnContext(ctx, "schedule_hold_unknown", "schedule", schedule, "handle", handle, "error", err,
+			"detail", "whether the company is on hold could not be read, so the fire is "+
+				"dispatched; a held company's inbox holds it rather than running it")
+		return false
+	}
+	return on
+}
+
+// recordSkipped claims a fire that came due on a paused seat, or a held
+// company, without dispatching it under outcome, so the resume or the lift
+// does not replay it.
 //
 // UNDER THE FIRE'S OWN IDENTITY, runner handle included, which is what makes
 // it at-most-once on both sides: a peer's tick that reaches the same minute
 // finds the claim and does not fire it either, and the ledger answers "why did
-// this not run" for exactly the seat that was paused.
-func (s *Scheduler) recordPaused(ctx context.Context, e Entry, handle string, fireUTC time.Time, label string) {
+// this not run" for exactly that seat.
+func (s *Scheduler) recordSkipped(ctx context.Context, e Entry, handle string, fireUTC time.Time,
+	label string, outcome Outcome, event, detail string) {
 	claimed, err := s.ledger.Claim(ctx, Run{
 		FireKey: FireKey{
 			Scope:        e.Scope,
@@ -963,7 +996,7 @@ func (s *Scheduler) recordPaused(ctx context.Context, e Entry, handle string, fi
 			TargetHandle: handle,
 		},
 		ScheduledAt: fireUTC,
-		Outcome:     OutcomeSkippedPaused,
+		Outcome:     outcome,
 	})
 	if err != nil {
 		log.ErrorContext(ctx, "schedule_skip_record_failed", "schedule", e.Schedule.Name,
@@ -971,10 +1004,9 @@ func (s *Scheduler) recordPaused(ctx context.Context, e Entry, handle string, fi
 		return
 	}
 	if claimed {
-		log.InfoContext(ctx, "schedule_skipped_paused", "schedule", e.Schedule.Name,
+		log.InfoContext(ctx, event, "schedule", e.Schedule.Name,
 			"scope_type", e.Scope, "scope_id", e.ScopeID, "handle", handle,
-			"scheduled_at", fireUTC.Format(time.RFC3339),
-			"detail", "a person has this seat paused, so the fire was recorded and not sent")
+			"scheduled_at", fireUTC.Format(time.RFC3339), "detail", detail)
 	}
 }
 

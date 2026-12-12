@@ -63,6 +63,16 @@ func (s *Service) Routes(mux auth.Mux) {
 	// the ID token authenticate ([Service.IssuerCallback]).
 	mux.HandleFunc("POST "+auth.PathAuthOIDCStart, s.StartIssuer)
 	mux.HandleFunc("GET "+auth.PathAuthOIDCCallback, s.IssuerCallback)
+	// AND THE CODE a company's policy asks after the issuer's sign-in, whose
+	// sealed factor flight is its credential ([Service.IssuerFactor]).
+	mux.HandleFunc("POST "+auth.PathAuthOIDCFactor, s.IssuerFactor)
+	// AND THE KEYS an invitation's request is signed under, which the issuer
+	// reads: public keys, no credential ([Service.IssuerKeys]).
+	mux.HandleFunc("GET "+auth.PathAuthOIDCKeys, s.IssuerKeys)
+	// AND WHAT THE ISSUER SENDS ITSELF, server to server: a public route
+	// whose signed token is its credential ([Service.IssuerEvent]).
+	mux.HandleFunc("POST "+auth.PathAuthOIDCEvents, s.IssuerEvent)
+	mux.HandleFunc("POST "+auth.PathAuthOIDCLogout, s.IssuerLogout)
 
 	// GUARDED: the shared middleware's resolution is read, never validated a
 	// second time, since two readings of one request eventually disagree.
@@ -137,8 +147,8 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
-	signedIn := s.now()
-	expires := signedIn.Add(tokenLifetime)
+	signedIn := s.signer.Clock().Started()
+	expires := signedIn.Deadline(tokenLifetime)
 	opID := sessionOpID(lineage)
 	s.endEveryHeld(r)
 	opened, err := s.behalf(principal).OpenSession(r.Context(), iamdomain.SessionStart{
@@ -175,15 +185,15 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 	}
 	session.Issue(w, s.boot.API.ExternalBase(), bearer, expires)
 	log.InfoContext(r.Context(), "api_token_exchanged",
-		"token", entry.ID, "seat", principal.Seat, "expires_at", expires)
+		"token", entry.ID, "seat", principal.Seat, "expires_at", expires.Shown())
 	s.audit.Emit(r.Context(), types.IAMSessionStarted{
 		Person: principal.ID.String(), Login: principal.Login,
 		Method: types.SignInToken, Lineage: lineage.String(),
-		Remote: s.sourceOf(r), ExpiresAt: expires,
+		Remote: s.sourceOf(r), ExpiresAt: expires.Shown(),
 	})
 	httpjson.Write(w, http.StatusOK, loginResponse{
 		Person: principal.ID.String(), Login: principal.Login,
-		Seat: principal.Seat, ExpiresAt: expires, Position: at.String(),
+		Seat: principal.Seat, ExpiresAt: expires.Shown(), Position: at.String(),
 		// A TOKEN'S SESSION IS NEVER RESTRICTED: presenting the token
 		// was the whole proof, and it holds no second factor to enrol.
 		Status: statusSignedIn,
@@ -298,7 +308,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	}
 	verifier, found := firstCredential(held.Credentials, iamdomain.MethodPassword)
 	if !found {
-		if s.decoy(w, r, adm, in.Password) {
+		if s.decoy(w, r, in.Password) {
 			s.refuseSignIn(w, r, adm, attempt, "step-up: no password credential")
 		}
 		return
@@ -306,7 +316,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	proved, stale, err := s.hasher.Verify(r.Context(), verifier.Verifier,
 		in.Password)
 	if err != nil {
-		abandoned(w, r, adm.source, err)
+		abandoned(w, r, err)
 		return
 	}
 	if !proved {
@@ -389,10 +399,11 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 	adm.ticket.Succeed()
 	s.completeSignIn(w, r, held, signIn{
 		method: types.SignInIssuer, factor: factor.factor, issuer: true,
-		stepUp:   true,
-		replaces: replaced.Bearer.Lineage.String(),
-		signedIn: replaced.Bearer.SignedInAt,
-		absolute: replaced.Bearer.AbsoluteExpiresAt,
+		issuerSession: replaced.Session.IssuerSession,
+		stepUp:        true,
+		replaces:      replaced.Bearer.Lineage.String(),
+		signedIn:      replaced.Bearer.SignedInAt,
+		absolute:      replaced.Bearer.AbsoluteExpiresAt,
 	})
 }
 

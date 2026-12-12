@@ -27,6 +27,8 @@ func (s *systemsOf) Systems(context.Context, prefetch.Request) (atlas.View, bool
 	return s.view, s.readable, nil
 }
 
+func (s *systemsOf) Deadline() time.Duration { return time.Minute }
+
 var atlasNow = time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC)
 
 // fold is the atlas of claims, failing the test on a claim the atlas refuses.

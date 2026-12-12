@@ -63,7 +63,6 @@ export type AtlasVendor =
   | "apple"
   | "atlassian"
   | "cloudflare"
-  | "cursor"
   | "datadog"
   | "digitalocean"
   | "expo"
@@ -72,7 +71,6 @@ export type AtlasVendor =
   | "gitlet"
   | "google"
   | "google_cloud"
-  | "mattermost"
   | "meta"
   | "openai"
   | "scaleway"
@@ -730,7 +728,6 @@ export const ATLAS_FACT_SPECS = {
       "apple",
       "atlassian",
       "cloudflare",
-      "cursor",
       "datadog",
       "digitalocean",
       "expo",
@@ -739,7 +736,6 @@ export const ATLAS_FACT_SPECS = {
       "gitlet",
       "google",
       "google_cloud",
-      "mattermost",
       "meta",
       "openai",
       "scaleway",

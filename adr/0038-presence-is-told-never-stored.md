@@ -143,8 +143,8 @@ clock with nothing between them. Two machines' clocks stand apart — each up to
 `clock_skew`, so two of them up to twice that — and a node whose clock ran more
 than the sixty seconds ahead of a peer's refused every frame of that peer's,
 showing none of its people in any room. The wire now states an allowance for
-two clocks (`presence.FrameClockAllowance`, two hours, the option
-`signedask.NewOneWay` takes as `signedask.New` does), and a node believes a
+two clocks (`presence.FrameClockAllowance`, two hours, an argument of
+`signedask.NewOneWay` as of `signedask.New`), and a node believes a
 frame until its validity and that allowance have passed by its own clock.
 
 A ROOM REMEMBERS A DEPARTURE FOR `FrameValidity` AFTER IT HEARD THE LEAVE, by

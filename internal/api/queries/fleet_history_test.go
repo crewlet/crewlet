@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/store"
@@ -77,7 +78,7 @@ func TestEventReadsGoThroughTheFleet(t *testing.T) {
 	put(a, "on-a", "agent_phase_completed", at)
 	put(b, "on-b", "agent_phase_completed", at.Add(time.Minute))
 	put(b, "done-b", "turn_completed", at.Add(2*time.Minute))
-	r := registryOver(t, queries.Sources{Events: fleet})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleet})
 
 	both := func(what string, got any, ids ...string) {
 		t.Helper()
@@ -140,7 +141,7 @@ func TestIntegrationCountsAreTheFleets(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleet,
 	}, "integrations", nil))
 	gitlab := surfacesOf(t, body)["gitlab"]
@@ -199,7 +200,7 @@ func TestAFullPageFromTwoNodesIsTheWholeHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleet,
 	}, "integrations", nil))
 	if got, want := body["traffic_since"], at.Add(-store.EventHistory).Format(time.RFC3339Nano); got != want {
@@ -246,7 +247,7 @@ func idsIn(raw []byte) []string {
 // THE ORDER IS A CLOSED SET, and a ranking takes no cursor.
 func TestTurnsRefusesAnUnknownSortAndACursorOnARanking(t *testing.T) {
 	t.Parallel()
-	r := registryOver(t, queries.Sources{Events: fleetOf(openStore(t).Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(openStore(t).Events())})
 	for _, params := range []map[string]any{
 		{"sort": "-cost"},
 		// A CURSOR AS A PAGE HANDS IT OUT, so the refusal is the ranking's.
@@ -280,7 +281,7 @@ func TestTurnsAnswersAWindowInThePast(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := registryOver(t, queries.Sources{Events: fleetOf(log)})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)})
 	got, err := r.Answer(everyGrant(t), "turns", map[string]any{
 		"since": bar.Format(time.RFC3339), "until": bar.Add(time.Hour).Format(time.RFC3339),
 	})

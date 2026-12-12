@@ -75,7 +75,7 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 			must(encodeRate(rateRecord{Count: math.MinInt}))},
 		{"a token counter", counterHolding, encodeKey(coord.OrgScope), must(encodeTally(tally))},
 		{"a delivery claim", claimHolding, encodeKey("delivery"),
-			mustEncodeClaim(claimRecord{At: widestInstant, Until: widestInstant})},
+			mustEncodeClaim(claimRecord{TTL: math.MinInt64})},
 		{"a scheduled fire", claimHolding, fireKey("minute", "runner"),
 			must(json.Marshal(fireRecord{At: widestInstant}))},
 		{"a rebase", claimHolding, encodeKey("seed"), must(json.Marshal(rebaseRecord{At: widestInstant}))},
@@ -95,7 +95,8 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		{"a follow", chatterHolding, encodeKey("follow"), must(json.Marshal(followRecord{
 			Reason: widestText(coord.MaxFollowReasonBytes), At: widestInstant}))},
 		{"a mailbox record", chatterHolding, encodeKey(uuid.NewString()), must(encodeMailbox(
-			coord.MailboxRecord{Handle: party, AbsentSince: widestInstant, RetiringSince: widestInstant}))},
+			coord.MailboxRecord{Handle: party, Absent: true, AbsentSince: coord.StoredOn[coord.InMailboxes](widestInstant),
+				Retiring: true, RetiringSince: coord.StoredOn[coord.InMailboxes](widestInstant)}))},
 		{"the agreed object store", objectsHolding, objectBackendKey, []byte(s3.Identity())},
 		{"a lease", leaseHolding, encodeResource(lease.Resource), must(encodeValue(lease))},
 		{"an epoch", epochsHolding, encodeResource(lease.Resource), must(encodeValue(resourceValue{
@@ -108,7 +109,7 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 // EVERY SMALL RECORD'S WIDEST FITS ITS CLASS, as this backend encodes it under
 // the key it is written to: each field at the bound its writer holds it to,
 // every byte of text one JSON writes as six. A lease names three names at
-// their bound beside a Meta at its own and is 9,190 bytes; an apply status's
+// their bound beside a Meta at its own and is 10,214 bytes; an apply status's
 // error is cut to 2,000 bytes JSON may write as 12,000; the agreed object
 // store is 13,292 bytes. Each class is a small value read at the term.
 //

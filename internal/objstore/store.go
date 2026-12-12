@@ -26,6 +26,10 @@ type Store struct {
 	// stall is [Stall], a field so a test can watch a stall end a read
 	// without waiting a minute for it.
 	stall time.Duration
+
+	// room holds every put to the storage limit, nil where none is set
+	// ([Store.LimitRoom], [Store.Unlimited]).
+	room Room
 }
 
 // NewStore builds the store over backend, minting keys on the wall clock.
@@ -88,8 +92,19 @@ func (s *Store) put(ctx context.Context, key Key, r io.Reader, limit int64, m Pu
 	if limit < 0 {
 		return Object{}, fmt.Errorf("objstore: a put limited to %d bytes", limit)
 	}
-	in := &metered{ctx: ctx, r: r, limit: limit, digest: sha256.New()}
-	err := s.backend.Put(ctx, key.Name(), in, m)
+	// THE STORAGE LIMIT, taken as the bytes move: refused at it before a
+	// byte does, and cut at the byte past it, as a full store is, since
+	// nobody uploading can make the room. A failed put stored nothing.
+	held, err := s.Hold(ctx)
+	if err != nil {
+		return Object{}, err
+	}
+	defer held.Release()
+	if err = held.Take(0); err != nil {
+		return Object{}, fmt.Errorf("objstore: store the object: %w", err)
+	}
+	in := &metered{ctx: ctx, r: r, limit: limit, digest: sha256.New(), held: held}
+	err = s.backend.Put(ctx, key.Name(), in, m)
 	switch {
 	case in.err != nil:
 		return Object{}, in.err
@@ -107,16 +122,18 @@ func (s *Store) put(ctx context.Context, key Key, r io.Reader, limit int64, m Pu
 		return Object{}, fmt.Errorf("objstore: the backend stored %s after %d bytes, "+
 			"before the content ended", key, in.n)
 	}
+	held.Stored()
 	return Object{Key: key, Hash: Hash(hex.EncodeToString(in.digest.Sum(nil))), Size: in.n}, nil
 }
 
-// metered is a put's reader: counted, hashed, held to its limit and to its
-// context, every failure recorded so [Store.Put] answers it.
+// metered is a put's reader: counted, hashed, held to its limit, the storage
+// limit and its context, every failure recorded so [Store.Put] answers it.
 type metered struct {
 	ctx    context.Context
 	r      io.Reader
 	limit  int64
 	digest hash.Hash
+	held   Held
 
 	n     int64
 	ended bool
@@ -138,6 +155,12 @@ func (m *metered) Read(p []byte) (int, error) {
 	if m.n+int64(n) > m.limit {
 		m.err = fmt.Errorf("%w (%d bytes)", ErrTooLarge, m.limit)
 		return 0, m.err
+	}
+	if n > 0 {
+		if full := m.held.Take(int64(n)); full != nil {
+			m.err = fmt.Errorf("objstore: store the object: %w", full)
+			return 0, m.err
+		}
 	}
 	m.n += int64(n)
 	_, _ = m.digest.Write(p[:n])

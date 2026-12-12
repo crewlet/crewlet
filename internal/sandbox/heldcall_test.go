@@ -103,7 +103,7 @@ func TestALapsedGrowthActIsNeverAllowed(t *testing.T) {
 	heldAt := rig.now.Add(-HeldLapse - time.Minute)
 	held := HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000e1", LaunchID: run.LaunchID, Server: "crewlet",
 		Tool: "ads_raise_budget", Raw: "ads_raise_budget", Digest: "sha256:ads", HeldAt: heldAt,
-		LapsesAt: heldAt.Add(HeldLapse), Fixed: true, Approvers: HeldApproversAdmin, Act: "ad_spend",
+		LapsesAt: HeldLapseIn(clockAt(heldAt)), Fixed: true, Approvers: HeldApproversAdmin, Act: "ad_spend",
 		Binding: strings.Repeat("cd", 32)}
 	if held.Arguments, err = NewCallSeal(cipher).SealArguments("t1", held, map[string]any{"daily_budget": "60"}); err != nil {
 		t.Fatal(err)

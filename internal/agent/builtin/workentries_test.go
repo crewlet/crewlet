@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -39,7 +40,7 @@ func entrySurface(t *testing.T, trk *fakeTracker) *tools.Registry {
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Work:      builtin.WorkDeps{Reader: trk, Writer: trk.as, Actor: builtin.PrincipalActor},
 		Atlas:     builtin.AtlasDeps{Settings: runsAcmeServers},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		if err := reg.Register(tool, tools.OriginBuiltin); err != nil {
 			t.Fatalf("register %s: %v", tool.Name(), err)

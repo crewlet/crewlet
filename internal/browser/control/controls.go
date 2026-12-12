@@ -207,10 +207,10 @@ func (c *Controls) outlive(work func(ctx context.Context)) bool {
 
 // endRun ends live, a tenure of launch's browser, as job_ended, the run under
 // it over, answering it as it ended: asked again at the pace while the store
-// does not answer, for one TTL, past which the lease lapses unless the
-// person's panel renews it, which the run's end tells it not to, and live is
-// answered ended job_ended now, as this node knows it. One another ended
-// first is answered as they ended it.
+// does not answer, for one TTL, past which the lease lapses unless its person
+// renews it, which the run's end tells them not to, and live is answered
+// ended job_ended now, as this node knows it. One another ended first is
+// answered as they ended it.
 func (c *Controls) endRun(ctx context.Context, launch uuid.UUID, live coord.BrowserControlTenure,
 	turn, seat string) coord.BrowserControlTenure {
 	ctx, cancel := context.WithTimeout(ctx, coord.BrowserControlTTL)
@@ -236,7 +236,7 @@ func (c *Controls) endRun(ctx context.Context, launch uuid.UUID, live coord.Brow
 			timer.Stop()
 			log.WarnContext(context.WithoutCancel(ctx), "executor_browser_control_not_ended",
 				append(attrs, "error", err.Error(), "detail", "the run is over and the store did not "+
-					"answer its end within a TTL; the control lapses once its person's panel stops renewing it")...)
+					"answer its end within a TTL; the control lapses once its person stops renewing it")...)
 			return runEnded(live)
 		}
 	}

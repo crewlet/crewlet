@@ -139,14 +139,13 @@ const APP_NAMES: Record<ReplacingApp, string> = {
   jira: "Jira",
   confluence: "Confluence",
   slack: "Slack",
-  mattermost: "Mattermost",
 };
 
 /**
  * The tool on the directory that connects a replacing app: Jira and
  * Confluence are one Atlassian connection, and a chat vendor is its own.
  */
-function connectionOf(app: ReplacingApp): "atlassian" | "slack" | "mattermost" {
+function connectionOf(app: ReplacingApp): "atlassian" | "slack" {
   return app === "jira" || app === "confluence" ? "atlassian" : app;
 }
 

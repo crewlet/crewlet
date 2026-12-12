@@ -32,56 +32,71 @@ type wholeFleet = coord.Fleet
 // oneHorizon is a claims store that keeps every claim for ONE horizon of its
 // own, whatever ttl its caller asked for — the shape of the defect the ttl
 // parameter once hid: the KV validated the argument and let its bucket's age
-// decide, so a claim lived exactly as long as the bucket did.
+// decide, so a claim lived exactly as long as the bucket did. Its clock is its
+// own, jumped by the check.
 type oneHorizon struct {
 	wholeFleet
 
 	horizon time.Duration
 
 	mu   sync.Mutex
-	made map[string]time.Time
+	now  time.Duration
+	made map[string]time.Duration
 }
 
-func (o *oneHorizon) Claim(_ context.Context, key string, _ time.Duration, now time.Time) (bool, error) {
+func (o *oneHorizon) Claim(_ context.Context, key string, _ time.Duration) (bool, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if at, held := o.made[key]; held && now.Sub(at) < o.horizon {
+	if at, held := o.made[key]; held && o.now-at < o.horizon {
 		return false, nil
 	}
-	o.made[key] = now
+	o.made[key] = o.now
 	return true, nil
 }
 
-// everyTakeover honours each claim's own deadline but lets every caller past
-// it win: a takeover written as a plain put rather than a compare-and-set.
+func (o *oneHorizon) jump(d time.Duration) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.now += d
+}
+
+// everyTakeover honours each claim's own TTL but lets every caller past it
+// win: a takeover written as a plain put rather than a compare-and-set.
 type everyTakeover struct {
 	wholeFleet
 
 	mu    sync.Mutex
-	until map[string]time.Time
+	now   time.Duration
+	until map[string]time.Duration
 }
 
-func (e *everyTakeover) Claim(_ context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (e *everyTakeover) Claim(_ context.Context, key string, ttl time.Duration) (bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if until, held := e.until[key]; held && now.Before(until) {
+	if until, held := e.until[key]; held && e.now < until {
 		return false, nil
 	}
 	if _, held := e.until[key]; !held {
-		e.until[key] = now.Add(ttl)
+		e.until[key] = e.now + ttl
 	}
-	// The lapsed record is never replaced, so every caller after the
-	// deadline is told it won.
+	// The lapsed record is never replaced, so every caller past its TTL is
+	// told it won.
 	return true, nil
+}
+
+func (e *everyTakeover) jump(d time.Duration) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.now += d
 }
 
 func TestTheSuiteCatchesAClaimThatDoesNotLapseAtItsOwnTTL(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	at := time.Date(2026, 3, 14, 15, 9, 26, 0, time.UTC)
 
 	// THE CONTROL: the twin as it is.
-	if errs := coordtest.CheckClaimLapsesAtItsOwnTTL(ctx, memory.NewFleet(), at); len(errs) != 0 {
+	twin := memory.NewFleet()
+	if errs := coordtest.CheckClaimLapsesAtItsOwnTTL(ctx, twin.Claim, twin.JumpStoreClock); len(errs) != 0 {
 		t.Fatalf("the check objected to a correct twin, so it is measuring itself: %v", errs)
 	}
 
@@ -91,15 +106,15 @@ func TestTheSuiteCatchesAClaimThatDoesNotLapseAtItsOwnTTL(t *testing.T) {
 		want    string
 	}{
 		// Every claim held for the claims bucket's age: a webhook replay
-		// swallowed for the chat socket's window.
+		// swallowed for the cooldown's window.
 		{"held for the bucket's age", coord.MaxClaimTTL, "still claimed a second past its own"},
-		// Every claim held for the shortest horizon anybody asks for: the
-		// socket's claim lapses while a reconnecting seat still replays.
+		// Every claim held for the shortest horizon anybody asks for: a
+		// seat's cooldown lapses while it should still hold.
 		{"held for the shortest horizon", time.Minute, "lets the duplicate through"},
 	} {
 		lying := &oneHorizon{wholeFleet: memory.NewFleet(), horizon: c.horizon,
-			made: map[string]time.Time{}}
-		errs := coordtest.CheckClaimLapsesAtItsOwnTTL(ctx, lying, at)
+			made: map[string]time.Duration{}}
+		errs := coordtest.CheckClaimLapsesAtItsOwnTTL(ctx, lying.Claim, lying.jump)
 		if len(errs) == 0 {
 			t.Errorf("%s: the check passed a store that keeps every claim for %v "+
 				"whatever its ttl", c.name, c.horizon)
@@ -110,8 +125,8 @@ func TestTheSuiteCatchesAClaimThatDoesNotLapseAtItsOwnTTL(t *testing.T) {
 		}
 	}
 
-	errs := coordtest.CheckClaimLapsesAtItsOwnTTL(ctx,
-		&everyTakeover{wholeFleet: memory.NewFleet(), until: map[string]time.Time{}}, at)
+	puts := &everyTakeover{wholeFleet: memory.NewFleet(), until: map[string]time.Duration{}}
+	errs := coordtest.CheckClaimLapsesAtItsOwnTTL(ctx, puts.Claim, puts.jump)
 	if !containing(errs, "taken over by two callers") {
 		t.Errorf("a store whose takeover every caller wins came back %v, want the "+
 			"double takeover named", errs)
@@ -122,20 +137,19 @@ func TestTheSuiteCatchesAClaimThatDoesNotLapseAtItsOwnTTL(t *testing.T) {
 // somebody else won.
 type mute struct{ wholeFleet }
 
-func (mute) Claim(context.Context, string, time.Duration, time.Time) (bool, error) {
+func (mute) Claim(context.Context, string, time.Duration) (bool, error) {
 	return false, nil
 }
 
 func TestTheSuiteCatchesARegistryThatRefusesInsteadOfErroring(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	at := time.Date(2026, 3, 14, 15, 9, 26, 0, time.UTC)
 
-	if errs := coordtest.CheckUnnamedRecordsAreRefused(ctx, memory.NewFleet(), at); len(errs) != 0 {
+	if errs := coordtest.CheckUnnamedRecordsAreRefused(ctx, memory.NewFleet()); len(errs) != 0 {
 		t.Fatalf("the check objected to a correct twin, so it is measuring itself: %v", errs)
 	}
 
-	errs := coordtest.CheckUnnamedRecordsAreRefused(ctx, mute{memory.NewFleet()}, at)
+	errs := coordtest.CheckUnnamedRecordsAreRefused(ctx, mute{memory.NewFleet()})
 	if len(errs) == 0 {
 		t.Fatal("the check passed a registry that answers an unnamed record with false: " +
 			"a caller that named nothing has not lost a race to anybody, and every " +
@@ -197,13 +211,12 @@ func (m *markerLoser) Release(ctx context.Context, key string) error {
 	return m.wholeFleet.Release(ctx, key)
 }
 
-func (m *markerLoser) Claim(ctx context.Context, key string, ttl time.Duration,
-	now time.Time) (bool, error) {
+func (m *markerLoser) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
 	if m.lost("claim|" + key) {
 		return false, fmt.Errorf("%w: claim the delivery: wrong last sequence",
 			coord.ErrUnavailable)
 	}
-	return m.wholeFleet.Claim(ctx, key, ttl, now)
+	return m.wholeFleet.Claim(ctx, key, ttl)
 }
 
 // lostFirst reports a charge that reached a counter after its first charger.
@@ -265,7 +278,6 @@ func (c chargesOnly) Release(ctx context.Context, key string) error {
 	return c.wholeFleet.Release(ctx, key)
 }
 
-func (c chargesOnly) Claim(ctx context.Context, key string, ttl time.Duration,
-	now time.Time) (bool, error) {
-	return c.wholeFleet.Claim(ctx, key, ttl, now)
+func (c chargesOnly) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	return c.wholeFleet.Claim(ctx, key, ttl)
 }

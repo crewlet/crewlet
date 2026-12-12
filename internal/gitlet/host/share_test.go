@@ -167,7 +167,7 @@ func TestAPushIsServedBesideAFullReadShare(t *testing.T) {
 	}
 
 	p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
-	pushed := p.Push(c.Ctx, work, c.URL(0), "main")
+	pushed := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	held := node.Share().Held()
 	close(hold.release)
 	if pushed.Err != nil || !pushed.OK("refs/heads/main") {

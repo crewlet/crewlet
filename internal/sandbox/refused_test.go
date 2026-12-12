@@ -13,7 +13,7 @@ import (
 // the provider's message, and its session is retired, not kept: every later
 // launch of it would be refused the same way.
 //
-// Mutation: drop requestRefused from sessionSpent, at.refused or the record's
+// Mutation: drop requestRefused from sessionSpent, at.spent or the record's
 // kind, and it goes red.
 func TestAJobItsProviderRefusedIsRecordedAndRetiresItsSession(t *testing.T) {
 	t.Parallel()

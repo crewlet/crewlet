@@ -104,8 +104,9 @@ function route(url) {
     u.search === "" && u.hash === "" && u.pathname.endsWith("/browser")
 }
 
-// errorCode is what of an error the log may carry: its code, never its
-// message, which may hold the route and so the token.
+// errorCode is what of an error the log may carry: its code, or its name
+// where it has no string code, never its message, which may hold the route
+// and so the token.
 export function errorCode(err) {
   return typeof err?.code === "string" ? err.code.slice(0, WORD_MAX) : String(err?.name ?? "error").slice(0, WORD_MAX)
 }
@@ -168,9 +169,9 @@ export class Relay {
     // stated is, for each of the newest control.untold epochs an answer
     // stated a hold of, the hubs whose answers stated it, which that hold's
     // report counts as it is posted, the supervisor never seeing a hub; and
-    // reporting is the id of each report a post is out for.
+    // posting is the key of each outcome a post is out for (postOutcome).
     this.stated = new Map()
-    this.reporting = new Set()
+    this.posting = new Set()
     this.answering = false
     this.absentSince = io.clock.now()
     this.state = new Slot(this, "state")
@@ -264,9 +265,9 @@ export class Relay {
     }
     if (t === "state") return this.state.put(rest)
     if (t === "checkin") return this.checkin.put({ ...rest, supervisor: "answering" })
-    if (t === "hold_report") {
+    if (t === "hold_report" || t === "outcome") {
       const failed = (err) => this.log("relay_failed", { verb: "outcome", error: errorCode(err) })
-      return void this.postReport(header).catch(failed)
+      return void this.postOutcome(header).catch(failed)
     }
   }
 
@@ -284,25 +285,29 @@ export class Relay {
     hubs.add(hub)
   }
 
-  // postReport posts a hold's report the supervisor sent, its record as it
-  // came, t and id kept, with how many hubs' answers stated its hold: one post
-  // out a report, retried at the verb's backoff until taken, refused for good,
-  // or outcome_give_up_ms on, a 404 of a node whose build serves no outcome
-  // among the retries; a second report of an epoch, its hold placed again, is
-  // posted beside the first. One past outcome_bytes is dropped, logged.
-  async postReport(header) {
-    const { epoch, id } = header
-    if (this.reporting.has(id)) return this.log("report_dropped", { why: "posting" })
-    const body = Buffer.from(JSON.stringify({ ...header, hubs: this.stated.get(epoch)?.size ?? 0 }))
+  // postOutcome posts an outcome the supervisor sent, its record as it came,
+  // t kept: a batch's answer, one post out an epoch's seq, or a hold's report,
+  // one out its id, with how many hubs' answers stated its hold. Each is
+  // retried at the verb's backoff until taken, refused for good, or
+  // outcome_give_up_ms on, a 404 of a node whose build serves no outcome among
+  // the retries; a second report of an epoch, its hold placed again, is posted
+  // beside the first. One past outcome_bytes is dropped, logged.
+  async postOutcome(header) {
+    const report = header.t === "hold_report"
+    const kind = report ? "report" : "outcome"
+    const key = report ? `report ${header.id}` : `batch ${header.epoch} ${header.seq}`
+    if (this.posting.has(key)) return this.log(`${kind}_dropped`, { why: "posting" })
+    const doc = report ? { ...header, hubs: this.stated.get(header.epoch)?.size ?? 0 } : header
+    const body = Buffer.from(JSON.stringify(doc))
     if (body.length > this.bounds.outcome_bytes) {
-      return this.log("report_dropped", { why: "too_long", bytes: body.length })
+      return this.log(`${kind}_dropped`, { why: "too_long", bytes: body.length })
     }
-    this.reporting.add(id)
+    this.posting.add(key)
     const until = this.clock.now() + this.bounds.outcome_give_up_ms
     try {
       for (let attempt = 1; !this.leaving; attempt++) {
         const left = until - this.clock.now()
-        if (left <= 0) return this.log("report_given_up", {})
+        if (left <= 0) return this.log(`${kind}_given_up`, {})
         const answer = await this.send("outcome", "POST", {
           headers: { "content-type": "application/json" },
           body,
@@ -313,7 +318,7 @@ export class Relay {
         await this.wait(Math.min(this.retryWait(attempt, answer.retryAfter), Math.max(0, until - this.clock.now())))
       }
     } finally {
-      this.reporting.delete(id)
+      this.posting.delete(key)
     }
   }
 
@@ -434,14 +439,18 @@ export class Relay {
 
   // recordsOf is the records commands are handed on as, in their order: each
   // of a kind this build reads, past the cursor, where one at or below it is
-  // a repeat; a kind it does not read is logged once a hub and handed on to
-  // nothing, so a newer hub's command never ends the supervisor's link.
+  // a repeat, a batch under its own seq; a kind it does not read is logged
+  // once a hub and handed on to nothing, so a newer hub's command never ends
+  // the supervisor's link. A batch's events go on as the hub wrote them: the
+  // supervisor reads them whole or refuses the batch.
   recordsOf(commands) {
     const out = []
     for (const c of commands) {
       if (c.seq <= (this.cursor ?? 0)) continue
       if (c.kind === "ended") {
         out.push({ t: "ended", v: VERSION, epoch: c.epoch, words: c.words })
+      } else if (c.kind === "batch") {
+        out.push({ t: "batch", v: VERSION, epoch: c.epoch, seq: c.batch, boot: c.boot, events: c.events })
       } else if (!this.unread.has(c.kind)) {
         this.unread.add(c.kind)
         this.log("command_unread", { kind: c.kind.slice(0, WORD_MAX) })

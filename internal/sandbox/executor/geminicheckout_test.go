@@ -75,7 +75,7 @@ cat > /dev/null; echo '{"type":"result","status":"success"}'
 }
 
 // A GEMINI CLI RUN WHOSE ONLY HOOK WOULD BE ITS CHECKOUTS' STARTS WITHOUT IT
-// WHERE THE BOX SWITCHES IT OFF (D709): `hooksConfig.disabled` naming
+// WHERE THE BOX SWITCHES IT OFF: `hooksConfig.disabled` naming
 // crewlet-checkouts, or `hooksConfig.enabled` false, starts a bare run, its
 // error stream saying once, naming the file and the key, that a checkout
 // cloned during it is not handed its skills; a run whose notes ride a hook is

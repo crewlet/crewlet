@@ -25,6 +25,13 @@ const CUTS = [
   ".crewlet-resource-name",
 ].join(", ");
 
+/** The words a reader sees: the kit's title leaves out words only a screen reader hears. */
+function shownText(element: HTMLElement): string {
+  const shown = element.cloneNode(true) as HTMLElement;
+  for (const heard of shown.querySelectorAll(".crewlet-visually-hidden")) heard.remove();
+  return (shown.textContent ?? "").replace(/\s+/g, " ").trim();
+}
+
 for (const width of [1440, 390]) {
   for (const theme of ["light", "dark"]) {
     test(`at ${width} in ${theme}, each dialog fits and says a cut name on hover`, async () => {
@@ -43,7 +50,7 @@ for (const width of [1440, 390]) {
           cuts += 1;
           fireEvent.mouseEnter(cut);
           expect(cut.getAttribute("title"), `${scene.name}: ${cut.textContent}`).toBe(
-            (cut.textContent ?? "").replace(/\s+/g, " ").trim(),
+            shownText(cut),
           );
         }
         cleanup();

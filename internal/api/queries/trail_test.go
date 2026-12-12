@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/store"
@@ -51,7 +52,7 @@ func trailFixture(t *testing.T) queries.Sources {
 			i++
 		}
 	}
-	return queries.Sources{
+	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Events:  fleetOf(log),
 		Company: companySource(t, company),
 		Chart:   leadsChart{lead: "lead", report: "eng-payments"},

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
@@ -161,7 +162,7 @@ func enrolSarah(t *testing.T, rig *writeRig, id string) {
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", OpID: "op-" + id, Reason: "the joiner",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		Grants: []iam.Grant{iam.GrantWorklet, iam.GrantDoclet},
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -201,8 +202,8 @@ func TestASuspensionEndsTheSessionsItCutsOff(t *testing.T) {
 	if err := rig.draining(func() error {
 		_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person,
-			AbsoluteExpiresAt: time.Now().UTC().Add(time.Hour),
-			ProvedAt:          time.Now().UTC(), OpID: "session:" + lineage,
+			AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
+			ProvedAt:          fleettime.New(nil, nil).Proved(), OpID: "session:" + lineage,
 		})
 		return err
 	}); err != nil {
@@ -216,7 +217,7 @@ func TestASuspensionEndsTheSessionsItCutsOff(t *testing.T) {
 		if err != nil || len(listed) != 1 {
 			t.Fatalf("the listing holds %+v (%v), want the one session", listed, err)
 		}
-		return listed[0].Live(time.Now())
+		return listed[0].Live(fleettime.New(nil, nil))
 	}
 	if !live() {
 		t.Fatal("the session is not live before the suspension")

@@ -96,13 +96,6 @@ var (
 	Scaleway = Rule{What: "Application name", Min: 1, Max: 64, LetterFirst: true,
 		Words: "Scaleway's rule: at most 64 characters."}
 
-	// Mattermost is a personal access token's description, by which the engine
-	// knows the tokens it minted: at most 255 bytes (the server's
-	// UserAccessToken.IsValid, mattermost/mattermost
-	// server/public/model/user_access_token.go; the API docs state none).
-	Mattermost = Rule{What: "Token description", Min: 1, Max: 255, LetterFirst: true,
-		Words: "Mattermost's rule: at most 255 characters."}
-
 	// Datadog is the local part of a service account's address: at most 64,
 	// the longest local part mail allows (RFC 5321, section 4.5.3.1.1).
 	Datadog = Rule{What: "Service account address (local part)", Min: 1, Max: 64, LetterFirst: true,

@@ -19,6 +19,7 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { InertWebSocket } from "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import { eventually } from "~/test/settle.ts";
 import { withDerived } from "~/test/org.ts";
 import { installDesktop, removeDesktop } from "~/test/desktopApp.ts";
@@ -83,13 +84,6 @@ afterEach(() => {
   location.hash = "#/";
 });
 
-const frames = (n: number) =>
-  new Promise<void>((resolve) => {
-    let left = n;
-    const step = () => (--left <= 0 ? resolve() : requestAnimationFrame(step));
-    requestAnimationFrame(step);
-  });
-
 /** The frame around `screen`, at `hash`, as an admin. */
 async function mount(hash: string, screen: ReactNode) {
   location.hash = hash;
@@ -117,7 +111,7 @@ async function mount(hash: string, screen: ReactNode) {
       </ClientContext.Provider>,
     ),
   );
-  await frames(4);
+  await laidOut();
 }
 
 function RoutedIntegrations() {
@@ -187,7 +181,7 @@ test("the integration page's agents grid fills its detail as the page narrows an
   });
   for (const width of [1440, 900, 1440]) {
     await page.viewport(width, 900);
-    await frames(4);
+    await laidOut();
     const detail = grid.closest<HTMLElement>(".crewlet-list-detail__detail")!;
     // THE PAGE ITSELF FILLS THE CONTENT COLUMN, whose child it is.
     const listDetail = detail.closest<HTMLElement>(".crewlet-list-detail")!;
@@ -206,15 +200,22 @@ test("the integration page's agents grid fills its detail as the page narrows an
 // THE INTEGRATION PAGE WITH ASK CREWLET DOCKED DRAWS AT EVERY WIDTH, inside
 // the desktop app, the rail folded and not: no render loop (React's "Maximum
 // update depth exceeded"). The precondition is held too: the panel stands
-// beside the page as a column at every width swept.
-test.each([
-  { browserOpen: false, height: 900 },
-  { browserOpen: false, height: 1117 },
-  { browserOpen: true, height: 900 },
-  { browserOpen: true, height: 1117 },
-])(
-  "the integration page beside Ask Crewlet's column never loops across widths ($height px tall, the app's browser open: $browserOpen)",
-  async ({ browserOpen, height }) => {
+// beside the page as a column at every width swept. SWEPT IN HALVES, which
+// share 2000 px so each width is reached from the one before it: the whole
+// sweep, laid out at every width, outran a case's bound on a loaded machine.
+test.each(
+  [
+    { browserOpen: false, height: 900 },
+    { browserOpen: false, height: 1117 },
+    { browserOpen: true, height: 900 },
+    { browserOpen: true, height: 1117 },
+  ].flatMap((shape) => [
+    { ...shape, from: 1440, to: 2000 },
+    { ...shape, from: 2000, to: 2560 },
+  ]),
+)(
+  "the integration page beside Ask Crewlet's column never loops from $from to $to px ($height px tall, the app's browser open: $browserOpen)",
+  async ({ browserOpen, height, from, to }) => {
     const errors: string[] = [];
     const real = console.error;
     console.error = (...args: unknown[]) => {
@@ -231,9 +232,9 @@ test.each([
         expect(document.querySelector(".crewlet-list-detail__detail")).not.toBeNull(),
       );
       desktop.emit("layout.changed", { browserOpen, dashboardWidth: 1600, browserWidth: 0 });
-      for (let width = 1440; width <= 2560; width += 16) {
+      for (let width = from; width <= to; width += 16) {
         await page.viewport(width, height);
-        await frames(2);
+        await laidOut();
         expect(
           document.querySelector(".crewlet-app-shell__aside")?.getAttribute("data-shape"),
           `${width}px`,

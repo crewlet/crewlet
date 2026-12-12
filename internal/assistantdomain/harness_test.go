@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -386,12 +387,15 @@ func (n *node) conversation(c assistantdomain.Call, title string) uuid.UUID {
 	return id
 }
 
+// boot is the process n runs as, its node's first boot.
+func (n *node) boot() string { return n.id + ":boot-1" }
+
 // openTurn opens a turn in conversation and answers its id.
 func (n *node) openTurn(c assistantdomain.Call, conversation uuid.UUID) uuid.UUID {
 	n.t.Helper()
 	turn := uuid.New()
 	if _, _, err := n.writer.OpenTurn(n.t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: conversation, Turn: turn, Node: n.id, Model: "claude",
+		Conversation: conversation, Turn: turn, Node: n.id, Incarnation: n.boot(), Model: "claude",
 		Page: &wire.PageChip{Title: "Worklet › Tasks", Screen: "worklet-tasks"},
 	}); err != nil {
 		n.t.Fatalf("open a turn: %v", err)
@@ -440,7 +444,7 @@ func (n *node) propose(c assistantdomain.Call, turn uuid.UUID) uuid.UUID {
 		Body:          []byte(`{"title":"Payroll review"}`),
 		RequestDigest: hex64("a"), Digest: "sha256:" + hex64("d"),
 		OpKey: op("approve"), Card: proposalCard(id),
-		ExpiresAt: monday.Add(15 * time.Minute),
+		ExpiresAt: fleettime.StoredLapse(monday.Add(15 * time.Minute)),
 	}); err != nil {
 		n.t.Fatalf("create a proposal: %v", err)
 	}

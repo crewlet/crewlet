@@ -319,8 +319,10 @@ function ranNow(receipt: unknown): string | undefined {
     runs.filter((r) => r.status === status).map((r) => handleLabel(r.handle));
   const sent = [...by("fired"), ...by("already_fired")];
   const paused = by("paused");
+  const onHold = by("held");
   const waiting = [...by("not_ready"), ...by("unknown")];
   const parts = [sent.length ? `Sent to ${list(sent)}.` : ""];
+  if (onHold.length) parts.push("The company is on hold, so nobody was woken.");
   if (paused.length)
     parts.push(`${list(paused)} ${paused.length === 1 ? "is" : "are"} paused and was not woken.`);
   if (waiting.length)

@@ -7,8 +7,8 @@ import (
 	"github.com/crewlet/crewlet/internal/skillname"
 )
 
-// SKILLS AS GROK BUILD LISTS THEM (checkoutSpec.ListedAs "grok"): Grok Build
-// 1.0.92 lists a skill under [skillname.GrokListed] of its frontmatter name,
+// SKILLS AS GROK BUILD LISTS THEM (checkoutSpec.ListedAs "grok", measured on
+// Grok Build 1.0, untested on 2.0.15): Grok Build 1.0 lists a skill under [skillname.GrokListed] of its frontmatter name,
 // its directory's name (a command's file less `.md`) where that fails, one
 // with no frontmatter under its own name, and settles two that list alike by
 // its own rule (rows x1-x7, g4x): a skill whose own name rewrites to it, or a
@@ -20,7 +20,7 @@ import (
 // (inferred).
 
 // listedGrok is the [checkoutSpec.ListedAs] of a harness that lists skills as
-// Grok Build 1.0.92 does.
+// Grok Build 1.0 does.
 const listedGrok = "grok"
 
 // frontName is the `name` a SKILL.md's frontmatter gives, and whether it has
@@ -53,7 +53,7 @@ func frontName(path string) (string, bool) {
 
 // grokSessionSkills is those of dirs, in their order (the checkout's skill
 // directories in Grok's order, each walked), that a Grok Build session started
-// in the checkout lists, by Grok 1.0.92's rule (measured, rows x1-x7 and g4x):
+// in the checkout lists, by Grok 1.0's rule (measured, rows x1-x7 and g4x):
 // each listed as [skillname.GrokListed], none where that fails; a skill whose
 // own name (its directory's, a command's file's) rewrites to that name, and a
 // command (ranked by place, as the .grok command named like a .claude skill
@@ -100,7 +100,7 @@ func grokSessionSkills(dirs []skillDir) []skillDir {
 	return out
 }
 
-// grokListing is Grok Build 1.0.92's listing rule ([listingRule]): a copy
+// grokListing is Grok Build 1.0's listing rule ([listingRule]): a copy
 // is listed and keyed by its name rewritten ([skillname.Grok]); a home skill
 // or command takes its listed name and its own name rewritten. Grok drops the
 // copy behind such a home skill, whichever was written first, or keeps the
@@ -114,13 +114,13 @@ var grokListing = listingRule{harness: "Grok Build", walk: grokHomeWalk, key: sk
 	}}
 
 // grokHomeWalk is how the run's skills directory is walked for the names it
-// holds, as Grok Build 1.0.92 walks a skills directory (measured in a
+// holds, as Grok Build 1.0 walks a skills directory (measured in a
 // checkout's, rows g4s and g4x): below a skill, dot directories and
 // node_modules too, 6 directories deep.
 var grokHomeWalk = skillWalkOptions{Through: true, Every: true, Depth: 6}
 
 // bareSkill is a SKILL.md or command that opens with no frontmatter as its
-// copy: a frontmatter naming it name, then the file whole. Grok Build 1.0.92
+// copy: a frontmatter naming it name, then the file whole. Grok Build 1.0
 // describes a skill whose frontmatter has no description by its body's first
 // paragraph, as it does a bare one (measured, row g4y), so the copy lists
 // with the description the original would.

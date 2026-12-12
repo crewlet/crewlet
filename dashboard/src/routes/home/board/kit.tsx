@@ -51,7 +51,7 @@ import { missingFrom } from "~/components/CoverageNote.tsx";
 import { INCOMPLETE_NOTE } from "~/components/work.tsx";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import type { Coverage } from "~/contract/coverage.ts";
-import type { LogRefusal, QueryRefusal } from "~/protocol/index.ts";
+import type { LogRefusal, QueryRefusal, WithheldRefusal } from "~/protocol/index.ts";
 import { DEFAULT_RANGE, HOME_RANGE_SCREEN, isHomeRange, rangeOf } from "~/routes/home/model.ts";
 
 /** One choice a widget's setting offers: a saved view, a project, a seat. */
@@ -571,6 +571,7 @@ export function WidgetQuery({
   error,
   refusal,
   detail,
+  featureWithheld,
   loading,
   empty,
   gaps,
@@ -579,6 +580,8 @@ export function WidgetQuery({
   error: QueryErrorCode | string | null;
   refusal?: QueryRefusal | LogRefusal | null;
   detail?: string;
+  /** A feature the company's plan withholds, with its plan page ([QueryState]). */
+  featureWithheld?: WithheldRefusal | undefined;
   loading: boolean;
   /**
    * What the widget says when there is nothing to list, given only when that
@@ -589,7 +592,7 @@ export function WidgetQuery({
   gaps: readonly string[];
   children?: ReactNode;
 }) {
-  const state = { error, refusal, detail, loading };
+  const state = { error, refusal, detail, featureWithheld, loading };
   if (empty !== undefined) {
     if (gaps.length > 0) {
       return (

@@ -83,6 +83,7 @@ import { useParam } from "~/app/router.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { PageActions } from "~/app/frame/PageActions.tsx";
 import { PageToolbar } from "~/app/frame/PageToolbar.tsx";
+import { useWithheld, WithheldNotice } from "~/components/WithheldNotice.tsx";
 import { plainSeat } from "~/app/frame/cells.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -201,12 +202,21 @@ export function DelegatedDecisions() {
   const shown = (rows: readonly DelegatedVerdictRow[]) =>
     rows.filter((r) => rowMatches(r, q, verdict, giver, nameOf));
   const filtered = q.trim() !== "" || verdict !== "" || giver !== "";
+  // APPROVALS WITHHELD (ADR-0209): every request goes to people, as with
+  // delegation off, and the rules and what was decided stay readable here.
+  const held = useWithheld("approvals");
   return (
     <>
       <PageNote>
         Let agents decide some requests in a person&rsquo;s place; anything risky or unclear still
         goes to people.
       </PageNote>
+      {held?.withheld && (
+        <WithheldNotice feature="approvals" planPage={held.planPage}>
+          Every request goes to people meanwhile. The rules are kept, and apply again once the plan
+          includes them. You can still remove rules, or turn delegated decisions off.
+        </WithheldNotice>
+      )}
       <QueryState error={error} refusal={refusal} detail={detail} loading={loading && !data}>
         {data && (
           <>

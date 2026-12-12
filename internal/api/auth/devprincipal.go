@@ -135,6 +135,6 @@ func (g *Guard) devResolution(r *http.Request) *iam.Principal {
 	// could never reach a step-up surface could not edit the very company
 	// it was started to develop against. The bypass is already gated on an
 	// unversioned build and a loopback host; this adds no reach it lacks.
-	g.proof.stamp(&p, g.now())
+	g.proof.stamp(&p, g.fleet.Proved())
 	return &p
 }

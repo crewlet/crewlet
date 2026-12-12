@@ -54,8 +54,8 @@ func loggedShapes() []struct{ name, plain, text string } {
 // no value, and the text writes as Secrets does ([writesAsSecrets]).
 //
 // Mutation: read no decoded string ([decodedReading]), decode no `\u`
-// ([jsonEscapeAt]), or read a JSON value only at its line's start
-// ([jsonPartBefore]), and a value is shown.
+// ([jsonEscapeAt]), or read a JSON value only at its line's start (the
+// brace [loggedStrings] looks back for), and a value is shown.
 func TestAValueInALoggedStringIsHiddenAsInTheLineItCarries(t *testing.T) {
 	t.Parallel()
 	for _, c := range loggedShapes() {
@@ -219,7 +219,7 @@ func TestOnlyAWellFormedStringEscapedInLayersIsDecoded(t *testing.T) {
 		{"no JSON value", `msg="`, ` \"x\""`, ""},
 	} {
 		text := c.before + key + c.after
-		j, ok := loggedString(text, len(c.before), len(c.before)+len(key))
+		j, ok := loggedString(text, len(c.before), len(c.before)+len(key), nil)
 		switch {
 		case c.decoded == "" && ok:
 			t.Errorf("%s: decoded %q; want it read only as written", c.name, j.text)
@@ -241,7 +241,7 @@ func TestARangeMappedBackHoldsEveryEscapeItTouchesWhole(t *testing.T) {
 	t.Parallel()
 	const before = `{"log": "`
 	text := before + `Password: a\u00e9b \"x\""}`
-	j, ok := loggedString(text, len(before), len(before)+len("Password:"))
+	j, ok := loggedString(text, len(before), len(before)+len("Password:"), nil)
 	if !ok || j.text != "Password: a\u00e9b \"x\"" {
 		t.Fatalf("decoded %v, %q", ok, j.text)
 	}

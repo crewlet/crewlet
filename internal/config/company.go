@@ -1765,7 +1765,7 @@ func (c *Company) validateSandboxPlacement() error {
 			words.And(catalogue.Cells()))
 	}
 	p.wrap(c.validateSandboxBackends(reached))
-	p.wrap(c.validateRemoteSignIns())
+	p.wrap(c.validateOffHostSignIns())
 	p.wrap(c.validateChecksPodLife())
 	if local := catalogue.localBlock(); local != nil {
 		// THE IMAGE IS ONLY NEEDED WHERE A SEAT'S CONTAINER IS ACTUALLY RUN,
@@ -1806,9 +1806,9 @@ func (c *Company) validateSandboxPlacement() error {
 }
 
 // validateSandboxBackends refuses a reached cell no block serves, and a
-// `remote:` or `kubernetes:` block no cell reaches: each reads as
-// configuration and either fails every launch there or configures nothing. The
-// double serves every cell.
+// `kubernetes:` block no cell reaches: each reads as configuration and either
+// fails every launch there or configures nothing. The double serves every
+// cell.
 func (c *Company) validateSandboxBackends(reached map[Placement]string) error {
 	var p problems
 	catalogue := c.Providers.Sandbox
@@ -1819,9 +1819,6 @@ func (c *Company) validateSandboxBackends(reached map[Placement]string) error {
 		named, wanted := reached[cell]
 		switch {
 		case !wanted || catalogue.serves(cell):
-		case cell == PlacementRemote:
-			p.add(field(servingBlock(cell)), ErrMissing,
-				"%s runs in the remote cell, so providers.sandbox needs `remote:` naming the box service", named)
 		case cell == PlacementKubernetes:
 			p.add(field(servingBlock(cell)), ErrMissing,
 				"%s runs in the kubernetes cell, so providers.sandbox needs `kubernetes:` naming the "+
@@ -1831,19 +1828,17 @@ func (c *Company) validateSandboxBackends(reached map[Placement]string) error {
 				"%s runs in the %s cell, on this host, so providers.sandbox needs `local:`", named, cell)
 		}
 	}
-	for _, cell := range []Placement{PlacementRemote, PlacementKubernetes} {
-		if _, wanted := reached[cell]; catalogue.serves(cell) && !wanted {
-			// Only a company hosting code runs checks, and only the kubernetes
-			// cell takes them; its default naming the cell sends them there.
-			nothing, checks := "no executor", ""
-			if cell == PlacementKubernetes && c.CodeBackendFor() == CodeGitlet {
-				nothing, checks = "no executor or check", ", which runs this company's checks there too"
-			}
-			p.add(field(servingBlock(cell)), ErrConflict,
-				"%s runs in the %s cell, so the block is never asked for a box. "+
-					"Give an entry a seat runs on `run_in: %s` (or make it providers.sandbox.default_run_in%s), "+
-					"or remove the block", nothing, cell, cell, checks)
+	if _, wanted := reached[PlacementKubernetes]; catalogue.serves(PlacementKubernetes) && !wanted {
+		// Only a company hosting code runs checks, and only the kubernetes
+		// cell takes them; its default naming the cell sends them there.
+		nothing, checks := "no executor", ""
+		if c.CodeBackendFor() == CodeGitlet {
+			nothing, checks = "no executor or check", ", which runs this company's checks there too"
 		}
+		p.add(field(servingBlock(PlacementKubernetes)), ErrConflict,
+			"%s runs in the %s cell, so the block is never asked for a box. "+
+				"Give an entry a seat runs on `run_in: %s` (or make it providers.sandbox.default_run_in%s), "+
+				"or remove the block", nothing, PlacementKubernetes, PlacementKubernetes, checks)
 	}
 	return p.err()
 }
@@ -1878,11 +1873,10 @@ func (c *Company) validateChecksPodLife() error {
 	return p.err()
 }
 
-// validateRemoteSignIns refuses an entry placed in a cell off the engine host
+// validateOffHostSignIns refuses an entry placed in a cell off the engine host
 // that signs its harness in with a login this host keeps: a login file never
-// leaves the engine host (ADR-0188, ADR-0192), so every launch there would be
-// refused.
-func (c *Company) validateRemoteSignIns() error {
+// leaves the engine host (ADR-0192), so every launch there would be refused.
+func (c *Company) validateOffHostSignIns() error {
 	var p problems
 	if c.Providers.Sandbox.Fake {
 		return nil

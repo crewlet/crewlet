@@ -123,7 +123,7 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 	run.Status = StatusLaunching
 	// OWNED BY THE LEASE THAT LAUNCHED IT — see [PendingStore.BeginLaunch].
 	if fence.Fenced() {
-		run.Owner, run.OwnerEpoch = fence.Owner, fence.Epoch
+		s.own(&run, fence.Owner, fence.Epoch)
 	}
 	// Nor the job's name, new on every launch: a completion claims only the
 	// job it names.
@@ -259,7 +259,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		switch {
 		case !run.Continues:
 			existing.Round, existing.AnsweredJob = run.LaunchID, ""
-			existing.RoundRefusals = nil
+			existing.RoundRefusals, existing.BrowserHolds = nil, nil
 		case existing.asked():
 			existing.AnsweredJob = existing.LaunchID
 			// A REFUSAL THE ROUND CARRIES ON FROM is kept for the round's
@@ -326,7 +326,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		// A hold was on the previous job's resume, which is over.
 		existing.HeldFor, existing.HeldUntil = "", time.Time{}
 		if fence.Fenced() {
-			existing.Owner, existing.OwnerEpoch = fence.Owner, fence.Epoch
+			s.own(existing, fence.Owner, fence.Epoch)
 		}
 		// The previous suspension is worse than absent: a completion claimed
 		// before the new one lands would resume the conversation the LAST call
@@ -995,7 +995,7 @@ func (s *CoordStore) ClaimForResume(ctx context.Context, turnID string, tail Tai
 		before = run.Status
 		run.Status = StatusResumed
 		if fence.Fenced() {
-			run.Owner, run.OwnerEpoch = fence.Owner, fence.Epoch
+			s.own(run, fence.Owner, fence.Epoch)
 		}
 		return true
 	})
@@ -1632,7 +1632,7 @@ func (s *CoordStore) ReviveAnswer(ctx context.Context, turnID string, revival Re
 		run.Answer = &answer
 		run.Status = StatusAnswered
 		if revival.Fence.Fenced() {
-			run.Owner, run.OwnerEpoch = revival.Fence.Owner, revival.Fence.Epoch
+			s.own(run, revival.Fence.Owner, revival.Fence.Epoch)
 		}
 		return true
 	})
@@ -1761,7 +1761,7 @@ func (s *CoordStore) ClaimOwnership(ctx context.Context, turnID, owner string, e
 			// A newer lease owns it; taking it would put two engines on one box.
 			return false
 		}
-		run.Owner, run.OwnerEpoch = owner, epoch
+		s.own(run, owner, epoch)
 		return true
 	})
 	return won, err
@@ -1970,6 +1970,10 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 		run.Harness = box.Harness
 		run.SessionID = box.SessionID
 		run.PauseTTLSeconds = box.PauseTTLSec
+		if box.BoxWeight > 0 {
+			run.BoxWeight = box.BoxWeight
+		}
+		run.MemoryWaitSince = time.Time{}
 		// An attached box is RUNNING, so the pause stamp goes: a reused box
 		// still carried paused_at from its collect, which the operator board
 		// draws a held box from, so a live run would show as paused.
@@ -2319,6 +2323,20 @@ func (s *CoordStore) AddHanded(ctx context.Context, run PendingRun,
 		return false, nil
 	}
 	return true, nil
+}
+
+// MarkMemoryWait stamps a launching run as waiting for its node's memory.
+func (s *CoordStore) MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error {
+	_, _, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		// A RELAUNCH'S ROW STILL NAMES THE JOB BEFORE'S BOX while it waits, so
+		// the status alone says the launch has not attached its own.
+		if run.Status != StatusLaunching {
+			return false
+		}
+		run.MemoryWaitSince = at
+		return true
+	})
+	return err
 }
 
 // MarkBoxPaused stamps the box as paused, with the instant the pause TTL runs
@@ -2845,6 +2863,7 @@ func (s *CoordStore) MarkSuspended(ctx context.Context, turnID string, suspensio
 		run.ExecuteState = bytes.Clone(suspension.State)
 		run.Status = StatusRunning
 		run.Launch.Iteration = suspension.Iteration
+		run.ParkedAt = suspension.At.UTC()
 		return true
 	})
 	return won, err
@@ -3156,12 +3175,15 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 		next, measure := run.Launch.HarnessEnd.after(read.End), run.Launch.measured(read.Request, launch)
 		count, provider, release := run.Launch.counted(read.Count, read.CountProvider, read.CountRelease)
 		estimate := run.Launch.nextRequested(read.Next)
+		refused := run.Launch.FellBackRefused || read.FellBackRefused
 		if next == run.Launch.HarnessEnd && measure.same(run.Launch.Context) &&
 			count.same(run.Launch.ResumedCount) && provider == run.Launch.CountProvider &&
-			release == run.Launch.CountRelease && estimate == run.Launch.NextRequest() {
+			release == run.Launch.CountRelease && estimate == run.Launch.NextRequest() &&
+			refused == run.Launch.FellBackRefused {
 			return false
 		}
 		run.Launch.HarnessEnd, run.Launch.Context, run.Launch.ResumedCount = next, measure, count
+		run.Launch.FellBackRefused = refused
 		run.Launch.CountProvider, run.Launch.CountRelease = provider, release
 		run.Launch.setNextRequest(estimate)
 		return true
@@ -3633,3 +3655,14 @@ func decodeRun(record coord.Record) (_ PendingRun, err error) {
 
 // pendingRunKeys is every wire key [PendingRun] declares ([wireKeys]).
 func pendingRunKeys() map[string]bool { return wireKeys(reflect.TypeFor[PendingRun]()) }
+
+// own moves run to owner at epoch, every write that changes a run's owner
+// through it: a run another owner held is dated taken over, so busy time
+// counts its park from here and never recounts what that owner counted
+// (ADR-0207). A first owner takes no run over.
+func (s *CoordStore) own(run *PendingRun, owner string, epoch int64) {
+	if run.Owner != "" && run.Owner != owner {
+		run.ClaimedAt = s.clock().UTC()
+	}
+	run.Owner, run.OwnerEpoch = owner, epoch
+}

@@ -218,7 +218,7 @@ func TestAFailedBootWithdrawsItsGitletStatus(t *testing.T) {
 	borrowed := *back
 	borrowed.Queue = watched
 
-	if _, err := New(t.Context(), Options{Bootstrap: &b, Company: cfg, Backends: &borrowed}); err == nil {
+	if _, err := New(brokertest.GitletMemoryIn(t.Context()), Options{Bootstrap: &b, Company: cfg, Backends: &borrowed}); err == nil {
 		t.Fatal("a company whose embedding model resolves to nothing built an engine anyway — this case " +
 			"needs a boot that fails AFTER the native start built Gitlet")
 	}

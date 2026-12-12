@@ -1,0 +1,1 @@
+import{ea as e}from"./chunk-AZQBGKPR-rqEN_6pq.js";import{t}from"./react-Bss6qGM2.js";var n=t();function r({columns:t=4,flush:r=!1,className:i,children:a,...o}){return(0,n.jsx)(`div`,{...o,className:e(`crewlet-stat-group`,r&&`crewlet-stat-group--flush`,i),"data-columns":t,style:{"--crewlet-stat-group-cols":t,...o.style},children:a})}export{r as t};

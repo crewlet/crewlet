@@ -14,8 +14,8 @@ test("a box is said by where it runs, its memory, and what a run found", () => {
   ).toBe(
     "A directory on the engine host, as the engine's user, with a browser (firefox) and a container runtime (docker).",
   );
-  expect(boxWords({ cell: "remote" })).toBe(
-    "A box on the company's box service, on another machine. No run has read it yet.",
+  expect(boxWords({ cell: "kubernetes" })).toBe(
+    "A pod the engine started in its cluster, on another machine. No run has read it yet.",
   );
 });
 

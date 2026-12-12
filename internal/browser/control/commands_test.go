@@ -2,6 +2,7 @@ package control
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +30,12 @@ func end(t *testing.T, s *store, launch uuid.UUID, owner coord.BrowserControlOwn
 // endedOf is the ended command a job queues for epoch, in words, numbered seq.
 func endedOf(seq, epoch int64, words string) browser.Command {
 	return browser.Command{Seq: seq, Kind: browser.CommandEnded, Epoch: epoch, Words: words}
+}
+
+// sameCommands reports whether a and b carry the same commands in order: a
+// batch's events make a command no == compares.
+func sameCommands(a, b []browser.Command) bool {
+	return slices.EqualFunc(a, b, func(x, y browser.Command) bool { return reflect.DeepEqual(x, y) })
 }
 
 // EVERY END QUEUES THE ENGINE'S WORDS ONCE: a person's control the job read
@@ -82,7 +89,7 @@ func TestEveryEndQueuesTheEnginesWordsOnce(t *testing.T) {
 			first = woken[at]
 		}
 		mu.Unlock()
-		if want := []browser.Command{endedOf(1, epoch, words)}; at < 0 || !slices.Equal(first.Commands, want) ||
+		if want := []browser.Command{endedOf(1, epoch, words)}; at < 0 || !sameCommands(first.Commands, want) ||
 			first.Cursor != 1 {
 			t.Fatalf("the first answer stating no hold carried %+v at cursor %d, want %+v at 1: the end's words "+
 				"in the move that drops its hold", first.Commands, first.Cursor, want)
@@ -106,7 +113,7 @@ func TestEveryEndQueuesTheEnginesWordsOnce(t *testing.T) {
 		}
 		want = want[len(want)-coord.MaxBrowserControlEnds:]
 		p, err := j.Poll(0, browser.MaxPollAnswerBytes)
-		if err != nil || !slices.Equal(p.Commands, want) || p.Cursor != 6 {
+		if err != nil || !sameCommands(p.Commands, want) || p.Cursor != 6 {
 			t.Errorf("six ends none passed left %+v at cursor %d (%v), want the newest %d, %+v at 6", p.Commands,
 				p.Cursor, err, coord.MaxBrowserControlEnds, want)
 		}
@@ -147,7 +154,7 @@ func TestAnEndReadWithTheNextTakeIsQueuedBesideIt(t *testing.T) {
 		synctest.Wait()
 		want := []browser.Command{endedOf(1, first, endWords(j.boundary, tenureOf(t, s, launch, first)))}
 		p, err := j.Poll(0, browser.MaxPollAnswerBytes)
-		if err != nil || p.Hold == nil || p.Hold.Epoch != second || !slices.Equal(p.Commands, want) {
+		if err != nil || p.Hold == nil || p.Hold.Epoch != second || !sameCommands(p.Commands, want) {
 			t.Errorf("the read after a watch begun again, finding epoch %d released and %d taken, answers %+v "+
 				"(%v); want epoch %d stated beside %+v", first, second, p, err, second, want)
 		}
@@ -186,7 +193,7 @@ func TestAnEndReadOnlyAfterItsLeaseTurnedUnreadIsStillQueued(t *testing.T) {
 			tenure := tenureOf(t, s, j.launch, epoch)
 			want := []browser.Command{endedOf(1, epoch, endWords(j.boundary, tenure))}
 			p, err := j.Poll(0, browser.MaxPollAnswerBytes)
-			if tenure.EndedBy != by || err != nil || p.Hold != nil || !slices.Equal(p.Commands, want) {
+			if tenure.EndedBy != by || err != nil || p.Hold != nil || !sameCommands(p.Commands, want) {
 				t.Errorf("%s, ended %s, the job answers %+v (%v); want no hold and %+v, the end as %s", what,
 					tenure.EndedBy, p, err, want, by)
 			}
@@ -269,17 +276,17 @@ func TestAnAnswerCarriesEveryWaitingCommandThatFitsItsRoom(t *testing.T) {
 	two := length(answer(2, q.waiting[:2])) - length(own)
 	three := length(answer(3, q.waiting[:3])) - length(own)
 	for _, r := range []int{two, three - 1} {
-		if cursor, carried := q.fit(r, hold); !slices.Equal(carried, q.waiting[:2]) || cursor != 2 {
+		if cursor, carried := q.fit(r, hold); !sameCommands(carried, q.waiting[:2]) || cursor != 2 {
 			t.Errorf("a room of %d bytes, two commands taking %d beside the hold and three %d, carried %d at "+
 				"cursor %d; want two at 2", r, two, three, len(carried), cursor)
 		}
 	}
-	if cursor, carried := q.fit(10, hold); !slices.Equal(carried, q.waiting[:1]) || cursor != 1 {
+	if cursor, carried := q.fit(10, hold); !sameCommands(carried, q.waiting[:1]) || cursor != 1 {
 		t.Errorf("a room too small for any command carried %d at cursor %d, want the first at 1", len(carried),
 			cursor)
 	}
 	q.pass(3)
-	if cursor, carried := q.fit(room, nil); !slices.Equal(carried, []browser.Command{endedOf(4, 4, words)}) ||
+	if cursor, carried := q.fit(room, nil); !sameCommands(carried, []browser.Command{endedOf(4, 4, words)}) ||
 		cursor != 4 {
 		t.Errorf("after 3 the answer carried %+v at cursor %d, want the fourth alone at 4", carried, cursor)
 	}

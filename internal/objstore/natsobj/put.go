@@ -60,9 +60,9 @@ func (b *Backend) pieceTake(dataBytes int) int {
 // acknowledgements still out, and each purge after it.
 //
 // FIVE SECONDS, the broker API's own request timeout (the client's
-// defaultAPITimeout), which a purge is: a healthy broker answers in
-// milliseconds, and one that has not in five seconds is the reason the put
-// failed in the first place.
+// defaultAPITimeout): what a clean-up leaves the collector removes, abandoning
+// an upload's pieces a day after it began and deleting metadata no row names,
+// so the put's caller is not held past this for leftovers already provided for.
 const purgeWait = 5 * time.Second
 
 // Put implements [objstore.Backend].
@@ -391,6 +391,7 @@ func (p *put) clean(ctx context.Context) {
 func (p *put) purge(ctx context.Context, subject string) error {
 	ctx, cancel := context.WithTimeout(ctx, purgeWait)
 	defer cancel()
+	//metaterm:bound a failed put's clean-up, left past purgeWait to the collector (its doc)
 	if err := p.b.stream.Purge(ctx, jetstream.WithPurgeSubject(subject)); err != nil &&
 		!errors.Is(err, jetstream.ErrStreamNotFound) {
 		return err

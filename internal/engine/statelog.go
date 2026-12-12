@@ -26,7 +26,6 @@ import (
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/maintenance"
-	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -104,8 +103,8 @@ type runningLog struct {
 
 	// evicted is this domain's eviction gate, taken from the write fence so
 	// readiness reads the row the write path reads: two sources for one fact
-	// is how a node whose writes every peer drops still answers reads (D109
-	// (b)). Nil for a domain with no gate: "not evicted".
+	// is how a node whose writes every peer drops still answers reads. Nil
+	// for a domain with no gate: "not evicted".
 	evicted func(ctx context.Context) (bool, error)
 
 	// progress is what a snapshot cannot see: whether the checkpoint moves,
@@ -224,16 +223,9 @@ type stateLog struct {
 	// the runners and write of the row must not interleave with another's.
 	publishing sync.Mutex
 
-	// skew is the heartbeat's last measure of the fleet's clocks (this
-	// node's and the register-leading broker member's distance from the data
-	// nodes' median, [stateLog.measureSkew]); nil until a beat measures,
-	// after two misses in a row, or once the heartbeat stops. Atomic: the
-	// alarm reads it on another loop (clockskew.go).
-	skew atomic.Pointer[skewMeasure]
-
-	// skewMisses counts publishes in a row that measured nothing, which
-	// drops [stateLog.skew] ([stateLog.recordSkew]). Guarded by publishing.
-	skewMisses int
+	// clock is the engine's measure of this node's clock against the fleet's,
+	// which every publish records (fleetclock.go) under publishing.
+	clock *fleetClock
 
 	// clustered is whether the broker has peers, which a replicated create's
 	// budget branches on, and so how long a reanchor's steps after its append
@@ -622,13 +614,17 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	// The keyring is required wherever a domain runs, checked here so the
 	// refusal names the configuration. Every record is signed under it: the
 	// broker's admission vouches for a connection, never a record.
-	if _, err = recordseal.NewSigner(registeredDomains()[0].Name(), recordKeyring(boot)); err != nil {
+	ring, err := recordKeyring(boot)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = recordseal.NewSigner(registeredDomains()[0].Name(), ring); err != nil {
 		return nil, err
 	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s := &stateLog{
 		mode:   e.Mode(),
-		ring:   recordKeyring(boot),
+		ring:   ring,
 		nodeID: nodeID, db: e.backends.Store, fleet: e.backends.Fleet,
 		epoch:   e.applyEpoch,
 		metrics: e.metrics,
@@ -641,6 +637,7 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 		heartbeatNudge: make(chan struct{}, 1),
 		tailHoldEvery:  statelog.TrimHoldHeartbeat,
 		admit:          e.nudgeAdmission,
+		clock:          e.fleetTime,
 	}
 	// Provision every log first, then decide whether this node can replay
 	// from where it is: the join reads each stream's first surviving
@@ -2078,13 +2075,18 @@ func (e *Engine) joinExpectation(s *stateLog) func(context.Context) ([]string, e
 		}
 		// No register, no rows: nobody a row could add.
 		var rows []coord.NodePositions
+		var stored coord.StoreNow[coord.InPositions]
 		if s.fleet != nil {
 			if rows, err = s.fleet.Positions(ctx); err != nil {
 				return nil, fmt.Errorf("read the positions register: %w", err)
 			}
+			// AFTER THE ROWS, so no row reads older than it is.
+			if stored, err = coord.ReadStoreNow[coord.InPositions](ctx, s.fleet); err != nil {
+				return nil, fmt.Errorf("read the positions register's clock: %w", err)
+			}
 		}
 		own := s.donor.Load()
-		return joinDonors(time.Now(), s.nodeID, own != nil && own.Serving(), live, rows), nil
+		return joinDonors(stored, s.nodeID, own != nil && own.Serving(), live, rows), nil
 	}
 }
 
@@ -2093,13 +2095,13 @@ func (e *Engine) joinExpectation(s *stateLog) func(context.Context) ([]string, e
 // ([statelog.CollectOffers]). Sorted, so one fleet is one expectation:
 //
 //   - every live data node, each running a donor (its row may lag a beat);
-//   - every node whose row the store took lately and names an artefact
-//     ([donorRowWithin]), whatever its presence: a draining node gives
+//   - every node whose row the register took within [donorRowFresh] of now,
+//     on its own clock, and names an artefact, whatever its presence: a draining node gives
 //     presence up first but serves its donor until its state log stops, and
 //     in a rolling upgrade it likely holds the newest artefact;
 //   - this node only when its own donor serves (ownServing): the boot's join
 //     runs before any donor starts and would wait the whole window on itself.
-func joinDonors(now time.Time, own string, ownServing bool,
+func joinDonors(now coord.StoreNow[coord.InPositions], own string, ownServing bool,
 	live []statelog.Presence, rows []coord.NodePositions) []string {
 
 	named := make(map[string]bool, len(live)+len(rows)+1)
@@ -2107,7 +2109,7 @@ func joinDonors(now time.Time, own string, ownServing bool,
 		named[p.NodeID] = true
 	}
 	for _, row := range rows {
-		if namesArtefact(row) && (row.StoredAt.IsZero() || now.Sub(row.StoredAt) <= donorRowWithin) {
+		if namesArtefact(row) && (row.StoredAt.IsZero() || !row.StoredAt.StoodFor(now, donorRowFresh)) {
 			named[row.NodeID] = true
 		}
 	}
@@ -2123,18 +2125,9 @@ func joinDonors(now time.Time, own string, ownServing bool,
 // register row for a join to wait on the artefact it names: four heartbeats, as
 // [statelog.TrimHoldStale] derives, since a node may miss three and still run
 // its donor. Waiting on a node just dead costs the [statelog.OfferWindow];
-// leaving out a running one costs its offer, maybe the only one. Judged across
-// two clocks as [donorRowWithin].
+// leaving out a running one costs its offer, maybe the only one. Judged on the
+// register's own clock (ADR-0210), so no node's clock widens it.
 const donorRowFresh = 4 * statelog.PositionHeartbeat
-
-// donorRowWithin is how long ago, by this node's clock, the store may have
-// taken a row for [joinDonors] to name its node: [donorRowFresh] plus twice
-// [objstore.AssumedClockSkew], since the stored instant is the store leader's
-// clock and this node's may stand the skew the other way. A joiner reads once
-// and has nothing to watch, and at boot nothing has measured its clock yet. Too
-// long costs a stopped node's [statelog.OfferWindow]; too short leaves out a
-// draining donor's offer.
-const donorRowWithin = donorRowFresh + 2*objstore.AssumedClockSkew
 
 // namesArtefact reports whether a register row says its node holds an
 // artefact of the estate ([stampSnapshot]): a size on the row, or a snapshot
@@ -3350,7 +3343,7 @@ func (s *stateLog) startPositionHeartbeat() {
 // its last one (clockskew.go).
 func (s *stateLog) beat(ctx context.Context, interval time.Duration,
 	publish func(context.Context)) {
-	defer s.forgetSkew()
+	defer s.clock.forget()
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
@@ -3414,17 +3407,22 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	rows, rowsErr := s.fleet.Positions(ctx)
 	floors := s.readFloors(ctx)
 	generations, unreadGen := map[string]uint32(nil), map[string]error{}
-	var clocks *skewMeasure
+	var own *clockRow
+	var peers []clockRow
 	if rowsErr == nil {
 		s.observeUsageGenerations(rows)
 		generations, unreadGen = s.fleetGenerations(ctx, rows, floors, s.openLogs(), above)
-		// How far this node's clock and the broker member's stand from the
-		// fleet's, off the rows just read (clockskew.go).
-		clocks = s.measureSkew(rows)
+		for _, row := range rows {
+			if c := positionsClock(row); row.NodeID != s.nodeID {
+				peers = append(peers, c)
+			} else {
+				own = &c
+			}
+		}
 	}
-	// Recorded on every publish, a failed reading included: a publish that
-	// measured nothing is a miss, and two in a row drop the measure.
-	s.recordSkew(clocks)
+	// How far this node's clock stands from the fleet's, off the rows just
+	// read, recorded on every publish, a failed reading a miss (fleetclock.go).
+	s.clock.observe(own, peers, true, readFailure(rowsErr))
 	genErr := func(name string) error {
 		if rowsErr != nil {
 			return rowsErr
@@ -3583,6 +3581,10 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	stampSnapshot(&row, s.snapshot.Load())
 	s.positionGauges(ctx, row, floors)
 	s.deferralGauges(row.At)
+	// STAMPED AS IT IS WRITTEN, so its offset errs by the write alone, which
+	// the stamp-to-ack it carries bounds (fleetclock.go).
+	at, ack := s.clock.stamp()
+	row.At, row.AckWithin = at.UTC(), ack
 	if err := s.fleet.PutPositions(ctx, row); err != nil {
 		if ctx.Err() != nil {
 			return
@@ -3594,6 +3596,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 				"heartbeat retries")
 		return
 	}
+	s.clock.wrote(at)
 	// A row the trim now counts releases the pin an adoption held for exactly
 	// this moment, once written.
 	s.releaseCountedTail(ctx, tail, row)
@@ -3634,7 +3637,7 @@ func (s *stateLog) positionGauges(ctx context.Context, row coord.NodePositions,
 
 // deferralGauges publishes how long this node has held what it cannot decode:
 // seconds beside the count, since the age decides whether this node's copy
-// stays in service (D122). On the heartbeat, where [progress] observes when
+// stays in service. On the heartbeat, where [progress] observes when
 // the oldest arrived.
 func (s *stateLog) deferralGauges(now time.Time) {
 	if s.metrics == nil {

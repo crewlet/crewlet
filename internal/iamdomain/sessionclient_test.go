@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
 
@@ -38,7 +39,7 @@ func TestASessionIsListedWithTheBrowserAndAddressThatOpenedIt(t *testing.T) {
 			if err := rig.draining(func() error {
 				_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 					Lineage: lineage, Person: person,
-					AbsoluteExpiresAt: time.Now().UTC().Add(time.Hour),
+					AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
 					UserAgent:         tc.ua, Remote: tc.remote, OpID: "session:" + lineage,
 				})
 				return err

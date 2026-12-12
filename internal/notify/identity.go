@@ -144,9 +144,9 @@ func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 // ExternalID is the id a seat is known by in a namespace: the reverse of
 // [Registry.ByExternalID], which is what a writer reads to withdraw the id it
 // registered for a seat. Empty when the seat has none there. It is the id an
-// event names the sender by, never an address: a Mattermost person's is a
-// 26-character user id, which no message can mention. On a namespace whose ids
-// are seat handles it is the handle, for a seat the registry holds.
+// event names the sender by, never an address: a Slack person's is a `U…`
+// user id, which no message spells out. On a namespace whose ids are seat
+// handles it is the handle, for a seat the registry holds.
 func (r *Registry) ExternalID(namespace, handle string) string {
 	if r.handles[namespace] {
 		if _, ok := r.ByHandle(handle); ok {
@@ -294,15 +294,6 @@ func (r *Registry) ReconcileHumanContacts(o *org.Organization, lookup org.EnvLoo
 				continue
 			}
 			for _, id := range resolved {
-				if id.Transport.AddressedByName() {
-					// A contact declared as the name a person is
-					// addressed by where events carry an account id
-					// (Mattermost's username) is a key no event
-					// looks up: the transport registers its resolved
-					// id. Still counted, since an unset ${VAR}
-					// behind it is reported here either way.
-					continue
-				}
 				key := identityKey{string(id.Transport), id.ExternalID}
 				declared[key] = append(declared[key], handle)
 			}

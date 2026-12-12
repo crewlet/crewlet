@@ -52,7 +52,8 @@ let cached: { modules: Module[]; suites: Module[] } | null = null;
  * from: a suite (`.test.`), or a benchmark (`.bench.`), which `vitest bench`
  * runs as `vitest run` runs a suite. A benchmark ships no more than a suite
  * does, so a gate over what ships reads neither, and a gate over the suites
- * reads both: a case in either is the same `test` with the same budgets.
+ * reads both: a case in either is the same `test`, though in a benchmark it
+ * runs under the bound `bounds.ts` sizes for a bench.
  */
 const isSuite = (name: string) => name.includes(".test.") || name.includes(".bench.");
 

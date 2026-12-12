@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/modelcatalog"
 	"github.com/crewlet/crewlet/internal/org"
@@ -73,6 +74,11 @@ func (f fakeDevices) ListDeviceSignIns(context.Context) ([]coord.DeviceSignIn, e
 	return f, nil
 }
 
+// fleetAt is the fleet's time d past pinned, unmeasured.
+func fleetAt(d time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return pinned.Add(d) }, nil)
+}
+
 // fakeModelChecks is each entry's latest check, as the engine reads it: a lapsed
 // record is the engine's to leave out, so this holds none.
 type fakeModelChecks map[string]coord.ModelCheck
@@ -108,6 +114,7 @@ func modelSources(t *testing.T, backend coord.Backend) queries.Sources {
 		},
 		DeviceSignIns: fakeDevices{},
 		ModelChecks:   fakeModelChecks{},
+		FleetTime:     fleetAt(0),
 	}
 }
 
@@ -148,7 +155,7 @@ func TestModelStateIsTheFleetsStatusRecords(t *testing.T) {
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", Plan: "3f9a1c0e22b1", SignIn: "token", Resolves: true,
 			LastAnswer: pinned.Add(-time.Hour),
-			SittingOut: &coord.ModelSitOut{Until: soon, Since: pinned.Add(-time.Minute),
+			SittingOut: &coord.ModelSitOut{Until: soon, Since: pinned.Add(-time.Minute), Left: time.Hour,
 				Window: "session", Said: "You've hit your session limit"}},
 		{Key: "codex-review", SignIn: "none",
 			LastFailure: &coord.ModelFailure{Kind: "auth", At: pinned.Add(-2 * time.Hour),
@@ -158,7 +165,7 @@ func TestModelStateIsTheFleetsStatusRecords(t *testing.T) {
 	presentNode(t, backend, "node-b", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", Plan: "3f9a1c0e22b1", SignIn: "token", Resolves: true,
 			LastAnswer: pinned.Add(-10 * time.Minute),
-			SittingOut: &coord.ModelSitOut{Until: later, Since: pinned.Add(-time.Minute),
+			SittingOut: &coord.ModelSitOut{Until: later, Since: pinned.Add(-time.Minute), Left: 3 * time.Hour,
 				Window: "weekly", ResetsAt: later},
 			Parked: []coord.ParkedSeat{{Seat: qa, Since: pinned.Add(-20 * time.Minute)}}},
 	}})
@@ -340,7 +347,7 @@ func TestAMemberReadsNoCredentialAccountOrSentence(t *testing.T) {
 	backend := coordmemory.New()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", Plan: "3f9a1c0e22b1", SignIn: "token", Resolves: true,
-			SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Window: "session",
+			SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Left: time.Hour, Window: "session",
 				Said: "You've hit your session limit"},
 			LastFailure: &coord.ModelFailure{Kind: "rate_limit", At: pinned, Said: "limit"}},
 	}})
@@ -428,13 +435,14 @@ func TestAnEntrysLimitWindowsAreOneReadingOfTheFleet(t *testing.T) {
 		{Key: "codex-review", SignIn: "none", Limits: []coord.ModelLimit{
 			{Window: "weekly", Hours: 168, State: "reached", Used: used(1), ResetsAt: pinned.Add(-time.Minute),
 				Seen: pinned.Add(-time.Hour)},
-		}, SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Since: pinned.Add(-time.Minute), Window: "session"}},
+		}, SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Since: pinned.Add(-time.Minute), Left: time.Hour,
+			Window: "session"}},
 	}})
 	presentNode(t, backend, "node-b", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", SignIn: "token", Resolves: true, Limits: []coord.ModelLimit{
 			{Window: "session", Hours: 5, State: "ok", Used: used(0.4), Seen: pinned.Add(-time.Minute)},
 		}, SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), ResetsAt: week,
-			Since: pinned.Add(-time.Minute), Window: "model"}},
+			Since: pinned.Add(-time.Minute), Left: time.Hour, Window: "model"}},
 	}})
 	s := modelSources(t, backend)
 	s.Now = func() time.Time { return pinned }
@@ -495,10 +503,10 @@ func TestAModelsHealthIsTheFirstThatHolds(t *testing.T) {
 			queries.HealthReady},
 		{"a sit-out over everything", coord.ModelStatus{Key: "default", SignIn: "token",
 			Resolves: true, LastFailure: &coord.ModelFailure{Kind: "auth", At: pinned},
-			SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Minute)}}, queries.HealthSittingOut},
+			SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Minute), Left: time.Minute}}, queries.HealthSittingOut},
 		{"a window that ended", coord.ModelStatus{Key: "default", SignIn: "token",
 			Resolves: true, LastAnswer: pinned,
-			SittingOut: &coord.ModelSitOut{Until: pinned.Add(-time.Minute)}}, queries.HealthReady},
+			SittingOut: &coord.ModelSitOut{Until: pinned.Add(-time.Minute), Left: -time.Minute}}, queries.HealthReady},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -571,7 +579,7 @@ func (fakeCatalogue) Provider(_ context.Context, provider string) (modelcatalog.
 // THE VENDOR'S PAGE, and OpenCode its provider's models in its own grammar.
 func TestAModelStepIsOfferedTheCataloguesModels(t *testing.T) {
 	t.Parallel()
-	s := queries.Sources{Catalogue: fakeCatalogue{}}
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Catalogue: fakeCatalogue{}}
 	got := answer(t, s, "llm_models", map[string]any{"harness": "claude-code"}).(queries.ModelsAnswer)
 	if got.Provider != "anthropic" || got.Source != "models.dev" || len(got.Models) != 1 ||
 		got.DocsURL == "" || !slices.ContainsFunc(got.Aliases, func(a queries.ModelAliasRow) bool {
@@ -600,9 +608,9 @@ func TestAModelStepIsOfferedTheCataloguesModels(t *testing.T) {
 	if got.Provider != "google" || len(got.Models) != 1 {
 		t.Errorf("gemini-cli = %+v", got)
 	}
-	got = answer(t, s, "llm_models", map[string]any{"harness": "cursor-agent"}).(queries.ModelsAnswer)
+	got = answer(t, s, "llm_models", map[string]any{"harness": "copilot"}).(queries.ModelsAnswer)
 	if got.Source != "none" || got.Provider != "" || len(got.Models) != 0 || got.Reason == "" {
-		t.Errorf("cursor-agent = %+v, want no catalogue and a reason", got)
+		t.Errorf("copilot = %+v, want no catalogue and a reason", got)
 	}
 	got = answer(t, s, "llm_models", map[string]any{"harness": "pi", "provider": "anthropic"}).(queries.ModelsAnswer)
 	if got.Models[0].ID != "anthropic/m-1" {
@@ -626,8 +634,9 @@ func TestADeviceSignInIsReadUntilItLapses(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
 	s := queries.Sources{DeviceSignIns: fakeDevices{{ID: id, Entry: "codex-review", Node: "node-a",
-		Status: coord.DeviceApproved, StartedAt: pinned.Add(-5 * time.Minute),
-		ExpiresAt: pinned.Add(10 * time.Minute), RevisionID: "r-9", Epoch: 42}}}
+		Status: coord.DeviceApproved, StartedAt: fleetAt(-5 * time.Minute).Started(),
+		ExpiresAt: fleetAt(0).DeadlineIn(10 * time.Minute), RevisionID: "r-9", Epoch: 42}},
+		FleetTime: fleetAt(0)}
 	got := asMap(t, answer(t, s, "llm_device_sign_in", map[string]any{"id": id.String()}))
 	if got["status"] != "approved" || got["entry"] != "codex-review" {
 		t.Errorf("answer = %v", got)
@@ -635,7 +644,7 @@ func TestADeviceSignInIsReadUntilItLapses(t *testing.T) {
 	if reload, _ := got["reload"].(map[string]any); reload["revision_id"] != "r-9" || reload["epoch"] != float64(42) {
 		t.Errorf("reload = %v", got["reload"])
 	}
-	s.Now = func() time.Time { return pinned.Add(time.Hour) }
+	s.FleetTime = fleetAt(time.Hour)
 	r := queries.NewRegistry()
 	queries.Register(r, s)
 	if _, err := r.Answer(everyGrant(t), "llm_device_sign_in", map[string]any{"id": id.String()}); !errors.Is(err, queries.ErrNotFound) {
@@ -653,17 +662,17 @@ func TestADeviceSignInIsReadUntilItLapses(t *testing.T) {
 func TestAModelsCheckIsReadByItsEntryFromAnyNode(t *testing.T) {
 	t.Parallel()
 	running := coord.ModelCheck{ID: uuid.New(), Entry: "sonnet", Node: "node-b", Smoke: true,
-		StartedAt: pinned.Add(-time.Minute), Deadline: pinned.Add(2 * time.Minute), By: "jane.doe",
+		StartedAt: fleetAt(-time.Minute).Started(), Deadline: fleetAt(0).DeadlineIn(2 * time.Minute), By: "jane.doe",
 		ByKind: iam.ActorHuman}
 	checks := fakeModelChecks{"sonnet": running}
-	s := queries.Sources{ModelChecks: checks, Now: func() time.Time { return pinned }}
+	s := queries.Sources{ModelChecks: checks, FleetTime: fleetAt(0)}
 	got := asMap(t, answer(t, s, "llm_check", map[string]any{"key": "sonnet"}))
 	if got["state"] != "running" || got["node"] != "node-b" || got["ended_at"] != nil || got["check"] != nil ||
 		got["failure"] != nil || got["smoke"] != true || got["by"] != "jane.doe" {
 		t.Errorf("a running check = %v", got)
 	}
 
-	s.Now = func() time.Time { return pinned.Add(3 * time.Minute) }
+	s.FleetTime = fleetAt(3 * time.Minute)
 	got = asMap(t, answer(t, s, "llm_check", map[string]any{"key": "sonnet"}))
 	if failure, _ := got["failure"].(string); got["state"] != "lost" || !strings.Contains(failure, "node-b") ||
 		got["ended_at"] != nil {
@@ -671,7 +680,7 @@ func TestAModelsCheckIsReadByItsEntryFromAnyNode(t *testing.T) {
 	}
 
 	ended := running
-	ended.EndedAt, ended.Answer = pinned, json.RawMessage(`{"ok":true,"lines":[{"check":"smoke","ok":true}]}`)
+	ended.EndedAt, ended.Answer = fleetAt(0).Started(), json.RawMessage(`{"ok":true,"lines":[{"check":"smoke","ok":true}]}`)
 	checks["sonnet"] = ended
 	got = asMap(t, answer(t, s, "llm_check", map[string]any{"key": "sonnet"}))
 	check, _ := got["check"].(map[string]any)
@@ -680,7 +689,7 @@ func TestAModelsCheckIsReadByItsEntryFromAnyNode(t *testing.T) {
 		t.Errorf("an ended check = %v, want what it found", got)
 	}
 	failed := running
-	failed.EndedAt, failed.Failure = pinned, "the node checking the model stopped before the check ended; check again"
+	failed.EndedAt, failed.Failure = fleetAt(0).Started(), "the node checking the model stopped before the check ended; check again"
 	checks["sonnet"] = failed
 	got = asMap(t, answer(t, s, "llm_check", map[string]any{"key": "sonnet"}))
 	if got["state"] != "ended" || got["check"] != nil || got["failure"] != failed.Failure {
@@ -733,7 +742,7 @@ func TestTheModelsAnswerCarriesNoMoney(t *testing.T) {
 	queries.Register(r, s)
 	admin := iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.New(), Login: "ops",
 		Kind: iam.KindPerson, Stage: iam.StageActive, Grants: iam.AllGrants,
-		ReauthAt: time.Now().Add(time.Hour)})
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)})
 	data, err := r.Answer(admin, "llm_entries", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -787,5 +796,46 @@ func TestTheModelsScreenNamesEveryCheckState(t *testing.T) {
 	}
 	if !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
 		t.Errorf("contract/models.ts ModelCheckState is %v, want exactly the engine's %v", got, want)
+	}
+}
+
+// A MODEL'S WINDOW IS JUDGED ON THE STATUS BUCKET'S CLOCK AND SHOWN ON THE
+// READER'S: each node's time left is carried from its row's stamp, the window
+// with the most left is the entry's, and it is shown ending at the reader's now
+// plus what is left. A node two hours ahead naming the latest Until is not the
+// latest window, and once the bucket's clock passes both, the entry is ready
+// whatever the writers' Untils still say.
+//
+// Mutation: judge Until against the reader's now, pick the latest by Until, or
+// show the writer's Until, and this is red.
+func TestAModelsWindowIsJudgedOnTheStatusBucketsClock(t *testing.T) {
+	t.Parallel()
+	backend := coordmemory.New()
+	stamped := pinned.Add(-30 * time.Minute)
+	fleet := coordmemory.NewFleet()
+	fleet.Clock = func() time.Time { return stamped }
+	recordsBeside.Store(backend, fleet)
+	ahead, behind := pinned.Add(2*time.Hour), pinned.Add(-time.Hour)
+	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
+		{Key: "default", SignIn: "token", Resolves: true,
+			SittingOut: &coord.ModelSitOut{Until: ahead.Add(time.Hour), Since: ahead, Left: time.Hour, Window: "session"}},
+	}})
+	presentNode(t, backend, "node-b", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
+		{Key: "default", SignIn: "token", Resolves: true,
+			SittingOut: &coord.ModelSitOut{Until: behind.Add(90 * time.Minute), Since: behind, Left: 90 * time.Minute,
+				Window: "weekly"}},
+	}})
+	stamped = pinned
+	def := entryOf(t, answer(t, modelSources(t, backend), "llm_entries", nil).(queries.ModelEntriesAnswer), "default")
+	if def.SittingOut == nil || def.SittingOut.Window != "weekly" || !def.SittingOut.Until.Equal(pinned.Add(time.Hour)) ||
+		!slices.Equal(def.SittingOut.Nodes, []string{"node-a", "node-b"}) {
+		t.Errorf("sitting_out = %+v, want node-b's weekly window, ending an hour from the reader's now, "+
+			"and both nodes", def.SittingOut)
+	}
+	stamped = pinned.Add(time.Hour + time.Second)
+	def = entryOf(t, answer(t, modelSources(t, backend), "llm_entries", nil).(queries.ModelEntriesAnswer), "default")
+	if def.SittingOut != nil || def.Health == queries.HealthSittingOut {
+		t.Errorf("past both windows on the bucket's clock, default = %s sitting out %+v, want neither",
+			def.Health, def.SittingOut)
 	}
 }

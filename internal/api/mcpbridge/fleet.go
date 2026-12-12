@@ -10,11 +10,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/backoff"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/httprelay"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/signedask"
 )
 
 // RelayName scopes the bridge's relay on the broker: its subjects are
@@ -51,6 +52,10 @@ type FleetOptions struct {
 	// hold their weight of (internal/httprelay).
 	Answers *queue.AnswerBudget
 
+	// Held counts the ids the relay's guards hold ([signedask.Meter]);
+	// required.
+	Held signedask.Meter
+
 	// HolderWait bounds how long a box's call waits for a node that can
 	// answer it: through a takeover, the old holder's lease running out
 	// and the new one recovering the seat. Required.
@@ -86,6 +91,7 @@ func (b *Bridge) Join(ctx context.Context, opts FleetOptions) (queue.Unsubscribe
 	relay, err := httprelay.New(httprelay.Options{
 		Fabric: opts.Fabric, Name: RelayName, Node: opts.Node, Owner: opts.Owner,
 		Keyring: opts.Keyring, Admit: b.admitRelayed, Handler: b.relayed(), Answers: opts.Answers,
+		Held: opts.Held,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("mcpbridge: %w", err)
@@ -203,7 +209,7 @@ func (b *Bridge) forward(w http.ResponseWriter, r *http.Request, sub subject, f 
 			// included: one path decides every call, and a node's own
 			// relay answers it as a peer's would.
 			outcome, reason := f.relay.Forward(ctx, w, req, owner, waiting.Done())
-			node := config.IncarnationNode(owner)
+			node := incarnation.Node(owner)
 			switch outcome {
 			case httprelay.Served:
 				return

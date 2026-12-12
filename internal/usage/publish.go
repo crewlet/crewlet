@@ -33,9 +33,11 @@ import (
 
 // A tick, every [FlushInterval], fingerprints today and yesterday (a turn that
 // ended at 23:59:58 is written after midnight) and re-derives only a day whose
-// fingerprint moved. Only an object whose content changed since this process
-// last published it is published. A record carries the object's whole
-// cumulative value, so a failed publish is repeated by the next tick.
+// fingerprint moved or a live turn segment overlaps ([PublisherDeps.Segments]),
+// whose busy time grows with no row. Only an object whose content changed
+// since this process last published it is published. A record carries the
+// object's whole cumulative value, so a failed publish is repeated by the next
+// tick.
 
 // An older day whose kept rows changed. A day counts the rows this node KEEPS
 // ([store.DB.UsageForDay]): counted on two nodes, a custody batch would be
@@ -167,6 +169,14 @@ type Store interface {
 // start's watermark publishes them unless the event log's floor has passed.
 const FinalFlushBudget = statelog.DefaultResolveBudget
 
+// Segments is the turn segments a node runs: Running each tick, and Counted
+// with those whose records its store now holds and the earliest instant a
+// tick still derives, before which an ended segment counts on no day it reads.
+type Segments interface {
+	Running() []store.RunningSegment
+	Counted(held []store.RunningSegment, endedBefore time.Time)
+}
+
 // Log is the domain's write authority, as the publisher uses it. Satisfied
 // by [statelog.Publisher].
 type Log interface {
@@ -216,6 +226,14 @@ type PublisherDeps struct {
 	// false for every seat.
 	Handle func(agentID string) (string, bool)
 
+	// Segments is the turn segments this node runs, read once a tick and
+	// counted as busy until the store holds their records (ADR-0202). Nil runs none.
+	Segments Segments
+
+	// Parked is the turns parked on runs whose seats this node holds, read
+	// once a tick, each counted as working from its park (ADR-0207). Nil is none.
+	Parked func() []store.RunningPark
+
 	// Now is the clock. Nil is [time.Now].
 	Now func() time.Time
 
@@ -237,6 +255,12 @@ type PublisherDeps struct {
 	// boot shortens it rather than waiting out fifteen seconds.
 	Every time.Duration
 
+	// Settled, when set, is told after each tick of [Publisher.Run] that
+	// settled today and yesterday: what a test decides on, since a tick that
+	// began after a change and settled has published it, while time having
+	// passed says nothing on a stalled runner. Production leaves it nil.
+	Settled func()
+
 	Logger *slog.Logger
 }
 
@@ -252,6 +276,9 @@ type Publisher struct {
 	// when it was last derived and every one of its objects was confirmed
 	// published.
 	marks map[string]store.UsageMark
+
+	// held is the live segments this tick's derivations found recorded.
+	held []store.RunningSegment
 
 	// published is the digest of the derivation whose record this process
 	// last published for each object — the derivation, not the record: what
@@ -446,9 +473,13 @@ func (p *Publisher) Run(ctx context.Context) {
 	ticker := time.NewTicker(p.deps.Every)
 	defer ticker.Stop()
 	for {
-		if err := transient(p.Flush(ctx)); err != nil && ctx.Err() == nil {
+		settled, flushed := p.flush(ctx, false)
+		if err := transient(flushed); err != nil && ctx.Err() == nil {
 			p.deps.Logger.WarnContext(ctx, "usage_flush_failed", "err", err,
 				"detail", "the day is re-derived and republished on the next tick")
+		}
+		if settled && p.deps.Settled != nil {
+			p.deps.Settled()
 		}
 		select {
 		case <-ctx.Done():
@@ -464,7 +495,8 @@ func (p *Publisher) Run(ctx context.Context) {
 func (p *Publisher) finalFlush(ctx context.Context) {
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), FinalFlushBudget)
 	defer cancel()
-	if err := transient(p.flush(final, true)); err != nil {
+	_, flushed := p.flush(final, true)
+	if err := transient(flushed); err != nil {
 		p.deps.Logger.WarnContext(final, "usage_final_flush_failed", "err", err,
 			"budget", FinalFlushBudget.String(),
 			"detail", "what this node's day gained since its last tick is published "+
@@ -478,12 +510,15 @@ func (p *Publisher) finalFlush(ctx context.Context) {
 //
 // It answers EVERY failure the tick met, joined — a permanent refusal among
 // them, which [permanentRefusal] recognises and the tick has already logged.
-func (p *Publisher) Flush(ctx context.Context) error { return p.flush(ctx, false) }
+func (p *Publisher) Flush(ctx context.Context) error {
+	_, err := p.flush(ctx, false)
+	return err
+}
 
 // flush is one tick, or — final — the stop's last: today and yesterday alone,
-// with every older day the marks or the watermark owe left owed. See the
-// file's header.
-func (p *Publisher) flush(ctx context.Context, final bool) error {
+// with every older day the marks or the watermark owe left owed, reporting
+// whether both of those settled. See the file's header.
+func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now, loc := p.deps.Now(), p.deps.Zone()
@@ -520,8 +555,10 @@ func (p *Publisher) flush(ctx context.Context, final bool) error {
 	window, err := p.window(ctx, now, loc)
 	if err != nil {
 		failed = append(failed, err)
-		return errors.Join(failed...)
+		return false, errors.Join(failed...)
 	}
+	live := p.live(now)
+	p.held = p.held[:0]
 
 	// THE MARKS ARE READ BEFORE ANY DAY IS DERIVED, so a settle that lands
 	// after the read is either in a derivation below or stamped above the
@@ -567,7 +604,7 @@ func (p *Publisher) flush(ctx context.Context, final bool) error {
 		older, olderSettled = nil, false
 	}
 	for _, day := range older {
-		settled, err := p.rederiveDay(ctx, day, now)
+		settled, err := p.rederiveDay(ctx, day, now, live)
 		failed = append(failed, err)
 		olderSettled = olderSettled && settled
 	}
@@ -577,13 +614,16 @@ func (p *Publisher) flush(ctx context.Context, final bool) error {
 			unsettled = append(unsettled, day)
 			continue
 		}
-		settled, err := p.flushDay(ctx, day)
+		settled, err := p.flushDay(ctx, day, live)
 		failed = append(failed, err)
 		if !settled {
 			unsettled = append(unsettled, day)
 		}
 	}
 
+	if p.deps.Segments != nil {
+		p.deps.Segments.Counted(p.held, window[0].Start)
+	}
 	if !final && olderSettled {
 		// EVERY OLDER DAY THIS PROCESS OWED IS PUBLISHED.
 		p.since = time.Time{}
@@ -646,7 +686,7 @@ func (p *Publisher) flush(ctx context.Context, final bool) error {
 			failed = append(failed, fmt.Errorf("usage: clear the re-derive marks: %w", err))
 		}
 	}
-	return errors.Join(failed...)
+	return caught && len(unsettled) == 0, errors.Join(failed...)
 }
 
 // keepWatermark writes the store's watermark if it moved: the start of
@@ -912,26 +952,66 @@ func (p *Publisher) olderDays(ctx context.Context, from time.Time, yesterday per
 // usageWindow is a day as the store's reads take it, with the two review
 // decisions a turn whose ending record states no tally is counted in — the
 // turn loop's own words, which the store cannot import.
-func usageWindow(day period.Window) store.UsageWindow {
+func usageWindow(day period.Window, live *store.UsageLive) store.UsageWindow {
 	return store.UsageWindow{Start: day.Start, End: day.End,
-		Accepted: string(phase.Done), SentBack: string(phase.SelfIterate)}
+		Accepted: string(phase.Done), SentBack: string(phase.SelfIterate), Live: live}
+}
+
+// live is the turn segments this node runs at now, nil for none.
+func (p *Publisher) live(now time.Time) *store.UsageLive {
+	var live store.UsageLive
+	if p.deps.Segments != nil {
+		live.Running = p.deps.Segments.Running()
+	}
+	if p.deps.Parked != nil {
+		live.Parked = p.deps.Parked()
+	}
+	if len(live.Running) == 0 && len(live.Parked) == 0 {
+		return nil
+	}
+	live.Now = now
+	return &live
+}
+
+// runsIn reports whether a live segment overlaps day, whose busy time then
+// moves with no row of the day saying so.
+func runsIn(live *store.UsageLive, day period.Window) bool {
+	if live == nil {
+		return false
+	}
+	for _, r := range live.Running {
+		from := r.StartedAt
+		if r.Park != nil && r.Park.Since.Before(from) {
+			from = r.Park.Since
+		}
+		if from.Before(day.End) && (r.EndedAt.IsZero() || r.EndedAt.After(day.Start)) {
+			return true
+		}
+	}
+	for _, r := range live.Parked {
+		if r.Park.Since.Before(day.End) && r.Until.After(day.Start) {
+			return true
+		}
+	}
+	return false
 }
 
 // flushDay re-derives one day of the two a tick fingerprints if it moved, and
 // publishes each object that changed — reporting whether the day settled.
-func (p *Publisher) flushDay(ctx context.Context, day period.Window) (bool, error) {
-	w := usageWindow(day)
+func (p *Publisher) flushDay(ctx context.Context, day period.Window, live *store.UsageLive) (bool, error) {
+	w := usageWindow(day, live)
 	mark, err := p.deps.Store.UsageMark(ctx, w)
 	if err != nil {
 		return false, fmt.Errorf("usage: fingerprint %s: %w", day.Label, err)
 	}
-	if last, seen := p.marks[day.Label]; seen && last == mark {
+	if last, seen := p.marks[day.Label]; seen && last == mark && !runsIn(live, day) {
 		return true, nil
 	}
 	derived, err := p.deps.Store.UsageForDay(ctx, w)
 	if err != nil {
 		return false, fmt.Errorf("usage: derive %s: %w", day.Label, err)
 	}
+	p.held = append(p.held, derived.Held...)
 	settled, err := p.publishDay(ctx, day.Label, derived)
 	if settled {
 		// EVERY OBJECT LANDED, OR WAS REFUSED FOR GOOD AND SAID SO: the
@@ -951,11 +1031,13 @@ func (p *Publisher) flushDay(ctx context.Context, day period.Window) (bool, erro
 // that has not published the day yet publishes every object of it (see the
 // file's header). A day older than the dispatch ledger keeps a fire is derived
 // without its schedules; see the file's header.
-func (p *Publisher) rederiveDay(ctx context.Context, day period.Window, now time.Time) (bool, error) {
-	derived, err := p.deps.Store.UsageForDay(ctx, usageWindow(day))
+func (p *Publisher) rederiveDay(ctx context.Context, day period.Window, now time.Time,
+	live *store.UsageLive) (bool, error) {
+	derived, err := p.deps.Store.UsageForDay(ctx, usageWindow(day, live))
 	if err != nil {
 		return false, fmt.Errorf("usage: derive %s again: %w", day.Label, err)
 	}
+	p.held = append(p.held, derived.Held...)
 	if day.Start.Before(now.Add(-p.deps.FireHistory)) {
 		derived.Schedules = nil
 	}
@@ -1054,16 +1136,18 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 				rec.Handle = handle
 			}
 		}
-		var busy time.Duration
 		for _, d := range s.Turns.Durations {
 			rec.Turns.Durations.Add(d)
-			busy += d
 		}
-		// ONLY A DAY WITH TURNS CARRIES IT: one with none was busy for
-		// none, and stays the format every build reads.
-		if s.Turns.Count > 0 {
-			busyMS := busy.Milliseconds()
+		// ONLY A DAY BUSY OR WITH TURNS CARRIES IT: one with neither stays
+		// the format every build reads.
+		if s.Turns.Count > 0 || s.Turns.Busy > 0 {
+			busyMS := s.Turns.Busy.Milliseconds()
 			rec.Turns.BusyMS = &busyMS
+		}
+		if s.Turns.Working > 0 {
+			workingMS := s.Turns.Working.Milliseconds()
+			rec.Turns.WorkingMS = &workingMS
 		}
 		for _, t := range s.Tokens {
 			rec.Tokens = append(rec.Tokens, Tokens{
@@ -1571,8 +1655,8 @@ func summary(r Record) string {
 			len(r.RepoReads)+r.RepoReadersElided, reads, bytes)
 	}
 	if m := r.Meters; m != nil {
-		out += fmt.Sprintf(" agent_runs=%d busy_ms=%d input_tokens=%d output_tokens=%d tool_calls=%d",
-			m.AgentRuns, m.BusyMS, m.InputTokens, m.OutputTokens, m.ToolCalls)
+		out += fmt.Sprintf(" agent_runs=%d busy_ms=%d input_tokens=%d output_tokens=%d tool_calls=%d agents=%d",
+			m.AgentRuns, m.BusyMS, m.InputTokens, m.OutputTokens, m.ToolCalls, len(m.Agents))
 	}
 	return out
 }

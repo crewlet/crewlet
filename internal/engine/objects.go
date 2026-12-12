@@ -56,6 +56,10 @@ type objectStore struct {
 	collector        *loop
 	collectorStopped bool
 
+	// counter is the storage count's loop ([Engine.startStorageCount]),
+	// started and stopped with the collector, over the same estates.
+	counter *loop
+
 	// duty is the collector's state between the duty's turns. ATOMIC
 	// because the alarm tick reads it on another goroutine.
 	duty atomic.Pointer[collectorDuty]
@@ -70,6 +74,9 @@ func (e *Engine) startObjects() error {
 	store, err := objstore.NewStore(e.backends.Objects)
 	if err != nil {
 		return fmt.Errorf("engine: the object store: %w", err)
+	}
+	if e.backends.Fleet != nil {
+		store.LimitRoom(&storageRoom{records: e.backends.Fleet, now: time.Now, clock: e.FleetTime()})
 	}
 	e.objects = &objectStore{store: store}
 	return nil
@@ -254,7 +261,11 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 	if o.collectorStopped || o.collector != nil {
 		return nil
 	}
-	c, err := e.newCollector(o.store, refs)
+	records, err := e.exportRecords()
+	if err != nil {
+		return err
+	}
+	c, err := e.newCollector(o.store, append(slices.Clone(refs), records))
 	if err != nil {
 		return fmt.Errorf("engine: the object collector: %w", err)
 	}
@@ -265,7 +276,24 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 		e.collectorTurn(ctx, claim, duty)
 		return collectorPoll
 	})
+	if e.backends != nil && e.backends.Fleet != nil {
+		o.counter = e.startStorageCount(ctx, refs)
+	}
 	return nil
+}
+
+// exportRecords is the collector's source over the company's export records
+// in the coordination store, whose parts no table names (ADR-0206). Refused on
+// a node holding no coordination store, where every part would read unnamed.
+func (e *Engine) exportRecords() (collect.Source, error) {
+	if e.backends == nil || e.backends.Fleet == nil {
+		return nil, errors.New("engine: the object collector reads the company's export records " +
+			"in the coordination store, and this node holds none")
+	}
+	fleet := e.backends.Fleet
+	return collect.Records(coord.CompanyExportClass, func(ctx context.Context) ([]objstore.Key, error) {
+		return coord.CompanyExportParts(ctx, fleet)
+	}), nil
 }
 
 // newCollector is the collector this engine runs over refs in store: the one
@@ -546,11 +574,14 @@ func (e *Engine) stopObjectCollector() {
 	}
 	o.collectorMu.Lock()
 	o.collectorStopped = true
-	l := o.collector
-	o.collector = nil
+	l, counter := o.collector, o.counter
+	o.collector, o.counter = nil, nil
 	o.collectorMu.Unlock()
 	if l != nil {
 		l.stop()
+	}
+	if counter != nil {
+		counter.stop()
 	}
 }
 

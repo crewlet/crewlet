@@ -6,6 +6,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -57,10 +59,8 @@ func TestTheRetentionsOutlastWhatTheyCover(t *testing.T) {
 	// code is gone. Below is a person at a browser: a window closing during a
 	// round trip to GitHub and two clicks refuses the operator.
 	//
-	// Checked here, not in internal/api/setupapi, because the record enforces
-	// it: the claim spending a state lapses at this TTL, so a longer
-	// manifestTTL would be a token validating after its record lapsed, the
-	// replay the record exists to stop. setupapi's manifestTTL IS this constant.
+	// Checked here, beside the spends bucket's age the spent state's record
+	// is held for. setupapi's manifestTTL IS this constant.
 	if coord.SetupOnceRetention >= time.Hour {
 		t.Errorf("coord.SetupOnceRetention %v outlives GitHub's one-hour one-time code, so "+
 			"a setup link can be completed after the code behind it is dead and the "+
@@ -72,14 +72,15 @@ func TestTheRetentionsOutlastWhatTheyCover(t *testing.T) {
 			"browser round trip to the vendor and two clicks — so the operator who "+
 			"did exactly what was asked is refused", coord.SetupOnceRetention)
 	}
-	// And the claims store must be able to keep it: a claim asking for
-	// longer than [coord.MaxClaimTTL] is an error, and the setup flow fails
-	// closed on every error, so a window past the ceiling would refuse
-	// every callback rather than spend one.
-	if coord.SetupOnceRetention > coord.MaxClaimTTL {
-		t.Errorf("coord.SetupOnceRetention %v is longer than the claims store keeps a "+
-			"claim (coord.MaxClaimTTL %v), so every setup callback is refused",
-			coord.SetupOnceRetention, coord.MaxClaimTTL)
+	// And the spends bucket keeps a spent state's claim past every instant
+	// a node still opens the state: its life, two clock errors at each end,
+	// and the jump the bucket's own clock may take across a failover
+	// (ADR-0201, ADR-0210). Shorter, a replay opens after its record lapsed.
+	if outlives := coord.SetupOnceRetention + 4*iam.WindowClockErr +
+		2*objstore.AssumedClockSkew; coord.MaxSpendClaimTTL < outlives {
+		t.Errorf("coord.MaxSpendClaimTTL %v is shorter than a setup state's life and "+
+			"its clocks' room (%v), so a spent state can open again after its record "+
+			"lapses", coord.MaxSpendClaimTTL, outlives)
 	}
 
 	// A rebase is inherited while it lies within the state log's mint

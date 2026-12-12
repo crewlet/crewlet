@@ -1,7 +1,6 @@
 package e2e
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -35,10 +35,10 @@ import (
 // an httptest server picks its port only when it starts; a port released in
 // between could be anybody's. Every node serves its bridge, as `crewlet run`
 // does a seats node's. The address is the host's, not [mcpbridge.BaseURLVar]
-// (every box here is `direct`). ON addr, or any port where empty: a restarted
-// node binds its predecessor's address, which the URL a box holds names.
-func listenForBridge(addr string) (net.Listener, error) {
-	ln, err := net.Listen("tcp", cmp.Or(addr, "127.0.0.1:0"))
+// (every box here is `direct`). A node that must keep its predecessor's
+// address serves on a [hostPort] instead.
+func listenForBridge() (net.Listener, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("binding the bridge's listener: %w", err)
 	}
@@ -52,9 +52,9 @@ func listenerURL(ln net.Listener) string { return "http://" + ln.Addr().String()
 
 // bridgeListener is [listenForBridge] for a case on the test's own goroutine,
 // closing the listener when the test ends if no server took it over.
-func bridgeListener(t *testing.T, addr string) net.Listener {
+func bridgeListener(t *testing.T) net.Listener {
 	t.Helper()
-	ln, err := listenForBridge(addr)
+	ln, err := listenForBridge()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,10 +147,11 @@ func wireAPI(
 		Store: backends.Store, Cipher: cipher, Plane: backends.Fleet, Queue: backends.Queue,
 		Secrets:        fleetsecrets.New(backends.Fleet, cipher),
 		Grants:         e,
-		Holders:        configapi.DirectoryHolders(e.IAM()),
+		Holders:        configapi.DirectoryHolders(e.IAM(), e.FleetTime()),
 		CompanyWriters: boot.API.Auth.CompanyWriters,
 		SignInLimits:   boot.API.Auth.SignInLimits(),
 		Node:           nodeID,
+		Clock:          e.FleetTime(),
 	})
 	if err != nil {
 		return fail("config surface", err)
@@ -164,14 +165,18 @@ func wireAPI(
 	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
 		Fleet: backends.Fleet, Cipher: cipher, ActiveKeyID: boot.Secrets.ActiveKeyID,
-		Identity: keyring, Config: configSurface,
+		Identity: keyring, Config: configSurface, Clock: e.FleetTime(),
 	})
 	if err != nil {
 		return fail("secret surface", err)
 	}
 	// THE SETUP SURFACE AS cmd/crewlet BUILDS IT, through the one
 	// constructor both call, so a seam it requires cannot be missed here.
-	installs, err := e.SlackInstalls(boot.Secrets.TokenMaterial())
+	material, err := boot.Secrets.TokenMaterial()
+	if err != nil {
+		return fail("the fleet keyring", err)
+	}
+	installs, err := e.SlackInstalls(material)
 	if err != nil {
 		return fail("slack installs", err)
 	}
@@ -181,7 +186,11 @@ func wireAPI(
 	}
 	// AS cmd/crewlet WIRES IT: the engine's own options, every registered log
 	// and the object stream included.
-	copier, err := backup.New(e.BackupOptions())
+	backupOpts, err := e.BackupOptions()
+	if err != nil {
+		return fail("backup", err)
+	}
+	copier, err := backup.New(backupOpts)
 	if err != nil {
 		return fail("backup", err)
 	}
@@ -217,7 +226,7 @@ func wireAPI(
 		ChatLive:     chatLive,
 		Objectives:   e.Objectives(),
 		QueueBackend: backends.Queue.Backend(),
-		Sources: queries.Sources{
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 			// THE ENGINE'S OWN fleet reader, as cmd/crewlet wires it, so
 			// the node the harness serves answers history the way a real
 			// node does — from every live member.
@@ -302,6 +311,7 @@ func wireAPI(
 		// THE ENGINE'S OWN TRAIL, as cmd/crewlet hands it: the guard
 		// reports every refused bearer and every token use through it.
 		AuthEvents: e.AuthEvents(),
+		FleetTime:  e.FleetTime(),
 		// GITLET AND THE CODE READS, through [api.EngineCode], asked per
 		// request: Gitlet is built with the native runtime, which a company
 		// applied after boot brings up after this wiring ran.

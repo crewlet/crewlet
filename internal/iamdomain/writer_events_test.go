@@ -67,7 +67,7 @@ func TestAGrantChangeIsAnnouncedWithWhatItAddedAndRemoved(t *testing.T) {
 		Name: "Dana Okafor", Email: "dana@example.com", Login: "dana.sre",
 		Seat:   rig.vacantSeat("dana-okafor"),
 		Grants: []iam.Grant{iam.GrantWorklet},
-		OpID:   "op-enrol", Reason: "a hire", LinkExpiresAt: firstLinkExpiry,
+		OpID:   "op-enrol", Reason: "a hire", LinkExpiresAt: firstLinkDeadline,
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
 	}

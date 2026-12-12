@@ -30,7 +30,7 @@ func recordedRows(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord
 	if err != nil {
 		t.Fatalf("encode the status record: %v", err)
 	}
-	got := coord.AssembleNodeStatusRecords(rows, nil)
+	got := coord.AssembleNodeStatusRecords(rows)
 	if len(got) != 1 {
 		t.Fatalf("the status record's rows assembled as %+v", got)
 	}
@@ -182,7 +182,7 @@ func (w *writes) PutNodeStatusRow(ctx context.Context, row coord.NodeStatusRow) 
 	if !refuse {
 		epoch, _ := coord.NodeStatusRowEpoch(row.Value)
 		own, err := (coord.NodeStatusRecord{Node: row.Key.Node, Epoch: epoch}).Rows()
-		read := coord.AssembleNodeStatusRecords(append(own, row), nil)
+		read := coord.AssembleNodeStatusRecords(append(own, row))
 		if err != nil || len(read) != 1 {
 			w.mu.Unlock()
 			return errors.New("the row does not read back")
@@ -449,7 +449,7 @@ func TestAFleetSitOutIsReadOffALivePeersRecord(t *testing.T) {
 	first := claim("node-b:1")
 	if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: "node-b", Epoch: first,
 		Models: []coord.ModelStatus{{Key: "zulu", SittingOut: &coord.ModelSitOut{
-			Until: time.Now().Add(time.Hour), Window: "session"}}},
+			Until: time.Now().Add(time.Hour), Left: time.Hour, Window: "session"}}},
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -42,22 +42,22 @@ func (Kimi) Resumes() bool { return true }
 // [kimiSupported], the one release a session's record and its renewed
 // instructions were measured on. A release that cannot be read is no release.
 func (Kimi) Continues(box, writer string) (bool, string) {
-	if box == kimiSupported && writer == kimiSupported {
+	if box == kimiSupported() && writer == kimiSupported() {
 		return true, ""
 	}
 	return false, fmt.Sprintf("a Kimi Code session is continued only from %[1]s to %[1]s, the release Crewlet "+
-		"supports; this box runs %.64[2]q and the session was written by %.64[3]q", kimiSupported, box, writer)
+		"supports; this box runs %.64[2]q and the session was written by %.64[3]q", kimiSupported(), box, writer)
 }
 
 // ContinuesWriter is [Kimi.Continues] judged of the writer alone ([carrier]):
 // only a session [kimiSupported] wrote, one written by any other release or by
 // one that cannot be read refused, saying so.
 func (Kimi) ContinuesWriter(writer string) (bool, string) {
-	if writer == kimiSupported {
+	if writer == kimiSupported() {
 		return true, ""
 	}
 	return false, fmt.Sprintf("a Kimi Code session is continued only from %[1]s to %[1]s, the release Crewlet "+
-		"supports; the session was written by %.64[2]q", kimiSupported, writer)
+		"supports; the session was written by %.64[2]q", kimiSupported(), writer)
 }
 
 // meter is the take's meter of a Kimi archive ([carrier.meter]): no figure.
@@ -74,14 +74,14 @@ func (Kimi) meter(context.Context, io.Reader, string, string, *passBudget) (mete
 // ([kimiSessionGate]), so the engine asks before a relaunch hands the brief
 // that continues the box's copy.
 func (Kimi) continuesInPlace(box string) (bool, string) {
-	if box == kimiSupported {
+	if box == kimiSupported() {
 		return true, ""
 	}
 	if box == "" {
 		box = "a release it could not read"
 	}
 	return false, fmt.Sprintf("this box runs Kimi Code %.64s, and a session is continued only on %s, the "+
-		"release Crewlet supports", box, kimiSupported)
+		"release Crewlet supports", box, kimiSupported())
 }
 
 // kimiSessionGate is the part of a run's script that names the session its
@@ -113,7 +113,7 @@ func kimiSessionGate(session Session, paths Paths, rewired bool) string {
 		"tar -xzf " + carried + " -C " + in + " < /dev/null > /dev/null 2>&1",
 		`x=$(for y in ` + in + `/*/"$s"; do [ -d "$y" ] && printf '%s\n' "$y"; done)`,
 		`[ -n "$x" ]`,
-		`[ "$(printf '%s\n' "$x" | wc -l)" -eq 1 ]`,
+		`[ "$(printf '%s\n' "$x" | wc -l | tr -d ' ')" = 1 ]`,
 		`[ ! -L "$x" ]`, `[ -f "$x/state.json" ]`, `[ -f "$x/agents/main/wire.jsonl" ]`,
 		// NO LINK ANYWHERE IN IT: the session's files are moved into the
 		// home and written by the harness, so one could reach past it.
@@ -128,7 +128,7 @@ func kimiSessionGate(session Session, paths Paths, rewired bool) string {
 	// it ([bareReleaseShell], [Kimi.continuesInPlace]): the run's loose n takes
 	// 2.7.2-rc.1 for 2.7.2, which the engine reads as no release.
 	line(`%s[ "$rv" = %s ] || w="this box runs Kimi Code ${rv:-a release it could not read}, and a session is continued only on %s, the release Crewlet supports"`,
-		bareReleaseShell("rv"), kimiSupported, kimiSupported)
+		bareReleaseShell("rv"), kimiSupported(), kimiSupported())
 	line(`for y in %s/*/"$s"; do [ -s "$y/agents/main/wire.jsonl" ] && [ ! -L "$y" ] && src=$y && h=1; done`, sessions)
 	line(`if [ -s %s ]; then d=$(cksum < %s 2> /dev/null) || d=; fi`, carried, carried)
 	if session.Replaces {

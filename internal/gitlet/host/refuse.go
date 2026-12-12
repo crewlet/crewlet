@@ -44,7 +44,7 @@ func (s *Server) syncFailed(w http.ResponseWriter, r *http.Request, name string,
 		// A BOX'S RUN STORE, NEVER THE CODE LOG: an answer past its run's
 		// floor is refused rather than shown (raiseFloor); the box retries,
 		// here or on another node.
-		s.log.Warn("code_box_unavailable", append([]any{"reason", "floor_unraised", "turn_id",
+		s.log.WarnContext(r.Context(), "code_box_unavailable", append([]any{"reason", "floor_unraised", "turn_id",
 			unraised.ref.TurnID, "launch_id", unraised.ref.LaunchID, "repo", name, "path", r.URL.Path,
 			"error", unraised.err}, attrs...)...)
 		retry(w, UnavailableRetryAfter)
@@ -53,7 +53,7 @@ func (s *Server) syncFailed(w http.ResponseWriter, r *http.Request, name string,
 	case errors.As(err, &missing):
 		// WARN, as the cache's line of the same name: objects_missing, raised
 		// by the collector's audit, is the alarm.
-		s.log.Warn("code_pack_missing", "repo", name, "pack_id", missing.Pack.PackID,
+		s.log.WarnContext(r.Context(), "code_pack_missing", "repo", name, "pack_id", missing.Pack.PackID,
 			"object", missing.Pack.Object.String(), "damaged", missing.Damaged, "error", err)
 		retry(w, UnavailableRetryAfter)
 		what := "is missing from the object store"
@@ -68,7 +68,7 @@ func (s *Server) syncFailed(w http.ResponseWriter, r *http.Request, name string,
 		// or the upload is wrong, and each retry would download the whole
 		// bundle again (up to gitlet.MaxPackBytes). Only an operator ends it;
 		// until then only the node that received the push serves it.
-		s.log.Error("code_pack_checksum_mismatch", "repo", name, "pack_id", corrupt.Pack.PackID,
+		s.log.ErrorContext(r.Context(), "code_pack_checksum_mismatch", "repo", name, "pack_id", corrupt.Pack.PackID,
 			"object", corrupt.Pack.Object.String(), "error", err)
 		auth.GitText(w, http.StatusInternalServerError, name+"'s pack "+corrupt.Pack.PackID+
 			" in the object store is not the bundle its row describes (code_pack_checksum_mismatch): "+
@@ -79,7 +79,7 @@ func (s *Server) syncFailed(w http.ResponseWriter, r *http.Request, name string,
 		// NOR THIS ONE (cache.ErrBadSnapshot): asking again reads the same
 		// rows this build cannot install. Only an operator, or a newer node
 		// that installs them, ends it.
-		s.log.Error("code_bad_snapshot", "repo", name, "error", err,
+		s.log.ErrorContext(r.Context(), "code_bad_snapshot", "repo", name, "error", err,
 			"detail", "the rows and the bytes disagree: an operator's problem, not a client's")
 		auth.GitText(w, http.StatusInternalServerError, name+"'s rows cannot be read into a cache on this "+
 			"node (code_bad_snapshot): "+sentence(err.Error())+"; retrying does not end it — an operator "+
@@ -126,7 +126,7 @@ func (s *Server) syncFailed(w http.ResponseWriter, r *http.Request, name string,
 		// store did not hand over (a timeout, a throttle past its retries,
 		// the store unreachable). Another node meets the same store but may
 		// hold the pack already, so the retry may go anywhere.
-		s.log.Warn("code_object_store_unavailable", append([]any{"repo", name, "path", r.URL.Path,
+		s.log.WarnContext(r.Context(), "code_object_store_unavailable", append([]any{"repo", name, "path", r.URL.Path,
 			"error", err}, attrs...)...)
 		retry(w, UnavailableRetryAfter)
 		auth.GitText(w, http.StatusServiceUnavailable, name+"'s packs could not be read from the object store "+
@@ -200,7 +200,7 @@ func refusedByCaller(err error) bool {
 // forever), logged at ERROR as code_git_refused, the one line an operator acts
 // on, and never as the code log failing.
 func (s *Server) gitRefused(w http.ResponseWriter, r *http.Request, name string, err error, attrs ...any) {
-	s.log.Error("code_git_refused", append([]any{"repo", name, "path", r.URL.Path, "error", err}, attrs...)...)
+	s.log.ErrorContext(r.Context(), "code_git_refused", append([]any{"repo", name, "path", r.URL.Path, "error", err}, attrs...)...)
 	auth.GitText(w, http.StatusInternalServerError, "this node refused its own call serving this request ("+
 		sentence(err.Error())+"): the engine's call is wrong, and retrying does not end it — an operator "+
 		"must act on this node's code_git_refused line")
@@ -221,7 +221,7 @@ func (s *Server) ended(w http.ResponseWriter, r *http.Request, name string, err 
 	if by == "" {
 		return false
 	}
-	s.log.Debug("code_git_abandoned", "repo", name, "path", r.URL.Path, "by", by, "error", err)
+	s.log.DebugContext(r.Context(), "code_git_abandoned", "repo", name, "path", r.URL.Path, "by", by, "error", err)
 	if by == endedByStop {
 		stopping(w)
 	}

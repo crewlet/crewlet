@@ -1,10 +1,13 @@
 package executor_test
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -20,6 +23,24 @@ func read(t *testing.T, reading sandbox.LiveReading, b sandbox.Sandbox) sandbox.
 		t.Fatalf("Read: %v", err)
 	}
 	return got
+}
+
+// grow writes text to the file at p as a writer holding it open does: the
+// same file, what it lacks of text appended, or a new file where there is none.
+func grow(t *testing.T, b *sandbox.FakeSandbox, p, text string) {
+	t.Helper()
+	held, err := b.ReadFile(t.Context(), p)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if len(held) == 0 {
+		b.Put(p, text)
+		return
+	}
+	if !strings.HasPrefix(text, string(held)) {
+		t.Fatalf("grow: %q does not continue the file", text)
+	}
+	b.AppendInPlace(p, []byte(text[len(held):]))
 }
 
 func textEvent(text string) string {
@@ -41,10 +62,10 @@ func TestALiveReadingIsTheTranscriptRedacted(t *testing.T) {
 	b.Put(p.Result(), textEvent("cloning the repository")+textEvent("exporting "+secret+" and running go test"))
 	b.Put(p.Err(), "stderr is not what a parsed transcript run shows")
 
-	got := read(t, runner.Follow(sandbox.RunHandle{}), b)
-	if got.Source != sandbox.SourceTranscript || got.Origin != "transcript@0" || got.Front {
-		t.Errorf("source %q, origin %q, front %v; want the transcript, read from its start",
-			got.Source, got.Origin, got.Front)
+	got := read(t, runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)), b)
+	if got.Source != sandbox.SourceTranscript || !strings.HasPrefix(got.Origin, "transcript@") || got.Behind != 0 {
+		t.Errorf("source %q, origin %q, behind %d; want the transcript, read whole",
+			got.Source, got.Origin, got.Behind)
 	}
 	if strings.Contains(got.Text, secret) {
 		t.Error("a credential the agent echoed reached the live output unredacted")
@@ -70,19 +91,21 @@ func TestALiveReadingTakesOnlyWhatWasWrittenSince(t *testing.T) {
 	runner := executor.NewOpenCode()
 	b := box(t, runner)
 	p := paths(b)
-	reading := runner.Follow(sandbox.RunHandle{})
+	reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 	stream := textEvent("first")
 	b.Put(p.Result(), stream)
-	if got := read(t, reading, b); got.Text != "first\n" {
-		t.Fatalf("first read = %q", got.Text)
+	first := read(t, reading, b)
+	if first.Text != "first\n" {
+		t.Fatalf("first read = %q", first.Text)
 	}
 	// A partial event is not a line yet: it waits for its line break.
-	b.Put(p.Result(), stream+textEvent("second")+`{"type":"text","part":{"te`)
+	grow(t, b, p.Result(), stream+textEvent("second")+`{"type":"text","part":{"te`)
 	second := read(t, reading, b)
-	if second.Text != "second\n" || second.Origin != "transcript@0" {
-		t.Errorf("second read = %q under %q; want only the new entry, same origin", second.Text, second.Origin)
+	if second.Text != "second\n" || second.Origin != first.Origin {
+		t.Errorf("second read = %q under %q; want only the new entry, under %q", second.Text, second.Origin,
+			first.Origin)
 	}
-	b.Put(p.Result(), stream+textEvent("second")+textEvent("third"))
+	grow(t, b, p.Result(), stream+textEvent("second")+`{"type":"text","part":{"text":"third"}}`+"\n")
 	if got := read(t, reading, b); got.Text != "third\n" {
 		t.Errorf("third read = %q; want the event that finished writing", got.Text)
 	}
@@ -103,18 +126,22 @@ func TestALiveReadingIsTheWholeTextRedactedHoweverItArrives(t *testing.T) {
 	runner := executor.NewClaudeCode()
 	b := box(t, runner)
 	p := paths(b)
-	reading := runner.Follow(sandbox.RunHandle{})
+	reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 
 	var shown strings.Builder
+	var origin string
 	for at := 0; at < len(stderr); at += 37 {
-		b.Put(p.Err(), stderr[:min(at+37, len(stderr))])
+		grow(t, b, p.Err(), stderr[:min(at+37, len(stderr))])
 		got := read(t, reading, b)
 		shown.WriteString(got.Text)
 		if strings.Contains(shown.String(), body) || strings.Contains(shown.String(), "hunter2") {
 			t.Fatalf("a secret was shown before its shape was whole: %q", shown.String())
 		}
-		if got.Source != sandbox.SourceStderr || got.Origin != "stderr@0" {
-			t.Fatalf("source %q, origin %q; want the error stream", got.Source, got.Origin)
+		if origin == "" {
+			origin = got.Origin
+		}
+		if got.Source != sandbox.SourceStderr || got.Origin != origin {
+			t.Fatalf("source %q, origin %q; want the error stream, under %q", got.Source, got.Origin, origin)
 		}
 	}
 	b.Put(p.Done(), "0")
@@ -128,108 +155,6 @@ func TestALiveReadingIsTheWholeTextRedactedHoweverItArrives(t *testing.T) {
 	}
 }
 
-// A READING OF A LONG STREAM BEGINS AT ITS LAST WINDOW, ON A LINE, and says
-// so: what came before was never read, even of a stream past a whole read's cap.
-func TestALiveReadingOfALongStreamBeginsAtItsEnd(t *testing.T) {
-	t.Parallel()
-	runner := executor.NewOpenCode()
-	b := box(t, runner)
-	// Each tool event as long as the window, so the window opens inside the
-	// last of them and the reading begins on the event after it.
-	b.Put(paths(b).Result(), toolStream(executor.LiveWindow, b.ReadCap(),
-		`{"type":"tool_use","part":{"tool":"bash","state":{"input":{"command":"go vet ./..."}}}}`))
-
-	got := read(t, runner.Follow(sandbox.RunHandle{}), b)
-	if got.Source != sandbox.SourceTranscript || got.Text != "[tool 1] bash: go vet ./...\n" {
-		t.Errorf("source %q, text %q; want the stream's newest event", got.Source, got.Text)
-	}
-	if !got.Front || got.Origin == "transcript@0" {
-		t.Errorf("front %v, origin %q; want a reading that began after the stream did", got.Front, got.Origin)
-	}
-}
-
-// THE ERROR STREAM'S READING STARTS ON A LINE, and its unfinished last line is
-// held, not shown: half a line read as a whole one says something its writer
-// did not, and a token half written is a line that changes.
-func TestALiveReadingOfTheErrorStreamStartsOnALine(t *testing.T) {
-	t.Parallel()
-	runner := executor.NewClaudeCode()
-	b := box(t, runner)
-	// Past the window a reading begins from, so it begins inside the stream.
-	b.Put(paths(b).Err(), strings.Repeat("progress 0123456789\n", executor.LiveWindow/20+2000)+"now compiling")
-
-	got := read(t, runner.Follow(sandbox.RunHandle{}), b)
-	if !strings.HasPrefix(got.Text, "progress 0123456789\n") || !strings.HasSuffix(got.Text, "progress 0123456789\n") {
-		t.Errorf("the reading = %.40q … %q; want whole lines", got.Text, tailOf(got.Text, 20))
-	}
-	if !got.Front || got.Held != len("now compiling") {
-		t.Errorf("front %v, held %d; want the reading's start said and the unfinished line held",
-			got.Front, got.Held)
-	}
-}
-
-// A LIVE READING READS A KEY BEGUN BEFORE IT AS A KEY. A window can open inside
-// a private key's block, and a key read without its BEGIN publishes its lines
-// above three that part it (redact's keyBlocks and backReading); so the error
-// stream's reading reads the context before its window, never shows it, and
-// shows only what it settles.
-//
-// Mutation: begin the reading with no context (the follower never hands
-// pendingText its lead), and the key's lines above the three are shown.
-func TestALiveReadingReadsAKeyBegunBeforeItAsAKey(t *testing.T) {
-	t.Parallel()
-	const body = "MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun"
-	runner := executor.NewClaudeCode()
-	b := box(t, runner)
-	head := strings.Repeat("compiling a package of the build\n", 100) +
-		"-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat(body+"\n", 40)
-	rest := strings.Repeat("retrying the upload in two seconds\n", 3) + strings.Repeat(body+"\n", 5) +
-		"-----END RSA PRIVATE KEY-----\n"
-	// The window opens inside the key's body, ten lines and a few bytes
-	// under its BEGIN: what the stream holds from there is exactly a window.
-	inside := 30*(len(body)+1) - 7
-	padding := executor.LiveWindow - inside - len(rest)
-	const progress = "progress of the build so far\n"
-	pad := strings.Repeat(progress, padding/len(progress)-1)
-	pad += strings.Repeat("x", padding-len(pad)-1) + "\n"
-	b.Put(paths(b).Err(), head+rest+pad)
-
-	got := read(t, runner.Follow(sandbox.RunHandle{}), b)
-	if strings.Contains(got.Text, body[:24]) {
-		t.Fatalf("the reading showed a key's lines whose BEGIN came before it: %.300q", got.Text)
-	}
-	if !strings.Contains(got.Text, redact.Marker) || !strings.HasSuffix(got.Text, pad) || !got.Front {
-		t.Errorf("the reading = %.200q … %q, front %v; want the key's marker, the stream after it, "+
-			"and its start said", got.Text, tailOf(got.Text, 40), got.Front)
-	}
-}
-
-// A STREAM THAT OUTRUNS THE READING BEGINS AGAIN, UNDER ANOTHER NAME. A burst
-// past what one read catches up — a tool's echoed output of a large file —
-// is read from the stream's end again rather than in full, and the reading's
-// origin moves, so whoever holds the old one is reset rather than handed text
-// that does not follow what it holds.
-func TestAStreamThatOutrunsTheReadingBeginsAgain(t *testing.T) {
-	t.Parallel()
-	runner := executor.NewOpenCode()
-	b := box(t, runner)
-	p := paths(b)
-	reading := runner.Follow(sandbox.RunHandle{})
-	b.Put(p.Result(), textEvent("before the burst"))
-	first := read(t, reading, b)
-
-	b.Put(p.Result(), textEvent("before the burst")+
-		toolStream(executor.LiveBacklog/8, executor.LiveBacklog, textEvent("after the burst")))
-	again := read(t, reading, b)
-	if again.Origin == first.Origin || !again.Front {
-		t.Errorf("origin %q after %q, front %v; want a new reading, begun at the end",
-			again.Origin, first.Origin, again.Front)
-	}
-	if !strings.HasSuffix(again.Text, "after the burst\n") || strings.Contains(again.Text, "before the burst") {
-		t.Errorf("the new reading = %q; want what the stream's end says", again.Text)
-	}
-}
-
 // THE READING SWITCHES TO THE TRANSCRIPT WHEN IT SPEAKS: a job whose stream
 // has said nothing shows its error stream, and the moment the transcript has
 // an entry it is the account shown, under its own origin.
@@ -238,7 +163,7 @@ func TestAReadingSwitchesToTheTranscriptWhenItSpeaks(t *testing.T) {
 	runner := executor.NewOpenCode()
 	b := box(t, runner)
 	p := paths(b)
-	reading := runner.Follow(sandbox.RunHandle{})
+	reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 
 	if got := read(t, reading, b); got.Source != sandbox.SourceNone || got.Text != "" {
 		t.Fatalf("an empty box = %+v; want nothing to show", got)
@@ -267,8 +192,8 @@ func TestTwoReadingsOfOneStreamAgree(t *testing.T) {
 	}
 	b.Put(paths(b).Result(), stream.String())
 
-	one := read(t, runner.Follow(sandbox.RunHandle{}), b)
-	other := read(t, runner.Follow(sandbox.RunHandle{}), b)
+	one := read(t, runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)), b)
+	other := read(t, runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)), b)
 	if one.Origin != other.Origin || one.Text != other.Text {
 		t.Errorf("two readings disagree: %q/%d bytes and %q/%d bytes",
 			one.Origin, len(one.Text), other.Origin, len(other.Text))
@@ -289,13 +214,13 @@ func TestAReadingIsTheSameHoweverItsReadsFell(t *testing.T) {
 	p := paths(b)
 	whole := strings.Join(claudeRunStream[:len(claudeRunStream)-1], "\n") + "\n"
 	b.Put(p.Stream(), whole)
-	once := read(t, runner.Follow(sandbox.RunHandle{}), b)
+	once := read(t, runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)), b)
 
 	b.Put(p.Stream(), "")
-	reading := runner.Follow(sandbox.RunHandle{})
+	reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 	var polled strings.Builder
 	for i := range len(claudeRunStream) - 1 {
-		b.Put(p.Stream(), strings.Join(claudeRunStream[:i+1], "\n")+"\n")
+		grow(t, b, p.Stream(), strings.Join(claudeRunStream[:i+1], "\n")+"\n")
 		polled.WriteString(read(t, reading, b).Text)
 	}
 	if !strings.Contains(once.Text, "[failed 3 1250ms]") {
@@ -304,50 +229,6 @@ func TestAReadingIsTheSameHoweverItsReadsFell(t *testing.T) {
 	if polled.String() != once.Text {
 		t.Errorf("read a line a poll:\n%s\nwant what one read of the whole stream says:\n%s",
 			polled.String(), once.Text)
-	}
-}
-
-// A READING THAT BEGINS INSIDE A LINE LONGER THAN ITS WINDOW DROPS THAT LINE
-// rather than showing its tail as if it were whole: after more than a window
-// of stderr with no break (\r-only progress, a minified blob), a credential's
-// tail redacted without the text before it would show with its rule's anchor
-// cut off. Only whole lines after the next break are shown.
-//
-// Mutation: drop the partialOpen handling (begin starting at the file's end,
-// take showing the rest of the line), and the token's tail shows in clear.
-func TestAReadingInsideAnOverlongLineDropsIt(t *testing.T) {
-	t.Parallel()
-	runner := executor.NewOpenCode()
-	b := box(t, runner)
-	p := paths(b)
-	// More than a window (1 MiB) of stderr with no line break at all.
-	noBreak := strings.Repeat("downloading 42% ", 70000) // ~1.07 MiB
-	token := "ghp_" + strings.Repeat("A1b2C3d4", 5)      // 40 body chars: matches the github-token rule
-	// The first read lands with only the token's HEAD written: its tail, too
-	// short to look like a key's body alone, is what a later read would
-	// otherwise show in clear.
-	b.Put(p.Err(), noBreak+"Authorization: token "+token[:24])
-	reading := runner.Follow(sandbox.RunHandle{})
-	first := read(t, reading, b)
-	// DROPPED, NOT HELD: nothing will show those bytes, so they do not count
-	// as waiting to settle; the reading says instead that it began past the
-	// stream's start.
-	if !first.Front || first.Held != 0 {
-		t.Errorf("inside the overlong line: front %v, held %d; want front and nothing held",
-			first.Front, first.Held)
-	}
-
-	// The rest of the token, the line's break, and a whole line after it.
-	b.Put(p.Err(), noBreak+"Authorization: token "+token+" done\nnext line\n")
-	second := read(t, reading, b)
-
-	shown := first.Text + second.Text
-	if strings.Contains(shown, "ghp_") || strings.Contains(shown, token[24:36]) ||
-		strings.Contains(shown, "Authorization") {
-		t.Fatalf("the tail of a line longer than the window reached the screen: %q", shown)
-	}
-	if strings.TrimSpace(shown) != "next line" {
-		t.Fatalf("shown = %q; want only the whole line after the dropped one", shown)
 	}
 }
 
@@ -362,7 +243,7 @@ func TestALiveReadingShowsARunningClaudeRun(t *testing.T) {
 	b.Put(p.Stream(), strings.Join(claudeRunStream[:7], "\n")+"\n")
 	b.Put(p.Err(), "not what a run that streams shows")
 
-	got := read(t, runner.Follow(sandbox.RunHandle{}), b)
+	got := read(t, runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)), b)
 	want := "I'll run the suite first.\n[tool 1] Bash: go test ./...\n[ok 1 2400ms]\n" +
 		"[tool 2] Read: /home/user/repo/flaky_test.go\n[ok 2]\n[tool 3] Bash: go test -run TestFlaky -count=20 ./...\n"
 	if got.Source != sandbox.SourceTranscript || got.Text != want || got.Finished {
@@ -398,7 +279,7 @@ func TestALiveReadingEndsOnTheNoteItsSkippedLinesAreOwed(t *testing.T) {
 				b := box(t, runner)
 				p := paths(b)
 				b.Put(tc.stream(p), strings.Join(slices.Concat(tc.lines, []string{skipped, skipped}), "\n")+"\n")
-				reading := runner.Follow(sandbox.RunHandle{})
+				reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 				var shown strings.Builder
 				if readFirst {
 					shown.WriteString(read(t, reading, b).Text)
@@ -443,7 +324,7 @@ func TestALiveTranscriptsEntriesEndOnTheirWords(t *testing.T) {
 		`{"type":"error","error":"boom \n"}`,
 	}, "\n")+"\n")
 	b.Put(p.Done(), "0")
-	shown := read(t, runner.Follow(sandbox.RunHandle{}), b).Text
+	shown := read(t, runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)), b).Text
 
 	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
 	if err != nil {
@@ -460,4 +341,200 @@ func TestALiveTranscriptsEntriesEndOnTheirWords(t *testing.T) {
 	if shown != res.Transcript+"\n" {
 		t.Errorf("the reading showed:\n%q\nwant the record, a line each:\n%q", shown, res.Transcript+"\n")
 	}
+}
+
+// A LIVE READ WRITES THROUGH ONE OF THE NODE'S SETS AND GIVES IT BACK: each
+// read of a reading takes one of the stage buffers' sets its node lends live
+// readings, so a read finding none free waits until one is given back, then
+// reads; and every read gives its set back, the free list's one set taken
+// again by the next read and free once the reads are done.
+//
+// Mutation: read without a set ([liveStream.redacting]), and the waiting
+// read does not wait; or keep the set past the read, and the next read waits
+// for ever.
+func TestALiveReadWritesThroughOneOfTheNodesSetsAndGivesItBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		runner := executor.NewOpenCode()
+		b := box(t, runner)
+		p := paths(b)
+		sets := redact.NewStageBuffers(1)
+		reading := runner.Follow(sandbox.RunHandle{}, sets)
+		stream := textEvent("first")
+		b.Put(p.Result(), stream)
+		if got := read(t, reading, b); got.Text != "first\n" {
+			t.Fatalf("first read = %q", got.Text)
+		}
+		held, err := sets.Take(t.Context())
+		if err != nil {
+			t.Fatalf("the read kept its set: %v", err)
+		}
+		grow(t, b, p.Result(), stream+textEvent("second"))
+		got := make(chan sandbox.LiveRead, 1)
+		go func() {
+			r, err := reading.Read(t.Context(), b)
+			if err != nil {
+				t.Errorf("the read that waited for a set: %v", err)
+			}
+			got <- r
+		}()
+		synctest.Wait()
+		select {
+		case r := <-got:
+			t.Fatalf("a read with no set free read %q", r.Text)
+		default:
+		}
+		s := redact.NewLiveStream(io.Discard)
+		s.Resume(held)
+		s.Park()
+		if r := <-got; r.Text != "second\n" {
+			t.Fatalf("the read that waited for a set read %q", r.Text)
+		}
+		grow(t, b, p.Result(), stream+textEvent("second")+textEvent("third"))
+		if r := read(t, reading, b); r.Text != "third\n" {
+			t.Fatalf("third read = %q", r.Text)
+		}
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := sets.Take(ended); err != nil {
+			t.Fatalf("after the reads, the set is not free: %v", err)
+		}
+	})
+}
+
+// A READING KEEPS NO STAGE BUFFER BETWEEN ITS READS: what a read gathered of
+// the transcript is written and settled while the read holds its set, so its
+// redaction parks after, keeping only what it holds, and the reading is
+// charged less than half a set of stage buffers: neither the stages' buffers
+// nor the node's sets it was lent them from. The first entry is long enough
+// that the redaction runs its stages; the short one after waits to be written.
+//
+// Mutations, each red: settle after the set is given back
+// ([liveStream.readLines]), and the entry is written through stages that
+// allocate buffers and keep them; charge the node's sets ([sharedType]).
+func TestAReadingKeepsNoStageBufferBetweenItsReads(t *testing.T) {
+	t.Parallel()
+	runner := executor.NewOpenCode()
+	b := box(t, runner)
+	reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
+	long := strings.Repeat("words ", 40<<10)
+	b.Put(paths(b).Result(), textEvent(long)+textEvent("second"))
+	if got := read(t, reading, b); !strings.HasSuffix(got.Text, "\nsecond\n") {
+		t.Fatalf("the read did not show the short entry: it ends %q", got.Text[max(0, len(got.Text)-64):])
+	}
+	if held, set := reading.Held(), int64(redact.StageSetBytes()); held >= set/2 {
+		t.Errorf("between reads the reading is charged %d bytes, half a set of stage buffers (%d) or more",
+			held, set)
+	}
+}
+
+// THE READ THAT ENDS A STREAM ENDS ITS REDACTION THROUGH A SET: once the job
+// is done, the read that finds nothing new still closes the stream's
+// redaction, which writes what it held through its stages, so it waits for
+// one of the node's sets like any other and shows the rest once it has one.
+//
+// Mutation: end the stream outside its set ([liveStream.read]), and the read
+// that ends it does not wait.
+func TestTheReadThatEndsAStreamWaitsForASet(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		runner := executor.NewOpenCode()
+		b := box(t, runner)
+		p := paths(b)
+		sets := redact.NewStageBuffers(1)
+		reading := runner.Follow(sandbox.RunHandle{}, sets)
+		b.Put(p.Result(), textEvent("first"))
+		if got := read(t, reading, b); got.Text != "first\n" || got.Finished {
+			t.Fatalf("the premise: the first read showed %q, finished %v", got.Text, got.Finished)
+		}
+		held, err := sets.Take(t.Context())
+		if err != nil {
+			t.Fatalf("the read kept its set: %v", err)
+		}
+		b.Put(p.Done(), "0")
+		got := make(chan sandbox.LiveRead, 1)
+		go func() {
+			r, err := reading.Read(t.Context(), b)
+			if err != nil {
+				t.Errorf("the read that ends the stream: %v", err)
+			}
+			got <- r
+		}()
+		synctest.Wait()
+		select {
+		case r := <-got:
+			t.Fatalf("with no set free, the read that ends the stream ended it, finished %v", r.Finished)
+		default:
+		}
+		s := redact.NewLiveStream(io.Discard)
+		s.Resume(held)
+		s.Park()
+		if r := <-got; !r.Finished {
+			t.Errorf("the read that waited for a set did not end the stream")
+		}
+	})
+}
+
+// A LIVE READ HOLDS NO SET WHILE IT READS THE BOX: a read whose box stalls
+// mid-stream leaves the node's one set of stage buffers free the while, and
+// once the box answers it redacts what it read and shows it.
+//
+// Mutation: take the set before reading the box rather than around each
+// batch's redaction ([liveStream.redacting]), and a take while the box stalls
+// finds none free.
+func TestALiveReadHoldsNoSetWhileItReadsTheBox(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		runner := executor.NewOpenCode()
+		b := box(t, runner)
+		p := paths(b)
+		stall := make(chan struct{})
+		b.Streams = func(name string, r io.Reader) io.Reader {
+			if name != p.Result() {
+				return r
+			}
+			return stalled{gate: stall, r: r}
+		}
+		b.Put(p.Result(), textEvent("first"))
+		sets := redact.NewStageBuffers(1)
+		reading := runner.Follow(sandbox.RunHandle{}, sets)
+		got := make(chan sandbox.LiveRead, 1)
+		go func() {
+			r, err := reading.Read(t.Context(), b)
+			if err != nil {
+				t.Errorf("the read of a stalled box: %v", err)
+			}
+			got <- r
+		}()
+		synctest.Wait()
+		select {
+		case r := <-got:
+			t.Fatalf("the premise: the read of a stalled box read %q", r.Text)
+		default:
+		}
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		set, err := sets.Take(ended)
+		if err != nil {
+			t.Fatalf("while the box stalled the read held the node's one set: %v", err)
+		}
+		s := redact.NewLiveStream(io.Discard)
+		s.Resume(set)
+		s.Park()
+		close(stall)
+		if r := <-got; r.Text != "first\n" {
+			t.Fatalf("the read, once the box answered, read %q", r.Text)
+		}
+	})
+}
+
+// stalled is r, each read waiting for gate to close.
+type stalled struct {
+	gate <-chan struct{}
+	r    io.Reader
+}
+
+func (s stalled) Read(p []byte) (int, error) {
+	<-s.gate
+	return s.r.Read(p)
 }

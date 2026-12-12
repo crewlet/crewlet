@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 )
@@ -94,30 +94,39 @@ func (g *Guard) seatChart(p iam.Principal) session.Chart {
 	return nil
 }
 
-// lifetimeKey carries the instant the credential a request presented ends on
-// its own.
+// lifetimeKey carries the deadline the credential a request presented ends at
+// on its own, and the clock its arm judged it on.
 type lifetimeKey struct{}
 
-// withLifetime marks ctx with the instant its credential ends on its own; the
-// zero instant marks nothing.
-func withLifetime(ctx context.Context, at time.Time) context.Context {
+// lifetime is what [lifetimeKey] carries.
+type lifetime struct {
+	at    fleettime.Deadline
+	clock fleettime.Clock
+}
+
+// withLifetime marks ctx with the deadline its credential ends at on its own
+// and the clock the arm resolving it judged it on; the zero Deadline marks
+// nothing.
+func withLifetime(ctx context.Context, at fleettime.Deadline, clock fleettime.Clock) context.Context {
 	if at.IsZero() {
 		return ctx
 	}
-	return context.WithValue(ctx, lifetimeKey{}, at.UTC())
+	return context.WithValue(ctx, lifetimeKey{}, lifetime{at: at, clock: clock})
 }
 
-// Lifetime is the instant the credential a resolved request presented ends ON
-// ITS OWN, whatever any record says — a session's absolute deadline, a machine
-// token's expiry — and false for a credential with none: a Tier A token,
-// which ends when the configuration stops naming it, and the development
-// principal.
+// Lifetime is the deadline the credential a resolved request presented ends
+// at ON ITS OWN, whatever any record says — a session's absolute deadline, a
+// machine token's expiry, an assistant grant's — and false for a credential
+// with none: a Tier A token, which ends when the configuration stops naming
+// it, and the development principal. Another node minted it, so it is judged
+// on the fleet's time, never early (ADR-0203): clock is the one the guard
+// judged it on, which a timer counting to it reads too.
 //
 // A CONNECTION HELD PAST THE REQUEST is what asks: nothing else will say when
-// that instant passes, because no record is written at it.
-func Lifetime(ctx context.Context) (time.Time, bool) {
-	at, ok := ctx.Value(lifetimeKey{}).(time.Time)
-	return at, ok && !at.IsZero()
+// that deadline passes, because no record is written at it.
+func Lifetime(ctx context.Context) (at fleettime.Deadline, clock fleettime.Clock, ok bool) {
+	l, ok := ctx.Value(lifetimeKey{}).(lifetime)
+	return l.at, l.clock, ok && !l.at.IsZero()
 }
 
 // discardWriter is an [http.ResponseWriter] whose output goes nowhere — the

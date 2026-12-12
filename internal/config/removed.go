@@ -56,9 +56,6 @@ var removedKeys = map[string]string{
 	"RoleGitHub.workflows": "`roles[].integrations.github.workflows` was removed. Grant " +
 		"workflow writes as a permission instead: " +
 		"`roles[].integrations.github.permissions.workflows: write`",
-	"RoleMattermost.channel": "`roles[].integrations.mattermost.channel` was removed. List " +
-		"every channel the agent's bot is a member of instead: " +
-		"`roles[].integrations.mattermost.channels`",
 	"HumanContact.crewlet_operator_id": "`contact.crewlet_operator_id` was " +
 		"removed. Remove it, and bind the token to the seat with " +
 		"`crewlet iam create -kind machine -login token:<id> -seat <handle> " +

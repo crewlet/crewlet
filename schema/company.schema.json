@@ -621,7 +621,7 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.mattermost, integrations.slack and the seats' Slack apps.",
+          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack and the seats' Slack apps.",
           "enum": [
             "chatlet",
             "vendor",
@@ -3030,14 +3030,6 @@
             "null"
           ]
         },
-        "mattermost_user_id": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
         "slack_user_id": {
           "type": [
             "string",
@@ -3201,10 +3193,6 @@
         "jira": {
           "$ref": "#/$defs/Jira",
           "description": "Jira instance or Cloud site, org read account and webhook secret. Absent = disabled."
-        },
-        "mattermost": {
-          "$ref": "#/$defs/Mattermost",
-          "description": "Mattermost instance and team. Absent = disabled."
         },
         "meta_ads": {
           "$ref": "#/$defs/MetaAds",
@@ -3409,7 +3397,7 @@
           "description": "The least a box pod requests: a seat's first box asks for this, a later one what the seat's last boxes used, up to the ceiling."
         },
         "image": {
-          "description": "Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with.",
+          "description": "Every box pod's image, pinned by digest (name@sha256:...). It holds a POSIX sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with.",
           "type": [
             "string",
             "number",
@@ -3614,7 +3602,6 @@
             "gemini-cli",
             "qwen-code",
             "opencode",
-            "cursor-agent",
             "copilot",
             "grok",
             "muse-code",
@@ -3627,7 +3614,7 @@
           ]
         },
         "max_concurrent": {
-          "description": "Concurrent harness processes on this host; each costs 200-400 MB. Executor runs are not counted: each seat runs at most one.",
+          "description": "Concurrent harness processes on this host; each holds 120 to 630 MiB on one turn. Executor runs are not counted: node.max_box_runs sizes their memory.",
           "minimum": 0,
           "type": [
             "integer",
@@ -3656,7 +3643,6 @@
           "enum": [
             "direct",
             "container",
-            "remote",
             "kubernetes",
             "",
             null
@@ -3757,6 +3743,15 @@
             "string",
             "number",
             "boolean",
+            "null"
+          ]
+        },
+        "kept_boxes_max_bytes": {
+          "description": "Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted.",
+          "maximum": 17592186044416,
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -4319,107 +4314,6 @@
         "null"
       ]
     },
-    "Mattermost": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/MattermostProvisioning",
-          "description": "Inputs the reconcile loop and the provisioning CLI both read."
-        },
-        "team": {
-          "description": "Team slug the agent bots belong to.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "typing_status": {
-          "description": "When to show the typing indicator (default always); it costs a request every few seconds per thinking seat.",
-          "enum": [
-            "always",
-            "addressed",
-            "",
-            null
-          ]
-        },
-        "url": {
-          "description": "Instance base URL, e.g. https://chat.example.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "MattermostProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "admin_token": {
-          "description": "System-admin token used to create and to disable the bots.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "channels": {
-          "description": "Channels every bot joins.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "display_name_suffix": {
-          "description": "Suffix on each bot display name, e.g. \" (AI)\".",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "username_prefix": {
-          "description": "Prefix on each bot username, e.g. agent-.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "MetaAds": {
       "additionalProperties": false,
       "properties": {
@@ -4636,34 +4530,6 @@
           "type": [
             "boolean",
             "string",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RemoteSandbox": {
-      "additionalProperties": false,
-      "properties": {
-        "token": {
-          "description": "The bearer token the box service knows this engine by; ${VAR} supported.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "url": {
-          "description": "The box service's base URL: https, or http to a loopback IP address or localhost.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
             "null"
           ]
         }
@@ -6094,10 +5960,6 @@
           "$ref": "#/$defs/RoleJira",
           "description": "This seat's Jira access: whether it is on, its project role and its projects."
         },
-        "mattermost": {
-          "$ref": "#/$defs/RoleMattermost",
-          "description": "This seat's Mattermost bot: whether it is on, its roles and its channels."
-        },
         "meta_ads": {
           "$ref": "#/$defs/RoleMetaAds",
           "description": "This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."
@@ -6157,84 +6019,6 @@
           },
           "type": [
             "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleMattermost": {
-      "additionalProperties": false,
-      "properties": {
-        "bot_token": {
-          "description": "Bot personal access token; one credential covers everything.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "channels": {
-          "description": "Channels this agent's bot is a member of.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent has a Mattermost bot. Off revokes its tokens and deactivates it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "roles": {
-          "description": "Mattermost roles: system_user, plus system_post_all_public or system_post_all, or system_admin.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "username": {
-          "anyOf": [
-            {
-              "pattern": "^[a-z0-9][a-z0-9._-]*$"
-            },
-            {
-              "const": ""
-            },
-            {
-              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
-            }
-          ],
-          "description": "Bot username, or one whole ${VAR} naming it; defaults to the seat handle.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
             "null"
           ]
         }
@@ -6426,8 +6210,7 @@
           ]
         },
         "max_turns": {
-          "description": "Agentic-round cap for one of this seat's executor runs. Unset = providers.sandbox.default_max_turns; 0 = uncapped; at most 1000.",
-          "maximum": 1000,
+          "description": "Agentic-round cap for one of this seat's executor runs. Unset = providers.sandbox.default_max_turns; 0 = uncapped.",
           "minimum": 0,
           "type": [
             "integer",
@@ -6910,8 +6693,7 @@
           ]
         },
         "default_max_turns": {
-          "description": "Agentic-round cap for one executor run on seats that name none. Unset or 0 = uncapped; at most 1000.",
-          "maximum": 1000,
+          "description": "Agentic-round cap for one executor run on seats that name none. Unset or 0 = uncapped.",
           "minimum": 0,
           "type": [
             "integer",
@@ -6931,7 +6713,6 @@
           "enum": [
             "direct",
             "container",
-            "remote",
             "kubernetes",
             "",
             null
@@ -6961,10 +6742,6 @@
         "local": {
           "$ref": "#/$defs/LocalSandbox",
           "description": "The engine host's boxes, for run_in direct and container."
-        },
-        "remote": {
-          "$ref": "#/$defs/RemoteSandbox",
-          "description": "The box service that runs boxes for run_in remote, driven over the remote box protocol."
         },
         "setup": {
           "description": "Provisioning steps applied to every box before per-seat extras.",
@@ -7373,7 +7150,6 @@
             "github",
             "gitlab",
             "google_cloud",
-            "mattermost",
             "scaleway",
             "slack",
             "",
@@ -7532,6 +7308,16 @@
           "type": [
             "number",
             "null"
+          ]
+        },
+        "issuer_second_factor": {
+          "description": "Who must also give their own second factor (an authenticator code) when signing in through the node's OpenID Connect issuer: none, admins (people holding admin) or everyone. Empty is none. The issuer's word about its own factors is never read. At least the node's api.auth.limits.issuer_second_factor.",
+          "enum": [
+            "none",
+            "admins",
+            "everyone",
+            "",
+            null
           ]
         },
         "min_password_length": {

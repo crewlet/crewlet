@@ -3,6 +3,7 @@ package executor
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -230,4 +231,14 @@ func museSessionFixtures(t *testing.T) []string {
 		t.Fatalf("no session fixtures (%v)", err)
 	}
 	return append(paths, filepath.Join("testdata", "muse", "1.4.25", "subagent.child.jsonl"))
+}
+
+// fixtureAt is the file at path, as text.
+func fixtureAt(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }

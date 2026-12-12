@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
@@ -474,7 +475,7 @@ func (l *lockedLog) String() string {
 func TestASeatsNodeWithNoAPIPortBindsNothing(t *testing.T) {
 	t.Parallel()
 	publicPort := reservePort(t)
-	bridge := bridgeFor(t, mcpbridge.Options{
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"),
 		BaseURL:  "http://127.0.0.1:" + strconv.Itoa(publicPort),
 	})
@@ -500,6 +501,37 @@ func TestASeatsNodeWithNoAPIPortBindsNothing(t *testing.T) {
 	if surface != nil {
 		surface.stop(context.Background(), logging.Get("test"))
 		t.Fatal("a node with api.port 0 built an HTTP surface")
+	}
+}
+
+// EVERY LISTENER ANSWERS THE REQUEST ID ITS LINES CARRY, whatever handler it
+// serves: the one path every listener opens through binds it. Mutation: drop
+// httpjson.RequestIDs from listenAPI, and neither half holds.
+func TestEveryListenerAnswersTheRequestIDItsLinesCarry(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	bound := make(chan string, 1)
+	l, addr, err := listenAPI(ctx, bindTCP, "127.0.0.1:0", http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			bound <- logging.RequestIDFrom(r.Context())
+			w.WriteHeader(http.StatusOK)
+		}), logging.Get("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { (&httpSurface{server: l}).stop(context.Background(), logging.Get("test")) })
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/health", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(httpjson.RequestIDHeader, "probe-41")
+	res, err := httpxtest.Pool(t).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if got := res.Header.Get(httpjson.RequestIDHeader); got != "probe-41" || <-bound != "probe-41" {
+		t.Errorf("answered %q; want the caller's id answered and bound", got)
 	}
 }
 
@@ -735,7 +767,7 @@ func TestAHeldNotePollDoesNotSpendTheListenersGrace(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	log := logging.Get("test")
-	bridge := bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"), BaseURL: "http://x"})
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"), BaseURL: "http://x"})
 	mux := http.NewServeMux()
 	mux.Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())
 	mux.Handle(mcpbridge.SteerPattern, bridge.SteerHandler())

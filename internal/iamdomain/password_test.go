@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -16,6 +17,15 @@ import (
 // issueReset puts one reset link on a person, as `/iam`'s issue does, and
 // answers its id and secret.
 func issueReset(t *testing.T, rig *writeRig, person string) (string, string) {
+	t.Helper()
+	return issueResetUntil(t, rig, person,
+		fleettime.StoredDeadline(brokerAt.Add(credential.ResetLinkLifetime)))
+}
+
+// issueResetUntil is [issueReset] for a link that expires at expires.
+func issueResetUntil(t *testing.T, rig *writeRig, person string,
+	expires fleettime.Deadline) (string, string) {
+
 	t.Helper()
 	id := uuid.Must(uuid.NewV7()).String()
 	secret, err := credential.NewResetSecret()
@@ -30,7 +40,7 @@ func issueReset(t *testing.T, rig *writeRig, person string) (string, string) {
 					V: iamdomain.DocumentVersion, ID: id,
 					Method:    iamdomain.MethodReset,
 					Verifier:  credential.ResetVerifier(id, secret),
-					ExpiresAt: brokerAt.Add(credential.ResetLinkLifetime),
+					ExpiresAt: expires,
 				})
 				return p, nil
 			},
@@ -83,7 +93,7 @@ func TestAPasswordSetIsOneRecordThatEndsEveryTokenAndLink(t *testing.T) {
 	}
 
 	opens := func(p iamdomain.Person, counters iamdomain.Counters) error {
-		if !iamdomain.ResetOf(p, link, counters).Opens(secret, brokerAt) {
+		if !iamdomain.ResetOf(p, link, counters).Opens(secret, fleetAt(brokerAt)) {
 			return errors.New("the link no longer opens")
 		}
 		return nil
@@ -112,7 +122,7 @@ func TestAPasswordSetIsOneRecordThatEndsEveryTokenAndLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.RevokedAt.IsZero() || row.Opens(secret, brokerAt) {
+	if row.RevokedAt.IsZero() || row.Opens(secret, fleetAt(brokerAt)) {
 		t.Errorf("the spent link still opens: %+v", row)
 	}
 
@@ -172,7 +182,7 @@ func TestAGrantGainedRevokesAnOutstandingResetLink(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return row.Opens(secret, brokerAt)
+		return row.Opens(secret, fleetAt(brokerAt))
 	}
 
 	edit(func(held []iam.Grant) []iam.Grant {
@@ -244,11 +254,11 @@ func TestAResetLinkEndsWithItsPersonsSessionsAndTokens(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if row.Opens(secret, brokerAt) {
+			if row.Opens(secret, fleetAt(brokerAt)) {
 				t.Errorf("the link issued before the gesture still opens: %+v", row)
 			}
 			opens := func(p iamdomain.Person, counters iamdomain.Counters) error {
-				if !iamdomain.ResetOf(p, link, counters).Opens(secret, brokerAt) {
+				if !iamdomain.ResetOf(p, link, counters).Opens(secret, fleetAt(brokerAt)) {
 					return errors.New("the link no longer opens")
 				}
 				return nil
@@ -262,7 +272,7 @@ func TestAResetLinkEndsWithItsPersonsSessionsAndTokens(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !row.Opens(fresh, brokerAt) {
+			if !row.Opens(fresh, fleetAt(brokerAt)) {
 				t.Errorf("a link issued after the gesture does not open — the "+
 					"control: %+v", row)
 			}
@@ -347,10 +357,10 @@ func TestAResetLinkIsNoBearer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !row.Opens(secret, brokerAt) || row.Login != "sam.doe" {
+	if !row.Opens(secret, fleetAt(brokerAt)) || row.Login != "sam.doe" {
 		t.Errorf("the link does not open as a link: %+v", row)
 	}
-	if row.Opens(secret, brokerAt.Add(credential.ResetLinkLifetime+time.Second)) {
+	if row.Opens(secret, fleetAt(brokerAt.Add(credential.ResetLinkLifetime+time.Second))) {
 		t.Error("a link opened past its day")
 	}
 	if tokenRow, _ := rig.resetRow(t, token.ID); tokenRow.ID != "" {

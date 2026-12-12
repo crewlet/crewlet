@@ -12,13 +12,14 @@ import (
 )
 
 // THE DOCS QUOTE WHAT A RUN IS TOLD OF ITS BROWSER: docs/concepts/
-// code-sandbox.md quotes the paragraph a ready browser's run is told and the
-// line a withheld one's is, each as the run's standing instructions carry it,
-// the reason's words standing as "*the reason*", so a change to either text
-// changes the page in the same commit.
+// code-sandbox.md quotes the paragraph a ready browser's run is told, what a
+// run whose box relays its screen is told beside it, and the line a withheld
+// one's is, each as the run's standing instructions carry it, the reason's
+// words standing as "*the reason*", so a change to any text changes the page
+// in the same commit.
 //
-// Mutations, each red: change a word of browserReadyBrief; change the
-// withheld line's frame in Brief.
+// Mutations, each red: change a word of browserReadyBrief or of
+// browserControlBrief; change the withheld line's frame in Brief.
 func TestTheDocsQuoteWhatARunIsToldOfItsBrowser(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "code-sandbox.md"))
@@ -26,9 +27,10 @@ func TestTheDocsQuoteWhatARunIsToldOfItsBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := string(raw)
-	if !strings.Contains(page, "\n> "+browserReadyBrief+"\n") {
-		t.Errorf("code-sandbox.md quotes no paragraph that is the one a ready browser's run is told:\n%s",
-			browserReadyBrief)
+	for _, told := range []string{browserReadyBrief, browserControlBrief} {
+		if !strings.Contains(page, "\n> "+told+"\n") {
+			t.Errorf("code-sandbox.md quotes no paragraph that is the one a ready browser's run is told:\n%s", told)
+		}
 	}
 	withheld := BrowserOutcome{Record: types.ExecutorBrowser{State: browser.EnsureWithheld,
 		Reason: browser.ReasonCellNotContainer}}

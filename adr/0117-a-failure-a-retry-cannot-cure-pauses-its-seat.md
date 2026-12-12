@@ -101,7 +101,10 @@ provider's message, rather than being sent back until the stall guard names
 it. A second such run in a row on a fresh session holds the conversation,
 judged against the seat's models and the company's tool servers, which are
 what a request is built from. A schedule's fires are one conversation, so a
-schedule whose every fire is refused is held and told after its second.
+schedule whose every fire is refused is held and told after its second. A
+session whose resume its harness refuses (`resume_refused`, ADR-0073) takes the
+same one relaunch in a fresh session, under the same guard, and holds nothing:
+a fresh session cannot meet it again.
 
 **A held conversation is told, and is never released by a timer.** Each hold is
 a platform notice of the engine's cause (ADR-0116, class `conversation.held`,

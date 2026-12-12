@@ -125,6 +125,7 @@ import type {
 import type { AgentEpisode, AgentMemory, MemoryOverview } from "../contract/memory.ts";
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
+import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type { ExecutorSessionAnswer, ExecutorSessionsAnswer } from "../contract/sessions.ts";
 import type {
   LinkedFromStatus,
@@ -980,7 +981,7 @@ export interface ExecutorRow {
    *  reader but an admin, since it is the company's configuration. */
   provider_key?: string;
   model?: string;
-  /** Which configured cell the run's box is in: direct, container or remote. */
+  /** Which configured cell the run's box is in: direct, container or kubernetes. */
   placement: string;
   /** Whether the job's browser is ready or withheld, as its launch readied it:
    *  everybody's, as the status is. Absent for a job with no browser, and on a
@@ -1022,6 +1023,9 @@ export interface ExecutorRow {
   box_exists: boolean;
   paused_at: string;
   pause_ttl_seconds: number;
+  /** When the launch began waiting for its node's memory for its box's
+   *  harness run, which other runs hold; empty on every other row. */
+  memory_wait_since?: string;
   started_at: string;
   updated_at: string;
   answerable_in_chat: boolean;
@@ -1664,16 +1668,11 @@ export interface ConfigRole {
 
 /**
  * The identities a human seat's `contact` holds, as `org.HumanContact` names
- * them: a Slack member ID, a Mattermost USERNAME (the key says user id, the
- * value is the name a mention renders), an Atlassian account ID, a GitHub
- * login and a GitLab username. The engine refuses a human seat with none.
+ * them: a Slack member ID, an Atlassian account ID, a GitHub login and a
+ * GitLab username. The engine refuses a human seat with none.
  */
 export type HumanContactKey =
-  | "slack_user_id"
-  | "mattermost_user_id"
-  | "atlassian_account_id"
-  | "github_login"
-  | "gitlab_username";
+  "slack_user_id" | "atlassian_account_id" | "github_login" | "gitlab_username";
 
 /**
  * A seat's own integration blocks, as `config.RoleIntegrations` writes them:
@@ -1691,7 +1690,6 @@ export interface ConfigRoleIntegrations {
     [key: string]: unknown;
   };
   slack?: { bot_token?: string; signing_secret?: string; [key: string]: unknown };
-  mattermost?: { bot_token?: string; username?: string; channel?: string; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -2154,8 +2152,9 @@ export interface ScheduleRow {
  *  each with what became of it.
  *
  *  `outcome` is what the scheduler recorded (`fired`, `fired_manually` for a
- *  run a person asked for now, off the cron, `skipped_catchup`, or
- *  `skipped_paused` for a runner seat that was paused when the fire came due),
+ *  run a person asked for now, off the cron, `skipped_catchup`,
+ *  `skipped_paused` for a runner seat that was paused when the fire came due,
+ *  or `skipped_held` for a company on hold when it came due),
  *  or `skipped_superseded` for a fire its seat did not run because a later
  *  fire of the same schedule ran in its place. None of them is a turn's
  *  outcome: nothing here can say a turn failed; the turn says that. */
@@ -2174,7 +2173,13 @@ export interface ScheduleRunRow {
   scheduled_at: string;
   fired_at: string;
   outcome:
-    "fired" | "fired_manually" | "skipped_catchup" | "skipped_paused" | "skipped_superseded" | "";
+    | "fired"
+    | "fired_manually"
+    | "skipped_catchup"
+    | "skipped_paused"
+    | "skipped_held"
+    | "skipped_superseded"
+    | "";
   trace_id: string;
 }
 
@@ -2779,7 +2784,7 @@ export interface RetentionGateDomain {
   /** This log's own operation, derived from the gesture's. */
   op_id: string;
   /**
-   * The write's three-valued outcome (D134), ABSENT when `error` is set: a
+   * The write's three-valued outcome (the state log's), ABSENT when `error` is set: a
    * refusal is not one of the three. `applied` is durable AND in this node's
    * rows; `pending` is durable at the position and unapplied HERE; `unknown`
    * may or may not be on the log.
@@ -5564,8 +5569,9 @@ export interface ExecutorOutput {
   digest: string;
   /** The text replaces what the asker holds rather than following it. */
   reset?: boolean;
-  /** The host's reading began after the job's own start. */
-  front?: boolean;
+  /** Bytes of the job's stream the host's reading has not read yet, while it
+   *  catches up: `finished` may be true already; 0 once caught up. */
+  behind: number;
   /** Bytes written but not shown yet, until their redaction is settled. */
   held?: number;
 }
@@ -5658,13 +5664,16 @@ export interface ExecutorBrowserAnswer {
   floor: number;
   /** Null where the job's record names no browser. */
   browser: ExecutorBrowserRecord | null;
-  /** What the browser is doing, as the holder last heard; "" where the holder
-   *  was not asked or has heard no state. */
+  /** What the browser is doing, as the holder last heard; "" before it heard a
+   *  state. It, `checkin`, `relay_seen` and the watchers are the hub's account
+   *  of the box, sent only with the hub's own `ready` or `helper_silent`:
+   *  empty with an outcome the record decides, with `owner_silent`, and from a
+   *  holder serving no screen for the job. */
   running: "" | (typeof BROWSER_RUN_STATES)[number];
-  /** Null before the relay checked in, and where the holder was not asked. */
+  /** Null before the relay checked in. */
   checkin: BrowserCheckin | null;
   /** When the holder last heard the box's relay, by its clock; null before it
-   *  has, and where the holder was not asked. */
+   *  has. */
   relay_seen: string | null;
   /** Who watches, each person once, at most 64, and how many more. */
   watchers: BrowserWatcher[];
@@ -6037,6 +6046,12 @@ export interface Frame {
    *  answer. Never omitted there — and waited out, through
    *  `unavailableRetryMs`, by everything that asks again. */
   retry_after?: number;
+  /** On a `feature_withheld` error frame: the feature whatever runs the engine
+   *  withholds from the company (ADR-0209). Absent on every other frame. */
+  feature?: string;
+  /** On a `feature_withheld` error frame: the plan page to ask for it on,
+   *  `want` set to it; absent where none is set, and on every other frame. */
+  plan_page?: string;
   /** On an `artifact_join` error frame: the artifact whose room was refused
    *  (with the join's `id`) or withdrawn (with no `id`, because the reader's
    *  access narrowed while they were in it). Absent on every other frame: a
@@ -6871,9 +6886,9 @@ export interface Viewer {
    *  client reads as off (`assistantUnavailable`). */
   assistant?: AssistantViewerAssistant;
   /** On a company whose chat is a vendor's (`services.chat` is `vendor` on
-   *  the org projection), the vendor surfaces it declares (`mattermost`,
-   *  `slack`), in that order: told to a caller holding the Chatlet app, and
-   *  empty for anybody else and everywhere else. */
+   *  the org projection), the vendor surfaces it declares (`slack`): told to
+   *  a caller holding the Chatlet app, and empty for anybody else and
+   *  everywhere else. */
   chat_vendors: string[];
   /** Whether this deployment names an artifact origin, so a framed kind's page
    *  can be opened at all (Tier A's `api.artifacts.external_url`). */
@@ -7495,6 +7510,8 @@ export interface ArtifactRow extends ArtifactHead {
   share_count: number;
   /** Only the admin path admitted this read, and the engine recorded it. */
   elevated?: boolean;
+  /** Its link on the company's address (`<api.external_url>/artifact/<label>`, ADR-0200): what Copy link copies. */
+  link: string;
 }
 
 /** `artifact{id}`: one artifact as its page reads it (`artifactsapi.Detail`). */
@@ -8874,6 +8891,8 @@ export interface QueryMap {
   schedule_runs: ScheduleRunsAnswer;
   integrations: IntegrationsAnswer;
   link_hosts: LinkHostsAnswer;
+  /** What whatever runs the engine tells every member, open ones only. */
+  operator_notices: OperatorNoticesAnswer;
   executors: { runs: ExecutorRow[] };
   executor_tail: ExecutorTailAnswer;
   /** What state a launch's browser is in, with no word of the page — decided

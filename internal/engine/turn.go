@@ -2010,9 +2010,9 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 			// there, so a bag read answered false for EVERY notification.
 			//
 			// AND WHERE THEY ARE WAITING: the source is the vendor's name
-			// (`mattermost`, `slack`, `jira`), the vocabulary a delivering
-			// tool reports; without it any tool satisfies the obligation, and
-			// a Mattermost DM was closed out by a tracker row. UNLESS THE WAKE
+			// (`slack`, `jira`), the vocabulary a delivering tool reports;
+			// without it any tool satisfies the obligation, and a Slack DM
+			// would be closed out by a tracker row. UNLESS THE WAKE
 			// OWES ANOTHER SURFACE: [types.ExternalNotification.Owes] names
 			// the chat a tracker-arriving decision promised its outcome to,
 			// and an owed wake is awaited though unaddressed.

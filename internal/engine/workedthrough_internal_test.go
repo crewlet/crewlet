@@ -21,9 +21,9 @@ func TestTheWorkedThroughRecordAndTheDropAgreeOnAMessagesKey(t *testing.T) {
 	t.Parallel()
 	message := func(ts string) *events.Event {
 		return events.New(types.ExternalNotification{
-			NotificationSource: "mattermost", SourceEventType: "message",
+			NotificationSource: "slack", SourceEventType: "message",
 			Metadata: map[string]string{
-				notify.TransportField: "mattermost", "channel": "C9",
+				notify.TransportField: "slack", "channel": "C9",
 				"thread_ts": "root-post", "ts": ts,
 			},
 		}, events.TraceContext{})
@@ -43,7 +43,7 @@ func TestTheWorkedThroughRecordAndTheDropAgreeOnAMessagesKey(t *testing.T) {
 	// AND A TOP-LEVEL MESSAGE HAS NO KEY: no thread block ever showed it to a
 	// later turn, so nothing may drop it as answered there.
 	toplevel := events.New(types.ExternalNotification{
-		Metadata: map[string]string{notify.TransportField: "mattermost", "channel": "C9", "ts": "post-3"},
+		Metadata: map[string]string{notify.TransportField: "slack", "channel": "C9", "ts": "post-3"},
 	}, events.TraceContext{})
 	if _, _, ok := chatKeyOf(toplevel); ok {
 		t.Fatal("a top-level message was given a worked-through key")

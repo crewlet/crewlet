@@ -6,7 +6,7 @@
  * The engine judges the gesture once and then writes its record to every log
  * the trim counts nodes on — every identity-claiming log, the code log among
  * them, each named by its stream in the answer — and each log answers on its
- * own, with the three-valued outcome every write has (D134) or the refusal
+ * own, with the three-valued outcome every state-log write has or the refusal
  * that stopped it. So this dialog renders ONE ROW PER LOG, and the summary
  * above them is driven by `complete` — whether every log holds the record —
  * and by what the unfinished logs say to do:

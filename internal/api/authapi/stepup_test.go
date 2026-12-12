@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -46,7 +47,7 @@ func newStepUpRigWith(t *testing.T, row session.Row,
 	identity := session.Identity{
 		Applied: ^uint64(0) >> 1, Generation: 2,
 		Session: session.LineageRow{Found: true, Epoch: 3,
-			ProvedAt: clock.Add(-2 * time.Hour), EnrolmentOnly: restricted},
+			ProvedAt: fleettime.New(func() time.Time { return clock.Add(-2 * time.Hour) }, nil).Proved(), EnrolmentOnly: restricted},
 		Person: session.PersonRow{Found: true, Epoch: 3,
 			Stage: iam.StageActive, Login: "jane.doe"},
 	}
@@ -66,7 +67,7 @@ func newStepUpRigWith(t *testing.T, row session.Row,
 	}
 	cookie, err := fixtureSigner(t).Mint(session.Mint{
 		Lineage: lineage, Person: r.estate.person.ID, StartPosition: 1,
-		Epoch: 3, Generation: 2, SignedInAt: clock, AbsoluteExpiresAt: absolute,
+		Epoch: 3, Generation: 2, SignedInAt: fleettime.StoredStarted(clock), AbsoluteExpiresAt: fleettime.StoredDeadline(absolute),
 		EnrolmentOnly: restricted,
 	})
 	if err != nil {
@@ -133,12 +134,12 @@ func TestAStepUpEndsTheSessionItReplaces(t *testing.T) {
 	if opened.Lineage == r.lineage.String() {
 		t.Error("the replacement reuses the lineage it replaces")
 	}
-	if !opened.AbsoluteExpiresAt.Equal(r.absolute) {
+	if !opened.AbsoluteExpiresAt.Equal(fleettime.StoredDeadline(r.absolute)) {
 		t.Errorf("the replacement ends at %s, want the replaced session's %s",
-			opened.AbsoluteExpiresAt, r.absolute)
+			opened.AbsoluteExpiresAt.Shown(), r.absolute)
 	}
-	if !opened.ProvedAt.Equal(clock) {
-		t.Errorf("the replacement was proved at %s, want now", opened.ProvedAt)
+	if !opened.ProvedAt.Shown().Equal(clock) {
+		t.Errorf("the replacement was proved at %s, want now", opened.ProvedAt.Shown())
 	}
 	emitted, _ := r.audit.snapshot()
 	var announced bool
@@ -194,6 +195,23 @@ func TestAStepUpThatCannotEndWhatItReplacesChangesNothing(t *testing.T) {
 		}
 		if len(r.estate.starts) != 0 {
 			t.Errorf("opened %+v beside a session it could not end", r.estate.starts)
+		}
+	})
+	// ENDED BETWEEN ITS READ AND ITS CLOSE (signed out, revoked): the estate
+	// refuses the close, and a replacement would outlive the ending.
+	// Mutation: take the refusal for a close, and the replacement opens.
+	t.Run("the session ended before its close", func(t *testing.T) {
+		t.Parallel()
+		r := newStepUpRig(t, session.RowValid)
+		r.estate.closes = []closedSession{{lineage: r.lineage.String(), person: r.estate.person.ID}}
+		rec := r.stepUp(t)
+		var body map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusUnauthorized || body["error"] != string(httpjson.CodeSessionRevoked) {
+			t.Errorf("answered %d %v, want 401 %s", rec.Code, body, httpjson.CodeSessionRevoked)
+		}
+		if len(r.estate.starts) != 0 {
+			t.Errorf("opened %+v in place of a session that has ended", r.estate.starts)
 		}
 	})
 	t.Run("the presented session has ended", func(t *testing.T) {

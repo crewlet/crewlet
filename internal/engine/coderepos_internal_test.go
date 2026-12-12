@@ -415,8 +415,8 @@ func TestTheReconcileDoesNotDependOnTheInboundEdge(t *testing.T) {
 	}
 	stampActivation(next, time.Now())
 	e.reconcileNative(t.Context(), next)
-	e.applyChart(t.Context(), next)
-	e.applyContainers(t.Context(), next)
+	e.applyChart(t.Context(), next, &followRun{})
+	e.applyContainers(t.Context(), next, &followRun{})
 	e.applyCodeRepos(t.Context(), next, next.ActivatedAt)
 	reconciled(t, e)
 	if api, err := repoNamed(t, e, "api"); err != nil || api.Status != gitlet.RepoStatusActive {

@@ -90,7 +90,7 @@ func TestARenamedRepositorysOldNameRedirectsAClone(t *testing.T) {
 	// A PUSH OF THE OLD URL is told the new name, as git prints it, and
 	// pushes nothing.
 	p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
-	pushed := p.Push(c.Ctx, work, old, "main")
+	pushed := p.PushOnce(c.Ctx, work, old, "main")
 	if pushed.Err == nil {
 		t.Fatalf("a push to the old name went through: %s", pushed)
 	}

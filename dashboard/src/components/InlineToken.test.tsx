@@ -371,7 +371,6 @@ describe.each([
   const COMPANY: LinkHost[] = [
     { kind: "github", url: "https://github.com", owners: ["acme"] },
     { kind: "jira", url: "https://acme.atlassian.net" },
-    { kind: "mattermost", url: "https://chat.example.com" },
   ];
   const hrefs = (el: Element) => [...el.querySelectorAll("a")].map((a) => a.getAttribute("href"));
 
@@ -413,8 +412,7 @@ describe.each([
     const el = await draw(
       md(
         "https://github.com/acme/backend/pull/14?ref=x#discussion_r1 and " +
-          "https://acme.atlassian.net/browse/GP-1?atl=1 and " +
-          "[the room](https://chat.example.com/team/channels/design-review?leak=1)",
+          "[the task](https://acme.atlassian.net/browse/GP-1?atl=1)",
         options,
       ),
       { hosts: COMPANY },
@@ -422,7 +420,6 @@ describe.each([
     expect(hrefs(el)).toEqual([
       "https://github.com/acme/backend/pull/14",
       "https://acme.atlassian.net/browse/GP-1",
-      "https://chat.example.com/team/channels/design-review",
     ]);
   });
 
@@ -780,6 +777,20 @@ describe("an artifact named in prose", () => {
       { text: "Doc: Q4 strategy", href: `#/artifacts/${PLAN}`, mark: true },
       { text: "Slides: Launch deck", href: `#/artifacts/${DECK}?panel=comments`, mark: true },
     ]);
+  });
+
+  // AN ARTIFACT'S LINK (ADR-0200), what its Copy link writes, is the artifact
+  // too, on this origin alone. Mutation: read only the dashboard's own path in
+  // `appRoute` and the link is drawn as an address.
+  test("its link, as Copy link writes it, draws the kind and the title and opens its page", async () => {
+    const link = `${location.origin}/artifact/18djrf80010010000000000004`;
+    for (const words of [undefined, CHAT_WORDS]) {
+      const el = await draw(md(`See ${link} now.`, words), { artifacts });
+      expect(refs(el)).toEqual([
+        { text: "Doc: Q4 strategy", href: `#/artifacts/${PLAN}`, mark: true },
+      ]);
+      cleanup();
+    }
   });
 
   test("in a chat message it opens rebuilt from its id, keeping the version it names", async () => {

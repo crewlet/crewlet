@@ -54,11 +54,11 @@ func TestOnlyTheCoveredToolsAreGated(t *testing.T) {
 	t.Parallel()
 	r := registry(t, skill("code", skills.Trigger{MCPServer: "gitlab"}, true))
 	g := skills.NewGuard(r, prompts.PhaseExecute,
-		withLoader([]string{"lookup_colleague"}, "gitlab", "mattermost"))
+		withLoader([]string{"lookup_colleague"}, "gitlab", "slack"))
 
 	for _, tc := range []struct{ tool, server string }{
-		{"post_message", "mattermost"}, // another server's tool
-		{"lookup_colleague", ""},       // a builtin
+		{"post_message", "slack"}, // another server's tool
+		{"lookup_colleague", ""},  // a builtin
 	} {
 		if got := g.Check(tc.tool, tc.server); got != "" {
 			t.Fatalf("%q on %q was gated: %s", tc.tool, tc.server, got)
@@ -82,14 +82,14 @@ func TestAnAdvisorySkillGatesNothing(t *testing.T) {
 	// everything it was shown.
 	mixed := registry(t,
 		skill("code", skills.Trigger{MCPServer: "gitlab"}, true),
-		skill("hints", skills.Trigger{MCPServer: "mattermost"}, false),
+		skill("hints", skills.Trigger{MCPServer: "slack"}, false),
 	)
 	g := skills.NewGuard(mixed, prompts.PhaseExecute,
-		withLoader(nil, "gitlab", "mattermost"))
+		withLoader(nil, "gitlab", "slack"))
 	if g == nil {
 		t.Fatal("the guard did not arm for the required skill")
 	}
-	if got := g.Check("post_message", "mattermost"); got != "" {
+	if got := g.Check("post_message", "slack"); got != "" {
 		t.Fatalf("an advisory skill gated its tool: %s", got)
 	}
 	if g.Check("create_mr", "gitlab") == "" {
@@ -155,10 +155,10 @@ func TestPendingNamesEveryUnloadedRequirement(t *testing.T) {
 	t.Parallel()
 	r := registry(t,
 		skill("code", skills.Trigger{MCPServer: "gitlab"}, true),
-		skill("chat", skills.Trigger{MCPServer: "mattermost"}, true),
+		skill("chat", skills.Trigger{MCPServer: "slack"}, true),
 		skill("hints", skills.Trigger{MCPServer: "gitlab"}, false),
 	)
-	g := skills.NewGuard(r, prompts.PhaseExecute, withLoader(nil, "gitlab", "mattermost"))
+	g := skills.NewGuard(r, prompts.PhaseExecute, withLoader(nil, "gitlab", "slack"))
 	if got := g.Pending(); !slices.Equal(got, []string{"chat", "code"}) {
 		t.Fatalf("pending = %v, want both required skills sorted", got)
 	}

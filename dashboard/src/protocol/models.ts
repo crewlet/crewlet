@@ -217,7 +217,7 @@ export interface RunnerNodeCell {
 export interface RunnersAnswer {
   /** Empty where the company resolves no default: no `providers.sandbox`, or `local:` without `default_run_in`. */
   default_run_in: RunnerCellName | "";
-  /** Whether the company declares `providers.sandbox`: `local:` sets up this host and containers, `remote:` a box service. */
+  /** Whether the company declares `providers.sandbox`: `local:` sets up this host and containers, `kubernetes:` pods in its cluster. */
   declared: boolean;
   cells: Record<RunnerCellName, { ready_on: string[]; not_ready_on: string[] }>;
   nodes: Array<{ id: string; reported: boolean } & Record<RunnerCellName, RunnerNodeCell | null>>;

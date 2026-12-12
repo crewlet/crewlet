@@ -17,7 +17,7 @@ const (
 )
 
 // oversized is, for the runners whose request marker follows a large payload
-// (Pi's stopReason, Qwen Code's usage, Cursor's model_call_id) and one whose
+// (Pi's stopReason, Qwen Code's usage) and one whose
 // marker leads it (Claude Code's message id), the stream of a run whose one
 // request sits in a line past the bound, beside the lines that end the run.
 var oversized = map[string]string{
@@ -29,10 +29,6 @@ var oversized = map[string]string{
 		`"agent_message_chunk","content":{"type":"text","text":"`+strings.Repeat("x", skipPayload)+`"},"_meta":`+
 		`{"usage":{"inputTokens":10,"outputTokens":2},"durationMs":3}}}}`,
 		`{"type":"crewlet_qwen_end","stop_reason":"end_turn"}`),
-	executor.CursorAgentName: streamOf(`{"type":"system","subtype":"init","session_id":"0b5e0000-0000-4000-8000-000000000001"}`,
-		`{"type":"tool_call","subtype":"started","call_id":"c1","tool_call":{"shellToolCall":{"args":{"command":"`+
-			strings.Repeat("x", skipPayload)+`"}}},"model_call_id":"m1","session_id":"s","timestamp_ms":1}`,
-		`{"type":"system","subtype":"init"}`),
 	executor.ClaudeCodeName: streamOf(`{"type":"system","subtype":"init","session_id":"0b5e0000-0000-4000-8000-000000000001"}`,
 		`{"type":"assistant","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"`+
 			strings.Repeat("x", skipPayload)+`"}]}}`,

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -83,12 +84,13 @@ type ModelCheck struct {
 	Smoke bool `json:"smoke"`
 
 	// StartedAt is when the check started, and Deadline when the node
-	// running it gives it up: its budget past the start.
-	StartedAt time.Time `json:"started_at"`
-	Deadline  time.Time `json:"deadline"`
+	// running it gives it up: its budget past the start. On the fleet's
+	// time, as EndedAt is: a poll on another node judges them.
+	StartedAt fleettime.Started  `json:"started_at"`
+	Deadline  fleettime.Deadline `json:"deadline"`
 
 	// EndedAt is when the check ended, zero while it runs.
-	EndedAt time.Time `json:"ended_at,omitzero"`
+	EndedAt fleettime.Started `json:"ended_at,omitzero"`
 
 	// Answer is what an ended check found, as the API renders it. Failure
 	// is why one ended without an answer instead. Neither is set while the
@@ -111,20 +113,22 @@ type ModelCheck struct {
 // deadline is [ModelCheck.Lost], not running, to a reader.
 func (c ModelCheck) Running() bool { return c.EndedAt.IsZero() }
 
-// Lost reports whether the check was still running at its deadline as now
-// reads it: the node running it stopped, or could not record its end, and
-// nothing will end it.
-func (c ModelCheck) Lost(now time.Time) bool { return c.Running() && now.After(c.Deadline) }
+// Lost reports whether the check was still running past its deadline on the
+// fleet's time: the node running it stopped, or could not record its end, and
+// nothing will end it. The running node's window, so never early.
+func (c ModelCheck) Lost(fleet fleettime.Clock) bool {
+	return c.Running() && c.Deadline.Passed(fleet)
+}
 
-// Lapsed reports whether the record is past its lifetime at now: more than
-// [ModelCheckLinger] after the check ended, or after its deadline while it
-// still runs. A lapsed record is read as absent everywhere.
-func (c ModelCheck) Lapsed(now time.Time) bool {
-	end := c.EndedAt
+// Lapsed reports whether the record is past its lifetime on the fleet's time:
+// more than [ModelCheckLinger] after the check ended, or after its deadline
+// while it still runs. A lapsed record is read as absent everywhere; the
+// reader's window, so never early.
+func (c ModelCheck) Lapsed(fleet fleettime.Clock) bool {
 	if c.Running() {
-		end = c.Deadline
+		return c.Deadline.Plus(ModelCheckLinger).Passed(fleet)
 	}
-	return now.After(end.Add(ModelCheckLinger))
+	return c.EndedAt.Deadline(ModelCheckLinger).Passed(fleet)
 }
 
 // Validate reports why a check cannot be written.
@@ -137,13 +141,13 @@ func (c ModelCheck) Validate() error {
 	case c.Node == "":
 		return errors.New("coord: a model check needs the node running it: a poll names it " +
 			"when the check is lost")
-	case c.StartedAt.IsZero() || !c.Deadline.After(c.StartedAt):
+	case c.StartedAt.IsZero() || !c.StartedAt.Before(c.Deadline):
 		return errors.New("coord: a model check needs when it started and a deadline after that")
 	case c.By == "" || !c.ByKind.Valid():
 		return errors.New("coord: a model check needs who asked for it")
 	case c.Running() && (len(c.Answer) > 0 || c.Failure != ""):
 		return errors.New("coord: a model check that has not ended has no answer and no failure")
-	case !c.Running() && c.EndedAt.Before(c.StartedAt):
+	case !c.Running() && c.StartedAt.After(c.EndedAt):
 		return errors.New("coord: a model check cannot end before it started")
 	case !c.Running() && (len(c.Answer) > 0) == (c.Failure != ""):
 		return errors.New("coord: an ended model check carries its answer or why it has none, " +

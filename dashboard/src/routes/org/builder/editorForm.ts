@@ -110,8 +110,6 @@ export interface SeatForm {
   /** The seat's `code.access`: its tier on Gitlet; "" for unset (read only). */
   readonly codeAccess: string;
   readonly githubRepos: readonly string[];
-  readonly mattermostChannel: string;
-  readonly mattermostUsername: string;
   /** The seat's own GitLab access level override; "" for the company default. */
   readonly accessLevel: string;
   /**
@@ -253,8 +251,6 @@ export function seatForm(
     schedules: scheduleToggles(data),
     codeAccess: text(getPath(data, ["code", "access"])),
     githubRepos: strings(getPath(data, ["integrations", "github", "repos"])),
-    mattermostChannel: text(getPath(data, ["integrations", "mattermost", "channel"])),
-    mattermostUsername: text(getPath(data, ["integrations", "mattermost", "username"])),
     accessLevel,
     project: text(data.project),
     space: text(data.space),
@@ -540,18 +536,6 @@ export function seatParts(
       ["integrations", "github", "repos"],
       listValue(initial.githubRepos),
       listValue(form.githubRepos),
-    ),
-    ...textPart(
-      ["integrations", "mattermost", "channel"],
-      initial.mattermostChannel,
-      form.mattermostChannel,
-      line,
-    ),
-    ...textPart(
-      ["integrations", "mattermost", "username"],
-      initial.mattermostUsername,
-      form.mattermostUsername,
-      line,
     ),
     ...textPart(["project"], initial.project, form.project, line),
     ...textPart(["space"], initial.space, form.space, line),

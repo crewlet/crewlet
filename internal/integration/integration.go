@@ -3,8 +3,8 @@
 //
 // # Why this exists before any third-party app sits on it
 //
-// Six integration packages already know how to bring their surface into line:
-// slack, mattermost, jira, github, gitlab and (from this change) datadog.
+// Five integration packages already know how to bring their surface into line:
+// slack, jira, github, gitlab and (from this change) datadog.
 // What none of them had was a way to SAY WHERE THEY GOT TO. Each returned a
 // bag of its own nouns (Created, Rotated, Kept, Pending, Failed, Notes), each
 // was called once from its own CLI subcommand, and nothing anywhere turned
@@ -14,7 +14,7 @@
 //
 // This package is that missing half, and it is built the way internal/notify
 // was built, before any third-party app sat on it. A spine grown after its
-// first integration has that integration welded into it, and the five bespoke
+// first integration has that integration welded into it, and the four bespoke
 // classifiers this replaces are what that looks like: written once per
 // integration, they had already drifted on the question that matters most
 // (see [Classify]).
@@ -96,7 +96,6 @@ type Kind string
 // rather than an edit.
 const (
 	KindSlack      Kind = "slack"
-	KindMattermost Kind = "mattermost"
 	KindJira       Kind = "jira"
 	KindConfluence Kind = "confluence"
 	KindGitHub     Kind = "github"
@@ -184,7 +183,7 @@ const (
 // observability, the edge, app delivery, the cloud and servers. A stable order
 // so a status listing does not reshuffle between two reads of the same fleet.
 var Kinds = []Kind{
-	KindSlack, KindMattermost, KindJira, KindConfluence,
+	KindSlack, KindJira, KindConfluence,
 	KindGitHub, KindGitLab, KindDatadog, KindCloudflare, KindExpo, KindDigitalOcean,
 	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAtlassian,
 	KindGoogleAnalytics, KindAdMob, KindAdSense, KindGoogleAds, KindSearchConsole, KindGooglePlay,
@@ -205,7 +204,7 @@ var Kinds = []Kind{
 var ConvergeOrder = []Kind{
 	// THE ACCOUNTS FIRST, then the products that authenticate as them.
 	KindAtlassian, KindJira, KindConfluence,
-	KindSlack, KindMattermost,
+	KindSlack,
 	KindGitHub, KindGitLab, KindDatadog, KindCloudflare, KindExpo, KindDigitalOcean,
 	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAdMob, KindAdSense,
 	// THE GOOGLE GROWTH PRODUCTS AFTER GOOGLE CLOUD, whose company pass makes
@@ -240,8 +239,8 @@ func (k Kind) String() string { return string(k) }
 type Ingress string
 
 const (
-	// IngressNone is a surface with no inbound address at all: it is
-	// reached over a connection this engine opens, or it ingests nothing.
+	// IngressNone is a surface with no inbound address at all: it ingests
+	// nothing.
 	// A base URL change cannot break it, so a moved address is not a
 	// finding and no address is recorded.
 	IngressNone Ingress = "none"
@@ -264,8 +263,8 @@ const (
 // GitHub, GitLab, Jira, Confluence and Datadog expose an API for registering
 // their delivery address, which each pass uses. Slack's Request URL is a
 // settings-page field with no write API, so it holds whatever a person last
-// typed. Mattermost is dialled out over a websocket and Atlassian only
-// provisions identities, so neither has an inbound address to go stale.
+// typed. Atlassian, Cloudflare and the other identity-only surfaces ingest
+// nothing, so none has an inbound address to go stale.
 //
 // DATADOG IS ENGINE-OWNED: its webhook definition is writable through the
 // organization credential pair the block carries for identities, which config
@@ -283,14 +282,13 @@ func (k Kind) Ingress() Ingress {
 
 // Ingests reports whether anything ever arrives FROM this surface.
 //
-// NOT THE SAME QUESTION AS [Kind.Ingress], which answers None for two very
-// different surfaces: Mattermost has no address because the engine DIALS OUT,
-// then receives everything said in its team; Atlassian only CREATES accounts
-// (Jira and Confluence have their own webhook and parser). So "no parser turns
-// deliveries into work" warns about Mattermost and means nothing for Atlassian.
-// Cloudflare, Expo, DigitalOcean, Scaleway, AWS, Google Cloud, SSH and the
-// growth products are likewise: credentials there are minted, pasted or issued,
-// and nothing they send is routed to a seat.
+// NOT THE SAME QUESTION AS [Kind.Ingress]: that one says who keeps an inbound
+// address current, this one whether anything a surface sends is routed to a
+// seat, which is what "no parser turns deliveries into work" is judged on.
+// Atlassian only CREATES accounts (Jira and Confluence have their own webhook
+// and parser); Cloudflare, Expo, DigitalOcean, Scaleway, AWS, Google Cloud,
+// SSH and the growth products are likewise: credentials there are minted,
+// pasted or issued, and nothing they send is routed to a seat.
 func (k Kind) Ingests() bool {
 	return k != KindAtlassian && k != KindCloudflare && k != KindExpo && k != KindDigitalOcean &&
 		k != KindScaleway && k != KindAWS && k != KindGoogleCloud && k != KindSSH && k != KindMetaAds &&

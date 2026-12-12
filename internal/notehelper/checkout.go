@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 	"unicode/utf8"
 )
 
@@ -63,9 +62,6 @@ type checkoutSpec struct {
 	held *homeNames
 	gate *checkoutGate
 	room claimRoom
-	// claimBy is when a firing whose harness drops a late answer stops
-	// claiming (cursor-nested's cursorClaimWithin); zero for none.
-	claimBy time.Time
 }
 
 // skillSep is what joins a copy's tag and skill: `:` (the zero value), or `-`
@@ -93,18 +89,15 @@ func (s skillSep) String() string {
 // a harness that reads their instructions where the runner names them (Gemini
 // CLI's --include-directories); Budget, the bound the sections share with what
 // loads beside them (nil for none); Skipped, lines for the run's skip log
-// ([skippedLog]); and LaunchSkillsLoaded for a harness that loads a launch
-// checkout's skills itself (Cursor Agent's --add-dir), so the launch copies
-// none. The working directory is the adapter's own.
+// ([skippedLog]). The working directory is the adapter's own.
 type launchConfig struct {
-	State              string        `json:"state"`
-	Agents             string        `json:"agents"`
-	First              []string      `json:"first"`
-	NestedSkillsOnly   bool          `json:"nestedSkillsOnly,omitempty"`
-	Roots              string        `json:"roots,omitempty"`
-	Budget             *launchBudget `json:"budget,omitempty"`
-	Skipped            []string      `json:"skipped,omitempty"`
-	LaunchSkillsLoaded bool          `json:"launchSkillsLoaded,omitempty"`
+	State            string        `json:"state"`
+	Agents           string        `json:"agents"`
+	First            []string      `json:"first"`
+	NestedSkillsOnly bool          `json:"nestedSkillsOnly,omitempty"`
+	Roots            string        `json:"roots,omitempty"`
+	Budget           *launchBudget `json:"budget,omitempty"`
+	Skipped          []string      `json:"skipped,omitempty"`
 	checkoutSpec
 }
 
@@ -218,11 +211,7 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer) error
 		return err
 	}
 	keepSkipped(c.State, c.Skipped, stderr)
-	launch := c.checkoutSpec
-	if c.LaunchSkillsLoaded {
-		launch.Skills = ""
-	}
-	handed, err := handCheckouts(c.State, work, c.First, launch,
+	handed, err := handCheckouts(c.State, work, c.First, c.checkoutSpec,
 		unboundNames(&firingBound{left: math.MaxInt, count: byteCount, unitBytes: 1}), &skips{stderr: stderr})
 	if err != nil {
 		return err
@@ -434,8 +423,8 @@ func endsCut(file *os.File, size int64) bool {
 
 // keepSkipped appends lines to the run's [skippedLog] under state's lock, as
 // a firing keeps its own: what a nested adapter's answer left out past its
-// harness's bound, or the runner's lines a launch carries (its `skipped`,
-// D709); its trouble on stderr.
+// harness's bound, or the runner's lines a launch carries (its `skipped`);
+// its trouble on stderr.
 func keepSkipped(state string, lines []string, stderr io.Writer) {
 	if len(lines) == 0 {
 		return
@@ -787,13 +776,6 @@ func handCheckouts(state, work string, first []string, spec checkoutSpec, firing
 		claimed, plans[name] = append(claimed, name), taken
 	}
 	if len(claimed) == 0 {
-		return nil, nil
-	}
-	// PAST ITS DEADLINE A FIRING CLAIMS NOTHING, its lines unsaid: a clone
-	// claimed there would go in an answer its harness drops, and never again.
-	if !spec.claimBy.IsZero() && !time.Now().Before(spec.claimBy) {
-		said.lines, said.files = nil, 0
-		fmt.Fprintln(said.stderr, "notehelper: this firing's deadline passed before it claimed; the checkouts wait for the next")
 		return nil, nil
 	}
 	// CLAIMED BEFORE ANYTHING IS HANDED: a firing that dies past this point has

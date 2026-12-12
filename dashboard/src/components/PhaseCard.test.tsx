@@ -398,7 +398,7 @@ describe("the phase body reads in the order the phase happened", () => {
     systemPrompt: "## Your turn\nDecide and act.",
     userPrompt: "## Task\npost the summary",
     toolsAvailable: ["submit_work"],
-    toolCatalogue: ["mattermost"],
+    toolCatalogue: ["slack"],
   });
 
   test("the prompt and the tool surface come before the rounds, and the workers after", () => {

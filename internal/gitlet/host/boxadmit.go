@@ -335,7 +335,7 @@ func ChallengeBox(w http.ResponseWriter, r *http.Request, signed func(user, toke
 	default:
 		return false
 	}
-	log.Debug("code_box_challenged", "path", r.URL.Path, "reason", why)
+	log.DebugContext(r.Context(), "code_box_challenged", "path", r.URL.Path, "reason", why)
 	auth.GitChallengeSaying(w, words)
 	return true
 }

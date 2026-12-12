@@ -24,7 +24,6 @@ export const HARNESS_MARKS: Readonly<Record<string, Vendor>> = {
   "claude-code": "claude",
   codex: "openai",
   copilot: "copilot",
-  "cursor-agent": "cursor",
   "gemini-cli": "gemini-cli",
   grok: "grok",
   hermes: "hermes",

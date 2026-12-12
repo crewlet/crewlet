@@ -144,7 +144,6 @@ func TestHumanSeatRejectsEveryRuntimeField(t *testing.T) {
 		}},
 		{"placement", func(r *Role) { r.Placement = placement.SeatPlacement{Node: "n1"} }},
 		{"integrations.slack", func(r *Role) { r.Slack = SlackIdentity{BotToken: "xoxb-1"} }},
-		{"integrations.mattermost", func(r *Role) { r.Mattermost = MattermostIdentity{BotToken: "mm-1"} }},
 		{"project", func(r *Role) { r.Project = "ENG" }},
 		{"space", func(r *Role) { r.Space = "ENG" }},
 		{"mcp_env", func(r *Role) { r.MCPEnv = MCPEnv{"atlassian": {"JIRA_USERNAME": "s"}} }},
@@ -317,18 +316,11 @@ func TestContactNormalization(t *testing.T) {
 		want HumanContact
 	}{
 		{
-			// Each platform compares these without case — Mattermost
-			// lowercases every username it stores and looks one up by
-			// lower(?) — so a capital here names the same account.
+			// Each platform compares these without case, so a capital
+			// here names the same account.
 			name: "case-insensitive accounts are lowercased",
-			in: HumanContact{
-				GitHubLogin: "JaneDoe", GitLabUsername: "Jane.Doe",
-				MattermostUserID: "Sarah.Chen",
-			},
-			want: HumanContact{
-				GitHubLogin: "janedoe", GitLabUsername: "jane.doe",
-				MattermostUserID: "sarah.chen",
-			},
+			in:   HumanContact{GitHubLogin: "JaneDoe", GitLabUsername: "Jane.Doe"},
+			want: HumanContact{GitHubLogin: "janedoe", GitLabUsername: "jane.doe"},
 		},
 		{
 			name: "opaque ids keep their case",
@@ -471,7 +463,7 @@ func TestResolvedIdentitiesOmitUnresolved(t *testing.T) {
 func TestContactFieldTableIsConsistent(t *testing.T) {
 	t.Parallel()
 	want := []string{
-		"slack_user_id", "mattermost_user_id", "atlassian_account_id",
+		"slack_user_id", "atlassian_account_id",
 		"github_login", "gitlab_username",
 	}
 	for i, key := range want {
@@ -553,22 +545,5 @@ func TestASeatsCeilingIsOneTokenOrMoreUnderAWindow(t *testing.T) {
 	err := human(func(r *Role) { r.TokenBudget = TokenCeilings{period.Day: 0} }).Validate()
 	if !errors.Is(err, ErrHumanSeatField) || errors.Is(err, ErrTokenCeiling) {
 		t.Errorf("a human seat's 0 ceiling = %v, want the human-seat conflict alone", err)
-	}
-}
-
-// A MATTERMOST CONTACT IS A NAME, AND THE ONLY ONE. Every other contact field
-// is the id that surface's events carry and registers as written; this one is
-// the username a mention is written with while a post carries the user id, so
-// registered as written it matched no post at all. Whatever reads the answer
-// leaves the name to the transport that can ask the server what it holds.
-func TestOnlyTheMattermostContactIsAName(t *testing.T) {
-	t.Parallel()
-	for _, entry := range contactTransports {
-		if got, want := entry.transport.AddressedByName(), entry.transport == TransportMattermost; got != want {
-			t.Errorf("%s: AddressedByName = %v, want %v", entry.transport, got, want)
-		}
-	}
-	if Transport("a surface this build does not have").AddressedByName() {
-		t.Error("an unknown transport reads as addressed by name")
 	}
 }

@@ -100,7 +100,7 @@ func TestTheContainerRunsAsWhoeverCanManageTheMount(t *testing.T) {
 				opts: LocalOptions{Placement: Container, Image: "img"},
 				cli:  containerCLI{path: fakeRuntime(t, tc.runtime, tc.format, tc.info, tc.exit)},
 			}
-			argv := l.runArgv(t.Context(), boxLayout{id: "b", root: t.TempDir()}, "crewlet-sbx-b")
+			argv := l.runArgv(t.Context(), boxLayout{id: "b", root: t.TempDir()}, "crewlet-sbx-b", l.opts.Image)
 			at := slices.Index(argv, "--user")
 			if tc.wantUser {
 				if at < 0 || argv[at+1] != want {
@@ -128,7 +128,7 @@ func TestRunArgsComeAfterEverythingTheBackendChose(t *testing.T) {
 		},
 		cli: containerCLI{path: fakeRuntime(t, "docker", dockerRootlessFormat, `[name=seccomp]`, 0)},
 	}
-	argv := l.runArgv(t.Context(), boxLayout{id: "b", root: t.TempDir()}, "crewlet-sbx-b")
+	argv := l.runArgv(t.Context(), boxLayout{id: "b", root: t.TempDir()}, "crewlet-sbx-b", l.opts.Image)
 
 	ours := slices.Index(argv, "--user")
 	theirs := slices.Index(argv[ours+1:], "--user")

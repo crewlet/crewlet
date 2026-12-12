@@ -261,13 +261,13 @@ func TestNothingDeliveredYetSaysSoRatherThanListingNothing(t *testing.T) {
 func TestARefusalOnTheTrackerNamesTheTrackersOwnTools(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{
-		Catalogue: []string{"get_work_item", "comment_on_work_item", "mattermost_post_message"},
+		Catalogue: []string{"get_work_item", "comment_on_work_item", "slack_post_message"},
 		Deliveries: map[string]string{
-			"comment_on_work_item":    "work",
-			"mattermost_post_message": "mattermost",
+			"comment_on_work_item": "work",
+			"slack_post_message":   "slack",
 		},
 		KnownReads:   []string{"get_work_item"},
-		Discoverable: []string{"mattermost_post_message"},
+		Discoverable: []string{"slack_post_message"},
 	}
 	surface := func() turn.Surface { return s }
 	claim := `{"outcome":"delivered","summary":"s","deliveries":["comment_on_work_item"]}`
@@ -285,7 +285,7 @@ func TestARefusalOnTheTrackerNamesTheTrackersOwnTools(t *testing.T) {
 	}
 
 	chatted := decodeWork(turn.ToolReply("work"),
-		func() []ledger.Call { return []ledger.Call{{Name: "mattermost_post_message"}} }, surface)
+		func() []ledger.Call { return []ledger.Call{{Name: "slack_post_message"}} }, surface)
 	elsewhere := mustErr(t, chatted, claim)
 	if !strings.Contains(elsewhere.Error(), "somewhere else") {
 		t.Errorf("the refusal does not say the turn's write landed elsewhere: %v", elsewhere)
@@ -338,13 +338,13 @@ func TestACitationRefusalDoesNotCallAPresumedWriteOne(t *testing.T) {
 func TestACitationRefusalDoesNotCallAFailedPostAWriteElsewhere(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{
-		Catalogue: []string{"comment_on_work_item", "mattermost_post_message"},
+		Catalogue: []string{"comment_on_work_item", "slack_post_message"},
 		Deliveries: map[string]string{"comment_on_work_item": "work",
-			"mattermost_post_message": "mattermost"},
+			"slack_post_message": "slack"},
 	}
 	claim := `{"outcome":"delivered","summary":"s","deliveries":["comment_on_work_item"]}`
 	refused := mustErr(t, decodeWork(turn.ToolReply("work"),
-		func() []ledger.Call { return []ledger.Call{{Name: "mattermost_post_message", Failed: true}} },
+		func() []ledger.Call { return []ledger.Call{{Name: "slack_post_message", Failed: true}} },
 		func() turn.Surface { return s }), claim)
 	if !strings.HasPrefix(refused.Error(), NotDeliveredOn("work")) ||
 		!strings.Contains(refused.Error(), "no call in this turn has reached anybody") ||

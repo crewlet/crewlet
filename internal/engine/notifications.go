@@ -2,8 +2,6 @@ package engine
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"sync"
@@ -18,8 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/gitlet"
-	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/mattermost"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -84,24 +80,17 @@ type notifications struct {
 
 	admits notify.Admitter
 
-	service    *notify.Service
-	mattermost *mattermost.Transport
+	service *notify.Service
 
-	// chatPrint is what the running self-hosted transport was built from,
-	// hashed. An apply that changes nothing this surface reads must not
-	// drop every seat's websocket: see [Engine.reconcileMattermost].
-	chatPrint string
-
-	// slack is the hosted chat surface, a second field rather than a choice: a
-	// company may run both (different workspaces, or mid-migration).
+	// slack is the vendor chat surface.
 	slack *slack.Transport
 
 	// chatletStatus is the engine's own chat's working-indicator driver over the
 	// attached live hub ([Engine.SetChatLive]); chatletStatusMode is the
 	// `chat.chatlet.typing_status` it was built for and chatletStatusOn the
 	// attachment. Nil where the company does not run Chatlet or no hub is
-	// attached. See [Engine.applyChatStatus]. Never named `chatlet`: beside two
-	// vendor transports that reads as a third transport, the wrong-backend
+	// attached. See [Engine.applyChatStatus]. Never named `chatlet`: beside a
+	// vendor transport that reads as a second transport, the wrong-backend
 	// mix-up [Engine.Status] and [Engine.ChatThreads] exist to prevent.
 	chatletStatus     *notify.StatusDriver
 	chatletStatusMode notify.StatusMode
@@ -177,9 +166,9 @@ func (e *Engine) RoutedSources() []string {
 
 // Status is the working-indicator driver set for chat-triggered turns.
 //
-// A SET because a company can run several chat surfaces and a turn is
-// triggered by one: a driver refuses a trigger whose transport is not its
-// own, so a single driver would leave the others silently unindicated.
+// A SET because a driver refuses a trigger whose transport is not its own:
+// the set hands each turn to the driver of the surface that triggered it, the
+// vendor's or the engine's own chat's, whichever the company runs.
 //
 // NEVER NIL: with no chat backend it is an empty set whose Begin reports no
 // session and whose nil session's methods are no-ops, so a turn never asks
@@ -188,9 +177,6 @@ func (e *Engine) Status() *notify.Statuses {
 	e.notify.mu.Lock()
 	defer e.notify.mu.Unlock()
 	var drivers []*notify.StatusDriver
-	if e.notify.mattermost != nil {
-		drivers = append(drivers, e.notify.mattermost.Status())
-	}
 	if e.notify.slack != nil {
 		drivers = append(drivers, e.notify.slack.Status())
 	}
@@ -208,8 +194,7 @@ func (e *Engine) Status() *notify.Statuses {
 // Called at boot from [Engine.startNotifications], on every apply, and when a
 // hub is attached ([New] starts notifications before one can be). Replacing
 // a driver takes its running turns' indicators down, so it is rebuilt only
-// when the mode, the company's use of Chatlet or the hub changed: the rule
-// [Engine.reconcileMattermost] applies to a transport.
+// when the mode, the company's use of Chatlet or the hub changed.
 func (e *Engine) applyChatStatus(ctx context.Context, c *Company) {
 	e.notify.mu.Lock()
 	// Read under the lock, so of an apply and an attachment racing, the last
@@ -244,8 +229,8 @@ func (e *Engine) applyChatStatus(ctx context.Context, c *Company) {
 
 // ChatThreads is the read half of every chat surface this node runs, as one.
 //
-// A set and never nil, on [Engine.Status]'s argument: a turn is woken by one
-// of possibly several surfaces, and with none (a maintenance-mode node, or an
+// A set and never nil, on [Engine.Status]'s argument: a turn is read from the
+// surface that woke it, and with none (a maintenance-mode node, or an
 // instance unreachable at boot) the empty set reports "nothing could be read".
 //
 // The engine's own chat has no transport, so its reader reads through the
@@ -257,9 +242,6 @@ func (e *Engine) ChatThreads() *notify.ThreadReaders {
 	e.notify.mu.Lock()
 	defer e.notify.mu.Unlock()
 	var readers []notify.ThreadReader
-	if e.notify.mattermost != nil {
-		readers = append(readers, e.notify.mattermost)
-	}
 	if e.notify.slack != nil {
 		readers = append(readers, e.notify.slack)
 	}
@@ -362,24 +344,14 @@ func (e *Engine) rebuildPartiesLocked(c *Company, standing notify.Standing) {
 	}
 
 	e.notify.mu.Lock()
-	selfHosted := e.notify.mattermost
 	hosted := e.notify.slack
-	// An apply restates the company; a directory rebuild (directory.go) does
-	// not, and only the first answers a person's name reported as moved.
-	restated := e.notify.registryFor != c
 	e.notify.mu.Unlock()
 
 	// The chat identities are CARRIED ACROSS, not rebuilt: they are facts about
-	// a live server the transports resolved at connect, and losing them would
+	// a live server the transport resolved at connect, and losing them would
 	// annotate every agent's own message as a stranger's. BEFORE THE SWAP, so the
 	// published registry never answers an agent's bot as a stranger; a seat
 	// connecting meanwhile registers into the registry about to be published.
-	if selfHosted != nil {
-		// With the org's people, which only the transport can resolve to the
-		// account ids their posts carry. Which it may register is judged against
-		// reg's own directory reading, not filtered here.
-		selfHosted.Reregister(reg, mattermost.PeopleFrom(c.Org, lookup), restated)
-	}
 	if hosted != nil {
 		hosted.Reregister(reg)
 	}
@@ -400,8 +372,7 @@ func (e *Engine) rebuildPartiesLocked(c *Company, standing notify.Standing) {
 // The stream keeps only what a consumer covers: a delivery published before
 // the group's durable exists is discarded yet reported as sent. The router's
 // attachment ([notify.Service.Start]) starts last on the edge, after the
-// change feeds and the Mattermost transport, so each path that starts a
-// publisher makes the mailbox first: boot, [Engine.startNativeFor] and
+// change feeds, so each path that starts a publisher makes the mailbox first: boot, [Engine.startNativeFor] and
 // [Engine.startNotifications]. An error is the caller's to refuse on: a node
 // that cannot hold its inbound mail routes nothing while looking healthy.
 func (e *Engine) ensureInboundMailbox(ctx context.Context) error {
@@ -424,8 +395,8 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 	if c == nil {
 		return nil
 	}
-	// THE MAILBOX BEFORE THE TRANSPORTS: the Mattermost transport below
-	// publishes onto the edge before the router attaches to it.
+	// THE MAILBOX FIRST, as on every path that can start a publisher
+	// ([Engine.ensureInboundMailbox]).
 	if err := e.ensureInboundMailbox(ctx); err != nil {
 		return fmt.Errorf("engine: %w", err)
 	}
@@ -434,25 +405,12 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 		parsers []notify.Parser
 		prompts []notify.Prompt
 	)
-	if mm := c.Config.Integrations.Mattermost; mm != nil && mm.Enabled {
-		transport, err := e.startMattermost(ctx, c, mm)
-		if err != nil {
-			// The company runs WITHOUT that surface rather than not at all: an
-			// unreachable chat instance is an ordinary state, and refusing would
-			// take every seat's scheduled and tracker work down too.
-			log.ErrorContext(ctx, "mattermost_unavailable", "error", err.Error(),
-				"detail", "the company is running without its chat surface")
-		}
-		if transport != nil {
-			parsers = append(parsers, transport.Parser())
-			prompts = append(prompts, transport.Prompt())
-		}
-	}
 	if sl := c.Config.Integrations.Slack; sl != nil {
 		transport, err := e.startSlack(ctx, c, sl)
 		if err != nil {
-			// Same posture as Mattermost: a revoked token or an uninstalled app is
-			// an ordinary state.
+			// The company runs WITHOUT that surface rather than not at all: a
+			// revoked token or an uninstalled app is an ordinary state, and
+			// refusing would take every seat's scheduled and tracker work down too.
 			log.ErrorContext(ctx, "slack_unavailable", "error", err.Error(),
 				"detail", "the company is running without its hosted chat surface")
 		}
@@ -718,82 +676,6 @@ func (e *Engine) IngressHolds() map[string]string {
 // cloud id, for the Forge route and setup to share with the engine.
 func (e *Engine) AtlassianCloudIDs() *atlassian.CloudIDs { return e.cloudIDs }
 
-// Mattermost is the running chat transport, or nil when the company has no
-// chat surface. Beside [Engine.Registry] and [Engine.Status]: the facts only
-// the engine can answer about what it actually built.
-func (e *Engine) Mattermost() *mattermost.Transport {
-	e.notify.mu.Lock()
-	defer e.notify.mu.Unlock()
-	return e.notify.mattermost
-}
-
-// startMattermost brings up the chat surface.
-func (e *Engine) startMattermost(ctx context.Context, c *Company, cfg *config.Mattermost) (*mattermost.Transport, error) {
-	// Resolved here, at construction, as the tracker and the code host do: a
-	// ${VAR} stays verbatim in the stored config, which is what makes
-	// re-activating an unchanged revision pick up a rotated value.
-	env := e.resolver()
-	url, team := env.Value(cfg.URL), env.Value(cfg.Team)
-	if url == "" {
-		// For the message only (NewClient refuses an empty address too): the
-		// validator already refused an enabled Mattermost with no url, so empty
-		// here is an unresolved ${VAR}, and naming the reference sends the
-		// operator to the variable.
-		return nil, fmt.Errorf("engine: mattermost: url resolved empty (%q)", cfg.URL)
-	}
-
-	// EVERY SEAT, ON EVERY NODE, not only this node's: a node that restarts,
-	// drains or loses a lease leaves its seats heard by the others, so a socket
-	// has no handover gap. The cost is N sockets and backfills per bot on N
-	// nodes; the fleet-wide claim each post takes (Claims, below) makes exactly
-	// one node deliver it.
-	seats := mattermost.SeatsFrom(c.Org, e.resolver().LookupOK)
-	if len(seats) == 0 {
-		// No seat holding a bot token is a company mid-setup (no agent turned on
-		// in the integration's Agents tab, or no token sealed yet), not a failure.
-		log.InfoContext(ctx, "mattermost_enabled_with_no_seats", "url", url)
-		return nil, nil
-	}
-	transport, err := mattermost.NewTransport(mattermost.TransportOptions{
-		Config: mattermost.Config{
-			URL: url, Team: team,
-			Status: notify.StatusMode(cfg.Status()),
-			Seats:  seats,
-			People: mattermost.PeopleFrom(c.Org, env.LookupOK),
-		},
-		// A person named by an account nobody holds is a finding of the
-		// integration's status, which the reconcile loop otherwise re-reads only
-		// hourly; this brings it forward on the node holding the duty.
-		OnPeople:  func() { e.Integrations().Refresh(integration.KindMattermost) },
-		Publisher: e.backends.Queue,
-		// The fleet's: a process-local claim would wake a post once per node.
-		Claims:   e.backends.Fleet,
-		Follows:  e.followStore(),
-		Registry: e.Registry,
-	})
-	if err != nil {
-		return nil, err
-	}
-	e.notify.mu.Lock()
-	e.notify.mattermost = transport
-	e.notify.mu.Unlock()
-
-	if err := transport.Start(ctx); err != nil {
-		return transport, err
-	}
-
-	// Recorded where it is built, so boot and apply agree on what the running
-	// transport came from (else the first apply drops every socket for nothing),
-	// and only once it is proven to run: [Transport.Start] errs when every seat
-	// failed, leaving no socket and no reconnect loop, and a fingerprint recorded
-	// for it would make every later reconcile return early, the surface dead
-	// until a restart.
-	e.notify.mu.Lock()
-	e.notify.chatPrint = chatFingerprint(url, team, string(cfg.Status()), seats)
-	e.notify.mu.Unlock()
-	return transport, nil
-}
-
 // followStore is the durable thread-follow state, or nil with no
 // coordination store.
 //
@@ -871,93 +753,13 @@ func (e *Engine) resumeInbound(ctx context.Context) {
 	}
 }
 
-// reconcileMattermost brings the self-hosted chat surface in line with the
-// applied revision.
-//
-// GUARDED, unlike the other reconcilers, because it holds a websocket per
-// seat: a seat is deaf across a reconnect and the backfill re-reads its
-// channels. So it rebuilds only when [chatFingerprint], over exactly what the
-// transport is built from, has changed.
-func (e *Engine) reconcileMattermost(ctx context.Context, c *Company) {
-	cfg := c.Config.Integrations.Mattermost
-	e.notify.mu.Lock()
-	svc, previous, was := e.notify.service, e.notify.mattermost, e.notify.chatPrint
-	e.notify.mu.Unlock()
-	if svc == nil {
-		return
-	}
-	if cfg == nil || !cfg.Enabled {
-		e.notify.mu.Lock()
-		e.notify.mattermost, e.notify.chatPrint = nil, ""
-		e.notify.mu.Unlock()
-		if previous != nil {
-			previous.Stop(ctx)
-		}
-		if svc.Unregister(mattermost.Backend) {
-			log.InfoContext(ctx, "mattermost_retired",
-				"detail", "the revision no longer enables mattermost; no seat "+
-					"holds a connection and nothing routes to one")
-		}
-		return
-	}
-	// The same inputs startMattermost reads, resolved the same way, so an
-	// unchanged fingerprint means "nothing to do".
-	env := e.resolver()
-	print := chatFingerprint(env.Value(cfg.URL), env.Value(cfg.Team),
-		string(cfg.Status()), mattermost.SeatsFrom(c.Org, env.LookupOK))
-	if previous != nil && print == was {
-		return
-	}
-	transport, err := e.startMattermost(ctx, c, cfg)
-	if err != nil || transport == nil {
-		// The previous connections keep running: a stale credential still
-		// routes, and a dropped one routes nothing.
-		e.notify.mu.Lock()
-		e.notify.mattermost = previous
-		e.notify.mu.Unlock()
-		if err != nil {
-			log.ErrorContext(ctx, "mattermost_reconcile_failed", "error", errorText(err),
-				"detail", "the previous chat wiring is still current")
-		}
-		return
-	}
-	if err := svc.Replace(transport.Parser(), transport.Prompt()); err != nil {
-		log.ErrorContext(ctx, "mattermost_reconcile_failed", "error", err.Error(),
-			"detail", "the previous chat wiring is still current")
-		return
-	}
-	if previous != nil && previous != transport {
-		previous.Stop(ctx)
-	}
-	log.InfoContext(ctx, "mattermost_reconciled", "company", c.Config.Name)
-}
-
-// chatFingerprint is what a chat transport was built from, as one comparable
-// value. HASHED, because a seat's configuration carries its bot token, and
-// LENGTH-PREFIXED, because joined with a separator a seat "a" holding token
-// "b:c" and a seat "a:b" holding "c" are the same bytes.
-func chatFingerprint(url, team, status string, seats []mattermost.SeatConfig) string {
-	h := sha256.New()
-	write := func(parts ...string) {
-		for _, part := range parts {
-			fmt.Fprintf(h, "%d:%s", len(part), part)
-		}
-	}
-	write(url, team, status)
-	for _, seat := range seats {
-		write(seat.Handle, seat.Token, seat.Username)
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-
 // stopNotifications takes the inbound edge down.
 func (e *Engine) stopNotifications(ctx context.Context) {
 	e.notify.mu.Lock()
 	service := e.notify.service
-	selfHosted := e.notify.mattermost
 	hosted := e.notify.slack
 	chatletStatus := e.notify.chatletStatus
-	e.notify.mattermost, e.notify.slack, e.notify.chatletStatus = nil, nil, nil
+	e.notify.slack, e.notify.chatletStatus = nil, nil
 	e.notify.mu.Unlock()
 	if service != nil {
 		// The service's replay goroutine reads the queue this teardown is about
@@ -973,9 +775,6 @@ func (e *Engine) stopNotifications(ctx context.Context) {
 		// Else the room's presence would show a seat working on a turn this
 		// process is about to stop running.
 		chatletStatus.Stop(ctx)
-	}
-	if selfHosted != nil {
-		selfHosted.Stop(ctx)
 	}
 	if hosted != nil {
 		// Nothing to disconnect, but a raised working indicator would outlive

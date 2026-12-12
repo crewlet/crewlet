@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -117,7 +118,7 @@ func (e *Engine) armBrowserScreens(ctx context.Context) error {
 	}
 	stop, err := screen.ServeViews(ctx, screen.ViewServerOptions{Node: e.id, Owner: e.incarnation,
 		Broker: e.backends.Queue, Wires: e.screenWires, Openings: heldScreens{bridge: e.bridge},
-		Answers: e.answerBudget})
+		Answers: e.answerBudget, Held: idsHeld(e.metrics)})
 	if err != nil {
 		return err
 	}
@@ -159,3 +160,15 @@ func (e *Engine) BrowserReader() *screen.Reader { return e.browserReader }
 // one follower a watched job. Nil on a node with no broker, coordination store
 // or fleet record.
 func (e *Engine) BrowserFollowers() *screen.Followers { return e.browserFollowers }
+
+// BrowserControlClass is the coordination store's control of its seats'
+// browsers, which a person's take, renewal and end are written to on this
+// node: nil where the store offers none, which also serves its hubs no
+// control ([Engine.armBrowserScreens]).
+func (e *Engine) BrowserControlClass() coord.BrowserControls {
+	if e.backends == nil {
+		return nil
+	}
+	class, _ := e.backends.Coord.(coord.BrowserControls)
+	return class
+}

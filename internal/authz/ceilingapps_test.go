@@ -57,7 +57,7 @@ func TestARequesterWithoutTheAppRefusesItsVerbs(t *testing.T) {
 			continue
 		}
 		object := objectFor(apps)
-		if own := authz.Decide(t.Context(), agent, a, object, nimbus(), decidedAt); own.Unknown() || !own.Allowed {
+		if own := authz.Decide(t.Context(), agent, a, object, nimbus(), decidedOn); own.Unknown() || !own.Allowed {
 			// The agent's own rule refuses it — a person's gesture, a
 			// human-only verb — and that refusal is the answer, whoever woke
 			// the turn (TestTheCeilingOnlyNarrowsAndCannotTellIsNotNo).
@@ -67,7 +67,7 @@ func TestARequesterWithoutTheAppRefusesItsVerbs(t *testing.T) {
 			walked[app]++
 		}
 		without := authz.DecideWithinApps(t.Context(), agent, requester(personLeading("mallory")), a, object,
-			nimbus(), decidedAt)
+			nimbus(), decidedOn)
 		if without.Unknown() || without.Allowed || without.Reason != authz.ReasonCeiling ||
 			without.Ceiling != authz.CeilingRequester || !slices.Equal(without.RequesterGrants, apps) ||
 			without.RequesterReason != authz.ReasonNoGrant ||
@@ -77,7 +77,7 @@ func TestARequesterWithoutTheAppRefusesItsVerbs(t *testing.T) {
 		}
 		for _, app := range apps {
 			with := authz.DecideWithinApps(t.Context(), agent, requester(personLeading("mallory", app)), a,
-				object, nimbus(), decidedAt)
+				object, nimbus(), decidedOn)
 			if with.Unknown() || !with.Allowed {
 				t.Errorf("%s for a requester using %s decided %+v, want admitted", a, app, with)
 			}
@@ -104,17 +104,17 @@ func TestTheAskedArmAdmitsTheRequesterTheAskNames(t *testing.T) {
 	asked := requester(personLeading("mallory"))
 	for _, a := range []authz.Action{authz.ActionWorkRead, authz.ActionWorkComment} {
 		item := authz.Object{Kind: authz.KindTask, Asked: "mallory"}
-		if d := authz.DecideWithinApps(t.Context(), agent, asked, a, item, nimbus(), decidedAt); d.Unknown() ||
+		if d := authz.DecideWithinApps(t.Context(), agent, asked, a, item, nimbus(), decidedOn); d.Unknown() ||
 			!d.Allowed {
 			t.Errorf("%s on an item asking the requester decided %+v, want admitted", a, d)
 		}
 		item.Asked = "somebody-else"
-		if d := authz.DecideWithinApps(t.Context(), agent, asked, a, item, nimbus(), decidedAt); d.Unknown() ||
+		if d := authz.DecideWithinApps(t.Context(), agent, asked, a, item, nimbus(), decidedOn); d.Unknown() ||
 			d.Allowed || d.Reason != authz.ReasonCeiling {
 			t.Errorf("%s on an item asking somebody else decided %+v, want the ceiling", a, d)
 		}
 		unread := authz.Object{Kind: authz.KindTask, Unresolved: true}
-		if d := authz.DecideWithinApps(t.Context(), agent, asked, a, unread, nimbus(), decidedAt); !errors.Is(d.Err,
+		if d := authz.DecideWithinApps(t.Context(), agent, asked, a, unread, nimbus(), decidedOn); !errors.Is(d.Err,
 			authz.ErrUnresolved) {
 			t.Errorf("%s on an item nobody has read decided %+v, want it unresolved", a, d)
 		}
@@ -132,12 +132,12 @@ func TestAStrangerHoldsNoApp(t *testing.T) {
 	agent := seat("cto", iam.Apps...)
 	stranger := authz.Ceiling{Kind: authz.CeilingStranger}
 	board := objectFor([]iam.Grant{iam.GrantWorklet})
-	d := authz.DecideWithinApps(t.Context(), agent, stranger, authz.ActionWorkCreate, board, nimbus(), decidedAt)
+	d := authz.DecideWithinApps(t.Context(), agent, stranger, authz.ActionWorkCreate, board, nimbus(), decidedOn)
 	if d.Unknown() || d.Allowed || d.Reason != authz.ReasonCeiling || d.Ceiling != authz.CeilingStranger {
 		t.Errorf("a Worklet verb for a stranger decided %+v, want the ceiling, a stranger's", d)
 	}
 	d = authz.DecideWithin(t.Context(), seat("ops-bot", iam.Apps...), stranger, authz.ActionArtifactDataWrite,
-		agentOwned("ops-bot"), nimbus(), decidedAt)
+		agentOwned("ops-bot"), nimbus(), decidedOn)
 	if d.Unknown() || !d.Allowed {
 		t.Errorf("filling in its own data for a stranger decided %+v, want it steered", d)
 	}
@@ -154,7 +154,7 @@ func TestARequesterWhoMayNotActHoldsNoApp(t *testing.T) {
 	suspended := personLeading("mallory", iam.Apps...)
 	suspended.Stage = iam.StageSuspended
 	d := authz.DecideWithinApps(t.Context(), seat("cto", iam.Apps...), requester(suspended),
-		authz.ActionWorkCreate, objectFor([]iam.Grant{iam.GrantWorklet}), nimbus(), decidedAt)
+		authz.ActionWorkCreate, objectFor([]iam.Grant{iam.GrantWorklet}), nimbus(), decidedOn)
 	if d.Unknown() || d.Allowed || d.Reason != authz.ReasonCeiling {
 		t.Errorf("a Worklet verb for a suspended requester decided %+v, want the ceiling", d)
 	}
@@ -185,7 +185,7 @@ func TestARowNamingNoAppIsNotBoundedByTheApps(t *testing.T) {
 	}
 	shared := agentOwned("ops-bot")
 	if d := authz.DecideWithinApps(t.Context(), bot, nobody, authz.ActionArtifactRead, shared, nimbus(),
-		decidedAt); d.Unknown() || !d.Allowed {
+		decidedOn); d.Unknown() || !d.Allowed {
 		t.Errorf("reading its own artifact, as far as the apps go, decided %+v, want admitted", d)
 	}
 }

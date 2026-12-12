@@ -10,8 +10,8 @@
 import fsp from "node:fs/promises"
 import net from "node:net"
 
+import { describe } from "./common.mjs"
 import { FROM_RELAY, Reader, Refused, VERSION, Writer } from "./frames.mjs"
-import { describe } from "./pages.mjs"
 
 const HELPER = /^[0-9a-f]{16}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -24,8 +24,8 @@ const BOOT = /^[0-9a-f]{16}$/
 // served, answer() the hello's boot and chromium; relay(conn) is told each
 // accepted connection, conn {job, send, close}, and watch(conn, {on, fps}),
 // ack(conn, boot, seq), bye(conn) and gone(conn) what it says and its end;
-// control(conn, header), where set, takes a hold or an ended record or
-// answers why the connection ends, and without it either ends it as no
+// control(conn, header), where set, takes a hold, an ended or a batch record
+// or answers why the connection ends, and without it each ends it as no
 // record after a hello.
 export async function listen(o) {
   await fsp.rm(o.socket, { force: true })
@@ -108,7 +108,8 @@ function connection(o, sock, accept) {
         case "bye":
           return o.bye(conn)
         case "hold":
-        case "ended": {
+        case "ended":
+        case "batch": {
           if (o.control === undefined) return end("not_after_hello")
           const refused = o.control(conn, header)
           return refused === undefined ? undefined : end(refused)

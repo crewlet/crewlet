@@ -28,6 +28,7 @@ func TestTheSignInPolicyIsTheCompanysAndHeldToTheEnginesRange(t *testing.T) {
 	want := config.SignInPolicy{
 		SecondFactor: iam.SecondFactorRequired, MinPasswordLength: iam.MinPasswordChars,
 		SessionLifetime: 7 * 24 * time.Hour, IdleTimeout: 12 * time.Hour, StepUp: time.Hour,
+		IssuerSecondFactor: config.IssuerFactorNone,
 	}
 	if got := unset.SignIn.Policy(); got != want {
 		t.Errorf("a company saying nothing signs people in under %+v, want %+v", got, want)
@@ -88,6 +89,7 @@ func TestANodeHoldsTheCompanysSignInPolicyWithinItsLimits(t *testing.T) {
 	want := config.SignInPolicy{
 		SecondFactor: iam.SecondFactorRequired, MinPasswordLength: 20,
 		SessionLifetime: 24 * time.Hour, IdleTimeout: time.Hour, StepUp: 10 * time.Minute,
+		IssuerSecondFactor: loose.SignIn.Policy().IssuerSecondFactor,
 	}
 	if got := strict.SignInPolicy(loose); got != want {
 		t.Errorf("a strict node enforces %+v, want %+v", got, want)

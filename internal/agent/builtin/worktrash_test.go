@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -75,7 +76,7 @@ func trashSurface(t *testing.T, spy *trashSpy) *tools.Registry {
 			Reader: trk, Writer: trk.as, Actor: operatorActor,
 			TrashWriter: func(builtin.Actor) builtin.TrashWriter { return spy },
 		},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		if err := reg.Register(tool, tools.OriginBuiltin); err != nil {
 			t.Fatalf("register %s: %v", tool.Name(), err)
@@ -126,7 +127,7 @@ func TestARowDecidedToolAsksAfterItReads(t *testing.T) {
 						},
 						Actor: builtin.PrincipalActor,
 					},
-					Authorize: builtin.Decide(c.chart),
+					Authorize: builtin.Decide(c.chart, fleettime.New(nil, nil)),
 				})
 				var got string
 				var failed bool

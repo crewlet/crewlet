@@ -48,7 +48,7 @@ var DefaultSchedule = Schedule{
 	// agent's access by hand is noticed. A converged pass makes no writes
 	// (every reconciler is certified against integrationtest); its READS are
 	// O(seats x projects) per surface: tens of requests for a small company, a
-	// few hundred for a large one on GitLab or Mattermost. Affordable at this
+	// few hundred for a large one on GitLab. Affordable at this
 	// interval, not at one. A rate-limited surface can take its own interval;
 	// none does today.
 	Settled: 10 * time.Minute,

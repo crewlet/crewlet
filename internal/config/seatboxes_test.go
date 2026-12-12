@@ -298,3 +298,34 @@ func TestSeatBoxesAreNoneWithoutACatalogueOrForAPerson(t *testing.T) {
 		}
 	}
 }
+
+// A NODE'S HOST HARNESSES ARE THOSE ITS BOXES RUN IN ITS OWN MEMORY: every
+// runner-capable member of an agent seat's executor chain placed in a `direct`
+// box, or in a `container` box when local.run_args give it no memory of its
+// own; a bounded container keeps its runs to itself, and an entry no seat
+// reaches runs nothing.
+//
+// Mutations, each red: count a bounded container's harness; leave a
+// fallback member out; count an entry no chain holds.
+func TestAHostsHarnessesAreThoseItsBoxesRunInItsMemory(t *testing.T) {
+	t.Parallel()
+	doc := func(runArgs string) string {
+		return "name: Acme\nproviders:\n  sandbox:\n" +
+			"    local: {image: img" + runArgs + "}\n    default_run_in: direct\n" +
+			"  llm:\n    main:\n      model: claude-golden\n" +
+			"    boxed:\n      model: anthropic/claude-sonnet-5\n      harness: opencode\n      run_in: container\n" +
+			"    idle:\n      model: gpt-5\n      harness: codex\n" +
+			"roles:\n  - name: SWE\n    llm: [main, boxed]\n"
+	}
+	for _, tc := range []struct {
+		runArgs string
+		want    []string
+	}{
+		{"", []string{"claude-code", "opencode"}},
+		{`, run_args: ["--memory", "4g"]`, []string{"claude-code"}},
+	} {
+		if got := mustCompany(t, doc(tc.runArgs)).HostHarnesses(); !slices.Equal(got, tc.want) {
+			t.Errorf("run_args %q: host harnesses %v, want %v", tc.runArgs, got, tc.want)
+		}
+	}
+}

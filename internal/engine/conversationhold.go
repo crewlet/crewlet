@@ -31,7 +31,9 @@ const (
 )
 
 // conversationFailures are the collected endings that hold a conversation, by
-// the kind their record names.
+// the kind their record names. A refused resume
+// (types.ExecutorErrorResumeRefused) is not one: it retires the session it
+// could not resume, and a fresh session has none to meet again.
 var conversationFailures = map[string]failureKind{
 	types.ExecutorErrorContextExhausted: failureContextExhausted,
 	types.ExecutorErrorOutOfMemory:      failureOutOfMemory,

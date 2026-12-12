@@ -294,8 +294,6 @@ func TestEveryCredentialRouteAHarnessReadsIsAccepted(t *testing.T) {
 		"api-key once an override names the variable": {
 			"harness: hermes", `auth: {mode: api-key, api_key: "${OPENROUTER_API_KEY}"}`,
 			"overrides: {api_key_env: OPENROUTER_API_KEY}"},
-		"cursor-agent's own key variable": {
-			"harness: cursor-agent", `auth: {mode: api-key, api_key: "${CURSOR_API_KEY}"}`},
 		// Under api-key the profile sets nothing there, so the operator's
 		// own choice of sign-in stands.
 		"a login selector in env under api-key": {

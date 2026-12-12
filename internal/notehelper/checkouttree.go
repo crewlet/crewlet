@@ -35,7 +35,7 @@ type instructionSlot struct {
 // slotOptions is how a slot reads past what Codex and Copilot do (both false
 // for them): Inside, a name's file followed through a link only while it
 // stays in the checkout, as a tree's is; Once, a file an earlier slot handed,
-// by its real path, not handed again (Grok Build 1.0.92 for both, measured);
+// by its real path, not handed again (Grok Build 1.0 for both, measured);
 // SkipBlank, a name's file of whitespace alone or unreadable passed over for
 // the next name (Kimi Code 2.7.2: a blank AGENTS.md loads agents.md, measured).
 type slotOptions struct {
@@ -66,7 +66,7 @@ const (
 	formClaude treeForm = "claude"
 	// formQwen is Qwen Code 0.28.4's walk of .qwen/rules and YAML reader.
 	formQwen treeForm = "qwen"
-	// formGrok is Grok Build 1.0.92's read of .grok/rules and .claude/rules:
+	// formGrok is Grok Build 1.0's read of .grok/rules and .claude/rules:
 	// the files directly in it, dot files too, the suffix in any case, a file
 	// link inside followed, every one (measured, rows g4r, g4x), so it takes
 	// no scope.

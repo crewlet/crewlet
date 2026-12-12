@@ -55,8 +55,6 @@ func TestRecognisedServersReadTheirOwnKeys(t *testing.T) {
 			[]config.BoundSeatKey{bound("gitlab", "TOKEN", "GITLAB_PERSONAL_ACCESS_TOKEN", "")}},
 		"slack-mcp-server": {stdio("chat", "npx", "-y", "slack-mcp-server@latest", "--transport", "stdio"),
 			[]config.BoundSeatKey{bound("slack", "BOT_TOKEN", "SLACK_MCP_XOXB_TOKEN", "")}},
-		"the Mattermost server": {stdio("mm", "mcp-server-mattermost"),
-			[]config.BoundSeatKey{bound("mattermost", "BOT_TOKEN", "MATTERMOST_TOKEN", "")}},
 		"mcp-atlassian, both fields for both products": {stdio("atl", "docker", "run", "-i", "ghcr.io/sooperset/mcp-atlassian:latest"),
 			[]config.BoundSeatKey{
 				bound("atlassian", "TOKEN", "JIRA_API_TOKEN", ""), bound("atlassian", "EMAIL", "JIRA_USERNAME", ""),
@@ -194,7 +192,7 @@ func TestUnboundSeatServersAreTheOnesThatActAsNobody(t *testing.T) {
 
 // EXTERNAL CREDENTIALS STAY WHERE THE SEAT NAMES THEM (D4b): a company that
 // does not provision an integration hands its servers the seat's own
-// position (a Mattermost bot token), and a server reading a credential the
+// position (a Slack bot token), and a server reading a credential the
 // seat names only in its mcp_env keeps that value; the engine binds no name it
 // never seals.
 func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
@@ -203,32 +201,32 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 	cfg := &config.Company{
 		Name: "acme",
 		Integrations: config.Integrations{
-			Mattermost: &config.Mattermost{Enabled: true},
-			Datadog:    &config.Datadog{},
+			Slack:   &config.Slack{},
+			Datadog: &config.Datadog{},
 		},
 		MCPServers: []config.MCPServer{
-			stdio("mm", "mcp-server-mattermost"),
+			stdio("chat", "npx", "-y", "slack-mcp-server@latest", "--transport", "stdio"),
 			remote("dd", "https://mcp.datadoghq.com/v1/mcp"),
 		},
 		Roles: []config.Role{{
 			Name: "SRE", Handle: "sre",
 			MCPEnv: map[string]map[string]string{"dd": {"DD_APPLICATION_KEY": "${SRE_OWN_DD_KEY}"}},
 			Integrations: config.RoleIntegrations{
-				Mattermost: &config.RoleMattermost{Enabled: &on, BotToken: "${SRE_MM_TOKEN}"},
-				Datadog:    &config.RoleDatadog{Enabled: &on},
+				Slack:   &config.RoleSlack{Enabled: &on, BotToken: "${SRE_SLACK_TOKEN}"},
+				Datadog: &config.RoleDatadog{Enabled: &on},
 			},
 		}},
 	}
-	if mode := cfg.SeatCredentialMode("mattermost", false); mode != config.SeatCredentialExternal {
-		t.Fatalf("the fixture's Mattermost is %q, want external", mode)
+	if mode := cfg.SeatCredentialMode("slack", false); mode != config.SeatCredentialExternal {
+		t.Fatalf("the fixture's Slack is %q, want external", mode)
 	}
 	o, err := cfg.Organization()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sre := o.AgentSeatByHandle("sre")
-	if got := sre.MCPEnv["mm"]["MATTERMOST_TOKEN"]; got != "${SRE_MM_TOKEN}" {
-		t.Errorf("the Mattermost server reads %q, want the seat's own bot token", got)
+	if got := sre.MCPEnv["chat"]["SLACK_MCP_XOXB_TOKEN"]; got != "${SRE_SLACK_TOKEN}" {
+		t.Errorf("the Slack server reads %q, want the seat's own bot token", got)
 	}
 	if got := sre.MCPEnv["dd"]["DD_APPLICATION_KEY"]; got != "${SRE_OWN_DD_KEY}" {
 		t.Errorf("the Datadog server reads %q, want the seat's own value left alone", got)

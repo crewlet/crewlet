@@ -44,6 +44,11 @@ func reasonOf(err error) string {
 		policy   *lint.Refusal
 	)
 	switch {
+	case errors.Is(err, ErrStillRunning):
+		// AN OUTCOME NOT YET KNOWN, as a lapsed claim's is: the earlier
+		// attempt may still publish, so it is no refusal, never counted as
+		// one nor judged answered.
+		return "other"
 	case errors.As(err, &mismatch):
 		return "upload_mismatch"
 	case errors.As(err, &missing):
@@ -123,7 +128,8 @@ func refused(err error) bool {
 }
 
 // observePublish records one publish's duration and, for a refusal, its
-// reason.
+// reason. A publish still running elsewhere is its own outcome: neither a
+// refusal nor a failure, since the attempt holding it answers it.
 func (s *Service) observePublish(start time.Time, err error) {
 	if s.meter == nil {
 		return
@@ -131,6 +137,8 @@ func (s *Service) observePublish(start time.Time, err error) {
 	outcome := "published"
 	switch {
 	case err == nil:
+	case errors.Is(err, ErrStillRunning):
+		outcome = "still_running"
 	case refused(err):
 		outcome = "refused"
 	default:
@@ -144,18 +152,17 @@ func (s *Service) observePublish(start time.Time, err error) {
 
 // judgePublish counts one create or publish, from its request to its answer,
 // as a [objectives.PublishSuccess] event: answered when it published or was
-// refused for the client's own reason (a definite refusal: a moved head, a
-// quota, a policy, a bad request), and not when nobody could establish its
-// outcome.
-//
-// NOR WHEN THE OBJECT STORE HAD NO ROOM FOR IT ([StoreFull]): a definite
-// refusal, so it gives back what it staged and is counted `store_full` like
-// any other, but for the deployment's reason, never the client's — it is
-// answered 507, a 5xx, and every publish after it is refused the same until an
-// operator makes room. Judged answered, a full bucket would refuse every
-// publish while the objective stayed green and its burn-rate alarm silent.
+// refused for the client's own reason (a moved head, a quota, a policy, a bad
+// request), and not when nobody could establish its outcome. NOR WHEN THE
+// OBJECT STORE HAD NO ROOM FOR IT ([StoreFull]): a definite refusal, but for
+// the deployment's reason, answered 507 and repeated for every publish until an
+// operator makes room; judged answered, a full bucket would keep the objective
+// green and its burn-rate alarm silent. NO EVENT WHILE ANOTHER ATTEMPT STILL
+// RUNS IT ([ErrStillRunning]): the attempt holding the operation is judged, and
+// a client following Retry-After past a dead node's run would otherwise burn
+// the budget once a renewal.
 func (s *Service) judgePublish(ctx context.Context, start time.Time, err error) {
-	if s.judged != nil {
+	if s.judged != nil && !errors.Is(err, ErrStillRunning) {
 		answered := err == nil || refused(err) && !errors.As(err, new(*StoreFull))
 		s.judge(ctx, objectives.PublishSuccess, s.now().Sub(start), answered, err)
 	}

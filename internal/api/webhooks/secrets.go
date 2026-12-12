@@ -78,8 +78,7 @@ type Secrets struct {
 // resolve renders as present while the route answers 503.
 //
 // The rule is the ROUTE's own: GitLab needs a key it could have signed with,
-// not merely a non-empty string. Mattermost is absent by design (a websocket,
-// no delivery to verify), read as "nothing to say".
+// not merely a non-empty string.
 //
 // SLACK IS PER SEAT, verifiable when AT LEAST ONE seat's signing secret
 // resolved; leaving it out would read as refusal, since the company row

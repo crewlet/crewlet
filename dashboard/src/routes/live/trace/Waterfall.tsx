@@ -984,7 +984,7 @@ export function LiveOutput({
   // The block is drawn once there is text; its scroll is listened to from then.
   const showing = tail.text !== "";
   const out = answer?.output;
-  const stderr = out?.source === "stderr";
+  const stderr = tail.source === "stderr";
   // THE READER'S SCROLL DECIDES. At the bottom (within a line of it), the
   // block follows the end; anywhere else, it stays where they put it.
   useEffect(() => {
@@ -1105,16 +1105,16 @@ const FOLLOW_SLACK_PX = 24;
 /**
  * What the view holds, said when it is not the whole of what the executor wrote —
  * from the answer's own bound and the view's own count, never a figure spelled
- * here.
+ * here — and that the host's reading is catching up, while it is.
  */
 export function holdingLine(view: LiveView): string {
   const parts: string[] = [];
+  if (view.behind > 0) parts.push(`catching up, ${fmtBytes(view.behind)} not read yet`);
   if (view.dropped > 0) {
     parts.push(
       `the last ${fmtBytes(utf8Bytes(view.text))} held; ${fmtBytes(view.dropped)} earlier not held here`,
     );
   }
-  if (view.front) parts.push("read from partway through the launch");
   return parts.join("; ");
 }
 

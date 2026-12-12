@@ -58,7 +58,7 @@ jobs:
           fi
 
       - name: ask Dependabot to recreate the bumps it will not rebase
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           # Empty on a push; "true" or "false" on a manual run.
           DRY_RUN: ${{ github.event.inputs.dry_run }}

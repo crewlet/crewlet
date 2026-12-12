@@ -16,15 +16,15 @@ import (
 // ErrUndeclaredCodeCache is the refusal of a TEST's node that would build
 // Gitlet on figures it took from the machine running the suite.
 //
-// Where Tier A leaves them unset, a code-hosting node sizes its cache's budget
-// from the room on its volume ([codeCacheBudget]) and its transfer lane from
-// the machine's cores: in a test, facts about the runner, so a fixture passes
-// on one runner and fails on another (brokertest's package doc). So in a test
-// binary ([testbinary.Running]) Gitlet built with gitlet.cache_max_bytes or
-// gitlet.max_transfers unset is refused, naming brokertest.GitletCacheIn; a
-// case standing in the volume ([Options.cacheDisk]) is not asked the budget,
-// and [SizedByTheMachine] opts out a case about the derivation. Checked in
-// [Engine.buildGitletHost], which every fixture reaches, so none is listed.
+// Unset in Tier A, a code-hosting node sizes its cache from its volume's room
+// ([codeCacheBudget]) and its lanes from the machine's cores and memory, and
+// is refused short of its background's floor: in a test, the runner's facts
+// (brokertest's package doc). So a test binary refuses Gitlet with
+// gitlet.cache_max_bytes, max_transfers or max_processes unset, or its memory
+// undeclared (nodememory.Declare), naming brokertest.GitletCacheIn and
+// GitletMemoryIn; a case standing in the volume ([Options.cacheDisk]) is not
+// asked the budget, and [SizedByTheMachine] opts out. Checked in
+// [Engine.buildGitletHost], which every fixture reaches.
 var ErrUndeclaredCodeCache = errors.New("engine: a test left the figures of Gitlet's cache to the machine")
 
 // ErrUndeclaredBrokerLimit is the refusal of a TEST's node that dials an
@@ -62,8 +62,9 @@ func sizedByTheMachine(ctx context.Context) string {
 
 // undeclaredCodeCache is [ErrUndeclaredCodeCache] for Gitlet built over
 // boot, or nil: outside a test binary, for a node booted under
-// [SizedByTheMachine], and where boot declares both figures — the budget not
-// asked of a cache whose volume the case stands in for.
+// [SizedByTheMachine], and where the case declares every figure — the budget
+// not asked of a cache whose volume the case stands in for, nor the process
+// count of a node whose cores it states (Options.gitCores).
 func (e *Engine) undeclaredCodeCache(boot *config.Bootstrap) error {
 	if !testbinary.Running() || e.sizedByTheMachine != "" {
 		return nil
@@ -75,14 +76,20 @@ func (e *Engine) undeclaredCodeCache(boot *config.Bootstrap) error {
 	if boot.Gitlet.MaxTransfers == 0 {
 		unset = append(unset, "gitlet.max_transfers")
 	}
+	if boot.Gitlet.MaxProcesses == 0 && e.gitCores == 0 {
+		unset = append(unset, "gitlet.max_processes")
+	}
+	if e.gitMemory == nil {
+		unset = append(unset, "Gitlet's memory")
+	}
 	if len(unset) == 0 {
 		return nil
 	}
 	return fmt.Errorf("%w: this node hosts code with %s unset, so it would size them from the "+
 		"machine running the suite rather than from the case. Declare them — "+
-		"brokertest.GitletCacheIn for a node fixture whose broker brokertest.StoreIn sized — or, "+
-		"where the case is about that derivation, boot it under engine.SizedByTheMachine",
-		ErrUndeclaredCodeCache, words.And(unset))
+		"brokertest.GitletCacheIn for a node fixture whose broker brokertest.StoreIn sized, booted under "+
+		"brokertest.GitletMemoryIn — or, where the case is about that derivation, boot it under "+
+		"engine.SizedByTheMachine", ErrUndeclaredCodeCache, words.And(unset))
 }
 
 // undeclaredBrokerLimit is [ErrUndeclaredBrokerLimit] for a node configured as

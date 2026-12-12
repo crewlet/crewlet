@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,17 +14,27 @@ import (
 
 // A RUNNING NODE PUBLISHES ITS OWN DAY, AND NAMES THE SEAT FROM THE CHART.
 //
-// With nothing writing to it the usage domain still reports a healthy log over
-// an empty stream. This holds the wiring: a phase in this node's event log
-// reaches the replicated rows through its own publisher, on the company's
-// clock, with the seat's handle taken from the chart, not from a record that
-// may carry none. THE PHASE IS RECORDED AFTER BOOT, so only a LIVE loop
-// publishes it: one that flushed once and died (bound to the start's context,
-// a single Flush where Run belongs) does not. The cadence is shortened; the
-// production one is the usage package's to pin.
+// This holds the wiring: a phase in this node's event log reaches the
+// replicated rows through its own publisher, on the company's clock, with the
+// seat's handle taken from the chart, not from a record that may carry none.
+// THE PHASE IS RECORDED AFTER BOOT, so only a LIVE loop publishes it: one that
+// flushed once and died (bound to the start's context, a single Flush where Run
+// belongs) does not. DECIDED ON THE LOOP'S OWN TICKS: the rows are read once a
+// tick that began after the phase settled the day, so a stalled runner only
+// waits longer, and a loop that never ticks again is the liveness bound's to
+// fail. The cadence is shortened; the production one is the usage package's.
 func TestARunningNodePublishesItsOwnDay(t *testing.T) {
 	t.Parallel()
-	e := newEngine(t, engine.WithUsageFlushEvery(engine.Options{}, 50*time.Millisecond))
+	var settled atomic.Int64
+	ticked := make(chan struct{}, 1)
+	e := newEngine(t, engine.WithUsageSettled(
+		engine.WithUsageFlushEvery(engine.Options{}, 50*time.Millisecond), func() {
+			settled.Add(1)
+			select {
+			case ticked <- struct{}{}:
+			default:
+			}
+		}))
 	db := e.Backends().Store
 
 	var seatID, handle string
@@ -55,27 +66,27 @@ func TestARunningNodePublishesItsOwnDay(t *testing.T) {
 		t.Fatalf("append a phase: %v", err)
 	}
 
+	// THE SECOND SETTLED TICK FROM HERE began after the first ended, so
+	// after the phase was recorded.
+	for want := settled.Load() + 2; settled.Load() < want; {
+		select {
+		case <-ticked:
+		case <-time.After(time.Minute): //fixedwait:liveness
+			t.Fatalf("the usage publisher settled no tick in a minute (%d in all) — "+
+				"nothing publishes this node's day", settled.Load())
+		}
+	}
 	day := period.At(period.Day, now, e.Zone()).Label
-	// Two hundred shortened ticks: only a loop that never ticks again reaches it.
-	const patience = 10 * time.Second
-	deadline := time.Now().Add(patience)
-	for {
-		rows, err := usage.Spend(t.Context(), db.Replicated(), usage.SpendQuery{From: day, To: day})
-		if err != nil {
-			t.Fatalf("read the spend: %v", err)
-		}
-		if len(rows) == 1 {
-			r := rows[0]
-			if r.AgentID != seatID || r.Input != 321 || r.Handle != handle || r.Node == "" {
-				t.Fatalf("the node published %+v — want seat %s named %q at input 321, "+
-					"under this node's id", r, seatID, handle)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("after %s the replicated rows hold %+v for %s — nothing "+
-				"publishes this node's day", patience, rows, day)
-		}
-		time.Sleep(200 * time.Millisecond)
+	rows, err := usage.Spend(t.Context(), db.Replicated(), usage.SpendQuery{From: day, To: day})
+	if err != nil {
+		t.Fatalf("read the spend: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("a settled tick after the phase left the replicated rows holding %+v for %s, "+
+			"want this node's day", rows, day)
+	}
+	if r := rows[0]; r.AgentID != seatID || r.Input != 321 || r.Handle != handle || r.Node == "" {
+		t.Fatalf("the node published %+v — want seat %s named %q at input 321, "+
+			"under this node's id", r, seatID, handle)
 	}
 }

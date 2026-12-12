@@ -31,9 +31,15 @@ type Executor struct {
 	// TempEnv is the variable the harness roots its own temporary directory
 	// at beside the standard ones, pointed at a host box's own; "" for none.
 	TempEnv string `yaml:"temp_env,omitempty"`
-	// Floor is the oldest release of the harness its runner drives, as
-	// MAJOR.MINOR.PATCH; "" for a runner that states none here.
+	// Floor is the one release of the harness its runner drives, as
+	// MAJOR.MINOR.PATCH: every behaviour of the runner was measured on it, an
+	// older one is refused, a newer one runs sessions of its own, and only it
+	// continues one. A block states it or [Executor.Series], never both.
 	Floor string `yaml:"floor,omitempty"`
+	// Series is the MAJOR.MINOR whose every release a runner drives, each
+	// behaviour gated in its own code at the release that brought it (Claude
+	// Code, whose releases come too often to pin one); "" where Floor is set.
+	Series string `yaml:"series,omitempty"`
 	// ProbeArgs is a command whose success shows the harness has what its
 	// runner starts beyond its release; none for a runner that needs no probe.
 	ProbeArgs []string `yaml:"probe_args,omitempty"`
@@ -153,6 +159,15 @@ func decodeExecutor(block *yaml.Node) (Executor, error) {
 	if !slices.Contains(StatedFirstRequests(), e.FirstRequest) {
 		return e, fmt.Errorf("executor.first_request: must be %s: how a relaunch judges a continued session's "+
 			"first request on the harness", words.Or(StatedFirstRequests()))
+	}
+	switch {
+	case (e.Floor == "") == (e.Series == ""):
+		return e, errors.New("executor.floor: state it or executor.series, one of the two: the releases " +
+			"the runner drives, which its measured figures are held to")
+	case e.Floor != "" && !bareRelease(e.Floor):
+		return e, fmt.Errorf("executor.floor: %q is no MAJOR.MINOR.PATCH", e.Floor)
+	case e.Series != "" && !bareRelease(e.Series+".0"):
+		return e, fmt.Errorf("executor.series: %q is no MAJOR.MINOR", e.Series)
 	}
 	return e, nil
 }

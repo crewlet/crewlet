@@ -5,8 +5,10 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -22,7 +24,7 @@ func WriteHostProgram(t *testing.T, path, script string) {
 	writeHostProgram(t, path, []byte(script), 0o700)
 }
 
-// Bounded holds r's failure — the error stream it reads from the end, and the
+// Bounded holds r's failure — the end of the error stream it shows, and the
 // whole failure it composes — to failure bytes, and the lines of an event
 // stream it reads to line bytes, and returns r.
 //
@@ -35,9 +37,11 @@ func Bounded(r *Runner, failure, line int) *Runner {
 	return r
 }
 
-// Clocked has r bound a pack's release by now rather than the wall clock
+// Clocked has r bound a pack's release and its read of an error stream
+// ([sandbox.FailureReadWait]) by now rather than the wall clock
 // ([releaseContext]), and returns r: a case holds the release's deadline to the
-// one its rule gives exactly, however long its take ran.
+// one its rule gives exactly, however long its take ran, and a read past its
+// wait without waiting.
 func Clocked(r *Runner, now func() time.Time) *Runner {
 	r.now = now
 	return r
@@ -46,16 +50,11 @@ func Clocked(r *Runner, now func() time.Time) *Runner {
 // PackReleaseFloor is the least a pack's release is given.
 const PackReleaseFloor = packReleaseFloor
 
-// RedactContext is how much more than it keeps a read from the error stream's
-// end takes, never shown, so what decides how the end it keeps redacts is read
-// with it.
-const RedactContext = redact.LookBack
-
 // HumanSize is a byte count as the notes a run's failure writes say it.
 func HumanSize(n int64) string { return humanSize(n) }
 
-// UnreadNote is the line standing where the error stream's first unread bytes
-// were left out of what was shown.
+// UnreadNote is the line standing where the error stream's first bytes were
+// left out of what was shown.
 func UnreadNote(unread int64) string { return unreadNote(unread, false) }
 
 // MaxLineBytes is the line bound every runner New builds reads to.
@@ -64,13 +63,6 @@ const MaxLineBytes = maxLineBytes
 // ClaudeResultModelsMax is the most models a Claude Code result's spend model
 // by model is read for.
 const ClaudeResultModelsMax = claudeResultModelsMax
-
-// LiveWindow and LiveBacklog are the live reading's: how much of a stream's
-// end it begins from, and the most one read catches up before beginning again.
-const (
-	LiveWindow  = liveWindow
-	LiveBacklog = liveBacklog
-)
 
 // OpenCodeTimes is the waits a timed case runs a run's script at
 // ([OpenCodeCommandTimed]); a field left zero is [OpenCode.Command]'s own.
@@ -328,7 +320,7 @@ func FollowedNames(first string, rest ...string) int {
 	for _, line := range rest {
 		d.Line([]byte(line))
 	}
-	return len(d.named)
+	return d.named.len()
 }
 
 // OpenCodeContextPages and OpenCodeContextBytes are the most pages, and bytes
@@ -413,37 +405,67 @@ func EachLine(r io.Reader, dec Decoder, bound int) error { return eachLine(r, de
 // CollectedCount is what [Runner.Collect] counts of stream, read whole through
 // its own reading of an event stream.
 func CollectedCount(r *Runner, stream []byte) (sandbox.RequestCount, error) {
-	read, _, err := r.decodeLines(bytes.NewReader(stream), false)
+	events := r.newEventReading(false)
+	read, err := r.decodeLines(bytes.NewReader(stream), &events, func() bool { return true })
 	return sandbox.RequestCount{Requests: read.requests, InFlight: read.inFlight, Undecided: read.undecided}, err
 }
 
-// CountReadBytes is the most one read of a live count takes.
-const CountReadBytes = countReadBytes
+// RecordReadBytes is the most one read of a record's live count takes.
+const RecordReadBytes = recordReadBytes
 
-// CountingBy is r's live count of a job, each read taking at most readBytes.
-func CountingBy(r *Runner, readBytes int64) sandbox.Counter {
-	switch c := r.Count(sandbox.RunHandle{}).(type) {
-	case *counter:
-		c.readBytes = readBytes
-		return c
-	case *recordCount:
-		c.readBytes = readBytes
-		return c
-	case *sumCount:
-		c.stream.readBytes = readBytes
-		return c
-	case *maxCount:
-		for _, part := range c.parts {
-			switch p := part.(type) {
-			case *counter:
-				p.readBytes = readBytes
-			case *recordCount:
-				p.readBytes = readBytes
+// Watched is a live count read as the turn caps' watch reads it: where it
+// reads the event stream, the stream's count off one reading of it, advanced
+// for the count to the stream's end at each read and kept across reads, beside
+// what it reads of the box.
+type Watched struct {
+	runner  *Runner
+	count   sandbox.Counter
+	reading sandbox.LiveReading
+}
+
+// Watch is c, r's live count of a job, read as the watch reads it.
+func Watch(r *Runner, c sandbox.Counter) *Watched {
+	return &Watched{runner: r, count: c, reading: r.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))}
+}
+
+// Read is one read of the count in b.
+func (w *Watched) Read(ctx context.Context, b sandbox.Sandbox) (sandbox.RequestCount, error) {
+	var stream sandbox.RequestCount
+	if streamed, _ := w.count.Sources(); streamed {
+		for reads := 0; ; reads++ {
+			if err := w.reading.Advance(ctx, b, true); err != nil {
+				return stream, err
+			}
+			c := w.reading.Count()
+			stream = c.RequestCount
+			if c.Behind == 0 {
+				break
+			}
+			if reads > 1<<12 {
+				return stream, errors.New("the reading never caught up with its stream")
 			}
 		}
-		return c
 	}
-	return nil
+	return w.count.Read(ctx, b, stream)
+}
+
+// CountingBy is r's live count of a job read as the watch reads it, each read
+// of a record taking at most readBytes.
+func CountingBy(r *Runner, readBytes int64) *Watched {
+	c := r.Count(sandbox.RunHandle{})
+	switch c := c.(type) {
+	case boxOnly:
+		if rc, ok := c.part.(*recordCount); ok {
+			rc.readBytes = readBytes
+		}
+	case *maxCount:
+		for _, part := range c.parts {
+			if rc, ok := part.(*recordCount); ok {
+				rc.readBytes = readBytes
+			}
+		}
+	}
+	return Watch(r, c)
 }
 
 // RecordCounted reports whether h is counted live off its harness's own
@@ -454,25 +476,29 @@ func RecordCounted(h Harness) bool {
 	return one || several
 }
 
+// CounterKept reports whether h is counted live off a counter its run keeps
+// ([countersKept]).
+func CounterKept(h Harness) bool {
+	_, ok := h.(countersKept)
+	return ok
+}
+
 // CodexRolloutKinds is the rollout lines a Codex run's script appends.
 const CodexRolloutKinds = codexRolloutKinds
 
 // MuseTraceNeedle is how a Muse Code run's script picks its traces out.
 const MuseTraceNeedle = museTraceNeedle
 
-// CollectedRecordCount is what r's collection counts off its harness's own
-// record in box ([recordCollected]), or its records beside a stream that counts
-// none of them ([recordsCounted]); none for a harness counted off its stream.
-func CollectedRecordCount(ctx context.Context, r *Runner, box sandbox.Sandbox) (sandbox.RequestCount, error) {
-	if rs, ok := r.harness.(recordsCounted); ok {
-		count, _, err := r.collectedRecords(ctx, box, rs, sandbox.RequestCount{}, 0)
-		return count, err
+// CollectedRecordCount is what r's collection counts off its harness's records
+// in box beside a stream that counts none of them ([recordsCounted]), and
+// whether one changed while it was read; none for a harness counted off its
+// stream.
+func CollectedRecordCount(ctx context.Context, r *Runner, box sandbox.Sandbox) (sandbox.RequestCount, bool, error) {
+	if !countedBeside(r.harness) {
+		return sandbox.RequestCount{}, false, nil
 	}
-	rc, ok := r.harness.(recordCollected)
-	if !ok {
-		return sandbox.RequestCount{}, nil
-	}
-	return r.collectedRecord(ctx, box, rc)
+	count, _, _, changed, err := r.collectedRecords(ctx, box, sandbox.RequestCount{}, 0)
+	return count, changed, err
 }
 
 // StoreCounted reports whether h is counted off its session store, asked
@@ -492,4 +518,61 @@ func CheckoutSkipLogs(p Paths) map[string]string {
 		}
 	}
 	return logs
+}
+
+// keptHarness is a harness counted also off one counter its run keeps
+// ([countersKept]), named in the work directory.
+type keptHarness struct {
+	Harness
+	name string
+}
+
+func (k keptHarness) keptCounters() []keptCounter { return []keptCounter{testCounter(k.name)} }
+
+// testCounter is a counter kept at its name in the work directory.
+type testCounter string
+
+func (t testCounter) counterPath(p Paths) string { return p.WorkDir() + "/" + string(t) }
+func (testCounter) unarmed(turnCap int) string {
+	return fmt.Sprintf("this run had a cap of %d and nothing counted its requests", turnCap)
+}
+
+// WithKeptCounter is h counted also off a counter kept at name in the work
+// directory, beside its stream.
+func WithKeptCounter(h Harness, name string) Harness { return keptHarness{Harness: h, name: name} }
+
+// HeldAlone is the heap *reading alone keeps alive, for the checkpoint
+// benchmarks: what a forced collection frees once it is let go, the node's
+// sets of stage buffers and the box kept, since a reading uses those and does
+// not hold them. reading is a pointer so it stays live until let go here.
+func HeldAlone(reading *sandbox.LiveReading, sets *redact.StageBuffers, box sandbox.Sandbox) uint64 {
+	var with, without runtime.MemStats
+	collectTwice()
+	runtime.ReadMemStats(&with)
+	*reading = nil
+	collectTwice()
+	runtime.ReadMemStats(&without)
+	runtime.KeepAlive(sets)
+	runtime.KeepAlive(box)
+	return with.HeapAlloc - min(with.HeapAlloc, without.HeapAlloc)
+}
+
+// collectTwice collects twice: a pool's objects go only at the second
+// collection, so one would count a pool's leavings as the reading's.
+func collectTwice() {
+	runtime.GC()
+	runtime.GC()
+}
+
+// KeptAlone is [HeldAlone] for a reading demoted to its count: the heap *kept
+// alone keeps alive, the box kept.
+func KeptAlone(kept *sandbox.KeptCount, box sandbox.Sandbox) uint64 {
+	var with, without runtime.MemStats
+	collectTwice()
+	runtime.ReadMemStats(&with)
+	*kept = nil
+	collectTwice()
+	runtime.ReadMemStats(&without)
+	runtime.KeepAlive(box)
+	return with.HeapAlloc - min(with.HeapAlloc, without.HeapAlloc)
 }

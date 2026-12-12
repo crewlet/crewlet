@@ -269,10 +269,7 @@ func TestTheEnginesSweepSparesTheAskAParkedRunIsWorkingOn(t *testing.T) {
 	if err != nil || !res.Suspended {
 		t.Fatalf("runTurn = %+v, %v; want the turn parked on its executor's run", res, err)
 	}
-	unheld, err := e.a2aService(c).Open(t.Context(), a2a.Ask{Requester: "ceo", Target: "qa", Brief: "?"})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
+	unheld := openChannel(t, e.a2aService(c), a2a.Ask{Requester: "ceo", Target: "qa", Brief: "?"})
 
 	now := time.Now().UTC().Add(24 * time.Hour)
 	if _, err := idleSweep(t, e).Run(t.Context(), now, now); err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -89,7 +90,7 @@ func TestASelfArmsOwnWindowIsARealOneOnARowThatHasOne(t *testing.T) {
 		for _, owner := range []string{p.ID.String(), p.Login} {
 			d := authz.Decide(t.Context(), p, a, authz.Object{
 				Kind: authz.KindPerson, Owner: owner, Author: owner,
-			}, nimbus(), decidedAt)
+			}, nimbus(), decidedOn)
 			self = self || d.Allowed && d.Reason == authz.ReasonSelf
 		}
 		if !self {
@@ -111,7 +112,7 @@ func TestEndingEverySessionInTheCompanyIsAdmins(t *testing.T) {
 	t.Parallel()
 	decide := func(p iam.Principal) authz.Decision {
 		return authz.Decide(t.Context(), p, authz.ActionSessionInvalidate,
-			authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, decidedAt)
+			authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, decidedOn)
 	}
 	for _, c := range []struct {
 		name  string
@@ -130,7 +131,7 @@ func TestEndingEverySessionInTheCompanyIsAdmins(t *testing.T) {
 	if d := decide(admin); !d.Allowed || d.Reason != authz.ReasonGrant {
 		t.Errorf("admin decided %+v, want admitted on the permission", d)
 	}
-	admin.ReauthAt = decidedAt.Add(-2 * time.Hour).Add(time.Hour)
+	admin.ReauthAt = decidedOn.LapseIn(-time.Hour)
 	if d := decide(admin); d.Allowed || d.Reason != authz.ReasonStepUp ||
 		d.Recency != iam.RecencyStepUp {
 		t.Errorf("admin on a proof two hours old decided %+v, want a step-up "+
@@ -152,7 +153,7 @@ func TestEndingEverySessionInTheCompanyIsAdmins(t *testing.T) {
 func TestEndingSomebodyElsesSessionsAsksForTheAdministratorsProof(t *testing.T) {
 	t.Parallel()
 	stale := func(p iam.Principal, age time.Duration) iam.Principal {
-		p.ReauthAt = decidedAt.Add(-age).Add(time.Hour)
+		p.ReauthAt = decidedOn.LapseIn(time.Hour - age)
 		return p
 	}
 	colleague := person("bob.second")
@@ -162,7 +163,7 @@ func TestEndingSomebodyElsesSessionsAsksForTheAdministratorsProof(t *testing.T) 
 
 	admin := stale(person("ana.admin", iam.GrantAdmin), 2*time.Hour)
 	d := authz.Decide(t.Context(), admin, authz.ActionSessionEnd, about(colleague),
-		authz.NoChart{}, decidedAt)
+		authz.NoChart{}, decidedOn)
 	if d.Allowed || d.Reason != authz.ReasonStepUp || d.Recency != iam.RecencyStepUp {
 		t.Errorf("an administrator whose proof is two hours old ending a "+
 			"colleague's sessions decided %+v, want a step-up refusal naming %s",
@@ -170,14 +171,14 @@ func TestEndingSomebodyElsesSessionsAsksForTheAdministratorsProof(t *testing.T) 
 	}
 	fresh := stale(person("ana.admin", iam.GrantAdmin), time.Minute)
 	if d := authz.Decide(t.Context(), fresh, authz.ActionSessionEnd,
-		about(colleague), authz.NoChart{}, decidedAt); !d.Allowed ||
+		about(colleague), authz.NoChart{}, decidedOn); !d.Allowed ||
 		d.Reason != authz.ReasonGrant {
 		t.Errorf("the same administrator a minute after proving decided %+v, "+
 			"want admitted on the permission", d)
 	}
 	weekOld := stale(colleague, 7*24*time.Hour)
 	if d := authz.Decide(t.Context(), weekOld, authz.ActionSessionEnd,
-		about(weekOld), authz.NoChart{}, decidedAt); !d.Allowed ||
+		about(weekOld), authz.NoChart{}, decidedOn); !d.Allowed ||
 		d.Reason != authz.ReasonSelf {
 		t.Errorf("a person ending their own sessions on a week-old cookie "+
 			"decided %+v, want admitted as themselves with no proof asked", d)
@@ -323,7 +324,7 @@ func TestAStaleProofIsRefusedExactlyWhereTheRowAsksForOne(t *testing.T) {
 		if age < 0 {
 			return p // nothing ever proved
 		}
-		p.ReauthAt = decidedAt.Add(-age).Add(time.Hour)
+		p.ReauthAt = decidedOn.LapseIn(time.Hour - age)
 		return p
 	}
 	for _, c := range []struct {
@@ -344,7 +345,7 @@ func TestAStaleProofIsRefusedExactlyWhereTheRowAsksForOne(t *testing.T) {
 			}
 			recency, _ := authz.RecencyOf(a)
 			object := everythingAbout(p)
-			d := authz.Decide(t.Context(), p, a, object, nimbus(), decidedAt)
+			d := authz.Decide(t.Context(), p, a, object, nimbus(), decidedOn)
 			if d.Unknown() {
 				t.Fatalf("%s: %s was undecidable: %v", c.name, a, d.Err)
 			}
@@ -388,7 +389,7 @@ func TestAPrincipalTheRuleRefusesIsNotSentToStepUp(t *testing.T) {
 		Kind: iam.KindPerson, Stage: iam.StageActive,
 		Grants: []iam.Grant{iam.GrantWorklet}}
 	d := authz.Decide(t.Context(), stale, authz.ActionSecretReveal,
-		authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, decidedAt)
+		authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, decidedOn)
 	if d.Allowed || d.Reason != authz.ReasonNoGrant || d.Recency != "" {
 		t.Errorf("a stale caller without admin decided %+v, want no_grant "+
 			"and no window", d)
@@ -397,7 +398,7 @@ func TestAPrincipalTheRuleRefusesIsNotSentToStepUp(t *testing.T) {
 	// "ask me again", which a proof would not change.
 	d = authz.Decide(t.Context(), personLeading("cto"), authz.ActionOrgWrite,
 		authz.Object{Kind: authz.KindUnit, Container: "sre"},
-		chart{err: authz.ErrNoChart}, decidedAt.Add(24*time.Hour))
+		chart{err: authz.ErrNoChart}, fleettime.New(func() time.Time { return decidedAt.Add(24 * time.Hour) }, nil))
 	if !d.Unknown() {
 		t.Errorf("an undecidable lead decided %+v, want unknown whatever the "+
 			"proof's age", d)
@@ -414,8 +415,8 @@ func TestAPrincipalTheRuleRefusesIsNotSentToStepUp(t *testing.T) {
 func TestAStepUpRefusalIsItsOwnCodeAndNamesTheWindow(t *testing.T) {
 	t.Parallel()
 	stale := person("jane.doe", iam.GrantAdmin)
-	stale.ReauthAt = decidedAt.Add(-time.Second)
-	guard := authz.ContextGuard(authz.NoChart{})
+	stale.ReauthAt = decidedOn.LapseIn(-time.Second)
+	guard := authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil))
 	check := func(t *testing.T, rec *httptest.ResponseRecorder) {
 		t.Helper()
 		if rec.Code != http.StatusForbidden {
@@ -436,7 +437,7 @@ func TestAStepUpRefusalIsItsOwnCodeAndNamesTheWindow(t *testing.T) {
 	t.Run("through the router", func(t *testing.T) {
 		t.Parallel()
 		mux := http.NewServeMux()
-		if err := authz.NewRouter(mux, guard).Handle("GET /secrets/{name}",
+		if err := authz.NewRouter(mux, guard, fleettime.New(nil, nil)).Handle("GET /secrets/{name}",
 			authz.Policy{Action: authz.ActionSecretReveal}, ok200()); err != nil {
 			t.Fatalf("mount: %v", err)
 		}

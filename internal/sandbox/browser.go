@@ -345,12 +345,16 @@ func logBrowser(ctx context.Context, req LaunchRequest, launchID string, o Brows
 }
 
 // Brief is what the run's standing instructions say of its browser: the
-// paragraph a ready one is told, or the line naming why the box cannot run
-// it, in the engine's words alone; "" for a seat with no browser.
+// paragraph a ready one is told, with what a person taking it means where its
+// box relays its screen, the one way a person can take it ([RelaysScreen]);
+// or the line naming why the box cannot run it, in the engine's words alone;
+// "" for a seat with no browser.
 func (o *BrowserOutcome) Brief() string {
 	switch {
 	case o == nil:
 		return ""
+	case RelaysScreen(o.record()):
+		return browserReadyBrief + " " + browserControlBrief
 	case o.Record.State == browser.EnsureReady:
 		return browserReadyBrief
 	}
@@ -373,6 +377,17 @@ const browserReadyBrief = "**Your browser.** This box has a web browser: a headl
 	"and act only on their answer; an approval may pause this box, and your browser with it. Never type a " +
 	"password or other secret into a page, and never ask a person to sign in here: signing in is not " +
 	"supported, and you can read everything typed into this browser."
+
+// browserControlBrief is what a run whose box relays its browser's screen is
+// told of a person taking it: every call refused while they hold it, closed by
+// the words that close each refusal; one call refused as their control ends,
+// saying how, closed by the words that close it; and that their control never
+// ends the run. Such a box this build launches plays the hold, whose helper
+// this build writes; one below the floor relays nothing, so nobody takes it.
+const browserControlBrief = "The people who lead you can take control of your browser: while a person has it, " +
+	"your browser tools are refused with a message saying who has it and since when. " + browser.OtherWorkWords +
+	" " + browser.GoOnWords + " When their control ends, your next browser call is refused once, saying how it " +
+	"ended. " + browser.SnapshotWords
 
 // browserWithheldWords is why the box cannot run the seat's browser, for the
 // model: one clause a reason, no remedy, since the model cannot change its

@@ -66,6 +66,8 @@ The same holds wherever the engine turns work away on an already full window bef
 
 A third ceiling holds each **person's** Ask Crewlet questions: `assistant.token_budget`, the same three windows, charged per person on top of the company's (see [Ask Crewlet's budgets](assistant.md#budgets-and-limits)).
 
+A seat's and each person's ceilings are the ceilings beneath the company's own, which whatever runs the engine may [withhold](operate.md#withholding-features) from the company's plan (`team_budgets`). While it does, a ceiling already set still holds and any write may remove it, and a write adding or changing one, window by window, is refused `409 feature_withheld`; the company's own ceilings stay as they are.
+
 Every ceiling is part of the company document. The **company's** `token_budget`, a **seat's** and **each person's Ask Crewlet ceiling** are written through [`/config`](configure-via-api.md) (`admin`), a seat's alone with `PUT /config/roles/{handle}`, and every node enforces them once it has applied that epoch. The write is a revision recorded with a summary such as "Raise the company's daily token ceiling from 2M to 5M". A seat ceiling the company's own makes unable to refuse a turn (a seat's day at or above the company's day) is a warning at the seat's ceiling from `crewlet validate` and on every `/config` write's answer. A refusal one of them caused names it (its `remedy`), so the dashboard offers whoever may raise it the way to that ceiling on Company › Budgets, and tells anybody else who can. See [Dashboard design § Company › Budgets](../reference/dashboard-design.md#company--budgets-raised-in-place).
 
 ## The spend rollup, and why it has two sources

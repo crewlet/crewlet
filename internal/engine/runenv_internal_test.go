@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
@@ -68,7 +69,7 @@ func launchExecutor(t *testing.T, e *Engine, c *Company, seat *org.Role, turnID 
 func TestAnExecutorRunCarriesWhatItsEnvironmentResolves(t *testing.T) {
 	t.Parallel()
 	c := specCompany(t, runEnvDoc)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	seat := c.Org.AgentSeatByHandle("swe")
@@ -300,7 +301,7 @@ roles:
 func TestARunStartedWithoutTheSeatsEmailSaysSo(t *testing.T) {
 	logs := captureEngineLogs(t)
 	c := specCompany(t, runEnvDoc)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	e.secretsMu.Lock()
@@ -382,7 +383,7 @@ func TestAnExecutorStartsWithoutWhatItsEnvironmentLacks(t *testing.T) {
 	c, seat := executorCompany(t)
 	seat.Sandbox = &org.RoleSandbox{Env: map[string]string{"GITHUB_TOKEN": "${SWE_GITHUB_TOKEN}"}}
 	seat.Email = "${SWE_EMAIL_NOBODY_SETS}"
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	if err := launchExecutor(t, e, c, seat, "t1"); err != nil {

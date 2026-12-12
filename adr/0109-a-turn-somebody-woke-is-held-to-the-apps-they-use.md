@@ -488,7 +488,7 @@ a roll:
   build admits a newer run's box by its colleague's ceiling and ignores the carrier until it
   upgrades ([ADR-0093](0093-a-box-reaches-git-with-its-runs-credential.md)'s amendment).
 
-**The edges.** A vendor's surface (Slack, Mattermost, Jira, GitHub, GitLab, Confluence) carries no
+**The edges.** A vendor's surface (Slack, Jira, GitHub, GitLab, Confluence) carries no
 requester: the agent writes through the vendor's MCP server and the wake comes back by webhook with
 no field of the engine's, so the turn it wakes works for the writing seat. So does a GitHub pull
 request a task waits on reach the task (ADR-0121): internal/engine's `settleChange`, crewlet#921,

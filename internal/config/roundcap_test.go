@@ -3,20 +3,20 @@ package config
 import (
 	"errors"
 	"fmt"
-	"strings"
+	"math"
 	"testing"
 )
 
-// A ROUND CAP IS AT MOST ITS CEILING, a seat's and the company's default
-// alike: the ceiling itself and 0 (uncapped) load, one past it is refused
-// naming the field, the ceiling and the two ways out, splitting the work or
-// lifting the cap. A capped run's record of its requests stays in its box
-// (RoundCapCeiling says why), so a cap past it would bound that record by
-// nothing an operator chose.
+// A ROUND CAP HAS NO CEILING OF CREWLET'S, a seat's and the company's default
+// alike: a cap is the company's choice over the harness's own judgment, and
+// what a capped run keeps in its box is the same size whatever the cap
+// (internal/sandbox/executor's kept counters). 0 (uncapped) and any positive
+// cap load, the largest an int32 holds included; only a negative one is
+// refused, naming the field.
 //
-// Mutation: drop either refusal, or compare with >= instead of >, and a row
+// Mutation: refuse a cap past any bound, or let a negative one load, and a row
 // goes red.
-func TestARoundCapIsAtMostItsCeiling(t *testing.T) {
+func TestARoundCapHasNoCeilingOfCrewlets(t *testing.T) {
 	t.Parallel()
 	company := func(n int) string {
 		return fmt.Sprintf("name: Acme\nproviders:\n  sandbox:\n    fake: true\n    default_max_turns: %d\n", n)
@@ -31,41 +31,33 @@ func TestARoundCapIsAtMostItsCeiling(t *testing.T) {
 		path string
 	}{{"the company's default", company, "providers.sandbox.default_max_turns"},
 		{"a seat's cap", seat, "roles[0].sandbox.max_turns"}} {
-		for _, n := range []int{0, RoundCapCeiling} {
+		for _, n := range []int{0, 1000, 1001, math.MaxInt32} {
 			if _, err := ParseCompany([]byte(c.doc(n))); err != nil {
 				t.Errorf("%s of %d is refused: %v", c.name, n, err)
 			}
 		}
-		err := rejects(t, c.doc(RoundCapCeiling+1), c.path)
-		if !errors.Is(err, ErrOutOfRange) {
-			t.Errorf("%s past the ceiling is refused as %v, want out of range", c.name, err)
-		}
-		for _, want := range []string{fmt.Sprintf("at most %d", RoundCapCeiling), "split the work",
-			"set 0 for uncapped"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("%s past the ceiling is refused without %q: %v", c.name, want, err)
-			}
+		if err := rejects(t, c.doc(-1), c.path); !errors.Is(err, ErrOutOfRange) {
+			t.Errorf("%s of -1 is refused as %v, want out of range", c.name, err)
 		}
 	}
 }
 
-// THE ROUND CAPS' SCHEMA STATES THEIR CEILING. The js tags are literals
-// beside RoundCapCeiling that nothing else compares, so a ceiling moved
-// without its tags leaves an editor accepting a cap the engine refuses at
-// load.
+// THE ROUND CAPS' SCHEMA STATES NO CEILING, only that a cap is not negative,
+// so an editor accepts every cap the engine loads.
 //
-// Mutation: leave either tag's max at another value, or drop it, and its arm
-// goes red.
-func TestTheRoundCapsSchemaStatesTheirCeiling(t *testing.T) {
+// Mutation: give either tag a max, or drop its min, and its arm goes red.
+func TestTheRoundCapsSchemaStatesNoCeiling(t *testing.T) {
 	t.Parallel()
 	defs, _ := schemaDoc(t, TierCompany)["$defs"].(map[string]any)
 	for def, field := range map[string]string{"SandboxProvider": "default_max_turns", "RoleSandbox": "max_turns"} {
 		d, _ := defs[def].(map[string]any)
 		props, _ := d["properties"].(map[string]any)
 		prop, _ := props[field].(map[string]any)
-		if got, ok := prop["maximum"].(float64); !ok || int(got) != RoundCapCeiling {
-			t.Errorf("%s.%s's schema maximum is %v, the validator's ceiling %d", def, field, prop["maximum"],
-				RoundCapCeiling)
+		if got, ok := prop["maximum"]; ok {
+			t.Errorf("%s.%s's schema states a maximum of %v", def, field, got)
+		}
+		if got, ok := prop["minimum"].(float64); !ok || got != 0 {
+			t.Errorf("%s.%s's schema minimum is %v, want 0", def, field, prop["minimum"])
 		}
 	}
 }

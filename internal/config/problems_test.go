@@ -216,7 +216,6 @@ var humanSeatKeys = []humanSeatKey{
 	{"schedules", `[{name: digest, cron: "0 9 * * *", task: post}]`, agentOnlyOnHuman},
 	{"placement", "{node: n1}", agentOnlyOnHuman},
 	{"integrations.slack", `{bot_token: "${SARAH_SLACK_BOT}", signing_secret: "${SARAH_SLACK_SIGNING}"}`, agentOnlyOnHuman},
-	{"integrations.mattermost", `{bot_token: "${SARAH_MM_BOT}"}`, agentOnlyOnHuman},
 	{"project", "ENG", agentOnlyOnHuman},
 	{"space", "DOCS", agentOnlyOnHuman},
 	{"mcp_env", "{atlassian: {JIRA_USERNAME: sarah}}", agentOnlyOnHuman},

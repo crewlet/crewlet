@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/backoff"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
@@ -60,8 +61,9 @@ const (
 
 // saveLedgerHold is how long a save's entry counts against its seat: the
 // take's life before its object is stored, the collector's grace and two of
-// its passes, and twice the engine's assumed skew for an end written on one
-// node's clock and read on another's (the package doc's "A save taken as its
+// its passes, and twice the engine's assumed skew for an end one node wrote
+// and another read with no measure of the fleet's time, both on their own
+// clocks ([savedEntry.Until]; the package doc's "A save taken as its
 // job works"). 29 h 45 min 30.05 s at today's bounds: 14 MIN 29.95 S UNDER
 // the uploads bucket's age (coord.UploadRetention, 30 h), the room left to
 // any raise of the take's or the keep's budget; a test holds the hold under
@@ -96,12 +98,14 @@ type saveLedger struct {
 }
 
 // savedEntry is one save counted against its seat: its id, minted once per
-// save so an append asked again counts once, the instant its count ends on
-// its writer's clock, and the bytes it was counted at.
+// save so an append asked again counts once, the instant its count ends, and
+// the bytes it was counted at. Until is on the fleet's time ([windowClock]):
+// any node that charges the seat counts the save never short of it, at most
+// 40 s past it (ADR-0203).
 type savedEntry struct {
-	ID    uuid.UUID `json:"id"`
-	Until time.Time `json:"until"`
-	Bytes int64     `json:"bytes"`
+	ID    uuid.UUID          `json:"id"`
+	Until fleettime.Deadline `json:"until"`
+	Bytes int64              `json:"bytes"`
 }
 
 // errNewerLedger is a ledger of a format past [saveLedgerVersion].
@@ -127,11 +131,12 @@ func readSaveLedger(raw []byte) (saveLedger, error) {
 	return ledger, nil
 }
 
-// live is every entry still counted as of now.
-func (l saveLedger) live(now time.Time) []savedEntry {
+// live is every entry still counted on c, each judged on the fleet's time so
+// no node stops counting it early.
+func (l saveLedger) live(c fleettime.Clock) []savedEntry {
 	var live []savedEntry
 	for _, e := range l.Entries {
-		if e.Until.After(now) {
+		if !e.Until.Passed(windowClock(c)) {
 			live = append(live, e)
 		}
 	}
@@ -171,7 +176,7 @@ func (c *Coordinator) seatSaveRoom(ctx context.Context, seat string, budget int6
 	if err != nil {
 		return 0, err
 	}
-	return budget - ledgerHeld(ledger.live(c.now())), nil
+	return budget - ledgerHeld(ledger.live(c.fleet())), nil
 }
 
 // chargeSave appends entry to seat's ledger before the save's stamp, the
@@ -185,7 +190,7 @@ func (c *Coordinator) chargeSave(ctx context.Context, seat string, entry savedEn
 	budget int64) (saveClass, string) {
 
 	return c.swapLedger(ctx, seat, func(raw []byte) ([]byte, saveClass, string) {
-		return chargedLedger(raw, entry, budget, c.now())
+		return chargedLedger(raw, entry, budget, c.fleet().Pinned())
 	})
 }
 
@@ -242,12 +247,12 @@ func (c *Coordinator) chargeOnce(ctx context.Context, seat string,
 	return "", "", nil
 }
 
-// chargedLedger is the decision of a charge of entry to the ledger raw as of
-// now: the ledger to write with entry counted, or nil with what the charge
+// chargedLedger is the decision of a charge of entry to the ledger raw on c:
+// the ledger to write with entry counted, or nil with what the charge
 // comes to without a write: "" where entry is counted already, [savePaced]
 // where the seat's room or the cap refuses it, and [saveNotYet] where raw is
 // unreadable or a newer build's.
-func chargedLedger(raw []byte, entry savedEntry, budget int64, now time.Time) ([]byte, saveClass, string) {
+func chargedLedger(raw []byte, entry savedEntry, budget int64, c fleettime.Clock) ([]byte, saveClass, string) {
 	ledger, err := readSaveLedger(raw)
 	if err != nil {
 		return nil, saveNotYet, err.Error()
@@ -255,7 +260,7 @@ func chargedLedger(raw []byte, entry savedEntry, budget int64, now time.Time) ([
 	if ledger.counts(entry.ID) {
 		return nil, "", ""
 	}
-	live := ledger.live(now)
+	live := ledger.live(c)
 	switch {
 	case len(live) >= saveLedgerCap:
 		return nil, savePaced, fmt.Sprintf("the seat's save ledger counts %d saves, its cap", len(live))
@@ -292,7 +297,7 @@ func (c *Coordinator) amendSave(ctx context.Context, spooled *spooledCapture) st
 	amended := charge.entry
 	amended.Bytes = spooled.uploads()
 	class, why := c.swapLedger(ctx, charge.seat, func(raw []byte) ([]byte, saveClass, string) {
-		return amendedLedger(raw, charge.entry.Bytes, amended, charge.budget, c.now())
+		return amendedLedger(raw, charge.entry.Bytes, amended, charge.budget, c.fleet().Pinned())
 	})
 	switch {
 	case class == "":
@@ -306,22 +311,22 @@ func (c *Coordinator) amendSave(ctx context.Context, spooled *spooledCapture) st
 	return fmt.Sprintf("the save's charge could not be raised to the %d bytes it uploads: %s", amended.Bytes, why)
 }
 
-// amendedLedger is the decision of moving entry's charge on the ledger raw as
-// of now, from was to entry's: the ledger to write, or nil with what it comes
+// amendedLedger is the decision of moving entry's charge on the ledger raw on
+// c, from was to entry's: the ledger to write, or nil with what it comes
 // to without a write, as [chargedLedger] answers. A raise is held to budget;
 // an entry the ledger no longer counts is charged again.
-func amendedLedger(raw []byte, was int64, entry savedEntry, budget int64, now time.Time) ([]byte, saveClass,
+func amendedLedger(raw []byte, was int64, entry savedEntry, budget int64, c fleettime.Clock) ([]byte, saveClass,
 	string) {
 
 	ledger, err := readSaveLedger(raw)
 	if err != nil {
 		return nil, saveNotYet, err.Error()
 	}
-	live := ledger.live(now)
+	live := ledger.live(c)
 	at := slices.IndexFunc(live, func(e savedEntry) bool { return e.ID == entry.ID })
 	switch {
 	case at < 0:
-		return chargedLedger(raw, entry, budget, now)
+		return chargedLedger(raw, entry, budget, c)
 	case live[at].Bytes == entry.Bytes:
 		return nil, "", ""
 	}

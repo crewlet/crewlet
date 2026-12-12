@@ -161,17 +161,45 @@ func (a *attachment) setBack(ctx context.Context, items []delivery, reason strin
 		}
 		fetched = append(fetched, d)
 	}
-	if len(readmitted) > 0 {
-		a.asideMu.Lock()
-		a.readmitted = bySeq(a.readmitted, readmitted)
-		a.asideMu.Unlock()
-	}
+	a.keepForNextDrain(readmitted)
 	if len(fetched) > 0 {
 		a.handBackUndispatched(ctx, fetched, reason)
 	}
 }
 
-// handBackAside hands back everything a holds aside or readmitted once its
+// keepForNextDrain readmits items: the next drain takes them after the lane
+// and before the topic, their deliveries unspent, kept in progress meanwhile
+// ([attachment.keepHeld]).
+func (a *attachment) keepForNextDrain(items []delivery) {
+	if len(items) == 0 {
+		return
+	}
+	a.asideMu.Lock()
+	defer a.asideMu.Unlock()
+	a.readmitted = bySeq(a.readmitted, items)
+}
+
+// keepPastFailedRead is what a drain a read the broker did not answer ended does
+// with what it held: renewed at once, having waited out that read
+// ([Queue.unansweredRead]), and kept for the next drain. Never a Nak, which
+// spends a delivery of each, so a slow stretch would dead-letter healthy mail.
+func (a *attachment) keepPastFailedRead(items []delivery) {
+	failed := 0
+	var last error
+	for _, d := range items {
+		if err := d.msg.InProgress(); err != nil {
+			failed, last = failed+1, err
+		}
+	}
+	if failed > 0 {
+		a.log.Warn("aside_progress_failed", "deliveries", failed, "error", last.Error(),
+			"detail", "a held delivery whose ack window lapses is redelivered, at one delivery")
+	}
+	a.keepForNextDrain(items)
+}
+
+// handBackAside hands back everything a holds aside, readmitted or behind a
+// deferral (behind.go) once its
 // consume loop has ended, a release or a stop: at one delivery each, as
 // fetched-and-undispatched mail is, so the successor has it now rather than
 // after the ack window.
@@ -181,22 +209,26 @@ func (a *attachment) handBackAside(ctx context.Context) {
 	for _, d := range a.aside {
 		held = append(held, d.delivery)
 	}
-	a.aside, a.readmitted, a.readmits = nil, nil, nil
+	held = append(held, a.behind...)
+	a.aside, a.readmitted, a.readmits, a.behind, a.heads = nil, nil, nil, nil, nil
 	a.asideMu.Unlock()
 	if len(held) > 0 {
 		a.handBackUndispatched(ctx, held, a.blockedBy())
 	}
 }
 
-// heldMsgs is every message a holds aside or readmitted, or that a late answer
-// left in its mailboxes for the next cycle.
+// heldMsgs is every message a holds aside, readmitted or behind a deferral,
+// or that a late answer left in its mailboxes for the next cycle.
 func (a *attachment) heldMsgs() []mail {
 	a.asideMu.Lock()
-	out := make([]mail, 0, len(a.aside)+len(a.readmitted))
+	out := make([]mail, 0, len(a.aside)+len(a.readmitted)+len(a.behind))
 	for _, d := range a.aside {
 		out = append(out, d.msg)
 	}
 	for _, d := range a.readmitted {
+		out = append(out, d.msg)
+	}
+	for _, d := range a.behind {
 		out = append(out, d.msg)
 	}
 	a.asideMu.Unlock()
@@ -210,9 +242,9 @@ func (a *attachment) heldMsgs() []mail {
 // read ([Queue.Backlog]): the ids, which the read never returns, and per
 // mailbox how many of the consumer's unacknowledged messages they are, -1 when
 // the client holds others in hand (a drain collecting, a handler running, a
-// readmitted delivery or a late answer waiting for one), which a read from
-// the floor still returns: a reader settling on an empty mailbox waits for
-// those.
+// readmitted delivery, one held behind a deferral or a late answer waiting for
+// one), which a read from the floor still returns: a reader settling on an
+// empty mailbox waits for those.
 type asideHeld struct {
 	ids              map[uuid.UUID]struct{}
 	lane, background int
@@ -224,7 +256,7 @@ func (q *Queue) heldOf(key attachKey) asideHeld {
 	for _, a := range q.lookup(key.topic, key.group) {
 		var lane, background int
 		a.asideMu.Lock()
-		if a.windowed.Load() > 0 || len(a.readmitted) > 0 || a.running.priority.Load() > 0 ||
+		if a.windowed.Load() > 0 || len(a.readmitted) > 0 || len(a.behind) > 0 || a.running.priority.Load() > 0 ||
 			a.running.background.Load() > 0 || a.holdsLate() {
 			held.lane, held.background = -1, -1
 		}

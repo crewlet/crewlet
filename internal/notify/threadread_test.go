@@ -45,11 +45,11 @@ func chatThread(over map[string]string) map[string]string {
 // that one.
 //
 // A caller holding a single reader would read the wrong backend's thread or,
-// far more likely, none at all — so a company running both chat surfaces
-// would hand one workspace's conversation to the other workspace's seat.
+// far more likely, none at all — so a turn would be handed another backend's
+// conversation.
 func TestTheThreadIsReadFromTheBackendThatWokeTheTurn(t *testing.T) {
 	t.Parallel()
-	self := &reader{backend: "mattermost"}
+	self := &reader{backend: "chat"}
 	hosted := &reader{backend: "slack", answer: []notify.Message{{Text: "hello"}}}
 	set := notify.NewThreadReaders(self, hosted)
 
@@ -62,7 +62,7 @@ func TestTheThreadIsReadFromTheBackendThatWokeTheTurn(t *testing.T) {
 		t.Fatalf("ReadThread = %v, %v", got, ok)
 	}
 	if len(self.asked) != 0 {
-		t.Errorf("a Slack trigger read the Mattermost thread: %v", self.asked)
+		t.Errorf("a Slack trigger read the Chatlet thread: %v", self.asked)
 	}
 	if len(hosted.asked) != 1 || hosted.asked[0].Root != "1700000001.000100" {
 		t.Errorf("the Slack reader was asked %v", hosted.asked)
@@ -81,9 +81,9 @@ func TestAThreadWithNoReaderIsReportedUnreadable(t *testing.T) {
 	set := notify.NewThreadReaders(only)
 
 	if _, ok := set.ReadThread(context.Background(), "swe", notify.Thread{
-		Backend: "mattermost", Channel: "C1", Root: "root-1",
+		Backend: "chat", Channel: "C1", Root: "root-1",
 	}); ok {
-		t.Fatal("a Mattermost thread was read by the Slack reader")
+		t.Fatal("a Chatlet thread was read by the Slack reader")
 	}
 	if len(only.asked) != 0 {
 		t.Errorf("the Slack reader was asked for another backend's thread: %v", only.asked)

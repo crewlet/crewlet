@@ -342,7 +342,7 @@ func claimPersonsPushAndFetchAcrossTheFleet(t *testing.T, c *cluster) {
 		// stale admission answered before it — so the push is refused
 		// before git sends a byte, and git prints the refusal as the
 		// remote's error.
-		refused := dev.Push(t.Context(), work, gitURL(n, fleetRepo), "main")
+		refused := dev.PushOnce(t.Context(), work, gitURL(n, fleetRepo), "main")
 		if refused.Err == nil || !strings.Contains(refused.Stderr, gitlet.ArchivedDetail(fleetRepo, gitlet.ManagedConfig)) {
 			t.Errorf("a push to the archived repository through %s was not refused in the "+
 				"domain's words (%q): %s", n.id, gitlet.ArchivedDetail(fleetRepo, gitlet.ManagedConfig), refused)
@@ -359,7 +359,7 @@ func claimPersonsPushAndFetchAcrossTheFleet(t *testing.T, c *cluster) {
 	// member, so every member has received one.
 	c.awaitEpoch(t, putCompany(t, member, fleetCompanyDoc(member.model), "unarchive fleet-web"))
 	awaitRepo(t, fleetRepo, gitlet.RepoStatusActive, c.nodes...)
-	pushed = dev.Push(t.Context(), work, gitURL(c.nodes[2], fleetRepo), "main")
+	pushed = dev.PushOnce(t.Context(), work, gitURL(c.nodes[2], fleetRepo), "main")
 	if pushed.Err != nil || !pushed.OK("refs/heads/main") {
 		t.Fatalf("a push through %s after the repository was unarchived: %s", c.nodes[2].id, pushed)
 	}

@@ -103,8 +103,8 @@ const (
 	// use still carries whole.
 	MaxEvidenceRef = 2048
 
-	// MaxInformChannel is Slack's own channel-name ceiling, the longest of
-	// the three chat surfaces' (Mattermost's and Chatlet's are both 64).
+	// MaxInformChannel is Slack's own channel-name ceiling, the longer of the
+	// two chat surfaces' (Chatlet's is 64).
 	MaxInformChannel = 80
 )
 
@@ -230,8 +230,6 @@ type Inform struct {
 type InformSurface string
 
 const (
-	// InformMattermost is Mattermost.
-	InformMattermost InformSurface = "mattermost"
 	// InformSlack is Slack.
 	InformSlack InformSurface = "slack"
 	// InformChat is the engine's own chat (`chat.backend: chatlet`).
@@ -249,7 +247,7 @@ const (
 // InformSurfaces is every chat surface this build knows, in the order a
 // refusal lists them.
 func InformSurfaces() []InformSurface {
-	return []InformSurface{InformMattermost, InformSlack, InformChat}
+	return []InformSurface{InformSlack, InformChat}
 }
 
 // Valid reports whether s is a chat surface this build knows.

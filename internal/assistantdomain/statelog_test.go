@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
@@ -154,7 +155,7 @@ func suitePayload(kind assistantdomain.ObjectKind, id string) (
 				V: 1, Turn: derived("turn"), Owner: suiteOwner, Tool: "create_task",
 				Scope: wire.ScopeServer, Method: "POST", Path: "/operator/act/create_task",
 				RequestDigest: hex64("a"), Digest: "sha256:" + hex64("d"),
-				OpKey: "suite-key", CardSealed: "sealed-card", ExpiresAt: suiteStamped,
+				OpKey: "suite-key", CardSealed: "sealed-card", ExpiresAt: fleettime.StoredLapse(suiteStamped),
 			}
 	case assistantdomain.KindOwner:
 		return assistantdomain.Subject{Kind: kind, ID: id}, assistantdomain.OpOwnerErased,
@@ -250,7 +251,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 				Turn: "turn", Owner: "suite", Tool: "browser_read", Scope: wire.ScopeBrowser,
 				Method: "BROWSER", Path: "/browser-actions/browser.read", RequestDigest: hex64("a"),
 				Digest: "sha256:" + hex64("d"), OpKey: "suite-key", CardSealed: "sealed-card",
-				SourceRevision: "scope-1", ExpiresAt: suiteStamped,
+				SourceRevision: "scope-1", ExpiresAt: fleettime.StoredLapse(suiteStamped),
 			})
 	case "TurnOpened.Browser":
 		return rawRecordAt(0, assistantdomain.KindConversation, "carrying", "suite", "carrying",
@@ -269,6 +270,16 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			assistantdomain.OpTurnOpened, assistantdomain.TurnOpened{
 				Turn: "turn", Owner: "suite", Seq: 1,
 				Asked: &wire.TurnAsked{PlanID: uuid.New(), Step: "invite", Act: wire.PlanActMissing},
+			})
+	case "TurnOpened.Incarnation":
+		return rawRecordAt(0, assistantdomain.KindConversation, "carrying", "suite", "carrying",
+			assistantdomain.OpTurnOpened, assistantdomain.TurnOpened{
+				Turn: "turn", Owner: "suite", Seq: 1, Node: "node-a", Incarnation: "node-a:boot-1",
+			})
+	case "TurnResumed.Incarnation":
+		return rawRecordAt(0, assistantdomain.KindTurn, "carrying", "suite", "carrying",
+			assistantdomain.OpTurnResumed, assistantdomain.TurnResumed{
+				Node: "node-a", Incarnation: "node-a:boot-1",
 			})
 	}
 	return nil, fmt.Errorf("no suite record carries %s: add one here with its row", field.Name)

@@ -751,12 +751,9 @@ func TestWhatTheEngineAnsweredAColleagueIsWhatItsReplyDid(t *testing.T) {
 	}
 	open := func() *sandbox.ColleagueAsk {
 		t.Helper()
-		id, err := svc.Open(t.Context(), a2a.Ask{
+		id := openChannel(t, svc, a2a.Ask{
 			Requester: "ceo", Target: "cto", Brief: "What broke last night?", SenderRole: "CEO",
 		})
-		if err != nil {
-			t.Fatalf("Open: %v", err)
-		}
 		asked := sandbox.ColleagueAsk{ChannelID: id}.WithQuestion("What broke last night?")
 		return &asked
 	}

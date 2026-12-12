@@ -2,9 +2,6 @@ package engine_test
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -58,86 +55,6 @@ func TestThePartyRegistryFollowsTheAppliedCompany(t *testing.T) {
 	}
 }
 
-// A PERSON ON MATTERMOST IS THE SEAT THEIR USERNAME NAMES, from boot and
-// across an apply.
-//
-// The chart names a person by username and a post its author by user id, so
-// the engine hands the transport its people at boot and on every apply, and
-// the transport asks the server what each name holds: a name nobody holds
-// after the apply takes the person's old account back and is reported.
-func TestAMattermostPersonIsTheSeatTheirUsernameNames(t *testing.T) {
-	t.Parallel()
-	chat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/users/me"):
-			w.Write([]byte(`{"id":"bot-ceo","username":"ceo","is_bot":true}`))
-		case strings.HasSuffix(r.URL.Path, "/users/usernames"):
-			var names []string
-			json.NewDecoder(r.Body).Decode(&names)
-			users := []map[string]string{}
-			if slices.Contains(names, "jane") {
-				users = append(users, map[string]string{"id": "u-jane", "username": "jane"})
-			}
-			json.NewEncoder(w).Encode(users)
-		case strings.HasSuffix(r.URL.Path, "/config/client"):
-			w.Write([]byte(`{}`))
-		default:
-			// The websocket too: the seat's reconnects are not under test.
-			w.WriteHeader(http.StatusNotFound)
-			w.Write([]byte(`{"message":"not here"}`))
-		}
-	}))
-	t.Cleanup(chat.Close)
-	withFounder := func(username string) string {
-		return strings.Replace(strings.Replace(companyDoc, `  - name: CEO
-    handle: ceo
-    llm: zulu`, `  - name: CEO
-    handle: ceo
-    llm: zulu
-    integrations:
-      mattermost:
-        enabled: false
-        bot_token: ${MM_CEO_TOKEN}`, 1), `      slack_user_id: U0FOUNDER`, `      slack_user_id: U0FOUNDER
-      mattermost_user_id: `+username, 1) + `
-integrations:
-  mattermost:
-    enabled: true
-    url: ${TEST_MM_URL}
-    team: eng
-`
-	}
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, withFounder("Jane")),
-		Environment: config.MapSource{"MM_CEO_TOKEN": "tok-ceo", "TEST_MM_URL": chat.URL}})
-
-	if p, ok := e.Registry().ByExternalID("mattermost", "u-jane"); !ok || p.Handle != "founder" || !p.Human {
-		t.Fatalf("a post by the founder's account names %+v, want the founder", p)
-	}
-	if got := e.Mattermost().PeopleFindings(); len(got) != 0 {
-		t.Fatalf("a person the server holds was reported: %+v", got)
-	}
-
-	// THE APPLY names the founder by an account nobody holds. It changes
-	// nothing a socket is built from, so the transport is not rebuilt: it
-	// is handed the new people and asks again.
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, withFounder("jane.doe")), time.Now()); err != nil {
-		t.Fatalf("Apply: %v", err)
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for len(e.Mattermost().PeopleFindings()) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("a name nobody holds was never reported")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := e.Mattermost().PeopleFindings(); got[0].Subject != "founder" {
-		t.Fatalf("the finding is about %q", got[0].Subject)
-	}
-	if p, ok := e.Registry().ByExternalID("mattermost", "u-jane"); ok {
-		t.Fatalf("the founder's old account still names %+v", p)
-	}
-}
-
 // A node with no company (`crewlet validate`, or one that has applied no
 // revision) answers "nobody matches" rather than panicking.
 func TestARegistryIsNeverNil(t *testing.T) {
@@ -157,7 +74,7 @@ func TestARegistryIsNeverNil(t *testing.T) {
 	}
 	session := driver.Begin(
 		context.Background(), "ceo", "turn-1", "plan", map[string]string{
-			"transport": "mattermost", "channel": "C1", "ts": "p1",
+			"transport": "slack", "channel": "C1", "ts": "p1",
 		})
 	if session != nil {
 		t.Fatal("a company with no chat backend raised an indicator")
@@ -165,43 +82,6 @@ func TestARegistryIsNeverNil(t *testing.T) {
 	// And every method on that nil session is a no-op.
 	session.Phase("execute")
 	session.End(context.Background(), false)
-}
-
-// A chat instance unreachable at boot is an ordinary state (a restart, a
-// move, a lapsed certificate); refusing to start over it would take down
-// every seat's scheduled and tracker work too.
-func TestAnUnreachableChatBackendDoesNotStopTheCompany(t *testing.T) {
-	t.Parallel()
-	// A real bot token, so Start tries the instance at all. UNREACHABLE
-	// rather than refusing: that is the start that blocks, each call
-	// spending the client's retry budget, and the company must still come up.
-	doc := strings.Replace(companyDoc, `  - name: CEO
-    handle: ceo
-    llm: zulu`, `  - name: CEO
-    handle: ceo
-    llm: zulu
-    integrations:
-      mattermost:
-        enabled: false
-        bot_token: ${MM_CEO_TOKEN}`, 1) + `
-integrations:
-  mattermost:
-    enabled: true
-    url: http://127.0.0.1:1
-    team: eng
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc),
-		Environment: config.MapSource{"MM_CEO_TOKEN": "tok-ceo"}})
-	if e.Company() == nil {
-		t.Fatal("the company did not start")
-	}
-	// Every other surface is live: the seats exist and are addressable.
-	if got := len(e.Company().Seats()); got != 2 {
-		t.Fatalf("seats = %d", got)
-	}
-	if _, ok := e.Registry().ByHandle("ceo"); !ok {
-		t.Fatal("parties were not indexed")
-	}
 }
 
 // The valve is FLEET-WIDE or it is nothing: the loop it exists to catch
@@ -231,38 +111,18 @@ func TestTheValveIsOffWithoutAStore(t *testing.T) {
 //
 // A ${VAR} stays verbatim in the stored config, so re-activating an unchanged
 // revision picks up a rotated value, and every wiring resolves it at
-// construction. A wiring that forgets fails silently, so this checks all three.
+// construction. A wiring that forgets fails silently, so this checks both.
+// Each address is unreachable, which is an ordinary state: the company runs
+// without that surface rather than not at all.
 func TestEveryIntegrationResolvesItsAddress(t *testing.T) {
 	t.Parallel()
-	// A CHAT SERVER THAT REFUSES THE BOT, so the transport's start fails at
-	// once: an unreachable one costs a retry budget per call and tests
-	// nothing more (TestAnUnreachableChatBackendDoesNotStopTheCompany).
-	chat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte(`{"message":"Invalid or expired session"}`))
-	}))
-	t.Cleanup(chat.Close)
 	env := config.MapSource{
-		"TEST_MM_URL":  chat.URL,
-		"TEST_GL_URL":  "http://127.0.0.1:2",
-		"TEST_CF_URL":  "http://127.0.0.1:3",
-		"MM_CEO_TOKEN": "tok-ceo",
+		"TEST_GL_URL": "http://127.0.0.1:2",
+		"TEST_CF_URL": "http://127.0.0.1:3",
 	}
 
-	doc := strings.Replace(companyDoc, `  - name: CEO
-    handle: ceo
-    llm: zulu`, `  - name: CEO
-    handle: ceo
-    llm: zulu
-    integrations:
-      mattermost:
-        enabled: false
-        bot_token: ${MM_CEO_TOKEN}`, 1) + `
+	doc := companyDoc + `
 integrations:
-  mattermost:
-    enabled: true
-    url: ${TEST_MM_URL}
-    team: eng
   gitlab:
     enabled: true
     url: ${TEST_GL_URL}
@@ -273,54 +133,13 @@ integrations:
     webhook_secret: cf-secret
 `
 	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc), Environment: env})
+	// Both refuse an unresolved url outright, taking the surface down, so a
+	// live company with every seat addressable is their assertion.
 	if e.Company() == nil {
-		t.Fatal("the company did not start")
+		t.Fatal("the company stopped, which is what an unresolved address does")
 	}
-
-	// Under test is the address each wiring BUILT, not whether it answers.
-	mm := e.Mattermost()
-	if mm == nil {
-		t.Fatal("no chat transport was built")
-	}
-	if got := mm.URL(); got != chat.URL {
-		t.Errorf("mattermost url = %q, want the resolved address", got)
-	}
-	// The other two refuse an unresolved url outright, taking the surface
-	// down, so a live company is their assertion.
-	if e.Company() == nil {
-		t.Error("the company stopped, which is what an unresolved address does")
-	}
-}
-
-// AN ADDRESS THAT RESOLVED TO NOTHING IS REFUSED, and the refusal names the
-// reference.
-//
-// The validator refuses an enabled Mattermost with no url, so an empty one
-// here is a ${VAR} that answered nothing; started anyway, every call fails
-// with a message naming neither.
-func TestAnUnresolvedChatAddressIsRefusedByName(t *testing.T) {
-	t.Parallel()
-	doc := strings.Replace(companyDoc, `  - name: CEO
-    handle: ceo
-    llm: zulu`, `  - name: CEO
-    handle: ceo
-    llm: zulu
-    integrations:
-      mattermost:
-        enabled: false
-        bot_token: ${MM_CEO_TOKEN}`, 1) + `
-integrations:
-  mattermost:
-    enabled: true
-    url: ${TEST_MM_URL_THAT_IS_NEVER_SET}
-    team: eng
-`
-	// AN ENVIRONMENT THAT CANNOT HOLD the address, whatever the runner exports.
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc),
-		Environment: config.MapSource{"MM_CEO_TOKEN": "tok-ceo"}})
-	if mm := e.Mattermost(); mm != nil {
-		t.Errorf("a chat transport was built for an address that resolved to "+
-			"nothing: %q", mm.URL())
+	if _, ok := e.Registry().ByHandle("ceo"); !ok {
+		t.Fatal("parties were not indexed")
 	}
 }
 

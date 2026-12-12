@@ -27,7 +27,39 @@ import (
 // is told the right sentence without a change of its own. A function that
 // answers "" leaves the code's own sentence in place.
 var situated = map[Code]func(Detail) string{
-	CodeUnauthorized: unauthorizedMessage,
+	CodeUnauthorized:       unauthorizedMessage,
+	CodeUploadConsumed:     uploadConsumedMessage,
+	CodeFeatureWithheld:    featureWithheldMessage,
+	CodeBrowserHeld:        browserHeldMessage,
+	CodeControlUnavailable: controlUnavailableMessage,
+}
+
+// KeyPlanPage is the detail key a `feature_withheld` refusal carries the plan
+// page in, `want` set to the feature asked for.
+const KeyPlanPage = "plan_page"
+
+// featureWithheldMessage sends the person to the plan page where one is set.
+func featureWithheldMessage(detail Detail) string {
+	if page, _ := detail[KeyPlanPage].(string); page != "" {
+		return "This feature is not part of this company's plan, so nothing was done. " +
+			"Its plan page says how to add it."
+	}
+	return ""
+}
+
+// ReasonKeyReused is the [KeyReason] of an `upload_consumed` whose upload
+// another publish under the same Idempotency-Key used: an intent under the key
+// over the same files names that upload again, so a new upload needs a new key.
+const ReasonKeyReused = "key_reused"
+
+// uploadConsumedMessage names the step a reason calls for: a new key where the
+// key named the upload.
+func uploadConsumedMessage(detail Detail) string {
+	if reason, _ := detail[KeyReason].(string); reason == ReasonKeyReused {
+		return "Another publish under this Idempotency-Key already used that upload. A " +
+			"key names one publish: send this one under a new Idempotency-Key."
+	}
+	return ""
 }
 
 // messageFor is the sentence a refusal under code is shown, given its detail:

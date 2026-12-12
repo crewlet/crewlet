@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
 
@@ -29,7 +30,7 @@ import (
 func TestATokensAnswerIsLabelledOnTheClockItsWindowWasAgedOn(t *testing.T) {
 	t.Parallel()
 	aged := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
-	r := registryOver(t, queries.Sources{
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		State: livestate.New(livestate.WithClock(func() time.Time { return aged })),
 		// A DIFFERENT instant, so an answer labelled on this one fails.
 		Now: func() time.Time { return aged.Add(time.Hour) },

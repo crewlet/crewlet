@@ -80,19 +80,24 @@ func validHex(s string, n int) bool {
 	return nonZero
 }
 
-// attrsFor returns the record attributes for ctx, or nil when nothing is
-// bound. Nil is the common case and costs one type assertion.
+// attrsFor returns the record attributes for ctx: its trace and its request
+// id ([WithRequestID]), or nil when nothing is bound. Nil is the common case
+// and costs two type assertions.
 func attrsFor(ctx context.Context) []slog.Attr {
-	tf, ok := ctx.Value(traceKey{}).(traceFields)
-	if !ok {
+	tf, traced := ctx.Value(traceKey{}).(traceFields)
+	request := RequestIDFrom(ctx)
+	if !traced && request == "" {
 		return nil
 	}
-	attrs := make([]slog.Attr, 0, 2)
+	attrs := make([]slog.Attr, 0, 3)
 	if tf.traceID != "" {
 		attrs = append(attrs, slog.String("trace_id", tf.traceID))
 	}
 	if tf.spanID != "" {
 		attrs = append(attrs, slog.String("span_id", tf.spanID))
+	}
+	if request != "" {
+		attrs = append(attrs, slog.String(RequestIDKey, request))
 	}
 	return attrs
 }

@@ -44,7 +44,8 @@ func (f *fleetAlarms) read(context.Context) (Fleet, error) {
 // returns.
 func newShadowRig(t *testing.T, alarms *fleetAlarms) *rig {
 	t.Helper()
-	r := newRigOn(t, memory.NewFleet(), newFakeRelay(t), newClock(),
+	now := newClock()
+	r := newRigOn(t, newFleet(now), newFakeRelay(t), now,
 		func(c *Config) { c.Fleet = alarms.read })
 	r.report.readFleet(context.Background())
 	return r

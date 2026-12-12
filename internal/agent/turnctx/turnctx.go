@@ -64,6 +64,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -216,12 +217,11 @@ type Turn struct {
 	// never read, and matched on it the person's answer reached nobody.
 	PartitionKey string
 
-	// Transport is the chat backend the trigger arrived on (`slack`,
-	// `mattermost`) — the [notify.TransportField] stamp — and empty for a
-	// turn no chat message woke. It travels beside the conversation so a
-	// task this turn files can say which surface it came from: the
-	// conversation identity names a thread, and only this names the
-	// product a person would recognise it by.
+	// Transport is the chat backend the trigger arrived on (`slack`) — the
+	// [notify.TransportField] stamp — and empty for a turn no chat message
+	// woke. It travels beside the conversation so a task this turn files can
+	// say which surface it came from: the conversation identity names a
+	// thread, and only this names the product a person would recognise it by.
 	Transport string
 
 	// Task is the ask this turn is working on, as its executor is briefed
@@ -311,7 +311,7 @@ type Turn struct {
 	// (execstate.State.Deadline), so each segment, and each run the turn
 	// launches, is held to the same instant: a launch stamps it on the run's
 	// row, and the poll ends a run that passes it (turn.Settings.Deadline).
-	Deadline time.Time
+	Deadline fleettime.Deadline
 
 	// Calls is what this run has called so far, which a derived operation
 	// id reads its repeat count from — see [CallLog].

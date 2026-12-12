@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -100,9 +101,13 @@ func reclaimPresence(t *testing.T, backend coord.Backend, id string) {
 // it claimed in that table, as a fleet's two stores are.
 var recordsBeside sync.Map
 
-// recordsOf is the status record store beside backend, made on first use.
+// recordsOf is the status record store beside backend, made on first use, its
+// clock the suite's pinned instant, as the readers' is ([answer]): a row read
+// back is as old on the bucket's clock as a case states, which is none.
 func recordsOf(backend coord.Backend) *coordmemory.Fleet {
-	records, _ := recordsBeside.LoadOrStore(backend, coordmemory.NewFleet())
+	fresh := coordmemory.NewFleet()
+	fresh.Clock = func() time.Time { return pinned }
+	records, _ := recordsBeside.LoadOrStore(backend, fresh)
 	return records.(*coordmemory.Fleet)
 }
 
@@ -112,7 +117,7 @@ func mcpSources(t *testing.T, backend coord.Backend) queries.Sources {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return queries.Sources{
+	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Builtins: catalogueOffer,
 	}
@@ -521,7 +526,7 @@ mcp_servers:
 			{Server: "search", Shared: true, Started: 1, Tools: 2},
 		},
 	})
-	got := askMCPStatus(t, queries.Sources{Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg)})
+	got := askMCPStatus(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg)})
 
 	docs := serverRow(t, got, "docs")
 	if docs.State != queries.MCPDisabled || docs.Enabled {
@@ -539,7 +544,7 @@ mcp_servers:
 
 	// ON A FLEET THAT HAS NOT SAID, the configuration still has: a server
 	// turned off is disabled rather than unreported.
-	silent := askMCPStatus(t, queries.Sources{Coord: coordmemory.New(), NodeStatuses: coordmemory.NewFleet(), Company: companySource(t, cfg)})
+	silent := askMCPStatus(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: coordmemory.New(), NodeStatuses: coordmemory.NewFleet(), Company: companySource(t, cfg)})
 	if docs := serverRow(t, silent, "docs"); docs.State != queries.MCPDisabled {
 		t.Errorf("with no node reporting, docs = %s, want disabled", docs.State)
 	}
@@ -592,7 +597,7 @@ func TestTheServerStatusIsEverybodysAndNeverGuesses(t *testing.T) {
 	}
 
 	broken := queries.NewRegistry()
-	queries.Register(broken, queries.Sources{Coord: unreadableLeases{coordmemory.New()},
+	queries.Register(broken, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: unreadableLeases{coordmemory.New()},
 		NodeStatuses: coordmemory.NewFleet()})
 	if _, err := broken.Answer(everyGrant(t), "mcp_servers_status", nil); err == nil {
 		t.Error("an unreadable lease table was answered as a fleet")
@@ -602,7 +607,7 @@ func TestTheServerStatusIsEverybodysAndNeverGuesses(t *testing.T) {
 	unread := queries.NewRegistry()
 	readable := coordmemory.New()
 	presentNode(t, readable, "node-a", nil)
-	queries.Register(unread, queries.Sources{Coord: readable, NodeStatuses: unreadableRecords{}})
+	queries.Register(unread, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: readable, NodeStatuses: unreadableRecords{}})
 	if _, err := unread.Answer(everyGrant(t), "mcp_servers_status", nil); err == nil {
 		t.Error("unreadable status records were answered as a fleet that says nothing")
 	}
@@ -744,13 +749,17 @@ func (unreadableLeases) ListLive(context.Context, coord.Class) ([]coord.Lease, e
 	return nil, errors.New("the coordination store did not answer")
 }
 
-// unreadableRecords is a status record store whose listing fails, as a store
-// blip makes it.
+// unreadableRecords is a status record store whose listing and clock fail, as
+// a store blip makes them.
 type unreadableRecords struct{}
 
 func (unreadableRecords) NodeStatusRecords(context.Context, coord.NodeStatusRead) ([]coord.NodeStatusRecord,
 	error) {
 	return nil, errors.New("the coordination store did not answer")
+}
+
+func (unreadableRecords) StoreClock(context.Context, coord.BucketClock) (time.Time, error) {
+	return time.Time{}, errors.New("the coordination store did not answer")
 }
 
 func mustJSON(t *testing.T, v any) []byte {
@@ -785,7 +794,7 @@ mcp_servers:
 	}
 	backend := coordmemory.New()
 	presentNode(t, backend, "node-a", nil)
-	answer := askMCPStatus(t, queries.Sources{Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg)})
+	answer := askMCPStatus(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg)})
 	for _, want := range []queries.MCPServerRow{
 		{Name: "code", Title: "GitHub", Catalogue: "github", Vendor: "github"},
 		{Name: "db", Title: "PostgreSQL", Catalogue: "postgres", Vendor: "postgresql"},

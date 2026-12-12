@@ -54,7 +54,7 @@ const testLapse = 400 * time.Millisecond
 // [Channel], over ring, with [FrameClockAllowance].
 func wireFor(t *testing.T, ring recordseal.Keyring) *Wire {
 	t.Helper()
-	w, err := signedask.NewOneWay[Frame](Channel, ring, signedask.ClockAllowance(FrameClockAllowance))
+	w, err := signedask.NewOneWay[Frame](Channel, ring, FrameClockAllowance)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -178,9 +178,14 @@ type verdict struct {
 // member's client listener is logged every time.
 func (a *brokerAuth) Check(c server.ClientAuthentication) bool {
 	v := a.judge(c)
+	// THE PEER'S HOST, as every line names a client (logging.Remote): its
+	// port is the connection's own and names nobody.
 	remote := ""
 	if addr := c.RemoteAddress(); addr != nil {
 		remote = addr.String()
+		if host, _, err := net.SplitHostPort(remote); err == nil {
+			remote = host
+		}
 	}
 	if v.refused != (PeerRefusal{}) {
 		a.refuse(v.refused, v.key, remote)
@@ -195,7 +200,7 @@ func (a *brokerAuth) Check(c server.ClientAuthentication) bool {
 		c.RegisterUser(&server.User{Username: v.user, Account: v.account})
 	}
 	if v.operator != "" {
-		a.log.Info("broker_operator_admitted", "key", v.operator, "remote", remote,
+		a.log.Info("broker_operator_admitted", "key", v.operator, logging.Remote(remote),
 			"detail", "an operator's client connected to this member's loopback client "+
 				"listener with the operator key derived from secrets.keys — the nats "+
 				"tool, on this member's own host")
@@ -390,7 +395,7 @@ func (a *brokerAuth) refuse(r PeerRefusal, key, remote string) {
 		return
 	}
 	a.log.Warn("broker_peer_refused", "listener", string(r.Listener),
-		"presented", string(r.Presented), "key", key, "remote", remote,
+		"presented", string(r.Presented), "key", key, logging.Remote(remote),
 		"refused", refused, "detail", refusalDetail(r.Presented, key))
 }
 

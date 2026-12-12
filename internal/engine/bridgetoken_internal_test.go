@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A LAUNCHED RUN'S BRIDGE TOKEN CARRIES NO EXPIRY, ITS TURN CAPPED OR NOT: a
@@ -21,10 +22,10 @@ func TestALaunchedRunsBridgeTokenCarriesNoExpiryItsTurnCappedOrNot(t *testing.T)
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
-		cap  time.Time
+		cap  fleettime.Deadline
 	}{
 		{name: "a turn with no cap"},
-		{name: "a scheduled turn", cap: time.Now().UTC().Add(3 * time.Hour)},
+		{name: "a scheduled turn", cap: wallDeadline(3 * time.Hour)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

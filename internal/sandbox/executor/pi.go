@@ -87,13 +87,13 @@ func (Pi) NoteInstruction() string { return PiSteerInstruction }
 // and loads it, measured on 1.6.0), whose loads the extension reports.
 func (Pi) HandsSkills() bool { return true }
 
-// piSupported is the one Pi release this build drives, every behaviour here
-// measured on it (the boundary hooks the notes are handed over at, the
-// extension's MCP registration, the session format): an older release is
-// refused at the run's start, a newer one runs with a new session every time,
-// and a session is continued only between boxes on exactly this release
-// ([Pi.Continues], [piSessionGate]).
-const piSupported = "1.6.0"
+// piSupported is the one Pi release this build drives, its profile's executor
+// floor ([runnerFloor]), every behaviour here measured on it (the boundary
+// hooks the notes are handed over at, the extension's MCP registration, the
+// session format): an older release is refused at the run's start, a newer
+// one runs with a new session every time, and a session is continued only
+// between boxes on exactly this release ([Pi.Continues], [piSessionGate]).
+func piSupported() string { return runnerFloor(PiName) }
 
 // Session is the session a Pi run works in ([Harness.Session]): the one it
 // continues, or a new one under a UUID minted for it (pi takes the id its
@@ -204,6 +204,7 @@ const piReleaseRead = "v=$(pi --version < /dev/null 2> /dev/null)\n"
 // when a script is, never at init.
 func piReleaseParse() string {
 	return bareReleaseShell("n") + `a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r##*.}
+[ ${#a} -le 9 ] && [ ${#b} -le 9 ] && [ ${#c} -le 9 ] || n=
 at() { [ -n "$n" ] && { [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "$2" ] || { [ "$b" -eq "$2" ] && [ "$c" -ge "$3" ]; }; }; }; }; }
 `
 }
@@ -215,7 +216,7 @@ at() { [ -n "$n" ] && { [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt
 func piReleaseRefusal() string {
 	return fmt.Sprintf(`[ -n "$n" ] || { echo "crewlet: this box's pi --version printed '$v', which names no release the pi runner reads (a bare MAJOR.MINOR.PATCH, never a pre-release); it supports Pi %[1]s: install that release in the box image" >&2; exit 1; }
 at %[2]s || { echo "crewlet: this box runs Pi $n, older than %[1]s, the release this build supports: install %[1]s in the box image" >&2; exit 1; }
-`, piSupported, floorArgs(piSupported))
+`, piSupported(), floorArgs(piSupported()))
 }
 
 // piHeader defines the script's `piheader ID`, which prints the header line a
@@ -269,7 +270,7 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 		release()
 		return b.String()
 	}
-	supported := " and a session is continued only between boxes on Pi " + piSupported +
+	supported := " and a session is continued only between boxes on Pi " + piSupported() +
 		", the release this build supports"
 	staged := paths.SessionStaging()
 	carried := q(paths.SessionCarried())
@@ -291,9 +292,9 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 	// EXACTLY THE SUPPORTED RELEASE, the box's and the writer's of the copy
 	// it holds; a carried archive's writer was judged before the launch
 	// ([Pi.Continues]).
-	line(`[ "$n" = %s ] || w="this box runs Pi ${n:-$v},"%s`, piSupported, q(supported))
+	line(`[ "$n" = %s ] || w="this box runs Pi ${n:-$v},"%s`, piSupported(), q(supported))
 	line(`if [ -z "$w" ] && grep -qF %s "$f" 2> /dev/null; then h=1; x=$(cat "$f.release" 2> /dev/null) || x=; [ "$x" = %s ] || h=; fi`,
-		q(piConversation), piSupported)
+		q(piConversation), piSupported())
 	line(`if [ -s %s ]; then d=$(cksum < %s 2> /dev/null) || d=; fi`, carried, carried)
 	if session.Replaces {
 		line(`if [ -n "$h" ] && [ -s %s ]; then h=; fi`, carried)
@@ -371,7 +372,7 @@ func (p Pi) Continues(box, writer string) (bool, string) {
 // only a session [piSupported] wrote; one any other release wrote, or one
 // whose writer named no release this build reads, is refused, saying so.
 func (Pi) ContinuesWriter(writer string) (bool, string) {
-	if writer == piSupported {
+	if writer == piSupported() {
 		return true, ""
 	}
 	wrote := fmt.Sprintf("Pi %.64s", writer)
@@ -379,7 +380,7 @@ func (Pi) ContinuesWriter(writer string) (bool, string) {
 		wrote = "a Pi that named no release this build reads"
 	}
 	return false, fmt.Sprintf("the session was written by %s, and a session is continued only between "+
-		"boxes on Pi %s, the release this build supports", wrote, piSupported)
+		"boxes on Pi %s, the release this build supports", wrote, piSupported())
 }
 
 // continuesInPlace reports whether a box whose Pi is release box continues a
@@ -389,7 +390,7 @@ func (Pi) ContinuesWriter(writer string) (bool, string) {
 // that continues the box's copy. A box release that does not read
 // ([releaseReads]: none, a pre-release, a snapshot) is said to be none.
 func (Pi) continuesInPlace(box string) (bool, string) {
-	if box == piSupported {
+	if box == piSupported() {
 		return true, ""
 	}
 	runs := fmt.Sprintf("this box runs Pi %.64s", box)
@@ -397,7 +398,7 @@ func (Pi) continuesInPlace(box string) (bool, string) {
 		runs = "this box's Pi named no release this build reads"
 	}
 	return false, fmt.Sprintf("%s, and a session is continued only on Pi %s, the release this build supports",
-		runs, piSupported)
+		runs, piSupported())
 }
 
 // meter is the take's meter of a Pi archive ([carrier.meter]): no figure.
@@ -416,7 +417,7 @@ func piCapture(paths Paths) string {
 
 // piPack is ONE PACK, the run's end's, a pack on demand's and a save's, at the
 // bounds a take keeps ([trimAt]): [piPackAt].
-func piPack(paths Paths, at packAt) string { return piPackAt(paths, at, trimAt) }
+func piPack(paths Paths, at packAt) string { return piPackAt(paths, at, trimAt()) }
 
 // piPackAt packs the session s names into at.staged and moves it over at.dest,
 // its digest kept ([packDigest]) and its trim past trim said beside it
@@ -437,8 +438,9 @@ func piPackAt(paths Paths, at packAt, trim trimPoints) string {
 	}
 	tar = trimTar(Pi{}, trim, q(home), `.pi/sessions/"$s".jsonl`, at.staged, tar)
 	line(`    rm -rf %s; if mkdir -p %s && %s && %s && %s && mv -f %s %s; then packed=1; %s; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
-		q(at.staged), q(at.staged), tar, packDigest(paths, "s", at.staged), trimUnmark(at.dest),
-		q(at.staged+"/capture"), q(at.dest), trimMarked(at.dest), q(at.staged+"/error"))
+		q(at.staged), q(at.staged), tar, packDigest(paths, "s", at.staged), packUnmark(at.dest),
+		q(at.staged+"/capture"), q(at.dest), trimMarked(at.dest)+"; "+wholeKept(paths, "s", at.staged, at.dest),
+		q(at.staged+"/error"))
 	line(`    rm -rf %s`, q(at.staged))
 	line(`  else`)
 	line(`    echo 'crewlet: this box has no tar and gzip, so the session was not packed to be continued in another box' >&2`)

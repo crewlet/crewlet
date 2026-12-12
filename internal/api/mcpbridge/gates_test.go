@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/toolsession"
@@ -137,7 +138,7 @@ func newGatedWith(t *testing.T, parks map[string]bool, ready func(*mcpbridge.Ses
 	if ready != nil {
 		ready(f.session)
 	}
-	f.bridge = bridgeFor(t, mcpbridge.Options{
+	f.bridge = bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: f.server.URL,
 	})
 	mux := http.NewServeMux()

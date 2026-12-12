@@ -238,6 +238,16 @@ func (r *Runner) DefersMCPAt() int {
 	return 0
 }
 
+// runnerFloor is the one release the runner of the harness named name drives,
+// its built-in profile's executor floor (harnessprofile.Executor.Floor), which
+// the doctor reads too: every behaviour of the runner, and its declared peak
+// ([Harness.ResidentPeak]), was measured on it. "" for Claude Code, whose
+// runner drives a series (harnessprofile.Executor.Series).
+func runnerFloor(name string) string {
+	runner, _ := harnessprofile.ExecutorOf(name)
+	return runner.Floor
+}
+
 // harnessNamed is the harness named name, nil for one this build does not
 // drive.
 func harnessNamed(name string) Harness {

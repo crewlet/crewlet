@@ -26,6 +26,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/org"
@@ -33,6 +34,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -122,7 +124,7 @@ func newKeptLaunchOn(t *testing.T, c *Company, seat *org.Role, contextTokens int
 		seat.TokenBudget = org.TokenCeilings{period.Day: ceiling}
 	}
 	sessions := &keptLog{rows: map[string]executordomain.Session{}, archives: map[string][]byte{}}
-	e, runners := launchRigRestoring(t, c, bridgeFor(t, mcpbridge.Options{
+	e, runners := launchRigRestoring(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}), sessions)
 	fleet := coordmemory.NewFleet()
@@ -692,7 +694,7 @@ func TestARelaunchIsTargetedAtTheMemberItWouldBeLaunchedOn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
-			e, runners := launchRigRestoring(t, c, bridgeFor(t, mcpbridge.Options{
+			e, runners := launchRigRestoring(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 				Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 			}), &keptLog{rows: map[string]executordomain.Session{}, archives: map[string][]byte{}})
 			e.id = "node-a"
@@ -730,7 +732,7 @@ func TestARelaunchIsTargetedAtTheMemberItWouldBeLaunchedOn(t *testing.T) {
 		})
 	}
 	c, _ := executorCompany(t)
-	e, _ := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, _ := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	if got := e.localRelaunchTarget("nobody", "t1"); got.Restorer != nil || got.Undecided ||
@@ -754,7 +756,7 @@ func TestARelaunchIsTargetedAtTheMemberItWouldBeLaunchedOn(t *testing.T) {
 func TestAResumedTurnsRelaunchIsTargetedFromTheRevisionItRunsOn(t *testing.T) {
 	t.Parallel()
 	pinned, seat := chainCompany(t, chainMember{key: "plan", agent: "claude-code", model: "opus"})
-	e, _ := launchRigRestoring(t, pinned, bridgeFor(t, mcpbridge.Options{
+	e, _ := launchRigRestoring(t, pinned, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}), &keptLog{rows: map[string]executordomain.Session{}, archives: map[string][]byte{}})
 	// THE TURN'S SEGMENT IS RUNNING ON THIS NODE, pinned to the revision it
@@ -821,7 +823,7 @@ func TestARelaunchTargetSaysWhetherTheCompanyKeepsSessions(t *testing.T) {
 			if tc.off {
 				c.Config.TurnEngine.ConversationSession.Enabled = org.Off()
 			}
-			e, _ := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+			e, _ := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 				Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 			}))
 			if tc.objects {
@@ -867,7 +869,7 @@ func TestARelaunchsProbeAsksEveryMemberOfTheChain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
-			_, runners := launchRigRestoring(t, c, bridgeFor(t, mcpbridge.Options{
+			_, runners := launchRigRestoring(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 				Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 			}), &keptLog{rows: map[string]executordomain.Session{}, archives: map[string][]byte{}})
 			for _, r := range runners {
@@ -959,6 +961,7 @@ func TestABoxOnAnotherNodesHostAddsNothingToALaunchsFloor(t *testing.T) {
 	// and the job's direct box is on the host of the node that launched it.
 	rt := k.e.sandbox.Load()
 	moved, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Audience: noAudience{}, Queue: k.e.backends.Queue, Pending: rt.pending,
 		Manager: k.l.company.catalogue, Resume: &resumer{engine: k.e}, Node: "node-b",
 		Pushes: noPushes{},

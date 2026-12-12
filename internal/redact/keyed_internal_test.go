@@ -199,12 +199,12 @@ func BenchmarkSecrets(b *testing.B) {
 // A PASSWORD KEY IS READ BY HAND AS ITS PATTERN READS IT: at every byte of
 // texts built from each spelling of the password's words and every byte the
 // pattern reads after one (the closing quotes, backslashes, whitespace,
-// operators, escaped breaks in either case) and bytes it does not,
-// [passwordKeyEnd] ends where [passwordRule]'s anchored pattern does, or
+// operators, escaped breaks, and escapes in the other case) and bytes it does
+// not, [passwordKeyEnd] ends where [passwordRule]'s anchored pattern does, or
 // answers -1 where it matches none, over a string and over bytes alike.
 //
 // Mutation: take a lone `:` before `:=`, close a key with one quote at most, or
-// read `\N` as no escaped break, and a text here ends elsewhere.
+// read `\N` or a lone `\r` as an escaped break, and a text here ends elsewhere.
 func TestAPasswordKeyIsReadByHandAsItsPatternReadsIt(t *testing.T) {
 	t.Parallel()
 	pieces := []string{

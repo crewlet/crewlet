@@ -26,7 +26,8 @@ import {
   UNKNOWN_ARGUMENTS,
 } from "~/lib/withheld.ts";
 import { EXECUTOR_TAIL_POLL_MS } from "~/contract/executor.ts";
-import { Waterfall, liveState, steerMarks } from "./Waterfall.tsx";
+import { EMPTY_VIEW } from "~/lib/useLiveTail.ts";
+import { Waterfall, holdingLine, liveState, steerMarks } from "./Waterfall.tsx";
 import { withDerived } from "~/test/org.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 
@@ -158,6 +159,7 @@ const RUNNING: ExecutorTailAnswer = {
     cut: false,
     as_of: iso(59_000),
     finished: false,
+    behind: 0,
     reset: true,
     epoch: "transcript@0",
     start: 0,
@@ -356,6 +358,7 @@ describe("an executor's live output from its box", () => {
           cut: false,
           as_of: iso(59_000),
           finished: false,
+          behind: 0,
           reset: n === 1,
           epoch: "transcript@0",
           start,
@@ -439,6 +442,23 @@ describe("an executor's live output from its box", () => {
 //
 // Mutation: join `deliveredRefs` alone, as the span did, and the count is
 // gone.
+describe("what a live view says it holds", () => {
+  // IT SAYS IT IS CATCHING UP, by how much, while the host's reading is
+  // behind, and what it no longer holds once it dropped its front.
+  //
+  // Mutation: leave `behind` out of the line, and a view showing a short text
+  // reads as the whole of what the executor wrote.
+  test("says it is catching up while its reading is behind", () => {
+    expect(holdingLine({ ...EMPTY_VIEW, text: "one\n" })).toBe("");
+    expect(holdingLine({ ...EMPTY_VIEW, text: "one\n", behind: 4096 })).toBe(
+      "catching up, 4.0 KiB not read yet",
+    );
+    expect(holdingLine({ ...EMPTY_VIEW, text: "one\n", behind: 4096, dropped: 2048 })).toBe(
+      "catching up, 4.0 KiB not read yet; the last 4 B held; 2.0 KiB earlier not held here",
+    );
+  });
+});
+
 describe("a collected launch's span", () => {
   test("names the refs its record does not list", async () => {
     const run = phaseRecord({

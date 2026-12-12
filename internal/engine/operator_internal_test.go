@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/search"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -109,11 +110,14 @@ func (w *peerWriter) PurgeTask(_ context.Context, opID, _, _, _ string) (worklet
 	return worklet.WriteResult{Result: statelog.Result{Outcome: statelog.OutcomeApplied, OpID: opID}}, nil
 }
 
-// twoDataNodes names this node and a peer as the data nodes.
+// twoDataNodes names this node and a peer as the data nodes, never restarted.
 type twoDataNodes struct{}
 
-func (twoDataNodes) Holders() ([]string, error) { return []string{"data-peer", "data-self"}, nil }
-func (twoDataNodes) Unanswered(string)          {}
+func (twoDataNodes) Holders() ([]estate.Holder, error) {
+	return []estate.Holder{{Node: "data-peer", Owner: testBoot("data-peer")},
+		{Node: "data-self", Owner: testBoot("data-self")}}, nil
+}
+func (twoDataNodes) Unanswered(string) {}
 
 // THE OPERATOR'S SURFACES ARE ANSWERED THROUGH THE ROUTER, AS THE SEATS' TOOLS
 // ARE: the dashboard's and REST routes' reads, the file routes, the purge, the
@@ -137,7 +141,7 @@ func TestTheOperatorsSurfacesAreAnsweredThroughTheRouter(t *testing.T) {
 	peer := &peerCopy{}
 	envelopes := routerEnvelopes(t)
 	stop, err := estate.Serve(t.Context(), start(), estate.ServerOptions{
-		Self: "data-peer", Local: peer, Envelopes: envelopes,
+		Held: signedasktest.Uncounted, Incarnation: testBoot("data-peer"), Local: peer, Envelopes: envelopes,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -29,9 +29,8 @@ const (
 	// reason about.
 	ChannelNameField = "channel_name"
 
-	// MessageIDField is this message's own id — a Slack timestamp, a
-	// Mattermost post id — which is the reference for acting on the
-	// message rather than replying to it.
+	// MessageIDField is this message's own id — a Slack timestamp — which
+	// is the reference for acting on the message rather than replying to it.
 	MessageIDField = "ts"
 
 	// ThreadField is the thread a message is a reply IN, and EMPTY for a
@@ -76,7 +75,7 @@ const (
 // conversation, who, and why it reached this seat.
 //
 // Shared is the operative word. A backend may carry private keys beside
-// these — Slack's `app_id`, Mattermost's `bot_username` — and they are read
+// these — Slack's `app_id` — and they are read
 // by that backend's own prompt and by nothing else, which is why they are
 // not here. What IS here is read across the tree, so a key in this list that
 // nothing reads is work that looks done, and a spine reader that spells one

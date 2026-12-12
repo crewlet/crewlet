@@ -1,0 +1,2 @@
+{"type": "system", "subtype": "init", "model": "", "session_id": "", "timestamp": 1796763125080}
+{"type": "result", "session_id": "", "exit_code": 1, "text": "", "tokens": {"input": 0, "output": 0, "total": 0, "cache_read": 0, "cache_write": 0}, "duration_ms": 13946, "error": "Gateway disconnected; turn outcome is unknown. Resume the printed session ID to check whether it completed or was interrupted; do not resend the work.", "timestamp": 1796763139026}

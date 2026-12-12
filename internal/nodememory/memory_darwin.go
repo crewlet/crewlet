@@ -14,5 +14,5 @@ func Read() (Memory, error) {
 	if err != nil {
 		return Memory{}, fmt.Errorf("reading sysctl hw.memsize: %w", err)
 	}
-	return Memory{Bytes: int64(min(n, math.MaxInt64)), From: "sysctl hw.memsize"}, nil
+	return Memory{Bytes: int64(min(n, math.MaxInt64)), From: FromHWMemsize}, nil
 }

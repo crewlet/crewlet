@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/modelnote"
@@ -159,7 +160,7 @@ func actSurface(t *testing.T, work *recordingWork) *operator.Server {
 			},
 		}),
 		Org:       company,
-		Authorize: builtin.Decide(leadsNobody{}),
+		Authorize: builtin.Decide(leadsNobody{}, fleettime.New(nil, nil)),
 	})
 }
 

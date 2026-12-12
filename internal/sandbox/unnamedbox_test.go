@@ -66,6 +66,7 @@ func TestABoxTheRowNeverNamedIsReclaimedByItsHost(t *testing.T) {
 
 		successor := Fence{Owner: "node-2", Epoch: 7}
 		c, err := NewCoordinator(CoordinatorOptions{
+			Fleet:   fleetOf(func() time.Time { return rig.now }),
 			Pushes:  &pushSpy{},
 			Answers: rigAnswers(), Leads: rigLeads(),
 			Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,

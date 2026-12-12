@@ -23,8 +23,7 @@
  *   identity a template writes is the one the operator typed for their own
  *   seat, if any; a "Leads are people" lead is created without one. The
  *   engine admits that, and where it costs something — a company talking on
- *   Mattermost or Slack, where nothing addressed to the seat there reaches
- *   anybody — its own check warns at the seat's `contact`, which the review
+ *   Slack, where nothing addressed to the seat there reaches anybody — its own check warns at the seat's `contact`, which the review
  *   lists with every other warning. On the engine's own chat an agent
  *   mentions a person by their seat, and nothing is missing.
  * - NEUTRAL TITLES. Seats are named for the role ("Chief Executive"), never a
@@ -47,7 +46,6 @@ export const CONTACT_IDENTITIES: readonly {
   readonly label: string;
 }[] = [
   { key: "slack_user_id", label: "Slack member ID" },
-  { key: "mattermost_user_id", label: "Mattermost username" },
   { key: "atlassian_account_id", label: "Atlassian account ID" },
   { key: "github_login", label: "GitHub login" },
   { key: "gitlab_username", label: "GitLab username" },

@@ -61,7 +61,6 @@ import {
   gitlabAnswer,
   googleCloudAnswer,
   jiraAnswer,
-  mattermostAnswer,
   neutralAnswer,
   offLane,
   onLane,
@@ -945,13 +944,6 @@ test("an agent that left the company offers to remove its account", () => {
   ).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Remove account" }));
   expect(screen.getByRole("alertdialog", { name: "Remove Ops's Datadog account?" })).toBeTruthy();
-});
-
-test("a Mattermost bot that is on in no channel says it cannot read or post anywhere", () => {
-  draw(mattermostAnswer());
-  expect(
-    screen.getByText("In no channel yet, so it cannot read or post anywhere. Choose its channels."),
-  ).toBeTruthy();
 });
 
 test("a lane managed outside Crewlet keeps its switch and says so in place of a level", () => {

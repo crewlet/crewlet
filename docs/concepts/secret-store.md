@@ -123,6 +123,33 @@ secrets:
 
 A key's `id` is letters, digits, `.`, `_` and `-`, at most 255 of them (a sealed stream names its key in a one-byte length); `crewlet validate` refuses a longer one.
 
+### Keeping the keyring in Vault
+
+`secrets.vault` replaces `secrets.keys` when the keyring should never rest in the clear on the node's host: each entry is stored only as HashiCorp Vault transit ciphertext, wrapped under a Vault transit key, and only the engine's memory holds the keys.
+
+```yaml
+# crewlet.yaml (Tier A): set vault or keys, not both
+secrets:
+  active_key_id: key-1
+  vault:
+    address: https://vault.example.com:8200
+    ca_file: /etc/crewlet/vault/ca.crt        # optional; else the system's roots
+    auth_mount: kubernetes                    # JWT or Kubernetes auth, without auth/
+    role: crewlet-engine
+    token_file: /var/run/secrets/vault/token  # a service account token, audience vault
+    transit_key: crewlet                      # transit_mount defaults to transit
+    wrapped_dir: /etc/crewlet/keyring         # one file per key id: vault:v1:...
+```
+
+- **At start, once.** The engine reads every file in `wrapped_dir` (its name the key id, its content the ciphertext; a mounted Kubernetes Secret has this shape), logs in at `auth/<auth_mount>/login` with `role` and the token in `token_file`, and decrypts each entry at `<transit_mount>/decrypt/<transit_key>`. It keeps the keyring in memory, drops the Vault token and never calls Vault again. A command that opens the store with the engine stopped (`crewlet config`, `crewlet secrets`, `crewlet restore`) does the same; `crewlet validate` reaches nothing.
+- **Names are bounded**: `auth_mount`, `role`, `transit_mount` and `transit_key` are at most 255 bytes each, and a mount path or key holds no `.` or `..` segment.
+- **An entry is a 256-bit data key**, as `transit/datakey/wrapped/<key>` with `bits=256` returns it: whoever creates the keyring never sees a key. `active_key_id` must name one of the entries.
+- **Fails closed.** A keyring that does not open is a node that does not start, as one without a keyring is refused: no token, a refused login, an entry Vault cannot decrypt or one that is not 32 bytes ends the start with an error naming the role, mount and entry, never a token, ciphertext or key. A supervisor's restart backoff retries.
+- **https only**, or plain http to a literal loopback address or `localhost`: Vault's answers carry the keys. The calls use a transport of their own, with no proxy from the environment, and a redirect is refused rather than followed, since it would carry the token elsewhere.
+- **What the engine's user can read.** For as long as the node runs, the file in `token_file` and the wrapped entries stay readable by the user the engine runs as, so anything running as that user can log in as `role` and decrypt them. That is no regression: a keyring held in `secrets.keys` is readable by the same user in the clear. A token handed to the engine once at start and then removed (an init container's short-lived token) would close it, and is not built yet.
+- **The role binds the engine's own service account** (or whatever identity `token_file` proves) and needs `update` on `<transit_mount>/decrypt/<transit_key>` and nothing else.
+- **Rotation** works as it does for `keys` ([Rotating the keyring](#rotating-the-keyring-with-nothing-in-flight-lost)): add a wrapped entry, restart, flip `active_key_id`, restart, re-seal. Rotating the transit key itself is Vault's (`transit/rewrap`), and changes no key of the keyring.
+
 ### The engine's own keys share the bucket, and never the namespace
 
 The bucket also holds key material the **engine** keeps for itself, since every node must derive under the same key. It is **not your secret**:
@@ -174,7 +201,8 @@ A deployment has one keyring, and everything authenticated across a fleet derive
   - each message the engine hands such an executor as a wake about its work, onto the same row (`seat.wake.item`).
 - **Signs** the three per-run tokens a sandbox carries: its telemetry's, its tool bridge's and a coding box's git credential. Also signs, in their own domains:
   - what carried each session of an executor on, kept beside the run's record for the job whose brief told it (`seat.run.lead`), an answer's words among it, which a later brief to a session that may lack that brief tells again;
-  - every box read one node asks of the node whose host a `direct` or `container` box is on (`sandbox.box_read`).
+  - every box read one node asks of the node whose host a `direct` or `container` box is on (`sandbox.box_read`);
+  - an invitation's request to the sign-in issuer, under a P-256 key each entry derives and the node publishes for the issuer, so a node with an issuer holds at most four entries ([An invitation is handed to the issuer signed](identity-and-access.md#an-invitation-is-handed-to-the-issuer-signed)).
 - **Signs every record on every state log**: the tracker's, the knowledge base's, and any domain a later build registers.
 - **Keys an embedded fleet's broker**: a route, a leaf link and the operator's nats tool are admitted only on a credential derived from one of its keys ([The fleet's broker admits only its own nodes](../guides/deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
 
@@ -214,7 +242,8 @@ The rotation is a runbook with no window in it:
    - a coding box's git credential lives `host.RunTokenTTL`, seven days (dropped sooner, every running box's pushes and fetches are refused, so the drop waits at least that long after step 3);
    - the tool bridge's has no expiry of its own and lives as long as its run, ended only by the run's end (a scheduled turn's run ends at the collection after its `timeout_seconds`): an executor launched before step 3 and still working, or parked on a person's answer, holds one, and dropped sooner its every tool call and note is refused;
    - the OTLP receiver's, four hours from its job's start, once its box is provisioned (`sandbox.OtelTokenTTL`);
-   - an artifact view ticket's, at most an hour and ten minutes.
+   - an artifact view ticket's, at most an hour and ten minutes;
+   - an invitation's request to the sign-in issuer, five minutes, its key published until the drop.
 
    Wait out whichever is longest in your configuration, and every executor run launched before step 3. After the drop, a token, record or cookie signed under the key is refused. Records still in a log become unappliable on a node replaying from the floor (reported as retained records, not data loss; adding the key back applies them), and a person's value a rekey did not move renders as *sealed* until the key is back.
 
@@ -344,7 +373,7 @@ Written with this node's engine stopped, the store is reached directly and nothi
 
 **What "picks up" means.** Things that *captured* the value must be rebuilt: an MCP child baked it into its spawn environment, an LLM provider holds it in a constructed client, a transport in a header. A node's reconciler skips on the *epoch* it has applied, never on the payload, so a re-activation of a byte-identical revision always applies. `${VAR}` references stay verbatim in the stored revision and are resolved where a provider is **constructed**, with the secret snapshot re-read immediately before.
 
-**The MCP children are reached too, per-role ones included.** A per-role child belongs to its seat's lease, but the node holding the seat reconciles its children on every apply: one whose resolved credential moved is restarted with the new value, the others keep running. The Slack transport is rebuilt on every apply, and the Mattermost transport whenever a value it is built from moved, a rotated bot token included. [Control Plane § Rotation](control-plane.md#rotation) has the full table of what a re-activation does and does not replace.
+**The MCP children are reached too, per-role ones included.** A per-role child belongs to its seat's lease, but the node holding the seat reconciles its children on every apply: one whose resolved credential moved is restarted with the new value, the others keep running. The Slack transport is rebuilt on every apply. [Control Plane § Rotation](control-plane.md#rotation) has the full table of what a re-activation does and does not replace.
 
 > One surface is out of the engine's hands: a **running code sandbox** received its credentials in the box's environment at launch, and no engine-side refresh reaches a live box. The effective bound there is the run's duration plus any clarification pause. Tear the run down if a rotation is a revocation.
 
@@ -409,8 +438,8 @@ Most `${VAR}` resolution funnels through one function, so the store covers it. A
 | A `providers.llm` entry's conventional credentials — its harness's token variable (`CLAUDE_CODE_OAUTH_TOKEN`), under `auth.mode: api-key` its key variable (`ANTHROPIC_API_KEY` for Claude Code, `CODEX_API_KEY` for Codex; never a shared one such as Qwen Code's `OPENAI_API_KEY`), its bundle's `CREWLET_LLM_CLI_<KEY>_CREDENTIALS` — and the embeddings key fallback (`OPENAI_API_KEY`) | **Store, then env** | Otherwise `crewlet secrets set ANTHROPIC_API_KEY` would work through a config reference but not the fallback, and the token `crewlet llm login -capture-token` writes into this store would sign nothing in |
 | Everything a provisioning command reads out of the company document (`integrations.*.url`, `.workspace`, `.token`, `.signing_secret`), and everything `crewlet llm` reads | **Store, then env** | The engine's own chain. Env alone reads empty for every rotated value, and for the GitLab signing secret empty means *mint*, replacing a working webhook secret. Each command takes `-config` for this. Beside a running engine it lists the node's names through the API, then reveals the variables it reads that the node holds, at most 64 to a request. With the engine stopped it reads them from the fleet's store itself, through the node's own broker or the external one, and no node logs those reads |
 | Sandbox launch credential check | **Store, then env** | A seat whose token lives only in the store must not read as unresolved |
-| Tier A bootstrap (`secrets.keys[].material`, an external broker's `stream.token`) | **Env/file only** | Root of trust: this is what reaches and decrypts the store |
-| Operator provisioning credentials (`GITLAB_ADMIN_TOKEN`, `MATTERMOST_ADMIN_TOKEN`) | **Env only** | Human operator credentials, never persisted by Crewlet **and never read back from the store**: a GitLab admin PAT carries `api` scope over the whole group, and every node holding the keyring reads the store. Reading one from it would imply it may be kept there |
+| Tier A bootstrap (`secrets.keys[].material`, an external broker's `stream.token`) | **Env/file only**, or the keyring from Vault ([Keeping the keyring in Vault](#keeping-the-keyring-in-vault)) | Root of trust: this is what reaches and decrypts the store |
+| Operator provisioning credentials (`GITLAB_ADMIN_TOKEN`) | **Env only** | Human operator credentials, never persisted by Crewlet **and never read back from the store**: a GitLab admin PAT carries `api` scope over the whole group, and every node holding the keyring reads the store. Reading one from it would imply it may be kept there |
 | OTLP endpoint / protocol / headers, `CREWLET_SANDBOX_OTEL_RECEIVER_URL` | **Env only** | Deployment-environment settings that belong to the host, not the company; several are read before the store loads |
 | `CREWLET_TOOL_SKILLS_SPACE` | **Env only** | Not a secret: a flag default for the import/resync commands |
 | MCP stdio subprocess environment | **Declared only, over an allowlist** | A child gets the host allowlist (`PATH`, locale, TLS trust, proxy), the engine user's `HOME`, `TMPDIR` and XDG directories, and exactly what its `env:` and the seat's `mcp_env` declare, already resolved; **never** the engine's own environment, where Tier A's keyring, token values and client secret resolve from. A server that reads an undeclared variable names it in `env:` with a `${VAR}` reference (store, then environment). Store values are **not** poured in either: that would hand every seat's token to every subprocess. See [What a stdio server's environment is](../guides/tools-and-mcp.md#what-a-stdio-servers-environment-is) |
@@ -419,7 +448,7 @@ Nothing writes a minted value back into the process environment. **The sink is t
 
 A `-print` run that ROLLS BACK emits `unset VAR` for every value it printed, then a comment saying why. The stream is meant to be sourced (it emits `export` lines) and a comment is a no-op to a shell, so without the `unset` lines an operator who sourced it would keep a revoked token exported. Sourcing the stream to its end leaves the environment as it started.
 
-**No sink feeds the engine directly.** `-env-file` writes a file to `source` before the engine starts; the engine reads `${VAR}` from this store, then the process environment, and nowhere else. `-secret-store` needs no file and no restart: the values land in the fleet's store, and a run through a running node ends by re-activating the revision that reads them once. Recorded with this node's engine stopped, [`POST /config/reload`](../reference/api-endpoints.md#post-configreload-after-a-secret-changes) to a node that is up makes a running fleet re-read them, as a run that recorded something says: on its `Next:` line for GitLab, Mattermost and Slack, and in the note naming the minted secret for GitHub, Jira and Confluence. They are also in the store this node's engine reads when it starts ([where a command reads the company's values](../reference/cli.md#where-a-command-reads-the-companys-values)). [`crewlet config activate`](../reference/cli.md#crewlet-config-activate) opens the node's own store, so it runs only while that engine is stopped and is never what a running fleet needs.
+**No sink feeds the engine directly.** `-env-file` writes a file to `source` before the engine starts; the engine reads `${VAR}` from this store, then the process environment, and nowhere else. `-secret-store` needs no file and no restart: the values land in the fleet's store, and a run through a running node ends by re-activating the revision that reads them once. Recorded with this node's engine stopped, [`POST /config/reload`](../reference/api-endpoints.md#post-configreload-after-a-secret-changes) to a node that is up makes a running fleet re-read them, as a run that recorded something says: on its `Next:` line for GitLab and Slack, and in the note naming the minted secret for GitHub, Jira and Confluence. They are also in the store this node's engine reads when it starts ([where a command reads the company's values](../reference/cli.md#where-a-command-reads-the-companys-values)). [`crewlet config activate`](../reference/cli.md#crewlet-config-activate) opens the node's own store, so it runs only while that engine is stopped and is never what a running fleet needs.
 
 **And the store outranks the other two.** A value an `-env-file` or `-print` run mints for a name this store already holds is never read: the third-party app holds the new value, the engine goes on with the stored one, and a seat's earlier token or a hook's earlier key is retired under it. So such a run is refused before it reaches the third-party app, naming the names, wherever its store (through a running node, or directly with this node's engine stopped) holds a name it can mint into: record with `-secret-store`, or remove the stored value first ([a sink the store outranks](../reference/cli.md#a-sink-the-store-outranks)).
 

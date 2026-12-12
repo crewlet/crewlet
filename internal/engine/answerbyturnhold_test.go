@@ -68,6 +68,7 @@ func newBusySeat(t *testing.T, resume func(*busySeat) sandbox.Resumer) *busySeat
 		Turn:     s.ordinary.run, Completions: ledger, NoteDeferred: func(string) {},
 	}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Answers:  fleetAnswers(),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Queue: q, Pending: s.store, Manager: manager,

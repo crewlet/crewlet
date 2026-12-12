@@ -36,7 +36,6 @@ func oauthSignInClass(f coord.GrantFamily) entryClass[coord.OAuthSignIn] {
 		entry:  f.SignInNameOf,
 		stored: func(s coord.OAuthSignIn, name string, version uint64) coord.OAuthSignIn {
 			s.Name, s.Version = name, version
-			s.StartedAt, s.ExpiresAt = s.StartedAt.UTC(), s.ExpiresAt.UTC()
 			return s
 		},
 	}

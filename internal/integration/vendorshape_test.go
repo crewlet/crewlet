@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
-	"github.com/crewlet/crewlet/internal/mattermost"
 	"github.com/crewlet/crewlet/internal/scaleway"
 )
 
@@ -37,12 +36,9 @@ func TestEveryVendorReportsARefusalStatus(t *testing.T) {
 		"confluence": confluence.Status,
 		"github":     github.Status,
 		"gitlab":     gitlab.Status,
-		"mattermost": mattermost.Status,
-		// The two this loop was written without. Atlassian is where an
-		// agent's account is CREATED and Datadog is where its alerts come
-		// from, and both grew a Status accessor of their own — so "every
-		// vendor" meant five of seven, and the two newest were exactly the
-		// ones nothing held to the rule.
+		// Atlassian is where an agent's account is CREATED and Datadog is
+		// where its alerts come from: neither is a tracker or a code host,
+		// and both are held to the rule all the same.
 		"atlassian":  atlassian.Status,
 		"datadog":    datadog.Status,
 		"cloudflare": cloudflare.Status,
@@ -81,7 +77,6 @@ func TestEveryVendorReadsItsOwnRefusal(t *testing.T) {
 		"confluence": {confluence.Status, &confluence.APIError{Status: 401}},
 		"github":     {github.Status, &github.APIError{Status: 401}},
 		"gitlab":     {gitlab.Status, &gitlab.APIError{Status: 401}},
-		"mattermost": {mattermost.Status, &mattermost.Error{Status: 401}},
 		"atlassian":  {atlassian.Status, &atlassian.APIError{Status: 401}},
 		"datadog":    {datadog.Status, &datadog.APIError{Status: 401}},
 		"cloudflare": {cloudflare.Status, &cloudflare.APIError{Status: 401}},

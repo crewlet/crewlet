@@ -2,22 +2,25 @@ package executor
 
 import "github.com/crewlet/crewlet/internal/shellword"
 
-// grokInstructionNames is the instruction files Grok Build 1.0.92 loads from a
+// What a checkout brings a Grok Build run was measured on Grok Build 1.0 and is
+// untested on 2.0.15, which still reads ~/.grok/AGENTS.md afresh each launch.
+
+// grokInstructionNames is the instruction files Grok Build 1.0 loads from a
 // directory a trusted session starts in, every one that exists, by exact name,
 // in this order (measured): each its own slot, so all are handed.
 var grokInstructionNames = []string{"Agents.md", "Claude.md", "CLAUDE.md", "CLAUDE.local.md", "AGENT.md", "AGENTS.md",
 	".claude/CLAUDE.md", ".claude/CLAUDE.local.md"}
 
-// grokVendors is the directories Grok Build 1.0.92 reads skills and commands
+// grokVendors is the directories Grok Build 1.0 reads skills and commands
 // from at each level, in its order, the first winning a name (measured).
 var grokVendors = []string{".grok", ".agents", ".claude", ".cursor"}
 
-// grokSkillWalk is how Grok Build 1.0.92 walks a skills directory (measured):
+// grokSkillWalk is how Grok Build 1.0 walks a skills directory (measured):
 // on below a skill, dot directories and node_modules too, to 6 directories
 // below it, a deeper skill unlisted.
 var grokSkillWalk = checkoutWalk{Through: true, Every: true, Depth: 6}
 
-// grokCheckouts is what a Grok Build 1.0.92 session started at a repository's
+// grokCheckouts is what a Grok Build 1.0 session started at a repository's
 // root with --trust reads of it (measured): each of [grokInstructionNames]
 // that exists, followed through a link only within the repository, then the
 // `*.md` files directly in .grok/rules and .claude/rules, dot files too, by
@@ -53,7 +56,7 @@ func grokCheckouts(paths Paths) checkoutSpec {
 }
 
 // checkoutHome is where a Grok Build run keeps its checkouts'
-// instructions and skills ([checkoutHome]): ~/.grok/AGENTS.md, which 1.0.92
+// instructions and skills ([checkoutHome]): ~/.grok/AGENTS.md, which 1.0
 // reads whole before W's own AGENTS.md (measured), the home's own held beside
 // the run; and ~/.grok/skills, each copied as `<repository>:<skill>`, listed
 // as Grok rewrites that name.

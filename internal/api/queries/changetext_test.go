@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 )
 
@@ -21,7 +22,7 @@ func TestAChangesListingAsksTheWordsItsCallerNamed(t *testing.T) {
 		{map[string]any{"state": "open", "text": "fix login"}, "fix login"},
 	} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_changes", tc.params); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_changes", tc.params); err != nil {
 			t.Fatalf("code_changes %v: %v", tc.params, err)
 		}
 		if asked := stub.last(); asked.Kind != gitlet.ReadChanges || asked.Text != tc.want {
@@ -29,7 +30,7 @@ func TestAChangesListingAsksTheWordsItsCallerNamed(t *testing.T) {
 		}
 	}
 	stub := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_reviews", map[string]any{"reviewer": "cto",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_reviews", map[string]any{"reviewer": "cto",
 		"text": "login"}); err != nil {
 		t.Fatalf("code_reviews with words: %v", err)
 	}

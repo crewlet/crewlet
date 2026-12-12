@@ -3,26 +3,25 @@
 Copy the pair, then make the edits to the company copy:
 
 1. **The axis.** Set `chat.backend: vendor` and delete the `chat.chatlet`
-   block. `typing_status: addressed` moves to the Mattermost block below.
-2. **The workspace.** Add the block the bootstrap prints, under a new
-   `integrations:` key:
+   block.
+2. **The workspace.** Add the block the app's settings page shows, under a
+   new `integrations:` key:
 
    ```yaml
    integrations:
-     mattermost:
+     slack:
        enabled: true
-       url: "${MATTERMOST_URL}"
-       provisioning:
-         channels: [leadership, product, engineering]
+       bot_token: "${SLACK_BOT_TOKEN}"
+       signing_secret: "${SLACK_SIGNING_SECRET}"
    ```
 
-   Leave `username_prefix` empty: the handles already start with `agent-`,
-   and a prefix would produce `@agent-agent-ceo`.
+   Use the bot token, not a user token: a user token would post as the
+   person who installed the app.
 3. **How a seat sends.** Add the tool server under a new `mcp_servers:` key:
 
    ```yaml
    mcp_servers:
-     - name: mattermost
+     - name: slack
        shared: false
        command: uvx
    ```

@@ -73,6 +73,8 @@ export type SettingWriteState =
       readonly reload: boolean;
       /** The engine's problems with the document, for a form that places each under its field. */
       readonly problems?: readonly ConfigProblem[];
+      /** A feature the company's plan withholds: the plan page to ask for it on. */
+      readonly planPage?: string;
     };
 
 export interface SettingWrite {
@@ -125,7 +127,11 @@ export function useSettingWrite({
       const words = wordsRef.current;
       if (refusal.kind === "problems") {
         const said = words ? { message: words(refusal.problems), reload: false } : null;
-        return { ...(said ?? configRefusalWords(refusal, reread)), problems: refusal.problems };
+        return {
+          ...(said ?? configRefusalWords(refusal, reread)),
+          problems: refusal.problems,
+          ...(refusal.planPage ? { planPage: refusal.planPage } : {}),
+        };
       }
       return configRefusalWords(refusal, reread);
     },

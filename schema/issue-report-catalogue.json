@@ -17,7 +17,6 @@
       "gemini-cli",
       "qwen-code",
       "opencode",
-      "cursor-agent",
       "copilot",
       "grok",
       "muse-code",
@@ -40,7 +39,6 @@
       "none",
       "direct",
       "container",
-      "remote",
       "kubernetes",
       "unknown"
     ],

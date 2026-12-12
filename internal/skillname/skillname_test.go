@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// GROK BUILD 1.0.92'S NAME IS THE MEASURED ONE, case by case (each named by its
+// GROK BUILD 1.0'S NAME IS THE MEASURED ONE, case by case (each named by its
 // measurement's row, nn, nn2, x1 or x7, and its input): letters lowered,
 // every run of anything else one '-', trimmed, non-ASCII a separator, the cap
 // on the result; a failing name falls back to the directory's, and a failing

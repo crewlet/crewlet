@@ -245,7 +245,7 @@ func TestEveryShippedProfileDeclaresItsLocalToolsStance(t *testing.T) {
 	}
 	for _, name := range []string{
 		"claude-code", "codex", "gemini-cli", "qwen-code", "opencode",
-		"cursor-agent", "copilot", "grok", "muse-code", "kimi-code", "hermes", "pi",
+		"copilot", "grok", "muse-code", "kimi-code", "hermes", "pi",
 	} {
 		p, _ := harnessprofile.Builtin(name)
 		if p.LocalTools != harnessprofile.LocalToolsDenied {
@@ -349,8 +349,6 @@ func TestSeededSettingsFilesAreValidJSONThatKeepsTheWebOn(t *testing.T) {
 				`{"action":"websearch","resource":"*","effect":"allow"}`,
 			},
 			[]string{`"ask"`, `"permission":`}},
-		"cursor-agent": {".cursor/cli.json", harnessprofile.SeedWork,
-			[]string{`Shell(*)`, `Write(*)`, `WebFetch(*)`}, nil},
 	}
 	for name, c := range cases {
 		p, _ := harnessprofile.Builtin(name)

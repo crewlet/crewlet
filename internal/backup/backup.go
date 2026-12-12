@@ -181,6 +181,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/references"
@@ -377,6 +378,13 @@ type Options struct {
 	// sent to the wrong API is answered by nothing.
 	API jsapi.API
 
+	// Timing is the stream broker's provisioning timing
+	// (jsprovision.Clustered's, for the topology the engine runs), which the
+	// snapshots' and the reads' metadata requests are asked at: a loaded
+	// member's answer outlasts the client's five seconds (#2482). Required
+	// with a Conn.
+	Timing jsprovision.Timing
+
 	// NodeID is this node's RESOLVED id (config.ResolveNodeID), never the
 	// raw `node.id` field. Required, and [New] refuses a blank one.
 	//
@@ -479,6 +487,7 @@ type Service struct {
 	holding EstateHolding
 	conn    *nats.Conn
 	api     jsapi.API
+	timing  jsprovision.Timing
 	holds   coord.HoldRegister
 	backups coord.BackupRegister
 	nodeID  string
@@ -548,6 +557,13 @@ func New(opts Options) (*Service, error) {
 			"stream snapshots are raw requests, and only the API names where " +
 			"they are answered")
 	}
+	if opts.Conn != nil {
+		if err := opts.Timing.Unset(); err != nil {
+			return nil, fmt.Errorf("backup: Options.Timing is required with a Conn, the "+
+				"terms a snapshot's requests are asked at — pass jsprovision.Clustered's "+
+				"Timing for the stream's topology: %w", err)
+		}
+	}
 	if opts.Estate == HoldsReplicated {
 		if err := checkLogs(opts.Logs); err != nil {
 			return nil, err
@@ -568,7 +584,7 @@ func New(opts Options) (*Service, error) {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, holds: opts.Holds,
+	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
 		backups: opts.Backups, nodeID: opts.NodeID, objects: opts.Objects,
 		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs),
 		metrics: opts.Metrics, now: now, volumeFree: store.VolumeFree}, nil
@@ -767,7 +783,7 @@ func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {
 		if s.objects != nil {
 			objectStream = s.objects.Stream
 		}
-		streams, err := snapshotStreams(ctx, s.conn, s.api, dir, objectStream)
+		streams, err := snapshotStreams(ctx, s.conn, s.api, s.timing, dir, objectStream)
 		if err != nil {
 			return Manifest{}, err
 		}
@@ -786,7 +802,7 @@ func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {
 		// THE OBJECTS THE LOG A RESTORE REPLAYS NAMES, read once the
 		// snapshots fix where that replay ends — see "The objects follow
 		// the log" in the package doc.
-		if err := pass.readWindow(ctx, s.conn, s.api, manifest, cursors); err != nil {
+		if err := pass.readWindow(ctx, s.conn, s.api, s.timing, manifest, cursors); err != nil {
 			return Manifest{}, err
 		}
 		// THE OBJECTS A STREAM CARRIES are asked about once its snapshot

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -70,7 +71,7 @@ func TestAnotherPersonsConversationIsNotFound(t *testing.T) {
 	// proposal decided with another owner is refused as not found.
 	bobCall := person(bob, "bob")
 	if _, _, err := n.writer.OpenTurn(ctx, bobCall, assistantdomain.NewTurn{
-		Conversation: conversation, Turn: uuid.New(),
+		Conversation: conversation, Turn: uuid.New(), Node: n.id, Incarnation: n.boot(),
 	}); !errors.Is(err, assistantdomain.ErrNotFound) {
 		t.Errorf("bob opening a turn in ada's conversation answers %v, want not found", err)
 	}
@@ -207,7 +208,7 @@ func TestAPageTitleTheWireTakesIsOneATurnStores(t *testing.T) {
 		conversation := n.conversation(c, "")
 		turn := uuid.New()
 		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-			Conversation: conversation, Turn: turn, Node: n.id, Model: "claude", Page: chip,
+			Conversation: conversation, Turn: turn, Node: n.id, Incarnation: n.boot(), Model: "claude", Page: chip,
 		}); err != nil {
 			t.Errorf("a question asked on a page titled in %d bytes opens no turn: %v",
 				len(title), err)
@@ -226,7 +227,7 @@ func TestAPageTitleTheWireTakesIsOneATurnStores(t *testing.T) {
 	}
 	over := &wire.PageChip{Title: strings.Repeat("x", wire.PageTitleMaxBytes+1), Screen: "x"}
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: n.conversation(c, ""), Turn: uuid.New(), Page: over,
+		Conversation: n.conversation(c, ""), Turn: uuid.New(), Node: n.id, Incarnation: n.boot(), Page: over,
 	}); !errors.Is(err, assistantdomain.ErrInvalid) {
 		t.Errorf("a chip title past the wire's bound opens a turn: %v", err)
 	}
@@ -287,7 +288,7 @@ func TestATurnNamesThePlanStepItWorkedInABrowser(t *testing.T) {
 	conversation := n.conversation(c, "")
 	bound, plan := uuid.New(), uuid.New()
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: conversation, Turn: bound, Node: n.id,
+		Conversation: conversation, Turn: bound, Node: n.id, Incarnation: n.boot(),
 		Browser: &wire.TurnBrowser{PlanID: plan, Step: "make-key"},
 	}); err != nil {
 		t.Fatal(err)
@@ -301,7 +302,7 @@ func TestATurnNamesThePlanStepItWorkedInABrowser(t *testing.T) {
 		t.Errorf("an ordinary turn reads back %+v, %v; want no plan step", row.Browser, err)
 	}
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: n.conversation(c, ""), Turn: uuid.New(),
+		Conversation: n.conversation(c, ""), Turn: uuid.New(), Node: n.id, Incarnation: n.boot(),
 		Browser: &wire.TurnBrowser{PlanID: plan},
 	}); !errors.Is(err, assistantdomain.ErrInvalid) {
 		t.Errorf("a binding with no step opens a turn: %v", err)
@@ -333,7 +334,7 @@ func TestAListingReadsABrowserRunAsOneStateUntilItEnds(t *testing.T) {
 		t.Helper()
 		conversation, run := n.conversation(c, ""), uuid.New()
 		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-			Conversation: conversation, Turn: run, Node: n.id,
+			Conversation: conversation, Turn: run, Node: n.id, Incarnation: n.boot(),
 			Browser: &wire.TurnBrowser{PlanID: uuid.New(), Step: "make-key"},
 		}); err != nil {
 			t.Fatal(err)
@@ -375,7 +376,7 @@ func TestAListingReadsABrowserRunAsOneStateUntilItEnds(t *testing.T) {
 		Method: wire.BrowserMethod, Path: wire.BrowserActionPath + string(wire.BrowserOpen),
 		Body: []byte(`{"url":"https://google.com"}`), RequestDigest: hex64("b"),
 		Digest: "sha256:" + hex64("e"), OpKey: op("open"), Card: proposalCard(uuid.New()),
-		SourceRevision: uuid.NewString(), ExpiresAt: monday.Add(15 * time.Minute),
+		SourceRevision: uuid.NewString(), ExpiresAt: fleettime.StoredLapse(monday.Add(15 * time.Minute)),
 	}); err != nil {
 		t.Fatalf("record the site's call: %v", err)
 	}
@@ -430,7 +431,7 @@ func TestAListingSaysABrowserRunNeedsThePersonOnlyWhileItAsksThem(t *testing.T) 
 			Method: wire.BrowserMethod, Path: wire.BrowserActionPath + string(tc.call),
 			Body: []byte(`{}`), RequestDigest: hex64("b"), Digest: "sha256:" + hex64("e"),
 			OpKey: op(string(tc.call) + string(tc.state)), Card: proposalCard(uuid.New()),
-			SourceRevision: uuid.NewString(), ExpiresAt: monday.Add(15 * time.Minute),
+			SourceRevision: uuid.NewString(), ExpiresAt: fleettime.StoredLapse(monday.Add(15 * time.Minute)),
 		}); err != nil {
 			t.Fatalf("record the %s call: %v", tc.call, err)
 		}
@@ -461,7 +462,7 @@ func TestATurnNamesThePlanStepItsQuestionAskedAbout(t *testing.T) {
 	asked, plan := uuid.New(), uuid.New()
 	want := wire.TurnAsked{PlanID: plan, Step: "invite", Act: wire.PlanActMissing}
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: n.conversation(c, ""), Turn: asked, Node: n.id, Asked: &want,
+		Conversation: n.conversation(c, ""), Turn: asked, Node: n.id, Incarnation: n.boot(), Asked: &want,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +479,7 @@ func TestATurnNamesThePlanStepItsQuestionAskedAbout(t *testing.T) {
 		"no asker": {Asked: &wire.TurnAsked{PlanID: plan, Step: "invite", Act: wire.PlanActBrowser}},
 		"both":     {Asked: &want, Browser: &wire.TurnBrowser{PlanID: plan, Step: "invite"}},
 	} {
-		bad.Conversation, bad.Turn = n.conversation(c, ""), uuid.New()
+		bad.Conversation, bad.Turn, bad.Node, bad.Incarnation = n.conversation(c, ""), uuid.New(), n.id, n.boot()
 		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), bad); !errors.Is(err, assistantdomain.ErrInvalid) {
 			t.Errorf("%s: a turn opens: %v", name, err)
 		}
@@ -495,7 +496,7 @@ func TestASecondTurnIsRefusedWhileOneIsOpen(t *testing.T) {
 	conversation := n.conversation(c, "")
 	first := n.openTurn(c, conversation)
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: conversation, Turn: uuid.New(),
+		Conversation: conversation, Turn: uuid.New(), Node: n.id, Incarnation: n.boot(),
 	}); !errors.Is(err, assistantdomain.ErrTurnRunning) {
 		t.Fatalf("a second turn opened beside a running one answers %v", err)
 	}
@@ -509,12 +510,12 @@ func TestASecondTurnIsRefusedWhileOneIsOpen(t *testing.T) {
 		t.Fatalf("the parked turn reads %+v, %v; want waiting with 3 steps", row, err)
 	}
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: conversation, Turn: uuid.New(),
+		Conversation: conversation, Turn: uuid.New(), Node: n.id, Incarnation: n.boot(),
 	}); !errors.Is(err, assistantdomain.ErrTurnRunning) {
 		t.Fatalf("a second turn opened beside a parked one answers %v", err)
 	}
 	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: conversation, Turn: first,
+		Conversation: conversation, Turn: first, Node: n.id, Incarnation: n.boot(),
 	}); !errors.Is(err, assistantdomain.ErrTurnOpen) {
 		t.Fatalf("opening the open turn again answers %v, want ErrTurnOpen: a retry "+
 			"never starts a second runner", err)
@@ -537,7 +538,7 @@ func TestASecondTurnIsRefusedWhileOneIsOpen(t *testing.T) {
 		t.Errorf("a closed turn still keeps its parked loop: %v", err)
 	}
 	seq, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
-		Conversation: conversation, Turn: uuid.New(),
+		Conversation: conversation, Turn: uuid.New(), Node: n.id, Incarnation: n.boot(),
 	})
 	if err != nil || seq != 2 {
 		t.Errorf("the next turn opens as number %d, %v; want 2", seq, err)
@@ -605,7 +606,7 @@ func TestTheBackstopNominatesATurnWhoseBrowserCallNoTabClaimed(t *testing.T) {
 		Turn: turn, Proposal: id, Tool: "browser_read", Scope: wire.ScopeBrowser,
 		Method: "BROWSER", Path: "/browser-actions/browser.read", Body: []byte(`{"outline":true}`),
 		RequestDigest: hex64("b"), Digest: "sha256:" + hex64("e"), OpKey: op("browser"),
-		SourceRevision: "scope-1", Card: proposalCard(id), ExpiresAt: monday.Add(15 * time.Minute),
+		SourceRevision: "scope-1", Card: proposalCard(id), ExpiresAt: fleettime.StoredLapse(monday.Add(15 * time.Minute)),
 	}); err != nil {
 		t.Fatalf("create the browser call: %v", err)
 	}
@@ -669,7 +670,7 @@ func TestAnAnsweredBrowserCallNeverHoldsItsTurn(t *testing.T) {
 	n.park(c, turn)
 	// A MINUTE IN: both calls are fourteen minutes inside their expiry.
 	now := act.CreatedAt.Add(time.Minute)
-	due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(now), 10)
+	due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(proposal.LogAt(now)), 10)
 	want := assistantdomain.TurnRef{Owner: c.Owner, Conversation: conversation, Turn: turn}
 	if err != nil || len(due) != 1 || due[0] != want {
 		t.Fatalf("an applied read beside an unclaimed step past its window: the backstop "+
@@ -678,10 +679,15 @@ func TestAnAnsweredBrowserCallNeverHoldsItsTurn(t *testing.T) {
 }
 
 // THE BACKSTOP NOMINATES EXACTLY THE TURNS PROPOSAL.LAPSED CLOSES, for every
-// scope and state at every instant: the SQL is Lapsed's rule, so a turn the
-// rule would close is never left parked unnominated, and a turn it would keep
-// is never nominated on every pass. Mutation: drop any clause of the SQL and a
-// row goes red.
+// scope and state at every instant, on ONE pinned reading of a clock
+// unmeasured, measured within iam.WindowClockErr, or measured between it and
+// objstore.AssumedClockSkew (which the cap reads as the raw clock), and ONE
+// reading of the assistant log's clock, or none (ADR-0210): the SQL is
+// Lapsed's rule, so a turn the rule would close is never left parked
+// unnominated, and a turn it would keep is never nominated on every pass.
+// Mutation: drop any clause of the SQL, the cap from proposal.ExpiredBy or
+// from Lapsed's expiry alone, or let an unread log pass a browser window in
+// either, and a row goes red.
 func TestTheBackstopNominatesExactlyTheTurnsLapsedCloses(t *testing.T) {
 	t.Parallel()
 	n := newHarness(t)
@@ -705,23 +711,86 @@ func TestTheBackstopNominatesExactlyTheTurnsLapsedCloses(t *testing.T) {
 		}
 	}
 	first := all[0].p.CreatedAt
-	for _, after := range []time.Duration{time.Second, 44 * time.Second, 50 * time.Second,
-		3 * time.Minute, 4 * time.Minute, 15 * time.Minute, 16 * time.Minute, time.Hour} {
-		now := first.Add(after)
-		due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(now), len(all)+1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		nominated := map[uuid.UUID]bool{}
-		for _, ref := range due {
-			nominated[ref.Turn] = true
-		}
-		for _, k := range all {
-			if want := proposal.Lapsed([]assistantdomain.Proposal{k.p}, now); nominated[k.turn] != want {
-				t.Errorf("a %s %s proposal on %s, %s in: nominated %v, Lapsed says %v",
-					k.p.Scope, k.p.State, k.p.Path, after, nominated[k.turn], want)
+	for _, within := range []time.Duration{0, iam.WindowClockErr, 3 * iam.WindowClockErr} {
+		for _, after := range []time.Duration{time.Second, 44 * time.Second, 50 * time.Second,
+			3 * time.Minute, 4 * time.Minute, 15*time.Minute - within, 15 * time.Minute,
+			16 * time.Minute, time.Hour} {
+			now := first.Add(after)
+			fleet := measuredAhead(now, within).Pinned()
+			for _, onLog := range []proposal.LogReading{proposal.LogAt(now), {}} {
+				due, err := n.reader.ParkedPast(t.Context(), proposal.ExpiredBy(fleet),
+					proposal.BrowserCutoffs(onLog), len(all)+1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				nominated := map[uuid.UUID]bool{}
+				for _, ref := range due {
+					nominated[ref.Turn] = true
+				}
+				for _, k := range all {
+					want := proposal.Lapsed([]assistantdomain.Proposal{k.p}, fleet, onLog)
+					if nominated[k.turn] != want {
+						t.Errorf("a %s %s proposal on %s, %s in, measured within %s, log read %v: "+
+							"nominated %v, Lapsed says %v", k.p.Scope, k.p.State, k.p.Path, after, within,
+							onLog.Read(), nominated[k.turn], want)
+					}
+				}
 			}
 		}
+	}
+}
+
+// measuredAhead is a clock reading at now whose measure puts the fleet's time
+// within ahead of it, known within as much, so its latest edge is 2·within
+// ahead where the measure is counted; zero is unmeasured.
+func measuredAhead(now time.Time, within time.Duration) fleettime.Clock {
+	if within == 0 {
+		return fleettime.New(func() time.Time { return now }, nil)
+	}
+	return fleettime.New(func() time.Time { return now },
+		func() (time.Duration, time.Duration, bool) { return -within, within, true })
+}
+
+// A PROPOSAL'S EXPIRY KEEPS ITS BYTES AS A LAPSE: the record payload encodes it
+// as its time did, and the row stores the same microseconds, so a record or a
+// row an earlier build wrote reads alike. Golden: the bytes and the column are
+// literals, not recomputed from the instant.
+func TestAProposalsExpiryKeepsItsRecordAndRowBytes(t *testing.T) {
+	t.Parallel()
+	expires := fleettime.StoredLapse(monday.Add(15 * time.Minute))
+	payload, err := json.Marshal(assistantdomain.ProposalCreated{V: 1, Turn: "t", Owner: "o",
+		Tool: "create_task", Scope: wire.ScopeServer, Method: "POST", Path: "/operator/act/create_task",
+		RequestDigest: "r", Digest: "d", OpKey: "k", CardSealed: "c", ExpiresAt: expires})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const golden = `{"v":1,"turn":"t","owner":"o","tool":"create_task","scope":"server",` +
+		`"method":"POST","path":"/operator/act/create_task","request_digest":"r","digest":"d",` +
+		`"op_key":"k","card_sealed":"c","expires_at":"2031-04-07T09:15:00Z"}`
+	if string(payload) != golden {
+		t.Errorf("the record payload is\n%s\nwant\n%s", payload, golden)
+	}
+	var back assistantdomain.ProposalCreated
+	if err := json.Unmarshal([]byte(golden), &back); err != nil || !back.ExpiresAt.Equal(expires) {
+		t.Errorf("the golden payload decodes to %v, %v; want %v", back.ExpiresAt.Shown(), err, expires.Shown())
+	}
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	turn := n.openTurn(c, n.conversation(c, ""))
+	id := n.propose(c, turn)
+	var column int64
+	if err := n.db.Read(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT expires_at FROM assistant_proposals WHERE id = ?`,
+			id.String()).Scan(&column)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if column != 1_933_319_700_000_000 {
+		t.Errorf("the row stores expires_at %d, want 1933319700000000 (2031-04-07T09:15:00Z)", column)
+	}
+	got, err := n.reader.Proposal(t.Context(), c.Owner, id)
+	if err != nil || !got.ExpiresAt.Equal(expires) {
+		t.Errorf("the row reads back expiring %v, %v; want %v", got.ExpiresAt.Shown(), err, expires.Shown())
 	}
 }
 
@@ -737,7 +806,7 @@ func (n *node) shaped(c assistantdomain.Call, turn uuid.UUID, scope wire.Proposa
 		Turn: turn, Proposal: id, Tool: "browser_read", Scope: scope, Method: method, Path: path,
 		Body: []byte(`{}`), RequestDigest: hex64("b"), Digest: "sha256:" + hex64("e"),
 		OpKey: op("shaped"), SourceRevision: "scope-1", Card: proposalCard(id),
-		ExpiresAt: time.Now().Add(proposal.TTL).UTC().Truncate(time.Second),
+		ExpiresAt: fleettime.StoredLapse(time.Now().Add(proposal.TTL).UTC().Truncate(time.Second)),
 	}); err != nil {
 		n.t.Fatalf("create a %s proposal: %v", scope, err)
 	}
@@ -1297,5 +1366,61 @@ func TestAPlanStateCarriesTheKeysANewerBuildWrote(t *testing.T) {
 	if string(back["later"]) != `{"step":"a"}` || string(back["stopped"]) != "true" ||
 		string(back["skipped"]) != `["b"]` {
 		t.Errorf("the plan state wrote back %s, want the newer key kept beside the known ones", out)
+	}
+}
+
+// A TURN'S ROW NAMES THE PROCESS RUNNING IT, from its opening and from each
+// resume: a stop from another node is addressed to that process, so a row
+// still naming the opener after a resume elsewhere sends the stop to a node
+// that answers it runs nothing, and the turn is closed under its new runner.
+//
+// Mutations, each red: the opening applies no incarnation; the resume moves
+// the node and not the incarnation.
+func TestATurnsRowNamesTheProcessRunningIt(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	turn := n.openTurn(c, n.conversation(c, ""))
+	if row, err := n.reader.Turn(t.Context(), c.Owner, turn); err != nil || row.Incarnation != n.boot() {
+		t.Fatalf("an opened turn names %q, %v; want %q", row.Incarnation, err, n.boot())
+	}
+	if _, err := n.writer.ParkTurn(t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.writer.ResumeTurn(t.Context(), fresh(c), turn, "node-b", "node-b:boot-7"); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := n.reader.Turn(t.Context(), c.Owner, turn); err != nil || row.Node != "node-b" ||
+		row.Incarnation != "node-b:boot-7" {
+		t.Fatalf("a resumed turn names %q on %q, %v; want node-b:boot-7 on node-b", row.Incarnation,
+			row.Node, err)
+	}
+}
+
+// A TURN NAMING NO PROCESS OF ITS NODE IS REFUSED, opened or resumed: its stop
+// from another node would have nothing to address, or another node's process.
+//
+// Mutation: drop checkIncarnation, red.
+func TestATurnNamingNoProcessOfItsNodeIsRefused(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	for _, incarnation := range []string{"", n.id, n.id + ":", "node-other:boot-1"} {
+		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+			Conversation: n.conversation(c, ""), Turn: uuid.New(), Node: n.id, Incarnation: incarnation,
+		}); !errors.Is(err, assistantdomain.ErrInvalid) || !strings.Contains(err.Error(), "incarnation") {
+			t.Errorf("a turn opened as %q: %v; want it refused naming the incarnation", incarnation, err)
+		}
+	}
+	turn := n.openTurn(c, n.conversation(c, ""))
+	if _, err := n.writer.ParkTurn(t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, incarnation := range []string{"", "node-b", "node-a:boot-1"} {
+		if _, err := n.writer.ResumeTurn(t.Context(), fresh(c), turn, "node-b", incarnation); !errors.Is(err,
+			assistantdomain.ErrInvalid) || !strings.Contains(err.Error(), "incarnation") {
+			t.Errorf("a turn resumed on node-b as %q: %v; want it refused naming the incarnation",
+				incarnation, err)
+		}
 	}
 }

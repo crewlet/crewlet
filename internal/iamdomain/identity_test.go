@@ -31,11 +31,11 @@ func newIdentityRig(t *testing.T) identityRig {
 			Name: "The ops credential", Login: "token:ops", OpID: "op-machine"},
 		{PersonID: rig.sarah, Kind: iam.KindPerson, Stage: iam.StageActive,
 			Name: "Sarah Chen", Email: "sarah@example.com", Login: "sarah.chen",
-			Seat: rig.vacantSeat("sarah-desk"), LinkExpiresAt: firstLinkExpiry,
+			Seat: rig.vacantSeat("sarah-desk"), LinkExpiresAt: firstLinkDeadline,
 			OpID: "op-sarah"},
 		{PersonID: rig.dana, Kind: iam.KindPerson, Stage: iam.StageActive,
 			Name: "Dana Sre", Email: "dana@example.com", Login: "dana.sre",
-			Seat: rig.vacantSeat("dana-desk"), LinkExpiresAt: firstLinkExpiry,
+			Seat: rig.vacantSeat("dana-desk"), LinkExpiresAt: firstLinkDeadline,
 			OpID: "op-dana"},
 	} {
 		in.Reason = "a hire"
@@ -317,7 +317,7 @@ func TestTwoWritersRacingForOneLoginLeaveOneHolder(t *testing.T) {
 			_, errs[0] = admin.Create(t.Context(), iamdomain.Creation{
 				PersonID: newcomer, Kind: iam.KindPerson, Stage: iam.StageActive,
 				Name: "Lee Park", Email: "lee@example.com", Login: contested,
-				Seat: "lee-desk", LinkExpiresAt: firstLinkExpiry,
+				Seat: "lee-desk", LinkExpiresAt: firstLinkDeadline,
 				OpID: "op-lee", Reason: "a hire"})
 		}()
 		go func() {

@@ -745,8 +745,10 @@ func TestTheClearBeforeEveryRunRemovesEveryPacksStagingDirectory(t *testing.T) {
 // heldTake is a box a take reads through, held at one step (its pack's login
 // shell where pack is set, or its at-th open of an archive), closing held there
 // and going on once resume is closed, so a case orders two takes, or lands an
-// archive, between steps. A Claude Code take's second open is its scrub's
-// second pass, by path; an OpenCode take's first is its one pass.
+// archive, between steps. A read's first open is of the job's capture, which
+// sizes it as it opens it, or finds none; then a take opens its pack's
+// archive, an OpenCode take's one pass, and a Claude Code take opens it again
+// by path for its scrub's second.
 type heldTake struct {
 	sandbox.Sandbox
 	pack         bool
@@ -790,16 +792,30 @@ func (b *heldTake) Exec(ctx context.Context, cmd string, opts sandbox.ExecOption
 }
 
 func (b *heldTake) OpenFile(ctx context.Context, path string) (io.ReadCloser, error) {
+	if err := b.opening(ctx); err != nil {
+		return nil, err
+	}
+	return b.Sandbox.OpenFile(ctx, path)
+}
+
+// OpenTail is an open of an archive too: a take's first, which sizes it.
+func (b *heldTake) OpenTail(ctx context.Context, path string, n int64) (io.ReadCloser, int64, error) {
+	if err := b.opening(ctx); err != nil {
+		return nil, 0, err
+	}
+	return b.Sandbox.OpenTail(ctx, path, n)
+}
+
+// opening counts an open, held where it is the at-th.
+func (b *heldTake) opening(ctx context.Context) error {
 	b.mu.Lock()
 	b.opened++
 	hold := b.at > 0 && b.opened == b.at
 	b.mu.Unlock()
 	if hold {
-		if err := b.wait(ctx); err != nil {
-			return nil, err
-		}
+		return b.wait(ctx)
 	}
-	return b.Sandbox.OpenFile(ctx, path)
+	return nil
 }
 
 // readBack is one take of a box's session as its reader read it: the archive,
@@ -847,7 +863,7 @@ type overJob struct {
 // overJobs are [overJob] on either harness.
 func overJobs() []overJob {
 	return []overJob{
-		{name: "Claude Code", at: 2,
+		{name: "Claude Code", at: 3,
 			job: func(t *testing.T) (*executor.Runner, sandbox.Sandbox, string, func()) {
 				runner, b := sessionBox(t, "2.1.310")
 				_, ran := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x"})
@@ -869,7 +885,7 @@ func overJobs() []overJob {
 				}
 				return strings.Contains(transcript, wentOnMark)
 			}},
-		{name: "OpenCode", at: 1,
+		{name: "OpenCode", at: 2,
 			job: func(t *testing.T) (*executor.Runner, sandbox.Sandbox, string, func()) {
 				runner, b := openCodeBox(t, t.TempDir())
 				dir := t.TempDir()

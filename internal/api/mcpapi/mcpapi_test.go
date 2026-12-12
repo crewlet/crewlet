@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
@@ -63,7 +64,7 @@ func surface(t *testing.T, registry string, search mcpapi.Searcher) *mcpapi.Serv
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return company },
+	svc, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return company },
 		Registry: search, Detail: noDetail, Restarter: &fakeRestarter{}, Checker: &fakeChecker{}, Values: valueStore(t),
 		SignIns: &fakeSignIns{}, Audit: &recordedAudit{}})
 	if err != nil {
@@ -132,14 +133,14 @@ func TestTheCatalogueSearchesTheRegistryOnlyWhenAsked(t *testing.T) {
 		t.Errorf("search text past its bound answered %v, want the query refused", err)
 	}
 
-	if _, err := mcpapi.New(mcpapi.Options{}); err == nil {
+	if _, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil)}); err == nil {
 		t.Error("a surface with no company reader was built")
 	}
 }
 
 func caller(grants ...iam.Grant) iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson, Stage: iam.StageActive,
-		Grants: grants, ReauthAt: time.Now().Add(-time.Hour)}
+		Grants: grants, ReauthAt: fleettime.New(nil, nil).LapseIn(-time.Hour)}
 }
 
 func get(t *testing.T, svc *mcpapi.Service, as iam.Principal, path string) (int, map[string]any) {
@@ -313,7 +314,7 @@ func detailSurface(t *testing.T) *mcpapi.Service {
 		}
 		return queries.MCPServerAnswer{}, queries.ErrMCPDetailUnavailable
 	}
-	svc, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return company },
+	svc, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return company },
 		Registry: &fakeRegistry{}, Detail: detail, Restarter: &fakeRestarter{}, Checker: &fakeChecker{}, Values: valueStore(t),
 		SignIns: &fakeSignIns{}, Audit: &recordedAudit{}})
 	if err != nil {
@@ -440,7 +441,7 @@ func TestAServersDetailIsEverybodysInTwoReadingsAndSaysWhyItCannotAnswer(t *test
 		body["server"] == nil || body["server"].(map[string]any)["name"] != "catalogue" {
 		t.Errorf("a server named catalogue answered %d %v, want its own detail", code, body)
 	}
-	if _, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return nil }}); err == nil {
+	if _, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return nil }}); err == nil {
 		t.Error("a surface with no detail was built")
 	}
 }

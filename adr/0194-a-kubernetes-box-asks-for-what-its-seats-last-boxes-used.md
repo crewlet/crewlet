@@ -13,51 +13,39 @@
   - `internal/sandbox.TestASeatWhoseLearnedSizeWasNotGrantedStartsAtTheDefaultForAnHour`
   - `internal/sandbox.TestASeatsBoxesEndingAtOnceOnOneNodeEachCount`
   - `internal/sandbox.TestAUseDatedAheadOfTheFleetsClocksDoesNotCount`
-  - `internal/sandbox.TestAReadingNearItsLargestIsKeptInWholeMiB`
+  - `internal/sandbox.TestAMetricsSampleIsReadInWholeMillicoresAndMiBRoundedDown`
   - `internal/sandbox.TestALaunchRecordsItsNodeAndItsBoxRecordsItsTurn`
-  - `internal/boxserve.TestTheHelperReportsWhatItsCgroupSaysTheBoxUsed`
-  - `internal/boxserve.TestTheHelpersBoxRouteCarriesWhatTheBoxUsed`
-  - `cmd/crewlet.TestBoxServeServesItsBoxAndEndsWithIt`
   - `internal/coord/kv.TestFleetContract`
   - `internal/coord/memory.TestFleetContract`
   - `internal/coord/kv.TestEveryPositionsFamilyIsDeclaredAtTheBoundItsWidestRecordFits`
   - `internal/engine.TestARemovedSeatLeavesNoBoxUse`
+  - `internal/sandbox.TestASweptBoxsPeaksAreKeptForItsSeat`
+  - `internal/coord.TestABoxMeterEntrysPeakIsNeverNegative`
 - **Tag-status:** unreleased
 
 ## The decision
 
 **A box starts small and grows by itself; nobody picks its size.** A box in
 the `kubernetes` cell
-([ADR-0192](0192-an-engine-on-kubernetes-starts-its-boxes-as-pods-itself-and-drives-them-over-the-box-protocol.md))
+([ADR-0192](0192-an-engine-on-kubernetes-starts-its-boxes-as-pods-itself-and-drives-them-over-exec.md))
 requests what its seat's last boxes needed and is limited to the block's
 `ceiling`. The request is never below `default_size` and never above the
 ceiling. CPU and memory are learned apart.
 
-**The helper reads what its box used from the box's own cgroup.** `crewlet
-box-serve` samples the cgroup accounting its container sees under
-`/sys/fs/cgroup` every five seconds: cgroup v2's files where they are
-(`memory.current`, `memory.stat`, `cpu.stat`), else cgroup v1's
-(`memory/memory.usage_in_bytes`, `memory/memory.stat`,
-`cpuacct/cpuacct.usage`). Where the cgroup keeps `memory.stat`, memory is the
-box's working set, the memory in use less the inactive page cache
-(`inactive_file`, v1's `total_inactive_file`) that the kernel reclaims before
-it ends anything, as the kubelet counts it. gVisor's cgroups keep no
-`memory.stat` in either layout (its v1 memory controller has
-`memory.usage_in_bytes` and its v2 `memory.current`), so under gVisor memory is
-the box's whole usage, its page cache and tmpfs included, and a box that
-filled `/tmp` asks for more than its working set; it is still held within the
-ceiling. The highest sample is kept. `memory.peak` is not read: it counts the
-page cache, so a box that cloned a large repository would read as one that
-needed its limit. CPU is `cpu.stat`'s `usage_usec` (v1's `cpuacct.usage`, in
-nanoseconds), averaged over each full minute between samples, the highest such
-minute kept. The helper answers both
-on the box's own route (`GET /v1/boxes/{box}`, the optional `usage` field),
-which every poll of a running run already reads. A file it cannot read is a
-value it does not report.
+**The box meter reads what a box used from the cluster's resource metrics.**
+Each pass of the box meter
+([ADR-0197](0197-the-fleet-counts-every-kubernetes-box-once.md)) lists the
+pods' samples from `metrics.k8s.io`, the kubelet's reading of each pod's CPU
+and memory working set (the memory in use less the inactive page cache the
+kernel reclaims before it ends anything), and raises the box's peak CPU and
+peak memory on its meter entry, each held to the ceiling, in whole millicores
+and MiB rounded down. Where the cluster serves no metrics, nothing is read and
+the seat keeps its size.
 
-**The engine keeps the most a box used, once the box ends.** The node driving a
-box keeps the highest reading its polls saw, reads the box once more as it
-kills it, and then appends the box's use to its seat's record in the
+**The engine keeps the most a box used, once the box ends.** The node that
+ends a box (its own node, or the meter's sweep where that node left the fleet)
+reads the box's peaks off its meter entry as it counts the box to its end, and
+then appends them to its seat's record in the
 coordination store (`box_use` in the positions register, one record per seat),
 so every node of the fleet asks the same size. The record keeps the seat's last
 10 boxes, oldest first, each with when it was read. The register keeps no age
@@ -117,12 +105,12 @@ against the round's two, as any loss does.
 
 ## Why the obvious alternative is wrong
 
-The obvious alternative is to read usage from the cluster's metrics API
-(`metrics.k8s.io`). It would need metrics-server in every cluster and a wider
-role for the engine's account, and it keeps a pod's working set at a
-resolution of a minute or so, too coarse to see the peak that decides whether a
-box fits. The helper samples the box's own cgroup every five seconds, and
-already answers the engine on every poll.
+The obvious alternative is a helper in the box reading the box's own cgroup.
+It would put the engine's binary in every box image, and code in the box runs
+as the helper's user and could change what it reports. The metrics API is the
+cluster's own reading, already listed every pass to charge what a box used
+above its default size, and its resolution of a sample a pass catches a
+build's sustained peak, which is what decides whether a box fits.
 
 Learning on the pod rather than in the store would need `patch` of pods, which
 ADR-0192 refuses the engine. Learning in the node's memory alone would have
@@ -136,14 +124,12 @@ seat that went quiet start again from the default.
 
 ## Security notes
 
-The helper runs as the box's own user, so code in the box can change what the
-helper reports. That moves only its own seat's request, and only within
-`[default_size, ceiling]`: the limit is the ceiling either way, and the quota
-still bounds the namespace. The engine accepts the field from a kubernetes box
-alone. A remote service's `usage` is not read, a negative value is read as
-unread, and a reading past the ceiling counts as the ceiling. The engine's
-account in the cluster is unchanged. A learned request the cluster does not
-grant is asked for once more at the default, so code that drives its own
+Code in the box can move its own seat's request only by using what it asks
+for, and only within `[default_size, ceiling]`: the limit is the ceiling
+either way, and the quota still bounds the namespace. The engine's account
+lists `metrics.k8s.io` pods in the boxes namespace and nothing more. A learned
+request the cluster does not grant is asked for once more at the default, so
+code that drives its own
 seat's request up (by reaching the ceiling on purpose, say) cannot keep the
 seat from a box; it costs that seat one refused request, or the start budget
 where no node takes the pod, once an hour on each node.

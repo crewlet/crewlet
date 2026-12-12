@@ -27,11 +27,11 @@ func driverFor(backend string) (*notify.StatusDriver, *poster) {
 //
 // A caller holding a single driver would raise it on the wrong backend or,
 // far more likely, on none: a driver refuses a trigger whose transport is
-// not its own, so the second chat surface a company runs would go silently
+// not its own, so a turn woken on any other backend would go silently
 // unindicated for ever.
 func TestTheIndicatorGoesUpOnTheBackendThatTriggeredTheTurn(t *testing.T) {
 	t.Parallel()
-	first, firstPoster := driverFor("mattermost")
+	first, firstPoster := driverFor("chat")
 	second, secondPoster := driverFor("slack")
 	set := notify.NewStatuses(first, second)
 
@@ -47,7 +47,7 @@ func TestTheIndicatorGoesUpOnTheBackendThatTriggeredTheTurn(t *testing.T) {
 	// no turn ever waits on a chat backend. See [poster.shownAtLeast].
 	secondPoster.shownAtLeast(t, 1)
 	if len(firstPoster.shown()) != 0 {
-		t.Errorf("a Slack trigger raised the Mattermost indicator: %v", firstPoster.shown())
+		t.Errorf("a Slack trigger raised the Chatlet indicator: %v", firstPoster.shown())
 	}
 }
 
@@ -94,11 +94,11 @@ func TestAnEmptySetIsSafeToCallThrough(t *testing.T) {
 // the backend expired the status on its own.
 func TestStoppingTheSetClearsEveryBackend(t *testing.T) {
 	t.Parallel()
-	first, firstPoster := driverFor("mattermost")
+	first, firstPoster := driverFor("chat")
 	second, secondPoster := driverFor("slack")
 	set := notify.NewStatuses(first, second)
 
-	for _, backend := range []string{"mattermost", "slack"} {
+	for _, backend := range []string{"chat", "slack"} {
 		if s := set.Begin(context.Background(), "swe", "turn-"+backend, "plan",
 			map[string]string{"transport": backend, "channel": "C", "ts": "1"}); s == nil {
 			t.Fatalf("%s raised no indicator", backend)
@@ -160,9 +160,9 @@ func TestReleasingOneTurnsHoldLeavesTheOthersUp(t *testing.T) {
 func TestTheSetNamesItsBackends(t *testing.T) {
 	t.Parallel()
 	slackDriver, _ := driverFor("slack")
-	mmDriver, _ := driverFor("mattermost")
-	got := notify.NewStatuses(slackDriver, mmDriver).Backends()
-	if len(got) != 2 || got[0] != "mattermost" || got[1] != "slack" {
+	chatDriver, _ := driverFor("chat")
+	got := notify.NewStatuses(slackDriver, chatDriver).Backends()
+	if len(got) != 2 || got[0] != "chat" || got[1] != "slack" {
 		t.Fatalf("backends = %v", got)
 	}
 }

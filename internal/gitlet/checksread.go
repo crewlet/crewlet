@@ -63,7 +63,7 @@ func scanCheck(scan func(...any) error, more ...any) (CheckRow, error) {
 	}
 	r.State, r.Purpose = CheckState(state), CheckPurpose(purpose)
 	r.Reason, r.Placement = CheckReason(reason), CheckPlacement(placement)
-	r.QueuedAt, r.StartedAt, r.FinishedAt = activityAt(queuedAt), activityAt(startedAt), activityAt(finishedAt)
+	r.QueuedAt, r.StartedAt, r.FinishedAt = activityAt(queuedAt), claimStartedAt(startedAt), activityAt(finishedAt)
 	if exitCode.Valid {
 		code := int(exitCode.Int64)
 		r.ExitCode = &code

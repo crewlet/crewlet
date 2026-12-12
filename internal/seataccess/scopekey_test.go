@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -42,7 +43,7 @@ func TestAKeyIsWithinReachAsItsVendorMatchesIt(t *testing.T) {
 	if !slices.Equal(d.Scope, []string{"ENG", "~Bob"}) {
 		t.Errorf("NormalizedFor = %v", d.Scope)
 	}
-	if got := seataccess.ScopeKey(seataccess.LaneMattermost, " Town-Square "); got != "Town-Square" {
+	if got := seataccess.ScopeKey(seataccess.LaneGitLab, " Acme/API "); got != "Acme/API" {
 		t.Errorf("another lane's entry = %q, want it trimmed and otherwise as written", got)
 	}
 }
@@ -72,6 +73,7 @@ func keysSync(t *testing.T, v seataccess.Vendor, ledger seataccess.Ledger, role 
 	t.Helper()
 	role.Name, role.Handle = "SRE", "sre"
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC) }, nil),
 		Vendor: v, Open: seataccess.OpenInput{Config: &config.Company{Name: "Acme", Roles: []config.Role{role}}},
 		Ledger: ledger, Sink: seataccesstest.NewSink(), Pass: "pass-1", By: "reconcile loop",
 		Now: func() time.Time { return time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC) },

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -63,7 +64,7 @@ func TestAnIdentityBatchReachesTheCredentialListener(t *testing.T) {
 	lineage := uuid.NewString()
 	session, err := iamdomain.EncodeSession(iamdomain.Session{
 		V: iamdomain.DocumentVersion, Person: founder,
-		AbsoluteExpiresAt: time.Unix(1_800_000_000, 0).UTC(),
+		AbsoluteExpiresAt: fleettime.StoredDeadline(time.Unix(1_800_000_000, 0).UTC()),
 	})
 	if err != nil {
 		t.Fatal(err)

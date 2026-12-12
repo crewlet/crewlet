@@ -16,10 +16,9 @@
   - `internal/config.TestAChecksCellIsKubernetesWhereItsDefaultOrItsCatalogueSaysSo`
   - `internal/config.TestTheChecksBlockIsHeldToItsRules`
   - `internal/config.TestAChecksContainerIsReachedExactlyWhereTheImageIs`
-  - `internal/sandbox.TestAFullQuotaHoldsTheRunAndAReachedCeilingSaysWhich`
+  - `internal/sandbox.TestAQuotaWithNoRoomHoldsTheRun`
   - `internal/sandbox.TestAKubernetesCellIsAskedForRoomWithoutAPodBeingMade`
-  - `internal/kubeapi.TestADryRunCreateStoresNothingAndMeetsTheQuota`
-  - `internal/sandbox.TestAHomeRelativePathIsTheHomesInARemoteBox`
+  - `internal/sandbox.TestAHomeRelativePathIsTheHomesInAKubernetesBox`
   - `internal/engine.TestALoopbackBindOnLinuxWarnsAContainerCompany`
   - `internal/httpx.TestALoopbackURLIsOneNoOtherMachineCanDial`
 - **Tag-status:** unreleased
@@ -44,9 +43,9 @@ Gitlet node that claimed the check, through the same backend, namespace, image
 and ceiling as a seat's, at `default_size` since it belongs to no seat
 ([ADR-0194](0194-a-kubernetes-box-asks-for-what-its-seats-last-boxes-used.md)),
 labelled as a check's and recording its attempt.
-Its environment, its check's token file among the files its setup writes,
-rides the pod's Secret, never its spec; the engine pins its helper's
-certificate. The engine's rights in the namespace do not change.
+Its environment rides the pod's Secret, never its spec, and its check's token
+file is written over the pod's exec, never on a command line. The engine's
+rights in the namespace do not change.
 
 **A pod reaches Gitlet where a run's box does.** A check's bases are the node's
 `CREWLET_BOX_GIT_URL` and its `/box/gitlet` sibling, written as a pod dials
@@ -101,13 +100,14 @@ timeout reads as the commit's, never as a lost box.
 **A box an attempt left is reclaimed as a container is.** The node's runner
 lists its check pods, judges each by its attempt's row and deletes those whose
 attempt is over, the Secret going with the pod. A pod whose node never returns
-is ended by its helper's lease and its deadline.
+is ended by the box meter's sweep
+([ADR-0192](0192-an-engine-on-kubernetes-starts-its-boxes-as-pods-itself-and-drives-them-over-exec.md))
+and its deadline.
 
-**A home-relative path is the box's home over the protocol.** A setup step's
+**A home-relative path is the box's home in every cell.** A setup step's
 file, the check's and a run's Gitlet credential among them, is written relative
-to the home, which a local box reads as the home's; the remote client maps it
-onto the protocol's home before it is sent, and a path out of the home is still
-refused by the box.
+to the home, which a local or kubernetes box reads as the home's, and a path
+out of the home is refused by the box.
 
 ## Why the obvious alternative is wrong
 
@@ -139,6 +139,5 @@ the pod.
 
 A check's own image or namespace apart from its company's seats', or a size
 learned from past checks: a check's pod is made as a seat's box is, at
-`default_size`. Checks in the `remote` cell. How the
-cluster isolates a check's pod (its RuntimeClass, network policies and quota)
-stays the cluster operator's, as ADR-0192 says.
+`default_size`. How the cluster isolates a check's pod (its RuntimeClass,
+network policies and quota) stays the cluster operator's, as ADR-0192 says.

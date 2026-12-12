@@ -184,7 +184,7 @@ func queuedPart(q CheckQueued, at applyContext) checkPart {
 func startedPart(s CheckStarted) checkPart {
 	return checkPart{run: &checkRun{
 		runner: s.Runner, placement: string(s.Placement), box: s.Box,
-		startedAt: store.EncodeTime(s.StartedAt), required: s.Required,
+		startedAt: store.EncodeTime(s.StartedAt.Shown()), required: s.Required,
 	}}
 }
 

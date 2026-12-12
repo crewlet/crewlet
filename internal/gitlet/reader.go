@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -262,6 +263,14 @@ func activityAt(encoded int64) time.Time {
 		return time.Time{}
 	}
 	return store.DecodeTime(encoded)
+}
+
+// claimStartedAt is a claim's StartedAt column read back, zero for none
+// ([activityAt]).
+//
+//fleettime:decode
+func claimStartedAt(encoded int64) fleettime.Started {
+	return fleettime.StoredStarted(activityAt(encoded))
 }
 
 // namedIn reads the repository a name names in tx, at the checkpoint cp — and

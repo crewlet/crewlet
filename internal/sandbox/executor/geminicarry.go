@@ -51,20 +51,20 @@ func (GeminiCLI) VersionCommand() string { return "gemini --version" }
 // another box can be continued by release box: both [geminiRelease]
 // ([carrier], [exactCarry]).
 func (GeminiCLI) Continues(box, writer string) (bool, string) {
-	return exactCarry("Gemini CLI", geminiRelease, box, writer)
+	return exactCarry("Gemini CLI", geminiRelease(), box, writer)
 }
 
 // ContinuesWriter is [GeminiCLI.Continues] judged of the writer alone
 // ([carrier]): only a session [geminiRelease] wrote.
 func (GeminiCLI) ContinuesWriter(writer string) (bool, string) {
-	return exactWriter("Gemini CLI", geminiRelease, writer)
+	return exactWriter("Gemini CLI", geminiRelease(), writer)
 }
 
 // continuesInPlace reports whether a box whose Gemini CLI is release box
 // continues a session at all, the copy it holds as much as one carried to it
 // ([inPlaceGate]): only on [geminiRelease].
 func (GeminiCLI) continuesInPlace(box string) (bool, string) {
-	return exactInPlace("Gemini CLI", geminiRelease, box)
+	return exactInPlace("Gemini CLI", geminiRelease(), box)
 }
 
 // Pack packs session now, as a run's script packs it once the harness exits
@@ -145,7 +145,7 @@ func geminiGate(paths Paths, fresh []freshCopy) chatGate {
 		harness: "Gemini CLI",
 		locate:  geminiLocate(paths),
 		restore: restore,
-		release: geminiRelease,
+		release: geminiRelease(),
 		fresh:   fresh,
 	}
 }

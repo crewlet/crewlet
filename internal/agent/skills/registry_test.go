@@ -60,7 +60,7 @@ func keysOf(in []skills.Skill) []string {
 func TestOnlyTheSkillsForThisSurfaceAreOffered(t *testing.T) {
 	t.Parallel()
 	r := registry(t,
-		skill("chat", skills.Trigger{MCPServer: "mattermost"}, true),
+		skill("chat", skills.Trigger{MCPServer: "slack"}, true),
 		skill("code", skills.Trigger{MCPServer: "gitlab"}, true),
 		skill("recall", skills.Trigger{Tool: "query_episodes"}, false),
 	)
@@ -116,9 +116,9 @@ func TestPhaseScopingIsOptOut(t *testing.T) {
 func TestAnEditReplacesTheSkillWholesale(t *testing.T) {
 	t.Parallel()
 	r := registry(t, skill("chat", skills.Trigger{AnyOf: []skills.Trigger{
-		{MCPServer: "mattermost"}, {MCPServer: "slack"}}}, true))
+		{MCPServer: "gitlab"}, {MCPServer: "slack"}}}, true))
 
-	narrowed := skill("chat", skills.Trigger{MCPServer: "mattermost"}, true)
+	narrowed := skill("chat", skills.Trigger{MCPServer: "gitlab"}, true)
 	change, err := r.PutPage(narrowed)
 	if err != nil {
 		t.Fatalf("PutPage: %v", err)

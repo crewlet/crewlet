@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -141,13 +142,13 @@ func (liveLog) Checkpoint(_ context.Context, run string, _ statelog.Freshness) (
 func TestADeepRunInFlightIsTheLatestRunWithItsProgress(t *testing.T) {
 	t.Parallel()
 	now := func() time.Time { return time.Unix(160, 0) }
-	got, err := Sources{Advisor: liveLog{}, Now: now}.latestRun(t.Context())
+	got, err := Sources{FleetTime: fleettime.New(nil, nil), Advisor: liveLog{}, Now: now}.latestRun(t.Context())
 	if err != nil || got == nil || got.RunID != "run-1" || got.Status != RunRunning || got.Kind != "deep" ||
 		len(got.Progress) != 1 || got.Trigger != string(advisordomain.TriggerSchedule) {
 		t.Fatalf("latest = %+v (%v), want the slot's deep run running with its line", got, err)
 	}
 	pressed := liveLog{pending: []advisordomain.RunRow{{ID: "run-1", By: "ada", Kind: advisordomain.RunKindDeep}}}
-	got, err = Sources{Advisor: pressed, Now: now}.latestRun(t.Context())
+	got, err = Sources{FleetTime: fleettime.New(nil, nil), Advisor: pressed, Now: now}.latestRun(t.Context())
 	if err != nil || got.By != "ada" || got.Kind != "deep" || len(got.Progress) != 1 {
 		t.Errorf("latest = %+v (%v), want ada's deep run with its line", got, err)
 	}
@@ -190,7 +191,7 @@ func TestTheLatestRunPrefersNewerTruthOverAStaleLiveRun(t *testing.T) {
 		{"unheard past a deep run's longest", heard.Add(-time.Hour), heard.Add(duty.DeepLongest), "recorded"},
 		{"heard since the last record", heard.Add(-time.Hour), heard.Add(time.Minute), "orphan"},
 	} {
-		got, err := Sources{Advisor: staleLog{heard: heard, ended: tc.ended},
+		got, err := Sources{FleetTime: fleettime.New(nil, nil), Advisor: staleLog{heard: heard, ended: tc.ended},
 			Now: func() time.Time { return tc.now }}.latestRun(t.Context())
 		if err != nil || got == nil || got.RunID != tc.want || (tc.want == "orphan") != (got.Status == RunRunning) {
 			t.Errorf("%s: latest = %+v (%v), want %s", tc.name, got, err, tc.want)
@@ -308,12 +309,12 @@ func TestAFinishedRunKeepsItsWholeTrailReadable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := Sources{Advisor: finishedLog{record: record, trail: trail}}.latestRun(t.Context())
+	got, err := Sources{FleetTime: fleettime.New(nil, nil), Advisor: finishedLog{record: record, trail: trail}}.latestRun(t.Context())
 	if err != nil || got == nil || got.Kind != "deep" || len(got.Progress) != 30 ||
 		got.Progress[0].Text != "A1 confirmed: line 0" || got.Progress[29].Text != "A30 confirmed: line 29" {
 		t.Fatalf("latest = %+v (%v), want the run's thirty lines, oldest first", got, err)
 	}
-	gone, err := Sources{Advisor: finishedLog{record: record}}.latestRun(t.Context())
+	gone, err := Sources{FleetTime: fleettime.New(nil, nil), Advisor: finishedLog{record: record}}.latestRun(t.Context())
 	if err != nil || len(gone.Progress) != 3 || gone.Progress[2].Text != "A30 confirmed: line 29" {
 		t.Errorf("latest with its lines gone = %+v (%v), want the record's last three", gone, err)
 	}
@@ -334,7 +335,7 @@ func TestAPressesRunSaysWhyItsDeepPartDidNotRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := Sources{Advisor: finishedLog{record: kept}}.latestRun(t.Context())
+	got, err := Sources{FleetTime: fleettime.New(nil, nil), Advisor: finishedLog{record: kept}}.latestRun(t.Context())
 	if err != nil || got.DeepSkipped == nil || *got.DeepSkipped != "kept" || got.DeepKeptFrom == nil ||
 		!got.DeepKeptFrom.Equal(from) || got.Budget != nil {
 		t.Fatalf("latest = %+v (%v), want the deep part kept from its time, no budget", got, err)
@@ -347,7 +348,7 @@ func TestAPressesRunSaysWhyItsDeepPartDidNotRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	full, err := Sources{Advisor: finishedLog{record: ran}}.latestRun(t.Context())
+	full, err := Sources{FleetTime: fleettime.New(nil, nil), Advisor: finishedLog{record: ran}}.latestRun(t.Context())
 	if err != nil || full.DeepSkipped != nil || full.Budget == nil || full.Model.Repaired == nil {
 		t.Errorf("a run that investigated = %+v (%v), want its budget and no skip", full, err)
 	}

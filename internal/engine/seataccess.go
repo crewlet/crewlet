@@ -39,16 +39,22 @@ var ErrSeatAccessBusy = errors.New("engine: a sync for this integration is runni
 // SeatAccessLedger is the fleet's account ledger, or an error on an engine
 // built with no fleet store, which [New] never builds.
 func (e *Engine) SeatAccessLedger() (seataccess.Ledger, error) {
-	if e == nil || e.backends == nil || e.backends.Fleet == nil {
-		return nil, errors.New("engine: this engine holds no coordination store to " +
-			"keep the seat access ledger in; it was not built by engine.New")
-	}
-	ledger, err := seataccess.NewCoordLedger(e.backends.Fleet)
+	ledger, err := e.seatAccessReads()
 	if err != nil {
 		return nil, err
 	}
 	// A WRITE NAMING A SEAT MEASURES ITS ACCESS REVIEW (ADR-0111).
 	return reviewingLedger{Ledger: ledger, kick: e.kickAccessReviews}, nil
+}
+
+// seatAccessReads is the fleet's account ledger as stored, which a reader of
+// all of it reads whole, or an error on an engine built with no fleet store.
+func (e *Engine) seatAccessReads() (*seataccess.CoordLedger, error) {
+	if e == nil || e.backends == nil || e.backends.Fleet == nil {
+		return nil, errors.New("engine: this engine holds no coordination store to " +
+			"keep the seat access ledger in; it was not built by engine.New")
+	}
+	return seataccess.NewCoordLedger(e.backends.Fleet)
 }
 
 // seatAccessAccounts is each seat's account the ledger records as held for
@@ -185,6 +191,7 @@ func (e *Engine) syncSeatAccess(
 		Handles:    in.handles,
 		Disconnect: in.disconnect,
 		OnDrift:    e.publishDriftRestored,
+		Fleet:      e.FleetTime(),
 		// THE MIGRATION'S GATE: until the document marks the integration
 		// migrated, its seats say nothing per seat and, read as off, would
 		// have every account turned off. A disconnect is not gated: it acts

@@ -38,6 +38,11 @@ func (l *CoordLedger) Records(ctx context.Context, kind integration.Kind) (map[s
 	if err != nil {
 		return nil, fmt.Errorf("seataccess: read the %s ledger: %w", kind, err)
 	}
+	return decodeRecords(kind, raw)
+}
+
+// decodeRecords is kind's records as stored, decoded by handle.
+func decodeRecords(kind integration.Kind, raw map[string][]byte) (map[string]Record, error) {
 	out := make(map[string]Record, len(raw))
 	for handle, value := range raw {
 		var rec Record
@@ -49,6 +54,30 @@ func (l *CoordLedger) Records(ctx context.Context, kind integration.Kind) (map[s
 		out[handle] = rec
 	}
 	return out, nil
+}
+
+// AllRecords is every integration's records, by integration then handle, read
+// in ONE listing of the store ([coord.SeatAccess.AllSeatAccessRecords]): a
+// reader of the whole ledger, the atlas on every turn, listed it once per
+// integration. An integration holding a record this build cannot decode is
+// raised, as in [Records], and left out; every other one is answered beside
+// that error, as its own listing would have been.
+func (l *CoordLedger) AllRecords(ctx context.Context) (map[integration.Kind]map[string]Record, error) {
+	raw, err := l.store.AllSeatAccessRecords(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("seataccess: read the ledger: %w", err)
+	}
+	out := make(map[integration.Kind]map[string]Record, len(raw))
+	var failed []error
+	for kind, records := range raw {
+		decoded, err := decodeRecords(integration.Kind(kind), records)
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		out[integration.Kind(kind)] = decoded
+	}
+	return out, errors.Join(failed...)
 }
 
 // SeatRecord implements [Ledger]: the seat's one key, read on a turn, where a

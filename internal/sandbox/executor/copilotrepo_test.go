@@ -418,7 +418,7 @@ func TestACopilotResumeLaunchesTheSetsItsSessionStored(t *testing.T) {
 }
 
 // A RUN THAT NEEDS ITS EXTENSION FOR ITS CHECKOUTS ALONE NEVER FAILS FOR IT
-// BEING OFF (D709): with the home's extensions switched off, a run with a
+// BEING OFF: with the home's extensions switched off, a run with a
 // bridge and no notes is written no checkout extension and says once, through
 // its skip log, that a repository cloned during it is not handed; a launch that
 // fits runs, and one Copilot refuses fails, typed, naming the extension, its

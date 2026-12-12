@@ -82,6 +82,9 @@ func (s *fakeSource) Required(statelog.Position) []objstore.Walk {
 // table's, and a store move walks the required tables too.
 func (s *fakeSource) Moved(at statelog.Position) []objstore.Walk { return s.Required(at) }
 
+// StoredBytes counts nothing: no case here is about the storage limit.
+func (s *fakeSource) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+
 // fakeWalk is a [fakeSource]'s walk, keyset-paged on the key as a table's is.
 type fakeWalk struct {
 	s     *fakeSource

@@ -10,12 +10,12 @@ import (
 	"testing"
 )
 
-// grokInput is testdata/grok/1.0.92/<name>: a hook's input as Grok Build 1.0.92
-// handed it to a hook of the run's settings (captured through the runner's own
-// settings, against a stand-in model).
+// grokInput is testdata/grok/2.0.15/<name>: a hook's input as Grok Build 2.0.15
+// handed it to a hook of the home's settings (captured against a stand-in
+// model, each string past 300 characters cut, its home's path /tmp/box).
 func grokInput(t *testing.T, name string) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "grok", "1.0.92", name))
+	raw, err := os.ReadFile(filepath.Join("testdata", "grok", "2.0.15", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func grokInput(t *testing.T, name string) string {
 func noEnv(string) string { return "" }
 
 // grokMain is the session of every captured input: the run's own.
-const grokMain = "11111111-2222-4333-8444-0000000000a2"
+const grokMain = "11111111-2222-4333-8444-0000000000f1"
 
 // grokThreadFile is a -thread-file naming session, as a run's script writes it.
 func grokThreadFile(t *testing.T, session string) string {
@@ -41,7 +41,7 @@ func grokThreadFile(t *testing.T, session string) string {
 // A GROK FIRING TAKES AT THE BRIDGE'S BOUNDARY FOR ITS EVENT AND HANDS THE ANSWER
 // UNDER THAT EVENT'S NAME: PostToolUse and PostToolUseFailure after a batch,
 // each answered as itself (Grok hands a failure's answer under its own name),
-// and Stop at the finish, the Stop 1.0.92 fires again once its block was
+// and Stop at the finish, the Stop 2.0.15 fires again once its block was
 // handed over (stop_hook_active) too, so a note that came since is not left
 // for the review; the token alone on stderr.
 //
@@ -54,7 +54,7 @@ func TestAGrokFiringTakesAtItsEventsBoundaryAndAnswersAsItsEvent(t *testing.T) {
 	for _, tc := range []struct {
 		input, boundary, event string
 	}{
-		{"posttooluse-mcp.json", boundaryBatch, "PostToolUse"},
+		{"posttooluse-shell.json", boundaryBatch, "PostToolUse"},
 		{"posttoolusefailure-mcp.json", boundaryBatch, "PostToolUseFailure"},
 		{"stop.json", boundaryFinish, ""},
 		{"stop-active.json", boundaryFinish, ""},
@@ -93,18 +93,18 @@ func TestAGrokSubagentsFiringTakesNothing(t *testing.T) {
 	t.Parallel()
 	answer := `{"crewlet_take":"[crewlet take t-1]","hookSpecificOutput":{"hookEventName":"PostToolUse",` +
 		`"additionalContext":"Use main.\n\n[crewlet take t-1]"}}`
-	child := strings.ReplaceAll(grokInput(t, "posttooluse-mcp.json"), grokMain, "01a205c8-9b2b-79e3-9a56-a4594d1d97c3")
+	child := strings.ReplaceAll(grokInput(t, "posttooluse-shell.json"), grokMain, "01a205c8-9b2b-79e3-9a56-a4594d1d97c3")
 	for _, tc := range []struct {
 		name, input string
 		thread      []string
 		takes       int
 	}{
-		{"the main session's", grokInput(t, "posttooluse-mcp.json"), []string{"-thread-file", grokThreadFile(t, grokMain)}, 1},
+		{"the main session's", grokInput(t, "posttooluse-shell.json"), []string{"-thread-file", grokThreadFile(t, grokMain)}, 1},
 		{"a subagent's", child, []string{"-thread-file", grokThreadFile(t, grokMain)}, 0},
 		{"a subagent's stop", strings.ReplaceAll(grokInput(t, "stop.json"), grokMain, "01a205c8-9b2b-79e3-9a56-a4594d1d97c3"),
 			[]string{"-thread-file", grokThreadFile(t, grokMain)}, 0},
-		{"no thread file", grokInput(t, "posttooluse-mcp.json"), nil, 0},
-		{"an unreadable thread file", grokInput(t, "posttooluse-mcp.json"),
+		{"no thread file", grokInput(t, "posttooluse-shell.json"), nil, 0},
+		{"an unreadable thread file", grokInput(t, "posttooluse-shell.json"),
 			[]string{"-thread-file", filepath.Join(t.TempDir(), "absent")}, 0},
 	} {
 		m := newFakeMCP(t, answer)
@@ -126,11 +126,11 @@ func grokSkillDigest(t *testing.T) string {
 		t.Fatalf("the captured read holds no raw_output (%v)", err)
 	}
 	sum := sha256.Sum256([]byte(*in.ToolResponse.FileContent.RawOutput))
-	return "crewlet:probe-skill=" + hex.EncodeToString(sum[:])
+	return "crewlet:probe=" + hex.EncodeToString(sum[:])
 }
 
 // A GROK SKILL HOOK REPORTS A SKILL THE RUN'S OWN SESSION READ WHOLE AS WRITTEN,
-// BY ITS LISTED NAME, AND NOTHING ELSE: not a file 1.0.92 failed to read (its
+// BY ITS LISTED NAME, AND NOTHING ELSE: not a file Grok failed to read (its
 // response a FileNotFound), not a part of the file (`offset`), a file Grok cut
 // or the model rewrote (the text read is not the SHA-256 -skill-digest names),
 // not a skill the hook has no digest of, and not a subagent's read, which is in
@@ -152,7 +152,7 @@ func TestAGrokSkillHookReportsOnlyTheRunsOwnWholeRead(t *testing.T) {
 		reported            bool
 	}{
 		{"a whole read", read, digest, true},
-		{"a missing file", grokInput(t, "posttooluse-skill-missing.json"), digest, false},
+		{"a missing file", strings.ReplaceAll(read, `"raw_output":"---\n`, `"raw_output":null,"was":"`), digest, false},
 		{"a part of the file", part, digest, false},
 		{"a skill with no digest", read, "crewlet:other=" + strings.Repeat("0", 64), false},
 		{"a subagent's read", strings.ReplaceAll(read, grokMain, child), digest, false},
@@ -163,13 +163,13 @@ func TestAGrokSkillHookReportsOnlyTheRunsOwnWholeRead(t *testing.T) {
 		if stdout != "" || len(m.calls) != 0 {
 			t.Errorf("%s: a loads-only hook answered %q and took %d times", tc.name, stdout, len(m.calls))
 		}
-		if got := len(m.skills) == 1 && m.skills[0] == "crewlet:probe-skill"; got != tc.reported || len(m.skills) > 1 {
-			t.Errorf("%s: reported %v, want crewlet:probe-skill reported: %v", tc.name, m.skills, tc.reported)
+		if got := len(m.skills) == 1 && m.skills[0] == "crewlet:probe"; got != tc.reported || len(m.skills) > 1 {
+			t.Errorf("%s: reported %v, want crewlet:probe reported: %v", tc.name, m.skills, tc.reported)
 		}
 	}
 }
 
-// A GROK RUN'S SHUTDOWN STOP TAKES NOTHING: 1.0.92 fires Stop once more as it
+// A GROK RUN'S SHUTDOWN STOP TAKES NOTHING: 2.0.15 fires Stop once more as it
 // exits (reason `shutdown`, after the turn's), and no request follows it, so a
 // note taken there would be spent on no model and only told again.
 //

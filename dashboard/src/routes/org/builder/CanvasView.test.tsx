@@ -887,15 +887,11 @@ describe("an agent seat is toned, and nothing else is", () => {
 describe("the first view", () => {
   /** The chart's scale and where a card is drawn, in the viewport's pixels. */
   const placed = (container: HTMLElement, card: HTMLElement) => {
-    const world = canvasWorld(container).style.transform;
-    const w = /translate\((-?[\d.e-]+)px,\s*(-?[\d.e-]+)px\)(?:\s*scale\(([\d.e-]+)\))?/.exec(
-      world,
-    );
-    const c = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(card.style.transform);
-    if (!w || !c) throw new Error(`not placed: ${world}`);
-    const k = Number(w[3] ?? 1);
-    const left = Number(w[1]) + Number(c[1]) * k;
-    const top = Number(w[2]) + Number(c[2]) * k;
+    const world = transformOf(canvasWorld(container));
+    const c = translate(card);
+    const k = world.k;
+    const left = world.x + c.x * k;
+    const top = world.y + c.y * k;
     const right = left + CARD_WIDTH * k;
     return { scale: k, left, right, top, middle: (left + right) / 2 };
   };
@@ -1567,10 +1563,6 @@ describe("focus", () => {
 
   test("a relayout keeps the node the operator acted on where it was on screen", () => {
     const { probe, container } = mount();
-    const translate = (el: HTMLElement) => {
-      const [, x, y] = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(el.style.transform)!;
-      return { x: Number(x), y: Number(y) };
-    };
     const place = (name: string) => {
       const world = translate(canvasWorld(container));
       const box = translate(boxOf(name));
@@ -1595,7 +1587,9 @@ describe("focus", () => {
     LayoutObserver.settle();
     const after = place("Acme");
     expect(after.world).not.toEqual(before.world);
-    expect(after.screen).toEqual(before.screen);
+    // Within a twentieth of a pixel: each offset is read back at six significant digits.
+    expect(after.screen.x).toBeCloseTo(before.screen.x, 1);
+    expect(after.screen.y).toBeCloseTo(before.screen.y, 1);
   });
 
   test("collapse all keeps the company open, and expand all opens everything", () => {
@@ -2208,7 +2202,20 @@ describe("adding a node in the chart", () => {
 
 /** Where the layout put a card, read off the transform the chart writes. */
 function translate(card: HTMLElement): { x: number; y: number } {
-  const match = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(card.style.transform);
-  if (!match) throw new Error(`this card is not placed: ${card.style.transform}`);
-  return { x: Number(match[1]), y: Number(match[2]) };
+  const { x, y } = transformOf(card);
+  return { x, y };
+}
+
+/**
+ * An element's `translate(x, y) scale(k)`, read back as the CSSOM serializes
+ * it: a zero y is dropped (`translate(24px)`), and numbers keep six
+ * significant digits, as a browser writes them.
+ */
+function transformOf(element: HTMLElement): { x: number; y: number; k: number } {
+  const n = String.raw`(-?[\d.]+(?:e[+-]?\d+)?)`;
+  const match = new RegExp(
+    String.raw`^translate\(${n}px(?:,\s*${n}px)?\)(?:\s*scale\(${n}\))?$`,
+  ).exec(element.style.transform);
+  if (!match) throw new Error(`not placed: ${element.style.transform}`);
+  return { x: Number(match[1]), y: Number(match[2] ?? 0), k: Number(match[3] ?? 1) };
 }

@@ -1,0 +1,160 @@
+name: release check
+
+# release.yml's build in SNAPSHOT mode, publishing nothing: goreleaser builds
+# the four targets, archives and checksums, the built binary must report its
+# stamped version, and both platforms' images are built from dist/ and
+# scanned. On demand, and on every pull request touching the release surface,
+# so the build never runs for the first time on the tag that publishes.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    # Only when the release surface itself changes. What breaks here is this
+    # config, the Dockerfile and what it reads, the module's own toolchain, or
+    # the variable the -X flag stamps: moving or renaming internal/version's
+    # `value` makes the stamp apply to nothing, and running the built binary
+    # is what proves it still lands.
+    paths:
+      - ".goreleaser.yaml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/release-check.yml"
+      - "go.mod"
+      - "internal/version/**"
+      # The before hooks' generators: a module the notices can no longer
+      # read, or a note helper that no longer builds, fails the release
+      # rather than the pull request unless the build runs here too.
+      - "scripts/notices/**"
+      - "scripts/notehelper/**"
+      # The git the image builds, checked by the image's own build.
+      - "scripts/git.sh"
+      - "scripts/git-pin.env"
+
+permissions:
+  contents: read
+
+# A newer push to the pull request supersedes the build of the older one.
+concurrency:
+  group: release-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  snapshot:
+    name: goreleaser snapshot
+    # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
+    runs-on: ubuntu-24.04
+    # 15-29 minutes over thirty pull requests' runs, nearly all of it the
+    # four cold builds and the arm64 image under QEMU.
+    timeout-minutes: 45
+    steps:
+      # Full history and tags, as release.yml checks out: goreleaser reads the
+      # newest tag and the history behind it in snapshot mode too.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # NO CACHE, READ OR WRITTEN, as in release.yml: the rehearsal downloads
+      # every module and compiles every target cold, as the tag will. No
+      # GOTOOLCHAIN is set: setup-go installs go.mod's own toolchain and exports
+      # GOTOOLCHAIN=local to every later step.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The image is built for linux/arm64 as well as amd64, and the base
+      # image's package install RUNs on the target architecture. Without
+      # binfmt registered, the arm64 leg fails at apt-get with an exit code
+      # and no explanation.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # goreleaser ITSELF FLOATS within its major, `~> v2` in every step: the
+      # newest v2 on each run, so the snapshot rehearses with the goreleaser
+      # a tag pushed today would publish with. Not an exact version, because
+      # Dependabot bumps the action's ref and never a `with:` input — an
+      # exact goreleaser would be a version nothing watches, aging until
+      # somebody remembered, which is golangci-lint's reason in ci.yml. Not
+      # `latest`, because .goreleaser.yaml is a `version: 2` config and a v3
+      # is a migration of it, made by hand with the config rather than met
+      # at tag time. The cost: a release is built by whatever v2 was newest
+      # that day, which the action checks only against the checksums file of
+      # that same release.
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "~> v2"
+          # `check` first so a config error is reported as a config error
+          # rather than as whatever the build does with a bad field.
+          args: check
+
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "~> v2"
+          args: release --snapshot --clean --skip=sign
+
+      - name: Prove the built binary reports the stamped version
+        # THE CHECK THAT CAN SEE A DEAD STAMP: the snapshot's version,
+        # `main-` and the commit, is never what Go derives from the module, so
+        # a -X flag that applies to nothing fails here.
+        run: |
+          want="$(jq -er .version dist/metadata.json)"
+          reported="$(dist/crewlet_linux_amd64_v1/crewlet --version | awk '{print $2}')"
+          [ "${reported}" = "${want}" ] || {
+            echo "::error::the binary reports ${reported}, not ${want}"
+            exit 1
+          }
+
+      # One image per platform, into the local Docker: nothing here pushes.
+      - name: build the linux/amd64 image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: crewlet:snapshot-amd64
+      - name: build the linux/arm64 image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: crewlet:snapshot-arm64
+      # The image scan's settings, the same in release.yml and main-image.yml. Read from the local Docker only.
+      - name: scan the linux/amd64 image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+        with:
+          image-ref: crewlet:snapshot-amd64
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          cache: false
+      - name: scan the linux/arm64 image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+        with:
+          image-ref: crewlet:snapshot-arm64
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          cache: false
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshot-dist
+          # The unarchived per-target directories are the same binaries
+          # again; uploading only what a user would download keeps this
+          # under a gigabyte.
+          path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+          if-no-files-found: error
+          # For a reviewer to run what the pull request builds, nothing else
+          # reads it, and a tag builds its own: a week, not the repository's
+          # 90 days of a near-gigabyte on every run.
+          retention-days: 7

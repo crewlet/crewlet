@@ -18,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -129,7 +130,7 @@ func queueing(key gitlet.CheckKey, reason gitlet.QueueReason) gitlet.ChecksReque
 func claiming(key gitlet.CheckKey, runner, box string) gitlet.ChecksRequest {
 	return gitlet.ChecksRequest{OpID: statelog.NewOpID(time.Now(), "code_check_claim"),
 		Started: &gitlet.CheckStarted{CheckKey: key, Runner: runner, Placement: gitlet.PlacementContainer, Box: box,
-			StartedAt: harnessAt.Add(time.Second + 123*time.Nanosecond)}}
+			StartedAt: fleettime.StoredStarted(harnessAt.Add(time.Second + 123*time.Nanosecond))}}
 }
 
 // ending asks for key ended in state for reason.
@@ -464,7 +465,7 @@ func TestAChecksWriterDecidesOnlyTheEnginesOwnRecords(t *testing.T) {
 	rerun := queueing(key, gitlet.QueueRerun)
 	rerun.Queued.By = &dev
 	report := gitlet.ChecksRequest{OpID: statelog.NewOpID(time.Now(), "code_check_report"),
-		Started: &gitlet.CheckStarted{CheckKey: key, Placement: gitlet.PlacementExternal, StartedAt: harnessAt}}
+		Started: &gitlet.CheckStarted{CheckKey: key, Placement: gitlet.PlacementExternal, StartedAt: fleettime.StoredStarted(harnessAt)}}
 	for name, req := range map[string]gitlet.ChecksRequest{"a rerun": rerun, "a report": report} {
 		if _, err := w.Publish(t.Context(), req); !errors.Is(err, gitlet.ErrInvalidProposal) {
 			t.Errorf("%s answered %v, want gitlet.ErrInvalidProposal", name, err)

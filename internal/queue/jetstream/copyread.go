@@ -10,6 +10,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -20,21 +21,38 @@ import (
 // nothing, since a read must never change what the stream retains, and the
 // broker reaps it [peekBackstop] after its reader stops pulling should the
 // reader die first.
+//
+// NAMED HERE, so the create is asked again while unanswered
+// ([jsprovision.Timing.Write]): a second ask of one name is answered with the
+// consumer the first made, where an unnamed one would make a second (#2482).
 func (q *Queue) throwaway(ctx context.Context, stream string,
 	cfg jetstream.ConsumerConfig) (jetstream.Consumer, func(), error) {
 
 	cfg.AckPolicy = jetstream.AckNonePolicy
 	cfg.InactiveThreshold = peekBackstop
+	if cfg.Name == "" {
+		cfg.Name = "peek_" + nuid.Next()
+	}
+	var cons jetstream.Consumer
 	q.noteConsumerProposal()
-	cons, err := q.js.CreateConsumer(ctx, stream, cfg)
+	err := q.provisioning().Write(ctx, func(ctx context.Context) error {
+		var err error
+		cons, err = q.js.CreateConsumer(ctx, stream, cfg)
+		return err
+	}, func(int) { q.noteConsumerProposal() })
 	if err != nil {
 		return nil, nil, err
 	}
 	return cons, func() {
-		// Its OWN bound, because WithoutCancel drops the deadline too.
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), peekCleanup)
+		// BOUNDED BY THE BACKSTOP, because WithoutCancel drops the deadline
+		// too: past it the broker has reaped the consumer, so waiting longer
+		// buys nothing, and an ask abandoned sooner leaves it holding what
+		// the stream retains until then.
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), peekBackstop)
 		defer stop()
-		_ = q.js.DeleteConsumer(cleanup, stream, cons.CachedInfo().Name)
+		_ = q.provisioning().Write(cleanup, func(ctx context.Context) error {
+			return q.js.DeleteConsumer(ctx, stream, cfg.Name)
+		}, nil)
 	}, nil
 }
 
@@ -60,7 +78,7 @@ var errPastMaxBytes = errors.New("the consumer's next message is larger than its
 // over. The consumer's own count guards every delivery
 // ([jsapi.ErrDeliveryLost]): a reader that went past a lost one would take the
 // next for it.
-func pulled(ctx context.Context, p *jsapi.Pulls) (jsapi.Event, error) {
+func pulled(ctx context.Context, p nexter) (jsapi.Event, error) {
 	for {
 		ev, err := p.Next(ctx)
 		if err != nil {
@@ -85,7 +103,7 @@ var errQuiet = errors.New("no delivery yet")
 
 // within is [pulled], waited for no longer than quiet: [errQuiet] where the
 // quiet ended it and ctx goes on.
-func within(ctx context.Context, p *jsapi.Pulls, quiet time.Duration) (jsapi.Event, error) {
+func within(ctx context.Context, p nexter, quiet time.Duration) (jsapi.Event, error) {
 	soon, cancel := context.WithTimeout(ctx, quiet)
 	defer cancel()
 	d, err := pulled(soon, p)

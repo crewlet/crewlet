@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
@@ -37,10 +38,11 @@ const (
 	DefaultGrantHours = 4
 )
 
-// LapseLead is how long before its expiry a grant leaves the credential. The
-// integration loop wakes every 15 seconds and a pass takes seconds, so a pass
-// armed this far ahead ([NextExpiry]) has narrowed the credential before the
-// instant a person was told the grant lapses: a grant never outlives it.
+// LapseLead is how long before its expiry, at the fleet's latest, a grant
+// leaves the credential. The integration loop wakes every 15 seconds and a
+// pass takes seconds, so a pass armed this far ahead ([NextExpiry]) has
+// narrowed the credential before the instant a person was told the grant
+// lapses: a grant never outlives it on any node's clock.
 const LapseLead = time.Minute
 
 // GrantKey is a grant as one comparable string, its permission and sorted
@@ -49,14 +51,13 @@ func GrantKey(g Grant) string {
 	return g.Permission + "@" + strings.Join(normalSet(g.Scope), ",")
 }
 
-// LiveGrants is the grants a credential holds at now: each permanent or not
-// within [LapseLead] of its expiry, each key once (the latest lapse kept),
-// sorted by key. Nil for none.
-func LiveGrants(grants []Grant, now time.Time) []Grant {
-	at := now.Add(LapseLead)
+// LiveGrants is the grants a credential holds on c: each permanent or more
+// than [LapseLead] from its expiry at the fleet's latest, each key once (the
+// latest lapse kept), sorted by key. Nil for none.
+func LiveGrants(grants []Grant, c fleettime.Clock) []Grant {
 	var out []Grant
 	for _, g := range NormalGrants(grants) {
-		if !g.Live(at) {
+		if !holdsPastLead(g, c) {
 			continue
 		}
 		i := slices.IndexFunc(out, func(h Grant) bool { return GrantKey(h) == GrantKey(g) })
@@ -70,36 +71,47 @@ func LiveGrants(grants []Grant, now time.Time) []Grant {
 	return out
 }
 
-// DesiredAt is [DesiredOf] as a plan reads it at now: its grants only the
-// live ones.
-func DesiredAt(role *config.Role, lane Lane, now time.Time) (Desired, bool) {
+// holdsPastLead reports whether g is permanent or still holds more than
+// [LapseLead] on c, read at the fleet's latest.
+func holdsPastLead(g Grant, c fleettime.Clock) bool {
+	left, lapses := g.Left(c)
+	return !lapses || left > LapseLead
+}
+
+// DesiredAt is [DesiredOf] as a plan reads it on c: its grants only the live
+// ones.
+func DesiredAt(role *config.Role, lane Lane, c fleettime.Clock) (Desired, bool) {
 	d, ok := DesiredOf(role, lane)
-	d.Grants = LiveGrants(d.Grants, now)
+	d.Grants = LiveGrants(d.Grants, c)
 	return d, ok
 }
 
-// NextExpiry is the instant the earliest live grant of the company leaves its
-// credential, zero where none lapses: the integration loop runs the kind's
-// next pass then, rather than on its settled interval.
-func NextExpiry(c *config.Company, kind integration.Kind, now time.Time) time.Time {
-	var next time.Time
-	for _, seat := range SeatsOf(c) {
+// NextExpiry is how long until the earliest live grant of the company leaves
+// its credential on c, read at the fleet's latest so the pass it arms is
+// never late, and false where none lapses: the integration loop runs the
+// kind's next pass then, rather than on its settled interval.
+func NextExpiry(company *config.Company, kind integration.Kind, c fleettime.Clock) (time.Duration, bool) {
+	c = c.Pinned()
+	var next time.Duration
+	found := false
+	for _, seat := range SeatsOf(company) {
 		for _, lane := range LanesOf(kind) {
 			d, ok := DesiredOf(seat.Role, lane)
 			if !ok || !d.Enabled {
 				continue
 			}
-			for _, g := range LiveGrants(d.Grants, now) {
-				if g.ExpiresAt.IsZero() {
+			for _, g := range LiveGrants(d.Grants, c) {
+				left, lapses := g.Left(c)
+				if !lapses {
 					continue
 				}
-				if lapse := g.ExpiresAt.Add(-LapseLead); next.IsZero() || lapse.Before(next) {
-					next = lapse
+				if due := left - LapseLead; !found || due < next {
+					next, found = due, true
 				}
 			}
 		}
 	}
-	return next
+	return next, found
 }
 
 // NormalGrants is grants with each permission and scope entry trimmed, the
@@ -124,13 +136,21 @@ func NormalGrants(grants []Grant) []Grant {
 // outlasts reports whether a lapses later than b, permanent being latest.
 func outlasts(a, b Grant) bool {
 	switch {
-	case b.ExpiresAt.IsZero():
+	case b.ExpiresAt == nil:
 		return false
-	case a.ExpiresAt.IsZero():
+	case a.ExpiresAt == nil:
 		return true
 	default:
-		return a.ExpiresAt.After(b.ExpiresAt)
+		return a.ExpiresAt.After(*b.ExpiresAt)
 	}
+}
+
+// sameExpiry reports two grants lapsing at one instant, or both permanent.
+func sameExpiry(a, b Grant) bool {
+	if a.ExpiresAt == nil || b.ExpiresAt == nil {
+		return a.ExpiresAt == nil && b.ExpiresAt == nil
+	}
+	return a.ExpiresAt.Equal(*b.ExpiresAt)
 }
 
 // SameGrants reports whether two lists give the same permissions on the same
@@ -236,11 +256,13 @@ func CheckGrant(opts Options, level string, g Grant) error {
 		return fmt.Errorf("%s is already in this agent's level", entry.Name)
 	case entry.ScopeKind == GrantScopeAccount && len(g.Scope) > 0:
 		return fmt.Errorf("%s is granted on the whole account and takes no scope", entry.Name)
-	case entry.OneChange() && g.ExpiresAt.IsZero():
+	case entry.OneChange() && g.ExpiresAt == nil:
 		return fmt.Errorf("%s is granted for one change, for at most %d hours, never permanently",
 			entry.Name, entry.MaxHours)
+	// Two stored instants, no clock: [config.SeatGrantedAt] stamps the edge
+	// the expiry is minted from.
 	case entry.OneChange() && !g.GrantedAt.IsZero() &&
-		g.ExpiresAt.After(g.GrantedAt.Add(time.Duration(entry.MaxHours)*time.Hour)):
+		g.ExpiresAt.Shown().After(g.GrantedAt.Add(time.Duration(entry.MaxHours)*time.Hour)):
 		return fmt.Errorf("%s is granted for one change, for at most %d hours", entry.Name, entry.MaxHours)
 	}
 	for _, s := range g.Scope {
@@ -259,14 +281,16 @@ func heldByLevel(opts Options, inLevel, level string) bool {
 	return ok && held && have >= need
 }
 
-// CheckGrants is why after's grants cannot be saved over before's on lane:
-// more than [MaxGrants] live, or a grant added or changed that [CheckGrant]
-// refuses, names a target no request gave it, or lapses already or later than
-// [MaxGrantHours] (or a one-change bound) from now.
-// A grant kept as it was is not judged again, so a catalogue change never
-// stops a seat's other edits; the sync reports it instead.
-func CheckGrants(opts Options, before, after Desired, now time.Time) error {
-	live := LiveGrants(after.Grants, now)
+// CheckGrants is why after's grants cannot be saved over before's on lane,
+// judged on c: more than [MaxGrants] live, or a grant added or changed that
+// [CheckGrant] refuses, names a target no request gave it, or lapses already
+// or later than [MaxGrantHours] (or a one-change bound) from now. A bound is
+// minted as a grant's expiry is ([config.SeatGrantLapseIn]), so a grant minted
+// for the whole bound on the same reading is saved. A grant kept as it was is
+// not judged again, so a catalogue change never stops a seat's other edits;
+// the sync reports it instead.
+func CheckGrants(opts Options, before, after Desired, c fleettime.Clock) error {
+	live := LiveGrants(after.Grants, c)
 	if len(live) > MaxGrants {
 		return fmt.Errorf("%d grants; a seat holds at most %d at one integration", len(live), MaxGrants)
 	}
@@ -277,15 +301,15 @@ func CheckGrants(opts Options, before, after Desired, now time.Time) error {
 		if g.Target != "" && g.Request == "" {
 			return fmt.Errorf("%s names a target, which only an agent's request gives a grant", g.Permission)
 		}
-		if !g.ExpiresAt.IsZero() {
+		if g.ExpiresAt != nil {
 			switch {
-			case !g.Live(now.Add(LapseLead)):
+			case !holdsPastLead(g, c):
 				return fmt.Errorf("%s lapses before it could be applied", g.Permission)
-			case g.ExpiresAt.After(now.Add(MaxGrantHours * time.Hour)):
+			case g.ExpiresAt.After(*config.SeatGrantLapseIn(c, MaxGrantHours*time.Hour)):
 				return fmt.Errorf("%s lasts past %d hours; make it permanent or shorter", g.Permission, MaxGrantHours)
 			}
 			if entry, ok := opts.Grantable(g.Permission); ok && entry.OneChange() &&
-				g.ExpiresAt.After(now.Add(time.Duration(entry.MaxHours)*time.Hour)) {
+				g.ExpiresAt.After(*config.SeatGrantLapseIn(c, time.Duration(entry.MaxHours)*time.Hour)) {
 				return fmt.Errorf("%s is granted for one change, for at most %d hours", entry.Name, entry.MaxHours)
 			}
 		}
@@ -298,7 +322,7 @@ func CheckGrants(opts Options, before, after Desired, now time.Time) error {
 
 // sameStored reports two stored grants as one: same id, key and expiry.
 func sameStored(a, b Grant) bool {
-	return a.ID == b.ID && GrantKey(a) == GrantKey(b) && a.ExpiresAt.Equal(b.ExpiresAt)
+	return a.ID == b.ID && GrantKey(a) == GrantKey(b) && sameExpiry(a, b)
 }
 
 // AddedGrants is every grant of after that before does not hold by id, and
@@ -347,15 +371,16 @@ func NewRequestID() string { return randomID() }
 func randomID() string { return strings.ToLower(rand.Text()[:10]) }
 
 // StampGrants is after with every grant it adds stamped by the engine: a fresh
-// id, who granted it and when. A grant after names by id must be the one
-// before holds, field for field: a grant is added or removed, never edited,
-// so who granted what stays what the engine recorded.
-func StampGrants(before, after Desired, by string, now time.Time) (Desired, error) {
+// id, who granted it and when on c ([config.SeatGrantedAt]). A grant after
+// names by id must be the one before holds, field for field: a grant is added
+// or removed, never edited, so who granted what stays what the engine
+// recorded.
+func StampGrants(before, after Desired, by string, c fleettime.Clock) (Desired, error) {
 	out := after
 	out.Grants = make([]Grant, 0, len(after.Grants))
 	for _, g := range after.Grants {
 		if g.ID == "" {
-			g.ID, g.GrantedBy, g.GrantedAt = NewGrantID(), by, now.UTC()
+			g.ID, g.GrantedBy, g.GrantedAt = NewGrantID(), by, config.SeatGrantedAt(c)
 			out.Grants = append(out.Grants, g)
 			continue
 		}
@@ -375,7 +400,7 @@ func StampGrants(before, after Desired, by string, now time.Time) (Desired, erro
 // sameGrant reports two stored grants equal in every field.
 func sameGrant(a, b Grant) bool {
 	return a.ID == b.ID && a.Permission == b.Permission && slices.Equal(normalSet(a.Scope), normalSet(b.Scope)) &&
-		a.ExpiresAt.Equal(b.ExpiresAt) && a.GrantedBy == b.GrantedBy && a.GrantedAt.Equal(b.GrantedAt) &&
+		sameExpiry(a, b) && a.GrantedBy == b.GrantedBy && a.GrantedAt.Equal(b.GrantedAt) &&
 		a.Reason == b.Reason && a.Request == b.Request && a.Target == b.Target
 }
 

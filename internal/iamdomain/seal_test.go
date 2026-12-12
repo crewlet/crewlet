@@ -463,11 +463,11 @@ func TestARemovalErasesTheTrailOfAnInvitationTheSweepCollected(t *testing.T) {
 	const address = "sarah.chen@example.com"
 	sarah := joinWithSeed(t, rig, address, "Sarah Chen")
 	// THE SWEEP COLLECTS HER SPENT INVITATION and keeps every trail row
-	// (change horizon zero). Its instant is past the broker's clock, which
+	// (change horizon zero). Its Closed is past the broker's clock, which
 	// stamped the redemption.
 	sweep := sweepRecord(t, iamdomain.Sweep{V: iamdomain.DocumentVersion,
-		Bucket:  iamdomain.BucketOf(blindOf(t, address)),
-		Expired: time.Now().Add(24 * time.Hour)})
+		Bucket: iamdomain.BucketOf(blindOf(t, address)),
+		Closed: time.Now().Add(24 * time.Hour)})
 	if err := rig.db.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := rig.applier.Apply(t.Context(), tx, sweep,
 			statelog.ApplyOptions{Now: brokerAt, StoredAt: brokerAt})
@@ -582,12 +582,12 @@ func TestAKeyringRotationMovesEverybodysValues(t *testing.T) {
 	}
 	reader := rig.reader(t)
 
-	counted, err := reader.SealedKeys(t.Context(), brokerAt)
+	counted, err := reader.SealedKeys(t.Context(), fleetAt(brokerAt))
 	if err != nil {
 		t.Fatalf("SealedKeys: %v", err)
 	}
 	if lapsed, err := reader.SealedKeys(t.Context(),
-		brokerAt.Add(169*time.Hour)); err != nil || len(lapsed.Invitations) != 0 {
+		fleetAt(brokerAt.Add(169*time.Hour))); err != nil || len(lapsed.Invitations) != 0 {
 		t.Errorf("a week and an hour on, the estate counts %+v (%v) — a lapsed "+
 			"invitation's address is never opened again, so a rotation need "+
 			"not wait for it", lapsed, err)
@@ -653,7 +653,7 @@ func TestAKeyringRotationMovesEverybodysValues(t *testing.T) {
 				got[field], value)
 		}
 	}
-	counted, err = reader.SealedKeys(t.Context(), brokerAt)
+	counted, err = reader.SealedKeys(t.Context(), fleetAt(brokerAt))
 	if err != nil {
 		t.Fatalf("SealedKeys: %v", err)
 	}

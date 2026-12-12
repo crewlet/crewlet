@@ -86,7 +86,7 @@ func (r repoRun) grokFire(t *testing.T, input string) string {
 	return answer.HookSpecificOutput.AdditionalContext
 }
 
-// grokMainCall and grokSubCall are a PostToolUse input of Grok Build 1.0.92's main
+// grokMainCall and grokSubCall are a PostToolUse input of Grok Build 1.0's main
 // loop and of a subagent's call (measured, row k: only the latter carries
 // subagentType).
 const (
@@ -107,7 +107,7 @@ func link(t *testing.T, root, path, target string) {
 }
 
 // A CHECKOUT'S INSTRUCTIONS ARE WHAT A TRUSTED GROK SESSION STARTED IN IT
-// LOADS (rows g4r, g4x, Grok Build 1.0.92): every one of its eight names that
+// LOADS (rows g4r, g4x, Grok Build 1.0): every one of its eight names that
 // exists, in its order, a link followed only inside the checkout (Agents.md
 // in, CLAUDE.md out); then .grok/rules and .claude/rules flat, `*.md` in any
 // case, dot files too, in byte order, a file link inside followed, one out
@@ -150,7 +150,7 @@ func TestAGrokCheckoutHandsWhatATrustedGrokSessionLoads(t *testing.T) {
 }
 
 // A CHECKOUT'S SKILLS ARE THOSE A TRUSTED GROK SESSION STARTED IN IT LISTS
-// (rows g4s, g4x, g4y, Grok Build 1.0.92): .grok, .agents, .claude and .cursor
+// (rows g4s, g4x, g4y, Grok Build 1.0): .grok, .agents, .claude and .cursor
 // skills walked on below a skill, dot directories and node_modules in, 6
 // deep; their commands' `*.md` files (dot files too, `.MD` no, no subfolder);
 // a skill reached twice by real path once; a no-frontmatter one too; and of

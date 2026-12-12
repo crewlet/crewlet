@@ -3,6 +3,7 @@ package jsapi_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -392,5 +393,84 @@ func TestAPullTheServerWouldRefuseIsRefusedByName(t *testing.T) {
 				"its heartbeats and then its expiry", ev.Kind, ev.Code, ev.Description)
 		}
 		break
+	}
+}
+
+// A PULL NOBODY SERVES IS THE SERVER'S `503` ENDING IT, NOT THE READER'S OWN
+// FAILURE, through [jsapi.Pulls.Next] and [jsapi.Pulls.Ready] alike, naming
+// the stream, the consumer and the server a reader gives up on.
+//
+// The client hands a status-only `503` over as nats.ErrNoResponders, which
+// refused a seat's memory a fresh consumer would have served
+// (crewlet/crewlet#2037). The pulls are asked in a JetStream domain this
+// broker does not serve, so the server itself answers each with its `503`;
+// Ready's is in by the connection's round trip, which follows that answer.
+//
+// Mutation: hand nats.ErrNoResponders back as Next's and Ready's error, or
+// leave the server out of the refusal, and this goes red.
+func TestAPullNobodyServesIsRefusedAsTheServerEndedIt(t *testing.T) {
+	t.Parallel()
+	_, nc, js := pullServer(t)
+	cons, err := js.CreateConsumer(t.Context(), pulledStream, jetstream.ConsumerConfig{
+		Name: "unserved", AckPolicy: jetstream.AckNonePolicy,
+	})
+	if err != nil {
+		t.Fatalf("create the consumer: %v", err)
+	}
+	p, err := jsapi.NewPulls(nc, jsapi.Embedded(), pulledStream, cons, jsprovision.Clustered(false).Timing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Stop)
+	server := nc.ConnectedServerName()
+	if server == "" {
+		t.Fatal("the connection names no server")
+	}
+
+	for _, read := range []struct {
+		name string
+		word func() (jsapi.Event, error)
+	}{
+		{"Next", func() (jsapi.Event, error) {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			return p.Next(ctx)
+		}},
+		{"Ready", func() (jsapi.Event, error) {
+			if err := nc.Flush(); err != nil {
+				t.Fatalf("the connection's round trip: %v", err)
+			}
+			ev, ok, err := p.Ready()
+			if err == nil && !ok {
+				t.Fatalf("Ready found nothing on the inbox after the server's answer to the pull")
+			}
+			return ev, err
+		}},
+	} {
+		if err := p.Ask(1, 0, time.Second, 0); err != nil {
+			t.Fatalf("%s: ask a pull: %v", read.name, err)
+		}
+		ev, err := read.word()
+		if err != nil {
+			t.Fatalf("%s: a pull nobody serves failed the read with %v, want the server's "+
+				"refusal as an event", read.name, err)
+		}
+		refusal := ev.Refusal()
+		if ev.Kind != jsapi.Refused || ev.Code != "503" || !ev.Ended {
+			t.Errorf("%s: a pull nobody serves read as %q (%s, ended %v), want refused, 503, ended",
+				read.name, ev.Kind, ev.Code, ev.Ended)
+		}
+		for _, want := range []error{jsapi.ErrPullRefused, jsapi.ErrPullUnserved, nats.ErrNoResponders} {
+			if !errors.Is(refusal, want) {
+				t.Errorf("%s: the refusal %v is not %v", read.name, refusal, want)
+			}
+		}
+		for _, named := range []string{pulledStream, "unserved", server} {
+			if !strings.Contains(ev.Description, named) || !strings.Contains(refusal.Error(), named) {
+				t.Errorf("%s: the refusal says %q (%v), want it to name the stream, the consumer "+
+					"and the server the pull was asked through, %q among them", read.name,
+					ev.Description, refusal, named)
+			}
+		}
 	}
 }

@@ -115,6 +115,13 @@ func (f *listingsHeld) Positions(ctx context.Context) ([]coord.NodePositions, er
 	return f.wrappedFleet.Positions(ctx)
 }
 
+func (f *listingsHeld) Clocks(ctx context.Context) ([]coord.NodeClock, error) {
+	if err := f.hold(ctx); err != nil {
+		return nil, err
+	}
+	return f.wrappedFleet.Clocks(ctx)
+}
+
 func (f *listingsHeld) Holds(ctx context.Context) ([]coord.TrimHold, error) {
 	if err := f.hold(ctx); err != nil {
 		return nil, err
@@ -235,10 +242,11 @@ func (f *listingsHeld) WatchSeatPauses(ctx context.Context) (<-chan coord.SeatPa
 }
 
 // ForgetBackupPoint lists the register because it walks the owner's backup
-// points under their key class to purge them, SeatAccessRecords because it
-// reads an integration's whole ledger, and GrantRequests because it reads
-// every agent's open grant request for the sweep: all three are listings the
-// KV backend makes, held like the rest.
+// points under their key class to purge them, SeatAccessRecords and
+// AllSeatAccessRecords because they read an integration's ledger and the
+// whole of it, and GrantRequests because it reads every agent's open grant
+// request for the sweep: all are listings the KV backend makes, held like the
+// rest.
 func (f *listingsHeld) ForgetBackupPoint(ctx context.Context, owner string) error {
 	if err := f.hold(ctx); err != nil {
 		return err
@@ -251,6 +259,13 @@ func (f *listingsHeld) SeatAccessRecords(ctx context.Context, kind string) (map[
 		return nil, err
 	}
 	return f.wrappedFleet.SeatAccessRecords(ctx, kind)
+}
+
+func (f *listingsHeld) AllSeatAccessRecords(ctx context.Context) (map[string]map[string][]byte, error) {
+	if err := f.hold(ctx); err != nil {
+		return nil, err
+	}
+	return f.wrappedFleet.AllSeatAccessRecords(ctx)
 }
 
 func (f *listingsHeld) GrantRequests(ctx context.Context) (map[string][]byte, error) {

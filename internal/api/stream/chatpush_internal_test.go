@@ -130,7 +130,8 @@ func presenceHub(t *testing.T, broker *memory.Broker, node string) *presence.Hub
 	}
 	t.Cleanup(func() { _ = q.Stop(context.Background()) })
 	wire, err := signedask.NewOneWay[presence.Frame](presence.Channel,
-		recordseal.OneKey("k1", "the chat arm suite's fleet key material"))
+		recordseal.OneKey("k1", "the chat arm suite's fleet key material"),
+		presence.FrameClockAllowance)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -825,7 +826,8 @@ func TestAPushedReadStateIsThePersonsOwnAndOnlyWhenItMoved(t *testing.T) {
 	h := hubOver(t, twoRooms())
 	client := watcherFor(t, h, chatPerson("alice"))
 	stamped := coord.ChatReadState{Cursors: map[string]int64{publicRoom: 3},
-		Revision: 5, AbsentSince: chatClock}
+		Revision: 5, Absence: coord.Absence[coord.InChatReads]{Absent: true,
+			Since: coord.StoredOn[coord.InChatReads](chatClock)}}
 
 	h.pushRead(coord.ChatReadUpdate{Handle: "alice", State: &stamped})
 	frames := drainClient(client)
@@ -836,7 +838,7 @@ func TestAPushedReadStateIsThePersonsOwnAndOnlyWhenItMoved(t *testing.T) {
 	if err := json.Unmarshal(frames[0].Raw(), &raw); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := raw["data"].(map[string]any); data == nil || data["absent_since"] != nil {
+	if data, _ := raw["data"].(map[string]any); data == nil || data["absent_since"] != nil || data["absent"] != nil {
 		t.Errorf("the push carries the reconcile's stamp: %v", raw["data"])
 	}
 

@@ -159,8 +159,7 @@ func everyRule(t *testing.T) []config.Warning {
 			"  - {name: Founder, handle: founder, kind: human}\n",
 		// A vendor chat: a person with no account on it, and two teams in one
 		// room.
-		"name: Acme\nintegrations:\n  mattermost:\n    enabled: true\n    url: https://chat.example.com\n" +
-			"    team: acme\nroles:\n  - {name: Founder, handle: founder, kind: human}\n" +
+		"name: Acme\nintegrations:\n  slack: {typing_status: addressed}\nroles:\n  - {name: Founder, handle: founder, kind: human}\n" +
 			"units:\n  - name: Product\n    id: product\n    channel: delivery\n    roles:\n      - name: PM\n" +
 			"  - name: Engineering\n    id: engineering\n    channel: delivery\n    roles:\n      - name: CTO\n",
 		// A seat on a fleet with no members.
@@ -223,6 +222,8 @@ func everyRule(t *testing.T) []config.Warning {
 	out = append(out, config.SignInWeakens(parsed(t, "name: Acme\nsign_in:\n  require_second_factor: false\n"+
 		"  session_lifetime_seconds: 1209600\n  idle_timeout_seconds: 86400\n  step_up_seconds: 7200\n"), prior)...)
 	out = append(out, config.SignInWeakens(prior, parsed(t, "name: Acme\nsign_in:\n  min_password_length: 16\n"))...)
+	out = append(out, config.SignInWeakens(prior,
+		parsed(t, "name: Acme\nsign_in:\n  issuer_second_factor: admins\n"))...)
 
 	// And what the company does beside a fleet's Tier A: code on the
 	// broker's files bucket, and a cache below the repository limit.

@@ -319,7 +319,7 @@ type ConsentRevocation struct {
 // THE ONE WRITER OF A DISCONNECT, for the engine's teardown and a forced one
 // alike. The merge patch `{"integrations":{kind:null}}` alone is refused where
 // an agent is still on at an integration the company has not connected
-// (Mattermost, Jira, Confluence, SSH), so the teardown would retry for ever.
+// (Jira, Confluence, SSH), so the teardown would retry for ever.
 // The seats go off in the same revision the block leaves in
 // ([config.Company.TurnOffDisconnected]).
 //

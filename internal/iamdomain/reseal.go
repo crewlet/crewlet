@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -63,11 +63,11 @@ const (
 )
 
 // SealedKeys counts the sealed values this node's rows hold that anything
-// opens, by the keyring key each is sealed under, without opening one; now
-// judges an invitation's expiry. The key id comes off the envelope
+// opens, by the keyring key each is sealed under, without opening one; fleet
+// judges an invitation's expiry ([openBound]). The key id comes off the envelope
 // ([secrets.EnvelopeKeyID]), so a node that cannot open a value can still count
 // what a rotation must move.
-func (r *Reader) SealedKeys(ctx context.Context, now time.Time) (SealedCount, error) {
+func (r *Reader) SealedKeys(ctx context.Context, fleet fleettime.Clock) (SealedCount, error) {
 	out := SealedCount{People: map[string]int{}, Invitations: map[string]int{}}
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		for _, q := range []struct {
@@ -82,7 +82,7 @@ func (r *Reader) SealedKeys(ctx context.Context, now time.Time) (SealedCount, er
 		} {
 			var args []any
 			if q.what == "invitations" {
-				args = append(args, millis(now))
+				args = append(args, openBound(fleet))
 			}
 			if err := secrets.CountKeys(ctx, tx, q.sql, q.into, args...); err != nil {
 				return fmt.Errorf("iamdomain: count the sealed %s: %w", q.what, err)

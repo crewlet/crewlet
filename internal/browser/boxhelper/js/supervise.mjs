@@ -14,16 +14,14 @@ import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
-import { DIR_MODE, Withheld, carries, gone, realClock, running, signal, writeWhole } from "./common.mjs"
+import { DIR_MODE, ENTRY_MAX, Withheld, carries, describe, gone, realClock, running, signal, writeWhole } from "./common.mjs"
 import { launchFailure } from "./chromium.mjs"
 import { mcpConfig, serve } from "./serve.mjs"
 import { load } from "./tree.mjs"
 
-// LOG_MAX is supervisor.log's bound, with one rotation beside it, and
-// ENTRY_MAX one entry's: the log is for a person debugging the box, and
-// carries refusals by kind and errors by message, never a page's words.
+// LOG_MAX is supervisor.log's bound, with one rotation beside it; each entry
+// is held to common.mjs's ENTRY_MAX, which says what the log is for.
 const LOG_MAX = 1 << 20
-const ENTRY_MAX = 512
 
 // run is the supervisor as its own process, with attachments: its log in
 // supervisor.log, its one line to ensure on fd 3, and its exit, 1 on a first
@@ -231,6 +229,14 @@ export class Supervisor {
   // answer dropped; none where the model connection is another job's.
   cut(job, text) {
     this.server?.cut(job, text)
+  }
+
+  // call is a call of what attaches, tool with args, on job's model
+  // connection: the server's result, kept from the model and told onTabs as
+  // a model's tab move is, or undefined with no such connection, an error, or
+  // none within the server's action bound (serve.mjs).
+  call(job, tool, args) {
+    return this.server?.call(job, tool, args) ?? Promise.resolve(undefined)
   }
 
   // launchBrowser launches Chromium on the profile, as launch.json says, once
@@ -507,11 +513,6 @@ async function lockHolder(profile, io) {
   } catch {
     return undefined
   }
-}
-
-// describe is an error or a rejection's reason, bounded for the log.
-function describe(reason) {
-  return String(reason?.message ?? reason).slice(0, ENTRY_MAX)
 }
 
 // fileLog is the supervisor's log: one line an entry on its standard error,

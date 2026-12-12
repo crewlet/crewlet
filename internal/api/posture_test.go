@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -85,8 +86,8 @@ func TestThePostureMatrix(t *testing.T) {
 	// route that is not there rather than one that refused — and a matrix
 	// full of 404s certifies nothing while looking like a pass. The
 	// credential store is the REAL /secrets surface for the same reason.
-	sources := queries.Sources{Company: active(t), Coord: coordmemory.New(),
-		Work: stubWorkReader{}, Pages: posturePages{}}
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t), Coord: coordmemory.New(),
+		Work: stubWorkReader{}, Pages: posturePages{}, OperatorLimits: coordmemory.NewFleet()}
 	store := postureSecrets(t)
 	machine := postureTokens(t)
 	// A SESSION COOKIE IS THE THIRD CREDENTIAL SHAPE, through the guard's
@@ -245,6 +246,9 @@ func TestThePostureMatrix(t *testing.T) {
 		// WHERE THE COMPANY'S APPS LIVE: every principal the guard resolves,
 		// as the overview is, and never somebody it cannot.
 		{"the hosts a link is drawn by", "GET", "/link-hosts", "",
+			[len(shapes)]int{unath, unath, ok, ok, ok, ok, ok, ok, unath, ok, ok, ok, unath, ok, ok}},
+		// WHAT WHATEVER RUNS THE ENGINE TELLS THE MEMBERS: everybody's.
+		{"the operator's notices", "GET", "/operator-notices", "",
 			[len(shapes)]int{unath, unath, ok, ok, ok, ok, ok, ok, unath, ok, ok, ok, unath, ok, ok}},
 
 		// --- each app's own questions -------------------------------- //
@@ -405,7 +409,7 @@ func postureTokens(t *testing.T) postureMachine {
 		rows[token.ID] = credential.TokenRow{
 			Applied: 2, Found: true, IsToken: true,
 			Verifier:  credential.TokenVerifier(token.ID, secret),
-			ExpiresAt: now.Add(time.Hour), RevokedAt: revoked,
+			ExpiresAt: fleettime.StoredDeadline(now.Add(time.Hour)), RevokedAt: revoked,
 			Grants: grants, Owner: owner,
 		}
 		return token.Value()
@@ -425,7 +429,7 @@ func postureTokens(t *testing.T) postureMachine {
 		revoked: mint(person, admin, now.Add(-time.Minute)),
 	}
 	arm, err := auth.NewTokens(auth.TokensDeps{
-		Directory: postureRows(rows), Chart: postureNoSeats{},
+		Directory: postureRows(rows), Chart: postureNoSeats{}, Fleet: fleettime.New(nil, nil),
 	})
 	if err != nil {
 		t.Fatalf("NewTokens: %v", err)
@@ -504,7 +508,7 @@ func postureSecrets(t *testing.T) *secretsapi.Service {
 	if err != nil {
 		t.Fatalf("NewCipher: %v", err)
 	}
-	svc, err := secretsapi.New(secretsapi.Options{
+	svc, err := secretsapi.New(secretsapi.Options{Clock: fleettime.New(nil, nil),
 		Fleet: coordmemory.NewFleet(), Cipher: cipher, ActiveKeyID: "k1",
 		Config: postureReads{},
 	})

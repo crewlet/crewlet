@@ -88,7 +88,7 @@ func (r *Receiver) forgeWebhook(w http.ResponseWriter, req *http.Request) {
 	ids, lookups, held := material.forgeBinding(products)
 	if len(ids) == 0 && len(lookups) == 0 {
 		if len(held) == 0 {
-			log.Warn("forge_fit_invalid", "error",
+			log.WarnContext(req.Context(), "forge_fit_invalid", "error",
 				"no Cloud site configured for "+words.Or(products))
 			httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidSignature)
 			return
@@ -133,7 +133,7 @@ func (r *Receiver) forgeWebhook(w http.ResponseWriter, req *http.Request) {
 		// an expired token from one addressed at another app, which is
 		// what an operator needs and what an unauthenticated caller could
 		// use to probe.
-		log.Warn("forge_fit_invalid", "error", err)
+		log.WarnContext(req.Context(), "forge_fit_invalid", "error", err)
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidSignature)
 		return
 	}
@@ -142,7 +142,7 @@ func (r *Receiver) forgeWebhook(w http.ResponseWriter, req *http.Request) {
 	// The app's own writes come back to it. Acting on them is how an agent
 	// answers its own comment, forever.
 	if selfGenerated, _ := body["selfGenerated"].(bool); selfGenerated {
-		log.Debug("forge_self_generated_skipped", "event", event)
+		log.DebugContext(req.Context(), "forge_self_generated_skipped", "event", event)
 		accepted(w, map[string]string{"status": "ignored", "reason": "selfGenerated"})
 		return
 	}
@@ -153,7 +153,7 @@ func (r *Receiver) forgeWebhook(w http.ResponseWriter, req *http.Request) {
 		// subscriptions outlive this build's knowledge of them. Ignoring
 		// with a 200 is right: a 4xx would make Atlassian retry an event
 		// nothing here will ever handle.
-		log.Warn("forge_unknown_event", "event", event)
+		log.WarnContext(req.Context(), "forge_unknown_event", "event", event)
 		accepted(w, map[string]string{"status": "ignored", "event": event})
 		return
 	}

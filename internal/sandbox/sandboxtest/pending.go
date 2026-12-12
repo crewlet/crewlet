@@ -109,6 +109,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"SuspendingOpensTheRunToTheTail", testSuspendingOpensTheRunToTheTail},
 		{"OnlyALaunchingRunCanSuspend", testOnlyALaunchingRunCanSuspend},
 		{"AttachingABoxClearsThePauseStamp", testAttachingABoxClearsThePauseStamp},
+		{"ALaunchWaitsForMemoryUntilItsBoxIsAttached", testALaunchWaitsForMemoryUntilItsBoxIsAttached},
 		{"ALaunchingRunIsActive", testALaunchingRunIsActive},
 		{"ASeatsRunsAreFoundByItsID", testASeatsRunsAreFoundByItsID},
 		{"TheTailIsClaimedExactlyOnce", testTheTailIsClaimedExactlyOnce},
@@ -248,6 +249,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"AClaimACrashLeftNeverBlocksItsOwnJob", testAClaimACrashLeftNeverBlocksItsOwnJob},
 	}
 	raw = append(raw, noteRawCases...)
+	raw = append(raw, browserHoldCases...)
 	raw = append(raw, bytesRawCases...)
 	raw = append(raw, savingRawCases...)
 	for _, tc := range raw {

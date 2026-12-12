@@ -19,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
@@ -92,12 +93,12 @@ func TestAConsumerEndingUnderASnapshotIsTakenAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	attempts := 0
-	artifact, err := retakeOverEnded(ctx, js, stream, func() (StreamArtifact, error) {
+	artifact, err := retakeOverEnded(ctx, js, soloTiming, stream, func() (StreamArtifact, error) {
 		attempts++
 		if attempts == 1 {
 			return StreamArtifact{}, loseTheRace(ctx, t, nc, js, api, stream, last, root)
 		}
-		return snapshotOnce(ctx, nc, api, stream, root)
+		return snapshotOnce(ctx, nc, api, soloTiming, stream, root)
 	})
 	if err != nil {
 		t.Fatalf("a snapshot whose consumer ended under it failed the backup "+
@@ -169,7 +170,7 @@ func loseTheRace(ctx context.Context, t *testing.T, nc *nats.Conn, js jetstream.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := nc.Request(subject, request, snapshotRequestTimeout); err != nil {
+	if _, err := nc.Request(subject, request, soloTiming.AskTerm); err != nil {
 		t.Fatalf("ask for the snapshot: %v", err)
 	}
 	first, err := sub.NextMsg(snapshotChunkWait)
@@ -220,7 +221,7 @@ func TestAnAbandonmentNamingALiveConsumerIsNotTakenAgain(t *testing.T) {
 		t.Fatalf("create consumer: %v", err)
 	}
 	attempts := 0
-	_, err := retakeOverEnded(ctx, js, stream, func() (StreamArtifact, error) {
+	_, err := retakeOverEnded(ctx, js, soloTiming, stream, func() (StreamArtifact, error) {
 		attempts++
 		return StreamArtifact{}, fmt.Errorf("backup: receive: %w", &abandonedSnapshot{
 			Status: "500", Description: consumerStatePrefix + "seat-live" +
@@ -249,7 +250,7 @@ func TestAStreamThatLosesEveryAttemptIsReportedNamingTheConsumer(t *testing.T) {
 		t.Fatalf("create stream: %v", err)
 	}
 	attempts := 0
-	_, err := retakeOverEnded(ctx, js, stream, func() (StreamArtifact, error) {
+	_, err := retakeOverEnded(ctx, js, soloTiming, stream, func() (StreamArtifact, error) {
 		attempts++
 		return StreamArtifact{}, &abandonedSnapshot{Status: "500", Description: consumerStatePrefix +
 			fmt.Sprintf("gone%d", attempts) + consumerStateSuffix + "store is closed"}
@@ -296,3 +297,7 @@ func TestOnlyTheServersConsumerSentencesNameAConsumer(t *testing.T) {
 		})
 	}
 }
+
+// soloTiming is the terms a backup of the suite's one-server broker is asked
+// at, as the engine wires it ([Options.Timing]).
+var soloTiming = jsprovision.Clustered(false).Timing()

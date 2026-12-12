@@ -416,7 +416,7 @@ func gone(status gitlet.RepoStatus) bool {
 // (the guard's unknown arm, or no guard at all: iam.ErrUnresolved) with 503
 // and the identity estate's own Retry-After, logged.
 func (s *Server) identityUnknown(w http.ResponseWriter, r *http.Request, name string, why error) {
-	s.log.Warn("code_git_identity_unknown", "repo", name, "path", r.URL.Path, "reason", why)
+	s.log.WarnContext(r.Context(), "code_git_identity_unknown", "repo", name, "path", r.URL.Path, "reason", why)
 	wait := time.Duration(auth.RetryIdentity(why)) * time.Second
 	if wait > 0 {
 		retry(w, wait)
@@ -435,7 +435,7 @@ func (s *Server) unavailable(w http.ResponseWriter, r *http.Request, name string
 	if s.ended(w, r, name, err) {
 		return
 	}
-	s.log.Warn("code_git_unavailable", "repo", name, "path", r.URL.Path, "error", err)
+	s.log.WarnContext(r.Context(), "code_git_unavailable", "repo", name, "path", r.URL.Path, "error", err)
 	retry(w, UnavailableRetryAfter)
 	auth.GitText(w, http.StatusServiceUnavailable, "the code log could not be read here: "+
 		sentence(err.Error())+"; retry in "+seconds(UnavailableRetryAfter))

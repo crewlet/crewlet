@@ -154,6 +154,10 @@ type copyScript struct {
 	// refuses, when set, is the description of the `409` every pull is
 	// refused with: a consumer deleted under its pulls, or a broker limit.
 	refuses string
+	// unserved is a consumer nobody serves yet, every pull ending as
+	// [jsapi.Unserved] ends one: its leader not elected, or its interest
+	// not yet across the route the pull took.
+	unserved bool
 	// maxBatch, when above 0, is the most messages the consumer takes in one
 	// pull; a pull asking more is refused (`409 Exceeded MaxRequestBatch of
 	// N`), as the broker refuses one.
@@ -165,6 +169,10 @@ type copyScript struct {
 	// deliveries arrive.
 	probeUnanswered bool
 }
+
+// unservedServer is the broker server an unserved copy's pulls were asked
+// through.
+const unservedServer = "member-2"
 
 // fakeCopies is every consumer one hydration makes on the model changelog,
 // and what each was asked. scripts gives each table's placements in order, the
@@ -673,6 +681,9 @@ func (f *fakeConsumer) Ask(n, maxBytes int, expires, heartbeat time.Duration) er
 		f.pull.reaches = time.After(f.script.firstPullAfter) //fixedwait:simulated a pull crossing a slow link
 	}
 	switch {
+	case f.script.unserved:
+		ev := jsapi.Unserved(topics.MemoryStream, f.name, unservedServer)
+		f.pull.refusal = &ev
 	case f.script.refuses != "":
 		f.pull.refusal = &jsapi.Event{Kind: jsapi.Refused, Code: "409", Description: f.script.refuses,
 			Ended: true}

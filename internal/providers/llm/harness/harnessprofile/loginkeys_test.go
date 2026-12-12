@@ -218,8 +218,6 @@ func TestEveryHarnessSaysHowEachLoginFileTravels(t *testing.T) {
 			identity: keys{"subscription_credentials.json": {"tokens.access_token.@subject"}}},
 		"opencode": {},
 		"custom":   {},
-		"cursor-agent": {login: keys{"cli-config.json": {"authInfo"}}, refresh: keys{"auth.json": {"accessToken", "refreshToken"}},
-			identity: keys{"cli-config.json": {"authInfo.userId"}, "auth.json": {"accessToken.@subject"}}},
 		"copilot": {login: keys{"config.json": {"copilotTokens", "authTokens", "lastLoggedInUser", "loggedInUsers"}},
 			identity: keys{"config.json": {"lastLoggedInUser", "loggedInUsers"}}},
 		"grok": {refresh: keys{"auth.json": {"*.key", "*.refresh_token", "*.expires_at"}},

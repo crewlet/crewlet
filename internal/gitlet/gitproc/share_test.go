@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -393,11 +394,11 @@ func TestAHeldSlotIsChargedTheShareOfACoreItStandsFor(t *testing.T) {
 		slots int
 		rate  float64
 	}{
-		{"four a core", gitproc.Options{MaxProcesses: 4, Memory: plenty}, 16, quarter},
-		{"narrowed by its memory", gitproc.Options{MaxProcesses: 32, Memory: 8 << 30}, 16, 1},
-		{"narrowed by its operator", gitproc.Options{MaxProcesses: 4, MaxTransfers: 2, Memory: plenty}, 2, 1},
-		{"two a core", gitproc.Options{MaxProcesses: 8, MaxTransfers: 16, Memory: plenty}, 16, 0.5},
-		{"widened by its operator", gitproc.Options{MaxProcesses: 4, MaxTransfers: 64, Memory: plenty}, 64, 1.0 / 16},
+		{"four a core", gitproc.Options{MaxProcesses: 4, ReadMemory: nodememory.Fixed(plenty)}, 16, quarter},
+		{"narrowed by its memory", gitproc.Options{MaxProcesses: 32, ReadMemory: nodememory.Fixed(8 << 30)}, 16, 1},
+		{"narrowed by its operator", gitproc.Options{MaxProcesses: 4, MaxTransfers: 2, ReadMemory: nodememory.Fixed(plenty)}, 2, 1},
+		{"two a core", gitproc.Options{MaxProcesses: 8, MaxTransfers: 16, ReadMemory: nodememory.Fixed(plenty)}, 16, 0.5},
+		{"widened by its operator", gitproc.Options{MaxProcesses: 4, MaxTransfers: 64, ReadMemory: nodememory.Fixed(plenty)}, 64, 1.0 / 16},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -437,8 +438,8 @@ func TestSlotsHeldAlikeAreChargedAlikeWhereSlotsRunOut(t *testing.T) {
 		o     gitproc.Options
 		alike bool
 	}{
-		{"narrowed by its memory", gitproc.Options{MaxProcesses: 32, Memory: 8 << 30}, true},
-		{"four a core", gitproc.Options{MaxProcesses: 4, Memory: 1 << 40}, false},
+		{"narrowed by its memory", gitproc.Options{MaxProcesses: 32, ReadMemory: nodememory.Fixed(8 << 30)}, true},
+		{"four a core", gitproc.Options{MaxProcesses: 4, ReadMemory: nodememory.Fixed(1 << 40)}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

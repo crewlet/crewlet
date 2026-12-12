@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -46,7 +47,7 @@ func atlasTools(t *testing.T, settings builtin.AtlasSettings) map[string]tools.S
 	deps := codeDeps(newGitletHost())
 	deps.Actor = builtin.PrincipalActor
 	out := map[string]tools.SeatCallable{}
-	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads),
+	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 		Atlas: builtin.AtlasDeps{Settings: func(context.Context) (builtin.AtlasSettings, bool) { return settings, true }},
 	}) {
 		switch tool.Name() {

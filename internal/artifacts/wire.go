@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -88,8 +89,9 @@ type TicketClaims struct {
 	// Nonce binds the frame's bridge handshake to this ticket.
 	Nonce string `json:"n"`
 
-	// Expires is the claims' own expiry.
-	Expires time.Time `json:"e"`
+	// Expires is the claims' own expiry, minted on one node and judged on
+	// another (ADR-0203).
+	Expires fleettime.Deadline `json:"e"`
 
 	// Purpose is why the frame was minted: empty for a viewer opening the
 	// artifact, [TicketPurposePreview] for a gallery card drawing it small.

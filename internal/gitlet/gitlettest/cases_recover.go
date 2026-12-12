@@ -38,7 +38,7 @@ func crashAt(t *testing.T, newFleet NewFleet, point gitletfault.Point) {
 	reached := make(chan struct{})
 	c.Fleet.Faults().Arm(point, gitletfault.Action{Once: true, Crash: true, Reached: reached})
 	done := make(chan Pushed, 1)
-	go func() { done <- p.Push(c.Ctx, work, c.URL(0), "main") }()
+	go func() { done <- p.PushOnce(c.Ctx, work, c.URL(0), "main") }()
 	select {
 	case <-reached:
 	case res := <-done:
@@ -68,7 +68,7 @@ func crashAt(t *testing.T, newFleet NewFleet, point gitletfault.Point) {
 	assertConverged(t, c.Fleet)
 	assertNoUnnamedObject(t, c)
 
-	again := p.Push(c.Ctx, work, c.URL(0), "main")
+	again := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	if again.Err != nil {
 		t.Errorf("the push re-run after a crash at %s: %s", point, again)
 	}
@@ -105,7 +105,7 @@ func aRestartSweepsScratch(t *testing.T, newFleet NewFleet) {
 	reached := make(chan struct{})
 	c.Fleet.Faults().Arm(gitletfault.HostAfterScratch, gitletfault.Action{Once: true, Crash: true, Reached: reached})
 	done := make(chan Pushed, 1)
-	go func() { done <- p.Push(c.Ctx, work, c.URL(0), "main") }()
+	go func() { done <- p.PushOnce(c.Ctx, work, c.URL(0), "main") }()
 	<-reached
 	node := c.Fleet.Nodes()[0]
 	if emptyDir(filepath.Join(node.CacheDir(), "scratch")) {
@@ -175,13 +175,13 @@ func anEvictedNodesPushesAreRefused(t *testing.T, newFleet NewFleet) {
 	head := p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
 	data := c.Fleet.DataNodes()[0]
 	c.Fleet.Evict(t, data)
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	wantRefused(t, res, "refs/heads/main", "unavailable")
 	if reason, _ := res.Rejected("refs/heads/main"); !strings.Contains(reason, "no data node took push ") {
 		t.Errorf("an evicted node's push printed %q, want (unavailable: no data node took push …)", reason)
 	}
 	c.Fleet.Readmit(t, data)
-	if again := p.Push(c.Ctx, work, c.URL(0), "main"); !again.OK("refs/heads/main") {
+	if again := p.PushOnce(c.Ctx, work, c.URL(0), "main"); !again.OK("refs/heads/main") {
 		t.Errorf("the push once readmitted: %s", again)
 	}
 	if got := c.Rows().Refs["refs/heads/main"]; got != head {

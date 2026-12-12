@@ -1,31 +1,73 @@
-// crewlet.count — the plugin a capped OpenCode run's server loads so the
-// run's model requests are recorded for its turn cap: a line for each request
-// its server answered, every session's, a subagent's and a compaction's
-// included, as the server's own `session.usage.updated` event says it
-// (measured on 2.3.2 against a stand-in: one an answered request, a request
-// retried after a 429 or a 500 once). It writes a start line as it loads, so
-// a capped run whose requests were never recorded reads as such. A line holds
-// its kind and the session alone, nothing the session said.
-//
-// The engine embeds this file (opencodecountplugin.go) and writes it as index.js
-// in a directory of its own, which the run's configuration names with the
-// record's path as its `file` option. Its one import is node's own fs.
+// crewlet.count — the plugin a capped OpenCode run's server loads so its model
+// requests are counted for its turn cap: one for each `session.usage.updated`
+// the server emits, every session's (measured on 2.3.2: one an answered request,
+// a retried one once). It keeps the count as one line rewritten whole,
+// {"started":true,"requests":N,"undecided":0}, written as it loads, so a capped
+// run that never loaded it reads as such (docs/concepts/code-sandbox.md,
+// "OpenCode"; opencodecountplugin.go). A count it cannot write ends the server,
+// marked beside the counter (.lost), failing the run. The engine writes
+// this file as index.js in a directory its configuration names, the counter's
+// path as the `file` option.
 
-import { appendFileSync } from "node:fs"
+import { renameSync, writeFileSync } from "node:fs"
+
+// SEEN_IDS bounds the event ids kept to drop a second delivery of one event:
+// OpenCode 2.3.2 publishes each event once to every subscription of its
+// location, so copies reach a second instance's subscription within the same
+// publish, far inside a window of this many requests (about 40 bytes an id).
+const SEEN_IDS = 4096
+
+// ONE COUNT A COUNTER, PROCESS-WIDE: OpenCode 2.3.2 sets a plugin up once for
+// each instance it runs in one server process, and may evaluate the module again
+// for each (packages/core/src/plugin, InstancePlugins). Kept on globalThis by the
+// counter's path, every instance adds to one count with one writer, so no
+// instance's count overwrites another's. Its bus delivers an event to every
+// subscription of the event's location, so a copy is dropped by the event's id;
+// an event without one is counted by each subscription that sees it, which can
+// only end a capped run early, never let it run uncounted.
+const counters = (globalThis[Symbol.for("crewlet.count")] ??= new Map())
+
+const counterFor = (file) => {
+  let counter = counters.get(file)
+  if (counter) return counter
+  counter = { requests: 0, seen: new Set(), order: [] }
+  counter.keep = () => {
+    try {
+      writeFileSync(file + ".next", JSON.stringify({ started: true, requests: counter.requests, undecided: 0 }) + "\n")
+      renameSync(file + ".next", file)
+    } catch (err) {
+      const why = `crewlet: the round cap's count could not be written to ${file}: ${err.message}\n`
+      try {
+        writeFileSync(file + ".lost", why)
+      } catch {
+        // Said by the run all the same: its server ends below, and its client with it.
+      }
+      process.stderr.write(why)
+      process.exit(2)
+    }
+  }
+  counter.count = (event) => {
+    const id = event?.id
+    if (typeof id === "string" && id !== "") {
+      if (counter.seen.has(id)) return
+      counter.seen.add(id)
+      counter.order.push(id)
+      if (counter.order.length > SEEN_IDS) counter.seen.delete(counter.order.shift())
+    }
+    counter.requests++
+    counter.keep()
+  }
+  counters.set(file, counter)
+  counter.keep()
+  return counter
+}
 
 export default {
   id: "crewlet.count",
   async setup(ctx) {
     const file = ctx?.options?.file
     if (typeof file !== "string" || file === "") return undefined
-    const write = (line) => {
-      try {
-        appendFileSync(file, JSON.stringify(line) + "\n")
-      } catch {
-        // Said by the count: a line never written is a request it reads as missing.
-      }
-    }
-    write({ type: "start" })
+    const counter = counterFor(file)
     // LISTENS FOR THE SERVER'S WHOLE LIFE, subscribing again after a pause
     // where the subscription ends unasked. setup does not wait on it: OpenCode
     // holds every prompt until each plugin's setup has resolved.
@@ -36,8 +78,7 @@ export default {
           for await (const event of ctx.event.subscribe({})) {
             wait = 100
             if (event?.type !== "session.usage.updated") continue
-            const session = event?.data?.sessionID
-            write({ type: "request", session: typeof session === "string" ? session : "" })
+            counter.count(event)
           }
         } catch {
           // Said by what follows: the subscription is opened again.

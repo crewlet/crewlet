@@ -27,7 +27,6 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
-	"github.com/crewlet/crewlet/internal/mattermost"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -96,12 +95,6 @@ func wakeSurfaces() map[string]wakeSurface {
 			reg *notify.Registry, said string) *events.Event {
 			return vendorChatWake(t, o, reg, said)
 		}, provenance.SourceChatThread},
-		mattermost.Backend: {mattermost.Prompt(), routedWake(mattermost.Backend,
-			mattermost.Prompt(), "posted", map[string]string{
-				notify.TransportField: mattermost.Backend, notify.ChannelField: "ch-eng",
-				notify.MessageIDField: "post-1", notify.UserField: "u-ana",
-				notify.ChannelTypeField: "O",
-			}), provenance.SourceChatThread},
 		github.Backend: {githubPrompt(), routedWake(github.Backend, githubPrompt(),
 			github.CommentMention, map[string]string{
 				"event_type": github.CommentMention, "repo": "acme/api", "issue_number": "3",

@@ -110,7 +110,7 @@ func TestADroppingObjectIsServedAndNeverReceived(t *testing.T) {
 
 	// NEVER RECEIVED OVER: a commit on top of it, relying on it.
 	p.Commit(work, map[string]string{"child.txt": "on top of what is dropping\n"}, "child")
-	pushed := p.Push(c.Ctx, work, c.URL(0), "HEAD:refs/heads/child")
+	pushed := p.PushOnce(c.Ctx, work, c.URL(0), "HEAD:refs/heads/child")
 	if pushed.OK("refs/heads/child") {
 		t.Fatalf("a push relying on the dropping commit landed: %s", pushed)
 	}

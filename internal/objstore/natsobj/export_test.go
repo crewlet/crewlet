@@ -76,6 +76,10 @@ func SetStall(b *Backend, d time.Duration) { b.stall = d }
 // can give a bucket of a few bytes the beginning a large one is given.
 func SetBeginPace(b *Backend, d time.Duration) { b.beginPace = d }
 
+// SetWriteTerm sets the term each metadata write of b is asked at, which a
+// listing's beginning starts from ([Backend.listBegin]).
+func SetWriteTerm(b *Backend, d time.Duration) { b.timing.AskTerm = d }
+
 // ListBegin is how long a listing of a bucket of bytes is given to begin
 // ([Backend.listBegin]).
 func ListBegin(b *Backend, bytes uint64) time.Duration { return b.listBegin(bytes) }

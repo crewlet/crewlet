@@ -691,28 +691,6 @@ var vendors = sync.OnceValue(func() []Vendor {
 			{ID: "webhooks", Root: "site", Tail: "wiki/admin/webhooks",
 				Label: []string{"Confluence", "Settings", "Webhooks"}},
 		}),
-		{
-			Kind: "mattermost", Params: map[string]Param{"host": host},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Mattermost"}, URL: "https://{host}/"},
-				{ID: "server", Label: []string{"Mattermost", "{host}"}, URL: "https://{host}/", Tail: true},
-			},
-			Places: []Place{
-				{ID: "integrations", Root: "server", Tail: "admin_console/integrations/integration_management",
-					Label: []string{"Mattermost", "System Console", "Integration Management"}},
-				{ID: "users", Root: "server", Tail: "admin_console/user_management/users",
-					Label: []string{"Mattermost", "System Console", "Users"}},
-				{ID: "teams", Root: "server", Tail: "admin_console/user_management/teams",
-					Label: []string{"Mattermost", "System Console", "Teams"}},
-			},
-			Deny: []string{"login", "signup_user_complete", "oauth", "files", "api"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.Mattermost == nil {
-					return Values{}
-				}
-				return Values{"host": one(nil, hostOf(deref, c.Integrations.Mattermost.URL, ""))}
-			},
-		},
 	}
 })
 

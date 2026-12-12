@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
@@ -40,6 +41,9 @@ func (e *Engine) modelStatus(ctx context.Context) []coord.ModelStatus {
 				row.ParkedSince = p.Since
 			}
 		}
+		if len(row.Parked) > 0 {
+			row.ParkedFor = now.Sub(row.ParkedSince)
+		}
 		provider, ok := c.Models.Provider(key)
 		if !ok {
 			rows = append(rows, row)
@@ -57,7 +61,7 @@ func (e *Engine) modelStatus(ctx context.Context) []coord.ModelStatus {
 		// current on this pass's context so the pick itself waits on nothing.
 		_ = agent.Unready(ctx)
 		state := agent.Plan().State(now)
-		row.SittingOut = sitOutFor(state, agent.ModelArgument())
+		row.SittingOut = sitOutFor(state, agent.ModelArgument(), now)
 		row.LastAnswer = state.LastAnswer
 		// A TEST'S ANSWER stands for the model's own until a call of its own is heard.
 		if v := e.verifiedAt(key, now); v.After(row.LastAnswer) {
@@ -79,14 +83,16 @@ func (e *Engine) modelStatus(ctx context.Context) []coord.ModelStatus {
 
 // sitOutFor is the window an entry on model sits out: the plan-wide one, which
 // holds every model, else the one scoped to the entry's own model argument; a
-// window scoped to another model does not hold this entry.
-func sitOutFor(state harness.PlanState, model string) *coord.ModelSitOut {
+// window scoped to another model does not hold this entry. Its time left is
+// as of now, the state's instant, which every reader carries from the row's
+// stamp ([coord.ModelStatus.SitOutLeft]).
+func sitOutFor(state harness.PlanState, model string, now time.Time) *coord.ModelSitOut {
 	for _, out := range state.SittingOut {
 		if out.Model != "" && out.Model != model {
 			continue
 		}
 		return &coord.ModelSitOut{Until: out.Until, ResetsAt: out.ResetsAt, Since: out.Since,
-			Window: string(out.Window), Said: out.Said}
+			Left: out.Until.Sub(now), Window: string(out.Window), Said: out.Said}
 	}
 	return nil
 }

@@ -69,7 +69,6 @@ export function credentialState(value: string | undefined): string {
  */
 const CONTACT_LABELS: Readonly<Record<string, string>> = {
   slack_user_id: "Slack member id",
-  mattermost_user_id: "Mattermost user id",
   atlassian_account_id: "Atlassian account id",
   github_login: "GitHub login",
   gitlab_username: "GitLab username",

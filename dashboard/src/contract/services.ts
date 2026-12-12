@@ -13,7 +13,7 @@ type KnowledgeBackend = "doclet" | "confluence" | "none";
 
 /**
  * The chat a company runs: Chatlet (`chatlet`), a vendor's (`vendor`,
- * the Mattermost or Slack it declares, either or both), or none. COPIES of
+ * the Slack it declares), or none. COPIES of
  * `config.ChatBackends`, held by the same gate. A POSTURE rather than a
  * product: which vendors, a reader holding Chatlet is told on the `viewer`
  * answer (`chat_vendors`).

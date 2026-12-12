@@ -322,12 +322,12 @@ func TestEveryMusePackTrimsAtTheTakesBounds(t *testing.T) {
 	for name, c := range map[string]struct{ script, want string }{
 		"end": {museScript(sandbox.RunRequest{}, Session{ID: museTrimSession}, p, sandbox.JobStopGrace),
 			bareReleaseShell(trimRelVar) + musePackAt(p, packAt{staged: p.SessionStaging(), dest: p.SessionCapture()},
-				trimAt)},
+				trimAt())},
 		"stop": {Muse{}.Pack(p, museTrimSession, p.SessionPackStaging("1"), p.SessionPackHeld("1"), true),
 			musePackAt(p, packAt{staged: p.SessionPackStaging("1"), dest: p.SessionPackHeld("1"), working: true},
-				trimAt)},
+				trimAt())},
 		"save": {save, musePackAt(p, packAt{staged: p.SessionSaveStaging("t", "1"), dest: p.SessionSave("t", "1"),
-			working: true}, trimAt)},
+			working: true}, trimAt())},
 	} {
 		if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, fmt.Sprint(trimPlainPoint)) {
 			t.Errorf("the %s pack does not trim at the take's bounds by its release", name)

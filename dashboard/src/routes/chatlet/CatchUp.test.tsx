@@ -17,6 +17,7 @@ import { assistantUnavailableFor } from "~/app/assistant/availability.ts";
 import type { AssistantControl } from "~/app/assistant/control.ts";
 import { actEngine } from "~/test/chat.tsx";
 import { CHAT_ORG, SERVED, holdOf } from "~/test/chatAccess.ts";
+import { settled } from "~/test/settle.ts";
 
 import { CatchUpPane } from "./CatchUp.tsx";
 import { mountInFrame } from "./frameKit.tsx";
@@ -99,7 +100,7 @@ test("a catch up the reader may not ask says why, with no retry, and asks nothin
   expect(screen.queryByRole("button", { name: /Ask again/ })).toBeNull();
   const go = screen.getByRole("button", { name: /Continue in Ask Crewlet/ });
   expect(holdOf(go)).toBe(OFF.short);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled(() => vi.mocked(fetch).mock.calls.length);
   expect(assistantAsks()).toHaveLength(0);
 });
 

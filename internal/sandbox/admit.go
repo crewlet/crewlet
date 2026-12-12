@@ -293,6 +293,9 @@ func (c *Coordinator) recheckHeld(kept refusedCompletion, armed *keptRefire) {
 func (c *Coordinator) keptRefireIn(kept refusedCompletion) time.Duration {
 	now := c.now()
 	if !kept.heldOnRow.IsZero() {
+		// RAW, though the hold may be a turn's deadline Shown
+		// ([Coordinator.unclaimHeld]): it errs by that clamp's bound, and only
+		// times the re-fire; PastDeadline alone ends the run.
 		return max(kept.heldOnRow.Sub(now), 0)
 	}
 	if held := kept.heldUntil.Sub(now); !kept.heldUntil.IsZero() && held > 0 {

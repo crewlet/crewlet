@@ -4,8 +4,8 @@
 //
 // # Why a contract of its own
 //
-// Six vendor packages create an account per agent: Datadog, GitLab, Atlassian
-// (for Jira and Confluence), Mattermost, Slack and GitHub. Before this package
+// Five vendor packages create an account per agent: Datadog, GitLab, Atlassian
+// (for Jira and Confluence), Slack and GitHub. Before this package
 // each decided on its own whether a seat was "on" (by finding a `${VAR}` in the
 // seat's `mcp_env`), what it could do (one company-wide role), and what to do
 // when the vendor disagreed (nothing: no pass read an account back). Three
@@ -49,7 +49,9 @@
 //
 //   - A seat's access is its level plus its live grants (ADR-0150): one
 //     vendor permission each beside the level, stored in the seat's block
-//     and saved as the level is, never applied past its expiry ([Grant]).
+//     and saved as the level is, never applied past its expiry on the
+//     fleet's time, at the latest edge (ADR-0203, iam.WindowClockErr),
+//     and off the credential [LapseLead] before it ([Grant]).
 //
 //   - On a lane whose vendor offers it, a seat may hold its own identity
 //     (ADR-0179): checked before it is kept and on every pass, the
@@ -101,7 +103,6 @@ const (
 	LaneJira         Lane = "jira"
 	LaneConfluence   Lane = "confluence"
 	LaneSlack        Lane = "slack"
-	LaneMattermost   Lane = "mattermost"
 	LaneCloudflare   Lane = "cloudflare"
 	LaneExpo         Lane = "expo"
 	LaneDigitalOcean Lane = "digitalocean"
@@ -148,7 +149,7 @@ const (
 // hosts, then observability, the edge, app delivery, the cloud and servers.
 func Lanes() []Lane {
 	return []Lane{
-		LaneSlack, LaneMattermost, LaneJira, LaneConfluence,
+		LaneSlack, LaneJira, LaneConfluence,
 		LaneGitHub, LaneGitLab, LaneDatadog, LaneCloudflare, LaneExpo, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
 		LaneSSH, LaneMetaAds, LaneAppStoreConnect, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
 		LaneGoogleAds, LaneSearchConsole, LaneGooglePlay,
@@ -249,8 +250,7 @@ func unionKeys(a, b Permissions) []string {
 //
 // IN THE VENDOR'S TERMS. Level is the identifier the vendor's API takes (a
 // Datadog role id, a GitLab access level as its integer, a Jira project role
-// id, a Confluence space role id, Mattermost's space-separated role names),
-// never a cross-vendor word. GitHub has no levels: it holds Permissions.
+// id, a Confluence space role id), never a cross-vendor word. GitHub has no levels: it holds Permissions.
 //
 // The wire shape is the dashboard's (`desired` on the access routes).
 type Desired struct {
@@ -265,7 +265,6 @@ type Desired struct {
 	//   - gitlab: the access level integer (`30`), or `member_role:<id>` (Ultimate).
 	//   - confluence: the space role id, else the space permissions as sorted,
 	//     space-separated `<operation>:<target>` (`create:page read:space`).
-	//   - mattermost: the roles, space-separated ([config.MattermostRoleSets]).
 	//   - cloudflare `read`..`secure`; expo `viewer`, `runner`, `developer`,
 	//     `release_manager`; scaleway and aws `read`, `operate`, `administer`;
 	//     google_cloud `viewer`, `operator`, `administer`; ssh `read`, `operate`.
@@ -282,7 +281,7 @@ type Desired struct {
 
 	// Grants are the seat's grants beside its level on a lane that takes
 	// them ([LaneSpec.Grants]), as the document stores them. A plan reads
-	// only the live ones ([LiveGrants]): the sync filters at its clock.
+	// only the live ones ([LiveGrants]): the sync filters on the fleet's time.
 	Grants []Grant `json:"grants,omitempty"`
 
 	// Identity is who signs the seat's calls on a lane whose vendor offers a

@@ -81,7 +81,7 @@ func chatBenchID(i, n int) string {
 func chatBenchHarnesses() []chatBenchHarness {
 	return []chatBenchHarness{
 		{name: QwenCodeName, counter: func() chatCounter { return new(qwenCounting) }, member: qwenMember.Name,
-			isMember: qwenChatMember, release: qwenRelease,
+			isMember: qwenChatMember, release: qwenRelease(),
 			anchor: `{"uuid":"a","type":"assistant","message":{"role":"model","parts":[{"text":"ok"}]},` +
 				`"usageMetadata":{"promptTokenCount":1000,"candidatesTokenCount":10,"totalTokenCount":1010}}`,
 			skipped: func(q string) string {
@@ -109,7 +109,7 @@ func chatBenchHarnesses() []chatBenchHarness {
 				return `{"type":"assistant","message":{"role":"model","parts":[` + strings.Join(parts, ",") + `]}}`
 			}},
 		{name: GeminiCLIName, counter: func() chatCounter { return newGeminiCounting() }, member: geminiMember.Name,
-			isMember: geminiChatMember, release: geminiRelease,
+			isMember: geminiChatMember, release: geminiRelease(),
 			anchor:  `{"id":"a","type":"user","content":[{"text":"hello"}]}`,
 			skipped: func(q string) string { return `{"$set":{"lastUpdated":"t","pad":` + q + `}}` },
 			words: func(q string) string {

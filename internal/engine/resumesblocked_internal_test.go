@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -134,6 +135,7 @@ func TestANodeSaysInItsStatusRecordWhichRunsWaitForAnOperator(t *testing.T) {
 	// THE ENGINE'S OWN TWO ANSWERS, so the failure is told as a running node
 	// tells it.
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Pushes: noPushes{}, Audience: noAudience{},
 		Queue: queuememory.New(), Pending: store, Manager: manager, Resume: fullDisk{},
 		NodesFailure: nodesFailure, OperatorsCondition: operatorsCondition,

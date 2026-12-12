@@ -202,13 +202,13 @@ func (a *App) serveBrokerRemove(w http.ResponseWriter, r *http.Request, by voter
 	removal.Force, removal.By = force, actor
 	done, err := a.fleetBroker.Remove(r.Context(), removal)
 	if refusal, ok := RenderBrokerRefusal(err); ok {
-		log.Warn("api_broker_remove_refused", "by", actor.Name, "operator", actor.OperatorID,
+		log.WarnContext(r.Context(), "api_broker_remove_refused", "by", actor.Name, "operator", actor.OperatorID,
 			by.key, id, "force", force, "code", refusal.Code, "error", err)
 		refusal.Write(w)
 		return
 	}
 	if err != nil {
-		log.Warn("api_broker_remove_failed", "by", actor.Name, "operator", actor.OperatorID,
+		log.WarnContext(r.Context(), "api_broker_remove_failed", "by", actor.Name, "operator", actor.OperatorID,
 			by.key, id, "error", err)
 		httpjson.FailWithFields(w, http.StatusInternalServerError, httpjson.CodeBrokerRemoveFailed,
 			httpjson.Detail{
@@ -218,7 +218,7 @@ func (a *App) serveBrokerRemove(w http.ResponseWriter, r *http.Request, by voter
 			})
 		return
 	}
-	log.Warn("fleet_broker_member_removed_by_operator", "by", actor.Name,
+	log.WarnContext(r.Context(), "fleet_broker_member_removed_by_operator", "by", actor.Name,
 		"operator", actor.OperatorID, "node", done.Node, "peer", done.Peer,
 		"force", force, "carried_by", done.By)
 	writeJSON(w, http.StatusOK, done)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -39,6 +40,12 @@ const (
 // own reach. It answers false where the turn may read none of it.
 type Systems interface {
 	Systems(ctx context.Context, r Request) (atlas.View, bool, error)
+	// Deadline is the most Systems waits, which the block waits and no more:
+	// the read's own sum of its bounds (internal/atlas/gather's ReadDeadline),
+	// so a wedged store holds the turn's start that long and the block then
+	// says the atlas went unread ([UnreadSystemsHint]). The prefetch has no
+	// shared budget to take a share of; its wall clock is its slowest block.
+	Deadline() time.Duration
 }
 
 // SystemsLead opens the block: what the entries are, and what to do next.
@@ -47,10 +54,20 @@ var SystemsLead = "Your work item, or what you were asked, names these entries o
 	toolname.AtlasGet + "`, and what depends on it with `" + toolname.AtlasTrace + "`, before probing a " +
 	"server or a vendor for what the company already knows."
 
-// systemsBlock is the block and how many entries it lists.
+// UnreadSystemsHint is the block when the atlas was not read within
+// its [Systems.Deadline]: the entries the work names may exist, so the seat looks
+// before it probes a server or a vendor, as [UnreadableThreadHint] says of a
+// thread.
+var UnreadSystemsHint = "(the company's atlas could not be read in time this turn, so the systems your " +
+	"work names are not listed here — find them with `" + toolname.AtlasSearch + "` and read them with `" +
+	toolname.AtlasGet + "` before probing a server or a vendor)"
+
+// systemsBlock is the block, how many entries it lists, and whether the atlas
+// read missed its [Systems.Deadline].
 type systemsBlock struct {
 	text  string
 	named int
+	late  bool
 }
 
 // systems renders the entries the ask names, or nothing where it names none,
@@ -61,7 +78,19 @@ func (f *Fetcher) systems(ctx context.Context, r Request) systemsBlock {
 		(strings.TrimSpace(asked) == "" && len(r.Linked) == 0) {
 		return systemsBlock{}
 	}
-	view, readable, err := f.src.Systems.Systems(ctx, r)
+	// ITS OWN DEADLINE, layered under the turn's ([Systems.Deadline]): a
+	// turn cancelled or ended elsewhere ends the read at once.
+	deadline := f.src.Systems.Deadline()
+	read, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	view, readable, err := f.src.Systems.Systems(read, r)
+	if read.Err() != nil && ctx.Err() == nil {
+		// A view read past its deadline is what its sources answered by
+		// then, which says nothing of what the work names.
+		log.WarnContext(ctx, "prefetch_systems_late", "seat", r.Seat.Handle(), "deadline", deadline,
+			"detail", "the atlas was not read in time; the block says so and the seat reads it with its tools")
+		return systemsBlock{text: UnreadSystemsHint, late: true}
+	}
 	if err != nil {
 		log.WarnContext(ctx, "prefetch_systems_unread", "seat", r.Seat.Handle(), "error", err)
 		return systemsBlock{}

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -49,10 +50,21 @@ const Channel = "code.search"
 // Wire is a node's two halves of the scatter's envelopes.
 type Wire = signedask.Channel[Request, Reply]
 
+// ClockAllowance is how far the scatter lets an asker's clock and a Gitlet
+// node's stand apart: twice [objstore.AssumedClockSkew], the most two machines
+// differ before `clock_skew` is raised. A node admits a request until its
+// deadline plus this by its own clock, and only where the request assigns it a
+// repository; its reads run on the request's wait ([Request.BudgetMS]). A copy
+// inside the window is refused by the guard at the process that took it.
+// After the node restarts, one copy may run the search once more, as the asker
+// it names and judged by that asker's grants as they stand then: a read the
+// asker may make, which changes nothing.
+const ClockAllowance = 2 * objstore.AssumedClockSkew
+
 // NewWire builds a node's envelopes over the fleet keyring every state-log
-// record is signed under ([signedask.New]).
+// record is signed under ([signedask.New]), with [ClockAllowance].
 func NewWire(ring recordseal.Keyring) (*Wire, error) {
-	return signedask.New[Request, Reply](Channel, ring)
+	return signedask.New[Request, Reply](Channel, ring, ClockAllowance)
 }
 
 // Request is one round of a scatter: the search, WHO ASKS IT — judged by

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -129,6 +130,12 @@ func (r PendingRun) WaitsOnOwnCalls() bool { return len(r.ParkedCalls) > 0 && r.
 // EngineAnswers reports whether run's ask is put to nobody and carried on by
 // the engine: a wait on a run ([PendingRun.WaitsFor]) or on its own calls.
 func (r PendingRun) EngineAnswers() bool { return r.WaitsFor != nil || r.WaitsOnOwnCalls() }
+
+// WaitsOnPerson reports whether run is parked on a person's answer: a question
+// ([Awaiting]) the engine does not carry on itself ([PendingRun.EngineAnswers]).
+func (r PendingRun) WaitsOnPerson() bool {
+	return slices.Contains(Awaiting, r.Status) && !r.EngineAnswers()
+}
 
 // CallsReturned is run's parked calls as its resume tells them
 // ([AskedRun.Called]).

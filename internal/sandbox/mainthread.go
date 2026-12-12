@@ -130,6 +130,9 @@ type MainThreadReading struct {
 	Receipts TakeReceipts
 	// Summary is the thread's newest compaction summary where it was asked.
 	Summary ThreadSummary
+	// Withheld is every session record the read refused, for the node that
+	// read the box to count ([CoordinatorOptions.Collects]).
+	Withheld []Withholding `json:"-"`
 }
 
 // ThreadSummary is the newest compaction summary on a job's main thread: as

@@ -23,7 +23,7 @@ func TestAnEventRecordMarshalsWithTheNamesTheClientReads(t *testing.T) {
 	raw, err := json.Marshal(store.EventRecord{
 		ID:      "e-1",
 		Type:    "chat_message_received",
-		Source:  "mattermost",
+		Source:  "slack",
 		Time:    time.Date(2026, 8, 25, 12, 0, 0, 0, time.UTC),
 		TraceID: "t-1",
 		Payload: json.RawMessage(`{"text":"hi"}`),

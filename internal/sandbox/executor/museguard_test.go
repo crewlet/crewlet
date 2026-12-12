@@ -100,7 +100,7 @@ func TestAMuseRunsPluginAndSkillsCannotBeSwitchedOffUnseen(t *testing.T) {
 	}
 }
 
-// THE NESTED HOOK ALONE NEVER REFUSES A MUSE RUN (D709): where the home's
+// THE NESTED HOOK ALONE NEVER REFUSES A MUSE RUN: where the home's
 // switch-off would keep it from running (the plugin disabled, a hook of it
 // rejected, the store unreadable, or the nested hook alone rejected), a run
 // that needs the plugin for nothing else starts with its launch's handing,
@@ -109,7 +109,7 @@ func TestAMuseRunsPluginAndSkillsCannotBeSwitchedOffUnseen(t *testing.T) {
 // home's settings, the reject among them, back after; each says once, in its
 // skip log, that a repository cloned during it is not handed, naming the
 // record. Mutations, each red: refuse; install the nested hook anyway; say
-// nothing. (Dropping the D709 hold is
+// nothing. (Dropping the hold of the settings is
 // TestAMuseRunHoldsTheNestedRejectWhereItReinstallsThePlugin's: a real run
 // always has standing text, whose merge holds the settings anyway.)
 func TestAMuseRunsNestedHookOffNeverRefusesItAlone(t *testing.T) {

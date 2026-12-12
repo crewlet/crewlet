@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/google/uuid"
 
@@ -33,7 +34,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -76,7 +76,7 @@ import (
 // cannot run a single turn.
 //
 // play is what a `providers.sandbox.fake` company's runs do ([fakeRunners]), nil the double's demonstration;
-// owner names this node's off-host boxes ([remoteBoxOwner]); uses keeps what kubernetes boxes used.
+// owner names this node's off-host boxes ([fleetBoxOwner]); uses keeps what kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
 	play fakePlayer, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
@@ -100,15 +100,16 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 		runners = fakeRunners(play)
 	}
 	return sandbox.NewManager(sandbox.ManagerOptions{
-		Providers:        providers,
-		DefaultPlacement: sandbox.Placement(spec.RunIn()),
-		Runners:          runners,
-		HostGrace:        spec.HostGrace(),
-		DefaultPauseTTL:  secondsPtr(spec.PauseTTL()),
-		DefaultMaxTurns:  spec.MaxTurns(),
-		AttributeCommits: spec.AttributesCommits(),
-		DefaultSetup:     setupSteps(spec.Setup),
-		Telemetry:        otel,
+		Providers:         providers,
+		DefaultPlacement:  sandbox.Placement(spec.RunIn()),
+		Runners:           runners,
+		HostGrace:         spec.HostGrace(),
+		DefaultPauseTTL:   secondsPtr(spec.PauseTTL()),
+		DefaultMaxTurns:   spec.MaxTurns(),
+		AttributeCommits:  spec.AttributesCommits(),
+		DefaultSetup:      setupSteps(spec.Setup),
+		Telemetry:         otel,
+		KeptBoxesMaxBytes: spec.Local.KeptBoxesBudget(),
 	})
 }
 
@@ -175,8 +176,8 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 }
 
 // buildSandboxProviders turns the catalogue into one backend per placement the
-// company reaches (`local:` serves direct and container, `remote:` the remote
-// cell, `kubernetes:` the kubernetes cell, and the double every cell).
+// company reaches (`local:` serves direct and container, `kubernetes:` the
+// kubernetes cell, and the double every cell).
 //
 // THE CLOSED SET AND THIS FUNCTION ARE THE SAME LIST, asserted by a test: a
 // default naming a backend with no case here validates cleanly and fails at the
@@ -217,17 +218,6 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 	switch placement {
 	case config.PlacementDirect, config.PlacementContainer:
 		return sandbox.NewLocal(localOptions(spec, env, placement, homes))
-	case config.PlacementRemote:
-		if owner == "" {
-			return nil, errors.New("providers.sandbox.remote: this node has no name unique to its fleet " +
-				"to make remote boxes under, since its keyring (secrets.keys) derives none: give the " +
-				"keyring an active key, as every node's must have")
-		}
-		// The token is resolved here, at the edge, as runtime_env is
-		// ([localOptions]): Tier B keeps its reference verbatim.
-		return sandbox.NewBoxService(sandbox.BoxServiceOptions{
-			URL: spec.Remote.URL, Token: env.Value(spec.Remote.Token), Owner: owner, HostGrace: spec.HostGrace(),
-		})
 	case config.PlacementKubernetes:
 		if owner == "" {
 			return nil, errors.New("providers.sandbox.kubernetes: this node has no name unique to its fleet " +
@@ -253,21 +243,15 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 }
 
 // kubeAPI is the client of the cluster the engine runs in, through its pod's
-// own token; a suite stands its own server in.
-var kubeAPI = func() (*kubeapi.Client, error) {
-	in, err := kubeapi.InCluster()
-	if err != nil {
-		return nil, err
-	}
-	return kubeapi.New(in)
-}
+// own service account; a suite stands its own cluster in.
+var kubeAPI = sandbox.NewKubeAPI
 
 // kubeOptions maps the kubernetes block onto the backend's options.
 func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration) sandbox.KubeBoxesOptions {
-	tolerations := make([]kubeapi.Toleration, 0, len(k.Tolerations))
+	tolerations := make([]corev1.Toleration, 0, len(k.Tolerations))
 	for _, t := range k.Tolerations {
-		tolerations = append(tolerations, kubeapi.Toleration{Key: t.Key, Operator: t.Operator, Value: t.Value,
-			Effect: t.Effect})
+		tolerations = append(tolerations, corev1.Toleration{Key: t.Key, Operator: corev1.TolerationOperator(t.Operator),
+			Value: t.Value, Effect: corev1.TaintEffect(t.Effect)})
 	}
 	return sandbox.KubeBoxesOptions{
 		Namespace: k.Namespace, Image: k.Image, RuntimeClass: k.RuntimeClass,
@@ -990,7 +974,7 @@ func accountOf(req sandbox.ResumeRequest) runAccount {
 // (TestAResumedRecordCarriesTheRunsWholeAccount) rather than a reader of the
 // dashboard.
 func runRecordOf(run sandbox.PendingRun, account runAccount) runner.RunRecord {
-	return runner.RunRecord{
+	record := runner.RunRecord{
 		Harness:   run.Harness,
 		SandboxID: run.SandboxID,
 		// AND WHICH ENTRY RAN IT, as the launch recorded the member it
@@ -1011,6 +995,16 @@ func runRecordOf(run sandbox.PendingRun, account runAccount) runner.RunRecord {
 		// round from its calls and finds none of them there (ADR-0114).
 		RefusedReplies: refusedRepliesOf(run.RoundRefusals),
 	}
+	// AND WHO HELD ITS BROWSER IN THE ROUND, which none of the run's calls
+	// show: while they held it, the agent's browser tools did nothing there
+	// apart from a call the agent had started before the take reached its box.
+	holds, dropped := run.RoundBrowserHolds()
+	for _, h := range holds {
+		record.BrowserHolds = append(record.BrowserHolds, turn.BrowserHold{Seat: h.Seat, From: h.From, To: h.To,
+			EndedBy: h.EndedBy})
+	}
+	record.BrowserHoldsDropped = dropped
+	return record
 }
 
 // refusedRepliesOf is the round's refused replies as the runner carries them to
@@ -1163,9 +1157,10 @@ type resumeInput struct {
 	// carries its round on once with the new one ([Engine.signInReplaced]).
 	Rotated *runner.Rotated
 
-	// Refused is set by the resume itself too: the run's provider refused
-	// the request it made in a session it continued, so the turn carries its
-	// round on once in a fresh session ([Engine.requestRefused]).
+	// Refused is set by the resume itself too: the session the run continued
+	// was refused, its request by its provider or its resume by its harness,
+	// so the turn carries its round on once in a fresh session
+	// ([sessionRefused]).
 	Refused *runner.Refused
 
 	// Limited is set by the resume too: the run met its model's limit before
@@ -1250,7 +1245,7 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// the turn's next run is — see [Engine.noteRunEnded].
 	spent := e.noteRunEnded(ctx, company, in.Run, in.Ended)
 	in.Rotated = e.signInReplaced(ctx, company, in)
-	in.Refused = requestRefused(ctx, in)
+	in.Refused = sessionRefused(ctx, in)
 	in.Limited = limitedBeforeWork(ctx, in, spent)
 	// A COMPLETION'S MODELS ARE ASKED HERE, its job collected and charged and
 	// its box asleep, and before anything of its turn runs: a limit its
@@ -1347,14 +1342,15 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// here every path publishes the completion below, so each start this
 	// frame makes is paired. A resume gathers no context of its own, so
 	// nothing slow is being skipped by waiting.
-	e.publishTurnStarted(ctx, tel, in.Run.DelegationDepth, in.Run.DelegationChain, true)
+	abandon := e.publishTurnStarted(ctx, tel, in.Run.DelegationDepth, in.Run.DelegationChain, true)
+	defer abandon()
 	// AND WHAT IT HOLDS, answered for by this node while the segment runs,
 	// as on the dispatch path — the row carries them too. See codeholds.go.
 	defer e.turnHolds.running(tel.holds)()
 	// THE TURN'S OWN DEADLINE, off the park: the cap bounds the turn a fire
 	// started, so the round this segment collects always runs and no round
 	// after it starts once that instant has passed ([turn.Settings.Deadline]).
-	res, err := turn.Run(ctx, r, company.TurnSettings(tel.deadline),
+	res, err := turn.Run(ctx, r, company.TurnSettings(tel.deadline, e.FleetTime()),
 		resumeInputFor(in, resumedReply))
 	// A SEGMENT THAT ENDED THE TURN — finished, or stopped by a person — is
 	// remembered here as ended, so a note that reaches this node after the
@@ -1588,6 +1584,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 	return RunnerInput{
 		Task:    resumeTask(in),
 		Compact: e.compactorFor(company),
+		Fleet:   e.FleetTime(),
 		// THE RUNNER NEEDS IT TOO, not just the loop. This field reaches
 		// runner.Config.Reply, which is what submit_work's own citation
 		// check reads — so a resumed turn with this unset accepted
@@ -1773,9 +1770,9 @@ func runnerResume(in resumeInput, steered []steer.Read, seal *sandbox.CallSeal,
 		// A REFUSAL ON A REPLACED SIGN-IN CARRIES THE ROUND ON, once. See
 		// [Engine.signInReplaced].
 		Rotated: in.Rotated,
-		// A CONTINUED SESSION ITS PROVIDER REFUSED CARRIES THE ROUND ON, once,
-		// in a fresh one; a refusal past that is the round's ending. See
-		// [requestRefused].
+		// A CONTINUED SESSION REFUSED CARRIES THE ROUND ON, once, in a fresh
+		// one; a provider's refusal past that is the round's ending. See
+		// [sessionRefused].
 		Refused:        in.Refused,
 		RequestRefused: refusedSaid(in),
 		// A LIMIT MET BEFORE ANY WORK CARRIES THE ROUND ON, once, on the next
@@ -2253,7 +2250,7 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	// The iteration rides BESIDE the blob: the coordinator files each
 	// launch's own record under it and never decodes the state.
 	suspended, err := rt.pending.MarkSuspended(ctx, turnID, sandbox.Suspension{
-		State: blob, Iteration: suspension.State.Round,
+		State: blob, Iteration: suspension.State.Round, At: charge.ended,
 	})
 	if errors.Is(err, sandbox.ErrRunEnding) || (err == nil && !suspended) {
 		// THE RUN WAS ENDED UNDER ITS LAUNCH. Where a person's stop ended
@@ -2852,6 +2849,9 @@ func (e *Engine) sandboxRuntimeOn(pending sandbox.PendingStore, manager *sandbox
 func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandbox.Manager) sandbox.CoordinatorOptions {
 	opts := sandbox.CoordinatorOptions{
 		Queue: e.backends.Queue, Pending: pending, Manager: manager,
+		// The fleet's time a run's cap, a held call's lapse and a seat's
+		// saves are judged on, read at each judgement.
+		Fleet:       e.FleetTime,
 		FailureKind: runner.ErrorKind,
 		// A resume this node or its infrastructure failed is handed back
 		// uncounted toward the give-up that ends a run, by the answer the
@@ -2912,6 +2912,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// AND A SEAT HOLDS UP TO ITS CAP OF RUNS, one per conversation
 		// (ADR-0169).
 		SeatCap: e.seatRunCap,
+		// AND EVERY COLLECTION OF A RUN'S BOX HERE goes on from the node's
+		// reading of the run (executortail.go).
+		Readings: e.readingTaker(),
 		// AND WHILE A RUN HOLDS A SEAT, the seat's held inbox is read and a
 		// wake from the run's requester about its work handed to it. See
 		// wakerouter.go.
@@ -3003,12 +3006,26 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// Each collected launch's verdict on its session, counted and judged
 		// against session_carry. See sessionmeter.go.
 		Carries: sessionMeter{metrics: e.metrics, objectives: e.objectives},
+		// And each piece its reads of a box refused or did not show, counted
+		// by why. See collectmeter.go.
+		Collects: collectMeter{metrics: e.metrics},
 		// And each turn's conversation told what its runs' sessions lost, on the
 		// engine's own chat. See conversationnotice.go.
 		Conversations: conversationNotice{engine: e},
 		// Every collection of a run's box holds its weight of the node's
 		// answer budget, beside its peers' payload answers (answermeter.go).
 		AnswerBudget: e.answerBudget,
+		// And every launch the engine weighed waits for its run's share of
+		// the node's box line, sized once as the node started (boxbudget.go).
+		BoxBudget: e.boxBudget(),
+		// And each box a conversation's turn ends in is kept where it ran for
+		// the conversation's next turn, recorded in the node's own file and
+		// held to the conversation's head (keptboxes.go, ADR-0204).
+		KeptBoxes: keptBoxes{db: e.backends.Store},
+		KeptMeter: keptMeter{metrics: e.metrics},
+	}
+	if e.executorHeads != nil {
+		opts.Heads = keptHeads{heads: e.executorHeads}
 	}
 	// ITS INCARNATION, whatever the lease store: the clock every instant this
 	// process stamps on a run's row names, as the bridge and the call holder
@@ -3159,7 +3176,7 @@ func (e *Engine) startSandboxWaiter(ctx context.Context) error {
 // by nothing else.
 func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration) sandbox.WaiterOptions {
 	return sandbox.WaiterOptions{
-		Queue: e.backends.Queue, Pending: rt.pending,
+		Queue: e.backends.Queue, Pending: rt.pending, Fleet: e.FleetTime,
 		// THE COORDINATOR'S CURRENT MANAGER, asked on every tick: an apply
 		// swaps it, and the poll outlives every revision.
 		Manager:  rt.coordinator.Manager,
@@ -3174,6 +3191,15 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// session as it works: decided from the coordinator's memory and taken
 		// on its lifetime, never the poll's ([sandbox.WaiterOptions.Save]).
 		Save: rt.coordinator.SaveRunning,
+		// AND EVERY PASS RECOUNTS THE NODE'S BOX BUDGET from the runs it lists,
+		// and reclaims paused boxes for a launch that waits on it.
+		Boxes: rt.coordinator,
+		// AND EVERY RUN IT FINDS WORKING HAS ITS READING ADVANCED, so its
+		// collection goes on from it (executortail.go).
+		Readings: e.runReadings(),
+		// AND NO PASS RECLAIMS A BOX KEPT for its conversation's next turn,
+		// which the coordinator's own watch does (keptbox.go there).
+		Kept: rt.coordinator,
 	}
 }
 
@@ -3323,6 +3349,10 @@ const (
 	// pauses yet. Moved by the pause watch: a resume, or its first complete
 	// answer.
 	waitPause sandbox.Condition = "pause"
+
+	// waitHold: whatever runs the company holds it. Moved by the watch that
+	// sees the hold lifted (companyhold.go).
+	waitHold sandbox.Condition = "hold"
 
 	// waitTurnEngine — the company configures no model. Moved by the apply
 	// that brings one.
@@ -3660,6 +3690,13 @@ func (e *Engine) mayResumeAnswer(_ context.Context, handle string) (sandbox.Refu
 			Reason: "this node has not yet read whether the seat is paused"}, true
 	case c.Paused:
 		return sandbox.Refusal{Condition: waitPause, Reason: "a person paused this seat"}, true
+	case c.Held:
+		hold, _ := e.companyHeld()
+		reason := "the company is on hold"
+		if hold != nil {
+			reason = holdReason(hold)
+		}
+		return sandbox.Refusal{Condition: waitHold, Reason: reason}, true
 	case !c.TurnEngineReady:
 		return sandbox.Refusal{Condition: waitTurnEngine, Reason: "no turn engine"}, true
 	case !c.AdmitsTriggers:
@@ -4103,6 +4140,7 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	// and reports lifted.
 	e.forgetPauseHold(seat.ID)
 	e.forgetModelHold(seat.ID)
+	e.forgetCompanyHold(seat.ID)
 	// AND WHAT IT READ OF THE SEAT'S HELD CONVERSATIONS: the next holder reads its own.
 	e.conversations.forget(seat.ID)
 	// AND THE TOOL SESSIONS OF ITS EXECUTOR RUNS, which the seat's next
@@ -4442,32 +4480,41 @@ func underlay(env, defaults map[string]string) map[string]string {
 	return env
 }
 
-// requestRefused decides whether a collected run is carried on because its
-// provider refused the request it made (sandbox.RunEnding.Refused) IN A SESSION
-// IT CONTINUED: that session is retired at the collection, so the round is
-// relaunched once in a session of its own, which holds nothing of what was
-// refused.
+// sessionRefused decides whether a collected run is carried on because the
+// session it CONTINUED was refused: its provider refused the request it made
+// (sandbox.RunEnding.Refused), or its harness refused to resume it
+// (sandbox.RunEnding.ResumeRefused). That session is retired at the
+// collection, so the round is relaunched once in a session of its own, which
+// holds nothing of what was refused.
 //
-// ALL OF IT MUST HOLD: a completion; a refused ending; a job that is not itself
-// such a relaunch (once per round); and a session its box said it continued. A
-// job refused in a session it started has nothing a fresh one would leave
-// behind, and is collected ([refusedSaid]).
-func requestRefused(ctx context.Context, in resumeInput) *runner.Refused {
+// ALL OF IT MUST HOLD: a completion; a refused ending; and a job not itself
+// such a relaunch, whatever refused it (once per round). A provider's refusal
+// also needs a session its box said it continued (one it started leaves a
+// fresh one nothing to drop; [refusedSaid]); a refused resume's collection
+// judged that already (internal/sandbox's resumeRefused).
+func sessionRefused(ctx context.Context, in resumeInput) *runner.Refused {
 	run := in.Run
-	if in.Asked != nil || in.Lost != nil || !in.Ended.Refused ||
-		run.Launch.FollowUp == sandbox.FollowUpRequestRefused ||
-		run.Launch.SessionStart != sandbox.SessionStartContinued {
+	if in.Asked != nil || in.Lost != nil || run.Launch.FollowUp == sandbox.FollowUpSessionRefused {
+		return nil
+	}
+	refused := &runner.Refused{BoxKept: run.SandboxID != ""}
+	switch {
+	case in.Ended.Refused && run.Launch.SessionStart == sandbox.SessionStartContinued:
+		refused.Cause, refused.Said = executorkeep.LossRequestRefused, refusedMessage(in.Ended)
+	case in.Ended.ResumeRefused:
+		refused.Cause = executorkeep.LossResumeRefused
+	default:
 		return nil
 	}
 	log.InfoContext(ctx, "run_relaunched_fresh_session", "turn_id", run.TurnID, "seat", run.AgentHandle,
 		"provider_key", run.Launch.ProviderKey, "launch_id", run.LaunchID, "session", run.SessionRan(),
-		"detail", "the provider refused the request the run made in a session it continued; the "+
-			"session is retired and the round is carried on once in a fresh one")
-	return &runner.Refused{Said: refusedMessage(in.Ended), BoxKept: run.SandboxID != ""}
+		"cause", string(refused.Cause), "detail", "the session the run continued was refused ("+
+			refused.Cause.Words()+"); it is retired and the round is carried on once in a fresh one")
+	return refused
 }
 
 // refusedSaid is the provider's message where the collected run ended refused
-// and its round is NOT carried on ([requestRefused]): what ends the turn.
+// and its round is NOT carried on ([sessionRefused]): what ends the turn.
 func refusedSaid(in resumeInput) string {
 	if in.Asked != nil || in.Lost != nil || !in.Ended.Refused || in.Refused != nil {
 		return ""

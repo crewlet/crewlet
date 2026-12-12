@@ -170,6 +170,11 @@ func (v *gateView) settle(ctx context.Context) (*gateRun, gateClock, error) {
 	if err != nil {
 		return nil, gateClock{}, err
 	}
+	// A CALLER WITH NO DEADLINE waits the client's default, as the one-request
+	// read it waits on does ([leaderInfo], [jsprovision.ReadBoundedWith] says
+	// why): the rest is the running view taking in lease records the leader
+	// has committed, kilobytes, never a metadata write. The watch's create,
+	// which is one, came before, in ensure, at its own term.
 	if _, bounded := ctx.Deadline(); !bounded {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, v.s.view.Options().DefaultTimeout)
@@ -234,6 +239,7 @@ func (v *gateView) ensure(ctx context.Context) (*gateRun, error) {
 	v.halt()
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	l := v.s.leases
+	//metaterm:bound a settled bucket's own watch, whose create waits the ask term (settledBucket.watch)
 	w, err := l.list.WatchAll(ctx)
 	if err != nil {
 		cancel()

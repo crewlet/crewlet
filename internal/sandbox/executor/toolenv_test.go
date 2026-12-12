@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -46,7 +47,7 @@ const bridgeToken = "bridge-token-placeholder"
 func launchEnv(t *testing.T, name string, runner sandbox.Runner, b sandbox.Sandbox,
 	env map[string]string) map[string]string {
 	t.Helper()
-	tokens, err := sandbox.NewOtelTokens(sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain,
+	tokens, err := sandbox.NewOtelTokens(sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain,
 		Material: runtoken.OneKey("k1", "material")})
 	if err != nil {
 		t.Fatal(err)
@@ -160,10 +161,6 @@ var shellRows = map[string]shellRow{
 	executor.MuseName: {signIn: "META_API_KEY", box: fromCredit(executor.MuseName), scenario: "env\n"},
 	executor.KimiName: {signIn: "KIMI_MODEL_API_KEY", box: fromCredit(executor.KimiName), scenario: "env\n"},
 	executor.PiName:   {signIn: "ANTHROPIC_API_KEY", box: fromCredit(executor.PiName), scenario: "env\n"},
-	// One `cursor-agent` process is the run, and its shell inherits its
-	// environment whole, the sign-in included.
-	executor.CursorAgentName: {signIn: "CURSOR_API_KEY", box: fromCredit(executor.CursorAgentName),
-		scenario: "env\n"},
 }
 
 // shellCodexBox is [creditBoxes]' Codex box with the stand-in's record kept.

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
@@ -68,7 +69,7 @@ func newSpendFixture(t *testing.T) *spendFixture {
 }
 
 func (f *spendFixture) sources() queries.Sources {
-	return queries.Sources{
+	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		// On the registry's clock: the live window is aged and labelled
 		// on the projection's own, and on the wall clock a record stamped
 		// beside spendNow left it long ago.
@@ -437,7 +438,7 @@ units:
 		t.Fatalf("parse: %v", err)
 	}
 	got := map[string]string{}
-	for _, seat := range (queries.Sources{Company: companySource(t, cfg)}).Seats() {
+	for _, seat := range (queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg)}).Seats() {
 		if seat.UnitName != "" {
 			got[seat.Handle] = seat.UnitName
 		}

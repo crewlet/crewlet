@@ -109,7 +109,7 @@ func TestADecisionIsValidatedField(t *testing.T) {
 			d.Inform = &decision.Inform{Surface: "teams", Channel: "eng"}
 		}, "inform.surface"},
 		{"an inform with no channel", func(d *decision.Decision) {
-			d.Inform = &decision.Inform{Surface: decision.InformMattermost}
+			d.Inform = &decision.Inform{Surface: decision.InformSlack}
 		}, "inform.channel"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

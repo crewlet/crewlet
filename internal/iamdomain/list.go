@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -320,7 +321,7 @@ type CredentialRow struct {
 	PersonID  string
 	Method    CredentialMethod
 	CreatedAt time.Time
-	ExpiresAt time.Time
+	ExpiresAt fleettime.Deadline
 	RevokedAt time.Time
 
 	// Label is what the mint called it, telling a person's tokens apart.
@@ -341,11 +342,12 @@ type CredentialRow struct {
 	Spent bool
 }
 
-// Revoked reports a credential that has been withdrawn, has aged out, or was
-// ended by a counter ([CredentialRow.Superseded]).
-func (c CredentialRow) Revoked(now time.Time) bool {
+// Revoked reports a credential that has been withdrawn, has aged out on the
+// fleet's time (never early: [fleettime.Deadline.Passed]), or was ended by a
+// counter ([CredentialRow.Superseded]).
+func (c CredentialRow) Revoked(fleet fleettime.Clock) bool {
 	return !c.RevokedAt.IsZero() || c.Superseded ||
-		(!c.ExpiresAt.IsZero() && !now.Before(c.ExpiresAt))
+		(!c.ExpiresAt.IsZero() && c.ExpiresAt.Passed(windowClock(fleet)))
 }
 
 // Credentials lists what one person proves themselves with. The counters are
@@ -389,7 +391,7 @@ func (r *Reader) Credentials(ctx context.Context, personID string) (
 			}
 			row.Method = CredentialMethod(method)
 			row.CreatedAt = fromMillis(created)
-			row.ExpiresAt = fromMillis(expires)
+			row.ExpiresAt = deadlineAt(expires)
 			row.RevokedAt = fromMillis(revoked)
 			if held, err := DecodeCredential(document); err == nil {
 				row.Label = held.Label
@@ -418,9 +420,9 @@ type InvitationsQuery struct {
 
 	// All includes the invitations that no longer open (redeemed or
 	// expired, held until the sweep). Without it a page holds the OPEN ones
-	// alone, judged at Now.
-	All bool
-	Now time.Time
+	// alone, judged on Fleet ([openBound]), which only it reads.
+	All   bool
+	Fleet fleettime.Clock
 }
 
 // InvitationPage is one page of invitations and where the next one starts.
@@ -441,7 +443,7 @@ func invitationsPageStatement(q InvitationsQuery, limit int) (string, []any) {
 		// directory decide holds a value against ([openInvitation]), so
 		// the listing shows exactly the invitations that hold something.
 		query += ` AND ` + openInvitation
-		args = append(args, q.Now.UnixMilli())
+		args = append(args, openBound(q.Fleet))
 	}
 	query += ` ORDER BY id LIMIT ?`
 	return query, append(args, limit+1)
@@ -491,7 +493,7 @@ type SessionRecord struct {
 	PersonID  string
 	Epoch     uint64
 	CreatedAt time.Time
-	ExpiresAt time.Time
+	ExpiresAt fleettime.Deadline
 	EndedAt   time.Time
 	EndedWhy  string
 
@@ -514,12 +516,20 @@ type SessionRecord struct {
 }
 
 // Live reports a session nothing has ended: not ended, not past its absolute
-// deadline, not superseded. [Reader.SessionStanding] decides a named sign-out
-// by it too, so a screen never offers to end a session the engine calls over.
-func (s SessionRecord) Live(now time.Time) bool {
+// deadline on the fleet's time, not superseded. [Reader.SessionStanding]
+// decides a named sign-out by it too, so a screen never offers to end a
+// session the engine calls over. A row with no absolute deadline has none to
+// pass, unlike the zero [fleettime.Deadline], which has passed.
+func (s SessionRecord) Live(fleet fleettime.Clock) bool {
 	return s.EndedAt.IsZero() && !s.Superseded &&
-		(s.ExpiresAt.IsZero() || now.Before(s.ExpiresAt))
+		(s.ExpiresAt.IsZero() || !s.ExpiresAt.Passed(windowClock(fleet)))
 }
+
+// deadlineAt is a deadline column read back: Unix milliseconds, zero for
+// none ([fromMillis]).
+//
+//fleettime:decode
+func deadlineAt(ms int64) fleettime.Deadline { return fleettime.StoredDeadline(fromMillis(ms)) }
 
 // sessionSuperseded is whether a counter has ended a session: it opened (at
 // start) before the company's last invalidation, or carries a revocation epoch
@@ -596,7 +606,7 @@ func (r *Reader) Sessions(ctx context.Context, personID string) (
 				}
 			}
 			row.CreatedAt = fromMillis(created)
-			row.ExpiresAt = fromMillis(expires)
+			row.ExpiresAt = deadlineAt(expires)
 			row.EndedAt = fromMillis(ended)
 			out = append(out, row)
 		}
@@ -606,6 +616,75 @@ func (r *Reader) Sessions(ctx context.Context, personID string) (
 		return nil, err
 	}
 	return out, nil
+}
+
+// SessionsToSignOut lists the sessions not ended and not past their absolute
+// deadline that a back-channel logout ends: the person's, the issuer's
+// session blind names ([Session.IssuerSession]), or both together; at least
+// one is named. Proved against end, the identity log's end the caller read
+// when the logout arrived: vouched is false where these rows do not hold every
+// record the log held then, so a session whose start this node has not
+// applied is never left running. A person's sessions are those STARTED BY end:
+// one opened after the logout arrived is a sign-in since, and lives. An issuer
+// session's are all of them, a replacement started since included, since a
+// sign-in after the logout is under another one. A session past its deadline
+// on fleet's time is left out, judged as [SessionRecord.Live] judges it.
+func (r *Reader) SessionsToSignOut(ctx context.Context, person, under string,
+	fleet fleettime.Clock, end uint64) ([]SessionRecord, bool, error) {
+
+	if person == "" && under == "" {
+		return nil, false, errors.New("iamdomain: a sign-out names a person or an issuer's session")
+	}
+	var (
+		out     []SessionRecord
+		vouched bool
+	)
+	err := r.withTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if vouched, err = vouches(ctx, tx, end); err != nil || !vouched {
+			return err
+		}
+		// ONE INDEX PER BRANCH, never an OR across both, which scans.
+		// THE WHOLE POSITION OF THE START, the end taken in the generation
+		// these rows are at: a reanchor restarts the sequence, and a start
+		// from before it, whatever its sequence, is earlier.
+		prefix, err := statelog.PrefixIn(ctx, tx, Domain{})
+		if err != nil {
+			return fmt.Errorf("iamdomain: read the generation these rows are at: %w", err)
+		}
+		by := statelog.Position{Generation: prefix.Applied().Generation, Seq: end}.Packed()
+		passed := openBound(fleet)
+		query, args := `
+			SELECT lineage, person_id FROM iam_sessions WHERE person_id = ?
+			   AND ended_at = 0 AND absolute_expires_at > ? AND start_position <= ?`,
+			[]any{person, passed, by}
+		if under != "" {
+			query, args = `
+			SELECT lineage, person_id FROM iam_sessions WHERE issuer_session = ?
+			   AND ended_at = 0 AND absolute_expires_at > ?`, []any{under, passed}
+		}
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("iamdomain: read the sessions to sign out: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var row SessionRecord
+			if err := rows.Scan(&row.Lineage, &row.PersonID); err != nil {
+				return fmt.Errorf("iamdomain: scan a session: %w", err)
+			}
+			// BOTH NAMED: the issuer's session, held by this subject's
+			// person alone.
+			if person == "" || row.PersonID == person {
+				out = append(out, row)
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, vouched, nil
 }
 
 // HistoryRow is one entry of the identity estate's own trail.
@@ -854,7 +933,7 @@ type SeatInvitation struct {
 	InvitedBy string
 
 	CreatedAt time.Time
-	ExpiresAt time.Time
+	ExpiresAt fleettime.Deadline
 }
 
 // SeatClaims is everybody who holds a seat or is on their way to one: every
@@ -880,8 +959,8 @@ const (
 		 ORDER BY seat_id, created_at DESC, id`
 )
 
-// SeatClaims answers [SeatClaims] at now, the caller's clock, as every expiry
-// read here takes it. Both halves come from ONE snapshot: a redemption spends
+// SeatClaims answers [SeatClaims] on fleet, the fleet's time every expiry read
+// here is judged on ([openBound]). Both halves come from ONE snapshot: a redemption spends
 // its invitation and binds its person in one record, so two snapshots could
 // show the seat held by neither (offered to the next administrator) or both.
 //
@@ -890,7 +969,7 @@ const (
 // range over redeemed invitations until the sweep collects them a week on.
 // Neither decodes a document. An error is the unknown arm and an empty answer
 // a real one; [ClaimsBySeat] folds it to one claim per seat.
-func (r *Reader) SeatClaims(ctx context.Context, now time.Time) (SeatClaims, error) {
+func (r *Reader) SeatClaims(ctx context.Context, fleet fleettime.Clock) (SeatClaims, error) {
 	var out SeatClaims
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		out = SeatClaims{}
@@ -917,7 +996,7 @@ func (r *Reader) SeatClaims(ctx context.Context, now time.Time) (SeatClaims, err
 		}
 
 		invites, err := tx.QueryContext(ctx, openSeatInvitationsStatement,
-			now.UnixMilli())
+			openBound(fleet))
 		if err != nil {
 			return fmt.Errorf("iamdomain: read the open invitations: %w", err)
 		}
@@ -933,7 +1012,7 @@ func (r *Reader) SeatClaims(ctx context.Context, now time.Time) (SeatClaims, err
 				return fmt.Errorf("iamdomain: read an open invitation: %w", err)
 			}
 			i.Sealed = string(sealed)
-			i.CreatedAt, i.ExpiresAt = fromMillis(created), fromMillis(expires)
+			i.CreatedAt, i.ExpiresAt = fromMillis(created), deadlineAt(expires)
 			out.Invitations = append(out.Invitations, i)
 		}
 		if err = invites.Close(); err != nil {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
@@ -106,6 +107,10 @@ type Service struct {
 
 	// chart decides a `watch` frame. See [Options.Chart].
 	chart authz.Chart
+
+	// fleet is the clock every decision here is taken on. See
+	// [Options.Fleet].
+	fleet fleettime.Clock
 
 	// holders resolves a `watch` frame's login. See [Options.Holders].
 	holders iam.Holders
@@ -216,6 +221,11 @@ type Options struct {
 	// "undecidable" for the life of the process.
 	Chart authz.Chart
 
+	// Fleet is the fleet's time every decision here is taken on, live: a
+	// watch or an audience is decided again whenever a credential moves, at
+	// that moment (ADR-0203). REQUIRED: the engine's FleetTime().
+	Fleet fleettime.Clock
+
 	// Holders says whose record somebody else's LOGIN names — the identity
 	// directory's half of [iam.OwnerOf] — which is what a `watch` frame
 	// naming a login is resolved through before it is decided and
@@ -259,6 +269,7 @@ func NewService(state *livestate.LiveState, opts Options) (*Service, error) {
 		{"Tools", opts.Tools == nil},
 		{"Schedules", opts.Schedules == nil},
 		{"Chart", opts.Chart == nil},
+		{"Fleet", opts.Fleet.IsZero()},
 		{"Holders", opts.Holders == nil},
 		{"Placement", opts.Placement == nil},
 	} {
@@ -287,6 +298,7 @@ func NewService(state *livestate.LiveState, opts Options) (*Service, error) {
 		tools:     opts.Tools,
 		schedules: opts.Schedules,
 		chart:     opts.Chart,
+		fleet:     opts.Fleet,
 		holders:   opts.Holders,
 		placement: opts.Placement,
 		now:       opts.Now,
@@ -591,7 +603,6 @@ func (s *Service) AudienceFor(ctx context.Context, p iam.Principal) Audience {
 	if p.Can(iam.GrantAdmin) {
 		return NewAudience(p, nil)
 	}
-	now := s.now()
 	var body []string
 	undecided := 0
 	for key, seat := range s.seats() {
@@ -602,7 +613,7 @@ func (s *Service) AudienceFor(ctx context.Context, p iam.Principal) Audience {
 			continue
 		}
 		d := authz.Decide(ctx, p, authz.ActionSeatTrailRead, authz.Object{
-			Kind: authz.KindPerson, Owner: seat.Handle}, s.chart, now)
+			Kind: authz.KindPerson, Owner: seat.Handle}, s.chart, s.fleet)
 		switch {
 		case d.Allowed:
 			body = append(body, key)

@@ -24,7 +24,7 @@ import { useArtifactPeople } from "~/lib/artifacts/people.ts";
 import { KIND_WORDS, ROLE_WORDS } from "~/lib/artifacts/words.ts";
 import type { ArtifactDetail } from "~/protocol/index.ts";
 import { BrandFact } from "~/components/brand.tsx";
-import { copyAddress } from "./parts.tsx";
+import { copyArtifactLink } from "./parts.tsx";
 import { MoveDialog } from "./MoveDialog.tsx";
 import { ago } from "~/lib/ago.ts";
 
@@ -139,7 +139,7 @@ export function DetailsPanel({
           size="small"
           variant="secondary"
           leadingIcon={<CopyGlyph size="sm" />}
-          onClick={() => void copyAddress(detail.id, toast)}
+          onClick={() => void copyArtifactLink(detail, toast)}
         >
           Copy link
         </Button>

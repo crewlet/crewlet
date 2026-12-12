@@ -28,7 +28,9 @@ import (
 	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -38,13 +40,17 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// Deps is what a [Service] is built from. Every field but Remote, Rate and Now is
-// REQUIRED, and a nil is refused by name: the assistant runs beside an
-// engine that holds all of them, so a missing one is a wiring mistake a
-// narrower assistant would hide.
+// Deps is what a [Service] is built from. Every field whose doc gives no
+// meaning to its zero value is REQUIRED, and an unset one is refused by name:
+// the assistant runs beside an engine that holds all of them, so a missing one
+// is a wiring mistake a narrower assistant would hide.
 type Deps struct {
 	// Node is this node's id, recorded on every turn it runs.
 	Node string
+	// Incarnation is this process, Node and its boot as its presence lease
+	// names it (incarnation.New), recorded on every turn it runs: what
+	// a stop from another node is addressed to (assistantdomain.NewTurn).
+	Incarnation string
 
 	Company Company
 	// Acts is the authority table's verdict on which writes a person may
@@ -84,11 +90,24 @@ type Deps struct {
 	// Checks are what a plan's checks read with; nil binds nothing.
 	Checks CheckReads
 
+	// Hold is the company's hold ([Hold], ADR-0205); nil holds nothing, as
+	// on a node with no coordination store.
+	Hold Hold
+
 	// OwnURLs are the addresses this deployment is reached at (the person's,
 	// the public listener's and the artifact origin's, a template included),
 	// whose hosts browser_open never opens beside the host a question was
 	// asked on (ADR-0187).
 	OwnURLs []string
+
+	// Clock is the fleet's time a proposal's expiry is minted and judged on
+	// (internal/assistant/proposal, ADR-0203): the engine's FleetTime().
+	Clock fleettime.Clock
+
+	// LogClock is the assistant log's clock, the one the windows that age
+	// what that log stamped are judged on (a browser call's claim and report,
+	// a write's unknown; proposal.LogReading): the engine's assistant log.
+	LogClock LogClock
 
 	// Now is injectable so a test pins every instant.
 	Now func() time.Time
@@ -98,6 +117,7 @@ type Deps struct {
 // them, stops them and answers a person's conversations.
 type Service struct {
 	node         string
+	incarnation  string
 	company      Company
 	checks       CheckReads
 	ownHosts     ownHosts
@@ -116,6 +136,9 @@ type Service struct {
 	files        Files
 	instructions Instructions
 	sessions     *toolsession.Host
+	hold         Hold
+	clock        fleettime.Clock
+	logClock     LogClock
 	now          func() time.Time
 	log          *slog.Logger
 
@@ -163,7 +186,7 @@ func New(d Deps) (*Service, error) {
 		"Transcripts": d.Transcripts == nil, "Records": d.Records == nil,
 		"Dispatcher": d.Dispatcher == nil, "Revoker": d.Revoker == nil,
 		"Audit": d.Audit == nil, "Metrics": d.Metrics == nil,
-		"Sessions": d.Sessions == nil,
+		"Sessions": d.Sessions == nil, "Clock": d.Clock.IsZero(), "LogClock": d.LogClock == nil,
 	} {
 		if absent {
 			missing = append(missing, name)
@@ -173,6 +196,10 @@ func New(d Deps) (*Service, error) {
 		slices.Sort(missing)
 		return nil, fmt.Errorf("assistant: Deps.%s required: the assistant runs beside an "+
 			"engine that holds every one of them", strings.Join(missing, ", Deps."))
+	}
+	if node, _, ok := incarnation.Split(d.Incarnation); !ok || node != d.Node {
+		return nil, fmt.Errorf("assistant: Deps.Incarnation %q is not a boot of node %q: a turn "+
+			"records the process that runs it", d.Incarnation, d.Node)
 	}
 	now := d.Now
 	if now == nil {
@@ -184,11 +211,12 @@ func New(d Deps) (*Service, error) {
 		tap = d.Remote.Publish
 	}
 	s := &Service{
-		node: d.Node, company: d.Company, checks: d.Checks, acts: d.Acts, models: d.Models, budget: d.Budget,
+		node: d.Node, incarnation: d.Incarnation, company: d.Company, checks: d.Checks, acts: d.Acts,
+		models: d.Models, budget: d.Budget,
 		catalogue: d.Catalogue, transcripts: d.Transcripts,
 		records: d.Records, dispatcher: d.Dispatcher, revoker: d.Revoker, audit: d.Audit,
 		metrics: d.Metrics, remote: d.Remote, rate: d.Rate, files: d.Files,
-		instructions: d.Instructions, sessions: d.Sessions, now: now,
+		instructions: d.Instructions, sessions: d.Sessions, hold: d.Hold, clock: d.Clock, logClock: d.LogClock, now: now,
 		log: logging.Get("assistant"),
 		hub: live.NewHub(now, proposal.TTL, tap),
 		limiter: costlimit.New(costlimit.Rates{
@@ -555,7 +583,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	// before this one opens (its proposals stay approvable until they
 	// expire). A turn that is running holds the conversation.
 	var past *assistantdomain.Turn
-	if current, lapseErr := s.lapseOpen(ctx, ts.Person.ID, history); lapseErr != nil {
+	if current, lapseErr := s.lapseOpen(ctx, ts.Person.ID, history, s.logReading(ctx)); lapseErr != nil {
 		return wire.TurnAccepted{}, lapseErr
 	} else if open := history.Conversation.OpenTurn; current && open != uuid.Nil {
 		row, parked := parkedIn(history, open)
@@ -580,6 +608,10 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		}
 	}()
 
+	// A HELD COMPANY STARTS NO TURN, before any spend (ADR-0205).
+	if err = s.refuseHeld(); err != nil {
+		return wire.TurnAccepted{}, err
+	}
 	meter, err := s.budget.Meter(ctx, ts.Person)
 	if err != nil {
 		return wire.TurnAccepted{}, fmt.Errorf("assistant: the turn's budget meter: %w", err)
@@ -664,9 +696,10 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		plansOwn = &wire.TurnAsked{PlanID: asked.planID, Step: asked.stepID, Act: asked.act}
 	}
 	if _, openErr := s.records.OpenTurn(ctx, t.write().Step("open"), assistantdomain.NewTurn{
-		Conversation: ts.Conversation, Turn: id, Node: s.node, PromptVersion: t.promptVersion(),
-		Model: provider.Model(), ProviderKey: key, TraceID: traceOf(ctx), Page: chip, Browser: bound,
-		Asked: plansOwn,
+		Conversation: ts.Conversation, Turn: id,
+		Node: s.node, Incarnation: s.incarnation,
+		PromptVersion: t.promptVersion(), Model: provider.Model(), ProviderKey: key, TraceID: traceOf(ctx),
+		Page: chip, Browser: bound, Asked: plansOwn,
 	}); errors.Is(openErr, assistantdomain.ErrTurnOpen) {
 		// THE SAME KEY IS THE SAME TURN, decided by the record: an attempt
 		// that raced its first one (on another node) starts nothing.
@@ -1186,7 +1219,7 @@ func (s *Service) stopRow(ctx context.Context, p iam.Principal, row assistantdom
 		return wire.StopAnswer{State: s.stopRunner(ctx, t)}, nil
 	}
 	if s.remote != nil {
-		state, reach, err := s.remote.Stop(ctx, owner, turnID, row.Node)
+		state, reach, err := s.remote.Stop(ctx, owner, turnID, row.Incarnation)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			return wire.StopAnswer{}, err

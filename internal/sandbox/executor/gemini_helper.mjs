@@ -141,7 +141,7 @@ if (mode === "pin") {
     process.exit(3)
   }
   // THE CHECKOUTS' HOOK CARRIES NOTHING ELSE, so where it is off the run goes
-  // on, its skip log saying so once Gemini CLI stops (D709).
+  // on, its skip log saying so once Gemini CLI stops.
   const off = named.checkouts.length > 0 ? hooksSwitchedOff(named.checkouts) : []
   if (off.length > 0 && named.skipped.length > 0) {
     fs.appendFileSync(named.skipped[0], "crewlet: checkouts cloned during the run are not handed their skills: " +

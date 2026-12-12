@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // The in-process test doubles live in the package, not a _test.go file: the
@@ -35,6 +36,14 @@ type FakeSandbox struct {
 	id    string
 	home  string
 	files map[string][]byte
+	// inodes is each file's identity, a new one each time a write replaces
+	// it, kept by an edit in place ([FakeSandbox.AppendInPlace]): a body asks
+	// it as a host box asks its descriptor ([ChangeOf]).
+	inodes map[string]uint64
+	inode  uint64
+	// edits is how many edits in place each file has had, a host file's
+	// change time: [FakeSandbox.AppendInPlace] and the rest bump it.
+	edits map[string]uint64
 	// touches is when each Touch came: see [FakeSandbox.Touches].
 	touches []time.Time
 	paused  bool
@@ -111,7 +120,8 @@ var _ Sandbox = (*FakeSandbox)(nil)
 // NewFakeSandbox mints a box with the given id. It reads files whole up to
 // [MaxFileBytes], as every real box does.
 func NewFakeSandbox(id string) *FakeSandbox {
-	return &FakeSandbox{id: id, home: DefaultHome, files: map[string][]byte{}}
+	return &FakeSandbox{id: id, home: DefaultHome, files: map[string][]byte{}, inodes: map[string]uint64{},
+		edits: map[string]uint64{}}
 }
 
 // EngineHost is the name the engine host answers to inside the box, as a
@@ -294,7 +304,7 @@ func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Read
 	if s.closed {
 		return errors.New("sandbox: box is closed")
 	}
-	s.files[path.Clean(p)] = got
+	s.replaceLocked(p, got)
 	return nil
 }
 
@@ -323,7 +333,7 @@ func (s *FakeSandbox) OpenWhole(ctx context.Context, p string) (io.ReadCloser, i
 	if limit := s.ReadCap(); size > int64(limit) {
 		return nil, 0, &FileTooLargeError{Path: p, Limit: limit, Size: size}
 	}
-	return io.NopCloser(s.streaming(p, content)), size, nil
+	return s.body(p, content, 0, size), size, nil
 }
 
 // OpenFile streams the file whole, as every real backend does: a machine
@@ -333,7 +343,7 @@ func (s *FakeSandbox) OpenFile(ctx context.Context, p string) (io.ReadCloser, er
 	if err != nil {
 		return nil, err
 	}
-	return io.NopCloser(s.streaming(p, content)), nil
+	return s.body(p, content, 0, int64(len(content))), nil
 }
 
 // ReadTail answers the file's last n bytes and its whole size.
@@ -357,7 +367,7 @@ func (s *FakeSandbox) OpenTail(ctx context.Context, p string, n int64) (io.ReadC
 	}
 	size := int64(len(content))
 	start := max(size-max(n, 0), 0)
-	return io.NopCloser(s.streaming(p, content[start:])), size, nil
+	return s.body(p, content, start, size-start), size, nil
 }
 
 // OpenRange streams at most n bytes of the file from off, with its whole size:
@@ -372,7 +382,19 @@ func (s *FakeSandbox) OpenRange(ctx context.Context, p string, off, n int64) (io
 	}
 	size := int64(len(content))
 	from := min(off, size)
-	return io.NopCloser(s.streaming(p, content[from:from+min(n, size-from)])), size, nil
+	return s.body(p, content, from, min(n, size-from)), size, nil
+}
+
+// body is the read of the n bytes from from of a file whose whole the open
+// found, telling what became of the file since ([ChangeOf]) and reading its
+// range again ([ReadAgain]).
+func (s *FakeSandbox) body(p string, whole []byte, from, n int64) io.ReadCloser {
+	s.mu.Lock()
+	_, there := s.files[path.Clean(p)]
+	inode, edits := s.inodes[path.Clean(p)], s.edits[path.Clean(p)]
+	s.mu.Unlock()
+	return fakeBody{Reader: s.streaming(p, whole[from:from+n]), box: s, path: path.Clean(p), absent: !there,
+		inode: inode, edits: edits, opened: whole, from: from, n: n}
 }
 
 // Delivered is how many bytes of its files the box's reads have handed out —
@@ -524,11 +546,51 @@ func (s *FakeSandbox) Files() []string {
 	return slices.Sorted(maps.Keys(s.files))
 }
 
-// Put seeds a file, standing in for something the job wrote.
+// Put seeds a file, standing in for something the job wrote: a new file at
+// the path, as a write that replaces one is.
 func (s *FakeSandbox) Put(p, content string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.files[path.Clean(p)] = []byte(content)
+	s.replaceLocked(p, []byte(content))
+}
+
+// replaceLocked puts a new file at p. s.mu is held.
+func (s *FakeSandbox) replaceLocked(p string, content []byte) {
+	s.inode++
+	s.files[path.Clean(p)], s.inodes[path.Clean(p)] = content, s.inode
+}
+
+// AppendInPlace adds more to the end of the file at p, the same file, as a
+// writer still holding it open does.
+func (s *FakeSandbox) AppendInPlace(p string, more []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.files[path.Clean(p)] = append(slices.Clone(s.files[path.Clean(p)]), more...)
+	s.edits[path.Clean(p)]++
+}
+
+// TruncateInPlace cuts the file at p to n bytes, the same file, as a shell's
+// `>` into it does.
+func (s *FakeSandbox) TruncateInPlace(p string, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.files[path.Clean(p)] = slices.Clone(s.files[path.Clean(p)][:min(n, len(s.files[path.Clean(p)]))])
+	s.edits[path.Clean(p)]++
+}
+
+// RewriteInPlace writes content over the file at p from its start, the same
+// file, as a writer that seeks back and writes again does: at the same size,
+// only the edit itself tells it, as a host file's change time does.
+func (s *FakeSandbox) RewriteInPlace(p string, content []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := slices.Clone(s.files[path.Clean(p)])
+	if len(content) > len(now) {
+		now = append(now, make([]byte, len(content)-len(now))...)
+	}
+	copy(now, content)
+	s.files[path.Clean(p)] = now
+	s.edits[path.Clean(p)]++
 }
 
 // FakeProvider mints [FakeSandbox]es and remembers them, so Connect returns
@@ -541,9 +603,8 @@ type FakeProvider struct {
 
 	// CreateErr, when set, fails every Create.
 	CreateErr error
-	// Vanished are box ids Connect refuses, standing in for a box the
-	// provider reclaimed under the engine.
-	Vanished map[string]bool
+	// vanished are box ids Connect and Attach refuse ([FakeProvider.Vanish]).
+	vanished map[string]bool
 	// Killed records every Kill, in order — the pause reaper's assertion.
 	Killed []string
 	// KillErr, when set, fails every Kill after recording it, standing in
@@ -579,7 +640,7 @@ var _ Provider = (*FakeProvider)(nil)
 
 // NewFakeProvider returns an empty provider.
 func NewFakeProvider() *FakeProvider {
-	return &FakeProvider{boxes: map[string]*FakeSandbox{}, Vanished: map[string]bool{}}
+	return &FakeProvider{boxes: map[string]*FakeSandbox{}, vanished: map[string]bool{}}
 }
 
 // Create mints a box and remembers it, so a later Connect hands back the
@@ -652,11 +713,25 @@ func (p *FakeProvider) CheckBoxes(context.Context) ([]CheckBox, error) {
 	return out, nil
 }
 
+// Vanish has Connect and Attach refuse the box sandboxID as gone, or answer
+// it again where gone is false, standing in for a box the provider reclaimed
+// under the engine: under the provider's lock, since a node's readings attach
+// its boxes in the background.
+func (p *FakeProvider) Vanish(sandboxID string, gone bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if gone {
+		p.vanished[sandboxID] = true
+	} else {
+		delete(p.vanished, sandboxID)
+	}
+}
+
 // Connect returns a previously created box, resumed.
 func (p *FakeProvider) Connect(ctx context.Context, sandboxID string) (Sandbox, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.Vanished[sandboxID] {
+	if p.vanished[sandboxID] {
 		return nil, boxGone{fmt.Errorf("sandbox %q is gone", sandboxID)}
 	}
 	box, ok := p.boxes[sandboxID]
@@ -686,7 +761,7 @@ func (p *FakeProvider) Attach(ctx context.Context, sandboxID string) (Sandbox, e
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	box, ok := p.boxes[sandboxID]
-	if p.Vanished[sandboxID] || !ok {
+	if p.vanished[sandboxID] || !ok {
 		return nil, boxGone{fmt.Errorf("sandbox %q is gone", sandboxID)}
 	}
 	if box.Paused() {
@@ -798,6 +873,12 @@ type FakeRunner struct {
 	// launch.
 	Fresh bool
 
+	// Refuses is what [FakeRunner.RefusesResume] answers, and RefusedSaid what
+	// [FakeRunner.FellBackRefused] reads off any box: the harness this fake
+	// stands in for refuses a session at its script. Set them before the
+	// first launch.
+	Refuses, RefusedSaid bool
+
 	// Exports is what [FakeRunner.ExportsTelemetry] answers: the harness this
 	// fake stands in for exports its run's OTLP to the engine's receiver.
 	// Set it before the first launch.
@@ -853,6 +934,11 @@ type FakeRunner struct {
 	// LiveGate, when set, is waited on by every read of a live reading
 	// before it answers — a box that takes a while to read.
 	LiveGate chan struct{}
+	// LiveHeld is what every live reading says it holds ([LiveReading.Held]),
+	// asked after each read: a suite sets it before the read it charges.
+	// CountHeld is what every count a reading was demoted to holds
+	// ([KeptCount.Held]).
+	LiveHeld, CountHeld atomic.Int64
 
 	// Uncounted makes [FakeRunner.Count] answer no count: the harness this fake
 	// stands in for shows its requests only once it exits. Set it before the
@@ -862,6 +948,12 @@ type FakeRunner struct {
 	Uncounted bool
 	shown     RequestCount
 	counted   []RunHandle
+	// countReads is how many reads of a reading were a count's, demotions
+	// how many readings were demoted to their count, keptReads how many
+	// reads such a count made.
+	countReads, demotions, keptReads int
+	// follows is how many readings were begun ([FakeRunner.Follow]).
+	follows int
 
 	// EndFunc, when set, answers every request to end a job
 	// ([FakeRunner.AskEnd]) in place of the default (a script that hears it
@@ -960,24 +1052,25 @@ type FakeRunner struct {
 
 	// The job's live account: what it has said, under which origin and
 	// from which source. See [FakeRunner.Say].
-	account string
-	origin  string
-	source  OutputSource
-	reads   int
-	waiting int
-	// spent is what the job reports having spent, read by every live
-	// reading. See [FakeRunner.Spend].
-	spent int
+	account  string
+	origin   string
+	source   OutputSource
+	reads    int
+	advances int
+	waiting  int
+	// behind is how far every live reading says it has to go. See
+	// [FakeRunner.Behind].
+	behind int64
 }
 
 var _ Runner = (*FakeRunner)(nil)
 
-// Spend is the job reporting it has spent n tokens in all, as a live reading
-// of a real job's stream reports.
-func (r *FakeRunner) Spend(n int) {
+// Behind has every live reading say it has n bytes of the stream still to
+// read, as a real reading catching up does.
+func (r *FakeRunner) Behind(n int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.spent = n
+	r.behind = n
 }
 
 // fakePlay is one job a [FakeRunner.Player] plays: the request it was started
@@ -1261,10 +1354,18 @@ func (r *FakeRunner) Collect(ctx context.Context, box Sandbox, handle RunHandle,
 // (another owner on the same build) continues where an earlier one stopped.
 // [FakeRunner.Rewrite] is the other case: a build whose parser or redaction
 // derives different text under the same origin.
-func (r *FakeRunner) Follow(handle RunHandle) LiveReading {
+func (r *FakeRunner) Follow(RunHandle, *redact.StageBuffers) LiveReading {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.follows++
 	return &fakeReading{runner: r}
+}
+
+// Follows is how many live readings were begun.
+func (r *FakeRunner) Follows() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.follows
 }
 
 // Count begins a live count of what the job's stand-in stream shows
@@ -1286,25 +1387,66 @@ func (r *FakeRunner) Show(count RequestCount) {
 	r.shown = count
 }
 
-// Counted is each handle a live count read a job's box for, in order.
+// Counted is each handle a live count was read for, in order.
 func (r *FakeRunner) Counted() []RunHandle {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.counted)
 }
 
-// fakeCounter is one live count of a job's stand-in stream.
+// CountReads is how many reads of a live reading were a turn cap's count's;
+// Demotions how many readings were demoted to their count; KeptReads how many
+// reads those counts made ([KeptCount]).
+func (r *FakeRunner) CountReads() (reads, demotions, keptReads int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.countReads, r.demotions, r.keptReads
+}
+
+// fakeCounter is one live count of a job's stand-in stream, off its reading.
 type fakeCounter struct {
 	runner *FakeRunner
 	handle RunHandle
 }
 
-// Read implements [Counter].
-func (c fakeCounter) Read(context.Context, Sandbox) (RequestCount, error) {
+// Sources implements [Counter]: the stream alone.
+func (fakeCounter) Sources() (streamed, boxed bool) { return true, false }
+
+// Read implements [Counter]: the reading's count.
+func (c fakeCounter) Read(_ context.Context, _ Sandbox, stream RequestCount) (RequestCount, error) {
 	c.runner.mu.Lock()
 	defer c.runner.mu.Unlock()
 	c.runner.counted = append(c.runner.counted, c.handle)
-	return c.runner.shown, nil
+	return stream, nil
+}
+
+// fakeStream is the file every stand-in stream is.
+var fakeStream = FileIdentity{Dev: 1, Ino: 1}
+
+// fakeKept is the count a [fakeReading] was demoted to: what the stand-in
+// stream shows, read on.
+type fakeKept struct {
+	runner *FakeRunner
+	seen   RequestCount
+}
+
+// Read implements [KeptCount].
+func (k *fakeKept) Read(context.Context, Sandbox) (LiveCount, error) {
+	r := k.runner
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.keptReads++
+	k.seen = r.shown
+	return fakeCount(k.seen), nil
+}
+
+// Held implements [KeptCount]: [FakeRunner.CountHeld] as it stands.
+func (k *fakeKept) Held() int64 { return k.runner.CountHeld.Load() }
+
+// fakeCount is seen as a reading's count, as far into the stand-in stream as
+// it shows requests.
+func fakeCount(seen RequestCount) LiveCount {
+	return LiveCount{RequestCount: seen, Counted: true, File: fakeStream, At: int64(seen.Requests)}
 }
 
 // Say is the job writing more of its account, from source, under the current
@@ -1346,29 +1488,85 @@ func (r *FakeRunner) Waiting() int {
 	return r.waiting
 }
 
-// fakeReading is one live reading of a [FakeRunner]'s account.
-type fakeReading struct {
-	runner *FakeRunner
-	origin string
-	at     int
+// Advances is how many times a live reading advanced for its collection.
+func (r *FakeRunner) Advances() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.advances
 }
 
-func (f *fakeReading) Read(ctx context.Context, _ Sandbox) (LiveRead, error) {
+// Advance implements [LiveReading]: held at [FakeRunner.LiveGate] as a read
+// is, counted, and answering what a read would fail with.
+func (f *fakeReading) Advance(ctx context.Context, _ Sandbox, count bool) error {
+	if err := f.gate(ctx); err != nil {
+		return err
+	}
+	r := f.runner
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.waiting--
+	r.advances++
+	if count {
+		r.countReads++
+	}
+	if r.LiveErr == nil {
+		f.seen = r.shown
+	}
+	return r.LiveErr
+}
+
+// Count implements [LiveReading]: what the stand-in stream showed at the
+// reading's last read.
+func (f *fakeReading) Count() LiveCount { return fakeCount(f.seen) }
+
+// Demote implements [LiveReading]: a count going on from the reading's.
+func (f *fakeReading) Demote() KeptCount {
+	r := f.runner
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.demotions++
+	return &fakeKept{runner: r, seen: f.seen}
+}
+
+// Held implements [LiveReading]: [FakeRunner.LiveHeld] as it stands.
+func (f *fakeReading) Held() int64 { return f.runner.LiveHeld.Load() }
+
+// gate holds a read at [FakeRunner.LiveGate] until it opens or ctx ends,
+// counted as waiting meanwhile, and past it, until the caller counts it done.
+func (f *fakeReading) gate(ctx context.Context) error {
 	r := f.runner
 	r.mu.Lock()
 	gate := r.LiveGate
 	r.waiting++
 	r.mu.Unlock()
-	if gate != nil {
-		select {
-		case <-gate:
-		case <-ctx.Done():
-			r.mu.Lock()
-			r.waiting--
-			r.mu.Unlock()
-			return LiveRead{}, ctx.Err()
-		}
+	if gate == nil {
+		return nil
 	}
+	select {
+	case <-gate:
+		return nil
+	case <-ctx.Done():
+		r.mu.Lock()
+		r.waiting--
+		r.mu.Unlock()
+		return ctx.Err()
+	}
+}
+
+// fakeReading is one live reading of a [FakeRunner]'s account.
+type fakeReading struct {
+	runner *FakeRunner
+	origin string
+	at     int
+	// seen is what the stand-in stream showed at its last read.
+	seen RequestCount
+}
+
+func (f *fakeReading) Read(ctx context.Context, _ Sandbox) (LiveRead, error) {
+	if err := f.gate(ctx); err != nil {
+		return LiveRead{}, err
+	}
+	r := f.runner
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.waiting--
@@ -1388,8 +1586,8 @@ func (f *fakeReading) Read(ctx context.Context, _ Sandbox) (LiveRead, error) {
 		source = SourceNone
 	}
 	text := r.account[f.at:]
-	f.at = len(r.account)
-	return LiveRead{Origin: origin, Source: source, Text: text, Finished: r.done, Spent: r.spent}, nil
+	f.at, f.seen = len(r.account), r.shown
+	return LiveRead{Origin: origin, Source: source, Text: text, Finished: r.done, Behind: r.behind}, nil
 }
 
 // Finish makes the next Poll report done and the next Collect return result.
@@ -1476,9 +1674,19 @@ type FakeSession struct {
 	// read to its end.
 	RunLines int64
 
+	// Plain is the plaintext the take counts its archive at
+	// ([TakenSession.Plain]), answered once the take was read to its end and
+	// only to a take asked to count it ([SessionTake.CountPlain]).
+	Plain int64
+
 	// ResumeRead is what the take says of the archive's release
 	// ([TakenSession.ResumeRead]).
 	ResumeRead bool
+
+	// Fallback and FellBackTo are what the take says came of a whole archive
+	// its scrub refused ([TakenSession.Fallback]): "" for none.
+	Fallback   CarryFallback
+	FellBackTo SessionArchive
 
 	// Taking, where set, runs with the take's context as a take reads the
 	// box, after the capture placed the session from the run's log and before
@@ -1510,6 +1718,15 @@ type FakeSession struct {
 
 // Kept is how many captures of the session recorded their digest in the box.
 func (s *FakeSession) Kept() int { return int(s.kept.Load()) }
+
+// fakePlain is a take's plaintext count where it was asked for one, nil where
+// it was not, as the executor's takes answer.
+func fakePlain(asked bool, count func() int64) func() int64 {
+	if !asked {
+		return nil
+	}
+	return count
+}
 
 // TakeSession hands a capture the runner's [FakeRunner.Session], recording what
 // it was asked ([FakeRunner.Takes]); a runner with none holds no session. A
@@ -1609,6 +1826,13 @@ func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionT
 			}
 			return session.RunLines
 		},
+		Plain: fakePlain(take.CountPlain, func() int64 {
+			if !body.ended.Load() {
+				return 0
+			}
+			return session.Plain
+		}),
+		Fallback: func() (CarryFallback, SessionArchive) { return session.Fallback, session.FellBackTo },
 		Keep: func(ctx context.Context) error {
 			if session.Keeping != nil {
 				session.Keeping(ctx)
@@ -2018,6 +2242,22 @@ func (r *FakeRunner) StartsFresh() bool {
 	defer r.mu.Unlock()
 	return r.Fresh
 }
+
+// RefusesResume implements [ResumeRefuser].
+func (r *FakeRunner) RefusesResume() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.Refuses
+}
+
+// FellBackRefused implements [ResumeRefuser].
+func (r *FakeRunner) FellBackRefused(context.Context, Sandbox) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.RefusedSaid, nil
+}
+
+var _ ResumeRefuser = (*FakeRunner)(nil)
 
 // ExportsTelemetry answers [FakeRunner.Exports].
 func (r *FakeRunner) ExportsTelemetry() bool {

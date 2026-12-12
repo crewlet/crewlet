@@ -505,9 +505,9 @@ func twoPushesThroughTwoMembersLandOnce(t *testing.T, c Cluster) {
 	defer release()
 	urlA := rc.url(r1)
 	first := make(chan Pushed, 1)
-	go func() { first <- a.Push(rc.ctx, workA, urlA, "main") }()
+	go func() { first <- a.PushOnce(rc.ctx, workA, urlA, "main") }()
 	<-reached
-	second := b.Push(rc.ctx, workB, rc.url(r2), "main")
+	second := b.PushOnce(rc.ctx, workB, rc.url(r2), "main")
 	release()
 	resA := <-first
 	if !second.OK("refs/heads/main") {
@@ -556,7 +556,7 @@ func pushesThroughEveryNodeMeetAtOneCommitter(t *testing.T, c Cluster) {
 	results := make([]Pushed, pushers)
 	var wg sync.WaitGroup
 	for i := range pushers {
-		wg.Go(func() { results[i] = p.Push(rc.ctx, work, urls[i], fmt.Sprintf("b%02d", i)) })
+		wg.Go(func() { results[i] = p.PushOnce(rc.ctx, work, urls[i], fmt.Sprintf("b%02d", i)) })
 	}
 	<-reached
 	// EVERY OTHER PUSH IS PROPOSING, queued behind the held record at the
@@ -609,7 +609,7 @@ func aCommitterThatDiesAfterAppendingStillAnswersOk(t *testing.T, c Cluster) {
 	defer close(held)
 	url := rc.url(r)
 	done := make(chan Pushed, 1)
-	go func() { done <- p.Push(rc.ctx, work, url, "main") }()
+	go func() { done <- p.PushOnce(rc.ctx, work, url, "main") }()
 	select {
 	case <-reached:
 	case res := <-done:
@@ -658,7 +658,7 @@ func aGateDroppedPushIsNotApplied(t *testing.T, c Cluster) {
 	defer release()
 	url := rc.url(r)
 	done := make(chan Pushed, 1)
-	go func() { done <- p.Push(rc.ctx, work, url, "main") }()
+	go func() { done <- p.PushOnce(rc.ctx, work, url, "main") }()
 	select {
 	case <-reached:
 	case res := <-done:
@@ -692,7 +692,7 @@ func aGateDroppedPushIsNotApplied(t *testing.T, c Cluster) {
 	rc.converged()
 	resume()
 	resumed = true
-	again := p.Push(rc.ctx, work, rc.url(r), "main")
+	again := p.PushOnce(rc.ctx, work, rc.url(r), "main")
 	if !again.OK("refs/heads/main") {
 		t.Errorf("the push again, its committer now refusing as evicted: %s, want ok from the runner-up", again)
 	}
@@ -739,7 +739,7 @@ func aStoppingCommitterHandsItsRepositoriesOn(t *testing.T, c Cluster) {
 	defer release()
 	url := rc.url(r)
 	results := make([]Pushed, pushes)
-	push := func(i int) { results[i] = p.Push(rc.ctx, work, url, fmt.Sprintf("s%d", i)) }
+	push := func(i int) { results[i] = p.PushOnce(rc.ctx, work, url, fmt.Sprintf("s%d", i)) }
 	waited := c.WaitedOut(committer)
 	var wg sync.WaitGroup
 	wg.Go(func() { push(0) })
@@ -805,7 +805,7 @@ func aStoppingCommitterHandsItsRepositoriesOn(t *testing.T, c Cluster) {
 	if err := c.AwaitElection(rc.ctx); err != nil {
 		t.Fatalf("the survivors' brokers after %s's death: %v", committer, err)
 	}
-	res := p.Push(rc.ctx, work, rc.url(r), "main")
+	res := p.PushOnce(rc.ctx, work, rc.url(r), "main")
 	if !res.OK("refs/heads/main") {
 		t.Errorf("a push whose committer died before it: %s, want ok", res)
 	}
@@ -849,7 +849,7 @@ func aCommitterThatCannotReadTheLogsUsageHandsThePushOn(t *testing.T, c Cluster)
 		Reached: reached})
 	defer c.Faults().Disarm(gitletfault.CommitterBeforeAdmit)
 	appended := c.Appends(committer)
-	res := p.Push(rc.ctx, work, rc.url(r), "main")
+	res := p.PushOnce(rc.ctx, work, rc.url(r), "main")
 	select {
 	case <-reached:
 	default:
@@ -909,7 +909,7 @@ func anEvictedCommittersRepositoriesAreCommittedByTheirRunnerUp(t *testing.T, c 
 	}()
 	evicted := c.Appends(committer)
 	head := p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
-	if res := p.Push(rc.ctx, work, rc.url(r), "main"); !res.OK("refs/heads/main") {
+	if res := p.PushOnce(rc.ctx, work, rc.url(r), "main"); !res.OK("refs/heads/main") {
 		t.Errorf("a push while its committer is evicted: %s, want ok from the runner-up", res)
 	}
 	if got := c.Appends(committer); got != evicted {
@@ -925,7 +925,7 @@ func anEvictedCommittersRepositoriesAreCommittedByTheirRunnerUp(t *testing.T, c 
 	}
 	before := c.Appends(committer)
 	head = p.Commit(work, map[string]string{"README.md": "three\n"}, "three")
-	if res := p.Push(rc.ctx, work, rc.url(r), "main"); !res.OK("refs/heads/main") {
+	if res := p.PushOnce(rc.ctx, work, rc.url(r), "main"); !res.OK("refs/heads/main") {
 		t.Errorf("a push once its committer is readmitted: %s, want ok", res)
 	}
 	if c.Appends(committer) == before {
@@ -974,7 +974,7 @@ func crashOnAFleet(t *testing.T, c Cluster, name string, point gitletfault.Point
 	c.Faults().Arm(point, gitletfault.Action{Once: true, Crash: true, Reached: reached})
 	url := rc.url(r)
 	done := make(chan Pushed, 1)
-	go func() { done <- p.Push(rc.ctx, work, url, "main") }()
+	go func() { done <- p.PushOnce(rc.ctx, work, url, "main") }()
 	select {
 	case <-reached:
 	case res := <-done:
@@ -1004,7 +1004,7 @@ func crashOnAFleet(t *testing.T, c Cluster, name string, point gitletfault.Point
 	rc.converged()
 	assertEveryObjectNamed(t, c)
 
-	again := p.Push(rc.ctx, work, rc.url(r), "main")
+	again := p.PushOnce(rc.ctx, work, rc.url(r), "main")
 	if again.Err != nil {
 		t.Errorf("the push re-run after a crash at %s: %s", point, again)
 	}

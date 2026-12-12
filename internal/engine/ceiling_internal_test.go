@@ -19,10 +19,11 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // A PARKED CALL'S RESULT REACHES ITS SESSION BY THE RELAUNCH, WITH NO NOTE, for
-// a runner that states a ceiling and reads no notes (Cursor Agent's), through
+// a runner that states a ceiling and reads no notes, through
 // the real launcher, bridge, ledger, store and runner: whether the model ends
 // its turn or works on, its job is parked on the call, the call lands with no
 // item, and the relaunch tells the session the call returned, with its result,
@@ -328,6 +329,7 @@ func TestARunParkedBeforeItsCeilingCarriesOnUnderItsNewJobsTokenAlone(t *testing
 	e, rt := rig.engine, rig.engine.sandbox.Load()
 	resumes := &handingResumer{handed: make(chan handedResume), letGo: make(chan struct{})}
 	holder, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Leads: testLeads(), Pushes: noPushes{}, Audience: noAudience{},
 		Queue: e.backends.Queue, Pending: rt.pending, Manager: rt.coordinator.Manager(), Resume: resumes,
 		SeatCap: e.seatRunCap,

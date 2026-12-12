@@ -16,7 +16,7 @@ import (
 var runnerSections = map[string]string{
 	"claude-code": "Claude Code", "opencode": "OpenCode", "codex": "Codex", "gemini-cli": "Gemini CLI",
 	"qwen-code": "Qwen Code", "copilot": "GitHub Copilot CLI", "grok": "Grok Build", "muse-code": "Muse Code",
-	"kimi-code": "Kimi Code", "hermes": "Hermes Agent", "pi": "Pi", "cursor-agent": "Cursor Agent",
+	"kimi-code": "Kimi Code", "hermes": "Hermes Agent", "pi": "Pi",
 }
 
 // EVERY LISTED RUNNER IS REGISTERED, IN THE PROFILES' ORDER: a harness whose

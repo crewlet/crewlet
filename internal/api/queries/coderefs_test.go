@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 )
 
@@ -15,7 +16,7 @@ import (
 func TestARefsListingAsksItsOrderWindowFindAndDetail(t *testing.T) {
 	t.Parallel()
 	stub := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_refs", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_refs", map[string]any{"name": "web",
 		"order": "moved", "moved_since": "2026-11-01T00:00:00Z", "moved_before": " 2026-11-08T00:00:00.5Z ",
 		"contains": "FiX", "detail": "true", "active_since": "2026-11-14T00:00:00+01:00"}); err != nil {
 		t.Fatal(err)
@@ -34,7 +35,7 @@ func TestARefsListingAsksItsOrderWindowFindAndDetail(t *testing.T) {
 
 	for _, today := range []map[string]any{{"name": "web", "detail": "false"}, {"name": "web", "order": "name"}} {
 		stub = &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_refs", today); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_refs", today); err != nil {
 			t.Fatal(err)
 		}
 		if got := stub.last(); got.RefListing != nil {
@@ -46,7 +47,7 @@ func TestARefsListingAsksItsOrderWindowFindAndDetail(t *testing.T) {
 	for key, bad := range map[string]string{"moved_since": "yesterday", "moved_before": "2026-11-08",
 		"active_since": "soon", "detail": "yes"} {
 		stub := &stubCode{}
-		_, err := askNative(t, queries.Sources{Code: stub}, "code_refs", map[string]any{"name": "web", key: bad})
+		_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_refs", map[string]any{"name": "web", key: bad})
 		if !errors.Is(err, queries.ErrBadParams) || len(stub.asked) != 0 {
 			t.Errorf("%s=%s: answered %v having asked the reader %d times, want bad_params before it", key, bad,
 				err, len(stub.asked))

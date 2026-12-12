@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,11 +15,11 @@ import (
 )
 
 // The invariants the built-in grok profile keeps, each measured against xAI's
-// Grok Build harness 1.0.92 (see the profile's comments): a call offers the web
-// tools and nothing else, a seat's phases keep the harness's own system prompt and
-// a side pass replaces it, the transcript reaches the harness in a file, the side
-// requests that can be switched off are, and nothing a call leaves in the
-// seat's home outlives the calls that share it.
+// Grok Build harness 2.0.15 (see the profile's comments): a call offers web
+// search and nothing else, a seat's phases keep the harness's own system
+// prompt and a side pass replaces it, the transcript reaches the harness in a
+// file, the side requests that can be switched off are, and nothing a call
+// leaves in the seat's home outlives the calls that share it.
 
 // grok is the shipped profile, which every case here reads.
 func grok(t *testing.T) harnessprofile.Profile {
@@ -30,78 +31,77 @@ func grok(t *testing.T) harnessprofile.Profile {
 	return p
 }
 
-// A CALL OFFERS THE WEB TOOLS AND NOTHING ELSE. The allowlist names the two web
-// tools and nothing it might not know — one unknown name and 1.0.92 drops the
-// whole list — and the deny list names every other built-in by its 1.0.92
-// name, which a denial removes even where the allowlist was dropped: the list
-// alone left the web tools and nothing else. web_fetch ships switched off, so
-// the allowlist would name a tool that is not there without the switch.
-//
-// Mutations, each red: a 1.0.70 name (run_terminal_cmd) in place of the shell's;
-// update_goal dropped; web_fetch denied.
-func TestGrokOffersTheWebToolsAndNothingElse(t *testing.T) {
-	t.Parallel()
-	p := grok(t)
-	allowed, ok := flagValues(p.CompleteArgs, "--tools")
-	if !ok {
-		t.Fatalf("complete_args = %q carries no --tools", p.CompleteArgs)
-	}
-	if !slices.Equal(allowed, []string{"web_search", "web_fetch"}) {
-		t.Errorf("--tools = %q, want exactly web_search and web_fetch", allowed)
-	}
-	denied, ok := flagValues(p.CompleteArgs, "--disallowed-tools")
-	if !ok {
-		t.Fatalf("complete_args = %q carries no --disallowed-tools", p.CompleteArgs)
-	}
-	// Every tool 1.0.92 offers with no flag, but the two web tools: with
-	// background workflows on (workflow) and off (update_goal in its place).
-	for _, name := range []string{
-		"run_terminal_command", "kill_command_or_subagent", "get_command_or_subagent_output",
-		"read_file", "search_replace", "write", "list_dir", "grep",
-		"spawn_subagent", "todo_write", "scheduler_create", "scheduler_delete", "scheduler_list",
-		"monitor", "update_goal", "workflow",
-		"image_gen", "image_edit", "image_to_video", "reference_to_video",
-		"search_tool", "use_tool", "send_feedback",
-		"enter_plan_mode", "exit_plan_mode", "ask_user_question",
-	} {
-		if !slices.Contains(denied, name) {
-			t.Errorf("--disallowed-tools lacks %s, which 1.0.92 offers otherwise", name)
-		}
-	}
-	if len(denied) != 26 {
-		t.Errorf("--disallowed-tools names %d tools, want the 26 1.0.92 offers beside the web tools: %q",
-			len(denied), denied)
-	}
-	for _, web := range []string{"web_search", "web_fetch"} {
-		if slices.Contains(denied, web) {
-			t.Errorf("--disallowed-tools denies %s — web is the one tool every seat keeps", web)
-		}
-	}
-	if got := p.Env["GROK_WEB_FETCH"]; got != "1" {
-		t.Errorf("GROK_WEB_FETCH = %q, want 1: web_fetch ships switched off", got)
-	}
+// grokTools is testdata/grok/2.0.15/tools.json: the tools 2.0.15 offers a
+// call, and the names its --disallowed-tools refuses as naming no tool.
+type grokTools struct {
+	Release     string   `json:"release"`
+	Offered     []string `json:"offered"`
+	DenyRefused []string `json:"deny_refused"`
 }
 
-// THE FETCH A CALL IS OFFERED IS ALLOWED, NOT MERELY OFFERED. web_fetch asks
-// first, a headless run cannot ask, and 1.0.92 then cancels the WHOLE run — exit
-// 0, nothing on stdout, "was not run, as a headless run cannot ask for approval"
-// on stderr — so a call that fetched a page failed (measured through the
-// engine). --permission-mode dontAsk did not change that; the allow rule did,
-// and the fetch ran.
-//
-// Mutation: drop the allow rule from complete_args, and this fails.
-func TestGrokAllowsTheFetchItOffers(t *testing.T) {
-	t.Parallel()
-	p := grok(t)
-	var allowed []string
-	for i, arg := range p.CompleteArgs {
-		if arg == "--allow" && i+1 < len(p.CompleteArgs) {
-			allowed = append(allowed, p.CompleteArgs[i+1])
-		}
+func grokOffered(t *testing.T) grokTools {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "grok", "2.0.15", "tools.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !slices.Contains(allowed, "WebFetch") {
-		t.Errorf("complete_args = %q allows %q — web_fetch is offered and not allowed, and a headless "+
-			"run cancels itself at the fetch's approval", p.CompleteArgs, allowed)
+	var tools grokTools
+	if err := json.Unmarshal(raw, &tools); err != nil {
+		t.Fatal(err)
+	}
+	if want := harnessprofile.Release(grok(t).WrittenFor); tools.Release != want {
+		t.Fatalf("tools.json is measured on %s, and the profile is written for %s: measure it again", tools.Release, want)
+	}
+	return tools
+}
+
+// A CALL OFFERS WEB SEARCH AND NOTHING ELSE (local_tools: denied, re-proved on
+// 2.0.15). The allowlist names WebSearch alone, which hides five tools whose
+// names --disallowed-tools refuses; every other tool 2.0.15 offers is denied
+// by the name it offers it under, a denial winning over the allowlist; and NO
+// DEAD NAME: each denied name is one 2.0.15 offers and takes. The route with
+// tools keeps exactly the two it reaches the seat's server by.
+//
+// Mutations, each red: Execute dropped from the deny list (offered, uncovered);
+// Read added to it (a name 2.0.15 refuses); a 1.0 name (run_terminal_command)
+// in place of Shell; GetMcpTools dropped from the route's offer.
+func TestGrokOffersWebSearchAndNothingElse(t *testing.T) {
+	t.Parallel()
+	p, tools := grok(t), grokOffered(t)
+	for name, route := range map[string]struct {
+		args []string
+		want []string
+	}{
+		"a text function":      {p.CompleteArgs, []string{"WebSearch"}},
+		"the route with tools": {p.MCP.CompleteArgs, []string{"WebSearch", "GetMcpTools", "CallMcpTool"}},
+	} {
+		allowed, ok := flagValues(route.args, "--tools")
+		if !ok || !slices.Equal(allowed, []string{"WebSearch"}) {
+			t.Errorf("%s: --tools = %q, want WebSearch alone", name, allowed)
+		}
+		denied, _ := flagValues(route.args, "--disallowed-tools")
+		for _, d := range denied {
+			if !slices.Contains(tools.Offered, d) || slices.Contains(tools.DenyRefused, d) {
+				t.Errorf("%s: --disallowed-tools names %s, which %s does not offer as a name it denies",
+					name, d, tools.Release)
+			}
+		}
+		var left []string
+		for _, offered := range tools.Offered {
+			switch {
+			case slices.Contains(denied, offered):
+			case offered != "WebSearch" && slices.Contains(tools.DenyRefused, offered):
+			case slices.Contains(route.want, offered):
+				left = append(left, offered)
+			default:
+				t.Errorf("%s: %s offers %s, which neither list removes", name, tools.Release, offered)
+			}
+		}
+		slices.Sort(left)
+		want := slices.Sorted(slices.Values(route.want))
+		if !slices.Equal(left, want) {
+			t.Errorf("%s offers %q, want %q", name, left, want)
+		}
 	}
 }
 
@@ -233,10 +233,10 @@ func TestGrokCallsCarryTheVendorsSwitches(t *testing.T) {
 	}
 }
 
-// NOTHING A CALL LEAVES IN THE SEAT'S HOME OUTLIVES ITS GENERATION: the session
-// directory holding the conversation, the rendered system prompt and the
-// prompt history, the session-search database, and the log that grows on every
-// call — all measured on 1.0.92.
+// NOTHING A CALL LEAVES IN THE SEAT'S HOME OUTLIVES ITS GENERATION: the
+// daemon's state with every session's store, the runtime a home unpacks, the
+// bundled skills, the prompt history, the log, the agent id and the folders
+// --trust records — all measured on 2.0.15.
 func TestGrokPrunesWhatACallLeaves(t *testing.T) {
 	t.Parallel()
 	p := grok(t)
@@ -247,13 +247,17 @@ func TestGrokPrunesWhatACallLeaves(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	const session = ".grok/sessions/%2Ftmp%2Fstate%2Fgrok%2Fseats%2Fagent-pm%2Fwork%2Fcall-1"
 	left := []string{
-		session + "/019a1b2c-0000-7000-8000-000000000000/chat_history.jsonl",
-		session + "/019a1b2c-0000-7000-8000-000000000000/system_prompt.txt",
-		session + "/prompt_history.jsonl",
-		".grok/sessions/session_search.sqlite",
+		".grok/agent-host/sessions/019a1b2c-0000-7000-8000-000000000000/session.sqlite",
+		".grok/agent-host/data.sqlite",
+		".grok/agent-host/projects/tmp-call/agent-transcripts/x/subagents/y.jsonl",
+		".grok/runtime/044cda11/node/bin/node",
+		".grok/bundled/skills/docx/SKILL.md",
+		".grok/sessions/%2Ftmp%2Fstate%2Fgrok%2Fwork%2Fcall-1/prompt_history.jsonl",
 		".grok/logs/unified.jsonl",
+		".grok/agent_id",
+		".grok/managed_config.lock",
+		".grok/trusted_folders.toml",
 	}
 	for _, rel := range left {
 		path := filepath.Join(home, rel)
@@ -275,10 +279,10 @@ func TestGrokPrunesWhatACallLeaves(t *testing.T) {
 }
 
 // A GROK CALL STARTS WITH NOTHING FROM ITS HOME THAT THE PROFILE DOES NOT WRITE,
-// but the login. Each path planted below reached a 1.0.92 request, ran, or set
-// the model's API base (the grok profile's comment has which): the
-// generation's prune takes each, and the home's config.toml turns the other
-// vendors' sources off and carries the key 1.0.92 would otherwise add to it.
+// but the login. Each path planted below reached a request, ran, or set the
+// model's API base (the grok profile's comment has which, and which were
+// measured on 2.0.15): the generation's prune takes each, and the home's
+// config.toml turns every cell of the other vendors' sources off.
 //
 // Mutations, each red: drop .grok/hooks, .grok/hooks-paths,
 // .grok/CLAUDE.local.md, .grok/models_cache.json, .agents or .bashrc from
@@ -357,18 +361,15 @@ func TestAGrokCallStartsWithNothingItsHomeHeld(t *testing.T) {
 		}
 	}
 	for _, vendor := range []string{"claude", "cursor"} {
-		cell := "[compat." + vendor + "]\nmcps = false\nhooks = false\nskills = false\nrules = false\nagents = false\n"
+		cell := "[compat." + vendor + "]\nmcps = false\nhooks = false\nskills = false\nrules = false\nagents = false\n" +
+			"sessions = false\n"
 		if !strings.Contains(config, cell) {
 			t.Errorf("the home's config.toml seed lacks %q:\n%s", cell, config)
 		}
 	}
-	if !strings.Contains(config, "[marketplace]\ndefault_skills_installs_purged = true\n") {
-		t.Errorf("the home's config.toml seed lacks the key 1.0.92 adds on a home's first call, "+
-			"so that call rewrites the file mid-generation:\n%s", config)
-	}
 }
 
-// WHAT THE API REFUSED IS NAMED, in the harness's own words as 1.0.92 printed them:
+// WHAT THE API REFUSED IS NAMED, in the harness's own words as 2.0.15 printed them:
 // signed out and a key the API refuses are the login, and a 402 is a spent
 // account, which sits the entry out rather than failing every seat on it as a
 // server error.

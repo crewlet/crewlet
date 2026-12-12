@@ -105,9 +105,6 @@ describe("an untouched form", () => {
       contact: { github_login: " dev" },
       project: "OPS ",
       space: " ENG",
-      integrations: {
-        mattermost: { channel: " eng", username: "dev-bot " },
-      },
     };
     const initial = seatForm(padded, "", undefined);
     expect(

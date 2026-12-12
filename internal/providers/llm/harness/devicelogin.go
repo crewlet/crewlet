@@ -15,15 +15,16 @@ import (
 )
 
 // DeviceCode is what a device sign-in relays to the person approving it: the
-// address to open, the one-time code to enter there, and when the code stops
-// being accepted.
+// address to open, the one-time code to enter there, and how long the code is
+// accepted.
 type DeviceCode struct {
 	URL  string
 	Code string
-	// ExpiresAt is when the code lapses, in UTC: the lifetime the harness
-	// printed, else [deviceLoginTimingDefault]'s, counted from when the code
-	// was read.
-	ExpiresAt time.Time
+	// Lifetime is how long the code is accepted from when it was read: the
+	// lifetime the harness printed, else [deviceLoginTimingDefault]'s. A
+	// duration, not an instant, so its relayer stamps the expiry on whatever
+	// clock its readers judge it by (the engine's fleet time).
+	Lifetime time.Duration
 }
 
 // ErrDeviceCodeExpired is a device sign-in whose code lapsed before anybody
@@ -45,6 +46,17 @@ type deviceTiming struct {
 	// after, where set, is the suite's clock for the sign-in's deadlines: a
 	// channel that fires at the instant given. Nil is the wall clock's.
 	after func(at time.Time) <-chan time.Time
+	// now, where set, is the suite's reading of the instant those deadlines
+	// count from. Nil is the wall clock.
+	now func() time.Time
+}
+
+// clock is now on t's clock.
+func (t deviceTiming) clock() time.Time {
+	if t.now != nil {
+		return t.now()
+	}
+	return time.Now()
 }
 
 // deviceLoginTimingDefault is every device sign-in's timing.
@@ -169,7 +181,8 @@ type deviceReading struct {
 	lifetime time.Duration
 	// sent is whether the code has been read to be relayed.
 	sent bool
-	// expires is when that code lapses: the lifetime from when it was read.
+	// expires is when that code lapses: the lifetime from when it was read,
+	// on this node's clock, which alone times the wait for its approval.
 	expires time.Time
 	// tail is the last lines printed, for a failure's message.
 	tail []string
@@ -214,8 +227,8 @@ func (d *deviceReading) read(line string) (DeviceCode, bool) {
 	if life == 0 {
 		life = d.timing.lifetime
 	}
-	d.expires = time.Now().Add(life)
-	return DeviceCode{URL: d.url, Code: d.code, ExpiresAt: d.expires.UTC()}, true
+	d.expires = d.timing.clock().Add(life)
+	return DeviceCode{URL: d.url, Code: d.code, Lifetime: life}, true
 }
 
 // said is the last lines the harness printed, scrubbed, for a failure's message.
@@ -281,7 +294,7 @@ func (p *Provider) runDeviceLogin(
 	if after == nil {
 		after = func(at time.Time) <-chan time.Time { return time.After(time.Until(at)) }
 	}
-	deadline := after(time.Now().Add(timing.codeWait))
+	deadline := after(timing.clock().Add(timing.codeWait))
 	cancelled := runCtx.Done()
 	var waitErr error
 	waited := false
@@ -300,7 +313,7 @@ func (p *Provider) runDeviceLogin(
 				deadline = nil
 				stop(fmt.Errorf("harness: %s printed no device code within %s, so it was stopped; %s",
 					command, timing.codeWait, said))
-			case time.Now().Before(by):
+			case timing.clock().Before(by):
 				// READ AS THE WAIT FOR IT RAN OUT, and still being relayed
 				// (in the engine, a write to the coordination store): the
 				// code is fresh, and its own lifetime decides.

@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -285,7 +286,7 @@ func TestAnAgentsKeyIsSavedOnlyFromThePersonsOwnSession(t *testing.T) {
 	s := newSurface(t)
 	s.access.identityOffered = map[seataccess.Lane]bool{seataccess.LaneMetaAds: true}
 	s.seedDocument(t, metaIdentityCompany)
-	fresh := time.Now().Add(time.Hour)
+	fresh := fleettime.New(nil, nil).LapseIn(time.Hour)
 	assisted := iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fresh,
 		Via: iam.AssistName(uuid.Must(uuid.NewV7())), AssistScope: iam.AssistScopeExec}

@@ -6,6 +6,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -35,7 +36,7 @@ func TestAJobsOpeningSaysHowManyToolsItsServersList(t *testing.T) {
 	turn := &turnctx.Turn{RunID: "run-1", Seat: seat, Org: &org.Organization{Name: "Acme", Roles: []*org.Role{seat}}}
 	surface := tools.NewSurface("execute", reg.Snapshot(), []string{"read_page", "create_issue", "search_issues"}).
 		ForTurn(turn)
-	e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
+	e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"),
 		BaseURL: "https://engine.example.com"})}
 	// MOUNTED, as a node serves it, or the bridge opens no session at all.
 	_ = e.bridge.Handler()

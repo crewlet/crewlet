@@ -127,7 +127,7 @@ func aNodeOf(t *testing.T, doc string, mode statelog.MaintenanceMode) (*Engine, 
 		t.Fatalf("OpenBackends: %v", err)
 	}
 	t.Cleanup(func() { back.Close(context.Background()) })
-	e, err := New(t.Context(), Options{Bootstrap: &b, Company: cfg, Backends: back, Mode: mode})
+	e, err := New(brokertest.GitletMemoryIn(t.Context()), Options{Bootstrap: &b, Company: cfg, Backends: back, Mode: mode})
 	if err != nil {
 		t.Fatalf("New in %s mode: %v", mode, err)
 	}

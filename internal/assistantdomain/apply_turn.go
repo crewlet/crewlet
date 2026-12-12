@@ -31,7 +31,7 @@ func applyTurn(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (in
 	case TurnResumed:
 		written, err = moveTurn(ctx, tx, c, conversation, turn,
 			[]wire.TurnState{wire.TurnWaitingForApproval}, wire.TurnRunning,
-			`node = ?`, p.Node)
+			`node = ?, incarnation = ?`, p.Node, p.Incarnation)
 	case TurnClosed:
 		written, err = applyClosed(ctx, tx, c, conversation, turn, p)
 	case MessageRecorded:

@@ -14,7 +14,7 @@ import (
 )
 
 // grokCheckoutStandIn is a `grok` that records in $HOME/seen what Grok Build
-// 1.0.92 starts on (~/.grok/AGENTS.md, the SKILL.md files of ~/.grok/skills,
+// 1.0 starts on (~/.grok/AGENTS.md, the SKILL.md files of ~/.grok/skills,
 // its settings), then, where $HOME/clone-src names a directory, copies it to
 // $HOME/clone-dst as a clone during a tool call would and runs the settings'
 // grok-nested hook as Grok runs a PostToolUse hook, once for a subagent's call
@@ -23,7 +23,7 @@ import (
 // exit 1, signal its script as a teardown does and wait to be ended, kill its
 // script outright, or finish.
 const grokCheckoutStandIn = `#!/bin/sh
-case "$1" in --version) echo 'grok 1.0.92 (b06756fd6256)'; exit 0;; inspect) exit 1;; esac
+case "$1" in --version) echo 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; inspect) exit 1;; esac
 cat > /dev/null
 s="$HOME/seen"; mkdir -p "$s"
 if [ -f "$HOME/.grok/AGENTS.md" ]; then cat "$HOME/.grok/AGENTS.md" > "$s/agents"; fi
@@ -90,7 +90,7 @@ func boxHome(t *testing.T, box sandbox.Sandbox) string {
 }
 
 // WHAT A CHECKOUT BELOW THE START DIRECTORY BRINGS A GROK RUN: of a checkout at
-// ~/repo (W is the box home) holding every kind a trusted Grok Build 1.0.92
+// ~/repo (W is the box home) holding every kind a trusted Grok Build 1.0
 // session started in it loads, and more, each instruction file and each file
 // of .grok/rules and .claude/rules is handed whole under its root in
 // ~/.grok/AGENTS.md (after the home's own, which is back after the run), its

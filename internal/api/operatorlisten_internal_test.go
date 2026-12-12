@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -125,7 +126,7 @@ func (m fleetMember) applyPages() {
 // signs under a key no node of any case holds.
 func listenerSeatControls(opts operator.Options) operator.Options {
 	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel,
-		recordseal.OneKey("k1", "the listener cases' seat-control key material"))
+		recordseal.OneKey("k1", "the listener cases' seat-control key material"), steer.ClockAllowance)
 	if err != nil {
 		panic(err)
 	}
@@ -148,7 +149,7 @@ func fleetNode(t *testing.T, broker *queuememory.Broker, id string) fleetMember 
 	listeners := operator.NewListeners()
 	server, err := operator.New(listenerSeatControls(operator.Options{
 		Halves:    func() (operator.Halves, bool) { return *halves.Load(), true },
-		Authorize: builtin.Decide(authz.NoChart{}),
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 		Audit:     discardAudit{},
 		Listeners: listeners,
 	}))

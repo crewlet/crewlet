@@ -3,6 +3,7 @@ package authapi_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -71,10 +73,18 @@ type estate struct {
 	// starts are the sessions this estate was asked to open, in order.
 	starts []iamdomain.SessionStart
 
-	// closes records every session ended, and closeErr is what ending
-	// one answers.
-	closes   []closedSession
-	closeErr error
+	// behind is a node whose rows cannot vouch for the identity log's end,
+	// unlisted one that cannot read its sessions to sign out at all, and
+	// listsClosed one whose rows still list a session it has closed.
+	behind      bool
+	unlisted    bool
+	listsClosed bool
+
+	// closes records every session ended, closeErr is what ending one
+	// answers, and closeCalls counts every close asked for.
+	closes     []closedSession
+	closeErr   error
+	closeCalls int
 
 	// revokes records every revocation asked for.
 	revokes []string
@@ -178,7 +188,7 @@ func (e *estate) Revoke(_ context.Context, person, opID, _ string) (statelog.Res
 	return e.outcome("Revoke", opID, 11), nil
 }
 
-func (e *estate) SessionStanding(context.Context, string, time.Time) (string, bool, error) {
+func (e *estate) SessionStanding(context.Context, string, fleettime.Clock) (string, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.owner, e.owner != "" && !e.over, nil
@@ -192,8 +202,13 @@ func (e *estate) CloseSession(_ context.Context, lineage, person, reason,
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.closeCalls++
 	if e.closeErr != nil {
 		return statelog.Result{}, e.closeErr
+	}
+	// A SESSION ALREADY CLOSED IS REFUSED, as the estate's writer refuses it.
+	if slices.ContainsFunc(e.closes, func(c closedSession) bool { return c.lineage == lineage }) {
+		return statelog.Result{}, fmt.Errorf("close session %s: %w", lineage, iamdomain.ErrSessionEnded)
 	}
 	e.closes = append(e.closes, closedSession{lineage, person, reason, opID})
 	if err := e.refuse["CloseSession"]; err != nil {

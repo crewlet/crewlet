@@ -19,7 +19,9 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // hostRing is the keyring every node of a box-read case's fleet holds.
@@ -85,12 +87,13 @@ func hostFleetServing(t *testing.T, held, waiting int) (store sandbox.PendingSto
 		}
 		if n.reads, err = newBoxReads(hostRing, id, q, func() *sandbox.Coordinator {
 			return n.coordinator
-		}); err != nil {
+		}, signedasktest.Uncounted); err != nil {
 			t.Fatalf("newBoxReads: %v", err)
 		}
 		n.reads.budget = flatBudget(2 * time.Second)
 		n.reads.slots = newBoxReadSlots(held, waiting)
 		if n.coordinator, err = sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+			Fleet:   sandboxtest.Fleet(nil),
 			Pushes:  noPushes{},
 			Answers: testAnswers(),
 			Queue:   q, Pending: store, Manager: manager, Resume: nilResumer{},
@@ -129,16 +132,17 @@ func flatBudget(d time.Duration) func(sandbox.PendingRun, sandbox.BoxRead) time.
 func TestABoxReadWaitsAsLongAsItsKindTakes(t *testing.T) {
 	t.Parallel()
 	store, a, b := hostFleet(t)
-	fresh, err := newBoxReads(hostRing, "node-c", nil, func() *sandbox.Coordinator { return nil })
+	fresh, err := newBoxReads(hostRing, "node-c", nil, func() *sandbox.Coordinator { return nil }, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
 	uncapped := sandbox.PendingRun{TurnID: "t0"}
-	capped := sandbox.PendingRun{TurnID: "t0", Deadline: time.Now().Add(time.Hour).UTC()}
+	capped := sandbox.PendingRun{TurnID: "t0", Deadline: wallDeadline(time.Hour)}
 	for _, run := range []sandbox.PendingRun{uncapped, capped} {
 		for _, read := range sandbox.BoxReads {
 			if got, want := fresh.budget(run, read), sandbox.BoxReadBudget(run, read, runnerThreadTraits()[run.Harness]); got != want {
-				t.Errorf("a node's %s ask of a run capped at %v waits %v, want %v", read, run.Deadline, got, want)
+				t.Errorf("a node's %s ask of a run capped at %v waits %v, want %v", read, run.Deadline.Shown(), got,
+					want)
 			}
 		}
 	}
@@ -353,7 +357,7 @@ func TestABoxReadTheFleetDidNotSignReadsNothing(t *testing.T) {
 		recordseal.OneKey("k1", "not the fleet's key material"),
 		recordseal.OneKey("k9", "a key the fleet does not hold"),
 	} {
-		stranger, err := newBoxReads(ring, "node-x", nil, func() *sandbox.Coordinator { return nil })
+		stranger, err := newBoxReads(ring, "node-x", nil, func() *sandbox.Coordinator { return nil }, signedasktest.Uncounted)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -454,11 +458,11 @@ func TestOnlyTheAskedHostsSignedReplyIsTheAnswer(t *testing.T) {
 			// which serves nothing, and the third party answers for it.
 			run.LaunchNode = "node-z"
 			b.reads.budget = flatBudget(500 * time.Millisecond)
-			fleet, err := newBoxReads(hostRing, "node-c", nil, func() *sandbox.Coordinator { return nil })
+			fleet, err := newBoxReads(hostRing, "node-c", nil, func() *sandbox.Coordinator { return nil }, signedasktest.Uncounted)
 			if err != nil {
 				t.Fatal(err)
 			}
-			replier, err := newBoxReads(tc.ring, "node-c", nil, func() *sandbox.Coordinator { return nil })
+			replier, err := newBoxReads(tc.ring, "node-c", nil, func() *sandbox.Coordinator { return nil }, signedasktest.Uncounted)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -466,8 +470,8 @@ func TestOnlyTheAskedHostsSignedReplyIsTheAnswer(t *testing.T) {
 			if err := q.Start(t.Context()); err != nil {
 				t.Fatalf("start queue: %v", err)
 			}
-			taken := signedask.NewGuard()
-			stop, err := q.Serve(t.Context(), topics.SandboxBoxRead, queue.ConcurrentAnswers, func(_ context.Context, raw []byte) ([]byte, error) {
+			taken := fleet.wire.Guard(signedasktest.Uncounted)
+			stop, err := q.Serve(t.Context(), topics.SandboxBoxRead, queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
 				admitted := fleet.wire.Admit(raw, taken, time.Now())
 				if admitted.Disposition != signedask.Admitted {
 					return nil, errors.New(admitted.Why)

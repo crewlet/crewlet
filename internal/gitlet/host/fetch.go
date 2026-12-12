@@ -123,7 +123,7 @@ func (s *Server) uploadPack(w http.ResponseWriter, r *http.Request, admit admitt
 			// fetch by id is served whatever the floor says, so a refused
 			// raise is only logged.
 			if rerr := s.raiseFloor(ctx, adm, head.Position); rerr != nil {
-				s.log.Warn("code_box_floor_unraised", "repo", adm.name, "path", r.URL.Path, "error", rerr)
+				s.log.WarnContext(r.Context(), "code_box_floor_unraised", "repo", adm.name, "path", r.URL.Path, "error", rerr)
 			}
 		}
 	}
@@ -306,7 +306,7 @@ func (s *Server) requestRefused(w http.ResponseWriter, r *http.Request, adm admi
 // operator finds the token behind it (or, keyed `runs` with no operator id,
 // sees coding boxes held their share).
 func (s *Server) spoolRefused(w http.ResponseWriter, r *http.Request, adm admission, e *spoolUnserved) {
-	s.log.Warn("code_fetch_spool_unserved", "repo", adm.name, "path", r.URL.Path, "operator_id", adm.operatorID,
+	s.log.WarnContext(r.Context(), "code_fetch_spool_unserved", "repo", adm.name, "path", r.URL.Path, "operator_id", adm.operatorID,
 		"spool", adm.spool, "reason", e.reason, "error", e)
 	retry(w, BusyRetryAfter)
 	auth.GitText(w, http.StatusServiceUnavailable, "this node's room for large fetch requests is in use: "+

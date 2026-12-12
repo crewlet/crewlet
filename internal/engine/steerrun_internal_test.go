@@ -28,6 +28,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -296,7 +297,7 @@ func TestANoteToARunningRunIsFiledOnItsRecord(t *testing.T) {
 	if _, ok := c.e.runSteers.open("run-1", row.Steer.Notes[0]); !ok {
 		t.Error("the note on the record does not open as this turn's")
 	}
-	if seat := c.e.runSteers.openSeat(row); seat.Agent != row.AgentID || seat.Handle != "swe" {
+	if seat, _ := c.e.runSteers.openSeat(row); seat.Agent != row.AgentID || seat.Handle != "swe" {
 		t.Errorf("the record's anchor opens as %+v, want the run's seat", seat)
 	}
 }
@@ -1940,7 +1941,7 @@ func TestAnOpeningIsFiledOnlyOnceItsInboxIsBound(t *testing.T) {
 
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
-	bridge := bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL})
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL})
 	mux := http.NewServeMux()
 	mux.Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())
 	mux.Handle(mcpbridge.SteerPattern, bridge.SteerHandler())

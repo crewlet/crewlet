@@ -62,7 +62,7 @@ var answerDecls = map[string]answerDecl{
 	// shape; one value and an entry per key asked are small, the first held
 	// to its log's record cap where written, the second to the request
 	// (internal/estate's answerShape.weight).
-	"internal/estate|l.subject(opts.Self)": {kind: "AnswerEstate", in: "internal/estate"},
+	"internal/estate|l.subject(self)": {kind: "AnswerEstate", in: "internal/estate"},
 	// A watch's reply carrying a frame or its view acquires; a read's, or
 	// one carrying neither, is a view without the page's words, small.
 	"internal/browser/screen|viewSubject(o.Node)": {kind: "AnswerBrowserView", in: "internal/browser/screen"},

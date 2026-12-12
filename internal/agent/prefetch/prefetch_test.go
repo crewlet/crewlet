@@ -617,12 +617,12 @@ func TestTheFilterIsToldWhoTriggeredTheTurn(t *testing.T) {
 // to the task, so the sender line must name each person the same way, and two
 // people of one name on two surfaces must read as two people: a line that read
 // "Sam" for both, beside memories filed under "Sam (slack:U1)" and "Sam
-// (mattermost:U2)", would apply a preference about one to the other.
+// (github:sam)", would apply a preference about one to the other.
 func TestTheFilterNamesASenderAsTheDeciderAttributesThem(t *testing.T) {
 	t.Parallel()
 	senders := []learning.Subject{
 		learning.SubjectOf(types.CanonicalIdentity{DisplayName: "Sam", ExternalID: "U1", Platform: "slack"}),
-		learning.SubjectOf(types.CanonicalIdentity{DisplayName: "Sam", ExternalID: "U2", Platform: "mattermost"}),
+		learning.SubjectOf(types.CanonicalIdentity{DisplayName: "Sam", ExternalID: "sam", Platform: "github"}),
 	}
 	r := request(t)
 	r.Senders = senders

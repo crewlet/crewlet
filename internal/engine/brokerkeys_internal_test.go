@@ -58,7 +58,11 @@ func TestTheBrokerIsKeyedFromTierA(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		want, err := jetstream.FleetAuthFrom(b.Secrets.TokenMaterial())
+		material, err := b.Secrets.TokenMaterial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := jetstream.FleetAuthFrom(material)
 		if err != nil {
 			t.Fatal(err)
 		}

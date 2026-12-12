@@ -16,7 +16,7 @@ import (
 // created, logging `chat_unit_room_not_reconciled` at every apply.
 //
 // ONE DIRECTION, per roles.go: unitChannel is the INTERSECTION of the
-// Mattermost, Slack and Chatlet grammars, so a chart survives a chat backend
+// Slack and Chatlet grammars, so a chart survives a chat backend
 // change; accepting fewer names than chat does is not a defect. EVERY ONE IS
 // ITS OWN ADDRESS: [chatlet.NormalizeName] leaves it unchanged. Probes are
 // built, not listed: every byte class at the start and middle, both length edges.

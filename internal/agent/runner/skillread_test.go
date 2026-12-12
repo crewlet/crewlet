@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
@@ -78,7 +79,7 @@ func skilledRunner(t *testing.T, prov *scriptedProvider, pub *capture, launcher 
 	// no read would be recorded for a reason unrelated to this file.
 	if _, err := builtin.Register(reg, builtin.Deps{
 		ToolSkills: registry, Events: pub,
-		Authorize: builtin.Decide(authz.NoChart{}),
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 	}); err != nil {
 		t.Fatalf("builtin.Register: %v", err)
 	}

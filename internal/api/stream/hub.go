@@ -54,7 +54,9 @@
 // published company is decided in memory by the guard's seat rule
 // ([auth.Guard.SeatRefusal]), and the credential's own end by a timer.
 // lifetime.go states every case, what each close code asks of a socket's
-// client, and what a held request's holder is told ([Ending]).
+// client, and what a held request's holder is told ([Ending]). Its surface is
+// told whenever a decision keeps it ([HoldOptions.Kept]), to show what that
+// decided, and nothing it does there ends the hold.
 //
 // ONLY THIS PACKAGE DECIDES AN OPEN CONNECTION'S CREDENTIAL AGAIN:
 // TestOnlyTheStreamDecidesAHeldConnectionAgain refuses a selection of
@@ -747,6 +749,18 @@ type Envelope struct {
 	// operator acts, and could only poll both. Nil on every other frame,
 	// which omits both keys.
 	*Unavailable
+
+	// *Withheld is a `feature_withheld` frame's feature and plan page,
+	// FLATTENED beside `error` exactly as the REST envelope carries them
+	// (ADR-0209). Nil on every other frame, which omits both keys.
+	*Withheld
+}
+
+// Withheld is the feature a `feature_withheld` refusal names, and the plan
+// page to ask for it on, `want` set to it, absent where none is set.
+type Withheld struct {
+	Feature  string `json:"feature"`
+	PlanPage string `json:"plan_page,omitempty"`
 }
 
 // unavailable sets an `unavailable` frame's refusal, its hint and its words

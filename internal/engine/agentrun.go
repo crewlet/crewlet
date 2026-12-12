@@ -271,7 +271,14 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	// window of the seat's budget can ever carry is not continued, its run
 	// starting a session of its own on its fresh brief
 	// ([agentLauncher.continuedFloor]).
+	// A SESSION WHOSE RUN NO RELEASE OF THE NODE'S BOX LINE WOULD ADMIT is
+	// dropped first, so the floor is reckoned for what the launch still offers
+	// ([agentLauncher.tooHeavy]).
+	req = l.tooHeavy(ctx, req, company.Config, agent, cell, inBox)
 	req, floor := l.continuedFloor(ctx, req, agent, inBox)
+	// AND WHAT ITS RUN HOLDS OF THE LINE, for what the launch still offers
+	// once both have judged it ([agentLauncher.boxWeight]).
+	weight := l.boxWeight(req, company.Config, agent, cell, inBox)
 	floor.beside = e.besideFloor(company, handle, l.turn.RunID)
 	if err = executorHeadroom(ctx, e.remainingFor(company, handle), floor); err != nil {
 		return runner.Launched{}, err
@@ -456,6 +463,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	)
 	result, err := coordinator.Launch(ctx, manager, withRunsOwn(req, pick, sandbox.LaunchRequest{
 		Turn:       ref,
+		BoxWeight:  weight,
 		ReadBox:    e.boxUnread(ctx, company, handle, cell),
 		Spec:       spec,
 		Setup:      runEnv.setup,
@@ -881,7 +889,7 @@ func (l *agentLauncher) refusedIn() []sandbox.BudgetWindow {
 // reading, [runner.SessionContinuation.Exact], and for a box whose release the
 // resume was not read in, [runner.SessionContinuation.Unheld], where it carries
 // them, since which box and release the launch gets are its to learn), or the
-// session its conversation's last turn left, in its one; static where s names
+// session its conversation's last turn left, in the longest of its three; static where s names
 // neither. And the two told as a session that may be a summary, which the
 // launch hands where its box's point does not prove the others whole
 // ([runner.SessionContinuation.Summarized]), never dropped alone. The kept
@@ -905,10 +913,11 @@ func keptFloor(static launchFloor, s *runner.SessionContinuation, older bool) la
 		}
 		return static.continuing(continuedContext(s.Basis.NextRequest, s.Basis.ContextTokens, older), brief)
 	case s.Basis.ContinuesBase():
-		// THE BASE'S OWN CONTEXT, never the job before's: that one sizes the
-		// in-place floor, and a base is continued only in a box of its own,
-		// with its one brief.
-		return static.continuing(s.Basis.Base.ContextTokens, harness.EstimateTokens(s.Replaced))
+		// THE BASE'S OWN CONTEXT, never the job before's, in the longest of its
+		// briefs: which box the launch gets, the one the last turn left or
+		// another, is its to learn.
+		return static.continuing(s.Basis.Base.ContextTokens, max(harness.EstimateTokens(s.Brief),
+			harness.EstimateTokens(s.Replaced), harness.EstimateTokens(s.Taken)))
 	}
 	return static
 }
@@ -1193,8 +1202,9 @@ func withRunsOwn(req runner.AgentRunRequest, pick *fleet.Pick, out sandbox.Launc
 	out.FreshOwn = req.FreshOwn
 	out.BriefRead = req.BriefRead
 	// AND HOW ITS FRESH BRIEF IS TOLD AGAIN under a verdict the launch decides
-	// in its box, with what the one handed hands of the lost session's summary.
-	out.FreshFor, out.Handover = req.FreshFor, req.Handover
+	// in its box, and under the refusal its box's script may stamp, with what
+	// the one handed hands of the lost session's summary.
+	out.FreshFor, out.RefusedFor, out.Handover = req.FreshFor, req.RefusedFor, req.Handover
 	return out
 }
 
@@ -1233,8 +1243,8 @@ func sandboxContinuation(c *runner.Continuation) *sandbox.Continuation {
 	switch {
 	case c.SignInReplaced:
 		out.Reason = sandbox.FollowUpSignInReplaced
-	case c.RequestRefused:
-		out.Reason = sandbox.FollowUpRequestRefused
+	case c.SessionRefused:
+		out.Reason = sandbox.FollowUpSessionRefused
 	case c.LimitedBeforeWork:
 		out.Reason = sandbox.FollowUpLimitedBeforeWork
 	}

@@ -26,8 +26,7 @@
  * the engine does not report, and each marked at its definition: the order
  * the company's providers are tried in and the one an unpinned seat runs on
  * (`config.Providers.ProviderOrder`, `agent/phase.Registry.Chain`), which
- * integration block counts as connected, a Mattermost bot's default username
- * (`mattermost.BotUsername`), what makes a value a whole reference
+ * integration block counts as connected, what makes a value a whole reference
  * (`envref.Whole`), the unit `mcp_env` a seat receives (`org.inheritMCPEnv`)
  * and the servers a provisioning vendor enrols a seat by, and what a
  * placement block means (`config.RolePlacement`). None of them decides
@@ -206,7 +205,6 @@ export function unitsLedBy(draft: Draft, handle: string): DraftUnit[] {
 export type Tool =
   | "github"
   | "slack"
-  | "mattermost"
   | "gitlab"
   | "jira"
   | "confluence"
@@ -230,7 +228,6 @@ export type Tool =
 export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
   github: "GitHub",
   slack: "Slack",
-  mattermost: "Mattermost",
   gitlab: "GitLab",
   jira: "Jira",
   confluence: "Confluence",
@@ -320,26 +317,6 @@ export function gitLabAccessLevel(company: CompanyDocument, handle: string | und
     handle,
   ]);
   return typeof level === "string" ? level : "";
-}
-
-/**
- * The username the Mattermost provisioner gives a seat's bot when the seat
- * names none: the provisioning prefix and the handle, lowercased.
- *
- * RESTATES `mattermost.BotUsername`, and the lowercasing is the load-bearing
- * half: Mattermost usernames are lowercase, so a bot for a mixed-case handle
- * is created as one name and looked up as another, which reads as a missing
- * bot and makes a second one. A screen offering the handle as the default
- * would name an account that never exists.
- */
-export function mattermostBotUsername(company: CompanyDocument, handle: string): string {
-  const prefix = getPath(company, [
-    "integrations",
-    "mattermost",
-    "provisioning",
-    "username_prefix",
-  ]);
-  return `${typeof prefix === "string" ? prefix.trim() : ""}${handle}`.toLowerCase();
 }
 
 // ---------------------------------------------------------------------------
@@ -477,7 +454,7 @@ const VENDOR_LANES = {
 
 /**
  * What exists at the vendors for a seat, by name, never by value: its own
- * GitHub App, Slack app and Mattermost bot, the GitLab, Datadog, Atlassian and
+ * GitHub App and Slack app, the GitLab, Datadog, Atlassian and
  * Google Cloud accounts it is enrolled for, and its Expo robot. Each stays when
  * the seat is deleted or stops being an agent, until somebody decommissions it.
  *
@@ -524,7 +501,6 @@ export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[]
     out.push(`the GitHub App ${github.app_slug}`);
   }
   if (isRecord(getPath(seat.data, ["integrations", "slack"]))) out.push("its Slack app");
-  if (isRecord(getPath(seat.data, ["integrations", "mattermost"]))) out.push("its Mattermost bot");
   if (hasGitLabProvisioning(company) && enrolled("gitlab")) {
     out.push("its GitLab service account");
   }

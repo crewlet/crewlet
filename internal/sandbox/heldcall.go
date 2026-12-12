@@ -16,6 +16,9 @@ import (
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/words"
@@ -288,9 +291,11 @@ type HeldCall struct {
 	HeldClock string    `json:"held_clock,omitempty"`
 
 	// LapsesAt is when a call answered by [HeldApproversAdmin] lapses
-	// unanswered, [HeldLapse] after HeldAt: the engine then answers it Deny,
-	// and nothing runs. Zero for every other call, which waits until answered.
-	LapsesAt time.Time `json:"lapses_at,omitzero"`
+	// unanswered, [HeldLapse] after it was held, on the fleet's time: minted at
+	// its earliest and judged at its latest, so no node lets an allow through
+	// late ([HeldCall.Lapsed], ADR-0203). The engine then answers it Deny, and
+	// nothing runs. Zero for every other call, which waits until answered.
+	LapsesAt fleettime.Lapse `json:"lapses_at,omitzero"`
 
 	// CallingAt is when a resume began making the call
 	// ([PendingStore.MarkHeldCall]): zero until then, and from then on the
@@ -319,9 +324,20 @@ type HeldCall struct {
 // Calling reports whether a resume has begun making the call.
 func (h HeldCall) Calling() bool { return !h.CallingAt.IsZero() }
 
-// Lapsed reports whether the call lapses and now is past it ([HeldCall.LapsesAt]):
-// it then takes Deny alone, never an answer that makes it.
-func (h HeldCall) Lapsed(now time.Time) bool { return !h.LapsesAt.IsZero() && !now.Before(h.LapsesAt) }
+// HeldLapseIn is a growth act's lapse held now on c ([HeldCall.LapsesAt]):
+// [HeldLapse] on, minted at the fleet's earliest with its measure held to
+// iam.WindowClockErr, so it is honoured never late and at most 40 s early.
+func HeldLapseIn(c fleettime.Clock) fleettime.Lapse {
+	return windowClock(c).LapseIn(HeldLapse)
+}
+
+// Lapsed reports whether the call lapses and has lapsed on c
+// ([HeldCall.LapsesAt]), judged at the fleet's latest with its measure held to
+// iam.WindowClockErr: it then takes Deny alone, never an answer that makes it.
+// A call with no lapse never has, though a zero Lapse has passed.
+func (h HeldCall) Lapsed(c fleettime.Clock) bool {
+	return !h.LapsesAt.IsZero() && h.LapsesAt.Passed(windowClock(c))
+}
 
 // WaitedFor reports whether the call has waited d by the clock of the process
 // clock names, reading now: from HeldAt where that clock read it
@@ -585,7 +601,7 @@ func (h HeldCall) validate(decided *decision.Decision) []error {
 	case growthAct != (h.Approvers == HeldApproversAdmin):
 		found = append(found, fieldRefusal("held_call.approvers", "is admin exactly for a growth act "+
 			"(ad_spend, public_post, account_admin), which an administrator alone answers"))
-	case growthAct && !h.LapsesAt.Equal(h.HeldAt.Add(HeldLapse)):
+	case growthAct && !heldLapseShaped(h.HeldAt, h.LapsesAt.Shown()):
 		found = append(found, fieldRefusal("held_call.lapses_at", "is not a day after held_at, and a "+
 			"growth act lapses a day after it is held"))
 	case !growthAct && !h.LapsesAt.IsZero():
@@ -799,4 +815,19 @@ func (s *CallSeal) OpenResult(turnID string, h HeldCall) (HeldResult, error) {
 		return HeldResult{}, fmt.Errorf("sandbox: the result of held call %s does not decode: %w", h.ID, err)
 	}
 	return result, nil
+}
+
+// heldLapseShaped reports whether lapses, a growth act's lapse Shown, is
+// [HeldLapse] after heldAt within what one mint can put between them: heldAt
+// is the node's raw clock, and the lapse its fleet clock's earliest edge read
+// at once ([HeldLapseIn]), which stands from the raw clock by the node's skew
+// (objstore.AssumedClockSkew at most, the fleet's bound on any clock), the
+// measure's error and the edge's width (iam.WindowClockErr each at most). A
+// shape rule on two stored instants, judging no clock.
+func heldLapseShaped(heldAt, lapses time.Time) bool {
+	if lapses.IsZero() {
+		return false
+	}
+	off := lapses.Sub(heldAt.Add(HeldLapse))
+	return max(off, -off) <= objstore.AssumedClockSkew+2*iam.WindowClockErr
 }

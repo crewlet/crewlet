@@ -261,9 +261,13 @@ test("a diff's path and value are drawn whole, in the diff's own tracks", async 
     expect(diffView.classList.contains("crewlet-diff-view--keyed")).toBe(true);
     // EVERY ROW TAKES THE SAME TRACKS, so the values start at one edge: the
     // path's is the longest path's own width, published once on the diff.
-    expect(getComputedStyle(line).gridTemplateColumns).toBe(
-      "2ch min(calc(var(--crewlet-diff-path) * 1ch), 40%) minmax(0, 1fr)",
-    );
+    // Computed, the tracks are pixels: the glyph's is 2ch, so the path's is
+    // the published length in that same ch, capped at 40%.
+    const tracks = getComputedStyle(line).gridTemplateColumns;
+    const [, glyph, pathTrack] =
+      /^([\d.]+)px min\(([\d.]+)px, 40%\) minmax\(0px, 1fr\)$/.exec(tracks) ?? [];
+    expect(glyph, tracks).toBeDefined();
+    expect(Number(pathTrack) / Number(glyph)).toBe("mcp_servers[1]".length / 2);
     expect(diffView.style.getPropertyValue("--crewlet-diff-path")).toBe(
       String("mcp_servers[1]".length),
     );

@@ -317,13 +317,11 @@ func (b *passBudget) gate(ctx context.Context) pieceGate {
 }
 
 // mainThreadHarness is a harness that reads the main thread of the session a
-// job's box ran ([Runner.ReadMainThread]): every runner but Cursor Agent's,
-// each read settling what its [threadHarness] says. Claude Code, Codex, Gemini
-// CLI, Grok Build, Muse Code, OpenCode and Qwen Code count it or read its
-// receipts and its newest summary in one walk; Copilot, Hermes Agent, Kimi Code
-// and Pi read its newest summary alone, their receipts their record's
-// ([recordConfirmer]). Cursor Agent reads none: no summary read of its chat
-// store is measured.
+// job's box ran ([Runner.ReadMainThread]): every runner, each read settling
+// what its [threadHarness] says. Claude Code, Codex, Gemini CLI, Grok Build,
+// Muse Code, OpenCode and Qwen Code count it or read its receipts and its
+// newest summary in one walk; Copilot, Hermes Agent, Kimi Code and Pi read its
+// newest summary alone, their receipts their record's ([recordConfirmer]).
 type mainThreadHarness interface {
 	readMainThread(ctx context.Context, box sandbox.Sandbox, paths Paths,
 		ask sandbox.MainThreadAsk) sandbox.MainThreadReading
@@ -352,7 +350,9 @@ func (r *Runner) ReadMainThread(ctx context.Context, box sandbox.Sandbox,
 		reading = reads.readMainThread(ctx, box, PathsFor(box), thread)
 	}
 	if confirms {
-		reading.Receipts = recordReceipts(ctx, records, box, ask, summary)
+		var withheld []sandbox.Withholding
+		reading.Receipts, withheld = recordReceipts(ctx, records, box, ask, summary)
+		reading.Withheld = append(reading.Withheld, withheld...)
 	}
 	if summary != nil {
 		reading.Summary = summary.reading()

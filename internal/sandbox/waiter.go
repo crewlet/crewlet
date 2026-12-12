@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -144,6 +145,11 @@ type WaiterOptions struct {
 	// waiting half an hour.
 	Now func() time.Time
 
+	// Fleet is the fleet's time a run's turn cap is judged on
+	// ([PendingRun.Deadline]), read at each judgement: the engine's
+	// FleetTime. Required.
+	Fleet func() fleettime.Clock
+
 	// Refresh is handed every running box this poll reaches, after its
 	// keepalive, to bring up to date what the box holds that expires while
 	// the job runs ([RefreshFunc]). Nil refreshes nothing.
@@ -162,6 +168,47 @@ type WaiterOptions struct {
 	// ([SaveFunc]): the coordinator's [Coordinator.SaveRunning] in the
 	// engine. Nil offers nothing.
 	Save SaveFunc
+
+	// Boxes is the node's box budget's part of each pass ([BoxPasser]): the
+	// coordinator in the engine. Nil keeps no budget.
+	Boxes BoxPasser
+
+	// Readings is this node's readings of its runs ([LiveFeeds]): each run a
+	// poll finds working or done has its reading advanced, so its collection
+	// goes on from where the reading stands; one a poll finds lost, gone or
+	// read back already has it forgotten; and a capped run's count is read
+	// off its reading ([Waiter.Watch]). Required: a waiter without them would
+	// count no capped run's stream.
+	Readings RunReadings
+	// Kept is the node's kept boxes, which no sweep reclaims (keptbox.go): the
+	// coordinator in the engine. Nil keeps none.
+	Kept KeptHost
+}
+
+// RunReadings is a node's readings of its runs as its waiter keeps them
+// ([WaiterOptions.Readings]).
+type RunReadings interface {
+	Advance(run PendingRun)
+	Forget(turnID, launchID string)
+	// Count is what run's reading counted of its event stream, read on for
+	// the count until ctx ends ([LiveFeeds.Count]); Uncount says the watch
+	// no longer counts the launch.
+	Count(ctx context.Context, run PendingRun) (RequestCount, error)
+	Uncount(turnID, launchID string)
+}
+
+// KeptHost answers whether a box on this host is kept after its turn for its
+// conversation's next turn, or being kept now ([Coordinator.KeepsBox]).
+type KeptHost interface {
+	KeepsBox(ctx context.Context, box HostBox) (bool, error)
+}
+
+// BoxPasser is the node's box budget as each pass of the waiter keeps it: the
+// budget, and the recount and reclaim made from the pass's listing
+// ([Coordinator.BoxPass]).
+type BoxPasser interface {
+	BoxBudget() *BoxBudget
+	BoxPass(ctx context.Context, mark uint64, runs []PendingRun)
 }
 
 // SaveFunc is offered a running box for a save of its job's session as it
@@ -215,9 +262,14 @@ type Waiter struct {
 	claimDuty DutyFunc
 	dutyTTL   time.Duration
 	now       func() time.Time
+	fleet     func() fleettime.Clock
 	refresh   RefreshFunc
-	record    func(ctx context.Context, run PendingRun, value string, expires time.Time) error
-	save      SaveFunc
+
+	record   func(ctx context.Context, run PendingRun, value string, expires time.Time) error
+	save     SaveFunc
+	boxes    BoxPasser
+	readings RunReadings
+	kept     KeptHost
 
 	// pollBound is [pollBound], held on the value so a test can watch a box
 	// at its bound without waiting a minute for it.
@@ -232,6 +284,10 @@ type Waiter struct {
 	tasks sync.WaitGroup
 
 	mu sync.Mutex
+	// listed is the newest pass's listing of the fleet's runs and when the
+	// store was asked for it, which [Waiter.Listed] answers.
+	listed    []PendingRun
+	listingAt time.Time
 	// failures tracks the CONSECUTIVE reconnect failures per turn, cleared
 	// on any success. Per-turn rather than per-box because a box id can be
 	// cleared and re-minted on a reseed while the run continues.
@@ -288,8 +344,13 @@ type Waiter struct {
 
 // NewWaiter validates the options and returns the waiter.
 func NewWaiter(opts WaiterOptions) (*Waiter, error) {
-	if opts.Queue == nil || opts.Pending == nil || opts.Manager == nil {
-		return nil, errors.New("sandbox: a waiter needs a queue, a pending store and a manager")
+	if opts.Queue == nil || opts.Pending == nil || opts.Manager == nil || opts.Readings == nil {
+		return nil, errors.New("sandbox: a waiter needs a queue, a pending store, a manager and the node's " +
+			"readings of its runs (WaiterOptions.Readings), which its turn caps are counted off")
+	}
+	if opts.Fleet == nil {
+		return nil, errors.New("sandbox: a waiter needs the fleet's time (WaiterOptions.Fleet, the " +
+			"engine's FleetTime): a run's wall-clock cap is judged on it")
 	}
 	switch {
 	case (opts.Roster == nil) != (opts.ClaimDuty == nil):
@@ -310,9 +371,13 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		claimDuty: opts.ClaimDuty,
 		dutyTTL:   opts.DutyTTL,
 		now:       opts.Now,
+		fleet:     opts.Fleet,
 		refresh:   opts.Refresh,
 		record:    opts.Record,
 		save:      opts.Save,
+		readings:  opts.Readings,
+		boxes:     opts.Boxes,
+		kept:      opts.Kept,
 		pollBound: pollBound,
 		slots:     make(chan struct{}, MaxConcurrentPolls),
 		failures:  map[string]connectStreak{},
@@ -473,12 +538,18 @@ func (w *Waiter) pass(ctx context.Context) (*round, error) {
 	// it, whatever a box's poll took before the announcement is made.
 	listed := w.now()
 	gen := w.listing()
+	// THE BOX BUDGET'S PLACE, taken before the listing, so its recount leaves
+	// alone a box bound or released after the store answered (boxbudget.go).
+	mark := w.budget().Mark()
 	runs, err := w.pending.ListActive(ctx)
 	if err != nil {
 		return nil, err
 	}
 	w.forget(runs)
 	w.track(runs, listed, gen)
+	w.mu.Lock()
+	w.listed, w.listingAt = runs, listed
+	w.mu.Unlock()
 	work := w.order(runs, listed)
 
 	// ONE CHILD OF ctx PER WALK, made once: ctx is the loop's, which lives
@@ -493,6 +564,9 @@ func (w *Waiter) pass(ctx context.Context) (*round, error) {
 	// more, and, while this node holds the watch, the launch nodes gone for
 	// good — that one BOUNDED BY THE CLAIM, past which a peer may judge.
 	w.spawn(r, func() { w.sweep(ctx, manager, runs, "") })
+	if w.boxes != nil {
+		w.spawn(r, func() { w.boxes.BoxPass(ctx, mark, runs) })
+	}
 	if watching {
 		w.spawn(r, func() {
 			goneCtx, stop := context.WithDeadline(ctx, w.deadline(asked))
@@ -521,6 +595,14 @@ func (w *Waiter) spawn(r *round, f func()) {
 		defer r.tasks.Done()
 		f()
 	}()
+}
+
+// budget is the node's box budget, nil where the waiter keeps none.
+func (w *Waiter) budget() *BoxBudget {
+	if w.boxes == nil {
+		return nil
+	}
+	return w.boxes.BoxBudget()
 }
 
 // drivesRun reports whether run's box is one this waiter drives: one its node
@@ -685,6 +767,7 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 	if cause := lossOf(state); cause != "" && !w.lose(ctx, run, cause) {
 		return false
 	}
+	w.keepReading(run, state)
 	switch state {
 	case pollDone, pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
 		// UNREACHED FOR THE GIVE-UP WINDOW, the completion goes out anyway,
@@ -693,6 +776,18 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 		return w.announce(ctx, run, read)
 	}
 	return false
+}
+
+// keepReading has the node's reading of run advanced where its collection
+// is still to come, so it goes on from there, and forgotten where none here
+// will take it: its box is out of reach or gone, or its job was read back.
+func (w *Waiter) keepReading(run PendingRun, state pollState) {
+	switch state {
+	case pollRunning, pollDone:
+		w.readings.Advance(run)
+	case pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
+		w.readings.Forget(run.TurnID, run.LaunchID)
+	}
 }
 
 // announce announces run's job's completion where its schedule makes one due
@@ -959,7 +1054,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_poll_failed",
 			"turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error", err.Error())
-		if run.PastDeadline(w.now()) {
+		if run.PastDeadline(w.fleet()) {
 			// PAST THE TURN'S CAP A POLL THAT CANNOT SAY IS NOT A
 			// REASON TO KEEP THE JOB OUT: the box answered, so its
 			// collection can read it, and that ends the job as the
@@ -967,7 +1062,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 			// poll kept failing was kept alive with no bound at all.
 			log.InfoContext(ctx, "sandbox_run_past_deadline",
 				"turn_id", run.TurnID, "agent", run.AgentHandle, "sandbox_id", run.SandboxID,
-				"deadline", run.Deadline.Format(time.RFC3339),
+				"deadline", run.Deadline.Shown().Format(time.RFC3339),
 				"detail", "the turn's wall-clock cap has passed and its job could not be "+
 					"polled; the run is ended and its turn resumed with what it did")
 			return pollDone
@@ -991,7 +1086,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		// collection claims it, which ends the job.
 		return pollDone
 	}
-	if run.PastDeadline(w.now()) {
+	if run.PastDeadline(w.fleet()) {
 		// THE TURN'S CAP HAS PASSED, and the run is ended as if it had
 		// finished: its completion goes out, and the collection ENDS ITS JOB
 		// as a stop's read does, reads what it did up to then and says why —
@@ -999,7 +1094,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		// all the same, so the collection finds a box to read.
 		log.InfoContext(ctx, "sandbox_run_past_deadline",
 			"turn_id", run.TurnID, "agent", run.AgentHandle, "sandbox_id", run.SandboxID,
-			"deadline", run.Deadline.Format(time.RFC3339),
+			"deadline", run.Deadline.Shown().Format(time.RFC3339),
 			"detail", "the turn's wall-clock cap has passed with its run still working; "+
 				"the run is ended and its turn resumed with what it did")
 		return pollDone
@@ -1130,37 +1225,22 @@ func (w *Waiter) reapOne(ctx context.Context, manager *Manager, run PendingRun) 
 	//
 	// THE FLIP WRITES THE ROW WHOLE, a parked turn's state and all, so it is
 	// given the row's crossing beyond the task's bound ([Waiter.rowContext]).
-	flip, flipped := w.rowContext(ctx)
-	won, err := w.pending.ExpirePause(flip, run.TurnID)
-	flipped()
-	if err != nil || !won {
+	won, killed := reapPause(ctx, manager, run, func() (bool, error) {
+		flip, flipped := w.rowContext(ctx)
+		defer flipped()
+		return w.pending.ExpirePause(flip, run.TurnID)
+	})
+	if !won {
 		return false
+	}
+	if killed {
+		w.budget().Release(run.SandboxID)
 	}
 	// The box record was cleared by the flip itself, so an answer claiming
 	// this run can no longer be told to continue in a checkout that is about
 	// to be destroyed. The id survives only here, in the snapshot the reaper
 	// is acting on.
 	sandboxID := run.SandboxID
-	// THE KILL OUTLIVES THE TASK'S BOUND, a teardown's context of its own: the
-	// flip has released the row, so a kill the task's deadline or a stop cut
-	// short would hold the paused box until its host's sweep came round.
-	killCtx, cancel := detached(ctx)
-	defer cancel()
-	// Kill by id: Connect would auto-resume the box, letting its frozen
-	// processes run again purely to shut them down.
-	killed := false
-	provider, err := manager.Provider(Placement(run.Placement))
-	if err != nil {
-		log.WarnContext(ctx, "sandbox_pause_reap_no_backend",
-			"turn_id", run.TurnID, "placement", run.Placement, "error", err.Error())
-	} else if err := provider.Kill(killCtx, sandboxID); err != nil {
-		// THE ROW IS RELEASED EITHER WAY: the box keeps the record of its run,
-		// which no row names now, so its host's sweep tries again.
-		log.WarnContext(ctx, "sandbox_pause_reap_kill_failed",
-			"turn_id", run.TurnID, "sandbox_id", sandboxID, "error", err.Error())
-	} else {
-		killed = true
-	}
 	heldSince, _ := run.HeldSince()
 	// Said out loud: a reaped pause's box is a checkout an operator will find
 	// gone, now or once its host's sweep kills it, and the pause TTL is the
@@ -1226,4 +1306,14 @@ func (w *Waiter) publishCompletion(ctx context.Context, run PendingRun, public b
 		return nil
 	}
 	return w.queue.Publish(ctx, control, announcement)
+}
+
+// Listed is the newest pass's listing of the fleet's runs and when the store
+// was asked for it, zero before the first: what this node counts its parked
+// turns' busy time from (ADR-0207), never past that instant, so a run that
+// moved on since is never counted past what the listing saw.
+func (w *Waiter) Listed() ([]PendingRun, time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.listed, w.listingAt
 }

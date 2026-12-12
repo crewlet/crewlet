@@ -10,6 +10,7 @@ import { DATA_COLOR_OTHER, DATA_COLORS } from "@crewlethq/ui";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import type { QueryResult } from "~/lib/useQuery.ts";
 import { LiveSocket, Store, type SeriesBand, type TokenSeries } from "~/protocol/index.ts";
+import { asWritten } from "~/test/cssom.ts";
 import { CHART_ORG } from "~/test/orgchart.ts";
 import { HOME_RANGES } from "./model.ts";
 import { seatParts, TokensByTeam } from "./TokensByTeam.tsx";
@@ -75,7 +76,9 @@ test("each team's bar is split by its seats and keyed by their names", () => {
     band("Management", 300, { seats: 1, parts: [part("pm", 300)] }),
   ]);
   const bars = [...container.querySelectorAll<HTMLElement>(".crewlet-bar-list__bar")];
-  expect(bars.map((bar) => bar.style.width)).toEqual(["100%", `${(300 / 900) * 100}%`]);
+  expect(bars.map((bar) => bar.style.width)).toEqual(
+    ["100%", `${(300 / 900) * 100}%`].map((width) => asWritten("width", width)),
+  );
   const core = [...bars[0]!.querySelectorAll<HTMLElement>(".crewlet-bar-list__part")];
   expect(core.map((p) => p.style.flexGrow)).toEqual(["600", "300"]);
   const keys = [...container.querySelectorAll(".crewlet-bar-list__key")].map((key) =>

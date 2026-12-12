@@ -126,9 +126,9 @@ type LongLine struct {
 // decoder, which reads its request marker in one or the other. SIZED FROM
 // MEASUREMENT against each runner's pinned release: a marker-first runner's
 // lies within 196 bytes of the start (OpenCode's messageID; Claude Code's id
-// at 31), and a marker-last runner's within 136 bytes of the end, whatever the
+// at 31), and a marker-last runner's within 135 bytes of the end, whatever the
 // payload before it (Pi's stopReason 135 on a 300 KB line, Qwen Code's usage
-// 123, Cursor's model_call_id 136 on a 900 KB one). Each window holds many
+// 123). Each window holds many
 // times that, so a field a later release adds beside the marker still fits.
 const (
 	skipHeadBytes = 4 << 10
@@ -269,53 +269,55 @@ func decodeAll(dec Decoder, text []byte) sandbox.Result {
 	return dec.Result()
 }
 
-// transcriptHoldBytes is how much of a run's transcript a whole reading holds
-// raw: what the run's record keeps of one ([sandbox.MaxRunTextBytes]). Past it
-// the transcript is redacted as it arrives and only what the record keeps is
-// held ([sandbox.TranscriptHalves]), the same text and counts as its whole
-// redaction cut where the box is read, or a note withholding one the stream
-// cannot redact in one pass ([transcriptLines.result]): held raw any further,
-// it is held only to be redacted whole, another copy, and cut
-// ([sandbox.BoxReadHeldBytes]).
+// transcriptHoldBytes is how much of a run's transcript an unwatched whole
+// reading holds raw: what the run's record keeps of one
+// ([sandbox.MaxRunTextBytes]), redacted with the rest of the result. Past it,
+// held raw any further, it would be held only to be redacted whole, another
+// copy, and cut ([sandbox.BoxReadHeldBytes]).
 const transcriptHoldBytes = sandbox.MaxRunTextBytes
 
 // transcriptLines builds a run's activity transcript one entry at a time, and
 // is where a skipped line becomes a note. Each entry is trimmed and a blank one
 // dropped, so the transcript is its entries joined by line breaks.
 //
-// A WHOLE READING PAST THE HOLD STREAMS: its entries so far, then each one
-// after, are written to a redacting stream into the halves the record keeps,
-// a piece at a time. A live reading takes its entries before its first line
-// and after every read ([Decoder.Entries]), so it never streams.
+// PAST ITS HOLD, OR WATCHED FROM ITS FIRST ENTRY, A WHOLE READING REDACTS AS
+// IT GOES: each entry, ended by its line break, is written to ONE live
+// redaction stream ([redact.NewLiveStream]) whose output is what the record
+// keeps ([sandbox.TranscriptHalves]), the last break held back, and, for a
+// reading somebody may watch, what the redaction made final, shown as it is
+// made ([transcriptLines.watch]): so the live view is the record and one
+// break, from one decoder. A live reading through [Decoder.Entries] (the turn
+// cap's count) takes its entries raw after every read, so it never streams.
 type transcriptLines struct {
-	lines []string
-	// held is the bytes of lines and the breaks joining them.
-	held int
-	// live is set once a live reading took entries: held raw always.
-	live bool
-	// hold is [transcriptHoldBytes] where zero; a suite lowers it.
-	hold int
-	// newStream is [redact.NewStream] where nil; a suite injects a refusal.
-	newStream func(io.Writer) transcriptStream
-	// stream is set once a whole reading passed the hold; halves is what it
-	// writes, and fedBytes and fedBreaks are what it was fed.
-	stream              transcriptStream
-	halves              sandbox.TranscriptHalves
+	// lines is the entries held raw: a live reading's not yet taken, or an
+	// unwatched whole reading's within its hold; held is their bytes and the
+	// breaks joining them, hold [transcriptHoldBytes] where zero (a suite
+	// lowers it), and live is set once a live reading took entries.
+	lines      []string
+	held, hold int
+	live       bool
+	// unended says the stream was still being written when its reading
+	// ended: the transcript keeps only what its redaction made final
+	// ([transcriptLines.settled]).
+	unended bool
+	// newStream is [redact.NewLiveStream] where nil; a suite injects a refusal.
+	newStream func(io.Writer) liveRedaction
+	// stream is made at the first entry past the hold, or the first of a
+	// watched transcript; out is what it writes to, and
+	// fedBytes and fedBreaks are the transcript's bytes and the breaks
+	// joining its entries, the last entry's own break not counted.
+	stream              liveRedaction
+	out                 transcriptOut
 	fedBytes, fedBreaks int
-	// chunk is the buffer each piece is written to the stream through ([transcriptLines.write]).
-	chunk []byte
+	// pending is entries not written yet, written a chunk at a time
+	// ([transcriptLines.write]); chunk is the buffer a long entry goes through.
+	pending, chunk []byte
 
 	// skipped, skippedBytes and skippedBound are a run of consecutive lines
 	// past the bound, said in ONE note where they were, not one per line.
 	skipped      int
 	skippedBytes int64
 	skippedBound int
-}
-
-// transcriptStream is a [redact.Stream].
-type transcriptStream interface {
-	io.Writer
-	Close() error
 }
 
 // add adds entry in its own words, trimmed. One with NO WORDS IS NONE: it
@@ -332,50 +334,72 @@ func (t *transcriptLines) add(entry string) {
 func (t *transcriptLines) push(entry string) {
 	switch {
 	case t.stream != nil:
-		t.feed(entry)
-		return
-	case t.live || t.held+len(entry)+1 <= cmp.Or(t.hold, transcriptHoldBytes):
+	case t.live || t.out.view == nil && t.held+len(entry)+1 <= cmp.Or(t.hold, transcriptHoldBytes):
 		if len(t.lines) > 0 {
 			t.held++
 		}
 		t.held += len(entry)
 		t.lines = append(t.lines, entry)
 		return
+	default:
+		t.startStream()
 	}
+	t.feed(entry)
+}
+
+// startStream begins the transcript's redaction stream, fed the entries held
+// raw so far, entry by entry, never their whole join at once.
+func (t *transcriptLines) startStream() {
 	newStream := t.newStream
 	if newStream == nil {
-		newStream = func(w io.Writer) transcriptStream { return redact.NewStream(w) }
+		newStream = func(w io.Writer) liveRedaction { return redact.NewLiveStream(w) }
 	}
-	t.stream = newStream(&t.halves)
-	// Entry by entry, never the whole join at once.
+	t.stream = newStream(&t.out)
 	for _, line := range t.lines {
 		t.feed(line)
 	}
 	t.lines, t.held = nil, 0
-	t.feed(entry)
 }
 
-// feed writes entry to the stream, after the line break joining it to the
-// entry before.
+// feed counts entry among what the stream was fed and writes it.
 func (t *transcriptLines) feed(entry string) {
 	if t.fedBytes > 0 {
-		t.write("\n")
+		t.fedBytes++
+		t.fedBreaks++
 	}
+	t.fedBytes += len(entry)
 	t.write(entry)
 }
 
-// write writes s to the stream through one buffer of [lineChunkBytes] it
-// reuses: the stream writes what Secrets does however its text is cut, and a
-// copy of a long entry whole would hold the entry twice.
-func (t *transcriptLines) write(s string) {
-	t.fedBytes += len(s)
-	t.fedBreaks += strings.Count(s, "\n")
-	for len(s) > 0 {
+// write hands the stream entry and its line break: gathered with the entries
+// before it up to [lineChunkBytes], since each write of a live stream asks
+// what is settled, and a longer one through one buffer it reuses, since a
+// copy of a long entry whole would hold it twice. What the stream writes is
+// [redact.Secrets] however its writes are cut.
+func (t *transcriptLines) write(entry string) {
+	if len(entry) < lineChunkBytes {
+		if len(t.pending)+len(entry) >= lineChunkBytes {
+			t.writePending()
+		}
+		t.pending = append(append(t.pending, entry...), '\n')
+		return
+	}
+	t.writePending()
+	for s := entry; len(s) > 0; {
 		n := min(len(s), lineChunkBytes)
 		t.chunk = append(t.chunk[:0], s[:n]...)
-		// A refusal is answered again by Close, which result reads.
+		// A refusal is answered again by Flush and Close, which read it.
 		_, _ = t.stream.Write(t.chunk)
 		s = s[n:]
+	}
+	t.pending = append(t.pending, '\n')
+}
+
+// writePending writes the entries gathered.
+func (t *transcriptLines) writePending() {
+	if len(t.pending) > 0 {
+		_, _ = t.stream.Write(t.pending)
+		t.pending = t.pending[:0]
 	}
 }
 
@@ -395,24 +419,119 @@ func (t *transcriptLines) flushSkipped() {
 	t.skipped, t.skippedBytes = 0, 0
 }
 
-// result is the transcript and how much of its middle was left out: its
-// entries joined, or, once it streamed, what the record keeps of its
-// redaction ([sandbox.TranscriptHalves]). A transcript the stream refused is
-// WITHHELD: a note saying so stands for it, counted whole, and nothing the
-// stream wrote is kept.
+// result is what the record keeps of the transcript's redaction and how much
+// of its middle was left out ([sandbox.TranscriptHalves]). A transcript the
+// stream refused is WITHHELD: a note saying so stands for it, counted whole,
+// and nothing the stream wrote is kept. A watched transcript shows its rest.
 func (t *transcriptLines) result() (text string, elidedLines, elidedBytes int) {
 	t.flushSkipped()
+	if t.unended {
+		return t.settled()
+	}
 	if t.stream == nil {
 		return strings.Join(t.lines, "\n"), 0, 0
 	}
-	if t.stream.Close() == nil {
-		return t.halves.Bounded()
+	t.writePending()
+	t.out.closed = true
+	if err := t.stream.Close(); err != nil {
+		t.out.view.decline()
+		return t.withheld("its text could not be redacted in one pass")
 	}
+	t.out.view.end(t.out.written)
+	return t.out.halves.Bounded()
+}
+
+// withheld is the note standing for a transcript not kept, and its counts.
+func (t *transcriptLines) withheld(why string) (string, int, int) {
 	lines := t.fedBreaks + 1
 	note := activityline.Words(activityline.TagNote, fmt.Sprintf("the run's transcript, %d line(s), %s, is "+
-		"not kept: its text could not be redacted in one pass", lines, humanSize(int64(t.fedBytes))))
+		"not kept: %s", lines, humanSize(int64(t.fedBytes)), why))
 	return note, lines, t.fedBytes
 }
+
+// settled is the transcript of a stream still being written
+// ([transcriptLines.unended]): only what its redaction made final, which
+// nothing written after can change ([redact.Stream.Flush]), to its last whole
+// entry; a note in its place where that cannot be kept.
+func (t *transcriptLines) settled() (text string, elidedLines, elidedBytes int) {
+	if t.stream == nil {
+		// HELD WHOLE, raw, to be redacted with the rest of the result: cut at
+		// what [redact.Settled] settles, whose redaction nothing after it can
+		// change.
+		text := strings.Join(t.lines, "\n") + "\n"
+		return strings.TrimSuffix(text[:redact.Settled(text)], "\n"), 0, 0
+	}
+	t.writePending()
+	final, _, err := t.stream.Flush()
+	why := "its event stream was still being written, and its redaction had not settled"
+	switch {
+	case err != nil:
+		return t.withheld(why)
+	case final < t.out.written && !t.out.halves.Cut(int(final)):
+		return t.withheld(why)
+	}
+	return t.out.halves.Bounded()
+}
+
+// watch has what the redaction makes final kept to be shown, the last keep
+// bytes of it between takes ([transcriptLines.shown]), from the first entry
+// on: a whole reading's, before its first line.
+func (t *transcriptLines) watch(keep int) {
+	t.out.view = &transcriptView{written: writtenText{keep: keep}, shown: endRing{keep: keep}}
+	if len(t.lines) > 0 && !t.live {
+		t.startStream()
+	}
+}
+
+// shown is what the redaction made final since it was last taken, how much of
+// that is past what is kept, and how many bytes of the transcript are not
+// final yet; once [transcriptLines.result] closed the redaction, the rest.
+func (t *transcriptLines) shown() (text string, skipped int64, held int) {
+	v := t.out.view
+	if v == nil {
+		return "", 0, 0
+	}
+	t.settle()
+	text, skipped = v.shown.String(), v.shown.dropped()
+	v.shown = endRing{keep: v.shown.keep}
+	return text, skipped, v.held
+}
+
+// settle moves what the redaction made final into what is shown, its last
+// [sandbox.LiveHoldBytes] alone: after every read of a watched transcript,
+// viewed or not, so it holds no more of the stream's text between reads than
+// the redaction has not made final, and of that its last bytes ([writtenText]).
+func (t *transcriptLines) settle() {
+	v := t.out.view
+	if v == nil || t.stream == nil || v.declined || t.out.closed {
+		return
+	}
+	t.writePending()
+	final, held, err := t.stream.Flush()
+	if err != nil {
+		v.decline()
+		return
+	}
+	v.show(final)
+	v.held = held
+}
+
+// lent is the redaction a live reading's read lends a set of stage buffers
+// to ([liveStream.redacting]): the watched transcript's stream, begun here
+// where it has none yet, so its first entry is redacted through the set too;
+// nil where nothing is watched or the stream is closed.
+func (t *transcriptLines) lent() liveRedaction {
+	if t.out.view == nil || t.out.closed {
+		return nil
+	}
+	if t.stream == nil {
+		t.startStream()
+	}
+	return t.stream
+}
+
+// unwatch has nothing more kept to be shown: a reading its collection took.
+func (t *transcriptLines) unwatch() { t.out.view = nil }
 
 // take hands over the entries added since the last take and forgets them,
 // and marks the reading live.
@@ -430,36 +549,79 @@ func (t *transcriptLines) take(end bool) []string {
 	return lines
 }
 
-// streamEnd is the end of a stream a person or model can be shown: at most
-// keep bytes of WHOLE lines ([sandbox.KeepEnd]) from tail's end, redacted
-// first, and how many stream bytes came before it. tail is the stream's end
-// read [redact.LookBack] past keep, or the whole stream.
-//
-// SHOWN ONLY WHERE THE CONTEXT SETTLES IT ([settledEnd]): bounded by redacted
-// bytes alone, the end could reach back into the context when redaction shrank
-// what followed, and be redacted without what decides it. A read opened inside
-// a line running to the end has no line it opens to show, so it shows nothing,
-// and every byte is counted.
-func streamEnd(tail sandbox.FileTail, keep int) (string, int64) {
-	ctx := 0
-	if tail.Before() > 0 {
-		ctx = redact.LookBack
-	}
-	kept, at := settledEnd(string(tail.Data), ctx, keep)
-	return kept, tail.Before() + int64(at)
+// transcriptOut is what a transcript's redaction stream writes to: the halves
+// the record keeps, its last line break held back (the record's last entry
+// ends on its words), and a watched transcript's view.
+type transcriptOut struct {
+	halves sandbox.TranscriptHalves
+	// written is every byte the stream wrote; brk whether the last was a line
+	// break the halves were not given yet; closed whether the stream was.
+	written int64
+	brk     bool
+	view    *transcriptView
+	closed  bool
 }
 
-// settledEnd is the redacted end of text that its first ctx bytes settle
-// ([redact.SettledEnd]), at most keep bytes of it as [sandbox.KeepEnd] keeps
-// them, and how much came before it: in text's bytes up to the settled start,
-// in redacted bytes past it, as [failureDetail] counts what it cuts.
-func settledEnd(text string, ctx, keep int) (string, int) {
-	end, at := redact.SettledEnd(text, ctx)
-	if end == "" {
-		return "", at
+func (o *transcriptOut) Write(p []byte) (int, error) {
+	n := len(p)
+	if n == 0 {
+		return 0, nil
 	}
-	kept, k := sandbox.KeepEnd(end, keep)
-	return kept, at + k
+	o.written += int64(n)
+	if o.view != nil {
+		_, _ = o.view.written.Write(p)
+	}
+	if o.brk {
+		_, _ = o.halves.WriteString("\n")
+	}
+	o.brk = p[n-1] == '\n'
+	if o.brk {
+		p = p[:n-1]
+	}
+	_, _ = o.halves.Write(p)
+	return n, nil
+}
+
+// transcriptView is what of a watched transcript's redaction is shown: what
+// the stream wrote and has not made final yet ([writtenText]), and what it
+// made final since the last take, its last [sandbox.LiveHoldBytes] alone.
+type transcriptView struct {
+	written writtenText
+	shown   endRing
+	// held is how many bytes of the transcript the redaction has not written
+	// as final ([redact.Stream.Flush]).
+	held int
+	// declined is whether the redaction refused the text: nothing more is
+	// shown, and a note says why.
+	declined bool
+}
+
+// show moves what the stream wrote up to final into what is shown. Safe on nil.
+func (v *transcriptView) show(final int64) {
+	if v == nil || v.declined {
+		return
+	}
+	v.written.show(final, &v.shown)
+}
+
+// end shows all the stream wrote, its redaction closed. Safe on nil.
+func (v *transcriptView) end(written int64) {
+	if v != nil {
+		v.show(written)
+		v.held = 0
+	}
+}
+
+// decline stops the view where its redaction refused the text
+// ([redact.ErrDecidedEarly]): what it wrote past what it made final is
+// dropped, and a note stands for the rest. Safe on nil.
+func (v *transcriptView) decline() {
+	if v == nil || v.declined {
+		return
+	}
+	v.declined, v.held, v.written.b = true, 0, nil
+	note := activityline.Words(activityline.TagNote, "the rest of this stream is not shown: "+redactionRefused)
+	_, _ = v.shown.Write([]byte(note + "\n"))
 }
 
 // humanSize renders a byte count as a reader would say it.

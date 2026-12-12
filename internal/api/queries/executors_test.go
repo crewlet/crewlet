@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -50,7 +51,7 @@ func seedRuns(t *testing.T, runs ...sandbox.PendingRun) *sandbox.CoordStore {
 func askRuns(t *testing.T, store queries.PendingRuns) []map[string]any {
 	t.Helper()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Sandbox: store})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: store})
 	got, err := r.Answer(everyGrant(t), "executors", nil)
 	if err != nil {
 		t.Fatalf("executors: %v", err)
@@ -281,7 +282,7 @@ func TestAParkedRunWhoseEndingIsDecidedIsPutToNobody(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Sandbox: store, Company: companySource(t, cfg),
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: store, Company: companySource(t, cfg),
 		Holders: loginDirectory{}, Chart: flatChart{}})
 	ask := func(params map[string]any) []any {
 		t.Helper()
@@ -370,7 +371,7 @@ func TestARunNoChatCanAnswerSaysSo(t *testing.T) {
 // so it is unregistered: unknown is the honest answer, not an empty board.
 func TestARegistryWithNoRunRecordDoesNotAnswerTheQuestion(t *testing.T) {
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil)})
 	if _, err := r.Answer(everyGrant(t), "executors", nil); err == nil {
 		t.Fatal("a registry with no run record answered the question")
 	}
@@ -397,7 +398,7 @@ func (unreachableRuns) Get(context.Context, string) (sandbox.PendingRun, bool, e
 func TestAnUnreachableRunRecordIsUnavailableRatherThanFailed(t *testing.T) {
 	t.Parallel()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Sandbox: unreachableRuns{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: unreachableRuns{}})
 	if _, err := r.Answer(everyGrant(t), "executors", nil); !errors.Is(err, queries.ErrUnavailable) {
 		t.Fatalf("an unreachable run record answered %v, want ErrUnavailable", err)
 	}
@@ -575,7 +576,7 @@ func TestExecutorsNarrowsToOnePersonsAudience(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Sandbox: store, Company: companySource(t, cfg),
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: store, Company: companySource(t, cfg),
 		Holders: loginDirectory{}, Chart: flatChart{}})
 	ask := func(params map[string]any) map[string]map[string]any {
 		t.Helper()
@@ -694,7 +695,7 @@ func parkedRun() sandbox.PendingRun {
 func boardAs(ctx context.Context, t *testing.T, chart authz.Chart) map[string]any {
 	t.Helper()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Sandbox: fixedRuns{parkedRun()}, Chart: chart})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: fixedRuns{parkedRun()}, Chart: chart})
 	got, err := r.Answer(ctx, "executors", nil)
 	if err != nil {
 		t.Fatalf("executors: %v", err)
@@ -726,7 +727,7 @@ func (unreadableLog) BridgeLog(context.Context, sandbox.PendingRun) (sandbox.Bri
 func TestARunsLogIsReadOnlyForAReaderShownItsCalls(t *testing.T) {
 	t.Parallel()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Sandbox: unreadableLog{fixedRuns{parkedRun()}}, Chart: flatChart{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: unreadableLog{fixedRuns{parkedRun()}}, Chart: flatChart{}})
 	got, err := r.Answer(asSeat(t, "pat"), "executors", nil)
 	if err != nil {
 		t.Fatalf("a reader shown no calls was failed on the log it is never shown: %v", err)
@@ -842,7 +843,7 @@ func TestARunsAskHasOneShapeOnTheBoard(t *testing.T) {
 	open := parkedRun()
 	open.QuestionContext, open.Decision = "", nil
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Sandbox: fixedRuns{open}, Chart: flatChart{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: fixedRuns{open}, Chart: flatChart{}})
 	got, err := r.Answer(asGrants(t, "", iam.GrantAdmin), "executors", nil)
 	if err != nil {
 		t.Fatalf("executors: %v", err)

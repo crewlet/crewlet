@@ -26,6 +26,24 @@ func (f *Fleet) SeatAccessRecords(_ context.Context, kind string) (map[string][]
 	return out, nil
 }
 
+// AllSeatAccessRecords returns every record of every integration, by
+// integration then handle.
+func (f *Fleet) AllSeatAccessRecords(_ context.Context) (map[string]map[string][]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]map[string][]byte{}
+	for kind, records := range f.seatAccess {
+		if len(records) == 0 {
+			continue
+		}
+		out[kind] = map[string][]byte{}
+		for handle, value := range records {
+			out[kind][handle] = bytes.Clone(value)
+		}
+	}
+	return out, nil
+}
+
 // SeatAccessRecord is one seat's record at one integration, false where none.
 func (f *Fleet) SeatAccessRecord(_ context.Context, kind, handle string) ([]byte, bool, error) {
 	if kind == "" || handle == "" {

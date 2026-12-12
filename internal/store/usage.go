@@ -50,7 +50,7 @@ import (
 // transaction ([DB.UsageRederive]). A batch settled as NOT kept changes no
 // count of any day, at most a fire's label (below).
 
-// TWO EXCEPTIONS to that, each stated where it is read. A turn whose ending record
+// THREE EXCEPTIONS to that, each stated where it is read. A turn whose ending record
 // carries NO tally is read off its records by its id ([DB.usageLegacyTurns]),
 // and those reach back to wherever the turn STARTED, days earlier when a park
 // outlasts a person's answer, so a row changes the day the turn ended as well
@@ -61,6 +61,10 @@ import (
 // The event log's sweep can also remove the earliest of those records, so a
 // later derivation reads the turn shorter; the publisher's join with what the
 // fleet holds keeps what the earlier one counted (internal/usage).
+
+// A turn SEGMENT's busy time counts on every day its span falls on, so its
+// record changes the days before it as well: the day before is fingerprinted
+// with it and a kept settle marks the day it began ([DB.usageBusy]).
 
 // And a schedule fire's turn LABEL ([DB.usageSchedules]) is read off any row of
 // the fire's trace, kept or in flight, and is never counted, fingerprinted or
@@ -87,6 +91,21 @@ type UsageWindow struct {
 	// the one that loops it back with a correction. Read only for a turn
 	// whose ending record carries no [types.TurnTally].
 	Accepted, SentBack string
+
+	// Live is the turn segments this node runs as it reads the day, nil for
+	// none. A pointer, so a window stays comparable.
+	Live *UsageLive
+}
+
+// UsageLive is the turn segments this node runs now, each counted as busy from
+// its start to Now ([DB.usageBusy]).
+type UsageLive struct {
+	Now     time.Time
+	Running []RunningSegment
+
+	// Parked is the turns parked on runs whose seats this node holds, each
+	// counted as working to its listing's instant ([RunningPark]).
+	Parked []RunningPark
 }
 
 // UsageDay is everything a node's store says about one day.
@@ -109,6 +128,10 @@ type UsageDay struct {
 	// served in the window ([types.CodeFetched]) — one per (repository,
 	// principal kind, principal, via, seat), in that order.
 	RepoReads []UsageRepoRead
+
+	// Held is the live segments of the window ([UsageWindow.Live]) whose
+	// record this node's store holds, which count by it from now on.
+	Held []RunningSegment
 }
 
 // UsageRepoRead is one reader's reads of one `visibility: unit` repository by
@@ -227,6 +250,17 @@ type UsageTurns struct {
 
 	// LastEndedAt is the newest end in the window, zero when none ended.
 	LastEndedAt time.Time
+
+	// Busy is the seat's busy time in the window, whichever turns it was
+	// spent on: the part of each segment's span falling inside it, a running
+	// one's to [UsageLive.Now] ([DB.usageBusy]).
+	Busy time.Duration
+
+	// Working is the seat's working time in the window, which the totals'
+	// `busy_seconds` counts (ADR-0207): its turns' segments and the parks
+	// between them, executors' box runs included, less what their runs
+	// waited on a person ([DB.usageBusy]).
+	Working time.Duration
 
 	// Ledger is the seat's wakes in the window by what woke them, what became
 	// of them and, for the turns they started, what those did
@@ -404,6 +438,12 @@ func usageMarkSQL(w UsageWindow) (string, []any) {
 		   AND `+keptRowSQL)
 		args = append(args, r.kind, EncodeTime(w.Start), EncodeTime(w.End))
 	}
+	// A SEGMENT RECORDED AFTER THE DAY changes its busy and working time too
+	// ([DB.usageBusy]).
+	for _, b := range append(segmentBranches(w), workBranches(w)...) {
+		branches = append(branches, `SELECT e.event_time FROM crewlet_events AS e WHERE `+b.where)
+		args = append(args, b.args...)
+	}
 	return `SELECT COUNT(*), COALESCE(MAX(event_time), 0) FROM (
 		` + strings.Join(branches, "\n\t\t UNION ALL ") + `)`, args
 }
@@ -496,13 +536,17 @@ func (d *DB) ClearUsageRederive(ctx context.Context, seq int64) (bool, error) {
 // the log — driven from them by the CROSS JOIN, as [unsettledSQL] is, so a
 // settle never walks the log.
 //
+// AND THE OLDEST START OF A TURN SEGMENT'S WORKING STRETCH among them, whose
+// park and span count on the days before its row too ([DB.usageBusy]).
+//
 // OF A USAGE ROW ONLY: a batch of rows no day is derived from — a
 // notification's outcome, a chat message, a check's ending that names no seat —
 // changes no day ([usageRowsSQL]), and marking it would have the publisher
 // derive every day back to it for nothing.
 func markUsageRederiveSQL(batchID string) (string, []any) {
 	counted, args := usageRowsSQL()
-	return `SELECT MIN(e.event_time)
+	return `SELECT MIN(e.event_time),
+	       MIN(CASE WHEN e.work_ms > 0 THEN e.work_start WHEN e.segment_ms > 0 THEN e.segment_start END)
 	  FROM custody_unsettled_rows AS u CROSS JOIN crewlet_events AS e
 	 WHERE u.batch_id = ?
 	   AND e.event_time = u.row_time
@@ -525,12 +569,15 @@ const usageMarkDay = int64(24 * time.Hour / time.Microsecond)
 // to be cleared. A row a day bounds the table by the days the log holds.
 func markUsageRederive(ctx context.Context, tx *sql.Tx, batchID string) error {
 	query, args := markUsageRederiveSQL(batchID)
-	var since sql.NullInt64
-	if err := tx.QueryRowContext(ctx, query, args...).Scan(&since); err != nil {
+	var since, started sql.NullInt64
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&since, &started); err != nil {
 		return fmt.Errorf("read its oldest usage row: %w", err)
 	}
 	if !since.Valid {
 		return nil
+	}
+	if started.Valid {
+		since.Int64 = min(since.Int64, started.Int64)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO usage_rederive (day, since, seq)
@@ -736,6 +783,10 @@ func (d *DB) UsageForDay(ctx context.Context, w UsageWindow) (UsageDay, error) {
 			"turn whose ending record states no tally is counted from its reviews, " +
 			"and with none named every review reads as unaccepted")
 	}
+	if w.Live != nil && w.Live.Now.IsZero() {
+		return UsageDay{}, fmt.Errorf("store: a usage window counting running turn " +
+			"segments must say when it is read (Now), which they are counted up to")
+	}
 	seats := map[string]*UsageSeat{}
 	seat := func(id string) *UsageSeat {
 		s, ok := seats[id]
@@ -769,6 +820,10 @@ func (d *DB) UsageForDay(ctx context.Context, w UsageWindow) (UsageDay, error) {
 	if err := d.usageTools(ctx, w, seat, name); err != nil {
 		return UsageDay{}, err
 	}
+	held, err := d.usageBusy(ctx, w, seat, name)
+	if err != nil {
+		return UsageDay{}, err
+	}
 	schedules, err := d.usageSchedules(ctx, w)
 	if err != nil {
 		return UsageDay{}, err
@@ -782,7 +837,7 @@ func (d *DB) UsageForDay(ctx context.Context, w UsageWindow) (UsageDay, error) {
 		return UsageDay{}, err
 	}
 
-	out := UsageDay{Schedules: schedules, People: people, RepoReads: repoReads}
+	out := UsageDay{Schedules: schedules, People: people, RepoReads: repoReads, Held: held}
 	for _, id := range slices.Sorted(maps.Keys(seats)) {
 		out.Seats = append(out.Seats, *seats[id])
 	}

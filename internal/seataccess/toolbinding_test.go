@@ -72,7 +72,7 @@ func TestTheToolStateComesFromTheResolvedBinding(t *testing.T) {
 		{"a recognised server under another name", &config.Company{MCPServers: []config.MCPServer{
 			server("chat", "slack-mcp-server")}}, seataccess.LaneSlack, seataccess.ToolLive},
 		{"a server reading another integration", &config.Company{MCPServers: []config.MCPServer{
-			server("chat", "slack-mcp-server")}}, seataccess.LaneMattermost, seataccess.ToolNoServer},
+			server("chat", "slack-mcp-server")}}, seataccess.LaneDatadog, seataccess.ToolNoServer},
 		{"Jira on the engine's own tools", &config.Company{}, seataccess.LaneJira, seataccess.ToolBuiltin},
 		{"Jira through mcp-atlassian", &config.Company{MCPServers: []config.MCPServer{
 			server("atl", "mcp-atlassian")}}, seataccess.LaneJira, seataccess.ToolLive},
@@ -180,8 +180,8 @@ func TestEveryLaneAServerReadsNamesItsEntry(t *testing.T) {
 	for lane, want := range map[seataccess.Lane]string{
 		seataccess.LaneGitHub: "github", seataccess.LaneDatadog: "datadog",
 		seataccess.LaneCloudflare: "cloudflare", seataccess.LaneGitLab: "gitlab",
-		seataccess.LaneSlack: "slack", seataccess.LaneMattermost: "mattermost",
-		seataccess.LaneJira: "atlassian", seataccess.LaneConfluence: "atlassian",
+		seataccess.LaneSlack: "slack",
+		seataccess.LaneJira:  "atlassian", seataccess.LaneConfluence: "atlassian",
 		seataccess.LaneScaleway: "scaleway", seataccess.LaneExpo: "", seataccess.LaneGoogleCloud: "google-cloud-monitoring",
 	} {
 		if got := seataccess.ToolServerOf(&config.Company{}, lane); got != want {

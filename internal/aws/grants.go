@@ -185,8 +185,8 @@ func grantSteps(want seataccess.Desired, have seataccess.Observed) []seataccess.
 			continue
 		}
 		until := "permanently"
-		if !g.ExpiresAt.IsZero() {
-			until = "until " + g.ExpiresAt.UTC().Format(time.DateOnly+" 15:04 UTC")
+		if g.ExpiresAt != nil {
+			until = "until " + g.ExpiresAt.Shown().UTC().Format(time.DateOnly+" 15:04 UTC")
 		}
 		out = append(out, step(seataccess.VerbGrant, fmt.Sprintf("Attach %s to its role, %s, held to the boundary",
 			managedPolicyOf(g.Permission).Name, until)))

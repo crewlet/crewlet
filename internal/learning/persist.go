@@ -291,13 +291,12 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 
 	parsed, ok := extractJSONObject(text)
 	if !ok {
-		// The preview is the only diagnosis available for a model that
-		// has stopped honouring the contract — a bare tier count would
-		// say classification collapsed to NOOP without saying why.
-		// WHOLE: the contract is one JSON object, and an opening cut away
-		// from the part that broke it is a diagnosis that names nothing.
+		// The answer is the only diagnosis for a model that has stopped
+		// honouring the contract, so it is logged WHOLE, at debug: it is
+		// the model's text, which a collected level never carries.
 		log.WarnContext(ctx, "persist_decider_unparseable",
-			"turn_id", t.Event.TurnID, "response", text)
+			"turn_id", t.Event.TurnID, "response_bytes", len(text))
+		log.DebugContext(ctx, "persist_decider_response", "turn_id", t.Event.TurnID, "response", text)
 		return Decision{Tier: types.PersistNOOP}, nil
 	}
 
@@ -334,7 +333,8 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 		}
 		log.InfoContext(ctx, "persist_decider_doc_observed", "turn_id", t.Event.TurnID,
 			"agent_handle", t.Event.AgentHandle, "target_hint", dir.TargetHint,
-			"content", dir.Content)
+			"content_bytes", len(dir.Content))
+		log.DebugContext(ctx, "persist_decider_doc_text", "turn_id", t.Event.TurnID, "content", dir.Content)
 		return Decision{Tier: types.PersistDoc, Directive: dir}, nil
 
 	case types.PersistLong:

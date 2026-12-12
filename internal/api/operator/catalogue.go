@@ -186,7 +186,7 @@ type Halves struct {
 
 	// Chat is the company's own chat: its rooms through the estate router,
 	// their ranked search, and a person's read state. A zero half serves
-	// none of its tools — a company talking on Slack or Mattermost — and a
+	// none of its tools — a company talking on Slack — and a
 	// half holding the read state alone serves `mark_chat_read` alone: a
 	// node in a maintenance mode publishes no chat record, and a person's
 	// read cursor is the fleet's coordination record rather than one.

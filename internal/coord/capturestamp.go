@@ -33,7 +33,7 @@ type CaptureStampRecord struct {
 	// StoredAt is the instant the store took it, by the clock a retirement
 	// is stored by ([NodeRetirement.StoredAt]). Filled by every read, never
 	// written.
-	StoredAt time.Time `json:"-"`
+	StoredAt Stored[InPositions] `json:"-"`
 }
 
 // Validate reports why a record cannot be written.

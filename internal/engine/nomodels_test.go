@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // noModelsDoc is a valid org chart configuring no providers.llm: a company
@@ -40,7 +41,7 @@ func TestACompanyWithNoModelsBuildsAnEpochThatCannotTakeATurn(t *testing.T) {
 		t.Errorf("seats = %v, want the one agent seat placed like any other", got)
 	}
 
-	_, err = c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Task: "post it"})
+	_, err = c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil), Task: "post it"})
 	if !errors.Is(err, phase.ErrNoProviders) {
 		t.Fatalf("RunnerFor = %v, want ErrNoProviders", err)
 	}

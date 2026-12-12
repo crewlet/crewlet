@@ -313,7 +313,7 @@ func (s *expungeScene) vsAPushCheckedBeforeIt() {
 	admitted, letPush := s.hold(gitletfault.HostHookAdmitted)
 	url := s.url()
 	pushed := make(chan Pushed, 1)
-	go func() { pushed <- p.Push(s.c.Ctx, work, url, "onto") }()
+	go func() { pushed <- p.PushOnce(s.c.Ctx, work, url, "onto") }()
 	select {
 	case <-admitted:
 	case res := <-pushed:
@@ -364,7 +364,7 @@ func (s *expungeScene) vsAPushCheckedBeforeIt() {
 		t.Errorf("a clone has revived at %s, want %s", got, gone)
 	}
 	p.Git().Run(t, clone, "fsck", "--no-dangling")
-	if again := p.Push(s.c.Ctx, work, s.url(), "onto"); !again.OK("refs/heads/onto") {
+	if again := p.PushOnce(s.c.Ctx, work, s.url(), "onto"); !again.OK("refs/heads/onto") {
 		t.Errorf("the push run again after the expunge: %s, want ok", again)
 	}
 	if got := s.rows().Refs["refs/heads/onto"]; got != onto {
@@ -535,7 +535,7 @@ func (m *mainPusher) push(i int) bool {
 	}
 	oid := strings.TrimSpace(out)
 	for {
-		res := m.p.Push(m.ctx, m.work, m.url, "main")
+		res := m.p.PushOnce(m.ctx, m.work, m.url, "main")
 		if res.OK("refs/heads/main") {
 			m.mu.Lock()
 			m.got.landed, m.got.head = m.got.landed+1, oid

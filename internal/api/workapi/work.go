@@ -505,14 +505,14 @@ func (s *served) postPurge(w http.ResponseWriter, r *http.Request) {
 	operator.AuditGesture(r.Context(), s.audit, types.TransportWork,
 		string(authz.ActionWorkPurge), key, result.Outcome, result.Position, err)
 	if err != nil {
-		log.Warn("api_purge_failed", "task", detail.Task.ID, "actor", actor.Handle,
+		log.WarnContext(r.Context(), "api_purge_failed", "task", detail.Task.ID, "actor", actor.Handle,
 			"error", err)
 		failErr(w, r, err, key)
 		return
 	}
 	// LOGGED AT INFO WITH THE REASON, because this is the one gesture whose
 	// subject no longer exists to be inspected afterwards.
-	log.Info("task_purged", "task", detail.Task.ID, "key", detail.Task.Key,
+	log.InfoContext(r.Context(), "task_purged", "task", detail.Task.ID, "key", detail.Task.Key,
 		"project", detail.Task.Project, "actor", actor.Handle, "reason", reason,
 		"outcome", result.Outcome)
 	answer(w, key, result.Outcome, result.Unvouched, map[string]any{

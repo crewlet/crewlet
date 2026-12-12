@@ -59,7 +59,7 @@ func TestAnOkIsAnsweredOnlyFromAnAppliedRow(t *testing.T) {
 		p := gitlettest.NewPerson(t, c.Fleet, "ceo")
 		work := p.Init()
 		head := p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
-		if res := p.Push(c.Ctx, work, c.URL(0), "main"); !res.OK("refs/heads/main") {
+		if res := p.PushOnce(c.Ctx, work, c.URL(0), "main"); !res.OK("refs/heads/main") {
 			t.Fatalf("a pending push whose row is then found: %s", res)
 		}
 		if len(e.seen("outcome")) == 0 {
@@ -93,7 +93,7 @@ func TestAnOkIsAnsweredOnlyFromAnAppliedRow(t *testing.T) {
 			p := gitlettest.NewPerson(t, c.Fleet, "ceo")
 			work := p.Init()
 			p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
-			res := p.Push(c.Ctx, work, c.URL(0), "main")
+			res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 			reason, rejected := res.Rejected("refs/heads/main")
 			if !rejected || !strings.Contains(reason, tc.reason) {
 				t.Errorf("printed %q, want %s…: %s", reason, tc.reason, res)
@@ -125,7 +125,7 @@ func TestAPendingPushWaitsAtMostTheStallGrace(t *testing.T) {
 	p := gitlettest.NewPerson(t, c.Fleet, "ceo")
 	work := p.Init()
 	p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	if reason, _ := res.Rejected("refs/heads/main"); !strings.Contains(reason, "(pending: durable at ") {
 		t.Errorf("a push whose outcome never resolved printed %q: %s", reason, res)
 	}
@@ -147,7 +147,7 @@ func TestAnUnboundTokenCannotPush(t *testing.T) {
 	ci := gitlettest.NewPerson(t, c.Fleet, "")
 	clone := ci.Clone(c.URL(0))
 	ci.Commit(clone, map[string]string{"ci.txt": "ci\n"}, "from ci")
-	res := ci.Push(c.Ctx, clone, c.URL(0), "main")
+	res := ci.PushOnce(c.Ctx, clone, c.URL(0), "main")
 	if res.Err == nil || !strings.Contains(res.Stderr, "fatal: remote error: this token is not bound to a person: ") {
 		t.Errorf("an unbound token's push: %s", res)
 	}
@@ -197,7 +197,7 @@ func TestEveryPushIsAuditedAsItsPerson(t *testing.T) {
 	p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
 	c.MustPush(p, work, "main")
 	p.Git().Run(t, work, "commit", "--quiet", "--amend", "-m", "rewritten")
-	forced := p.PushArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main")
+	forced := p.PushOnceArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main")
 	if _, rejected := forced.Rejected("refs/heads/main"); !rejected {
 		t.Fatalf("a force-push to protected main: %s", forced)
 	}
@@ -276,7 +276,7 @@ func TestEveryPushTheNodeAdmitsIsRecordedHoweverItEnds(t *testing.T) {
 	// gitPush is the person's own push of main, which fails.
 	gitPush := func(t *testing.T) {
 		t.Helper()
-		if res := p.Push(c.Ctx, work, c.URL(0), "main"); res.Err == nil {
+		if res := p.PushOnce(c.Ctx, work, c.URL(0), "main"); res.Err == nil {
 			t.Fatalf("the push went through: %s", res)
 		}
 	}
@@ -411,7 +411,7 @@ func TestReceivePackNeverRunsInACache(t *testing.T) {
 	p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
 	c.MustPush(p, work, "main")
 	p.Git().Run(t, work, "commit", "--quiet", "--amend", "-m", "rewritten")
-	if res := p.PushArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main"); res.OK("refs/heads/main") {
+	if res := p.PushOnceArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main"); res.OK("refs/heads/main") {
 		t.Fatalf("a force-push to protected main: %s", res)
 	}
 	clone := p.Clone(c.URL(0))
@@ -447,7 +447,7 @@ func TestAPushOverTheBlobLimitStoresNothing(t *testing.T) {
 	p := gitlettest.NewPerson(t, c.Fleet, "ceo")
 	work := p.Init()
 	p.Commit(work, map[string]string{"big.bin": strings.Repeat("x", 2<<10)}, "big")
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	reason, _ := res.Rejected("refs/heads/main")
 	if !strings.Contains(reason, "[remote rejected]") || !strings.Contains(reason, "(blob_too_large: blob ") ||
 		!strings.Contains(reason, "(big.bin) is 2.0 KiB, past code.limits.max_blob_bytes") {
@@ -515,7 +515,7 @@ func TestAPushTheStoreHasNoRoomForIsRefusedAsFull(t *testing.T) {
 			work := p.Init()
 			p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
 
-			res := p.Push(c.Ctx, work, c.URL(0), "main")
+			res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 			reason, rejected := res.Rejected("refs/heads/main")
 			switch {
 			case !rejected || !strings.Contains(reason, "(store_full: the object store has no room for the "):
@@ -579,7 +579,7 @@ func TestARefusedPushLeavesNoObjectARowNames(t *testing.T) {
 	held, reached := make(chan struct{}), make(chan struct{})
 	c.Fleet.Faults().Arm(gitletfault.HostAfterSync, gitletfault.Action{Once: true, Block: held, Reached: reached})
 	stale := make(chan gitlettest.Pushed, 1)
-	go func() { stale <- a.Push(c.Ctx, workA, c.URL(0), "main") }()
+	go func() { stale <- a.PushOnce(c.Ctx, workA, c.URL(0), "main") }()
 	reachedFirst(t, reached, stale)
 	c.MustPush(b, workB, "main")
 	close(held)
@@ -607,7 +607,7 @@ func TestARefusedPushLeavesNoObjectARowNames(t *testing.T) {
 	}
 
 	stored := len(objects(t, c))
-	if res := b.Push(c.Ctx, workB, c.URL(0), ":refs/heads/main"); res.OK("refs/heads/main") {
+	if res := b.PushOnce(c.Ctx, workB, c.URL(0), ":refs/heads/main"); res.OK("refs/heads/main") {
 		t.Fatalf("a deletion of protected main: %s", res)
 	}
 	if got := len(objects(t, c)); got != stored {
@@ -638,7 +638,7 @@ func TestAnEarlyRefusalReadsTheWholeBody(t *testing.T) {
 	p := gitlettest.NewPerson(t, c.Fleet, "ceo")
 	work := p.Init()
 	p.Commit(work, map[string]string{"big.bin": randomText(5 << 20)}, "big")
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	reason, _ := res.Rejected("refs/heads/main")
 	if !strings.Contains(reason, "[remote rejected]") || !strings.Contains(reason, "repo_archived") ||
 		!strings.Contains(reason, "archived") || strings.Contains(res.Stderr, "RPC failed") {
@@ -704,7 +704,7 @@ func TestARefPastTheLongestIsRefusedAsNotARef(t *testing.T) {
 	}
 	notARef := "(bad_ref: " + gitlet.RefusalBadRef.Sentence() + ")"
 
-	alone := p.Push(c.Ctx, work, c.URL(0), "HEAD:"+long)
+	alone := p.PushOnce(c.Ctx, work, c.URL(0), "HEAD:"+long)
 	if reason, rejected := alone.Rejected(long); !rejected || !strings.Contains(reason, "[remote rejected]") ||
 		!strings.Contains(reason, notARef) {
 		t.Errorf("a ref of %d bytes pushed alone printed %q, want it refused %s: %s", len(long), reason,
@@ -717,7 +717,7 @@ func TestARefPastTheLongestIsRefusedAsNotARef(t *testing.T) {
 			audited)
 	}
 
-	beside := p.Push(c.Ctx, work, c.URL(0), "main", "HEAD:"+long)
+	beside := p.PushOnce(c.Ctx, work, c.URL(0), "main", "HEAD:"+long)
 	if !beside.OK("refs/heads/main") {
 		t.Errorf("main, pushed beside a ref of %d bytes: %s", len(long), beside)
 	}
@@ -756,7 +756,7 @@ func TestALongRefRidesItsRecordBounded(t *testing.T) {
 	}
 	notARef := "(bad_ref: " + gitlet.RefusalBadRef.Sentence() + ")"
 
-	res := p.Push(c.Ctx, work, c.URL(0), refspecs...)
+	res := p.PushOnce(c.Ctx, work, c.URL(0), refspecs...)
 	if !res.OK("refs/heads/main") {
 		t.Errorf("main, pushed beside four refs of 60 KiB of '&', was not taken: %s",
 			strings.ReplaceAll(res.String(), strings.Repeat("&", 60_000), "<60 000 &>"))
@@ -818,7 +818,7 @@ func TestAPushTooWideForItsRecordStoresNothing(t *testing.T) {
 		t.Fatalf("create the refs: %v: %s", err, stderr)
 	}
 
-	res := p.Push(c.Ctx, work, c.URL(0), "refs/heads/*:refs/heads/*")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "refs/heads/*:refs/heads/*")
 	for _, ref := range append([]string{"refs/heads/main"}, wide[0], wide[len(wide)-1]) {
 		reason, rejected := res.Rejected(ref)
 		if !rejected || !strings.Contains(reason, "(this push's ref updates take up to ") ||
@@ -1004,7 +1004,7 @@ func TestAProposalItsReceiverRefusesIsNeverSent(t *testing.T) {
 	work := p.Init()
 	p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
 
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	if reason, _ := res.Rejected("refs/heads/main"); !strings.Contains(reason,
 		"(unavailable: the engine refused its own proposal: ") || !strings.Contains(reason, "a receiver's bug") {
 		t.Errorf("a push whose proposal its receiver refused printed %q: %s", reason, res)
@@ -1095,7 +1095,7 @@ func TestASynthesizedReportIsWhatGitPrints(t *testing.T) {
 	if _, stderr, err := p.Git().Try(t, work, strings.NewReader(refs.String()), "update-ref", "--stdin"); err != nil {
 		t.Fatalf("make the branches: %v\n%s", err, stderr)
 	}
-	res := p.Push(c.Ctx, work, c.URL(0), "refs/heads/b*:refs/heads/b*")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "refs/heads/b*:refs/heads/b*")
 	if reason, _ := res.Rejected("refs/heads/b0000"); !strings.Contains(reason, "[remote rejected]") ||
 		!strings.Contains(reason, fmt.Sprintf("this push names more than %d refs", gitlet.MaxCommandsPerPush)) {
 		t.Errorf("a push of %d refs printed %q for the first", gitlet.MaxCommandsPerPush+1, reason)
@@ -1105,7 +1105,7 @@ func TestASynthesizedReportIsWhatGitPrints(t *testing.T) {
 			t.Errorf("a push past the command limit printed %s ok", ref)
 		}
 	}
-	options := p.PushArgs(c.Ctx, work, []string{"-o", "ci.skip"}, c.URL(0), "main")
+	options := p.PushOnceArgs(c.Ctx, work, []string{"-o", "ci.skip"}, c.URL(0), "main")
 	if options.Err != nil || !options.OK("refs/heads/main") || strings.Contains(options.Stderr, "crewlet: change") {
 		t.Errorf("a push with a forge's option: %s", options)
 	}
@@ -1140,7 +1140,7 @@ func TestAKeepaliveFlowsWhileAPushWaits(t *testing.T) {
 	p := gitlettest.NewPerson(t, c.Fleet, "ceo")
 	work := p.Init()
 	p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	if !res.OK("refs/heads/main") {
 		t.Fatalf("a push held at its proposal for three keepalive ticks: %s", res)
 	}
@@ -1164,7 +1164,7 @@ func TestAnAtomicPushIsNeverAnsweredMixed(t *testing.T) {
 	c.MustPush(p, work, "main")
 	stored, proposed := len(objects(t, c)), len(e.seen("propose"))
 	p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
-	res := p.PushArgs(c.Ctx, work, []string{"--atomic"}, c.URL(0), "main", "HEAD:refs/heads/release/1")
+	res := p.PushOnceArgs(c.Ctx, work, []string{"--atomic"}, c.URL(0), "main", "HEAD:refs/heads/release/1")
 	for ref, code := range map[string]string{"refs/heads/release/1": "protected_direct", "refs/heads/main": "atomic"} {
 		if reason, _ := res.Rejected(ref); !strings.Contains(reason, "("+code+": ") {
 			t.Errorf("%s printed %q, want (%s: …): %s", ref, reason, code, res)
@@ -1182,7 +1182,7 @@ func TestAnAtomicPushIsNeverAnsweredMixed(t *testing.T) {
 	// beside it down too.
 	p.Git().Run(t, work, "reset", "--quiet", "--hard", "HEAD~1")
 	p.Git().Run(t, work, "commit", "--quiet", "--amend", "-m", "one, rewritten")
-	res = p.PushArgs(c.Ctx, work, []string{"--atomic", "--force"}, c.URL(0), "main", "HEAD:refs/heads/topic")
+	res = p.PushOnceArgs(c.Ctx, work, []string{"--atomic", "--force"}, c.URL(0), "main", "HEAD:refs/heads/topic")
 	for ref, code := range map[string]string{"refs/heads/main": "protected_force", "refs/heads/topic": "atomic"} {
 		if reason, _ := res.Rejected(ref); !strings.Contains(reason, "("+code+": ") {
 			t.Errorf("%s printed %q, want (%s: …): %s", ref, reason, code, res)
@@ -1228,7 +1228,7 @@ func TestEveryForcedUpdateOfAWidePushIsFound(t *testing.T) {
 			p.Commit(work, map[string]string{"g.txt": name + "\n"}, name+" again")
 		}
 	}
-	res := p.PushArgs(c.Ctx, work, []string{"--force"}, c.URL(0), specs...)
+	res := p.PushOnceArgs(c.Ctx, work, []string{"--force"}, c.URL(0), specs...)
 	for _, name := range specs {
 		ref := "refs/heads/" + name
 		reason, rejected := res.Rejected(ref)
@@ -1260,7 +1260,7 @@ func TestALoanIsRepaidBeforeThePushsUpload(t *testing.T) {
 	held, reached := make(chan struct{}), make(chan struct{})
 	c.Fleet.Faults().Arm(gitletfault.HostUpload, gitletfault.Action{Once: true, Block: held, Reached: reached})
 	done := make(chan gitlettest.Pushed, 1)
-	go func() { done <- p.Push(c.Ctx, work, c.URL(0), "main") }()
+	go func() { done <- p.PushOnce(c.Ctx, work, c.URL(0), "main") }()
 	reachedFirst(t, reached, done)
 	slots := node.Pool().Slots(gitproc.ClassRead)
 	free := node.Pool().Free(gitproc.ClassRead)
@@ -1316,7 +1316,7 @@ func TestAPushAbandonedAfterItsProposalIsRecordedAsItsSession(t *testing.T) {
 	head := p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
 	ctx, cancel := context.WithCancel(c.Ctx)
 	pushed := make(chan gitlettest.Pushed, 1)
-	go func() { pushed <- p.Push(ctx, work, c.URL(0), "main") }()
+	go func() { pushed <- p.PushOnce(ctx, work, c.URL(0), "main") }()
 	reachedFirst(t, reached, pushed)
 	cancel()
 	<-pushed
@@ -1349,7 +1349,7 @@ esac`)
 	p := gitlettest.NewPerson(t, c.Fleet, "ceo")
 	work := p.Init()
 	head := p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	if !res.OK("refs/heads/main") || strings.Contains(res.Stderr, "RPC failed") {
 		t.Errorf("a push whose receive-pack failed after its report: %s", res)
 	}
@@ -1423,7 +1423,7 @@ func TestALongProtectedRefIsRefusedAlone(t *testing.T) {
 	p := gitlettest.NewPerson(t, c.Fleet, "ceo")
 	work := p.Init()
 	head := p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
-	res := p.Push(c.Ctx, work, c.URL(0), "main", "HEAD:"+frozen)
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main", "HEAD:"+frozen)
 	if !res.OK("refs/heads/main") {
 		t.Errorf("main, pushed beside a protected ref of %d bytes: %s", len(frozen), res)
 	}
@@ -1492,7 +1492,7 @@ esac`)
 	reached := make(chan struct{})
 	c.Fleet.Faults().Arm(gitletfault.HostUpload, gitletfault.Action{Once: true, Reached: reached})
 	pushed := make(chan gitlettest.Pushed, 1)
-	go func() { pushed <- p.Push(c.Ctx, work, c.URL(0), "main") }()
+	go func() { pushed <- p.PushOnce(c.Ctx, work, c.URL(0), "main") }()
 	select {
 	case <-reached:
 	case <-time.After(10 * time.Second): //fixedwait:liveness

@@ -47,6 +47,7 @@ var RuntimeAuditTypes = []string{
 	AssistantConversationRead{}.EventType(),
 	AssistantTurnCompleted{}.EventType(),
 	ExecutorBrowserWatched{}.EventType(),
+	ExecutorBrowserControlled{}.EventType(),
 }
 
 // AuditOutcome is what became of an audited call.
@@ -124,8 +125,18 @@ type LimitsChange struct {
 // OperatorLimitsSet is the operator limits at one moment, each null where none
 // was set.
 type OperatorLimitsSet struct {
-	MaxPeople     *int `json:"max_people"`
-	MaxAgentSeats *int `json:"max_agent_seats"`
+	MaxPeople            *int   `json:"max_people"`
+	MaxAgentSeats        *int   `json:"max_agent_seats"`
+	MaxStorageBytes      *int64 `json:"max_storage_bytes"`
+	StorageCountsBackups bool   `json:"storage_counts_backups"`
+	// Notices is the id of each notice the record held.
+	Notices []string `json:"notices,omitempty"`
+	// Hold is the reason of the company's hold, empty where none was set.
+	Hold string `json:"hold,omitempty"`
+	// Withheld is each feature the record withheld, and PlanPage the plan
+	// page a refusal of one linked to, empty where none was set.
+	Withheld []string `json:"withheld,omitempty"`
+	PlanPage string   `json:"plan_page,omitempty"`
 }
 
 // AssistantRef is what a write the Dashboard Assistant carried out was carried

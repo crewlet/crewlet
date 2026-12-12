@@ -8,6 +8,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -88,10 +91,11 @@ type ReadyReport struct {
 	// Frame identifies the frame (its bridge nonce): one report per frame.
 	Frame string
 
-	// Minted is the earliest instant the frame can have been minted, and
-	// Expires when its ticket ends. No frame measures a time longer than it
-	// has existed, and none is remembered past its ticket.
-	Minted, Expires time.Time
+	// Expires is the frame's ticket's expiry, stamped where it was minted at
+	// most [artifacts.TicketLifetime] after the mint (ADR-0203). No frame
+	// measures a time longer than it has existed, and none is remembered
+	// past its ticket.
+	Expires fleettime.Deadline
 
 	// Outcome is how the frame ended and Elapsed how long after its ticket
 	// was minted, by the browser's clock.
@@ -107,14 +111,19 @@ type ReadyReport struct {
 // prevent.
 type Beacon struct {
 	meter *Meter
+	// clock is the fleet's time a ticket's expiry is judged on, held to
+	// iam.WindowClockErr as its mint was; now times the buckets alone.
+	clock fleettime.Clock
 	now   func() time.Time
 
 	// maxFrames is [MaxRememberedFrames], held on the beacon so a test can
 	// reach the bound without remembering sixty-five thousand frames.
 	maxFrames int
 
-	mu      sync.Mutex
-	frames  map[string]time.Time
+	mu sync.Mutex
+	// frames are the reported frames by nonce, each until its ticket's
+	// expiry passes: node memory, judged on clock like the report was.
+	frames  map[string]fleettime.Deadline
 	viewers map[string]*bucket
 }
 
@@ -124,17 +133,22 @@ type bucket struct {
 	last   time.Time
 }
 
-// NewBeacon builds the beacon over meter, on the clock now (nil is UTC wall
-// time).
-func NewBeacon(meter *Meter, now func() time.Time) (*Beacon, error) {
-	if meter == nil {
+// NewBeacon builds the beacon over meter, judging each report's ticket on
+// clock, the fleet's time its ticket was minted on (the engine's FleetTime()),
+// and timing each credential's bucket on now (nil is UTC wall time).
+func NewBeacon(meter *Meter, now func() time.Time, clock fleettime.Clock) (*Beacon, error) {
+	switch {
+	case meter == nil:
 		return nil, errors.New("objectives: the beacon needs the meter its reports are counted into")
+	case clock.IsZero():
+		return nil, errors.New("objectives: NewBeacon's clock is unset; pass the engine's FleetTime()")
 	}
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Beacon{meter: meter, now: now, maxFrames: MaxRememberedFrames,
-		frames: map[string]time.Time{}, viewers: map[string]*bucket{}}, nil
+	return &Beacon{meter: meter, clock: clock.WithinAtMost(iam.WindowClockErr), now: now,
+		maxFrames: MaxRememberedFrames, frames: map[string]fleettime.Deadline{},
+		viewers: map[string]*bucket{}}, nil
 }
 
 // Accept admits one report and counts it: into `crewlet.artifacts.ready.duration`
@@ -143,7 +157,7 @@ func NewBeacon(meter *Meter, now func() time.Time) (*Beacon, error) {
 // ([ErrReported]) and a credential past its rate ([Throttled]), counting
 // nothing for any of them.
 func (b *Beacon) Accept(r ReadyReport) error {
-	now := b.now()
+	now, fleet := b.now(), b.clock.Pinned()
 	switch {
 	case strings.TrimSpace(r.Viewer) == "" || strings.TrimSpace(r.Frame) == "":
 		return fmt.Errorf("%w: it names no viewer or no frame", ErrImplausible)
@@ -151,9 +165,9 @@ func (b *Beacon) Accept(r ReadyReport) error {
 		return fmt.Errorf("%w: outcome %q is not one of %s", ErrImplausible, r.Outcome, words.Or(ReadyOutcomes))
 	case r.Elapsed < 0:
 		return fmt.Errorf("%w: a negative time", ErrImplausible)
-	case !now.Before(r.Expires):
+	case r.Expires.Passed(fleet):
 		return fmt.Errorf("%w: the frame's ticket has ended", ErrImplausible)
-	case r.Elapsed > now.Sub(r.Minted):
+	case r.Elapsed > longestElapsed(r.Expires, fleet):
 		return fmt.Errorf("%w: %s is longer than the frame has existed", ErrImplausible, r.Elapsed)
 	}
 
@@ -162,7 +176,7 @@ func (b *Beacon) Accept(r ReadyReport) error {
 		b.mu.Unlock()
 		return ErrReported
 	}
-	if wait := b.roomFor(now); wait > 0 {
+	if wait := b.roomFor(fleet); wait > 0 {
 		b.mu.Unlock()
 		return &Throttled{RetryAfter: wait}
 	}
@@ -181,27 +195,41 @@ func (b *Beacon) Accept(r ReadyReport) error {
 	return nil
 }
 
+// longestElapsed is the longest an honest report of a frame whose ticket ends
+// at expires can be, judged on fleet.
+//
+// THE LEAST TRUE TIME THE FRAME CAN HAVE EXISTED is the judge's earliest now
+// less the mint's latest, and an expiry at most [artifacts.TicketLifetime]
+// past that latest makes the lifetime less [fleettime.Deadline.Until] no
+// shorter. The true time is at most that plus both edges' widths, the mint's
+// and this judge's, each twice [iam.WindowClockErr], and an honest Elapsed,
+// by the browser's clock from after the mint, is at most the true time.
+func longestElapsed(expires fleettime.Deadline, fleet fleettime.Clock) time.Duration {
+	return artifacts.TicketLifetime - expires.Until(fleet) + 4*iam.WindowClockErr
+}
+
 // roomFor makes room for one more remembered frame, forgetting every frame
-// whose ticket has ended, and answers how long until there is room when every
-// remembered frame's ticket is still live. Callers hold the lock.
-func (b *Beacon) roomFor(now time.Time) time.Duration {
+// whose ticket has passed on fleet, and answers how long until there is room
+// when every remembered frame's ticket is still live. Callers hold the lock.
+func (b *Beacon) roomFor(fleet fleettime.Clock) time.Duration {
 	if len(b.frames) < b.maxFrames {
 		return 0
 	}
-	var earliest time.Time
+	var first fleettime.Deadline
 	for frame, expires := range b.frames {
-		if !now.Before(expires) {
+		if expires.Passed(fleet) {
 			delete(b.frames, frame)
 			continue
 		}
-		if earliest.IsZero() || expires.Before(earliest) {
-			earliest = expires
+		if first.IsZero() {
+			first = expires
 		}
+		first = first.Sooner(expires)
 	}
 	if len(b.frames) < b.maxFrames {
 		return 0
 	}
-	return earliest.Sub(now)
+	return first.Until(fleet)
 }
 
 // take charges one report to viewer's bucket, answering how long until the

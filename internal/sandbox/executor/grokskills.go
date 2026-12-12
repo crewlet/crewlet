@@ -15,7 +15,8 @@ import (
 	"github.com/crewlet/crewlet/internal/skillname"
 )
 
-// A HOME SKILL MAY NOT HIDE A SEAT SKILL UNSEEN. Grok Build 1.0.92 lists each
+// A HOME SKILL MAY NOT HIDE A SEAT SKILL UNSEEN (measured on Grok Build 1.0,
+// untested on 2.0.15). Grok Build 1.0 lists each
 // skill of ~/.grok/skills under its rewritten name ([skillname.GrokListed]);
 // where two rewrite alike, the one whose directory's name rewrites to it
 // keeps the name, and the other falls back to its rewritten directory name or,
@@ -45,7 +46,7 @@ const grokFrontmatterLimit = 64 << 10
 // home's ~/.grok/skills other than the run's own (`crewlet:*`, which the run
 // writes afresh), the mark and its directory's name, then the lines of its
 // frontmatter where it has one, for YAML to read ([grokHomeSkills]): the
-// lines between a first line `---` and the next, as Grok 1.0.92 reads them
+// lines between a first line `---` and the next, as Grok 1.0 reads them
 // (measured: an empty one, one never closed, or one closed by ` ---` or
 // `...` names nothing).
 func grokHomeSkillsCommand(paths Paths) string {
@@ -146,7 +147,7 @@ func grokHomeSkills(out string) []grokHomeSkill {
 // settings (boxOwn, [grokBoxConfig]) switch one of them off: `[skills]
 // disabled` naming its listed name (as [skillname.GrokListed] gives it; the
 // raw `crewlet:<name>` matches nothing), or `[skills] ignore` naming its
-// directory, `~/` for the home (both measured on 1.0.92; an ignore entry as
+// directory, `~/` for the home (both measured on 1.0; an ignore entry as
 // a glob is read so too, unmeasured). Settings that do not read as TOML the
 // merge refuses ([grokMergeConfig]).
 func grokSkillsSwitchedOff(boxOwn []byte, skills []sandbox.Skill, paths Paths) error {

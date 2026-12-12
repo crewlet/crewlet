@@ -66,7 +66,7 @@ type ModelCheckInProgressError struct{ Running coord.ModelCheck }
 
 func (e *ModelCheckInProgressError) Error() string {
 	return fmt.Sprintf("%s: check %s on node %s, started %s", ErrModelCheckInProgress, e.Running.ID,
-		e.Running.Node, e.Running.StartedAt.Format(time.RFC3339))
+		e.Running.Node, e.Running.StartedAt.Shown().Format(time.RFC3339))
 }
 
 func (e *ModelCheckInProgressError) Unwrap() error { return ErrModelCheckInProgress }
@@ -152,10 +152,11 @@ func (e *Engine) StartModelCheck(ctx context.Context, ask ModelCheckAsk,
 	c.running.Add(1)
 	c.mu.Unlock()
 
-	now := e.now().UTC()
+	// ON THE FLEET'S TIME: a poll on another node judges the deadline.
+	started := e.FleetTime().Started()
 	record := coord.ModelCheck{
 		ID: uuid.New(), Entry: ask.Entry, Node: e.selfNode(), Draft: ask.Draft, Smoke: ask.Smoke,
-		StartedAt: now, Deadline: now.Add(ask.Budget + c.write()),
+		StartedAt: started, Deadline: started.Deadline(ask.Budget + c.write()),
 		By: ask.By.Name, ByKind: ask.By.Kind, OperatorID: ask.By.OperatorID,
 	}
 	stored, handed, err := e.claimModelCheck(ctx, record, ask)
@@ -207,7 +208,7 @@ func (e *Engine) claimModelCheck(ctx context.Context, record coord.ModelCheck,
 		if !found {
 			continue
 		}
-		if held.Running() && !held.Lost(e.now()) {
+		if held.Running() && !held.Lost(e.FleetTime()) {
 			if !ask.Draft && !held.Draft && held.Smoke == ask.Smoke {
 				return held, true, nil
 			}
@@ -235,7 +236,7 @@ func (e *Engine) endModelCheck(ctx context.Context, stored coord.ModelCheck, ans
 
 	cause := context.Cause(ctx)
 	final := stored
-	final.EndedAt = e.now().UTC()
+	final.EndedAt = e.FleetTime().Started()
 	if !final.EndedAt.After(final.StartedAt) {
 		final.EndedAt = final.StartedAt
 	}
@@ -277,7 +278,7 @@ func (e *Engine) ModelCheck(ctx context.Context, key string) (coord.ModelCheck, 
 		return coord.ModelCheck{}, false, nil
 	}
 	check, found, err := e.backends.Fleet.ModelCheck(ctx, key)
-	if err != nil || !found || check.Lapsed(e.now()) {
+	if err != nil || !found || check.Lapsed(e.FleetTime()) {
 		return coord.ModelCheck{}, false, err
 	}
 	return check, true, nil

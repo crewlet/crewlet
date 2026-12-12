@@ -6,11 +6,13 @@ import (
 	"math"
 	"reflect"
 	"runtime"
+	"runtime/metrics"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // ownAllocations is what f allocates, heap objects and bytes, counted from a
@@ -241,9 +243,19 @@ func TestAReadersCostIsItsOwnAllocations(t *testing.T) {
 // the process's counts ([allocationsOf], [heldBy], [allocated]) would take its
 // allocations for the measured reader's, as #2160's took a linked package's
 // timer for a reader's. It runs before each reading; a reader's own goroutines
-// start after it.
+// start after it. The runtime's queued cleanups run first ([drainCleanups]).
 func requireNoStrays(t testing.TB) {
 	t.Helper()
+	requireNoStraysYielding(t, runtime.Gosched)
+}
+
+// requireNoStraysYielding is [requireNoStrays], calling yield between its
+// reads of the cleanup queue.
+func requireNoStraysYielding(t testing.TB, yield func()) {
+	t.Helper()
+	if err := drainCleanups(yield); err != nil {
+		t.Fatalf("draining the runtime's cleanups before measuring: %v", err)
+	}
 	if strays := strayGoroutines(); len(strays) > 0 {
 		t.Fatalf("%d goroutine(s) run beside this measurement, which reads the process's allocation counts "+
 			"and would count theirs as the reader's; end them before measuring:\n\n%s", len(strays),
@@ -251,11 +263,42 @@ func requireNoStrays(t testing.TB) {
 	}
 }
 
+// drainCleanups collects, so whatever is garbage queues its cleanups
+// ([runtime.AddCleanup]), and returns once the runtime has run every cleanup
+// queued, read off its counts, calling yield between reads; past a minute it
+// returns, and the dump names the goroutine still running one. A cleanup
+// allocates on a goroutine of its own, which counts as the reader's, and an
+// idle cleanup goroutine leaves the dump only while it runs none: one woken
+// but not yet started is out of it, so the dump cannot say the queue is empty.
+func drainCleanups(yield func()) error {
+	runtime.GC()
+	counts := []metrics.Sample{{Name: "/gc/cleanups/queued:cleanups"}, {Name: "/gc/cleanups/executed:cleanups"}}
+	giveUp := time.After(time.Minute) //fixedwait:liveness
+	for {
+		metrics.Read(counts)
+		for _, c := range counts {
+			if c.Value.Kind() != metrics.KindUint64 {
+				return fmt.Errorf("this Go reports no %s", c.Name)
+			}
+		}
+		if counts[1].Value.Uint64() >= counts[0].Value.Uint64() {
+			return nil
+		}
+		select {
+		case <-giveUp:
+			return nil
+		default:
+		}
+		yield()
+	}
+}
+
 // strayGoroutines is the stack of every goroutine but the caller's that is
 // not parked in the testing package (its main, a case waiting on a subtest,
-// a parallel case waiting its turn), from an all-goroutine dump: the
-// runtime's own are not in it. runtime.NumGoroutine alone counts the parked
-// cases too, which a package's parallel cases make any number.
+// a parallel case waiting its turn), from an all-goroutine dump. The runtime's
+// own are not in it, but for a cleanup goroutine while it runs a cleanup
+// ([drainCleanups]). runtime.NumGoroutine alone counts the parked cases too,
+// which a package's parallel cases make any number.
 func strayGoroutines() []string {
 	buf := make([]byte, 1<<16)
 	for {
@@ -347,6 +390,52 @@ func TestAMeasurementRefusesAGoroutineBesideIt(t *testing.T) {
 	}
 	close(stop)
 	<-ended
+}
+
+// cleanupSink puts [TestAMeasurementWaitsOutTheRuntimesQueuedCleanups]'s
+// object on the heap, where a cleanup can be added to it.
+var cleanupSink atomic.Pointer[[64]byte]
+
+// A MEASUREMENT WAITS OUT THE RUNTIME'S QUEUED CLEANUPS: a cleanup
+// ([runtime.AddCleanup]) still running as a measurement starts is on the
+// runtime's cleanup goroutine, which the dump shows while it runs one, so the
+// guard lets the queue drain and then judges what is left, rather than refuse
+// a case where nothing misbehaved (#2435). Here the cleanup runs until the
+// guard's first wait for the queue releases it.
+//
+// Mutation: skip the drain, and the running cleanup is refused as a stray.
+func TestAMeasurementWaitsOutTheRuntimesQueuedCleanups(t *testing.T) {
+	running, release := make(chan struct{}), make(chan struct{})
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	cleanupSink.Store(new([64]byte))
+	runtime.AddCleanup(cleanupSink.Load(), func(struct{}) {
+		close(running)
+		<-release
+	}, struct{}{})
+	cleanupSink.Store(nil)
+	runtime.GC()
+	select {
+	case <-running:
+	case <-time.After(time.Minute): //fixedwait:liveness
+		t.Fatal("the premise: a collection ran no cleanup of an object nothing holds")
+	}
+	said := (&strayWitness{TB: t}).refusal(func(tb testing.TB) {
+		requireNoStraysYielding(tb, func() {
+			if !released {
+				released = true
+				close(release)
+			}
+		})
+	})
+	if said != "" || !released {
+		t.Errorf("a measurement begun while a cleanup ran said %q (the guard waited on the queue: %v); want it "+
+			"to wait the cleanup out and measure", said, released)
+	}
 }
 
 // The heap [TestAPartsOwnAllocationsAreItsFunctionsAlone]'s allocations stay

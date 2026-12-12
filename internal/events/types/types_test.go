@@ -97,7 +97,7 @@ func catalogue() []events.Payload {
 		// assistant.go
 		AssistantTurnCompleted{},
 		// browser.go
-		ExecutorBrowserWatched{}, AgentTurnBrowserHeld{},
+		ExecutorBrowserWatched{}, ExecutorBrowserControlled{}, AgentTurnBrowserHeld{},
 		// seat.go
 		SeatPaused{}, SeatResumed{}, AgentTurnStopped{}, AgentTurnSteered{}, AgentTurnJoined{},
 		// seataccess.go
@@ -193,6 +193,7 @@ var wireTypes = []string{
 	"executor_asked",
 	"executor_answered",
 	"executor_browser_watched",
+	"executor_browser_controlled",
 	"executor_collected",
 	"executor_finished",
 	"executor_failed",
@@ -423,7 +424,7 @@ var wireTags = map[string][]string{
 	"seat_released":                 {"agent_handle", "agent_id", "epoch", "on_node", "reason", "role"},
 	"agent_turn_started":            {"agent_handle", "agent_id", "conversation_key", "resumed", "role", "started_at", "trigger", "turn_id", "work_item", "work_item_basis", "work_key"},
 	"agent_turn_completed":          {"agent_id", "cache_read_tokens", "cache_write_tokens", "calls_elided", "conversation_key", "decision", "elided_calls", "error", "error_file", "error_function", "error_kind", "execute_model", "failed", "input_tokens", "iterations", "model", "output_tokens", "prompt", "prompt_messages", "provider_key", "response", "review_model", "role", "stopped", "subagent_count", "subagent_input_tokens", "subagent_output_tokens", "subagent_tokens", "suspended", "tool_executions", "total_tokens", "trigger", "turn_id", "work_item", "work_item_basis", "work_key"},
-	"turn_completed":                {"acted", "agent_handle", "agent_id", "all_tool_names", "ask", "ask_provenance", "conversation_key", "duration_ms", "ended_at", "interactions", "iterations", "outcome", "pickup_answer", "plan_summary", "review_outcome", "role", "skills_used", "started_at", "suspended", "task_summary", "tool_sequence", "turn", "turn_id", "work_item", "work_item_basis", "work_key"},
+	"turn_completed":                {"acted", "agent_handle", "agent_id", "all_tool_names", "ask", "ask_provenance", "conversation_key", "duration_ms", "ended_at", "interactions", "iterations", "outcome", "park", "pickup_answer", "plan_summary", "review_outcome", "role", "skills_used", "started_at", "suspended", "task_summary", "tool_sequence", "turn", "turn_id", "work_item", "work_item_basis", "work_key"},
 	"agent_phase_started":           {"agent_id", "iteration", "phase", "role", "trigger", "turn_id", "work_item", "work_key"},
 	"agent_phase_completed":         {"agent_id", "cache_read_tokens", "cache_write_tokens", "calls_elided", "fleet", "fleet_reason", "harness", "conversation_key", "decision", "delivered_refs", "delivered_refs_elided", "duration_ms", "elided_calls", "empty_answer_rounds", "error", "error_kind", "exhausted_rounds", "failed", "host_iteration", "host_phase", "host_round", "input_tokens", "invocations", "iteration", "launch_id", "max_rounds", "model", "notes", "output_tokens", "phase", "provider_key", "pushed_refs", "pushed_refs_elided", "pushed_refs_unread", "rescue_fired", "response", "role", "round_ceiling", "round_narration", "rounds", "rounds_elided", "rounds_used", "sandbox_id", "share_at_pick", "started_at", "steers", "strategy", "system_prompt", "system_sections", "task_id", "tool_catalogue", "tool_catalogue_elided", "tool_executions", "tools_available", "tools_available_elided", "total_tokens", "trigger", "turn_id", "user_prompt", "user_sections", "work_item", "work_key", "worker"},
 	"agent_turn_progress":           {"agent_id", "cache_read_tokens", "cache_write_tokens", "calls_elided", "elided_calls", "input_tokens", "invocations", "iteration", "max_rounds", "model", "output_tokens", "partial_round", "phase", "prompt", "prompt_messages", "response", "role", "round_ceiling", "round_narration", "round_num", "round_started_at", "rounds", "rounds_elided", "run_started_at", "running_calls", "running_calls_elided", "steers", "tool_executions", "total_tokens", "trigger", "turn_id", "work_item", "work_key"},
@@ -472,6 +473,7 @@ var wireTags = map[string][]string{
 	"executor_answer_given":         {"agent_handle", "agent_id", "answer", "answered_by", "answered_by_kind", "approval", "choice", "delegated_rule", "fold_in", "launch_id", "operator_id", "turn_id"},
 	"executor_wait_over":            {"agent_handle", "agent_id", "launch_id", "turn_id"},
 	"executor_browser_watched":      {"actor", "actor_kind", "agent_handle", "agent_id", "duration_ms", "ended_by", "launch_id", "operator_id", "phase", "run_turn_id", "session"},
+	"executor_browser_controlled":   {"actor", "actor_kind", "agent_handle", "agent_id", "epoch", "launch_id", "operator_id", "phase", "run_turn_id"},
 	"executor_answered":             {"agent_handle", "agent_id", "answer", "answer_bytes", "answer_max_bytes", "answered_by", "answered_by_kind", "asked_at", "audience_handles", "choice", "decision", "delegated_rule", "launch_id", "operator_id", "outcome", "question", "question_context", "role", "turn_id", "via", "work_item", "work_key"},
 	"phase.tool_skill_blocked":      {"agent_id", "iteration", "phase", "role", "skill_keys", "tool_name", "turn_id", "work_key"},
 	"prompt.size":                   {"agent_id", "approximate_tokens", "iteration", "phase", "role", "system_bytes", "tool_bytes", "tool_count", "turn_id", "user_bytes", "work_key"},
@@ -479,7 +481,7 @@ var wireTags = map[string][]string{
 	"tool_skill_page_changed":       {"backend", "container", "page_id", "walk"},
 	"operator_tools_changed":        {},
 	"raw_webhook":                   {"body", "body_raw", "first_party", "forge_atlassian_id", "handle", "headers", "replayed", "trigger"},
-	"inbound_delivery":              {"body", "channel", "delivery_key", "label", "recipient", "replayed", "route", "summary"},
+	"inbound_delivery":              {"body", "delivery_key", "label", "recipient", "route", "summary"},
 	"iam_session_started":           {"expires_at", "lineage", "login", "method", "person", "remote", "second_factor"},
 	"iam_session_ended":             {"by", "lineage", "operator_id", "person", "reason"},
 	"iam_login_failures":            {"minute", "overflow", "sources"},
@@ -1140,7 +1142,7 @@ func TestATriggerNamesWhatStartedTheTurn(t *testing.T) {
 		"an alarm": {events.New(ExternalNotification{NotificationSource: "alarms",
 			Origin: TriggerOrigin{Kind: OriginAlarm, ID: "feed_stopped:code", Reason: "fired"}}, trace),
 			TriggerOrigin{Kind: OriginAlarm, ID: "feed_stopped:code", Reason: "fired"}},
-		"a vendor's message": {events.New(ExternalNotification{NotificationSource: "mattermost"},
+		"a vendor's message": {events.New(ExternalNotification{NotificationSource: "slack"},
 			trace), TriggerOrigin{}},
 		"a burst of messages": {events.New(ExternalNotification{NotificationSource: "chat",
 			Origin: chat, Messages: []CoalescedMessage{{Origin: early}, {Origin: chat}}}, trace),

@@ -137,8 +137,7 @@ func (h *smokeHost) verdict(offered []string, comp *llm.Completion, observes boo
 	// profile whose requests rules no longer match what its harness writes
 	// still reaches the tools, and nothing else would say that a phase's
 	// rounds and spend are not being read as the run goes. Asked on a real
-	// sign-in, this is the one check of a record no stand-in can produce
-	// (cursor-agent's).
+	// sign-in, this is the one check of a record no stand-in can produce.
 	if observes && !slices.ContainsFunc(h.turns, func(t llm.Turn) bool {
 		return slices.ContainsFunc(t.Calls, func(c llm.TurnCall) bool { return c.Host && c.Name == smokeTool })
 	}) {

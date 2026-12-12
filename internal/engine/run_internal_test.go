@@ -461,7 +461,7 @@ func TestTheDispatchedRequestCarriesEveryFieldTheLoopGatesOn(t *testing.T) {
 		Depth:   3,
 		Handle:  "ceo",
 	}
-	in := turnInputFor(req, turn.ToolReply("mattermost"))
+	in := turnInputFor(req, turn.ToolReply("slack"))
 
 	// THE RUN, not the work key: a redelivered trigger re-derives the same
 	// work key by design, so a loop identified by it would log two
@@ -476,7 +476,7 @@ func TestTheDispatchedRequestCarriesEveryFieldTheLoopGatesOn(t *testing.T) {
 	}
 	// Check's two corrections and OverrideDone all read this. Unset here is
 	// not a weaker gate, it is no gate.
-	if in.Reply != turn.ToolReply("mattermost") {
+	if in.Reply != turn.ToolReply("slack") {
 		t.Errorf("Reply = %q, want %q — the turn would run with no delivery gate",
 			in.Reply, turn.ToolReply(""))
 	}

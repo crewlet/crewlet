@@ -4,11 +4,13 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // AN API NOBODY CHOSE IS REFUSED, not read as either one.
@@ -24,11 +26,26 @@ func TestAnUnnamedAPIIsRefused(t *testing.T) {
 	if _, err := zero.Client(&nats.Conn{}); !errors.Is(err, jsapi.ErrUnnamed) {
 		t.Errorf("Client on the zero API = %v, want ErrUnnamed", err)
 	}
-	if _, err := zero.Push(&nats.Conn{}); !errors.Is(err, jsapi.ErrUnnamed) {
+	if _, err := zero.Push(&nats.Conn{}, jsprovision.AskTerm(false)); !errors.Is(err, jsapi.ErrUnnamed) {
 		t.Errorf("Push on the zero API = %v, want ErrUnnamed", err)
 	}
 	if _, err := zero.Subject("$JS.API.INFO"); !errors.Is(err, jsapi.ErrUnnamed) {
 		t.Errorf("Subject on the zero API = %v, want ErrUnnamed", err)
+	}
+}
+
+// A PUSH CONTEXT WITH NO WAIT IS REFUSED: the client reads a zero MaxWait as
+// none, and a consumer create held to no term waits on a member for ever, or,
+// given the request term instead, fails while a loaded member is still at it
+// (#2468).
+//
+// Mutation: drop the wait's case from Push, and a zero wait is accepted.
+func TestAPushContextWithNoWaitIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, wait := range []time.Duration{0, -time.Second} {
+		if _, err := jsapi.Account().Push(&nats.Conn{}, wait); err == nil {
+			t.Errorf("Push with a wait of %v was accepted", wait)
+		}
 	}
 }
 

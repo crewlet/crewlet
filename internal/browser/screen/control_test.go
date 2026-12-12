@@ -44,6 +44,12 @@ type fakeControl struct {
 	closes   []bool
 }
 
+// sameCommands reports whether a and b carry the same commands in order: a
+// batch's events make a command no == compares.
+func sameCommands(a, b []browser.Command) bool {
+	return slices.EqualFunc(a, b, func(x, y browser.Command) bool { return reflect.DeepEqual(x, y) })
+}
+
 // asked is what a hub handed its control for one poll's answer.
 type asked struct {
 	after int64
@@ -140,10 +146,12 @@ func (f *fakeControl) handed() []*browser.StateHold {
 	return slices.Clone(f.boxes)
 }
 
-// heldBook is a node's hold book that keeps nothing: these cases trace no
-// hold, which the control package and the across-the-wire case hold.
+// heldBook is a node's hold book that keeps nothing: these cases record and
+// trace no hold, which the control package and the across-the-wire case hold.
 type heldBook struct{}
 
+func (*heldBook) Opened(context.Context, control.Held) error    { return nil }
+func (*heldBook) Ended(context.Context, control.Held) error     { return nil }
 func (*heldBook) Published(context.Context, control.Held) error { return nil }
 
 // newHubWith is a serving hub of the case's job asking ctl, closed as t ends
@@ -499,7 +507,7 @@ func TestAPollWithCommandsWaitingPastItsAfterIsAnsweredAtOnce(t *testing.T) {
 		ctl.poll = control.Poll{Cursor: 4, Commands: []browser.Command{ended}}
 		ctl.mu.Unlock()
 		answer, moved, err := h.Poll(t.Context(), q)
-		if err != nil || moved != nil || answer.Cursor != 4 || !slices.Equal(answer.Commands, []browser.Command{ended}) {
+		if err != nil || moved != nil || answer.Cursor != 4 || !sameCommands(answer.Commands, []browser.Command{ended}) {
 			t.Errorf("a poll at the hub's level with a command past its after: %+v, moved %v, %v; want it answered "+
 				"at once with the command at cursor 4", answer, moved, err)
 		}
@@ -681,7 +689,8 @@ func TestAQueryAndAStreamMarkTheHolderYouAndCarryNoPersonID(t *testing.T) {
 		want := StatusControl{Phase: control.PhaseHeld, Epoch: 3, Holder: "jane-founder", You: you, Since: &since}
 		var query Status
 		query.withView(view, viewer)
-		stream := j.viewFor(shownState{outcome: OutcomeReady, view: &view}, viewer)
+		stream := j.viewFor(shownState{told: tell(verdict{relays: true}, word{outcome: OutcomeReady, own: true},
+			&view), page: &view}, &Stream{person: viewer})
 		for what, st := range map[string]Status{"the query": query, "a stream": stream.Status} {
 			if st.Control == nil || !reflect.DeepEqual(*st.Control, want) || !st.ControlServed {
 				t.Errorf("%s of %s shows %+v (served %v), want %+v", what, viewer, st.Control, st.ControlServed, want)

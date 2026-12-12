@@ -35,6 +35,15 @@
 // told apart by the value's shape; the third arrives as a cookie and yields to
 // any bearer presented beside it.
 //
+// A credential's own end — a machine token's expiry, a session's absolute and
+// idle deadlines, an assistant grant's — was stamped by whichever node minted
+// it, so each arm judges it on the fleet's time at the earliest and hands it on
+// as a [fleettime.Deadline] with that clock ([Lifetime]): no node whose clock
+// runs ahead ends one early (ADR-0203). A proof of identity goes the other way:
+// a session's proof instant, and a Tier A or machine token's proof taken now,
+// is a [fleettime.Proved], and the principal's step-up ceiling is its
+// [fleettime.Lapse] for this node's window, so no node honours it late.
+//
 // # And one derived credential that never crosses a socket
 //
 // The Dashboard Assistant's grant (assist.go, ADR-0050) is a bearer too, told
@@ -108,11 +117,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 )
@@ -124,17 +134,17 @@ var log = logging.Get("api.auth")
 // /otlp/, /mcp/ and /box/ run tokens, reached from INSIDE a sandbox where the
 // API's own token must never go, internal/runtoken; git sends a Basic password
 // no other way, [BoxGitPrefix]) or a client needs them to obtain a token: the
-// dashboard shell, and SEVEN under /auth/: the posture read, sign-in and the
+// dashboard shell, and NINE under /auth/: the posture read, sign-in and the
 // issuer's start (throttle or origin check judge them), the invite and reset
-// links and the issuer's callback (each its own credential), and the SIGN-OUT
-// OF THIS SESSION, which clears the cookie where the identity estate is
-// unreadable. Every other sign-out stays guarded. NOT A /auth/ PREFIX, which
-// would put the credential surface behind no credential; /health and /ready
-// are exact, or a future /health-admin would be exempt.
+// links, the issuer's callback and factor (each its own credential), its key
+// set (public keys), and the SIGN-OUT OF THIS SESSION, which clears the cookie
+// where the estate is unreadable; and the issuer's notices, public
+// ([publicExact]). NOT A /auth/ PREFIX, which would put the credential surface
+// behind no credential; exact /health, or /health-admin is exempt.
 var unguardedExact = map[string]struct{}{
 	"/": {}, PathDashboard: {}, PathDashboardSlash: {}, "/favicon.ico": {}, "/health": {}, "/ready": {},
 	PathAuthConfig: {}, PathAuthLogin: {}, PathAuthLogout: {},
-	PathAuthOIDCStart: {}, PathAuthOIDCCallback: {},
+	PathAuthOIDCStart: {}, PathAuthOIDCCallback: {}, PathAuthOIDCFactor: {}, PathAuthOIDCKeys: {},
 }
 
 // unguardedPrefixes is DERIVED from [publicPrefixes] rather than listed beside
@@ -142,9 +152,11 @@ var unguardedExact = map[string]struct{}{
 // [publicPrefixes]. The rest are exempt and NOT public: the dashboard's
 // /static/ is the shell of the admin surface, served where that surface is, and
 // the invitation and reset links are BROWSER routes a person follows to the
-// dashboard, which the public listener never serves.
+// dashboard, which the public listener never serves. So is an artifact's link
+// ([artifacts.LinkPrefix], ADR-0200), which decides nothing and opens the
+// artifact's page, whose own reads are guarded.
 var unguardedPrefixes = slices.Concat(publicPrefixes, []string{
-	"/static/", AuthInvitePrefix, AuthResetPrefix, OperatePrefix,
+	"/static/", AuthInvitePrefix, AuthResetPrefix, OperatePrefix, artifacts.LinkPrefix,
 })
 
 // OperatePrefix is the operate surface: the routes whatever runs this engine
@@ -166,6 +178,12 @@ const OperatePrefix = "/operate/"
 // without the exemptions, with nothing failing.
 var publicPrefixes = []string{WebhookPrefix, OTLPPrefix, mcpbridge.PathPrefix, BoxGitPrefix, BoxGitletPrefix}
 
+// publicExact are the exact routes outside parties call, beside
+// [publicPrefixes] and deciding the same three things: what the issuer a
+// node configures sends it server to server (ADR-0185). Exact, so nothing
+// else under /auth/ is public.
+var publicExact = []string{PathAuthOIDCEvents, PathAuthOIDCLogout}
+
 // PublicPrefixes is a copy of the prefixes of the routes outside parties call.
 // See [publicPrefixes].
 func PublicPrefixes() []string { return slices.Clone(publicPrefixes) }
@@ -173,6 +191,9 @@ func PublicPrefixes() []string { return slices.Clone(publicPrefixes) }
 // Public reports whether a path is one of the routes outside parties call. See
 // [publicPrefixes].
 func Public(path string) bool {
+	if slices.Contains(publicExact, path) {
+		return true
+	}
 	for _, prefix := range publicPrefixes {
 		if strings.HasPrefix(path, prefix) {
 			return true
@@ -212,6 +233,25 @@ const (
 	// redirect URI a company's client holds. The flight cookie and the ID
 	// token are its credential.
 	PathAuthOIDCCallback = config.OIDCCallbackPath
+
+	// PathAuthOIDCFactor completes an issuer's sign-in with the engine's own
+	// second factor where the company asks it; the sealed factor flight is
+	// its credential.
+	PathAuthOIDCFactor = "/auth/oidc/factor"
+
+	// PathAuthOIDCKeys is the key set an invitation's request to the issuer
+	// is signed under, the client's `jwks_uri` (ADR-0208): on the admin
+	// listener, the client's own host, and never public.
+	PathAuthOIDCKeys = "/auth/oidc/jwks"
+
+	// PathAuthOIDCEvents is where the issuer pushes a security event (RFC
+	// 8935): PUBLIC, called server to server, its signed token the
+	// credential ([publicExact]).
+	PathAuthOIDCEvents = "/auth/oidc/events"
+
+	// PathAuthOIDCLogout is where the issuer posts a back-channel logout
+	// token: public as [PathAuthOIDCEvents] is.
+	PathAuthOIDCLogout = "/auth/oidc/logout"
 
 	// AuthInvitePrefix is the invitation pair, and a PREFIX because the
 	// id is a path segment. Holding the link is the credential — its
@@ -327,7 +367,7 @@ func BindIsLoopback(host string) bool {
 // exemptions already end in a slash, so nothing here can widen what is exempt
 // beyond the trailing-slash spelling of a path that was exempt already.
 func Unguarded(path string) bool {
-	if _, ok := unguardedExact[path]; ok {
+	if _, ok := unguardedExact[path]; ok || slices.Contains(publicExact, path) {
 		return true
 	}
 	for _, prefix := range unguardedPrefixes {
@@ -377,9 +417,11 @@ type Guard struct {
 	// read per request. See [proofWindow] and [Guard.WithSignIn].
 	proof proofWindow
 
-	// now is the clock, injectable so a case can pin what a principal's
-	// freshness is measured against.
-	now func() time.Time
+	// fleet is the fleet's time a credential presented here proves itself
+	// on ([fleettime.Clock.Proved]): a Tier A token, the development
+	// principal. The engine's FleetTime() held to [iam.WindowClockErr], as
+	// every route judges the window on.
+	fleet fleettime.Clock
 
 	// bindings is where a Tier A token's seat binding is read and
 	// resolved. See [SeatBindings] and resolve.go.
@@ -439,7 +481,12 @@ func (g *Guard) BindSeats(bindings SeatBindings) *Guard {
 // keyring — and the reserved token id are refused by config validation, which
 // is where a `crewlet validate` on a laptop can catch them rather than a
 // process discovering them at bind time.
-func New(b *config.Bootstrap) *Guard {
+//
+// fleet is the engine's FleetTime(), which a credential presented here proves
+// itself on, held to [iam.WindowClockErr]; a zero one panics on the first such
+// proof, naming fleettime.New.
+func New(b *config.Bootstrap, fleet fleettime.Clock) *Guard {
+	fleet = fleet.WithinAtMost(iam.WindowClockErr)
 	if b == nil {
 		// No Tier A at all: nobody has said who may act, so nothing
 		// authenticates and every guarded route is refused. That is
@@ -449,7 +496,7 @@ func New(b *config.Bootstrap) *Guard {
 		// AND NO ADMIN POSTURE, whose zero confers nothing rather than
 		// everything — see [iam.AdminPosture.Effective] for why that
 		// direction is the only safe one.
-		return &Guard{now: time.Now, proof: windowOf(config.DefaultSignInPolicy)}
+		return &Guard{fleet: fleet, proof: windowOf(config.DefaultSignInPolicy)}
 	}
 	auth := b.API.Auth
 	tokens := tokensOf(b)
@@ -462,7 +509,7 @@ func New(b *config.Bootstrap) *Guard {
 		// THE NODE WITH NO COMPANY'S READING until [Guard.WithSignIn] hands
 		// it the company's: the engine's defaults within this node's limits.
 		proof: windowOf(func() config.SignInPolicy { return auth.SignInPolicy(nil) }),
-		now:   time.Now, clients: NewClients(b),
+		fleet: fleet, clients: NewClients(b),
 	}
 }
 
@@ -623,9 +670,12 @@ func markNoStore(w http.ResponseWriter, path string) {
 // anything is resolved, so this guard's refusals, the origin check's and every
 // route's own all carry it.
 func (g *Guard) Middleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return g.bindClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		markNoStore(w, path)
+		// THE REQUEST'S OWN CONTEXT, which carries its id, is what this
+		// guard's lines are logged through, never the resolved one below.
+		ctx := r.Context()
 
 		// AN ASSISTANT GRANT IS JUDGED BEFORE THE EXEMPTION LIST: refused
 		// over the wire on every path, and refused on the surfaces it
@@ -660,8 +710,8 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			// credential's own refusal is, it is whoever the tab is handed
 			// to who meets it. Logged at info, as a resolved refusal is: a
 			// browser that changed hands is an ordinary afternoon.
-			log.Info("api_auth_reader_moved", "route", path,
-				"remote", g.Client(r))
+			log.InfoContext(ctx, "api_auth_reader_moved", "route", path,
+				logging.Remote(ClientOf(r)))
 			refuseMovedReader(w)
 			return
 		}
@@ -672,9 +722,9 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			// still signed in is an ordinary consequence of an
 			// offboarding, and a person who has not enrolled their
 			// second factor yet is an ordinary first day.
-			log.Info("api_auth_refused_resolved",
+			log.InfoContext(ctx, "api_auth_refused_resolved",
 				"route", path, "code", refusal.Code,
-				"detail", refusal.Detail, "remote", g.Client(r))
+				"detail", refusal.Detail, logging.Remote(ClientOf(r)))
 			if GitAccess(r) != GitNone {
 				// A GIT CLIENT PRINTS ONLY TEXT: the JSON envelope
 				// reaches a person at a terminal as a bare "returned
@@ -697,7 +747,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			// at the one frame that could still undo it.
 			//nolint:contextcheck // r is the resolved request; see Resolve above
 			log.Log(r.Context(), UnreadLevel(r.Context()), "api_auth_unavailable",
-				"route", path, "remote", g.Client(r))
+				"route", path, logging.Remote(ClientOf(r)))
 			if GitAccess(r) != GitNone {
 				// In git's form, and still saying when to come back:
 				// git does not retry on its own, so the sentence is
@@ -724,7 +774,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			// refused credential decided something. See audit.go.
 			switch {
 			case g.refused(r):
-				log.Warn("api_auth_failed",
+				log.WarnContext(ctx, "api_auth_failed",
 					"route", path,
 					"reason", "credential_refused",
 					// The candidate value is NEVER logged: a rejected
@@ -734,7 +784,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 					// proxy every line would otherwise name the
 					// proxy, which is the one address that tells an
 					// operator nothing about who is guessing.
-					"remote", g.Client(r))
+					logging.Remote(ClientOf(r)))
 			case git == GitFetch, git == GitPush:
 				// A GIT CLIENT'S FIRST REQUEST PRESENTS NOTHING BY DESIGN:
 				// git asks its credential helper only once a 401 carrying
@@ -742,16 +792,16 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 				// here. Logged as the challenge it is answered with, at
 				// debug, so an operator reading a Gitlet node's log tells
 				// the protocol's first step from a browser signed out.
-				log.Debug("api_auth_challenge", "route", path,
-					"remote", g.Client(r))
+				log.DebugContext(ctx, "api_auth_challenge", "route", path,
+					logging.Remote(ClientOf(r)))
 			default:
 				// NOTHING PRESENTED IS NOBODY, NOT A FAILURE: a signed-out
 				// tab, an invitation's page and a probe all ask without
 				// a credential, and a WARN for each was a thousand lines
 				// an hour from one browser, burying the ones that are
 				// somebody's credential turned away.
-				log.Debug("api_auth_anonymous", "route", path,
-					"remote", g.Client(r))
+				log.DebugContext(ctx, "api_auth_anonymous", "route", path,
+					logging.Remote(ClientOf(r)))
 			}
 			// THE SAME REFUSAL ENVELOPE EVERY OTHER SURFACE
 			// ANSWERS WITH. This was a hand-written JSON literal
@@ -778,7 +828,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		actor := iam.ActorFor(principal)
-		log.Debug("api_auth_ok", "actor", actor.Name, "operator_id",
+		log.DebugContext(ctx, "api_auth_ok", "actor", actor.Name, "operator_id",
 			actor.OperatorID, "route", path)
 		//nolint:contextcheck // the resolved request's; see where Resolve is called
 		entry, tierA := TierA(r.Context())
@@ -795,6 +845,14 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 		if refusalStatus(recorded.status) {
 			g.overreached(r, entry, recorded.status)
 		}
+	}))
+}
+
+// bindClient puts the caller's address, resolved through the trusted proxies,
+// on every request the guard sees, for the lines it and those past it write ([ClientOf]).
+func (g *Guard) bindClient(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientKey{}, g.Client(r))))
 	})
 }
 
@@ -818,11 +876,15 @@ func (g *Guard) resolveUnguarded(w http.ResponseWriter, r *http.Request) *http.R
 	return resolved
 }
 
-// remoteHost is the caller's address without its port, for the failure log.
-func remoteHost(r *http.Request) string {
-	addr := r.RemoteAddr
-	if i := strings.LastIndex(addr, ":"); i > 0 {
-		return addr[:i]
+// clientKey carries the caller's address the guard resolved.
+type clientKey struct{}
+
+// ClientOf is r's caller as the guard resolved it, once, through the trusted
+// proxies: the address every line naming the client logs (logging.Remote). The
+// peer's host where no guard ran, which is a wiring bug.
+func ClientOf(r *http.Request) string {
+	if client, ok := r.Context().Value(clientKey{}).(string); ok {
+		return client
 	}
-	return addr
+	return hostOf(r.RemoteAddr)
 }

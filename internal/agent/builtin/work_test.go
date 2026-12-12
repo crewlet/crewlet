@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/caveat"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -1515,7 +1516,7 @@ func TestNoSeatHoldsAnOperatorOnlyTool(t *testing.T) {
 				return builtin.Actor{Handle: "ops", Kind: worklet.AuthorOperator}, nil
 			},
 		},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		operator[tool.Name()] = true
 	}
@@ -1612,7 +1613,7 @@ func TestEveryOperatorToolAnswersOutsideATurn(t *testing.T) {
 	// the tool runs — and a refusal is not the turn prelude this is about, so
 	// without one the case passed having reached nothing.
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
-		Work: work, Authorize: builtin.Decide(chartLeads),
+		Work: work, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		// THE READS ONLY. A write called with no arguments refuses on
 		// its own missing arguments, which is correct and says nothing
@@ -2362,7 +2363,7 @@ func TestACreateRetriedUnderOneSeedFilesOnce(t *testing.T) {
 	}
 	tools := builtin.OperatorTools(builtin.OperatorDeps{
 		Work:      builtin.WorkDeps{Reader: plain, Writer: plain.as, Actor: operator},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	})
 	for _, tool := range tools {
 		if tool.Name() != builtin.CreateWorkItemTool {

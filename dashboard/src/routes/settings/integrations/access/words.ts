@@ -31,7 +31,6 @@ export interface LaneWords {
   rotate: string;
   /**
    * What a seat's scope is: its column heading, a single item, an empty list,
-   * where an empty list is literal the hint under a seat that is on with none,
    * and where the vendor has none to offer, what the picker says instead and
    * the docs section that says how to make one there.
    */
@@ -39,7 +38,6 @@ export interface LaneWords {
     noun: string;
     singular: string;
     empty: string;
-    emptyOn?: string;
     none?: string;
     noneLink?: DocSection & { label: string };
     /** Where the picker's entries come from, said under its list. */
@@ -230,22 +228,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
     tool: "Slack MCP server, one per agent",
     install: "Install in Slack",
   },
-  mattermost: {
-    name: "Mattermost",
-    access: "Role at Mattermost",
-    turnOn: "Turning it on creates a bot account and adds it to the chosen channels.",
-    off: "Crewlet revokes the bot's tokens and deactivates it. Its posts stay.",
-    remove:
-      "Mattermost bots are deactivated, never deleted, so their posts keep their author. Removing stops Crewlet tracking it.",
-    rotate: "Crewlet mints a new token for the bot and revokes the old one.",
-    scope: {
-      noun: "Channels",
-      singular: "channel",
-      empty: "No channels",
-      emptyOn: "In no channel yet, so it cannot read or post anywhere. Choose its channels.",
-    },
-    tool: "Crewlet's chat transport",
-  },
   cloudflare: {
     name: "Cloudflare",
     access: "Token permissions",
@@ -272,7 +254,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
       noun: "Projects",
       singular: "project",
       empty: "No project",
-      emptyOn: "Not in any project yet, so it can reach nothing. Choose its projects.",
       none: "No projects in the organization",
     },
     tool: "the Scaleway MCP server, or scw in its box",

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"encoding/base64"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +79,8 @@ func TestAnIssuerBlockThatCannotBeTrustedIsRefused(t *testing.T) {
 			func(b *Bootstrap) { b.API.ExternalURL = "http://localhost:8000" }},
 		{"a session ceiling past a week", "api.auth.limits.max_session_lifetime", "week",
 			func(b *Bootstrap) { b.API.Auth.Limits.MaxSessionLifetimeRaw = "169h" }},
+		{"a keyring of more keys than the issuer reads", "secrets.keys", "at most 4",
+			func(b *Bootstrap) { b.Secrets.Keys = keysOf(5) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -90,6 +94,36 @@ func TestAnIssuerBlockThatCannotBeTrustedIsRefused(t *testing.T) {
 				t.Errorf("the refusal does not name %s and say %q: %v", tc.path, tc.says, err)
 			}
 		})
+	}
+}
+
+// keysOf is a keyring of n keys, the first the active one's id.
+func keysOf(n int) []SecretKey {
+	keys := make([]SecretKey, 0, n)
+	for i := range n {
+		keys = append(keys, SecretKey{ID: "k" + strconv.Itoa(i+1),
+			Material: base64.StdEncoding.EncodeToString([]byte(strings.Repeat(strconv.Itoa(i), 32)))})
+	}
+	return keys
+}
+
+// A NODE WITH AN ISSUER PUBLISHES A KEY PER KEYRING ENTRY (ADR-0208), at most
+// four, so its keyring holds at most four; a node with no issuer publishes
+// none and keeps any keyring.
+//
+// Mutation: drop the bound, or hold a node with no issuer to it, and a half
+// goes red.
+func TestAnIssuersKeyringHoldsAtMostTheKeysTheNodePublishes(t *testing.T) {
+	t.Parallel()
+	b := withIssuer()
+	b.Secrets.Keys = keysOf(4)
+	if err := b.Validate(); err != nil {
+		t.Errorf("a keyring of four was refused beside an issuer: %v", err)
+	}
+	plain := serving()
+	plain.Secrets.Keys = keysOf(5)
+	if err := plain.Validate(); err != nil {
+		t.Errorf("a keyring of five was refused on a node with no issuer: %v", err)
 	}
 }
 

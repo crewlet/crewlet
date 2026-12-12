@@ -41,9 +41,10 @@ var longestWrittenMarker = sync.OnceValue(func() int {
 
 // prefix is [Prefix] with the length up to which a text is redacted whole and
 // the stream's hold as arguments, so a test can stream a short text at a hold
-// that refuses it. A text the stream refuses ([ErrDecidedEarly], the only error
-// a stream into an [opening] answers) is redacted whole: the opening is then
-// exact at Secrets' cost, and nothing the stream wrote is read.
+// that refuses it. A text the stream refuses ([ErrDecidedEarly] or
+// [ErrStageBound], the only errors a stream into an [opening] answers) is
+// redacted whole: the opening is then exact at Secrets' cost, and nothing the
+// stream wrote is read.
 func prefix(text string, n, readWhole, hold int) (string, int) {
 	n = max(n, 0)
 	if len(text) > readWhole {

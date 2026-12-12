@@ -44,7 +44,7 @@ func aPushAppliedLateIsReportedPending(t *testing.T, newFleet NewFleet) {
 	if err := c.Fleet.Level(c.Ctx, c.Fleet.DataNodes()[0]); err != nil {
 		t.Fatalf("the paused data node catching up once resumed: %v", err)
 	}
-	again := p.Push(c.Ctx, work, c.URL(0), "main")
+	again := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	if again.Err != nil || !again.UpToDate("refs/heads/main") {
 		t.Errorf("the push re-run once it applied: %s, want main up to date", again)
 	}
@@ -68,9 +68,9 @@ func twoPushesToOneRefLandOnce(t *testing.T, newFleet NewFleet) {
 	held, reached := make(chan struct{}), make(chan struct{})
 	c.Fleet.Faults().Arm(gitletfault.HostAfterSync, gitletfault.Action{Once: true, Block: held, Reached: reached})
 	first := make(chan Pushed, 1)
-	go func() { first <- a.Push(c.Ctx, workA, c.URL(0), "main") }()
+	go func() { first <- a.PushOnce(c.Ctx, workA, c.URL(0), "main") }()
 	<-reached
-	second := b.Push(c.Ctx, workB, c.URL(0), "main")
+	second := b.PushOnce(c.Ctx, workB, c.URL(0), "main")
 	close(held)
 	resA := <-first
 	if !second.OK("refs/heads/main") {
@@ -93,7 +93,7 @@ func aFailedUploadStoresNothing(t *testing.T, newFleet NewFleet) {
 	work := p.Init()
 	p.Commit(work, map[string]string{"big.bin": randomFile(64 << 10)}, "big")
 	c.Fleet.Faults().Arm(gitletfault.HostUpload, gitletfault.Action{Once: true, At: 4096, Err: errInjected})
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	reason, rejected := res.Rejected("refs/heads/main")
 	if !rejected || !strings.Contains(reason, "(unavailable: object store unavailable: ") {
 		t.Errorf("a push whose upload failed printed %q, want (unavailable: object store unavailable: …): %s",
@@ -128,7 +128,7 @@ func anUnknownOutcomeIsSaidAndConverges(t *testing.T, newFleet NewFleet) {
 	p := NewPerson(t, c.Fleet, "ceo")
 	work := p.Init()
 	head := p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	reason, rejected := res.Rejected("refs/heads/main")
 	if !rejected || !strings.Contains(reason, "(unknown: outcome unknown (op ") ||
 		!strings.Contains(reason, "fetch, then re-run git push") {
@@ -152,7 +152,7 @@ func aClientThatHangsUpLeavesNoScratch(t *testing.T, newFleet NewFleet) {
 	c.Fleet.Faults().Arm(gitletfault.HostAfterScratch, gitletfault.Action{Once: true, Block: held, Reached: reached})
 	ctx, hangUp := context.WithCancel(c.Ctx)
 	done := make(chan Pushed, 1)
-	go func() { done <- p.Push(ctx, work, c.URL(0), "main") }()
+	go func() { done <- p.PushOnce(ctx, work, c.URL(0), "main") }()
 	<-reached
 	hangUp()
 	<-done
@@ -180,7 +180,7 @@ func anEngineThatDiesInTheHookFailsThePush(t *testing.T, newFleet NewFleet) {
 	work := p.Init()
 	head := p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
 	c.Fleet.Faults().Arm(gitletfault.HostHookClose, gitletfault.Action{Once: true, Err: errInjected})
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	if res.Err == nil || res.OK("refs/heads/main") {
 		t.Errorf("a push whose hook was dropped succeeded: %s", res)
 	}
@@ -204,7 +204,7 @@ func aPushOverTheBlobLimitIsRefusedWhole(t *testing.T, newFleet NewFleet) {
 	p.Git().Run(t, work, "branch", "big")
 	p.Git().Run(t, work, "checkout", "--quiet", "big")
 	p.Commit(work, map[string]string{"big.bin": randomFile(2 << 10)}, "big")
-	res := p.Push(c.Ctx, work, c.URL(0), "main", "big")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main", "big")
 	for _, ref := range []string{"refs/heads/main", "refs/heads/big"} {
 		reason, rejected := res.Rejected(ref)
 		if !rejected || !strings.Contains(reason, "(blob_too_large: blob ") || !strings.Contains(reason, "(big.bin)") {
@@ -232,12 +232,12 @@ func protectionRulesRefuseByName(t *testing.T, newFleet NewFleet) {
 	c.MustPush(p, work, "main", "v1")
 
 	p.Git().Run(t, work, "commit", "--quiet", "--amend", "-m", "one, rewritten")
-	forced := p.PushArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main")
+	forced := p.PushOnceArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main")
 	wantRefused(t, forced, "refs/heads/main", "protected_force")
 
 	p.Commit(work, map[string]string{"b.txt": "b\n"}, "two")
 	p.Git().Run(t, work, "tag", "--force", "v1")
-	res := p.PushArgs(c.Ctx, work, []string{"--force"}, c.URL(0),
+	res := p.PushOnceArgs(c.Ctx, work, []string{"--force"}, c.URL(0),
 		":refs/heads/main", "HEAD:refs/heads/release/1", "v1", "HEAD:refs/crewlet/x")
 	wantRefused(t, res, "refs/heads/main", "protected_delete")
 	wantRefused(t, res, "refs/heads/release/1", "protected_direct")
@@ -261,7 +261,7 @@ func aRefBesideADirectoryOfItsNameIsRefused(t *testing.T, newFleet NewFleet) {
 	c.MustPush(p, work, "main", "HEAD:refs/heads/feature", "HEAD:refs/heads/topic/a")
 	clone := p.Clone(c.URL(0))
 
-	res := p.Push(c.Ctx, work, c.URL(0), "HEAD:refs/heads/feature/x", "HEAD:refs/heads/topic")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "HEAD:refs/heads/feature/x", "HEAD:refs/heads/topic")
 	for ref, inTheWay := range map[string]string{
 		"refs/heads/feature/x": "refs/heads/feature", "refs/heads/topic": "refs/heads/topic/a",
 	} {
@@ -280,7 +280,7 @@ func aRefBesideADirectoryOfItsNameIsRefused(t *testing.T, newFleet NewFleet) {
 		t.Errorf("a clone's fetch after the refused pushes: %v\n%s", err, stderr)
 	}
 
-	renamed := p.Push(c.Ctx, work, c.URL(0), ":refs/heads/feature", "HEAD:refs/heads/feature/v2")
+	renamed := p.PushOnce(c.Ctx, work, c.URL(0), ":refs/heads/feature", "HEAD:refs/heads/feature/v2")
 	if !renamed.OK("refs/heads/feature") || !renamed.OK("refs/heads/feature/v2") {
 		t.Errorf("a rename of feature to feature/v2 in one push: %s", renamed)
 	}
@@ -332,7 +332,7 @@ func anAtomicPushLandsWholeOrNotAtAll(t *testing.T, newFleet NewFleet) {
 		held, reached := make(chan struct{}), make(chan struct{})
 		c.Fleet.Faults().Arm(gitletfault.HostAfterSync, gitletfault.Action{Once: true, Block: held, Reached: reached})
 		done := make(chan Pushed, 1)
-		go func() { done <- x.PushArgs(c.Ctx, workX, opts, c.URL(0), refspecs...) }()
+		go func() { done <- x.PushOnceArgs(c.Ctx, workX, opts, c.URL(0), refspecs...) }()
 		<-reached
 		moveTopic(n)
 		close(held)
@@ -370,7 +370,7 @@ func anUnboundTokenFetchesAndNeverPushes(t *testing.T, newFleet NewFleet) {
 		t.Errorf("an unbound token's clone is at %s, want %s", got, head)
 	}
 	ci.Commit(clone, map[string]string{"ci.txt": "ci\n"}, "from ci")
-	res := ci.Push(c.Ctx, clone, c.URL(0), "main")
+	res := ci.PushOnce(c.Ctx, clone, c.URL(0), "main")
 	if res.Err == nil || !strings.Contains(res.Stderr, "fatal: remote error: this token is not bound to a person: ") {
 		t.Errorf("an unbound token's push printed %s, want fatal: remote error: this token is not bound to a "+
 			"person: …", res)
@@ -422,7 +422,7 @@ func concurrentPushesShareRecords(t *testing.T, newFleet NewFleet) {
 		ended[i] = make(chan struct{})
 		wg.Go(func() {
 			defer close(ended[i])
-			results[i] = p.Push(c.Ctx, work, c.URL(0), branch(i))
+			results[i] = p.PushOnce(c.Ctx, work, c.URL(0), branch(i))
 		})
 	}
 

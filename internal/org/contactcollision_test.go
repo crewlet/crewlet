@@ -68,9 +68,8 @@ func TestTwoSeatsMayNotClaimOneExternalAccount(t *testing.T) {
 		t.Errorf("two distinct Slack ids were refused as a duplicate: %v", err)
 	}
 
-	// CASE COUNTS EXACTLY WHERE THE PLATFORM COUNTS IT. A Mattermost
-	// username, a GitHub login and a GitLab username name one account
-	// however they are capitalised, so two spellings are one collision;
+	// CASE COUNTS EXACTLY WHERE THE PLATFORM COUNTS IT. A GitHub login and
+	// a GitLab username name one account however they are capitalised, so two spellings are one collision;
 	// a Slack member id and an Atlassian account id are opaque, and two
 	// that differ in case are two accounts as far as anything here knows.
 	for _, tc := range []struct {
@@ -78,8 +77,6 @@ func TestTwoSeatsMayNotClaimOneExternalAccount(t *testing.T) {
 		a, b  *org.HumanContact
 		same  bool
 	}{
-		{"mattermost_user_id", &org.HumanContact{MattermostUserID: "Jane.Doe"},
-			&org.HumanContact{MattermostUserID: "jane.doe"}, true},
 		{"github_login", &org.HumanContact{GitHubLogin: "Ada"},
 			&org.HumanContact{GitHubLogin: "ada"}, true},
 		{"gitlab_username", &org.HumanContact{GitLabUsername: "Ada"},

@@ -73,7 +73,7 @@ func (QwenCode) notesHeld(ctx context.Context, box sandbox.Sandbox, session Sess
 // ask's summary: on the release its summary was read on, where no count is
 // asked, whose walk of the same file reads it instead.
 func (QwenCode) recordSummary(ask sandbox.MainThreadAsk) bool {
-	return summaryReleaseWhy(ask.Release, qwenRelease) == "" && !ask.Count
+	return summaryReleaseWhy(ask.Release, qwenRelease()) == "" && !ask.Count
 }
 
 // qwenRunFrom is the first line of session's chat file the box's last run

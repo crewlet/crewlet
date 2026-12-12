@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/scaleway"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -17,9 +18,17 @@ import (
 // permanent), as the Agents tab's save writes one.
 func grantOf(id, set string, expires time.Time, projects ...string) config.SeatGrant {
 	return config.SeatGrant{
-		ID: id, Permission: set, Scope: projects, ExpiresAt: expires,
+		ID: id, Permission: set, Scope: projects, ExpiresAt: lapseOf(expires),
 		GrantedBy: "Ada", GrantedAt: time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC), Reason: "a cluster upgrade",
 	}
+}
+
+// lapseOf is an expiry at t, nil for the zero time: a permanent grant.
+func lapseOf(t time.Time) *fleettime.Lapse {
+	if t.IsZero() {
+		return nil
+	}
+	return config.SeatGrantLapseIn(fleettime.New(func() time.Time { return t }, nil), 0)
 }
 
 // ruleWith is the policy's rule that holds set, and false where none does.
@@ -246,9 +255,10 @@ func TestABucketsSettingsAreGrantedForOneChange(t *testing.T) {
 		"permanently": {time.Time{}, false},
 	} {
 		after := before
-		after.Grants = []seataccess.Grant{{Permission: "ObjectStorageBucketsWrite", ExpiresAt: c.expires,
+		after.Grants = []seataccess.Grant{{Permission: "ObjectStorageBucketsWrite", ExpiresAt: lapseOf(c.expires),
 			Target: "user-uploads", Request: "aaaaaaaaaa", Reason: "make it private"}}
-		if err := seataccess.CheckGrants(opts, before, after, w.clock); (err == nil) != c.saves {
+		if err := seataccess.CheckGrants(opts, before, after,
+			fleettime.New(func() time.Time { return w.clock }, nil)); (err == nil) != c.saves {
 			t.Errorf("granting it %s: %v, want saved %v", name, err, c.saves)
 		}
 	}

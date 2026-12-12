@@ -20,9 +20,9 @@
  * else ([scopeName]): drawn from the id, a role schedule's scope read as a
  * uuid and linked to a page nobody has.
  *
- * AND A FIRE HAS FIVE OUTCOMES. The scheduler records `fired`,
- * `fired_manually` (a person ran it now, off its cron), `skipped_catchup` or
- * `skipped_paused`, and the history reports a fire its
+ * AND A FIRE HAS SIX OUTCOMES. The scheduler records `fired`,
+ * `fired_manually` (a person ran it now, off its cron), `skipped_catchup`,
+ * `skipped_paused` or `skipped_held`, and the history reports a fire its
  * seat did not run, because a later fire of the schedule ran in its place, as
  * `skipped_superseded`. None of them is a turn's outcome, so "recent
  * failures" counted a value the engine cannot emit and read 0 for ever on
@@ -128,6 +128,7 @@ const OUTCOME_TONE: Record<string, "success" | "neutral"> = {
   fired_manually: "success",
   skipped_catchup: "neutral",
   skipped_paused: "neutral",
+  skipped_held: "neutral",
   skipped_superseded: "neutral",
 } satisfies Record<FireOutcome, "success" | "neutral">;
 
@@ -138,6 +139,7 @@ const OUTCOME_LABEL: Record<string, string> = {
   fired_manually: "fired · run now",
   skipped_catchup: "skipped · missed",
   skipped_paused: "skipped · paused",
+  skipped_held: "skipped · on hold",
   skipped_superseded: "skipped · replaced",
 } satisfies Record<FireOutcome, string>;
 
@@ -157,6 +159,7 @@ const OUTCOME_WHY: Record<string, string> = {
   fired_manually: "A person ran it now, outside its schedule",
   skipped_catchup: "Missed, outside the catchup window",
   skipped_paused: "The seat was paused",
+  skipped_held: "The company was on hold",
   skipped_superseded: "A later fire of this schedule ran in its place",
 } satisfies Record<Exclude<FireOutcome, "fired">, string>;
 

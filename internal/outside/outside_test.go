@@ -241,7 +241,6 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 	values["github"]["installation"] = []string{"12345"}
 	values["google_cloud"] = outside.Values{"project": {"acme-prod"}}
 	values["aws"] = outside.Values{"region": {"eu-west-1"}}
-	values["mattermost"] = outside.Values{"host": {"chat.example.com"}}
 	values["jira"] = outside.Values{"site": {"acme.atlassian.net"}}
 	values["confluence"] = outside.Values{"site": {"acme.atlassian.net"}}
 	values["meta_ads"] = outside.Values{"app_id": {"1234"}}
@@ -307,9 +306,9 @@ func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
 			t.Errorf("Allowed(google_play, %s) = %v, want %v", address, got, want)
 		}
 	}
-	own := outside.Values{"host": {"chat.example.com"}}
-	if !outside.AllowedFor("mattermost", "https://chat.example.com/", own) ||
-		outside.Allowed("mattermost", "https://chat.example.com/") {
+	own := outside.Values{"host": {"gitlab.acme.example"}}
+	if !outside.AllowedFor("gitlab", "https://gitlab.acme.example/", own) ||
+		outside.Allowed("gitlab", "https://gitlab.acme.example/") {
 		t.Error("a configured host is not allowed for its company alone")
 	}
 }

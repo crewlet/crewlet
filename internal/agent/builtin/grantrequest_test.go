@@ -15,7 +15,9 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
 	_ "github.com/crewlet/crewlet/internal/cloudflare" // registers the vendor whose lane takes grants
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -80,6 +82,9 @@ func (d *fakeGrantDesk) Granted(context.Context, string, string, bool) (bool, er
 	defer d.mu.Unlock()
 	return d.granted, nil
 }
+
+// Fleet is the node's own clock, unmeasured.
+func (d *fakeGrantDesk) Fleet() fleettime.Clock { return fleettime.New(nil, nil) }
 
 func (d *fakeGrantDesk) Declined(_ context.Context, id, _ string) error {
 	d.mu.Lock()
@@ -189,7 +194,7 @@ func TestAPermissionRequestNobodyCouldGrantIsRefused(t *testing.T) {
 	t.Parallel()
 	held := newGrantDesk()
 	held.want.Grants = []seataccess.Grant{{ID: "g0000000001", Permission: "Origin Read",
-		ExpiresAt: time.Now().Add(time.Hour)}}
+		ExpiresAt: config.SeatGrantLapseIn(held.Fleet(), time.Hour)}}
 	off := newGrantDesk()
 	off.want.Enabled = false
 	for name, c := range map[string]struct {
@@ -357,9 +362,9 @@ func TestAPermissionIsAnsweredOnlyOnceItsAgentHoldsIt(t *testing.T) {
 // grantAdmin is an administrator, within the step-up window where fresh, through
 // a machine token where via names one.
 func grantAdmin(fresh bool, via string) context.Context {
-	reauth := time.Now().Add(-time.Minute)
+	reauth := fleettime.New(nil, nil).LapseIn(-time.Minute)
 	if fresh {
-		reauth = time.Now().Add(time.Hour)
+		reauth = fleettime.New(nil, nil).LapseIn(time.Hour)
 	}
 	if via == "" {
 		via = "session:browser"

@@ -132,16 +132,17 @@ func TestAStreamWritesWhatSecretsDoesHoweverTheTextIsCut(t *testing.T) {
 }
 
 // A WINDOW LIVES ONLY FOR THE STEP THAT READS IT: a stage reads its input in
-// place, a view of one buffer that later input slides down or replaces, so
-// nothing a step keeps may be a view of it. With every stage's buffer replaced
-// after each take and the old one filled with bytes no text holds
-// ([redact.NewPoisonedStream]), a stream still writes what Secrets does: over
-// the corpus, a value of escaped breaks across several windows at each of its
-// alignments, and an AWS secret's key whose separator's spaces run to a
-// stage's first window's end at every byte of the key, the spaces and past.
+// place, a view of a buffer later input slides down or replaces, so nothing a
+// step keeps may be a view of it. With each stage's buffer replaced after each
+// take, the old one filled with bytes no text holds ([redact.NewPoisonedStream]),
+// a stream still writes what Secrets does: over the corpus, a value of escaped
+// breaks across windows at each alignment, an AWS secret's key across where a
+// window's decisions end, and one whose spaces outrun the first window's read,
+// kept past the take (ruleStage.openSeparator's head), which only the key's
+// claim reads and no plain stream's output.
 //
-// Mutation: keep a view of the window as the key a separator's spaces wait on
-// (ruleStage.openSeparator's head), and that key reads other bytes.
+// Mutation: keep a value's trailing backslashes as a view of the window
+// (valueWriter.pending), and the escaped break they open reads other bytes.
 func TestAWindowLivesOnlyForTheStepThatReadsIt(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1170, 70))
@@ -157,6 +158,12 @@ func TestAWindowLivesOnlyForTheStepThatReadsIt(t *testing.T) {
 		shape := key + "      = " + b64 + " "
 		for k := 1; k <= len(shape)-len(b64); k++ {
 			texts[fmt.Sprintf("%s, a window's end %d bytes in", key, k)] = filler[:redact.StageAdvance-k] + shape + filler
+		}
+		lead := filler[:1<<10]
+		for k := range 3 {
+			spaces := strings.Repeat(" ", redact.StageStep-len(lead)-len(key)+k)
+			texts[fmt.Sprintf("%s, its separator's spaces past the first window's read by %d", key, k)] = lead + key +
+				spaces + "= " + b64 + " \n" + filler
 		}
 	}
 	// The stages take the same pieces however the text is cut, so one cut

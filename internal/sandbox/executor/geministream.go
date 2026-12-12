@@ -134,7 +134,7 @@ type geminiEvents struct {
 
 	// calls is each pending call's number by its id, forgotten as its result
 	// arrives; seq numbers the run's calls ([activityline]).
-	calls map[string]int
+	calls peakMap[string, int]
 	seq   int
 
 	session string
@@ -145,6 +145,9 @@ type geminiEvents struct {
 	// unbridged is why the bridge's hook stopped a call, "" for none
 	// ([geminiUnbridgedEvent]).
 	unbridged string
+	// countLost says the receiver counting the run's requests ended while
+	// Gemini CLI ran ([geminiCountLostEvent]).
+	countLost bool
 	usage     *geminiTokens
 	stats     *geminiStats
 	requests  int
@@ -205,18 +208,14 @@ func (d *geminiEvents) Line(line []byte) {
 			d.transcript.add(l)
 		}
 		if id := looseString(ev.ToolID); id != "" {
-			if d.calls == nil {
-				d.calls = map[string]int{}
-			}
-			d.calls[id] = d.seq
+			d.calls.put(id, d.seq)
 		}
 	case "tool_result":
 		id := looseString(ev.ToolID)
-		seq, ok := d.calls[id]
+		seq, ok := d.calls.take(id)
 		if !ok {
 			return
 		}
-		delete(d.calls, id)
 		if looseString(ev.Status) == "success" {
 			d.transcript.add(activityline.OK(seq, activityline.Took{}))
 		} else {
@@ -253,6 +252,9 @@ func (d *geminiEvents) Line(line []byte) {
 		if d.unbridged == "" {
 			d.unbridged = firstNonBlank(looseString(ev.Message), "a call named inside the bridge's names was not the bridge's")
 		}
+	case geminiCountLostEvent:
+		d.countLost = true
+		d.transcript.add(activityline.Words(activityline.TagError, geminiCountLostWords))
 	case geminiUsageEvent:
 		var tokens geminiTokens
 		if wireObject(ev.Tokens) && wireDecode(ev.Tokens, &tokens) == nil {
@@ -354,7 +356,7 @@ func (d *geminiEvents) Result() sandbox.Result {
 		text = withNote(strings.TrimSpace(kept), fmt.Sprintf("(%s more of the answer not kept: past the %s "+
 			"a run's answer is read to)", humanSize(int64(d.dropped+held)), humanSize(sandbox.MaxFileBytes)))
 	}
-	success := d.status == "success" && d.unbridged == ""
+	success := d.status == "success" && d.unbridged == "" && !d.countLost
 	if !success {
 		// A FAILED RUN'S WORDS ARE ITS ERROR'S: a limit or a refused sign-in is
 		// read off the answer before the error, and the model's own reply can
@@ -373,6 +375,8 @@ func (d *geminiEvents) Result() sandbox.Result {
 	switch {
 	case d.unbridged != "":
 		res.Error, res.Unbridged = d.unbridged, true
+	case d.countLost:
+		res.Error = geminiCountLostWords
 	case d.result == nil:
 		res.Error = "the harness stopped before it reported how its run ended: its stream has no result event"
 	default:

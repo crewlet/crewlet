@@ -1,0 +1,4 @@
+Error: Internal error: {
+  "message": "Unauthorized (401) from http://127.0.0.1:8000/v1/responses: Client specified an invalid argument: Incorrect API key provided: xa***ey. You can obtain an API key from https://console.x.ai.\n\n  Model:     grok-4.6\n  Auth:      ApiKey\n  Version:   2.0.15\n  Available: grok-4.6",
+  "http_status": 401
+}

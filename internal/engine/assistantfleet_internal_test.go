@@ -163,12 +163,12 @@ func TestTheCompanysWindowsStillHoldACappedPerson(t *testing.T) {
 	}
 }
 
-// A NODE IS GONE ONLY WHEN ITS PRESENCE LEASE IS: the assistant closes a turn
-// interrupted on the roster's word, so a store that cannot answer must never
-// read as an absent node.
+// A NODE IS GONE ONLY WHEN ITS PRESENCE LEASE IS: the sandbox's waiter counts
+// a node's absence on the roster's word, so a store that cannot answer must
+// never read as an absent node.
 //
 // Mutation: answer (false, nil) on a read error and an unreachable store
-// closes every remote turn interrupted.
+// reads every node absent.
 func TestTheRosterNeverReadsAnUnreachableStoreAsGone(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -183,9 +183,6 @@ func TestTheRosterNeverReadsAnUnreachableStoreAsGone(t *testing.T) {
 	}
 	if ok, err := roster.Present(ctx, "node-b"); err != nil || ok {
 		t.Fatalf("a node holding no lease reads %v, %v; want absent", ok, err)
-	}
-	if nodes, err := roster.Nodes(ctx); err != nil || len(nodes) != 1 || nodes[0] != "node-a" {
-		t.Fatalf("the roster lists %v, %v; want node-a, the one node holding its lease", nodes, err)
 	}
 	down := nodeRoster{coord: unreachable{backend}}
 	if ok, err := down.Present(ctx, "node-b"); err == nil {

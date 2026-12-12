@@ -186,7 +186,7 @@ func TestAStatelessNodeInAMaintenanceModeServesAFileAndTakesNone(t *testing.T) {
 		t.Fatalf("company config: %v", err)
 	}
 	ring := fleetRing(t)
-	dataLn := bridgeListener(t, "")
+	dataLn := bridgeListener(t)
 	data, dataBoot := bootDataMember(t, cfg, model, nil, dataLn, ring, nil)
 	data.app, data.server = serveAPI(t, data.engine, dataBoot, data.chat.Hub(), dataLn, nil)
 	waitFor(t, "the data node to serve its estate", hydrated(t, data.engine))

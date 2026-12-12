@@ -21,6 +21,8 @@ import { useDataStore } from "~/lib/artifacts/useDataStore.ts";
 import type { ArtifactDetail, ArtifactVersionSummary } from "~/protocol/index.ts";
 
 const ID = "0192f2c4-3333-7000-8000-000000000003";
+/** The artifact's link as the engine answers it (ADR-0200). */
+const LINK = "https://crewlet.example.com/artifact/0j5vg7a3xgc1nbzj4rt0y1h9x8";
 
 let detail: ArtifactDetail;
 const versions = [3, 2, 1].map(
@@ -202,6 +204,7 @@ beforeEach(() => {
     status: "live",
     capabilities: [],
     share_count: 2,
+    link: LINK,
     created_by: { name: "ada", kind: "human" },
     updated_by: { name: "ada", kind: "human" },
     created_at: "2026-10-17T10:00:00Z",
@@ -249,6 +252,32 @@ test("draws one bar over the artifact: the title as the heading, and no tab stri
   expect(screen.queryByRole("tablist")).toBeNull();
   expect(screen.getByText("The artifact itself")).toBeTruthy();
   expect(screen.queryByRole("complementary")).toBeNull();
+});
+
+// COPY LINK COPIES THE ARTIFACT'S LINK (ADR-0200), from the bar's More and
+// from Details alike: the link the engine answered, never the dashboard's own
+// fragment address. Mutation: copy `#/artifacts/<id>` on this origin and
+// neither write is the link.
+test("Copy link, in More and in Details, copies the artifact's link the engine answered", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const had = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    mount(`#/artifacts/${ID}?panel=details`);
+    const more = [...screen.getByRole("banner").querySelectorAll(".crewlet-artifact-bar__wide")]
+      .map((el) => within(el as HTMLElement).queryByRole("button", { name: /^More for/ }))
+      .find(Boolean)!;
+    fireEvent.click(more);
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Copy link" }));
+    expect(await screen.findByText("Link copied")).toBeTruthy();
+    const details = screen.getByRole("complementary", { name: "Details" });
+    fireEvent.click(within(details).getByRole("button", { name: "Copy link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(writeText.mock.calls).toEqual([[LINK], [LINK]]);
+  } finally {
+    if (had) Object.defineProperty(navigator, "clipboard", had);
+    else delete (navigator as unknown as Record<string, unknown>).clipboard;
+  }
 });
 
 // A ROOM NOTHING ASKS AGAIN IS A PAUSE, SAID AS THE ZERO RULE ASKS: a node no

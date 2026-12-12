@@ -1,72 +1,62 @@
 package executor
 
 import (
+	"io"
 	"strings"
 	"testing"
-
-	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// presetEntries is a decoder that hands out one entry made in advance for each
-// line it is fed, so what a read allocates is the reading's own cost alone.
-type presetEntries struct {
-	entries     []string
-	given, seen int
+// writeCounter is a redaction stream that writes what it is fed as it is and
+// counts the writes and flushes.
+type writeCounter struct {
+	w               io.Writer
+	written         int64
+	writes, flushes int
+	parksAsAStream
 }
 
-func (d *presetEntries) Line([]byte)            { d.seen++ }
-func (d *presetEntries) Skipped(LongLine)       {}
-func (d *presetEntries) Undecided() int         { return 0 }
-func (d *presetEntries) Result() sandbox.Result { return sandbox.Result{} }
-func (d *presetEntries) Ended() bool            { return false }
-func (d *presetEntries) Requests() int          { return 0 }
-func (d *presetEntries) InFlight() int          { return 0 }
-func (d *presetEntries) Entries(bool) []string {
-	out := d.entries[d.given:d.seen]
-	d.given = d.seen
-	return out
+func (c *writeCounter) Write(p []byte) (int, error) {
+	c.writes++
+	c.written += int64(len(p))
+	return c.w.Write(p)
 }
 
-// A LIVE READ ADDS ITS ENTRIES ONCE: the pending text a read's entries join is
-// built once, so a read of tens of thousands of short events costs no more
-// allocations than a read of one, and no more bytes than a few copies of the
-// stream and its text, and the transcript holds every entry, in order.
+func (c *writeCounter) Flush() (int64, int, error) {
+	c.flushes++
+	return c.written, 0, nil
+}
+
+func (c *writeCounter) Close() error { return nil }
+
+// A TRANSCRIPT WRITES ITS ENTRIES TO ITS REDACTION A CHUNK AT A TIME: tens of
+// thousands of short entries cost a write per [lineChunkBytes] of them, not
+// one each, since each write of a live redaction asks what it settled; and the
+// record holds every entry, in order.
 //
-// Not parallel: the counts are the process's ([allocationsOf]).
-//
-// Mutation: add each entry to the pending text on its own, and the read costs
-// an allocation and a copy of the text so far per entry.
-func TestALiveReadAddsItsEntriesOnce(t *testing.T) {
-	read := func(n int) (objects, bytes uint64, text string) {
-		b := sandbox.NewFakeSandbox("box-many-entries")
-		p := PathsFor(b)
-		b.Put(p.Stream(), strings.Repeat("{}\n", n))
-		entries := make([]string, n)
-		for i := range entries {
-			entries[i] = "a step " + string(rune('a'+i%26))
-		}
-		var f follower
-		objects, bytes = allocationsOf(t, func() {
-			f = follower{lineBound: maxLineBytes, dec: &presetEntries{entries: entries}}
-			if err := f.readEvents(t.Context(), b, p.Stream(), false); err != nil {
-				t.Fatalf("readEvents: %v", err)
-			}
-		})
-		return objects, bytes, f.transcript.text
-	}
+// Mutation: write each entry to the redaction on its own, and the transcript
+// costs a write per entry.
+func TestATranscriptWritesItsEntriesToItsRedactionAChunkAtATime(t *testing.T) {
+	t.Parallel()
 	const many = 20000
-	oneObjects, oneBytes, _ := read(1)
-	manyObjects, manyBytes, text := read(many)
-	if lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n"); len(lines) != many ||
-		lines[0] != "a step a" || lines[many-1] != "a step "+string(rune('a'+(many-1)%26)) {
-		t.Fatalf("the transcript holds %d lines, %.20q first; want all %d entries in order",
-			len(lines), lines[0], many)
+	var counter *writeCounter
+	// Held to a byte, so it streams from its first entry.
+	tr := transcriptLines{hold: 1, newStream: func(w io.Writer) liveRedaction {
+		counter = &writeCounter{w: w}
+		return counter
+	}}
+	entries := make([]string, many)
+	for i := range entries {
+		entries[i] = "a step " + string(rune('a'+i%26))
+		tr.add(entries[i])
 	}
-	if manyObjects > oneObjects+listSlack {
-		t.Errorf("a read of %d entries costs %d allocations, and a read of one %d", many, manyObjects, oneObjects)
+	text, lines, bytes := tr.result()
+	join := strings.Join(entries, "\n")
+	if text != join || lines != 0 || bytes != 0 {
+		t.Fatalf("the record holds %d bytes, counting %d lines and %d bytes left out; want the %d bytes of "+
+			"every entry, in order", len(text), lines, bytes, len(join))
 	}
-	if limit := oneBytes + listCopies*uint64(3*many+len(text)); manyBytes > limit {
-		t.Errorf("a read of %d entries, %d bytes of text, costs %d bytes allocated, more than %d copies of "+
-			"its stream and text", many, len(text), manyBytes, listCopies)
+	if most := len(join)/lineChunkBytes + 2; counter.writes > most {
+		t.Errorf("%d entries, %d bytes, took %d writes to the redaction; want at most %d", many, len(join),
+			counter.writes, most)
 	}
 }

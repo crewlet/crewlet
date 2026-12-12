@@ -18,13 +18,29 @@ import (
 // write arbitrates on the room, so a second node costs a refused record.
 // Chatlet only, and only for an activated company: a vendor-chat company
 // writes nothing into this log, and an unactivated chart is not the company's.
-func (e *Engine) applyAutoJoinRooms(ctx context.Context, c *Company) {
+func (e *Engine) applyAutoJoinRooms(ctx context.Context, c *Company, run *followRun) {
 	rooms := e.ChatStore()
 	if rooms == nil || c == nil || c.Org == nil || c.Config == nil ||
 		c.Config.ChatBackendFor() != config.ChatChatlet || c.ActivatedAt.IsZero() {
 		return
 	}
-	applyAutoJoin(ctx, rooms, chartSeats(c.Org))
+	applyAutoJoin(ctx, rooms, run, chartSeats(c.Org))
+}
+
+// pendingAutoJoin notes a room's newcomers' write refused for now in the
+// step's run ([followRun.note]), under a fresh operation per call as the store
+// mints it: a refusal for now appended nothing, and a second landing finds
+// them accounted for, so it puts nobody in twice.
+type pendingAutoJoin struct {
+	autoJoinWriter
+	run *followRun
+}
+
+func (r pendingAutoJoin) AutoJoin(ctx context.Context, actor chatlet.Actor, channelID string,
+	seats []string) (chatlet.Written, []string, error) {
+
+	written, added, err := r.autoJoinWriter.AutoJoin(ctx, actor, channelID, seats)
+	return written, added, r.run.note(err)
 }
 
 // autoJoinWriter is the half of [chatlet.Store] the pass writes through.
@@ -35,9 +51,13 @@ type autoJoinWriter interface {
 }
 
 // applyAutoJoin puts the chart's newcomers in every auto-join room. BEST
-// EFFORT, as for the unit rooms: a room whose write failed takes them in at the
-// next activation or restart, because they are still not accounted for.
-func applyAutoJoin(ctx context.Context, rooms autoJoinWriter, seats []string) {
+// EFFORT, as for the unit rooms: a write refused for now keeps the step pending
+// ([pendingAutoJoin]), and a room whose write failed otherwise takes them in at
+// the next activation or restart, because they are still not accounted for.
+func applyAutoJoin(ctx context.Context, writer autoJoinWriter, run *followRun,
+	seats []string) {
+
+	rooms := pendingAutoJoin{autoJoinWriter: writer, run: run}
 	ids, err := rooms.AutoJoinRooms(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "chat_auto_join_unreadable", "error", err.Error(),
@@ -51,6 +71,8 @@ func applyAutoJoin(ctx context.Context, rooms autoJoinWriter, seats []string) {
 	for _, id := range ids {
 		_, added, err := rooms.AutoJoin(ctx, actor, id, seats)
 		switch {
+		case refusedForNow(err):
+			// The step is pending, and says so once ([pendingStep]).
 		case err != nil:
 			log.WarnContext(ctx, "chat_auto_join_failed", "channel", id,
 				"error", err.Error(), "detail", "the newcomers to the company "+

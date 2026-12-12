@@ -11,11 +11,13 @@ import (
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -63,6 +65,10 @@ type core struct {
 	iamReader *iamdomain.Reader
 	iamWriter *iamdomain.Writer
 
+	// iamLog is the identity log's clock, which stamped every trail row the
+	// retention sweep's horizons are judged against.
+	iamLog iamdomain.LogClock
+
 	// artifactsReader and artifactsWriter are the artifacts estate's two
 	// sides, built on every data node for the identity estate's reason
 	// ([core.openArtifacts]).
@@ -80,6 +86,10 @@ type core struct {
 	// ([core.openAssistant]).
 	assistantReader *assistantdomain.Reader
 	assistantWriter *assistantdomain.Writer
+
+	// assistantLog is the assistant log's clock, which stamped every
+	// proposal's instants the assistant's windows are judged against.
+	assistantLog assistant.LogClock
 
 	// executorReader and executorWriter are the executor log's two sides,
 	// built on every data node for the same reason ([core.openExecutor]).
@@ -356,11 +366,13 @@ func (c *core) openIAM(e *Engine, sl *stateLog, nodeID string) error {
 		// The limit whatever runs the engine set through its operate grant,
 		// read from the fleet's record at each invitation or create.
 		PeopleLimit: e.peopleLimit,
+		// Every link, invitation and token expiry it mints or judges.
+		Fleet: e.FleetTime(),
 	})
 	if err != nil {
 		return fmt.Errorf("engine: iam writer: %w", err)
 	}
-	c.iamReader, c.iamWriter = reader, writer
+	c.iamReader, c.iamWriter, c.iamLog = reader, writer, running.log
 	return nil
 }
 
@@ -402,6 +414,23 @@ func (e *Engine) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain
 	return reader.People(ctx, q)
 }
 
+// PeopleCount is how many people the company has ([iamdomain.Reader.PeopleCount]),
+// proved at the identity log's end, read first, for [Engine.AnyPerson]'s
+// reason: rows behind it would count too few. A node without `data` holds no
+// directory and answers [store.ErrNoEstate], as [Engine.People] does.
+func (e *Engine) PeopleCount(ctx context.Context) (int, error) {
+	reader := e.IAM()
+	if reader == nil {
+		return 0, fmt.Errorf("engine: this node holds no identity directory; ask a node "+
+			"with the data role: %w", store.ErrNoEstate)
+	}
+	end, err := e.IdentityLogEnd(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
+	}
+	return reader.PeopleCount(ctx, end)
+}
+
 // AnyPerson reports whether this company has a person enrolled (a service
 // account alone does not count) — `/health`'s `identity` and the boot's
 // `iam_unclaimed` line — with "nobody" PROVED against the identity log's end,
@@ -432,7 +461,7 @@ func (e *Engine) AnyPerson(ctx context.Context) (bool, error) {
 // administrator a stolen laptop's session had ended. An unreadable log end is
 // unknown too.
 func (e *Engine) SessionStanding(ctx context.Context, lineage string,
-	now time.Time) (string, bool, error) {
+	fleet fleettime.Clock) (string, bool, error) {
 
 	c := e.core.Load()
 	if c == nil {
@@ -442,7 +471,22 @@ func (e *Engine) SessionStanding(ctx context.Context, lineage string,
 	if err != nil {
 		return "", false, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
 	}
-	return c.iamReader.SessionStanding(ctx, lineage, now, end)
+	return c.iamReader.SessionStanding(ctx, lineage, fleet, end)
+}
+
+// SessionsToSignOut is the sessions a back-channel logout ends, proved at the
+// identity log's end read when the logout arrived ([Engine.IdentityLogEnd],
+// [iamdomain.Reader.SessionsToSignOut]), for [Engine.SessionStanding]'s
+// reason: a session whose start this node has not applied must not outlive
+// the issuer's logout.
+func (e *Engine) SessionsToSignOut(ctx context.Context, person, under string,
+	fleet fleettime.Clock, end uint64) ([]iamdomain.SessionRecord, bool, error) {
+
+	c := e.core.Load()
+	if c == nil {
+		return nil, false, errNoCoreRuntime
+	}
+	return c.iamReader.SessionsToSignOut(ctx, person, under, fleet, end)
 }
 
 // ResetByID is one password reset link as this node's rows hold it, with

@@ -1352,6 +1352,22 @@ test("an executor closed by a reply too long to take is not drawn as answered", 
   expect(doingLine(row("resumed", null))).toBe("Resuming after an answer.");
 });
 
+/**
+ * A LAUNCH WAITING FOR ITS NODE'S MEMORY SAYS SO, and since when: other runs
+ * on the node hold the memory its box's harness run needs, and "Setting up
+ * the box" would say it was making progress it is not.
+ *
+ * Mutation: read the status alone, and the board says "Setting up the box."
+ */
+test("a launch waiting for its node's memory says so", () => {
+  const row = (memory_wait_since: string) =>
+    ({ status: "launching", memory_wait_since }) as unknown as ExecutorRow;
+  expect(doingLine(row("2026-12-09T10:00:00Z"))).toMatch(
+    /^Waiting since .+ for the node's memory, which other runs hold\.$/,
+  );
+  expect(doingLine(row(""))).toBe("Setting up the box.");
+});
+
 /** A held SSH command, put to its delegate first (ADR-0125); `escalated` once it reached people. */
 function delegatedRun(escalated: boolean): ExecutorRow {
   return run({

@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -21,7 +22,7 @@ func TestAReportsWeekReadsTheFlowAndNoWeekBeforeTheCompany(t *testing.T) {
 	surface, _ := configSurface(t, companyDoc)
 	work := &stubWork{flowHours: []worklet.FlowHours{{Seat: "dev", State: worklet.FlowDue, Stood: 3 * time.Hour}},
 		pickups: []time.Duration{20 * time.Minute}}
-	s := queries.Sources{Config: surface, Work: work}
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface, Work: work}
 	if _, _, err := s.WeekOf(t.Context(), pinned.AddDate(0, 0, -7), pinned); !errors.Is(err, advisor.ErrWeekUnmeasured) {
 		t.Errorf("the week before the company's first document read as %v, want it unmeasured", err)
 	}

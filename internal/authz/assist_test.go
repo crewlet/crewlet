@@ -129,11 +129,11 @@ func TestAnAssistNeverRowRefusesAnAssistedPrincipal(t *testing.T) {
 		seatOnly, _ := authz.SeatOnlyOf(a)
 		admitted := false
 		for name, object := range assistObjects(keyboard) {
-			want := authz.Decide(t.Context(), keyboard, a, object, nimbus(), decidedAt)
+			want := authz.Decide(t.Context(), keyboard, a, object, nimbus(), decidedOn)
 			admitted = admitted || want.Allowed
 			for _, scope := range iam.AssistScopes {
 				got := authz.Decide(t.Context(), assisted(keyboard, scope), a, object,
-					nimbus(), decidedAt)
+					nimbus(), decidedOn)
 				switch {
 				case got.Allowed || got.Unknown():
 					t.Errorf("%s about %s through a %s grant decided %+v, want "+
@@ -166,12 +166,12 @@ func TestAnAssistNeverRowRefusesAnAssistedPrincipal(t *testing.T) {
 	for _, a := range []authz.Action{authz.ActionArtifactTrash,
 		authz.ActionArtifactForce, authz.ActionArtifactTransfer} {
 		if want := authz.Decide(t.Context(), stranger, a, private, nimbus(),
-			decidedAt); !want.NotFound() {
+			decidedOn); !want.NotFound() {
 			t.Fatalf("the control decided %+v on %s, want not found", want, a)
 		}
 		for _, scope := range iam.AssistScopes {
 			if got := authz.Decide(t.Context(), assisted(stranger, scope), a,
-				private, nimbus(), decidedAt); !got.NotFound() {
+				private, nimbus(), decidedOn); !got.NotFound() {
 				t.Errorf("%s on an artifact the person holds no relation to decided "+
 					"%+v through a %s grant, which names that it exists", a, got, scope)
 			}
@@ -208,11 +208,11 @@ func TestAReadGrantTakesOnlyAssistReadRows(t *testing.T) {
 		}
 		presence, _ := authz.PresenceOf(a)
 		for name, object := range assistObjects(keyboard) {
-			want := authz.Decide(t.Context(), keyboard, a, object, nimbus(), decidedAt)
+			want := authz.Decide(t.Context(), keyboard, a, object, nimbus(), decidedOn)
 			read := authz.Decide(t.Context(), assisted(keyboard, iam.AssistScopeRead), a,
-				object, nimbus(), decidedAt)
+				object, nimbus(), decidedOn)
 			exec := authz.Decide(t.Context(), assisted(keyboard, iam.AssistScopeExec), a,
-				object, nimbus(), decidedAt)
+				object, nimbus(), decidedOn)
 			switch class {
 			case authz.AssistRead:
 				if presence != authz.PresenceOptional {
@@ -240,7 +240,7 @@ func TestAReadGrantTakesOnlyAssistReadRows(t *testing.T) {
 			}
 			for _, scope := range []iam.AssistScope{"", "write"} {
 				got := authz.Decide(t.Context(), assisted(keyboard, scope), a, object,
-					nimbus(), decidedAt)
+					nimbus(), decidedOn)
 				if got.Allowed {
 					t.Errorf("%s about %s was admitted through a grant whose scope "+
 						"is %q, which reaches reads alone", a, name, scope)
@@ -249,7 +249,7 @@ func TestAReadGrantTakesOnlyAssistReadRows(t *testing.T) {
 			malformed := keyboard
 			malformed.Via, malformed.AssistScope = iam.AssistPrefix+"x", iam.AssistScopeExec
 			if got := authz.Decide(t.Context(), malformed, a, object, nimbus(),
-				decidedAt); class == authz.AssistNever && got.Allowed {
+				decidedOn); class == authz.AssistNever && got.Allowed {
 				t.Errorf("%s about %s was admitted through %q, a credential of the "+
 					"assistant's class", a, name, malformed.Via)
 			}
@@ -292,9 +292,11 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 		authz.ActionAssistantApprove, authz.ActionAssistantDecline,
 		authz.ActionAssistantAuditRead,
 		// an effect a grant would falsify or hide: a model spend outside the
-		// turn's meter, a render only an open frame reports, and a check
-		// result only the CI that ran the check reports
+		// turn's meter, a render only an open frame reports, a check result
+		// only the CI that ran the check reports, and a hold of an agent's
+		// browser in a person's own hands
 		authz.ActionKnowledgeAnswer, authz.ActionArtifactReady, authz.ActionCodeReportCheck,
+		authz.ActionBrowserControl,
 		// an agent seat's own
 		authz.ActionColleagueAsk, authz.ActionSessionsList, authz.ActionSessionRead,
 		authz.ActionWithdrawAsk,
@@ -316,11 +318,12 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 		t.Errorf("the human-only list is %v, want %v: a verb joins or leaves it in a "+
 			"reviewed diff here", got, want)
 	}
-	// THE FAMILIES, so a later verb of one is held by its prefix.
+	// THE FAMILIES, so a later verb of one is held by its prefix: a seat's
+	// browser among them, whose every verb shows its pages or holds its agent off.
 	family := func(a authz.Action) bool {
 		s := string(a)
 		for _, prefix := range []string{"assistant.", "iam.credential.", "iam.session.",
-			"iam.signin."} {
+			"iam.signin.", "executors.browser."} {
 			if strings.HasPrefix(s, prefix) {
 				return true
 			}
@@ -333,8 +336,8 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 			continue
 		}
 		if class, _ := authz.AssistOf(a); class != authz.AssistNever {
-			t.Errorf("%s is a ceremony or a verb of the assistant's own, and answers %q "+
-				"for the assistant", a, class)
+			t.Errorf("%s is a ceremony, a verb of the assistant's own or one of a seat's "+
+				"browser, and answers %q for the assistant", a, class)
 		}
 		if !strings.HasPrefix(string(a), "assistant.") {
 			continue

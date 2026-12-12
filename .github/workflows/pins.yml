@@ -138,7 +138,7 @@ jobs:
     # tell does — its issue untouched, the next week's run asking again.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The scripts read no git, and the job's token can write issues: a
           # credential left in .git/config is one nothing here needs.
@@ -160,7 +160,7 @@ jobs:
 
       - name: open or update the one issue, or close it once every pin is current
         if: steps.pins.outputs.status == '0' || steps.pins.outputs.status == '1'
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           STATUS: ${{ steps.pins.outputs.status }}
           REPORT: ${{ runner.temp }}/pins.txt

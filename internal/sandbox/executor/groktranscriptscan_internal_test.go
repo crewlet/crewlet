@@ -2,139 +2,95 @@ package executor
 
 import (
 	"fmt"
-	"maps"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// grokMembers is a Grok Build archive whose main record holds lines.
+// grokMembers is a Grok Build archive whose one session's record holds lines.
 func grokMembers(lines []string) []boundedMember {
-	return []boundedMember{{name: "sessions/s1/chat_history.jsonl", lines: lines}}
+	return []boundedMember{{name: "s1.jsonl", lines: lines}}
 }
 
-// grokToken is the take token of the take numbered n.
-func grokToken(n string) string { return claudeTakeToken("0f0e0d0c-0000-4000-8000-00000000000" + n) }
+// grokText is a text part of words s, written as JSON.
+func grokText(s string) string { return `{"text":{"text":` + boundedQuoted(s) + `}}` }
 
-// grokHookLine is a user line handing the model a hook's answer: words under
-// head, the token after them, then tail, of reason.
-func grokHookLine(head, words, token, tail, reason string) string {
-	return `{"type":"user","content":[{"type":"text","text":` + boundedQuoted(head+words+token+tail) +
-		`}],"synthetic_reason":"` + reason + `"}`
+// grokToolCall is a tool call part of tool name, under id, its arguments args
+// as written in its argsJson string.
+func grokToolCall(id, name, args string) string {
+	return `{"toolCall":{"toolCallId":` + boundedQuoted(id) + `,"toolName":` + boundedQuoted(name) +
+		`,"argsJson":` + boundedQuoted(args) + `}}`
 }
 
-// grokPersonVariants are chat_history.jsonl lines written every way a person's
-// read on the walk reads apart from a line held whole, past a value bound of a
-// kibibyte: a prompt within and past it, its tags cut where its type comes
-// first and kept where it comes after, blank once cut; a content as a string
-// and as parts of any type, joined within and past it, a part past it written
-// in order and out of it; a hook's answer within and past it; a compaction's
-// summary, its `<user_info>` line and the prompt it keeps with no index within
-// and past it, the opening across parts; calls before and after the words,
-// use_tool's within and past it, of no shape and naming tools past it; a
-// result's; members of another kind than their field's; and lines that are no
-// record.
+// grokPersonVariants are conversation lines written every way a person's
+// read on the walk reads apart from a line held whole, past a value bound of
+// a kibibyte: each message's parts joined within and past it, blank, null and
+// of no shape; a part past it holding blanks alone, a credential across it;
+// calls before and after the words, their arguments compacted, past it, of no
+// JSON and null, naming tools and ids past it; a result failed, of no call,
+// past it and blank; members of another kind than their field's at every
+// depth; lines holding two messages; and lines that are no record.
 func grokPersonVariants() []string {
 	h := boundedWords()
 	q := boundedQuoted
-	open, closing := grokQueryOpen, grokQueryClose
-	prompt := func(content string) string { return `{"type":"user","content":` + content + `,"prompt_index":0}` }
-	parts := func(texts ...string) string {
-		var b strings.Builder
-		for i, t := range texts {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			b.WriteString(`{"type":"text","text":` + q(t) + `}`)
-		}
-		return "[" + b.String() + "]"
-	}
-	call := func(id, name, args string) string {
-		return `{"id":"` + id + `","name":` + q(name) + `,"arguments":` + args + `}`
-	}
-	said := func(content, calls string) string {
-		return `{"type":"assistant","content":` + content + `,"tool_calls":[` + calls + `],"model_id":"m"}`
-	}
-	result := func(content string) string {
-		return `{"type":"tool_result","tool_call_id":"c1","content":` + content + `}`
-	}
-	use := func(input string) string { return q(`{"tool_name":"crewlet_ab__echo","tool_input":` + input + `}`) }
+	parts := func(p ...string) string { return `[` + strings.Join(p, ",") + `]` }
+	user := func(content string) string { return `{"user":{"content":` + content + `}}` }
+	asst := func(content string) string { return `{"assistant":{"content":` + content + `}}` }
+	tool := func(more string) string { return `{"tool":{"toolCallId":"c1","toolName":"Shell"` + more + `}}` }
 	return append([]string{
-		prompt(q(open + "the brief" + closing)), prompt(q(open + h.note + h.words + closing)),
-		`{"content":` + q(open+h.words+closing) + `,"type":"user","prompt_index":0}`,
-		prompt(q(open + h.blank + closing)), `{"content":` + q(open+h.blank+closing) + `,"type":"user","prompt_index":1}`,
-		prompt(parts(open+"part one ", h.words+h.secret+closing)), prompt(parts(open+h.words, " ", closing)),
-		prompt(parts("<user_q", "uery>\n"+h.words+"\n</user_", "query>")), prompt(q(open + h.note + "within" + closing)),
-		prompt(q(h.note + "no tags")), prompt(q(open + h.words)), prompt(q(h.words + closing)), prompt(q("<user_q")),
-		prompt(`[{"text":"typed apart","type":5}]`), prompt(`[{"text":5}]`), prompt(`["x"]`), prompt(`{"a":1}`),
-		prompt(`null`), prompt(`7`), prompt(`[{"text":` + q(h.words) + `,"text":"after"}]`),
-		prompt(`[{"text":"before","text":` + q(h.words) + `}]`), prompt(`[null,{"text":null},{"text":"x"}]`),
-		`{"type":"user","content":"x","prompt_index":null}`, `{"type":"user","content":"x","prompt_index":1.5}`,
-		`{"type":"user","content":"x","prompt_index":"0"}`, `{"type":"user","content":"x","synthetic_reason":5}`,
-		`{"type":"user","content":"x","prompt_index":0,"synthetic_reason":` + q(strings.Repeat("r", 300)) + `}`,
-		grokHookLine(grokHookHeads[0], h.note+"Use main.\n\n", grokToken("1"), grokReminderTail, "system_reminder"),
-		grokHookLine(grokHookHeads[1], h.note+"It failed.\n\n", grokToken("2"), grokReminderTail, "system_reminder"),
-		grokHookLine(grokStopHead, h.note+"Add a test.\n\n", grokToken("3"), "\n", "stop_hook_feedback"),
-		grokHookLine(grokHookHeads[0], h.note+h.words, grokToken("4"), grokReminderTail, "system_reminder"),
-		grokHookLine(grokStopHead, h.note, grokToken("5"), "\n", "system_reminder"),
-		grokHookLine(grokHookHeads[0], "no heading", "", grokReminderTail, "system_reminder"),
-		grokHookLine(grokHookHeads[0], h.note+"  \n", grokToken("6")+" \n", grokReminderTail, "system_reminder"),
-		said(q("the words"), call("c1", "bash", q(`{"command": "ls"}`))),
-		`{"type":"assistant","tool_calls":[` + call("c2", "bash", q(`{}`)) + `],"content":` + q(h.words) + `}`,
-		said(q(" "), call("c3", "use_tool", use(`{"text": "hi"}`))),
-		said(`""`, call("c4", "use_tool", use(`{"text":`+q(h.words)+`}`))),
-		said(`""`, call("c5", "use_tool", q(`{"tool_input":{}}`))+","+call("c6", "use_tool", q(`not json`))),
-		said(`""`, call("c7", "bash", q(`{"command":`+q(h.words)+`}`))+","+call("c8", "read", q("not json"))),
-		grokHookLine("", "This session is being continued. The summary.", "", "", grokCompactionReason),
-		grokHookLine("", "This session is being continued. "+h.words+h.secret, "", "", grokCompactionReason),
-		grokHookLine("", grokUserInfoOpen+"\nOS Version: linux\n</user_info>", "", "", grokCompactionReason),
-		grokHookLine("", grokUserInfoOpen+"\n"+h.words, "", "", grokCompactionReason),
-		grokHookLine("", h.blank, "", "", grokCompactionReason),
-		grokHookLine("", open+"summary"+closing, "", "", grokCompactionReason),
-		grokHookLine("", open+h.words+closing, "", "", grokCompactionReason),
-		`{"type":"user","content":` + parts("<user", "_info>"+h.words) + `,"synthetic_reason":"compaction_meta"}`,
-		`{"type":"user","content":` + parts("<user", "_quest>"+h.words) + `,"synthetic_reason":"compaction_meta"}`,
-		`{"content":` + q(open+h.words+closing) + `,"synthetic_reason":"compaction_meta","type":"user"}`,
-		`{"content":` + q(grokUserInfoOpen+h.words) + `,"synthetic_reason":"compaction_meta","type":"user"}`,
-		`{"type":"user","content":[{"text":` + q(h.words) + `,"text":"after"}],"synthetic_reason":"compaction_meta"}`,
-		`{"type":"user","content":"summary","prompt_index":0,"synthetic_reason":"compaction_meta"}`,
-		`{"type":"user","content":` + q(open+"the kept brief"+closing) + `}`,
-		`{"type":"user","content":` + q(open+h.note+h.words+closing) + `}`,
-		`{"type":"user","content":` + parts("<user_q", "uery>\n"+h.words+closing) + `}`,
-		`{"content":` + q(open+h.words+closing) + `,"type":"user"}`,
-		`{"type":"user","content":` + q(grokUserInfoOpen+"\nOS Version: linux\n</user_info>") + `}`,
-		`{"type":"user","content":` + q(grokUserInfoOpen+h.words) + `}`,
-		`{"type":"user","content":[{"text":` + q(open+h.words) + `,"text":"after"}]}`,
-		said(`""`, call("c9", "bash", `null`)), said(`""`, call("c9", "bash", `5`)), said(`""`, `"x"`),
-		said(`""`, `null`), said(`""`, `{}`), `{"type":"assistant","content":"x","tool_calls":{}}`,
-		said(`""`, call(strings.Repeat("i", 300), strings.Repeat("t", 300), q(`[1]`))+","+call("c1", h.words, q(`{}`))),
-		said(parts("a ", "b"), ""), said(parts(h.words, h.words+h.secret), ""),
-		said(`[{"text":`+q(h.words)+`,"text":"after"}]`, call("c1", "bash", q(`{}`))), said(q(h.blank), ""),
-		said(parts(h.blank, h.blank), call("c1", "bash", q(`{}`))), said(`5`, call("c1", "bash", q(`{}`))),
-		result(q("the result")), result(q(h.words + h.secret)), result(q(h.blank)), result(`null`), result(`5`),
-		result(parts("one ", "two")), result(`[{"text":` + q(h.words) + `,"text":"x"}]`), result(`[5]`),
-		`{"type":"tool_result","tool_call_id":5,"content":"x"}`, `{"type":"tool_result","content":"no call"}`,
-		`{"type":"system","content":"not read"}`, `{}`, `{"type":5}`, `{"type":"user"}`,
+		user(parts(grokText("the brief"))), user(parts(grokText(h.note + "the note"))),
+		user(parts(grokText("one"), grokText(" "), grokText("two"), `null`, `{"text":null}`,
+			`{"text":{}}`, `{"text":{"text":null}}`, `{"other":1}`)),
+		user(parts(grokText(h.words), grokText(h.words+h.secret))), user(parts(grokText(h.blank))),
+		user(parts(grokText(h.blank), grokText("after"))), user(parts(grokText(h.words + h.blank))),
+		user(parts(grokToolCall("c9", "Shell", `{"a":1}`), grokText("a user's words beside a call"))),
+		user(parts(`{"toolCall":{"toolCallId":5}}`)), user(parts(`{"toolCall":{"argsJson":{"a":1}}}`)),
+		user(`null`), user(`[]`), user(q("a string")), user(`{"a":1}`), user(parts(`5`)),
+		user(parts(`{"text":"words"}`)), user(parts(`{"text":{"text":7}}`)), user(parts(`{"text":[]}`)),
+		`{"user":{}}`, `{"user":{"content":[],"other":5}}`, `{"user":null}`, `{"user":5}`, `{"user":[]}`,
+		asst(parts(grokText("the words"), grokToolCall("c1", "Shell", `{ "command" : "ls" }`))),
+		asst(parts(grokToolCall("c1", "Shell", `{"command":`+q(h.words)+`}`), grokText(h.words))),
+		asst(parts(grokText(" \n "), grokToolCall("c1", "Read", `not json`), grokToolCall("c2", "Edit", ``))),
+		asst(parts(`{"toolCall":{"toolCallId":"c1","toolName":"Shell","argsJson":null}}`, `{"toolCall":null}`,
+			`{"toolCall":{}}`)),
+		asst(parts(grokToolCall("c1", strings.Repeat("t", 300), `[1]`), grokToolCall("c2", h.words, `{}`))),
+		asst(parts(grokToolCall(strings.Repeat("i", 300), "Shell", `{}`))),
+		asst(parts(grokText("both"), `{"text":{"text":"in one part"},"toolCall":{"toolCallId":"c3",`+
+			`"toolName":"Grep","argsJson":"{\"p\":1}"}}`)),
+		asst(parts(grokToolCall("c1", "Shell", strings.Repeat(" ", 2000)+`{"a":1}`))),
+		asst(parts(grokToolCall("c1", "Shell", `{"k":"`+h.secret+`"}`))),
+		asst(parts(grokToolCall("c1", "Shell", `{}`), `{"toolCall":{"toolCallId":"c2","toolName":5}}`)),
+		asst(parts(grokText("before"), `{"toolCall":{"argsJson":7}}`)), asst(`null`), asst(`"x"`),
+		`{"assistant":{"content":[],"model":{"a":[1,2]}}}`, `{"assistant":null}`, `{"assistant":true}`,
+		tool(`,"content":` + parts(grokText("the result")) + `,"isError":true`),
+		tool(`,"content":` + parts(grokText(h.words+h.secret), grokText("more"))),
+		tool(`,"content":` + parts(grokText(h.blank))), tool(`,"content":` + parts(grokText(" "))),
+		tool(`,"content":null,"isError":null`), tool(``), tool(`,"isError":"yes"`), tool(`,"isError":1`),
+		tool(`,"content":` + parts(grokToolCall("c5", "x", `{}`), grokText("a result's call is no call"))),
+		`{"tool":{"toolCallId":"c9","content":[{"text":{"text":"of no call"}}]}}`,
+		`{"tool":{"toolCallId":` + q(strings.Repeat("i", 300)) + `,"content":[]}}`,
+		`{"tool":{"toolCallId":5}}`, `{"tool":{"toolName":["x"]}}`, `{"tool":{}}`, `{"tool":null}`, `{"tool":0}`,
+		`{"assistant":{"content":[{"text":{"text":"the assistant's"}}]},"user":{"content":[{"text":{"text":` +
+			`"the user's wins"}}]}}`,
+		`{"tool":{"toolCallId":"c1","content":[]},"assistant":{"content":[{"text":{"text":"the assistant's"}}]}}`,
+		`{"user":null,"tool":{"toolCallId":"c1","content":[{"text":{"text":"the tool's"}}]}}`,
+		`{"user":{"content":[{"text":{"text":"x"}}]},"tool":{"isError":"no"}}`,
+		`{}`, `{"other":{"user":{}}}`, `{"user":{"content":[{"text":{"text":"x"}}]}} trailing`,
 	}, boundedLines()...)
 }
 
-// A PERSON'S READ OF A GROK BUILD SESSION ON THE WALK IS ITS WHOLE-LINE
-// READ'S: over every variant, alone, between a brief and a call, and all
-// together, and over every fixture, a subagent's record beside its main one,
-// the read on the walk, whole and in pieces of seventeen bytes, answers the
-// page and the error the whole-line oracle answers ([wholeGrok]) under every
-// bounded read, and one keeping summaries alone.
+// A PERSON'S READ OF A GROK BUILD RECORD ON THE WALK IS ITS WHOLE-LINE READ'S:
+// over every variant, alone, between a brief and a call, all together and all
+// together with the last line torn, and over the measured release's export, the read on the walk, whole and in pieces of seventeen bytes,
+// answers the page and the error the whole-line oracle answers
+// ([wholeGrok]) under every bounded read.
 //
-// Mutation: frame a prompt whose type comes after it, keep a prompt's tags
-// past the bound where its type comes first, read use_tool's arguments past
-// the bound, read a part past the bound written out of order, tell a
-// `<user_info>` line past the bound by its held text, or leave a summary
-// unshaped: a variant fails.
-func TestAPersonsReadOfAGrokSessionIsItsWholeLineRead(t *testing.T) {
+// Mutation: hold an entry's text a byte short, drop a call's arguments, lose
+// a result's failure, keep a blank part, place a call before the words'
+// entry, read a line of a member of another kind as a record, or leave a
+// torn last line unread: a variant fails.
+func TestAPersonsReadOfAGrokRecordIsItsWholeLineRead(t *testing.T) {
 	t.Parallel()
-	reads := append(boundedReads(), personRead{bounds: TranscriptReadBounds(), valueMax: 1 << 10,
-		filter: TranscriptFilter{Kinds: []EntryKind{EntrySummary}}})
+	reads := boundedReads()
 	check := func(name string, archive []byte) {
 		for _, r := range reads {
 			want := personReadOf(t, wholeGrok{}, archive, r)
@@ -146,99 +102,132 @@ func TestAPersonsReadOfAGrokSessionIsItsWholeLineRead(t *testing.T) {
 			}
 		}
 	}
-	brief := `{"type":"user","content":"<user_query>\nthe brief\n</user_query>","prompt_index":0}`
-	call := `{"type":"assistant","content":"","tool_calls":[{"id":"c1","name":"bash","arguments":"{}"}]}`
+	brief := `{"user":{"content":[{"text":{"text":"the brief"}}]}}`
+	call := `{"assistant":{"content":[` + grokToolCall("c1", "Shell", `{"command":"ls"}`) + `]}}`
 	variants := grokPersonVariants()
 	for i, v := range variants {
 		check(fmt.Sprintf("variant %d %.120q", i, v), boundedArchiveOf(t, grokMembers([]string{brief, call, v,
 			brief})...))
+		torn := grokMembers([]string{brief, call, v})
+		torn[0].torn = true
+		check(fmt.Sprintf("variant %d torn %.120q", i, v), boundedArchiveOf(t, torn...))
 	}
 	check("every variant", boundedArchiveOf(t, grokMembers(variants)...))
-	for _, fixture := range grokChatFixtures(t) {
-		lines := strings.Split(strings.TrimSuffix(fixtureAt(t, fixture), "\n"), "\n")
-		check(fixture, boundedArchiveOf(t, boundedMember{name: "k/main/chat_history.jsonl", lines: lines},
-			boundedMember{name: "k/child/chat_history.jsonl", lines: lines}))
-	}
+	torn := grokMembers(variants)
+	torn[0].torn = true
+	check("every variant, torn", boundedArchiveOf(t, torn...))
+	lines := grokFixture(t, "plain.record.jsonl")
+	check("the plain store's export", boundedArchiveOf(t, grokMembers(strings.Split(strings.TrimSuffix(
+		string(lines), "\n"), "\n"))...))
 }
 
-// A COLLECTION'S READ OF A GROK BUILD SESSION ON THE WALK IS ITS WHOLE-LINE
-// READ'S: over every fixture, every person's variant and the lines that pick a
-// hook's answer apart (heads and tails across parts, a reason after the
-// words, white space and a run of it longer than a read's piece around the
-// token, members of another kind), each between a hook's answer and the
-// model's and torn after them, read whole and in pieces of seventeen bytes, it
-// holds the takes the whole-line read holds and fails where it fails, in its
-// words.
+// A TORN LAST GROK RECORD LINE IS READ AS A LINE: the take keeps a conversation as
+// it was first read, so a last line the export left with no break, whole or
+// cut inside its JSON, is read as one, the whole one an entry and the cut one
+// said as no record ([lineWalk.member]).
 //
-// Mutation: read the token before the tail is cut, cut white space other
-// than spaces and breaks, or tell a head by fewer bytes than it holds: a case
-// fails.
-func TestACollectionsReadOfAGrokSessionIsItsWholeLineRead(t *testing.T) {
+// Mutation: leave a torn last line unread, or read a cut one as a record: a
+// case fails.
+func TestATornLastGrokRecordLineIsReadAsALine(t *testing.T) {
 	t.Parallel()
-	head, tail := grokHookHeads[0], grokReminderTail
-	note := grokHookLine(head, "## A note from ada\n\nUse main.\n\n", grokToken("1"), tail, "system_reminder")
-	answer := `{"type":"assistant","content":"ok"}`
-	q := boundedQuoted
-	run := strings.Repeat(" \n", 40000)
-	records := map[string]string{}
-	for _, fixture := range grokChatFixtures(t) {
-		records[fixture] = fixtureAt(t, fixture)
-	}
-	lines := append(grokPersonVariants(),
-		`{"type":"user","content":[{"text":`+q(head[:20])+`},{"text":`+q(head[20:]+"x"+grokToken("2"))+
-			`},{"text":`+q(tail[:5])+`},{"text":`+q(tail[5:])+`}],"synthetic_reason":"system_reminder"}`,
-		`{"type":"user","content":`+q(head+grokToken("3")+tail)+`}`,
-		`{"content":`+q(grokStopHead+grokToken("4")+"\n")+`,"synthetic_reason":"stop_hook_feedback","type":"user"}`,
-		grokHookLine(head, "x", grokToken("5")+run, tail, "system_reminder"),
-		grokHookLine(head, strings.Repeat("words ", 20000), grokToken("6")+"\t", tail, "system_reminder"),
-		grokHookLine(head, "", grokToken("7")[1:], tail, "system_reminder"),
-		grokHookLine(head, "", grokToken("8"), tail+tail, "system_reminder"),
-		grokHookLine(head, "", grokToken("9"), "", "system_reminder"),
-		grokHookLine(grokStopHead, "", grokToken("8"), "\n\n \n", "stop_hook_feedback"),
-		grokHookLine(head[:len(head)-1], "", grokToken("9"), tail, "system_reminder"),
-		grokHookLine(head[:len(head)-1]+"x", "", grokToken("9"), tail, "system_reminder"),
-		grokHookLine("", "", "", head[:30], "system_reminder"),
-		grokHookLine(fmt.Sprintf(grokHookAnswers[1].head, 37), "", grokToken("3"), tail, "system_reminder"),
-		grokHookLine(fmt.Sprintf(grokHookAnswers[0].head, 12345), "", grokToken("4"), tail, "system_reminder"),
-		`{"type":"user","content":[{"text":`+q(head+grokToken("2")+tail)+`},5],"synthetic_reason":"system_reminder"}`,
-		`{"type":"user","content":`+q(head+grokToken("2")+tail)+`,"synthetic_reason":"system_reminder",`+
-			`"tool_calls":[{"id":5}]}`, `{"type":"assistant","content":"x","prompt_index":"1"}`, `true`)
-	for i, l := range lines {
-		records[fmt.Sprintf("line %d %.80q", i, l)] = note + "\n" + l + "\n" + answer + "\n"
-		records[fmt.Sprintf("line %d before its answer", i)] = l + "\n" + answer + "\n"
-		records[fmt.Sprintf("torn after line %d", i)] = note + "\n" + answer + "\n" + l
-		records[fmt.Sprintf("line %d last", i)] = note + "\n" + answer + "\n" + l + "\n"
-	}
-	records["every line"] = note + "\n" + strings.Join(lines, "\n") + "\n" + answer + "\n"
-	for name, record := range records {
-		want, wantErr := grokHeldWhole(strings.NewReader(record))
-		got, err := grokHeld(t.Context(), strings.NewReader(record), nil)
-		if !maps.Equal(got, want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
-			t.Errorf("%s: held %v (%v), want %v (%v)", name, got, err, want, wantErr)
-		}
-		got, err = grokHeld(t.Context(), &exportPieces{r: strings.NewReader(record), n: 17}, nil)
-		if !maps.Equal(got, want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
-			t.Errorf("%s in pieces: held %v (%v), want %v (%v)", name, got, err, want, wantErr)
+	r := personRead{bounds: TranscriptReadBounds(), valueMax: TranscriptValueMaxBytes}
+	for _, c := range []struct {
+		last, holds string
+	}{
+		{last: `{"user":{"content":[{"text":{"text":"the torn brief"}}]}}`, holds: `"text":"the torn brief"`},
+		{last: `{"user":{"content":[{"text":{"text":"cut`, holds: "is not a record"},
+	} {
+		members := grokMembers([]string{`{"user":{"content":[{"text":{"text":"first"}}]}}`, c.last})
+		members[0].torn = true
+		if got := personReadOf(t, Grok{}, boundedArchiveOf(t, members...), r); !strings.Contains(got, c.holds) {
+			t.Errorf("a torn last line %.60q: read %.400s, want it holding %q", c.last, got, c.holds)
 		}
 	}
 }
 
-// grokChatFixtures is every recorded chat_history.jsonl's path.
-func grokChatFixtures(t *testing.T) []string {
-	t.Helper()
-	paths, err := filepath.Glob(filepath.Join("testdata", "grok", "*", "*.chat.jsonl"))
-	if err != nil || len(paths) == 0 {
-		t.Fatalf("no chat fixtures (%v)", err)
+// A GROK RECORD KEY WRITTEN TWICE IS READ BY ITS LAST, AND ONE IN ANOTHER CASE
+// IS NONE: the walk reads a key by its exact name, a value written again
+// replacing the first whole, as JavaScript's JSON.parse reads the history it
+// is handed ([fieldKind]), where the whole-line decode matched any case and
+// merged an object written twice. A part's text written again past the value
+// bound loses the join, said in its place (R2). The export writes neither.
+//
+// Mutation: merge a message, a part or a call written twice, keep a text
+// written before null, match a key in another case, or keep a part past the
+// bound written twice: a case fails.
+func TestAGrokKeyWrittenTwiceIsReadByItsLast(t *testing.T) {
+	t.Parallel()
+	h := boundedWords()
+	r := personRead{bounds: TranscriptReadBounds(), valueMax: 1 << 10}
+	user := func(s string) string { return `{"user":{"content":[{"text":{"text":"` + s + `"}}]}}` }
+	asst := func(parts string) string { return `{"assistant":{"content":[` + parts + `]}}` }
+	for _, c := range []struct {
+		name, line   string
+		holds, never []string
+	}{
+		{"a message written twice", `{"user":{"content":[{"text":{"text":"first"}}]},"user":{"content":[{"text":` +
+			`{"text":"last"}}]}}`, []string{`"kind":"brief","text":"last"`}, []string{"first"}},
+		{"a message written again as null", strings.TrimSuffix(user("first"), "}") + `,"user":null,"tool":` +
+			`{"toolCallId":"c1","content":[{"text":{"text":"the result"}}]}}`,
+			[]string{`"kind":"tool_result"`, `"text":"the result"`}, []string{"first"}},
+		{"a message written again empty", strings.TrimSuffix(user("first"), "}") + `,"user":{}}`,
+			[]string{`"Entries":[]`}, []string{"first", "not a record"}},
+		{"a content written twice", `{"assistant":{"content":[` + grokToolCall("c1", "First", `{}`) + `],"content":[` +
+			grokText("last") + `]}}`, []string{`"kind":"model","text":"last"`}, []string{"First", "tool_call"}},
+		{"a part's text written twice", asst(`{"text":{"text":"first"},"text":{"text":"last"}}`),
+			[]string{`"text":"last"`}, []string{"first"}},
+		{"a part's text written again as null", asst(`{"text":{"text":"first"},"text":null}`),
+			[]string{`"Entries":[]`}, []string{"first"}},
+		{"a text's words written twice", asst(`{"text":{"text":"first","text":"last"}}`),
+			[]string{`"text":"last"`}, []string{"first"}},
+		{"a call written twice", asst(`{"toolCall":{"toolCallId":"c1","toolName":"First","argsJson":"{}"},` +
+			`"toolCall":{"toolCallId":"c2","toolName":"Last"}}`),
+			[]string{`"kind":"tool_call","tool":"Last","text":""`}, []string{"First"}},
+		{"a call's arguments written twice", asst(`{"toolCall":{"toolCallId":"c1","toolName":"Shell",` +
+			`"argsJson":"{\"first\":1}","argsJson":"{\"last\":2}"}}`), []string{`last`}, []string{"first"}},
+		{"a failure written again as null", `{"tool":{"toolCallId":"c1","isError":true,"isError":null,` +
+			`"content":[]}}`, []string{`"kind":"tool_result"`}, []string{`"failed"`}},
+		{"a message in another case", `{"User":{"content":[{"text":{"text":"cased"}}]}}`,
+			[]string{"not a record"}, []string{"cased"}},
+		{"a content in another case", `{"user":{"Content":[{"text":{"text":"cased"}}]}}`,
+			[]string{`"Entries":[]`}, []string{"cased", "not a record"}},
+		{"a part's text past the bound written twice", asst(`{"text":{"text":` + boundedQuoted(h.words) +
+			`},"text":{"text":"last"}}`), []string{"in a part written out of order"}, []string{"words of the model"}},
+	} {
+		got := personReadOf(t, Grok{}, boundedArchiveOf(t, grokMembers([]string{c.line})...), r)
+		for _, s := range c.holds {
+			if !strings.Contains(got, s) {
+				t.Errorf("%s: read %.500s, want it holding %q", c.name, got, s)
+			}
+		}
+		for _, s := range c.never {
+			if strings.Contains(got, s) {
+				t.Errorf("%s: read %.500s, want no %q", c.name, got, s)
+			}
+		}
 	}
-	return paths
 }
 
-// fixtureAt is the fixture at path.
-func fixtureAt(t *testing.T, path string) string {
-	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+// A GROK RECORD CALL'S ARGUMENTS ARE COMPACTED WITHIN THE BOUND AND SHOWN AS
+// WRITTEN PAST IT (R3): a call's argsJson string of spaced JSON is its
+// compaction within the value bound, as the whole-line read compacted it, and
+// past the bound its text as written, never held to be compacted.
+//
+// Mutation: compact past the bound, or leave the arguments as written within
+// it: a case fails.
+func TestAGrokCallsArgumentsAreCompactedWithinTheBound(t *testing.T) {
+	t.Parallel()
+	r := personRead{bounds: TranscriptReadBounds(), valueMax: 1 << 10}
+	for _, c := range []struct {
+		args, holds string
+	}{
+		{args: `{ "command" : "ls" }`, holds: `"text":"{\"command\":\"ls\"}"`},
+		{args: `{ "pad" : "` + strings.Repeat("x", 1100) + `" }`, holds: `"text":"{ \"pad\" : \"xxx`},
+	} {
+		line := `{"assistant":{"content":[` + grokToolCall("c1", "Shell", c.args) + `]}}`
+		got := personReadOf(t, Grok{}, boundedArchiveOf(t, grokMembers([]string{line})...), r)
+		if !strings.Contains(got, c.holds) || !strings.Contains(got, `"kind":"tool_call"`) {
+			t.Errorf("arguments %.40q: read %.400s, want a call holding %q", c.args, got, c.holds)
+		}
 	}
-	return string(raw)
 }

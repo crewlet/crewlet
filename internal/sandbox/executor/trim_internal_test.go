@@ -90,8 +90,9 @@ func TestTheTrimPointsAreTheTakesBounds(t *testing.T) {
 		t.Errorf("the points are %d plaintext and %d packed, want %d and %d", trimPlainPoint, trimPackedPoint,
 			scrubPlainMax-trimTarSlack, executorkeep.SessionMaxBytes)
 	}
-	if trimAt != (trimPoints{plain: trimPlainPoint, packed: trimPackedPoint}) {
-		t.Errorf("every pack trims at %+v, not the take's bounds", trimAt)
+	if trimAt() != (trimPoints{plain: trimPlainPoint, packed: trimPackedPoint, kept: executorkeep.SessionKeptMaxBytes,
+		room: wholeTextRoom()}) {
+		t.Errorf("every pack trims at %+v, not the take's bounds", trimAt())
 	}
 	// A MEMBER AT THE POINT, tarred: its header, a long name's header pair,
 	// its padding to the block and the archive's end.
@@ -267,13 +268,13 @@ func TestEveryCodexPackTrimsAtTheTakesBounds(t *testing.T) {
 	nothing, failed := fmt.Sprintf("exit %d", packNothing), fmt.Sprintf("exit %d", packFailed)
 	for name, c := range map[string]struct{ script, want string }{
 		"end": {codexCapture(p), trimRelVar + "=$n\n" +
-			codexPackAt(p, p.SessionStaging(), p.SessionCapture(), ":", ":", trimAt)},
+			codexPackAt(p, p.SessionStaging(), p.SessionCapture(), ":", ":", trimAt())},
 		"stop": {Codex{}.Pack(p, codexThread, p.SessionPackStaging("1"), p.SessionPackHeld("1"), true),
-			codexPackAt(p, p.SessionPackStaging("1"), p.SessionPackHeld("1"), nothing, failed, trimAt)},
+			codexPackAt(p, p.SessionPackStaging("1"), p.SessionPackHeld("1"), nothing, failed, trimAt())},
 		"save": {save, codexPackAt(p, p.SessionSaveStaging("t", "1"), p.SessionSave("t", "1"), nothing, failed,
-			trimAt)},
+			trimAt())},
 	} {
-		if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, trimStaged(Codex{}, trimAt, `"$trm"`)) {
+		if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, trimStaged(Codex{}, trimAt(), `"$trm"`)) {
 			t.Errorf("the %s pack does not trim at the take's bounds by its release", name)
 		}
 	}
@@ -326,20 +327,20 @@ func TestATakeReadsItsPacksTrimOnlyBesideItsOwnArchive(t *testing.T) {
 		"past its bound":             {NewCodex(), codexCarryRelease, strings.Repeat(" ", trimMarkMaxBytes) + word, sandbox.ArchiveTrim{}},
 		"another release":            {NewCodex(), "0.172.0", word, sandbox.ArchiveTrim{}},
 		"a harness that never trims": {NewClaudeCode(), codexCarryRelease, word, sandbox.ArchiveTrim{}},
-		"a chat file's start":        {NewGeminiCLI(), geminiRelease, chat("19 123 4567"), restated},
-		"a chat file's start alone":  {NewQwenCode(), qwenRelease, word, trimmed},
-		"a start of two fields":      {NewGeminiCLI(), geminiRelease, chat("19 123"), sandbox.ArchiveTrim{}},
-		"a start of four fields":     {NewGeminiCLI(), geminiRelease, chat("19 123 4567 8"), sandbox.ArchiveTrim{}},
-		"a start of no lines":        {NewGeminiCLI(), geminiRelease, chat("0 123 4567"), sandbox.ArchiveTrim{}},
-		"a padded start":             {NewGeminiCLI(), geminiRelease, chat("019 123 4567"), sandbox.ArchiveTrim{}},
-		"a start of fewer bytes":     {NewGeminiCLI(), geminiRelease, chat("19 123 18"), sandbox.ArchiveTrim{}},
-		"a start past what was kept": {NewGeminiCLI(), geminiRelease, chat(fmt.Sprintf("19 123 %d", 40<<20+1)),
+		"a chat file's start":        {NewGeminiCLI(), geminiRelease(), chat("19 123 4567"), restated},
+		"a chat file's start alone":  {NewQwenCode(), qwenRelease(), word, trimmed},
+		"a start of two fields":      {NewGeminiCLI(), geminiRelease(), chat("19 123"), sandbox.ArchiveTrim{}},
+		"a start of four fields":     {NewGeminiCLI(), geminiRelease(), chat("19 123 4567 8"), sandbox.ArchiveTrim{}},
+		"a start of no lines":        {NewGeminiCLI(), geminiRelease(), chat("0 123 4567"), sandbox.ArchiveTrim{}},
+		"a padded start":             {NewGeminiCLI(), geminiRelease(), chat("019 123 4567"), sandbox.ArchiveTrim{}},
+		"a start of fewer bytes":     {NewGeminiCLI(), geminiRelease(), chat("19 123 18"), sandbox.ArchiveTrim{}},
+		"a start past what was kept": {NewGeminiCLI(), geminiRelease(), chat(fmt.Sprintf("19 123 %d", 40<<20+1)),
 			sandbox.ArchiveTrim{}},
-		"a start past the CRC":      {NewGeminiCLI(), geminiRelease, chat("19 4294967296 4567"), sandbox.ArchiveTrim{}},
+		"a start past the CRC":      {NewGeminiCLI(), geminiRelease(), chat("19 4294967296 4567"), sandbox.ArchiveTrim{}},
 		"hermes on its release":     {NewHermes(), hermesFloor(), word, trimmed},
 		"hermes on another release": {NewHermes(), "0.23.4", word, sandbox.ArchiveTrim{}},
 		"grok's own archive":        {NewGrok(), grokSupported(), word, trimmed},
-		"grok, another release":     {NewGrok(), "1.0.93", word, sandbox.ArchiveTrim{}},
+		"grok, another release":     {NewGrok(), "2.0.16", word, sandbox.ArchiveTrim{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -396,21 +397,21 @@ func TestATrimmedCodexTakeIsSaidSoAndStillBounded(t *testing.T) {
 		t.Errorf("reading the take: %v", err)
 	}
 	_ = taken.Body.Close()
-	want := sandbox.ArchiveTrim{RecordBytes: int64(len(whole)), KeptBytes: int64(len(codexResumeLoads(t, whole)))}
+	want := sandbox.ArchiveTrim{RecordBytes: int64(len(whole)), KeptBytes: int64(len(codexResumeLoads(t, whole))),
+		Whole: sandbox.WholeUnsaid}
 	if taken.Archive.Trim != want {
 		t.Errorf("the take describes its archive's trim as %+v, want %+v", taken.Archive.Trim, want)
 	}
 }
 
 // THE HARNESSES NO CUT FITS ARE NO TRIMMERS: Claude Code (its own trim, and
-// subagent threads a resume continues), Kimi Code (a replay that folds every
-// record before its compaction) and Cursor Agent (no compacted chat carried)
-// pack whole past the bound; a trim for one needs its own measurement first.
+// subagent threads a resume continues) and Kimi Code (a replay that folds
+// every record before its compaction) pack whole past the bound; a trim for one needs its own measurement first.
 //
 // Mutation: make one of them a trimmer, and the case goes red.
 func TestTheHarnessesNoCutFitsAreNoTrimmers(t *testing.T) {
 	t.Parallel()
-	for _, h := range []Harness{ClaudeCode{}, Kimi{}, CursorAgent{}} {
+	for _, h := range []Harness{ClaudeCode{}, Kimi{}} {
 		if _, ok := h.(trimmer); ok {
 			t.Errorf("%s trims, though no cut of its record leaves out only what its resume skips", h.Name())
 		}

@@ -41,6 +41,9 @@ func (s *migrationSource) Moved(statelog.Position) []objstore.Walk {
 	return []objstore.Walk{&migrationWalk{refs: s.refs}}
 }
 
+// StoredBytes counts nothing: a migration never asks it.
+func (*migrationSource) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+
 // migrationWalk is a [migrationSource]'s one walk.
 type migrationWalk struct {
 	refs []objstore.Reference

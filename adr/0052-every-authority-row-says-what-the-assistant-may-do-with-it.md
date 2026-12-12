@@ -25,6 +25,7 @@
   - `internal/assistant/catalog.TestACallOnTheActRouteIsTitledByItsTool`
   - `internal/assistant/catalog.TestAReadDecidedByAVerbTheAssistantNeverTakesIsKept`
   - `internal/api.TestTheBrowserIsNeverReadThroughTheAssistant`
+  - `internal/api/browserapi.TestOnlyAPersonSignedInThroughTheirOwnBrowserTakesABrowser`
   - the dashboard's `src/routes/live/browser/BrowserPanel.test.tsx` (the panel is never part of the page outline Ask Crewlet is sent)
 - **Tag-status:** unreleased
 
@@ -68,9 +69,11 @@ verb and no other:
 - **An effect a grant would falsify or hide:** asking the knowledge base's own
   model (`answer_knowledge`, a model spend outside the turn's budget meter; the
   assistant searches the same pages itself), an open frame's render report
-  (`artifacts.ready`, which a grant that renders nothing would falsify), and a
+  (`artifacts.ready`, which a grant that renders nothing would falsify), a
   CI's report of a check (`code_report_check`, a measurement the row records
-  as the person's CI's, which a grant that ran no check would falsify).
+  as the person's CI's, which a grant that ran no check would falsify), and
+  taking an agent's browser (`executors.browser.control`, which the agent,
+  its run's record and its reviewer are told a person held).
 - **An agent seat's own verbs,** which no person takes, so neither does the
   person's assistant, refused `seat_only` before its bar as the person's own
   click is: asking a colleague (`a2a_ask`), withdrawing its own question

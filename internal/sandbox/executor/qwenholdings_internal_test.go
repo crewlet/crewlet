@@ -223,7 +223,7 @@ func TestTheQwenReadingsReleasesAreTheReleasesMeasured(t *testing.T) {
 		t.Errorf("the reading's releases are %q; want those measured, %q", qwenHoldingsReleases, want)
 	}
 	for _, release := range qwenHoldingsReleases {
-		if _, ok := releaseNumbers(release); !ok || release != qwenRelease {
+		if _, ok := releaseNumbers(release); !ok || release != qwenRelease() {
 			t.Errorf("%q is unreadable or not the release the build drives", release)
 		}
 	}

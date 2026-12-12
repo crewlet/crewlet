@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -679,6 +680,9 @@ func (roster) Seats(context.Context) ([]artifactsapi.RosterSeat, error) {
 		{Handle: "lee"}, {Handle: "sam"}, {Handle: "scribe", Agent: true}}, nil
 }
 
+// externalBase is the deployment's external address an artifact's link is on.
+const externalBase = "https://crewlet.example.com"
+
 func limits() artifacts.Limits {
 	return artifacts.Limits{CompanyBytes: artifacts.DefaultCompanyBytes, Artifacts: artifacts.DefaultArtifacts,
 		DataBytes: artifacts.DefaultDataBytes, DataStoreBytes: artifacts.DefaultDataStoreBytes,
@@ -707,8 +711,9 @@ func newRig(t *testing.T, framed bool) *rig {
 		objects: &objects{}, framer: &framer{minted: map[string]artifacts.TicketClaims{}}, ready: &ready{},
 		work: &workItems{}}
 	opts := artifactsapi.Options{
-		Gate: artifactsapi.Gate{Heads: g.estate, Chart: chart{}, Limits: limits, Marks: g.marks,
-			Roster: roster{}, Company: func() config.CompanyArtifacts { return g.company }},
+		Gate: artifactsapi.Gate{Clock: fleettime.New(nil, nil), Heads: g.estate, Chart: chart{}, Limits: limits, Marks: g.marks,
+			Roster: roster{}, Company: func() config.CompanyArtifacts { return g.company },
+			ExternalBase: externalBase},
 		Reads: g.estate, Writes: g.writes, Objects: g.objects, Comments: g.writes,
 		Uploads:   func() (artifactsapi.Pipeline, error) { return g.pipeline, nil },
 		WorkItems: g.work.tracker,
@@ -735,7 +740,7 @@ func person(seat string, grants ...iam.Grant) iam.Principal {
 	return iam.Principal{ID: uuid.NewSHA1(uuid.Nil, []byte(seat)), Login: seat + ".person",
 		Kind: iam.KindPerson, Seat: seat, Grants: append([]iam.Grant{iam.GrantArtifacts}, grants...),
 		Stage: iam.StageActive, Via: iam.SessionName(uuid.NewSHA1(uuid.Nil, []byte("session "+seat)).String()),
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 }
 
 // token is seat's person acting through a machine token.

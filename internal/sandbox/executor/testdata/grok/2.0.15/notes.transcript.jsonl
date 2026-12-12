@@ -1,0 +1,6 @@
+{"role":"user","message":{"content":[{"type":"text","text":"<user_query>\nDo the task.\n</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","id":"call_15","name":"Shell","input":{"command":"echo noted"}}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","id":"call_16","name":"CallMcpTool","input":{"server":"crewlet_ab12cd","toolName":"slow","arguments":{"seconds":4}}}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Seq done."}]}}
+{"role":"user","message":{"content":[{"type":"text","text":"<user_query>\nStop hook feedback:\n- ## Note from your requester\n\nNOTE-TWO\n\n[crewlet take 11111111-0000-4000-8000-00000000c0a2]\n\n</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Seq done."}]}}

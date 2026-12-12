@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
@@ -27,7 +28,7 @@ func mintedSecret() string {
 func mintedFounder(founder, id, secret string) iamdomain.InviteMint {
 	return iamdomain.InviteMint{
 		Email: "founder@example.com", Grants: []iam.Grant{iam.GrantAdmin}, Seat: founder,
-		ExpiresAt: brokerAt.Add(168 * time.Hour), OpID: id, Reason: "the founder seed",
+		ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)), OpID: id, Reason: "the founder seed",
 		Link:      &iamdomain.InviteLink{ID: id, Verifier: iamdomain.InvitationVerifier(secret)},
 		Unclaimed: true,
 	}
@@ -153,7 +154,7 @@ func TestAFirstPersonInvitationIsSpentByAnybodyJoining(t *testing.T) {
 			PersonID: uuid.Must(uuid.NewV7()).String(), Kind: iam.KindPerson,
 			Stage: iam.StageActive, Name: "Priya Shah", Email: "priya@example.com",
 			Login: "priya.shah", Seat: rig.vacantSeat("priya"),
-			LinkExpiresAt: brokerAt.Add(168 * time.Hour), OpID: operationKey(), Reason: "a hire",
+			LinkExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)), OpID: operationKey(), Reason: "a hire",
 		})
 		return err
 	}); err != nil {

@@ -245,7 +245,7 @@ func TestARaceIsOnlyARace(t *testing.T) {
 		"notes_full", "notes_spent", "not_running", "budget_exhausted", "quota_exceeded",
 		"artifact_trashed", "artifact_purging", "labels_full", "folder_limit", "folder_widens",
 		"folder_cycle", "folder_depth", "folder_ambiguous", "carried_object_gone",
-		"upload_missing", "upload_consumed", "upload_expired", "not_undoable",
+		"upload_missing", "upload_consumed", "still_running", "upload_expired", "not_undoable",
 		"a_code_from_a_newer_engine"} {
 		got := cards.PersonRefusal(wire.Refusal{Code: code}, http.StatusConflict).Message
 		switch {

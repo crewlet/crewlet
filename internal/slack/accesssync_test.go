@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -30,6 +31,7 @@ func (w *slackWorld) fullSync(t *testing.T, ledger *seataccesstest.Ledger, seale
 	asks map[string]seataccess.Ask) seataccess.Record {
 	t.Helper()
 	_, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: throughVendor{Vendor: accessVendor(t), client: rewriting(t, w.ws)},
 		Open: seataccess.OpenInput{
 			Config: w.cfg, Env: config.NewResolver(w.sealed), Sink: w.sink, WebhookBase: w.base,

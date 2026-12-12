@@ -7,17 +7,14 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/api/auth"
-	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 )
 
 // A REFUSED WRITE TO THE COMPANY LEAVES ONE LOG LINE: a 4xx on a config,
 // secrets or model write logs `write_refused` with the route's pattern, method,
-// status, the problem's code, who asked, the revision written against and the
-// request id.
+// status, the problem's code, who asked and the revision written against, and
+// the request id the context carries (httpjson.RequestIDs).
 //
 // NEVER WHAT WAS WRITTEN. The route is the PATTERN (`PUT /secrets/{name}`),
 // never the path, which would carry a secret's name; the problem is the
@@ -66,13 +63,11 @@ func (m refusalMux) logRefusals(pattern string, h http.Handler) http.Handler {
 		// included, because a mount need not name its method: configapi's
 		// `/config` and `/config/` carry its reads and its writes alike, so
 		// only the request's method can say which this is. A read is served
-		// as it would be unwrapped, with no line and no request id.
+		// as it would be unwrapped, with no line.
 		if !isWrite(r.Method) {
 			h.ServeHTTP(w, r)
 			return
 		}
-		id := requestID(r.Header.Get(httpjson.RequestIDHeader))
-		w.Header().Set(httpjson.RequestIDHeader, id)
 		watched := &refusalWatcher{ResponseWriter: w}
 		h.ServeHTTP(watched, r)
 		if watched.status < 400 || watched.status >= 500 {
@@ -87,7 +82,7 @@ func (m refusalMux) logRefusals(pattern string, h http.Handler) http.Handler {
 			"route", routeOf(r, pattern), "method", r.Method, "status", watched.status, "code", envelope.Error,
 			"by", by.Name, "kind", string(by.Kind), "operator", by.OperatorID,
 			"base_revision", baseRevision(r.Header.Get("If-Match")),
-			"dry_run", r.URL.Query().Get("dry_run") == "true", "request_id", id)
+			"dry_run", r.URL.Query().Get("dry_run") == "true")
 	})
 }
 
@@ -148,18 +143,6 @@ func isToken(s, extra string) bool {
 		}
 	}
 	return true
-}
-
-// requestID is the request's id: sent, where it is one token of at most 128
-// bytes of letters, digits and the punctuation a UUID, a trace id or base64
-// carries (`.`, `_`, `~`, `:`, `+`, `/`, `=`, `-`), or minted. No space,
-// quote or control byte, so the id reads the same in a text log line as in
-// the header it was answered in.
-func requestID(sent string) string {
-	if isToken(sent, "._~:+/=-") {
-		return sent
-	}
-	return uuid.NewString()
 }
 
 // refusalWatcher is a ResponseWriter that keeps the status written and the

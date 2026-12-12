@@ -496,6 +496,51 @@ func TestABurstAtOnePairIsServedOneAfterAnother(t *testing.T) {
 	}
 }
 
+// ON REFUSALS ALONE, A BURST IN FLIGHT IS NEVER HELD, AND REFUSALS STILL ARE.
+//
+// An issuer pushes notices in bursts from one address, each cheap to check.
+// Counted while in flight, the fourth of four at once was refused and the
+// second and third delayed, with nothing refused at all. Admitted on refusals
+// alone, all of a burst proceed at once, and only a refused one climbs the
+// curve. Mutation: count an attempt in flight, or stop a refusal counting,
+// and a case goes red.
+func TestOnRefusalsAloneABurstInFlightIsNeverHeld(t *testing.T) {
+	t.Parallel()
+	th, _, sleeps := newThrottle(t)
+	who := credential.Attempt{Source: "203.0.113.7", Subject: "issuer-notice"}
+	var tickets []*credential.Ticket
+	for i := range 8 {
+		ticket, err := th.AdmitRefusals(t.Context(), who)
+		if err != nil {
+			t.Fatalf("attempt %d of a burst was refused: %v", i, err)
+		}
+		tickets = append(tickets, ticket)
+	}
+	if got := sleeps.take(); len(got) != 0 {
+		t.Errorf("a burst in flight waited %v, want none held", got)
+	}
+	for _, ticket := range tickets {
+		ticket.Succeed()
+	}
+	for range 3 {
+		ticket, err := th.AdmitRefusals(t.Context(), who)
+		if err != nil {
+			t.Fatalf("a refusal was refused before the curve reached it: %v", err)
+		}
+		ticket.Fail()
+	}
+	if got := sleeps.take(); len(got) != 2 {
+		t.Errorf("three refusals in a row waited %v, want the second and third held", got)
+	}
+	_, err := th.AdmitRefusals(t.Context(), who)
+	if !errors.Is(err, credential.ErrThrottled) {
+		t.Errorf("the attempt after three refusals answered %v, want a 429", err)
+	}
+	if got := credential.PairsHeld(th); got != 1 {
+		t.Errorf("the throttle holds %d pairs, want the refused one alone", got)
+	}
+}
+
 // A WAIT PAST THE CAP ON SLEEPERS IS ANSWERED AT ONCE.
 //
 // A waiting request is a goroutine and an open connection; past

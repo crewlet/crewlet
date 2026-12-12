@@ -418,6 +418,82 @@ func TestARelayOfAnotherHelperIsRefusedAndEnds(t *testing.T) {
 	}
 }
 
+// A PEER'S WORD REACHES THE RELAY'S LOG CUT AT WORD_MAX: the reason its
+// supervisor refused its hello, the code its bridge refused a state with,
+// and the kind of a command this build does not read are each logged as
+// their first WORD_MAX characters (common.mjs's, as the box's modules hold
+// it), so a broken or hostile peer writes no more of a word into
+// browser-relay.log. Newest alone: the cut is the relay's.
+//
+// Mutations, each red: log any of the three whole, or cut it at a number of
+// its own.
+func TestAPeersWordReachesTheRelaysLogCutAtWordMax(t *testing.T) {
+	box := boxhelpertest.Start(t, boxhelpertest.Newest(t), boxhelpertest.Options{})
+	most := box.Probe(t).WordMax()
+	word := func(of string) string { return of + strings.Repeat("w", most) }
+	reason, code, kind := word("reason_"), word("code_"), word("kind_")
+	bridge := boxhelpertest.NewFakeBridge(t)
+	bridge.Refuse("state", 400, code, 0)
+	si := box.StandIn(t)
+	r := box.Relay(t, bridge.URL(), jobA)
+	first := si.Accept("the relay's first connection")
+	first.Next("hello", "the relay's first hello", func(boxhelpertest.Record) bool { return true })
+	first.Send(map[string]any{"t": "refused", "v": 1, "reason": reason})
+	conn := si.Accept("the relay's connection after its hello was refused")
+	conn.Answer(helperOf(t, box), aBoot)
+	conn.Send(state(1))
+	bridge.Command(browser.Command{Kind: browser.CommandKind(kind), Epoch: 1})
+	for _, entry := range []string{"hello_refused", "refused", "command_unread"} {
+		r.AwaitLog("its "+entry+" entry", entry)
+	}
+	log := r.LogText()
+	for _, f := range []struct{ field, word string }{{"reason", reason}, {"code", code}, {"kind", kind}} {
+		if want := `"` + f.field + `":"` + f.word[:most] + `"`; !strings.Contains(log, want) {
+			t.Errorf("the relay logged a %d-character %s as %q, want its first %d, %s", len(f.word), f.field, log,
+				most, want)
+		}
+	}
+}
+
+// THE RELAY'S LOG CARRIES AN ERROR'S CODE OR NAME CUT AT WORD_MAX: what the
+// relay logs of an error, its code, or its name where it has none, never its
+// message, which may hold the route and so the token, is its first WORD_MAX
+// characters (common.mjs's, as the box's modules hold it). Each case's error
+// has a message holding a route: a short code, and no code with Node's default
+// name, leave room to see it carried after either; a code and a name past
+// WORD_MAX show the cut. Newest alone: the cut is the relay's.
+//
+// Mutations, each red: carry either whole, or cut it at a number of its own;
+// carry the message before or after either, or in place of the default name.
+func TestTheRelaysLogCarriesAnErrorsCodeOrNameCutAtWordMax(t *testing.T) {
+	probe := boxhelpertest.Start(t, boxhelpertest.Newest(t),
+		boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t)
+	most := probe.WordMax()
+	long := strings.Repeat("e", most) + "_past"
+	const message = "POST http://127.0.0.1:1/mcp/crewlet_rt1.secret/browser/state failed"
+	for _, tc := range []struct {
+		shape   string
+		command map[string]any
+		want    string
+	}{
+		{"the code ECONNREFUSED", map[string]any{"op": "error_code", "message": message, "code": "ECONNREFUSED"},
+			"ECONNREFUSED"},
+		{"no code and the default name", map[string]any{"op": "error_code", "message": message}, "Error"},
+		{"a code past WORD_MAX", map[string]any{"op": "error_code", "message": message, "code": long}, long[:most]},
+		{"no code and a name past WORD_MAX", map[string]any{"op": "error_code", "message": message, "name": long},
+			long[:most]},
+	} {
+		var got struct {
+			Error string `json:"error"`
+		}
+		probe.Do(tc.command, &got)
+		if got.Error != tc.want {
+			t.Errorf("an error of %s and the message %q was carried as %q, want %q", tc.shape, message, got.Error,
+				tc.want)
+		}
+	}
+}
+
 // THE RELAY REFUSES AN INVOCATION IT DOES NOT TAKE: no wiring flag, a relative
 // path, another flag, and a wiring of another version, of a job that is no
 // launch id, or of a route that is no absolute http or https address ending
@@ -975,6 +1051,43 @@ func TestTheRelaysDialerReadsTheHubAnAnswerNames(t *testing.T) {
 			}
 		}
 	})
+}
+
+// THE RELAY'S DIALER READS A RETRY-AFTER ONLY AS LONG AS NODE'S TIMERS HOLD:
+// an answer's Retry-After of whole seconds, six digits at most, is read as
+// its wait in ms, 999,999 s the longest; one of seven digits, which can pass
+// the 2^31-1 ms a timer of Node's holds, and so be run at once, is read as
+// none, as one not of whole seconds is. Newest alone: the bound is the
+// relay's.
+//
+// Mutations, each red: read a seventh digit; read six digits short.
+func TestTheRelaysDialerReadsARetryAfterOnlyAsLongAsNodesTimersHold(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", r.URL.Query().Get("after"))
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+	probe := boxhelpertest.Start(t, boxhelpertest.Newest(t),
+		boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t)
+	read := func(ms *int64) string {
+		if ms == nil {
+			return "none"
+		}
+		return strconv.FormatInt(*ms, 10) + " ms"
+	}
+	for _, c := range []struct{ after, want string }{
+		{"3", "3000 ms"}, {"999999", "999999000 ms"}, {"9999999", "none"}, {"1.5", "none"}, {"-1", "none"},
+	} {
+		var got struct {
+			Status       int    `json:"status"`
+			RetryAfterMS *int64 `json:"retry_after_ms"`
+		}
+		probe.Do(map[string]any{"op": "dial", "url": srv.URL + "/browser/state?after=" + c.after}, &got)
+		if got.Status != http.StatusServiceUnavailable || read(got.RetryAfterMS) != c.want {
+			t.Errorf("a 503 asking a Retry-After of %s was read as %d asking %s, want 503 asking %s", c.after,
+				got.Status, read(got.RetryAfterMS), c.want)
+		}
+	}
 }
 
 // A STATE OR CHECK-IN PAST ITS BOUND IS NEVER POSTED: on the probe's clock,

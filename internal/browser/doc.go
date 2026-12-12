@@ -137,7 +137,7 @@
 // its setup ran with, so the box's npm reaches the mirror, token, proxy and CA
 // the run's own npm would; a kept container box holds no environment of its
 // own, so the launch hands it. The supervisor keeps its allowlist. A
-// kubernetes box is written to and runs ensure over the box protocol, as it
+// kubernetes box is written to and runs ensure over its pod's exec, as it
 // runs everything, and its relay reaches the bridge at the fleet's published
 // address, so its browser needs no port of its own.
 //
@@ -204,9 +204,11 @@
 // its after ([PollQuery]) to pass every command up to it. A hub reads a
 // missing after as 0, and a relay is to name one only to the hub whose answer
 // gave it a cursor, since an older hub refuses a parameter it does not
-// declare. The one kind is ended ([CommandKind]): how a person's control
+// declare. The kinds are ended ([CommandKind]), how a person's control
 // ended, in the engine's words for the model, which [ClosingWords] close once
-// after every end the model is told of.
+// after every end the model is told of; and batch, a person's input
+// ([Batch], [Event]), which the box reads whole against this build's lists
+// and bounds, or refuses as undeclared, and answers, never naming its words.
 //
 // A box's check-in names what its helper plays of a person's control
 // ([Play]): hold, where its supervisor keeps the model off the browser while

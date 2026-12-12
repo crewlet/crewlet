@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
@@ -46,7 +47,7 @@ type statusRig struct {
 
 func newStatusRig(t *testing.T) *statusRig {
 	t.Helper()
-	svc := buildService(t, stream.Options{
+	svc := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil),
 		Seats: func() tokens.Seats {
 			return tokens.Seats{statusAgent: {Handle: statusHandle}}
 		},

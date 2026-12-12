@@ -87,7 +87,7 @@ func (r executorRecords) Capture(ctx context.Context, c sandbox.CaptureRecord) (
 		Handle: c.Handle, Turn: c.Turn, ConversationKey: c.ConversationKey, WorkKey: c.WorkKey,
 		Harness: stamp.Harness, HarnessVersion: stamp.HarnessVersion, Entry: stamp.Entry,
 		SessionID: stamp.SessionID, Object: c.Object, ContentKey: stamp.ContentKey, ArchiveFormat: stamp.ArchiveFormat,
-		Media: media, ArchiveBytes: stamp.ArchiveBytes,
+		Media: media, ArchiveBytes: stamp.ArchiveBytes, PlainBytes: stamp.PlainBytes,
 		LaunchSeq: stamp.LaunchSeq, CaptureSeq: stamp.CaptureSeq,
 		Home: stamp.Home, Workspace: stamp.Workspace, SeatBudget: stamp.SeatBudget,
 		// WHAT ONLY THE RUN'S ROW KNEW OF THE SESSION, carried onto the log's
@@ -219,6 +219,7 @@ func (k executorKeep) Policy(ctx context.Context) (sandbox.SessionPolicy, error)
 	media := k.engine.executorMediaRead(ctx)
 	policy.MediaApart, policy.MediaUnread, policy.MediaBelow = media.apart, media.unread, media.below
 	policy.KeptBound, policy.KeptBelow = media.kept, media.keptBelow
+	policy.PlainRead, policy.KeptOnRead = media.plain, media.keptOn
 	return policy, nil
 }
 
@@ -249,6 +250,12 @@ type mediaAnswer struct {
 	apart, kept   bool
 	unread, below string
 	keptBelow     string
+
+	// plain says every log reader reads a capture stating its plaintext
+	// (executordomain.PlainCaptureVersion), and keptOn an end naming the node
+	// that kept its box (executordomain.KeptOnEndVersion), whatever the rest
+	// answer.
+	plain, keptOn bool
 }
 
 // executorMediaRead says whether a take keeps its media apart: every node
@@ -313,29 +320,35 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 		return mediaAnswer{unread: "no node the executor log counts has said which record version it reads"}
 	}
 	stamps, unsaid := stampReaders(e.selfNode(), read)
+	_, _, plainBelow := firstBelow(readers, 0, executordomain.PlainCaptureVersion)
+	_, _, keptOnBelow := firstBelow(readers, 0, executordomain.KeptOnEndVersion)
+	answer := func(a mediaAnswer) mediaAnswer {
+		a.plain, a.keptOn = !plainBelow, !keptOnBelow
+		return a
+	}
 	if node, version, ok := firstBelow(readers, 1, executordomain.MediaCaptureVersion); ok {
-		return mediaAnswer{below: fmt.Sprintf("node %s reads the executor log to record version %d, below "+
-			"the %d a capture naming media is stamped at", node, version, executordomain.MediaCaptureVersion)}
+		return answer(mediaAnswer{below: fmt.Sprintf("node %s reads the executor log to record version %d, below "+
+			"the %d a capture naming media is stamped at", node, version, executordomain.MediaCaptureVersion)})
 	}
 	if node, version, ok := firstBelow(stamps, 0, sandbox.MediaStampVersion); ok {
-		return mediaAnswer{below: fmt.Sprintf("node %s says capture stamp version %d, below the %d a "+
-			"capture naming media is asked again at", node, version, sandbox.MediaStampVersion)}
+		return answer(mediaAnswer{below: fmt.Sprintf("node %s says capture stamp version %d, below the %d a "+
+			"capture naming media is asked again at", node, version, sandbox.MediaStampVersion)})
 	}
 	if node, _, ok := firstBelow(readers, 0, 1); ok {
-		return mediaAnswer{unread: fmt.Sprintf("node %s has not said which record version it reads on the "+
-			"executor log", node)}
+		return answer(mediaAnswer{unread: fmt.Sprintf("node %s has not said which record version it reads on the "+
+			"executor log", node)})
 	}
 	if len(unsaid) > 0 {
-		return mediaAnswer{unread: fmt.Sprintf("node %s is live and said no capture stamp version on its "+
-			"presence this beat, and has recorded none", unsaid[0])}
+		return answer(mediaAnswer{unread: fmt.Sprintf("node %s is live and said no capture stamp version on its "+
+			"presence this beat, and has recorded none", unsaid[0])})
 	}
 	// THE KEPT BOUND OFF THE SAME READ, and only beside media apart: its text
 	// stays within executorkeep.SessionMaxBytes only with its media out of it.
 	if node, version, ok := firstBelow(stamps, 0, sandbox.KeptStampVersion); ok {
-		return mediaAnswer{apart: true, keptBelow: fmt.Sprintf("node %s says capture stamp version %d, "+
-			"below the %d a take at the kept bound is asked again at", node, version, sandbox.KeptStampVersion)}
+		return answer(mediaAnswer{apart: true, keptBelow: fmt.Sprintf("node %s says capture stamp version %d, "+
+			"below the %d a take at the kept bound is asked again at", node, version, sandbox.KeptStampVersion)})
 	}
-	return mediaAnswer{apart: true, kept: true}
+	return answer(mediaAnswer{apart: true, kept: true})
 }
 
 // mediaReads is what the media gate reads of the fleet within its room.
@@ -402,7 +415,7 @@ func mediaReadersUnread(ctx, room context.Context, what string, err error) strin
 // amendment, "Mid-upgrade").
 func stampReaders(self string, read mediaReads) (map[string]int, []string) {
 	out := make(map[string]int, len(read.stamps)+len(read.held))
-	stored := make(map[string]time.Time, len(read.stamps))
+	stored := make(map[string]coord.Stored[coord.InPositions], len(read.stamps))
 	for _, r := range read.stamps {
 		out[r.NodeID], stored[r.NodeID] = r.CaptureStampVersion, r.StoredAt
 	}

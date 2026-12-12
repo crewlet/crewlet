@@ -137,32 +137,36 @@ func TestTheTurnLedgerSeeksItsDayIndex(t *testing.T) {
 	}
 }
 
-// A SERVER'S CALLS ARE READ BY ITS OWN INDEX: the read is a range of days of
-// one server, every node and every seat, and walking the whole range of every
-// server to find one is what `usage_tool_calls_server_idx` exists to stop.
+// SERVERS' CALLS ARE READ BY THEIR OWN INDEX: the read is a range of days of
+// the servers named, every node and every seat, a seek of
+// `usage_tool_calls_server_idx` per server, never a walk of every server's
+// range to find them, which the index exists to stop. Several servers make
+// the read no wider than one each would.
 //
-// Mutation: drop the index from the migration, and the plan names the primary
-// key's day range instead.
-func TestAServersToolCallsSeekItsIndex(t *testing.T) {
+// Mutation: drop the index from the migration, or join the servers' array
+// after the table, and the plan names the primary key's day range instead.
+func TestServersToolCallsSeekTheirIndex(t *testing.T) {
 	t.Parallel()
 	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
 	t.Cleanup(func() { _ = db.Close() })
-	steps := storetest.Plan(t, db.Replicated(), serverToolCallsSQL,
-		[]any{"github", "2026-09-17", "2026-09-23"})
-	if line, ok := storetest.Decorrelated(steps); ok {
-		t.Errorf("the planner unnested a correlated aggregate: %s", line)
-	}
-	sought := false
-	for _, step := range steps {
-		if strings.Contains(step, "usage_tool_calls_server_idx (server=?") {
-			sought = true
+	for _, servers := range []string{`["github"]`, `["github","linear","notion"]`} {
+		steps := storetest.Plan(t, db.Replicated(), serverToolCallsSQL,
+			[]any{servers, "2026-09-17", "2026-09-23"})
+		if line, ok := storetest.Decorrelated(steps); ok {
+			t.Errorf("%s: the planner unnested a correlated aggregate: %s", servers, line)
 		}
-		if strings.HasPrefix(step, "SCAN t") || strings.HasPrefix(step, "SCAN usage_tool_calls") {
-			t.Errorf("the plan walks the table: %s", step)
+		sought := false
+		for _, step := range steps {
+			if strings.Contains(step, "usage_tool_calls_server_idx (server=?") {
+				sought = true
+			}
+			if strings.HasPrefix(step, "SCAN t") || strings.HasPrefix(step, "SCAN usage_tool_calls") {
+				t.Errorf("%s: the plan walks the table: %s", servers, step)
+			}
 		}
-	}
-	if !sought {
-		t.Errorf("the plan %q does not seek the server's index", steps)
+		if !sought {
+			t.Errorf("%s: the plan %q does not seek the servers' index", servers, steps)
+		}
 	}
 }
 

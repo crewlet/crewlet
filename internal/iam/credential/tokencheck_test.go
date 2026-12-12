@@ -5,11 +5,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 )
 
 var checkAt = time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+
+// checkFleet is the fleet's time at checkAt, unmeasured: both edges.
+var checkFleet = fleettime.New(func() time.Time { return checkAt }, nil)
+
+// fleetAt is a node's fleet time when the fleet's true time is at: its own
+// clock runs skew ahead, measured exactly, within either side.
+func fleetAt(at time.Time, skew, within time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at.Add(skew) },
+		func() (time.Duration, time.Duration, bool) { return skew, within, true })
+}
 
 const stall = time.Minute
 
@@ -18,7 +29,7 @@ const stall = time.Minute
 func liveRow(token credential.Token, verifier string) credential.TokenRow {
 	return credential.TokenRow{
 		Applied: token.Position + 10, Found: true, IsToken: true,
-		Verifier: verifier, ExpiresAt: checkAt.Add(24 * time.Hour),
+		Verifier: verifier, ExpiresAt: fleettime.StoredDeadline(checkAt.Add(24 * time.Hour)),
 		Grants:     []iam.Grant{iam.GrantWorklet, iam.GrantDoclet},
 		Epoch:      2,
 		Generation: 1, FleetGeneration: 1,
@@ -85,10 +96,10 @@ func TestAPresentedTokenIsDecidedByTheTable(t *testing.T) {
 			r.RevokedAt = checkAt.Add(time.Hour)
 		}, credential.TokenRefused},
 		{"an expired token", func(r *credential.TokenRow, _ *credential.Token) {
-			r.ExpiresAt = checkAt
+			r.ExpiresAt = fleettime.StoredDeadline(checkAt)
 		}, credential.TokenRefused},
 		{"a token with no expiry", func(r *credential.TokenRow, _ *credential.Token) {
-			r.ExpiresAt = time.Time{}
+			r.ExpiresAt = fleettime.Deadline{}
 		}, credential.TokenRefused},
 		// FOUND DECIDES, not the zero stage an absent owner happens to
 		// carry: every other field is left as a live owner's, so a check
@@ -112,7 +123,7 @@ func TestAPresentedTokenIsDecidedByTheTable(t *testing.T) {
 			if tc.mutate != nil {
 				tc.mutate(&row, &presented)
 			}
-			got := credential.CheckToken(presented, row, checkAt, stall)
+			got := credential.CheckToken(presented, row, checkFleet, stall)
 			if got.Answer != tc.want {
 				t.Errorf("%s answered %q (%s), want %q", tc.name, got.Answer,
 					got.Detail, tc.want)
@@ -195,7 +206,7 @@ func TestATokenHeldByNameIsDecidedByItsRows(t *testing.T) {
 			credential.TokenRefused},
 		{"a revoked token", func(r *credential.TokenRow) { r.RevokedAt = checkAt },
 			credential.TokenRefused},
-		{"an expired token", func(r *credential.TokenRow) { r.ExpiresAt = checkAt },
+		{"an expired token", func(r *credential.TokenRow) { r.ExpiresAt = fleettime.StoredDeadline(checkAt) },
 			credential.TokenRefused},
 		{"an owner who is gone", func(r *credential.TokenRow) { r.Owner.Found = false },
 			credential.TokenRefused},
@@ -218,9 +229,69 @@ func TestATokenHeldByNameIsDecidedByItsRows(t *testing.T) {
 			if tc.mutate != nil {
 				tc.mutate(&row)
 			}
-			if got := credential.CheckHeld(row, checkAt, stall); got.Answer != tc.want {
+			if got := credential.CheckHeld(row, checkFleet, stall); got.Answer != tc.want {
 				t.Errorf("%s answered %q (%s), want %q", tc.name, got.Answer, got.Detail, tc.want)
 			}
 		})
+	}
+}
+
+// A TOKEN ANOTHER NODE MINTED IS NEVER REFUSED AS EXPIRED EARLY, by a bearer
+// or by name, on a node whose clock runs ahead of the fleet's by more than
+// the token's whole life; once the fleet is surely past its expiry, both
+// refuse it. The expiry is its holder's (ADR-0203): stamped at the minting
+// node's latest, judged at the checking node's earliest.
+//
+// Mutation: judge the expiry at the latest (a Lapse's polarity) or on the
+// checking node's raw clock, and this is red.
+func TestATokenAnotherNodeMintedIsNeverRefusedAsExpiredEarly(t *testing.T) {
+	t.Parallel()
+	token, verifier := mintToken(t, 1<<40|100)
+	const within, life = 2 * time.Second, time.Hour
+	row := liveRow(token, verifier)
+	row.ExpiresAt = fleetAt(checkAt, -3*time.Minute, within).DeadlineIn(life)
+	ahead := func(d time.Duration) fleettime.Clock { return fleetAt(checkAt.Add(d), 2*life, within) }
+	late := 2 * (within + within)
+
+	if got := credential.CheckToken(token, row, ahead(life), stall); got.Answer != credential.TokenValid {
+		t.Errorf("a bearer was refused (%s) the moment its token expired by the fleet's time, "+
+			"on a node two hours ahead", got.Detail)
+	}
+	if got := credential.CheckHeld(row, ahead(life), stall); got.Answer != credential.TokenValid {
+		t.Errorf("a held token was refused (%s) the moment it expired by the fleet's time", got.Detail)
+	}
+	if got := credential.CheckToken(token, row, ahead(life+late), stall); got.Answer != credential.TokenRefused {
+		t.Errorf("a bearer answered %q %s past its token's expiry by the fleet's time", got.Answer, late)
+	}
+	if got := credential.CheckHeld(row, ahead(life+late), stall); got.Answer != credential.TokenRefused {
+		t.Errorf("a held token answered %q %s past its expiry by the fleet's time", got.Answer, late)
+	}
+}
+
+// A MEASURE WIDER THAN THE CAP COUNTS AS NONE: on a node two hours ahead,
+// measured exactly but to within a nanosecond more than [iam.WindowClockErr],
+// a token with an hour left reads expired on the raw clock, by bearer and by
+// name; at the cap the measure corrects it.
+//
+// Mutation: judge the expiry on the clock as handed, and this is red.
+func TestATokenIsJudgedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
+	t.Parallel()
+	token, verifier := mintToken(t, 1<<40|100)
+	const life = time.Hour
+	row := liveRow(token, verifier)
+	row.ExpiresAt = fleettime.StoredDeadline(checkAt.Add(life))
+	for _, tc := range []struct {
+		within time.Duration
+		want   credential.TokenAnswer
+	}{{iam.WindowClockErr, credential.TokenValid}, {iam.WindowClockErr + time.Nanosecond, credential.TokenRefused}} {
+		judge := fleetAt(checkAt, 2*life, tc.within)
+		if got := credential.CheckToken(token, row, judge, stall); got.Answer != tc.want {
+			t.Errorf("a bearer on a measure within %s answered %q (%s), want %q",
+				tc.within, got.Answer, got.Detail, tc.want)
+		}
+		if got := credential.CheckHeld(row, judge, stall); got.Answer != tc.want {
+			t.Errorf("a held token on a measure within %s answered %q (%s), want %q",
+				tc.within, got.Answer, got.Detail, tc.want)
+		}
 	}
 }

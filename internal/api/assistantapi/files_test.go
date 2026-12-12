@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -117,7 +118,7 @@ func fileSite(t *testing.T) (*site, *fileStore) {
 	s := newSite(t, readTurn(t))
 	files := newFileStore()
 	files.owners[s.rig.Conversation] = s.rig.Person.ID
-	surface, err := assistantapi.New(assistantapi.Options{Service: s.rig.Svc,
+	surface, err := assistantapi.New(assistantapi.Options{Clock: fleettime.New(nil, nil), Service: s.rig.Svc,
 		Grants: grants{now: s.rig.Clock.Now}, Tables: tabular.Tables{}, Chart: authz.NoChart{},
 		Files: files, Now: s.rig.Clock.Now})
 	if err != nil {
@@ -497,7 +498,7 @@ func fileSurface(t *testing.T, unopened bool) *surface {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	if err := d.Mount(authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}))); err != nil {
+	if err := d.Mount(authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil)), fleettime.New(nil, nil))); err != nil {
 		t.Fatal(err)
 	}
 	s.handler = mux

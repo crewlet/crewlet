@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/gitlet/mirror"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -67,7 +68,7 @@ func TestTheMirrorAlarmFiresOnItsHome(t *testing.T) {
 	dialed := make(chan string, 16)
 	ended := make(chan error, 16)
 	refused := errors.New("the other host refuses every connection")
-	e, err := engine.New(t.Context(), engine.WithMirrorSeams(engine.Options{
+	e, err := engine.New(brokertest.GitletMemoryIn(t.Context()), engine.WithMirrorSeams(engine.Options{
 		Bootstrap: b, Company: parsedCompany(t, mirrorCompany),
 		ActivatedAt: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 		GitHook:     gitlettest.HookCommand(t),

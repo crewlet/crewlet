@@ -88,6 +88,16 @@ reaches people before a delegate's turn could answer; past half an hour (a
 paused box's default lifetime) outlives the box waiting. A delegate decides one
 request a turn, so a cap over 60 an hour bounds nothing.
 
+Whatever runs the engine may [withhold this feature](operate.md#withholding-features)
+from the company's plan (`approvals`). While it does, the engine behaves as if
+delegation were off and keeps the rules: every request goes to people, and one
+waiting on its delegates goes to them within a minute, saying so. A write may
+still narrow delegation (remove rules, kinds or escalation people; a rule's
+delegates stay as they are, since a panel left one delegate decides alone)
+or turn it off, and may change the rules in the same write that turns it off;
+any other change, or turning it on, is refused `409 feature_withheld`, with
+the plan page to ask for it on. The page says so above the rules.
+
 ## What a delegate does
 
 A request of a delegated kind goes to its delegates first, as a turn of its

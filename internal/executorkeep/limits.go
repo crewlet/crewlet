@@ -57,6 +57,11 @@ const (
 	// longer than this is refused rather than cut.
 	WordMaxBytes = 32
 
+	// NodeIDMaxBytes bounds the node an ending names as keeping its turn's
+	// box ([Ending.KeptOn]): the longest id a node runs under (config's
+	// node id pattern, held to this by its TestANodeIDFitsTheExecutorLog).
+	NodeIDMaxBytes = 64
+
 	// ActorMaxBytes bounds who stopped a turn: a seat's handle, a person's
 	// login or a machine's `kind:name`, each at most iam.MaxLogin, with
 	// room for the kind.

@@ -81,7 +81,7 @@ func aRenamedRepositoryRedirectsAndIsReleased(t *testing.T, newFleet NewFleet) {
 		t.Fatalf("the up-front clone of the old name checked out %s, want %s", got, head)
 	}
 	p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
-	pushed := p.Push(c.Ctx, work, url(from), "main")
+	pushed := p.PushOnce(c.Ctx, work, url(from), "main")
 	if pushed.Err == nil {
 		t.Fatalf("a push to the old name went through: %s", pushed)
 	}

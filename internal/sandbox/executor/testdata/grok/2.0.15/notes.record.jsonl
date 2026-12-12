@@ -1,0 +1,10 @@
+{"user":{"content":[{"text":{"text":"Do the task."}}]}}
+{"assistant":{"content":[{"toolCall":{"toolCallId":"call_15","toolName":"Shell","argsJson":"{\"command\":\"echo noted\"}"}}]}}
+{"tool":{"toolCallId":"call_15","toolName":"Shell","content":[{"text":{"text":"exit: 0\nnoted"}}]}}
+{"user":{"content":[{"text":{"text":"## Note from your requester\n\nNOTE-ONE"}}]},"hook":"PostToolUse","take":"[crewlet take 11111111-0000-4000-8000-00000000c0a1]"}
+{"assistant":{"content":[{"toolCall":{"toolCallId":"call_16","toolName":"crewlet_ab12cd__slow","argsJson":"{\"seconds\":4}"}}]}}
+{"tool":{"toolCallId":"call_16","toolName":"CallMcpTool","content":[{"text":{"text":"Error: MCP error -32001: Request timed out"}}]}}
+{"user":{"content":[{"text":{"text":"## Note\n\nNOTE-FAIL"}}]},"hook":"PostToolUseFailure","take":"[crewlet take 11111111-0000-4000-8000-00000000c0a3]"}
+{"assistant":{"content":[{"text":{"text":"Seq done."}}]}}
+{"user":{"content":[{"text":{"text":"## Note from your requester\n\nNOTE-TWO"}}]},"hook":"Stop","take":"[crewlet take 11111111-0000-4000-8000-00000000c0a2]"}
+{"assistant":{"content":[{"text":{"text":"Seq done."}}]}}

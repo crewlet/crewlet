@@ -20,7 +20,7 @@ func (b beacon) Expires() time.Time { return b.Until }
 
 func oneWay(t *testing.T, name string, ring recordseal.Keyring) *OneWay[beacon] {
 	t.Helper()
-	w, err := NewOneWay[beacon](name, ring)
+	w, err := NewOneWay[beacon](name, ring, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestAOneWayFrameIsBelievedUntilItExpires(t *testing.T) {
 // A FRAME IS BELIEVED UNTIL ITS EXPIRY PLUS ITS CHANNEL'S ALLOWANCE FOR TWO
 // CLOCKS, judged on the receiving node's clock: a nanosecond inside it the
 // frame is admitted, and from it the frame is stale, the sentence naming the
-// allowance that passed too. A channel that states none still judges the expiry
+// allowance that passed too. A channel allowing zero judges the expiry
 // alone, and a negative allowance builds no channel.
 //
 // Mutation: drop the allowance from Open, and this fails.
@@ -62,7 +62,7 @@ func TestAOneWayFrameIsBelievedUntilItsExpiryPlusItsChannelsAllowance(t *testing
 	t.Parallel()
 	const apart = time.Hour
 	plain := oneWay(t, "test.presence", fleetRing)
-	allowing, err := NewOneWay[beacon]("test.presence", fleetRing, ClockAllowance(apart))
+	allowing, err := NewOneWay[beacon]("test.presence", fleetRing, apart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,11 +88,11 @@ func TestAOneWayFrameIsBelievedUntilItsExpiryPlusItsChannelsAllowance(t *testing
 	}
 	if _, d, err := plain.Open(sealed, here.Until); d != Stale || err == nil ||
 		strings.Contains(err.Error(), "clocks") {
-		t.Fatalf("a frame at its expiry, on a channel that states no allowance, opened as "+
+		t.Fatalf("a frame at its expiry, on a channel allowing zero, opened as "+
 			"%s (%v), want it stale with no allowance named", d, err)
 	}
 
-	if _, err := NewOneWay[beacon]("test.presence", fleetRing, ClockAllowance(-time.Second)); err == nil {
+	if _, err := NewOneWay[beacon]("test.presence", fleetRing, -time.Second); err == nil {
 		t.Error("a one-way channel allowing two clocks a negative distance was built")
 	}
 }
@@ -158,7 +158,7 @@ func TestAOneWayFrameIsNotSealedWithoutAnExpiry(t *testing.T) {
 	if _, err := oneWay(t, "test.presence", fleetRing).Seal(beacon{Who: "seat:dana"}); err == nil {
 		t.Fatal("a frame with no expiry was sealed")
 	}
-	if _, err := NewOneWay[beacon]("", fleetRing); err == nil {
+	if _, err := NewOneWay[beacon]("", fleetRing, 0); err == nil {
 		t.Fatal("a one-way channel with no name was built")
 	}
 	if w := oneWay(t, "test.presence", fleetRing); w.Domain() != "test.presence" {

@@ -54,7 +54,8 @@ func TestAnAppliedEpochLogsItsTierWarnings(t *testing.T) {
 	if err := os.WriteFile(stray, []byte("an operator's file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e := unconfiguredEngineWith(t, engine.Options{Bootstrap: b, GitHook: gitlettest.HookCommand(t)})
+	e := unconfiguredEngineIn(brokertest.GitletMemoryIn(t.Context()), t,
+		engine.Options{Bootstrap: b, GitHook: gitlettest.HookCommand(t)})
 	p := planeFor(t, e, func(o *engine.ReconcilerOptions) {
 		o.Log = slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	})
@@ -105,7 +106,7 @@ func TestAGitletNodeComparesItsDerivedBudget(t *testing.T) {
 	gittest.RequireNode(t) // an activation hosts code on this node
 	const gib = int64(1) << 30
 	logs := &logBuffer{}
-	e := unconfiguredEngineWith(t, engine.WithCacheDisk(engine.Options{
+	e := unconfiguredEngineIn(brokertest.GitletMemoryIn(t.Context()), t, engine.WithCacheDisk(engine.Options{
 		GitHook: gitlettest.HookCommand(t)}, 64*gib, 48*gib))
 	p := planeFor(t, e, func(o *engine.ReconcilerOptions) {
 		o.Log = slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
@@ -146,7 +147,7 @@ func TestABootedCompanysTierWarningsAreSaidOnce(t *testing.T) {
 		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 		b.Gitlet.CacheMaxBytes = config.GitletCacheMaxBytesFloor
 	})
-	e := newEngine(t, engine.Options{Bootstrap: b, Company: parsedCompany(t, hosting),
+	e := newEngineIn(brokertest.GitletMemoryIn(t.Context()), t, engine.Options{Bootstrap: b, Company: parsedCompany(t, hosting),
 		GitHook: gitlettest.HookCommand(t)})
 	p := planeFor(t, e)
 	p.activate(t.Context(), t, hosting)

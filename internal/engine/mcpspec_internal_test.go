@@ -100,7 +100,7 @@ roles:
 	}
 }
 
-// provisioningDoc is a company whose agents are each on at four vendors under
+// provisioningDoc is a company whose agents are each on at three vendors under
 // per-seat access, with the provisioning blocks iff provisioned. Off, no
 // integration may create an agent's account, so the accounts are made by hand
 // and Datadog (which refuses an enabled block without provisioning) is off.
@@ -109,7 +109,7 @@ roles:
 // engine seals under where it provisions, and what an operator hands an
 // external credential in under where it does not.
 func provisioningDoc(provisioned bool) string {
-	atlassian, gitlab, mattermost := "", "", ""
+	atlassian, gitlab := "", ""
 	datadogEnabled := "false"
 	if provisioned {
 		datadogEnabled = "true"
@@ -121,13 +121,10 @@ func provisioningDoc(provisioned bool) string {
     provisioning:
       group: acme
       admin_token: "${GITLAB_ADMIN_TOKEN}"`
-		mattermost = `
-    provisioning:
-      admin_token: "${MATTERMOST_ADMIN_TOKEN}"`
 	}
 	return `
 name: Acme
-seat_access_migrated: [atlassian, datadog, gitlab, mattermost]
+seat_access_migrated: [atlassian, datadog, gitlab]
 providers:
   sandbox: {fake: true}
   llm:
@@ -141,10 +138,6 @@ integrations:` + atlassian + `
     enabled: true
     url: https://gitlab.example.com
     signing_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="` + gitlab + `
-  mattermost:
-    enabled: true
-    url: https://chat.example.com
-    team: acme` + mattermost + `
   datadog:
     enabled: ` + datadogEnabled + `
     webhook_token: EXAMPLEDATADOGTOKEN0000000
@@ -171,14 +164,6 @@ roles:
     mcp_env:
       gitlab:
         GITLAB_TOKEN: "${GITLAB_TOKEN_SWE}"
-  - name: PM
-    handle: pm
-    llm: zulu
-    integrations:
-      mattermost:
-        enabled: true
-        roles: [system_user]
-        bot_token: "${MATTERMOST_BOT_TOKEN_PM}"
   - name: Ops
     handle: ops
     llm: zulu
@@ -208,7 +193,6 @@ func TestWhatAPassMintsIsReadFromItsOwnPlan(t *testing.T) {
 			"ATLASSIAN_TOKEN_CEO": integration.KindAtlassian,
 		},
 		"swe": {"GITLAB_TOKEN_SWE": integration.KindGitLab},
-		"pm":  {"MATTERMOST_BOT_TOKEN_PM": integration.KindMattermost},
 		"ops": {"DATADOG_APP_KEY_OPS": integration.KindDatadog},
 	}
 	for handle, minted := range want {

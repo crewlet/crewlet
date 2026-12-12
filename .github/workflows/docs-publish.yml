@@ -91,18 +91,14 @@ jobs:
     # publish, and without this its every docs push would fail below; here a
     # missing secret fails the run, on purpose.
     #
-    # Only a release run that actually released something is worth a rebuild:
-    # a failed one published no version, and every run that is not a push is a
-    # goreleaser snapshot — a manual rehearsal or a pull request touching the
-    # release surface — which builds every artifact locally and creates no
-    # tag. Since that workflow's only push trigger is `tags: ["v*"]`, an event
-    # of `push` is exactly "a version tag was published". Every other trigger
-    # of THIS workflow passes through.
+    # Only a release run that published is worth a rebuild: the release
+    # workflow runs for a `v*` tag and nothing else, so a successful run is a
+    # published version and a failed one published none. Every other trigger of THIS workflow passes
+    # through.
     if: >-
       github.repository == 'crewlet/crewlet' &&
       (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push'))
+       github.event.workflow_run.conclusion == 'success')
     # Where DOCS_REPO and DOCS_TOKEN live. Its deployment-branch rule must allow
     # main and nothing else: a push to main and a workflow_run run, which runs
     # on the default branch, pass it; a branch's workflow is refused it and

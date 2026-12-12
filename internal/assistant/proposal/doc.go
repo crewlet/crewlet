@@ -39,4 +39,9 @@
 // is rendered by: it decides expiry and unknown lazily, when read. Unknown is the act route's own third outcome, surfaced and
 // never retried automatically: a Retry sends the SAME operation again, so the
 // tracker still holds one record.
+//
+// Expiry is judged on the fleet's time; the windows that age an instant the
+// assistant log stamped (a browser call's claim and report, a write's unknown)
+// are elapsed time on that log's clock, read once per judgment ([LogReading],
+// ADR-0210).
 package proposal

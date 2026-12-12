@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
@@ -16,14 +17,14 @@ import (
 // accessToken is an administrator's machine token, fresh.
 func accessToken() iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("ci"), Kind: iam.KindPerson,
-		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: time.Now().Add(time.Hour),
+		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 		Via: iam.MachineTokenPrefix + "ci"}
 }
 
 // accessPerson is an administrator at a keyboard, fresh.
 func accessPerson() iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
-		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: time.Now().Add(time.Hour)}
+		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 }
 
 // AN ACCOUNT MANAGED OUTSIDE CREWLET IS NOT REMOVED OR TURNED BACK ON HERE.

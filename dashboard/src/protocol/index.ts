@@ -22,7 +22,7 @@ export {
   questionWaitMs,
   unavailableRetryMs,
 } from "./socket.ts";
-export type { RoomListener } from "./socket.ts";
+export type { RoomListener, WithheldRefusal } from "./socket.ts";
 export { retryAfterMs, throttledWaitMs } from "./retry.ts";
 export { api } from "./api.ts";
 export {

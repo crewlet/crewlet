@@ -343,10 +343,10 @@ type Catalog struct {
 
 	// Credentials are the fields the engine seals per seat for this kind, the
 	// credential itself first: `APP_KEY` for Datadog; `TOKEN` and `EMAIL`
-	// for Atlassian; `BOT_TOKEN` for Mattermost; `BOT_TOKEN` and
-	// `SIGNING_SECRET` for Slack; `APP_KEY` and `APP_WEBHOOK_SECRET` for
-	// GitHub. Each is sealed under [SinkName](Kind, field, handle). Empty
-	// only where every lane's credential is issued at use ([LaneSpec.Issued]).
+	// for Atlassian; `BOT_TOKEN` and `SIGNING_SECRET` for Slack; `APP_KEY`
+	// and `APP_WEBHOOK_SECRET` for GitHub. Each is sealed under
+	// [SinkName](Kind, field, handle). Empty only where every lane's
+	// credential is issued at use ([LaneSpec.Issued]).
 	Credentials []string
 
 	// Lanes are the lanes this kind grants, each with what it offers.
@@ -845,9 +845,9 @@ type Level struct {
 	Custom bool `json:"custom,omitempty"`
 
 	// Administers marks an administration role (D10): Datadog Admin Role,
-	// GitLab Maintainer and Owner, Jira Administrators, Confluence Admin,
-	// Mattermost System Admin. DERIVED by the vendor from its own facts,
-	// never stored in the document.
+	// GitLab Maintainer and Owner, Jira Administrators, Confluence Admin.
+	// DERIVED by the vendor from its own facts, never stored in the
+	// document.
 	Administers bool `json:"administers,omitempty"`
 
 	// Note is the sentence that says what the level means where its name

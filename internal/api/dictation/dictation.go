@@ -120,7 +120,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	conn, err := admitted.Accept(w)
 	if err != nil {
-		log.Debug("dictation_accept_failed", "error", err)
+		log.DebugContext(r.Context(), "dictation_accept_failed", "error", err)
 		return
 	}
 	conn.SetReadLimit(readLimit)
@@ -136,7 +136,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	principal := admitted.Principal()
 	who := personOf(principal)
 	if !h.hold(who) {
-		log.Info("dictation_refused", "person", who, "reason", "session")
+		log.InfoContext(r.Context(), "dictation_refused", "person", who, "reason", "session")
 		s := &session{conn: conn}
 		s.send(ctx, out{Type: "busy", Reason: "session"})
 		_ = conn.Close(websocket.StatusTryAgainLater, "dictation is open elsewhere")
@@ -148,7 +148,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	s := &session{conn: conn, limits: h.limits, speech: h.speech, began: time.Now(), release: release}
 	s.run(ctx)
-	log.Info("dictation_session_ended", "person", who,
+	log.InfoContext(r.Context(), "dictation_session_ended", "person", who,
 		"duration_ms", time.Since(s.began).Milliseconds(),
 		"audio_ms", int64(s.bytes)*1000/speech.BytesPerSecond, "bytes", s.bytes,
 		"reason", s.reason, "code", s.code)

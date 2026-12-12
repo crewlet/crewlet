@@ -1,5 +1,5 @@
 /**
- * Where a model's executors run, as two cards in the harness step's shape:
+ * Where a model's executors run, as cards in the harness step's shape:
  * each place's glyph and name, one line saying what it is, and two facts,
  * whether the fleet can start one there and how isolated it is. The company
  * default is tagged; a place no node can use is unavailable, its Status fact
@@ -16,7 +16,7 @@
 
 import type { ReactNode } from "react";
 import { ChoiceCards, Skeleton, Text, type ChoiceCardOption } from "@crewlethq/ui";
-import { LayersGlyph, NetworkGlyph, PackageGlyph, ServerGlyph } from "@crewlethq/icons/glyphs";
+import { LayersGlyph, PackageGlyph, ServerGlyph } from "@crewlethq/icons/glyphs";
 import type { RunnerCellName } from "~/contract/models.ts";
 import { listed } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -24,7 +24,7 @@ import type { RunnersAnswer } from "~/protocol/models.ts";
 import { RUN_IN } from "../../words.ts";
 import type { Draft, RunIn } from "../draft.ts";
 
-const PLACES: readonly RunnerCellName[] = ["direct", "container", "remote", "kubernetes"];
+const PLACES: readonly RunnerCellName[] = ["direct", "container", "kubernetes"];
 
 /** Each place's line and isolation, its glyph drawn at the harness marks' size so both card sets stand alike. */
 const PLACE_WORDS: Record<
@@ -40,11 +40,6 @@ const PLACE_WORDS: Record<
     description: "A fresh container for each run.",
     isolation: "Own filesystem and network",
     media: <PackageGlyph size="xl" />,
-  },
-  remote: {
-    description: "A fresh box on your box service for each run.",
-    isolation: "Another machine",
-    media: <NetworkGlyph size="xl" />,
   },
   kubernetes: {
     description: "A fresh pod in your cluster for each run.",
@@ -63,7 +58,6 @@ const PLACE_WORDS: Record<
 const NOT_SET_UP: Record<RunnerCellName, string> = {
   direct: "This host isn't set up for this company's coding. Set it up in Configuration.",
   container: "Containers aren't set up for this company. Set them up in Configuration.",
-  remote: "A box service isn't set up for this company. Set it up in Configuration.",
   kubernetes: "Kubernetes boxes aren't set up for this company. Set them up in Configuration.",
 };
 
@@ -79,8 +73,8 @@ function nodeWords(detail: string, fix: string): string {
 
 /**
  * Whether the company sets up no place at all, so the save sets up this host.
- * `local:` sets up this host and containers together; a box service needs a
- * `remote:` block of its own.
+ * `local:` sets up this host and containers together; Kubernetes boxes need a
+ * `kubernetes:` block of their own.
  */
 export function noPlaceSetUp(answer: RunnersAnswer): boolean {
   return !answer.declared;
@@ -119,7 +113,7 @@ export function readiness(
       available: true,
     };
   // A PLACE THE COMPANY'S BLOCKS DO NOT SERVE is reported unconfigured, never
-  // waiting for a report: a box service needs its own block.
+  // waiting for a report: Kubernetes boxes need their own block.
   const unconfigured = answer.nodes.some((n) => n[place]?.state === "unconfigured");
   if (cell.not_ready_on.length === 0 && answer.declared && !unconfigured)
     return { value: "Not reported yet", tone: "neutral", available: true };

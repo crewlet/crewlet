@@ -28,14 +28,12 @@ import (
 // version of it, and whom it was written for: [Message.ID],
 // [Message.Version] and [Message.WorkingFor].
 type Message struct {
-	// SenderID is the sender's id ON THAT BACKEND — a Slack `U…`, a
-	// Mattermost user id — which is what the party registry resolves a
-	// colleague from. Never a display name.
+	// SenderID is the sender's id ON THAT BACKEND — a Slack `U…` — which is
+	// what the party registry resolves a colleague from. Never a display name.
 	SenderID string
 
 	// SenderName is whatever the backend volunteered, and is usually
-	// empty: Mattermost's post carries a user id and nothing else, and
-	// Slack sends a username only for a legacy bot message. It is the
+	// empty: Slack sends a username only for a legacy bot message. It is the
 	// fallback for a sender the registry does not know, so a stranger
 	// renders as a person rather than as an opaque id where the backend
 	// said enough to avoid it.
@@ -54,8 +52,7 @@ type Message struct {
 	Own bool
 
 	// ID is the backend's own id for the message — the value a chat
-	// trigger's metadata carries as `ts` (a Slack message ts, a Mattermost
-	// post id) — and empty for the stand-in a missing root is read as.
+	// trigger's metadata carries as `ts` (a Slack message ts) — and empty for the stand-in a missing root is read as.
 	//
 	// NOT RENDERED: it is what lets the reader say WHICH messages a turn was
 	// shown, which the turn's dispatch records so that a message a later turn

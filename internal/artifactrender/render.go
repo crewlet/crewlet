@@ -304,7 +304,7 @@ func New(c Config) (*Renderer, error) {
 		return nil, errors.New("artifactrender: the renderer needs api.external_url, the origin " +
 			"an artifact's frame is embedded from")
 	}
-	frames, err := artifactserve.NewFrames(c.Tickets, c.Origins, now)
+	frames, err := artifactserve.NewFrames(c.Tickets, c.Origins)
 	if err != nil {
 		return nil, fmt.Errorf("artifactrender: %w", err)
 	}
@@ -360,8 +360,9 @@ func (r *Renderer) Render(ctx context.Context, req Request) (Report, error) {
 	defer r.lineages.remove(lineage)
 	frame, err := r.frames.For(artifactserve.FrameRequest{
 		Principal: req.Principal, Lineage: lineage,
-		// THE TICKET ENDS WITH THE RENDER, whose lineage is gone by then.
-		Until: r.now().Add(artifacts.RenderTimeout), Head: req.Head, Version: req.Version,
+		// THE TICKET ENDS WITH THE RENDER, whose lineage is gone by then,
+		// stamped on the fleet's time the ticket is.
+		Until: r.frames.Clock().DeadlineIn(artifacts.RenderTimeout), Head: req.Head, Version: req.Version,
 		Document: req.Page, Granted: req.Version.Capabilities,
 	})
 	if err != nil {

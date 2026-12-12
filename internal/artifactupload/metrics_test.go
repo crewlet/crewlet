@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts/mediatype"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
@@ -34,6 +35,26 @@ func TestACollisionIsCountedUnderItsOwnReason(t *testing.T) {
 		}
 		if !slices.Contains(artifactupload.Refusals, got) {
 			t.Errorf("%q is a reason the closed set does not declare", got)
+		}
+	}
+}
+
+// A PUBLISH STILL RUNNING IS NO REFUSAL: an earlier attempt of it, or a
+// publish claiming its upload, has yet to answer, and may still publish. Like
+// a lapsed claim it is an outcome not yet known, so it is never counted as a
+// refusal for the client's own reason, never judged answered, and undoes
+// nothing.
+//
+// Mutation: count it as upload_consumed, or as any reason the closed set
+// declares, and it is a refusal.
+func TestAPublishStillRunningIsNoRefusal(t *testing.T) {
+	t.Parallel()
+	running := fmt.Errorf("artifactupload: claim upload u-1 for this publish: %w",
+		&artifactupload.StillRunning{Record: "u-1", RetryAfter: time.Second})
+	for _, err := range []error{running, artifactupload.ErrFinalizeLapsed} {
+		if artifactupload.Refused(err) || artifactupload.ReasonOf(err) != "other" {
+			t.Errorf("%v is counted %q, refused %t; want an outcome not yet known", err,
+				artifactupload.ReasonOf(err), artifactupload.Refused(err))
 		}
 	}
 }

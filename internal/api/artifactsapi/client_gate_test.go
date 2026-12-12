@@ -127,6 +127,28 @@ func TestTheDashboardDrawsEachKindAsTheKindTableSays(t *testing.T) {
 	}
 }
 
+// THE DASHBOARD READS AN ARTIFACT'S LINK AS THE ENGINE SPELLS IT (ADR-0200): a
+// link pasted into a message is drawn as the artifact it opens only while the
+// dashboard's prefix and label shape are [artifacts.LinkPrefix],
+// [artifacts.LabelLen] and [artifacts.LabelAlphabet].
+func TestTheDashboardReadsAnArtifactsLinkAsTheEngineSpellsIt(t *testing.T) {
+	t.Parallel()
+	for name, engine := range map[string]string{
+		"ARTIFACT_LINK_PREFIX":    artifacts.LinkPrefix,
+		"ARTIFACT_LABEL_LENGTH":   strconv.Itoa(artifacts.LabelLen),
+		"ARTIFACT_LABEL_ALPHABET": artifacts.LabelAlphabet,
+	} {
+		raw, err := clientsource.Scalar(clientsource.Tree(t), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if raw != engine {
+			t.Errorf("the dashboard reads %s as %q and the engine spells it %q: change "+
+				"contract/links.ts to the engine's", name, raw, engine)
+		}
+	}
+}
+
 // THE DASHBOARD BOUNDS WHAT A PERSON TYPES AT THE ENGINE'S CAPS.
 //
 // The settings form and the version label dialog stop a title, a description,

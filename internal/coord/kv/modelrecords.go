@@ -36,6 +36,10 @@ type entryClass[T any] struct {
 	// it was read or written at, and normalizes its instants: a record
 	// cannot describe an entry other than the one it is filed under.
 	stored func(v T, entry string, version uint64) T
+	// took stamps a record read off the store with the instant the
+	// register's leader stamped it ([coord.Stored]); nil for a class that
+	// keeps none.
+	took func(v T, at coord.Stored[coord.InPositions]) T
 }
 
 var (
@@ -45,7 +49,11 @@ var (
 		key:    coord.ModelRetryKey,
 		entry:  coord.ModelRetryEntry,
 		stored: func(r coord.ModelRetry, entry string, version uint64) coord.ModelRetry {
-			r.Key, r.At, r.Version = entry, r.At.UTC(), version
+			r.Key, r.Version, r.StoredAt = entry, version, coord.Stored[coord.InPositions]{}
+			return r
+		},
+		took: func(r coord.ModelRetry, at coord.Stored[coord.InPositions]) coord.ModelRetry {
+			r.StoredAt = at
 			return r
 		},
 	}
@@ -56,7 +64,6 @@ var (
 		entry:  coord.DeviceSignInEntry,
 		stored: func(s coord.DeviceSignIn, entry string, version uint64) coord.DeviceSignIn {
 			s.Entry, s.Version = entry, version
-			s.StartedAt, s.ExpiresAt = s.StartedAt.UTC(), s.ExpiresAt.UTC()
 			return s
 		},
 	}
@@ -67,7 +74,6 @@ var (
 		entry:  coord.ModelCheckEntry,
 		stored: func(c coord.ModelCheck, entry string, version uint64) coord.ModelCheck {
 			c.Entry, c.Version = entry, version
-			c.StartedAt, c.Deadline, c.EndedAt = c.StartedAt.UTC(), c.Deadline.UTC(), c.EndedAt.UTC()
 			return c
 		},
 	}
@@ -81,12 +87,16 @@ func (c entryClass[T]) encode(entry string, v T) ([]byte, error) {
 	return raw, nil
 }
 
-func (c entryClass[T]) decode(entry string, raw []byte, version uint64) (T, error) {
+func (c entryClass[T]) decode(entry string, kve jetstream.KeyValueEntry) (T, error) {
 	var v T
-	if err := json.Unmarshal(raw, &v); err != nil {
+	if err := json.Unmarshal(kve.Value(), &v); err != nil {
 		return v, unavailable(fmt.Sprintf("decode %s record of %s", c.name, entry), err)
 	}
-	return c.stored(v, entry, version), nil
+	v = c.stored(v, entry, kve.Revision())
+	if c.took != nil {
+		v = c.took(v, stampOf[coord.InPositions](kve))
+	}
+	return v, nil
 }
 
 // read reads one entry's record from the stream leader.
@@ -102,7 +112,7 @@ func (c entryClass[T]) read(ctx context.Context, f *FleetStore, entry string) (T
 	case err != nil:
 		return zero, false, unavailable("read "+c.name+" of "+entry, err)
 	}
-	v, err := c.decode(entry, kve.Value(), kve.Revision())
+	v, err := c.decode(entry, kve)
 	if err != nil {
 		return zero, false, err
 	}
@@ -122,7 +132,7 @@ func (c entryClass[T]) list(ctx context.Context, f *FleetStore) ([]T, error) {
 		if !ok {
 			return nil
 		}
-		v, err := c.decode(entry, kve.Value(), kve.Revision())
+		v, err := c.decode(entry, kve)
 		if err != nil {
 			return err
 		}
@@ -156,6 +166,20 @@ func (c entryClass[T]) create(ctx context.Context, f *FleetStore, entry string, 
 		return zero, false, unavailable("create "+c.name+" record of "+entry, err)
 	}
 	return c.stored(v, entry, revision), true, nil
+}
+
+// put writes an entry's record whatever it holds.
+func (c entryClass[T]) put(ctx context.Context, f *FleetStore, entry string, v T) (T, error) {
+	var zero T
+	raw, err := c.encode(entry, v)
+	if err != nil {
+		return zero, err
+	}
+	revision, err := f.positions.Put(ctx, c.key(entry), raw)
+	if err != nil {
+		return zero, unavailable("put "+c.name+" record of "+entry, err)
+	}
+	return c.stored(v, entry, revision), nil
 }
 
 // update writes an entry's record at the version it was read at. No version is
@@ -220,7 +244,7 @@ func watchEntries[T, U any](ctx context.Context, f *FleetStore, c entryClass[T],
 		if !ok || kve.Operation() != jetstream.KeyValuePut {
 			continue
 		}
-		v, err := c.decode(entry, kve.Value(), kve.Revision())
+		v, err := c.decode(entry, kve)
 		if err != nil {
 			_ = w.Stop()
 			return nil, err
@@ -267,7 +291,7 @@ func watchEntries[T, U any](ctx context.Context, f *FleetStore, c entryClass[T],
 				held[kve.Key()] = kve.Revision()
 				var record *T
 				if op := kve.Operation(); op != jetstream.KeyValueDelete && op != jetstream.KeyValuePurge {
-					v, err := c.decode(entry, kve.Value(), kve.Revision())
+					v, err := c.decode(entry, kve)
 					if err != nil {
 						log.WarnContext(ctx, "model_record_undecodable", "class", c.name,
 							"entry", entry, "error", err.Error())
@@ -294,43 +318,15 @@ func (f *FleetStore) ListModelRetries(ctx context.Context) ([]coord.ModelRetry, 
 	return retryClass.list(ctx, f)
 }
 
-// PutModelRetry records a retry, keeping the later stamp.
-//
-// A READ, THEN A CREATE OR AN UPDATE AT THE VERSION READ, retried on a lost
-// race, so a later stamp is never overwritten by an earlier one.
+// PutModelRetry records a retry over whatever the entry holds: the latest
+// write in the register's order stands, whose clear is a superset of every
+// earlier one's (internal/coord's modelretry.go).
 func (f *FleetStore) PutModelRetry(ctx context.Context, r coord.ModelRetry) (coord.ModelRetry, error) {
 	if err := r.Validate(); err != nil {
 		return coord.ModelRetry{}, err
 	}
-	for range maxRetryRounds {
-		held, found, err := retryClass.read(ctx, f, r.Key)
-		if err != nil {
-			return coord.ModelRetry{}, err
-		}
-		if found && !r.At.After(held.At) {
-			return held, nil
-		}
-		var wrote bool
-		var stored coord.ModelRetry
-		if found {
-			stored, wrote, err = retryClass.update(ctx, f, r.Key, r, held.Version)
-		} else {
-			stored, wrote, err = retryClass.create(ctx, f, r.Key, r)
-		}
-		if err != nil {
-			return coord.ModelRetry{}, err
-		}
-		if wrote {
-			return stored, nil
-		}
-	}
-	return coord.ModelRetry{}, contended("PutModelRetry", r.Key)
+	return retryClass.put(ctx, f, r.Key, r)
 }
-
-// maxRetryRounds bounds [FleetStore.PutModelRetry]'s compare-and-set: a
-// person's gesture contends with at most a handful of others on the same
-// entry, so eight lost rounds is a store not settling, not a busy key.
-const maxRetryRounds = 8
 
 // DeleteModelRetry removes an entry's retry at a version.
 func (f *FleetStore) DeleteModelRetry(ctx context.Context, entry string, version uint64) (bool, error) {

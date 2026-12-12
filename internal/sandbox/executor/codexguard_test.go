@@ -11,7 +11,7 @@ import (
 )
 
 // A HOME OR A TRUSTED REPOSITORY THAT SWITCHES CODEX'S NESTED HOOK OFF STARTS
-// THE RUN WITHOUT IT, SAYING SO (D709): the hook carries checkout handing
+// THE RUN WITHOUT IT, SAYING SO: the hook carries checkout handing
 // alone. Codex 0.171.0 runs no hook where the configuration it settles on
 // holds the hooks feature false by either name, and not the run's where a
 // layer other than a project's sets its state `enabled = false` (measured), so

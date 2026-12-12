@@ -16,7 +16,7 @@ title: Mentioning people on chat
 summary: How to write an @-mention so it actually pings
 phases: [execute, review]
 trigger:
-  mcp_server: mattermost
+  mcp_server: slack
 ---
 ` + body
 }
@@ -94,9 +94,9 @@ func TestASkillNeedsAFrontmatterASummaryAndATrigger(t *testing.T) {
 		{"no summary", strings.Replace(skillFile("b"),
 			"summary: How to write an @-mention so it actually pings", "summary: ''", 1)},
 		{"no trigger", strings.Replace(skillFile("b"),
-			"trigger:\n  mcp_server: mattermost", "trigger: {}", 1)},
+			"trigger:\n  mcp_server: slack", "trigger: {}", 1)},
 		{"two triggers", strings.Replace(skillFile("b"),
-			"  mcp_server: mattermost", "  mcp_server: mattermost\n  tool: post", 1)},
+			"  mcp_server: slack", "  mcp_server: slack\n  tool: post", 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -197,9 +197,9 @@ func TestCoversNamesTheToolsASkillIsAbout(t *testing.T) {
 	// COMBINATION of its surfaces, so once the whole trigger has matched,
 	// each of those surfaces' tools is covered.
 	both := skills.Trigger{AllOf: []skills.Trigger{
-		{Tool: "create_mr"}, {MCPServer: "mattermost"}}}
+		{Tool: "create_mr"}, {MCPServer: "slack"}}}
 	for _, tc := range []struct{ tool, server string }{
-		{"create_mr", ""}, {"post_message", "mattermost"},
+		{"create_mr", ""}, {"post_message", "slack"},
 	} {
 		if !both.Covers(tc.tool, tc.server) {
 			t.Fatalf("all_of does not cover %q on %q", tc.tool, tc.server)
@@ -219,15 +219,15 @@ func TestTriggerLivenessSeparatesDriftFromAForeignStack(t *testing.T) {
 	}
 
 	foreign := skills.Trigger{Tool: "jira_transition"}
-	if got := foreign.Classify([]string{"post_message"}, []string{"mattermost"}); got.Live {
+	if got := foreign.Classify([]string{"post_message"}, []string{"slack"}); got.Live {
 		t.Fatalf("a wholly-dead trigger classified as live: %+v", got)
 	}
 
 	// A SERVER LEAF keeps a skill live even when its tool leaf dangles:
 	// the skill still applies to that server's other tools.
 	mixed := skills.Trigger{AnyOf: []skills.Trigger{
-		{Tool: "renamed_away"}, {MCPServer: "mattermost"}}}
-	if got := mixed.Classify(nil, []string{"mattermost"}); !got.Live {
+		{Tool: "renamed_away"}, {MCPServer: "slack"}}}
+	if got := mixed.Classify(nil, []string{"slack"}); !got.Live {
 		t.Fatalf("a live server leaf did not keep the skill live: %+v", got)
 	}
 }

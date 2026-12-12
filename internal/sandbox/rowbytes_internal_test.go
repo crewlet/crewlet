@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/kept"
@@ -721,6 +722,7 @@ func worstRow(t *testing.T) PendingRun {
 			ContentKey: plain(secrets.MaxStreamKeyIDBytes), Carried: true})
 	}
 	capture.ArchiveBytes, capture.MediaCount = executorkeep.ArchiveMaxBytes, executorkeep.MediaMaxCount
+	capture.PlainBytes = executorkeep.SessionPlainMaxBytes
 	if err := capture.Bounded(); err != nil {
 		t.Fatalf("the worst capture is past what the row carries: %v", err)
 	}
@@ -790,7 +792,7 @@ func worstRow(t *testing.T) PendingRun {
 		Raw: plain(128), Digest: plain(64), Arguments: plain(MaxHeldArgsBytes - 2), Fixed: true,
 		Approvers: plain(32), Binding: plain(maxHeldBindingBytes), Acting: acting, Act: plain(32),
 		Subject: plain(maxHeldBindingBytes), Delegation: delegation, HeldAt: worstAt,
-		HeldClock: plain(maxIncarnationBytes), LapsesAt: worstAt, CallingAt: worstAt, MadeAt: worstAt}
+		HeldClock: plain(maxIncarnationBytes), LapsesAt: lapseAt(worstAt), CallingAt: worstAt, MadeAt: worstAt}
 	held.Result = heldResultAtItsWorst(t, *held)
 	// THE CALL A PERSON APPROVED, as the store records it on the held call
 	// ([approvedCall]) and a reset carries it on to the log it is owed to
@@ -835,6 +837,15 @@ func worstRow(t *testing.T) PendingRun {
 		roundRefusals[i] = RoundRefusal{Job: uuid.NewString(), Messages: math.MaxInt, Bytes: math.MaxInt,
 			MaxBytes: math.MaxInt}
 	}
+	// AND THE PEOPLE WHO HELD ITS BROWSER, as many as the round keeps, each
+	// ended, its holder's handle at a seat handle's width and its end the
+	// longest this build writes.
+	browserHolds := &BrowserHolds{Round: uuid.NewString(), Dropped: math.MaxInt,
+		Holds: make([]BrowserHold, MaxBrowserHolds)}
+	for i := range browserHolds.Holds {
+		browserHolds.Holds[i] = BrowserHold{Launch: uuid.NewString(), Epoch: math.MaxInt64,
+			Seat: plain(iam.MaxLogin), From: worstAt, To: worstAt, EndedBy: coord.ControlHandedBack}
+	}
 	handBack := paddedTo(t, MaxAnswerBytes, []HandedBack{{ID: uuid.NewString(), Original: uuid.NewString()}},
 		func(h *[]HandedBack, pad string) {
 			(*h)[0].Event = json.RawMessage(`"` + pad + `"`)
@@ -852,7 +863,7 @@ func worstRow(t *testing.T) PendingRun {
 		TurnCap: math.MaxInt, Brief: BriefKind(plain(32)), NotContinued: worstVerdict(),
 		Handover: SummaryHandover(plain(32)), FreshHandover: SummaryHandover(plain(32)),
 		BriefOmitted: omitted, FreshOmitted: omitted, BriefLateOmitted: lateOmitted, FreshLateOmitted: lateOmitted,
-		LeadMarks: marks, FreshSessionID: plain(128), SessionStart: SessionStart(plain(32)), BridgeConnected: true,
+		LeadMarks: marks, FreshSessionID: plain(128), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(),
@@ -926,7 +937,8 @@ func worstRow(t *testing.T) PendingRun {
 			MediaBytes: math.MaxInt64, ContentKey: plain(256), Harness: plain(32), HarnessVersion: plain(64), SessionID: plain(128),
 			Entry:         plain(executorkeep.EntryMaxBytes),
 			ArchiveFormat: 99, Home: plain(1024), Workspace: plain(1024), ContextTokens: math.MaxInt64,
-			Interrupted: true, CapturedAt: worstAt, WentOn: true, Lost: true, EndedAt: worstAt}},
+			Interrupted: true, CapturedAt: worstAt, WentOn: true, Lost: true, EndedAt: worstAt,
+			PlainBytes: executorkeep.SessionPlainMaxBytes, KeptOn: plain(executorkeep.NodeIDMaxBytes)}},
 		func(b *ConversationBase, pad string) {
 			b.Extra = map[string]json.RawMessage{"pad": json.RawMessage(`"` + pad + `"`)}
 		})
@@ -1050,7 +1062,7 @@ func worstRow(t *testing.T) PendingRun {
 		Question: markup(decision.MaxQuestion), QuestionContext: markup(MaxAskContextBytes),
 		Decision: &decision.Decision{Question: markup(decision.MaxQuestion), Options: options,
 			Recommended: options[0].ID, Rationale: markup(decision.MaxRationale), Evidence: evidence,
-			Role: decision.RoleApprover, Inform: &decision.Inform{Surface: decision.InformMattermost,
+			Role: decision.RoleApprover, Inform: &decision.Inform{Surface: decision.InformSlack,
 				Channel: markup(decision.MaxInformChannel)}},
 		Audience:          markup(MaxAskToBytes),
 		HeldCall:          held,
@@ -1058,7 +1070,7 @@ func worstRow(t *testing.T) PendingRun {
 		ParkedInputTokens: math.MaxInt, ParkedOutputTokens: math.MaxInt,
 		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt,
 		AskedAt: worstAt, Answer: &answer, AnswerRefusal: refusal, DeclinedAnswers: handles(maxDeclinedAnswers),
-		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals,
+		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds,
 		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Reason: plain(64), Detail: markup(1 << 10),
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
@@ -1079,7 +1091,13 @@ func worstRow(t *testing.T) PendingRun {
 		ExecuteState: json.RawMessage(state), Charged: true, CompanyCharged: true,
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
-		PausedAt: worstAt, Deadline: worstAt, LaunchNode: plain(64),
+		PausedAt: worstAt, Deadline: fleettime.StoredDeadline(worstAt), LaunchNode: plain(64),
+		// THE WEIGHT ITS BOX HOLDS of the node's box line, and when its launch
+		// began waiting for it.
+		BoxWeight: math.MaxInt64, MemoryWaitSince: worstAt,
+		// WHEN ITS TURN PARKED AND WHEN ITS OWNER TOOK IT OVER, which busy
+		// time counts its park from.
+		ParkedAt: worstAt, ClaimedAt: worstAt,
 		Lost: &JobLoss{Cause: LossCause(plain(32)), Node: plain(64), At: worstAt}, RoundLosses: math.MaxInt,
 		Round: uuid.NewString(), AnsweredJob: uuid.NewString(),
 		HeldFor: Condition(plain(32)), HeldUntil: worstAt, Holds: math.MaxUint64,
@@ -1230,6 +1248,13 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	if ExecuteStateBytes+RestBytes != RowBytes {
 		t.Error("the row's two shares do not add up to its budget")
 	}
+	withoutWakes := run
+	withoutWakes.Steer.Notes = slices.DeleteFunc(slices.Clone(run.Steer.Notes), func(n RunNote) bool {
+		return n.Wake != nil
+	})
+	if wakes := whole - encoded(t, withoutWakes); wakes == 0 || wakes > wakeRowBytes {
+		t.Errorf("the turn's wake items weigh %d, past their figure %d or none", wakes, wakeRowBytes)
+	}
 	withoutKeys := run
 	withoutKeys.WroteKeys = nil
 	if keys := whole - encoded(t, withoutKeys); keys > wroteRowBytes {
@@ -1239,6 +1264,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutParked.ParkedCalls = nil
 	if parked := whole - encoded(t, withoutParked); parked > parkedRowBytes {
 		t.Errorf("the calls the job parked on weigh %d, past their figure %d", parked, parkedRowBytes)
+	}
+	withoutHolds := run
+	withoutHolds.BrowserHolds = nil
+	if holds := whole - encoded(t, withoutHolds); holds > browserHoldRowBytes {
+		t.Errorf("the round's browser holds weigh %d, past their figure %d", holds, browserHoldRowBytes)
 	}
 	withoutMedia := run
 	for _, section := range []**SessionCapture{&withoutMedia.Capture, &withoutMedia.Kept, &withoutMedia.Saving} {

@@ -9,9 +9,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -103,9 +103,11 @@ func (e *Engine) heldParks() heldParks {
 }
 
 // inboxParkedHere reports whether one of this node's parks holds seat's inbox:
-// the budget's, on whatever floor it waits for room for, or the provider's.
+// the budget's, on whatever floor it waits for room for, the provider's, or the
+// company's hold.
 func (e *Engine) inboxParkedHere(seat uuid.UUID) bool {
-	return e.budgetParks.parking(seat) != nil || e.providerParks.parking(seat) != nil
+	return e.budgetParks.parking(seat) != nil || e.providerParks.parking(seat) != nil ||
+		e.hold.parks.parking(seat) != nil
 }
 
 // parked is whether a park of the node holding seat holds its inbox: this
@@ -133,7 +135,7 @@ func (p heldParks) parked(ctx context.Context, seat uuid.UUID) (bool, error) {
 // ask puts the question to owner, the incarnation holding seat, and reads its
 // answer.
 func (p heldParks) ask(ctx context.Context, owner string, seat uuid.UUID) (bool, error) {
-	node := config.IncarnationNode(owner)
+	node := incarnation.Node(owner)
 	raw, err := json.Marshal(heldParkAsk{Version: heldParkWireVersion, Owner: owner, Seat: seat.String()})
 	if err != nil {
 		return false, fmt.Errorf("engine: the park question for %s, which holds seat %s, could not be "+

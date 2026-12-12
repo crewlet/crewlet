@@ -304,7 +304,7 @@ func TestAStreamWritesWhatSecretsDoesAfterAKeyOnALineEndingInAnArmoursEnd(t *tes
 	// ([ErrDecidedEarly]).
 	before := "x sk-" + testRun(r, testB64url, 300<<10) + " |\n" + armourEndDefault.text()
 	past := "sk-ant-" + testRun(r, testB64url, holdBytes()+2*stageStep) + "\n" + filler
-	text := before + strings.Repeat("the build passed ok\n", (stageStep+streamWindow)/20) + past
+	text := before + strings.Repeat("the build passed ok\n", (stageStep+streamWindow())/20) + past
 	const probe = "the probe's shape after a run, a run past the hold a step on"
 	cut := cuts(r, len(text), 256<<10)
 	t.Run(probe, func(t *testing.T) {

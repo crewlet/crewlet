@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nats-io/nats.go"
-
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
@@ -39,37 +37,7 @@ func TestAFloorReadCreatesNoConsumer(t *testing.T) {
 		t.Fatalf("PutHold: %v", err)
 	}
 
-	tap, err := nats.Connect("", nats.InProcessServer(ns))
-	if err != nil {
-		t.Fatalf("connect the tap: %v", err)
-	}
-	t.Cleanup(tap.Close)
-	sub, err := tap.SubscribeSync("$JS.API.>")
-	if err != nil {
-		t.Fatalf("subscribe the tap: %v", err)
-	}
-	if err := tap.Flush(); err != nil {
-		t.Fatalf("flush the tap's subscription: %v", err)
-	}
-	// requests drains what the tap has seen since the last drain: after a
-	// flush, every request routed before it is already in the tap's queue.
-	requests := func() []string {
-		t.Helper()
-		if err := tap.Flush(); err != nil {
-			t.Fatalf("flush the tap: %v", err)
-		}
-		var seen []string
-		for {
-			msg, err := sub.NextMsg(50 * time.Millisecond)
-			if errors.Is(err, nats.ErrTimeout) {
-				return seen
-			}
-			if err != nil {
-				t.Fatalf("read the tap: %v", err)
-			}
-			seen = append(seen, msg.Subject)
-		}
-	}
+	requests := tapAPI(t, ns)
 
 	for _, domain := range []string{"tracker", "pages"} {
 		if _, _, err := fleet.Floor(ctx, domain); err != nil {

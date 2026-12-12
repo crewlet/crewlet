@@ -110,14 +110,14 @@ func (a *App) serveDeadLetterDiscard(w http.ResponseWriter, r *http.Request) {
 		})
 	case errors.As(err, &unread):
 		// NEVER A 404: the entry may be on the feed that did not answer.
-		log.Warn("api_dead_letter_discard_unread", "by", actor.Name,
+		log.WarnContext(r.Context(), "api_dead_letter_discard_unread", "by", actor.Name,
 			"operator", actor.OperatorID, "id", id, "error", err)
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, discardRetry(err), httpjson.Detail{
 			"detail": err.Error(),
 			"hint":   "ask again once every wake feed's dead letters can be listed",
 		})
 	case errors.Is(err, queue.ErrUnavailable):
-		log.Warn("api_dead_letter_discard_unanswered", "by", actor.Name,
+		log.WarnContext(r.Context(), "api_dead_letter_discard_unanswered", "by", actor.Name,
 			"operator", actor.OperatorID, "id", id, "error", err)
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, discardRetry(err), httpjson.Detail{
 			"detail": err.Error(),
@@ -125,7 +125,7 @@ func (a *App) serveDeadLetterDiscard(w http.ResponseWriter, r *http.Request) {
 				"dropped the entry although its answer was lost",
 		})
 	default:
-		log.Warn("api_dead_letter_discard_failed", "by", actor.Name,
+		log.WarnContext(r.Context(), "api_dead_letter_discard_failed", "by", actor.Name,
 			"operator", actor.OperatorID, "id", id, "error", err)
 		httpjson.FailWithFields(w, http.StatusInternalServerError,
 			httpjson.CodeDeadLetterDiscardFailed, httpjson.Detail{

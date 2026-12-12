@@ -12,7 +12,7 @@ import (
 
 // THE GROK BUILD HOOK ADAPTER (-adapter grok-hook), a one-shot one: each hook
 // in the run's settings runs the helper once per firing, the hook's JSON on
-// stdin (measured on Grok Build 1.0.92). PostToolUse and PostToolUseFailure
+// stdin (measured on Grok Build 2.0.15, whose input carries these snake_case fields beside its own). PostToolUse and PostToolUseFailure
 // take at the bridge's after-a-batch boundary, Stop at the finish, the answer
 // on stdout under the firing's event, the token on stderr; with -skill-loads,
 // a PostToolUse of read_file that returned a run's skill whole as written
@@ -123,7 +123,7 @@ func runGrokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr i
 	return exitDone
 }
 
-// grokShutdown is the reason of the Stop 1.0.92 fires as it exits, after the
+// grokShutdown is the reason of the Stop 2.0.15 fires as it exits, after the
 // one that ended the turn (measured): no request follows it, so a note it
 // took would reach no model.
 const grokShutdown = "shutdown"

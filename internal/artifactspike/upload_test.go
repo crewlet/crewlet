@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
@@ -66,6 +67,10 @@ func (createReads) Version(context.Context, artifacts.ID, int) (artifactsdomain.
 
 func (createReads) CarriedVersion(context.Context, artifacts.ID, int) (artifactsdomain.Version, error) {
 	return artifactsdomain.Version{}, errSpikeReads
+}
+
+func (createReads) Landed(context.Context, artifacts.ID, string, statelog.Freshness) (artifactsdomain.Landed, error) {
+	return artifactsdomain.Landed{}, errSpikeReads
 }
 
 func (createReads) HeldObjects(context.Context, artifacts.ID, []objstore.Hash) (map[objstore.Hash]objstore.Object, error) {
@@ -124,8 +129,10 @@ func newUploadRig(tb testing.TB, backend objstore.Backend) *uploadRig {
 	}
 	svc, err := artifactupload.New(artifactupload.Deps{
 		Objects: objects, Reservations: coordmemory.NewFleet(),
+		Leases: coordmemory.New(), FinalizeTTL: 45 * time.Second, Holder: "spike:1",
 		Writes: noWrites{}, Reads: createReads{},
 		Limits: spikeLimits, Hosts: lint.DefaultAllowlist(), Runtimes: runtimes, Kits: kits,
+		Clock: fleettime.New(nil, nil),
 	})
 	if err != nil {
 		tb.Fatalf("build the upload service: %v", err)

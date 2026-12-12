@@ -134,6 +134,7 @@ var codeSentences = map[string]string{
 	"carried_object_gone": "A file it carries over is gone.",
 	"upload_missing":      "A file it names has not arrived.",
 	"upload_consumed":     "That upload has already been used.",
+	"still_running":       "An earlier attempt of it is still running. Send it again once that has answered.",
 	"upload_expired":      "That upload is too old to use. Upload it again.",
 	"not_undoable":        "It can no longer be undone.",
 	"seat_not_granted":    httpjson.CodeSeatNotGranted.Message(),

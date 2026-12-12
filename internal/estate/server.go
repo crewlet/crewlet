@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -28,9 +29,11 @@ type Server interface {
 
 // ServerOptions are a serving node's dependencies.
 type ServerOptions struct {
-	// Self is this node — the subjects it answers on, one a [lane], and the
-	// name its replies carry.
-	Self string
+	// Incarnation is this node as it runs now, as its presence lease names it
+	// (incarnation.New): its node id is the subjects it answers on, one a
+	// [lane], and the name its replies carry, and it admits only a request
+	// naming the whole of it ([request.To]).
+	Incarnation string
 
 	// Local is this node's own copy of the estate.
 	Local LocalBackends
@@ -56,6 +59,9 @@ type ServerOptions struct {
 	// capped list holds its weight of until its reply is written
 	// ([answerShape.weight]). Nil is a budget of this server's own.
 	Answers *queue.AnswerBudget
+
+	// Held counts the ids the guard holds ([signedask.Meter]); required.
+	Held signedask.Meter
 }
 
 // Serve makes this node answer the fleet on its own subjects, one a [lane],
@@ -71,11 +77,14 @@ type ServerOptions struct {
 // push it commits a whole write attempt, and a Gitlet node missing its git
 // reads or engine writes ([gitLanes]) would be a silent home to every walk.
 func Serve(ctx context.Context, q Server, opts ServerOptions) (queue.Unsubscribe, error) {
+	_, _, incarnated := incarnation.Split(opts.Incarnation)
 	switch {
 	case q == nil || opts.Local == nil:
 		return nil, errors.New("estate: serve needs a queue and this node's backends")
-	case opts.Self == "":
-		return nil, errors.New("estate: serve needs this node's id — it is the subject other nodes ask")
+	case !incarnated:
+		return nil, fmt.Errorf("estate: serve needs this node's incarnation, its id and its boot "+
+			"(incarnation.New), and was given %q: its id is the subject other nodes ask, and "+
+			"its boot the one a request must name", opts.Incarnation)
 	case opts.Envelopes == nil:
 		return nil, errNoEnvelopes
 	}
@@ -88,9 +97,13 @@ func Serve(ctx context.Context, q Server, opts ServerOptions) (queue.Unsubscribe
 	}
 	// ONE SERVER FOR EVERY LANE, so one guard remembers every request id
 	// the node has taken whichever lane it arrived on: a replay sent to
-	// another lane's subject is the same replay.
-	srv := server{self: opts.Self, local: opts.Local, git: opts.Git, seams: opts.Seams,
-		env: opts.Envelopes, now: now, seen: signedask.NewGuard(), answers: opts.Answers,
+	// another lane's subject is the same replay. A replay after a restart
+	// names this node's earlier boot ([request.To]), so the guard keeps its
+	// ids in memory alone.
+	self := incarnation.Node(opts.Incarnation)
+	seen := opts.Envelopes.newGuard(opts.Held)
+	srv := server{self: self, incarnation: opts.Incarnation, local: opts.Local, git: opts.Git, seams: opts.Seams,
+		env: opts.Envelopes, now: now, seen: seen, answers: opts.Answers,
 		writes: make(chan struct{}, gitWritesHeld)}
 	registered := lanes
 	if opts.Git != nil {
@@ -105,7 +118,7 @@ func Serve(ctx context.Context, q Server, opts ServerOptions) (queue.Unsubscribe
 		return errors.Join(errs...)
 	}
 	for _, l := range registered {
-		stop, err := q.Serve(ctx, l.subject(opts.Self), l.answers(),
+		stop, err := q.Serve(ctx, l.subject(self), l.answers(),
 			func(ctx context.Context, raw []byte) ([]byte, error) {
 				return srv.answer(ctx, l, raw), nil
 			})
@@ -116,7 +129,7 @@ func Serve(ctx context.Context, q Server, opts ServerOptions) (queue.Unsubscribe
 			if undo := withdraw(context.WithoutCancel(ctx)); undo != nil {
 				err = errors.Join(err, undo)
 			}
-			return nil, fmt.Errorf("estate: serve %s on %s: %w", l, l.subject(opts.Self), err)
+			return nil, fmt.Errorf("estate: serve %s on %s: %w", l, l.subject(self), err)
 		}
 		stops = append(stops, stop)
 	}
@@ -125,13 +138,15 @@ func Serve(ctx context.Context, q Server, opts ServerOptions) (queue.Unsubscribe
 
 // server is one node's serving half.
 type server struct {
-	self  string
-	local LocalBackends
-	git   LocalGit
-	seams ServerSeams
-	env   *Envelopes
-	now   func() time.Time
-	seen  *signedask.Guard
+	self string
+	// incarnation is this node as it runs now ([ServerOptions.Incarnation]).
+	incarnation string
+	local       LocalBackends
+	git         LocalGit
+	seams       ServerSeams
+	env         *Envelopes
+	now         func() time.Time
+	seen        *signedask.Guard
 	// answers is the node's answer budget ([ServerOptions.Answers]).
 	answers *queue.AnswerBudget
 
@@ -150,8 +165,10 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 	// wait for a lane's slot (queue.Arrived), on the runtime clock every wait
 	// for it is counted on; the node's own clock admits it.
 	arrived := queue.Arrived(ctx)
-	admitted := s.env.admit(raw, s.seen, s.now())
+	admitted := s.env.admit(raw, s.seen, s.now(), s.incarnation)
 	switch admitted.Disposition {
+	case signedask.NotAddressed:
+		return s.encodeReply(s.notAddressed(ctx, admitted))
 	case signedask.Tampered:
 		// NOT THE FLEET'S, so nothing in it is believed, not even the id a
 		// reply would name. At ERROR: no holder will ever accept it, so it is
@@ -300,6 +317,40 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 		return s.encodeReply(out)
 	}
 	return s.answered(out, spec, result, err)
+}
+
+// notAddressed answers a request the fleet signed for some node other than
+// this one as it runs now, which took no id and ran nothing: one naming no
+// node, or no node's boot ([incarnation.Split]), is refused as one
+// carrying no wait is ([signedask.Due]); one naming this
+// node under another boot says it restarted and names the boot that
+// answered, which its asker asks again ([unservedRestarted]); one naming
+// another node says so.
+func (s server) notAddressed(ctx context.Context, admitted signedask.Admission[request]) reply {
+	req := admitted.Request
+	out := reply{Node: s.self, Request: admitted.ID}
+	to, _, ok := incarnation.Split(req.To)
+	switch {
+	case req.To == "":
+		out.Unserved, out.Detail = unservedStale, fmt.Sprintf("%s: the request names no node to "+
+			"run it (an older build's asker: finish the upgrade)", s.self)
+	case !ok:
+		out.Unserved, out.Detail = unservedStale, fmt.Sprintf("%s: the request names %q, which "+
+			"is no node's boot", s.self, req.To)
+	case to == s.self:
+		out.Unserved, out.Boot = unservedRestarted, s.incarnation
+		out.Detail = fmt.Sprintf("%s restarted since the asker's view of the fleet named it: "+
+			"the request names a boot it no longer runs", s.self)
+		log.InfoContext(ctx, "estate_request_refused", "node", s.self, "from", req.From,
+			"op", req.Op, "detail", out.Detail)
+		return out
+	default:
+		out.Unserved, out.Detail = unservedNotAddressed, fmt.Sprintf("%s is not %s, the node the "+
+			"request names", s.self, to)
+	}
+	log.WarnContext(ctx, "estate_request_refused", "node", s.self, "from", req.From,
+		"op", req.Op, "detail", out.Detail)
+	return out
 }
 
 // inputs decodes req's actor and its arguments, in the operation's own type,

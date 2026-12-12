@@ -3,6 +3,7 @@ package mcpbridge
 import (
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -27,15 +28,15 @@ const BaseURLVar = "CREWLET_MCP_BRIDGE_URL"
 // given a per-process key. base is [BaseURLVar] as sandbox.ParseBoxURL returned
 // it (absolute http(s) with a host, no trailing '/'; the caller parses it so
 // the bridge needs no sandbox dependency); hostURL is this node's loopback
-// listener for a box on its host ([Options.HostURL]), "" elsewhere.
+// listener ([Options.HostURL]), "" elsewhere; clock is [Options.Clock].
 //
 // NEITHER BUILDS NOTHING, a real configuration: the route is absent and every
 // executor launch here is refused naming what is missing. hostURL alone serves
 // this node's `direct` cell; base alone, every cell.
-func Build(base string, material runtoken.Material, hostURL string) (*Bridge, error) {
+func Build(base string, material runtoken.Material, hostURL string, clock fleettime.Clock) (*Bridge, error) {
 	hostURL = strings.TrimSpace(hostURL)
 	if base == "" && hostURL == "" {
 		return nil, nil
 	}
-	return New(Options{Material: material, BaseURL: base, HostURL: hostURL})
+	return New(Options{Material: material, Clock: clock, BaseURL: base, HostURL: hostURL})
 }

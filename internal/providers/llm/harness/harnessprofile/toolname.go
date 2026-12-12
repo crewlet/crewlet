@@ -2,7 +2,7 @@ package harnessprofile
 
 import (
 	"cmp"
-	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -56,7 +56,7 @@ func BridgeToolName(name string) bool {
 // prefix a built-in harness puts in front of one of its tools leaves of
 // [ModelToolNameMax]. 50 while Claude Code's `mcp__crewlet__` is the longest.
 //
-// THE BUILT-IN PROFILES ON EVERY PLATFORM, not the harnesses a company runs today:
+// THE BUILT-IN PROFILES, not the harnesses a company runs today:
 // a tool is filed once for every phase of a seat, and a fallback chain or a
 // new entry moves a phase to another harness without refiling anything, so a name
 // is held to every harness the engine can run. And not an operator's `overrides`,
@@ -65,19 +65,7 @@ func BridgeToolName(name string) bool {
 func ToolNameMax() int { return toolNameMax() }
 
 var toolNameMax = sync.OnceValue(func() int {
-	var all []Profile
-	for _, goos := range Platforms {
-		table, err := decodeTable(profilesYAML, goos)
-		if err != nil {
-			// The table is embedded from this repository; builtins
-			// panics on the same failure, for the same reason.
-			panic(fmt.Sprintf("harnessprofile: profiles.yaml: %v", err))
-		}
-		for _, p := range table {
-			all = append(all, p)
-		}
-	}
-	return toolNameRoom(all)
+	return toolNameRoom(slices.Collect(maps.Values(builtins())))
 })
 
 // ModelToolPrefixes is every prefix a built-in profile puts in front of the
@@ -87,15 +75,9 @@ func ModelToolPrefixes() []string { return slices.Clone(modelToolPrefixes()) }
 
 var modelToolPrefixes = sync.OnceValue(func() []string {
 	var out []string
-	for _, goos := range Platforms {
-		table, err := decodeTable(profilesYAML, goos)
-		if err != nil {
-			panic(fmt.Sprintf("harnessprofile: profiles.yaml: %v", err))
-		}
-		for _, p := range table {
-			if prefix := p.ModelToolPrefix(); prefix != "" && !slices.Contains(out, prefix) {
-				out = append(out, prefix)
-			}
+	for _, p := range builtins() {
+		if prefix := p.ModelToolPrefix(); prefix != "" && !slices.Contains(out, prefix) {
+			out = append(out, prefix)
 		}
 	}
 	slices.SortFunc(out, func(a, b string) int {
@@ -120,7 +102,7 @@ func toolNameRoom(profiles []Profile) int {
 //
 // [Requests.HostPrefix] where the harness's record names a call as its model does.
 // A harness whose record keeps the namespace apart from the name
-// ([Requests.HostNamespace]: Codex, Cursor Agent) hands its model the two
+// ([Requests.HostNamespace]: Codex) hands its model the two
 // joined, as Codex hands `mcp__crewlet__search`, so it is counted as the
 // namespace and the two characters of the `__` Codex joins them with.
 func (p *Profile) ModelToolPrefix() string {

@@ -15,7 +15,6 @@ import (
 func newModelCheckRecords() entryRecords[coord.ModelCheck, coord.ModelCheck] {
 	return entryRecords[coord.ModelCheck, coord.ModelCheck]{
 		stamp: func(v coord.ModelCheck, version uint64) coord.ModelCheck {
-			v.StartedAt, v.Deadline, v.EndedAt = v.StartedAt.UTC(), v.Deadline.UTC(), v.EndedAt.UTC()
 			v.Version = version
 			return v
 		},

@@ -9,7 +9,6 @@ import (
 	"io"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -17,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -42,7 +42,7 @@ func (m growthMedia) Open(ctx context.Context, handle, ref string, limit int64) 
 	}
 	r := mediaReader{artifacts: e.router.Artifacts(), objects: objects, chart: ChartAuthorityOf(e),
 		org: e.currentOrg(), manageOthers: e.artifactsManageOthers(), ceiling: builtin.CallCeiling}
-	return r.open(ctx, handle, ref, limit, time.Now())
+	return r.open(ctx, handle, ref, limit, e.FleetTime())
 }
 
 // mediaArtifacts is the artifacts read side an upload reads through.
@@ -81,11 +81,11 @@ const mediaPrefix = "artifact:"
 // call; the card an administrator opens reads the file outside any call, to
 // show its digest, and is decided for the seat alone. An administrator's
 // override admits no upload: it is a person's read, never an agent's.
-func (r mediaReader) open(ctx context.Context, handle, ref string, limit int64, now time.Time) (googleplay.File,
+func (r mediaReader) open(ctx context.Context, handle, ref string, limit int64, clock fleettime.Clock) (googleplay.File,
 	error) {
 	raw, ok := strings.CutPrefix(strings.TrimSpace(ref), mediaPrefix)
 	id, file, split := strings.Cut(raw, "/")
-	artifact, err := artifactID(id)
+	artifact, err := artifacts.ParseRef(id)
 	if !ok || !split || err != nil {
 		return googleplay.File{}, growth.Refuse(growth.RefusedInvalid, fmt.Sprintf("%q names no artifact file: "+
 			"write artifact:<artifact id>/<path in it>. No vendor was reached.", ref))
@@ -103,7 +103,7 @@ func (r mediaReader) open(ctx context.Context, handle, ref string, limit int64, 
 	case err != nil:
 		return googleplay.File{}, fmt.Errorf("engine: read artifact %s for an upload: %w", artifact, err)
 	}
-	if err = r.mayRead(ctx, handle, h, ref, now); err != nil {
+	if err = r.mayRead(ctx, handle, h, ref, clock); err != nil {
 		return googleplay.File{}, err
 	}
 	if h.Status == artifactsdomain.StatusTrashed || !h.PurgeBegunAt.IsZero() {
@@ -138,7 +138,7 @@ func (r mediaReader) open(ctx context.Context, handle, ref string, limit int64, 
 // mayRead refuses a seat that may not read h, in the same words as an
 // artifact nothing holds, so an id is no oracle.
 func (r mediaReader) mayRead(ctx context.Context, handle string, h artifactsdomain.Head, ref string,
-	now time.Time) error {
+	clock fleettime.Clock) error {
 	var seat *org.Role
 	if r.org != nil {
 		seat = r.org.AgentSeatByHandle(handle)
@@ -160,7 +160,7 @@ func (r mediaReader) mayRead(ctx context.Context, handle string, h artifactsdoma
 	object := authz.Object{Kind: authz.KindArtifact, ID: h.ID.String(), Owner: h.Owner, Shares: h.Shares,
 		OwnerIsAgent: h.OwnerKind == iam.ActorAgent, AgentsManageOthers: r.manageOthers}
 	dec := authz.DecideWithin(ctx, turnctx.SeatPrincipal(r.org, seat), ceiling, authz.ActionArtifactRead, object,
-		r.chart, now)
+		r.chart, clock)
 	switch {
 	case dec.Unknown():
 		return growth.Refuse(growth.RefusedUnavailable, "access to the artifact could not be checked right now. "+
@@ -198,14 +198,6 @@ func (r mediaReader) entry(ctx context.Context, h artifactsdomain.Head, clean st
 	return artifacts.Entry{}, growth.Refuse(growth.RefusedNotFound, fmt.Sprintf("artifact %s holds no file %q in "+
 		"its live version or its assets; %s lists its files. No vendor was reached.", h.ID, clean,
 		authz.ActionArtifactRead))
-}
-
-// artifactID reads an artifact's id or its 26-character host label.
-func artifactID(raw string) (artifacts.ID, error) {
-	if len(raw) == artifacts.LabelLen {
-		return artifacts.ParseLabel(raw)
-	}
-	return artifacts.ParseID(raw)
 }
 
 // noArtifact is the one answer for an artifact nothing holds and one the seat

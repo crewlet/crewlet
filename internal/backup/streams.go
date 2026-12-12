@@ -19,6 +19,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // Snapshotting the stream estate, and why it is the wire API.
@@ -52,11 +53,11 @@ const snapshotChunkSize = 128 * 1024
 // broker stops talking mid-stream.
 const snapshotChunkWait = 30 * time.Second
 
-// snapshotRequestTimeout bounds the initial request — the one round trip that
-// asks the server to start. The server waits up to two seconds for interest
-// on the deliver subject before giving up, so this must comfortably outlast
-// that.
-const snapshotRequestTimeout = 10 * time.Second
+// interestWait bounds the flush that registers the snapshot's deliver subject
+// with the server before it is asked: one round trip to the server this
+// connection dials, which no metadata work stands behind. Far past a healthy
+// one; the server itself waits two seconds for that interest.
+const interestWait = 10 * time.Second
 
 // snapshotAttempts is how many snapshots of one stream a backup takes before a
 // consumer ending under each of them is reported rather than taken again.
@@ -135,7 +136,9 @@ type StreamArtifact struct {
 // count one the store holds afterwards as carried ([objectPass.finish]). Taken
 // first, the bucket would miss files written while the logs' snapshots ran.
 // Each File is relative to root, the path a restore joins.
-func snapshotStreams(ctx context.Context, nc *nats.Conn, api jsapi.API, root, last string) ([]StreamArtifact, error) {
+func snapshotStreams(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprovision.Timing,
+	root, last string,
+) ([]StreamArtifact, error) {
 	js, err := api.Client(nc)
 	if err != nil {
 		return nil, fmt.Errorf("backup: reach the JetStream API: %w", err)
@@ -153,7 +156,7 @@ func snapshotStreams(ctx context.Context, nc *nats.Conn, api jsapi.API, root, la
 
 	artifacts := make([]StreamArtifact, 0, len(names))
 	for _, name := range names {
-		artifact, err := snapshotStream(ctx, nc, js, api, name, root)
+		artifact, err := snapshotStream(ctx, nc, js, api, t, name, root)
 		if err != nil {
 			return nil, err
 		}
@@ -200,10 +203,10 @@ func streamNames(ctx context.Context, js jetstream.JetStream) ([]string, error) 
 // server names is one it no longer holds ([endedUnder]). A consumer still there
 // that could not be read, and every other failure, fails the backup.
 func snapshotStream(ctx context.Context, nc *nats.Conn, js jetstream.JetStream, api jsapi.API,
-	name, root string,
+	t jsprovision.Timing, name, root string,
 ) (StreamArtifact, error) {
-	return retakeOverEnded(ctx, js, name, func() (StreamArtifact, error) {
-		return snapshotOnce(ctx, nc, api, name, root)
+	return retakeOverEnded(ctx, js, t, name, func() (StreamArtifact, error) {
+		return snapshotOnce(ctx, nc, api, t, name, root)
 	})
 }
 
@@ -214,7 +217,7 @@ func snapshotStream(ctx context.Context, nc *nats.Conn, js jetstream.JetStream, 
 // take is handed in rather than called by name so the race can be held to the
 // real server: a case drives the snapshot protocol itself to make the server
 // lose it on purpose, and this is the loop it then has to get through.
-func retakeOverEnded(ctx context.Context, js jetstream.JetStream, stream string,
+func retakeOverEnded(ctx context.Context, js jetstream.JetStream, t jsprovision.Timing, stream string,
 	take func() (StreamArtifact, error),
 ) (StreamArtifact, error) {
 	for attempt := 1; ; attempt++ {
@@ -222,7 +225,7 @@ func retakeOverEnded(ctx context.Context, js jetstream.JetStream, stream string,
 		if err == nil {
 			return artifact, nil
 		}
-		consumer, ended := endedUnder(ctx, js, stream, err)
+		consumer, ended := endedUnder(ctx, js, t, stream, err)
 		if !ended {
 			return StreamArtifact{}, err
 		}
@@ -256,7 +259,9 @@ func retakeOverEnded(ctx context.Context, js jetstream.JetStream, stream string,
 // before it closes the consumer's store, so a store found closed is a consumer
 // already gone from the listing. A lookup that fails some other way is not
 // that answer, and the abandonment stands.
-func endedUnder(ctx context.Context, js jetstream.JetStream, stream string, err error) (string, bool) {
+func endedUnder(ctx context.Context, js jetstream.JetStream, t jsprovision.Timing, stream string,
+	err error,
+) (string, bool) {
 	var abandoned *abandonedSnapshot
 	if !errors.As(err, &abandoned) {
 		return "", false
@@ -265,14 +270,18 @@ func endedUnder(ctx context.Context, js jetstream.JetStream, stream string, err 
 	if consumer == "" {
 		return "", false
 	}
-	askCtx, cancel := context.WithTimeout(ctx, snapshotRequestTimeout)
-	defer cancel()
-	_, lookupErr := js.Consumer(askCtx, stream, consumer)
+	// A METADATA READ, asked as every lookup is ([jsprovision.ReadWith]): a
+	// request a member drops is asked again, where one alone failed the backup.
+	_, lookupErr := jsprovision.ReadWith(ctx, t, func(ctx context.Context) (jetstream.Consumer, error) {
+		return js.Consumer(ctx, stream, consumer)
+	}, nil)
 	return consumer, errors.Is(lookupErr, jetstream.ErrConsumerNotFound)
 }
 
 // snapshotOnce writes one snapshot of one stream under root.
-func snapshotOnce(ctx context.Context, nc *nats.Conn, api jsapi.API, name, root string) (StreamArtifact, error) {
+func snapshotOnce(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprovision.Timing,
+	name, root string,
+) (StreamArtifact, error) {
 	// SUBSCRIBED BEFORE THE REQUEST, and flushed. The server checks for
 	// interest on the deliver subject before it starts and waits only
 	// about two seconds for it to appear — so a subscription created after
@@ -287,7 +296,7 @@ func snapshotOnce(ctx context.Context, nc *nats.Conn, api jsapi.API, name, root 
 	// Bounded on its own: the client requires a deadline here, and an
 	// unbounded flush against a broker that has stopped reading would hang
 	// the backup before it had asked for anything.
-	flushCtx, stopFlush := context.WithTimeout(ctx, snapshotRequestTimeout)
+	flushCtx, stopFlush := context.WithTimeout(ctx, interestWait)
 	defer stopFlush()
 	if flushErr := nc.FlushWithContext(flushCtx); flushErr != nil {
 		return StreamArtifact{}, fmt.Errorf("backup: register interest for %s: %w", name, flushErr)
@@ -316,11 +325,16 @@ func snapshotOnce(ctx context.Context, nc *nats.Conn, api jsapi.API, name, root 
 	// client: the library has no snapshot call, and a raw subject formed
 	// against the account's own API is answered by nothing on a broker that
 	// serves its JetStream under a domain.
+	//
+	// ASKED ONCE, AT A METADATA WRITE'S TERM ([jsprovision.Timing.AskTerm]),
+	// not a flat ten seconds a loaded member's API handling nears (8.7 s on
+	// CI, #2482); a second request would start a second transfer.
+	//metaterm:bound asked once at the write's term: a repeat starts a second transfer
 	subject, err := api.Subject(fmt.Sprintf(server.JSApiStreamSnapshotT, name))
 	if err != nil {
 		return StreamArtifact{}, fmt.Errorf("backup: address the snapshot of %s: %w", name, err)
 	}
-	askCtx, cancel := context.WithTimeout(ctx, snapshotRequestTimeout)
+	askCtx, cancel := context.WithTimeout(ctx, t.AskTerm)
 	defer cancel()
 	reply, err := nc.RequestWithContext(askCtx, subject, request)
 	if err != nil {

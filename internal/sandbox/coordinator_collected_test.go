@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -183,7 +184,7 @@ func TestABoxThatPrintsItsTokensPersistsNone(t *testing.T) {
 	t.Parallel()
 	const engine = "https://engine.example.com"
 	material := runtoken.OneKey("k1", "the fleet's key material")
-	otel, err := NewOtelTokens(OtelTokenOptions{Domain: OtelKeyDomain, Material: material})
+	otel, err := NewOtelTokens(OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: OtelKeyDomain, Material: material})
 	if err != nil {
 		t.Fatalf("NewOtelTokens: %v", err)
 	}
@@ -194,7 +195,7 @@ func TestABoxThatPrintsItsTokensPersistsNone(t *testing.T) {
 	// THE BRIDGE'S, as internal/api/mcpbridge mints it — under its key
 	// domain, over its session's nonce and the run — spelled here because
 	// that package imports this one.
-	bridge, err := runtoken.New(runtoken.Options{Domain: "crewlet.mcp.v1", Material: material})
+	bridge, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: "crewlet.mcp.v1", Material: material})
 	if err != nil {
 		t.Fatalf("runtoken.New: %v", err)
 	}

@@ -217,8 +217,8 @@ updates.
   resolve from — the keyring, every `api.auth.tokens` value, any credential
   in an external `stream.url` — and
   where the engine reads its collector credential (`OTEL_EXPORTER_OTLP_HEADERS`),
-  often beside an operator's own provisioning tokens (`GITLAB_ADMIN_TOKEN`,
-  `MATTERMOST_ADMIN_TOKEN`); so no process the engine starts inherits it: a
+  often beside an operator's own provisioning tokens (such as `GITLAB_ADMIN_TOKEN`);
+  so no process the engine starts inherits it: a
   stdio MCP server, a harness, a local sandbox's harness and the
   container runtime's own CLI each get `PATH`, locale, TLS trust and proxy
   settings, the host user's home and temporary directories where they run

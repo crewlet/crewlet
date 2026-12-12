@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -312,7 +313,7 @@ func (e *Engine) openCapacity(ctx context.Context, req CapacityRequest,
 	}
 	op := coord.MaintenanceOperation{
 		Stream:           req.Stream,
-		OperationID:      config.NewIncarnation("capacity"),
+		OperationID:      incarnation.New("capacity"),
 		TargetMaxBytes:   req.TargetMaxBytes,
 		OriginalMaxBytes: current.MaxBytes,
 		Phase:            coord.PhaseOpened,
@@ -1540,7 +1541,7 @@ type capacityFleet struct {
 // whose broker the metadata group hears: voters by raft peer id, and members
 // by the node id a voter names.
 type fleetNow struct {
-	rows        map[string]time.Time
+	rows        map[string]coord.Stored[coord.InPositions]
 	retirements map[string]coord.NodeRetirement
 	live        map[string]bool
 	held        []coord.Lease
@@ -1551,7 +1552,7 @@ type fleetNow struct {
 // fleetNow reads the fleet as a window judges it. This node is live, whether
 // or not its presence has landed.
 func (e *Engine) fleetNow(ctx context.Context) (fleetNow, error) {
-	now := fleetNow{rows: map[string]time.Time{}, retirements: map[string]coord.NodeRetirement{},
+	now := fleetNow{rows: map[string]coord.Stored[coord.InPositions]{}, retirements: map[string]coord.NodeRetirement{},
 		live: map[string]bool{e.id: true}, voters: map[string]bool{}, members: map[string]bool{}}
 	rows, err := e.backends.Fleet.Positions(ctx)
 	if err != nil {
@@ -1636,10 +1637,10 @@ func (e *Engine) brokerVoters(ctx context.Context, now *fleetNow) error {
 	if e.backends.broker == nil || e.profile.Broker == placement.BrokerClient {
 		return nil
 	}
-	live := map[string]placement.NodeProfile{e.id: e.profile}
+	live := map[string]presentNode{e.id: {profile: e.profile, owner: e.incarnation}}
 	for _, lease := range now.held {
 		if profile, ok := placement.FromLease(lease); ok && profile.ID != e.id {
-			live[profile.ID] = profile
+			live[profile.ID] = presentNode{profile: profile, owner: lease.Owner}
 		}
 	}
 	group, _, why, solo := (&FleetBroker{e: e}).readGroup(ctx, live)

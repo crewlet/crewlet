@@ -1,0 +1,3 @@
+{"user":{"content":[{"text":{"text":"Do the task."}}]}}
+{"assistant":{"content":[{"toolCall":{"toolCallId":"call_61","toolName":"Shell","argsJson":"{\"command\":\"sleep 40\"}"}}]}}
+{"tool":{"toolCallId":"call_61","toolName":"Shell","content":[{"text":{"text":"Error: Command failed to spawn: Aborted\n\nCommand: sleep 40"}}]}}

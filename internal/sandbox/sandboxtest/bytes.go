@@ -860,5 +860,5 @@ func testACaptureStampPastItsBoundsIsRefused(t *testing.T, s sandbox.PendingStor
 }
 
 // incarnationSuffix is the uuid half of a process incarnation, `<node>:<uuid>`,
-// as internal/config's NewIncarnation mints it whole.
+// as internal/incarnation's New mints it whole.
 const incarnationSuffix = "4f2a9c1e-7b3d-4e8a-9f61-2c5d8e0b7a34"

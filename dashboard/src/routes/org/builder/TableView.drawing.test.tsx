@@ -179,5 +179,8 @@ test("a wiring mark on a row neither grows nor shrinks the line it rides", () =>
   const seen = getComputedStyle(mark);
   expect(seen.flexGrow).toBe("0");
   expect(seen.flexShrink).toBe("0");
-  expect(seen.display).toBe("inline-flex");
+  // An item of the caption's flex line: its inline-flex computes blockified,
+  // to flex, as a browser's does (CSS Display 3, "Blockification").
+  expect(getComputedStyle(mark.parentElement!).display).toMatch(/^(inline-)?(flex|grid)$/);
+  expect(seen.display).toBe("flex");
 });

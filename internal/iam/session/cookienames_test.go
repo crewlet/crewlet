@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam/session"
 )
 
@@ -101,7 +102,8 @@ func TestEndingABearerClearsItUnderEveryName(t *testing.T) {
 		// one this deployment sets and the one that deletes it never drift
 		// apart.
 		set := httptest.NewRecorder()
-		session.Issue(set, external, "v3.value", time.Date(2026, 3, 2, 17, 0, 0, 0, time.UTC))
+		session.Issue(set, external, "v3.value",
+			fleettime.StoredDeadline(time.Date(2026, 3, 2, 17, 0, 0, 0, time.UTC)))
 		want, got := set.Result().Cookies()[0], clears[0]
 		if got.Name != want.Name || got.Secure != want.Secure ||
 			got.HttpOnly != want.HttpOnly || got.SameSite != want.SameSite ||

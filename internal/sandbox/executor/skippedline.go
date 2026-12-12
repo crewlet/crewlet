@@ -10,8 +10,7 @@ import (
 // A LINE PAST THE BOUND NEVER HIDES A MODEL REQUEST: its decoder reads the
 // line's ends ([LongLine]) for the request marker its count reads, at the
 // head for a runner whose marker comes before any payload, at the tail for one
-// whose marker follows it (Pi's stopReason, Qwen Code's usage, Cursor's
-// model_call_id). A line whose ends show it may hold a request and show no
+// whose marker follows it (Pi's stopReason, Qwen Code's usage). A line whose ends show it may hold a request and show no
 // marker is undecided ([Decoder.Undecided]), and a capped run with one is
 // never judged within its cap. These read a field off a window by its key,
 // since a window is no whole JSON value.

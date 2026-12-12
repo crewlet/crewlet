@@ -588,23 +588,6 @@ func TestResolveNodeIDPrecedence(t *testing.T) {
 	})
 }
 
-// A holder identity names one INCARNATION, so a replacement process is
-// never mistaken for its predecessor — which is what stops two engines
-// holding one seat at the same fencing epoch.
-func TestIncarnationIsUniquePerCall(t *testing.T) {
-	t.Parallel()
-	a := NewIncarnation("node-0")
-	b := NewIncarnation("node-0")
-	if a == b {
-		t.Fatal("two incarnations of one node must differ")
-	}
-	for _, got := range []string{a, b} {
-		if !strings.HasPrefix(got, "node-0:") {
-			t.Fatalf("an incarnation must carry its node id: %q", got)
-		}
-	}
-}
-
 // Omitting node.roles means every role, which is the single-process
 // deployment. Reading it as "no roles" would be a node that does nothing.
 func TestUndeclaredRolesMeanEveryRole(t *testing.T) {

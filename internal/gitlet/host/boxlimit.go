@@ -90,7 +90,7 @@ func (s *Server) wantNotAtFloor(w http.ResponseWriter, r *http.Request, adm admi
 	spent *costlimit.Refusal, command string, start time.Time) {
 
 	scope, principal, _ := adm.resyncKey()
-	s.log.Info("code_box_resyncs_spent", "repo", adm.name, "path", r.URL.Path, "scope", scope,
+	s.log.InfoContext(r.Context(), "code_box_resyncs_spent", "repo", adm.name, "path", r.URL.Path, "scope", scope,
 		"principal", principal, "oid", oid, "retry_after", spent.RetryAfter)
 	out := newSink(w, "application/x-git-upload-pack-result", s.now)
 	defer out.End()

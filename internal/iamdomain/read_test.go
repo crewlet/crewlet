@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -63,7 +64,7 @@ func TestAnAbsentLoginIsNobodyRatherThanAnError(t *testing.T) {
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", OpID: "op-1", Reason: "the joiner",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		Grants: []iam.Grant{iam.GrantWorklet},
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -149,7 +150,7 @@ func TestTheEstateSaysWhetherAnybodyIsEnrolled(t *testing.T) {
 		PersonID: uuid.Must(uuid.NewV7()).String(), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Name: "Sarah Chen",
 		Email: "sarah.chen@example.com", Login: "sarah.chen",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		OpID: "op-1", Reason: "the first person",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -185,7 +186,7 @@ func TestANamedSessionTheseRowsDoNotHoldIsNobodysOnlyWhereTheyHoldTheLog(t *test
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "enrol-sarah", Reason: "the joiner",
+		LinkExpiresAt: firstLinkDeadline, OpID: "enrol-sarah", Reason: "the joiner",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
 	}
@@ -201,19 +202,19 @@ func TestANamedSessionTheseRowsDoNotHoldIsNobodysOnlyWhereTheyHoldTheLog(t *test
 	}
 
 	for _, at := range []uint64{end, behind} {
-		owner, live, err := reader.SessionStanding(t.Context(), held, wall, at)
+		owner, live, err := reader.SessionStanding(t.Context(), held, fleetAt(wall), at)
 		if err != nil || owner != person || !live {
 			t.Errorf("a held session against end %d answered (%q, %v, %v), "+
 				"want its owner, live", at, owner, live, err)
 		}
 	}
 	nobody := uuid.Must(uuid.NewV7()).String()
-	if owner, live, err := reader.SessionStanding(t.Context(), nobody, wall,
+	if owner, live, err := reader.SessionStanding(t.Context(), nobody, fleetAt(wall),
 		end); err != nil || owner != "" || live {
 		t.Errorf("a lineage nobody opened, on rows holding the whole log, "+
 			"answered (%q, %v, %v), want nobody's", owner, live, err)
 	}
-	owner, live, err := reader.SessionStanding(t.Context(), nobody, wall, behind)
+	owner, live, err := reader.SessionStanding(t.Context(), nobody, fleetAt(wall), behind)
 	if !errors.Is(err, iamdomain.ErrNotCurrent) ||
 		!errors.Is(err, statelog.ErrUnavailable) || owner != "" || live {
 		t.Errorf("a lineage these rows do not hold, on rows behind the log, "+
@@ -222,7 +223,7 @@ func TestANamedSessionTheseRowsDoNotHoldIsNobodysOnlyWhereTheyHoldTheLog(t *test
 	}
 
 	rig.closeSession(person, held, "logout")
-	if owner, live, err := reader.SessionStanding(t.Context(), held, wall,
+	if owner, live, err := reader.SessionStanding(t.Context(), held, fleetAt(wall),
 		end); err != nil || owner != person || live {
 		t.Errorf("an ended session answered (%q, %v, %v), want its owner, "+
 			"not live", owner, live, err)
@@ -243,7 +244,7 @@ func TestOneResolveAnswersTheSessionAndThePersonTogether(t *testing.T) {
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", OpID: "op-1", Reason: "the joiner",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		Grants: []iam.Grant{iam.GrantWorklet},
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -322,7 +323,7 @@ func TestTheEstateSaysWhetherItEverUsedTheBlindKey(t *testing.T) {
 		PersonID: uuid.Must(uuid.NewV7()).String(), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Name: "Sarah Chen",
 		Email: "sarah.chen@example.com", Login: "sarah.chen",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		OpID: "enrol-person", Reason: "the joiner",
 	}); err != nil {
 		t.Fatalf("enrol a person: %v", err)
@@ -397,4 +398,10 @@ func TestAReaderWaitsForTheBearersPositionOnItsOwnLog(t *testing.T) {
 	if err := bare.AwaitApplied(t.Context(), 1); err == nil {
 		t.Error("a reader with no applier reported a position reached")
 	}
+}
+
+// fleetAt is the fleet's time read as at, exactly: no measure, so a deadline
+// is judged at at itself.
+func fleetAt(at time.Time) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at }, nil)
 }

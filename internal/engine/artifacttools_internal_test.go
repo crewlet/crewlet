@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // THE BOX IS LISTED THROUGH THE BOX, quoted, and bounded: the listing command
@@ -397,6 +398,7 @@ func artifactBoxManager(t *testing.T) (*sandbox.FakeProvider, *sandbox.Manager) 
 func artifactBoxEngine(t *testing.T, node string, row sandbox.PendingRun, manager *sandbox.Manager) *Engine {
 	t.Helper()
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(),
 		Queue:   queuemem.NewBroker().Client(), Pending: oneRow{row: row}, Manager: manager,
 		Resume: nilResumer{}, Audience: nobodyAudience{}, Node: node, Pushes: noPushes{},
@@ -428,13 +430,13 @@ func turnFor(t *testing.T, handle string) *turnctx.Turn {
 	return &turnctx.Turn{RunID: "run-1", Seat: o.Roles[0], Org: o}
 }
 
-// THE LINK IS THE DASHBOARD'S ADDRESS on api.external_url, and nothing where
-// the deployment names none.
-func TestAnArtifactsLinkIsItsDashboardAddress(t *testing.T) {
+// THE LINK IS THE ARTIFACT'S OWN on api.external_url (ADR-0200), and nothing
+// where the deployment names none.
+func TestAnArtifactsLinkIsOnTheCompanysAddress(t *testing.T) {
 	t.Parallel()
 	id := artifacts.IDFor("op")
 	e := &Engine{externalBase: "https://crewlet.example.com"}
-	if got, want := e.ArtifactLink(id), "https://crewlet.example.com/dashboard#/artifacts/"+id.String(); got != want {
+	if got, want := e.ArtifactLink(id), "https://crewlet.example.com/artifact/"+string(id.Label()); got != want {
 		t.Errorf("link = %q, want %q", got, want)
 	}
 	if got := (&Engine{}).ArtifactLink(id); got != "" {

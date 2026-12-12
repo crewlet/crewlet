@@ -74,7 +74,7 @@ a room the reader may read its room, all app routes the dashboard writes; a
 reference, a commit or a repository opens the code host the company
 configured, and only under an owner that host names (`link_hosts`' `owners`),
 so a host that names none links no reference at all; and an address on a host
-the company configured (a code host, Jira, Confluence, Mattermost) opens as it
+the company configured (a code host, Jira, Confluence) opens as it
 is rebuilt from what it names (`<host>/<owner>/<repo>/pull/14`), a rebuilt
 GitHub or GitLab address only under an owner its host names, as a reference
 is, with no query, fragment or anything else the model wrote, and is labelled
@@ -311,7 +311,7 @@ root's declared query is filled from bound values only (the Google Cloud
 console's `?project=`). Each vendor declares the tails it refuses: sign-in,
 consent, install, download and off-host redirects, refused wherever such a
 run of segments reaches into the path. A host the company configures (a
-self-hosted code host, a Jira or Confluence site, a Mattermost server, the
+self-hosted code host, a Jira or Confluence site, the
 AWS home region's console) joins that vendor's hosts for that company alone. Places stay as shortcuts
 that give a path its vendor's words. The model reads the label, the host and
 its own path; the label is built only from the root's words, the bound values

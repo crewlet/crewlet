@@ -118,8 +118,22 @@ func (h *recordHarness) putRow(row coord.NodeStatusRow) {
 	}
 }
 
-// read is every record the store holds, read for the classes read names.
+// read is every record the store holds, read for the classes read names,
+// each model row's stamp left out: what a row says is these cases', when the
+// bucket took it the stamp case's.
 func (h *recordHarness) read(read coord.NodeStatusRead) []coord.NodeStatusRecord {
+	h.t.Helper()
+	got := h.stamped(read)
+	for i := range got {
+		for j := range got[i].Models {
+			got[i].Models[j].StoredAt = coord.Stored[coord.InNodeStatus]{}
+		}
+	}
+	return got
+}
+
+// stamped is [recordHarness.read] with each model row's stamp kept.
+func (h *recordHarness) stamped(read coord.NodeStatusRead) []coord.NodeStatusRecord {
 	h.t.Helper()
 	got, err := h.r.NodeStatusRecords(h.ctx, read)
 	if err != nil {
@@ -185,6 +199,36 @@ func everyPart(node string, epoch int64, at time.Time) coord.NodeStatusRecord {
 }
 
 var nodeStatusRecordCases = []recordCase{
+	{"a_model_rows_stamp_is_the_buckets_clock_when_it_took_the_row", func(h *recordHarness) {
+		// A reader judges a model's time left and wait from the row's stamp
+		// on the bucket's clock (ADR-0210), so the store hands each model
+		// row back with the instant it took it, never the writer's At, and
+		// the bucket's clock read after a jump finds it that much older.
+		at := time.Date(2026, 10, 16, 9, 30, 0, 0, time.UTC)
+		h.put(everyPart("n1", 4, at))
+		clocks, ok := h.r.(coord.StoreClocks)
+		if !ok {
+			h.t.Fatalf("%T keeps node status rows but offers no coord.StoreClocks to judge them on", h.r)
+		}
+		j, ok := h.r.(StoreClockJumper)
+		if !ok {
+			h.t.Fatalf("%T offers no coordtest.StoreClockJumper, so its stamps cannot be certified", h.r)
+		}
+		j.JumpStoreClock(time.Hour)
+		got := h.stamped(everyRow)
+		now, err := coord.ReadStoreNow[coord.InNodeStatus](h.ctx, clocks)
+		if err != nil {
+			h.t.Fatalf("read the node status bucket's clock: %v", err)
+		}
+		if len(got) != 1 || len(got[0].Models) != 1 {
+			h.t.Fatalf("read back %+v, want n1's one model row", got)
+		}
+		stored := got[0].Models[0].StoredAt
+		if stored.IsZero() || !stored.StoodFor(now, time.Hour) || stored.StoodFor(now, 2*time.Hour) {
+			h.t.Errorf("the model row's stamp %v stood %v by the bucket's clock, want the hour it was jumped",
+				stored, stored.Age(now))
+		}
+	}},
 	{"a_node_status_record_round_trips_through_the_store", func(h *recordHarness) {
 		// What a store hands back is never what was written: the KV keeps
 		// bytes, and the twin keeps the same bytes, so an int comes back a

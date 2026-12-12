@@ -175,7 +175,7 @@ func TestAnInformedAnswerOwesTheChatSurface(t *testing.T) {
 	if got := ReplyFor([]*events.Event{answered(true, "slack")}); got != turn.ToolReply("slack") {
 		t.Errorf("an informed answer owes %+v, want a tool delivery on slack", got)
 	}
-	if got := ReplyFor([]*events.Event{answered(false, "mattermost")}); got != turn.ToolReply("mattermost") {
+	if got := ReplyFor([]*events.Event{answered(false, "slack")}); got != turn.ToolReply("slack") {
 		t.Errorf("an owed wake its source read as unaddressed owes %+v — the "+
 			"promise is the obligation", got)
 	}

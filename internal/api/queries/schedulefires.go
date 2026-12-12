@@ -159,7 +159,9 @@ func (s Sources) weekOfFires(ctx context.Context, now time.Time) ([]usage.Schedu
 
 // scheduleSkips is every scheduled run the dispatch ledger skipped in the
 // window before now, by its schedule: while its seat was paused, or missed
-// past the catch-up window.
+// past the catch-up window. A fire skipped while the company was held
+// (`skipped_held`) is neither: no seat was paused and nobody in the company can
+// act on it, so the advisor never reads it.
 func (s Sources) scheduleSkips(ctx context.Context, now time.Time) ([]advisor.ScheduleSkip, error) {
 	if s.Usage == nil {
 		return nil, errors.New("queries: no usage half to read the schedules' skipped runs from")

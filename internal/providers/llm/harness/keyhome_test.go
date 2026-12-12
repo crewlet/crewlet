@@ -35,13 +35,13 @@ func keySessionProvider(t *testing.T, dir string, auth Auth) *Provider {
 	return p
 }
 
-// A KEY NEVER BECOMES THE LOGIN OF RECORD, AND NEVER OUTLIVES ITS CALLS. Cursor
-// Agent writes what CURSOR_API_KEY signed it in to — the key among it — into
-// the auth.json its login lives in, and prefers that file to the variable on
-// its next start. Run in the login home, that file was carried back over the
-// shared login, and every subscription seat on the workspace signed in with the
-// key; left in the home, it went on signing the seat in after the entry moved
-// to subscription. A call under api-key runs in a home of its own, with no
+// A KEY NEVER BECOMES THE LOGIN OF RECORD, AND NEVER OUTLIVES ITS CALLS. A
+// harness may write what its key signed it in to, the key among it, into the
+// file its login lives in, and prefer that file to the variable on its next
+// start. Run in the login home, that file would be carried back over the shared
+// login, and every subscription seat on the workspace would sign in with the
+// key; left in the home, it would go on signing the seat in after the entry
+// moved to subscription. A call under api-key runs in a home of its own, with no
 // login seeded in it and nothing carried out of it.
 func TestAKeyNeverBecomesTheLoginOfRecord(t *testing.T) {
 	t.Parallel()

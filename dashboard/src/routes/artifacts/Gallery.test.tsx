@@ -555,6 +555,28 @@ test("a card says who can open it, and its menu stands beside its link", () => {
   }
 });
 
+// COPY LINK COPIES THE ARTIFACT'S LINK (ADR-0200) as the engine answered it,
+// never the dashboard's own fragment address, which no server sees and which
+// ties every shared link to how the dashboard routes its screens. Mutation:
+// copy `#/artifacts/<id>` on this origin and the written text is not the link.
+test("a card's Copy link copies the artifact's link the engine answered", async () => {
+  const link = "https://crewlet.example.com/artifact/0j5vg7a3xgc1nbzj4rt0y1h9x8";
+  items = [row({ link })];
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const had = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    mount("all");
+    fireEvent.click(screen.getByRole("button", { name: "More for “Architecture notes”" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy link" }));
+    expect(await screen.findByText("Link copied")).toBeTruthy();
+    expect(writeText.mock.calls).toEqual([[link]]);
+  } finally {
+    if (had) Object.defineProperty(navigator, "clipboard", had);
+    else delete (navigator as unknown as Record<string, unknown>).clipboard;
+  }
+});
+
 test("the grid's placeholder is the card's own shape while the first page loads", () => {
   vi.mocked(useQuery).mockImplementation((() => ({
     data: null,

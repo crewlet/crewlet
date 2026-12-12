@@ -12,7 +12,7 @@ import (
 // digits of a digest of the session's id. Every run that continues the session
 // names them alike, since the session's record hands its model each earlier
 // call under the name it was made by, and a call to a name the run no longer
-// has is refused (measured on Grok Build 1.0.92 and Muse Code 1.4.25). So a
+// has is refused (measured on Grok Build 1.0 and Muse Code 1.4.25). So a
 // later run of the session can know it (the id is in a run's environment):
 // what keeps a file from taking the name is the run's own entry winning and
 // each runner's check ([grokServersHeld], [museServersHeld]).

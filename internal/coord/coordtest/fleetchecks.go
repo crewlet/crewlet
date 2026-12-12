@@ -16,62 +16,68 @@ import (
 // [internal/statelog/statelogtest]):
 //
 //   - A claim's lapse is the invariant a ttl PARAMETER hid: the twin honoured
-//     it, the KV let its bucket decide, and no case travelled past a deadline.
+//     it, the KV let its bucket decide, and no case travelled past a TTL.
 //   - The refusal of an unnamed record is the tri-state at its narrowest: "an
 //     error" versus "false" is a dropped delivery in production.
 //   - A create racing others over a record just REMOVED is the tri-state from
 //     the other side (a lost race answered as an outage), visible only on a
 //     replicated substrate, so it must be carried to a cluster.
 
-// CheckClaimLapsesAtItsOwnTTL verifies that a delivery claim lapses at the
-// deadline its own record carries — the `now` it was made at plus the ttl it
-// asked for — and that a lapsed claim is taken over by exactly one caller.
+// ClaimFunc is one of a fleet's claim verbs: [coord.Fleet]'s Claim or its
+// ClaimSpend.
+type ClaimFunc func(ctx context.Context, key string, ttl time.Duration) (bool, error)
+
+// CheckClaimLapsesAtItsOwnTTL verifies that a delivery claim lapses its own
+// TTL after the store took it, on the store's clock (ADR-0210), and that a
+// lapsed claim is taken over by exactly one caller.
 //
-// TWO LENGTHS IN ONE STORE: a webhook claims for [coord.ClaimTTL], the chat
-// socket up to [coord.MaxClaimTTL]. Holding every claim for the bucket's age
-// swallows a webhook replay for the socket's window; for the shortest horizon,
-// a reconnecting seat delivers twice. A MINUTE AND THREE stay inside any
-// ceiling ([coord.Claims] may refuse longer). It TRAVELS THE CLOCK it passes
-// and never waits: the deadline is the record's, judged against the next
-// caller's `now`, so a backend reaping on its own clock could not pass.
-func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, f coord.Fleet, at time.Time) []error {
+// TWO LENGTHS IN ONE STORE: a webhook claims for [coord.ClaimTTL], a seat's
+// work-pickup cooldown up to [coord.MaxClaimTTL]. Holding every claim for the
+// bucket's age swallows a webhook replay for the cooldown's window; for the
+// shortest horizon, a seat is offered work again before its cooldown ends. It
+// never waits: jump moves the store's clock ([StoreClockJumper]), so a claim
+// lapses on jumps alone, X early for a jump of X (ADR-0201's premise), and a
+// backend judging on its caller's clock cannot pass. A takeover claims for
+// the long TTL, which outlasts every later jump wherever it is stamped.
+func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, claim ClaimFunc, jump func(time.Duration)) []error {
 	const (
 		short = "gitlab|lapsing"
-		long  = "mattermost|alice|p1"
+		long  = "pickup|seat|alice"
+		// inside is how far short of a TTL a claim is judged still held:
+		// beyond any real time a case's round trips take.
+		inside = 10 * time.Second
 	)
 	shortTTL, longTTL := time.Minute, 3*time.Minute
-	claim := func(key string, ttl time.Duration, now time.Time) (bool, error) {
-		return f.Claim(ctx, key, ttl, now)
-	}
 	var errs []error
 	for _, first := range []struct {
 		key string
 		ttl time.Duration
 	}{{short, shortTTL}, {long, longTTL}} {
-		if failed := landed(claim(first.key, first.ttl, at)).as(
+		if failed := landed(claim(ctx, first.key, first.ttl)).as(
 			fmt.Sprintf("the first Claim of %q", first.key)); len(failed) > 0 {
 			return failed
 		}
 	}
 	// STILL HELD inside its own ttl, which is what stops this passing
 	// against a backend that claims nothing at all.
-	if again, err := claim(short, shortTTL, at.Add(shortTTL-time.Second)); err != nil {
+	jump(shortTTL - inside)
+	if again, err := claim(ctx, short, shortTTL); err != nil {
 		errs = append(errs, fmt.Errorf("a claim of %q inside its ttl: %w", short, err))
 	} else if again {
-		errs = append(errs, fmt.Errorf("a second caller claimed %q a second before its "+
-			"%v ttl ran out", short, shortTTL))
+		errs = append(errs, fmt.Errorf("a second caller claimed %q %v before its "+
+			"%v ttl ran out on the store's clock", short, inside, shortTTL))
 	}
 	// LAPSED AT ITS OWN TTL, and taken over once.
-	past := at.Add(shortTTL + time.Second)
-	switch took, err := claim(short, shortTTL, past); {
+	jump(inside + time.Second)
+	switch took, err := claim(ctx, short, longTTL); {
 	case err != nil:
 		errs = append(errs, fmt.Errorf("a claim of %q past its ttl: %w", short, err))
 	case !took:
 		errs = append(errs, fmt.Errorf("%q was still claimed a second past its own %v "+
-			"ttl: a claim held for longer than it asked swallows the replay its "+
-			"ttl was sized to let through", short, shortTTL))
+			"ttl on the store's clock: a claim held for longer than it asked "+
+			"swallows the replay its ttl was sized to let through", short, shortTTL))
 	default:
-		if twice, err := claim(short, shortTTL, past); err != nil {
+		if twice, err := claim(ctx, short, longTTL); err != nil {
 			errs = append(errs, fmt.Errorf("a second takeover of %q: %w", short, err))
 		} else if twice {
 			errs = append(errs, fmt.Errorf("a lapsed claim of %q was taken over by two "+
@@ -80,17 +86,19 @@ func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, f coord.Fleet, at time.Tim
 		}
 	}
 	// AND THE LONG CLAIM IS STILL HELD past the short one's horizon — it
-	// asked for longer.
-	for _, inside := range []time.Duration{shortTTL + time.Second, longTTL - time.Second} {
-		if again, err := claim(long, longTTL, at.Add(inside)); err != nil {
-			errs = append(errs, fmt.Errorf("a claim of %q %v in: %w", long, inside, err))
+	// asked for longer — until its own.
+	for _, by := range []time.Duration{0, longTTL - inside - (shortTTL + time.Second)} {
+		jump(by)
+		if again, err := claim(ctx, long, longTTL); err != nil {
+			errs = append(errs, fmt.Errorf("a claim of %q inside its ttl: %w", long, err))
 		} else if again {
-			errs = append(errs, fmt.Errorf("%q, claimed for %v, was taken again %v in: a "+
-				"claim held for less than it asked lets the duplicate through", long,
-				longTTL, inside))
+			errs = append(errs, fmt.Errorf("%q, claimed for %v, was taken again inside "+
+				"it: a claim held for less than it asked lets the duplicate through",
+				long, longTTL))
 		}
 	}
-	if took, err := claim(long, longTTL, at.Add(longTTL+time.Second)); err != nil {
+	jump(inside + time.Second)
+	if took, err := claim(ctx, long, longTTL); err != nil {
 		errs = append(errs, fmt.Errorf("a claim of %q past its ttl: %w", long, err))
 	} else if !took {
 		errs = append(errs, fmt.Errorf("%q was still claimed a second past its own %v ttl",
@@ -105,9 +113,9 @@ func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, f coord.Fleet, at time.Tim
 // The three-valued rule at its narrowest. A caller that named nothing has not
 // lost a race to anybody, so "false" — which every caller of a claim reads as
 // "somebody else has this" — drops the delivery or refuses the setup callback.
-func CheckUnnamedRecordsAreRefused(ctx context.Context, f coord.Fleet, at time.Time) []error {
+func CheckUnnamedRecordsAreRefused(ctx context.Context, f coord.Fleet) []error {
 	var errs []error
-	if ok, err := f.Claim(ctx, "", coord.ClaimTTL, at); err == nil {
+	if ok, err := f.Claim(ctx, "", coord.ClaimTTL); err == nil {
 		errs = append(errs, fmt.Errorf("an empty key reached Claim, which answered "+
 			"%t rather than an error: a caller that named nothing has not lost a "+
 			"race to anybody, and false reads as a delivery a peer already took", ok))
@@ -203,7 +211,7 @@ func raced(verb string, errs []error) []error {
 // before it was one, and it surfaced as a create race with no winner.
 //
 // Taken as the step's own two results, so a call reads as the step it checks:
-// landed(f.Claim(ctx, key, coord.ClaimTTL, at)).as("the first Claim").
+// landed(f.Claim(ctx, key, coord.ClaimTTL)).as("the first Claim").
 func landed(ok bool, err error) setUp { return setUp{ok: ok, err: err} }
 
 // setUp is one set-up step's two results, waiting for the name it is
@@ -232,15 +240,15 @@ func firstOfMany(verb string, won int) error {
 		"were told they wrote it, want exactly one", verb, Racers, won)
 }
 
-func raceClaims(ctx context.Context, f coord.Fleet, round int, at time.Time) []error {
+func raceClaims(ctx context.Context, f coord.Fleet, round int, _ time.Time) []error {
 	key := fmt.Sprintf("gitlab|raced-%d", round)
-	if errs := landed(f.Claim(ctx, key, coord.ClaimTTL, at)).as("the first Claim"); len(errs) > 0 {
+	if errs := landed(f.Claim(ctx, key, coord.ClaimTTL)).as("the first Claim"); len(errs) > 0 {
 		return errs
 	}
 	if err := f.Release(ctx, key); err != nil {
 		return []error{fmt.Errorf("the release: %w", err)}
 	}
-	won, errs := race(func() (bool, error) { return f.Claim(ctx, key, coord.ClaimTTL, at) })
+	won, errs := race(func() (bool, error) { return f.Claim(ctx, key, coord.ClaimTTL) })
 	if len(errs) > 0 {
 		return raced("Claim", errs)
 	}

@@ -224,7 +224,7 @@ func TestAValuesRefusalIsToldWithoutItsSentinel(t *testing.T) {
 	}{
 		{iamdomain.ErrInvalidLogin, `"Jane" isn't a valid person login`},
 		{iamdomain.ErrInvalid, "the reason is 600 bytes, and the limit is 500"},
-		{iamdomain.ErrInvalidToken, "a token needs an expiry date"},
+		{iamdomain.ErrInvalidToken, "a token needs a lifetime above zero"},
 		{iamdomain.ErrNotFindable, "a person needs an email address to sign in"},
 	} {
 		wrapped := fmt.Errorf("%w: %s", tc.sentinel, tc.rest)

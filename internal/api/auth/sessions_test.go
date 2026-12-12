@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -55,7 +56,7 @@ func newSignedIn(t *testing.T) *signedIn {
 	at := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
 	signer, err := session.New(session.Options{
 		Material: sessionKeyring(),
-		Now:      func() time.Time { return at },
+		Clock:    fleettime.New(func() time.Time { return at }, nil),
 	})
 	if err != nil {
 		t.Fatalf("build a signer: %v", err)
@@ -63,7 +64,7 @@ func newSignedIn(t *testing.T) *signedIn {
 	lineage := lineageAt(t, at)
 	cookie, err := signer.Mint(session.Mint{
 		Lineage: lineage, Person: sessionPerson, Epoch: 3, Generation: 1,
-		StartPosition: sessionStart, SignedInAt: at, AbsoluteExpiresAt: at.Add(8 * time.Hour),
+		StartPosition: sessionStart, SignedInAt: fleettime.StoredStarted(at), AbsoluteExpiresAt: fleettime.StoredDeadline(at.Add(8 * time.Hour)),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)
@@ -74,7 +75,7 @@ func newSignedIn(t *testing.T) *signedIn {
 			Applied:    sessionStart,
 			Generation: 1,
 			Session: session.LineageRow{Found: true, Epoch: 3,
-				ProvedAt: at.Add(-10 * time.Minute)},
+				ProvedAt: fleettime.New(func() time.Time { return at.Add(-10 * time.Minute) }, nil).Proved()},
 			Person: session.PersonRow{
 				Found: true, Epoch: 3, Stage: iam.StageActive,
 				Login: "sarah.chen", Seat: sessionSeat,
@@ -89,6 +90,31 @@ func newSignedIn(t *testing.T) *signedIn {
 
 // guardWithSession is a guard whose Tier A holds one token and whose session
 // arm reads this rig, on a node serving admin unless posture says otherwise.
+// idleAfter signs this rig's session in again on a company whose idle limit is
+// idle, on the same clock and with the same absolute end.
+func (s *signedIn) idleAfter(idle time.Duration) {
+	s.t.Helper()
+	signer, err := session.New(session.Options{
+		Material: sessionKeyring(),
+		Clock:    fleettime.New(func() time.Time { return s.at }, nil),
+		Limits: func() session.Limits {
+			return session.Limits{Lifetime: config.DefaultSessionLifetime, Idle: idle}
+		},
+	})
+	if err != nil {
+		s.t.Fatalf("build a signer: %v", err)
+	}
+	cookie, err := signer.Mint(session.Mint{
+		Lineage: s.lineage, Person: sessionPerson, Epoch: 3, Generation: 1,
+		StartPosition: sessionStart, SignedInAt: fleettime.StoredStarted(s.at),
+		AbsoluteExpiresAt: fleettime.StoredDeadline(s.at.Add(8 * time.Hour)),
+	})
+	if err != nil {
+		s.t.Fatalf("mint: %v", err)
+	}
+	s.signer, s.cookie = signer, cookie
+}
+
 func (s *signedIn) guard(posture ...iam.AdminPosture) *auth.Guard {
 	s.t.Helper()
 	admin := iam.AdminServe
@@ -107,7 +133,7 @@ func (s *signedIn) guard(posture ...iam.AdminPosture) *auth.Guard {
 	if err != nil {
 		s.t.Fatalf("build the session arm: %v", err)
 	}
-	return auth.New(&b).WithSessions(arm)
+	return auth.New(&b, fleettime.New(nil, nil)).WithSessions(arm)
 }
 
 // call runs one request through a guard, presenting whatever the mutator sets.
@@ -297,27 +323,27 @@ func TestASessionsProofCountsForTheStepUpWindow(t *testing.T) {
 		t.Fatalf("resolution %v, want resolved", got.how)
 	}
 	proved := rig.dir.identity.Session.ProvedAt
-	want := proved.Add(config.DefaultStepUp)
+	want := proved.Lapse(config.DefaultStepUp)
 	if !got.principal.ReauthAt.Equal(want) {
 		t.Errorf("reauth deadline %s, want the proof at %s plus the %s window",
-			got.principal.ReauthAt, proved, config.DefaultStepUp)
+			got.principal.ReauthAt.Shown(), proved.Shown(), config.DefaultStepUp)
 	}
-	if !got.principal.Fresh(rig.at) {
+	if !got.principal.Fresh(fleettime.New(func() time.Time { return rig.at }, nil)) {
 		t.Error("a session proved ten minutes ago is stale inside an hour's window")
 	}
 
 	// A PROOF TWO HOURS OLD is outside the hour, so every step-up gesture
 	// asks again.
 	older := newSignedIn(t)
-	older.dir.identity.Session.ProvedAt = older.at.Add(-2 * time.Hour)
+	older.dir.identity.Session.ProvedAt = fleettime.New(func() time.Time { return older.at.Add(-2 * time.Hour) }, nil).Proved()
 	got = older.call(older.guard(), http.MethodGet, "/agents", older.withCookie)
-	if got.principal.Proved(iam.RecencyStepUp, older.at) {
+	if got.principal.Proved(iam.RecencyStepUp, fleettime.New(func() time.Time { return older.at }, nil)) {
 		t.Errorf("a proof two hours old reads fresh until %s",
-			got.principal.ReauthAt)
+			got.principal.ReauthAt.Shown())
 	}
 
 	unproved := newSignedIn(t)
-	unproved.dir.identity.Session.ProvedAt = time.Time{}
+	unproved.dir.identity.Session.ProvedAt = fleettime.Proved{}
 	got = unproved.call(unproved.guard(), http.MethodGet, "/agents",
 		unproved.withCookie)
 	// THE ZERO DEADLINE, and not a window added to nothing: the two are
@@ -326,7 +352,7 @@ func TestASessionsProofCountsForTheStepUpWindow(t *testing.T) {
 	if got.how != iam.Resolved || !got.principal.ReauthAt.IsZero() {
 		t.Errorf("a session that proved nothing resolved %v with a reauth "+
 			"deadline %s — want resolved with none", got.how,
-			got.principal.ReauthAt)
+			got.principal.ReauthAt.Shown())
 	}
 }
 
@@ -346,7 +372,7 @@ func TestATierATokenIsFreshForTheStepUpWindow(t *testing.T) {
 	if got.how != iam.Resolved {
 		t.Fatalf("a presented Tier A token resolved %v", got.how)
 	}
-	if !got.principal.Proved(iam.RecencyStepUp, time.Now()) {
+	if !got.principal.Proved(iam.RecencyStepUp, fleettime.New(nil, nil)) {
 		t.Errorf("a Tier A token is stale for %s", iam.RecencyStepUp)
 	}
 }
@@ -747,7 +773,7 @@ func TestOnHTTPSASessionAuthenticatesOnlyUnderItsPrefixedName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build the session arm: %v", err)
 	}
-	g := auth.New(&b).WithSessions(arm)
+	g := auth.New(&b, fleettime.New(nil, nil)).WithSessions(arm)
 
 	issued := rig.call(g, http.MethodGet, "/agents", func(r *http.Request) {
 		r.AddCookie(&http.Cookie{Name: session.HostCookieName, Value: rig.cookie})

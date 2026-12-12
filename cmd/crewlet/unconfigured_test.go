@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
 // healthSample is the part of a /health body a client reads to decide whether
@@ -62,6 +63,28 @@ func bootUnconfigured(t *testing.T, token string) *unconfiguredNode {
 // nothing.
 func bootUnconfiguredWith(t *testing.T, token string, amend func(*config.Bootstrap)) *unconfiguredNode {
 	t.Helper()
+	return bootUnconfiguredAs(t, false, token, amend)
+}
+
+// bootGitletUnconfigured is [bootUnconfiguredWith] for a node that hosts code
+// once a later company asks it to: its cache budget and lanes declared
+// ([brokertest.GitletCacheIn]) and booted on the memory a fixture's Gitlet is
+// told it has ([brokertest.GitletMemoryIn]), so neither the disk nor the
+// memory and cores of the machine running the case decide what it serves.
+func bootGitletUnconfigured(t *testing.T, token string, amend func(*config.Bootstrap)) *unconfiguredNode {
+	t.Helper()
+	return bootUnconfiguredAs(t, true, token, func(b *config.Bootstrap) {
+		brokertest.GitletCacheIn(&b.Gitlet)
+		if amend != nil {
+			amend(b)
+		}
+	})
+}
+
+// bootUnconfiguredAs is [bootUnconfiguredWith], the engine booted under
+// brokertest.GitletMemoryIn where gitlet says so.
+func bootUnconfiguredAs(t *testing.T, gitlet bool, token string, amend func(*config.Bootstrap)) *unconfiguredNode {
+	t.Helper()
 	// HELD, never found free and let go ([reservePort]), and the one token
 	// an admin, since a credential carries its grants.
 	boot := bootstrapFor(t, reservePort(t))
@@ -72,7 +95,11 @@ func bootUnconfiguredWith(t *testing.T, token string, amend func(*config.Bootstr
 		amend(boot)
 	}
 	seedEngineStore(t, boot)
-	e, err := engine.New(t.Context(), engine.Options{Bootstrap: boot})
+	ctx := t.Context()
+	if gitlet {
+		ctx = brokertest.GitletMemoryIn(ctx)
+	}
+	e, err := engine.New(ctx, engine.Options{Bootstrap: boot})
 	if err != nil {
 		t.Fatalf("an engine with no company was refused: %v", err)
 	}

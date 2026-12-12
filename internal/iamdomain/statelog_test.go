@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -30,7 +31,9 @@ func TestTheIdentityDomainIsACertifiedDomain(t *testing.T) {
 			Encode: encodeSuiteRecord,
 			// THE PRODUCTION TABLE, and a record carrying each field alone:
 			// an issuer link's record and an enrolment holding a link
-			// (version 2). A build reading version 1 retains each.
+			// (version 2), a sweep bounding what the log stamped and a
+			// revocation the applier stamps ([iamdomain.LogClockVersion]). A
+			// build reading the version below each retains it.
 			Fields:   iamdomain.VersionedFields(),
 			Carrying: carryingSuiteRecord,
 			Kinds:    suiteKinds(),
@@ -52,7 +55,7 @@ func TestTheIdentityDomainIsACertifiedDomain(t *testing.T) {
 func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.ReplicatedReader) error {
 	w, err := iamdomain.NewWriter(iamdomain.WriterDeps{
 		Publisher: pub, DB: db, Actor: "suite", ActorKind: iam.KindMachine,
-		Grants: []iam.Grant{iam.GrantAdmin},
+		Grants: []iam.Grant{iam.GrantAdmin}, Fleet: fleettime.New(nil, nil),
 	})
 	if err != nil {
 		return err
@@ -212,13 +215,33 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	const id = "018f3a9c-0000-7000-8000-0000000ca44e"
 	op, person, payload, scope := suitePayload(iamdomain.KindDirectory, id)
+	subject := iamdomain.DirectorySubject()
 	switch field.Name {
+	case "Session.IssuerSession":
+		op, person, payload, scope = suitePayload(iamdomain.KindSession, id)
+		opened := payload.(iamdomain.Session)
+		opened.IssuerSession = "issuer-session-blind-" + id
+		payload, subject = opened, iamdomain.SessionSubject(id)
 	case "RecordEnvelope.Op link":
 		op, payload = iamdomain.OpLink, iamdomain.IssuerLink{
 			V: iamdomain.DocumentVersion, Issuer: "issuer-blind-" + id}
 	case "Identifiers.Issuer":
 		enrolled := payload.(iamdomain.Enrolled)
 		enrolled.Holds.Issuer = "issuer-blind-" + id
+		payload = enrolled
+	case "Sweep.Closed":
+		op, person, payload, scope = suitePayload(iamdomain.KindSweep, id)
+		swept := payload.(iamdomain.Sweep)
+		swept.Closed = time.Unix(1_700_000_000, 0).UTC()
+		payload, subject = swept, iamdomain.SweepSubject(swept.Bucket)
+	case "Credential.RevokedAt":
+		op, person, payload, scope = suitePayload(iamdomain.KindPerson, id)
+		document := payload.(iamdomain.Person)
+		document.Credentials = []iamdomain.Credential{revokedSuiteToken()}
+		payload, subject = document, iamdomain.PersonSubject(id)
+	case "Credential.RevokedAt under person":
+		enrolled := payload.(iamdomain.Enrolled)
+		enrolled.Person.Credentials = []iamdomain.Credential{revokedSuiteToken()}
 		payload = enrolled
 	default:
 		return nil, fmt.Errorf("no carrying record for %s", field.Name)
@@ -229,12 +252,19 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	}
 	return iamdomain.Encode(iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			OpID: "carrying-" + field.Name, Subject: iamdomain.DirectorySubject(),
+			OpID: "carrying-" + field.Name, Subject: subject,
 			Op: op, CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Gen: 1,
 			Writer: "suite-node", Scope: scope,
 		},
 		Mutation: body, Person: person, Actor: "suite", ActorKind: iam.KindMachine,
 	})
+}
+
+// revokedSuiteToken is a machine token its writer revoked.
+func revokedSuiteToken() iamdomain.Credential {
+	return iamdomain.Credential{V: iamdomain.DocumentVersion, ID: "suite-token",
+		Method: iamdomain.MethodToken, Verifier: "suite-hash",
+		RevokedAt: time.Unix(1_700_000_000, 0).UTC()}
 }
 
 // suitePerson is the person a session, a status change and a sweep are about.
@@ -270,7 +300,7 @@ func suitePayload(kind iamdomain.ObjectKind, id string) (
 	case iamdomain.KindSession:
 		return iamdomain.OpOpen, suitePerson, iamdomain.Session{
 			V: iamdomain.DocumentVersion, Person: suitePerson, Epoch: 1,
-			AbsoluteExpiresAt: time.Unix(1_800_000_000, 0).UTC(),
+			AbsoluteExpiresAt: fleettime.StoredDeadline(time.Unix(1_800_000_000, 0).UTC()),
 		}, person
 	case iamdomain.KindSweep:
 		return iamdomain.OpSweep, "", iamdomain.Sweep{

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -20,7 +21,7 @@ import (
 // everything. THE CONTROL is the two shapes this build writes, which parse.
 func TestAttributesOutOfPlaceAreMalformedEvenSigned(t *testing.T) {
 	t.Parallel()
-	signer, err := New(Options{Material: runtoken.OneKey("k1", "key-material")})
+	signer, err := New(Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k1", "key-material")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,8 +29,8 @@ func TestAttributesOutOfPlaceAreMalformedEvenSigned(t *testing.T) {
 	fixed := Bearer{
 		KeyTag: signer.activeTag, Generation: 1, Lineage: lineage,
 		Person: "token:ops", StartPosition: 9,
-		AbsoluteExpiresAt: time.Unix(2_000_000_000, 0).UTC(),
-		IdleExpiresAt:     time.Unix(2_000_000_000, 0).UTC(),
+		AbsoluteExpiresAt: fleettime.StoredDeadline(time.Unix(2_000_000_000, 0).UTC()),
+		IdleExpiresAt:     fleettime.StoredDeadline(time.Unix(2_000_000_000, 0).UTC()),
 	}.payload()
 	signed := func(attrs ...string) string {
 		payload := strings.Join(append([]string{fixed}, attrs...), ".")

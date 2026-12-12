@@ -202,7 +202,7 @@ func TestARecordIsMatchedAgainstEveryServeAndAnswersTheAskedAlone(t *testing.T) 
 	read := sandbox.AskedTake{Take: "msg_read", Digest: "d-1", Read: true}
 	asked := sandbox.AskedTake{Take: "msg_asked", Digest: "d-1"}
 	var handed []ServedTake
-	got := recordReceipts(t.Context(), servedOrder{&handed}, sandbox.NewFakeSandbox("b"),
+	got, _ := recordReceipts(t.Context(), servedOrder{&handed}, sandbox.NewFakeSandbox("b"),
 		sandbox.MainThreadAsk{Session: "s-1", Takes: []sandbox.AskedTake{asked}, Served: []sandbox.AskedTake{read, asked}},
 		nil)
 	if want := []ServedTake{{"msg_read", "d-1"}, {"msg_asked", "d-1"}}; !slices.Equal(handed, want) {

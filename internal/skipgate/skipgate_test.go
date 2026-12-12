@@ -639,7 +639,7 @@ func TestTheTimingsTimeWhatPassed(t *testing.T) {
 
 	r := read(bufio.NewScanner(strings.NewReader(stream)), devNull(t))
 	var got strings.Builder
-	if err := writeTimings(&got, r); err != nil {
+	if err := writeTimings(&got, r, nil); err != nil {
 		t.Fatal(err)
 	}
 	want := passed + "\t12.500\t0.000\n" +
@@ -1201,7 +1201,7 @@ func TestATestIsTimedByWhenSomePartOfItRan(t *testing.T) {
 
 	r := read(bufio.NewScanner(strings.NewReader(stream)), devNull(t))
 	var got strings.Builder
-	if err := writeTimings(&got, r); err != nil {
+	if err := writeTimings(&got, r, nil); err != nil {
 		t.Fatal(err)
 	}
 	// [0,1] three ran (TestSuite's case, TestWaited, TestInTurn's body); then
@@ -1240,7 +1240,7 @@ func TestTheTimingsNameEachPackagesCPU(t *testing.T) {
 		},
 	}
 	var lines strings.Builder
-	if err := writeTimings(&lines, r); err != nil {
+	if err := writeTimings(&lines, r, nil); err != nil {
 		t.Fatal(err)
 	}
 	want := "x/empty\t0.000\t0.000\n" +
@@ -1249,6 +1249,32 @@ func TestTheTimingsNameEachPackagesCPU(t *testing.T) {
 		"x/heavy\tTestB\t20.000\n"
 	if lines.String() != want {
 		t.Errorf("timings =\n%s\nwant\n%s", lines.String(), want)
+	}
+}
+
+// THE TIMINGS CLOSE WITH THE RUN'S OWN LINE, `-`, its wall and its binaries'
+// CPU, which internal/solo/partition's measure reads a shard's busy CPUs
+// from; and a run with no whole account writes none rather than a part.
+func TestTheTimingsCloseWithTheRunsOwnLine(t *testing.T) {
+	t.Parallel()
+
+	r := report{
+		packageCPU: map[string]float64{"x/a": 12},
+		finished:   map[string]finish{"x/a": {action: "pass", elapsed: 4}},
+	}
+	var lines strings.Builder
+	if err := writeTimings(&lines, r, &runTotal{wall: 61500 * time.Millisecond, cpu: 200.25}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "x/a\t4.000\t12.000\n-\t61.500\t200.250\n"; lines.String() != want {
+		t.Errorf("timings =\n%s\nwant\n%s", lines.String(), want)
+	}
+	lines.Reset()
+	if err := writeTimings(&lines, r, nil); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(lines.String(), "-\t") {
+		t.Errorf("a run with no whole account wrote a run line:\n%s", lines.String())
 	}
 }
 

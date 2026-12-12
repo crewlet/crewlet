@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -55,7 +56,7 @@ type Fields struct {
 	RequestDigest  string
 	SourceRevision string
 	StepUp         bool
-	ExpiresAt      time.Time
+	ExpiresAt      fleettime.Lapse
 }
 
 // ErrInvalid reports fields or a preview this package refuses, naming what to
@@ -86,7 +87,7 @@ func (f Fields) check() error {
 // Digest is the proposal's digest, as the wire carries it: "sha256:" and 64
 // lowercase hex digits over [DigestDomain] and every field, each followed by a
 // NUL. The expiry is bound at the second, in UTC, which is how the row stores
-// it.
+// it: the instant the card shows ([fleettime.Lapse.Shown]).
 func Digest(f Fields) (string, error) {
 	if err := f.check(); err != nil {
 		return "", err
@@ -96,7 +97,7 @@ func Digest(f Fields) (string, error) {
 		DigestDomain, f.Owner.String(), f.Conversation.String(), f.Turn.String(),
 		f.Proposal.String(), string(f.Scope), f.Tool, f.Act, f.RequestDigest,
 		f.SourceRevision, strconv.FormatBool(f.StepUp),
-		f.ExpiresAt.UTC().Truncate(time.Second).Format(time.RFC3339),
+		f.ExpiresAt.Shown().UTC().Truncate(time.Second).Format(time.RFC3339),
 	} {
 		_, _ = h.Write([]byte(part))
 		_, _ = h.Write([]byte{0})

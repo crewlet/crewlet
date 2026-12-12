@@ -395,7 +395,7 @@ func PersonsReceipt(tool string, result tools.Result) (json.RawMessage, []caveat
 	caveats := caveat.ForPeople(result.Caveats)
 	receipt, readable := builtin.ForPerson(result)
 	if !readable {
-		log.Warn("operator_receipt_unreadable", "tool", tool, "output", result.Output)
+		log.Warn("operator_receipt_unreadable", "tool", tool, "output_bytes", len(result.Output))
 		return nil, caveats, false
 	}
 	return receipt, caveats, true

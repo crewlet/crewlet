@@ -405,7 +405,7 @@ func (r *Receiver) githubAppLanding(w http.ResponseWriter, req *http.Request) {
 		// text in the query, and this page is on the dashboard's origin, so
 		// the query's words are the log's.
 		view.Heading, view.Error, status = "App not created", describeRefusal(q), http.StatusBadRequest
-		log.Warn("github_app_create_refused", "error", q.Get("error"),
+		log.WarnContext(req.Context(), "github_app_create_refused", "error", q.Get("error"),
 			"description", q.Get("error_description"))
 
 	case strings.TrimSpace(q.Get("installed")) != "":
@@ -473,7 +473,7 @@ func (r *Receiver) githubAppLanding(w http.ResponseWriter, req *http.Request) {
 			view.Heading, view.Seat, view.Done = "App created for", seat, true
 			view.Message = told.Told()
 			view.InstallURL = r.appFlow.InstallURL(req.Context(), seat)
-			log.Info("github_app_link_reused", "seat", seat, "error", err.Error())
+			log.InfoContext(req.Context(), "github_app_link_reused", "seat", seat, "error", err.Error())
 		case err != nil:
 			// THE COMPLETER'S WORDS, NEVER THE ERROR'S. The error names
 			// the step's own machinery (a link refused, a secret it was
@@ -498,7 +498,7 @@ func (r *Receiver) githubAppLanding(w http.ResponseWriter, req *http.Request) {
 				// a creation that stopped.
 				view.Heading = heading
 			}
-			log.Warn("github_app_create_failed", "seat", seat, "error", err.Error())
+			log.WarnContext(req.Context(), "github_app_create_failed", "seat", seat, "error", err.Error())
 		default:
 			view.Seat = seat
 			view.InstallURL = r.appFlow.InstallURL(req.Context(), seat)
@@ -506,7 +506,7 @@ func (r *Receiver) githubAppLanding(w http.ResponseWriter, req *http.Request) {
 			if view.InstallURL != "" {
 				view.InstallDelay = installCountdownSeconds
 			}
-			log.Info("github_app_created", "seat", seat,
+			log.InfoContext(req.Context(), "github_app_created", "seat", seat,
 				"detail", "the app's key is sealed; the operator installs it next")
 		}
 	}
@@ -524,7 +524,7 @@ func (r *Receiver) githubAppLanding(w http.ResponseWriter, req *http.Request) {
 	// package's tests render, so the only way this errors is a broken
 	// connection, and there is no second status to write by then.
 	if err := page.Execute(w, view); err != nil {
-		log.Warn("github_app_page_failed", "error", err)
+		log.WarnContext(req.Context(), "github_app_page_failed", "error", err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -29,9 +30,16 @@ func grantOf(f coord.GrantFamily, name string, at time.Time) coord.OAuthGrant {
 func signInOf(name string, at time.Time) coord.OAuthSignIn {
 	return coord.OAuthSignIn{
 		ID: uuid.New(), Name: name, Status: coord.OAuthSignInPending,
-		StartedAt: at, ExpiresAt: at.Add(10 * time.Minute), Sealed: "v1:k1:sealed-envelope",
-		By: "jane-doe", ByKind: iam.ActorHuman, OperatorID: sessionOf("jane-doe"),
+		StartedAt: fleetAt(at).Started(), ExpiresAt: fleetAt(at).DeadlineIn(10 * time.Minute),
+		Sealed: "v1:k1:sealed-envelope",
+		By:     "jane-doe", ByKind: iam.ActorHuman, OperatorID: sessionOf("jane-doe"),
 	}
+}
+
+// fleetAt is the fleet's time read as at, exactly: no measure, so a stamp it
+// mints is at itself.
+func fleetAt(at time.Time) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at }, nil)
 }
 
 // oauthGrantCases are one family's cases, which every family passes.

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -62,7 +63,7 @@ func TestABridgedCallActsAsTheRunsSeatBehindTheGuard(t *testing.T) {
 			b := config.DefaultBootstrap()
 			b.API.Host = "127.0.0.1"
 			b.API.Auth.Admin = iam.AdminServe
-			guard := auth.New(&b)
+			guard := auth.New(&b, fleettime.New(nil, nil))
 			if tc.dev != "" {
 				dev, err := auth.NewDevPrincipal(tc.dev, &b)
 				if err != nil {
@@ -82,7 +83,7 @@ func TestABridgedCallActsAsTheRunsSeatBehindTheGuard(t *testing.T) {
 
 			reg := tools.NewRegistry()
 			if _, err := builtin.Register(reg, builtin.Deps{
-				Authorize: builtin.Decide(authz.NoChart{}),
+				Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 			}); err != nil {
 				t.Fatalf("Register: %v", err)
 			}
@@ -94,7 +95,7 @@ func TestABridgedCallActsAsTheRunsSeatBehindTheGuard(t *testing.T) {
 
 			server := httptest.NewServer(nil)
 			t.Cleanup(server.Close)
-			bridge := bridgeFor(t, mcpbridge.Options{
+			bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 				Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL,
 			})
 			mux := http.NewServeMux()

@@ -184,7 +184,7 @@ func (r *Receiver) mcpOAuthLanding(w http.ResponseWriter, req *http.Request) {
 	pagepolicy.Set(w.Header(), policy)
 	w.WriteHeader(status)
 	if err := page.Execute(w, view); err != nil {
-		log.Warn("mcp_oauth_page_failed", "error", err)
+		log.WarnContext(req.Context(), "mcp_oauth_page_failed", "error", err)
 	}
 }
 

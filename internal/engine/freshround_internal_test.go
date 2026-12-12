@@ -193,7 +193,7 @@ func TestWhatEveryBriefLeftOutReachesTheSandboxLayer(t *testing.T) {
 // follow-up (sandbox.LaunchRecord.FollowUp), which the resume that collects the
 // job reads before it carries the round on again, so the same refusal a second
 // time is collected rather than carried on ([Engine.signInReplaced],
-// [requestRefused]). The engine carries the runner's word into the sandbox
+// [sessionRefused]). The engine carries the runner's word into the sandbox
 // layer's reason ([sandboxContinuation]); a word dropped here records the
 // relaunch's job as no follow-up at all.
 //
@@ -204,9 +204,9 @@ func TestWhyARoundIsCarriedOnOnceReachesTheSandboxLayer(t *testing.T) {
 		carry runner.Continuation
 		want  sandbox.FollowUpReason
 	}{
-		"a replaced sign-in":             {runner.Continuation{SignInReplaced: true}, sandbox.FollowUpSignInReplaced},
-		"a session its provider refused": {runner.Continuation{RequestRefused: true}, sandbox.FollowUpRequestRefused},
-		"an answer or a loss":            {runner.Continuation{SessionID: "sess-1"}, ""},
+		"a replaced sign-in":  {runner.Continuation{SignInReplaced: true}, sandbox.FollowUpSignInReplaced},
+		"a refused session":   {runner.Continuation{SessionRefused: true}, sandbox.FollowUpSessionRefused},
+		"an answer or a loss": {runner.Continuation{SessionID: "sess-1"}, ""},
 	} {
 		if got := sandboxContinuation(&tc.carry).Reason; got != tc.want {
 			t.Errorf("%s: the relaunch's job is recorded as a follow-up for %q, want %q", name, got, tc.want)

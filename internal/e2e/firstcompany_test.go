@@ -44,7 +44,7 @@ func TestANodeWithNoCompanySignsInAndServesWorkAfterItsFirstApply(t *testing.T) 
 	// THE BRIDGE A SEATS NODE SERVES, bound before the company it will run
 	// exists: the company arrives by apply, and its seats' executors call
 	// their tools back over this node's bridge from the first turn.
-	ln := bridgeListener(t, "")
+	ln := bridgeListener(t)
 	e, chatLive := bootEngine(t, engine.Options{
 		Bootstrap: &boot, Environment: nodeEnvironment(nil), SandboxPollInterval: runPollInterval,
 		BoxHostURL: listenerURL(ln),

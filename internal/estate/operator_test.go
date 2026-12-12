@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -315,7 +316,8 @@ func TestEveryOperatorOperationCrossesWhole(t *testing.T) {
 	f := newFleet(t)
 	d := &desk{units: chartOf("data-d")}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{
-		Self: "data-d", Local: d, Seams: ServerSeams{Units: d.units}, Envelopes: fleetEnvelopes,
+		Held:        signedasktest.Uncounted,
+		Incarnation: bootOf("data-d"), Local: d, Seams: ServerSeams{Units: d.units}, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)

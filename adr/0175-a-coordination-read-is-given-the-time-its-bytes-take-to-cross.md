@@ -70,7 +70,7 @@
   - `internal/artifactupload.TestTheWidestOutcomeFitsWhatARecordKeepsForIt`
   - `internal/artifactupload.TestAStagedRecordAtItsBoundClosesWithItsOutcome`
   - `internal/artifactupload.TestASizeRefusalUndoesNoEarlierAttemptsObjects`
-  - `internal/artifactupload.TestARetryRefusedAsMovedLeavesWhatAnEarlierAttemptLanded`
+  - `internal/artifactupload.TestARetryAnsweredWithWhatItsFirstAttemptLandedLeavesItStored`
   - `internal/artifactupload.TestAnAbandonedUploadIsReleasedBehindHoldsThatCannotBe`
   - `internal/artifactupload.TestARefusedReservationKeepsTheReleaseItMade`
   - `internal/artifactupload.TestARefusedReservationIsAnsweredHoweverItsReleasesWriteEnds`
@@ -135,7 +135,7 @@
   - `internal/coord.TestARowsTextIsHeldToItsBoundAsStored`
   - `internal/coord/kv.TestAnUndecodableStatusRowIsSkippedNotRaised`
   - `internal/engine.TestTheStatusRecordFollowsChangesAndOutlivesNoReconcile`
-  - `internal/coord.TestANodeReadAcrossPassesIsCountedWholeOrNotAtAll`
+  - `internal/coord.TestANodeWithARowAtALaterEpochIsNotCountedInPart`
   - `internal/engine.TestARowWhoseWriteLostItsAnswerIsRemovedOnceDropped`
   - `internal/api/queries.TestACutListOfUnlistedKeysIsCountedPastWhatItNames`
   - `internal/api/queries.TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow`
@@ -143,6 +143,7 @@
   - `internal/coord/kv.TestEveryKeyClassThePackageWritesWithIsDeclaredForItsBucket`
   - `internal/coord/kv.TestContract`
   - `internal/coord/kv.TestNodeStatusRecordContract`
+  - `internal/coord/kv.TestANodeStatusListingIsOnePassWhateverItsClasses`
   - `internal/config.TestAnObjectStoresIdentityFitsTheFleetsRecordOfIt`
   - `internal/coord.TestASessionClaimHoldsEverySessionIDABoxMayName`
   - `internal/notify.TestEveryFollowReasonFitsWhatAFollowHolds`
@@ -479,10 +480,10 @@ A reader lists the own rows and the classes it needs, never the bucket: the
 retry, the credential page and the Models page the model rows; the MCP pages
 the MCP rows; the atlas both, and the alarm beat both where each is
 configured; the Advisor's notices the growth rows; the runners page and the
-resume alarm the own rows alone. It reads the own rows again after the other
-classes and counts a node whole or not at all: one whose own row went or
-moved epoch in between, or with a row at a later epoch than its own, is not
-counted on that read. The writer writes each row that moved or whose
+resume alarm the own rows alone. It reads them in ONE pass, one key index
+read and one consumer filtered to those classes, never a pass per class, and
+counts a node whole or not at all: one with a row at a later epoch than its
+own is not counted on that read. The writer writes each row that moved or whose
 reconcile is due, the own row last, a write never landing over a later
 epoch's row; it removes the rows of a server or entry no longer configured
 up to its epoch, a row whose write's answer was lost among them, and a clean
@@ -500,7 +501,7 @@ refused naming its field, a report's lists and errors cut to fit.
 
 | Bucket | Its records at their widest |
 |---|---|
-| leases, duties | a lease: resource, owner and preferred node each `coord.MaxLeaseNameBytes` (256 bytes) beside its 8 KiB Meta, 9,190 bytes; the widest a writer names is a person's control of a browser, 118 bytes, and a growth act's lease is its account's SHA-256, whatever the account |
+| leases, duties | a lease: resource, owner and preferred node each `coord.MaxLeaseNameBytes` (256 bytes) beside its 9 KiB Meta, 10,214 bytes; the widest a writer names is a person's control of a browser, 118 bytes, and a growth act's lease is its account's SHA-256, whatever the account |
 | epochs | a resource's epoch and preferred node, 571 bytes |
 | sandbox runs | a run's record and each of its three parts, each a class of its own at a run's value; a session's claim, each part `coord.MaxSessionClaimPartBytes` (128 bytes, a box's session id's own bound), 420 bytes |
 | config-apply status | three revisions and a status of `coord.MaxApplyNameBytes` (64 bytes) and an error cut to 2,000, 12,460 bytes |

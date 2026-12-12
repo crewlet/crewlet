@@ -366,13 +366,15 @@ func renderMemory(b provenance.Boundary, entry learning.DiaryEntry, told []ToldC
 func parseIndices(text string, pool int) []int {
 	array := jsonArray(text)
 	if array == "" {
-		log.Warn("memory_filter_unparseable", "answer", text)
+		log.Warn("memory_filter_unparseable", "answer_bytes", len(text))
+		log.Debug("memory_filter_answer", "answer", text)
 		return nil
 	}
 	var raw []int
 	if err := json.Unmarshal([]byte(array), &raw); err != nil {
-		log.Warn("memory_filter_unparseable", "answer", text,
+		log.Warn("memory_filter_unparseable", "answer_bytes", len(text),
 			"error", err.Error())
+		log.Debug("memory_filter_answer", "answer", text)
 		return nil
 	}
 	var (

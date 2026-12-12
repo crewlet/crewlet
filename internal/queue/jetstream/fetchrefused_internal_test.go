@@ -33,6 +33,10 @@ type scriptedConsumer struct {
 	// window on (Config.clock).
 	clock *queuetest.Clock
 	step  time.Duration
+
+	// emptied is the newest pull, by its number, the broker answered with
+	// nothing left ([mailbox.emptiedAfter]).
+	emptied uint64
 }
 
 // pullAnswer is the broker's answer to one pull request: the messages it
@@ -41,6 +45,10 @@ type scriptedConsumer struct {
 type pullAnswer struct {
 	delivered []mail
 	refusal   error
+	// presumed is a pull the fetch presumed gone, the broker never having
+	// answered it in time; lateEmpty is the pull before it answered with
+	// nothing by the time this fetch returns, after it was presumed gone.
+	presumed, lateEmpty bool
 }
 
 // spunPulls is more pulls than any case here asks for: a loop that asks again
@@ -57,14 +65,23 @@ func (c *scriptedConsumer) take(context.Context, int, time.Duration) ([]mail, bo
 		c.clock.Advance(c.step)
 	}
 	answer := c.answers[min(len(c.fetches), len(c.answers))-1]
-	return slices.Clone(answer.delivered), answer.refusal == nil, answer.refusal
+	answered := answer.refusal == nil && !answer.presumed
+	if answered && len(answer.delivered) == 0 {
+		c.emptied = uint64(len(c.fetches))
+	}
+	if answer.lateEmpty {
+		c.emptied = max(c.emptied, uint64(len(c.fetches)-1))
+	}
+	return slices.Clone(answer.delivered), answered, answer.refusal
 }
 
-func (*scriptedConsumer) late() []mail       { return nil }
-func (*scriptedConsumer) held() []mail       { return nil }
-func (*scriptedConsumer) lend(func(mail))    {}
-func (*scriptedConsumer) release(func(mail)) {}
-func (*scriptedConsumer) end(func(mail))     {}
+func (c *scriptedConsumer) asked() uint64                  { return uint64(len(c.fetches)) }
+func (c *scriptedConsumer) emptiedAfter(asked uint64) bool { return c.emptied > asked }
+func (*scriptedConsumer) late() []mail                     { return nil }
+func (*scriptedConsumer) held() []mail                     { return nil }
+func (*scriptedConsumer) lend(func(mail))                  {}
+func (*scriptedConsumer) release(func(mail))               {}
+func (*scriptedConsumer) end(func(mail))                   {}
 
 // eventMsg is a delivered message holding an event, its metadata unreadable
 // (a drain takes a message's stream sequence where it parses), and nothing

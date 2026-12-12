@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -14,8 +15,8 @@ import (
 // IT. A peer applies or retains a record by its version alone, so one higher
 // than its fields need makes every older node retain what it could apply
 // (every sign-in, for a session start), and one lower makes it apply a link it
-// would drop. Only an issuer link's record and a redemption holding one are
-// above the base, whoever writes them, and so are none of the records nothing
+// would drop. Only an issuer link's record, a redemption holding one and a
+// session start under the issuer's session are above the base, whoever writes them, and so are none of the records nothing
 // decides. Mutation: stamp every record at the base, or above it, and a row
 // here fails.
 func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *testing.T) {
@@ -29,13 +30,13 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 	now := func() time.Time { return time.Unix(1_700_000_000, 0).UTC() }
 	session := func(restricted bool) any {
 		return Session{V: DocumentVersion, Person: person, Epoch: 1,
-			AbsoluteExpiresAt: now().Add(time.Hour), ProvedAt: now(),
+			AbsoluteExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour)), ProvedAt: fleettime.New(func() time.Time { return now() }, nil).Proved(),
 			EnrolmentOnly: restricted}
 	}
 	invitation := func(seat string) any {
 		return Invitation{V: DocumentVersion, ID: "inv-1", EmailBlind: blind,
 			Sealed: "sealed:address", Verifier: InvitationVerifier("secret"),
-			Seat: seat, ExpiresAt: now().Add(time.Hour)}
+			Seat: seat, ExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour))}
 	}
 	document := Person{V: DocumentVersion, Kind: iam.KindPerson,
 		Stage: iam.StageActive, NameSealed: "sealed:name"}
@@ -89,12 +90,15 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 			session(false)},
 		{"a session start that may only enrol", OpOpen, SessionSubject("lineage-2"),
 			PeopleScope(person), person, session(true)},
+		{"a session start under the issuer's session", OpOpen, SessionSubject("lineage-3"),
+			PeopleScope(person), person, Session{V: DocumentVersion, Person: person, Epoch: 1,
+				AbsoluteExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour)), IssuerSession: "issuer-session-blind"}},
 		{"a session end", OpClose, SessionSubject("lineage-1"), PeopleScope(person), person,
 			nil},
 		{"an invalidation", OpInvalidate, InvalidationSubject(), RootScope(), "",
 			nil},
 		{"a sweep", OpSweep, SweepSubject(bucket), BucketScope(bucket), "",
-			Sweep{V: DocumentVersion, Bucket: bucket, Expired: now()}},
+			Sweep{V: DocumentVersion, Bucket: bucket, Expired: now(), Closed: now()}},
 		{"an eviction", OpEviction, EvictionSubject("node-z"), RootScope(), "",
 			Eviction{V: GateRecordVersion, By: "suite"}},
 	}
@@ -120,8 +124,13 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 				continue
 			}
 			want := BaseRecordVersion
-			if linked[b.name] {
+			switch {
+			case linked[b.name]:
 				want = 2
+			case b.name == "a session start under the issuer's session":
+				want = 3
+			case b.name == "a sweep":
+				want = LogClockVersion
 			}
 			if got != want {
 				t.Errorf("%s by %s is stamped version %d, want %d",

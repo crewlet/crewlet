@@ -24,6 +24,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -32,6 +33,11 @@ import (
 )
 
 var clock = time.Date(2026, 10, 28, 22, 0, 0, 0, time.UTC)
+
+// fleetAt is the fleet's time d past clock, unmeasured.
+func fleetAt(d time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return clock.Add(d) }, nil)
+}
 
 // company is a document with an API-key model, a token model whose sign-in
 // and login directory default shares with aux, and a codex entry.
@@ -120,7 +126,8 @@ func (f *fakeEngine) StartModelCheck(ctx context.Context, ask llmapi.ModelCheckA
 		return coord.ModelCheck{}, startErr
 	}
 	record := coord.ModelCheck{ID: uuid.New(), Entry: ask.Entry, Node: "node-1", Draft: ask.Draft,
-		Smoke: ask.Smoke, StartedAt: clock, Deadline: clock.Add(ask.Budget), By: ask.By.Name, ByKind: ask.By.Kind}
+		Smoke: ask.Smoke, StartedAt: fleetAt(0).Started(), Deadline: fleetAt(0).DeadlineIn(ask.Budget),
+		By: ask.By.Name, ByKind: ask.By.Kind}
 	if hold {
 		f.mu.Lock()
 		f.pending = run
@@ -128,7 +135,7 @@ func (f *fakeEngine) StartModelCheck(ctx context.Context, ask llmapi.ModelCheckA
 		return record, nil
 	}
 	answer, err := run(ctx)
-	record.EndedAt = clock.Add(time.Second)
+	record.EndedAt = fleetAt(time.Second).Started()
 	if err != nil {
 		record.Failure = err.Error()
 	} else {
@@ -370,7 +377,7 @@ func (g *recordingGuard) decide(r *http.Request, p authz.Policy) authz.Decision 
 	if denied {
 		return authz.Decision{Allowed: false}
 	}
-	return authz.ContextGuard(authz.NoChart{})(r, p)
+	return authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil))(r, p)
 }
 
 func (g *recordingGuard) wasAsked(action authz.Action) bool {
@@ -383,7 +390,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	return newRigAs(t, iam.Principal{ID: uuid.NewSHA1(auth.TokenNamespace, []byte("ops")),
 		Login: iam.TokenLogin("ops"), Kind: iam.KindMachine, Stage: iam.StageActive,
-		Grants: iam.AllGrants, ReauthAt: time.Now().Add(time.Hour)})
+		Grants: iam.AllGrants, ReauthAt: fleetAt(0).LapseIn(time.Hour)})
 }
 
 // newRigAs is [newRig] served as caller.
@@ -409,7 +416,7 @@ func newRigOver(t *testing.T, caller iam.Principal, store *fakeSecrets) *rig {
 		guard: &recordingGuard{deny: map[authz.Action]bool{}}}
 	svc, err := llmapi.New(llmapi.Options{Engine: r.engine, Config: r.config, Secrets: r.secrets,
 		Leases: r.leases, Records: r.records, Audit: r.audit, Node: "node-a", Now: func() time.Time { return clock },
-		Guard: r.guard.decide})
+		FleetTime: fleetAt(0), Guard: r.guard.decide})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -783,7 +790,7 @@ func TestADeviceSignInIsOneAtATime(t *testing.T) {
 	r := newRig(t)
 	r.engine.device = coord.DeviceSignIn{ID: uuid.New(), Entry: "codex-review", Node: "node-a",
 		URL: "https://auth.openai.com/codex/device", Code: "QXJM-7KPD", Status: coord.DevicePending,
-		StartedAt: clock, ExpiresAt: clock.Add(15 * time.Minute)}
+		StartedAt: fleetAt(0).Started(), ExpiresAt: fleetAt(0).DeadlineIn(15 * time.Minute)}
 	code, body := r.do(t, http.MethodPost, "/llm/providers/codex-review/device-sign-in", "{}", nil)
 	if code != http.StatusCreated || body["code"] != "QXJM-7KPD" || body["status"] != "pending" {
 		t.Fatalf("start = %d %v", code, body)
@@ -826,7 +833,7 @@ func TestEveryModelRouteTakesItsVerb(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	svc, err := llmapi.New(llmapi.Options{Engine: r.engine, Config: r.config, Secrets: r.secrets,
-		Leases: r.leases, Records: r.records, Audit: r.audit, Node: "node-a"})
+		Leases: r.leases, Records: r.records, Audit: r.audit, Node: "node-a", FleetTime: fleetAt(0)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -912,7 +919,8 @@ func TestACheckIsAnsweredWhileItRunsOnTheNodesTime(t *testing.T) {
 
 	r.engine.holdCheck = false
 	r.engine.startErr = &llmapi.ModelCheckInProgressError{Running: coord.ModelCheck{ID: uuid.New(),
-		Entry: "default", Node: "node-2", Draft: true, StartedAt: clock, Deadline: clock.Add(llmapi.CheckBudget)}}
+		Entry: "default", Node: "node-2", Draft: true, StartedAt: fleetAt(0).Started(),
+		Deadline: fleetAt(0).DeadlineIn(llmapi.CheckBudget)}}
 	code, body := r.do(t, http.MethodPost, "/llm/providers/default/check", `{"smoke": true}`, nil)
 	if other, _ := body["running"].(map[string]any); code != http.StatusConflict || body["error"] != "check_in_progress" ||
 		other["node"] != "node-2" || other["state"] != "running" {
@@ -938,7 +946,7 @@ func TestADraftIsCheckedOnlyByWhoMayWriteIt(t *testing.T) {
 	t.Parallel()
 	person := func(proved time.Duration) iam.Principal {
 		return iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
-			Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: time.Now().Add(-proved).Add(time.Hour)}
+			Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleetAt(0).LapseIn(time.Hour - proved)}
 	}
 	assistant := person(time.Minute)
 	assistant.Via, assistant.AssistScope = iam.AssistName(uuid.New()), iam.AssistScopeExec
@@ -1120,7 +1128,7 @@ func TestACreateNeverSealsOverAValueStoredDuringItsTest(t *testing.T) {
 func TestACallTheGuardRefusesIsAudited(t *testing.T) {
 	t.Parallel()
 	member := iam.Principal{ID: uuid.New(), Login: "sam.member", Kind: iam.KindPerson,
-		Stage: iam.StageActive, ReauthAt: time.Now().Add(time.Hour)}
+		Stage: iam.StageActive, ReauthAt: fleetAt(0).LapseIn(time.Hour)}
 	r := newRigAs(t, member)
 	if code, body := r.do(t, http.MethodPut, "/llm/providers/sonnet/credential", sonnetKey, nil); code != http.StatusForbidden {
 		t.Fatalf("a member's credential write = %d %v", code, body)
@@ -1131,7 +1139,7 @@ func TestACallTheGuardRefusesIsAudited(t *testing.T) {
 	}
 
 	stale := iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
-		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: time.Now().Add(-time.Hour)}
+		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleetAt(0).LapseIn(-time.Hour)}
 	r = newRigAs(t, stale)
 	if code, _ := r.do(t, http.MethodDelete, "/llm/device-sign-ins/"+uuid.NewString(), "", nil); code != http.StatusForbidden {
 		t.Fatalf("a stale proof's cancel = %d", code)
@@ -1253,7 +1261,7 @@ func TestACreatesKeyIsItsPrincipalsAndExpires(t *testing.T) {
 
 	other := newRigOver(t, iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("other"),
 		Kind: iam.KindMachine, Stage: iam.StageActive, Grants: iam.AllGrants,
-		ReauthAt: time.Now().Add(time.Hour)}, r.secrets)
+		ReauthAt: fleetAt(0).LapseIn(time.Hour)}, r.secrets)
 	if code, body := createAs(t, other, gatewayCreate, key); code != http.StatusPreconditionFailed {
 		t.Errorf("another principal under the same key = %d %v, want 412", code, body)
 	}

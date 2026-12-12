@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -81,7 +82,7 @@ func restartSurface(t *testing.T, restarter mcpapi.Restarter, audit *recordedAud
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return company },
+	svc, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return company },
 		Registry: &fakeRegistry{}, Detail: noDetail, Restarter: restarter, Checker: &fakeChecker{}, Values: valueStore(t),
 		SignIns: &fakeSignIns{}, Audit: audit})
 	if err != nil {
@@ -294,11 +295,11 @@ func TestEveryMCPRouteTakesItsVerb(t *testing.T) {
 	if len(mux.policies) != len(want) {
 		t.Errorf("mounted %d routes, want %d", len(mux.policies), len(want))
 	}
-	if _, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return nil },
+	if _, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return nil },
 		Detail: noDetail, Checker: &fakeChecker{}, Audit: &recordedAudit{}}); err == nil {
 		t.Error("a surface with no restarter was built")
 	}
-	if _, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return nil },
+	if _, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return nil },
 		Detail: noDetail, Restarter: &fakeRestarter{}, Checker: &fakeChecker{},
 		Values: valueStore(t), SignIns: &fakeSignIns{}}); err == nil {
 		t.Error("a surface with no audit was built")

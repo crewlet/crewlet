@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -275,7 +276,7 @@ func trackerFamily(t *testing.T, key string) familyRig {
 	operator := func(actor func(context.Context, *turnctx.Turn) (builtin.Actor, error)) builtin.OperatorDeps {
 		return builtin.OperatorDeps{
 			Work:      builtin.WorkDeps{Reader: trk, Writer: trk.as, Actor: actor},
-			Authorize: builtin.Decide(chartLeads),
+			Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 		}
 	}
 	// THE ACT ROUTE'S ACTOR: the request's principal, carrying its key and
@@ -328,12 +329,12 @@ func artifactFamily(t *testing.T, key string) familyRig {
 			// THE GATE DERIVES THE SEAT FROM THE TURN, as it does for every
 			// seat's call.
 			onSeatTurn: {tool: asSeatCallable(t, registered(t, builtin.Deps{Artifacts: deps,
-				Authorize: builtin.Decide(chart)}, tool)),
+				Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}, tool)),
 				ctx: context.Background(), turn: turnFor(t, "agent-cto")},
 			onKeyedRequest: {tool: operatorToolOver(t, builtin.OperatorDeps{Artifacts: keyed,
-				Authorize: builtin.Decide(chart)}, tool), ctx: person},
+				Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}, tool), ctx: person},
 			onOperatorMCP: {tool: operatorToolOver(t, builtin.OperatorDeps{Artifacts: deps,
-				Authorize: builtin.Decide(chart)}, tool), ctx: person},
+				Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}, tool), ctx: person},
 		},
 		writes: func() (int, string) {
 			f.mu.Lock()
@@ -373,13 +374,13 @@ func datastoreFamily(t *testing.T, key string) familyRig {
 		other: row(2),
 		on: map[bindSurface]familyTool{
 			onSeatTurn: {tool: asSeatCallable(t, registered(t, builtin.Deps{Artifacts: deps,
-				ArtifactData: artifactDataDeps(data), Authorize: builtin.Decide(chart)}, tool)),
+				ArtifactData: artifactDataDeps(data), Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}, tool)),
 				ctx: context.Background(), turn: turnFor(t, "agent-cto")},
 			onKeyedRequest: {tool: operatorToolOver(t, builtin.OperatorDeps{Artifacts: keyed,
-				ArtifactData: artifactDataDeps(data), Authorize: builtin.Decide(chart)}, tool),
+				ArtifactData: artifactDataDeps(data), Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}, tool),
 				ctx: person},
 			onOperatorMCP: {tool: operatorToolOver(t, builtin.OperatorDeps{Artifacts: deps,
-				ArtifactData: artifactDataDeps(data), Authorize: builtin.Decide(chart)}, tool),
+				ArtifactData: artifactDataDeps(data), Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}, tool),
 				ctx: person},
 		},
 		writes: func() (int, string) {
@@ -413,7 +414,7 @@ func codeFamily(t *testing.T, key string) familyRig {
 				return actor, err
 			}
 		}
-		return builtin.OperatorDeps{Code: d, Authorize: builtin.Decide(chartLeads)}
+		return builtin.OperatorDeps{Code: d, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))}
 	}
 	tool := builtin.CodeCreateBranchTool
 	return familyRig{
@@ -455,7 +456,7 @@ func changeFamily(t *testing.T, key string) familyRig {
 				return actor, err
 			}
 		}
-		return builtin.OperatorDeps{Code: d, Authorize: builtin.Decide(chartLeads)}
+		return builtin.OperatorDeps{Code: d, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))}
 	}
 	tool := builtin.CodeOpenChangeTool
 	return familyRig{

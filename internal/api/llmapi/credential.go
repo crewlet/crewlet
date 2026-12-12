@@ -538,7 +538,8 @@ func entriesReading(company *config.Company, names []string) []string {
 // out: the entries whose previous sign-in a new credential replaces, and so
 // starts clean. Its record counts only at its live presence's epoch
 // ([coord.LiveNodeStatuses]), so an earlier incarnation's sit-out is never
-// reported as this one's.
+// reported as this one's. ONE CLOCK: the row is this node's own, its Until on
+// this node's clock, judged against it, so no store's clock enters.
 func (s *Service) sittingOutHere(ctx context.Context, keys []string) ([]string, error) {
 	leases, err := s.leases.ListLive(ctx, coord.ClassNode)
 	if err != nil {
@@ -564,10 +565,10 @@ func (s *Service) sittingOutHere(ctx context.Context, keys []string) ([]string, 
 var harnessProducts = map[config.Harness]string{
 	config.HarnessClaudeCode: "Claude Code", config.HarnessCodex: "Codex",
 	config.HarnessGeminiCLI: "Gemini CLI", config.HarnessQwenCode: "Qwen Code",
-	config.HarnessOpenCode: "OpenCode", config.HarnessCursorAgent: "Cursor",
-	config.HarnessCopilot: "GitHub Copilot", config.HarnessGrok: "Grok",
-	config.HarnessMuseCode: "Muse Code", config.HarnessKimiCode: "Kimi Code",
-	config.HarnessHermes: "Hermes", config.HarnessPi: "Pi",
+	config.HarnessOpenCode: "OpenCode", config.HarnessCopilot: "GitHub Copilot",
+	config.HarnessGrok: "Grok", config.HarnessMuseCode: "Muse Code",
+	config.HarnessKimiCode: "Kimi Code", config.HarnessHermes: "Hermes",
+	config.HarnessPi: "Pi",
 }
 
 // agentName is an entry's harness in a sentence.

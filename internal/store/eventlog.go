@@ -431,10 +431,11 @@ INSERT INTO crewlet_events (
 	input_tokens, output_tokens, total_tokens,
 	cache_read_tokens, cache_write_tokens, provider_key, work_item,
 	calls, spend_stage, answered_by, node,
-	read_repo_id, read_principal_kind, read_principal, read_via, read_seat, read_bytes, read_reads
+	read_repo_id, read_principal_kind, read_principal, read_via, read_seat, read_bytes, read_reads,
+	segment_start, segment_ms, work_start, work_ms, wait_from_ms, wait_ms
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-	?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (event_time, event_id) DO NOTHING`
 
 // ErrIncompleteRecord reports a record missing part of its identity.
@@ -473,6 +474,7 @@ type eventRow struct {
 	payload string
 	spend   Spend
 	read    repoRead
+	segment segmentSpan
 	parties []string
 
 	// origins are the objects the record says started its turn
@@ -552,6 +554,7 @@ func prepareEvent(rec EventRecord, seats SeatResolver) (eventRow, error) {
 	}
 	return eventRow{rec: rec, tags: tags, tagJSON: string(tagJSON), refs: refsColumn(rec.Refs),
 		payload: string(payload), spend: spend, read: repoReadFor(rec.Type, payload),
+		segment: segmentSpanFor(rec.Type, payload),
 		parties: partiesOf(tags, seats),
 		origins: TurnOrigins(rec.Type, payload)}, nil
 }
@@ -619,6 +622,8 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 		// node/0054.
 		rec.Node,
 		read.repo, read.kind, read.principal, read.via, read.seat, read.bytes, read.reads,
+		r.segment.start, r.segment.ms,
+		r.segment.work.start, r.segment.work.ms, r.segment.work.waitFrom, r.segment.work.waitMS,
 	); err != nil {
 		return err
 	}

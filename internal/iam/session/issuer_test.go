@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam/session"
 )
 
@@ -15,7 +16,7 @@ func (s *signedIn) issuerCookie(restricted bool) string {
 	s.t.Helper()
 	cookie, err := s.signer.Mint(session.Mint{
 		Lineage: s.lineage, Person: personID, Epoch: 3, Generation: 1,
-		StartPosition: startPos, SignedInAt: s.clock.now(), AbsoluteExpiresAt: s.clock.now().Add(absolute),
+		StartPosition: startPos, SignedInAt: fleettime.StoredStarted(s.clock.now()), AbsoluteExpiresAt: fleettime.StoredDeadline(s.clock.now().Add(absolute)),
 		EnrolmentOnly: restricted, Issuer: true,
 	})
 	if err != nil {

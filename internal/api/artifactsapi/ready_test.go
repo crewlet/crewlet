@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objectives"
 )
@@ -54,7 +55,7 @@ func (g *rig) mintFor(p iam.Principal, expires time.Time) {
 	g.framer.mu.Lock()
 	defer g.framer.mu.Unlock()
 	g.framer.minted[frameURL] = artifacts.TicketClaims{Artifact: page, Version: 2,
-		Principal: iam.RecordOwner(p), Lineage: p.Via, Nonce: "bridge-nonce", Expires: expires}
+		Principal: iam.RecordOwner(p), Lineage: p.Via, Nonce: "bridge-nonce", Expires: fleettime.StoredDeadline(expires)}
 }
 
 func readyBody(url, outcome string, ms int64) string {
@@ -62,8 +63,7 @@ func readyBody(url, outcome string, ms int64) string {
 }
 
 // A READY REPORT ABOUT THE CALLER'S OWN FRAME IS COUNTED, bound to the frame's
-// credential and nonce, with the earliest instant the frame can have been
-// minted. Mutation: drop the principal or the credential check, and the other
+// credential and nonce, with its ticket's fleet-time expiry. Mutation: drop the principal or the credential check, and the other
 // person's report is counted.
 func TestAReadyReportIsBoundToTheCallersOwnFrame(t *testing.T) {
 	t.Parallel()
@@ -81,8 +81,7 @@ func TestAReadyReportIsBoundToTheCallersOwnFrame(t *testing.T) {
 	}
 	r := got[0]
 	if r.Viewer != person("jane").Via || r.Frame != "bridge-nonce" || r.Outcome != objectives.ReadyOK ||
-		r.Elapsed != 1200*time.Millisecond || !r.Expires.Equal(expires) ||
-		!r.Minted.Equal(expires.Add(-artifacts.TicketLifetime)) {
+		r.Elapsed != 1200*time.Millisecond || !r.Expires.Equal(fleettime.StoredDeadline(expires)) {
 		t.Errorf("report %+v", r)
 	}
 
@@ -196,7 +195,7 @@ func TestEachFrameIsCountedOnceThroughTheRoute(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, true)
 	g.mintFor(person("jane"), time.Now().Add(50*time.Minute))
-	beacon, err := objectives.NewBeacon(objectives.NewMeter(nil, nil), nil)
+	beacon, err := objectives.NewBeacon(objectives.NewMeter(nil, nil), nil, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

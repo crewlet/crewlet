@@ -38,6 +38,20 @@ const (
 	MaxUsageTotalsEpoch  = 63
 	MaxUsageMeterName    = 63
 	MaxUsageMeters       = 32
+
+	// MaxUsageAgents is the most agents an answer lists and the epoch keeps
+	// the largest totals of: 4,096 hold the epoch's widest entry under
+	// [MaxUsageTotalsBytes], each a 36-byte id and a total of up to 19 digits.
+	MaxUsageAgents = 4096
+
+	// MaxUsageAgentID is an agent id's length: a seat's derived UUID (ADR-0013).
+	MaxUsageAgentID = 36
+
+	// MaxUsageTotalsBytes bounds an entry of the series as stored: the epoch
+	// at its widest, every meter and [MaxUsageAgents] agents at their longest
+	// (TestEveryPositionsClassesWidestRecordFitsItsBound), under 256 KiB. Its read decides
+	// the compare-and-set an answer waits on, and no boot reads it.
+	MaxUsageTotalsBytes = 256 << 10
 )
 
 // epochSpelled reports an epoch of 1 to [MaxUsageTotalsEpoch] letters, digits,
@@ -64,7 +78,12 @@ type UsageTotalsMark struct {
 	MintedAt   time.Time        `json:"minted_at"`
 	Totals     map[string]int64 `json:"totals,omitempty"`
 	Generation uint32           `json:"generation,omitempty"`
-	Sequence   uint64           `json:"sequence,omitempty"`
+
+	// Agents is the largest busy seconds answered under the epoch per agent,
+	// by its seat's derived id (ADR-0207); at most [MaxUsageAgents].
+	Agents map[string]int64 `json:"agents,omitempty"`
+
+	Sequence uint64 `json:"sequence,omitempty"`
 
 	// Version is the store's version of the entry as it was read. Not on
 	// the wire.
@@ -101,6 +120,17 @@ func ValidateUsageTotalsMark(entry string, m UsageTotalsMark) error {
 	case len(m.Totals) > MaxUsageMeters:
 		return fmt.Errorf("%w: %d meters, and an epoch holds at most %d", ErrInvalidUsageTotals, len(m.Totals),
 			MaxUsageMeters)
+	case entry == UsageTotalsSourceEntry && m.Agents != nil:
+		return fmt.Errorf("%w: the source carries no agents", ErrInvalidUsageTotals)
+	case len(m.Agents) > MaxUsageAgents:
+		return fmt.Errorf("%w: %d agents, and an epoch holds at most %d", ErrInvalidUsageTotals, len(m.Agents),
+			MaxUsageAgents)
+	}
+	for id, total := range m.Agents {
+		if id == "" || len(id) > MaxUsageAgentID || total < 0 {
+			return fmt.Errorf("%w: agent %q at %d; an agent is its seat's derived id, 1 to %d bytes, and "+
+				"a total is not below zero", ErrInvalidUsageTotals, id, total, MaxUsageAgentID)
+		}
 	}
 	for name, total := range m.Totals {
 		if !UsageMeterNamed(name) || total < 0 {

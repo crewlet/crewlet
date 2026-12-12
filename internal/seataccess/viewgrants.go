@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A lane view's words for a seat's grants (ADR-0150), its open requests
@@ -25,15 +27,10 @@ const viewTime = "2006-01-02 15:04 UTC"
 
 // wordGrants fills out's grant, request and catalogue words.
 func wordGrants(out *LaneView, offer Options, la LaneAnswer, q ViewQuery) {
-	now := q.Now
-	if now.IsZero() {
-		now = time.Now()
-	}
-	now = now.UTC()
 	want := la.Desired
 	var grants []string
 	for _, g := range NormalGrants(want.Grants) {
-		grants = append(grants, grantWords(offer, g, want.Enabled, la.Observed, now))
+		grants = append(grants, grantWords(offer, g, want.Enabled, la.Observed, q.Fleet))
 	}
 	out.Grants = strings.Join(grants, "; ")
 
@@ -196,19 +193,19 @@ func seatRequests(requests []GrantRequest, handle string, lane Lane) []GrantRequ
 }
 
 // grantWords is one grant as a sentence.
-func grantWords(offer Options, g Grant, enabled bool, have Observed, now time.Time) string {
+func grantWords(offer Options, g Grant, enabled bool, have Observed, c fleettime.Clock) string {
 	entry, listed := offer.Grantable(g.Permission)
 	var b strings.Builder
 	b.WriteString(entryName(entry, listed, g.Permission))
 	b.WriteString(" " + grantWhere(offer, entry, listed, g.Scope))
-	live := g.Live(now)
+	live := g.Live(c)
 	switch {
-	case g.ExpiresAt.IsZero():
+	case g.ExpiresAt == nil:
 		b.WriteString(" for good")
 	case live:
-		b.WriteString(" until " + g.ExpiresAt.UTC().Format(viewTime))
+		b.WriteString(" until " + g.ExpiresAt.Shown().UTC().Format(viewTime))
 	default:
-		b.WriteString(", lapsed at " + g.ExpiresAt.UTC().Format(viewTime))
+		b.WriteString(", lapsed at " + g.ExpiresAt.Shown().UTC().Format(viewTime))
 	}
 	if g.GrantedBy != "" {
 		b.WriteString(", granted by " + g.GrantedBy)

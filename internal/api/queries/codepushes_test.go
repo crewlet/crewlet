@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 )
 
@@ -16,7 +17,7 @@ import (
 func TestAPushHistoryIsNarrowedByItsParameters(t *testing.T) {
 	t.Parallel()
 	stub := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_pushes", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_pushes", map[string]any{"name": "web",
 		"pusher_kind": " agent ", "pusher": "dev", "since": "2031-04-02T10:00:00+01:00",
 		"until": "2031-04-02T10:00:00.000001Z"}); err != nil {
 		t.Fatal(err)
@@ -28,20 +29,20 @@ func TestAPushHistoryIsNarrowedByItsParameters(t *testing.T) {
 		t.Errorf("the narrowed history asked %+v, want dev's pushes from %s until %s in UTC", f, since, until)
 	}
 	none := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: none}, "code_pushes", map[string]any{"name": "web"}); err != nil {
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: none}, "code_pushes", map[string]any{"name": "web"}); err != nil {
 		t.Fatal(err)
 	}
 	if f := none.last().PushFilter; f != nil {
 		t.Errorf("a history naming no narrowing asked %+v", f)
 	}
 	refused := &stubCode{}
-	_, err := askNative(t, queries.Sources{Code: refused}, "code_pushes", map[string]any{"name": "web",
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: refused}, "code_pushes", map[string]any{"name": "web",
 		"since": "yesterday"})
 	if !errors.Is(err, queries.ErrBadParams) || !strings.Contains(err.Error(), "since") || len(refused.asked) != 0 {
 		t.Errorf("since=yesterday answered %v having read %d, want bad_params naming since", err, len(refused.asked))
 	}
 	repos := &stubCode{}
-	if _, err = askNative(t, queries.Sources{Code: repos}, "code_repos", map[string]any{
+	if _, err = askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: repos}, "code_repos", map[string]any{
 		"since": "2031-04-02T10:00:00Z", "pusher_kind": "agent"}); err != nil {
 		t.Fatal(err)
 	}

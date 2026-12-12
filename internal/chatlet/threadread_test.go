@@ -403,8 +403,7 @@ func TestAChatletThreadIsReadAsTheSeatItWoke(t *testing.T) {
 	// than dropping it, so a window sized to what it renders verbatim — it
 	// was thirty, the count bound the block no longer has — cut exactly
 	// the middle the condensation is for, and a Chatlet thread past thirty
-	// lost it as "not shown" where a Mattermost thread, read whole, was
-	// condensed.
+	// lost it as "not shown" rather than condensed.
 	if source.query.Newest != chatlet.MaxLimit {
 		t.Errorf("the newest-end read asks for %d replies, want %d — as many "+
 			"as one read answers, leaving the bound to the block",

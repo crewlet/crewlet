@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
@@ -916,7 +917,7 @@ func TestAnUnservedBoxRouteAnswersOnlyASignedToken(t *testing.T) {
 	keyring := runtoken.OneKey("k", "this fleet's key")
 	boxes, checks := boxTokensOf(t, keyring)
 	otherFleet, _ := boxTokensOf(t, runtoken.OneKey("k", "another fleet's key"))
-	bridge, err := runtoken.New(runtoken.Options{Domain: mcpbridge.KeyDomain, Material: keyring})
+	bridge, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: mcpbridge.KeyDomain, Material: keyring})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -994,11 +995,11 @@ var unservedReasons = []struct {
 // keyring.
 func boxTokensOf(t *testing.T, keyring runtoken.Material) (*host.BoxTokens, *host.CheckTokens) {
 	t.Helper()
-	boxes, err := host.NewBoxTokens(keyring, nil)
+	boxes, err := host.NewBoxTokens(keyring, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	checks, err := host.NewCheckTokens(keyring, nil)
+	checks, err := host.NewCheckTokens(keyring, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

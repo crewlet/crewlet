@@ -28,7 +28,7 @@ import (
 // `mcp_servers` entry declares it.
 type SeatCredential struct {
 	// Kind is the integration whose seat credential it is.
-	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|cloudflare|datadog|digitalocean|expo|github|gitlab|google_cloud|mattermost|scaleway|slack" desc:"Integration whose per-seat credential this server reads."`
+	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|cloudflare|datadog|digitalocean|expo|github|gitlab|google_cloud|scaleway|slack" desc:"Integration whose per-seat credential this server reads."`
 
 	// Field is which of the integration's seat credentials: TOKEN or EMAIL
 	// for Atlassian; empty is the integration's credential itself.
@@ -62,7 +62,7 @@ func SeatToolFields(kind string) []string {
 // SeatCredentialKinds is every integration a server can read a seat
 // credential of.
 func SeatCredentialKinds() []string {
-	return []string{"atlassian", "cloudflare", "datadog", "digitalocean", "expo", "github", "gitlab", "google_cloud", "mattermost", "scaleway", "slack"}
+	return []string{"atlassian", "cloudflare", "datadog", "digitalocean", "expo", "github", "gitlab", "google_cloud", "scaleway", "slack"}
 }
 
 // SeatCredentialKind is the integration a seat block's lane belongs to:
@@ -191,12 +191,6 @@ var orgFields = map[string]map[string]func(*Integrations) string{
 	"datadog": {"API_KEY": func(in *Integrations) string {
 		if d := in.Datadog; d != nil && d.Enabled && d.Provisioning != nil {
 			return d.Provisioning.APIKey
-		}
-		return ""
-	}},
-	"mattermost": {"URL": func(in *Integrations) string {
-		if m := in.Mattermost; m != nil && m.Enabled {
-			return m.URL
 		}
 		return ""
 	}},
@@ -336,8 +330,8 @@ func (c *Company) UnboundSeatServers(kind string) []string {
 //   - GITHUB in either mode: the installation token the engine issues at use
 //     from the seat's own app key, which answers that name for that seat.
 //   - EXTERNAL (handed in from outside Crewlet): the seat's own position for
-//     it where the integration has one on the seat's block (a Slack or
-//     Mattermost bot token), and otherwise the value the seat already names
+//     it where the integration has one on the seat's block (a Slack bot
+//     token), and otherwise the value the seat already names
 //     for the server, which the engine does not touch.
 func (c *Company) boundRef(in *RoleIntegrations, handle string, k BoundSeatKey) (string, bool) {
 	// NOT MANAGED: whether only an operator writes the document changes the
@@ -346,15 +340,8 @@ func (c *Company) boundRef(in *RoleIntegrations, handle string, k BoundSeatKey) 
 		return "${" + envref.SealedName(k.Kind, k.Field, handle) + "}", true
 	}
 	var external string
-	switch k.Kind {
-	case "slack":
-		if in.Slack != nil {
-			external = in.Slack.BotToken
-		}
-	case "mattermost":
-		if in.Mattermost != nil {
-			external = in.Mattermost.BotToken
-		}
+	if k.Kind == "slack" && in.Slack != nil {
+		external = in.Slack.BotToken
 	}
 	external = strings.TrimSpace(external)
 	if _, whole := envref.Whole(external); whole {

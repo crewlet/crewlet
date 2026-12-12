@@ -111,6 +111,13 @@ type AgentRunRequest struct {
 	// starts a session of its own. Nil from a runner that tells none.
 	FreshFor func(verdict *executorkeep.NotContinued) sandbox.FreshBrief
 
+	// RefusedFor is Brief told under the resume_refused a box that refuses a
+	// session at its script stamps (sandbox's LaunchRequest.RefusedFor): kept
+	// apart from FreshFor's, and published as the run's prompt where its box
+	// says it refused ([SessionDecision.Refusal]). Nil from a runner that
+	// tells none.
+	RefusedFor func(verdict *executorkeep.NotContinued) sandbox.FreshBrief
+
 	// Notes are the notes this brief is the FIRST to read, in the order the
 	// brief renders them ([SteerSource.Brief]): the launch records them read
 	// by the job it opens, in the write that opens it, so the job's own harness
@@ -265,10 +272,10 @@ type Continuation struct {
 	// on the new job, so that job is not carried on again for it.
 	SignInReplaced bool
 
-	// RequestRefused is a launch carrying on a round whose job's continued
-	// session its provider refused ([Refused]): recorded on the new job, so
-	// that job is not carried on again for it.
-	RequestRefused bool
+	// SessionRefused is a launch carrying on a round whose job's continued
+	// session was refused, by its provider or its harness ([Refused]):
+	// recorded on the new job, so that job is not carried on again for it.
+	SessionRefused bool
 
 	// LimitedBeforeWork is a launch carrying on a round whose job met its
 	// model's usage limit before any work ([Limited]).
@@ -295,6 +302,12 @@ type Continuation struct {
 	// has followed; never the larger of the two, which would put that
 	// compacted figure back.
 	NextRequest sandbox.NextRequest
+
+	// PlainBytes is the plaintext that session expands to, as its newest
+	// final capture counted it ([SessionBasis.CopyPlain]): what the relaunch
+	// continuing it in its box holds of its node's memory. Zero where none
+	// was counted.
+	PlainBytes int64
 
 	// Told is what Brief told of the round, and Fresh what the launch's fresh
 	// brief, [AgentRunRequest.Brief], told of it (every call of the round,
@@ -344,9 +357,14 @@ type SessionDecision struct {
 	Continues, Kept, NewBox bool
 
 	// Base says the session is the one the conversation's last turn left
-	// ([SessionBasis.Base]) — always in a new box, and never one whose
-	// skills this turn's guard holds, so the guard is armed empty.
-	Base bool
+	// ([SessionBasis.Base]) — never one whose skills this turn's guard holds,
+	// so the guard is armed empty; InPlace that it is continued in the box
+	// that turn left ([SessionContinuation.Brief]), Recreated that box's
+	// container made again ([SessionContinuation.Recreated]); and Moved why it
+	// is not, where the brief handed says so ([SessionContinuation.Taken],
+	// [SessionContinuation.Elsewhere], [SessionContinuation.Gone]).
+	Base, InPlace, Recreated bool
+	Moved                    executorkeep.BoxLoss
 
 	// Exact says the brief the launch handed is the one told by a reading
 	// of what the kept session holds ([SessionContinuation.Exact]): its
@@ -363,6 +381,18 @@ type SessionDecision struct {
 	// [Continuation.Summarized]): the box's point did not prove the held one
 	// whole, so the run's guard arms nothing.
 	Summarized bool
+
+	// Refusal is where the run's box says whether its script refused the
+	// session continued (sandbox.LaunchDecision.Refusal), read only where the
+	// box says it started a session of its own ([Runner.sessionStarted]); nil
+	// where its run carries no telling under that refusal.
+	Refusal RefusalReader
+}
+
+// RefusalReader reads a box's word on whether its script refused the session
+// its run continued (sandbox.BoxRefusal).
+type RefusalReader interface {
+	Refused(ctx context.Context) (bool, error)
 }
 
 // SessionContinuation is how a launch continues a session in whatever box it
@@ -375,9 +405,13 @@ type SessionContinuation struct {
 
 	// Brief is the run's prompt in the box the session was last worked in,
 	// and Replaced in any other — Brief and what a box that replaced that
-	// one changes (continued.go). A session the conversation's last turn
-	// left is continued only in a box of its own, so its Brief is empty.
-	Brief, Replaced string
+	// one changes (continued.go). Of a session the conversation's last turn
+	// left, Brief is for the box that turn left, kept where it ran, "" where
+	// none is kept on this node ([BaseBasis.Box]), and Recreated for it with
+	// its container made again; Taken for a new box where another turn took
+	// that one first, Gone where its home is gone, and Elsewhere where another
+	// node keeps it ([BaseBasis.KeptOn]).
+	Brief, Replaced, Taken, Elsewhere, Recreated, Gone string
 
 	// Told is what Brief and Replaced told of the round the launch carries
 	// on, which is the same for both: the reads they counted without listing
@@ -603,6 +637,14 @@ type SessionBasis struct {
 	// estimated none.
 	CopyNextRequest sandbox.NextRequest
 
+	// PlainBytes is the plaintext the session the basis continues expands
+	// to, its kept capture's or its base's as the take counted it
+	// (sandbox.SessionCapture.PlainBytes): what the run resuming it holds of
+	// its node's memory (internal/engine's boxWeight). CopyPlain is the same
+	// of the job's own copy in its box, where its newest capture was final
+	// (sandbox.ContinuedSession.CopyPlain). Zero where none was counted.
+	PlainBytes, CopyPlain int64
+
 	// Count is what the session's harness counts the kept capture's session
 	// at before its next request, as the take read its archive whole
 	// (sandbox.SessionCapture.ResumedCount): what the kept path's first
@@ -723,6 +765,20 @@ type BaseBasis struct {
 	CapturedAt    time.Time
 	WentOn        bool
 	Lost          bool
+
+	// Box is the box that turn left, where it is kept on this node for the
+	// launch to take (internal/sandbox's KeptBoxOf); nil where none is. KeptOn
+	// is the node its end says keeps it, "" for none.
+	Box    *KeptBoxBasis
+	KeptOn string
+}
+
+// KeptBoxBasis is the box a conversation's last turn left, kept where it ran:
+// the paths its credential scan removed, which the run is told, and how many
+// more than those.
+type KeptBoxBasis struct {
+	Removed     []string `untrusted:"name"`
+	RemovedMore int
 }
 
 // SessionProber is an [AgentLauncher] that says, before a launch writes its
@@ -919,12 +975,13 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	decided := &launchDecided{}
 
 	launched, err := r.cfg.Launcher.LaunchExecutor(ctx, AgentRunRequest{
-		System:   system.Text,
-		Brief:    user.Text,
-		Handover: firstTold.Handover,
-		FreshFor: briefs.fresh.under,
-		Notes:    fresh,
-		Retold:   r.retold(),
+		System:     system.Text,
+		Brief:      user.Text,
+		Handover:   firstTold.Handover,
+		FreshFor:   briefs.fresh.under,
+		RefusedFor: briefs.fresh.refusedUnder,
+		Notes:      fresh,
+		Retold:     r.retold(),
 		// A SEND-BACK'S READ, the collection's this segment made, whose round
 		// its opening carries the unread calls of into the new one; none on a
 		// turn's first launch.
@@ -1250,16 +1307,17 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	}
 	decided := &launchDecided{}
 	launched, err := r.cfg.Launcher.LaunchExecutor(ctx, AgentRunRequest{
-		System:   system.Text,
-		Brief:    reseed.Text,
-		Handover: firstTold.Handover,
-		FreshFor: briefs.fresh.under,
-		Notes:    fresh,
-		Retold:   r.retold(),
+		System:     system.Text,
+		Brief:      reseed.Text,
+		Handover:   firstTold.Handover,
+		FreshFor:   briefs.fresh.under,
+		RefusedFor: briefs.fresh.refusedUnder,
+		Notes:      fresh,
+		Retold:     r.retold(),
 		Continue: &Continuation{
 			SessionID: inPlaceSession, Brief: continued,
 			SignInReplaced:    isRotated(carry),
-			RequestRefused:    isRefused(carry),
+			SessionRefused:    isRefused(carry),
 			LimitedBeforeWork: isLimited(carry),
 			// WHAT THAT SESSION SENDS FIRST, as its newest capture measured
 			// it whether the turn kept it or not, or as the read that
@@ -1273,6 +1331,9 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 			// record's off the copy itself where it holds one, else the
 			// newest capture's: the floor's figure where either holds one.
 			NextRequest: inPlaceNextRequest(r.cfg.Resume.NextRequest, basis.CopyNextRequest),
+			// AND WHAT THE COPY EXPANDS TO, which its run holds of its node's
+			// memory resuming it.
+			PlainBytes: basis.CopyPlain,
 			// AND WHAT THE COPY'S BRIEF AND THE FRESH ONE LEFT OUT OF THE
 			// ROUND, which the launch records on the job it opens for the brief
 			// it hands its run.

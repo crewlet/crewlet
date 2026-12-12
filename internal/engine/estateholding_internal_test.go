@@ -43,7 +43,10 @@ func TestADataNodeHoldsItsEstateWhateverItsCompanyRuns(t *testing.T) {
 	}
 
 	fleet := memory.NewFleet()
-	opts := e.BackupOptions()
+	opts, err := e.BackupOptions()
+	if err != nil {
+		t.Fatal(err)
+	}
 	opts.Holds, opts.Backups = fleet, fleet
 	svc, err := backup.New(opts)
 	if err != nil {

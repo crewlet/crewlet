@@ -491,9 +491,9 @@ func TestADriftedProfileFailsAndNamesTheOverride(t *testing.T) {
 	}
 }
 
-// text_paths is a LIST so a vendor that moved the field needs no override, and
-// cursor-agent's [["result"], ["response"]] depends on an empty `result`
-// falling through. An empty hit must not end the walk.
+// text_paths is a LIST so a vendor that moved the field needs no override: an
+// empty `result` falls through to `response`. An empty hit must not end the
+// walk.
 func TestAnEmptyTextPathFallsThroughToTheNextOne(t *testing.T) {
 	t.Parallel()
 	p := harnessprofile.Profile{Output: harnessprofile.OutputJSON, TextPaths: []harnessprofile.Path{{"result"}, {"response"}}}

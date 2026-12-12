@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -48,7 +49,7 @@ func newArtifactRig(t *testing.T, chart artifactChart, req requesters,
 	}
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{Artifacts: deps, Requesters: deps.Requesters,
-		Authorize: builtin.Decide(chart)}); err != nil {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	return artifactRig{f: f, reg: reg}
@@ -483,6 +484,26 @@ func TestACallerWithNoRelationIsToldTheArtifactDoesNotExist(t *testing.T) {
 	}
 }
 
+// EVERY SPELLING THE ENGINE PRINTS AN ARTIFACT IN NAMES IT to a tool: its id,
+// its label, the link an answer's `url` carries (ADR-0200) and the dashboard
+// address a person copies from their tab. Mutation: drop the link from
+// artifactRef, and the `url` an earlier answer gave is refused.
+func TestAnArtifactIsNamedByEverySpellingTheEnginePrints(t *testing.T) {
+	t.Parallel()
+	r := newArtifactRig(t, artifactChart{}, requesters{}, nil)
+	turn := turnFor(t, "agent-cto")
+	h := r.f.seed("agent-cto", iam.ActorAgent, cto, nil, [2]string{"index.html", "x"})
+	for _, ref := range []string{h.ID.String(), string(h.ID.Label()),
+		h.ID.Link("https://crewlet.example.com"),
+		h.ID.Link("https://crewlet.example.com") + "?panel=details",
+		"https://crewlet.example.com/dashboard#/artifacts/" + h.ID.String() + "/standalone"} {
+		got := r.call(t, turn, builtin.GetArtifactTool, map[string]any{"artifact": ref})
+		if got.Failed {
+			t.Errorf("%s was refused: %s", ref, got.Output)
+		}
+	}
+}
+
 // AN AGENT'S NEW ARTIFACT IS ITS OWN, and the person who asked for it is its
 // editor: the agent hands a teammate a review table with no second gesture.
 func TestAnAgentsNewArtifactIsSharedWithThePersonWhoAsked(t *testing.T) {
@@ -508,8 +529,8 @@ func TestAnAgentsNewArtifactIsSharedWithThePersonWhoAsked(t *testing.T) {
 		t.Errorf("files = %+v, want the content as index.html inline", c.Files)
 	}
 	out := decode(t, got)
-	if !strings.HasPrefix(out["url"].(string), "https://crewlet.example.com/dashboard#/artifacts/") {
-		t.Errorf("the answer carries no dashboard url: %v", out["url"])
+	if !strings.HasPrefix(out["url"].(string), "https://crewlet.example.com/artifact/") {
+		t.Errorf("the answer carries no link on the company's address: %v", out["url"])
 	}
 	// WITH NOBODY ASKING, nobody is shared.
 	r.call(t, turnFor(t, "agent-cto"), builtin.CreateArtifactTool, map[string]any{
@@ -646,7 +667,7 @@ func TestABoxSourceIsReadForASeatsOwnRunAlone(t *testing.T) {
 		"dist/index.html": "<p>built</p>"}}}, asked: &asked}
 	var create tools.Callable
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{Artifacts: deps,
-		Authorize: builtin.Decide(chart)}) {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}) {
 		if tool.Name() == builtin.CreateArtifactTool {
 			create = tool
 		}
@@ -968,7 +989,7 @@ func TestAnOperatorWriteAnswersTheOperationItWas(t *testing.T) {
 	company := organization(t)
 	deps.Org = func() *org.Organization { return company }
 	catalogue := builtin.OperatorTools(builtin.OperatorDeps{Artifacts: deps,
-		Authorize: builtin.Decide(chart)})
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))})
 	var create tools.Callable
 	for _, tool := range catalogue {
 		if tool.Name() == builtin.CreateArtifactTool {
@@ -1044,7 +1065,7 @@ func TestAnElevatedReadIsRecordedBeforeItIsShown(t *testing.T) {
 	deps := artifactDeps(f, chart, requesters{})
 	var get tools.Callable
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{Artifacts: deps,
-		Authorize: builtin.Decide(chart)}) {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}) {
 		if tool.Name() == builtin.GetArtifactTool {
 			get = tool
 		}
@@ -1140,7 +1161,7 @@ func TestAnAdministratorsListingShowsNoOverride(t *testing.T) {
 	deps.Org = func() *org.Organization { return company }
 	var list tools.Callable
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{Artifacts: deps,
-		Authorize: builtin.Decide(chart)}) {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}) {
 		if tool.Name() == builtin.ListArtifactsTool {
 			list = tool
 		}
@@ -1193,7 +1214,7 @@ func TestALongPageAColleagueWroteIsCondensedUnlessTheSourceIsAsked(t *testing.T)
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{Artifacts: artifactDeps(f, chart, requesters{}),
 		Requesters: requesters{}, Compact: compact.New(model, compact.NewCache()),
-		Authorize: builtin.Decide(chart)}); err != nil {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}); err != nil {
 		t.Fatal(err)
 	}
 	r := artifactRig{f: f, reg: reg}

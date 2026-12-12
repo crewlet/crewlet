@@ -47,11 +47,11 @@ func TestASeatDaysToolCallsAreReplacedAndSummedAcrossNodes(t *testing.T) {
 	}
 
 	rows, err := usage.ServerToolCalls(t.Context(), db.Replicated(),
-		usage.ServerToolCallsQuery{From: day, To: day, Server: "github"})
+		usage.ServerToolCallsQuery{From: day, To: day, Servers: []string{"github"}})
 	if err != nil {
 		t.Fatalf("read github's calls: %v", err)
 	}
-	want := []usage.ServerToolCallsRow{{Tool: "github_get_issue", AgentID: "seat-1", Handle: "dev",
+	want := []usage.ServerToolCallsRow{{Server: "github", Tool: "github_get_issue", AgentID: "seat-1", Handle: "dev",
 		Calls: 5, Failed: 1, Unavailable: 1, TotalMS: 460, LastAt: at(16)}}
 	if !reflect.DeepEqual(rows, want) {
 		t.Errorf("github's calls read\n%+v\nwant node-a's afternoon and node-b's day summed, "+
@@ -59,6 +59,58 @@ func TestASeatDaysToolCallsAreReplacedAndSummedAcrossNodes(t *testing.T) {
 	}
 	if n := len(dump(t, db)["usage_tool_calls"]); n != 3 {
 		t.Errorf("the estate holds %d tool rows, want node-a's two and node-b's one", n)
+	}
+}
+
+// SEVERAL SERVERS ARE ONE READ THAT ANSWERS WHAT A READ OF EACH WOULD, end to
+// end in server order: every server's rows and none of another's, a server
+// named twice counted once, and one with no calls adding nothing.
+//
+// Mutation: join the servers without the server's own filter, and every
+// server's rows count every other's; drop the dedup, and github's sums double.
+func TestSeveralServersToolCallsAreWhatAReadOfEachAnswers(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	at := func(day, h int) time.Time { return time.Date(2026, 9, day, h, 0, 0, 0, time.UTC) }
+	for i, r := range []usage.Record{
+		seatWithTools("node-a", "2026-09-22", "seat-1",
+			usage.ToolCalls{Server: "github", Tool: "github_get_issue", Calls: 2, LastAt: at(22, 9)},
+			usage.ToolCalls{Server: "linear", Tool: "linear_list_issues", Calls: 1, LastAt: at(22, 10)}),
+		seatWithTools("node-b", "2026-09-23", "seat-1",
+			usage.ToolCalls{Server: "github", Tool: "github_get_issue", Calls: 3, Failed: 1, LastAt: at(23, 8)},
+			usage.ToolCalls{Server: "github", Tool: "github_close_issue", Calls: 1, LastAt: at(23, 9)}),
+		seatWithTools("node-a", "2026-09-23", "seat-2",
+			usage.ToolCalls{Server: "linear", Tool: "linear_list_issues", Calls: 4, Refused: 1, LastAt: at(23, 11)},
+			usage.ToolCalls{Server: "notion", Tool: "notion_search", Calls: 6, LastAt: at(23, 12)}),
+	} {
+		if err := applyRecord(t.Context(), db, recordAt(t, r, uint64(i+1))); err != nil {
+			t.Fatalf("apply record %d: %v", i, err)
+		}
+	}
+	read := func(servers ...string) []usage.ServerToolCallsRow {
+		t.Helper()
+		rows, err := usage.ServerToolCalls(t.Context(), db.Replicated(),
+			usage.ServerToolCallsQuery{From: "2026-09-22", To: "2026-09-23", Servers: servers})
+		if err != nil {
+			t.Fatalf("read the calls to %q: %v", servers, err)
+		}
+		return rows
+	}
+	var each []usage.ServerToolCallsRow
+	for _, server := range []string{"github", "jira", "linear"} {
+		each = append(each, read(server)...)
+	}
+	if len(each) != 4 {
+		t.Fatalf("the reads of each server answered %d rows, want github's two and linear's two: %+v",
+			len(each), each)
+	}
+	if got := read("linear", "github", "jira", "github"); !reflect.DeepEqual(got, each) {
+		t.Errorf("one read of linear, github, jira and github again answered\n%+v\nwant what a read "+
+			"of each answers, in server order:\n%+v", got, each)
+	}
+	if _, err := usage.ServerToolCalls(t.Context(), db.Replicated(),
+		usage.ServerToolCallsQuery{From: "2026-09-22", To: "2026-09-23"}); err == nil {
+		t.Error("a read naming no server was answered")
 	}
 }
 
@@ -170,11 +222,11 @@ func TestASeatsToolCallsArePublishedFromItsTurnsEndings(t *testing.T) {
 		t.Fatalf("flush: %v", err)
 	}
 	rows, err := usage.ServerToolCalls(t.Context(), db.Replicated(),
-		usage.ServerToolCallsQuery{From: "2026-09-23", To: "2026-09-23", Server: "github"})
+		usage.ServerToolCallsQuery{From: "2026-09-23", To: "2026-09-23", Servers: []string{"github"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []usage.ServerToolCallsRow{{Tool: "github_get_issue", AgentID: "seat-1",
+	want := []usage.ServerToolCallsRow{{Server: "github", Tool: "github_get_issue", AgentID: "seat-1",
 		Handle: "dev", Calls: 5, Failed: 1, TotalMS: 400, LastAt: local(9, 58).UTC()}}
 	if !reflect.DeepEqual(rows, want) {
 		t.Errorf("github's calls are\n%+v\nwant both turns' added up\n%+v", rows, want)

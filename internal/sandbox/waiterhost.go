@@ -389,6 +389,13 @@ func (w *Waiter) sweep(ctx context.Context, manager *Manager, runs []PendingRun,
 		if found && !hostBoxFree(run, box) {
 			continue
 		}
+		if w.kept != nil {
+			// A KEPT BOX is its watch's to reclaim (keptbox.go), and one whose
+			// record cannot be read is left to the next pass.
+			if kept, err := w.kept.KeepsBox(ctx, box); err != nil || kept {
+				continue
+			}
+		}
 		w.reclaimHostBox(ctx, manager, box, run, found)
 	}
 }
@@ -431,6 +438,7 @@ func (w *Waiter) reclaimHostBox(ctx context.Context, manager *Manager, box HostB
 			"sandbox_id", box.SandboxID, "error", err.Error())
 		return
 	}
+	w.budget().Release(box.SandboxID)
 	named := ""
 	if found {
 		named = run.SandboxID

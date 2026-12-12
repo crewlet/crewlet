@@ -22,7 +22,7 @@ import (
 // [config.Bootstrap.Validate] would already have refused.
 func newPresenceWire(ring recordseal.Keyring) (*presence.Wire, error) {
 	wire, err := signedask.NewOneWay[presence.Frame](presence.Channel, ring,
-		signedask.ClockAllowance(presence.FrameClockAllowance))
+		presence.FrameClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the presence channel's seal: %w", err)
 	}

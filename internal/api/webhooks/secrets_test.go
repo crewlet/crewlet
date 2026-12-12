@@ -14,9 +14,7 @@ import (
 //
 // EVERY FIELD IS REACHABLE FROM A CONFIG NOW, which is what these fixtures
 // are: whole companies, parsed, with the secret each route verifies against
-// read back out. Mattermost is the one integration that contributes none —
-// it has no inbound route at all, holding a websocket open instead — and
-// that absence is asserted rather than assumed.
+// read back out.
 //
 // A field wired to the wrong secret is invisible until a real delivery from a
 // real third-party app refuses to verify, with its settings page showing a
@@ -40,10 +38,6 @@ providers:
     primary:
       model: claude-sonnet-5
 integrations:
-  mattermost:
-    enabled: true
-    url: https://mm.example.com
-    team: acme
   gitlab:
     enabled: true
     url: https://gitlab.example.com
@@ -65,9 +59,6 @@ roles:
     handle: ceo
     llm: primary
     integrations:
-      mattermost:
-        enabled: false
-        bot_token: mm-ceo
       slack:
         enabled: false
         bot_token: xoxb-1
@@ -166,15 +157,6 @@ func TestSecretsComeFromTheEpoch(t *testing.T) {
 	if _, present := served.Slack["cto"]; present {
 		t.Error("a seat with no Slack app got an entry, which would open a route " +
 			"that answers 401 instead of saying nothing is configured")
-	}
-	// A MATTERMOST SEAT OPENS NO PER-SEAT ROUTE, even in a company that
-	// also runs Slack: that transport holds a websocket open rather than
-	// receiving deliveries, so only the Slack apps appear here. The CEO
-	// carries both identities in this fixture, which is what makes the
-	// point — one entry, not two.
-	if len(served.Slack) != 1 {
-		t.Errorf("a company on both chat surfaces got %d per-seat route(s): %v",
-			len(served.Slack), served.Slack)
 	}
 }
 
@@ -306,9 +288,8 @@ func TestVerifiableNamesWhatCouldActuallyAcceptADelivery(t *testing.T) {
 			nil,
 		},
 		{
-			// Mattermost holds a websocket rather than a route: there is no
-			// delivery to verify, and its absence here is "nothing to say".
-			"a chat surface with no route to verify",
+			// Nothing configured is "nothing to say", never a refusal.
+			"no surface configured",
 			webhooks.Secrets{},
 			nil,
 		},

@@ -25,52 +25,16 @@ const scanChunk = 1 << 20
 const linkPrefix = ".link-"
 
 // publish makes home key's tree: the box's own paths dropped, every credential
-// value looked for, identical files shared, and the whole renamed into place.
+// value looked for ([walk], stopping at the first), identical files shared, and
+// the whole renamed into place.
 func (c *Cache) publish(home string, key Key, secrets []string) error {
 	for _, rel := range c.exclude {
 		if err := removeTree(filepath.Join(home, rel)); err != nil {
 			return fmt.Errorf("homecache: dropping %s from a built home: %w", rel, err)
 		}
 	}
-	needles := needlesOf(secrets)
-	var files []string
-	var dirs []dirMode
-	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(home, path)
-		if err != nil || rel == "." {
-			return err
-		}
-		if containsAny([]byte(rel), needles) {
-			// The name itself holds the value, so only its directory is said.
-			return &secretAt{path: filepath.Join(filepath.Dir(rel), "(a name in it)")}
-		}
-		switch t := d.Type(); {
-		case t.IsDir():
-			info, ierr := d.Info()
-			if ierr != nil {
-				return ierr
-			}
-			dirs = append(dirs, dirMode{rel: rel, mode: info.Mode().Perm()})
-			return nil
-		case t&fs.ModeSymlink != 0:
-			target, lerr := os.Readlink(path)
-			if lerr != nil {
-				return lerr
-			}
-			if containsAny([]byte(target), needles) {
-				return &secretAt{path: rel}
-			}
-			return nil
-		case t.IsRegular():
-			files = append(files, rel)
-			return nil
-		default:
-			// A socket, pipe or device a process left: nothing a copy can make.
-			return os.Remove(path)
-		}
+	dirs, files, err := walk(home, needlesOf(secrets), true, func(_, said string) error {
+		return &secretAt{path: said}
 	})
 	if err != nil {
 		if se := (*secretAt)(nil); errors.As(err, &se) {
@@ -86,16 +50,8 @@ func (c *Cache) publish(home string, key Key, secrets []string) error {
 			return fmt.Errorf("homecache: opening %s of a built home: %w", d.rel, err)
 		}
 	}
-	for _, rel := range files {
-		path := filepath.Join(home, rel)
-		name, hit, derr := digest(path, needles)
-		if derr != nil {
-			return fmt.Errorf("homecache: reading %s of a built home: %w", rel, derr)
-		}
-		if hit {
-			return &secretAt{path: rel}
-		}
-		if err = c.share(path, name); err != nil {
+	for _, f := range files {
+		if err = c.share(filepath.Join(home, f.rel), f.name); err != nil {
 			return err
 		}
 	}
@@ -108,6 +64,114 @@ func (c *Cache) publish(home string, key Key, secrets []string) error {
 		return fmt.Errorf("homecache: publishing %s: %w", key, err)
 	}
 	return nil
+}
+
+// Scrub removes from home every path whose name, link target or contents hold
+// one of secrets (each of at least [minSecretBytes]), by the scan a publish
+// makes ([walk]): what a box kept after its turn must not hold
+// (internal/sandbox's keptbox.go). It answers each removed path as a reader is
+// told it, never the value (a name holding one is said as "(a name in it)" in
+// its directory), and the bytes of the regular files that stay. A directory
+// without write permission is opened for a removal in it and given its mode
+// back after.
+func Scrub(home string, secrets []string) (removed []string, kept int64, err error) {
+	_, files, err := walk(home, needlesOf(secrets), false, func(rel, said string) error {
+		path := filepath.Join(home, rel)
+		info, lerr := os.Lstat(path)
+		if lerr != nil {
+			return lerr
+		}
+		parent := filepath.Dir(path)
+		pinfo, perr := os.Stat(parent)
+		if perr != nil {
+			return perr
+		}
+		if cerr := os.Chmod(parent, pinfo.Mode().Perm()|0o700); cerr != nil {
+			return cerr
+		}
+		rerr := removeTree(path)
+		if cerr := os.Chmod(parent, pinfo.Mode().Perm()); cerr != nil && rerr == nil {
+			rerr = cerr
+		}
+		if rerr != nil {
+			return rerr
+		}
+		removed = append(removed, said)
+		if info.IsDir() {
+			return fs.SkipDir
+		}
+		return nil
+	})
+	if err != nil {
+		return removed, 0, fmt.Errorf("homecache: scrubbing %s of credential values: %w", home, err)
+	}
+	for _, f := range files {
+		kept += f.size
+	}
+	return removed, kept, nil
+}
+
+// homeFile is a regular file of a home: its path, its object name where the
+// walk named it ([digest]), and its size.
+type homeFile struct {
+	rel, name string
+	size      int64
+}
+
+// walk reads home once, for a publish and a [Scrub] alike: every directory and
+// every regular file, each file read in [scanChunk] pieces, never whole, and
+// named where name says ([digest]); each path whose name, link target or
+// contents hold one of needles handed to hit with what a reader is told of it
+// (a name holding the value as its directory's "(a name in it)"). hit's error
+// ends the walk, but [fs.SkipDir] for a directory it removed. A socket, pipe or
+// device a process left is removed: nothing a copy can make.
+func walk(home string, needles [][]byte, name bool, hit func(rel, said string) error) ([]dirMode, []homeFile, error) {
+	var files []homeFile
+	var dirs []dirMode
+	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(home, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		if containsAny([]byte(rel), needles) {
+			// The name itself holds the value, so only its directory is said.
+			return hit(rel, filepath.Join(filepath.Dir(rel), "(a name in it)"))
+		}
+		switch t := d.Type(); {
+		case t.IsDir():
+			info, ierr := d.Info()
+			if ierr != nil {
+				return ierr
+			}
+			dirs = append(dirs, dirMode{rel: rel, mode: info.Mode().Perm()})
+			return nil
+		case t&fs.ModeSymlink != 0:
+			target, lerr := os.Readlink(path)
+			if lerr != nil {
+				return lerr
+			}
+			if containsAny([]byte(target), needles) {
+				return hit(rel, rel)
+			}
+			return nil
+		case t.IsRegular():
+			object, size, found, derr := digest(path, needles, name)
+			if derr != nil {
+				return derr
+			}
+			if found {
+				return hit(rel, rel)
+			}
+			files = append(files, homeFile{rel: rel, name: object, size: size})
+			return nil
+		default:
+			return os.Remove(path)
+		}
+	})
+	return dirs, files, err
 }
 
 // dirMode is a directory of a home and its permissions.
@@ -162,17 +226,17 @@ func containsAny(b []byte, needles [][]byte) bool {
 	return false
 }
 
-// digest reads the file at path once: its object name (its content's digest
-// and its permissions, which every hard link of it shares) and whether it
-// holds one of needles, across chunk boundaries too.
-func digest(path string, needles [][]byte) (string, bool, error) {
+// digest reads the file at path once: its object name where name says (its
+// content's digest and its permissions, which every hard link of it shares),
+// its size, and whether it holds one of needles, across chunk boundaries too.
+func digest(path string, needles [][]byte, name bool) (string, int64, bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return "", false, err
+		return "", 0, false, err
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return "", false, err
+		return "", 0, false, err
 	}
 	defer func() { _ = f.Close() }()
 	keep := 0
@@ -186,21 +250,26 @@ func digest(path string, needles [][]byte) (string, bool, error) {
 	for {
 		n, rerr := f.Read(buf)
 		if n > 0 {
-			h.Write(buf[:n])
+			if name {
+				h.Write(buf[:n])
+			}
 			window = append(append(window[:0], tail...), buf[:n]...)
 			if containsAny(window, needles) {
-				return "", true, nil
+				return "", 0, true, nil
 			}
 			tail = append(tail[:0], window[max(0, len(window)-keep):]...)
 		}
 		if errors.Is(rerr, io.EOF) {
 			break
 		} else if rerr != nil {
-			return "", false, rerr
+			return "", 0, false, rerr
 		}
 	}
-	name := hex.EncodeToString(h.Sum(nil)) + "-" + strconv.FormatUint(uint64(info.Mode().Perm()), 8)
-	return name, false, nil
+	if !name {
+		return "", info.Size(), false, nil
+	}
+	object := hex.EncodeToString(h.Sum(nil)) + "-" + strconv.FormatUint(uint64(info.Mode().Perm()), 8)
+	return object, info.Size(), false, nil
 }
 
 // share makes the file at path one inode with every other tree's file of the

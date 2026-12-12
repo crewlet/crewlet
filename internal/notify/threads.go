@@ -17,8 +17,8 @@ import (
 //     decides whether replies oblige an answer ([FollowReason.Addresses]).
 //
 // Backends differ only in thread id shape and mention GRAMMAR (Slack's markup
-// `<@U123>`, Mattermost's literal `@agent-swe`), behind [MentionGrammar]: a
-// new backend supplies a grammar, not a rule.
+// `<@U123>`), behind [MentionGrammar]: a new backend supplies a grammar, not
+// a rule.
 
 // FollowReason is why a seat follows a thread.
 //
@@ -104,8 +104,7 @@ type MentionGrammar interface {
 	Backend() string
 
 	// Detect reports the follow reason text triggers for a seat known by
-	// selfIdentity — a user id on a markup backend, a username on a
-	// literal one.
+	// selfIdentity, the backend's own id for it (Slack's `U…`).
 	//
 	// An EMPTY selfIdentity must fall through to the collective check
 	// rather than matching everything: the identity is resolved against

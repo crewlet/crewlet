@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // THE BEARER'S WIRE FORMAT.
@@ -72,13 +74,18 @@ type Bearer struct {
 
 	// SignedInAt is when the sign-in this session continues proved who it
 	// was; a replacement (a step-up, a password change) carries it.
-	SignedInAt time.Time
+	SignedInAt fleettime.Started
 
 	// AbsoluteExpiresAt is never moved by a re-issue; IssuedAt and
 	// IdleExpiresAt are moved by every one.
-	AbsoluteExpiresAt time.Time
-	IssuedAt          time.Time
-	IdleExpiresAt     time.Time
+	AbsoluteExpiresAt fleettime.Deadline
+	IssuedAt          fleettime.Started
+	IdleExpiresAt     fleettime.Deadline
+
+	// idle is the window between IssuedAt and IdleExpiresAt, which a
+	// re-issue keeps: read where both are written or decoded
+	// ([Signer.issue], [Bearer.readInstants]), since stamps never subtract.
+	idle time.Duration
 
 	// EnrolmentOnly marks a session that may do nothing but enrol a second
 	// factor: the bearer's SCOPE, signed with everything else and carried
@@ -126,10 +133,10 @@ type Mint struct {
 	StartPosition uint64
 
 	// SignedInAt is when the sign-in this session continues happened.
-	SignedInAt time.Time
+	SignedInAt fleettime.Started
 
 	// AbsoluteExpiresAt is the deadline no re-issue moves.
-	AbsoluteExpiresAt time.Time
+	AbsoluteExpiresAt fleettime.Deadline
 
 	// EnrolmentOnly scopes the bearer to enrolling a second factor, for a
 	// session its sign-in opened on a password alone where one is
@@ -142,6 +149,11 @@ type Mint struct {
 	// of one ([Bearer.Issuer]).
 	Issuer bool
 }
+
+// Clock is the fleet's time a session's instants are stamped and judged on,
+// its row's absolute expiry included, wherever they were stamped: a sign-in
+// starts at [fleettime.Clock.Started] (ADR-0203).
+func (s *Signer) Clock() fleettime.Clock { return s.clock }
 
 // Mint issues a bearer for a session that has just started.
 func (s *Signer) Mint(m Mint) (string, error) {
@@ -158,7 +170,6 @@ func (s *Signer) Mint(m Mint) (string, error) {
 		return "", errors.New("session: a bearer needs its sign-in instant, " +
 			"which a lowered lifetime is measured from")
 	}
-	now := s.now()
 	return s.issue(Bearer{
 		Generation:        m.Generation,
 		Lineage:           m.Lineage,
@@ -169,24 +180,25 @@ func (s *Signer) Mint(m Mint) (string, error) {
 		AbsoluteExpiresAt: m.AbsoluteExpiresAt,
 		EnrolmentOnly:     m.EnrolmentOnly,
 		Issuer:            m.Issuer,
-	}, now, s.limits().Idle)
+	}, s.limits().Idle)
 }
 
-// issue signs one bearer issued at now, its idle deadline idle later.
+// issue signs one bearer issued now, its idle deadline idle later.
 //
 // IT ALWAYS SIGNS UNDER THE ACTIVE KEY, including when it is re-issuing a
 // cookie that arrived under an older one. That is what makes a keyring
 // rotation drain: every live session moves to the new key the first time it is
 // used, so by the time the old key is dropped the sessions still on it are the
 // ones that have been idle longer than the re-issue window.
-func (s *Signer) issue(b Bearer, now time.Time, idle time.Duration) (string, error) {
+func (s *Signer) issue(b Bearer, idle time.Duration) (string, error) {
 	key, held := s.keys[s.activeTag]
 	if !held {
 		return "", fmt.Errorf("%w: the active key is not in this signer's "+
 			"keyring", ErrNoKeyring)
 	}
 	b.KeyTag = s.activeTag
-	b.IssuedAt, b.IdleExpiresAt = now, now.Add(idle)
+	b.IssuedAt = s.clock.Started()
+	b.IdleExpiresAt, b.idle = b.IssuedAt.Deadline(idle), idle
 	payload := b.payload()
 	return payload + "." + sign(key, payload), nil
 }
@@ -202,10 +214,10 @@ func (b Bearer) payload() string {
 		b.Lineage.String() + "~" + b.Person,
 		strconv.FormatUint(b.Epoch, 10),
 		strconv.FormatUint(b.StartPosition, 10),
-		strconv.FormatInt(b.SignedInAt.Unix(), 10),
-		strconv.FormatInt(b.AbsoluteExpiresAt.Unix(), 10),
-		strconv.FormatInt(b.IssuedAt.Unix(), 10),
-		strconv.FormatInt(b.IdleExpiresAt.Unix(), 10),
+		strconv.FormatInt(b.SignedInAt.Shown().Unix(), 10),
+		strconv.FormatInt(b.AbsoluteExpiresAt.Shown().Unix(), 10),
+		strconv.FormatInt(b.IssuedAt.Shown().Unix(), 10),
+		strconv.FormatInt(b.IdleExpiresAt.Shown().Unix(), 10),
 	}
 	if b.EnrolmentOnly {
 		parts = append(parts, scopeEnrolment)
@@ -290,23 +302,31 @@ func (s *Signer) parse(cookie string) (Bearer, error) {
 		}
 		*field.into = value
 	}
-	for _, field := range []struct {
-		raw  string
-		into *time.Time
-	}{
-		{parts[6], &b.SignedInAt},
-		{parts[7], &b.AbsoluteExpiresAt},
-		{parts[8], &b.IssuedAt},
-		{parts[9], &b.IdleExpiresAt},
-	} {
-		seconds, err := strconv.ParseInt(field.raw, 10, 64)
-		if err != nil {
-			return Bearer{}, fmt.Errorf("%w: %q is not an instant",
-				ErrMalformed, field.raw)
-		}
-		*field.into = time.Unix(seconds, 0).UTC()
+	if err := b.readInstants(parts[6:10]); err != nil {
+		return Bearer{}, err
 	}
 	return b, nil
+}
+
+// readInstants reads a bearer's four instants, Unix seconds in the order
+// [Bearer.payload] writes them: its sign-in, absolute deadline, issue and idle
+// deadline, and the idle window between the last two.
+//
+//fleettime:decode
+func (b *Bearer) readInstants(raw []string) error {
+	seconds := make([]int64, len(raw))
+	for i, field := range raw {
+		n, err := strconv.ParseInt(field, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%w: %q is not an instant", ErrMalformed, field)
+		}
+		seconds[i] = n
+	}
+	at := func(i int) time.Time { return time.Unix(seconds[i], 0) }
+	b.SignedInAt, b.AbsoluteExpiresAt = fleettime.StoredStarted(at(0)), fleettime.StoredDeadline(at(1))
+	b.IssuedAt, b.IdleExpiresAt = fleettime.StoredStarted(at(2)), fleettime.StoredDeadline(at(3))
+	b.idle = time.Duration(seconds[3]-seconds[2]) * time.Second
+	return nil
 }
 
 // readAttributes reads what a bearer carries past its fixed fields: a scope

@@ -110,12 +110,12 @@ func MuseTrailingNoteHeld(t *testing.T) bool {
 	return false
 }
 
-// GrokTrailingNoteHeld is whether a take whose Stop block 1.0.92 recorded, no
+// GrokTrailingNoteHeld is whether a take whose Stop block 2.0.15 recorded, no
 // model's answer after it, is held: the notes fixture cut after that block.
 func GrokTrailingNoteHeld(t *testing.T) bool {
-	record := grokFixture(t, "notes.chat.jsonl")
+	record := grokFixture(t, "notes.record.jsonl")
 	lines := bytes.SplitAfter(record, []byte("\n"))
-	stop := slices.IndexFunc(lines, func(l []byte) bool { return bytes.Contains(l, []byte("stop_hook_feedback")) })
+	stop := slices.IndexFunc(lines, func(l []byte) bool { return bytes.Contains(l, []byte(`"hook":"Stop"`)) })
 	if stop < 0 {
 		t.Fatal("the notes fixture holds no stop block to cut after")
 	}
@@ -123,7 +123,7 @@ func GrokTrailingNoteHeld(t *testing.T) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return held[claudeTakeToken("0f0e0d0c-0000-4000-8000-000000000002")]
+	return held[claudeTakeToken("11111111-0000-4000-8000-00000000c0a2")]
 }
 
 // PiTrailingNoteHeld is whether a note 1.6.0's session holds last on its

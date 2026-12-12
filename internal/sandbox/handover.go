@@ -38,11 +38,17 @@ type FreshBrief struct {
 
 // fellBack is the verdict of a launch whose box falls back from the session
 // its brief continues (kind) to one of its own: [executorkeep.LossRestoreFailed]
-// for why, of the base's turn where it continued its conversation's. ONE RULE
-// for the brief that fallback is handed ([Coordinator.continueSession]) and
-// the verdict its collection says ([finalNotContinued], [PendingRun.launchVerdict]).
-func fellBack(kind BriefKind, base *ConversationBase, why string) *executorkeep.NotContinued {
-	verdict := executorkeep.Lost(executorkeep.LossRestoreFailed, executorkeep.InsteadFresh, why)
+// for why, or [executorkeep.LossResumeRefused] where its harness would not load
+// the session ([Result.FellBackRefused]), of the base's turn where it continued
+// its conversation's. ONE RULE for the brief that fallback is handed
+// ([Coordinator.continueSession]) and the verdict its collection says
+// ([finalNotContinued], [PendingRun.launchVerdict]).
+func fellBack(kind BriefKind, base *ConversationBase, refused bool, why string) *executorkeep.NotContinued {
+	loss := executorkeep.LossRestoreFailed
+	if refused {
+		loss = executorkeep.LossResumeRefused
+	}
+	verdict := executorkeep.Lost(loss, executorkeep.InsteadFresh, why)
 	if kind == BriefContinuedConversation && base != nil && base.Session != nil {
 		verdict.LostTurn = base.Session.Turn
 	}

@@ -1,0 +1,70 @@
+package s3fake_test
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
+)
+
+// AN ANSWER SERVED IN PROCESS CROSSES AT THE BUCKET'S PACE, on the bubble's
+// clock to the nanosecond the pace rounds to, AND LEAVES THE BUCKET'S HAND
+// BEFORE ITS CLIENT READS IT, as loopback's socket buffers let it: the
+// read-ahead cases count a range answered once the bucket has sent it.
+//
+// Mutation: give the body no buffer, and the unread answer stays in hand.
+func TestAnAnswerServedInProcessCrossesAtThePaceAndLeavesTheBucketsHand(t *testing.T) {
+	t.Parallel()
+	srv := s3fake.Start(t, "files")
+	const rate = 256 << 10
+	srv.Latency = 100 * time.Millisecond
+	srv.ConnBytesPerSecond = rate
+	data := bytes.Repeat([]byte("in process "), rate/22)
+	srv.Put("k", data)
+	synctest.Test(t, func(t *testing.T) {
+		c := srv.InProcess()
+		get := func() *http.Response {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://bucket.invalid/files/k", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := c.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res
+		}
+
+		began := time.Now()
+		res := get()
+		got, err := io.ReadAll(res.Body)
+		took := time.Since(began)
+		_ = res.Body.Close()
+		if err != nil || !bytes.Equal(got, data) || res.ContentLength != int64(len(data)) {
+			t.Fatalf("an answer served in process read %d of %d bytes (length %d), %v; want the object",
+				len(got), len(data), res.ContentLength, err)
+		}
+		want := srv.Latency + time.Duration(float64(len(data))/rate*float64(time.Second))
+		if took < want || took > want+time.Millisecond {
+			t.Fatalf("an answer of %d bytes at %d a second crossed in %v; want %v, its latency and pace",
+				len(data), rate, took, want)
+		}
+
+		unread := get()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if n := srv.GetsInHand(); n != 0 {
+			t.Fatalf("an answer the bucket had a second to send, unread by its client, left %d gets in "+
+				"the bucket's hand; want none", n)
+		}
+		got, err = io.ReadAll(unread.Body)
+		_ = unread.Body.Close()
+		if err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("the answer read after the bucket let it go read %d bytes, %v; want the object", len(got), err)
+		}
+	})
+}

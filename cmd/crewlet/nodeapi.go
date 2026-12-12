@@ -8,9 +8,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -154,9 +154,9 @@ func nodeAPIToken(environ config.Source, surface string) (string, error) {
 // so the first invitation is an ordinary one, unless the founder seed issues
 // it (seeded), whose link whatever runs the engine delivers.
 func announceUnclaimed(ctx context.Context, seeded bool, anybody func(context.Context) (bool, error),
-	seats func() ([]session.Seat, bool), claims seatClaims) {
+	seats func() ([]session.Seat, bool), claims seatClaims, fleet fleettime.Clock) {
 
-	detail, unclaimed := unclaimedDetail(ctx, anybody, seats, claims, time.Now())
+	detail, unclaimed := unclaimedDetail(ctx, anybody, seats, claims, fleet)
 	if !unclaimed {
 		return
 	}
@@ -168,10 +168,10 @@ func announceUnclaimed(ctx context.Context, seeded bool, anybody func(context.Co
 	logging.Get("cli").Warn("iam_unclaimed", "detail", detail)
 }
 
-// seatClaims is who and what holds the human seats at an instant — every
+// seatClaims is who and what holds the human seats on the fleet's time — every
 // binding and every open invitation, the identity reader's own
 // [iamdomain.Reader.SeatClaims].
-type seatClaims func(context.Context, time.Time) (iamdomain.SeatClaims, error)
+type seatClaims func(context.Context, fleettime.Clock) (iamdomain.SeatClaims, error)
 
 // unclaimedDetail is the sentence [announceUnclaimed] logs, and whether the
 // company is unclaimed at all.
@@ -185,7 +185,7 @@ type seatClaims func(context.Context, time.Time) (iamdomain.SeatClaims, error)
 // SILENT ON AN ESTATE THIS NODE CANNOT READ or has not caught up with: at boot
 // a joining node has usually applied none of its identity log.
 func unclaimedDetail(ctx context.Context, anybody func(context.Context) (bool, error),
-	seats func() ([]session.Seat, bool), claims seatClaims, now time.Time) (string, bool) {
+	seats func() ([]session.Seat, bool), claims seatClaims, fleet fleettime.Clock) (string, bool) {
 
 	enrolled, err := anybody(ctx)
 	if err != nil || enrolled {
@@ -208,7 +208,7 @@ func unclaimedDetail(ctx context.Context, anybody func(context.Context) (bool, e
 			"with " + invite, true
 	}
 	var bySeat map[string]iamdomain.SeatClaim
-	read, err := claims(ctx, now)
+	read, err := claims(ctx, fleet)
 	if err == nil {
 		bySeat, err = iamdomain.ClaimsBySeat(read)
 	}

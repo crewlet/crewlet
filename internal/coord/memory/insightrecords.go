@@ -57,7 +57,10 @@ func (f *Fleet) ClaimInsightRecord(_ context.Context, want coord.InsightRecord,
 	if held, ok := f.insightRecords.records[entry]; ok && !open(held) {
 		return held, false, nil
 	}
-	return f.insightRecords.storeLocked(f, entry, want), true, nil
+	want.StoredAt = stamp[coord.InPositions](f)
+	stored := f.insightRecords.storeLocked(f, entry, want)
+	stored.StoredAt = coord.Stored[coord.InPositions]{} // a write's answer, as the KV's, is told no stored instant
+	return stored, true, nil
 }
 
 // DeleteInsightRecord removes r where it still holds at r.Version.

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactserve"
 	"github.com/crewlet/crewlet/internal/artifactserve/ticket"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -47,13 +48,13 @@ func TestAFrameIsWhatTheDashboardSetsVerbatim(t *testing.T) {
 	want := artifacts.TicketClaims{
 		Artifact: r.reads.head.ID, Version: 2, Principal: viewer, Lineage: r.lineage,
 		Capabilities: []artifacts.Capability{artifacts.CapabilityAssets}, AccessEpoch: 3,
-		Nonce: f.Nonce, Expires: r.clock.now().Add(artifacts.TicketLifetime),
+		Nonce: f.Nonce, Expires: fleettime.StoredDeadline(r.clock.now().Add(artifacts.TicketLifetime)),
 	}
 	if claims.Artifact != want.Artifact || claims.Version != want.Version ||
 		claims.Principal != want.Principal || claims.Lineage != want.Lineage ||
 		len(claims.Capabilities) != 1 || claims.Capabilities[0] != artifacts.CapabilityAssets ||
 		claims.AccessEpoch != want.AccessEpoch || claims.Nonce != want.Nonce ||
-		!claims.Expires.Equal(want.Expires) || !f.ExpiresAt.Equal(want.Expires) {
+		!claims.Expires.Equal(want.Expires) || !f.ExpiresAt.Equal(want.Expires.Shown()) {
 		t.Errorf("the ticket says %+v, want %+v", claims, want)
 	}
 	if !slices.Equal(f.Capabilities, claims.Capabilities) {
@@ -80,7 +81,7 @@ func TestAFrameNeverOutlivesItsCredential(t *testing.T) {
 	r := newRig(t)
 	soon := r.clock.now().Add(10*time.Minute + 700*time.Millisecond)
 	f, err := r.frames.For(artifactserve.FrameRequest{Principal: r.person, Lineage: r.lineage,
-		Until: soon, Head: r.reads.head, Version: r.reads.versions[2]})
+		Until: fleettime.StoredDeadline(soon), Head: r.reads.head, Version: r.reads.versions[2]})
 	if err != nil {
 		t.Fatalf("For: %v", err)
 	}
@@ -93,7 +94,7 @@ func TestAFrameNeverOutlivesItsCredential(t *testing.T) {
 		t.Errorf("a frame granted nothing says it grants %#v, want []", f.Capabilities)
 	}
 	_, err = r.frames.For(artifactserve.FrameRequest{Principal: r.person, Lineage: r.lineage,
-		Until: r.clock.now().Add(500 * time.Millisecond), Head: r.reads.head,
+		Until: fleettime.StoredDeadline(r.clock.now().Add(500 * time.Millisecond)), Head: r.reads.head,
 		Version: r.reads.versions[2]})
 	if !errors.Is(err, artifactserve.ErrCredentialEnding) {
 		t.Errorf("a credential ending within the second was handed a frame: %v", err)

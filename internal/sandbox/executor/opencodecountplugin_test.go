@@ -2,8 +2,11 @@ package executor_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -26,29 +29,107 @@ func probeCount(t *testing.T, options, events string) string {
 	return got.File
 }
 
-// AN OPENCODE COUNT PLUGIN RECORDS EACH ANSWERED REQUEST AND NOTHING ELSE:
-// driven under node with the events OpenCode's server hands it, it writes a
-// start line as it loads and a line for each `session.usage.updated`, every
-// session's, holding the event's kind and session alone, never a word the
-// event carries; any other event writes nothing, and a plugin handed no file
-// writes nowhere.
+// AN OPENCODE COUNT PLUGIN COUNTS EACH ANSWERED REQUEST AND KEEPS A COUNTER,
+// NEVER A RECORD: driven under node with the events OpenCode's server hands it,
+// it keeps one line, {"started":true,"requests":N,"undecided":0}, written as it
+// loads and rewritten whole on each `session.usage.updated`, every session's,
+// holding no word the events carry, one line after 502 requests as after two;
+// any other event counts nothing; and a plugin handed no file writes nowhere.
 //
-// Mutation: count another event, copy the event's data into the line, write
-// no start line, or write where no file is named, and the record differs.
-func TestAnOpenCodeCountPluginRecordsEachAnsweredRequestAlone(t *testing.T) {
+// Mutation: count another event, append a line a request, write no line as it
+// loads, or write where no file is named, and a check goes red.
+func TestAnOpenCodeCountPluginCountsEachAnsweredRequestInACounter(t *testing.T) {
 	t.Parallel()
-	file := filepath.Join(t.TempDir(), "count.jsonl")
-	options, _ := json.Marshal(map[string]string{"file": file})
-	events := `[{"type":"session.step.started","data":{"sessionID":"ses_a"}},` +
-		`{"type":"session.usage.updated","data":{"sessionID":"ses_a","tokens":{"input":1}}},` +
-		`{"type":"session.retry.scheduled","data":{"sessionID":"ses_a"}},` +
-		`{"type":"session.usage.updated","data":{"sessionID":"ses_b","text":"a word of the session's"}}]`
-	want := `{"type":"start"}` + "\n" + `{"type":"request","session":"ses_a"}` + "\n" +
-		`{"type":"request","session":"ses_b"}` + "\n"
-	if got := probeCount(t, string(options), events); got != want {
-		t.Errorf("the record holds %q, want %q", got, want)
+	counter := func(n int) string { return fmt.Sprintf(`{"started":true,"requests":%d,"undecided":0}`+"\n", n) }
+	usage := func(session string) string {
+		return `{"type":"session.usage.updated","data":{"sessionID":"` + session + `","text":"a word of the session's"}}`
+	}
+	events := `[{"type":"session.step.started","data":{"sessionID":"ses_a"}},` + usage("ses_a") + `,` +
+		`{"type":"session.retry.scheduled","data":{"sessionID":"ses_a"}},` + usage("ses_b") + `]`
+	options := func() string {
+		raw, _ := json.Marshal(map[string]string{"file": filepath.Join(t.TempDir(), "count.json")})
+		return string(raw)
+	}
+	if got := probeCount(t, options(), events); got != counter(2) {
+		t.Errorf("the counter holds %q after two answered requests", got)
+	}
+	many := make([]string, 502)
+	for i := range many {
+		many[i] = usage("ses_c")
+	}
+	if got := probeCount(t, options(), "["+strings.Join(many, ",")+"]"); got != counter(502) {
+		t.Errorf("after 502 the counter holds %q, want 502 in one line", got)
+	}
+	if got := probeCount(t, options(), `[]`); got != counter(0) {
+		t.Errorf("a plugin loaded with no request yet holds %q, want its counter started at 0", got)
 	}
 	if got := probeCount(t, `{}`, events); got != "" {
 		t.Errorf("a plugin handed no file recorded %q", got)
+	}
+}
+
+// AN OPENCODE COUNT PLUGIN THAT CANNOT WRITE ITS COUNTER ENDS THE SERVER, saying
+// so and marking it beside the counter for the run's script, as Gemini CLI's
+// receiver ends: a count it cannot keep would let the run go on uncounted.
+//
+// Mutation: swallow the failed write, or leave no mark, and a check goes red.
+func TestAnOpenCodeCountPluginThatCannotWriteEndsTheServer(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "count.json.next"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	options, _ := json.Marshal(map[string]string{"file": filepath.Join(dir, "count.json")})
+	cmd := exec.CommandContext(t.Context(), nodeForNotes(t), "opencode_count_probe.mjs", "opencode_count.js", //nolint:gosec // the probe under test
+		string(options), `[]`)
+	out, err := cmd.CombinedOutput()
+	if code := cmd.ProcessState.ExitCode(); err == nil || code != 2 || !strings.Contains(string(out), "could not be written") {
+		t.Fatalf("a plugin that cannot write its counter left its server exiting %d (%v): %s", code, err, out)
+	}
+	if mark, err := os.ReadFile(filepath.Join(dir, "count.json.lost")); err != nil ||
+		!strings.Contains(string(mark), "could not be written") {
+		t.Errorf("the plugin left no mark beside its counter for the run's script (%v): %q", err, mark)
+	}
+}
+
+// AN OPENCODE SERVER'S INSTANCES KEEP ONE COUNT: a server running several
+// instances sets the plugin up once for each, maybe from the module evaluated
+// again, and each subscription hears its own location's events. Every
+// answered request is counted once in the one counter: one instance's count
+// never overwrites another's, and a second delivery of one event, as two
+// instances of one location both hear it, is dropped by its id. An event
+// without an id is counted by each subscription that hears it: an overcount,
+// which can only end a capped run early.
+//
+// Mutation: keep a count per instance, or drop no copy by its id, and a
+// check goes red.
+func TestAnOpenCodeServersInstancesKeepOneCount(t *testing.T) {
+	t.Parallel()
+	counter := func(n int) string { return fmt.Sprintf(`{"started":true,"requests":%d,"undecided":0}`+"\n", n) }
+	usage := func(id string) string {
+		if id == "" {
+			return `{"type":"session.usage.updated","data":{"sessionID":"ses_a"}}`
+		}
+		return `{"id":"` + id + `","type":"session.usage.updated","data":{"sessionID":"ses_a"}}`
+	}
+	list := func(events ...string) string { return "[" + strings.Join(events, ",") + "]" }
+	options := func() string {
+		raw, _ := json.Marshal(map[string]string{"file": filepath.Join(t.TempDir(), "count.json")})
+		return string(raw)
+	}
+	for _, c := range []struct {
+		name, instances string
+		want            int
+	}{
+		{"two locations, each its own requests",
+			"[" + list(usage("evt_a1"), usage("evt_a2")) + "," + list(usage("evt_b1"), usage("evt_b2"), usage("evt_b3")) + "]", 5},
+		{"one location heard by two instances",
+			"[" + list(usage("evt_1"), usage("evt_2"), usage("evt_3")) + "," + list(usage("evt_1"), usage("evt_2"), usage("evt_3")) + "]", 3},
+		{"events without an id, heard twice",
+			"[" + list(usage(""), usage("")) + "," + list(usage(""), usage("")) + "]", 4},
+	} {
+		if got := probeCount(t, options(), c.instances); got != counter(c.want) {
+			t.Errorf("%s: the counter holds %q, want %d", c.name, got, c.want)
+		}
 	}
 }

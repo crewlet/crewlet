@@ -184,6 +184,15 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 				"anything changed; this node still serves the previous epoch")
 		return configplane.StatusError, applied, fmt.Errorf("engine: apply: %w", err)
 	}
+	// ITS BOXES' HARNESS RUNS, against the line the node sized for them at its
+	// first company: refused where their floor no longer fits beside the
+	// engine's lines ([Engine.boxesWanted]).
+	if err = e.boxesWanted(ctx, cfg); err != nil {
+		log.WarnContext(ctx, "config_apply_failed", "error", err,
+			"detail", "the revision's boxes need more of this node's memory than it holds; this node "+
+				"still serves the previous epoch")
+		return configplane.StatusError, applied, fmt.Errorf("engine: apply: %w", err)
+	}
 	stampActivation(next, activatedAt)
 	// The windows this node kept before a restart, so an LLM fleet balances on
 	// what its members last reported ([Engine.recallReadings]).
@@ -281,11 +290,9 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		e.reconcileJira(ctx, next)
 		e.reconcileGitLab(ctx, next)
 		e.reconcileGitHub(ctx, next)
-		// The chat surfaces too, or a surface connected after boot routes
-		// every delivery to nobody until a restart. See [Engine.reconcileSlack]
-		// for why one rebuilds unconditionally and the other does not.
+		// The chat surface too, or one connected after boot routes every
+		// delivery to nobody until a restart ([Engine.reconcileSlack]).
 		e.reconcileSlack(ctx, next)
-		e.reconcileMattermost(ctx, next)
 		// The engine's own chat's indicator: its mode is live founder policy
 		// and a revision can switch its surface ([Engine.applyChatStatus]).
 		e.applyChatStatus(ctx, next)

@@ -105,6 +105,7 @@ import { useSeatBadgeOf } from "~/lib/seats.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useOrgWriteAccess, useOrgWriteAccessFor } from "~/lib/useWriteAccess.ts";
 import type { BudgetWindow, BudgetsAnswer } from "~/protocol/types.ts";
+import { useWithheld, WithheldNotice } from "~/components/WithheldNotice.tsx";
 
 /** How often the counters are re-read: the gate's own report cadence is 15s,
  *  and a table read the instant a seat stops is worth one fresh answer a
@@ -399,8 +400,17 @@ export function Budgets() {
     />
   );
 
+  // TEAM BUDGETS WITHHELD (ADR-0209): each person's and each seat's ceiling
+  // already set still holds and may be removed; none is added or changed.
+  const held = useWithheld("team_budgets");
   return (
     <>
+      {held?.withheld && (
+        <WithheldNotice feature="team_budgets" planPage={held.planPage}>
+          The company’s own ceilings stay yours to change. A ceiling already set for a person or a
+          seat still holds and can be removed, and none is added or changed.
+        </WithheldNotice>
+      )}
       {/* THE REASON, ONCE, where the pencils are all disabled for the same
           one: every control still says it on its own, but a reader scanning
           a table of dimmed pencils should not have to hover one to learn

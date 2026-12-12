@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -26,13 +27,13 @@ import (
 // offered (TestAnAgentIsCountedTheBuiltinsItsTurnIsShown). A snapshot, not a
 // registry, so a caller is answered in the names it listed.
 func WithheldBuiltins(ctx context.Context, o *org.Organization, seat *org.Role,
-	snapshot tools.Snapshot,
+	snapshot tools.Snapshot, fleet fleettime.Clock,
 ) []string {
 	if seat == nil {
 		return nil
 	}
 	ctx = iam.WithPrincipal(ctx, turnctx.SeatPrincipal(o, seat))
-	withheld := builtin.Withheld(ctx, builtin.Decide(orgchart.Of(o)), snapshot)
+	withheld := builtin.Withheld(ctx, builtin.Decide(orgchart.Of(o), fleet), snapshot)
 	for _, name := range builtin.CodeWritesWithheld(gitlet.Tier(seat.CodeAccess)) {
 		if entry, ok := snapshot.Lookup(name); ok && entry.Origin == tools.OriginBuiltin &&
 			!slices.Contains(withheld, name) {
@@ -45,10 +46,12 @@ func WithheldBuiltins(ctx context.Context, o *org.Organization, seat *org.Role,
 
 // withheldFrom is [WithheldBuiltins] for handle's turn: decided over THIS
 // EPOCH's chart, the one the turn is pinned to and builds its prompt from,
-// against reg, the registry its surfaces are built from.
-func (c *Company) withheldFrom(ctx context.Context, handle string, reg *tools.Registry) []string {
+// against reg, the registry its surfaces are built from, on fleet, the
+// engine's FleetTime().
+func (c *Company) withheldFrom(ctx context.Context, handle string, reg *tools.Registry,
+	fleet fleettime.Clock) []string {
 	if reg == nil {
 		return nil
 	}
-	return WithheldBuiltins(ctx, c.Org, c.Org.AgentSeatByHandle(handle), reg.Snapshot())
+	return WithheldBuiltins(ctx, c.Org, c.Org.AgentSeatByHandle(handle), reg.Snapshot(), fleet)
 }

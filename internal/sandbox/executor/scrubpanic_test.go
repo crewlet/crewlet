@@ -27,6 +27,14 @@ func (b panickingBox) OpenFile(ctx context.Context, path string) (io.ReadCloser,
 	return panickingFile{f}, nil
 }
 
+func (b panickingBox) OpenTail(ctx context.Context, path string, n int64) (io.ReadCloser, int64, error) {
+	f, size, err := b.Sandbox.OpenTail(ctx, path, n)
+	if err != nil {
+		return nil, 0, err
+	}
+	return panickingFile{f}, size, nil
+}
+
 // panickingFile panics at every read.
 type panickingFile struct{ io.ReadCloser }
 

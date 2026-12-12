@@ -237,26 +237,44 @@ func tabsOf(n int, title, url string) []map[string]any {
 	return tabs
 }
 
+// stateSelect is the select a box's state offers as the box writes it, which
+// browser.State does not declare.
+type stateSelect struct {
+	ID      string        `json:"id"`
+	Tab     string        `json:"tab"`
+	Cut     bool          `json:"cut"`
+	Options []stateOption `json:"options"`
+}
+
+// stateOption is one option of a stateSelect.
+type stateOption struct {
+	Value    string `json:"value"`
+	Label    string `json:"label"`
+	Selected bool   `json:"selected"`
+	Disabled bool   `json:"disabled"`
+}
+
 // dialogOf is a dialog as the control hands it to a state.
 func dialogOf(id, tab string, kind browser.DialogType, message, def string) map[string]any {
 	return map[string]any{"id": id, "tab": tab, "type": kind, "message": message, "default": def}
 }
 
-// THE STATE FITS DIALOGS THEN TABS: of what pages ask, the box lists at most
-// control.dialogs dialogs, those on the tabs it lists in the order the
-// control gives them, each message its first control.dialog_chars characters,
-// its lines kept and its other controls stripped, cut where more followed,
-// each default its first control.default_chars less its controls; and a file
-// chooser only on a tab it lists. A state past its bound has its dialogs'
-// messages cut, from the last dialog, before any tab's address, and every
-// message emptied before an address goes. The hub takes every state the box
-// makes. On the probe, on each Node.
+// THE STATE FITS OPTIONS THEN DIALOGS THEN TABS: the box lists at most
+// control.dialogs dialogs, of the tabs it lists in the control's order, each
+// message its first control.dialog_chars characters, lines kept and other
+// controls stripped, cut where more followed, and each default its first
+// control.default_chars; the select offered, each label its first
+// control.label_chars less its controls, each value as written; a chooser only
+// on a tab it lists. Past its bound a state leaves options out from the last,
+// marked cut, then cuts messages from the last dialog, every one emptied
+// before an address goes. The hub takes every state. On the probe, each Node.
 //
-// Mutations, each red: fit the tabs before the dialogs; count a message's
-// bytes; list a dialog of a tab the state leaves out; strip controls first.
-func TestTheStateFitsDialogsThenTabs(t *testing.T) {
+// Mutations, each red: fit tabs before dialogs, or dialogs before options;
+// count a message's bytes; list a dialog of a tab left out; strip controls first.
+func TestTheStateFitsOptionsThenDialogsThenTabs(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		var offered *stateSelect
 		made := func(what string, tabs []map[string]any, fields map[string]any) browser.State {
 			t.Helper()
 			var got struct {
@@ -269,7 +287,49 @@ func TestTheStateFitsDialogsThenTabs(t *testing.T) {
 			if err != nil || got.Bytes > browser.MaxStateBytes {
 				t.Fatalf("%s: the hub answers %v for the box's state of %d bytes", what, err, got.Bytes)
 			}
+			var raw struct {
+				Select *stateSelect `json:"select"`
+			}
+			if err := json.Unmarshal(got.Doc, &raw); err != nil {
+				t.Fatal(err)
+			}
+			offered = raw.Select
 			return s
+		}
+		long := func() []any {
+			var dialogs []any
+			for i := range browser.MaxDialogs {
+				dialogs = append(dialogs, dialogOf(fmt.Sprintf("d%d", i+1), fmt.Sprintf("t%d", i+1),
+					browser.DialogAlert, strings.Repeat("😀", browser.MaxDialogMessageChars), ""))
+			}
+			return dialogs
+		}
+		longOptions := func() map[string]any {
+			var options []any
+			for i := range browser.MaxSelectOptions {
+				options = append(options, map[string]any{"value": fmt.Sprintf("%03d", i) + strings.Repeat("v",
+					browser.MaxOptionValueBytes-3), "label": "\u0007" + strings.Repeat("é", browser.MaxTitleChars+5),
+					"selected": i == 0, "disabled": false})
+			}
+			return map[string]any{"id": "s1", "tab": "t1", "cut": false, "options": options}
+		}
+
+		first := made("past the bound by the options alone", tabsOf(browser.MaxTabs, "", "https://example.com/"),
+			map[string]any{"dialogs": long(), "select": longOptions()})
+		if offered == nil || !offered.Cut || len(offered.Options) == 0 || len(offered.Options) == browser.MaxSelectOptions {
+			t.Fatalf("a state past its bound by its options offers %+v, want the first options and cut", offered)
+		}
+		for i, o := range offered.Options {
+			want := stateOption{Value: fmt.Sprintf("%03d", i) + strings.Repeat("v", browser.MaxOptionValueBytes-3),
+				Label: strings.Repeat("é", browser.MaxTitleChars), Selected: i == 0}
+			if o != want {
+				t.Fatalf("option %d of a state past its bound is %+v, want %+v", i, o, want)
+			}
+		}
+		for i, d := range first.Dialogs {
+			if d.Cut {
+				t.Errorf("dialog %d of a state past its bound by its options is cut: options go first", i)
+			}
 		}
 
 		lines := "a\nb\u0007\u009b" + strings.Repeat("é", browser.MaxDialogMessageChars-5) + "past"
@@ -307,14 +367,6 @@ func TestTheStateFitsDialogsThenTabs(t *testing.T) {
 				unlisted.FileChooser, unlisted.Dialogs)
 		}
 
-		long := func() []any {
-			var dialogs []any
-			for i := range browser.MaxDialogs {
-				dialogs = append(dialogs, dialogOf(fmt.Sprintf("d%d", i+1), fmt.Sprintf("t%d", i+1),
-					browser.DialogAlert, strings.Repeat("😀", browser.MaxDialogMessageChars), ""))
-			}
-			return dialogs
-		}
 		near := made("past the bound by less than the messages", tabsOf(browser.MaxTabs, "",
 			"https://example.com/"+strings.Repeat("a", 1593)), map[string]any{"dialogs": long()})
 		cut := -1
@@ -342,7 +394,10 @@ func TestTheStateFitsDialogsThenTabs(t *testing.T) {
 		full := made("past the bound by more than the messages", tabsOf(browser.MaxTabs,
 			strings.Repeat("é", browser.MaxTitleChars),
 			"https://example.com/"+strings.Repeat("a", browser.MaxURLBytes-len("https://example.com/"))),
-			map[string]any{"dialogs": long()})
+			map[string]any{"dialogs": long(), "select": longOptions()})
+		if offered == nil || !offered.Cut || len(offered.Options) != 0 {
+			t.Errorf("a state past its bound by more than its messages offers %+v, want no option, cut", offered)
+		}
 		for i, d := range full.Dialogs {
 			if d.Message != "" || !d.Cut {
 				t.Errorf("dialog %d of a state past its bound by more than its messages keeps %d characters", i,

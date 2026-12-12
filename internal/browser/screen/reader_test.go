@@ -18,14 +18,15 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/holderask"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httprelay"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // A read of a seat's browser from a viewer's node: the one judge of the run's
@@ -69,9 +70,9 @@ type standIn struct {
 func serveHolder(t *testing.T, broker *memory.Broker, owner string, answer func(viewRequest) *viewReply) *standIn {
 	t.Helper()
 	s := &standIn{answer: answer}
-	guard := signedask.NewGuard()
-	unsub, err := startedClient(t, broker).Serve(t.Context(), viewSubject(config.IncarnationNode(owner)),
-		queue.ConcurrentAnswers, func(_ context.Context, raw []byte) ([]byte, error) {
+	guard := suiteWires().views.Guard(signedasktest.Uncounted)
+	unsub, err := startedClient(t, broker).Serve(t.Context(), viewSubject(incarnation.Node(owner)),
+		queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
 			admitted := suiteWires().views.Admit(raw, guard, time.Now())
 			if admitted.Disposition != signedask.Admitted {
 				return nil, errors.New(admitted.Why)
@@ -571,6 +572,111 @@ func TestAnAskOutlivesTheReaderThatStartedIt(t *testing.T) {
 	})
 }
 
+// A CHANGE A GESTURE HERE STORED ENDS THE SHARED READ OF ITS LAUNCH. Told of
+// it ([Reader.Forget]) well inside [readReuse], the node asks the holder
+// afresh for its next read of the launch, which shows the change, and the
+// reads after share that ask. An ask out when it was told answers only the
+// reads already waiting on it; another launch's read stays shared.
+//
+// Mutations, each red: forget nothing, and the read after the change shows
+// the browser free; forget only a read whose ask has ended, and the read after
+// the change waits on the ask still out; have that ask take the shared read
+// back as it ends, and a later read shows the change undone; forget every
+// launch, and another launch's read asks again; ask afresh for every read
+// after a change, and the read beside it asks again.
+func TestAChangeAGestureHereStoredEndsTheSharedReadOfItsLaunch(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		var (
+			mu              sync.Mutex
+			epoch           int64
+			release, inHand chan struct{}
+		)
+		holder := serveHolder(t, broker, viewOwner, func(viewRequest) *viewReply {
+			mu.Lock()
+			held := &control.View{Phase: control.PhaseFree}
+			if epoch > 0 {
+				held = &control.View{Phase: control.PhaseTaking, Epoch: epoch}
+			}
+			hold, told := release, inHand
+			release, inHand = nil, nil
+			mu.Unlock()
+			if hold != nil {
+				close(told)
+				<-hold
+			}
+			return &viewReply{Answer: answerReady, Hub: "hub-1", N: 1, View: &View{Outcome: OutcomeReady,
+				ControlServed: true, Control: held}}
+		})
+		r := newReader(t, broker, &seatLease{owner: viewOwner})
+		type answer struct {
+			st  Status
+			err error
+		}
+		read := func(launch string) chan answer {
+			answered := make(chan answer, 1)
+			go func() {
+				run := runOf(sandbox.StatusRunning, readyBrowser(158))
+				run.LaunchID = launch
+				st, err := r.View(t.Context(), ViewQuery{Run: run, Found: true, TurnID: "turn-1",
+					LaunchID: uuid.MustParse(launch), Viewer: uuid.New()})
+				answered <- answer{st, err}
+			}()
+			return answered
+		}
+		shows := func(what string, got answer, phase control.Phase, at int64) {
+			t.Helper()
+			if c := got.st.Control; got.err != nil || c == nil || c.Phase != phase || c.Epoch != at {
+				t.Errorf("%s shows %+v, %v; want %s at epoch %d", what, c, got.err, phase, at)
+			}
+		}
+		change := func(to int64) {
+			mu.Lock()
+			epoch = to
+			mu.Unlock()
+			r.Forget(uuid.MustParse(job))
+		}
+		asked := func(what string, want int) {
+			t.Helper()
+			if got := len(holder.requests()); got != want {
+				t.Errorf("%s: the holder was asked %d times in all, want %d", what, got, want)
+			}
+		}
+
+		shows("the first read", <-read(job), control.PhaseFree, 0)
+		<-read(otherJob)
+		change(1)
+		shows("the read after the change", <-read(job), control.PhaseTaking, 1)
+		shows("a read beside it", <-read(job), control.PhaseTaking, 1)
+		<-read(otherJob)
+		asked("a read after a change, one beside it and another launch's", 3)
+
+		time.Sleep(readReuse)
+		mu.Lock()
+		hold, told := make(chan struct{}), make(chan struct{})
+		release, inHand = hold, told
+		mu.Unlock()
+		letGo := sync.OnceFunc(func() { close(hold) })
+		defer letGo()
+		before := read(job)
+		<-told
+		change(2)
+		after := read(job)
+		synctest.Wait()
+		select {
+		case got := <-after:
+			shows("the read begun after the second change", got, control.PhaseTaking, 2)
+		default:
+			t.Error("the read begun after the second change waits on the ask out from before it")
+		}
+		letGo()
+		shows("the read waiting on the ask out before the second change", <-before, control.PhaseTaking, 1)
+		shows("a read after the ask out across the second change ended", <-read(job), control.PhaseTaking, 2)
+		asked("the ask out across the second change, the one after it and a read sharing that", 5)
+	})
+}
+
 // THE QUERY CARRIES NO WORD OF THE PAGE: whatever a holder's read sends, its
 // view's tabs, dialogs, file chooser, boot or rev included (one of a build
 // that did not leave them out), the reader's answer names no tab, title,
@@ -654,7 +760,7 @@ type replies struct {
 }
 
 func (r *replies) AskEach(ctx context.Context, subject string, request []byte, each func([]byte) bool) error {
-	asked := suiteWires().views.Admit(request, signedask.NewGuard(), time.Now())
+	asked := suiteWires().views.Admit(request, suiteWires().views.Guard(signedasktest.Uncounted), time.Now())
 	return r.Queue.AskEach(ctx, subject, request, func(reply []byte) bool {
 		if rep, why, err := suiteWires().views.OpenReply(reply, asked.Request.ID); err == nil && why == "" {
 			r.mu.Lock()
@@ -677,7 +783,7 @@ func TestTheQueryTakesNoLeaseAndNoFrame(t *testing.T) {
 		broker := memory.NewBroker()
 		h := newHub(t, job, NewLimits(nil))
 		stop, err := ServeViews(t.Context(), ViewServerOptions{Node: "node-b", Owner: viewOwner,
-			Broker: startedClient(t, broker), Wires: suiteWires(),
+			Held: signedasktest.Uncounted, Broker: startedClient(t, broker), Wires: suiteWires(),
 			Openings: &openingsOf{verdict: httprelay.Serve, hub: h}, Answers: queue.NewAnswerBudget(nil)})
 		if err != nil {
 			t.Fatal(err)

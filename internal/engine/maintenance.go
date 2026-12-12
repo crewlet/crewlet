@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/node"
@@ -232,7 +233,7 @@ func (e *Engine) buildMailboxes(b *Backends, nodeID string) (*maintenance.Mailbo
 	}
 	return maintenance.NewMailboxes(maintenance.MailboxOptions{
 		Records: b.Fleet, Queue: b.Queue, Leases: b.Coord,
-		Owner:    config.NewIncarnation(nodeID),
+		Owner:    incarnation.New(nodeID),
 		LeaseTTL: e.leaseTTL,
 		Roster:   e.activeSeats,
 		Work:     e.rehomeSeatWork,

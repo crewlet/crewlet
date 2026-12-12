@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/artifactupload/edits"
 	"github.com/crewlet/crewlet/internal/objectives"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // judged is the objective meter as the pipeline sees it, keeping every event.
@@ -165,5 +166,36 @@ func TestAPublishItsCallerWentAwayFromIsAbandoned(t *testing.T) {
 	if !slices.Contains(got, judgedEvent{objectives.PublishSuccess, false}) || len(left) != 0 {
 		t.Errorf("events %+v, abandoned %v: want an unanswered publish, a deadline being no caller "+
 			"leaving", got, left)
+	}
+}
+
+// A PUBLISH STILL RUNNING IS NO OBJECTIVE EVENT: the attempt holding its
+// operation judges it, and a client following Retry-After past a dead node's
+// run would otherwise burn the publish budget once a renewal. Its duration is
+// labelled `still_running`, neither refused nor failed.
+//
+// Mutation: judge it like a failure, or label it `failed`, and this fails.
+func TestAPublishStillRunningIsNoObjectiveEvent(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{})
+	ctx := t.Context()
+	id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+	c := h.person("ada", h.opKey("publish"))
+	req := artifactupload.PublishRequest{Artifact: id, Base: 1, Mode: manifest.ModePatch,
+		Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("notes")}}}
+	if err := artifactupload.HoldPublishLease(ctx, h.svc, c, req); err != nil {
+		t.Fatalf("premise: hold the publish's lease: %v", err)
+	}
+	h.judged.take()
+	if _, _, err := h.svc.Publish(ctx, c, req); !errors.Is(err, artifactupload.ErrStillRunning) {
+		t.Fatalf("premise: the retry beside a held lease answered %v", err)
+	}
+	if got := h.judged.take(); len(got) != 0 {
+		t.Errorf("a publish still running was judged %+v, want no event", got)
+	}
+	for outcome, want := range map[string]uint64{"still_running": 1, "failed": 0, "refused": 0} {
+		if got := h.meter.count(metrics.ArtifactsPublishDuration, metrics.Attrs{"outcome": outcome}); got != want {
+			t.Errorf("its duration is counted %d times as %s, want %d", got, outcome, want)
+		}
 	}
 }

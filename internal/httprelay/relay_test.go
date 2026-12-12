@@ -18,11 +18,18 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
+
+// twoClocks is how far two nodes' clocks may stand apart while neither raises
+// clock_skew, each objstore.AssumedClockSkew off the fleet's: the allowance a
+// channel must give them, held here apart from the channel's own constant.
+const twoClocks = 2 * objstore.AssumedClockSkew
 
 // --- fixture ---------------------------------------------------------------
 
@@ -83,6 +90,7 @@ func fleet(t *testing.T, h http.Handler, tune func(*Relay)) (entry, holder *node
 		n := &node{}
 		n.verdict.Store(Serve)
 		rl, err := New(Options{
+			Held:   signedasktest.Uncounted,
 			Fabric: muteable{Fabric: q, mute: &n.mute, answered: &n.answered}, Name: "testrelay", Node: id, Owner: id + ":incarnation", Keyring: ring,
 			Admit: func(*http.Request) Verdict {
 				if hold := n.admitting.Load(); hold != nil {
@@ -158,6 +166,7 @@ func bubbledOn(t *testing.T, fabric Fabric, admit func(*http.Request) Verdict, h
 	tune func(*Relay)) *Relay {
 	t.Helper()
 	rl, err := New(Options{
+		Held:   signedasktest.Uncounted,
 		Fabric: fabric, Name: "testrelay", Node: "holder", Owner: "holder:incarnation", Keyring: ring,
 		Admit: admit, Handler: h, Answers: queue.NewAnswerBudget(nil),
 	})
@@ -177,6 +186,12 @@ func bubbledOn(t *testing.T, fabric Fabric, admit func(*http.Request) Verdict, h
 
 // serveAll is an Admit that serves every request.
 func serveAll(*http.Request) Verdict { return Serve }
+
+// ownedBy is a tune that has a holder answer as the incarnation owner, as a
+// process booted anew does.
+func ownedBy(owner string) func(*Relay) {
+	return func(rl *Relay) { rl.owner = owner }
+}
 
 // pushedEntry is a broker for a case in a bubble, on which one exchange's entry
 // answers what the holder pushes as the case sets it ([entryState]), and which
@@ -233,11 +248,11 @@ type pushed struct {
 
 func newPushedEntry(t *testing.T) *pushedEntry {
 	t.Helper()
-	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring)
+	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring, frameClockAllowance)
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
-	return &pushedEntry{frames: frames, guard: signedask.NewGuard(), state: reading}
+	return &pushedEntry{frames: frames, guard: frames.Guard(signedasktest.Uncounted), state: reading}
 }
 
 // answering has the entry answer every push from now on as s has it.
@@ -344,16 +359,19 @@ func (f forwarded) wroteNothing() bool {
 func forwardInABubble(t *testing.T, c entryCase) forwarded {
 	t.Helper()
 	broker := memory.NewBroker()
-	asks := &nodeAsks{Fabric: startedOn(t, broker), opens: openChannel(t), guard: signedask.NewGuard(),
+	asksOpens := openChannel(t)
+	asks := &nodeAsks{Fabric: startedOn(t, broker), opens: asksOpens, guard: asksOpens.Guard(signedasktest.Uncounted),
 		refusing: c.refusing}
 	rl, err := New(Options{
+		Held:   signedasktest.Uncounted,
 		Fabric: asks, Name: "testrelay", Node: "entry", Owner: "entry:incarnation", Keyring: ring,
 		Admit: serveAll, Handler: http.NotFoundHandler(), Answers: queue.NewAnswerBudget(nil),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	holder := &holderNode{answer: c.answer, holding: c.holding, opens: openChannel(t), guard: signedask.NewGuard()}
+	holderOpens := openChannel(t)
+	holder := &holderNode{answer: c.answer, holding: c.holding, opens: holderOpens, guard: holderOpens.Guard(signedasktest.Uncounted)}
 	if c.answer != nil || c.holding {
 		holder.serve(t, broker)
 	}
@@ -405,7 +423,7 @@ func startedOn(t *testing.T, broker *memory.Broker) *memory.Queue {
 // openChannel is the fleet's OPEN channel, as the case's relays sign it.
 func openChannel(t *testing.T) *signedask.Channel[openRequest, openReply] {
 	t.Helper()
-	opens, err := signedask.New[openRequest, openReply]("testrelay.open", ring)
+	opens, err := signedask.New[openRequest, openReply]("testrelay.open", ring, openClockAllowance)
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
@@ -513,7 +531,7 @@ func forAnotherRequest(int, openRequest) openReply {
 // one frame, "served", and reports whether the entry acknowledged it.
 func pushResponse(t *testing.T, broker *memory.Broker, exchange string) bool {
 	t.Helper()
-	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring)
+	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring, frameClockAllowance)
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
@@ -956,6 +974,35 @@ func TestAHolderThatDoesNotServeWritesNothing(t *testing.T) {
 	}
 }
 
+// AN EXCHANGE'S FRAME IDS LEAVE THE NODE'S COUNT WHEN IT ENDS: each exchange
+// builds a frame guard of its own, so one left counted would keep its ids in
+// the channel's gauge for as long as the node runs, one more set per relayed
+// call. Once Forward returns, the frames it took are counted no more.
+//
+// Mutation: Forward does not close its exchange's guard: the count keeps the
+// frames' ids, red.
+func TestAnExchangesFrameIDsLeaveTheCountWhenItEnds(t *testing.T) {
+	t.Parallel()
+	held := &signedasktest.Held{}
+	entry, holder := fleet(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "served")
+	}), func(rl *Relay) { rl.held = held.Meter })
+	req, err := Read(httptest.NewRequest(http.MethodGet, "/x", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	if outcome, why := entry.relay.Forward(t.Context(), w, req, holder.relay.Owner(), nil); outcome != Served {
+		t.Fatalf("outcome = %q (%s), want served", outcome, why)
+	}
+	if n := held.Taken("testrelay.frame"); n == 0 {
+		t.Fatal("the exchange took no frame, so its count shows nothing")
+	}
+	if n := held.Of("testrelay.frame"); n != 0 {
+		t.Errorf("after the exchange ended the frame count reads %d, want 0", n)
+	}
+}
+
 // A HOLDER THAT RESTARTED IS ANOTHER PROCESS, and answers for nothing its
 // predecessor was asked: an OPEN names the incarnation the entry's routing
 // found, and any other is told to route again.
@@ -1009,6 +1056,60 @@ func TestARepeatedOpenRunsTheRequestOnce(t *testing.T) {
 		synctest.Wait()
 		if n := runs.Load(); n != 1 {
 			t.Errorf("past every timer the handler had run %d times for one exchange, want 1", n)
+		}
+	})
+}
+
+// AN OPEN REPLAYED AT A HOLDER THAT RESTARTED RUNS NOTHING, which is why the
+// relay's ids need outlive no process (openRequest.Binding): an open names the
+// holder's incarnation, new at every boot, and the restarted process, with a
+// fresh guard that never took the open, answers it elsewhere.
+//
+// Mutation: drop the incarnation check in Relay.answer, so the restarted
+// holder starts the exchange: the handler runs twice, red.
+func TestAnOpenReplayedAtARestartedHolderRunsNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var runs atomic.Int32
+		release := make(chan struct{})
+		defer close(release)
+		handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			runs.Add(1)
+			<-release
+		})
+		before := bubbledOn(t, silentFabric{}, serveAll, handler, ownedBy("holder:before-the-restart"))
+		id := signedask.NewID()
+		sealed, err := before.opens.SealRequest(openRequest{
+			ID: id, Deadline: time.Now().Add(time.Minute), Kind: kindOpen,
+			Owner: before.owner, Exchange: "EXCHANGE", Request: &Request{Method: http.MethodPost, URI: "/x"},
+		})
+		if err != nil {
+			t.Fatalf("SealRequest: %v", err)
+		}
+		answer := func(rl *Relay) Verdict {
+			raw, err := rl.answer(t.Context(), sealed)
+			if err != nil {
+				t.Fatalf("answer: %v", err)
+			}
+			rep, why, err := rl.opens.OpenReply(raw, id)
+			if err != nil || why != "" {
+				t.Fatalf("OpenReply: %q, %v", why, err)
+			}
+			return rep.Verdict
+		}
+		if v := answer(before); v != Serve {
+			t.Fatalf("the first open = %s, want serve", v)
+		}
+		synctest.Wait()
+		after := bubbledOn(t, silentFabric{}, serveAll, handler, ownedBy("holder:after-the-restart"))
+		if v := answer(after); v != Elsewhere {
+			t.Errorf("the open replayed at the restarted holder = %s, want elsewhere", v)
+		}
+		synctest.Wait()
+		time.Sleep(pastEveryTimer(after))
+		synctest.Wait()
+		if n := runs.Load(); n != 1 {
+			t.Errorf("the handler ran %d times, want once: a replay ran at the restarted holder", n)
 		}
 	})
 }
@@ -1563,7 +1664,8 @@ func TestAnOpenTheFleetDidNotSignRunsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var ran atomic.Bool
 		rl := bubbledHolder(t, serveAll, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran.Store(true) }))
-		other, err := signedask.New[openRequest, openReply]("testrelay.open", recordseal.OneKey("k", "another-fleet"))
+		other, err := signedask.New[openRequest, openReply]("testrelay.open", recordseal.OneKey("k", "another-fleet"),
+			openClockAllowance)
 		if err != nil {
 			t.Fatalf("signedask.New: %v", err)
 		}
@@ -2161,7 +2263,7 @@ func TestAPushEndsWithItsExchange(t *testing.T) {
 				entry := newPushedEntry(t)
 				write := make(chan string)
 				rl, err := New(Options{Fabric: entry, Name: "testrelay", Node: "holder", Owner: "holder:incarnation",
-					Keyring: ring, Admit: serveAll, Answers: queue.NewAnswerBudget(nil),
+					Held: signedasktest.Uncounted, Keyring: ring, Admit: serveAll, Answers: queue.NewAnswerBudget(nil),
 					Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						w.WriteHeader(http.StatusOK)
 						http.NewResponseController(w).Flush()
@@ -2246,4 +2348,92 @@ func (rl *Relay) answering(n int) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 	return len(rl.served) == n && len(rl.ended) > 0
+}
+
+// A HOLDER ADMITS AN OPEN, AND AN ENTRY A FRAME, UNTIL ITS DEADLINE PLUS ITS
+// CHANNEL'S ALLOWANCE FOR TWO CLOCKS, by its own clock: a node whose clock
+// stands ahead of its peer's by up to twice objstore.AssumedClockSkew takes
+// it, and one further ahead takes nothing. A CLOSE stands for the OPEN
+// channel, which admits both alike.
+//
+// Mutation: build either channel with no allowance, red.
+func TestARelayedRequestIsAdmittedUntilItsDeadlinePlusItsChannelsAllowance(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		frame bool
+		past  time.Duration // the taking node's clock, past the deadline
+		takes bool
+	}{
+		"an OPEN a nanosecond inside the allowance": {past: twoClocks - time.Nanosecond, takes: true},
+		"an OPEN at the allowance":                  {past: twoClocks},
+		"a frame a nanosecond inside the allowance": {frame: true, past: twoClocks - time.Nanosecond,
+			takes: true},
+		"a frame at the allowance": {frame: true, past: twoClocks},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clock := newManualTime()
+			deadline := clock.Now().Add(-tc.past)
+			entry, holder := fleet(t, http.NotFoundHandler(), func(rl *Relay) { rl.time = clock })
+			var err error
+			if tc.frame {
+				err = pushedAt(t, entry.relay, deadline)
+			} else {
+				err = closedAt(t, holder.relay, deadline)
+			}
+			switch {
+			case tc.takes && err != nil:
+				t.Fatalf("%v past its deadline by the taking node's clock: %v, want it taken", tc.past, err)
+			case !tc.takes && (err == nil || !strings.Contains(err.Error(), "had passed")):
+				t.Fatalf("%v past its deadline by the taking node's clock: %v, want it refused as past "+
+					"its deadline", tc.past, err)
+			}
+		})
+	}
+}
+
+// pushedAt pushes rl's entry of a fresh exchange its first frame, bound to
+// deadline, and answers why it was not acknowledged.
+func pushedAt(t *testing.T, rl *Relay, deadline time.Time) error {
+	t.Helper()
+	in := newInbound(rl, "EX")
+	go func() {
+		for d := range in.frames {
+			d.done <- true
+		}
+	}()
+	defer close(in.frames)
+	id := signedask.NewID()
+	sealed, err := rl.frames.SealRequest(frameRequest{ID: id, Deadline: deadline, Exchange: "EX", Seq: 1,
+		Status: http.StatusOK, Body: []byte("one")})
+	if err != nil {
+		t.Fatalf("SealRequest: %v", err)
+	}
+	raw, err := in.answer(t.Context(), sealed)
+	if err != nil {
+		return err
+	}
+	if ack, why, err := rl.frames.OpenReply(raw, id); err != nil || why != "" || ack.Seq != 1 {
+		return fmt.Errorf("acknowledged as (%+v, %q): %w", ack, why, err)
+	}
+	return nil
+}
+
+// closedAt sends rl a CLOSE of an exchange, bound to deadline, and answers why
+// it was not served.
+func closedAt(t *testing.T, rl *Relay, deadline time.Time) error {
+	t.Helper()
+	q := openRequest{ID: signedask.NewID(), Deadline: deadline, Kind: kindClose, Owner: rl.owner, Exchange: "EX"}
+	sealed, err := rl.opens.SealRequest(q)
+	if err != nil {
+		t.Fatalf("SealRequest: %v", err)
+	}
+	raw, err := rl.answer(t.Context(), sealed)
+	if err != nil {
+		return err
+	}
+	if rep, why, err := rl.opens.OpenReply(raw, q.ID); err != nil || why != "" || rep.Verdict != Serve {
+		return fmt.Errorf("answered (%+v, %q): %w", rep, why, err)
+	}
+	return nil
 }

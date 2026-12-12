@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/insights"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/usage"
 )
 
@@ -44,7 +45,7 @@ func (r *relay) sent() int {
 
 // harness is one node's sharer on a shared store, at a clock the test moves.
 type harness struct {
-	store      coord.InsightRecords
+	store      insights.RecordStore
 	relay      *relay
 	now        time.Time
 	consent    config.InsightsSharing
@@ -75,9 +76,16 @@ func (h *harness) sharerOn(origin issuereport.Origin) *insights.Sharer {
 	}
 }
 
+// newHarness stores on the harness's clock: on the wall clock a send claim
+// would be taken years after the harness's instant and never go stale however
+// far the harness advances.
 func newHarness(share config.InsightsShare) *harness {
-	return &harness{store: memory.NewFleet(), relay: &relay{}, now: monday,
+	h := &harness{relay: &relay{}, now: monday,
 		consent: config.InsightsSharing{Share: share, Accepted: insights.SchemaVersion}}
+	fleet := memory.NewFleet()
+	fleet.Clock = func() time.Time { return h.now }
+	h.store = fleet
+	return h
 }
 
 // pass is one evaluation and one send pass at the harness's clock.
@@ -345,20 +353,27 @@ func TestAnInertNodeSendsNothingAPublicNodeScheduled(t *testing.T) {
 	}
 }
 
-// A SEND THAT NEVER SETTLED READS AS FAILED after an hour, and off clears it; a
-// send still under way is left to settle.
+// A SEND THAT NEVER SETTLED READS AS FAILED once the register's instant for its
+// claim is StaleSend old on the register's clock, and off clears it; a send
+// still under way is left to settle.
 func TestAStaleSendReadsAsFailedAndOffClearsIt(t *testing.T) {
 	t.Parallel()
 	h := newHarness(config.InsightsAuto)
-	claim := func(class string, claimedAt time.Time) {
+	fleet := memory.NewFleet()
+	var stored time.Time
+	fleet.Clock = func() time.Time { return stored }
+	h.store = fleet
+	claim := func(class string, age time.Duration) {
 		t.Helper()
+		stored = h.now.Add(-age)
 		if _, _, err := h.store.ClaimInsightRecord(t.Context(), coord.InsightRecord{Class: class, Week: "2030-W02",
-			Status: coord.InsightSending, ClaimedAt: claimedAt}, func(coord.InsightRecord) bool { return true }); err != nil {
+			Status: coord.InsightSending, ClaimedAt: stored}, func(coord.InsightRecord) bool { return true }); err != nil {
 			t.Fatal(err)
 		}
+		stored = h.now
 	}
-	claim("wake.noop_share", h.now.Add(-2*time.Hour))
-	claim("review.idle", h.now.Add(-time.Minute))
+	claim("wake.noop_share", insights.StaleSend)
+	claim("review.idle", time.Minute)
 	if err := h.sharer().SendDue(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +382,7 @@ func TestAStaleSendReadsAsFailedAndOffClearsIt(t *testing.T) {
 	if stale.Status != coord.InsightFailed || fresh.Status != coord.InsightSending {
 		t.Fatalf("after a send pass the stale claim is %s and the fresh one %s, want failed and sending", stale.Status, fresh.Status)
 	}
-	claim("ask.overtaken", h.now.Add(-2*time.Hour))
+	claim("ask.overtaken", insights.StaleSend)
 	h.consent.Share = config.InsightsOff
 	h.pass(t, h.sharer())
 	if _, found, _ := h.store.InsightRecord(t.Context(), "ask.overtaken", "2030-W02"); found {
@@ -375,5 +390,58 @@ func TestAStaleSendReadsAsFailedAndOffClearsIt(t *testing.T) {
 	}
 	if _, found, _ := h.store.InsightRecord(t.Context(), "review.idle", "2030-W02"); !found {
 		t.Error("off removed a send still under way")
+	}
+}
+
+// A SEND CLAIM IS AGED ON THE REGISTER'S CLOCK, never on the claiming node's
+// stamp nor on the reader's clock (ADR-0210): a node an hour ahead never fails
+// a send still under way, which it would then report as never sent, and one an
+// hour behind fails a dead claim once it is StaleSend old on the register's
+// clock, not later.
+func TestASendClaimIsAgedOnTheStoresClock(t *testing.T) {
+	t.Parallel()
+	skew := objstore.AssumedClockSkew
+	cases := map[string]struct {
+		// stamped is the claiming node's clock less the register's; reader
+		// the judging node's; elapsed the register's time since it took the
+		// claim.
+		stamped, reader, elapsed time.Duration
+		failed                   bool
+	}{
+		"a reader an hour ahead leaves a send under way": {
+			reader: skew, elapsed: insights.StaleSend - time.Second},
+		"a claimer an hour behind decides nothing by its stamp": {
+			stamped: -skew, elapsed: insights.StaleSend - time.Second},
+		"a reader an hour behind fails a dead claim on the register's time": {
+			reader: -skew, elapsed: insights.StaleSend, failed: true},
+		"a reader on the register's clock fails it once StaleSend has passed": {
+			elapsed: insights.StaleSend, failed: true},
+		"nor a second before it": {
+			elapsed: insights.StaleSend - time.Second},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(config.InsightsAuto)
+			fleet := memory.NewFleet()
+			taken := monday
+			register := taken
+			fleet.Clock = func() time.Time { return register }
+			h.store = fleet
+			if _, _, err := h.store.ClaimInsightRecord(t.Context(), coord.InsightRecord{
+				Class: string(advisor.ClassNoopShare), Week: "2030-W02", Status: coord.InsightSending,
+				ClaimedAt: taken.Add(c.stamped)}, func(coord.InsightRecord) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+			register = taken.Add(c.elapsed)
+			h.now = register.Add(c.reader)
+			if err := h.sharer().SendDue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			r, _ := h.record(t)
+			if want := map[bool]coord.InsightStatus{true: coord.InsightFailed, false: coord.InsightSending}[c.failed]; r.Status != want {
+				t.Errorf("the claim reads %s, want %s", r.Status, want)
+			}
+		})
 	}
 }

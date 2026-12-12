@@ -29,13 +29,13 @@
 # back by this schedule.
 #
 # Beyond the schedule there are two knobs here, and each is written down where
-# it is set. Every entry pins its own `commit-message.prefix`; one entry — the
-# dashboard's npm — also carries three `groups:` rules, because three families
-# there are broken unless their packages move in one pull request. A group
-# raises the members that have an update TOGETHER, in one pull request titled
-# for the group rather than for any package in it — so it costs a less precise
-# subject on every bump, and it puts one member's bad release in front of the
-# rest. Pay that only where the split is genuinely broken; everything matching
+# it is set. Every entry pins its own `commit-message.prefix`; two entries also
+# carry `groups:` rules — the dashboard's npm three, Go's modules one — because
+# those families are broken unless their packages move in one pull request. A
+# group raises the members that have an update TOGETHER, in one pull request
+# titled for the group rather than for any package in it — so it costs a less
+# precise subject on every bump, and it puts one member's bad release in front
+# of the rest. Pay that only where the split is genuinely broken; everything matching
 # no group still gets its own pull request, so grouping narrows nothing.
 #
 # The prefix earns its place because these pull requests
@@ -69,6 +69,17 @@ updates:
       interval: weekly
     commit-message:
       prefix: "build(deps)"
+    groups:
+      # The kubernetes cell's client: Kubernetes tags k8s.io/api, apimachinery,
+      # client-go, metrics and streaming together, each release requiring the
+      # others at its own version, so a bump of one alone does not build.
+      k8s:
+        patterns:
+          - "k8s.io/api"
+          - "k8s.io/apimachinery"
+          - "k8s.io/client-go"
+          - "k8s.io/metrics"
+          - "k8s.io/streaming"
 
   # The dashboard's own dependencies. It is a React + TypeScript application
   # built by Vite, and its build output is committed to every tree the

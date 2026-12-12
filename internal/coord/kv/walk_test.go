@@ -126,8 +126,25 @@ func openFleetVia(t testing.TB, client jetstream.JetStream, reach Reach, prefix 
 	if err != nil {
 		t.Fatalf("OpenFleet: %v", err)
 	}
+	return jumpable(store, prefix)
+}
+
+// jumpable hands store the clock jump every handle on its prefix shares
+// ([FleetStore.JumpStoreClock]).
+func jumpable(store *FleetStore, prefix string) *FleetStore {
+	jump, _ := storeJumps.LoadOrStore(prefix, new(atomic.Int64))
+	store.jumped = jump.(*atomic.Int64)
 	return store
 }
+
+// storeJumps is each store's jump by its prefix, shared by every handle on it
+// as its bucket's clock is.
+var storeJumps sync.Map
+
+// JumpStoreClock moves the clock every handle on f's store judges by forward
+// by d (coordtest.StoreClockJumper). The broker goes on stamping on its own
+// clock, so a stamp made after a jump reads d older than it is.
+func (f *FleetStore) JumpStoreClock(d time.Duration) { f.jumped.Add(int64(d)) }
 
 // AND AN EMPTY BUCKET IS NOT AN ERROR. The nil entry, the end of the initial
 // values, is the only successful end of a walk, so "there are no keys" stays
@@ -503,9 +520,13 @@ func (k replayKV) Watch(context.Context, string, ...jetstream.WatchOpt) (jetstre
 	return stubWatcher{ch: ch}, nil
 }
 
-// watchHeaders is [replayKV.Watch]: a recorded pass is handed whole.
-func (k replayKV) watchHeaders(ctx context.Context, keys string, _ time.Duration) (jetstream.KeyWatcher, error) {
-	return k.Watch(ctx, keys)
+// askTerm is the wrapped bucket's, so its sweep purges as the bucket's own would.
+func (k replayKV) askTerm() time.Duration { return k.KeyValue.(askTermer).askTerm() }
+
+// watchHeaders is [replayKV.Watch] of the one filter its sweep watches: a
+// recorded pass is handed whole.
+func (k replayKV) watchHeaders(ctx context.Context, keys []string, _ time.Duration) (jetstream.KeyWatcher, error) {
+	return k.Watch(ctx, keys[0])
 }
 
 // recordPass is the pass kv delivers now, markers included, for a replayKV to
@@ -743,7 +764,7 @@ func TestAListingThatCannotBeCertifiedIsUnavailable(t *testing.T) {
 		}
 		var visited int
 		err = listUnder(ctx, f.js, read, probeKV{KeyValue: f.budgets, lose: encodeKey("seat-a")},
-			jetstream.AllKeys, "the budgets", false,
+			[]string{jetstream.AllKeys}, "the budgets", false,
 			func(jetstream.KeyValueEntry) error { visited++; return nil })
 		if !errors.Is(err, coord.ErrUnavailable) || !errors.Is(err, nats.ErrNoResponders) {
 			t.Fatalf("err = %v, want ErrUnavailable wrapping the read's own "+

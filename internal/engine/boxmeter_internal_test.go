@@ -6,12 +6,14 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/kubeapi"
-	"github.com/crewlet/crewlet/internal/kubeapi/kubeapitest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
 	"github.com/crewlet/crewlet/internal/schedule"
 )
 
@@ -22,10 +24,10 @@ import (
 //
 // NOT PARALLEL: it stands in for the cluster through kubeAPI.
 func TestTheBoxMeterCountsTheCellOnlyUnderItsDuty(t *testing.T) {
-	api := kubeapitest.New(t)
-	api.SetNow(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
+	cluster := kubetest.New(t)
+	cluster.SetNow(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	inCluster := kubeAPI
-	kubeAPI = func() (*kubeapi.Client, error) { return api.Client(t), nil }
+	kubeAPI = func() (*sandbox.KubeAPI, error) { return cluster.API(), nil }
 	t.Cleanup(func() { kubeAPI = inCluster })
 
 	fleet := coordmem.NewFleet()
@@ -45,23 +47,22 @@ func TestTheBoxMeterCountsTheCellOnlyUnderItsDuty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	if _, err := api.Client(t).CreatePod(t.Context(), "acme-box", &kubeapi.Pod{Metadata: kubeapi.ObjectMeta{
-		Name: "box-00000000000a", Labels: map[string]string{"app.kubernetes.io/managed-by": "crewlet",
-			"app.kubernetes.io/component": "box", "crewlet.ai/box-owner": "node-2", "crewlet.ai/box-for": "run"},
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	api.Ready("box-00000000000a", "10.0.0.9")
-	api.Advance(time.Minute)
+	cluster.Add(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: "box-00000000000a", Namespace: "acme-box", Labels: map[string]string{
+			"app.kubernetes.io/managed-by": "crewlet", "app.kubernetes.io/component": "box",
+			"crewlet.ai/box-owner": "node-2", "crewlet.ai/box-for": "run"},
+	}})
+	cluster.Ready("box-00000000000a")
+	cluster.Advance(time.Minute)
 
 	held := func(yes bool) schedule.DutyFunc {
 		return func(context.Context) (bool, error) { return yes, nil }
 	}
-	meterManager(t.Context(), manager, held(false))
+	meterManager(t.Context(), manager, held(false), nil)
 	if got, err := coord.BoxMeterTotals(t.Context(), fleet); err != nil || got.BoxMS != 0 {
 		t.Fatalf("a pass without the duty counted %+v (%v); want nothing", got, err)
 	}
-	meterManager(t.Context(), manager, held(true))
+	meterManager(t.Context(), manager, held(true), nil)
 	if got, err := coord.BoxMeterTotals(t.Context(), fleet); err != nil || got.BoxMS != 60_000 {
 		t.Fatalf("a pass holding the duty counted %+v (%v); want the pod's minute", got, err)
 	}

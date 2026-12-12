@@ -54,11 +54,6 @@ func (p *gitlabPass) seatPlan(c *Company) (*provision.Plan, error) {
 	return p.engine.seatAccessPlan(c, integration.KindGitLab)
 }
 
-// seatPlan is every agent that is on at Mattermost.
-func (p *mattermostPass) seatPlan(c *Company) (*provision.Plan, error) {
-	return p.engine.seatAccessPlan(c, integration.KindMattermost)
-}
-
 // seatPlan is every agent that is on at Datadog.
 func (p *datadogPass) seatPlan(c *Company) (*provision.Plan, error) {
 	return p.engine.seatAccessPlan(c, integration.KindDatadog)

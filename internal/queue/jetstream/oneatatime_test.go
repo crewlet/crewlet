@@ -101,7 +101,8 @@ var inlinePath = []hop{
 
 	// Each fetch hands what it takes to its take on the goroutine that fetched.
 	{from: "attachment.fetch", param: "take", at: place{decl: "attachment.fetch"}},
-	{from: "attachment.fetchLane", param: "take", at: place{decl: "attachment.fetchLane"}},
+	{from: "attachment.fetchLane", param: "take", to: "readNow", at: place{decl: "attachment.fetchLane"}},
+	{from: "attachment.readNow", param: "take", at: place{decl: "attachment.readNow"}},
 	{from: "attachment.readmittedOne", param: "take", at: place{decl: "attachment.readmittedOne"}},
 }
 

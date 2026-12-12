@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -69,6 +70,19 @@ func waitFor(t *testing.T, within time.Duration, what string, cond func() bool) 
 	}
 }
 
+// openInProcess is a backend over srv reached in process
+// ([s3fake.Server.InProcess]), for a case in a synctest bubble: there the
+// bucket's latency and pace are the bubble's clock and the reader's own work
+// takes none of it, so a read is as wide as the bucket made its reader wait,
+// never as a loaded runner's scheduler let it get (#820). srv is started
+// outside the bubble, the backend inside it.
+func openInProcess(t *testing.T, srv *s3fake.Server) *s3obj.Backend {
+	t.Helper()
+	b := open(t, srv, "")
+	s3obj.ServeOver(b, srv.InProcess())
+	return b
+}
+
 // paced is the rate the cases that need a reader the bucket holds back serve
 // an object's bytes at: a mebibyte a second, so a range of the cases' part
 // crosses in about 65 ms and a reader copying it waits on the bucket nearly
@@ -94,77 +108,79 @@ func TestALargeReadRunsItsRangesConcurrently(t *testing.T) {
 	// bucket with the ranges it is reading.
 	srv.Latency = 100 * time.Millisecond
 	srv.ConnBytesPerSecond = paced
-	b := open(t, srv, "")
 	data := seeded(5*part+17, 1)
-	putBytes(t, b, "large", data)
+	synctest.Test(t, func(t *testing.T) {
+		b := openInProcess(t, srv)
+		putBytes(t, b, "large", data)
 
-	before := srv.Requests()
-	got, err := getBytes(t, b, "large", 0, -1)
-	if err != nil || !bytes.Equal(got, data) {
-		t.Fatalf("a whole read of %d bytes answered %d, %v; want the object, in order", len(data), len(got), err)
-	}
-	if most := srv.MostGetsAtOnce(); most <= s3obj.PartsInFlight || most > 2*s3obj.PartsInFlight {
-		t.Fatalf("a read of six ranges had %d requests at the bucket at once; want more than the %d "+
-			"it reads ahead — a request on its way for the range each buffer takes next — and at "+
-			"most %d", most, s3obj.PartsInFlight, 2*s3obj.PartsInFlight)
-	}
-	if n := srv.Requests() - before; n != 6 {
-		t.Fatalf("a read of %d bytes in ranges of %d made %d requests, want 6", len(data), part, n)
-	}
-	if held := s3obj.SparesHeld(b); held != 0 {
-		t.Fatalf("a finished read kept %d of the node's spare part buffers", held)
-	}
-
-	got, err = getBytes(t, b, "large", part+100, 3*part)
-	if want := data[part+100 : 4*part+100]; err != nil || !bytes.Equal(got, want) {
-		t.Fatalf("three parts from inside the second answered %d bytes, %v; want that slice", len(got), err)
-	}
-
-	for name, size := range map[string]int{"byte": 1, "part": part} {
-		one := seeded(size, 2)
-		putBytes(t, b, name, one)
 		before := srv.Requests()
-		got, err := getBytes(t, b, name, 0, -1)
-		if err != nil || !bytes.Equal(got, one) {
-			t.Fatalf("%s: a whole read answered %d bytes, %v", name, len(got), err)
+		got, err := getBytes(t, b, "large", 0, -1)
+		if err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("a whole read of %d bytes answered %d, %v; want the object, in order", len(data), len(got), err)
 		}
-		if n := srv.Requests() - before; n != 1 {
-			t.Fatalf("%s: a read of an object of %d bytes made %d requests, want one", name, size, n)
+		if most := srv.MostGetsAtOnce(); most <= s3obj.PartsInFlight || most > 2*s3obj.PartsInFlight {
+			t.Fatalf("a read of six ranges had %d requests at the bucket at once; want more than the %d "+
+				"it reads ahead — a request on its way for the range each buffer takes next — and at "+
+				"most %d", most, s3obj.PartsInFlight, 2*s3obj.PartsInFlight)
 		}
-	}
+		if n := srv.Requests() - before; n != 6 {
+			t.Fatalf("a read of %d bytes in ranges of %d made %d requests, want 6", len(data), part, n)
+		}
+		if held := s3obj.SparesHeld(b); held != 0 {
+			t.Fatalf("a finished read kept %d of the node's spare part buffers", held)
+		}
+
+		got, err = getBytes(t, b, "large", part+100, 3*part)
+		if want := data[part+100 : 4*part+100]; err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("three parts from inside the second answered %d bytes, %v; want that slice", len(got), err)
+		}
+
+		for name, size := range map[string]int{"byte": 1, "part": part} {
+			one := seeded(size, 2)
+			putBytes(t, b, name, one)
+			before := srv.Requests()
+			got, err := getBytes(t, b, name, 0, -1)
+			if err != nil || !bytes.Equal(got, one) {
+				t.Fatalf("%s: a whole read answered %d bytes, %v", name, len(got), err)
+			}
+			if n := srv.Requests() - before; n != 1 {
+				t.Fatalf("%s: a read of an object of %d bytes made %d requests, want one", name, size, n)
+			}
+		}
+	})
 
 	held := s3fake.Start(t, "files")
 	held.ConnBytesPerSecond = paced
-	fifth := make(chan struct{})
-	var once sync.Once
-	held.GetHook = func(_ string, start int64) {
-		switch start {
-		case 4 * part:
-			once.Do(func() { close(fifth) })
-		case part:
-			select {
-			case <-fifth:
-			case <-time.After(30 * time.Second):
-				t.Error("the fifth range was never asked for while the second was held")
-				return
-			}
-			// ANSWERED, NOT JUST ASKED: only this range is left in hand.
-			for deadline := time.Now().Add(30 * time.Second); held.GetsInHand() != 1; {
-				if time.Now().After(deadline) {
-					t.Error("the ranges after the second were never answered")
+	synctest.Test(t, func(t *testing.T) {
+		hb := openInProcess(t, held)
+		fifth := make(chan struct{})
+		var once sync.Once
+		held.GetHook = func(_ string, start int64) {
+			switch start {
+			case 4 * part:
+				once.Do(func() { close(fifth) })
+			case part:
+				// THE BUBBLE'S MINUTE: a read that never asks for the
+				// fifth range ends the case rather than hanging it.
+				select {
+				case <-fifth:
+				case <-time.After(time.Minute):
+					t.Error("the fifth range was never asked for while the second was held")
 					return
 				}
-				time.Sleep(5 * time.Millisecond)
+				// ANSWERED, NOT JUST ASKED: only this range is left in hand.
+				for held.GetsInHand() != 1 {
+					time.Sleep(5 * time.Millisecond)
+				}
 			}
 		}
-	}
-	hb := open(t, held, "")
-	putBytes(t, hb, "large", data)
-	got, err = getBytes(t, hb, "large", 0, -1)
-	if err != nil || !bytes.Equal(got, data) {
-		t.Fatalf("with its second range answered after its fifth, a read answered %d bytes, %v; "+
-			"want the object, in order", len(got), err)
-	}
+		putBytes(t, hb, "large", data)
+		got, err := getBytes(t, hb, "large", 0, -1)
+		if err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("with its second range answered after its fifth, a read answered %d bytes, %v; "+
+				"want the object, in order", len(got), err)
+		}
+	})
 }
 
 // A READ HAS AT MOST TWICE [s3obj.PartsInFlight] REQUESTS AT THE BUCKET, the
@@ -182,29 +198,31 @@ func TestALargeReadRunsItsRangesConcurrently(t *testing.T) {
 func TestAReadHasAtMostTwicePartsInFlightRequestsAtTheBucket(t *testing.T) {
 	t.Parallel()
 	srv := s3fake.Start(t, "files")
-	// THE FIRST BYTE OF A GET ALONE, held in the hook rather than set as
-	// [s3fake.Server.Latency], which the put that stores the object would
-	// pay on every one of its requests too. A get is in the bucket's
-	// hand from its arrival, the hook's wait included.
-	srv.GetHook = func(string, int64) { time.Sleep(400 * time.Millisecond) }
 	srv.ConnBytesPerSecond = paced
-	b := open(t, srv, "")
-	data := seeded(12*part, 14)
-	putBytes(t, b, "far", data)
+	synctest.Test(t, func(t *testing.T) {
+		// THE FIRST BYTE OF A GET ALONE, held in the hook rather than set
+		// as [s3fake.Server.Latency], which the put that stores the object
+		// would pay on every one of its requests too. A get is in the
+		// bucket's hand from its arrival, the hook's wait included.
+		srv.GetHook = func(string, int64) { time.Sleep(400 * time.Millisecond) }
+		b := openInProcess(t, srv)
+		data := seeded(12*part, 14)
+		putBytes(t, b, "far", data)
 
-	got, err := getBytes(t, b, "far", 0, -1)
-	if err != nil || !bytes.Equal(got, data) {
-		t.Fatalf("a whole read of %d bytes answered %d, %v; want the object, in order", len(data), len(got), err)
-	}
-	if most, want := srv.MostGetsAtOnce(), int64(2*s3obj.PartsInFlight); most != want {
-		t.Fatalf("a read of twelve ranges from a bucket answering in 400 ms had %d requests at the bucket "+
-			"at once; want %d — one reading ahead into each of its %d buffers and one asked for ahead "+
-			"of each, the range it streams counted among them — and never more",
-			most, want, s3obj.PartsInFlight)
-	}
-	if held := s3obj.SparesHeld(b); held != 0 {
-		t.Fatalf("a finished read kept %d of the node's spare part buffers", held)
-	}
+		got, err := getBytes(t, b, "far", 0, -1)
+		if err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("a whole read of %d bytes answered %d, %v; want the object, in order", len(data), len(got), err)
+		}
+		if most, want := srv.MostGetsAtOnce(), int64(2*s3obj.PartsInFlight); most != want {
+			t.Fatalf("a read of twelve ranges from a bucket answering in 400 ms had %d requests at the bucket "+
+				"at once; want %d — one reading ahead into each of its %d buffers and one asked for ahead "+
+				"of each, the range it streams counted among them — and never more",
+				most, want, s3obj.PartsInFlight)
+		}
+		if held := s3obj.SparesHeld(b); held != 0 {
+			t.Fatalf("a finished read kept %d of the node's spare part buffers", held)
+		}
+	})
 }
 
 // A READER SLOWER THAN ONE CONNECTION HOLDS ONE SPARE AT MOST, however long
@@ -260,43 +278,45 @@ func TestAReaderThatSlowsDownGivesItsSparesBack(t *testing.T) {
 	t.Parallel()
 	srv := s3fake.Start(t, "files")
 	srv.ConnBytesPerSecond = paced
-	b := open(t, srv, "")
-	data := seeded(9*part, 9)
-	putBytes(t, b, "slowing", data)
+	synctest.Test(t, func(t *testing.T) {
+		b := openInProcess(t, srv)
+		data := seeded(9*part, 9)
+		putBytes(t, b, "slowing", data)
 
-	r, err := b.Get(readCtx(t), "slowing", 0, -1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = r.Close() }()
-	got := make([]byte, part, len(data))
-	if _, err := io.ReadFull(r, got); err != nil {
-		t.Fatalf("the first range: %v", err)
-	}
-	if held := s3obj.SparesHeld(b); held != s3obj.PartsInFlight {
-		t.Fatalf("a reader the bucket held back for a range held %d spares, want the %d of a "+
-			"read at full width", held, s3obj.PartsInFlight)
-	}
-	got = got[:2*part]
-	if _, err := io.ReadFull(r, got[part:]); err != nil {
-		t.Fatalf("the second range: %v", err)
-	}
-	step := make([]byte, part/4)
-	for len(got) < len(data) {
-		n, err := io.ReadFull(r, step[:min(len(step), len(data)-len(got))])
-		got = append(got, step[:n]...)
+		r, err := b.Get(readCtx(t), "slowing", 0, -1)
 		if err != nil {
-			t.Fatalf("after %d bytes: %v", len(got), err)
+			t.Fatal(err)
 		}
-		time.Sleep(50 * time.Millisecond)
-		if held := s3obj.SparesHeld(b); len(got) >= 6*part && held > 1 {
-			t.Fatalf("four ranges after its reader slowed down, a read still held %d spares, "+
-				"where one is the most a reader slower than the bucket can use", held)
+		defer func() { _ = r.Close() }()
+		got := make([]byte, part, len(data))
+		if _, err := io.ReadFull(r, got); err != nil {
+			t.Fatalf("the first range: %v", err)
 		}
-	}
-	if !bytes.Equal(got, data) {
-		t.Fatal("the read handed out other bytes than the object's")
-	}
+		if held := s3obj.SparesHeld(b); held != s3obj.PartsInFlight {
+			t.Fatalf("a reader the bucket held back for a range held %d spares, want the %d of a "+
+				"read at full width", held, s3obj.PartsInFlight)
+		}
+		got = got[:2*part]
+		if _, err := io.ReadFull(r, got[part:]); err != nil {
+			t.Fatalf("the second range: %v", err)
+		}
+		step := make([]byte, part/4)
+		for len(got) < len(data) {
+			n, err := io.ReadFull(r, step[:min(len(step), len(data)-len(got))])
+			got = append(got, step[:n]...)
+			if err != nil {
+				t.Fatalf("after %d bytes: %v", len(got), err)
+			}
+			time.Sleep(50 * time.Millisecond)
+			if held := s3obj.SparesHeld(b); len(got) >= 6*part && held > 1 {
+				t.Fatalf("four ranges after its reader slowed down, a read still held %d spares, "+
+					"where one is the most a reader slower than the bucket can use", held)
+			}
+		}
+		if !bytes.Equal(got, data) {
+			t.Fatal("the read handed out other bytes than the object's")
+		}
+	})
 }
 
 // A RANGE OF AN OBJECT REPLACED MID-READ FAILS THE READ, naming the change,
@@ -600,37 +620,39 @@ func TestAReadFindingNoSpareStreamsItsRanges(t *testing.T) {
 	srv := s3fake.Start(t, "files")
 	srv.Latency = 50 * time.Millisecond
 	srv.ConnBytesPerSecond = paced
-	b := open(t, srv, "")
-	data := seeded(5*part+17, 5)
-	putBytes(t, b, "streamed", data)
+	synctest.Test(t, func(t *testing.T) {
+		b := openInProcess(t, srv)
+		data := seeded(5*part+17, 5)
+		putBytes(t, b, "streamed", data)
 
-	giveBack := s3obj.TakeSpares(b)
-	// TEN SECONDS for six ranges a twentieth of a second away: a read that
-	// waited for a spare instead of streaming would wait on the case, which
-	// gives none back until the read is over.
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	r, err := b.Get(ctx, "streamed", 0, -1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := io.ReadAll(r)
-	_ = r.Close()
-	if err != nil || !bytes.Equal(got, data) {
-		t.Fatalf("a read with no spare answered %d bytes, %v; want the object, without waiting for "+
-			"a spare", len(got), err)
-	}
-	if most := srv.MostGetsAtOnce(); most != 2 {
-		t.Fatalf("a read with no spare had %d gets at the bucket at once; want two — the range "+
-			"being read and the next one's request on its way", most)
-	}
-	if held := s3obj.SparesHeld(b); held != s3obj.SpareParts {
-		t.Fatalf("the node's allowance holds %d spares taken, want the %d the case took", held, s3obj.SpareParts)
-	}
-	giveBack()
-	if held := s3obj.SparesHeld(b); held != 0 {
-		t.Fatalf("%d spares are still taken once the case gave its own back", held)
-	}
+		giveBack := s3obj.TakeSpares(b)
+		// TEN SECONDS for six ranges a twentieth of a second away: a read that
+		// waited for a spare instead of streaming would wait on the case, which
+		// gives none back until the read is over.
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		r, err := b.Get(ctx, "streamed", 0, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(r)
+		_ = r.Close()
+		if err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("a read with no spare answered %d bytes, %v; want the object, without waiting for "+
+				"a spare", len(got), err)
+		}
+		if most := srv.MostGetsAtOnce(); most != 2 {
+			t.Fatalf("a read with no spare had %d gets at the bucket at once; want two — the range "+
+				"being read and the next one's request on its way", most)
+		}
+		if held := s3obj.SparesHeld(b); held != s3obj.SpareParts {
+			t.Fatalf("the node's allowance holds %d spares taken, want the %d the case took", held, s3obj.SpareParts)
+		}
+		giveBack()
+		if held := s3obj.SparesHeld(b); held != 0 {
+			t.Fatalf("%d spares are still taken once the case gave its own back", held)
+		}
+	})
 }
 
 // AN OBJECT THE BUCKET GIVES NO TAG IS NOT READ PAST ITS FIRST RANGE: with no

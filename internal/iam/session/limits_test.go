@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 )
@@ -23,14 +24,14 @@ func newLimitsRig(t *testing.T, at session.Limits) *limitsRig {
 	t.Helper()
 	r := &limitsRig{limits: at}
 	c := &clock{at: time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)}
-	signer, err := session.New(session.Options{Material: keyring(), Now: c.now, Limits: r.current})
+	signer, err := session.New(session.Options{Material: keyring(), Clock: fleettime.New(c.now, nil), Limits: r.current})
 	if err != nil {
 		t.Fatalf("build a signer: %v", err)
 	}
 	lineage := uuid.Must(uuid.NewV7())
 	cookie, err := signer.Mint(session.Mint{
 		Lineage: lineage, Person: personID, Epoch: 3, Generation: 1, StartPosition: startPos,
-		SignedInAt: c.at, AbsoluteExpiresAt: c.at.Add(at.Lifetime),
+		SignedInAt: fleettime.StoredStarted(c.at), AbsoluteExpiresAt: fleettime.StoredDeadline(c.at.Add(at.Lifetime)),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)
@@ -143,13 +144,13 @@ func TestAShortIdleLimitIsReissuedWithinATenthOfItself(t *testing.T) {
 // so a mint without one is refused rather than read as now.
 func TestAMintWithoutItsSignInInstantIsRefused(t *testing.T) {
 	t.Parallel()
-	signer, err := session.New(session.Options{Material: keyring()})
+	signer, err := session.New(session.Options{Clock: fleettime.New(nil, nil), Material: keyring()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := signer.Mint(session.Mint{
 		Lineage: uuid.Must(uuid.NewV7()), Person: personID,
-		AbsoluteExpiresAt: time.Now().Add(time.Hour),
+		AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().Add(time.Hour)),
 	}); err == nil {
 		t.Error("a bearer was minted with no sign-in instant")
 	}

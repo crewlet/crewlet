@@ -252,7 +252,7 @@ func (t *codeMergeChange) closeTask(ctx context.Context, cv conversing, op strin
 	// anything is read: the merge's row admits everybody, and a person
 	// refused update_work_item must not change an item's status through a
 	// merge.
-	if err := Decide(t.deps.Chart)(ctx, authz.ActionWorkUpdate, authz.Object{}); err != nil {
+	if err := Decide(t.deps.Chart, t.deps.Clock)(ctx, authz.ActionWorkUpdate, authz.Object{}); err != nil {
 		return notClosed(Refusal(UpdateWorkItemTool, err))
 	}
 	before, err := t.deps.Tasks.Task(ctx, item.ID, worklet.DetailWants{}, seatRead)

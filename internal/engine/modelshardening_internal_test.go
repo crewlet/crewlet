@@ -66,7 +66,7 @@ type stubbornLogin struct{ finish chan struct{} }
 
 func (f *stubbornLogin) login(_ context.Context, _ *harness.Provider, out func(harness.DeviceCode)) error {
 	out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
-		ExpiresAt: time.Now().Add(15 * time.Minute)})
+		Lifetime: 15 * time.Minute})
 	<-f.finish
 	return errors.New("cancelled")
 }
@@ -161,7 +161,7 @@ func TestAnApprovalIsStoredReactivatedAndSaid(t *testing.T) {
 	e.signIns.finalBudget = 50 * time.Millisecond
 	e.signIns.login = func(ctx context.Context, p *harness.Provider, out func(harness.DeviceCode)) error {
 		out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
-			ExpiresAt: time.Now().Add(15 * time.Minute)})
+			Lifetime: 15 * time.Minute})
 		<-approve
 		return adoptLogin(ctx, t, p, ".codex/auth.json", `{"tokens":{"access_token":"approved"}}`)
 	}
@@ -244,7 +244,7 @@ func TestASessionBeingStartedIsNotSweptAndAStoppingNodeStartsNone(t *testing.T) 
 	login := &fakeDeviceLogin{finish: make(chan error)}
 	e := signInNode(t, fleet, leases, "node-1", login)
 	record := coord.DeviceSignIn{ID: uuid.New(), Entry: "codex-review", Node: "node-1",
-		Status: coord.DeviceStarting, StartedAt: time.Now(), ExpiresAt: time.Now().Add(15 * time.Minute),
+		Status: coord.DeviceStarting, StartedAt: wallStarted(0), ExpiresAt: wallDeadline(15 * time.Minute),
 		By: person.Name, ByKind: person.Kind}
 	session, _, err := e.reserveDeviceSession(record)
 	if err != nil {
@@ -279,7 +279,7 @@ func TestACancelHonoursItsCaller(t *testing.T) {
 	release := make(chan struct{})
 	e.signIns.login = func(ctx context.Context, _ *harness.Provider, out func(harness.DeviceCode)) error {
 		out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
-			ExpiresAt: time.Now().Add(15 * time.Minute)})
+			Lifetime: 15 * time.Minute})
 		<-release
 		return ctx.Err()
 	}

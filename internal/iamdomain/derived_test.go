@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -29,7 +30,7 @@ func TestARedemptionRefusedForItsLoginPublishesNothing(t *testing.T) {
 		Kind:     iam.KindPerson, Stage: iam.StageActive,
 		Name: "Dana Elsewhere", Email: "dana@elsewhere.example.com",
 		Login: "dana.sre", Seat: rig.vacantSeat("dana-elsewhere"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "op-first", Reason: "a hire",
+		LinkExpiresAt: firstLinkDeadline, OpID: "op-first", Reason: "a hire",
 	}); err != nil {
 		t.Fatalf("enrol the login's holder: %v", err)
 	}
@@ -103,7 +104,7 @@ func TestAnEnrolmentNeverRewritesSomebodyWhoExists(t *testing.T) {
 	create := iamdomain.Creation{
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Omar Ops", Email: "omar@example.com", Login: "omar.ops",
-		Seat: rig.vacantSeat("ops-lead"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("ops-lead"), LinkExpiresAt: firstLinkDeadline,
 		OpID: key, Reason: "created by jane.doe",
 	}
 	first, err := rig.create(create)
@@ -111,7 +112,7 @@ func TestAnEnrolmentNeverRewritesSomebodyWhoExists(t *testing.T) {
 		t.Fatalf("the create: %v", err)
 	}
 	if first.Link == nil || first.Link.Credential == "" || first.Link.Secret == "" ||
-		!first.Link.ExpiresAt.Equal(firstLinkExpiry) || first.LinkClosed {
+		!first.Link.ExpiresAt.Shown().Equal(firstLinkExpiry) || first.LinkClosed {
 		t.Fatalf("the create answered link %+v (closed %v), want its first "+
 			"password link", first.Link, first.LinkClosed)
 	}
@@ -120,7 +121,7 @@ func TestAnEnrolmentNeverRewritesSomebodyWhoExists(t *testing.T) {
 	// THE CREATE'S OWN RETRY is answered by the ledger with the same link and
 	// its stored expiry, although the retry names a later one.
 	retry := create
-	retry.LinkExpiresAt = firstLinkExpiry.Add(time.Hour)
+	retry.LinkExpiresAt = fleettime.StoredDeadline(firstLinkExpiry.Add(time.Hour))
 	again, err := rig.create(retry)
 	if err != nil {
 		t.Errorf("the create's own retry was refused: %v", err)
@@ -356,7 +357,7 @@ func TestAnIssueRetriedUnderItsKeyAnswersTheInvitationItIssued(t *testing.T) {
 			var err error
 			issued, err = rig.writer.Invite(rig.t.Context(), iamdomain.InviteMint{
 				Email: address, Grants: grants, Seat: seat,
-				ExpiresAt: brokerAt.Add(168 * time.Hour),
+				ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 				OpID:      key, Reason: "onboarding",
 			})
 			return err
@@ -381,7 +382,7 @@ func TestAnIssueRetriedUnderItsKeyAnswersTheInvitationItIssued(t *testing.T) {
 	}
 	if !again.ExpiresAt.Equal(first.ExpiresAt) {
 		t.Errorf("the retry answered expiry %s, want the one it was issued "+
-			"with %s", again.ExpiresAt, first.ExpiresAt)
+			"with %s", again.ExpiresAt.Shown(), first.ExpiresAt.Shown())
 	}
 	if got := rig.column(`SELECT id FROM iam_invites`); len(got) != 1 {
 		t.Errorf("iam_invites holds %v after a retry, want the one invitation", got)
@@ -394,7 +395,7 @@ func TestAnIssueRetriedUnderItsKeyAnswersTheInvitationItIssued(t *testing.T) {
 			return rig.draining(func() error {
 				_, err := rig.writer.Invite(rig.t.Context(), iamdomain.InviteMint{
 					Email: "priya@example.com", Grants: []iam.Grant{iam.GrantWorklet},
-					Seat: "data-lead", ExpiresAt: brokerAt.Add(168 * time.Hour),
+					Seat: "data-lead", ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 					OpID: key, Reason: "onboarding",
 				})
 				return err

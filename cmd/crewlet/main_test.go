@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -480,7 +481,7 @@ func TestANodeWithoutIngressServesItsProbesAlone(t *testing.T) {
 		log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 		port := reservePort(t)
-		bridge := bridgeFor(t, mcpbridge.Options{
+		bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 			Material: runtoken.OneKey("k", "test-key"), BaseURL: "http://127.0.0.1:" + strconv.Itoa(port),
 		})
 		e := testEngineWithBridge(t, bridge)
@@ -584,8 +585,7 @@ func TestANodeServesItsOwnHealth(t *testing.T) {
 	// inbound webhook arrives through it), so an engine that ran without it
 	// would hold seats and hear nothing.
 	e := testEngine(t)
-	boot := bootstrapFor(t, 0)
-	boot.API.Port = reservePort(t)
+	boot := bootstrapFor(t, reservePort(t))
 
 	surface, err := serveNode(t, boot, e)
 	if err != nil {
@@ -661,8 +661,7 @@ func TestAMergedNodeSeedsItsDashboardFromItsStore(t *testing.T) {
 		t.Fatalf("append: %v", err)
 	}
 
-	boot := bootstrapFor(t, 0)
-	boot.API.Port = reservePort(t)
+	boot := bootstrapFor(t, reservePort(t))
 	surface, err := serveNode(t, boot, e)
 	if err != nil {
 		t.Fatalf("serveAPI: %v", err)
@@ -703,8 +702,7 @@ func TestANodeNamedByTheEnvironmentAnswersAsItself(t *testing.T) {
 	// so a red run prints it rather than discarding it.
 	keepProcessLog(t)
 	e := testEngine(t)
-	boot := bootstrapFor(t, 0)
-	boot.API.Port = reservePort(t)
+	boot := bootstrapFor(t, reservePort(t))
 	// THE PERMISSION A BACKUP TAKES. The token carried none and took a
 	// backup all the same, because the route asked only whether somebody
 	// resolved; it takes `admin` now.
@@ -1321,9 +1319,7 @@ func parseOverrides(t *testing.T, args []string) (*flag.FlagSet, string, string,
 //
 // Nothing connects the switch in runIn() to the text in usage(), so a command
 // added to one and not the other works perfectly and is discoverable only by
-// reading the source. A vendor CLI shipped that way for the whole of the
-// rewrite: provisioning, import and resync all worked, and the only list of
-// commands an operator ever sees named GitLab and Mattermost.
+// reading the source.
 //
 // The dispatch is read out of the source rather than exercised, because a
 // switch's cases cannot be enumerated at runtime — which is the same reason

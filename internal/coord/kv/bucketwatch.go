@@ -31,7 +31,7 @@ import (
 // marker sweep walks ([watchWalk]), and a pass of what writers stated
 // ([listHeadersUnder]).
 type headerWatcher interface {
-	watchHeaders(ctx context.Context, keys string, beat time.Duration) (jetstream.KeyWatcher, error)
+	watchHeaders(ctx context.Context, keys []string, beat time.Duration) (jetstream.KeyWatcher, error)
 }
 
 // Watch watches the keys under the filter keys with the bucket's own watcher
@@ -42,7 +42,22 @@ func (b settledBucket) Watch(ctx context.Context, keys string, opts ...jetstream
 	if len(opts) > 0 {
 		return nil, fmt.Errorf("coord/kv: a watch of %s takes no option: its own watcher reads none", b.Bucket())
 	}
-	return b.watch(ctx, keys, false, b.quiet(keys))
+	return b.watch(ctx, []string{keys}, fromLast, b.quiet(keys))
+}
+
+// askTerm is [settledBucket.ask] ([askTermer]).
+func (b settledBucket) askTerm() time.Duration { return b.ask }
+
+// updateWatcher is a bucket that watches its keys' writes from now on, none
+// of what they hold already: what a lease watch reads ([Store.WatchLive]).
+type updateWatcher interface {
+	watchUpdates(ctx context.Context, keys string) (jetstream.KeyWatcher, error)
+}
+
+// watchUpdates is [settledBucket.Watch] of the writes after it begins, as the
+// client's watch with UpdatesOnly: no first answer, so no nil entry ending one.
+func (b settledBucket) watchUpdates(ctx context.Context, keys string) (jetstream.KeyWatcher, error) {
+	return b.watch(ctx, []string{keys}, fromNow, b.quiet(keys))
 }
 
 // WatchAll is [settledBucket.Watch] of every key.
@@ -63,9 +78,18 @@ func (b settledBucket) refuseClientWatch(method string) error {
 		method, b.Bucket(), errClientWatch)
 }
 
-// WatchFiltered is refused ([errClientWatch]): a watch takes one filter.
-func (b settledBucket) WatchFiltered(context.Context, []string, ...jetstream.WatchOpt) (jetstream.KeyWatcher, error) {
-	return nil, b.refuseClientWatch("WatchFiltered")
+// WatchFiltered is [settledBucket.Watch] of the keys under any of the filters
+// keys, in ONE consumer of the bucket's own, beating at the widest filter's
+// quiet: a pass over several classes of a bucket is one read, never one each.
+// It takes no option, for Watch's reason.
+func (b settledBucket) WatchFiltered(ctx context.Context, keys []string, opts ...jetstream.WatchOpt) (jetstream.KeyWatcher, error) {
+	if len(opts) > 0 {
+		return nil, fmt.Errorf("coord/kv: a watch of %s takes no option: its own watcher reads none", b.Bucket())
+	}
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("coord/kv: a watch of %s names no filter, and none is read as every key", b.Bucket())
+	}
+	return b.watch(ctx, keys, fromLast, b.quietUnder(keys))
 }
 
 // Keys is refused ([errClientWatch]).
@@ -91,36 +115,67 @@ func (b settledBucket) History(context.Context, string, ...jetstream.WatchOpt) (
 // watchHeaders is [settledBucket.Watch] delivering each key's headers alone,
 // beating at beat: the quiet of the pass reading it, since a header waits
 // behind whatever else its connection carries.
-func (b settledBucket) watchHeaders(ctx context.Context, keys string, beat time.Duration) (jetstream.KeyWatcher, error) {
-	return b.watch(ctx, keys, true, beat)
+func (b settledBucket) watchHeaders(ctx context.Context, keys []string, beat time.Duration) (jetstream.KeyWatcher, error) {
+	return b.watch(ctx, keys, headersFromLast, beat)
 }
 
-// watch subscribes an ordered push consumer to the newest message of each
-// key under keys, as the client's KV watch does, with a heartbeat of beat.
-// The consumer's first answer ends with a nil entry, as the client's does.
-func (b settledBucket) watch(ctx context.Context, keys string, headersOnly bool,
+// watchFrom is what a watch delivers first, and whether values or headers.
+type watchFrom int
+
+const (
+	fromLast        watchFrom = iota // each key's newest message, then every write
+	headersFromLast                  // as fromLast, each message's headers alone
+	fromNow                          // every write after the watch begins
+)
+
+// watch subscribes an ordered push consumer to the keys under any of the
+// filters keys, as the client's KV watch does (its WatchFiltered for several),
+// with a heartbeat of beat. Begun from each key's
+// newest message, the consumer's first answer ends with a nil entry, as the
+// client's does.
+//
+// ctx IS THE WATCH'S LIFE: the client unsubscribes once it ends (nats.go js.go
+// subscribe). The consumer's create waits ctx's deadline, or, with none, the
+// push context's wait: a metadata write's ask term ([settledBucket.ask]).
+func (b settledBucket) watch(ctx context.Context, keys []string, from watchFrom,
 	beat time.Duration) (jetstream.KeyWatcher, error) {
 
 	api, err := jsapi.Of(b.js)
 	if err != nil {
 		return nil, err
 	}
-	push, err := api.Push(b.js.Conn())
+	push, err := api.Push(b.js.Conn(), b.ask)
 	if err != nil {
 		return nil, err
 	}
 	opts := []nats.SubOpt{nats.BindStream(bucketStream(b)), nats.OrderedConsumer(),
-		nats.DeliverLastPerSubject(), nats.Context(ctx), nats.IdleHeartbeat(beat)}
-	if headersOnly {
-		opts = append(opts, nats.HeadersOnly())
+		nats.Context(ctx), nats.IdleHeartbeat(beat)}
+	switch from {
+	case fromNow:
+		opts = append(opts, nats.DeliverNew())
+	case headersFromLast:
+		opts = append(opts, nats.DeliverLastPerSubject(), nats.HeadersOnly())
+	case fromLast:
+		opts = append(opts, nats.DeliverLastPerSubject())
 	}
 	w := &bucketWatcher{bucket: b.Bucket(), pre: bucketSubjects(b),
 		updates: make(chan jetstream.KeyValueEntry, watchBuffer)}
+	// One filter is the subscription's subject; several are the consumer's
+	// filters, which the client takes only bound to the stream with none.
+	subject := w.pre + keys[0]
+	if len(keys) > 1 {
+		filters := make([]string, len(keys))
+		for i, k := range keys {
+			filters[i] = w.pre + k
+		}
+		subject, opts = "", append(opts, nats.ConsumerFilterSubjects(filters...))
+	}
 	// Held until the first answer's size is known, so no delivery is
 	// counted against it before it is.
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	sub, err := push.Subscribe(w.pre+keys, w.deliver, opts...)
+	//metaterm:bound the push context's wait, the bucket's ask term (jsapi.API.Push), or ctx's deadline
+	sub, err := push.Subscribe(subject, w.deliver, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +184,9 @@ func (b settledBucket) watch(ctx context.Context, keys string, headersOnly bool,
 		defer w.mu.Unlock()
 		close(w.updates)
 	})
-	if pending, known := sub.InitialConsumerPending(); known == nil {
+	if from == fromNow {
+		w.initDone = true
+	} else if pending, known := sub.InitialConsumerPending(); known == nil {
 		if pending == 0 {
 			w.initDone = true
 			w.updates <- nil

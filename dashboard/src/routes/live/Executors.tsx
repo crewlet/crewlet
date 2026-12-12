@@ -397,7 +397,11 @@ export function doingLine(run: ExecutorRow): string {
   if (run.ending) return endingLine(run.ending);
   switch (run.status) {
     case "launching":
-      return "Setting up the box.";
+      // A LAUNCH WAITING FOR ITS NODE'S MEMORY says so: other runs on the
+      // node hold it, and this one starts as they give it back.
+      return run.memory_wait_since
+        ? `Waiting since ${fmtDateTime(run.memory_wait_since)} for the node's memory, which other runs hold.`
+        : "Setting up the box.";
     case "running":
       return "The harness is working.";
     case "answered":

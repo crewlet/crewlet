@@ -2779,6 +2779,7 @@ var QUERY_ERROR_CODES = {
 	unreadable_fleet_revision: true,
 	unsealed_fleet_revision: true,
 	unknown_seal_revision: true,
+	feature_withheld: true,
 	timeout: true,
 	closed: true
 };
@@ -2795,15 +2796,6 @@ var QUERY_ERROR_CODES = {
 function queryErrorCode(value) {
 	return value && Object.hasOwn(QUERY_ERROR_CODES, value) ? value : null;
 }
-/**
-* A query the engine refused, with what its error frame said beyond the code.
-*
-* AN ERROR WHOSE MESSAGE IS THE CODE, so every caller that reads a refusal by
-* [queryErrorCode] of its message keeps working, and a TYPE beside it for what
-* the text of an error is no place to carry: the refusal — on AUTHORITY, the
-* rule and the grants that would have admitted the reader; on `unavailable`,
-* the state log's refusal and whether, and when, asking again can change it.
-*/
 var QueryError = class extends Error {
 	/**
 	* The refusal behind the code, or null — for a frame that is neither a
@@ -2820,11 +2812,14 @@ var QueryError = class extends Error {
 	* message. An `unavailable` answer's words are its {@link LogRefusal}'s.
 	*/
 	detail;
-	constructor(code, refusal = null, detail = null) {
+	/** On `feature_withheld`, the feature and its plan page; null everywhere else. */
+	withheld;
+	constructor(code, refusal = null, detail = null, withheld = null) {
 		super(code);
 		this.name = "QueryError";
 		this.refusal = refusal;
 		this.detail = detail;
+		this.withheld = withheld;
 	}
 };
 /**
@@ -2882,6 +2877,14 @@ var DETAILED_QUERY_ERRORS = /* @__PURE__ */ new Set([
 function framedDetail(msg) {
 	const code = queryErrorCode(msg.error);
 	return code !== null && DETAILED_QUERY_ERRORS.has(code) && typeof msg.detail === "string" && msg.detail !== "" ? msg.detail : null;
+}
+/** The feature a `feature_withheld` frame names, with its plan page; null on any other. */
+function withheldOf(msg) {
+	if (msg.error !== "feature_withheld" || typeof msg.feature !== "string") return null;
+	return {
+		feature: msg.feature,
+		planPage: typeof msg.plan_page === "string" && msg.plan_page !== "" ? msg.plan_page : null
+	};
 }
 /**
 * The refusal an error frame carries, or null — for a frame that is neither a
@@ -3750,7 +3753,7 @@ var LiveSocket = class {
 					this.joinRefused(msg);
 					break;
 				}
-				this.settle(msg.id, msg.error || "query_failed", null, refusalOf$1(msg), framedDetail(msg));
+				this.settle(msg.id, msg.error || "query_failed", null, refusalOf$1(msg), framedDetail(msg), withheldOf(msg));
 				break;
 			case "pong": break;
 			default: this.store.noteUnknownPush(msg.kind);
@@ -3784,13 +3787,13 @@ var LiveSocket = class {
 			});
 		}
 	}
-	settle(id, error, data, refusal = null, detail = null) {
+	settle(id, error, data, refusal = null, detail = null, withheld = null) {
 		if (id === void 0) return;
 		const entry = this.inflight.get(id);
 		if (!entry) return;
 		this.inflight.delete(id);
 		clearTimeout(entry.timer);
-		if (error) entry.reject(new QueryError(error, refusal, detail));
+		if (error) entry.reject(new QueryError(error, refusal, detail, withheld));
 		else entry.resolve(data);
 	}
 	failInflight(reason) {
@@ -3889,82 +3892,82 @@ var GATE_ACTIONS_KEEPING_OPERATION = [
 /** The first 32 bits of the fractional parts of the cube roots of the first
 *  64 primes (FIPS 180-4, 4.2.2). */
 var K = new Uint32Array([
-	1116352408,
-	1899447441,
-	3049323471,
-	3921009573,
+	0x428a2f98,
+	0x71374491,
+	0xb5c0fbcf,
+	0xe9b5dba5,
 	961987163,
-	1508970993,
-	2453635748,
-	2870763221,
-	3624381080,
+	0x59f111f1,
+	0x923f82a4,
+	0xab1c5ed5,
+	0xd807aa98,
 	310598401,
 	607225278,
-	1426881987,
-	1925078388,
-	2162078206,
-	2614888103,
-	3248222580,
-	3835390401,
-	4022224774,
-	264347078,
+	0x550c7dc3,
+	0x72be5d74,
+	0x80deb1fe,
+	0x9bdc06a7,
+	0xc19bf174,
+	0xe49b69c1,
+	0xefbe4786,
+	0xfc19dc6,
 	604807628,
 	770255983,
-	1249150122,
-	1555081692,
-	1996064986,
-	2554220882,
-	2821834349,
-	2952996808,
-	3210313671,
-	3336571891,
-	3584528711,
-	113926993,
+	0x4a7484aa,
+	0x5cb0a9dc,
+	0x76f988da,
+	0x983e5152,
+	0xa831c66d,
+	0xb00327c8,
+	0xbf597fc7,
+	0xc6e00bf3,
+	0xd5a79147,
+	0x6ca6351,
 	338241895,
 	666307205,
 	773529912,
-	1294757372,
-	1396182291,
-	1695183700,
-	1986661051,
-	2177026350,
-	2456956037,
-	2730485921,
-	2820302411,
-	3259730800,
-	3345764771,
-	3516065817,
-	3600352804,
-	4094571909,
+	0x4d2c6dfc,
+	0x53380d13,
+	0x650a7354,
+	0x766a0abb,
+	0x81c2c92e,
+	0x92722c85,
+	0xa2bfe8a1,
+	0xa81a664b,
+	0xc24b8b70,
+	0xc76c51a3,
+	0xd192e819,
+	0xd6990624,
+	0xf40e3585,
 	275423344,
 	430227734,
 	506948616,
 	659060556,
 	883997877,
 	958139571,
-	1322822218,
-	1537002063,
-	1747873779,
-	1955562222,
-	2024104815,
-	2227730452,
-	2361852424,
-	2428436474,
-	2756734187,
-	3204031479,
-	3329325298
+	0x4ed8aa4a,
+	0x5b9cca4f,
+	0x682e6ff3,
+	0x748f82ee,
+	0x78a5636f,
+	0x84c87814,
+	0x8cc70208,
+	0x90befffa,
+	0xa4506ceb,
+	0xbef9a3f7,
+	0xc67178f2
 ]);
 /** The first 32 bits of the fractional parts of the square roots of the first
 *  eight primes (FIPS 180-4, 5.3.3). */
 var H0 = [
-	1779033703,
-	3144134277,
-	1013904242,
-	2773480762,
-	1359893119,
-	2600822924,
+	0x6a09e667,
+	0xbb67ae85,
+	0x3c6ef372,
+	0xa54ff53a,
+	0x510e527f,
+	0x9b05688c,
 	528734635,
-	1541459225
+	0x5be0cd19
 ];
 var rotr = (x, n) => x >>> n | x << 32 - n;
 /** The SHA-256 digest of `data`, as 32 bytes. */
@@ -5386,6 +5389,7 @@ var ACT_ERRORS = {
 	notes_spent: "The turn has taken as many notes as a turn takes, so sending this again changes nothing. Put the rest on the work item.",
 	not_running: "It is not running any more.",
 	budget_exhausted: "The token budget for this window is spent. Raise it, or wait for the window to reset.",
+	company_held: "This company is on hold, so nothing new was started. It starts again once the hold is lifted.",
 	store_full: "The company’s file store is full, so nothing was saved. Ask an operator to make room; trying again won’t help until then.",
 	unavailable: "This node could not make the change just now. Try again in a moment.",
 	internal_error: "The change failed inside the engine, and trying again will not fix it. Its log has the reason; nothing was refused on purpose."
@@ -5571,6 +5575,7 @@ var WORDED_FOR_A_PERSON = /* @__PURE__ */ new Set([
 	"notes_spent",
 	"not_running",
 	"budget_exhausted",
+	"company_held",
 	"unavailable",
 	"internal_error",
 	"invalid_input"

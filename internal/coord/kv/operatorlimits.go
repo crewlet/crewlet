@@ -18,7 +18,8 @@ var operatorLimitsClass = entryClass[coord.OperatorLimits]{
 	key:    coord.OperatorLimitsEntryKey,
 	entry:  coord.OperatorLimitsEntryOf,
 	stored: func(l coord.OperatorLimits, _ string, version uint64) coord.OperatorLimits {
-		l.SetAt, l.Version = l.SetAt.UTC(), version
+		l = l.UTC()
+		l.Version = version
 		return l
 	},
 }
@@ -45,4 +46,12 @@ func (f *FleetStore) SetOperatorLimits(
 		return operatorLimitsClass.create(ctx, f, operatorLimitsEntry(), l)
 	}
 	return operatorLimitsClass.update(ctx, f, operatorLimitsEntry(), l, l.Version)
+}
+
+// WatchOperatorLimits streams the record, the marker, then every write.
+func (f *FleetStore) WatchOperatorLimits(ctx context.Context) (<-chan coord.OperatorLimitsUpdate, error) {
+	return watchEntries(ctx, f, operatorLimitsClass,
+		func(v *coord.OperatorLimits, _ string, current bool) coord.OperatorLimitsUpdate {
+			return coord.OperatorLimitsUpdate{Limits: v, Current: current}
+		})
 }

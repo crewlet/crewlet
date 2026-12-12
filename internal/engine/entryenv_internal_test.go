@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -37,7 +38,7 @@ func launchedEnv(t *testing.T, c *Company, seat *org.Role) (map[string]string, s
 // was started with and the cell the launch picked.
 func launchedRequest(t *testing.T, c *Company, seat *org.Role) (sandbox.RunRequest, sandbox.Placement) {
 	t.Helper()
-	e, runners := launchRigRunners(t, c, bridgeFor(t, mcpbridge.Options{
+	e, runners := launchRigRunners(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	l := launcherOn(e, c, seat, "t1")

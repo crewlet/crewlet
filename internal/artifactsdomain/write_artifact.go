@@ -38,7 +38,7 @@ func (w *Writer) Create(ctx context.Context, c Call, in CreateInput) (Published,
 	if err := checkCreate(c, in, at); err != nil {
 		return Published{}, err
 	}
-	opID, err := w.operation(c, string(OpCreate), in.Owner+"/"+in.SourceKey, in)
+	opID, err := askedOperation(c, string(OpCreate), in.Owner+"/"+in.SourceKey, in.Asked)
 	if err != nil {
 		return Published{}, err
 	}
@@ -290,7 +290,7 @@ func (w *Writer) Publish(ctx context.Context, c Call, in PublishInput) (Publishe
 		return Published{}, err
 	}
 	at := w.now()
-	opID, err := w.operation(c, string(op), in.Artifact.String(), in)
+	opID, err := PublishOpID(c, in)
 	if err != nil {
 		return Published{}, err
 	}

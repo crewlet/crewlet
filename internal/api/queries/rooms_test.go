@@ -189,6 +189,8 @@ func everySeam(t *testing.T) queries.Sources {
 		// THE ATLAS, read off a node that runs no company yet.
 		Atlas:    builtin.AtlasDeps{},
 		Insights: coordmemory.NewFleet(),
+		// THE LIMITS RECORD, whose notices every member reads.
+		OperatorLimits: coordmemory.NewFleet(),
 		// THE ADVISOR'S LOG, holding nothing.
 		Advisor: emptyAdvisor{},
 		// THE FLEET'S BACKUP REGISTER, which every node opens.
@@ -224,6 +226,7 @@ func everySeam(t *testing.T) queries.Sources {
 		Models:        fakeModels{},
 		DeviceSignIns: fakeDevices{},
 		ModelChecks:   fakeModelChecks{},
+		FleetTime:     fleetAt(0),
 		Catalogue:     fakeCatalogue{},
 	}
 }

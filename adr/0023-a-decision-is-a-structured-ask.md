@@ -42,7 +42,7 @@ The engine enforces **exactly three things**, and forbids itself a fourth:
    answered once.
 3. **The promise** — an `inform` is accepted only from an agent seat, only for
    a chat surface the company runs and the seat can post on — a bot it holds on
-   Slack or Mattermost, or the engine's own chat, where every agent seat posts
+   Slack, or the engine's own chat, where every agent seat posts
    as itself — and only for a channel a unit declares; the asker's `answered`
    wake then **owes** that surface, and the turn it wakes is not finished until
    a tool there has posted.

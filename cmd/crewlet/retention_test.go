@@ -1356,8 +1356,7 @@ func TestOnlyAnAnswerWithAnEngineCodeIsTheNodesRefusal(t *testing.T) {
 func TestReadmittingANodeBelowTheFloorIsRefused(t *testing.T) {
 	t.Parallel()
 	e := testEngine(t)
-	boot := bootstrapFor(t, 0)
-	boot.API.Port = reservePort(t)
+	boot := bootstrapFor(t, reservePort(t))
 	surface, err := serveNode(t, boot, e)
 	if err != nil {
 		t.Fatalf("serveAPI: %v", err)

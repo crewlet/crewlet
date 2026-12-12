@@ -252,8 +252,8 @@ func TestAChannelNameIsBoundedByTheShapeThatChecksIt(t *testing.T) {
 				"refuses is exactly what this refuses", bad)
 		}
 	}
-	// THE UNDERSCORE IS A NAME CHARACTER: Slack and Mattermost both admit
-	// it, and a vendor company's `dev_ops` is the same unit channel here.
+	// THE UNDERSCORE IS A NAME CHARACTER: Slack admits it, and a vendor
+	// company's `dev_ops` is the same unit channel here.
 	for _, good := range []string{"launch", "launch-room", "launch_room", "a", "0", "eng-2026"} {
 		if !chatlet.ValidName(good) {
 			t.Errorf("ValidName(%q) is false, and it is a legal address", good)

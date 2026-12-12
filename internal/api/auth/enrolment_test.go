@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 )
@@ -121,7 +122,7 @@ func TestAnEnrolmentOnlySessionIsRestrictedOnANodeThatHasNotAppliedIt(t *testing
 		s := newSignedIn(t)
 		cookie, err := s.signer.Mint(session.Mint{
 			Lineage: s.lineage, Person: sessionPerson, Epoch: 3, Generation: 1,
-			StartPosition: sessionStart, SignedInAt: s.at, AbsoluteExpiresAt: s.at.Add(8 * time.Hour),
+			StartPosition: sessionStart, SignedInAt: fleettime.StoredStarted(s.at), AbsoluteExpiresAt: fleettime.StoredDeadline(s.at.Add(8 * time.Hour)),
 			EnrolmentOnly: restricted,
 		})
 		if err != nil {

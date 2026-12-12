@@ -27,15 +27,19 @@ import (
 // member's queue runs against it.
 func TestConformanceThroughALeaf(t *testing.T) {
 	t.Parallel()
-	open := func(t *testing.T, cfg Config, opts ...queue.Option) *Queue {
-		if cfg.AckWait == 0 {
-			cfg.AckWait = leafAckWait
-		}
-		return openLeafForTest(t, cfg, opts...)
-	}
 	queuetest.RunWith(t, func(t *testing.T, opts ...queue.Option) queue.EventQueue {
-		return open(t, Config{}, opts...)
-	}, capabilitiesFor(func(t *testing.T, cfg Config) *Queue { return open(t, cfg) }))
+		return openLeafConformance(t, Config{}, opts...)
+	}, capabilitiesFor(func(t *testing.T, cfg Config) *Queue { return openLeafConformance(t, cfg) }))
+}
+
+// openLeafConformance is openLeafForTest at the leaf run's ack window wherever
+// cfg leaves it unset.
+func openLeafConformance(t *testing.T, cfg Config, opts ...queue.Option) *Queue {
+	t.Helper()
+	if cfg.AckWait == 0 {
+		cfg.AckWait = leafAckWait
+	}
+	return openLeafForTest(t, cfg, opts...)
 }
 
 // leafAckWait is the leaf run's ack window, in place of testTimings' two

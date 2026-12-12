@@ -165,10 +165,10 @@ func (s *Service) serveApproval(w http.ResponseWriter, r *http.Request, rec *typ
 	if !authz.Admit(w, r, s.guard, s.approverPolicy(run)) {
 		return
 	}
-	if held.Lapsed(s.now()) && req.Answer != sandbox.HeldDeny {
+	if held.Lapsed(authz.DecidedAt(r.Context(), s.clock)) && req.Answer != sandbox.HeldDeny {
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeStaleVersion,
 			httpjson.Detail{"detail": "the call to " + held.Tool + " lapsed unanswered at " +
-				held.LapsesAt.UTC().Format(time.RFC3339) + ", so it takes deny alone. Nothing was sent; the " +
+				held.LapsesAt.Shown().UTC().Format(time.RFC3339) + ", so it takes deny alone. Nothing was sent; the " +
 				"agent asks again with figures read now."})
 		return
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -147,7 +148,7 @@ func newSocketNode(t *testing.T, now func() time.Time) *socketNode {
 	signer, err := session.New(session.Options{
 		Material: runtoken.Material{ActiveID: "k1",
 			Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "the-socket-signing-key"}}},
-		Now: now,
+		Clock: fleettime.New(now, nil),
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)
@@ -194,7 +195,7 @@ func (n *socketNode) tabOn(t *testing.T, login string, absolute time.Time, path 
 	person := uuid.Must(uuid.NewV7()).String()
 	bearer, err := n.signer.Mint(session.Mint{
 		Lineage: lineage, Person: person, Epoch: 1, Generation: 1,
-		StartPosition: 1, SignedInAt: at, AbsoluteExpiresAt: absolute,
+		StartPosition: 1, SignedInAt: fleettime.StoredStarted(at), AbsoluteExpiresAt: fleettime.StoredDeadline(absolute),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)
@@ -202,7 +203,7 @@ func (n *socketNode) tabOn(t *testing.T, login string, absolute time.Time, path 
 	n.rows.mu.Lock()
 	n.rows.rows[person] = session.Identity{
 		Applied: cookieApplied, Generation: 1,
-		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: at},
+		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: fleettime.New(func() time.Time { return at }, nil).Proved()},
 		Person: session.PersonRow{Found: true, Epoch: 1, Stage: iam.StageActive,
 			Login: login, Grants: []iam.Grant{iam.GrantWorklet}},
 	}

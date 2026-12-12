@@ -31,6 +31,8 @@ type ArtifactsReader interface {
 	List(ctx context.Context, v artifactsdomain.Viewer, q artifactsdomain.ListQuery) (
 		artifactsdomain.ListPage, error)
 	Version(ctx context.Context, id artifacts.ID, number int) (artifactsdomain.Version, error)
+	Landed(ctx context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (
+		artifactsdomain.Landed, error)
 	Versions(ctx context.Context, id artifacts.ID, cursor string, limit int) (
 		artifactsdomain.VersionPage, error)
 	Assets(ctx context.Context, id artifacts.ID) ([]artifactsdomain.Asset, error)
@@ -218,6 +220,25 @@ var opArtifactVersion = define("artifacts.version", opRead, artifactsDomain, fal
 // published.
 var opArtifactVersionCarried = define("artifacts.version_carried", opRead, artifactsDomain, false,
 	artifactVersion).oneAnswer().answeredWhole()
+
+type artifactLandedArgs struct {
+	ID    artifacts.ID
+	OpID  string
+	Fresh statelog.Freshness
+}
+
+// WHAT ONE PUBLISH OPERATION LANDED, asked by a keyed retry before it takes a
+// moved head for another writer's. A data node of a build that does not
+// declare it answers it unserved, so a fleet of only such nodes answers the
+// asker [ErrUnserved], never a "not landed".
+var opArtifactLanded = define("artifacts.landed", opRead, artifactsDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a artifactLandedArgs) (artifactsdomain.Landed, error) {
+		r, err := b.artifactsReader()
+		if err != nil {
+			return artifactsdomain.Landed{}, err
+		}
+		return r.Landed(ctx, a.ID, a.OpID, a.Fresh)
+	}).oneAnswer()
 
 // artifactVersion is one retained version, read from this node's copy.
 func artifactVersion(ctx context.Context, b Backend, _ *Actor, a artifactVersionArgs) (artifactsdomain.Version, error) {
@@ -941,6 +962,13 @@ func (a Artifacts) List(ctx context.Context, v artifactsdomain.Viewer, q artifac
 // Version answers one retained version, to show.
 func (a Artifacts) Version(ctx context.Context, id artifacts.ID, number int) (artifactsdomain.Version, error) {
 	return call(ctx, a.r, opArtifactVersion, nil, artifactVersionArgs{ID: id, Number: number})
+}
+
+// Landed answers whether a publish operation landed on an artifact, and the
+// version it made ([artifactsdomain.Reader.Landed]).
+func (a Artifacts) Landed(ctx context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (
+	artifactsdomain.Landed, error) {
+	return call(ctx, a.r, opArtifactLanded, nil, artifactLandedArgs{ID: id, OpID: opID, Fresh: fresh})
 }
 
 // CarriedVersion answers one retained version whose entries the caller carries

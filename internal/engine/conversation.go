@@ -216,10 +216,10 @@ func readAfter(a, b executordomain.Session) bool {
 // context is its own ([runner.BaseBasis.ContextTokens]).
 func baseBasis(base sandbox.BaseSession, copyContext int64) runner.SessionBasis {
 	return runner.SessionBasis{SessionID: base.SessionID, Harness: base.Harness, Entry: base.Entry,
-		CopyContext: copyContext,
+		CopyContext: copyContext, PlainBytes: base.PlainBytes,
 		Base: &runner.BaseBasis{Turn: base.Turn, Home: base.Home, Interrupted: base.Interrupted,
 			ContextTokens: base.ContextTokens, EndedAt: base.EndedAt, CapturedAt: base.CapturedAt,
-			WentOn: base.WentOn, Lost: base.Lost}}
+			WentOn: base.WentOn, Lost: base.Lost, KeptOn: base.KeptOn}}
 }
 
 // readConversation reads the conversation req's turn serves, once, under the

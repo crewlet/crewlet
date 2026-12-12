@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -42,8 +43,8 @@ func TestASignInReadsTheCompanysPolicyAsItStandsThen(t *testing.T) {
 			"restricted once the company required a second factor",
 			starts[0].EnrolmentOnly, starts[1].EnrolmentOnly)
 	}
-	if got := starts[1].AbsoluteExpiresAt; !got.Equal(clock.Add(2 * time.Hour)) {
+	if got := starts[1].AbsoluteExpiresAt; !got.Equal(fleettime.StoredDeadline(clock.Add(2 * time.Hour))) {
 		t.Errorf("the second session ends at %s, want the two-hour lifetime now in force (%s)",
-			got, clock.Add(2*time.Hour))
+			got.Shown(), clock.Add(2*time.Hour))
 	}
 }

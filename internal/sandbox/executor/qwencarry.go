@@ -50,20 +50,20 @@ func (QwenCode) VersionCommand() string { return "qwen --version" }
 // box can be continued by release box: both [qwenRelease] ([carrier],
 // [exactCarry]).
 func (QwenCode) Continues(box, writer string) (bool, string) {
-	return exactCarry("Qwen Code", qwenRelease, box, writer)
+	return exactCarry("Qwen Code", qwenRelease(), box, writer)
 }
 
 // ContinuesWriter is [QwenCode.Continues] judged of the writer alone
 // ([carrier]): only a session [qwenRelease] wrote.
 func (QwenCode) ContinuesWriter(writer string) (bool, string) {
-	return exactWriter("Qwen Code", qwenRelease, writer)
+	return exactWriter("Qwen Code", qwenRelease(), writer)
 }
 
 // continuesInPlace reports whether a box whose Qwen Code is release box
 // continues a session at all, the copy it holds as much as one carried to it
 // ([inPlaceGate]): only on [qwenRelease].
 func (QwenCode) continuesInPlace(box string) (bool, string) {
-	return exactInPlace("Qwen Code", qwenRelease, box)
+	return exactInPlace("Qwen Code", qwenRelease(), box)
 }
 
 // Pack packs session now, as a run's script packs it once the harness exits
@@ -140,8 +140,8 @@ func qwenGate(paths Paths, fresh []freshCopy) chatGate {
 		harness: "Qwen Code",
 		locate:  qwenHeld(paths),
 		restore: restore,
-		cut:     qwenUnansweredCut,
-		release: qwenRelease,
+		cut:     qwenUnansweredCut(),
+		release: qwenRelease(),
 		fresh:   fresh,
 	}
 }
@@ -154,15 +154,19 @@ func qwenGate(paths Paths, fresh []freshCopy) chatGate {
 // twice. A type is read only off the fields 0.28.4 writes first,
 // which nothing escaped precedes; a record whose type does not read is kept
 // with everything before it, as an assistant record is. No awk, no cut, said.
-const qwenUnansweredCut = `if [ -z "$cf" ]; then :; elif command -v awk > /dev/null 2>&1; then ` +
-	`qc=$(awk '{ t = "" } ` +
-	`match($0, /^\{"uuid":"[^"\\]*","parentUuid":(null|"[^"\\]*"),"sessionId":"[^"\\]*","timestamp":"[^"\\]*","type":"[a-z_]*"/) ` +
-	`{ t = substr($0, 1, RLENGTH); sub(/^.*"type":"/, "", t); sub(/"$/, "", t) } ` +
-	`t == "user" { h = $0; i = index(h, ",\"message\":"); if (i > 0) h = substr(h, 1, i); ` +
-	`if (index(h, ",\"subtype\":\"mid_turn_user_message\"") > 0) { if (c == 0) c = NR; next } } ` +
-	`t == "" || t == "assistant" { c = 0 } END { print c + 0 }' "$cf" 2> /dev/null) || qc=0; ` +
-	`if [ "${qc:-0}" -gt 1 ] 2> /dev/null; then head -n "$((qc - 1))" "$cf" > "$cf.cut" && mv -f "$cf.cut" "$cf"; fi; ` +
-	`else echo 'crewlet: this box has no awk, so a note the continued session recorded with no reply after it is loaded with it' >&2; fi`
+// The lines kept are counted in awk, whose numbers hold every line count, and
+// held to their digits in the shell ([sizePast]).
+func qwenUnansweredCut() string {
+	return `if [ -z "$cf" ]; then :; elif command -v awk > /dev/null 2>&1; then ` +
+		`qc=$(awk '{ t = "" } ` +
+		`match($0, /^\{"uuid":"[^"\\]*","parentUuid":(null|"[^"\\]*"),"sessionId":"[^"\\]*","timestamp":"[^"\\]*","type":"[a-z_]*"/) ` +
+		`{ t = substr($0, 1, RLENGTH); sub(/^.*"type":"/, "", t); sub(/"$/, "", t) } ` +
+		`t == "user" { h = $0; i = index(h, ",\"message\":"); if (i > 0) h = substr(h, 1, i); ` +
+		`if (index(h, ",\"subtype\":\"mid_turn_user_message\"") > 0) { if (c == 0) c = NR; next } } ` +
+		`t == "" || t == "assistant" { c = 0 } END { printf "%.0f\n", (c > 1 ? c - 1 : 0) }' "$cf" 2> /dev/null) || qc=0; ` +
+		`if ` + sizePast("qc", 0) + `; then head -n "$qc" "$cf" > "$cf.cut" && mv -f "$cf.cut" "$cf"; fi; ` +
+		`else echo 'crewlet: this box has no awk, so a note the continued session recorded with no reply after it is loaded with it' >&2; fi`
+}
 
 // qwenFreshCopies are a Qwen Code run's other wiring's files
 // ([sandbox.RunRequest.FreshWiring]): its settings, which name the bridge's

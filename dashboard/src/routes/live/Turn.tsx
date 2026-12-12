@@ -771,11 +771,8 @@ function wokeBy(view: TurnView): string {
  * a name: `plan_summary` is the reviewer's own account of the turn, written by
  * a model against the engine's call ledger, and a model asked to account for
  * four tool calls routinely writes four sentences. Measured on a real turn,
- * the header read "Founder posted a test message in Mattermost. Since the task
- * was delivered directly, I need to reply in the thread rather than staying
- * silent. Activating mattermost_post_message to reply to founder's test
- * message Replying to founder's test message to confirm Mattermost
- * integration works" — 280 characters set at `--font-size-xl` semibold, three lines
+ * the header was the reviewer's four-sentence account of a reply in a chat
+ * thread — 280 characters set at `--font-size-xl` semibold, three lines
  * deep, pushing the facts under it off a laptop's first screen. The turns
  * list, the peek rail and the feed card head with the same string.
  *
@@ -783,7 +780,7 @@ function wokeBy(view: TurnView): string {
  * took less than all of it, so the lead is an entry point rather than a cut.
  *
  * A BOUNDARY IS A STOP FOLLOWED BY A SPACE, which is what keeps `1m 52s`,
- * `v1.2` and `mattermost_post_message` whole — a bare `.` split every one of
+ * `v1.2` and `config.yaml` whole — a bare `.` split every one of
  * them. Prose with no boundary at all is returned as it stands: a summary that
  * is one long sentence is still one sentence, and the two-line clamp on
  * `.crewlet-object-header__title` is what bounds that case, because a cut mid-clause reads as

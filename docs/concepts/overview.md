@@ -11,7 +11,7 @@ Crewlet ships as **an engine plus a thin operational surface**: a REST API and a
 A founder designs a company structure, defines its mission, and deploys AI agents within it. Each agent is a role with its own backstory, skills and responsibilities, collaborating through the hierarchy. The framework models the structures of real companies:
 
 - **Organizational hierarchy**: departments, teams and roles; seats are held by AI agents or [human teammates](humans-in-the-org.md)
-- **Communication**: channels, direct messages and external tools (Slack or self-hosted [Mattermost](../integrations/mattermost.md), the work-item tracker, the code host)
+- **Communication**: channels, direct messages and external tools (Slack, the work-item tracker, the code host)
 - **Task management**: Worklet, the engine's own tracker, by default (items, threads, hand-offs, a board, an MCP surface), or an external PM tool it deliberately mirrors none of (Jira, GitHub/GitLab issues); see [The Tracker](task-engine.md)
 - **Code hosting**: agents read, review and track code via GitHub or GitLab MCP tools, and author code in their own checkout, as their executor's run in the [code sandbox](code-sandbox.md). A company can also host its repositories in Gitlet, the engine's own git host (`code.backend: gitlet`). Repositories are declared in configuration or made by a seat's tools, and kept as replicated rows with each push's bytes in the object store. Seats read them on the server and change them in their own names: a branch through an engine-built commit landed as a push, a repository or a change through one record on the code log and no push. A seat's coding box clones and pushes over git as one more git user, with its run's own credential, each push recorded under the run that made it; see [Gitlet](gitlet.md)
 - **Knowledge**: a shared knowledge base behind one seam, either Doclet, the engine's own pages (keyword over a BM25 index this node holds, semantic over embeddings the fleet derives once, or both fused by reciprocal rank fusion; `hybrid` is the default), or a live Confluence search; plus a per-agent private diary (vector similarity computed by the database, with hybrid vector ∪ recency candidate selection)
@@ -42,7 +42,7 @@ The hierarchy is informational and delegation-routing, with no special upward es
 
 - **Event-driven**: agents are reactive; events trigger agent work, which produces events
 - **Concurrent by default**: a seat's turn, its MCP children and the node's own duties run in parallel; every shared structure is checked under the race detector
-- **Provider-agnostic**: pluggable LLM, storage, tracker, knowledge and embedding backends, each behind a small contract; external tools via MCP. Only the LLM and a place for its runs are required: tracker, knowledge base and chat ship with the engine, and a [code sandbox](code-sandbox.md) cell of `local: {}` with `default_run_in: direct` is the engine host itself. So one signed-in Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, Cursor Agent, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent or Pi plus that cell runs a company, with nothing to sign up for ([Choosing Your Stack](../getting-started/choosing-your-stack.md#code-sandbox-where-every-executor-runs))
+- **Provider-agnostic**: pluggable LLM, storage, tracker, knowledge and embedding backends, each behind a small contract; external tools via MCP. Only the LLM and a place for its runs are required: tracker, knowledge base and chat ship with the engine, and a [code sandbox](code-sandbox.md) cell of `local: {}` with `default_run_in: direct` is the engine host itself. So one signed-in Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent or Pi plus that cell runs a company, with nothing to sign up for ([Choosing Your Stack](../getting-started/choosing-your-stack.md#code-sandbox-where-every-executor-runs))
 - **Config-driven**: a company is a YAML document, validated against a schema generated from the types the engine runs on
 - **Extension-oriented**: anything beyond running the company is built outside the process
 - **Observable**: structured logging, OpenTelemetry tracing and an event store the dashboard reads, from day one
@@ -53,14 +53,14 @@ The hierarchy is informational and delegation-routing, with no special upward es
 
 ```mermaid
 flowchart TB
-    EXT["<b>External surfaces</b> (all optional)<br/>Slack · Mattermost · Jira · Confluence · GitHub · GitLab"]
+    EXT["<b>External surfaces</b> (all optional)<br/>Slack · Jira · Confluence · GitHub · GitLab"]
     SUPPLY["<b>What a turn consumes</b><br/>a harness per model — Claude Code · Codex · OpenCode · …<br/>embeddings · MCP servers · a code sandbox"]
 
     subgraph proc["<b>crewlet run</b> — one process by default; node.roles picks the groups"]
         direction TB
         API["<b>ingress — API + dashboard</b><br/>webhook routes · REST · /config · /secrets<br/>/ws/stream · OTLP ingest · /health · /ready"]
         SEAT["<b>seats — the agents</b><br/>Seat host: leases, mailboxes, MCP children<br/>Turn engine: executor → reviewer, one per running turn<br/>Post-turn reflection, where the seat's memory is held<br/>Tool registry: builtins · per-role MCP · a2a_ask<br/>Provider chain: fallback models, each a harness"]
-        DUTY["<b>workers: company-wide singletons</b><br/>scheduler · launch-node watch · maintenance sweep · learning passes<br/>log trim · embeddings · identity sweep · object collector<br/>chat prune · trash reaper · integration reconcile · code retention<br/>box meter · delegated decisions sweep · atlas collect<br/>atlas wake"]
+        DUTY["<b>workers: company-wide singletons</b><br/>scheduler · launch-node watch · maintenance sweep · learning passes<br/>log trim · embeddings · identity sweep · object collector · storage count<br/>chat prune · trash reaper · integration reconcile · code retention<br/>box meter · delegated decisions sweep · atlas collect<br/>atlas wake"]
         CORE["<b>always on, whatever the roles</b><br/>notification service — parse, resolve, wake<br/>config reconciler · node presence · observability edge · chat hub<br/>usage publisher, on a data node"]
     end
 
@@ -176,10 +176,9 @@ cmd/crewlet/              # The one binary: run, validate, schema, migrate,
                           #   budgets, backup, retention, worklet, objects,
                           #   gitlet, fleet, feeds, seats, artifacts, chatlet,
                           #   secrets, config, iam, llm, search, assistant,
-                          #   and the six integration CLIs —
-                          #   gitlab/github/jira/slack
-                          #   `provision`, confluence `import|resync`,
-                          #   mattermost `provision|doctor`
+                          #   and the five integration CLIs —
+                          #   gitlab, github, jira, slack,
+                          #   confluence
 internal/
 ├── engine/               # The wiring: which concrete thing satisfies which seam
 ├── config/               # The two config tiers → typed structs → JSON Schema
@@ -291,12 +290,12 @@ internal/
 ├── mcp/                  # MCP client and child-process supervision
 ├── tools/                # The registry, and the per-phase tool surfaces
 ├── notify/               # The backend-neutral notification spine
-├── mattermost/ slack/    # The eleven third-party apps: client, parser,
-│   jira/ confluence/     #   transport, prompt, provisioning reconcile — each
-│   gitlab/ github/       #   contributing only what is genuinely its own,
-│   datadog/ atlassian/   #   which is why Jira has no transport and why
-│   cloudflare/ expo/     #   Datadog routes on a monitor's TAGS: an alert is
-│   scaleway/             #   addressed to nobody
+├── slack/ jira/          # The ten third-party apps: client, parser,
+│   confluence/ gitlab/   #   transport, prompt, provisioning reconcile — each
+│   github/ datadog/      #   contributing only what is genuinely its own,
+│   atlassian/ expo/      #   which is why Jira has no transport and why
+│   cloudflare/ scaleway/ #   Datadog routes on a monitor's TAGS: an alert is
+│                         #   addressed to nobody
 ├── integration/          # The app-neutral reconcile spine: the finding
 │                         #   vocabulary every pass reports in, the cadence
 │                         #   derived from who has to act, the fleet singleton

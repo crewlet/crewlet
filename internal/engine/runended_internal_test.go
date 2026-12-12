@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
@@ -34,7 +35,7 @@ func TestARunThatSpentItsPlanMovesTheNextLaunchOn(t *testing.T) {
 		chainMember{key: "plan", agent: "claude-code", model: "opus"},
 		chainMember{key: "spare", agent: "claude-code", model: "haiku"},
 	)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	run := sandbox.PendingRun{TurnID: "t0", AgentHandle: "swe",

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -180,7 +181,7 @@ func TestAnAdministratorLiftsALeadsLimits(t *testing.T) {
 	s := limitsSurface(t)
 	admin := iam.Principal{ID: uuid.New(), Login: "ops.admin", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	for _, id := range []string{"platform", "data"} {
 		if res := putEntityAs(t, s, admin, configapi.EntityUnits, id,
 			func(e map[string]any) { delete(e, "mcp_limits") }, ""); res.Code != http.StatusCreated {

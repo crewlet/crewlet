@@ -1,0 +1,47 @@
+package executor
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// A BOX KEPT FOR ITS CONVERSATION'S NEXT TURN HOLDS NO RECORD OF A SESSION OF
+// ITS OWN: everything a reused box is cleared of, then the session digests a
+// reused box keeps, so the next turn continues the session kept on the log, not
+// the box's copy. Mutation: skip the clear, or keep the digests, and this goes
+// red.
+func TestAKeptBoxForgetsItsSessions(t *testing.T) {
+	t.Parallel()
+	box := sandbox.NewFakeSandbox("box-1")
+	if err := NewClaudeCode().ForgetSessions(t.Context(), box); err != nil {
+		t.Fatalf("ForgetSessions: %v", err)
+	}
+	execs := box.Execs()
+	if len(execs) < 2 {
+		t.Fatalf("the keep ran %d commands, want the clear and the digests' removal", len(execs))
+	}
+	cleared := reusedBoxClear(t)
+	if execs[len(execs)-2].Command != cleared {
+		t.Errorf("the keep's first command is %q, want the reused box's clear %q", execs[len(execs)-2].Command, cleared)
+	}
+	if got, want := execs[len(execs)-1].Command, "rm -f "+shellword.Quote(PathsFor(box).SessionDigests()); got != want {
+		t.Errorf("the keep's last command is %q, want %q", got, want)
+	}
+	if !strings.Contains(cleared, "rm -f ") {
+		t.Errorf("the clear %q removes nothing", cleared)
+	}
+}
+
+// reusedBoxClear is the command a reused box is cleared with.
+func reusedBoxClear(t *testing.T) string {
+	t.Helper()
+	box := sandbox.NewFakeSandbox("box-1")
+	if err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+		t.Fatalf("ClearArtifacts: %v", err)
+	}
+	execs := box.Execs()
+	return execs[len(execs)-1].Command
+}

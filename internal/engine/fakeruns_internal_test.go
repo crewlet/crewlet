@@ -19,11 +19,13 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -117,7 +119,7 @@ func rigRunsOn(t *testing.T, e *Engine, pending sandbox.PendingStore, play fakeP
 	t.Helper()
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
-	bridge := bridgeFor(t, mcpbridge.Options{
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL,
 	})
 	// Every bridge route, as internal/api's mountBridge mounts them.
@@ -150,6 +152,7 @@ func rigRunsOn(t *testing.T, e *Engine, pending sandbox.PendingStore, play fakeP
 	}
 	t.Cleanup(rt.coordinator.Stop)
 	e.useSandbox(rt.pending, rt.coordinator)
+	withRunReadings(t, e)
 	if c := e.Company(); c != nil && c.Config != nil {
 		if c.Config.Providers.Sandbox == nil {
 			c.Config.Providers.Sandbox = &config.SandboxProvider{Fake: true}
@@ -162,6 +165,19 @@ func rigRunsOn(t *testing.T, e *Engine, pending sandbox.PendingStore, play fakeP
 		rig.runners[name] = r.(*sandbox.FakeRunner)
 	}
 	return rig
+}
+
+// withRunReadings gives a hand-built engine the readings of its runs every
+// node `crewlet run` builds has ([Engine.buildRunReadings]), with the one set
+// of stage buffers its floors keep ([Engine.keepLiveAdvances]): its waiter
+// counts its turn caps off them, and refuses to start without.
+func withRunReadings(t *testing.T, e *Engine) {
+	t.Helper()
+	e.stageSets.CompareAndSwap(nil, &stageSets{list: redact.NewStageBuffers(1), n: 1})
+	if e.sandboxFeeds == nil {
+		e.sandboxFeeds = e.newRunReadings(t.Context())
+		t.Cleanup(e.sandboxFeeds.Stop)
+	}
 }
 
 // started is every run the rig's runners were handed, in launch order per harness.

@@ -165,7 +165,7 @@ func (r *Receiver) gitlab(w http.ResponseWriter, req *http.Request) {
 	// as an attack. Answered as the 503 case: what is missing is on this side.
 	secret := r.secrets().GitLab
 	if _, usable := gitlabKey(secret); secret != "" && !usable {
-		log.Error("gitlab_signing_secret_malformed", "source", "gitlab",
+		log.ErrorContext(req.Context(), "gitlab_signing_secret_malformed", "source", "gitlab",
 			"detail", "integrations.gitlab.signing_secret is not a "+
 				"whsec_<standard base64> value, so it cannot be the HMAC key "+
 				"GitLab signs with and no delivery can ever verify. Re-run "+
@@ -333,7 +333,7 @@ func (r *Receiver) slack(w http.ResponseWriter, req *http.Request) {
 		// either) and its answer DISCARDED: no delivery to a seat with no
 		// app is accepted. The log tells an operator which check failed.
 		_ = signature != "" && check.verify(raw, slackDecoy(), signature)
-		log.Warn("slack_webhook_unknown_handle", "handle", handle,
+		log.WarnContext(req.Context(), "slack_webhook_unknown_handle", "handle", handle,
 			"detail", "no seat by this handle has a Slack signing secret here; "+
 				"refused as an invalid signature so the answer does not say which "+
 				"handles have an app")

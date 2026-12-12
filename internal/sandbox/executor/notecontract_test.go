@@ -91,9 +91,6 @@ var noteFixtures = map[string]noteFixture{
 		// Qwen Code continues no session: a later reply is required.
 		trailing: trailingNote{held: executor.QwenTrailingNoteHeld},
 	},
-	// Cursor Agent takes no note between its steps (ADR-0177 section 1): no
-	// hook's words reached the model in print mode on 2026.11.22-e9042b2.
-	executor.CursorAgentName: {},
 	executor.CopilotName: {
 		reads:    true,
 		wakeRead: executor.CopilotWakeRead,
@@ -115,7 +112,7 @@ var noteFixtures = map[string]noteFixture{
 		wakeRead: executor.GrokWakeRead,
 		confirms: executor.GrokConfirmsATake,
 		reaches:  grokReachesTheBridgesTool,
-		// Not measured on 1.0.92: a later reply is required.
+		// Not measured on 1.0: a later reply is required.
 		trailing: trailingNote{held: executor.GrokTrailingNoteHeld},
 	},
 	executor.MuseName: {

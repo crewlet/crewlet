@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -253,7 +254,7 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	f := newFleet(t)
 	desk := &advisorDesk{}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{
-		Self: "data-d", Local: desk, Envelopes: fleetEnvelopes,
+		Held: signedasktest.Uncounted, Incarnation: bootOf("data-d"), Local: desk, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)

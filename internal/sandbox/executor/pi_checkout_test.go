@@ -533,8 +533,8 @@ func TestAPiNoteHelpersOwnTroubleReachesTheRunsErrorStream(t *testing.T) {
 // gate prints no line of another run's as its own.
 //
 // Mutation: drop a runner's dropSkipped from its clear (Qwen Code's or Kimi
-// Code's, say), and its row goes red; Claude Code's, OpenCode's, Pi's and
-// Cursor Agent's logs sit under a directory the clear removes whole.
+// Code's, say), and its row goes red; Claude Code's, OpenCode's and Pi's logs
+// sit under a directory the clear removes whole.
 func TestTheClearDropsASkipLogNoScriptPrinted(t *testing.T) {
 	t.Parallel()
 	_, box := standInBox(t, executor.NewPi(), nil)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -48,13 +49,13 @@ func TestTheInvitationListingIsOpenUnlessAllIsAsked(t *testing.T) {
 	r.directory.invitations = []iamdomain.InvitationRow{
 		{ID: "inv-open", Sealed: "sealed", Seat: "founder",
 			Grants: []iam.Grant{iam.GrantWorklet}, InvitedBy: "alice.admin",
-			ExpiresAt: at.Add(time.Hour), Verifier: verifier},
+			ExpiresAt: fleettime.StoredDeadline(at.Add(time.Hour)), Verifier: verifier},
 		{ID: "inv-foreign", Sealed: "foreign", Seat: "sre",
-			ExpiresAt: at.Add(time.Hour)},
+			ExpiresAt: fleettime.StoredDeadline(at.Add(time.Hour))},
 		{ID: "inv-expired", Sealed: "sealed", Seat: "sre",
-			ExpiresAt: at.Add(-time.Hour)},
+			ExpiresAt: fleettime.StoredDeadline(at.Add(-time.Hour))},
 		{ID: "inv-redeemed", Sealed: "sealed", Seat: "sre",
-			ExpiresAt: at.Add(time.Hour), RedeemedAt: at.Add(-time.Minute),
+			ExpiresAt: fleettime.StoredDeadline(at.Add(time.Hour)), RedeemedAt: at.Add(-time.Minute),
 			Person: bob.String()},
 	}
 
@@ -62,7 +63,7 @@ func TestTheInvitationListingIsOpenUnlessAllIsAsked(t *testing.T) {
 	if open.status != http.StatusOK {
 		t.Fatalf("status %d (body %v)", open.status, open.body)
 	}
-	if r.directory.invited.All || !r.directory.invited.Now.Equal(at) {
+	if r.directory.invited.All || !r.directory.invited.Fleet.DeadlinesPassedBy().Equal(at) {
 		t.Errorf("the default listing asked %+v, want the open ones at the "+
 			"surface's clock", r.directory.invited)
 	}

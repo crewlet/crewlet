@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime-BLXQ4ufn.js";import{wi as t}from"./chunk-AZQBGKPR-rqEN_6pq.js";import{i as n}from"./react-Bss6qGM2.js";var r=e(n(),1);function i({onNode:e}){let n=t(),i=(0,r.useRef)(e);return i.current=e,(0,r.useLayoutEffect)(()=>{i.current(n&&n!==document.body?n:null)},[n]),null}export{i as t};

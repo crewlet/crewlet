@@ -177,7 +177,7 @@ func TestAPresenceFrameTheFleetDidNotSealShowsNobody(t *testing.T) {
 		Kind: iam.ActorHuman, Activity: Editing, At: c.Now()}
 	forged := Frame{V: frameVersion, Kind: FrameState, Node: "node-x", Room: room1,
 		Upsert: []Member{mallory}, Until: c.Now().Add(time.Minute)}
-	elsewhere, err := signedask.NewOneWay[Frame]("artifacts.other", fleetRing)
+	elsewhere, err := signedask.NewOneWay[Frame]("artifacts.other", fleetRing, FrameClockAllowance)
 	if err != nil {
 		t.Fatal(err)
 	}

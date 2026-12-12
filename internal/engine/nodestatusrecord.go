@@ -15,14 +15,14 @@ import (
 // is not on the presence) is written on a goroutine of its own, never the
 // beat, as ROWS, each a key of its own. A pass every renew period
 // ([seat.Host.RenewPeriod]) writes each row that differs from what it last
-// wrote there (each model's last answer aside, which moves every call) or was
-// last written [coord.ReconcileInterval] ago, four writes inside the bucket's
-// age ([coord.StatusFreshness]), the node's own row last; then removes each
-// row the node no longer has. Every row carries the presence epoch it was
-// written under: a new claim wakes the loop, a moved epoch rewrites every
-// row, and a node holding no presence writes nothing. A clean stop removes
-// them as a [seat.StopStep], up to the latest epoch it asked to write at,
-// never a later incarnation's ([coord.NodeStatusRecords]).
+// wrote there (aside from what moves every call or pass: [rowFingerprints])
+// or was last written [coord.ReconcileInterval] ago, four writes inside the
+// bucket's age ([coord.StatusFreshness]), the node's own row last; then
+// removes each row the node no longer has. Every row carries the presence
+// epoch it was written under: a new claim wakes the loop, a moved epoch
+// rewrites every row, and a node holding no presence writes nothing. A clean
+// stop removes them as a [seat.StopStep], up to the latest epoch it asked to
+// write at, never a later incarnation's ([coord.NodeStatusRecords]).
 
 // statusRecords is this node's status record writer: while it runs, and, once
 // its loop is stopped, until the teardown removes what it wrote.
@@ -353,17 +353,24 @@ func (w *statusRecordWriter) remove(ctx context.Context) {
 }
 
 // rowFingerprints is what decides whether each row moved, by its key: its
-// wire form with each model's last answer and the record's own instant left
-// out, since the first moves on every call a model answers and the second on
-// every pass. Its epoch is in it, so a pass that finds the presence epoch
-// moved writes every row.
+// wire form with each model's last answer, its window's time left, its wait
+// and the record's own instant left out, since the first moves on every call
+// a model answers and the rest on every pass. A row not rewritten keeps the
+// spans and the stamp of one write, which a reader judges together
+// ([coord.ModelStatus.SitOutLeft]). Its epoch is in it, so a pass that finds
+// the presence epoch moved writes every row.
 func rowFingerprints(r coord.NodeStatusRecord) map[coord.NodeStatusRowKey][]byte {
 	r.At = time.Time{}
 	if len(r.Models) > 0 {
 		models := make([]coord.ModelStatus, len(r.Models))
 		copy(models, r.Models)
 		for i := range models {
-			models[i].LastAnswer = time.Time{}
+			models[i].LastAnswer, models[i].ParkedFor = time.Time{}, 0
+			if out := models[i].SittingOut; out != nil {
+				still := *out
+				still.Left = 0
+				models[i].SittingOut = &still
+			}
 		}
 		r.Models = models
 	}

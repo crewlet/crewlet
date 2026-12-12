@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -27,7 +28,7 @@ func otlpReceiver(t *testing.T, upstream string) *sandbox.OtelReceiver {
 	t.Helper()
 	receiver, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
 		BaseURL:          "https://engine.internal",
-		Tokens:           otelTokensFor(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "test-key")}),
+		Tokens:           otelTokensFor(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "test-key")}),
 		TokenTTL:         time.Hour,
 		UpstreamEndpoint: upstream,
 	})
@@ -97,7 +98,7 @@ func TestAnExportWithoutAValidTokenIsRefused(t *testing.T) {
 	receiver := otlpReceiver(t, "")
 	a := newApp(t, api.Options{OtelReceiver: receiver})
 	good := tokenFor(t, receiver, "trace-abc")
-	attackers, err := otelTokensFor(t, sandbox.OtelTokenOptions{
+	attackers, err := otelTokensFor(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "attacker-key")}).Mint("trace-abc", time.Hour)
 	if err != nil {
 		t.Fatalf("Mint: %v", err)

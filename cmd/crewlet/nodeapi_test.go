@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -160,8 +161,7 @@ func TestTheCheckNamesADanglingBindingThroughTheNodesOwnWiring(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	e := bootedEngineAt(t, peopleCompanyYAML, time.Time{})
-	boot := bootstrapFor(t, 0)
-	boot.API.Port = reservePort(t)
+	boot := bootstrapFor(t, reservePort(t))
 	surface, err := serveNode(t, boot, e)
 	if err != nil {
 		t.Fatalf("serve the node's API: %v", err)
@@ -279,13 +279,13 @@ func TestTheBootSaysWhereTheFirstPersonIsInvited(t *testing.T) {
 	ops := session.Seat{Handle: "ops-lead", Name: "Ops lead", Kind: "human"}
 	both := func() ([]session.Seat, bool) { return []session.Seat{founder, ops}, true }
 	claimed := func(c iamdomain.SeatClaims) seatClaims {
-		return func(context.Context, time.Time) (iamdomain.SeatClaims, error) { return c, nil }
+		return func(context.Context, fleettime.Clock) (iamdomain.SeatClaims, error) { return c, nil }
 	}
 	free := claimed(iamdomain.SeatClaims{})
 	machine := iamdomain.SeatBinding{Person: "m-ops", Kind: iam.KindMachine,
 		Login: "token:ops", Stage: iam.StageActive, Seat: "ops-lead"}
 	invitation := iamdomain.SeatInvitation{Invitation: "inv-7", Seat: "founder",
-		ExpiresAt: time.Now().Add(time.Hour)}
+		ExpiresAt: fleettime.New(nil, nil).DeadlineIn(time.Hour)}
 	for _, tc := range []struct {
 		name    string
 		anybody func(context.Context) (bool, error)
@@ -330,7 +330,7 @@ func TestTheBootSaysWhereTheFirstPersonIsInvited(t *testing.T) {
 		// A SEAT LISTING THAT CANNOT BE READ names no seat it cannot vouch
 		// is free, and points at the command that asks again.
 		{"the seats cannot be read", nobody, both,
-			func(context.Context, time.Time) (iamdomain.SeatClaims, error) {
+			func(context.Context, fleettime.Clock) (iamdomain.SeatClaims, error) {
 				return iamdomain.SeatClaims{}, errors.New("not caught up")
 			},
 			true, []string{"crewlet iam seats -unheld", "Company › Org chart",
@@ -348,7 +348,7 @@ func TestTheBootSaysWhereTheFirstPersonIsInvited(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			detail, said := unclaimedDetail(t.Context(), tc.anybody, tc.seats, tc.claims,
-				time.Now())
+				fleettime.New(nil, nil))
 			if said != tc.said {
 				t.Fatalf("logged %v (%q), want %v", said, detail, tc.said)
 			}

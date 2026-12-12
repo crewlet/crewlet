@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
@@ -88,17 +89,22 @@ func (f *fakeOperateNode) touched() bool {
 	return f.drains > 0 || len(f.stops) > 0
 }
 
-// fakeOperatePeople is a directory page a case states, or the error it answers.
+// fakeOperatePeople is a directory page and count a case states, or the
+// errors they answer.
 type fakeOperatePeople struct {
-	page  iamdomain.PeoplePage
-	err   error
-	asked []iamdomain.PeopleQuery
+	page     iamdomain.PeoplePage
+	err      error
+	asked    []iamdomain.PeopleQuery
+	count    int
+	countErr error
 }
 
 func (f *fakeOperatePeople) People(_ context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error) {
 	f.asked = append(f.asked, q)
 	return f.page, f.err
 }
+
+func (f *fakeOperatePeople) PeopleCount(context.Context) (int, error) { return f.count, f.countErr }
 
 // fakeOperateDocument is an active revision a case states.
 type fakeOperateDocument struct{}
@@ -173,8 +179,14 @@ func newOperateWorld(t *testing.T, opts api.Options) operateWorld {
 	opts.Operate.People, opts.Operate.Node = w.people, w.node
 	w.limits = coordmemory.NewFleet()
 	opts.Operate.Limits = w.limits
+	if opts.Operate.Storage == nil {
+		opts.Operate.Storage = w.limits
+	}
 	if opts.Operate.Totals == nil {
 		opts.Operate.Totals = w.limits
+	}
+	if opts.Operate.Runs == nil {
+		opts.Operate.Runs = sandbox.NewCoordStore(w.limits)
 	}
 	if opts.Backup == nil {
 		opts.Backup = w.backup
@@ -219,6 +231,7 @@ var operatePaths = []struct{ method, path string }{
 	{http.MethodGet, "/operate/v1/integrations"},
 	{http.MethodGet, "/operate/v1/usage"},
 	{http.MethodGet, "/operate/v1/usage/totals"},
+	{http.MethodGet, "/operate/v1/gauges"},
 	{http.MethodGet, "/operate/v1/members"},
 	{http.MethodGet, "/operate/v1/schedule"},
 	{http.MethodPost, "/operate/v1/backup"},
@@ -391,7 +404,8 @@ func TestTheCapabilitiesNameTheServedVersions(t *testing.T) {
 		t.Errorf("capabilities = %+v", doc)
 	}
 	for _, want := range []api.OperateFeature{api.FeatureOperateBackup,
-		api.FeatureOperateMembers, api.FeatureOperateDrain, api.FeatureOperateUsageTotals} {
+		api.FeatureOperateMembers, api.FeatureOperateDrain, api.FeatureOperateUsageTotals,
+		api.FeatureOperateGauges, api.FeatureOperateWithheld} {
 		if !slices.Contains(doc.Features, want) {
 			t.Errorf("capabilities do not list %q: %v", want, doc.Features)
 		}
@@ -796,5 +810,292 @@ func TestOperateLimitsAreWrittenAtTheirVersion(t *testing.T) {
 	}
 	if first := set[0].Limits; first == nil || first.Before.MaxPeople != nil || *first.After.MaxPeople != 25 {
 		t.Errorf("the first write's audit says %+v, want none before and 25 after", first)
+	}
+}
+
+// THE STORAGE LIMIT RIDES THE LIMITS RECORD: written with the others, kept by
+// a write that leaves it out (a caller older than it), lifted by null,
+// audited before and after, and answered beside the last count.
+//
+// Mutation: read a left-out `max_storage_bytes` as none, and the write that
+// knows nothing of it lifts the limit.
+func TestOperateKeepsTheStorageLimitAWriteLeavesOut(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	read := func() api.OperateLimits {
+		t.Helper()
+		got := do(t, w.app, http.MethodGet, "/operate/v1/limits", operateCredential)
+		var l api.OperateLimits
+		if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &l) != nil {
+			t.Fatalf("limits answered %d: %s", got.status, got.body)
+		}
+		return l
+	}
+	at := func(v uint64) string { return strconv.FormatUint(v, 10) }
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_storage_bytes": 1073741824, "storage_counts_backups": true, "version": 0}`); got.status != http.StatusOK {
+		t.Fatalf("a write with a storage limit answered %d: %s", got.status, got.body)
+	}
+	first := read()
+	if first.MaxStorageBytes == nil || *first.MaxStorageBytes != 1<<30 || !first.StorageCountsBackups ||
+		first.Storage != nil {
+		t.Fatalf("the limits read %+v, want 1 GiB counting backups and no count yet", first)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_people": 5, "version": `+at(first.Version)+`}`); got.status != http.StatusOK {
+		t.Fatalf("a write leaving the storage limit out answered %d: %s", got.status, got.body)
+	}
+	second := read()
+	if second.MaxStorageBytes == nil || *second.MaxStorageBytes != 1<<30 || !second.StorageCountsBackups {
+		t.Fatalf("a write leaving the storage limit out left %+v, want it kept", second)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_storage_bytes": -1, "version": `+at(second.Version)+`}`); got.status != http.StatusBadRequest {
+		t.Fatalf("a storage limit below zero answered %d: %s", got.status, got.body)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_storage_bytes": null, "version": `+at(second.Version)+`}`); got.status != http.StatusOK {
+		t.Fatalf("a write lifting the storage limit answered %d: %s", got.status, got.body)
+	}
+	counted := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	if err := w.limits.RecordStorageCount(t.Context(), coord.StorageCount{Node: "node-a", Bytes: 42,
+		BackupBytes: 7, CountedAt: counted}); err != nil {
+		t.Fatal(err)
+	}
+	third := read()
+	if third.MaxStorageBytes != nil || third.Storage == nil || third.Storage.Bytes != 42 ||
+		third.Storage.BackupBytes != 7 || !third.Storage.CountedAt.Equal(counted) {
+		t.Errorf("the limits read %+v (storage %+v), want no limit and the last count", third, third.Storage)
+	}
+	var last *types.LimitsChange
+	for _, r := range w.audit.acted() {
+		if r.Tool == "set_limits" {
+			last = r.Limits
+		}
+	}
+	if last == nil || last.Before.MaxStorageBytes == nil || *last.Before.MaxStorageBytes != 1<<30 ||
+		last.After.MaxStorageBytes != nil {
+		t.Errorf("the lifting write's audit says %+v, want 1 GiB before and none after", last)
+	}
+}
+
+// A STORAGE LIMIT NAMED IN ANOTHER CASE IS THE LIMIT, set and lifted alike:
+// the body decodes keys without regard to case, so a key it took is never
+// read as left out and the old limit kept.
+//
+// Mutation: probe for the exact key alone, and the upper-case write answers
+// 200 with the old limit standing.
+func TestOperateReadsTheStorageLimitInAnyCase(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	var answered string
+	write := func(body string) api.OperateLimits {
+		t.Helper()
+		got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits", body)
+		var l api.OperateLimits
+		if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &l) != nil {
+			t.Fatalf("%s answered %d: %s", body, got.status, got.body)
+		}
+		answered = got.body
+		return l
+	}
+	first := write(`{"max_storage_bytes": 1000, "version": 0}`)
+	second := write(`{"MAX_STORAGE_BYTES": 2000, "version": ` + strconv.FormatUint(first.Version, 10) + `}`)
+	if second.MaxStorageBytes == nil || *second.MaxStorageBytes != 2000 {
+		t.Fatalf("an upper-case limit of 2000 was not taken: the write answered %s", answered)
+	}
+	third := write(`{"Max_Storage_Bytes": null, "version": ` + strconv.FormatUint(second.Version, 10) + `}`)
+	if third.MaxStorageBytes != nil {
+		t.Errorf("a mixed-case null was not taken: the write answered %s", answered)
+	}
+}
+
+// A NOTICE RIDES THE LIMITS RECORD: written with the limits, kept by a write
+// that leaves `notices` out (a caller older than them), cleared by `[]` or
+// null, refused when no member could be shown it, and audited by id alone.
+//
+// Mutation: read a left-out `notices` as none, and the limits write that
+// knows nothing of notices clears them.
+func TestOperateNoticesAreKeptByAWriteThatLeavesThemOut(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	read := func() api.OperateLimits {
+		t.Helper()
+		got := do(t, w.app, http.MethodGet, "/operate/v1/limits", operateCredential)
+		var l api.OperateLimits
+		if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &l) != nil {
+			t.Fatalf("limits answered %d: %s", got.status, got.body)
+		}
+		return l
+	}
+	at := func(v uint64) string { return strconv.FormatUint(v, 10) }
+	if l := read(); l.Notices == nil || len(l.Notices) != 0 {
+		t.Fatalf("an unset record reads notices %#v, want an empty list", l.Notices)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits", `{"version": 0, "notices": [
+		{"id": "maint", "kind": "maintenance", "severity": "warning", "title": "Maintenance tonight",
+		 "body": "A short pause around 22:00 UTC.", "ends_at": "2030-01-01T23:00:00+01:00"}]}`); got.status != http.StatusOK {
+		t.Fatalf("a write with a notice answered %d: %s", got.status, got.body)
+	}
+	first := read()
+	if len(first.Notices) != 1 || first.Notices[0].ID != "maint" || first.Notices[0].EndsAt == nil ||
+		first.Notices[0].EndsAt.Location() != time.UTC || first.Notices[0].EndsAt.Hour() != 22 {
+		t.Fatalf("the notices read %+v, want the one written, its end in UTC", first.Notices)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_people": 10, "version": `+at(first.Version)+`}`); got.status != http.StatusOK {
+		t.Fatalf("a write leaving notices out answered %d: %s", got.status, got.body)
+	}
+	second := read()
+	if len(second.Notices) != 1 || second.Notices[0].ID != "maint" || *second.MaxPeople != 10 {
+		t.Fatalf("a write leaving notices out left %+v, want the notice kept", second)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits", `{"version": `+at(second.Version)+
+		`, "notices": [{"id": "Bad Id", "kind": "general", "severity": "info", "title": "t"}]}`); got.status != http.StatusBadRequest {
+		t.Fatalf("a notice with a bad id answered %d: %s", got.status, got.body)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"version": `+at(second.Version)+`, "notices": null}`); got.status != http.StatusOK {
+		t.Fatalf("a write clearing the notices answered %d: %s", got.status, got.body)
+	}
+	if l := read(); len(l.Notices) != 0 || l.MaxPeople != nil {
+		t.Errorf("a write of null notices left %+v, want none", l)
+	}
+	var last *types.LimitsChange
+	for _, r := range w.audit.acted() {
+		if r.Tool == "set_limits" {
+			last = r.Limits
+		}
+	}
+	if last == nil || !slices.Equal(last.Before.Notices, []string{"maint"}) || len(last.After.Notices) != 0 {
+		t.Errorf("the clearing write's audit says %+v, want the notice's id before and none after", last)
+	}
+}
+
+// THE HOLD IS KEPT BY A WRITE THAT LEAVES IT OUT, so a caller written before it
+// never lifts it, null lifts it, and a hold kept keeps when it began whatever
+// its reason becomes. A reason outside the notice kinds is refused (ADR-0205).
+func TestOperateHoldIsKeptByAWriteThatLeavesItOut(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	read := func() api.OperateLimits {
+		t.Helper()
+		got := do(t, w.app, http.MethodGet, "/operate/v1/limits", operateCredential)
+		var l api.OperateLimits
+		if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &l) != nil {
+			t.Fatalf("limits answered %d: %s", got.status, got.body)
+		}
+		if !strings.Contains(got.body, `"hold":`) {
+			t.Fatalf("limits answered without a hold member: %s", got.body)
+		}
+		return l
+	}
+	write := func(body string, want int) {
+		t.Helper()
+		if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits", body); got.status != want {
+			t.Fatalf("PUT %s answered %d, want %d: %s", body, got.status, want, got.body)
+		}
+	}
+	at := func(v uint64) string { return strconv.FormatUint(v, 10) }
+	if l := read(); l.Hold != nil {
+		t.Fatalf("an unset record reads hold %+v, want null", l.Hold)
+	}
+	write(`{"version": 0, "hold": {"reason": "billing"}}`, http.StatusOK)
+	held := read()
+	if held.Hold == nil || held.Hold.Reason != coord.NoticeBilling || held.Hold.Since.IsZero() {
+		t.Fatalf("the hold reads %+v, want billing with when it began", held.Hold)
+	}
+	write(`{"max_people": 10, "version": `+at(held.Version)+`}`, http.StatusOK)
+	kept := read()
+	if kept.Hold == nil || !kept.Hold.Since.Equal(held.Hold.Since) || *kept.MaxPeople != 10 {
+		t.Fatalf("a write leaving the hold out left %+v, want it kept", kept.Hold)
+	}
+	write(`{"version": `+at(kept.Version)+`, "hold": {"reason": "limit"}}`, http.StatusOK)
+	moved := read()
+	if moved.Hold == nil || moved.Hold.Reason != coord.NoticeLimit || !moved.Hold.Since.Equal(held.Hold.Since) {
+		t.Fatalf("a hold rewritten reads %+v, want the new reason and the first start", moved.Hold)
+	}
+	write(`{"version": `+at(moved.Version)+`, "hold": {"reason": "unpaid"}}`, http.StatusBadRequest)
+	write(`{"version": `+at(moved.Version)+`, "hold": {"reason": "billing", "since": "2030-01-01T00:00:00Z"}}`,
+		http.StatusBadRequest)
+	write(`{"version": `+at(moved.Version)+`, "hold": null}`, http.StatusOK)
+	if l := read(); l.Hold != nil {
+		t.Errorf("a write of a null hold left %+v, want none", l.Hold)
+	}
+	var last *types.LimitsChange
+	for _, r := range w.audit.acted() {
+		if r.Tool == "set_limits" {
+			last = r.Limits
+		}
+	}
+	if last == nil || last.Before.Hold != "limit" || last.After.Hold != "" {
+		t.Errorf("the lifting write's audit says %+v, want the hold's reason before and none after", last)
+	}
+}
+
+// WITHHELD FEATURES AND THE PLAN PAGE ARE KEPT BY A WRITE THAT LEAVES THEM OUT,
+// so a caller written before them never gives a feature back; `[]` and null
+// clear them, the record holds them in one order, and a feature no engine
+// names or a plan page no member could be sent to is refused (ADR-0209).
+//
+// Mutation: start a write from no withheld features, and the storage write
+// gives the audit log back.
+func TestOperateWithheldFeaturesAreKeptByAWriteThatLeavesThemOut(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	read := func() api.OperateLimits {
+		t.Helper()
+		got := do(t, w.app, http.MethodGet, "/operate/v1/limits", operateCredential)
+		var l api.OperateLimits
+		if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &l) != nil {
+			t.Fatalf("limits answered %d: %s", got.status, got.body)
+		}
+		if !strings.Contains(got.body, `"withheld":[`) || !strings.Contains(got.body, `"plan_page":`) {
+			t.Fatalf("limits answered without withheld and plan_page members: %s", got.body)
+		}
+		return l
+	}
+	write := func(body string, want int) {
+		t.Helper()
+		if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits", body); got.status != want {
+			t.Fatalf("PUT %s answered %d, want %d: %s", body, got.status, want, got.body)
+		}
+	}
+	at := func(v uint64) string { return strconv.FormatUint(v, 10) }
+	if l := read(); len(l.Withheld) != 0 || l.PlanPage != nil {
+		t.Fatalf("an unset record reads withheld %v and plan page %v, want none", l.Withheld, l.PlanPage)
+	}
+	const page = "https://console.example.com/companies/c1/plan"
+	write(`{"version": 0, "withheld": ["audit_export", "approvals"], "plan_page": "`+page+`"}`, http.StatusOK)
+	set := read()
+	if !slices.Equal(set.Withheld, []coord.Feature{coord.FeatureApprovals, coord.FeatureAuditExport}) ||
+		set.PlanPage == nil || *set.PlanPage != page {
+		t.Fatalf("the record reads withheld %v and plan page %v, want both in the record's order",
+			set.Withheld, set.PlanPage)
+	}
+	write(`{"max_people": 10, "max_storage_bytes": 1024, "version": `+at(set.Version)+`}`, http.StatusOK)
+	kept := read()
+	if !slices.Equal(kept.Withheld, set.Withheld) || kept.PlanPage == nil || *kept.MaxPeople != 10 {
+		t.Fatalf("a write leaving them out left withheld %v and plan page %v, want both kept",
+			kept.Withheld, kept.PlanPage)
+	}
+	for _, bad := range []string{`"withheld": ["sso"]`, `"withheld": ["approvals", "approvals"]`,
+		`"plan_page": "http://console.example.com/plan"`, `"plan_page": ""`,
+		`"plan_page": "https://console.example.com/plan?want=approvals"`} {
+		write(`{"version": `+at(kept.Version)+`, `+bad+`}`, http.StatusBadRequest)
+	}
+	write(`{"version": `+at(kept.Version)+`, "withheld": [], "plan_page": null}`, http.StatusOK)
+	if l := read(); len(l.Withheld) != 0 || l.PlanPage != nil {
+		t.Errorf("a write of [] and null left withheld %v and plan page %v, want none", l.Withheld, l.PlanPage)
+	}
+	var last *types.LimitsChange
+	for _, r := range w.audit.acted() {
+		if r.Tool == "set_limits" {
+			last = r.Limits
+		}
+	}
+	if last == nil || !slices.Equal(last.Before.Withheld, []string{"approvals", "audit_export"}) ||
+		last.Before.PlanPage != page || last.After.Withheld != nil || last.After.PlanPage != "" {
+		t.Errorf("the clearing write's audit says %+v, want the features and page before and none after", last)
 	}
 }

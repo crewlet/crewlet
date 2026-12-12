@@ -364,7 +364,7 @@ func (r CheckRow) encodedBytes() int {
 		key string
 		at  time.Time
 	}{
-		{"queued_at", r.QueuedAt}, {"started_at", r.StartedAt}, {"finished_at", r.FinishedAt},
+		{"queued_at", r.QueuedAt}, {"started_at", r.StartedAt.Shown()}, {"finished_at", r.FinishedAt},
 	} {
 		if !t.at.IsZero() {
 			n += field(t.key, timeBytes(t.at), false)

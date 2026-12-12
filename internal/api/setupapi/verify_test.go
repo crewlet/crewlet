@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/atlassianhost"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/provision"
@@ -548,6 +549,7 @@ func TestNewRefusesAProbeSetMissingAKind(t *testing.T) {
 		Status: &statusStore{}, SlackApps: func() map[string]string { return nil },
 		StateCipher: testCipher(t), StateClaims: coordmemory.NewFleet(),
 		WebhookBaseKey: oneListener, Access: &fakeAccess{}, SSHTests: coordmemory.NewFleet(), SSH: &fakeSSHAccess{},
+		FleetTime: fleettime.New(nil, nil),
 	})
 	if err == nil || !strings.Contains(err.Error(), "gitlab") {
 		t.Fatalf("a probe set without gitlab built a surface: %v", err)

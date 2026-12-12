@@ -36,12 +36,9 @@ func askingCompany(t *testing.T, e *Engine) {
 // does.
 func askSwe(t *testing.T, e *Engine, q *memory.Queue, brief string, trace events.TraceContext) (string, *events.Event) {
 	t.Helper()
-	channelID, err := e.a2aService(e.Company()).Open(t.Context(), a2a.Ask{
+	channelID := openChannel(t, e.a2aService(e.Company()), a2a.Ask{
 		Requester: "ceo", Target: "swe", Brief: brief, SenderRole: "CEO",
 	})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
 	for _, ev := range q.History() {
 		if req, ok := events.DataAs[*types.A2ARequest](ev); ok && req.ChannelID == channelID {
 			wake := *ev

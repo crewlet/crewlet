@@ -306,14 +306,14 @@ func (a *App) mountCode(mux authz.Mux) error {
 	if !a.servesGit {
 		return nil
 	}
-	guard := authz.ContextGuard(authz.NoChart{})
+	guard := authz.ContextGuard(authz.NoChart{}, a.fleet)
 	var failures []error
 	mount := func(router *authz.Router, pattern string, p authz.Policy, h http.Handler) {
 		if err := router.Handle(pattern, p, h); err != nil {
 			failures = append(failures, err)
 		}
 	}
-	git := authz.NewRouter(mux, guard).Refusing(gitRefusal)
+	git := authz.NewRouter(mux, guard, a.fleet).Refusing(gitRefusal)
 	transport := authz.Policy{Action: authz.ActionCodeGit}
 	mount(git, host.PatternInfoRefs, transport, a.gitRoute(GitRoutes.InfoRefs))
 	mount(git, host.PatternUploadPack, transport, a.gitRoute(GitRoutes.UploadPack))
@@ -331,7 +331,7 @@ func (a *App) mountCode(mux authz.Mux) error {
 	// where git is served: it checks THIS node's cache, which a node without
 	// the role does not keep — and so is the read of one, which a draining
 	// node still answers.
-	rest := authz.NewRouter(mux, guard)
+	rest := authz.NewRouter(mux, guard, a.fleet)
 	for pattern, h := range map[string]http.HandlerFunc{
 		"POST /gitlet/repos/{name}/verify":     a.serveCodeVerify,
 		"GET /gitlet/repos/{name}/verify/{id}": a.serveCodeVerification,
@@ -598,7 +598,7 @@ func (a *App) serveCodeVerify(w http.ResponseWriter, r *http.Request) {
 	default:
 		// The sentence too, for viewOf's reason: a node whose memory
 		// cannot hold the check names the node to run it on.
-		log.Warn("api_code_verify_refused", "repo", name, "repair", repair, "error", err)
+		log.WarnContext(r.Context(), "api_code_verify_refused", "repo", name, "repair", repair, "error", err)
 		httpjson.FailWith(w, http.StatusInternalServerError, httpjson.CodeQueryFailed,
 			map[string]string{"detail": err.Error()})
 	}

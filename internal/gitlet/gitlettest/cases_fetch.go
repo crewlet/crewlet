@@ -24,7 +24,7 @@ func busySlotsAnswer503(t *testing.T, newFleet NewFleet) {
 	held, reached := make(chan struct{}), make(chan struct{})
 	c.Fleet.Faults().Arm(gitletfault.HostHookAdmitted, gitletfault.Action{Once: true, Block: held, Reached: reached})
 	pushed := make(chan Pushed, 1)
-	go func() { pushed <- p.Push(c.Ctx, work, c.URL(0), "main") }()
+	go func() { pushed <- p.PushOnce(c.Ctx, work, c.URL(0), "main") }()
 	<-reached
 	// THE PUSH HOLDS THE ONE SLOT, so a clone waits the slot wait for it.
 	_, stderr, err := NewPerson(t, c.Fleet, "dev").TryClone(c.Ctx, c.URL(0))

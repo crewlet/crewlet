@@ -578,7 +578,7 @@ func (s *Service) versionMoved(w http.ResponseWriter, r *http.Request, key strin
 			"could not be written")
 		return
 	}
-	head := shapeHead(moved.Head, a.Role(), a.Elevated())
+	head := s.gate.shapeHead(moved.Head, a.Role(), a.Elevated())
 	// ITS FOLDER ONLY WHERE THE PUBLISHER SEES IT, as every read of a head
 	// names it; a folder this node could not decide on is left out, which
 	// shows less rather than more.

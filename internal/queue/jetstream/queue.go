@@ -254,6 +254,19 @@ type Config struct {
 	// flag or caller outside this package can reach it; set by this
 	// package's own tests and nothing else — see [lingerClock].
 	clock lingerClock
+
+	// readFault, when set, is asked before each read of what a mailbox holds
+	// now ([attachment.readNow]), and an error it returns is that read's. It
+	// fails a read as a broker stalled for a whole ack window would
+	// ([errUnanswered]), with no such stall. Set by this package's own tests
+	// and nothing else, as clock is.
+	readFault func(drainRead) error
+
+	// beforeGate, when set, is called at each consume loop's top just before
+	// its gate is read ([attachment.atTop]), so a case can reopen a gate a
+	// handler's outcome shut before the loop reads it, which no verb can time.
+	// Set by this package's own tests and nothing else, as clock is.
+	beforeGate func()
 }
 
 // TLS is the transport material for an external NATS server.
@@ -1256,6 +1269,7 @@ func (q *Queue) leaseLinkTiming(js jetstream.JetStream) dataPathTiming {
 	}
 	if t.probe == nil {
 		t.probe = func(ctx context.Context) error {
+			//metaterm:bound the lease link's probe: its silence past dataPathBound is what it measures
 			_, err := js.AccountInfo(ctx)
 			return err
 		}
@@ -1723,6 +1737,15 @@ func (q *Queue) ensureDurableConsumer(ctx context.Context, stream string,
 	return cons, false, nil
 }
 
+// deleteConsumer deletes a durable consumer as a metadata write is asked
+// ([jsprovision.Timing.Write]): a second ask of one already applied is answered
+// not found, which every caller reads as gone.
+func (q *Queue) deleteConsumer(ctx context.Context, stream, name string) error {
+	return q.provisioning().Write(ctx, func(ctx context.Context) error {
+		return q.js.DeleteConsumer(ctx, stream, name)
+	}, nil)
+}
+
 // DeleteSubscription destroys the durable consumer and the mail it retains.
 //
 // Deliberately does not require a local attachment: decommissioning a role
@@ -1739,14 +1762,13 @@ func (q *Queue) DeleteSubscription(ctx context.Context, topic, group string) (bo
 	// topic's consumer standing, which a listing still finds and a retry
 	// finishes; the other order would leave a lane no listing names.
 	if queue.HasLane(topic) {
-		lane := queue.LaneOf(topic)
-		laneErr := q.js.DeleteConsumer(ctx, stream, consumerName(lane, group))
+		laneErr := q.deleteConsumer(ctx, stream, consumerName(queue.LaneOf(topic), group))
 		if laneErr != nil && !errors.Is(laneErr, jetstream.ErrConsumerNotFound) {
 			return false, fmt.Errorf("delete the priority lane of %s/%s: %w", topic, group,
 				q.brokerFailed(ctx, laneErr))
 		}
 	}
-	err = q.js.DeleteConsumer(ctx, stream, consumerName(topic, group))
+	err = q.deleteConsumer(ctx, stream, consumerName(topic, group))
 	if err == nil || errors.Is(err, jetstream.ErrConsumerNotFound) {
 		q.dropPulls(stream, consumerName(topic, group), consumerName(queue.LaneOf(topic), group))
 	}

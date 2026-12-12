@@ -134,6 +134,33 @@ func (p *Probe) Killed(command any) {
 	}
 }
 
+// WordMax is the most of a peer's word the box's modules log or compare,
+// common.mjs's WORD_MAX, which a case pins a cut to rather than a copy of it.
+func (p *Probe) WordMax() int {
+	p.t.Helper()
+	return p.bound("word_max", "WORD_MAX")
+}
+
+// EntryMax is the most of one entry supervisor.log keeps, common.mjs's
+// ENTRY_MAX, which a case pins a cut to rather than a copy of it.
+func (p *Probe) EntryMax() int {
+	p.t.Helper()
+	return p.bound("entry_max", "ENTRY_MAX")
+}
+
+// bound is common.mjs's bound name, as the box's modules hold it, which the
+// probe's op answers under the op's own name.
+func (p *Probe) bound(op, name string) int {
+	p.t.Helper()
+	var got map[string]json.RawMessage
+	p.Do(map[string]string{"op": op}, &got)
+	var n int
+	if err := json.Unmarshal(got[op], &n); err != nil || n <= 0 {
+		p.t.Fatalf("the probe read %s as %s, want a bound", name, got[op])
+	}
+	return n
+}
+
 // send writes command to the probe and answers its op.
 func (p *Probe) send(command any) string {
 	p.t.Helper()

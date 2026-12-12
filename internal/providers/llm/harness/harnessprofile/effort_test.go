@@ -74,7 +74,7 @@ func TestClaudeCodesAliasesNameTheModelsTheyFollow(t *testing.T) {
 func TestAnEffortProblemSaysWhatTheHarnessTakes(t *testing.T) {
 	t.Parallel()
 	claude, _ := Builtin("claude-code")
-	cursor, _ := Builtin("cursor-agent")
+	gemini, _ := Builtin("gemini-cli")
 	for _, tc := range []struct {
 		p                  Profile
 		model, level, want string
@@ -83,7 +83,7 @@ func TestAnEffortProblemSaysWhatTheHarnessTakes(t *testing.T) {
 		{claude, "sonnet", "ultra", `takes "low", "medium", "high", "xhigh" or "max", not "ultra"`},
 		{claude, "claude-haiku-4-5", "low", "runs claude-haiku-4-5 with no reasoning effort setting"},
 		{claude, "claude-opus-4-6", "xhigh", `on claude-opus-4-6, not "xhigh"`},
-		{cursor, "gpt-5.5", "high", "as part of the model id"},
+		{gemini, "gemini-2.5-pro", "high", "only from its own settings file"},
 	} {
 		got := tc.p.EffortProblem("the harness", tc.model, tc.level)
 		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
@@ -115,7 +115,7 @@ func TestAnEffortTheEngineCannotPassIsRefused(t *testing.T) {
 			t.Errorf("%s: Load = %v, want an error containing %q", tc.name, err, tc.want)
 		}
 	}
-	if _, err := Load("cursor-agent", map[string]any{
+	if _, err := Load("gemini-cli", map[string]any{
 		"effort": map[string]any{"args": []any{"--think", "{effort}"}, "levels": []any{"low", "high"}}}); err != nil {
 		t.Errorf("an operator's own effort: %v", err)
 	}

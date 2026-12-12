@@ -32,7 +32,7 @@ func readLinux(root fs.FS) (Memory, error) {
 	if err != nil {
 		return Memory{}, err
 	}
-	m := Memory{Bytes: physical, From: "/proc/meminfo"}
+	m := Memory{Bytes: physical, From: FromMemTotal}
 	limits, err := cgroupLimits(root)
 	if err != nil {
 		return Memory{}, err

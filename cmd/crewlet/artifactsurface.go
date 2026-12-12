@@ -40,7 +40,7 @@ func artifactsSurfaces(e *engine.Engine, boot *config.Bootstrap) (
 	gate := artifactsGate(e, boot, arts)
 	// THE READY REPORTS ARE COUNTED INTO THE ENGINE'S OWN METER, beside the
 	// events its recording sites count, so the burn alarm judges one ledger.
-	ready, err := objectives.NewBeacon(e.Objectives(), nil)
+	ready, err := objectives.NewBeacon(e.Objectives(), nil, e.FleetTime())
 	if err != nil {
 		return nil, nil, fmt.Errorf("api: the ready beacon: %w", err)
 	}
@@ -66,11 +66,11 @@ func artifactsSurfaces(e *engine.Engine, boot *config.Bootstrap) (
 	// built from (engine.ArtifactServing), so a frame minted here and the
 	// document it loads there are one reading of the keyring and the URL.
 	if boot.API.Artifacts.ExternalBase() != "" {
-		tickets, origins, err := engine.ArtifactServing(boot) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
+		tickets, origins, err := engine.ArtifactServing(e, boot) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
 		if err != nil {
 			return nil, nil, fmt.Errorf("api: the artifact frames: %w", err)
 		}
-		frames, err := artifactserve.NewFrames(tickets, origins, nil)
+		frames, err := artifactserve.NewFrames(tickets, origins)
 		if err != nil {
 			return nil, nil, fmt.Errorf("api: the artifact frames: %w", err)
 		}
@@ -87,12 +87,13 @@ func artifactsSurfaces(e *engine.Engine, boot *config.Bootstrap) (
 // surface that touches one (the artifacts' routes and questions and the
 // datastore's alike): the artifact's head and its reader records through the
 // estate router, the chart the rest of the API decides by, the company's own
-// artifacts settings read per decision, the company's roster, and the Tier A
-// plan quotas this node stamps.
+// artifacts settings read per decision, the company's roster, the Tier A
+// plan quotas this node stamps, and the address every artifact's link is on.
 func artifactsGate(e *engine.Engine, boot *config.Bootstrap, arts estate.Artifacts) artifactsapi.Gate {
 	return artifactsapi.Gate{
 		Heads: arts, Chart: engine.ChartAuthorityOf(e), Marks: arts,
 		Roster: companyRoster{e: e}, Limits: boot.Artifacts.Stamp,
+		ExternalBase: boot.API.ExternalBase(), Clock: e.FleetTime(),
 		Company: func() config.CompanyArtifacts {
 			if company, _ := companyConfig(e); company != nil {
 				return company.Artifacts

@@ -204,13 +204,14 @@ const (
 	ReleaseLimitPerSweep = 2
 
 	// AcquireBackoff is how long a seat whose acquire pipeline failed is
-	// not re-attempted HERE.
-	//
-	// A failed acquire (bad MCP command, an unresolved credential) is almost
-	// never transient, and retrying on the next sweep spins: claim, spawn,
-	// fail, release, with an MCP fork each time. A TTL of backoff gives a
-	// peer a clear run at it and cuts the noise from twelve attempts a minute
-	// to one. Not permanent: config changes.
+	// not re-attempted HERE; a peer, which this failure never backs off, may
+	// take it at once. A failure that reaches the host has outlasted its own
+	// retries: a bad MCP command or an unresolved credential never clears by
+	// itself, and a broker's passing answer is asked again inside the hook
+	// within that read's bound (memsync's minute, a pull nobody serves yet
+	// included). Retrying on the next sweep spins claim, spawn, fail, release,
+	// an MCP fork each time; a TTL cuts twelve attempts a minute to one. Not
+	// permanent: config changes.
 	//
 	// ONE TTL, not the number 45: a host with a shorter TTL derives its
 	// backoff from it. This is the value at the shipped TTL.

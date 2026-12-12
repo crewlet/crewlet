@@ -52,13 +52,26 @@ func addHeld(a, b int64) int64 {
 
 func (f BoxMeterFigures) negative() bool { return f.BoxMS < 0 || f.CPUMilliMS < 0 || f.MemoryMiBMS < 0 }
 
-// BoxMeterEntry is one box's figures, the instant of the last resource metrics
-// sample charged to it, and when the meter first found its pod gone.
+// BoxMeterEntry is one box's figures, the most any one resource metrics sample
+// said it used (what its seat's next boxes are sized from once it ends,
+// ADR-0194), the instant of the last sample charged to it, and when the meter
+// first found its pod gone.
 type BoxMeterEntry struct {
 	UID string `json:"uid"`
 	BoxMeterFigures
-	Sampled time.Time `json:"sampled,omitzero"`
-	Gone    time.Time `json:"gone,omitzero"`
+	PeakCPUMillicores int64     `json:"peak_cpu_millicores,omitempty"`
+	PeakMemoryMiB     int64     `json:"peak_memory_mib,omitempty"`
+	Sampled           time.Time `json:"sampled,omitzero"`
+	Gone              time.Time `json:"gone,omitzero"`
+}
+
+// Peak is the most the box was seen to use, as a seat's record keeps it.
+func (e BoxMeterEntry) Peak() BoxUse {
+	return BoxUse{CPUMillicores: e.PeakCPUMillicores, MemoryMiB: e.PeakMemoryMiB}
+}
+
+func (e BoxMeterEntry) negative() bool {
+	return e.BoxMeterFigures.negative() || e.PeakCPUMillicores < 0 || e.PeakMemoryMiB < 0
 }
 
 // BoxMeterShard is one shard: the folded figures of the boxes gone past the
@@ -80,8 +93,8 @@ const (
 	BoxMeterShards = 32
 	// MaxBoxMeterBoxes is how many boxes one shard files, its widest within
 	// [SmallValueBytes]. Boxes hash to shards unevenly, so some shard is
-	// likely full from about 1,100 boxes, live and retained, of the 1,792.
-	MaxBoxMeterBoxes = 56
+	// likely full from about 850 boxes, live and retained, of the 1,376.
+	MaxBoxMeterBoxes = 43
 	// MaxBoxMeterUID bounds a pod's UID, which Kubernetes issues as a UUID.
 	MaxBoxMeterUID = 64
 	// BoxMeterRetention is how long a gone box stays filed before it is

@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
 )
@@ -40,7 +41,7 @@ func TestASeatsStopsAreReadFromItsOwnRecords(t *testing.T) {
 	event := func(agent uuid.UUID, when time.Time) store.EventRecord {
 		return store.EventRecord{ID: uuid.NewString(), AgentID: agent.String(), Time: when}
 	}
-	s := Sources{Events: stopLog{rows: map[string][]store.EventRecord{
+	s := Sources{FleetTime: fleettime.New(nil, nil), Events: stopLog{rows: map[string][]store.EventRecord{
 		types.SeatPaused{}.EventType():           {event(a, at(time.Hour))},
 		types.SeatResumed{}.EventType():          {event(a, at(3*time.Hour))},
 		types.SeatProviderParked{}.EventType():   {event(a, at(5*24*time.Hour))},
@@ -92,7 +93,7 @@ func (b busyDays) SeatDays(context.Context, usage.SpendQuery) ([]usage.SeatDay, 
 func TestASeatsBusyTimeIsItsDaysExactSum(t *testing.T) {
 	t.Parallel()
 	from := time.Date(2030, 1, 7, 0, 0, 0, 0, time.UTC)
-	s := Sources{Usage: busyDays{rows: []usage.SeatDay{
+	s := Sources{FleetTime: fleettime.New(nil, nil), Usage: busyDays{rows: []usage.SeatDay{
 		{AgentID: "a", Node: "n1", Turns: 3, Busy: time.Hour, BusyMeasured: true},
 		{AgentID: "a", Node: "n2", Turns: 1, Busy: 30 * time.Minute, BusyMeasured: true},
 		{AgentID: "b", Node: "n1", Turns: 2},

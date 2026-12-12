@@ -405,14 +405,15 @@ func writeAt(t *testing.T, n *dataNode, batch *events.Event, at time.Time) {
 
 // A STATELESS NODE'S DELIVERY REACHES A DATA NODE, FILED AS A DELIVERY.
 //
-// The Mattermost socket runs on every node, and a node without `data` keeps no
-// event log, so the socket PUBLISHES its record. Through custody it crosses the
-// wire inside a batch and is filed by the data node keeping it (delivery label,
-// arrived bytes, recipient and channel) exactly as the publisher would have.
+// A node without `data` keeps no event log, so what it publishes crosses the
+// wire inside a custody batch and is filed by the data node keeping it. A
+// delivery is the record filed under its own label rather than its event type,
+// so it is the one that proves custody files a record (delivery label, arrived
+// bytes, recipient) exactly as the publisher would have.
 //
 // Mutation: file the record under its event type in observe.Record, and the
-// row reads `inbound_delivery` rather than what the socket called it; leave
-// the envelope's node off the record, and the row names no origin.
+// row reads `inbound_delivery` rather than what the edge called it; leave the
+// envelope's node off the record, and the row names no origin.
 func TestAStatelessNodesDeliveryIsKeptAsADelivery(t *testing.T) {
 	t.Parallel()
 	broker := memory.NewBroker()
@@ -434,12 +435,12 @@ func TestAStatelessNodesDeliveryIsKeptAsADelivery(t *testing.T) {
 	seats.AddPublishListener(custody.Listen())
 	custody.Start(t.Context())
 
-	body := []byte(`{"event":"posted","post":{"id":"p1","channel_id":"C1"}}`)
+	body := []byte(`{"type":"event_callback","event_id":"Ev1","event":{"type":"app_mention","channel":"C1"}}`)
 	ev := events.New(types.InboundDelivery{
-		Label: "socket:posted", Route: "mattermost", Text: "post for @agent-swe in channel C1",
-		Recipient: "swe", DeliveryKey: "p1", Channel: "C1", Body: body,
+		Label: "webhook:app_mention", Route: "slack", Text: "mention of @agent-swe in channel C1",
+		Recipient: "swe", DeliveryKey: "Ev1", Body: body,
 	}, events.TraceContext{})
-	ev.Source = "mattermost"
+	ev.Source = "slack"
 	if err := seats.Publish(t.Context(), "crewlet.events.inbound_delivery", ev); err != nil {
 		t.Fatal(err)
 	}
@@ -456,15 +457,15 @@ func TestAStatelessNodesDeliveryIsKeptAsADelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Type != "socket:posted" || row.Category != events.WebhookCategory || row.Source != "mattermost" {
-		t.Errorf("row filed as (%q, %q, %q), want (socket:posted, %s, mattermost)",
+	if row.Type != "webhook:app_mention" || row.Category != events.WebhookCategory || row.Source != "slack" {
+		t.Errorf("row filed as (%q, %q, %q), want (webhook:app_mention, %s, slack)",
 			row.Type, row.Category, row.Source, events.WebhookCategory)
 	}
 	if string(row.Payload) != string(body) {
-		t.Errorf("row payload = %s, want the post as it arrived %s", row.Payload, body)
+		t.Errorf("row payload = %s, want the delivery as it arrived %s", row.Payload, body)
 	}
-	if row.Tags["recipient"] != "swe" || row.Tags["delivery_key"] != "p1" || row.Tags["route"] != "mattermost" {
-		t.Errorf("row tags = %v, want the seat, the post id and the socket route", row.Tags)
+	if row.Tags["recipient"] != "swe" || row.Tags["delivery_key"] != "Ev1" || row.Tags["route"] != "slack" {
+		t.Errorf("row tags = %v, want the seat, the delivery id and the route", row.Tags)
 	}
 	// AND IT NAMES WHERE IT ARRIVED: the node that published it, off the
 	// envelope — not the data node keeping it, and not the vendor's body,

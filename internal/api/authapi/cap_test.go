@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/authapi"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -122,7 +123,7 @@ func TestEverySignInArmWaitsForTheVerifyCap(t *testing.T) {
 			map[string]string{"password": "not-the-passphrase-at-all"}, &iam.Principal{
 				ID: uuid.New(), Login: "dana.sre",
 				Kind: iam.KindPerson, Stage: iam.StageActive,
-				ReauthAt: clock.Add(time.Hour),
+				ReauthAt: fleettime.New(func() time.Time { return clock }, nil).LapseIn(time.Hour),
 			}),
 		"a redemption": postFrom(gone, mux, "/auth/invite/"+invitationID, from(),
 			map[string]string{"secret": invitationSecret, "login": "dana.newcomer",

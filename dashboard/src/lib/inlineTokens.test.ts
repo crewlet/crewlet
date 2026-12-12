@@ -35,7 +35,6 @@ function said(text: string, owners: readonly string[] = []): string[] {
 const GITHUB: LinkHost = { kind: "github", url: "https://github.com", owners: ["acme"] };
 const GHE: LinkHost = { kind: "github", url: "https://github.example.com" };
 const GITLAB: LinkHost = { kind: "gitlab", url: "https://code.example.com/scm", owners: ["g"] };
-const MATTERMOST: LinkHost = { kind: "mattermost", url: "https://chat.example.com" };
 const JIRA: LinkHost = { kind: "jira", url: "https://jira.example.com" };
 const WIKI: LinkHost = { kind: "confluence", url: "https://wiki.example.com/confluence" };
 
@@ -203,12 +202,6 @@ describe("what an address is", () => {
       label: "g/app#3",
     });
     expect(describeLink("https://code.example.com/other/g/app", [GITLAB])?.vendor).toBeNull();
-    expect(
-      describeLink("https://chat.example.com/team/channels/design-review", [MATTERMOST]),
-    ).toMatchObject({
-      vendor: "mattermost",
-      label: "~design-review",
-    });
     expect(describeLink("https://jira.example.com/browse/MOB-12", [JIRA])).toMatchObject({
       vendor: "atlassian",
       label: "MOB-12",
@@ -264,30 +257,18 @@ describe("what an address is", () => {
   });
 
   // A LABEL IS ONLY WHAT AN ADDRESS IS REBUILT FROM: a Confluence page's
-  // title and a path segment no app allows are the writer's words, and a
-  // label made of them says whatever the writer chose beside a vendor's mark.
+  // title is the writer's words, and a label made of them says whatever the
+  // writer chose beside a vendor's mark.
   //
-  // Mutation: label a page by its title, or a channel by any segment, and
-  // these show the writer's words.
+  // Mutation: label a page by its title and this shows the writer's words.
   test("no label carries words the rebuilt address drops", () => {
-    const own: LinkHost[] = [
-      { kind: "confluence", url: "https://acme.atlassian.net/wiki" },
-      MATTERMOST,
-    ];
+    const own: LinkHost[] = [{ kind: "confluence", url: "https://acme.atlassian.net/wiki" }];
     const page = describeLink(
       "https://acme.atlassian.net/wiki/spaces/D/pages/2/Sign+in+to+GitHub",
       own,
     );
     expect(page?.label).toBe("D page 2");
     expect(page?.label).not.toContain("GitHub");
-    const channel = describeLink("https://chat.example.com/team/channels/Sign%20in%20to%20GitHub", [
-      MATTERMOST,
-    ]);
-    expect(channel?.label).not.toContain("Sign in");
-    expect(channel?.canonical).toBeNull();
-    const post = describeLink("https://chat.example.com/Sign%20in/pl/abc123", [MATTERMOST]);
-    expect(post?.label).not.toContain("Sign in");
-    expect(post?.canonical).toBeNull();
   });
 
   // A CONFLUENCE PAGE IS REBUILT AS ITS SPACE AND ID ALONE: a segment before
@@ -658,12 +639,28 @@ describe("cost", () => {
     );
   });
 
-  test.each([
-    ["10,000 rooms", "#e2e ".repeat(10_000)],
-    ["2,000 names past a room's longest", `#${"a".repeat(80)} `.repeat(2_000)],
+  // A RUN OF ROOMS, and of `#name`s longer than any room's, by growth like
+  // every case here, never by the wall clock, which a loaded machine moves.
+  // Both take 8,000 characters, where each regression reads about three times
+  // the bound or more: settling each token against every one chosen read rooms
+  // at 500 to 625 in sixteen runs of seventeen (and 328 under a load of 43 on
+  // twelve cores), and lower-casing the rest of the run at each `#` read rooms
+  // at 691 to 924 and names at 592 to 676. At 4,000 the settling read rooms at
+  // 348 to 410, under twice the bound (the least `test/growth.ts` asks of a
+  // base) in four runs of eleven, and lower-casing read names at 435 to 446.
+  // The linear pass reads 28 to 35 for names and 24 to 61 for rooms, whose
+  // tokens, one every five characters, outgrow V8's young generation over the
+  // larger run and so cost more a character.
+  test.each<[string, (n: number) => string]>([
+    ["rooms", (n) => "#e2e ".repeat(n / 5)],
+    ["names past a room's longest", (n) => `#${"a".repeat(80)} `.repeat(n / 82)],
   ])("%s read in linear time", (_, text) => {
-    const start = performance.now();
-    inlineTokens(text, new Set(["a"]), NO_SCOPE, new Set(["e2e", "a".repeat(64)]));
-    expect(performance.now() - start).toBeLessThan(250);
+    const rooms = new Set(["e2e", "a".repeat(64)]);
+    holdsLinear(
+      growth((size) => {
+        const run = text(size);
+        return () => inlineTokens(run, OWNERS, NO_SCOPE, rooms);
+      }, 8_000),
+    );
   });
 });

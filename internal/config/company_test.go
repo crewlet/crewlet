@@ -49,6 +49,14 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"providers.llm.sub.harness", ErrUnknownValue,
 		},
 		{
+			// A harness no built-in profile ships is refused as any
+			// unknown one is, with no path of its own: `grok` drives
+			// Cursor's agent harness.
+			"a harness this build ships no profile for",
+			"name: Acme\nproviders:\n  llm:\n    sub:\n      harness: cursor-agent\n      model: gpt-5.5\n",
+			"providers.llm.sub.harness", ErrUnknownValue,
+		},
+		{
 			"unknown auth mode",
 			"name: Acme\nproviders:\n  llm:\n    sub:\n      model: sonnet\n      auth: {mode: oauth}\n",
 			"providers.llm.sub.auth.mode", ErrUnknownValue,
@@ -219,16 +227,6 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"name: Acme\nintegrations:\n  gitlab:\n    enabled: true\n    url: https://gitlab.com\n",
 			"integrations.gitlab.signing_secret", ErrMissing,
 		},
-		{
-			"mattermost with a schemeless url",
-			"name: Acme\nintegrations:\n  mattermost:\n    enabled: true\n    url: chat.example.com\n    team: acme\n",
-			"integrations.mattermost.url", ErrUnknownValue,
-		},
-		{
-			"mattermost with no team",
-			"name: Acme\nintegrations:\n  mattermost:\n    enabled: true\n    url: https://chat.example.com\n",
-			"integrations.mattermost.team", ErrMissing,
-		},
 
 		// seats
 		{
@@ -307,29 +305,9 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"name: Acme\nintegrations:\n  jira: {cloud_id: abc, site_url: acme.example.com, token: t}\n",
 			"integrations.jira.site_url", ErrUnknownValue,
 		},
-		{
-			"a Mattermost username the server would refuse",
-			"name: Acme\nroles:\n  - name: CEO\n    integrations:\n      mattermost:\n        bot_token: \"${T}\"\n        username: Agent CEO\n",
-			"roles[0].integrations.mattermost.username", ErrUnknownValue,
-		},
-		// The transports resolve a bot's username and token only when the
-		// WHOLE value is one ${VAR}: a reference inside other text was let
-		// through here and reached the server as written, braces and all.
-		{
-			"a Mattermost username with a reference inside it",
-			"name: Acme\nroles:\n  - name: CEO\n    integrations:\n      mattermost:\n        bot_token: \"${T}\"\n        username: \"bot-${SUFFIX}\"\n",
-			"roles[0].integrations.mattermost.username", ErrShape,
-		},
-		{
-			"space around a Mattermost username's reference",
-			"name: Acme\nroles:\n  - name: CEO\n    integrations:\n      mattermost:\n        bot_token: \"${T}\"\n        username: \"${NAME} \"\n",
-			"roles[0].integrations.mattermost.username", ErrUnknownValue,
-		},
-		{
-			"a Mattermost bot token with a reference inside it",
-			"name: Acme\nroles:\n  - name: CEO\n    integrations:\n      mattermost:\n        bot_token: \"tok-${T}\"\n",
-			"roles[0].integrations.mattermost.bot_token", ErrShape,
-		},
+		// The transport resolves a bot's token only when the WHOLE value is
+		// one ${VAR}: a reference inside other text would reach the server as
+		// written, braces and all.
 		{
 			"a Slack bot token with a reference inside it",
 			"name: Acme\nroles:\n  - name: CEO\n    integrations:\n      slack:\n        bot_token: \"xoxb-${T}\"\n        signing_secret: \"${S}\"\n",
@@ -558,7 +536,7 @@ func TestAHumanSeatWithNoContactIsAValidCompany(t *testing.T) {
 	t.Parallel()
 	for name, doc := range map[string]string{
 		"on the engine's own chat": "name: Acme\nroles:\n  - name: Founder\n    kind: human\n",
-		"on a vendor's": "name: Acme\n" + mattermostBlock +
+		"on a vendor's": "name: Acme\n" + slackBlock +
 			"roles:\n  - name: Founder\n    kind: human\n",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -584,21 +562,16 @@ func TestAHumanSeatWithNoContactIsAValidCompany(t *testing.T) {
 // seat, and the contact block as a whole is the wrong question: a GitHub login
 // silenced it on a Slack company where no mention reaches the person.
 //
-// Each vendor's rows are built from [chatVendors], so a third surface is
+// Each vendor's rows are built from [chatVendors], so another surface is
 // covered by being added there.
 //
 // Mutations: fire on every backend and the chatlet and `none` rows warn; judge
-// the contact block as a whole and the code-host and other-vendor rows go
-// quiet; read only the first declared surface and the two-workspace row warns.
+// the contact block as a whole and the code-host row goes quiet.
 func TestAHumanSeatNobodyCanMentionIsAdvisedOnlyOnAVendorSurface(t *testing.T) {
 	t.Parallel()
 	const person = "roles:\n  - name: Founder\n    kind: human\n"
-	const both = "integrations:\n" +
-		"  mattermost: {enabled: true, url: https://chat.example.com, team: acme}\n" +
-		"  slack: {typing_status: addressed}\n"
 	declaring := map[string]string{
-		"mattermost": mattermostBlock,
-		"slack":      "integrations:\n  slack: {typing_status: addressed}\n",
+		"slack": slackBlock,
 	}
 	type row struct {
 		doc  string
@@ -607,14 +580,7 @@ func TestAHumanSeatNobodyCanMentionIsAdvisedOnlyOnAVendorSurface(t *testing.T) {
 	rows := map[string]row{
 		"the engine's own chat": {doc: "name: Acme\n" + person},
 		"no chat at all, beside a vendor block": {
-			doc: "name: Acme\nchat: {backend: none}\n" + mattermostBlock + person,
-		},
-		"both workspaces, an account in one": {
-			doc: "name: Acme\n" + both + person + "    contact: {slack_user_id: U0FOUNDER}\n",
-		},
-		"both workspaces, an account in neither": {
-			doc:  "name: Acme\n" + both + person,
-			says: []string{"Mattermost or Slack", "`mattermost_user_id` or `slack_user_id`"},
+			doc: "name: Acme\nchat: {backend: none}\n" + slackBlock + person,
 		},
 	}
 	for _, vendor := range chatVendors {

@@ -84,6 +84,8 @@ func (e *Engine) holdInbox(ctx context.Context, handle string, hold inbox.Hold, 
 		return e.pause(ctx, handle, reason)
 	case inbox.HoldSeatPaused:
 		return e.holdPausedInbox(ctx, handle)
+	case inbox.HoldCompany:
+		return e.holdCompanyInbox(ctx, handle)
 	}
 	// A hold nothing here would ever lift. Refusing it NAKs the delivery,
 	// which is loud and recoverable; taking it would strand the seat.

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -991,6 +992,21 @@ type PendingRun struct {
 	// checkout in it is younger. Cleared wherever the row stops naming a box.
 	BoxSince time.Time `json:"box_since,omitzero"`
 
+	// BoxWeight is what the box this row names holds of its node's box budget
+	// ([BoxBudget]): its run's harness at the session it resumes, written by
+	// the attach that names the box from its launch's admission. Read only
+	// beside a box the row names, so a row whose box went holds nothing
+	// whatever it still says: the node's budget recounts what its rows hold
+	// from them ([BoxBudget.Recount]). Zero for a box in a cell the budget does
+	// not count.
+	BoxWeight int64 `json:"box_weight,omitempty"`
+
+	// MemoryWaitSince is when the launching run began waiting for its node's
+	// memory for its box's harness run ([BoxBudget]), which every reader of
+	// the run shows; zero where it waits for none. Cleared by the attach that
+	// names its box.
+	MemoryWaitSince time.Time `json:"memory_wait_since,omitzero"`
+
 	// Placement is which configured backend holds this run's box.
 	//
 	// PERSISTED, not re-derived from config: the completion turn may run on
@@ -1124,6 +1140,16 @@ type PendingRun struct {
 	// recovers it.
 	Owner      string `json:"owner"`
 	OwnerEpoch int64  `json:"owner_epoch"`
+
+	// ParkedAt is when the turn last parked on this run, the parking segment's
+	// measured end, written by the park ([PendingStore.MarkSuspended]); and
+	// ClaimedAt when the current owner took the run over from another
+	// ([PendingStore.ClaimOwnership]), zero while its launching owner holds it.
+	// Busy time counts the park from the later of the two
+	// ([PendingRun.CountedPark], ADR-0207), so a park an owner that left
+	// counted is never counted again by the next.
+	ParkedAt  time.Time `json:"parked_at,omitzero"`
+	ClaimedAt time.Time `json:"claimed_at,omitzero"`
 
 	// TaskDescription is what a person reads the run by, in the launching turn's
 	// own words, redacted and unfenced: what the turn was asked, or the line a
@@ -1564,8 +1590,9 @@ type PendingRun struct {
 	BoxHarnessEnd HarnessEnd `json:"-"`
 
 	// Deadline is when the launching turn stops being worked on: its wall-clock
-	// cap (a scheduled fire's) from when the turn began, UTC. Zero for any other
-	// trigger.
+	// cap (a scheduled fire's) from when the turn began, UTC, on the fleet's time:
+	// any node that collects or resumes the run judges it never early, at most
+	// 40 s late ([PendingRun.PastDeadline], ADR-0203). Zero for any other trigger.
 	//
 	// ON THE ROW because a detached run can outlast the cap by hours, the turn's
 	// own segments refuse rounds past it, and a run is no round of theirs. The
@@ -1574,7 +1601,7 @@ type PendingRun struct {
 	// session packed as its own exit packs it, [Coordinator.readBox]) and says
 	// why, so the turn resumes to judge what was done instead of being cut off
 	// unrecorded. Written by every launch of the turn.
-	Deadline time.Time `json:"deadline,omitzero"`
+	Deadline fleettime.Deadline `json:"deadline,omitzero"`
 
 	// LaunchNode is the node that launched the job the row's box was attached
 	// for: the node whose host the box is on.
@@ -1637,6 +1664,12 @@ type PendingRun struct {
 	// entry naming the job says the reply's delivery is spent where the ledger fails open
 	// ([PendingRun.carriedOnFromRefusal], [Coordinator.refusedReply]).
 	RoundRefusals []RoundRefusal `json:"round_refusals,omitempty"`
+
+	// BrowserHolds is the people who held the browser of the round's jobs, for
+	// the round's review, written by the node holding the seat as each hold
+	// opens and ends ([PendingStore.RecordBrowserHold]). Cleared by a new
+	// round; read through [PendingRun.RoundBrowserHolds].
+	BrowserHolds *BrowserHolds `json:"browser_holds,omitempty"`
 
 	// HeldFor and HeldUntil hold back the resume of a job whose seat's conditions refused
 	// it (today the token budget). The resume waits until HeldUntil (the refusal lifting
@@ -2078,11 +2111,18 @@ func (r PendingRun) HeldSince() (time.Time, bool) {
 	return r.UpdatedAt, true
 }
 
-// PastDeadline reports whether the run's turn has passed its wall-clock cap at
-// now ([PendingRun.Deadline]); never for a turn with none.
-func (r PendingRun) PastDeadline(now time.Time) bool {
-	return !r.Deadline.IsZero() && !now.Before(r.Deadline)
+// PastDeadline reports whether the run's turn has passed its wall-clock cap on
+// c ([PendingRun.Deadline]), judged at the fleet's earliest ([windowClock]);
+// never for a turn with none.
+func (r PendingRun) PastDeadline(c fleettime.Clock) bool {
+	return !r.Deadline.IsZero() && r.Deadline.Passed(windowClock(c))
 }
+
+// windowClock is c as every window this package keeps on the fleet's time is
+// minted and judged on (a turn's cap, a held call's lapse, a save's count):
+// its measure counted only within iam.WindowClockErr, the one cap of every
+// window's clock, so each errs its safe way by at most 40 s (ADR-0203).
+func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(iam.WindowClockErr) }
 
 // PendingStore is the persistence surface for detached runs.
 //
@@ -2374,6 +2414,11 @@ type PendingStore interface {
 	MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error
 	ReleaseBox(ctx context.Context, turnID string) error
 
+	// MarkMemoryWait stamps a launching run as waiting, since at, for its
+	// node's memory for its box ([PendingRun.MemoryWaitSince]); a run past
+	// launching is left as it stands. The attach naming its box clears it.
+	MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error
+
 	// MarkSuspended writes the parked turn's state AND flips launching to running in ONE
 	// compare-and-swap: resumable and pollable at the same instant, since two writes expose
 	// a `running` row with no conversation on which the poll fires ([StatusLaunching]).
@@ -2495,6 +2540,16 @@ type PendingStore interface {
 	// [MaxCodeHolds]. Unfenced: a hold is a fact about what the turn named, true
 	// whoever holds the seat, and a turn whose lease moved writes nothing else here.
 	AddCodeHolds(ctx context.Context, turnID string, keys []string) (bool, error)
+
+	// RecordBrowserHold puts a person's hold of a job's browser on the round's
+	// [PendingRun.BrowserHolds], through the read-decide-write every flip takes:
+	// an entry of its launch and epoch is completed where hold ends it, and is
+	// otherwise as the row holds it, which writes nothing; a hold of a job the
+	// row no longer runs joins no round. True where the row then holds it,
+	// written now or before. FALSE AND NO ERROR where the row is gone or its
+	// ending is decided. An invalid hold is an error. Unfenced, as a code hold:
+	// a hold of the run's browser is true whoever holds the seat.
+	RecordBrowserHold(ctx context.Context, turnID string, hold BrowserHold) (bool, error)
 
 	// RaiseCodeFloor raises a run's [PendingRun.CodeFloor], only while the row holds
 	// launch: raise gets the floor as it stands (token, "" for none) and answers the
@@ -2880,7 +2935,8 @@ type PendingStore interface {
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
-	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context]), in ONE WRITE, reporting whether
+	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefused],
+	// only ever set), in ONE WRITE, reporting whether
 	// the record changed. CUT OFF ONCE, CUT OFF FOR THE JOB ([HarnessEnd.after]): a cut-off
 	// end is recorded over an own-run end, never the reverse, and nothing over a word this
 	// build does not know. THE MEASURE BY ITS LINEAGE ([LaunchRecord.measured]) and THE
@@ -3296,6 +3352,11 @@ type BoxRef struct {
 	SessionID   string
 	PauseTTLSec float64
 
+	// BoxWeight is the box's hold of its node's box budget, its launch's
+	// admission ([PendingRun.BoxWeight]); zero keeps the row's, as an attach
+	// that is not a launch's does.
+	BoxWeight int64
+
 	// FreshSessionID is the session of its own a continuing job's script starts in
 	// the continued one's place ([RunHandle.FreshSessionID]), written onto the job's
 	// record by the attach naming its command ([LaunchRecord.FreshSessionID]).
@@ -3469,6 +3530,43 @@ type Suspension struct {
 	// Iteration is the turn iteration the executor suspended in, under which each
 	// launch's own record is filed.
 	Iteration int
+
+	// At is the parking segment's measured end, [PendingRun.ParkedAt].
+	At time.Time
+}
+
+// Parked are the statuses of a run whose turn is parked on it: everything but
+// launching, where the segment that launched it still runs and counts itself.
+var Parked = []string{StatusRunning, StatusAwaiting, StatusReseed, StatusAnswered, StatusResumed}
+
+// CountedPark is run's park as busy time counts it up to upTo (ADR-0207):
+// from the later of [PendingRun.ParkedAt] and [PendingRun.ClaimedAt], less
+// the stretch it waited on a person's answer, from its question to the answer
+// recorded, or to upTo while it still waits ([PendingRun.WaitsOnPerson]).
+// False where the row records no park.
+func (r PendingRun) CountedPark(upTo time.Time) (types.TurnPark, bool) {
+	if r.ParkedAt.IsZero() {
+		return types.TurnPark{}, false
+	}
+	park := types.TurnPark{Since: r.ParkedAt.UTC()}
+	if r.ClaimedAt.After(park.Since) {
+		park.Since = r.ClaimedAt.UTC()
+	}
+	var to time.Time
+	switch {
+	case r.AskedAt.IsZero():
+	case r.Answer != nil:
+		to = r.Answer.RecordedAt
+	case r.WaitsOnPerson():
+		to = upTo
+	}
+	if from := r.AskedAt.UTC(); !to.IsZero() && to.After(park.Since) {
+		park.PersonFrom, park.PersonTo = from, to.UTC()
+		if from.Before(park.Since) {
+			park.PersonFrom = park.Since
+		}
+	}
+	return park, true
 }
 
 // LaunchRecord is what one job's own record (`executor_collected`) needs that
@@ -3554,7 +3652,7 @@ type LaunchRecord struct {
 	// ([LaunchRequest.NotContinued]): written by the same attach as Brief, and
 	// published on the job's `executor_launched` and `executor_collected`
 	// events, the latter turning a box that fell back to a fresh session into
-	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). Nil where it lost
+	// [fellBack]'s verdict ([finalNotContinued]). Nil where it lost
 	// none. Fitted ([executorkeep.NotContinued.Fit]) before the row carries it.
 	NotContinued *executorkeep.NotContinued `json:"not_continued,omitempty"`
 
@@ -3620,6 +3718,12 @@ type LaunchRecord struct {
 	// reload; one holding an unread skill lets a call through). Also names the session the
 	// box ran ([PendingRun.SessionRan]).
 	SessionStart SessionStart `json:"session_start,omitempty"`
+
+	// FellBackRefused is whether the job's box said it started a session of its own
+	// because its harness would not load the one chosen ([Result.FellBackRefused]),
+	// set by the read that collected it ([PendingStore.MarkHarnessEnd]):
+	// [PendingRun.launchVerdict]'s loss where SessionStart is fresh. The box's word.
+	FellBackRefused bool `json:"fell_back_refused,omitempty"`
 
 	// BridgeConnected is whether the job's harness connected its bridge: listed the tools
 	// of the engine's own MCP server (internal/api/mcpbridge, connected.go), written once
@@ -4019,10 +4123,11 @@ const (
 	// it is an ordinary refusal, so a credential that keeps failing fails the turn
 	// rather than relaunching for ever.
 	FollowUpSignInReplaced FollowUpReason = "sign_in_replaced"
-	// FollowUpRequestRefused is a job relaunched in a fresh session because the
-	// provider refused the request the job before it made in a session it continued.
-	// ONCE: refused again, it is collected and its round ends the turn.
-	FollowUpRequestRefused FollowUpReason = "request_refused"
+	// FollowUpSessionRefused is a job relaunched in a fresh session because the
+	// session the job before it continued was refused: its provider refused the
+	// request it makes, or its harness refused to resume it. ONCE, whatever the
+	// cause: refused again, it is collected.
+	FollowUpSessionRefused FollowUpReason = "session_refused"
 	// FollowUpLimitedBeforeWork is a job relaunched on the next executor member
 	// because the job before it met its model's usage limit before any work.
 	// ONCE: limited again, it is collected.
@@ -4031,7 +4136,7 @@ const (
 
 // Valid reports whether the reason is one this build names.
 func (r FollowUpReason) Valid() bool {
-	return r == FollowUpSignInReplaced || r == FollowUpRequestRefused || r == FollowUpLimitedBeforeWork
+	return r == FollowUpSignInReplaced || r == FollowUpSessionRefused || r == FollowUpLimitedBeforeWork
 }
 
 // AuxTokens is what calls to a seat's AUXILIARY model cost, split as every engine
