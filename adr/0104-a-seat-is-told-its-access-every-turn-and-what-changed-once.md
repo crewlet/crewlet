@@ -14,7 +14,7 @@
   - `internal/engine.TestATurnThatNeverLaunchedToldNothing`
   - `internal/agent/runner.TestARelaunchCarriesTheSameBlock`
   - `internal/agent/runner.TestAContinuedConversationIsToldTheChange`
-  - `internal/agent/prefetch.TestANoteOlderThanAChangeNamingItIsMarked`
+  - `internal/agent/prefetch.TestANoteToldBeforeAChangeNamingItIsMarked`
   - `internal/capability.TestADefaultToolLevelChangeIsTold`
   - `internal/capability.TestTheLargestSnapshotFitsItsRecord`
   - `internal/capability.TestAShortenedSnapshotIsComparedAtItsOwnLevel`
@@ -31,7 +31,7 @@
   - `internal/agent/prefetch.TestANoteThatMayHaveBecomeFalseIsHeldBack`
   - `internal/learning.TestTheHeldPredicateIsHeldBack`
   - `internal/learning.TestAHeldNoteIsRetiredAfterItsLife`
-  - `internal/engine.TestASeatsAccessInstantDoesNotAgeOut`
+  - `internal/engine.TestASeatsAccessChangeDoesNotAgeOut`
   - `internal/capability.TestASnapshotReadsWhatTheSeatReaches`
   - `internal/capability.TestAPermissionOnlyTheAppHoldsIsTheGrantsToAdd`
   - `internal/capability.TestAnOlderBaselineIsNoChangeFromWhatTheAppHolds`

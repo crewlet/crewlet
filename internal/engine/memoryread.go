@@ -27,6 +27,7 @@ func (e *Engine) armMemoryReads(ctx context.Context) error {
 		Skills:     learning.NewSkills(db),
 		Profiles:   learning.NewCounterparties(db),
 		Onboarding: learning.NewOnboarding(db),
+		Fleet:      e.FleetTime(),
 	}
 	owner := e.node.Owner()
 	// Keyed by seat ID, as a read names its seat.

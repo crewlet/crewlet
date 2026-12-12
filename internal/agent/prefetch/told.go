@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/learning"
 )
 
@@ -16,31 +17,35 @@ import (
 // of the change's terms, which misses a paraphrase; "Your access" is what
 // catches that.
 
-// ToldChange is one change to the seat's access it was told of: when, whose
-// access it was as a person reads it, and what a note naming it contains
-// (internal/capability's Change.Terms).
+// ToldChange is one change to the seat's access it was told of: where on the
+// access log it lies, when (for the suffix alone), whose access it was as a
+// person reads it, and what a note naming it contains (internal/capability's
+// Change.Terms).
 type ToldChange struct {
-	At     time.Time
-	Vendor string
-	Terms  []string
+	Position types.ToldPosition
+	At       time.Time //fleettime:local the date a note's suffix shows; nothing is judged on it
+	Vendor   string
+	Terms    []string
 }
 
-// WrittenBefore is the suffix for a note written before a told change whose
-// terms it names as whole words, case-insensitively: the newest such change,
-// and "" where none is or the note's instant is unknown.
+// WrittenBefore is the suffix for a note whose turn was told through a
+// position before a told change whose terms it names as whole words,
+// case-insensitively: the newest such change, and "" where none is. By the
+// access log's order alone: a note or a change not on one known stream with
+// it marks nothing.
 func WrittenBefore(entry learning.DiaryEntry, told []ToldChange) string {
-	if entry.CreatedAt.IsZero() {
-		return ""
-	}
 	text := strings.ToLower(entry.Content)
 	var newest *ToldChange
 	for i := range told {
 		c := &told[i]
-		if !c.At.After(entry.CreatedAt) || strings.TrimSpace(c.Vendor) == "" {
+		if before, err := entry.ToldThrough.Before(c.Position); err != nil || !before ||
+			strings.TrimSpace(c.Vendor) == "" {
 			continue
 		}
-		if newest != nil && !c.At.After(newest.At) {
-			continue
+		if newest != nil {
+			if later, err := newest.Position.Before(c.Position); err != nil || !later {
+				continue
+			}
 		}
 		if namesAny(text, c.Terms) {
 			newest = c

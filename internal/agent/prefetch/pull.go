@@ -90,9 +90,9 @@ func (f *Fetcher) RecallMemories(ctx context.Context, seat *org.Role, agentID, h
 	// and the vector are judged against here.
 	request := Request{Seat: seat, AgentID: agentID, Task: hint, Ask: PlainAsk(hint),
 		Senders: senders, Aux: aux}
-	if f.src.AccessTold != nil {
+	if f.src.AccessChanged != nil {
 		// THE SAME HOLD AS THE TURN'S START: when the seat was last told its access.
-		request.AccessChangedAt = f.src.AccessTold(ctx, seat.Handle())
+		request.AccessChanged = f.src.AccessChanged(ctx, seat.Handle())
 	}
 	candidates := f.memoryCandidates(ctx, request, f.vectorFor(ctx, request, nil))
 	if len(candidates) == 0 {

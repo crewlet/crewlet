@@ -892,7 +892,7 @@ func (d *diaryStore) Write(_ context.Context, e learning.DiaryEntry) error {
 	return nil
 }
 
-func (d *diaryStore) Recent(_ context.Context, agentID string, _ time.Time, limit int) ([]learning.DiaryEntry, error) {
+func (d *diaryStore) Recent(_ context.Context, agentID string, _ fleettime.Clock, limit int) ([]learning.DiaryEntry, error) {
 	var out []learning.DiaryEntry
 	for _, e := range d.wrote {
 		if e.AgentID == agentID && len(out) < limit {
@@ -907,7 +907,7 @@ func TestANoteIsKeptAgainstTheDerivedAgentID(t *testing.T) {
 	// The DERIVED id, never the handle: a seat removed and created again
 	// under another handle is another seat, with a memory of its own.
 	d := &diaryStore{}
-	tool := registered(t, builtin.Deps{Diary: d}, builtin.ReflectAndPersistTool)
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
 	turn := turnFor(t, "agent-ceo")
 	if res := callFor(t, tool, turn, map[string]any{
 		"content": "Deploys go out on Thursdays.",
@@ -940,7 +940,7 @@ func TestANoteIsKeptAgainstTheDerivedAgentID(t *testing.T) {
 func TestANoteSaysWhatItIsAboutAsTheSeatNamesIt(t *testing.T) {
 	t.Parallel()
 	d := &diaryStore{}
-	tool := registered(t, builtin.Deps{Diary: d}, builtin.ReflectAndPersistTool)
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
 	turn := turnFor(t, "agent-ceo")
 	for _, args := range []map[string]any{
 		{"content": "My box has no browser.", "about": "capability"},
@@ -964,7 +964,7 @@ func TestAnOverlongNoteIsRefusedWithTheReason(t *testing.T) {
 	// A note is re-read in later prompts, so its cost is paid on every turn
 	// that recalls it — not once.
 	d := &diaryStore{}
-	tool := registered(t, builtin.Deps{Diary: d}, builtin.ReflectAndPersistTool)
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
 	res := callFor(t, tool, turnFor(t, "agent-ceo"),
 		map[string]any{"content": strings.Repeat("x", 5000)})
 	if !res.Failed || len(d.wrote) != 0 {
@@ -978,8 +978,8 @@ func TestAnOverlongNoteIsRefusedWithTheReason(t *testing.T) {
 func TestRefreshReadsOnlyThisSeatsNotes(t *testing.T) {
 	t.Parallel()
 	d := &diaryStore{}
-	write := registered(t, builtin.Deps{Diary: d}, builtin.ReflectAndPersistTool)
-	read := registered(t, builtin.Deps{Diary: d}, builtin.RefreshMemoryTool)
+	write := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
+	read := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.RefreshMemoryTool)
 
 	callFor(t, write, turnFor(t, "agent-ceo"), map[string]any{"content": "ceo fact"})
 	callFor(t, write, turnFor(t, "agent-cto"), map[string]any{"content": "cto fact"})
@@ -1127,7 +1127,7 @@ func (searcher) Search(context.Context, knowledge.Query) knowledge.Result {
 func fullDeps(t *testing.T) builtin.Deps {
 	t.Helper()
 	store := &skillStore{}
-	return builtin.Deps{
+	return builtin.Deps{Fleet: fleettime.New(nil, nil),
 		A2A: &asker{}, Skills: store, Refinable: store,
 		Episodes: &episodeStore{}, Diary: &diaryStore{},
 		Onboarding: &onboardingStore{},

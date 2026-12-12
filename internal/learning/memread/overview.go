@@ -267,12 +267,11 @@ func (r *Reader) Overview(ctx context.Context, seats []Seat) (Overview, error) {
 // a list row and the seat's own page can never disagree about a total.
 func (s *Stores) Overview(ctx context.Context, seats []Seat) ([]OverviewSeat, error) {
 	out := make([]OverviewSeat, 0, len(seats))
-	now := s.now()
 	for _, seat := range seats {
 		row := OverviewSeat{ID: seat.ID.String(), Handle: seat.Handle}
 		if s.Diary != nil {
 			if id := agentID(seat); id != "" {
-				latest, err := s.Diary.Recent(ctx, id, now, 1)
+				latest, err := s.Diary.Recent(ctx, id, s.Fleet, 1)
 				if err != nil {
 					return nil, err
 				}
@@ -281,7 +280,7 @@ func (s *Stores) Overview(ctx context.Context, seats []Seat) ([]OverviewSeat, er
 					row.LatestReflection = &entry
 					row.LastReflectionAt = entry.CreatedAt
 				}
-				if row.DiaryTotal, err = s.Diary.Count(ctx, id, now); err != nil {
+				if row.DiaryTotal, err = s.Diary.Count(ctx, id, s.Fleet); err != nil {
 					return nil, err
 				}
 			}

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/providers/embeddings"
 	"github.com/crewlet/crewlet/internal/store"
@@ -162,7 +163,7 @@ func (e *Engine) fillMemory(ctx context.Context, loop *memoryFill) {
 	// The seat's derived id, never a roster lookup ([memoryAgentID]): a seat
 	// still held after an apply removed it keeps an address for its rows.
 	agentIDOf := func(handle string) string { return memoryAgentID(e.Company(), handle) }
-	report := fillHeldMemory(ctx, host, memorySources(e.backends.Store, agentIDOf),
+	report := fillHeldMemory(ctx, host, memorySources(e.backends.Store, agentIDOf, e.FleetTime()),
 		provider, pass, loop.resume)
 	loop.resume = report.resume
 	report.log(ctx, provider)
@@ -213,8 +214,9 @@ type fillSource struct {
 
 // memorySources are the tables of a seat's memory the fill walks, in order:
 // the diary, keyed on the seat's derived agent id, and its raw episodes,
-// keyed on its handle.
-func memorySources(db *store.DB, agentIDOf func(string) string) []fillSource {
+// keyed on its handle. fleet is the time a short note's lapse is judged at:
+// a lapsed note is not worth a vector.
+func memorySources(db *store.DB, agentIDOf func(string) string, fleet fleettime.Clock) []fillSource {
 	diary, episodes := learning.NewDiary(db), learning.NewEpisodes(db)
 	return []fillSource{{
 		table: "diary",
@@ -222,7 +224,7 @@ func memorySources(db *store.DB, agentIDOf func(string) string) []fillSource {
 		unfilled: func(ctx context.Context, seat, model string, after learning.FillCursor,
 			limit int,
 		) ([]learning.Unfilled, error) {
-			return diary.Unfilled(ctx, seat, model, time.Now().UTC(), after, limit)
+			return diary.Unfilled(ctx, seat, model, fleet, after, limit)
 		},
 		fill: diary.FillEmbeddings,
 	}, {

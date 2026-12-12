@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -37,7 +38,7 @@ func TestEveryBlockDefusesWhatItReads(t *testing.T) {
 	b := r.Boundary
 	model := &judge{summary: recalled(b, "briefing")}
 	sender := r.Senders[0]
-	src := prefetch.Sources{
+	src := prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary: diary{recent: []learning.DiaryEntry{memory("m1", recalled(b, "memory"))}},
 		Knowledge: &searcher{hits: []knowledge.Hit{{Title: recalled(b, "title"),
 			Snippet: recalled(b, "snippet"), Provenance: provenance.Label{

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/providers/embeddings"
 	"github.com/crewlet/crewlet/internal/store"
@@ -50,7 +51,9 @@ func diaryFixture(t *testing.T, notes map[string][]string) (*store.DB, *learning
 		for i, content := range contents {
 			if err := diary.Write(t.Context(), learning.DiaryEntry{
 				ID: fmt.Sprintf("%s-%d", agent, i), AgentID: agent, Kind: learning.DiaryLong,
-				Content: content, CreatedAt: at.Add(time.Duration(i) * time.Second),
+				Content: content, CreatedAt: fleettime.New(func() time.Time {
+					return at.Add(time.Duration(i) * time.Second)
+				}, nil).Started(),
 			}); err != nil {
 				t.Fatalf("write: %v", err)
 			}
@@ -61,7 +64,7 @@ func diaryFixture(t *testing.T, notes map[string][]string) (*store.DB, *learning
 
 func unfilled(t *testing.T, diary *learning.Diary, agent, model string) int {
 	t.Helper()
-	left, err := diary.Unfilled(t.Context(), agent, model, time.Now().UTC(),
+	left, err := diary.Unfilled(t.Context(), agent, model, fleettime.New(nil, nil),
 		learning.FillCursor{}, 1000)
 	if err != nil {
 		t.Fatalf("Unfilled: %v", err)
@@ -86,7 +89,7 @@ func tick(t *testing.T, db *store.DB, seats heldSeats, ids func(string) string,
 ) fillReport {
 	t.Helper()
 	pass := embeddings.NewPass(memory, at, requests, bytes)
-	return fillHeldMemory(t.Context(), seats, memorySources(db, ids), provider, pass, resume)
+	return fillHeldMemory(t.Context(), seats, memorySources(db, ids, fleettime.New(nil, nil)), provider, pass, resume)
 }
 
 var fillAt = time.Date(2026, 10, 6, 12, 0, 0, 0, time.UTC)
@@ -180,7 +183,7 @@ func TestARefusedNoteIsIsolatedOnceAndNotSentAgainOnTheNextTick(t *testing.T) {
 			"most 1 + 2·⌈log₂3⌉ = 5 and the one canary its first refusal is judged by",
 			isolating, first.pass.Canaries)
 	}
-	left, err := diary.Unfilled(context.Background(), "id-a", fake.Model(), time.Now().UTC(),
+	left, err := diary.Unfilled(context.Background(), "id-a", fake.Model(), fleettime.New(nil, nil),
 		learning.FillCursor{}, 10)
 	if err != nil || len(left) != 1 || left[0].Text != "a poison note" {
 		t.Fatalf("left = %v, %v; want only the refused note", left, err)

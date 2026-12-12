@@ -172,6 +172,18 @@ func TestASeatCarriesItsMemoryToANewNode(t *testing.T) {
 	if content != "the release train is thursdays" {
 		t.Errorf("the carried diary entry says %q", content)
 	}
+	// WITH WHERE ITS TURN WAS TOLD THROUGH, which orders it against the
+	// seat's access changes on the node it arrives at.
+	var stream string
+	var through, keyedTo int64
+	if err := newOwner.SQL().QueryRowContext(ctx, `SELECT told_stream, told_through, told_keyed_to
+		FROM agent_diary WHERE id = 'd1'`).Scan(&stream, &through, &keyedTo); err != nil {
+		t.Fatalf("read the carried told position: %v", err)
+	}
+	if stream != "access" || through != 42 || keyedTo != 1767225600000000 {
+		t.Errorf("the carried diary entry was told through %q %d %d, want access 42 1767225600000000",
+			stream, through, keyedTo)
+	}
 }
 
 // A HYDRATION WHOSE IDENTITY READ A MEMBER DROPS ASKS AGAIN RATHER THAN
