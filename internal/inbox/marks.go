@@ -128,7 +128,7 @@ func (p Position) Packed() uint64 {
 type Entry struct {
 	RecordID string `json:"record_id"`
 	Position uint64 `json:"position"`
-	//fleettime:local a snooze is the person's wall-clock intent, shown back as they picked it.
+	//fleettime:local a snooze shapes only what its person sees (fleettime's package doc).
 	Until *time.Time `json:"until,omitempty"`
 }
 

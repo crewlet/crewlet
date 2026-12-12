@@ -132,7 +132,7 @@ type ChatReadState struct {
 	// instant, not a bool, so it ends by itself rather than stranding a
 	// person silenced by a toggle they forgot.
 	//
-	//fleettime:local the person's wall-clock intent; seconds of skew move no promise.
+	//fleettime:local do-not-disturb shapes only what its person sees (fleettime's package doc).
 	DNDUntil time.Time `json:"dnd_until,omitzero"`
 
 	// UpdatedAt is diagnostic: nothing branches on it, but it answers
