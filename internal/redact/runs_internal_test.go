@@ -1069,6 +1069,9 @@ func TestAnEscapedSpacingLineIsBlankAtEveryDepthARunReads(t *testing.T) {
 	if got := Secrets(`password: | \\t x` + "\n"); !strings.HasSuffix(got, " x\n") {
 		t.Errorf("a value past its line's markup: %q hides the word after `\\\\t`", got)
 	}
+	if got, want := Secrets(`password: 1. \\t x`+"\n"), `password: `+passwordMarker+` x`+"\n"; got != want {
+		t.Errorf("a list's number before a word: %s", parted(got, want))
+	}
 }
 
 // A LOGGED TAB ENDS A LINE NUMBER'S GUTTER AS THE TAB DID: under `nl`'s gutter
@@ -1096,4 +1099,24 @@ func TestALoggedTabEndsALineNumbersGutter(t *testing.T) {
 			streamAgrees(t, r, fmt.Sprintf("%q", text), text, got, true)
 		}
 	}
+}
+
+// A BREAK SPELLED AT TWO LAYERS AT ONCE IS NO BREAK: `\r\\n` escapes its `\r`
+// at one layer and its `\n` at the next, so the key's line goes on past it
+// and what follows the key there is its value, the `|` included
+// ([layeredAt]). A stream writes what the whole text does.
+//
+// Mutation: read every run of backslashes as one layer's, and the `|` opens a
+// block and shows.
+func TestABreakSpelledAtTwoLayersIsNoBreak(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(2546, 10))
+	text := `{"m":"password: |\r\\n  abc1\n  def2\nuser: bob"}` + "\n"
+	got := Secrets(text)
+	for _, word := range []string{"|", "abc1", "def2"} {
+		if strings.Contains(got, word) {
+			t.Errorf("%q: shows %s: %q", text, word, got)
+		}
+	}
+	streamAgrees(t, r, fmt.Sprintf("%q", text), text, got, true)
 }
