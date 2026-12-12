@@ -42,8 +42,8 @@ func rowOf(t *testing.T, rows []coord.ModelStatus, key string) coord.ModelStatus
 // since when. An entry sitting nothing out has no window, never a zero one.
 //
 // Mutation: publish another entry's window, drop the parked seats from a chain
-// member that is not its head, publish the whole sign-in id, or a window's
-// time left as time past, and this fails.
+// member that is not its head, publish the whole sign-in id, a window's time
+// left as time past, or no wait, and this fails.
 func TestEachEntrysRowIsItsSignInsStateOnThisNode(t *testing.T) {
 	t.Parallel()
 	c, _ := chainCompany(t,
@@ -58,6 +58,8 @@ func TestEachEntrysRowIsItsSignInsStateOnThisNode(t *testing.T) {
 	e.joinLimitProbe(t.Context(), providerBasis{models: c.Models, keys: []string{"plan", "spare"}},
 		seat, "swe", time.Now().Add(time.Hour))
 	t.Cleanup(func() { e.leaveLimitProbe(seat, providerBasis{models: c.Models, keys: []string{"plan", "spare"}}) })
+	built := time.Now().Add(time.Minute)
+	e.clock = func() time.Time { return built }
 
 	rows := statusRecordOf(t, e).Models
 	if len(rows) != 2 {
@@ -78,6 +80,10 @@ func TestEachEntrysRowIsItsSignInsStateOnThisNode(t *testing.T) {
 		}
 		if len(row.Parked) != 1 || row.Parked[0].Seat != seat || row.Parked[0].Since.IsZero() {
 			t.Errorf("%s's parked seats = %+v, want swe, since it parked", row.Key, row.Parked)
+		}
+		if !row.ParkedSince.Add(row.ParkedFor).Equal(built) {
+			t.Errorf("%s waited %v from %v, want until the row was built at %v", row.Key, row.ParkedFor,
+				row.ParkedSince, built)
 		}
 	}
 	if full := string(planOf(t, c).SignInID()); strings.Contains(plan.Plan, full) && len(full) > coord.ModelPlanChars {

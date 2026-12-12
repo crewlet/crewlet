@@ -325,13 +325,13 @@ func (s *modelRowWrites) PutNodeStatusRow(ctx context.Context, row coord.NodeSta
 }
 
 // A WINDOW THAT ONLY RUNS DOWN IS NOT REWRITTEN EACH PASS, and a reader judges
-// what was written by its stamp: the time left moves every pass, so it is not
-// what decides whether a row moved, and the row stands with the time left and
-// the stamp of one write, which together give a reader what is left to the
-// second; a reconcile rewrites both, and the reader's answer is unchanged.
+// what was written by its stamp: the time left and the wait move every pass,
+// so they do not decide whether a row moved, and the row stands with the spans
+// and the stamp of one write, which together give a reader both to the second;
+// a reconcile rewrites them all, and the reader's answer is unchanged.
 //
-// Mutation: keep the time left in a row's fingerprint, and a pass five seconds
-// on rewrites the row.
+// Mutation: keep the time left or the wait in a row's fingerprint, and a pass
+// five seconds on rewrites the row.
 func TestAWindowThatOnlyRunsDownIsNotRewrittenEachPass(t *testing.T) {
 	t.Parallel()
 	var passed time.Duration
@@ -343,9 +343,11 @@ func TestAWindowThatOnlyRunsDownIsNotRewrittenEachPass(t *testing.T) {
 		func(context.Context) coord.NodeStatusRecord {
 			return coord.NodeStatusRecord{Models: []coord.ModelStatus{{Key: "plan", SignIn: "token",
 				SittingOut: &coord.ModelSitOut{Until: askedAt.Add(time.Hour + 90*time.Minute), Since: askedAt,
-					Left: 90*time.Minute - passed, Window: "weekly"}}}}
+					Left: 90*time.Minute - passed, Window: "weekly"},
+				Parked:      []coord.ParkedSeat{{Seat: uuid.MustParse("3c1e0f52-7a14-4b8e-9d26-5f0a8b7c6d41"), Since: askedAt}},
+				ParkedCount: 1, ParkedSince: askedAt, ParkedFor: time.Hour + passed}}}
 		}, time.Second, writerNow)
-	left := func(step string, want time.Duration) {
+	left := func(step string, want, waited time.Duration) {
 		t.Helper()
 		records, err := fleet.NodeStatusRecords(t.Context(), coord.NodeStatusRead{Models: true})
 		if err != nil || len(records) != 1 || len(records[0].Models) != 1 {
@@ -358,6 +360,9 @@ func TestAWindowThatOnlyRunsDownIsNotRewrittenEachPass(t *testing.T) {
 		if got := records[0].Models[0].SitOutLeft(now); got != want {
 			t.Errorf("%s: the row has %v left by the bucket's clock, want %v", step, got, want)
 		}
+		if got, ok := records[0].Models[0].Waited(now); !ok || got != waited {
+			t.Errorf("%s: the row's seat waited %v (%v) by the bucket's clock, want %v", step, got, ok, waited)
+		}
 	}
 	if !w.pass(t.Context()) || store.n != 1 {
 		t.Fatalf("the first pass wrote %d model rows, want 1", store.n)
@@ -366,10 +371,11 @@ func TestAWindowThatOnlyRunsDownIsNotRewrittenEachPass(t *testing.T) {
 	if !w.pass(t.Context()) || store.n != 1 {
 		t.Errorf("a pass five seconds on wrote %d model rows, want the first alone", store.n)
 	}
-	left("five seconds on", 90*time.Minute-5*time.Second)
+	left("five seconds on", 90*time.Minute-5*time.Second, time.Hour+5*time.Second)
 	passed += coord.ReconcileInterval
 	if !w.pass(t.Context()) || store.n != 2 {
 		t.Errorf("a pass a reconcile on wrote %d model rows, want the row rewritten", store.n)
 	}
-	left("a reconcile on", 90*time.Minute-5*time.Second-coord.ReconcileInterval)
+	left("a reconcile on", 90*time.Minute-5*time.Second-coord.ReconcileInterval,
+		time.Hour+5*time.Second+coord.ReconcileInterval)
 }
