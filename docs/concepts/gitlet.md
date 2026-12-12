@@ -2244,7 +2244,8 @@ at the default `node.max_concurrent`, a node running seats beside Gitlet needs
 4 GiB of memory or more in all, or Gitlet on a node of its own.
 
 The table is sized on the default object store, `nats`. On `s3`, whose buffers
-are larger, these rows' lanes differ:
+are larger, a node's lanes differ on these rows, derived as the table's are, at
+its shapes and defaults:
 
 | Node | Seats | Transfers | Most `gitlet.max_transfers` |
 |---|---|---|---|

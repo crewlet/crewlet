@@ -1522,7 +1522,8 @@ func seatsBesideGitlet(t *testing.T) []string {
 	}
 	s3 := "every row's lanes are the same."
 	if len(onS3) > 0 {
-		s3 = "these rows' lanes differ: | Node | Seats | Transfers | Most `gitlet.max_transfers` | " +
+		s3 = "a node's lanes differ on these rows, derived as the table's are, at its shapes and " +
+			"defaults: | Node | Seats | Transfers | Most `gitlet.max_transfers` | " +
 			"|---|---|---|---| " + strings.Join(onS3, " ")
 	}
 	return append(want,
