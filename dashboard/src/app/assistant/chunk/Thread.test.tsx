@@ -95,11 +95,11 @@ const running = {
   started_at: "2026-10-24T09:41:00Z",
 };
 
-function draw(t: TurnView, retryDisabledReason?: string) {
+function draw(t: TurnView, retryDisabledReason?: string, deleted = false) {
   return render(
     <Router>
       <Thread
-        view={{ ...EMPTY, id: "c1", turns: [t] }}
+        view={{ ...EMPTY, id: "c1", turns: [t], deleted }}
         now={Date.parse("2026-10-24T09:41:02Z")}
         on={on}
         opened={new Set()}
@@ -338,7 +338,11 @@ test("a turn whose snapshot was cut says so under its question, and a whole one 
 // question is. Mutation: draw the plan's question as the person's, and this
 // fails.
 test("a question the plan asked is drawn as the plan's, never as the person's", () => {
-  const { container, unmount } = draw({ ...turn, phase: "completed", fromPlan: true });
+  const { container, unmount } = draw({
+    ...turn,
+    phase: "completed",
+    asked: { plan_id: "p1", step: "invite", act: "missing" },
+  });
   expect(screen.getByText(PLAN_ASKED_LINE)).toBeTruthy();
   expect(container.querySelector(".crewlet-message--self")).toBeNull();
   expect(screen.queryByLabelText("You said")).toBeNull();
@@ -1010,10 +1014,13 @@ test("an ended site run's other steps take the turn's end, never a live mark", (
 });
 
 // A STOP ALWAYS SAYS WHY AND WHAT PICKS IT UP: the person's own Stop, a plan
-// that took its step's run back, or, where this tab did not send the stop,
-// that it was stopped before it finished; a plan step's run is picked up by
-// the step's Try again, any other turn by asking again. Mutation: draw
-// "Stopped." with no reason, as it was, and this fails.
+// that took its step's run back, its conversation's deletion, or, where this
+// tab did not send the stop, that it was stopped before it finished; a plan
+// step's run is picked up by the step's Try again and any other turn by
+// asking again, while nothing picks up a turn of a deleted conversation,
+// which takes no more questions, whatever stopped it. Mutations: draw
+// "Stopped." with no reason, as it was, or offer a turn of a deleted
+// conversation a way on, and this fails.
 test("a stopped turn says why it stopped and what picks it up", () => {
   const { unmount } = draw({ ...turn, phase: "stopped", replies: [], stoppedBy: "you" });
   expect(
@@ -1022,8 +1029,48 @@ test("a stopped turn says why it stopped and what picks it up", () => {
     ),
   ).toBeTruthy();
   unmount();
-  draw({ ...turn, phase: "stopped", replies: [], stoppedBy: "plan_guided" });
+  const guided = draw({ ...turn, phase: "stopped", replies: [], stoppedBy: "plan_guided" });
   expect(
     screen.getByText(/^Stopped\. You switched to Walk me through it before it finished\./),
   ).toBeTruthy();
+  guided.unmount();
+  const gone = draw(
+    { ...turn, phase: "stopped", replies: [], stoppedBy: "conversation_deleted" },
+    undefined,
+    true,
+  );
+  expect(
+    screen.getByText("Stopped. Its conversation was deleted before it finished. Nothing changed."),
+  ).toBeTruthy();
+  gone.unmount();
+  draw({ ...turn, phase: "stopped", replies: [], stoppedBy: "you" }, undefined, true);
+  expect(
+    screen.getByText("Stopped. You stopped it before it finished. Nothing changed."),
+  ).toBeTruthy();
+});
+
+// A CONVERSATION THAT COULD NOT BE READ AGAIN says so under it, in the words
+// its read failed with, while what is drawn may be behind, and says nothing
+// once a read answers. Mutation: draw nothing for it, and this fails.
+test("a conversation that could not be read again says it may be out of date, in the words its read failed with", () => {
+  const full = "This node's state log is full. An administrator frees room before it takes more.";
+  const drawn = (behind: string | null) => (
+    <Router>
+      <Thread
+        view={{ ...EMPTY, id: "c1", turns: [turn], behind }}
+        now={Date.parse("2026-10-24T09:41:02Z")}
+        on={on}
+        opened={new Set()}
+        onRetry={() => {}}
+        onReconnect={() => {}}
+      />
+    </Router>
+  );
+  const { rerender } = render(drawn(full));
+  expect(screen.getByText("This conversation may be out of date")).toBeTruthy();
+  expect(
+    screen.getByText(`${full} Open it again from Conversations to see where it stands.`),
+  ).toBeTruthy();
+  rerender(drawn(null));
+  expect(screen.queryByText("This conversation may be out of date")).toBeNull();
 });

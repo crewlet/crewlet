@@ -64,7 +64,7 @@ export function useFileArrival({
   more,
   paging,
   pageError,
-  next,
+  follow,
   onArrive,
 }: {
   source: StackSource;
@@ -75,7 +75,8 @@ export function useFileArrival({
   more: boolean;
   paging: boolean;
   pageError: string | null;
-  next: () => void;
+  /** The next page, read with no press ([Paged.follow]): the address asked for the file. */
+  follow: () => void;
   onArrive: (f: CodeDiffFile) => void;
 }): { unchanged: boolean } {
   const arrived = useRef(false);
@@ -98,11 +99,11 @@ export function useFileArrival({
     if (arrived.current || !file) return;
     const f = listed.find((one) => one.path === file);
     if (!f) {
-      if (namedEntry && more && !paging && !pageError) next();
+      if (namedEntry && more && !paging && !pageError) follow();
       return;
     }
     arrived.current = true;
     onArrive(f);
-  }, [file, listed, namedEntry, more, paging, pageError, next, onArrive]);
+  }, [file, listed, namedEntry, more, paging, pageError, follow, onArrive]);
   return { unchanged };
 }

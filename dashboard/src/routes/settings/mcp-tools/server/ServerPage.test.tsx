@@ -44,13 +44,17 @@ vi.mock("../data.ts", async (actual) => ({
   }),
 }));
 let entry: Record<string, unknown> | null = null;
-vi.mock("~/protocol/configWrite.ts", async (actual) => ({
-  ...(await actual<typeof import("~/protocol/configWrite.ts")>()),
-  getEntity: vi.fn(async () =>
-    entry ? { kind: "entity", entity: entry, etag: '"r1"' } : { kind: "missing" },
-  ),
-  putEntity: vi.fn(),
-}));
+vi.mock("~/protocol/configWrite.ts", async (actual) => {
+  const entity = async () =>
+    entry ? { kind: "entity", entity: entry, etag: '"r1"' } : { kind: "missing" };
+  // THE PAGE'S READ AND A SAVE'S answer alike ([readEntity], [getEntity]).
+  return {
+    ...(await actual<typeof import("~/protocol/configWrite.ts")>()),
+    getEntity: vi.fn(entity),
+    readEntity: vi.fn(entity),
+    putEntity: vi.fn(),
+  };
+});
 vi.mock("../api.ts", async (actual) => ({
   ...(await actual<typeof import("../api.ts")>()),
   setLevels: vi.fn(async () => ({ kind: "ok", status: 200, value: {} })),

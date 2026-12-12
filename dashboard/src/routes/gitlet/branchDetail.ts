@@ -6,12 +6,15 @@
 import { useEffect, useMemo, useState } from "react";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import { codeRest, useCodeQuery } from "~/lib/useCodeQuery.ts";
-import type {
-  CodeRefListing,
-  CodeRefProtection,
-  CodeRefsAnswer,
-  QueryRefusal,
-  LogRefusal,
+import {
+  QueryError,
+  queryErrorCode,
+  questionWaitMs,
+  readThroughWaits,
+  type CodeRefListing,
+  type CodeRefProtection,
+  type QueryRefusal,
+  type LogRefusal,
 } from "~/protocol/index.ts";
 
 const HEADS = "refs/heads/";
@@ -34,7 +37,20 @@ export function useBranchDetail(repo: string, branch: string, enabled = true): B
   return useRefDetail(repo, HEADS + branch, enabled);
 }
 
-/** One branch or tag read in detail by its whole ref, as [useBranchDetail] reads a branch. */
+/** What the find's later pages came to: the ref's row, or why a page of them was not read. */
+interface Later {
+  key: string;
+  row: CodeRefListing | null;
+  failed: QueryError | null;
+}
+
+/**
+ * One branch or tag read in detail by its whole ref, as [useBranchDetail]
+ * reads a branch. A later page the engine named a wait for is read again once
+ * it is out, still searching meanwhile ([questionWaitMs]); one refused naming
+ * none is the detail's refusal, as the first page's is, never a ref no page
+ * holds.
+ */
 export function useRefDetail(repo: string, want: string, enabled = true): BranchDetail {
   const tag = want.startsWith(TAGS);
   const params = useMemo(
@@ -51,33 +67,49 @@ export function useRefDetail(repo: string, want: string, enabled = true): Branch
   const inFirst = first.data?.refs_detail?.find((r) => r.ref === want);
   const next = first.data?.next ?? "";
   const key = `${JSON.stringify(params)}\n${next}`;
-  const [later, setLater] = useState<{ key: string; row: CodeRefListing | null } | null>(null);
+  const [later, setLater] = useState<Later | null>(null);
   useEffect(() => {
     if (inFirst || !next || later?.key === key) return undefined;
-    let live = true;
+    const stop = new AbortController();
     void (async () => {
       let cursor = next;
       let row: CodeRefListing | null = null;
-      while (cursor && !row) {
-        const page: CodeRefsAnswer | null = await codeRest
-          .query("code_refs", { ...params, cursor })
-          .catch(() => null);
-        row = page?.refs_detail?.find((r) => r.ref === want) ?? null;
-        cursor = page?.next ?? "";
+      try {
+        while (cursor && !row) {
+          const asked = cursor;
+          const read = (signal: AbortSignal) =>
+            codeRest.query("code_refs", { ...params, cursor: asked }, signal);
+          const page = await readThroughWaits(read, stop.signal, questionWaitMs);
+          row = page.refs_detail?.find((r) => r.ref === want) ?? null;
+          cursor = page.next ?? "";
+        }
+      } catch (err) {
+        if (stop.signal.aborted) return;
+        const failed = err instanceof QueryError ? err : new QueryError("query_failed");
+        setLater({ key, row: null, failed });
+        return;
       }
-      if (live) setLater({ key, row });
+      if (!stop.signal.aborted) setLater({ key, row, failed: null });
     })();
-    return () => {
-      live = false;
-    };
+    return () => stop.abort();
   }, [inFirst, next, key, later, params, want]);
   const searching = !inFirst && next !== "" && later?.key !== key;
+  const failed = later?.key === key ? later.failed : null;
+  if (first.error || !failed) {
+    return {
+      row: inFirst ?? (later?.key === key ? later.row : null),
+      loading: first.loading || searching,
+      error: first.error,
+      refusal: first.refusal,
+      detail: first.detail,
+    };
+  }
   return {
-    row: inFirst ?? (later?.key === key ? later.row : null),
-    loading: first.loading || searching,
-    error: first.error,
-    refusal: first.refusal,
-    detail: first.detail,
+    row: null,
+    loading: first.loading,
+    error: queryErrorCode(failed.message) ?? "query_failed",
+    refusal: failed.refusal,
+    detail: failed.detail ?? undefined,
   };
 }
 

@@ -38,7 +38,7 @@ import { listed, plural } from "~/lib/format.ts";
 import { removedSecretsWords, SECRETS_PLACE, someFailed } from "~/lib/removedSecrets.ts";
 import { useLifetimeSignal } from "~/lib/useLifetimeSignal.ts";
 import { configGuardedReason } from "~/lib/useWriteAccess.ts";
-import { getEntity, type ConfigWriteOutcome } from "~/protocol/configWrite.ts";
+import { readEntity, type ConfigWriteOutcome } from "~/protocol/configWrite.ts";
 import { managedSentence, unsettledSentence, type ConfigRefusal } from "~/protocol/configAnswer.ts";
 import type { ModelReference } from "~/protocol/models.ts";
 import type { RemovalSecrets } from "~/contract/config.ts";
@@ -521,7 +521,7 @@ export function RemoveDialog({
     setLoad({ kind: "loading" });
     void (async () => {
       // THE ENTRY'S OWN TAG is the precondition a removal takes, never the document's.
-      const read = await getEntity("llm-providers", key, abort.signal);
+      const read = await readEntity("llm-providers", key, abort.signal);
       if (read.kind !== "entity") {
         setLoad({
           kind: "failed",

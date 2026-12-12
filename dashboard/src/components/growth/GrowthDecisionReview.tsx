@@ -10,7 +10,7 @@
  * could not be read is decided on the call itself, as the engine allows.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Callout, Inline, Stack, Text } from "@crewlethq/ui";
 import { HeldCallWhole } from "~/components/HeldCallWhole.tsx";
 import { Modal } from "~/components/Modal.tsx";
@@ -18,6 +18,8 @@ import type { GrowthAct } from "~/contract/growth.ts";
 import type { McpHeldWhole } from "~/contract/mcp.ts";
 import { answerHeldCall, heldAnswerWords, readHeldCall } from "~/lib/heldCall.ts";
 import { refusalText } from "~/lib/refusal.ts";
+import { useLifetimeSignal } from "~/lib/useLifetimeSignal.ts";
+import { readThroughWaits } from "~/protocol/rest.ts";
 import { GrowthDecisionCard } from "./GrowthDecisionCard.tsx";
 
 /** The acts a held growth call asks a person to allow, none of them ever a delegate's. */
@@ -49,6 +51,14 @@ export function GrowthDecision(props: GrowthDecisionProps) {
   return <Decision key={props.id} {...props} />;
 }
 
+/**
+ * The held call `id` read whole, and again after a wait the engine named for
+ * it ([readThroughWaits]), what is drawn kept meanwhile, until `signal` ends it.
+ */
+function readCall(id: string, signal: AbortSignal): Promise<McpHeldWhole> {
+  return readThroughWaits((s) => readHeldCall(id, s), signal);
+}
+
 function Decision({ id, onAnswered, onBusy }: GrowthDecisionProps) {
   const [whole, setWhole] = useState<McpHeldWhole | null>(null);
   const [failed, setFailed] = useState("");
@@ -57,16 +67,24 @@ function Decision({ id, onAnswered, onBusy }: GrowthDecisionProps) {
   const [refusal, setRefusal] = useState("");
   // Why the call could not be read again after a refusal: said beside it, the card kept.
   const [unread, setUnread] = useState("");
-  useEffect(() => {
-    let live = true;
-    readHeldCall(id).then(
-      (read) => live && setWhole(read),
-      (err: unknown) => live && setFailed(refusalText(err)),
+  // ONE READ OF THE CALL AT A TIME ([readCall]): the next ends the last, so
+  // an older answer never lands over a newer one, and the decision going
+  // ends it.
+  const lifetime = useLifetimeSignal();
+  const reading = useRef<AbortController | null>(null);
+  const read = (landed: (read: McpHeldWhole) => void, failed: (err: unknown) => void) => {
+    const life = lifetime();
+    if (life.aborted) return;
+    reading.current?.abort();
+    const ctl = new AbortController();
+    reading.current = ctl;
+    life.addEventListener("abort", () => ctl.abort(), { once: true });
+    readCall(id, ctl.signal).then(
+      (read) => !ctl.signal.aborted && landed(read),
+      (err: unknown) => !ctl.signal.aborted && failed(err),
     );
-    return () => {
-      live = false;
-    };
-  }, [id]);
+  };
+  useEffect(() => read(setWhole, (err) => setFailed(refusalText(err))), [id]);
   const answer = async (how: "once" | "deny") => {
     if (!whole || busy) return;
     setBusy(how);
@@ -84,7 +102,7 @@ function Decision({ id, onAnswered, onBusy }: GrowthDecisionProps) {
     } catch (err) {
       setRefusal(refusalText(err));
       // A REFUSED ANSWER may mean the call moved or lapsed: read it again, so the card says where it stands.
-      readHeldCall(id).then(setWhole, (again: unknown) =>
+      read(setWhole, (again) =>
         setUnread(`The call could not be read again: ${refusalText(again)}`),
       );
     } finally {

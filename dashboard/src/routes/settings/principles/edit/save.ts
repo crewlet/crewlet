@@ -38,12 +38,13 @@
 import {
   classifyConfigRefusal,
   engineWrote,
+  type ConfigAnswer,
   type ConfigRefusal,
   type ConfigUnsettled,
 } from "~/protocol/configAnswer.ts";
 import { answerOf } from "~/protocol/configWrite.ts";
 import type { CharterMoved } from "~/contract/config.ts";
-import { rest } from "~/protocol/rest.ts";
+import { readThroughWaits, rest } from "~/protocol/rest.ts";
 import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
 import {
   charterOf,
@@ -125,9 +126,23 @@ export interface SaveTransport {
   ) => Promise<CharterWrite>;
 }
 
-/** `GET /config/charter`. Rejects only on an abort. */
+/** `GET /config/charter`, for a save: made once. Rejects only on an abort. */
+async function getCharter(signal: AbortSignal): Promise<CharterRead> {
+  return charterRead(await answerOf(rest.request("GET", CHARTER_ROUTE, { signal })));
+}
+
+/**
+ * [getCharter] for the screen that draws the charter: made again after a
+ * wait the engine named on a `503` refusing it ([readThroughWaits]), as every
+ * screen's read of the configuration is (`protocol/configWrite.ts`).
+ */
 export async function readCharter(signal: AbortSignal): Promise<CharterRead> {
-  const answer = await answerOf(rest.request("GET", CHARTER_ROUTE, { signal }));
+  const read = (s: AbortSignal) => rest.request("GET", CHARTER_ROUTE, { signal: s });
+  return charterRead(await answerOf(readThroughWaits(read, signal)));
+}
+
+/** What a read of the charter answered. */
+function charterRead(answer: ConfigAnswer): CharterRead {
   if (answer.status === 200 && answer.etag) {
     return { kind: "charter", charter: charterOf(record(answer.body)), etag: answer.etag };
   }
@@ -178,7 +193,7 @@ export async function writeCharter(
     : { kind: "refused", refusal };
 }
 
-const ENGINE: SaveTransport = { read: readCharter, write: writeCharter };
+const ENGINE: SaveTransport = { read: getCharter, write: writeCharter };
 
 /**
  * How many times a save writes before it says the charter kept moving. Each

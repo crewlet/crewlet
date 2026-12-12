@@ -72,7 +72,7 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { isUnsealedRefusal } from "~/protocol/configAnswer.ts";
 import {
   dryRunDocument,
-  getConfigText,
+  readConfigText,
   reloadConfig,
   revertRevision,
   revisionTag,
@@ -473,7 +473,7 @@ export function DocumentEditor({
     const controller = new AbortController();
     void (async () => {
       try {
-        const read = await getConfigText(controller.signal);
+        const read = await readConfigText(controller.signal);
         if (read.kind === "text") {
           setText(read.text);
           setOpened({ kind: "ready", text: read.text, etag: read.etag, replacing: null });

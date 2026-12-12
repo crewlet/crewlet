@@ -105,6 +105,7 @@ import {
   ASSISTANT_TITLE_MAX_RUNES,
   type AssistantBrowserRequest,
   type AssistantPlanStepRequest,
+  type AssistantTurnAsked,
   type AssistantTurnBrowser,
   type AssistantFileRef,
 } from "~/contract/assistant.ts";
@@ -153,11 +154,13 @@ import {
   stop,
   stopTurn,
   takeHandedBack,
+  takeReached,
   undoAction,
   useConversation,
   useHandedBack,
   useOpenedCards,
   useQueued,
+  useReached,
 } from "./session.ts";
 import { AskComposer, useDraftBox, type DraftBox } from "./AskComposer.tsx";
 import { ATTACH_ACCEPT, ATTACH_HINT, useAttachments } from "./attachments.ts";
@@ -165,8 +168,9 @@ import { prepareAgainQuestion } from "./blocks.tsx";
 import { Home } from "./Home.tsx";
 import { QueuedBubble, QUEUED_WORDS } from "./Queued.tsx";
 import { Thread } from "./Thread.tsx";
-import { bouncedOf, locksTheBox, waitLeft } from "./bounce.ts";
+import { bouncedOf, locksTheBox, reachedWords, waitLeft } from "./bounce.ts";
 import {
+  NOT_SENT,
   openTurn,
   stoppable,
   type ConversationView,
@@ -239,7 +243,7 @@ interface Ask {
   handedBack: string | null;
   dismissHandedBack: () => void;
   stopTitle: string;
-  /** The key of the refused turn whose question is back in the box, or null. */
+  /** The key of the refused turn whose question is back in this box, or null. */
   inBox: string | null;
   opened: ReadonlySet<string>;
   deleteFailed: string | null;
@@ -257,11 +261,15 @@ interface Ask {
     step: AssistantTurnBrowser,
   ) => Promise<SendRefusal | null>;
   /**
-   * Ask a plan's own question about one of its steps, in the engine's words,
-   * leaving the composer's draft and attachments as they are; answers why the
-   * engine turned it away, null where it did not.
+   * Ask a plan's own question about one of its steps (`asked`, as the engine
+   * records it), in the engine's words, leaving the composer's draft and
+   * attachments as they are; answers why the engine turned it away, null
+   * where it did not.
    */
-  askForPlan: (request: AssistantPlanStepRequest) => Promise<SendRefusal | null>;
+  askForPlan: (
+    request: AssistantPlanStepRequest,
+    asked: AssistantTurnAsked,
+  ) => Promise<SendRefusal | null>;
   brief: () => void;
   fill: (text: string) => void;
   removePage: () => void;
@@ -376,19 +384,37 @@ export function AskProvider({
   // notice and the box's wait read too). Into an EMPTY box only, never over
   // what the reader typed since, and ONCE per turn (`recordRestore`): a
   // conversation shown again does not put back a question the reader deleted.
-  // The notice says the question is back only where it went.
+  // The notice says the question is back only where it went: in this box.
   const last = view.turns.at(-1);
   const bounced = bouncedOf(view.turns);
   // The decision is the session's; this only draws again once made.
   const [, decided] = useState(0);
+  const conversationId = view.id;
   useEffect(() => {
     if (!bounced || restoreOf(bounced.key) !== undefined) return;
     const held = draft.read();
-    if (held === "") draft.write(bounced.question);
-    recordRestore(bounced.key, held === "" || held === bounced.question);
+    const put = held === "" ? bounced.question : null;
+    if (put !== null) draft.write(put);
+    recordRestore(
+      bounced,
+      conversationId,
+      { box: draft, inBox: held === "" || held === bounced.question },
+      put,
+    );
     decided((n) => n + 1);
-  }, [bounced, draft]);
-  const inBox = bounced !== null && restoreOf(bounced.key) === true ? bounced.key : null;
+  }, [bounced, conversationId, draft]);
+  const restored = bounced ? restoreOf(bounced.key) : undefined;
+  const inBox = bounced && restored?.box === draft && restored.inBox ? bounced.key : null;
+
+  // ONE THAT REACHED CREWLET AFTER ALL, as a read shows, takes its words back
+  // out of the box unless the reader changed it since (`session.ts`): said
+  // once, as its notice was, and whether they left this box.
+  const reached = useReached();
+  useEffect(() => {
+    if (reached === null) return;
+    const note = takeReached();
+    if (note !== null) announce(reachedWords(note.emptied === draft));
+  }, [reached, draft]);
 
   // A WAITING MESSAGE THE STORE COULD NOT KEEP (its conversation was never
   // created) comes back to the box, after anything typed since, and says why.
@@ -476,7 +502,8 @@ export function AskProvider({
   // they are typing and attaching stays in the composer, and one the engine
   // turns away goes back to the plan, never into the box.
   const askForPlan = useCallback(
-    (request: AssistantPlanStepRequest) => send("", attached, [], "ask", undefined, request),
+    (request: AssistantPlanStepRequest, asked: AssistantTurnAsked) =>
+      send("", attached, [], "ask", undefined, { request, asked }),
     [attached],
   );
   // A BRIEF IS OF THE PAGE AS IT IS NOW, attached whatever the chip says: it
@@ -767,7 +794,7 @@ export function AskThread({
               openHere: (target, cardId) => a.openHere(target, cardId),
               ask: (question) => a.ask(question),
               askInBrowser: (request, step) => a.askInBrowser(request, step),
-              askForPlan: (request) => a.askForPlan(request),
+              askForPlan: (request, asked) => a.askForPlan(request, asked),
               stopRun: (turnId, cause) => void stopTurn(turnId, cause),
               undo: undoAction,
             }}
@@ -837,7 +864,7 @@ function AskOpening({ opening, onNew }: { opening: Opening; onNew: () => void })
           <EmptyState
             icon={<CircleAlertGlyph size="lg" />}
             title="This conversation could not be read"
-            description={`${opening.sentence ?? "The engine did not send it."} Nothing in it was changed.`}
+            description={`${opening.sentence ?? NOT_SENT} Nothing in it was changed.`}
             action={
               <Inline gap={2} wrap>
                 <Button

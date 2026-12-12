@@ -49,6 +49,7 @@ import {
   ASSISTANT_PLAN_ASK_QUESTIONS,
   type AssistantBrowserRequest,
   type AssistantPlanStepRequest,
+  type AssistantTurnAsked,
   type AssistantTurnBrowser,
   type AssistantTurnMode,
   ASSISTANT_ATTACHMENTS_PER_TURN,
@@ -71,7 +72,13 @@ import {
 } from "~/protocol/assistantWire.ts";
 import { newActOpID } from "~/protocol/act.ts";
 import { askedIn, planCards, planFrame, proposalMoved } from "./planFill.ts";
-import { isAbort, pathSegment, RestError } from "~/protocol/rest.ts";
+import {
+  engineWaitMs,
+  isAbort,
+  pathSegment,
+  readThroughWaits,
+  RestError,
+} from "~/protocol/rest.ts";
 import { rereadViewer } from "~/lib/viewer.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { EVERY_QUESTION, session as floors, type SessionDomain } from "~/protocol/session.ts";
@@ -96,17 +103,21 @@ import { emit } from "../bus.ts";
 import { openInApp } from "./openInApp.ts";
 import { createDraftBox, type DraftBox } from "./AskComposer.tsx";
 import {
+  DELETED_REFUSAL,
   EMPTY,
+  NOT_SENT,
   activityOf,
   isOpen,
   openTurn,
   reduce,
   stoppable,
+  takenBy,
   type ConversationView,
   type DecisionRefusal,
   type SendRefusal,
   type StopCause,
   type TurnEvent,
+  type TurnView,
 } from "./turn.ts";
 
 let view: ConversationView = EMPTY;
@@ -132,6 +143,76 @@ export const drawerDraft: DraftBox = createDraftBox();
 
 /** Bumped by every gesture that replaces the conversation, so a late answer for the last one is dropped. */
 let generation = 0;
+
+/**
+ * Stamps, in the order they happened, each read of the conversation sent,
+ * each question of this tab's the engine took and each move another tab told
+ * of it while it was being opened: an answer or a refusal is weighed by when
+ * its read was sent, never by when it came back ([reread]).
+ */
+let stamped = 0;
+
+/** The stamp of the newest read of the shown conversation sent: only that read is weighed. */
+let newestRead = 0;
+
+/** This tab's newest question the engine took in the shown conversation, stamped as it was. */
+let ownQuestion: { turn: string; at: number } | null = null;
+
+/** The stamp of the newest move another tab told of the conversation while it was being opened. */
+let movedWhileOpening = 0;
+
+/**
+ * The wait the engine named for the conversation's last read, and who waits
+ * on it ([readAgainAt]): a reread's, or an opening's. ITS [generation]'S
+ * ALONE: whatever begins the next drops it ([supersede]), as does a newer
+ * move, which reads at once ([reread]). Neither the panel closing nor the tab
+ * hidden stops it, as neither stops the conversation's stream.
+ */
+let due: { timer: ReturnType<typeof setTimeout>; out: (ran: boolean) => void } | null = null;
+
+/**
+ * The reads due once the wait the engine named on a question that may have
+ * landed is out ([readForQuestion]). Apart from the read [due], which a newer
+ * read drops: one made inside the wait may come before the question lands,
+ * so it stands in for none of these. ITS [generation]'S ALONE, as [due] is.
+ */
+const landing = new Set<ReturnType<typeof setTimeout>>();
+
+/** Begin the conversation's next [generation], dropping what its reads stood at and every read due. */
+function supersede(): number {
+  generation += 1;
+  ownQuestion = null;
+  movedWhileOpening = 0;
+  reachedNote = null;
+  dropDue();
+  for (const timer of landing) clearTimeout(timer);
+  landing.clear();
+  return generation;
+}
+
+/** Drop the read [due], if one is: whoever waits on it hears it will not be made. */
+function dropDue(): void {
+  const was = due;
+  due = null;
+  if (was === null) return;
+  clearTimeout(was.timer);
+  was.out(false);
+}
+
+/**
+ * Wait out `ms`, a wait the engine named for a read of the conversation, as
+ * the read [due]: true once it is out, false where something dropped it first.
+ */
+function readAgainAt(ms: number): Promise<boolean> {
+  dropDue();
+  return new Promise((out) => {
+    const timer = setTimeout(() => {
+      due = null;
+      out(true);
+    }, ms);
+    due = { timer, out };
+  });
+}
 const listeners = new Set<() => void>();
 
 /** The busy flag last kept in the tab, so it is written only as it changes. */
@@ -209,10 +290,13 @@ function heard(data: unknown): void {
   if (told.kind === "deleted") {
     queues.delete(told.conversation);
     if (view.id !== told.conversation && view.opening?.id !== told.conversation) return;
-    generation += 1;
-    closeStreams();
-    endScopesBesides({ conversation: null });
-    dispatch({ type: "deleted", id: told.conversation });
+    gone(told.conversation);
+    return;
+  }
+  // A CONVERSATION BEING OPENED is read again once drawn, where it moved after
+  // the read it is drawn from was sent ([openConversation]).
+  if (view.opening?.id === told.conversation && view.opening.state === "reading") {
+    movedWhileOpening = ++stamped;
     return;
   }
   if (view.id !== told.conversation || !behind(told.turn)) return;
@@ -221,36 +305,110 @@ function heard(data: unknown): void {
 
 /**
  * Whether this tab missed what another says moved: a turn it does not hold, or
- * holds open with no stream reading it. Its own question on its way is kept.
+ * holds open with no stream reading it.
  */
 function behind(turn: string | undefined): boolean {
-  if (view.turns.at(-1)?.phase === "sending") return false;
   if (turn === undefined) return true;
   const held = view.turns.find((t) => t.id === turn);
   if (held === undefined) return true;
   return isOpen(held.phase) && view.stream === "closed";
 }
 
-/** Read the open conversation again from the engine, as another tab moved it. */
+/**
+ * Read shown conversation `id` again from the engine, now: another tab moved
+ * it, the engine refused a question for an answer this tab does not show,
+ * the wait it named for the last read is out ([rereadFailed]), or a question
+ * may have landed ([readForQuestion]). ONLY THE NEWEST READ SENT IS WEIGHED,
+ * as the REST loader's newer read is, and a wait named for an earlier read
+ * goes, never one named on a question. ITS ANSWER IS DRAWN, the
+ * running turn followed from it in place of the conversation's stream, which
+ * goes on until then, as an earlier turn's receipt read beside it goes on
+ * after ([asides]); an answer sent before this tab's own question was taken
+ * that lacks it is read again instead, as drawing it would drop that question
+ * and its stream.
+ */
 async function reread(id: string): Promise<void> {
-  generation += 1;
+  dropDue();
   const mine = generation;
-  closeStreams();
+  const at = ++stamped;
+  newestRead = at;
+  let transcript: AssistantTranscript;
   try {
-    const transcript = await call("GET /assistant/conversations/{id}", null, { id });
-    if (mine === generation) shown(transcript);
+    transcript = await call("GET /assistant/conversations/{id}", null, { id });
   } catch (err) {
-    if (mine !== generation) return;
+    if (mine !== generation || at !== newestRead) return;
     // GONE ONLY WHERE THE ENGINE SAYS SO: a gateway's 404 is no word about the
     // conversation ([RestError.unanswered]).
     if (err instanceof RestError && err.status === 404 && !err.unanswered) {
-      dispatch({ type: "deleted", id });
+      gone(id);
       return;
     }
-    // A READ THAT FAILED still ends the wait a refused message held for it.
-    readLanded(id);
-    settle();
+    rereadFailed(id, err);
+    return;
   }
+  if (mine !== generation || at !== newestRead) return;
+  const own = ownQuestion;
+  if (own !== null && own.at > at && !transcript.turns.some((t) => t.turn_id === own.turn)) {
+    await reread(id);
+    return;
+  }
+  stream?.close();
+  stream = null;
+  shown(transcript);
+}
+
+/**
+ * Read shown conversation `id` for a question whose outcome is unknown
+ * ([SendRefusal.unknown]): once `wait`, the wait the engine named on it, is
+ * out, whatever was read meanwhile ([landing]), and at once where it named
+ * none ([reread]).
+ */
+function readForQuestion(id: string, wait: number | null): void {
+  if (wait === null) {
+    void reread(id);
+    return;
+  }
+  const timer = setTimeout(() => {
+    landing.delete(timer);
+    void reread(id);
+  }, wait);
+  landing.add(timer);
+}
+
+/**
+ * A read of shown conversation `id` that `err` failed. WHERE THE ENGINE
+ * NAMED A WAIT it is read again once that is out ([readAgainAt]), quietly, as
+ * the loader's hinted retry is (`lib/useRest.ts`): what is drawn, and what
+ * was said of an earlier failure, stand meanwhile. Any other failure is said
+ * under the conversation in the engine's words ([openFailure]) until a read
+ * answers, and ends the wait a refused message held for the read
+ * ([readLanded]), as the read made again does once it lands.
+ */
+function rereadFailed(id: string, err: unknown): void {
+  const wait = engineWaitMs(err);
+  if (wait !== null) {
+    void readAgainAt(wait).then((ran) => {
+      if (ran) void reread(id);
+    });
+    return;
+  }
+  readLanded(id);
+  dispatch({ type: "reread_failed", id, sentence: openFailure(err).sentence ?? NOT_SENT });
+}
+
+/**
+ * Conversation `id`, shown or being opened, is gone, as another tab told or
+ * a read or question of this tab's found: said so, its queued message and
+ * the read due dropped, no read of it sent before weighed, and none of its
+ * streams followed. The scopes of its turns end here, as no frame of theirs
+ * comes to end them: the engine stops the turns of a conversation it clears.
+ */
+function gone(id: string): void {
+  queues.delete(id);
+  supersede();
+  closeStreams();
+  endScopesBesides({ conversation: null });
+  dispatch({ type: "deleted", id });
 }
 
 /** How many moves other tabs told of, and renames here: a value a list of conversations reads again on. */
@@ -290,6 +448,7 @@ export function sendRefusalOf(err: RestError): SendRefusal {
       hint: null,
       retryAfterSeconds: null,
       remedy: null,
+      unknown: true,
     };
   }
   // THE WAIT THE ENGINE NAMED, on a 429 (the person's question limit) or a
@@ -302,6 +461,8 @@ export function sendRefusalOf(err: RestError): SendRefusal {
     hint: err.code === "assistant_model_not_ready" && err.hint !== "" ? err.hint : null,
     retryAfterSeconds: typeof retry === "number" && retry > 0 ? Math.ceil(retry) : null,
     remedy: err.code === "budget_exhausted" ? err.remedy : null,
+    // A WRITE THE ENGINE CANNOT ACCOUNT FOR is no refusal: it may have landed.
+    unknown: err.body.outcome === "unknown",
   };
 }
 
@@ -721,8 +882,10 @@ export async function uploadAttachment(
  * twice, since a conversation holds one running turn (409
  * `assistant_turn_running`). Answers the refusal of a question turned away
  * unsent, null for one sent. `planStep` is a plan's own question about one
- * of its steps, which the engine words. The person's own message goes
- * through [ask], which keeps it while an answer is at work.
+ * of its steps, which the engine words: its request, and the step as the
+ * engine records it, which tells its turn in a read ([TurnView.asked]). The
+ * person's own message goes through [ask], which keeps it while an answer is
+ * at work.
  */
 export async function send(
   text: string,
@@ -730,7 +893,7 @@ export async function send(
   attachments: readonly AssistantFileRef[] = [],
   mode: AssistantTurnMode = "ask",
   browser?: { request: AssistantBrowserRequest; step: AssistantTurnBrowser },
-  planStep?: AssistantPlanStepRequest,
+  planStep?: { request: AssistantPlanStepRequest; asked: AssistantTurnAsked },
 ): Promise<SendRefusal | null> {
   return post(text, page, attachments, mode, browser, planStep, null);
 }
@@ -745,7 +908,7 @@ async function post(
   attachments: readonly AssistantFileRef[],
   mode: AssistantTurnMode,
   browser: { request: AssistantBrowserRequest; step: AssistantTurnBrowser } | undefined,
-  planStep: AssistantPlanStepRequest | undefined,
+  planStep: { request: AssistantPlanStepRequest; asked: AssistantTurnAsked } | undefined,
   own: { bounced: boolean; browserPage: string | null } | null,
 ): Promise<SendRefusal | null> {
   const key = newActOpID();
@@ -758,13 +921,13 @@ async function post(
     type: "send",
     key,
     // A PLAN'S QUESTION is drawn in the words the engine records for it.
-    text: planStep ? ASSISTANT_PLAN_ASK_QUESTIONS[planStep.act] : text,
+    text: planStep ? ASSISTANT_PLAN_ASK_QUESTIONS[planStep.request.act] : text,
     page: page ? { title: page.title, screen: page.context.screen } : null,
     attachments: [...attachments],
     mode,
     at: new Date().toISOString(),
     ...(browser ? { browser: browser.step } : {}),
-    ...(planStep ? { fromPlan: true } : {}),
+    ...(planStep ? { asked: planStep.asked } : {}),
   });
   try {
     id = await ensureConversation();
@@ -778,7 +941,7 @@ async function post(
         // A PLAN STEP, IN THE DESKTOP BROWSER OR ASKED ABOUT, is asked by what
         // it names, never in words: the engine words the question (ADR-0186).
         input: { text: browser || planStep ? "" : text },
-        ...(planStep ? { plan_step: planStep } : {}),
+        ...(planStep ? { plan_step: planStep.request } : {}),
         // A QUESTION FROM THE DESKTOP APP says so: the engine changes its words
         // about the plan step's browser button, never the turn's tools.
         ...(browser
@@ -809,8 +972,14 @@ async function post(
     endScopesBesides({ turn: accepted.turn_id });
     asked.add(accepted.turn_id);
     askedIn(accepted.turn_id);
+    // DRAWN ALREADY by a read the engine answered after taking it, which
+    // follows the turn where it still runs ([shown]).
+    const drawn = view.turns.some((t) => t.id === accepted.turn_id);
     dispatch({ type: "accepted", key, turnId: accepted.turn_id, afterSeq: accepted.after_seq });
     tell({ kind: "moved", conversation: id, turn: accepted.turn_id });
+    // NEWER WORD OF THE CONVERSATION than a read sent before it ([reread]).
+    ownQuestion = { turn: accepted.turn_id, at: ++stamped };
+    if (drawn) return null;
     follow(
       accepted.turn_id,
       accepted.stream_url,
@@ -858,10 +1027,9 @@ async function post(
     // THE CONVERSATION IS GONE (deleted in another tab or on another device):
     // said as that, and the conversation takes no more questions.
     if (err instanceof RestError && err.status === 404 && !err.unanswered && view.id !== null) {
-      const gone = view.id;
-      queues.delete(gone);
+      const deleted = view.id;
       dispatch({ type: "refused", key, refusal: DELETED_REFUSAL });
-      dispatch({ type: "deleted", id: gone });
+      gone(deleted);
       return DELETED_REFUSAL;
     }
     const refusal =
@@ -873,11 +1041,19 @@ async function post(
             hint: null,
             retryAfterSeconds: null,
             remedy: null,
+            // A FAULT OF THIS TAB'S OWN, which nothing here places before the
+            // question left or after it landed.
+            unknown: true,
           };
     dispatch({ type: "refused", key, refusal });
     // A MODEL THE ENGINE KNOWS IS NOT READY: the drawer's notice is drawn now,
     // not at the next poll.
     if (refusal.code === "assistant_model_not_ready") rereadViewer();
+    // A QUESTION THAT MAY HAVE LANDED is the conversation's read to decide
+    // ([SendRefusal.unknown]): the engine may be answering it, and no other
+    // read need ever come. Made once the wait the engine named on it is out,
+    // when asking again settles it, and at once where it named none.
+    if (refusal.unknown && id !== null && view.id === id) readForQuestion(id, engineWaitMs(err));
     return refusal;
   } finally {
     if (browser && !bound) void endScope(browser.request.scope_id);
@@ -1304,7 +1480,7 @@ export async function stopTurn(turnId: string, cause: StopCause = "you"): Promis
 /** Leave the conversation for the home; it stays in Conversations. */
 export function newConversation(): void {
   parkPending();
-  generation += 1;
+  supersede();
   closeStreams();
   endScopesBesides({ conversation: null });
   dispatch({ type: "reset" });
@@ -1313,31 +1489,52 @@ export function newConversation(): void {
 
 /**
  * Open a conversation from the engine's transcript, and rejoin a turn still
- * running in it. The view says it is opening, then why it failed; the promise rejects.
+ * running in it. The view says it is opening, then why it failed; the promise
+ * rejects. A read the engine refused naming a wait is made again once that is
+ * out ([readAgainAt]), the conversation still drawn as opening, as a reread
+ * is ([rereadFailed]). Left before it is drawn, the promise resolves, unless
+ * for its deletion, which fails it as a read finding it gone does. It is the
+ * conversation the tab is on from the start, so the panel opened again on its
+ * page goes on with it (`../tab.ts`). One another tab told moved after the
+ * read it is drawn from was sent is read again.
  */
 export async function openConversation(id: string): Promise<void> {
   parkPending();
   endScopesBesides({ conversation: id });
-  generation += 1;
-  const mine = generation;
+  const mine = supersede();
   closeStreams();
   dispatch({ type: "opening", id });
-  let transcript: AssistantTranscript;
-  try {
-    transcript = await call("GET /assistant/conversations/{id}", null, { id });
-  } catch (err) {
-    if (mine === generation && !isAbort(err)) {
-      dispatch({ type: "open_failed", id, ...openFailure(err) });
+  writeTab({ conversation: id });
+  for (;;) {
+    const at = ++stamped;
+    let transcript: AssistantTranscript;
+    try {
+      transcript = await call("GET /assistant/conversations/{id}", null, { id });
+    } catch (err) {
+      if (mine !== generation || isAbort(err)) throw err;
+      const wait = engineWaitMs(err);
+      if (wait === null) {
+        dispatch({ type: "open_failed", id, ...openFailure(err) });
+        throw err;
+      }
+      if (await readAgainAt(wait)) continue;
+      break;
     }
-    throw err;
+    if (mine !== generation) break;
+    shown(transcript);
+    if (movedWhileOpening > at) void reread(id);
+    return;
   }
-  if (mine !== generation) return;
-  shown(transcript);
+  // DELETED BEFORE IT WAS DRAWN, as another tab told ([heard]).
+  if (view.opening?.id === id && view.opening.state === "missing") {
+    throw new Error("The conversation was deleted while it was being opened.");
+  }
 }
 
 /** A transcript read from the engine, drawn as the conversation, its running turn followed. */
 function shown(transcript: AssistantTranscript): void {
   readLanded(transcript.conversation.id);
+  reachedIn(transcript);
   dispatch({ type: "transcript", transcript });
   planCards(transcript.cards);
   // A TURN THAT ENDED WHILE THIS TAB WAS NOT FOLLOWING IT ends its scopes too.
@@ -1368,15 +1565,6 @@ export function openFailure(err: unknown): { missing: boolean; sentence: string 
   if (err.status === 404) return { missing: true, sentence: null };
   return { missing: false, sentence: conditionWords(err) ?? (err.sentence || null) };
 }
-
-/** What a question sent into a conversation deleted elsewhere is told. */
-export const DELETED_REFUSAL: SendRefusal = {
-  code: "conversation_deleted",
-  sentence: "Your question was not sent: this conversation was deleted.",
-  hint: null,
-  retryAfterSeconds: null,
-  remedy: null,
-};
 
 /**
  * Rename a conversation of the person's to the trimmed title; a title the
@@ -1453,9 +1641,15 @@ export async function deleteConversation(id: string): Promise<void> {
   tell({ kind: "deleted", conversation: id });
 }
 
-/** The person's recent conversations, newest first. */
-export async function recentConversations(limit = 4) {
-  return (await call("GET /assistant/conversations", null, { query: { limit } })).conversations;
+/**
+ * The person's recent conversations, newest first. A read the engine refused
+ * naming a wait is made again once that is out ([readThroughWaits]), until
+ * `signal` ends it.
+ */
+export async function recentConversations(signal: AbortSignal, limit = 4) {
+  const read = (s: AbortSignal) =>
+    call("GET /assistant/conversations", null, { query: { limit }, signal: s });
+  return (await readThroughWaits(read, signal)).conversations;
 }
 
 /**
@@ -1477,30 +1671,48 @@ function decisionKey(keys: Map<string, string>, id: string): string {
   return key;
 }
 
-/** A decision's answer: the proposal at its state now, and the resumed turn's stream. */
-function decided(proposal: AssistantProposalCard, answer: AssistantProposalAnswer): void {
+/**
+ * A decision's answer for a card drawn in `conversation`: the proposal at its
+ * state now, told for that conversation, and the resumed turn's stream,
+ * FOLLOWED ONLY WHILE THAT CONVERSATION IS SHOWN, and not deleted ([rejoin]).
+ * One left before the answer came reads its running turn when it is opened
+ * again ([shown]); followed here, it would be read in place of the stream of
+ * the conversation shown or opening.
+ */
+function decided(
+  proposal: AssistantProposalCard,
+  answer: AssistantProposalAnswer,
+  conversation: string | null,
+): void {
   proposalMoved(proposal, answer.proposal.state);
-  if (view.id !== null) tell({ kind: "moved", conversation: view.id, turn: answer.turn_id });
+  if (conversation !== null) tell({ kind: "moved", conversation, turn: answer.turn_id });
   dispatch({
     type: "approval_settled",
     proposalId: proposal.proposal_id,
     state: answer.proposal.state,
   });
-  if (answer.stream_url) {
-    const after = answer.after_seq ? assistantEventId(answer.turn_id, answer.after_seq) : undefined;
-    // A CARD OF AN EARLIER TURN, superseded by the question now running:
-    // its receipt is read beside that turn, never in place of it.
-    const current = openTurn(view);
-    if (current && current.id !== "" && current.id !== answer.turn_id) {
-      followAside(answer.turn_id, answer.stream_url, after);
-    } else {
-      follow(answer.turn_id, answer.stream_url, after);
-    }
+  const here = conversation !== null && view.id === conversation && !view.deleted;
+  if (!answer.stream_url || !here) return;
+  const after = answer.after_seq ? assistantEventId(answer.turn_id, answer.after_seq) : undefined;
+  // A CARD OF AN EARLIER TURN, superseded by the question now running:
+  // its receipt is read beside that turn, never in place of it.
+  const current = openTurn(view);
+  if (current && current.id !== "" && current.id !== answer.turn_id) {
+    followAside(answer.turn_id, answer.stream_url, after);
+  } else {
+    follow(answer.turn_id, answer.stream_url, after);
   }
 }
 
-/** What a refused or unanswered decision came to, on its card. */
-function undecided(proposal: AssistantProposalCard, err: unknown): void {
+/**
+ * What a refused or unanswered decision for a card drawn in `conversation`
+ * came to, on its card.
+ */
+function undecided(
+  proposal: AssistantProposalCard,
+  err: unknown,
+  conversation: string | null,
+): void {
   const proposalId = proposal.proposal_id;
   if (err instanceof RestError) {
     // THE ENGINE SAYS THE CARD IS AT ANOTHER STATE NOW: it expired, or the
@@ -1514,9 +1726,10 @@ function undecided(proposal: AssistantProposalCard, err: unknown): void {
     }
     // THE ENGINE ANSWERED, AND A REFUSED DECISION RESUMES THE TURN with that
     // result (an expired or moved change is told to the model), but no stream
-    // comes with a refusal: the turn is read again, or the drawer would show
-    // it working until the page is reloaded.
-    rejoin();
+    // comes with a refusal: the turn is read again where its conversation is
+    // still shown ([decided]), or the drawer would show it working until the
+    // page is reloaded.
+    if (view.id === conversation) rejoin();
     return;
   }
   dispatch({ type: "approval_failed", proposalId, ...decisionFailure(err) });
@@ -1558,16 +1771,17 @@ export function decisionFailure(err: unknown): { refusal: DecisionRefusal; unkno
 export async function approve(proposal: AssistantProposalCard): Promise<void> {
   const id = proposal.proposal_id;
   const opKey = decisionKey(approvals, id);
+  const conversation = view.id;
   dispatch({ type: "approve", proposalId: id });
   try {
     const answer = await call("POST /assistant/proposals/{id}/approve", decisionBody(proposal), {
       id,
       opKey,
     });
-    decided(proposal, answer);
+    decided(proposal, answer, conversation);
   } catch (err) {
     if (isAbort(err)) return;
-    undecided(proposal, err);
+    undecided(proposal, err, conversation);
   }
 }
 
@@ -1589,15 +1803,16 @@ function decisionBody(proposal: AssistantProposalCard): AssistantProposalDecisio
 export async function decline(proposal: AssistantProposalCard): Promise<void> {
   const id = proposal.proposal_id;
   const opKey = decisionKey(declines, id);
+  const conversation = view.id;
   try {
     const answer = await call("POST /assistant/proposals/{id}/decline", decisionBody(proposal), {
       id,
       opKey,
     });
-    decided(proposal, answer);
+    decided(proposal, answer, conversation);
   } catch (err) {
     if (isAbort(err)) return;
-    undecided(proposal, err);
+    undecided(proposal, err, conversation);
   }
 }
 
@@ -1628,33 +1843,134 @@ export function pageMoved(revision: string, revisions: Readonly<Record<string, s
   dispatch({ type: "page_moved", revision, revisions });
 }
 
-/** Test seam: a fresh store, as a fresh page has. */
-/**
- * The refused questions the drawer has decided about, by turn key, and whether
- * the question went back in the box: decided ONCE per turn for the life of the
- * tab, here rather than in the drawer, which is unmounted when it closes. A
- * drawer opened again never puts back a question the reader deleted, and still
- * says it is in the box where it went there.
- */
-const restores = new Map<string, boolean>();
+/** What the place drawing a refused question decided about its box ([restores]). */
+export interface Restore {
+  /** The box that place draws: a drawer's outlives it, a page's goes with it. */
+  box: DraftBox;
+  /** Whether the question is in that box: put back there, or there already. */
+  inBox: boolean;
+}
 
-/** Whether a refused turn's question went back in the box, or undefined before the drawer decided. */
-export function restoreOf(turnKey: string): boolean | undefined {
+/**
+ * The refused questions the place drawing them has decided about, by turn
+ * key: decided ONCE per turn for the life of the tab, here rather than in the
+ * drawer, which is unmounted when it closes. A drawer opened again never puts
+ * back a question the reader deleted, and still says it is in the box where
+ * it went there; a place drawing another box (Ask Crewlet's page after the
+ * drawer, or the page drawn again) says it is in none.
+ */
+const restores = new Map<string, Restore>();
+
+/**
+ * Words put back in a box for a question whose outcome is unknown
+ * ([SendRefusal.unknown]), by turn key, until a read of its conversation
+ * shows the engine took it ([reached]): the box outlives the thread that drew
+ * the question, so a read after the conversation was left and opened again,
+ * or after a later question drew the thread on past it, judges it too.
+ */
+const givenBack = new Map<string, GivenBack>();
+
+/** A question's words put back in a box ([givenBack]). */
+interface GivenBack {
+  /** The conversation it was asked in. */
+  conversation: string;
+  /** The question, as drawn when it was refused. */
+  question: TurnView;
+  box: DraftBox;
+  /** The words, or null once the box changed after they went in: what it holds is the person's. */
+  words: string | null;
+  /** Stop hearing the box. */
+  off: () => void;
+}
+
+/** What was decided about a refused turn's question, or undefined before a place decided. */
+export function restoreOf(turnKey: string): Restore | undefined {
   return restores.get(turnKey);
 }
 
-/** Record that the drawer decided about a refused turn's question, and whether it went back. */
-export function recordRestore(turnKey: string, inBox: boolean): void {
-  restores.set(turnKey, inBox);
+/**
+ * Record what the place drawing `question`, refused in `conversation`,
+ * decided about its box: `put` the words it put there, or null for none.
+ */
+export function recordRestore(
+  question: TurnView,
+  conversation: string | null,
+  restore: Restore,
+  put: string | null,
+): void {
+  restores.set(question.key, restore);
+  if (question.refusal?.unknown !== true || conversation === null) return;
+  const given: GivenBack = { conversation, question, box: restore.box, words: put, off: () => {} };
+  if (put !== null) {
+    given.off = restore.box.subscribe(() => {
+      given.words = null;
+      given.off();
+    });
+  }
+  givenBack.set(question.key, given);
 }
 
+/**
+ * Questions of this tab's that reached the engine after all, not yet said by
+ * the place drawing the conversation ([useReached]): the box their words
+ * left, or null where they left none. The conversation's own ([supersede]).
+ */
+let reachedNote: { emptied: DraftBox | null } | null = null;
+
+/** Judge, before `read` is drawn, the questions given back that it shows the engine took. */
+function reachedIn(read: AssistantTranscript): void {
+  const id = read.conversation.id;
+  const given = [...givenBack.values()].filter((g) => g.conversation === id);
+  const others = given.map((g) => g.question);
+  const drawn = new Set(view.id === id ? view.turns.map((t) => t.key) : []);
+  for (const key of takenBy(view, read, others)) reached(key, drawn.has(key));
+}
+
+/**
+ * Question `key`, its words given back, that a read shows the engine took
+ * ([takenBy]): kept, Send would ask it again. The words leave a box holding
+ * them as they went in, never one the person changed since, and it is said
+ * where the person sees something change: the box, or the question's notice
+ * going, as it does where the thread drew it until this read (`drawn`).
+ */
+function reached(key: string, drawn: boolean): void {
+  const given = givenBack.get(key);
+  if (given === undefined) return;
+  givenBack.delete(key);
+  given.off();
+  const emptied = given.words !== null;
+  if (emptied) given.box.write("");
+  if (drawn || emptied) {
+    reachedNote = { emptied: emptied ? given.box : (reachedNote?.emptied ?? null) };
+  }
+}
+
+/** Questions that reached the engine after all, not yet said, or null. */
+export function useReached(): { emptied: DraftBox | null } | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => reachedNote,
+    () => null,
+  );
+}
+
+/** Take the questions that reached the engine after all, once: the place that says so owns them. */
+export function takeReached(): { emptied: DraftBox | null } | null {
+  const taken = reachedNote;
+  reachedNote = null;
+  return taken;
+}
+
+/** Test seam: a fresh store, as a fresh page has. */
 export function resetSessionForTest(): void {
-  generation += 1;
+  supersede();
   channel?.close();
   channel = null;
   movedElsewhere = 0;
   creating = null;
   restores.clear();
+  for (const given of givenBack.values()) given.off();
+  givenBack.clear();
   queues.clear();
   handedBack = null;
   asked.clear();

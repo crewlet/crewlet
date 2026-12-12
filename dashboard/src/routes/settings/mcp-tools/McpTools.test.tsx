@@ -4,12 +4,14 @@
  * in an administrator's reading and a member's.
  */
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import { Router } from "~/app/router.tsx";
 import { TestClient } from "~/test/client.tsx";
 import { afterMicrotasks } from "~/test/settle.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
+import { readEntity } from "~/protocol/configWrite.ts";
 import type { RestResult } from "~/lib/useRest.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import type { ServerDetail } from "./api.ts";
@@ -65,13 +67,11 @@ vi.mock("./api.ts", async (actual) => {
     })),
   };
 });
+const ENTRY = { name: "linear", transport: "http", url: "https://mcp.linear.app/mcp" };
 vi.mock("~/protocol/configWrite.ts", async (actual) => ({
   ...(await actual<typeof import("~/protocol/configWrite.ts")>()),
-  getEntity: vi.fn(async () => ({
-    kind: "entity",
-    entity: { name: "linear", transport: "http", url: "https://mcp.linear.app/mcp" },
-    etag: '"entry-r1"',
-  })),
+  getEntity: vi.fn(async () => ({ kind: "entity", entity: ENTRY, etag: '"entry-r1"' })),
+  readEntity: vi.fn(async () => ({ kind: "entity", entity: ENTRY, etag: '"entry-r1"' })),
 }));
 
 /** Every address a flow opens at, on the list and on a server's page. */
@@ -147,7 +147,64 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   location.hash = "";
+});
+
+/**
+ * The engine answering Linear's entry `entry` once a refusal naming two
+ * seconds has been waited out, through the real read ([readEntity]).
+ */
+async function entryAfterAWait(entry: Record<string, unknown>) {
+  const actual = await vi.importActual<typeof import("~/protocol/configWrite.ts")>(
+    "~/protocol/configWrite.ts",
+  );
+  vi.mocked(readEntity).mockImplementationOnce(actual.readEntity);
+  let refuse = true;
+  const asked = vi.fn((input: RequestInfo | URL) => {
+    if (new URL(String(input), location.href).pathname !== "/config/mcp-servers/linear") {
+      return new Promise<Response>(() => {});
+    }
+    if (!refuse) return Promise.resolve(engineJson(entry, 200, { ETag: '"entry-r2"' }));
+    refuse = false;
+    return Promise.resolve(
+      engineJson({ error: "unavailable", detail: "catching up" }, 503, { "Retry-After": "2" }),
+    );
+  });
+  vi.stubGlobal("fetch", asked);
+  vi.useFakeTimers({ now: MCP_NOW });
+  return async () => {
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await afterMicrotasks();
+  };
+}
+
+// A SCREEN'S READ OF THE ENTRY, an edit's or a server page's, is made again
+// once a wait the engine named ends ([readEntity]), never drawn as an entry
+// that could not be read or holds nothing. Mutation: read it once, as a
+// press does, and the edit says it could not be opened, and the page loses
+// the tool prefix only the entry holds.
+test("an edit opens on the entry read again after the wait the engine named", async () => {
+  current = mcpData("admin");
+  detail = LINEAR_DETAIL;
+  const waited = await entryAfterAWait(ENTRY);
+  mountAt({ hash: "#/settings/mcp-tools?flow=edit&server=linear&step=connection" });
+  await afterMicrotasks();
+  expect(screen.queryByText(/could not be opened for editing/)).toBeNull();
+  expect(screen.queryAllByRole("heading", { name: /^Edit / })).toEqual([]);
+  await waited();
+  expect(screen.getAllByRole("heading", { name: /^Edit / }).length).toBeGreaterThan(0);
+});
+
+test("a server's page draws its entry read again after the wait the engine named", async () => {
+  current = mcpData("admin");
+  detail = LINEAR_DETAIL;
+  const waited = await entryAfterAWait({ ...ENTRY, tool_prefix: "lin_" });
+  mountAt({ hash: "#/settings/mcp-tools/servers/linear?tab=connection", server: "linear" });
+  await afterMicrotasks();
+  expect(screen.queryByText("lin_")).toBeNull();
+  await waited();
+  expect(screen.getByText("lin_")).toBeTruthy();
 });
 
 test("a member meets no write control at any address, a flow's included", () => {

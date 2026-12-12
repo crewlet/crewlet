@@ -3,7 +3,7 @@
  * order a save writes, and where the engine's answers land.
  */
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import type { McpCatalogueEntry, McpCheckAnswer, McpCheckedTool } from "~/contract/mcp.ts";
@@ -11,7 +11,14 @@ import { Router } from "~/app/router.tsx";
 import { RestError, Store } from "~/protocol/index.ts";
 import { TestClient } from "~/test/client.tsx";
 import { afterMicrotasks } from "~/test/settle.ts";
-import { createEntity, dryRunCreate, dryRunEntity, putEntity } from "~/protocol/configWrite.ts";
+import {
+  createEntity,
+  dryRunCreate,
+  dryRunEntity,
+  putEntity,
+  readEntity,
+} from "~/protocol/configWrite.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import { readCatalogue, storeValue, testDraft } from "../api.ts";
 import type { AccessAnswer } from "~/contract/access.ts";
 import { MCP_ORG, mcpData } from "../fixtures.ts";
@@ -188,6 +195,11 @@ vi.mock("~/protocol/configWrite.ts", async (actual) => ({
     entity: { name: "linear" },
     etag: '"entry-r2"',
   })),
+  readEntity: vi.fn(async () => ({
+    kind: "entity",
+    entity: { name: "linear" },
+    etag: '"entry-r2"',
+  })),
 }));
 
 const onSaved = vi.fn();
@@ -258,6 +270,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   location.hash = "";
 });
@@ -499,6 +512,56 @@ test("an edit writes the entry back, every field it does not draw kept", async (
   );
   expect(createEntity).not.toHaveBeenCalled();
   expect(storeValue).not.toHaveBeenCalled();
+});
+
+// REVIEW'S CHECK IS THE SCREEN'S OWN READ, made as Review opens: a read of
+// the entry the engine refused naming a wait is made again once it ends, and
+// the check runs on what that read answered. Mutation: read the entry once,
+// as a press does, and Review says the refusal and checks nothing.
+test("an edit's review reads its entry again after the wait the engine named", async () => {
+  const { readEntity: actual } = await vi.importActual<typeof import("~/protocol/configWrite.ts")>(
+    "~/protocol/configWrite.ts",
+  );
+  vi.mocked(readEntity).mockImplementationOnce(actual);
+  const entity = { name: "linear", transport: "http", url: "https://mcp.linear.app/mcp" };
+  let refuse = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      if (new URL(String(input), location.href).pathname !== "/config/mcp-servers/linear") {
+        return new Promise<Response>(() => {});
+      }
+      if (!refuse) return Promise.resolve(engineJson(entity, 200, { ETag: '"entry-r3"' }));
+      refuse = false;
+      return Promise.resolve(
+        engineJson({ error: "unavailable", detail: "catching up" }, 503, { "Retry-After": "2" }),
+      );
+    }),
+  );
+  vi.useFakeTimers();
+  mount(
+    {
+      server: mcpData("admin").server("linear")!,
+      entity,
+      values: [],
+      entry: LINEAR,
+      signIn: "none",
+    },
+    "connection",
+  );
+  await settle();
+  fireEvent.change(screen.getByLabelText("Tool prefix"), { target: { value: "lin_" } });
+  await press("Review changes");
+  expect(dryRunEntity).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await settle();
+  expect(dryRunEntity).toHaveBeenCalledWith(
+    "mcp-servers",
+    "linear",
+    { ...entity, tool_prefix: "lin_" },
+    '"entry-r3"',
+    expect.anything(),
+  );
 });
 
 // AN EDIT THE ENGINE FINDS ALREADY SO is the entry holding. The engine

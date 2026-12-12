@@ -1,11 +1,12 @@
 /** A repository's pictures from its raw route (`downloads.ts`'s rawHref), read with the reader's
  *  session and shown through a typed object URL: the route answers every binary file as
- *  `application/octet-stream`. */
+ *  `application/octet-stream`. One the engine refused naming a wait is read again once that is
+ *  out ([readThroughWaits]), the others shown meanwhile. */
 import { useEffect, useState } from "react";
 import { Skeleton } from "@crewlethq/ui";
 import { baseName } from "~/lib/code.ts";
 import { fmtBytes } from "~/lib/format.ts";
-import { pathSegment, rest } from "~/protocol/index.ts";
+import { isAbort, pathSegment, readThroughWaits, rest } from "~/protocol/index.ts";
 
 /** Each picture's media type, by its file's extension. */
 const PICTURE_TYPES: Readonly<Record<string, string>> = {
@@ -33,8 +34,8 @@ export function pictureType(path: string): string | null {
 /** A picture as read: its object URL, or why there is none. */
 export type Picture = { url: string } | { failed: "too_large" | "unread" };
 
-/** The pictures at `paths` of `repo` at the whole `commit`, each read once its commit is known and
- *  let go with the page: absent while one is read. */
+/** The pictures at `paths` of `repo` at the whole `commit`, each read once its commit is known,
+ *  shown as it is read and let go with the page: absent while one is read. */
 export function usePictures(
   repo: string,
   commit: string,
@@ -50,16 +51,26 @@ export function usePictures(
     const [name = "", at = "", ...wanted] = JSON.parse(key) as string[];
     const abort = new AbortController();
     const urls: string[] = [];
-    let live = true;
-    void Promise.all(wanted.map((path) => readPicture(name, at, path, abort.signal))).then(
-      (pictures) => {
-        for (const [, p] of pictures) if ("url" in p) urls.push(p.url);
-        if (live) setRead({ key, pictures: new Map(pictures) });
-        else for (const url of urls) URL.revokeObjectURL(url);
-      },
-    );
+    for (const path of wanted) {
+      void readPicture(name, at, path, abort.signal).then(
+        ([, picture]) => {
+          // A READ THAT OUTLIVED THE PAGE keeps no URL, which nothing else would revoke.
+          if (abort.signal.aborted) {
+            if ("url" in picture) URL.revokeObjectURL(picture.url);
+            return;
+          }
+          if ("url" in picture) urls.push(picture.url);
+          setRead((was) => ({
+            key,
+            pictures: new Map(was.key === key ? was.pictures : []).set(path, picture),
+          }));
+        },
+        () => {
+          // Only the page leaving ends a read ([readPicture]).
+        },
+      );
+    }
     return () => {
-      live = false;
       abort.abort();
       for (const url of urls) URL.revokeObjectURL(url);
     };
@@ -69,7 +80,7 @@ export function usePictures(
 
 const EMPTY: ReadonlyMap<string, Picture> = new Map();
 
-/** One picture's bytes as an object URL of its type, or why not. */
+/** One picture's bytes as an object URL of its type, or why not; rejects only as `signal` aborts. */
 async function readPicture(
   repo: string,
   commit: string,
@@ -80,10 +91,14 @@ async function readPicture(
   if (!type) return [path, { failed: "unread" }];
   try {
     const query = new URLSearchParams({ rev: commit, path });
-    const bytes = await rest.blob(`/git/${pathSegment(repo)}/-/raw?${query}`, signal);
+    const bytes = await readThroughWaits(
+      (s) => rest.blob(`/git/${pathSegment(repo)}/-/raw?${query}`, s),
+      signal,
+    );
     if (bytes.size > PICTURE_MAX_BYTES) return [path, { failed: "too_large" }];
     return [path, { url: URL.createObjectURL(new Blob([bytes], { type })) }];
-  } catch {
+  } catch (err) {
+    if (isAbort(err)) throw err;
     return [path, { failed: "unread" }];
   }
 }

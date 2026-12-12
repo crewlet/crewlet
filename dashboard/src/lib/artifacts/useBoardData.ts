@@ -23,21 +23,27 @@
  *
  * A read the engine's budget turned away (`429 read_budget`) is asked again
  * once the wait it named is over, a second at least and thirty seconds at
- * most (`throttledWaitMs`), keeping the rows already drawn; so is one its
- * `503` named a wait for (`retryAfterMs`). A `503` naming none is a node no
+ * most, keeping the rows already drawn; so is one its `503` named a wait for
+ * (`datasetWaitMs`, every dataset reader's). A `503` naming none is a node no
  * wait repairs: its dataset leaves its interval until a read answers it (a
  * push, a filter, the reader's refresh), and no interval asks a dataset
  * inside a wait the engine named.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RestError, retryAfterMs, throttledWaitMs } from "~/protocol/index.ts";
+import { RestError } from "~/protocol/index.ts";
 import type { DashboardBoardAnswer, DashboardBoardDataset } from "~/protocol/index.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { useAgents, useTokens } from "~/lib/store-hooks.ts";
 import { readBoard, readDataset } from "./api.ts";
 import type { ArtifactDataStore } from "./datastore.ts";
-import { ROWS_UNREAD, intervalMs, withDependents, type DatasetState } from "./dashboard.ts";
+import {
+  ROWS_UNREAD,
+  datasetWaitMs,
+  intervalMs,
+  withDependents,
+  type DatasetState,
+} from "./dashboard.ts";
 
 /** How long pushes naming a live dataset's collection are gathered before it is read again. */
 export const LIVE_GATHER_MS = 500;
@@ -142,20 +148,7 @@ export function useBoardData(
           if (generation.current.get(dataset) !== mine || controller.signal.aborted) return;
           // THE BUDGET REFILLS, OR THE NODE SAID WHEN: keep what is drawn and
           // ask again by the wait the engine named.
-          const refusal = err instanceof RestError ? err : null;
-          // THE ENGINE'S BUDGET ALONE ([RestError.unanswered]): a gateway's 429
-          // naming the code is no budget of the engine's that refills.
-          const budget =
-            refusal !== null &&
-            !refusal.unanswered &&
-            refusal.status === 429 &&
-            refusal.code === "read_budget";
-          const hint = refusal?.retryHint ?? null;
-          const wait = budget
-            ? Math.max(throttledWaitMs(refusal.retryAfterSeconds) ?? 0, 1_000)
-            : hint === null
-              ? null
-              : retryAfterMs(hint);
+          const wait = datasetWaitMs(err);
           if (wait !== null) {
             const timer = setTimeout(() => {
               retries.current.delete(dataset);
@@ -165,7 +158,7 @@ export function useBoardData(
             patch(dataset, (s) => ({ ...s, loading: false }));
             return;
           }
-          if (hint !== null) held.current.add(dataset);
+          if (err instanceof RestError && err.retryHint !== null) held.current.add(dataset);
           patch(dataset, (s) => ({ ...s, loading: false, failure: ROWS_UNREAD }));
         },
       );
