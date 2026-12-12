@@ -336,12 +336,30 @@ const putHeldBytes = 2 << 10
 // window's count would only wait there, holding its buffer.
 const putBuffersBytes = memberWindow * (MessageBytes + putHeldBytes)
 
-// BufferBytes is the most a node's nats backend holds of its puts at once:
-// their buffers ([putBuffersBytes]) and the copies of their messages the
+// BufferBytes is the most a node's nats backend holds at once: its puts'
+// buffers ([putBuffersBytes]) and the copies of their messages the
 // connection holds until the broker acknowledges them, at most a window's,
-// [memberWindow] messages (a link's is smaller, [jsapi.LinkWindow]): 4 MiB.
-// internal/nodebudget counts it.
-const BufferBytes = putBuffersBytes + memberWindow*MessageBytes
+// [memberWindow] messages (a link's is smaller, [jsapi.LinkWindow]), and its
+// served reads' ([servedBufferBytes]). internal/nodebudget counts it.
+const BufferBytes = putBuffersBytes + memberWindow*MessageBytes + servedBufferBytes
+
+// servedGetHeldBytes is what a served read holds on the node while a slow
+// client drains it, the serving API's part included: its hand of messages
+// ([readAhead]), its consumer's subscription, paced.Send's 64 KiB piece and
+// the client's connection's buffers. The broker's side is the serving
+// share's (internal/nodebudget), not this.
+//
+// 903 KiB, half again the most measured, rounded up to the KiB: 616,247
+// bytes a download, the most of 32 served plain from a broker over loopback
+// to clients reading 160 KiB/s, in ten runs of each build.
+const servedGetHeldBytes = 903 << 10
+
+// servedBufferBytes is the most the node's served reads hold: one
+// [servedGetHeldBytes] for each of [objstore.ServedReads], and the
+// compressors of the downloads gzipped as they stream
+// ([objstore.StreamedGzips]).
+const servedBufferBytes = objstore.ServedReads*servedGetHeldBytes +
+	objstore.StreamedGzips*objstore.GzipHeldBytes
 
 // Config is how the bucket is created.
 type Config struct {

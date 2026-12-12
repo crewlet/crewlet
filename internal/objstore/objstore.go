@@ -88,8 +88,15 @@
 // and a backend's [Served] get, which the serving surfaces' interfaces name:
 // a client paces it, and nothing the engine's own work waits for, neither a
 // connection nor a buffer, is held at that pace. On s3 it is ONE STREAMING
-// REQUEST holding one connection and no buffer; at most 32 stream from the
-// bucket per node, and more wait their turn in arrival order.
+// REQUEST holding one connection and no buffer.
+//
+// ONE ADMISSION FOR EVERY BACKEND: at most [ServedReads] stream per node, and
+// more wait their turn in arrival order, for as long as their caller waits
+// (its context ends the wait, and nothing else does), each budget and stall
+// watchdog starting at the turn. Each backend's served term counts what that
+// many hold (its BufferBytes), and [StreamedGzips] of them a compressor
+// ([Store.TakeGzip]). s3's served transport is capped at the same count, so a
+// request never waits a second time inside it.
 //
 // A TURN WAITED FOR IS NEITHER A STALL NOR SPENT BUDGET ([WaitingTurn]): every
 // budget ([WithBudget], each read's [ReadBudget] and each s3 request's) and

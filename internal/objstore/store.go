@@ -33,8 +33,9 @@ type Store struct {
 	// ([Store.LimitRoom], [Store.Unlimited]).
 	room Room
 
-	// gzips is the node's [StreamedGzips] ([Store.TakeGzip]).
-	gzips *semaphore.Weighted
+	// served is the node's [ServedReads] ([Store.OpenServed]) and gzips its
+	// [StreamedGzips] ([Store.TakeGzip]).
+	served, gzips *semaphore.Weighted
 }
 
 // NewStore builds the store over backend, minting keys on the wall clock.
@@ -47,7 +48,8 @@ func NewStoreAt(backend Backend, now func() time.Time) (*Store, error) {
 	if backend == nil || now == nil {
 		return nil, errors.New("objstore: a store needs a backend and a clock")
 	}
-	return &Store{backend: backend, now: now, stall: Stall, gzips: semaphore.NewWeighted(StreamedGzips)}, nil
+	return &Store{backend: backend, now: now, stall: Stall,
+		served: semaphore.NewWeighted(ServedReads), gzips: semaphore.NewWeighted(StreamedGzips)}, nil
 }
 
 // Backend is the store's backend, for the collector and the backup.
@@ -213,19 +215,62 @@ func (s *Store) Open(ctx context.Context, o Object) (io.ReadCloser, error) {
 // o's deadline runs while the others stream. Each of those objects' own opens
 // keeps its own budget, and every wait on the backend is held to [Stall].
 func (s *Store) OpenSpanning(ctx context.Context, o Object, span int64) (io.ReadCloser, error) {
-	return s.open(ctx, o, span, s.backend.Get)
+	v, err := s.open(ctx, o, span, s.backend.Get)
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
 }
 
 // OpenServed is [Store.Open] for a reader the engine does not pace: a download
 // a person's client takes at its own speed, read through the backend's way for
 // such reads where it keeps one apart ([Served]), so a slow client never holds
 // what an upload or the engine's own read waits for.
+//
+// IT WAITS ITS TURN FIRST, one of the node's [ServedReads], in arrival order
+// and for as long as ctx lets it, and holds it until it is closed. Its budget
+// and stall watchdog start at its turn (the package doc's "Served reads wait
+// their turn").
 func (s *Store) OpenServed(ctx context.Context, o Object) (io.ReadCloser, error) {
+	if err := o.Validate(); err != nil {
+		return nil, err
+	}
+	if err := s.served.Acquire(ctx, 1); err != nil {
+		return nil, fmt.Errorf("objstore: open %s: wait for a served read's turn: %w", o.Key,
+			context.Cause(ctx))
+	}
+	release := sync.OnceFunc(func() { s.served.Release(1) })
 	get := s.backend.Get
 	if served, ok := s.backend.(Served); ok {
 		get = served.GetServed
 	}
-	return s.open(ctx, o, o.Size, get)
+	v, err := s.open(ctx, o, o.Size, get)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return &turnHeld{verifier: v, release: release}, nil
+}
+
+// ServedReads is how many served reads the node streams at once
+// ([Store.OpenServed]); more wait their turn in arrival order.
+//
+// THIRTY-TWO, a JUDGMENT: an admission bound for downloads their clients
+// pace, with no fan-out inside the engine to derive it from. It is what makes
+// each backend's served term (its BufferBytes) a bound: a served read holds
+// what the term counts for each of them.
+const ServedReads = 32
+
+// turnHeld is a served read holding its turn until it is closed.
+type turnHeld struct {
+	*verifier
+	release func()
+}
+
+// Close closes the read and gives its turn back.
+func (t *turnHeld) Close() error {
+	defer t.release()
+	return t.verifier.Close()
 }
 
 // StreamedGzips is how many served downloads the node gzips as they stream at
@@ -264,7 +309,7 @@ func (s *Store) TakeGzip() (release func(), ok bool) {
 type getter func(ctx context.Context, name string, off, n int64) (io.ReadCloser, error)
 
 // open is [Store.OpenSpanning] through get.
-func (s *Store) open(ctx context.Context, o Object, span int64, get getter) (io.ReadCloser, error) {
+func (s *Store) open(ctx context.Context, o Object, span int64, get getter) (*verifier, error) {
 	if err := o.Validate(); err != nil {
 		return nil, err
 	}

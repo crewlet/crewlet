@@ -2118,10 +2118,10 @@ for the broker, the engine's own heap and the rest of the store. Both count only
 Before both it keeps the Go runtime's share for the executor's own pools it
 runs: each pool at its worst, half again for the heap's room under the
 engine's [memory limit](../guides/deployment.md#the-engines-memory-limit), over
-that limit's nine tenths: 113 MiB for the
+that limit's nine tenths: 167 MiB for the
 [transcript reads](code-sandbox.md#reading-a-seats-sessions) its API answers
 and its [object store](object-store.md)'s buffers,
-and on a node running seats too 2 221 MiB at the default `node.max_concurrent`
+and on a node running seats too 2 275 MiB at the default `node.max_concurrent`
 (its collections of runs and reads of its boxes for its peers, 8.5 MiB a
 turn, the sessions it takes from boxes, the
 [readings of its runs](../guides/deployment.md#the-boxes-line), a budget of
@@ -2149,7 +2149,7 @@ seats also holds its harness calls
 runs on its own host keep a line of their own, sized after one run and Gitlet's
 shape ([The boxes' line](../guides/deployment.md#the-boxes-line)): with Claude
 Code's 216 MiB runs, a seats node of 8 GiB on four cores keeps Gitlet 4 GiB, two
-cores' shape, and its boxes 432 MiB.
+cores' shape, and its boxes 378 MiB.
 The rest is the budget of its background work, never less than its
 **floor**: one compaction of a repository of 100 000 objects at the default
 limits, 375 MiB, the repository its transfer lane is sized for, whose merges
@@ -2226,20 +2226,20 @@ At the default lanes, with and without seats beside Gitlet (MiB, rounded):
 
 | Node | Seats | Executor's pools and object buffers | Answers in flight | Store's page cache | Read lane | Transfers | Most `gitlet.max_transfers` | Kept for the broker, the engine's own heap and the rest of the store | Background budget | Largest repository maintained (objects) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1 GiB, one core | no | 113 | 284 | 64 | 128 | 1 | none | 0 | 210 | refused at boot |
-| 2 GiB, one core | no | 113 | 284 | 128 | 128 | 2 | 4 | 571 | 375 | about 100 000 |
-| 2 GiB, one core | yes | 2 221 | 284 | 128 | 128 | 1 | none | 0 | 0 | refused at boot |
-| 4 GiB, two cores | no | 113 | 284 | 256 | 256 | 6 | 12 | 1 394 | 448 | about 196 000 |
-| 4 GiB, two cores | yes | 2 475 | 284 | 256 | 256 | 2 | 3 | 1 | 375 | about 100 000 |
-| 8 GiB, four cores | no | 113 | 284 | 512 | 512 | 13 | 28 | 2 962 | 896 | about 791 000 |
-| 8 GiB, four cores | yes | 2 944 | 284 | 512 | 512 | 9 | 19 | 1 549 | 375 | about 100 000 |
-| 16 GiB, eight cores | no | 113 | 284 | 1 024 | 1 024 | 27 | 60 | 6 098 | 1 792 | about 1 980 000 |
-| 16 GiB, eight cores | yes | 3 097 | 284 | 1 024 | 1 024 | 23 | 51 | 4 793 | 1 010 | about 942 000 |
+| 1 GiB, one core | no | 167 | 284 | 64 | 128 | 1 | none | 0 | 157 | refused at boot |
+| 2 GiB, one core | no | 167 | 284 | 128 | 128 | 2 | 4 | 518 | 375 | about 100 000 |
+| 2 GiB, one core | yes | 2 275 | 284 | 128 | 128 | 1 | none | 0 | 0 | refused at boot |
+| 4 GiB, two cores | no | 167 | 284 | 256 | 256 | 6 | 12 | 1 371 | 418 | about 157 000 |
+| 4 GiB, two cores | yes | 2 470 | 284 | 256 | 256 | 2 | 2 | 7 | 375 | about 100 000 |
+| 8 GiB, four cores | no | 167 | 284 | 512 | 512 | 13 | 28 | 2 939 | 866 | about 751 000 |
+| 8 GiB, four cores | yes | 2 997 | 284 | 512 | 512 | 9 | 18 | 1 495 | 375 | about 100 000 |
+| 16 GiB, eight cores | no | 167 | 284 | 1 024 | 1 024 | 27 | 60 | 6 075 | 1 762 | about 1 940 000 |
+| 16 GiB, eight cores | yes | 3 150 | 284 | 1 024 | 1 024 | 23 | 50 | 4 769 | 980 | about 902 000 |
 
 Its pools, page cache and read lane alone outgrow 2 GiB, and a node keeps at
 least one transfer, so 2 GiB running seats beside Gitlet is refused at boot,
-1 313 MiB short of its lines, its one transfer and its background budget's floor,
-and 1 GiB without seats, 165 MiB short:
+1 366 MiB short of its lines, its one transfer and its background budget's floor,
+and 1 GiB without seats, 218 MiB short:
 at the default `node.max_concurrent`, a node running seats beside Gitlet needs
 4 GiB of memory or more in all, or Gitlet on a node of its own.
 

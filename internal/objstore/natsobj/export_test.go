@@ -98,3 +98,10 @@ func PieceSubject(nuid string) string { return pieceSubject(nuid) }
 func BuffersOf(b *Backend) *objstore.Buffers { return b.buffers }
 
 const PutBuffersBytes = putBuffersBytes
+
+// ServedBufferBytes is [servedBufferBytes], the served reads' part of
+// [BufferBytes], and ServedPlainBytes what it counts for reads sent plain.
+const (
+	ServedBufferBytes = servedBufferBytes
+	ServedPlainBytes  = objstore.ServedReads * servedGetHeldBytes
+)

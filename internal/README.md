@@ -41,6 +41,7 @@
 | `objstore/natsobj` | The default object backend: a JetStream object store bucket on the fleet's own broker, in NATS's own format, under a byte reservation so a full bucket refuses only uploads; it writes, reads and deletes through the stream, never the library's verbs |
 | `objstore/s3obj` | The object store's S3 backend (AWS SDK) for any S3-compatible bucket: bounded, stall-watched, throttle-gated requests, multipart puts and ranged reads; `s3fake` is its in-process test server. |
 | `objstore/memobj`, `objstore/objstoretest` | The in-memory object-store backend for tests, and the one conformance suite every backend, the twin included, runs. |
+| `objstore/heldtest` | For tests: the most a load holds in a node's heap, measured in a child of the test binary, and the served load every backend's figure is held to. |
 | `objstore/collect` | The object store's one fleet duty (`object-collector`): an hourly lock-free collection of unreferenced objects and a daily audit that counts the objects the store has lost |
 | `objstore/migrate` | Copies every object the estate names (Required and Derived, never Retired) from the fleet's object store into another backend, verified, for `crewlet objects migrate --to s3`; resumable, moves no record. |
 | `objstore/references` | The one list of replicated tables whose rows name object-store objects, read by the collector, audit, backup and store move, and held against the schema both ways by a gate |

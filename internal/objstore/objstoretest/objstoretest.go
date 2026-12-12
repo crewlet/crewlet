@@ -150,6 +150,7 @@ func Run(t *testing.T, newBackend Factory, opts Options) {
 		{"a_range_lists_its_names_in_order", aRangeListsItsNamesInOrder},
 		{"a_batch_deletion_removes_exactly_its_names", aBatchDeletionRemovesExactlyItsNames},
 		{"a_served_read_answers_what_a_get_does", aServedReadAnswersWhatAGetDoes},
+		{"the_node_streams_its_served_reads_at_once_and_the_next_in_its_turn", theNodeStreamsItsServedReads},
 	}
 	for _, c := range cases {
 		// IN PARALLEL: each case is handed a backend of its own from the
@@ -389,6 +390,62 @@ func aServedReadAnswersWhatAGetDoes(t *testing.T, b objstore.Backend, opts Optio
 			_ = r.Close()
 		}
 		t.Fatalf("GetServed with no deadline = %v, want ErrNoDeadline", err)
+	}
+}
+
+// THE NODE STREAMS objstore.ServedReads SERVED READS AT ONCE, AND THE NEXT IN
+// ITS TURN: each hands over its first byte while all are open, so nothing
+// under the store's admission (a transport's cap) holds back a read the store
+// admitted; one past them streams whole once one of them closes. All within
+// half a stall: a read held back would otherwise be let through by an open
+// one its backend ends as stalled.
+func theNodeStreamsItsServedReads(t *testing.T, b objstore.Backend, _ Options) {
+	s, err := objstore.NewStore(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := patterned(4096, 7)
+	o, err := s.Put(t.Context(), bytes.NewReader(data), int64(len(data)), objstore.PutMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held []io.ReadCloser
+	defer func() {
+		for _, r := range held {
+			_ = r.Close()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), objstore.Stall/2)
+	defer cancel()
+	for i := range objstore.ServedReads {
+		r, err := s.OpenServed(ctx, o)
+		if err != nil {
+			t.Fatalf("served read %d of %d: %v", i+1, objstore.ServedReads, err)
+		}
+		held = append(held, r)
+		if _, err := io.ReadFull(r, make([]byte, 1)); err != nil {
+			t.Fatalf("served read %d of %d, all open, handed over no first byte: %v", i+1,
+				objstore.ServedReads, err)
+		}
+	}
+	next := make(chan error, 1)
+	go func() {
+		r, err := s.OpenServed(ctx, o)
+		if err != nil {
+			next <- err
+			return
+		}
+		got, err := io.ReadAll(r)
+		_ = r.Close()
+		if err == nil && !bytes.Equal(got, data) {
+			err = fmt.Errorf("read %d bytes, not the object's %d", len(got), len(data))
+		}
+		next <- err
+	}()
+	_ = held[0].Close()
+	held = held[1:]
+	if err := <-next; err != nil {
+		t.Fatalf("the served read past the %d, once one closed: %v", objstore.ServedReads, err)
 	}
 }
 

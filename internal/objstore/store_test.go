@@ -829,3 +829,89 @@ func TestTheNodeGzipsAtMostItsSlots(t *testing.T) {
 		t.Fatal("a slot released twice was freed twice")
 	}
 }
+
+// SERVED READS WAIT THEIR TURN: at most objstore.ServedReads stream at once,
+// and one past them waits in arrival order for as long as its caller waits,
+// whatever its budget, which starts at its turn. A wait its caller ends takes
+// no turn, and a closed read gives its turn back. In a bubble, so the waits
+// are seen as waits.
+//
+// Mutations, each red: admit without a turn; give a turn back at the open;
+// start the budget before the turn.
+func TestServedReadsWaitTheirTurnInArrivalOrder(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newStore(t, memobj.New())
+		body := patterned(objstore.MiB, 3)
+		o := put(t, s, body)
+		var held []io.ReadCloser
+		for range objstore.ServedReads {
+			r, err := s.OpenServed(t.Context(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = append(held, r)
+		}
+		type opened struct {
+			r   io.ReadCloser
+			err error
+		}
+		wait := func(ctx context.Context) <-chan opened {
+			got := make(chan opened, 1)
+			go func() {
+				r, err := s.OpenServed(ctx, o)
+				got <- opened{r, err}
+			}()
+			synctest.Wait()
+			return got
+		}
+		first, second := wait(t.Context()), wait(t.Context())
+		gone, leave := context.WithCancel(t.Context())
+		third := wait(gone)
+		time.Sleep(2 * objstore.ReadBudget(o.Size))
+		for name, c := range map[string]<-chan opened{"first": first, "second": second, "third": third} {
+			select {
+			case got := <-c:
+				t.Fatalf("the %s read past the %d held was answered (%v)", name, objstore.ServedReads, got.err)
+			default:
+			}
+		}
+		leave()
+		if got := <-third; !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("a wait its caller ended answered %v, want its caller's end", got.err)
+		}
+		_ = held[0].Close()
+		synctest.Wait()
+		select {
+		case <-second:
+			t.Fatal("a turn given back went to the second waiting read, ahead of the first")
+		default:
+		}
+		select {
+		case got := <-first:
+			if got.err != nil {
+				t.Fatalf("the first waiting read, given its turn: %v", got.err)
+			}
+			read, err := io.ReadAll(got.r)
+			_ = got.r.Close()
+			if err != nil || !bytes.Equal(read, body) {
+				t.Fatalf("the first waiting read, its budget from its turn, read %d bytes (%v)", len(read), err)
+			}
+		default:
+			t.Fatal("a turn given back went to nobody")
+		}
+		synctest.Wait()
+		select {
+		case got := <-second:
+			if got.err != nil {
+				t.Fatalf("the second waiting read, given its turn: %v", got.err)
+			}
+			_ = got.r.Close()
+		default:
+			t.Fatal("the first read's closing gave its turn to nobody")
+		}
+		for _, r := range held[1:] {
+			_ = r.Close()
+		}
+	})
+}

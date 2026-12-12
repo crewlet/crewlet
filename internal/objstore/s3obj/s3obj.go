@@ -117,9 +117,9 @@
 // ONE STREAMING REQUEST, holding its connection and nothing else. Each
 // transport caps its connections ([engineConns], [servedConns]), and a request
 // past its cap waits for one in arrival order: a wait neither the stall watch
-// nor any budget counts ([objstore.WaitingTurn]). So at most [servedConns]
-// downloads stream from the bucket at once per node, the rest waiting their
-// turn, and [BufferBytes] counts every connection both caps allow.
+// nor any budget counts ([objstore.WaitingTurn]). The served cap is the
+// store's admission of served reads, which they wait for first, and
+// [BufferBytes] counts every connection both caps allow.
 //
 // # Every request is bounded
 //
@@ -453,13 +453,10 @@ const firstPartsAtOnce = 2 * spareParts / (partsInFlight - 1)
 const engineConns = firstPartsAtOnce + spareParts + httpx.MaxIdleConnsPerHost
 
 // servedConns is the most connections the node's served reads hold to the
-// bucket at once ([Backend.served]), and so how many downloads stream from it,
-// each one request on one connection.
-//
-// THIRTY-TWO, a JUDGMENT: an admission bound for downloads their clients
-// pace, with no fan-out inside the engine to derive it from. More wait their
-// turn in arrival order, their budgets counted from their turn.
-const servedConns = 32
+// bucket at once ([Backend.served]), each one request on one connection: the
+// store's admission ([objstore.ServedReads]), so a read past it waits its turn
+// there, never a second time here.
+const servedConns = objstore.ServedReads
 
 // servedGetHeldBytes is what a download holds beside its connection while a
 // slow client drains it, the serving API's part included: measured, about 44

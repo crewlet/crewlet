@@ -376,8 +376,8 @@ func (g *gzipping) Read(p []byte) (int, error) {
 
 // sendPiece is how much of a stored file [Send] reads before it writes, and so
 // the memory every download in flight holds while it runs: a client at the
-// floor takes a mebibyte every thirty seconds, and nothing bounds how many
-// downloads run at once.
+// floor takes a mebibyte every thirty seconds, and the object store streams
+// objstore.ServedReads downloads at once per node, which its figures count.
 //
 // 64 KiB, the size of a git response's pieces (gitproc.CopyBuffer). Not a
 // mebibyte: the Writer carries each mebibyte's budget across writes of any
