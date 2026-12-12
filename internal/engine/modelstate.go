@@ -30,7 +30,7 @@ func (e *Engine) modelStatus(ctx context.Context) []coord.ModelStatus {
 	}
 	parked := e.parkedByEntry()
 	now := e.now()
-	homes, running := e.fleetHomes(now), e.fleetRunning()
+	homes, running := e.fleetHomes(now), e.fleetRunning(now)
 	keys := slices.Sorted(maps.Keys(c.Config.Providers.LLM))
 	rows := make([]coord.ModelStatus, 0, len(keys))
 	for _, key := range keys {
@@ -133,15 +133,16 @@ func (e *Engine) fleetHomes(now time.Time) map[string][]coord.FleetHome {
 }
 
 // fleetRunning is every job's work in flight on this node, under the entry it
-// runs on, the longest running first ([coord.ModelStatus.Running]).
-func (e *Engine) fleetRunning() map[string][]coord.FleetRunning {
+// runs on, the longest running first, each aged as of now
+// ([coord.ModelStatus.Running]).
+func (e *Engine) fleetRunning(now time.Time) map[string][]coord.FleetRunning {
 	out := map[string][]coord.FleetRunning{}
 	if e.ledger == nil {
 		return out
 	}
 	for _, r := range e.ledger.Running() {
 		out[r.Member] = append(out[r.Member], coord.FleetRunning{Fleet: r.Fleet, Subject: r.Subject,
-			Job: r.Job.Job, Since: r.Since})
+			Job: r.Job.Job, Since: r.Since, Ago: ago(r.Since, now)})
 	}
 	return out
 }

@@ -356,12 +356,12 @@ func (w *statusRecordWriter) remove(ctx context.Context) {
 // rowFingerprints is what decides whether each row moved, by its key: its
 // wire form with each model's last answer, every span measured as of the
 // build (a window's time left, a wait, the ages of its answer, its failure,
-// its readings and its homes, a reading's time left) and the record's own
-// instant left out, since the first moves on every call a model answers and
-// the rest on every pass. A row not rewritten keeps the spans and the stamp
-// of one write, which a reader judges together ([coord.ModelStatus.SitOutLeft],
-// [coord.ModelStatus.LimitAge]). Its epoch is in it, so a pass that finds the
-// presence epoch moved writes every row.
+// its readings, its homes and its work in flight, a reading's time left) and
+// the record's own instant left out, since the first moves on every call a
+// model answers and the rest on every pass. A row not rewritten keeps the
+// spans and the stamp of one write, which a reader judges together
+// ([coord.ModelStatus.SitOutLeft], [coord.ModelStatus.LimitAge]). Its epoch
+// is in it, so a pass that finds the presence epoch moved writes every row.
 func rowFingerprints(r coord.NodeStatusRecord) map[coord.NodeStatusRowKey][]byte {
 	r.At = time.Time{}
 	if len(r.Models) > 0 {
@@ -387,6 +387,10 @@ func rowFingerprints(r coord.NodeStatusRecord) map[coord.NodeStatusRowKey][]byte
 			m.Homes = slices.Clone(m.Homes)
 			for j := range m.Homes {
 				m.Homes[j].Ago = 0
+			}
+			m.Running = slices.Clone(m.Running)
+			for j := range m.Running {
+				m.Running[j].Ago = 0
 			}
 		}
 		r.Models = models

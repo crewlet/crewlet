@@ -326,10 +326,10 @@ func (s *modelRowWrites) PutNodeStatusRow(ctx context.Context, row coord.NodeSta
 
 // A WINDOW THAT ONLY RUNS DOWN IS NOT REWRITTEN EACH PASS, and a reader judges
 // what was written by its stamp: the time left, the wait and every age (the
-// answer's, the failure's, a reading's, a home's) move every pass, so they do
-// not decide whether a row moved, and the row stands with the spans and the
-// stamp of one write, which together give a reader each to the second; a
-// reconcile rewrites them all, and the reader's answer is unchanged.
+// answer's, the failure's, a reading's, a home's, a run's) move every pass,
+// so they do not decide whether a row moved, and the row stands with the
+// spans and the stamp of one write, which together give a reader each to the
+// second; a reconcile rewrites them all, and the reader's answer is unchanged.
 //
 // Mutation: keep the time left, the wait or any age in a row's fingerprint,
 // and a pass five seconds on rewrites the row.
@@ -353,6 +353,8 @@ func TestAWindowThatOnlyRunsDownIsNotRewrittenEachPass(t *testing.T) {
 				Limits: []coord.ModelLimit{{Window: "weekly", State: "reached", Seen: askedAt, SeenAgo: time.Hour + passed,
 					ResetsAt: askedAt.Add(time.Hour + 90*time.Minute), ResetsIn: &in}},
 				Homes: []coord.FleetHome{{Fleet: "opus", Subject: "engineer", Job: "execute", At: askedAt,
+					Ago: time.Hour + passed}},
+				Running: []coord.FleetRunning{{Fleet: "opus", Subject: "sre", Job: "review", Since: askedAt,
 					Ago: time.Hour + passed}}}}}
 		}, time.Second, writerNow)
 	left := func(step string, want, waited time.Duration) {
@@ -376,10 +378,10 @@ func TestAWindowThatOnlyRunsDownIsNotRewrittenEachPass(t *testing.T) {
 		failed, _ := m.FailureAge(now)
 		limitLeft, _ := m.LimitLeft(m.Limits[0], now)
 		if answered != waited || failed != waited || m.LimitAge(m.Limits[0], now) != waited ||
-			m.HomeAge(m.Homes[0], now) != waited || limitLeft != want {
-			t.Errorf("%s: the row's ages read %v, %v, %v, %v and its reading has %v left by the bucket's clock, "+
-				"want %v each and %v", step, answered, failed, m.LimitAge(m.Limits[0], now), m.HomeAge(m.Homes[0], now),
-				limitLeft, waited, want)
+			m.HomeAge(m.Homes[0], now) != waited || m.RunningAge(m.Running[0], now) != waited || limitLeft != want {
+			t.Errorf("%s: the row's ages read %v, %v, %v, %v, %v and its reading has %v left by the bucket's "+
+				"clock, want %v each and %v", step, answered, failed, m.LimitAge(m.Limits[0], now),
+				m.HomeAge(m.Homes[0], now), m.RunningAge(m.Running[0], now), limitLeft, waited, want)
 		}
 	}
 	if !w.pass(t.Context()) || store.n != 1 {
