@@ -151,7 +151,7 @@ func TestADeviceSignInRelaysItsCodeOnceAndAnApprovalSignsIn(t *testing.T) {
 			t.Parallel()
 			p := deviceProvider(t, map[string]string{"FAKE_DEVICE_STREAM": stream, "FAKE_LOGIN_KEY": "k-device"})
 			var relayed codes
-			err := DeviceLogin(t.Context(), p, relayed.relay(func(DeviceCode) { approve(t, p) }))
+			err := DeviceLogin(t.Context(), p, ownTime, relayed.relay(func(DeviceCode) { approve(t, p) }))
 			if err != nil {
 				t.Fatalf("DeviceLogin: %v", err)
 			}
@@ -190,7 +190,7 @@ func TestADeviceCodeThatLapsesStopsTheSignIn(t *testing.T) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	err := deviceLogin(ctx, p, relayed.relay(nil), timing)
+	err := deviceLogin(ctx, p, ownTime, relayed.relay(nil), timing)
 	if !errors.Is(err, ErrDeviceCodeExpired) {
 		t.Fatalf("DeviceLogin with a lapsed code = %v, want ErrDeviceCodeExpired", err)
 	}
@@ -234,7 +234,7 @@ func TestACodeRelayedAsTheWaitForItRunsOutIsNotExpired(t *testing.T) {
 	timing.now = func() time.Time { return read }
 	var relayed codes
 	var by time.Time
-	err := deviceLogin(t.Context(), p, relayed.relay(func(DeviceCode) {
+	err := deviceLogin(t.Context(), p, ownTime, relayed.relay(func(DeviceCode) {
 		close(codeWait)
 		select {
 		case by = <-rearmed:
@@ -268,7 +268,7 @@ func TestADeviceSignInEndedOverItsOutputSaysSo(t *testing.T) {
 		}
 		return reserveRoom(f, off, n)
 	}}
-	err := DeviceLogin(t.Context(), p, func(DeviceCode) {})
+	err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) {})
 	if err == nil {
 		t.Fatal("a sign-in whose room was refused succeeded")
 	}
@@ -295,7 +295,7 @@ func TestACancelledDeviceSignInKillsItsHarness(t *testing.T) {
 	defer cancel()
 	var relayed codes
 	started := time.Now()
-	err := DeviceLogin(ctx, p, relayed.relay(func(DeviceCode) { cancel() }))
+	err := DeviceLogin(ctx, p, ownTime, relayed.relay(func(DeviceCode) { cancel() }))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("DeviceLogin cancelled = %v, want context.Canceled", err)
 	}
@@ -338,7 +338,7 @@ func TestADeviceSignInThatPrintsNoCodeFails(t *testing.T) {
 		t.Parallel()
 		p := deviceProvider(t, map[string]string{"FAKE_DEVICE_PRINT": "none", "FAKE_EXIT": "1"})
 		var relayed codes
-		err := DeviceLogin(t.Context(), p, relayed.relay(nil))
+		err := DeviceLogin(t.Context(), p, ownTime, relayed.relay(nil))
 		if err == nil || !strings.Contains(err.Error(), "without printing a device code") ||
 			!strings.Contains(err.Error(), "503") {
 			t.Errorf("DeviceLogin = %v, want a failure naming the missing code and what the harness said", err)
@@ -352,7 +352,7 @@ func TestADeviceSignInThatPrintsNoCodeFails(t *testing.T) {
 		// Even one that left a login: nobody was shown a code to approve.
 		p := deviceProvider(t, map[string]string{"FAKE_DEVICE_PRINT": "none", "FAKE_EXIT": "0",
 			"FAKE_DEVICE_WRITE": "1", "FAKE_LOGIN_KEY": "k-unshown"})
-		if err := DeviceLogin(t.Context(), p, func(DeviceCode) {}); err == nil {
+		if err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) {}); err == nil {
 			t.Error("a harness that exited 0 without a code was taken as approved")
 		}
 	})
@@ -362,7 +362,7 @@ func TestADeviceSignInThatPrintsNoCodeFails(t *testing.T) {
 		timing := deviceLoginTimingDefault
 		timing.codeWait = 200 * time.Millisecond
 		started := time.Now()
-		err := deviceLogin(t.Context(), p, func(DeviceCode) {}, timing)
+		err := deviceLogin(t.Context(), p, ownTime, func(DeviceCode) {}, timing)
 		if err == nil || !strings.Contains(err.Error(), "printed no device code within") {
 			t.Errorf("DeviceLogin = %v, want the code's wait reported", err)
 		}
@@ -382,7 +382,7 @@ func TestADeviceSignInIsRefusedWhereNoLoginIsRead(t *testing.T) {
 	t.Run("no device sign-in", func(t *testing.T) {
 		t.Parallel()
 		p := fileProvider(t, nil)
-		if err := DeviceLogin(t.Context(), p, func(DeviceCode) {}); !errors.Is(err, ErrNoLoginCommand) {
+		if err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) {}); !errors.Is(err, ErrNoLoginCommand) {
 			t.Errorf("DeviceLogin on a harness with none = %v, want ErrNoLoginCommand", err)
 		}
 	})
@@ -391,7 +391,7 @@ func TestADeviceSignInIsRefusedWhereNoLoginIsRead(t *testing.T) {
 			t.Parallel()
 			p := deviceProvider(t, nil)
 			p.auth = Auth{Mode: mode, APIKey: "sk-entry"}
-			err := DeviceLogin(t.Context(), p, func(DeviceCode) { t.Error("a refused sign-in relayed a code") })
+			err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) { t.Error("a refused sign-in relayed a code") })
 			if err == nil || !strings.Contains(err.Error(), "not signed in by a login") {
 				t.Errorf("DeviceLogin under %s = %v, want it refused as reading no login", mode, err)
 			}

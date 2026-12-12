@@ -111,7 +111,7 @@ func (p *Provider) loginStatus(ctx context.Context, budget time.Duration) (Login
 		return LoginStatus{}, err
 	}
 	var res *rawResult
-	_, err = p.inCredentialHome(ctx, syncRefresh, io.Discard,
+	_, err = p.inCredentialHome(ctx, syncRefresh, nil, io.Discard,
 		func(ctx context.Context, home string, env []string) error {
 			r, runErr := run(ctx, invocation{
 				binary: p.profile.Binary, args: p.profile.StatusArgs,

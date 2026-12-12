@@ -283,12 +283,12 @@ func TestEveryHarnessChildWritesIntoRegularFiles(t *testing.T) {
 	if got := p.HostLogin(t.Context(), home); len(got) != 1 {
 		t.Fatalf("HostLogin = %v", got)
 	}
-	if _, err := p.CaptureToken(t.Context(), nil, &bytes.Buffer{}); err != nil {
+	if _, err := p.CaptureToken(t.Context(), ownTime, nil, &bytes.Buffer{}); err != nil {
 		t.Fatalf("CaptureToken: %v", err)
 	}
 	device := deviceProvider(t, map[string]string{"FAKE_REPORT_STDIO": dir, "FAKE_DEVICE_STREAM": "stdout",
 		"FAKE_LOGIN_KEY": "k-device"})
-	if err := DeviceLogin(t.Context(), device, func(DeviceCode) { approve(t, device) }); err != nil {
+	if err := DeviceLogin(t.Context(), device, ownTime, func(DeviceCode) { approve(t, device) }); err != nil {
 		t.Fatalf("DeviceLogin: %v", err)
 	}
 	served := fakeAs(t, "opencode", routeCase, func(c *Config) { c.Env["FAKE_REPORT_STDIO"] = dir })

@@ -35,7 +35,7 @@ func pendingLogin(t *testing.T, env map[string]string) *Provider {
 		merged[k] = v
 	}
 	p := storeProvider(t, merged, nil)
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
 		t.Fatal("a login whose export failed was reported as written")
 	}
 	return p
@@ -49,7 +49,7 @@ func TestAPendingLoginNeverOverwritesALaterAdoptedHostLogin(t *testing.T) {
 	p := pendingLogin(t, nil)
 	host := t.TempDir()
 	writeFile(t, filepath.Join(host, ".local", "share", "fake", "db.json"), `[{"id":"cred_h","key":"k-host"}]`)
-	if _, err := p.AdoptHostLogin(t.Context(), host); err != nil {
+	if _, err := p.AdoptHostLogin(t.Context(), ownTime, host); err != nil {
 		t.Fatalf("AdoptHostLogin: %v", err)
 	}
 	if err := p.Status(t.Context(), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
@@ -65,7 +65,7 @@ func TestAPendingLoginNeverOverwritesALaterAdoptedHostLogin(t *testing.T) {
 func TestAPendingLoginNeverOverwritesALaterImportedBundle(t *testing.T) {
 	t.Parallel()
 	p := pendingLogin(t, nil)
-	if err := p.ImportBundle(t.Context(), bundleOf(t, p.harness, "exported-credentials",
+	if err := p.ImportBundle(t.Context(), ownTime, bundleOf(t, p.harness, "exported-credentials",
 		`[{"id":"cred_b","key":"k-bundle"}]`)); err != nil {
 		t.Fatalf("ImportBundle: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestAPendingLoginStillOutranksASeatsRefresh(t *testing.T) {
 		"FAKE_LOGIN_KEY": "k-pending", "FAKE_STORE_EXPORT_FAIL_ONCE": marker,
 	}, nil)
 	writeDocument(t, p, `[{"id":"cred_1","value":{"access":"k-old","type":"oauth"}}]`+"\n")
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
 		t.Fatal("a login whose export failed was reported as written")
 	}
 	p.env = fakeChildEnv(map[string]string{"FAKE_STORE": "1", "FAKE_STORE_REFRESH": "k-refreshed"})
@@ -172,7 +172,7 @@ func TestACarryThatCannotSucceedNamesTheWayOut(t *testing.T) {
 		p := storeProvider(t, map[string]string{
 			"FAKE_LOGIN_KEY": "k-pending", "FAKE_STORE_EXPORT_FAIL_KEY": "k-pending",
 		}, nil)
-		if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+		if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
 			t.Fatal("a login whose export failed was reported as written")
 		}
 		err := p.Status(t.Context(), &bytes.Buffer{}, &bytes.Buffer{})
@@ -197,14 +197,14 @@ func TestALoginReplacesAPendingLoginItCannotCarryOut(t *testing.T) {
 	p := storeProvider(t, map[string]string{
 		"FAKE_LOGIN_KEY": "k-pending", "FAKE_STORE_EXPORT_FAIL_KEY": "k-pending",
 	}, nil)
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
 		t.Fatal("a login whose export failed was reported as written")
 	}
 	p.env = fakeChildEnv(map[string]string{
 		"FAKE_STORE": "1", "FAKE_LOGIN_KEY": "k-new", "FAKE_STORE_EXPORT_FAIL_KEY": "k-pending",
 	})
 	var errOut bytes.Buffer
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &errOut); err != nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &errOut); err != nil {
 		t.Fatalf("BrokerLogin: %v (%s)", err, errOut.String())
 	}
 	if got := readDocument(t, p); !strings.Contains(got, "k-new") || strings.Contains(got, "k-pending") {
@@ -225,7 +225,7 @@ func TestALogoutDiscardsAPendingLoginItCannotCarryOut(t *testing.T) {
 	p := storeProvider(t, map[string]string{
 		"FAKE_LOGIN_KEY": "k-pending", "FAKE_STORE_EXPORT_FAIL_KEY": "k-pending",
 	}, map[string]any{"logout_args": []any{run, "store-list"}})
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
 		t.Fatal("a login whose export failed was reported as written")
 	}
 	if err := p.Logout(t.Context(), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
@@ -257,7 +257,7 @@ func TestAPendingLoginOutranksAWriteThatLandedWhileItRan(t *testing.T) {
 		"FAKE_MIDRUN_VERB":   "store-login",
 		"FAKE_MIDRUN_WRITES": midrun(t, map[string]string{filepath.Join(p.ws.Root(), loginEpochFile): "7\n"}),
 	})
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
 		t.Fatal("a login whose export failed was reported as written")
 	}
 	p.env = fakeChildEnv(map[string]string{"FAKE_STORE": "1"})
@@ -334,6 +334,7 @@ func TestAPendingLoginIsOrderedUnderTheSharedLock(t *testing.T) {
 			if err != nil {
 				t.Fatalf("seeding the sign-in: %v", err)
 			}
+			gen.Installed = recordAt(t, time.Now())
 			if err := writeGeneration(record, gen); err != nil {
 				t.Fatal(err)
 			}
@@ -403,7 +404,7 @@ func TestASignInWhoseCarryFailsIsOrderedUnderTheSharedLock(t *testing.T) {
 		"FAKE_MIDRUN_AWAIT": held,
 	}, nil)
 	signedIn := make(chan error, 1)
-	go func() { signedIn <- p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}) }()
+	go func() { signedIn <- p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}) }()
 	// The harness is running, so its seed has let the shared lock go.
 	awaitFile(t, started)
 
@@ -482,7 +483,7 @@ func TestALoginOutranksAWriteThatLandedWhileItRan(t *testing.T) {
 		"FAKE_MIDRUN_VERB":   "store-login",
 		"FAKE_MIDRUN_WRITES": midrun(t, map[string]string{filepath.Join(p.ws.Root(), loginEpochFile): "7\n"}),
 	})
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("BrokerLogin: %v", err)
 	}
 	if got := readDocument(t, p); !strings.Contains(got, "k-login") {
