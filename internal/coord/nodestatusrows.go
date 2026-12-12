@@ -110,10 +110,12 @@ func ParseNodeStatusKey(key string) (NodeStatusRowKey, bool) {
 }
 
 // NodeStatusRow is one row as a store keeps it: its key and the bytes
-// [NodeStatusRecord.Rows] encoded, its epoch among them.
+// [NodeStatusRecord.Rows] encoded, its epoch among them, and, read back, when
+// the bucket took it on its own clock (zero on a write).
 type NodeStatusRow struct {
-	Key   NodeStatusRowKey
-	Value []byte
+	Key    NodeStatusRowKey
+	Value  []byte
+	Stored Stored[InNodeStatus]
 }
 
 // Check refuses a row a store cannot file ([ErrNoNodeStatus]): a key
@@ -274,7 +276,9 @@ func AssembleNodeStatusRecords(rows []NodeStatusRow) []NodeStatusRecord {
 		case NodeStatusMCP:
 			r.MCP = append(r.MCP, mcpFromMeta(row.Key.Name, meta))
 		case NodeStatusModel:
-			r.Models = append(r.Models, modelFromMeta(row.Key.Name, meta))
+			m := modelFromMeta(row.Key.Name, meta)
+			m.StoredAt = row.Stored
+			r.Models = append(r.Models, m)
 		case NodeStatusGrowth:
 			r.Growth = growthFromMeta(meta)
 		}

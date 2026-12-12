@@ -48,10 +48,11 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 	used := -1.2345678901234567e-06
 	model := coord.ModelStatus{Key: "default", Plan: long, SignIn: long, Resolves: true,
 		SittingOut: &coord.ModelSitOut{Until: widestInstant, ResetsAt: widestInstant, Since: widestInstant,
-			Window: long, Said: long},
+			Left: math.MinInt64, Window: long, Said: long},
 		LastAnswer:  widestInstant,
 		LastFailure: &coord.ModelFailure{Kind: long, At: widestInstant, Said: long},
-		ParkedCount: math.MaxInt, ParkedSince: widestInstant, HomesCount: math.MaxInt, RunningCount: math.MaxInt,
+		ParkedCount: math.MaxInt, ParkedSince: widestInstant, ParkedFor: math.MinInt64,
+		HomesCount: math.MaxInt, RunningCount: math.MaxInt,
 		HostLogin: &coord.HostLogin{State: coord.HostLoginState(long), Method: long, Account: long, Detail: long,
 			CheckedAt: widestInstant}}
 	for range 4 * coord.MaxModelParkedSeats {
