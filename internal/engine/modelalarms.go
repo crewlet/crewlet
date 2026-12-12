@@ -79,8 +79,9 @@ func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelo
 	}
 	if len(c.Config.Providers.LLM) > 0 {
 		// THE BUCKET'S CLOCK, read after the rows it judges, and this node's
-		// own instant right after it, which the conditions are restated on.
+		// own instant right after it (fleettime's package doc):
 		statusNow, err := e.statusClock(ctx)
+		//fleettime:local the conditions are restated on it, never stored or judged elsewhere.
 		heard := e.now()
 		if err != nil {
 			log.WarnContext(ctx, "model_alarms_status_clock_unread", "error", err,

@@ -167,6 +167,10 @@ func (e *Engine) applyModelRetry(ctx context.Context, r coord.ModelRetry) {
 
 	var age time.Duration
 	storeNow, err := coord.ReadStoreNow[coord.InPositions](ctx, e.backends.Fleet)
+	// This node's receipt, read once beside the store's clock, compared only
+	// with its own plan's windows and never stored or judged elsewhere
+	// (fleettime's package doc):
+	//fleettime:local
 	heard := e.now()
 	if err != nil {
 		log.WarnContext(ctx, "model_retry_age_unread", "provider", r.Key, "error", err, "age_unread", true,
