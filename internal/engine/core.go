@@ -64,6 +64,10 @@ type core struct {
 	iamReader *iamdomain.Reader
 	iamWriter *iamdomain.Writer
 
+	// iamLog is the identity log's clock, which stamped every trail row the
+	// retention sweep's horizons are judged against.
+	iamLog iamdomain.LogClock
+
 	// artifactsReader and artifactsWriter are the artifacts estate's two
 	// sides, built on every data node for the identity estate's reason
 	// ([core.openArtifacts]).
@@ -363,7 +367,7 @@ func (c *core) openIAM(e *Engine, sl *stateLog, nodeID string) error {
 	if err != nil {
 		return fmt.Errorf("engine: iam writer: %w", err)
 	}
-	c.iamReader, c.iamWriter = reader, writer
+	c.iamReader, c.iamWriter, c.iamLog = reader, writer, running.log
 	return nil
 }
 

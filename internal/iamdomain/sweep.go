@@ -73,7 +73,7 @@ func (a *Applier) applySweep(ctx context.Context, tx *sql.Tx, at applyContext) (
 			"this estate has %d", at.position, sweep.Bucket, Buckets)
 	}
 	bucket := int64(sweep.Bucket)
-	expired := millis(sweep.Expired)
+	expired, closed := millis(sweep.Expired), millis(sweep.Closed)
 	budget := int64(MaxSweepRows)
 
 	var written int64
@@ -112,51 +112,54 @@ func (a *Applier) applySweep(ctx context.Context, tx *sql.Tx, at applyContext) (
 		}
 	}
 
-	// AND THE TABLES WHOSE ROWS ARE OVER RATHER THAN OLD, collected against the
-	// ONE instant the record carries, never a node's clock; each subquery seeks
-	// its table's index for this predicate within one bucket.
-	if expired > 0 {
-		for _, collect := range []struct {
-			what, sql string
-		}{
-			{"ended sessions", `
-				DELETE FROM iam_sessions WHERE rowid IN (
-					SELECT rowid FROM iam_sessions
-					WHERE bucket = ? AND ended_at > 0 AND ended_at < ?
-					LIMIT ?)`},
-			{"expired sessions", `
-				DELETE FROM iam_sessions WHERE rowid IN (
-					SELECT rowid FROM iam_sessions
-					WHERE bucket = ? AND ended_at = 0
-					  AND absolute_expires_at > 0 AND absolute_expires_at < ?
-					LIMIT ?)`},
-			// AN INVITATION WITH NO EXPIRY IS COLLECTED like one that aged out, as
-			// every reader reads it so ([InvitationRow.Spent], [openInvitation]);
-			// kept, its sealed address would stay in every data node's estate for
-			// good. Issuing refuses one, so every build sweeps the same rows.
-			{"invitations", sweepOpenInvitationsStatement},
-			// WHAT WAS SPENT too: a redeemed invitation is as unpresentable as an
-			// expired one, and kept it would leave every invited address, sealed, in
-			// every data node's estate.
-			{"redeemed invitations", sweepSpentInvitationsStatement},
-		} {
-			if err := spend(collect.what, collect.sql, bucket, expired); err != nil {
-				return int(written), err
-			}
+	// AND THE TABLES WHOSE ROWS ARE OVER RATHER THAN OLD, each column against
+	// the carried instant read on the clock that stamped it, never a node's:
+	// a fleet deadline against Expired, a broker instant against Closed. Each
+	// subquery seeks its table's index for its predicate within one bucket.
+	for _, collect := range []struct {
+		what, sql string
+		over      int64
+	}{
+		{"ended sessions", `
+			DELETE FROM iam_sessions WHERE rowid IN (
+				SELECT rowid FROM iam_sessions
+				WHERE bucket = ? AND ended_at > 0 AND ended_at < ?
+				LIMIT ?)`, closed},
+		{"expired sessions", `
+			DELETE FROM iam_sessions WHERE rowid IN (
+				SELECT rowid FROM iam_sessions
+				WHERE bucket = ? AND ended_at = 0
+				  AND absolute_expires_at > 0 AND absolute_expires_at < ?
+				LIMIT ?)`, expired},
+		// AN INVITATION WITH NO EXPIRY IS COLLECTED like one that aged out, as
+		// every reader reads it so ([InvitationRow.Spent], [openInvitation]);
+		// kept, its sealed address would stay in every data node's estate for
+		// good. Issuing refuses one, so every build sweeps the same rows.
+		{"invitations", sweepOpenInvitationsStatement, expired},
+		// WHAT WAS SPENT too: a redeemed invitation is as unpresentable as an
+		// expired one, and kept it would leave every invited address, sealed, in
+		// every data node's estate.
+		{"redeemed invitations", sweepSpentInvitationsStatement, closed},
+	} {
+		if collect.over <= 0 {
+			continue
 		}
-		if budget > 0 {
-			n, err := collectCredentials(ctx, tx, at, bucket, expired, budget)
-			written += n
-			if err != nil {
-				return int(written), err
-			}
+		if err := spend(collect.what, collect.sql, bucket, collect.over); err != nil {
+			return int(written), err
+		}
+	}
+	if budget > 0 && (expired > 0 || closed > 0) {
+		n, err := collectCredentials(ctx, tx, at, bucket, expired, closed, budget)
+		written += n
+		if err != nil {
+			return int(written), err
 		}
 	}
 	return int(written), nil
 }
 
-// collectCredentials removes one bucket's credentials revoked or expired before
-// `expired`, spending at most budget rows.
+// collectCredentials removes one bucket's credentials revoked before `closed` or
+// expired before `expired`, spending at most budget rows.
 //
 // Credentials travel WHOLE on the person's document and the rows derive from it,
 // so a row-only delete would be undone by the next credential write: each
@@ -168,7 +171,7 @@ func (a *Applier) applySweep(ctx context.Context, tx *sql.Tx, at applyContext) (
 // short, or one with more due than the budget never would be. A document this
 // build cannot read is left alone: failing would stop the log on every node.
 func collectCredentials(ctx context.Context, tx *sql.Tx, at applyContext,
-	bucket, expired, budget int64) (int64, error) {
+	bucket, expired, closed, budget int64) (int64, error) {
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, person_id FROM iam_credentials
@@ -177,7 +180,7 @@ func collectCredentials(ctx context.Context, tx *sql.Tx, at applyContext,
 		SELECT id, person_id FROM iam_credentials
 		 WHERE bucket = ? AND expires_at > 0 AND expires_at < ?
 		ORDER BY 2, 1
-		LIMIT ?`, bucket, expired, bucket, expired, budget)
+		LIMIT ?`, bucket, closed, bucket, expired, budget)
 	if err != nil {
 		return 0, fmt.Errorf("iamdomain: sweep credentials in bucket %d: %w",
 			bucket, err)
