@@ -114,6 +114,26 @@
 // path's run, `409 control_not_held` naming how it ended otherwise, so a
 // renewal through another run's path renews nothing.
 //
+// OFFERED EXACTLY WHERE A TAKE WOULD REACH THE STORE: `may_control`, on the
+// browser's state and on a stream of it, is whether a take by the reader
+// would be admitted and find a browser it can hold, so it is offered nowhere
+// a take would be refused before the store, a park's `box_paused` among
+// them; who holds the browser now is the store's to answer (`409
+// browser_held`). This surface decides the admission, a take's own
+// (iam.SignedInPerson, then [Service.admit]: the verb as named, then on the
+// sealed anchor's seat), on the record the read's decision read, never a copy
+// that could drift, and hands it to screen with the question
+// ([Service.Offering], wrapping the question's reader) or the stream
+// (screen.WatchSpec.TakeAdmitted); screen tells the offer beside `ready` with
+// a control told (screen.Status.Takable, the test a take puts its view to),
+// through the one teller the read and a stream share. A stream's admission is
+// decided at its start and again wherever its hold keeps it
+// (stream.HoldOptions.Kept): a published company moves it, while a move of
+// the reader's sign-in that would (their login, seat or permissions) ends the
+// stream instead. Turning false ends nothing: its reader may still watch. An
+// anchor that does not open answers false in silence; only a gesture it
+// refuses reports why.
+//
 // EVERY TENURE IS AUDITED, `executor_browser_controlled`, each record under
 // an id and an instant its tenure fixes, so a gesture asked again after its
 // answer was lost records what the first did, once: `taken` before the 202;

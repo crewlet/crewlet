@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -59,7 +60,9 @@ const seatCacheTurns = 1024
 // coordination store's control class (coord.BrowserControls), which a take, a
 // renewal and an end are written to, and the seat a run's record names, opened
 // under the record's seal (builtin.RunSeat), which a take and every renewal
-// are decided on.
+// are decided on, with the report of why it names none, which only a gesture
+// refused on it makes: whether a person may take the browser is also asked at
+// every read.
 type Controls interface {
 	TakeBrowserControl(ctx context.Context, t coord.BrowserControlTake, ttl time.Duration) (coord.BrowserControl,
 		coord.BrowserControlTaken, error)
@@ -68,7 +71,7 @@ type Controls interface {
 	EndBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner, epoch int64,
 		by coord.BrowserControlEnd) (coord.BrowserControl, bool, error)
 	BrowserControl(ctx context.Context, launch uuid.UUID) (coord.BrowserControl, bool, error)
-	RunSeat(run sandbox.PendingRun) builtin.RunSeat
+	RunSeat(run sandbox.PendingRun) (seat builtin.RunSeat, report func())
 }
 
 // Runs reads a run's record, whose sealed anchor names its seat.
@@ -127,35 +130,23 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 		s.take(w, r, p, turn, body.LaunchID, owner)
 		return
 	}
-	s.renew(w, r, turn, body.LaunchID, owner, body.Epoch)
+	s.renew(w, r, p, turn, body.LaunchID, owner, body.Epoch)
 }
 
-// take is the package doc's take, in its order: the verb on the run as named,
-// the record, its seat and the verb on it, the holder's view, then the store.
+// take is the package doc's take, in its order: its admission ([Service.admit]),
+// the holder's view, then the store.
 func (s *Service) take(w http.ResponseWriter, r *http.Request, p iam.Principal, turn, launch uuid.UUID,
 	owner coord.BrowserControlOwner) {
 
 	ctx := r.Context()
-	if d := s.decide(r, authz.Object{Kind: authz.KindPerson, ID: turn.String(), Owner: authz.UnresolvedOwner,
-		Unresolved: true}); !d.Allowed && !errors.Is(d.Err, authz.ErrUnresolved) {
-		authz.EnvelopeRefusal(w, r, controlPolicy, d)
+	a, refuse := s.admit(ctx, p, turn.String(), launch, authz.DecidedAt(ctx, s.o.Clock),
+		func(ctx context.Context) (sandbox.PendingRun, bool, error) { return s.o.Runs.Get(ctx, turn.String()) })
+	if refuse != nil {
+		refuse(w, r)
 		return
 	}
-	run, found, err := s.o.Runs.Get(ctx, turn.String())
-	if err != nil {
-		unavailable(ctx, w, "executor_browser_control_unread", err, turn.String(), launch)
-		return
-	}
-	if !found {
-		refusalOf(&screen.Unwatchable{Outcome: screen.OutcomeNotRunning}).write(w)
-		return
-	}
-	seat, handle, ok := s.seatOf(ctx, w, turn, run)
-	if !ok || !s.admitted(w, r, turn, handle) {
-		return
-	}
-	s.seats.put(turn.String(), seat)
-	view, err := s.o.Views.View(ctx, screen.ViewQuery{Run: run, Found: true, TurnID: turn.String(),
+	s.seats.put(turn.String(), a.seat)
+	view, err := s.o.Views.View(ctx, screen.ViewQuery{Run: a.run, Found: true, TurnID: turn.String(),
 		LaunchID: launch, Viewer: p.ID})
 	if err != nil {
 		unavailable(ctx, w, "executor_browser_control_unviewed", err, turn.String(), launch)
@@ -164,7 +155,7 @@ func (s *Service) take(w http.ResponseWriter, r *http.Request, p iam.Principal, 
 	if refuseUntakable(w, view) {
 		return
 	}
-	agent, _ := uuid.Parse(seat.Agent)
+	agent, _ := uuid.Parse(a.seat.Agent)
 	t := coord.BrowserControlTake{Launch: launch, Turn: turn, Seat: agent, Owner: owner,
 		Holder: coord.BrowserControlHolder{Seat: p.Seat}}
 	if err = t.Validate(); err != nil {
@@ -173,7 +164,7 @@ func (s *Service) take(w http.ResponseWriter, r *http.Request, p iam.Principal, 
 		return
 	}
 	c, outcome, err := s.o.Controls.TakeBrowserControl(ctx, t, coord.BrowserControlTTL)
-	g := gesture{turn: turn, launch: launch, agent: agent, handle: handle}
+	g := gesture{turn: turn, launch: launch, agent: agent, handle: a.handle}
 	switch {
 	case err != nil:
 		s.tell(launch, s.untaken(ctx, g, owner))
@@ -212,7 +203,7 @@ func (s *Service) take(w http.ResponseWriter, r *http.Request, p iam.Principal, 
 // renew is the package doc's renewal: the caller's own live tenure of the
 // path's run, the verb decided again on the run's seat, a refusal ending the
 // tenure revoked, then the store.
-func (s *Service) renew(w http.ResponseWriter, r *http.Request, turn, launch uuid.UUID,
+func (s *Service) renew(w http.ResponseWriter, r *http.Request, p iam.Principal, turn, launch uuid.UUID,
 	owner coord.BrowserControlOwner, epoch int64) {
 
 	ctx := r.Context()
@@ -243,13 +234,16 @@ func (s *Service) renew(w http.ResponseWriter, r *http.Request, turn, launch uui
 			refusalOf(&screen.Unwatchable{Outcome: screen.OutcomeNotRunning}).write(w)
 			return
 		}
-		if seat, _, cached = s.seatOf(ctx, w, turn, run); !cached {
+		var unanchored unadmitted
+		if seat, _, unanchored = s.seatOf(turn.String(), run); unanchored != nil {
+			unanchored(w, r)
 			return
 		}
 		s.seats.put(turn.String(), seat)
 	}
 	handle, _ := seat.Owner(s.o.Company())
-	d := s.decide(r, authz.Object{Kind: authz.KindPerson, ID: turn.String(), Owner: handle})
+	d := s.decide(ctx, p, authz.Object{Kind: authz.KindPerson, ID: turn.String(), Owner: handle},
+		authz.DecidedAt(ctx, s.o.Clock))
 	if !d.Unknown() && !d.Allowed {
 		g := gesture{turn: turn, launch: launch, agent: c.Seat, handle: handle, epoch: epoch}
 		left, ended := s.endTenure(ctx, g, owner, coord.ControlRevoked)
@@ -322,37 +316,82 @@ func (s *Service) handleOf(c coord.BrowserControl) string {
 // again on the run asks.
 var controlPolicy = authz.Policy{Action: authz.ActionBrowserControl, Object: authz.CallersOwnRecord}
 
-// decide is the control verb on o for the request's caller, at the instant its
-// route was decided at, through the guard the route was admitted by.
-func (s *Service) decide(r *http.Request, o authz.Object) authz.Decision {
-	return s.o.Guard(r, authz.Policy{Action: authz.ActionBrowserControl,
-		Object: func(*http.Request) authz.Object { return o }})
+// decide is the control verb on o for p on at, the fleet's time, on the
+// company's chart, asked apart from any route's request, so whatever asks it,
+// a gesture's handler or a decision no request makes, asks the same one.
+func (s *Service) decide(ctx context.Context, p iam.Principal, o authz.Object, at fleettime.Clock) authz.Decision {
+	return authz.Decide(ctx, p, authz.ActionBrowserControl, o, s.o.Chart, at)
 }
 
-// admitted decides the verb on the run's seat, handle, answering a refusal or
-// an undecided 503 itself.
-func (s *Service) admitted(w http.ResponseWriter, r *http.Request, turn uuid.UUID, handle string) bool {
-	d := s.decide(r, authz.Object{Kind: authz.KindPerson, ID: turn.String(), Owner: handle})
-	if d.Unknown() || !d.Allowed {
-		authz.EnvelopeRefusal(w, r, controlPolicy, d)
-		return false
+// unadmitted answers a gesture its admission refused, logging what it says.
+type unadmitted func(w http.ResponseWriter, r *http.Request)
+
+// admission is a take's admission: the run's record it read, the seat that
+// record's sealed anchor names, and the seat's handle in the running company.
+type admission struct {
+	run    sandbox.PendingRun
+	seat   builtin.RunSeat
+	handle string
+}
+
+// admit is the take's admission of p, a person signed in through their own
+// session, to the run of turn, in the package doc's order: the verb on the run
+// as named, refusing a caller who leads nobody before read reads its record;
+// the seat the record's sealed anchor names; the verb on that seat; each on
+// at, the fleet's time. THE ONE ADMISSION: it answers no request itself and
+// logs nothing, so a take answers what it refuses, and whatever else asks
+// whether p may take the browser asks it rather than a copy that could drift.
+func (s *Service) admit(ctx context.Context, p iam.Principal, turn string, launch uuid.UUID, at fleettime.Clock,
+	read func(context.Context) (sandbox.PendingRun, bool, error)) (admission, unadmitted) {
+
+	if d := s.decide(ctx, p, authz.Object{Kind: authz.KindPerson, ID: turn, Owner: authz.UnresolvedOwner,
+		Unresolved: true}, at); !d.Allowed && !errors.Is(d.Err, authz.ErrUnresolved) {
+		return admission{}, refusedBy(d)
 	}
-	return true
+	run, found, err := read(ctx)
+	switch {
+	case err != nil:
+		return admission{}, func(w http.ResponseWriter, r *http.Request) {
+			unavailable(r.Context(), w, "executor_browser_control_unread", err, turn, launch)
+		}
+	case !found:
+		return admission{}, func(w http.ResponseWriter, _ *http.Request) {
+			refusalOf(&screen.Unwatchable{Outcome: screen.OutcomeNotRunning}).write(w)
+		}
+	}
+	seat, handle, unanchored := s.seatOf(turn, run)
+	if unanchored != nil {
+		return admission{}, unanchored
+	}
+	if d := s.decide(ctx, p, authz.Object{Kind: authz.KindPerson, ID: turn, Owner: handle}, at); d.Unknown() ||
+		!d.Allowed {
+		return admission{}, refusedBy(d)
+	}
+	return admission{run: run, seat: seat, handle: handle}, nil
 }
 
-// seatOf opens run's sealed anchor, answering 503 where it names no seat
-// anybody can vouch for, which decides nothing; the seat and its handle in the
-// running company otherwise. THAT 503 NAMES NO WAIT, as a steer's refusal of
-// the same record does: the launch sealed the anchor once, so no wait opens
-// it, and one sealed under a key this node does not hold opens once an
-// operator gives the fleet's nodes the same keys, which its detail says.
-func (s *Service) seatOf(ctx context.Context, w http.ResponseWriter, turn uuid.UUID,
-	run sandbox.PendingRun) (builtin.RunSeat, string, bool) {
+// refusedBy answers a gesture the verb refused, or could not decide, as its
+// route answers one.
+func refusedBy(d authz.Decision) unadmitted {
+	return func(w http.ResponseWriter, r *http.Request) { authz.EnvelopeRefusal(w, r, controlPolicy, d) }
+}
 
-	seat := s.o.Controls.RunSeat(run)
+// seatOf opens run's sealed anchor: the seat and its handle in the running
+// company, or, where it names no seat anybody can vouch for, which decides
+// nothing, the 503 a gesture answers, which alone reports why. THAT 503 NAMES
+// NO WAIT, as a steer's refusal of the same record does: the launch sealed the
+// anchor once, so no wait opens it, and one sealed under a key this node does
+// not hold opens once an operator gives the fleet's nodes the same keys, which
+// its detail says.
+func (s *Service) seatOf(turn string, run sandbox.PendingRun) (builtin.RunSeat, string, unadmitted) {
+	seat, report := s.o.Controls.RunSeat(run)
 	handle, named := seat.Owner(s.o.Company())
-	if seat.Unverified != nil || !named {
-		log.WarnContext(ctx, "executor_browser_control_unanchored", "turn_id", turn.String(),
+	if seat.Unverified == nil && named {
+		return seat, handle, nil
+	}
+	return builtin.RunSeat{}, "", func(w http.ResponseWriter, r *http.Request) {
+		report()
+		log.WarnContext(r.Context(), "executor_browser_control_unanchored", "turn_id", turn,
 			"error", fmt.Sprint(seat.Unverified))
 		why := "the record of this run names no seat its seal vouches for, so whether you may take its " +
 			"browser cannot be decided"
@@ -362,9 +401,7 @@ func (s *Service) seatOf(ctx context.Context, w http.ResponseWriter, turn uuid.U
 				"nodes the same keys"
 		}
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, 0, httpjson.Detail{"detail": why})
-		return builtin.RunSeat{}, "", false
 	}
-	return seat, handle, true
 }
 
 // tell has the node's next read of launch ask its holder afresh where the
@@ -464,17 +501,18 @@ func (s *Service) audit(ctx context.Context, g gesture, phase types.ControlPhase
 }
 
 // refuseUntakable answers a take the holder's view refuses, and reports
-// whether it did: `ready` with a control takes; a ready browser that cannot
-// hold its agent off is 409 control_unavailable naming the holder or the box,
-// or 503 before the box's helper first checked in, its relay's own check-in
-// (its supervisor absent) naming nothing it plays; owner_silent is 503;
-// not_running and every other outcome are refused as a watch is.
+// whether it did: `ready` with a control takes (screen.Status.Takable, which
+// may_control is told beside); a ready browser that cannot hold its agent off
+// is 409 control_unavailable naming the holder or the box, or 503 before the
+// box's helper first checked in, its relay's own check-in (its supervisor
+// absent) naming nothing it plays; owner_silent is 503; not_running and every
+// other outcome are refused as a watch is.
 func refuseUntakable(w http.ResponseWriter, st screen.Status) bool {
 	unavailableWhy := func(why string) {
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeControlUnavailable, httpjson.Detail{"why": why})
 	}
 	switch {
-	case st.Outcome == screen.OutcomeReady && st.Control != nil:
+	case st.Takable():
 		return false
 	case st.Outcome == screen.OutcomeReady && !st.ControlServed:
 		unavailableWhy("holder")

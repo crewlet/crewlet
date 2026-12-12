@@ -62,7 +62,19 @@ type Status struct {
 	// the account is not told.
 	Control       *StatusControl `json:"control"`
 	ControlServed bool           `json:"-"`
+	// MayControl is whether the person asking may take the browser: a take of
+	// theirs admitted, which the API decides (internal/api/browserapi), beside
+	// a browser a take can hold ([Status.Takable]), so false wherever a take
+	// would be refused before the store, which alone answers who holds it.
+	MayControl bool `json:"may_control"`
 }
+
+// Takable reports whether st tells a browser a take can hold: ready, with the
+// hub's account of who controls it, which it gives only where the holder
+// serves control and the box's check-in names the hold among what it plays.
+// A take refuses any other (internal/api/browserapi), so nobody is offered
+// the browser beside one ([told.statusFor]).
+func (st Status) Takable() bool { return st.Outcome == OutcomeReady && st.Control != nil }
 
 // StatusControl is a person's control of a seat's browser as somebody reading
 // its run is told it: the phase, and of a live tenure its epoch, the holder's
@@ -155,13 +167,15 @@ func NewReader(o FleetOptions) (*Reader, error) {
 
 // ViewQuery is one question of a seat's browser's state: the run's record as
 // the API's decision read it and whether one was found, the run and launch
-// asked about, and the person asking, whom the watchers mark.
+// asked about, the person asking, whom the watchers and the control mark, and
+// whether a take of theirs is admitted, which the API decides on that record.
 type ViewQuery struct {
-	Run      sandbox.PendingRun
-	Found    bool
-	TurnID   string
-	LaunchID uuid.UUID
-	Viewer   uuid.UUID
+	Run          sandbox.PendingRun
+	Found        bool
+	TurnID       string
+	LaunchID     uuid.UUID
+	Viewer       uuid.UUID
+	TakeAdmitted bool
 }
 
 // View answers q from its record, reading no store, and asks the seat's holder
@@ -171,13 +185,13 @@ type ViewQuery struct {
 func (r *Reader) View(ctx context.Context, q ViewQuery) (Status, error) {
 	v := judge(q.Run, q.Found, q.LaunchID)
 	if v.outcome != "" {
-		return tell(v, word{}, nil).statusFor(q.TurnID, q.LaunchID, q.Viewer), nil
+		return tell(v, word{}, nil).statusFor(q.TurnID, q.LaunchID, q.Viewer, q.TakeAdmitted), nil
 	}
 	h, err := r.heard(ctx, q.Run, q.LaunchID)
 	if err != nil {
 		return Status{}, err
 	}
-	return tell(v, h.word(), h.Reply.View).statusFor(q.TurnID, q.LaunchID, q.Viewer), nil
+	return tell(v, h.word(), h.Reply.View).statusFor(q.TurnID, q.LaunchID, q.Viewer, q.TakeAdmitted), nil
 }
 
 // heard is what the holder of run's seat says of launch in read mode: what the
@@ -240,13 +254,16 @@ func (r *Reader) Forget(launch uuid.UUID) {
 }
 
 // statusFor is t as viewer is told it, a read's answer or a stream's
-// ([follower.viewFor]): the hub's account of the box only where t tells one.
-func (t told) statusFor(turnID string, launch, viewer uuid.UUID) Status {
+// ([follower.viewFor]): the hub's account of the box only where t tells one,
+// and whether they may take the browser, where a take of theirs is admitted
+// and t tells one a take can hold, so a read and a stream offer it alike.
+func (t told) statusFor(turnID string, launch, viewer uuid.UUID, admitted bool) Status {
 	st := Status{V: StatusVersion, TurnID: turnID, LaunchID: launch, Outcome: t.outcome, RecordStatus: t.status,
 		Node: t.node, Floor: browser.MinChromiumMajor, Browser: t.browser, Watchers: []StatusWatcher{}}
 	if t.hub != nil {
 		st.withView(*t.hub, viewer)
 	}
+	st.MayControl = admitted && st.Takable()
 	return st
 }
 

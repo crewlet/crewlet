@@ -690,7 +690,7 @@ func TestAQueryAndAStreamMarkTheHolderYouAndCarryNoPersonID(t *testing.T) {
 		var query Status
 		query.withView(view, viewer)
 		stream := j.viewFor(shownState{told: tell(verdict{relays: true}, word{outcome: OutcomeReady, own: true},
-			&view), page: &view}, viewer)
+			&view), page: &view}, &Stream{person: viewer})
 		for what, st := range map[string]Status{"the query": query, "a stream": stream.Status} {
 			if st.Control == nil || !reflect.DeepEqual(*st.Control, want) || !st.ControlServed {
 				t.Errorf("%s of %s shows %+v (served %v), want %+v", what, viewer, st.Control, st.ControlServed, want)

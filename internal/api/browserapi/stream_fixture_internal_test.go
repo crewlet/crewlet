@@ -146,7 +146,7 @@ func fixtureView() *screen.StreamView {
 			Supervisor: browser.SupervisorAnswering, Since: fixtureSince}, RelaySeen: &fixtureSeen,
 		Watchers:     []screen.StatusWatcher{{Name: "ana", You: true}, {Name: "ben"}},
 		WatchersMore: 3, Control: &screen.StatusControl{Phase: control.PhaseHeld, Epoch: 4, Holder: "ben",
-			Since: &fixtureSince}},
+			Since: &fixtureSince}, MayControl: true},
 		Tabs: []browser.Tab{
 			{ID: "t1", Title: "\u202e<b>Fish & chips</b> > menu", TitleCut: true,
 				URL: "https://example.com/menu?a=1&b=2", Front: true},

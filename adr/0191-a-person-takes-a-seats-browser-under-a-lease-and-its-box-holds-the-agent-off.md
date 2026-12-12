@@ -32,6 +32,8 @@
   - `internal/browser/control.TestAnEndNoJobReadLiveIsOnTheRecordOnceTheNextJobReadsIt`
   - `internal/agent/runner.TestACollectedRoundCarriesItsBrowserHoldsToItsReview`
   - `internal/e2e.TestAPersonTakesASeatsBrowserFromItsAgentInAContainer`
+  - `internal/api/browserapi.TestTheViewOffersControlExactlyWhereATakeIsAdmitted`
+  - `internal/browser/screen.TestAStreamOffersTheBrowserAsTheStateReadDoesThroughAPark`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -101,6 +103,21 @@ Each take and each renewal decides it again, on the seat the run's record
 names under its seal, never the record's plain handle, and a renewal it
 refuses ends the hold. The routes' detail is `internal/api/browserapi`'s.
 
+**The browser's state and stream offer it exactly where a take would be
+admitted and find the browser ready to hold.** Each says whether the person
+reading may take the browser: the take's own admission, decided on the
+record the read was decided on, beside a state the take's own test of it
+lets through, ready with who controls it told, so never beside an outcome
+the record decides, a park's among them, a silent holder or a box that
+cannot hold the agent off. Whether somebody holds it now stays the store's
+to answer at the take, and the same answer shows who does. The read and a
+stream tell the offer through the one teller they share, so they cannot
+tell it apart, and a stream decides the admission again wherever its hold
+keeps the stream: the offer moves as a published company moves the take,
+and a move of its reader's sign-in that would move it ends the stream
+instead; withdrawn, it ends nothing, since its reader may still watch. Its
+detail is `internal/api/browserapi`'s.
+
 **Every hold is on the run's record, for its round's reviewer.** The node
 holding the seat writes each hold it reads live to the run's record as it
 first reads it, and completes it as it reads its end, so a collection,
@@ -150,6 +167,19 @@ snapshot that no longer holds, before the agent has read what happened.
 Refused once, it is made again, if the agent still needs it, on a fresh
 snapshot. Telling the end only to an agent that asks leaves one that never
 asks acting on that page blind.
+
+**An offer decided apart from the take, or by its admission alone.** A
+second copy of who may take drifts from the first, offering a take its
+admission refuses or hiding one it admits; decided as the watch is, it
+offers the browser to everyone who may watch it, a machine token and the
+plain handle's lead among them. The admission alone offers a browser its
+take then refuses, all through a park, so a panel drawing it offers a
+person a take that cannot succeed. Withheld while somebody holds the
+browser, it would guess the store's answer from the hub's account of the
+hold, which lags the store, rather than share a test the take makes, where
+`control` already says who holds it, the reader included. And a stream
+ended where the offer is withdrawn takes the screen from a reader who may
+still watch it.
 
 **A take decided once, or on the record's plain handle.** Decided once, a
 person who no longer leads the seat keeps its browser for as long as their

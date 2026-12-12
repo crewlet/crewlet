@@ -174,27 +174,39 @@ func token(p iam.Principal) iam.Principal {
 }
 
 // chart is a company where ana leads swe and bo leads ops, until a case
-// publishes another (lead); while unread is set, it answers whether a person
-// leads a seat with that error, as a chart that could not be read.
+// publishes another (lead, leadToo); while unread is set, it answers whether a
+// person leads a seat with that error, as a chart that could not be read.
 type chart struct {
 	mu     sync.Mutex
-	leads  map[string]string
+	leads  map[string][]string
 	unread error
 }
 
-func newChart() *chart { return &chart{leads: map[string]string{"ana": "swe", "bo": "ops"}} }
+func newChart() *chart { return &chart{leads: map[string][]string{"ana": {"swe"}, "bo": {"ops"}}} }
 
-// lead has actor lead subject alone, as a published company would.
+// lead has actor lead subject alone, or nobody for "", as a published
+// company would.
 func (c *chart) lead(actor, subject string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.leads[actor] = subject
+	c.leads[actor] = nil
+	if subject != "" {
+		c.leads[actor] = []string{subject}
+	}
+}
+
+// leadToo has actor lead subject beside every seat they lead, as a published
+// company would.
+func (c *chart) leadToo(actor, subject string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.leads[actor] = append(slices.Clone(c.leads[actor]), subject)
 }
 
 func (c *chart) Leads(_ context.Context, actor, subject string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.leads[actor] == subject, c.unread
+	return slices.Contains(c.leads[actor], subject), c.unread
 }
 func (*chart) LeadsProject(context.Context, string, string) (bool, error)   { return false, nil }
 func (*chart) LeadsUnit(context.Context, string, string) (bool, error)      { return false, nil }
@@ -202,7 +214,7 @@ func (*chart) LeadsContainer(context.Context, string, string) (bool, error) { re
 func (c *chart) LeadsAnyone(_ context.Context, actor string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.leads[actor] != "", nil
+	return len(c.leads[actor]) > 0, nil
 }
 func (*chart) MemberOf(context.Context, string, string) (bool, error) { return false, nil }
 func (*chart) SeatGranted(context.Context, string, authz.SeatGrant) (bool, error) {
@@ -325,7 +337,8 @@ func (a *audit) taken() []*types.ExecutorBrowserWatched {
 // stand is a stream the test feeds: what it hands its reader, in order, and
 // then its end, which it answers from then on, as a screen.Stream does. Once
 // changing, its page changes during every write: a take with nothing queued
-// hands a newer frame.
+// hands a newer frame. It keeps every admission of its person's take it is
+// told.
 type stand struct {
 	ready    chan struct{}
 	mu       sync.Mutex
@@ -333,6 +346,7 @@ type stand struct {
 	ended    error
 	changing bool
 	seq      int64
+	told     []bool
 	closed   atomic.Bool
 }
 
@@ -358,6 +372,20 @@ func (s *stand) Take() (screen.Record, bool, error) {
 }
 
 func (s *stand) Close() { s.closed.Store(true) }
+
+func (s *stand) SetTakeAdmitted(admitted bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.told = append(s.told, admitted)
+}
+
+// admitted is every admission of its person's take the stream was told, in
+// order.
+func (s *stand) admitted() []bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.told)
+}
 
 // change makes the page change during every write from now on.
 func (s *stand) change() {
@@ -426,6 +454,13 @@ func (w *watches) stream(i int) *stand {
 	return w.streams[i]
 }
 
+// spec is what the i-th watch was admitted with.
+func (w *watches) spec(i int) screen.WatchSpec {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.specs[i]
+}
+
 // surface is the stream's surface over the real stream.Service (held), which
 // decides each stream's credential again, and a guard that resolves the
 // people's sessions; the company it decides on, the run records and audit it
@@ -463,12 +498,27 @@ func newSurface(t *testing.T, w browserapi.Watches, records ...sandbox.PendingRu
 // watch with w, its control reading the holder's view from the case's views.
 func newSurfaceOver(t *testing.T, w browserapi.Watches, r *runs) *surface {
 	t.Helper()
-	return newSurfaceViewing(t, w, r, nil)
+	return serveSurface(t, w, r, true, nil)
 }
 
 // newSurfaceViewing is [newSurfaceOver] whose control reads the holder's view
 // through read, or from the case's views where read is nil.
 func newSurfaceViewing(t *testing.T, w browserapi.Watches, r *runs, read browserapi.Views) *surface {
+	t.Helper()
+	return serveSurface(t, w, r, true, read)
+}
+
+// newSurfaceServingNoTake is [newSurface] on a node whose store offers no
+// control class: it mounts no control and offers no take.
+func newSurfaceServingNoTake(t *testing.T, w browserapi.Watches, records ...sandbox.PendingRun) *surface {
+	t.Helper()
+	return serveSurface(t, w, newRuns(records...), false, nil)
+}
+
+// serveSurface serves the stream over the run records r, starting each watch
+// with w, and a person's control where controlled, reading the holder's view
+// through read, or from the case's views where read is nil.
+func serveSurface(t *testing.T, w browserapi.Watches, r *runs, controlled bool, read browserapi.Views) *surface {
 	t.Helper()
 	b := config.DefaultBootstrap()
 	b.API.ExternalURL = "http://127.0.0.1:8000"
@@ -498,10 +548,13 @@ func newSurfaceViewing(t *testing.T, w browserapi.Watches, r *runs, read browser
 		read = s.views
 	}
 	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: s.runs, Chart: company}
-	s.svc, err = browserapi.New(browserapi.Options{Clock: fleettime.New(nil, nil), Watches: w, Decide: sources.MayWatchBrowser,
-		Recheck: sources.WatchDecision, Holds: held, Credentials: guard,
-		Guard: authz.ContextGuard(company, fleettime.New(nil, nil)), CrossSite: auth.NewCSRF(&b), Audit: s.audit,
-		Controls: s.controls, Runs: s.runs, Views: read, Company: func() *org.Organization { return nil }})
+	o := browserapi.Options{Clock: fleettime.New(nil, nil), Watches: w, Decide: sources.MayWatchBrowser,
+		Recheck: sources.WatchDecision, Holds: held, Credentials: guard, Chart: company,
+		CrossSite: auth.NewCSRF(&b), Audit: s.audit}
+	if controlled {
+		o.Controls, o.Runs, o.Views, o.Company = s.controls, s.runs, read, func() *org.Organization { return nil }
+	}
+	s.svc, err = browserapi.New(o)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -54,7 +54,9 @@
 // published company is decided in memory by the guard's seat rule
 // ([auth.Guard.SeatRefusal]), and the credential's own end by a timer.
 // lifetime.go states every case, what each close code asks of a socket's
-// client, and what a held request's holder is told ([Ending]).
+// client, and what a held request's holder is told ([Ending]). Its surface is
+// told whenever a decision keeps it ([HoldOptions.Kept]), to show what that
+// decided, and nothing it does there ends the hold.
 //
 // ONLY THIS PACKAGE DECIDES AN OPEN CONNECTION'S CREDENTIAL AGAIN:
 // TestOnlyTheStreamDecidesAHeldConnectionAgain refuses a selection of

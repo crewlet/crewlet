@@ -68,14 +68,17 @@ var ErrFollowersClosed = errors.New("screen: this node's followers have closed: 
 
 // WatchSpec is one person's stream of a seat's browser: the run's record as
 // the API's decision read it and whether it found one, the launch watched,
-// and the person: their session, their id and the name they are shown under.
+// and the person: their session, their id, the name they are shown under, and
+// whether a take of theirs is admitted, which the API decided on that record,
+// until [Stream.SetTakeAdmitted] says again.
 type WatchSpec struct {
-	Run      sandbox.PendingRun
-	Found    bool
-	LaunchID uuid.UUID
-	Session  uuid.UUID
-	Person   uuid.UUID
-	Name     string
+	Run          sandbox.PendingRun
+	Found        bool
+	LaunchID     uuid.UUID
+	Session      uuid.UUID
+	Person       uuid.UUID
+	Name         string
+	TakeAdmitted bool
 }
 
 // Unwatchable is a launch its record gives nothing to stream, refused before
@@ -242,7 +245,8 @@ func (f *Followers) Watch(ctx context.Context, a Admission) (*Stream, error) {
 	if f.closed {
 		return nil, ErrFollowersClosed
 	}
-	s := &Stream{person: spec.Person, name: spec.Name, session: spec.Session, ready: make(chan struct{}, 1)}
+	s := &Stream{person: spec.Person, name: spec.Name, session: spec.Session, ready: make(chan struct{}, 1),
+		admitted: spec.TakeAdmitted}
 	if j := f.jobs[spec.LaunchID]; j != nil {
 		s.job = j
 		j.join(ctx, s)
@@ -350,6 +354,9 @@ type Stream struct {
 	name    string
 	session uuid.UUID
 	ready   chan struct{}
+	// admitted is whether a take of the person's is admitted, as the API last
+	// decided it, under the job's lock, which every view is told under.
+	admitted bool
 
 	mu    sync.Mutex
 	view  *StreamView
@@ -381,6 +388,26 @@ func (s *Stream) Take() (Record, bool, error) {
 		return Record{Frame: &meta, JPEG: f.JPEG}, true, nil
 	}
 	return Record{}, false, nil
+}
+
+// SetTakeAdmitted says again whether a take of the stream's person is
+// admitted, as the API decides whenever their hold is decided, and hands the
+// stream the newest view told so where that moves its may_control, which is
+// only beside a browser a take can hold ([Status.Takable]): a value it was
+// told already hands nothing, and an ended stream takes nothing.
+func (s *Stream) SetTakeAdmitted(admitted bool) {
+	j := s.job
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if s.admitted == admitted {
+		return
+	}
+	s.admitted = admitted
+	if shown, ok := j.shownLocked(); ok {
+		if v := j.viewFor(shown, s); v.Takable() {
+			s.hand(v, nil)
+		}
+	}
 }
 
 // Close ends the stream, its reader gone: its job's last stream to close has
@@ -535,7 +562,7 @@ func (j *follower) join(ctx context.Context, s *Stream) {
 	}
 	j.streams = append(j.streams, s)
 	if shown, ok := j.shownLocked(); ok {
-		s.hand(j.viewFor(shown, s.person), j.frame)
+		s.hand(j.viewFor(shown, s), j.frame)
 	}
 }
 
@@ -1052,17 +1079,18 @@ func (j *follower) pushLocked() {
 	for _, s := range j.streams {
 		var v *StreamView
 		if changed {
-			v = j.viewFor(shown, s.person)
+			v = j.viewFor(shown, s)
 		}
 		s.hand(v, f)
 	}
 }
 
-// viewFor is what shown is to person: what it tells, marked for them as a
-// read's answer is ([told.statusFor]), the page as the box last reported it,
-// and the file chooser where it tells the hub's account ([StreamView]).
-func (j *follower) viewFor(shown shownState, person uuid.UUID) *StreamView {
-	v := &StreamView{Status: shown.statusFor(j.turnID, j.launch, person), Tabs: []browser.Tab{},
+// viewFor is what shown is to s's person: what it tells, marked for them as a
+// read's answer is ([told.statusFor]), whether they may take the browser
+// among it, the page as the box last reported it, and the file chooser where
+// it tells the hub's account ([StreamView]); under j.mu.
+func (j *follower) viewFor(shown shownState, s *Stream) *StreamView {
+	v := &StreamView{Status: shown.statusFor(j.turnID, j.launch, s.person, s.admitted), Tabs: []browser.Tab{},
 		Dialogs: []browser.Dialog{}}
 	if p := shown.page; p != nil {
 		if p.Tabs != nil {

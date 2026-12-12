@@ -123,9 +123,16 @@ func newViewer(t *testing.T, broker *memory.Broker, leases *seatLease, records *
 // as the decision read it, admitted and then watched, closed as t ends.
 func (v *viewer) watch(t *testing.T, person uuid.UUID, name string) *Stream {
 	t.Helper()
+	return v.watchTaking(t, person, name, false)
+}
+
+// watchTaking is [viewer.watch] of a person whose take the API admits, or
+// does not.
+func (v *viewer) watchTaking(t *testing.T, person uuid.UUID, name string, take bool) *Stream {
+	t.Helper()
 	run, found, _ := v.records.read()
 	admitted, err := v.f.Admit(WatchSpec{Run: run, Found: found, LaunchID: uuid.MustParse(job),
-		Session: uuid.New(), Person: person, Name: name})
+		Session: uuid.New(), Person: person, Name: name, TakeAdmitted: take})
 	if err != nil {
 		t.Fatalf("the watch was refused: %v", err)
 	}
@@ -627,6 +634,202 @@ func TestASlowReaderGetsTheNewestFrameNotABacklog(t *testing.T) {
 		if got := seqs(records); !slices.Equal(got, []int64{5}) {
 			t.Errorf("a reader that took nothing for five frames is handed %v, want the newest alone", got)
 		}
+	})
+}
+
+// takable is a hub's ready view of a browser a take can hold: its box checked
+// in naming the hold among what it plays, and nobody holding it.
+func takable() *View {
+	return &View{Outcome: OutcomeReady, Checkin: &Checkin{Connected: true, Supervisor: browser.SupervisorAnswering},
+		ControlServed: true, Control: &control.View{Phase: control.PhaseFree}}
+}
+
+// offers is every may_control among the views s holds once v settled.
+func (v *viewer) offers(t *testing.T, s *Stream) []bool {
+	t.Helper()
+	records, err := v.drain(t, s)
+	if err != nil {
+		t.Fatalf("the stream ended: %v", err)
+	}
+	var out []bool
+	for _, r := range records {
+		if r.View != nil {
+			out = append(out, r.View.MayControl)
+		}
+	}
+	return out
+}
+
+// A STREAM'S MAY_CONTROL IS ITS PERSON'S, AND A NEW ONE IS A NEW VIEW: beside
+// a browser a take can hold, a stream tells the may_control its watch was
+// admitted with in every view it is handed, and each other stream of its job
+// its own; told its person's take admitted otherwise, it is handed the view
+// again at once, the other streams nothing, and told the same, or told once it
+// ended, it is handed nothing and its reader is not woken.
+//
+// Mutations, each red: start a stream admitting no take whatever it was
+// admitted with; tell every stream's view alike; hand nothing when told
+// another; hand a view when told the same; hand an ended stream a view.
+func TestAStreamsMayControlIsItsPersonsAndANewOneIsANewView(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		serveHolder(t, broker, viewOwner, readyAt("hub-1", takable()))
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		jane := v.watchTaking(t, uuid.New(), "jane", true)
+		ben := v.watchTaking(t, uuid.New(), "ben", false)
+		for s, want := range map[*Stream]bool{jane: true, ben: false} {
+			if got := v.offers(t, s); len(got) == 0 || slices.Contains(got, !want) {
+				t.Errorf("a stream admitted offering %v was handed views offering %v", want, got)
+			}
+		}
+		ben.SetTakeAdmitted(true)
+		if got, other := v.offers(t, ben), v.offers(t, jane); !slices.Equal(got, []bool{true}) || len(other) != 0 {
+			t.Errorf("told true, ben was handed views offering %v and jane %v, want one offering it and none",
+				got, other)
+		}
+		ben.SetTakeAdmitted(true)
+		if got := v.offers(t, ben); len(got) != 0 {
+			t.Errorf("told what it shows, ben was handed views offering %v, want none", got)
+		}
+		jane.Close()
+		<-jane.Ready()
+		jane.SetTakeAdmitted(false)
+		select {
+		case <-jane.Ready():
+			t.Error("told once ended, jane's reader was woken, want nothing handed after her end")
+		default:
+		}
+		if r, ok, err := jane.Take(); ok || !errors.As(err, new(*Ended)) {
+			t.Errorf("told once ended, jane was handed %+v (%v), want only her end", r, err)
+		}
+	})
+}
+
+// A TAKE ADMITTED BEFORE ITS JOB SHOWS ANYTHING IS IN ITS FIRST VIEW: the API
+// decides it again as soon as the stream is watched, which may be before the
+// holder's first answer, so a stream keeps what it is told while it has
+// nothing to show, and every view it is handed from then on offers the
+// browser a take can hold.
+//
+// Mutation: keep a new value only where a view is shown, and the stream shows
+// the one it was admitted with.
+func TestATakeAdmittedBeforeItsJobShowsAnythingIsInItsFirstView(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		answer := make(chan struct{})
+		serveHolder(t, broker, viewOwner, func(r viewRequest) *viewReply {
+			<-answer
+			return readyAt("hub-1", takable())(r)
+		})
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		release := sync.OnceFunc(func() { close(answer) })
+		t.Cleanup(release)
+		jane := v.watchTaking(t, uuid.New(), "jane", false)
+		jane.job.mu.Lock()
+		_, shown := jane.job.shownLocked()
+		jane.job.mu.Unlock()
+		if shown {
+			t.Fatal("the job shows something before its holder answered")
+		}
+		jane.SetTakeAdmitted(true)
+		release()
+		if offers := v.offers(t, jane); len(offers) == 0 || slices.Contains(offers, false) {
+			t.Errorf("told her take admitted before anything was shown, jane was handed views offering %v, "+
+				"want each offering it", offers)
+		}
+	})
+}
+
+// A STREAM OFFERS THE BROWSER AS THE STATE READ DOES, THROUGH A PARK: kim,
+// whose take is admitted, is told alike by her stream and the state read,
+// through a box's check-in, her hold, its relay gone unheard, a park, the run
+// running on, and the seat's holder silent and then serving no screen for the
+// job, that she may take the browser only while its hub's own ready tells who
+// controls it. Told her take admitted otherwise during the park, her stream is
+// handed nothing: no may_control moves beside a browser a take cannot hold.
+//
+// Mutations, each red: tell may_control by the admission alone, or beside
+// `ready` or a told control alone, or offer it beside owner_silent or a holder
+// serving no screen too; tell a stream's apart from the read's; hand a stream
+// a view whenever its admission moves.
+func TestAStreamOffersTheBrowserAsTheStateReadDoesThroughAPark(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		kim := uuid.New()
+		since := time.Date(2026, 12, 10, 9, 14, 3, 0, time.UTC)
+		broker := memory.NewBroker()
+		leases := &seatLease{owner: viewOwner}
+		// HER HOLD AS THE HUB TELLS IT under outcome: held, or taking while
+		// the relay is unheard.
+		heldAs := func(outcome ViewOutcome) *View {
+			v := takable()
+			v.Outcome, v.Running, v.RelaySeen, v.Checkin.Since = outcome, browser.RunStateRunning, since, since
+			v.Watchers = []Watcher{{Person: kim, Name: "kim"}}
+			v.Control = &control.View{Phase: control.PhaseHeld, Epoch: 2, Owner: kim, Holder: "lead", Since: since}
+			if outcome == OutcomeHelperSilent {
+				v.Control.Phase = control.PhaseTaking
+			}
+			return v
+		}
+		holder := serveHolder(t, broker, viewOwner, says(answerReady, &View{Outcome: OutcomeReady,
+			ControlServed: true}))
+		records := &recordsOf{run: running(), found: true}
+		v := newViewer(t, broker, leases, records)
+		s := v.watchTaking(t, kim, "kim", true)
+		// TOLD ALIKE, once a renewal's longest wait has asked the holder and
+		// read the record again: the stream's newest view and the state read
+		// kim asks now, her take admitted, are one answer, may_control among it.
+		told := func(stage string, want ViewOutcome, may bool) {
+			t.Helper()
+			time.Sleep(renewEvery + renewEvery/5 + askBudget)
+			shown, err := v.drain(t, s)
+			last := lastView(shown)
+			if err != nil || last == nil {
+				t.Fatalf("%s, the stream shows %+v (%v), want a view", stage, last, err)
+			}
+			run, found, _ := records.read()
+			read, rerr := newReader(t, broker, leases).View(t.Context(), ViewQuery{Run: run, Found: found,
+				TurnID: run.TurnID, LaunchID: uuid.MustParse(job), Viewer: kim, TakeAdmitted: true})
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			got, gerr := json.Marshal(last.Status)
+			wanted, werr := json.Marshal(read)
+			if gerr != nil || werr != nil {
+				t.Fatal(errors.Join(gerr, werr))
+			}
+			if string(got) != string(wanted) {
+				t.Errorf("%s, the stream tells %s and the state read %s: want one answer", stage, got, wanted)
+			}
+			if last.Outcome != want || last.MayControl != may || read.MayControl != may {
+				t.Errorf("%s, the stream tells %s offering %v and the state read offers %v, want %s offering %v",
+					stage, last.Outcome, last.MayControl, read.MayControl, want, may)
+			}
+		}
+		told("before the box's check-in", OutcomeReady, false)
+		holder.answering(says(answerReady, heldAs(OutcomeReady)))
+		told("held by kim and ready", OutcomeReady, true)
+		holder.answering(says(answerHelperSilent, heldAs(OutcomeHelperSilent)))
+		told("its relay unheard, her hold told", OutcomeHelperSilent, false)
+		parked := runOf(sandbox.StatusAwaiting, readyBrowser(158))
+		parked.SandboxID, parked.UpdatedAt = "box-1", time.Now().UTC()
+		records.set(parked, true, nil)
+		told("parked on its question", OutcomeBoxPaused, false)
+		s.SetTakeAdmitted(false)
+		s.SetTakeAdmitted(true)
+		if shown, err := v.drain(t, s); err != nil || len(shown) != 0 {
+			t.Errorf("told her take admitted otherwise during the park, kim's stream was handed %d records (%v), "+
+				"want none", len(shown), err)
+		}
+		holder.answering(says(answerReady, takable()))
+		records.set(running(), true, nil)
+		told("running on, the hold free", OutcomeReady, true)
+		holder.answering(func(viewRequest) *viewReply { return nil })
+		told("its seat's holder silent", OutcomeOwnerSilent, false)
+		holder.answering(says(answerNoScreen, nil))
+		told("its seat's holder serving no screen for the job", OutcomeHelperSilent, false)
 	})
 }
 

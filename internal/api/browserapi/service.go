@@ -34,10 +34,12 @@ type Watches interface {
 	Watch(ctx context.Context, admitted screen.Admission) (Watched, error)
 }
 
-// Watched is one person's stream, as [screen.Stream] hands it over.
+// Watched is one person's stream, as [screen.Stream] hands it over, told
+// again whether a take of its person's is admitted (SetTakeAdmitted).
 type Watched interface {
 	Ready() <-chan struct{}
 	Take() (screen.Record, bool, error)
+	SetTakeAdmitted(admitted bool)
 	Close()
 }
 
@@ -79,9 +81,14 @@ type Options struct {
 	// request guard its credential is decided again with.
 	Holds       Holds
 	Credentials *auth.Guard
-	// Guard is the authority the route is mounted on, deciding each request
-	// on one reading of Clock, the engine's FleetTime() ([authz.DecidedAt]).
-	Guard authz.Guard
+	// Chart is the company's lead relations every decision of the surface
+	// asks, on Clock, the engine's FleetTime(): its routes are mounted on
+	// authz.ContextGuard over both, deciding each request on one reading of
+	// Clock ([authz.DecidedAt]), and the control verb is decided again on
+	// them apart from any route's request: a gesture's on its route's
+	// reading, and every admission may_control is told from on Clock itself
+	// ([Service.Offering]).
+	Chart authz.Chart
 	Clock fleettime.Clock
 	// CrossSite refuses a request that carries the session cookie and names
 	// no reader.
@@ -92,8 +99,9 @@ type Options struct {
 	// Controls takes and ends a person's control of a seat's browser and
 	// opens the seat a run's record names, Runs reads that record, Views the
 	// holder's view a take reads, and Company is the running org a seat is
-	// named in. Nil Controls mounts no control route: a node whose store
-	// offers no control class takes none; the other three are then unread.
+	// named in. Nil Controls mounts no control route and offers no take: a
+	// node whose store offers no control class takes none; the other three
+	// are then unread.
 	Controls Controls
 	Runs     Runs
 	Views    Views
@@ -113,13 +121,13 @@ type Service struct {
 }
 
 // errOptions is a surface built without what it is served with.
-var errOptions = errors.New("browserapi: Watches, Decide, Recheck, Holds, Credentials, Guard, Clock, " +
+var errOptions = errors.New("browserapi: Watches, Decide, Recheck, Holds, Credentials, Chart, Clock, " +
 	"CrossSite and Audit are all required, and Runs, Views and Company with Controls")
 
 // New builds the stream's surface.
 func New(o Options) (*Service, error) {
 	if o.Watches == nil || o.Decide == nil || o.Recheck == nil || o.Holds == nil || o.Credentials == nil ||
-		o.Guard == nil || o.Clock.IsZero() || o.CrossSite == nil || o.Audit == nil ||
+		o.Chart == nil || o.Clock.IsZero() || o.CrossSite == nil || o.Audit == nil ||
 		o.Controls != nil && (o.Runs == nil || o.Views == nil || o.Company == nil) {
 		return nil, errOptions
 	}
@@ -134,7 +142,7 @@ func New(o Options) (*Service, error) {
 // agent seat and the assistant, and the control's a token, before the
 // handler, which decides the verb again on the run's seat.
 func (s *Service) Routes(mux authz.Mux) error {
-	router := authz.NewRouter(mux, s.o.Guard, s.o.Clock)
+	router := authz.NewRouter(mux, authz.ContextGuard(s.o.Chart, s.o.Clock), s.o.Clock)
 	err := router.Handle(framesRoute, authz.Policy{Action: authz.ActionBrowserWatch, Object: authz.CallersOwnRecord},
 		http.HandlerFunc(s.serveFrames))
 	if err != nil || s.o.Controls == nil {

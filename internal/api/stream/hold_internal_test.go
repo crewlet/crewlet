@@ -3,9 +3,12 @@ package stream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -433,5 +436,166 @@ func TestAReleasedHoldLeavesTheRegistryAndDecidesNothing(t *testing.T) {
 				rig.rechecks.Load(), rig.done())
 		}
 		rig.held.Release()
+	})
+}
+
+// A HELD REQUEST'S SURFACE IS TOLD WHERE ITS VERB KEEPS IT, AND NOTHING IT DOES
+// ENDS IT.
+//
+// Kept is called once the verb is asked and keeps the hold, allowed or
+// unknown, as the principal just decided: at the opening, after a move naming
+// the person (resolved with a fresher proof), and after a company keeping its
+// seat. A refused verb ends the hold with no word to the surface. A panic in
+// Kept is heard once and ends nothing: the next decision asks both again.
+// Mutations: tell the surface before its verb is asked, tell it on a refusal,
+// tell it as the principal the hold opened with, or let its panic reach the
+// hold's own recovery.
+func TestAHeldRequestsKeptCallbackRunsWhereItsRecheckKeepsItAndEndsNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ana := person("ana")
+		svc := newDecidingService(t, authz.NoChart{})
+		defect := errors.New("the surface could not say what the decision changed")
+		heard := heardIn(t, valueIs(defect))
+		var (
+			mu        sync.Mutex
+			said      []string
+			verb      = allowed
+			panicking bool
+		)
+		reproved := ana
+		reproved.ReauthAt = fleettime.New(nil, nil).LapseIn(time.Minute)
+		decide := &switched{before: resolvedAs(ana), after: resolvedAs(reproved)}
+		r := httptest.NewRequest(http.MethodGet, "/executors/t/browser/frames", nil)
+		opened := sessionOf(ana)
+		held := svc.hold(t.Context(), credential{who: &asking{principal: ana}, opened: opened, seat: heldSeat,
+			decide: func(ctx context.Context) (*http.Request, *auth.Refusal) { return decide.answer(r.Clone(ctx)) }},
+			HoldOptions{
+				Recheck: func(context.Context) authz.Decision {
+					mu.Lock()
+					defer mu.Unlock()
+					said = append(said, "verb")
+					return verb
+				},
+				Kept: func(ctx context.Context) {
+					p, how := iam.From(ctx)
+					mu.Lock()
+					said = append(said, fmt.Sprintf("kept as %s proved at %s (%s)", p.Login,
+						p.ReauthAt.Shown().Format(time.RFC3339), how))
+					boom := panicking
+					mu.Unlock()
+					if boom {
+						panic(defect)
+					}
+				},
+			})
+		t.Cleanup(held.Release)
+		keptAs := func(p iam.Principal) string {
+			return fmt.Sprintf("kept as %s proved at %s (%s)", p.Login, p.ReauthAt.Shown().Format(time.RFC3339),
+				iam.Resolved)
+		}
+		then := func(d authz.Decision, boom bool) {
+			mu.Lock()
+			verb, panicking = d, boom
+			mu.Unlock()
+		}
+		synctest.Wait()
+		decide.flip()
+		svc.CredentialsMoved(Moved{People: []string{opened.person}})
+		synctest.Wait()
+		svc.CompanyPublished()
+		synctest.Wait()
+		then(authz.Decision{Err: errors.New("the chart could not be read")}, false)
+		svc.CompanyPublished()
+		synctest.Wait()
+		then(allowed, true)
+		svc.CompanyPublished()
+		synctest.Wait()
+		if held.Ending().Kind != "" {
+			t.Fatalf("a panic in Kept ended the hold %q, want it kept", held.Ending().Kind)
+		}
+		heardOnce(t, heard, 1)
+		then(allowed, false)
+		svc.CompanyPublished()
+		synctest.Wait()
+		then(authz.Decision{Reason: authz.ReasonNotLead}, false)
+		svc.CompanyPublished()
+		synctest.Wait()
+		if got := held.Ending().Kind; got != EndRefused {
+			t.Errorf("a refused verb ended the hold %q, want refused", got)
+		}
+		want := []string{"verb", keptAs(ana)}
+		for range 5 {
+			want = append(want, "verb", keptAs(reproved))
+		}
+		want = append(want, "verb")
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.Equal(said, want) {
+			t.Errorf("the hold was told, in order:\n%s\nwant:\n%s", strings.Join(said, "\n"),
+				strings.Join(want, "\n"))
+		}
+	})
+}
+
+// A HOLD GIVEN KEPT ALONE TELLS ITS SURFACE WHEREVER IT IS KEPT: with no verb
+// of its own to ask, its surface is told at the opening, after a move naming
+// the person, after a company keeping its seat and at its credential's own end
+// while the guard still serves it (a wall clock stepped back), each time as the
+// principal just decided, as it is beside a Recheck.
+//
+// Mutations: tell the surface only where a Recheck is given, or decide the
+// credential's own end without telling it.
+func TestAHoldGivenKeptAloneTellsItsSurfaceWhereverItIsKept(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ana := person("ana")
+		svc := newDecidingService(t, authz.NoChart{})
+		ends := svc.now().Add(time.Hour)
+		reproved, atEnd := ana, ana
+		reproved.ReauthAt = fleettime.New(nil, nil).LapseIn(time.Minute)
+		atEnd.ReauthAt = fleettime.New(func() time.Time { return ends }, nil).LapseIn(time.Minute)
+		decide := &switched{before: resolvedAs(ana), after: func(r *http.Request) (*http.Request, *auth.Refusal) {
+			if svc.now().Before(ends) {
+				return resolvedAs(reproved)(r)
+			}
+			return resolvedAs(atEnd)(r)
+		}}
+		r := httptest.NewRequest(http.MethodGet, "/executors/t/browser/frames", nil)
+		opened := sessionOf(ana)
+		type toldAs struct {
+			How iam.Resolution
+			At  fleettime.Lapse
+		}
+		var (
+			mu   sync.Mutex
+			told []toldAs
+		)
+		held := svc.hold(t.Context(), credential{who: &asking{principal: ana}, opened: opened, seat: heldSeat,
+			ends: fleettime.StoredDeadline(ends), clock: fleettime.New(svc.now, nil),
+			decide: func(ctx context.Context) (*http.Request, *auth.Refusal) { return decide.answer(r.Clone(ctx)) }},
+			HoldOptions{Kept: func(ctx context.Context) {
+				p, how := iam.From(ctx)
+				mu.Lock()
+				defer mu.Unlock()
+				told = append(told, toldAs{how, p.ReauthAt})
+			}})
+		t.Cleanup(held.Release)
+		synctest.Wait()
+		decide.flip()
+		svc.CredentialsMoved(Moved{People: []string{opened.person}})
+		synctest.Wait()
+		svc.CompanyPublished()
+		synctest.Wait()
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		mu.Lock()
+		defer mu.Unlock()
+		want := []toldAs{{iam.Resolved, ana.ReauthAt}, {iam.Resolved, reproved.ReauthAt},
+			{iam.Resolved, reproved.ReauthAt}, {iam.Resolved, atEnd.ReauthAt}}
+		if !slices.EqualFunc(told, want, func(a, b toldAs) bool { return a.How == b.How && a.At.Equal(b.At) }) {
+			t.Errorf("the surface was told %v, want %v: resolved, as proved at the opening, after the move, "+
+				"after the company and at its end", told, want)
+		}
 	})
 }
