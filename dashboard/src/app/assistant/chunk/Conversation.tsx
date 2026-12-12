@@ -241,7 +241,7 @@ interface Ask {
   handedBack: string | null;
   dismissHandedBack: () => void;
   stopTitle: string;
-  /** The key of the refused turn whose question is back in the box, or null. */
+  /** The key of the refused turn whose question is back in this box, or null. */
   inBox: string | null;
   opened: ReadonlySet<string>;
   deleteFailed: string | null;
@@ -382,7 +382,7 @@ export function AskProvider({
   // notice and the box's wait read too). Into an EMPTY box only, never over
   // what the reader typed since, and ONCE per turn (`recordRestore`): a
   // conversation shown again does not put back a question the reader deleted.
-  // The notice says the question is back only where it went.
+  // The notice says the question is back only where it went: in this box.
   const last = view.turns.at(-1);
   const bounced = bouncedOf(view.turns);
   // The decision is the session's; this only draws again once made.
@@ -391,10 +391,11 @@ export function AskProvider({
     if (!bounced || restoreOf(bounced.key) !== undefined) return;
     const held = draft.read();
     if (held === "") draft.write(bounced.question);
-    recordRestore(bounced.key, held === "" || held === bounced.question);
+    recordRestore(bounced.key, { box: draft, inBox: held === "" || held === bounced.question });
     decided((n) => n + 1);
   }, [bounced, draft]);
-  const inBox = bounced !== null && restoreOf(bounced.key) === true ? bounced.key : null;
+  const restored = bounced ? restoreOf(bounced.key) : undefined;
+  const inBox = bounced && restored?.box === draft && restored.inBox ? bounced.key : null;
 
   // A WAITING MESSAGE THE STORE COULD NOT KEEP (its conversation was never
   // created) comes back to the box, after anything typed since, and says why.

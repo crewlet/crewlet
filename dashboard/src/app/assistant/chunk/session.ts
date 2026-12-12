@@ -1839,26 +1839,35 @@ export function pageMoved(revision: string, revisions: Readonly<Record<string, s
   dispatch({ type: "page_moved", revision, revisions });
 }
 
-/** Test seam: a fresh store, as a fresh page has. */
-/**
- * The refused questions the drawer has decided about, by turn key, and whether
- * the question went back in the box: decided ONCE per turn for the life of the
- * tab, here rather than in the drawer, which is unmounted when it closes. A
- * drawer opened again never puts back a question the reader deleted, and still
- * says it is in the box where it went there.
- */
-const restores = new Map<string, boolean>();
+/** What the place drawing a refused question decided about its box ([restores]). */
+export interface Restore {
+  /** The box that place draws: a drawer's outlives it, a page's goes with it. */
+  box: DraftBox;
+  /** Whether the question is in that box: put back there, or there already. */
+  inBox: boolean;
+}
 
-/** Whether a refused turn's question went back in the box, or undefined before the drawer decided. */
-export function restoreOf(turnKey: string): boolean | undefined {
+/**
+ * The refused questions the place drawing them has decided about, by turn
+ * key: decided ONCE per turn for the life of the tab, here rather than in the
+ * drawer, which is unmounted when it closes. A drawer opened again never puts
+ * back a question the reader deleted, and still says it is in the box where
+ * it went there; a place drawing another box (Ask Crewlet's page after the
+ * drawer, or the page drawn again) says it is in none.
+ */
+const restores = new Map<string, Restore>();
+
+/** What was decided about a refused turn's question, or undefined before a place decided. */
+export function restoreOf(turnKey: string): Restore | undefined {
   return restores.get(turnKey);
 }
 
-/** Record that the drawer decided about a refused turn's question, and whether it went back. */
-export function recordRestore(turnKey: string, inBox: boolean): void {
-  restores.set(turnKey, inBox);
+/** Record what the place drawing a refused turn decided about its question. */
+export function recordRestore(turnKey: string, restore: Restore): void {
+  restores.set(turnKey, restore);
 }
 
+/** Test seam: a fresh store, as a fresh page has. */
 export function resetSessionForTest(): void {
   supersede();
   channel?.close();

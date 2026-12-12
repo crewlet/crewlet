@@ -7,7 +7,9 @@
  * while the drawer put the question back for one code alone, so a spent budget
  * promised a restore that never came and left the box empty. Here the turn
  * that bounced ([bouncedOf]) is the one the drawer restores, and the notice
- * says the question is back only where the drawer reports it put it there.
+ * says the question is back only where the drawer reports it is in the box
+ * below: a box another place draws (Ask Crewlet's page after the drawer, or
+ * the page drawn again) never got it.
  *
  * EVERY REFUSED QUESTION GOES BACK. A refusal is an answer to the request,
  * before any turn started, so nothing of the question was kept anywhere; what
@@ -58,7 +60,7 @@ export function waitLeft(turn: TurnView, now: number): number | null {
  * What a refused question's notice says under its sentence: what to do (a model
  * not ready names its fix), when the wait ends and what else ends it, and
  * whether the question is back in the box. `inBox` is the drawer's own word
- * that it put the question back, never a guess from the code.
+ * that the question is in the box it draws, never a guess from the code.
  */
 export function refusalLines(turn: TurnView, inBox: boolean, now: number): string {
   const refusal = turn.refusal;

@@ -116,8 +116,8 @@ export interface ThreadProps {
   /** Dial the running turn's stream again. */
   onReconnect: () => void;
   /**
-   * The key of the refused turn whose question the drawer put back in the box,
-   * or null: the one turn whose notice says so (`bounce.ts`).
+   * The key of the refused turn whose question is in the box drawn with the
+   * thread, or null: the one turn whose notice says so (`bounce.ts`).
    */
   inBox?: string | null;
   /**
@@ -258,7 +258,7 @@ function Turn({
     mode: AssistantTurnMode,
   ) => void;
   retryDisabledReason: string | undefined;
-  /** Whether the drawer put this turn's refused question back in the box. */
+  /** Whether this turn's refused question is in the box drawn with the thread. */
   inBox: boolean;
   technical: boolean;
   /** The conversation was deleted: it takes no more questions. */
