@@ -38,26 +38,58 @@ func TestAValueIsWrittenApartAtItsStringsBreaksAlone(t *testing.T) {
 		{"a break in no string", `export PASSWORD=Xk9\nQ2#vL8` + "\n", `export PASSWORD=` + m + "\n"},
 		{"a word read across a break in no string", "x\n" + `password: abc1\nuser: bob` + "\n", "x\npassword: " + m + " bob\n"},
 	} {
-		got := redact.Secrets(c.text)
-		if got != c.want {
-			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
-			continue
+		writesAlike(t, r, c.name, c.text, c.want)
+	}
+}
+
+// writesAlike reports, by t, where text redacts to other than want: whole,
+// on a second pass, as a stream torn at every byte or at random, as what
+// settles, or live.
+func writesAlike(t *testing.T, r *rand.Rand, name, text, want string) {
+	t.Helper()
+	got := redact.Secrets(text)
+	if got != want {
+		t.Errorf("%s:\n got %q\nwant %q", name, got, want)
+		return
+	}
+	if again := redact.Secrets(got); again != got {
+		t.Errorf("%s: a second pass changed %q to %q", name, got, again)
+	}
+	for _, most := range []int{1, 7} {
+		if s := cut(r, text, most); s != got {
+			t.Errorf("%s: a stream in pieces of up to %d wrote %q", name, most, s)
 		}
-		if again := redact.Secrets(got); again != got {
-			t.Errorf("%s: a second pass changed %q to %q", c.name, got, again)
+	}
+	for _, sizes := range [][]int{{1}, {5, 400}} {
+		if shown, _ := settle(t, text, sizes); shown != got {
+			t.Errorf("%s in pieces of %v: shown as it settled %q", name, sizes, shown)
 		}
-		for _, most := range []int{1, 7} {
-			if s := cut(r, c.text, most); s != got {
-				t.Errorf("%s: a stream in pieces of up to %d wrote %q", c.name, most, s)
-			}
-		}
-		for _, sizes := range [][]int{{1}, {5, 400}} {
-			if shown, _ := settle(t, c.text, sizes); shown != got {
-				t.Errorf("%s in pieces of %v: shown as it settled %q", c.name, sizes, shown)
-			}
-		}
-		if live := readLive(t, c.text, redact.HoldBytes(), r, 3, func() bool { return r.IntN(2) == 0 }); live.out != got {
-			t.Errorf("%s: a live stream wrote %q", c.name, live.out)
-		}
+	}
+	if live := readLive(t, text, redact.HoldBytes(), r, 3, func() bool { return r.IntN(2) == 0 }); live.out != got {
+		t.Errorf("%s: a live stream wrote %q", name, live.out)
+	}
+}
+
+// A QUOTED KEY'S OWN QUOTE IS NO GUTTER: a key quoted at any layer
+// (`\"password\": |`) heads its own word ([redact.Secrets]), so the block
+// under it is read past the gutter its line opens with, whatever string the
+// key stands in and whatever layer its lines break at.
+//
+// Mutation: read the key's own quote as the gutter's, or as the opening of
+// the string it stands in, and a row shows the block under it; or let the
+// decoded reading widen the run, and a row writes a gutter's bytes twice.
+func TestAQuotedKeysOwnQuoteIsNoGutter(t *testing.T) {
+	t.Parallel()
+	m := "[REDACTED:password]"
+	r := rand.New(rand.NewPCG(2546, 14))
+	for _, c := range []struct{ name, text, want string }{
+		{"a string", `"\"password\": |\n  abc1\n  def2\n"` + "\n", `"\"password\": |\n  ` + m + `\n  ` + m + `\n"` + "\n"},
+		{"a field's string", `msg="\"password\": |\n  abc1\n  def2\n"` + "\n", `msg="\"password\": |\n  ` + m + `\n  ` + m + `\n"` + "\n"},
+		{"a logged string", `{"log": "\"password\": |\n  abc1\n  def2\n"}` + "\n", `{"log": "\"password\": |\n  ` + m + `\n  ` + m + `\n"}` + "\n"},
+		{"under a timestamp", `"12:00:01 \"password\": |\n12:00:01   abc1\n12:00:01   def2\n"` + "\n", `"12:00:01 \"password\": |\n12:00:01   ` + m + `\n12:00:01   ` + m + `\n"` + "\n"},
+		{"breaks a layer down", `{"log": "12:00:01 \"password\": |\\n12:00:01     abc1\\n12:00:01 "}` + "\n", `{"log": "12:00:01 \"password\": |\\n12:00:01     ` + m + `\\n12:00:01 "}` + "\n"},
+		{"a key quoted as written", "\"password\": |\n  abc1\n  def2\n", "\"password\": |\n  " + m + "\n  " + m + "\n"},
+	} {
+		writesAlike(t, r, c.name, c.text, c.want)
 	}
 }

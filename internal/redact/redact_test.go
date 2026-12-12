@@ -471,7 +471,7 @@ func TestAPasswordsKeyIsReadAsTheTextWritesIt(t *testing.T) {
 		"a bold label":                  {"**Password:** hunter2x9\n", "**Password:** " + m + "\n"},
 		"a code span":                   {"`password:` hunter2x9\n", "`password:` " + m + "\n"},
 		"a table's cell":                {"| Password: | hunter2x9 |\n", "| Password: | " + m + " |\n"},
-		"a quoted key on the next line": {"{\n  \"password\":\n    \"hunter2x9\"\n}\n", "{\n  \"password\":\n    \"" + m + "\n}\n"},
+		"a quoted key on the next line": {"{\n  \"password\":\n    \"hunter2x9\"\n}\n", "{\n  \"password\":\n    " + m + "\n}\n"},
 		"a quoted key and its arrow on the next line": {
 			"    'password'\n        => 'hunter2x9',\n", "    'password'\n        => " + m + "\n",
 		},

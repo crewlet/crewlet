@@ -1541,15 +1541,22 @@ func quotedElsewhere[T textual](text T, at int) bool {
 	if q == 0 {
 		return false
 	}
-	j, floor := at, max(0, at-MaxReach)
-	for j > floor && keyName(text[j-1]) {
-		j--
-	}
-	if j > 0 && j == floor {
+	j, ok := nameBefore(text, at)
+	if !ok {
 		// The name runs on past the bound: the key's own string.
 		return false
 	}
 	return j == 0 || text[j-1] != q
+}
+
+// nameBefore is where the name a key at at runs into begins ([keyName]), read
+// back [MaxReach] at most, and whether it begins within that bound.
+func nameBefore[T textual](text T, at int) (int, bool) {
+	j, floor := at, max(0, at-MaxReach)
+	for j > floor && keyName(text[j-1]) {
+		j--
+	}
+	return j, j == 0 || j > floor
 }
 
 // keyName reports whether b is a byte of a name a quoted key may run into:
@@ -3189,8 +3196,9 @@ func flatLine[T textual](line T) bool {
 // value. A later piece begins inside its string, so its wrapping is what the
 // string's first piece has up to this opening, start being that piece's end.
 // Where the first escaped break after start is a layer down ([escapeLayer]),
-// a quote of that layer is the opening where one stands ([quoteLayer]), or a
-// key first in a string logged twice took the inner quote into its gutter.
+// a quote of that layer is the opening where one stands, the key's own aside
+// ([quoteLayer]), or a key first in a string logged twice took the inner quote
+// into its gutter.
 func stringOpening[T textual](text T, lo, start int, prior [][2]int) int {
 	layer := 1
 	for i := start; i+1 < min(len(text), start+MaxReach) && text[i] != '\n'; i++ {
@@ -3212,7 +3220,7 @@ func stringOpening[T textual](text T, lo, start int, prior [][2]int) int {
 		for i-k > lo && text[i-1-k] == '\\' {
 			k++
 		}
-		if quoteLayer(k) == layer {
+		if quoteLayer(k) == layer && !keysOwnQuote(text, i-k, i+1, start) {
 			return i + 1
 		}
 		if k == 0 && open == lo {
@@ -3220,6 +3228,20 @@ func stringOpening[T textual](text T, lo, start int, prior [][2]int) int {
 		}
 	}
 	return open
+}
+
+// keysOwnQuote reports whether the quote text[q:e] opens the key at start's
+// own name: the name the key runs into begins at e ([nameBefore]) and the
+// same quote closes it, as `\"` does `\"password\":`.
+func keysOwnQuote[T textual](text T, q, e, start int) bool {
+	if n, ok := nameBefore(text, start); !ok || n != e {
+		return false
+	}
+	j := start
+	for j < len(text) && keyName(text[j]) {
+		j++
+	}
+	return tHasPrefix(text[j:], tString(text[q:e]))
 }
 
 // gutterFrom is what a key's line has before the key at start: [keyPrefix] from

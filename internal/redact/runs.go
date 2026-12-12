@@ -213,7 +213,9 @@ func runGutterOnly[T textual](content, prefix T, head, lead, lineLead int) bool 
 }
 
 // keyHead is how far the word a key read from start stands in begins before
-// it, on its line from lo: the letters, digits, `_`, `-` and `.` before it.
+// it, on its line from lo: the letters, digits, `_`, `-` and `.` before it,
+// and the quote that opens the key's name where the same quote closes it, at
+// any layer ([keysOwnQuote]): the key's, never the gutter's.
 func keyHead[T textual](text T, lo, start int) int {
 	i := start
 	for i > lo && start-i < MaxReach && (text[i-1] < utf8.RuneSelf && isAlnum(rune(text[i-1])) || tIndexByte("_-.", text[i-1]) >= 0) {
@@ -222,6 +224,15 @@ func keyHead[T textual](text T, lo, start int) int {
 			break
 		}
 		i--
+	}
+	if i > lo && text[i-1] == '"' {
+		q := i - 1
+		for q > lo && text[q-1] == '\\' {
+			q--
+		}
+		if keysOwnQuote(text, q, i, start) {
+			i = q
+		}
 	}
 	return start - i
 }

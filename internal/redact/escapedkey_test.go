@@ -54,7 +54,7 @@ func TestAPasswordsKeyWrittenInsideAStringIsReadThroughItsEscapes(t *testing.T) 
 		},
 		"its value on the next escaped line": {
 			`{"log":"{\n  \"password\":\n    \"hunter2x9\"\n}"}`,
-			`{"log":"{\n  \"password\":\n    \"` + m + `\n}"}`,
+			`{"log":"{\n  \"password\":\n    ` + m + `\n}"}`,
 		},
 	} {
 		redactsAsWritten(t, name, c.text, c.want)
