@@ -98,6 +98,10 @@ func builtAt(now time.Time, models []coord.ModelStatus) []coord.ModelStatus {
 		for j := range m.Homes {
 			m.Homes[j].Ago = ago(m.Homes[j].At)
 		}
+		m.Running = slices.Clone(m.Running)
+		for j := range m.Running {
+			m.Running[j].Ago = ago(m.Running[j].Since)
+		}
 	}
 	return out
 }

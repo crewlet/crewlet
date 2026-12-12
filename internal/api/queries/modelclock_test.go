@@ -257,6 +257,34 @@ func TestASeatJobsNewestHomeIsTheYoungestByAge(t *testing.T) {
 	}
 }
 
+// A MEMBER'S WORK IN FLIGHT DATES ITS LAST SERVE BY ITS AGE, restated on the
+// reader's now: work that started ten minutes before its row on a writer an
+// hour off the store says the member last served ten minutes ago, never fifty
+// minutes ahead or seventy behind, whatever the writer's Since says.
+//
+// Mutation: take the work's Since as written, and this is red.
+func TestAMembersWorkInFlightDatesItsLastServeByItsAge(t *testing.T) {
+	t.Parallel()
+	for _, skew := range []time.Duration{time.Hour, -time.Hour} {
+		backend := coordmemory.New()
+		stamped := pinned
+		clockedFleet(backend, &stamped)
+		writer := pinned.Add(skew)
+		presentNodeAsWritten(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
+			{Key: "max", SignIn: "token", Resolves: true, Running: []coord.FleetRunning{{Fleet: "opus",
+				Subject: "engineer", Job: "review", Since: writer.Add(-10 * time.Minute), Ago: 10 * time.Minute}}},
+		}})
+		s := llmFleetSources(t, backend, nil)
+		s.Now = func() time.Time { return pinned }
+		for _, m := range llmFleetNamed(t, llmFleetsOf(t, s), "opus").Members {
+			if m.Entry == "max" && (m.LastServedAt == nil || !m.LastServedAt.Equal(pinned.Add(-10*time.Minute))) {
+				t.Errorf("a writer %v off: max last served %v, want ten minutes before the reader's now", skew,
+					deref(m.LastServedAt))
+			}
+		}
+	}
+}
+
 // A ROW WHOSE WRITER CARRIED NO SPANS (an older build's) IS AGED FROM ITS STAMP
 // ALONE AND NEVER TURNS OVER: its reading reads as heard at its row's write,
 // so it goes stale late, never early, and its window, whose time left nobody

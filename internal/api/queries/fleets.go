@@ -168,12 +168,13 @@ func (s Sources) llmFleets(ctx context.Context, _ Params) (any, error) {
 	if s.State != nil {
 		executors = s.State.ActiveExecutors()
 	}
-	running, serving := inFlight(reports, executors)
+	running, serving := inFlight(reports, executors, statusNow, now)
 	unlistedRunning, unlistedHomes := unlisted(reports)
 	r := &fleetReader{company: company, now: now, members: map[string]fleet.Member{},
 		homes: homes, served: served, running: running, serving: serving,
 		unlistedRunning: unlistedRunning, unlistedHomes: unlistedHomes}
-	// A MEMBER WITH WORK IN FLIGHT TOOK IT LATELY: a tie goes elsewhere.
+	// A MEMBER WITH WORK IN FLIGHT TOOK IT LATELY: a tie goes elsewhere. Both
+	// are restated on now from their ages ([newestHomes], [inFlight]).
 	for _, jobs := range running {
 		for _, f := range jobs {
 			if f.since.After(r.served[f.member]) {
@@ -286,10 +287,12 @@ func newestHomes(reports []nodeModels, statusNow coord.StoreNow[coord.InNodeStat
 
 // inFlight is the work in flight across live nodes, by subject and job (the
 // engine's job name), and the subjects in flight on each entry: each node's
-// running calls and helper turns ([coord.ModelStatus.Running]) and every
-// executor run launching or running in its box, on the entry it was launched on.
-func inFlight(reports []nodeModels, executors []livestate.ExecutorEntry) (map[string]map[string]flight,
-	map[string][]string) {
+// running calls and helper turns ([coord.ModelStatus.Running]), each restated
+// at now from its age on the node status bucket's clock at statusNow as
+// [newestHomes] restates a home, and every executor run launching or running
+// in its box, on the entry it was launched on.
+func inFlight(reports []nodeModels, executors []livestate.ExecutorEntry,
+	statusNow coord.StoreNow[coord.InNodeStatus], now time.Time) (map[string]map[string]flight, map[string][]string) {
 	type work struct {
 		subject, job, member string
 		since                time.Time
@@ -298,7 +301,10 @@ func inFlight(reports []nodeModels, executors []livestate.ExecutorEntry) (map[st
 	for _, r := range reports {
 		for key, m := range r.models {
 			for _, run := range m.Running {
-				all = append(all, work{subject: run.Subject, job: jobOfPhase(run.Job), member: key, since: run.Since})
+				// Restated on this answer's now, never stored (fleettime's package doc):
+				//fleettime:local
+				since := now.Add(-m.RunningAge(run, statusNow))
+				all = append(all, work{subject: run.Subject, job: jobOfPhase(run.Job), member: key, since: since})
 			}
 		}
 	}
