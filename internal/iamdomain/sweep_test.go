@@ -204,6 +204,78 @@ func TestASweepPastTheBucketCountIsRefused(t *testing.T) {
 	}
 }
 
+// EACH COLUMN IS COLLECTED AGAINST ITS OWN CARRIED INSTANT: a session's end
+// and an invitation's redemption, which the broker stamped, against Closed; a
+// session's absolute deadline and an invitation's expiry, which the fleet's
+// time stamped, against Expired. Every row here stopped at one instant, and a
+// record carrying the two bounds on either side of it collects one half.
+//
+// Mutation: collect any of the four against the other instant, and this is
+// red.
+func TestEachColumnIsCollectedAgainstItsOwnCarriedInstant(t *testing.T) {
+	t.Parallel()
+	stopped := brokerAt.Add(-iamdomain.SessionRowGrace)
+	bucket := iamdomain.BucketOf(sweptPerson)
+	for _, c := range []struct {
+		name                     string
+		expired, closed          time.Time
+		keepEnded, keepLapsed    bool
+		keepRedeemed, keepExpiry bool
+	}{
+		{"past Closed only", stopped, stopped.Add(time.Millisecond), false, true, false, true},
+		{"past Expired only", stopped.Add(time.Millisecond), stopped, true, false, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rig := sweepRig(t, brokerAt)
+			if err := rig.db.Tx(t.Context(), func(tx *sql.Tx) error {
+				for _, row := range []struct {
+					query string
+					args  []any
+				}{
+					{`INSERT INTO iam_sessions (lineage, person_id, ended_at, ended_reason,
+						bucket, created_at, version, document)
+						VALUES ('ended', ?, ?, 'logout', ?, 1, 1, x'')`,
+						[]any{sweptPerson, stopped.UnixMilli(), int64(bucket)}},
+					{`INSERT INTO iam_sessions (lineage, person_id, absolute_expires_at,
+						bucket, created_at, version, document)
+						VALUES ('lapsed', ?, ?, ?, 1, 1, x'')`,
+						[]any{sweptPerson, stopped.UnixMilli(), int64(bucket)}},
+				} {
+					if _, err := tx.ExecContext(t.Context(), row.query, row.args...); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("plant the sessions: %v", err)
+			}
+			plantRedeemed(t, rig.db, "redeemed", stopped, bucket)
+			plantExpiring(t, rig.db, "expiring", stopped, bucket)
+
+			rig.apply(sweepRecord(t, iamdomain.Sweep{
+				V: iamdomain.DocumentVersion, Bucket: bucket,
+				Expired: c.expired, Closed: c.closed,
+			}), brokerAt)
+			for _, row := range []struct {
+				what  string
+				query string
+				kept  bool
+			}{
+				{"the ended session", `SELECT COUNT(*) FROM iam_sessions WHERE lineage = 'ended'`, c.keepEnded},
+				{"the lapsed session", `SELECT COUNT(*) FROM iam_sessions WHERE lineage = 'lapsed'`, c.keepLapsed},
+				{"the redeemed invitation", `SELECT COUNT(*) FROM iam_invites WHERE id = 'redeemed'`, c.keepRedeemed},
+				{"the expired invitation", `SELECT COUNT(*) FROM iam_invites WHERE id = 'expiring'`, c.keepExpiry},
+			} {
+				if kept := countRows(t, rig.db, row.query) == 1; kept != row.kept {
+					t.Errorf("%s kept: %v, want %v (Expired %s, Closed %s, stopped %s)",
+						row.what, kept, row.kept, c.expired, c.closed, stopped)
+				}
+			}
+		})
+	}
+}
+
 // --- the rig ---------------------------------------------------------------- //
 
 const sweptPerson = "018f3a9c-0000-7000-8000-00000000beef"
