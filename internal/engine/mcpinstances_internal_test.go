@@ -2,10 +2,12 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,7 +16,9 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
 // AN OUTAGE IS DATED FROM WHEN IT BEGAN, across the retries and applies that
@@ -194,5 +198,125 @@ func TestAServersInstancesAreReadFromEveryNodeHoldingOne(t *testing.T) {
 	if running.Node != "node-b" || running.Server != "tracker" || running.Seat != cto ||
 		running.State != coord.MCPInstanceRunning || running.Tools != 7 || running.Failure != nil {
 		t.Errorf("the peer's instance = %+v, want cto's tracker, running with its seven tools", running)
+	}
+}
+
+// startedQueue is a client of broker, started for the test and stopped after it.
+func startedQueue(t *testing.T, broker *memory.Broker) *memory.Queue {
+	t.Helper()
+	q := broker.Client()
+	if err := q.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+	return q
+}
+
+// serveInstances makes q an answerer of instance reads with answer, until the
+// test ends.
+func serveInstances(t *testing.T, q *memory.Queue, answer queue.AnswerFunc) {
+	t.Helper()
+	stop, err := q.Serve(t.Context(), topics.ObserveMCPInstances, queue.ConcurrentAnswers, answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+}
+
+// AN INSTANCE'S TIMES ARE DATED ON THE ASKING NODE'S CLOCK, from the span its
+// node measured before it answered: a peer whose clock runs an hour ahead
+// never makes its older failure the server's latest, and the read's latency
+// dates an instant LATER than it was, by at most that latency, never earlier.
+func TestAnInstancesTimesAreDatedOnTheAskingNodesClock(t *testing.T) {
+	t.Parallel()
+	broker := memory.NewBroker()
+	var mu sync.Mutex
+	world := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	now := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return world
+	}
+	travel := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		world = world.Add(3 * time.Second)
+	}
+	const roundTrip = 6 * time.Second // a request's travel and its reply's
+	ceo := uuid.MustParse("00000000-0000-7000-8000-000000000001")
+	cto := uuid.MustParse("00000000-0000-7000-8000-000000000002")
+	refused := errors.New(`mcp: server "tracker" failed to connect: refused`)
+	theirsFailed := world.Add(-30 * time.Minute)
+	asker := &Engine{testNode: "node-a", clock: now, backends: &Backends{Queue: startedQueue(t, broker)},
+		mcpSeats: map[string][]mcpOutcome{
+			"ceo": {{server: "tracker", seat: ceo, err: refused, since: world.Add(-2 * time.Minute)}},
+		}}
+	peer := &Engine{testNode: "node-b", clock: func() time.Time { return now().Add(time.Hour) },
+		mcpSeats: map[string][]mcpOutcome{
+			"cto": {{server: "tracker", seat: cto, err: refused, since: theirsFailed.Add(time.Hour)}},
+		}}
+	serveInstances(t, startedQueue(t, broker), func(ctx context.Context, raw []byte) ([]byte, error) {
+		travel()
+		defer travel()
+		return peer.answerMCPInstances(ctx, raw)
+	})
+
+	read, err := asker.MCPInstances(t.Context(), "tracker", []string{"node-a", "node-b"})
+	if err != nil {
+		t.Fatalf("MCPInstances: %v", err)
+	}
+	if len(read.Instances) != 2 || read.Instances[1].Failure == nil || read.Instances[1].LastFailure == nil ||
+		read.Instances[0].Failure == nil {
+		t.Fatalf("instances = %+v, want each node's failed instance", read.Instances)
+	}
+	own, theirs := read.Instances[0], read.Instances[1]
+	for what, at := range map[string]time.Time{
+		"since": theirs.Since, "failure": theirs.Failure.At, "last failure": theirs.LastFailure.At,
+	} {
+		//fixedwait:stated the instants the test's clocks set, against the one the peer failed at
+		if at.Before(theirsFailed) || at.After(theirsFailed.Add(roundTrip)) {
+			t.Errorf("the peer's %s reads %s, want from %s to the read's latency after it", what, at, theirsFailed)
+		}
+	}
+	if !own.Failure.At.After(theirs.Failure.At) { //fixedwait:stated the two failures' dated instants
+		t.Errorf("the peer's failure half an hour ago reads %s, past this node's two minutes ago, %s",
+			theirs.Failure.At, own.Failure.At)
+	}
+}
+
+// AN OLDER BUILD'S ANSWER IS REFUSED BY NAME: its instants are on its own
+// clock, so the node is named as not answered, because it runs an older
+// build, and none of its instances is read. It still answers this build's
+// request, which is why the request keeps its first version.
+func TestAnOlderBuildsAnswerIsNamedNotRead(t *testing.T) {
+	t.Parallel()
+	broker := memory.NewBroker()
+	asker := &Engine{testNode: "node-a", backends: &Backends{Queue: startedQueue(t, broker)}}
+	serveInstances(t, startedQueue(t, broker), func(_ context.Context, raw []byte) ([]byte, error) {
+		var req struct {
+			Version int    `json:"v"`
+			ID      string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &req); err != nil || req.Version != 1 {
+			return nil, errors.New("a version-1 node answers only a version-1 request")
+		}
+		return json.Marshal(map[string]any{"v": 1, "id": req.ID, "node": "node-b", "count": 1,
+			"instances": []map[string]any{{"server": "tracker", "seat": uuid.Nil, "node": "node-b",
+				"state": "running", "since": "2026-11-01T09:00:00Z", "restarts": 0, "tools": 7,
+				"last_answer": "2026-11-01T09:00:00Z"}}})
+	})
+
+	read, err := asker.MCPInstances(t.Context(), "tracker", []string{"node-a", "node-b"})
+	if err != nil {
+		t.Fatalf("MCPInstances: %v", err)
+	}
+	if len(read.Nodes) != 2 {
+		t.Fatalf("nodes = %+v, want the asker and the older node", read.Nodes)
+	}
+	if b := read.Nodes[1]; b.Answered || !strings.Contains(b.Reason, "older build") {
+		t.Errorf("the older node = %+v, want named as not answered because it runs an older build", b)
+	}
+	if len(read.Instances) != 0 {
+		t.Errorf("instances = %+v, want none read from an older build's answer", read.Instances)
 	}
 }
