@@ -41,6 +41,18 @@
   - `internal/assistant.TestAServiceOnNoLogClockIsRefused`
   - `internal/assistantdomain.TestTheBackstopNominatesExactlyTheTurnsLapsedCloses`
   - `internal/assistant/evals.TestTheTwinHoldsATurnExactlyWhileLapsedSaysItWaits`
+  - `internal/coord.TestASitOutAndAWaitAreJudgedFromTheRowsStampOnTheStatusBucketsClock`
+  - `internal/coord.TestASitOutWithNoTimeLeftIsNotInForce`
+  - `internal/coord.TestATimeLeftIsNeverReadBackShorterNorAWaitLonger`
+  - `internal/engine.TestARetryClearsWhatWasOpenedBeforeTheAskOnEveryNodesOwnClock`
+  - `internal/engine.TestANodeThatHearsLateKeepsWhatItOpenedAfterTheAsk`
+  - `internal/engine.TestAnAskIsAppliedOnce`
+  - `internal/engine.TestARetryHeardOnAnUnreadClockClearsAtTheHearing`
+  - `internal/engine.TestASitOutIsJudgedOnTheStatusBucketsClock`
+  - `internal/engine.TestTheLatestWindowAcrossNodesIsTheOneWithTheMostLeft`
+  - `internal/engine.TestAWaitIsCountedFromTheRowsStampNeverEarly`
+  - `internal/engine.TestAWindowThatOnlyRunsDownIsNotRewrittenEachPass`
+  - `internal/api/queries.TestAModelsWindowIsJudgedOnTheStatusBucketsClock`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -54,6 +66,18 @@ webhook edge's absence are each judged against that bucket's clock
 parameter of both, so the declaration is the gate. A mark is written with no
 stamp, resolved on read to its revision's, and carried forward on every write
 after, so no writer's clock enters it.
+
+**A span a writer knows travels as a span, judged from the stamp.** A model's
+status row carries what its window had left and how long its first parked
+seat had waited when the row was built, and a reader judges both from the
+row's stamp on the node status bucket's clock: built before the stamp, the
+window ends late by at most the write and the wait counts short, never early
+while one leader stamps and judges.
+A person's retry of a model is an ask, which each node applies once, clearing
+what it opened before the instant it heard the record less the record's age on
+the register's clock. A reading judged only where it was gathered (the model
+alarms', the Models page's) restates what is left as an instant on the
+gathering node's clock, read after the bucket's.
 
 **A claim carries a duration, not a deadline.** The record holds its ttl and
 lapses at its revision's stamp plus the ttl, on the claims bucket's clock; the

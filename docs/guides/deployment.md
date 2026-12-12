@@ -302,6 +302,8 @@ Nor is any instant the coordination store stamped: a claim's life, an
 donors a [joining node](retention.md#the-join-runbook) waits on, a
 [platform mail's](platform-mail.md#queueing-and-retries) attempts and deadline,
 a removed seat's mailbox and [personal records](../concepts/seat-ownership.md#the-removed-seat),
+a model's window and waiting seats on another node and a person's
+[retry](../concepts/llm-backends.md) of it,
 and the [webhook edge's](../concepts/webhook-catch-up.md) absence are each judged
 against the clock of the bucket that stamped them, read now, never a node's
 own. That is exact while one broker member leads the bucket, and off by two
