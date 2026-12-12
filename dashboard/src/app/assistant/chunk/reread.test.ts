@@ -1,14 +1,15 @@
 /**
- * A conversation read as it opens or as another tab moves it: a read the engine
- * refused naming a wait is made again once the wait is out, quietly, and no
- * sooner; a newer read, leaving the conversation or its deletion drops it, and
- * nothing of this tab's own question does, a read keeping that question and its
- * stream until an answer is drawn, and an earlier turn's receipt after it, but
- * not one whose outcome is unknown. One found gone, by any tab, is followed no
- * more. A refusal naming none is said in the engine's words, the conversation
- * kept as drawn, until a read answers. One moved while its opening's read was
- * out is read again once drawn. A decision answered after its conversation was
- * left or deleted, or refused after it was left, follows nothing.
+ * A conversation read as it opens, as another tab moves it or as this tab's
+ * question may have landed: a read the engine refused naming a wait, or one
+ * for a question it named a wait on, is made once the wait is out, quietly,
+ * and no sooner; a newer read, leaving it or its deletion drops it, and
+ * nothing of this tab's own question does, a read keeping that question and
+ * its stream until an answer is drawn, an earlier turn's receipt after it,
+ * and one that may have landed while no turn began since. One found gone is
+ * followed no more. A refusal naming none is said in the engine's words until
+ * a read answers. One moved while its opening's read was out is read again
+ * once drawn. A decision answered after its conversation was left or
+ * deleted, or refused after it was left, follows nothing.
  */
 
 import { cleanup, renderHook } from "@testing-library/react";
@@ -384,47 +385,123 @@ test("a question whose turn a read drew before the engine's answer to it came is
 /** The answer to a question that never came back: a dropped connection. */
 const lost = () => new RestError(0, {}, null, false);
 
-// A QUESTION WHOSE ANSWER WAS LOST may have landed: asked again, the engine
-// answers that an answer is still running, and the read that follows draws
-// it once, the words waiting to go next. Kept after what the read drew, it
-// was drawn twice, the second time saying it could not be sent and was back
-// in the box, for as long as it ended the thread. Mutation: keep a question
-// no answer of the engine's refused at the end of what a read draws, and
-// this fails.
-test("a question whose answer was lost, asked again into its own answer, is drawn once by the read that follows", async () => {
-  await shown();
-  const drawn = () => conversation().turns.map((t) => [t.id, t.phase]);
-  posts.answers.push(lost());
-  ask({ text: "Ship it?", page: null, attachments: [], browserPage: null });
-  await afterMicrotasks();
-  expect(drawn()).toEqual([
-    [FIRST, "completed"],
-    ["", "refused"],
-  ]);
-  posts.answers.push(
-    new RestError(
-      409,
-      { error: "assistant_turn_running", message: "An answer is still running." },
-      null,
-      true,
-    ),
+// A QUESTION WHOSE OUTCOME IS UNKNOWN may have landed: its answer was lost,
+// or this tab failed where nothing places the failure before the question
+// left. Nobody named a wait, so the conversation is read for it at once, and
+// a read holding a turn begun since it was asked draws it once, as the engine
+// holds it, and follows it. Mutations: read nothing at the loss, or read
+// either as the engine's refusal, and this fails.
+test.each([
+  { outcome: "an answer lost", answer: lost },
+  { outcome: "a fault of this tab's own", answer: () => new TypeError("the tab failed") },
+])(
+  "a question asked into $outcome is read for at once, and drawn once where the engine took it",
+  async ({ answer }) => {
+    await shown();
+    posts.answers.push(answer());
+    await send("Ship it?", null);
+    expect(readCount()).toBe(2);
+    (await read(2)).answer(running(QUESTION, FIRST));
+    await afterMicrotasks();
+    expect(conversation().turns.map((t) => [t.id, t.phase])).toEqual([
+      [FIRST, "completed"],
+      [QUESTION, "working"],
+    ]);
+    expect(openTurnStream.mock.calls.map(([url]) => url)).toEqual([
+      `/assistant/stream?turn=${QUESTION}`,
+    ]);
+  },
+);
+
+/** The engine's `503` for a question it cannot account for (`outcome: unknown`), naming a wait of 2 s. */
+const unaccounted = () =>
+  new RestError(
+    503,
+    {
+      error: "unavailable",
+      message: "Can't answer right now. Try again in a moment, or ask another node.",
+      outcome: "unknown",
+      op_id: "op-1",
+    },
+    2,
+    true,
   );
-  ask({ text: "Ship it?", page: null, attachments: [], browserPage: null });
+
+// THE ENGINE UNABLE TO TELL names the wait after which asking again settles
+// it: the conversation is read for the question once that is out, and no
+// sooner, as a read made at once may come before the question lands; that
+// read draws it once where the engine took it. Mutations: read at once, read
+// it as the engine's refusal, or tell an unknown outcome by its code alone,
+// and this fails.
+test("a question the engine could not account for is read for once the wait it named is out, and drawn once where the engine took it", async () => {
+  await shown();
+  posts.answers.push(unaccounted());
+  await send("Ship it?", null);
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(readCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(readCount()).toBe(2);
   (await read(2)).answer(running(QUESTION, FIRST));
   await afterMicrotasks();
-  expect(drawn()).toEqual([
+  expect(conversation().turns.map((t) => [t.id, t.phase])).toEqual([
     [FIRST, "completed"],
     [QUESTION, "working"],
   ]);
 });
 
+// THAT WAIT IS THE CONVERSATION'S READ DUE, as a refused read's is: leaving
+// the conversation before it is out reads nothing, and a newer read (another
+// tab's move) drops it, once that read answers nothing is read again.
+// Mutations: wait on a timer of the question's own, or read as the wait is
+// dropped, and the conversation is read once more all the same.
+test.each([
+  { order: "the conversation left", meanwhile: async () => newConversation(), reads: 1 },
+  {
+    order: "a newer read answering",
+    meanwhile: async () => {
+      anotherTabMoved();
+      (await read(2)).answer(running(QUESTION, FIRST, MOVED));
+      await afterMicrotasks();
+    },
+    reads: 2,
+  },
+])(
+  "a question's wait is its conversation's read due: with $order before it is out, nothing is read when it is",
+  async ({ meanwhile, reads }) => {
+    await shown();
+    posts.answers.push(unaccounted());
+    await send("Ship it?", null);
+    await meanwhile();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(readCount()).toBe(reads);
+  },
+);
+
+// ONE THE ENGINE DID NOT TAKE stays, said as not sent, for the box to take its
+// words back (`bounce.ts`): the read made at once holds no turn begun since
+// it was asked. Dropped, it went before any panel was open to take them, and
+// they were lost. Mutation: leave every question whose outcome is unknown to
+// the read, and this fails.
+test("a question whose answer was lost that the engine did not take stays, said as not sent, after the read made at once", async () => {
+  await shown();
+  posts.answers.push(lost());
+  await send("Ship it?", null);
+  expect(readCount()).toBe(2);
+  (await read(2)).answer(transcript(FIRST));
+  await afterMicrotasks();
+  expect(conversation().turns.map((t) => [t.id, t.phase, t.refusal?.sentence ?? null])).toEqual([
+    [FIRST, "completed", null],
+    ["", "refused", "The question could not be sent. Check your connection and try again."],
+  ]);
+});
+
 // A READ DRAWN WHILE THIS TAB'S QUESTION WAS ON ITS WAY may hold its turn, and
 // nothing here can tell, as a transcript names no question's request: one
-// whose answer was then lost is said as not sent until a read sent after it
-// answers, which draws the engine's thread alone. Mutation: keep a question
-// no answer of the engine's refused at the end of what a read draws, and it
-// stays drawn twice for as long as it ends the thread.
-test("a question whose answer was lost after a read drew its turn is drawn once by the next read", async () => {
+// whose answer was then lost is read for at once, with no other tab moving,
+// and that read draws the engine's thread alone. Mutations: read nothing at
+// the loss, and it stays drawn twice, once as not sent, until some other read
+// comes; place it by the turn drawn before it, and that read keeps it.
+test("a question whose answer was lost after a read drew its turn is drawn once by the read made at once", async () => {
   await shown();
   anotherTabMoved();
   await read(2);
@@ -435,61 +512,40 @@ test("a question whose answer was lost after a read drew its turn is drawn once 
   await afterMicrotasks();
   land(lost());
   await sent;
-  const drawn = () => conversation().turns.map((t) => [t.id, t.phase]);
-  expect(drawn()).toEqual([
-    [FIRST, "completed"],
-    [MOVED, "completed"],
-    [QUESTION, "working"],
-    ["", "refused"],
-  ]);
-  anotherTabMoved(LATER);
+  expect(readCount()).toBe(3);
   (await read(3)).answer(running(QUESTION, FIRST, MOVED));
   await afterMicrotasks();
-  expect(drawn()).toEqual([
+  expect(conversation().turns.map((t) => [t.id, t.phase])).toEqual([
     [FIRST, "completed"],
     [MOVED, "completed"],
     [QUESTION, "working"],
   ]);
 });
 
-// A QUESTION WHOSE OUTCOME IS UNKNOWN may have landed, as one whose answer
-// was lost may: the engine said it cannot account for it (`outcome: unknown`),
-// or this tab failed where nothing places the failure before the question
-// left. The read another tab's move brings draws it once, as the engine holds
-// it. Mutations: tell an unknown outcome by the code alone, or read either as
-// the engine's refusal, and it is drawn twice for as long as it ends the thread.
-test.each([
-  {
-    outcome: "the engine unable to tell",
-    answer: () =>
-      new RestError(
-        503,
-        {
-          error: "unavailable",
-          message: "Can't answer right now. Try again in a moment, or ask another node.",
-          outcome: "unknown",
-          op_id: "op-1",
-        },
-        2,
-        true,
-      ),
-  },
-  { outcome: "a fault of this tab's own", answer: () => new TypeError("the tab failed") },
-])("a question asked into $outcome is drawn once by the read that follows", async ({ answer }) => {
+// ASKED AGAIN BEFORE THAT READ ANSWERS, into its own running answer, the
+// engine answers that an answer is still running, and the newer read that
+// follows draws the question once. Mutation: keep a question whose outcome is
+// unknown at the end of what a read draws whatever it holds, and it is drawn
+// twice, the second time saying it could not be sent.
+test("a question whose answer was lost, asked again into its own answer, is drawn once by the read that follows", async () => {
   await shown();
-  posts.answers.push(answer());
-  await send("Ship it?", null);
-  const drawn = () => conversation().turns.map((t) => [t.id, t.phase]);
-  expect(drawn()).toEqual([
-    [FIRST, "completed"],
-    ["", "refused"],
-  ]);
-  anotherTabMoved();
-  (await read(2)).answer(running(QUESTION, FIRST, MOVED));
+  posts.answers.push(lost());
+  ask({ text: "Ship it?", page: null, attachments: [], browserPage: null });
   await afterMicrotasks();
-  expect(drawn()).toEqual([
+  expect(readCount()).toBe(2);
+  posts.answers.push(
+    new RestError(
+      409,
+      { error: "assistant_turn_running", message: "An answer is still running." },
+      null,
+      true,
+    ),
+  );
+  ask({ text: "Ship it?", page: null, attachments: [], browserPage: null });
+  (await read(3)).answer(running(QUESTION, FIRST));
+  await afterMicrotasks();
+  expect(conversation().turns.map((t) => [t.id, t.phase])).toEqual([
     [FIRST, "completed"],
-    [MOVED, "completed"],
     [QUESTION, "working"],
   ]);
 });

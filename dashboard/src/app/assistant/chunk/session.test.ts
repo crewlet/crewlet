@@ -1174,7 +1174,27 @@ test("a gateway's answer to a question names no wait, code or conversation gone"
   call.mockImplementationOnce(async () => {
     throw new RestError(404, { error: "not_found" });
   });
+  // THE READ A QUESTION THAT MAY HAVE LANDED IS MADE FOR (`reread.test.ts`),
+  // holding no turn begun since it was asked.
+  call.mockImplementationOnce(async () => ({
+    conversation: { id: "c1", title: "" },
+    messages: [
+      {
+        id: "m1",
+        turn_id: "t1",
+        role: "user",
+        text: "Who spent most this week?",
+        created_at: "2026-10-24T09:41:00Z",
+      },
+    ],
+    steps: [],
+    cards: [],
+    open_turn: null,
+    audit_reads: [],
+    turns: [{ turn_id: "t1", state: "completed" }],
+  }));
   await send("And last week?", null);
+  expect(call).toHaveBeenLastCalledWith("GET /assistant/conversations/{id}", null, { id: "c1" });
   expect(conversation().deleted).toBe(false);
   expect(conversation().turns.at(-1)?.refusal?.sentence).toBe(
     "The question could not be sent. Check your connection and try again.",

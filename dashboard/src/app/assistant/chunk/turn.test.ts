@@ -746,12 +746,15 @@ describe("a conversation read again", () => {
   });
 
   // A QUESTION WHOSE OUTCOME IS UNKNOWN may have landed: its answer was lost,
-  // or the engine said it cannot tell. The read holds it or not, and the
-  // thread may have gone on past every question before it. Kept after what
-  // the read holds, a question the engine took was drawn twice, once as not
-  // sent, while it ended the thread. One asked after it is kept. Mutations:
-  // keep every question with no turn, only drop the unknown one, or tell an
-  // unknown outcome by the code alone, and this fails.
+  // or the engine said it cannot tell. Only a turn begun since it was asked
+  // can be it: a read holding one may hold it, and the thread may have gone
+  // on past every question before it, so kept after what the read holds, a
+  // question the engine took was drawn twice, once as not sent. A read holding
+  // none shows the engine did not take it, and keeps it with every question
+  // before it; the first question of a conversation may be any turn. One
+  // asked after it is kept. Mutations: keep every question with no turn, only
+  // drop the unknown one, tell an unknown outcome by the code alone, drop it
+  // whatever the read holds, or count a question as a turn, and this fails.
   test.each([
     {
       outcome: "an answer lost",
@@ -765,35 +768,77 @@ describe("a conversation read again", () => {
       sentence: "Can't answer right now. Try again in a moment, or ask another node.",
       retryAfterSeconds: 2,
     },
-  ])("leaves a question to the read, and every question before it, for $outcome", (said) => {
+  ])(
+    "leaves a question to a read holding a turn begun since it was asked, for $outcome",
+    (said) => {
+      const TAKEN = "88888888-8888-4888-8888-888888888888";
+      const unknown: SendRefusal = {
+        code: said.code,
+        sentence: said.sentence,
+        hint: null,
+        retryAfterSeconds: said.retryAfterSeconds,
+        remedy: null,
+        unknown: true,
+      };
+      const asked = (view: ConversationView, key: string, refusal?: SendRefusal) => {
+        const sending = reduce(view, { ...SENT[0]!, key } as TurnEvent);
+        return refusal ? reduce(sending, { type: "refused", key, refusal }) : sending;
+      };
+      const drawn = (view: ConversationView) => view.turns.map((t) => [t.key, t.phase]);
+      const shown = after(read(CONV, TURN));
+      const unanswered = asked(shown, "k2", unknown);
+      expect(drawn(reduce(unanswered, read(CONV, TURN, TAKEN)))).toEqual([
+        [TURN, "completed"],
+        [TAKEN, "completed"],
+      ]);
+      expect(drawn(reduce(unanswered, read(CONV, TURN)))).toEqual([
+        [TURN, "completed"],
+        ["k2", "refused"],
+      ]);
+      const gonePast = asked(asked(shown, "k1", busy), "k2", unknown);
+      expect(drawn(reduce(gonePast, read(CONV, TURN, TAKEN)))).toEqual([
+        [TURN, "completed"],
+        [TAKEN, "completed"],
+      ]);
+      expect(drawn(reduce(gonePast, read(CONV, TURN)))).toEqual([
+        [TURN, "completed"],
+        ["k1", "refused"],
+        ["k2", "refused"],
+      ]);
+      const later = asked(asked(unanswered, "k3", busy), "k4");
+      expect(drawn(reduce(later, read(CONV, TURN, TAKEN)))).toEqual([
+        [TURN, "completed"],
+        [TAKEN, "completed"],
+        ["k3", "refused"],
+        ["k4", "sending"],
+      ]);
+      const first = asked(after({ type: "created", id: CONV, title: "" }), "k5", unknown);
+      expect(drawn(reduce(first, read(CONV)))).toEqual([["k5", "refused"]]);
+      expect(drawn(reduce(first, read(CONV, TAKEN)))).toEqual([[TAKEN, "completed"]]);
+    },
+  );
+
+  // A QUESTION IS PLACED BY WHAT WAS DRAWN AS IT WAS ASKED: a read drawn while
+  // it was on its way may hold its own turn, drawn before it, so the turn
+  // drawn before it is no measure of what began since. Mutation: place it by
+  // that turn, or as it is refused, and a question whose answer was lost
+  // after a read drew its turn stays drawn twice, once as not sent.
+  test("places a question by the turns drawn as it was asked, not by a read drawn on its way", () => {
     const TAKEN = "88888888-8888-4888-8888-888888888888";
-    const unknown: SendRefusal = {
-      code: said.code,
-      sentence: said.sentence,
-      hint: null,
-      retryAfterSeconds: said.retryAfterSeconds,
-      remedy: null,
-      unknown: true,
-    };
-    const asked = (view: ConversationView, key: string, refusal?: SendRefusal) => {
-      const sending = reduce(view, { ...SENT[0]!, key } as TurnEvent);
-      return refusal ? reduce(sending, { type: "refused", key, refusal }) : sending;
-    };
-    const drawn = (view: ConversationView) => view.turns.map((t) => [t.key, t.phase]);
-    const shown = after(read(CONV, TURN));
-    const unanswered = asked(shown, "k2", unknown);
-    expect(drawn(reduce(unanswered, read(CONV, TURN, TAKEN)))).toEqual([
+    const sending = after(read(CONV, TURN), { ...SENT[0]!, key: "k2" } as TurnEvent);
+    const lost = reduce(reduce(sending, read(CONV, TURN, TAKEN)), {
+      type: "refused",
+      key: "k2",
+      refusal: { ...busy, code: "", retryAfterSeconds: null, unknown: true },
+    });
+    expect(lost.turns.map((t) => [t.id, t.phase])).toEqual([
       [TURN, "completed"],
       [TAKEN, "completed"],
+      ["", "refused"],
     ]);
-    const gonePast = asked(asked(shown, "k1", busy), "k2", unknown);
-    expect(drawn(reduce(gonePast, read(CONV, TURN)))).toEqual([[TURN, "completed"]]);
-    const later = asked(asked(unanswered, "k3", busy), "k4");
-    expect(drawn(reduce(later, read(CONV, TURN, TAKEN)))).toEqual([
+    expect(reduce(lost, read(CONV, TURN, TAKEN)).turns.map((t) => [t.id, t.phase])).toEqual([
       [TURN, "completed"],
       [TAKEN, "completed"],
-      ["k3", "refused"],
-      ["k4", "sending"],
     ]);
   });
 

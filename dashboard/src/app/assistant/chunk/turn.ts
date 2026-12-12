@@ -131,7 +131,9 @@ export interface SendRefusal {
    * the engine wrote rules out: no answer came back, one came that the engine
    * did not write ([RestError.unanswered]), the engine said it cannot tell
    * (`outcome: unknown`), or this tab failed where nothing places the failure
-   * before the question left. A read is its to draw ([unsentTail]).
+   * before the question left. The conversation is read again for it, after
+   * any wait the engine named (`session.ts`), and a read decides whether it
+   * stays ([unsentTail]).
    */
   unknown: boolean;
 }
@@ -239,6 +241,12 @@ export interface TurnView {
   browser?: AssistantTurnBrowser;
   /** A plan's own question (its runner asking for a step), never the person's words. */
   fromPlan?: boolean;
+  /**
+   * For a question this tab asked: the newest of the engine's turns it drew as
+   * it asked, "" for none. Only a turn begun after it can be the question's
+   * own, as the engine numbers a conversation's turns in order ([unsentTail]).
+   */
+  askedAfter?: string;
 }
 
 /** Why the conversation's stream stopped for good, as the drawer says it. */
@@ -604,20 +612,31 @@ function withoutSending(view: ConversationView, key: string): ConversationView {
 }
 
 /**
- * The questions at the end of `turns` the engine has not taken: on their way,
- * or refused by it. One whose outcome is unknown ([SendRefusal.unknown]) may
- * have landed, so it ends the tail, as a question the engine took does.
+ * The questions at the end of `turns` that `read` does not show the engine
+ * took: on their way, refused by it, or with an outcome unknown
+ * ([SendRefusal.unknown]) where `read` holds no turn begun since it was
+ * asked. One `read` may hold ends the tail, as a question the engine took does.
  */
-function unsentTail(turns: readonly TurnView[]): TurnView[] {
+function unsentTail(turns: readonly TurnView[], read: AssistantTranscript): TurnView[] {
   let from = turns.length;
-  while (from > 0 && notTaken(turns[from - 1]!)) from -= 1;
+  while (from > 0 && notTaken(turns[from - 1]!, read)) from -= 1;
   return turns.slice(from);
 }
 
-/** Whether `turn` is a question on its way, or one the engine refused. */
-function notTaken(turn: TurnView): boolean {
+/** Whether `turn` is a question `read` does not show the engine took. */
+function notTaken(turn: TurnView, read: AssistantTranscript): boolean {
   if (turn.id !== "") return false;
-  return turn.phase === "sending" || (turn.refusal !== null && !turn.refusal.unknown);
+  if (turn.phase === "sending") return true;
+  if (turn.refusal === null) return false;
+  return !turn.refusal.unknown || !begunSince(read, turn.askedAfter ?? "");
+}
+
+/**
+ * Whether `read` holds a turn begun after turn `after`: any of its turns where
+ * it holds no `after` ("" for none), as one this tab cannot place may be newer.
+ */
+function begunSince(read: AssistantTranscript, after: string): boolean {
+  return read.turns.findIndex((t) => t.turn_id === after) < read.turns.length - 1;
 }
 
 /** A turn as a reloaded transcript describes it. */
@@ -748,6 +767,7 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
             stopping: false,
             ...(event.browser ? { browser: event.browser } : {}),
             ...(event.fromPlan ? { fromPlan: true } : {}),
+            askedAfter: view.turns.findLast((t) => t.id !== "")?.id ?? "",
           },
         ],
       };
@@ -905,13 +925,14 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
       };
     case "transcript": {
       const id = event.transcript.conversation.id;
-      // THE QUESTIONS ENDING THE THREAD THAT THE ENGINE HAS NOT TAKEN stay at
-      // the end of the conversation read again: no read holds one it refused,
-      // one on its way is its answer's to settle, and a refusal's notice and
-      // wait are the box's (`bounce.ts`). One the thread went on past goes, as
-      // a reload drops it, and so does one whose outcome is unknown, which the
-      // engine may have taken: kept, it would be drawn twice, once as not sent.
-      const unsent = view.id === id ? unsentTail(view.turns) : [];
+      // THE QUESTIONS ENDING THE THREAD THAT THE READ DOES NOT SHOW TAKEN stay
+      // at the end of the conversation read again: no read holds one it
+      // refused, one on its way is its answer's to settle, and a refusal's
+      // notice and wait are the box's (`bounce.ts`). One the thread went on
+      // past goes, as a reload drops it, and so does one whose outcome is
+      // unknown where a turn begun since it was asked may be it: kept, it would
+      // be drawn twice, once as not sent. With none, it was not taken.
+      const unsent = view.id === id ? unsentTail(view.turns, event.transcript) : [];
       return {
         id,
         title: event.transcript.conversation.title ?? "",

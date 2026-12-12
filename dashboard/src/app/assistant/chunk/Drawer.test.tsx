@@ -1687,6 +1687,127 @@ test("a restored question the reader deleted stays deleted when the drawer opens
   expect(document.body.textContent).toContain("Your question is back in the box below.");
 });
 
+/** A conversation a question's answer is lost in. */
+const LOST_IN = "403212ed-5a4a-586d-8af6-c62411a17c2f";
+const ANSWERED = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+/** The turn the engine began for the question whose answer was lost. */
+const TAKEN = "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d";
+
+/** `LOST_IN` as the engine reads it, titled `title`: `ANSWERED`, and `TAKEN` at work where it began. */
+function lostIn(title: string, taken: boolean) {
+  const at = "2026-10-24T09:41:00Z";
+  const ask = (turn: string, i: number, text: string) => ({
+    id: `m${i}`,
+    turn_id: turn,
+    role: "user",
+    text,
+    created_at: at,
+  });
+  return {
+    conversation: { id: LOST_IN, title, created_at: at, updated_at: at, last_activity_at: at },
+    messages: [ask(ANSWERED, 0, "What changed?"), ...(taken ? [ask(TAKEN, 1, "Ship it?")] : [])],
+    steps: [],
+    cards: [],
+    open_turn: taken
+      ? {
+          turn_id: TAKEN,
+          state: "running",
+          stream_url: `/assistant/conversations/${LOST_IN}/stream?turn=${TAKEN}`,
+          after_seq: 0,
+        }
+      : null,
+    audit_reads: [],
+    turns: [
+      { turn_id: ANSWERED, state: "completed" },
+      ...(taken ? [{ turn_id: TAKEN, state: "running" }] : []),
+    ],
+  };
+}
+
+/**
+ * The engine, every question's answer lost once `lose` is called (a dropped
+ * connection), `LOST_IN` read as `reads` answers the nth read of it.
+ */
+function engineLosingAnswers(reads: (n: number) => unknown) {
+  let lose!: () => void;
+  const lost = new Promise<void>((r) => (lose = r));
+  let n = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/turns")) {
+        await lost;
+        throw new TypeError("Failed to fetch");
+      }
+      if (path === `/assistant/conversations/${LOST_IN}` && (init.method ?? "GET") === "GET") {
+        n += 1;
+        return json(reads(n));
+      }
+      if (path.endsWith("/stream")) {
+        return new Response(new ReadableStream({ start() {} }), { status: 200, headers: SSE });
+      }
+      return json({ error: "not_found" }, 404);
+    }),
+  );
+  return { lose, reads: () => n };
+}
+
+/** Ask `text` in the panel's box. */
+async function askHere(text: string) {
+  const box = screen.getByRole("textbox", { name: "Ask Crewlet" });
+  fireEvent.change(box, { target: { value: text } });
+  await act(async () => {
+    fireEvent.keyDown(box, { key: "Enter" });
+  });
+}
+
+// A QUESTION WHOSE ANSWER WAS LOST AFTER A READ DREW ITS TURN is drawn once,
+// as the engine holds it, by the read made at once, with nothing else moving
+// the conversation. Mutation: read nothing at the loss, and it is drawn
+// twice, the second time saying it could not be sent and is back in the box.
+test("a question whose answer was lost after a read drew its turn is drawn once", async () => {
+  const engineNow = engineLosingAnswers((n) => lostIn("Release", n > 1));
+  mount();
+  await act(async () => {
+    await openConversation(LOST_IN);
+  });
+  await askHere("Ship it?");
+  const tab = new BroadcastChannel("crewlet-assistant-conversations");
+  tab.postMessage({ kind: "moved", conversation: LOST_IN, turn: TAKEN });
+  tab.close();
+  await waitFor(() => expect(conversation().turns.some((t) => t.id === TAKEN)).toBe(true));
+  await act(async () => engineNow.lose());
+  await waitFor(() => expect(engineNow.reads()).toBe(3));
+  await waitFor(() => expect(conversation().turns.map((t) => t.id)).toEqual([ANSWERED, TAKEN]));
+  expect(screen.getAllByRole("article", { name: "You said" })).toHaveLength(2);
+  expect(document.body.textContent).not.toContain("could not be sent");
+});
+
+// ONE THE ENGINE DID NOT TAKE, its answer lost with the panel closed, is back
+// in the box when the panel opens again, said as not sent: the read made at
+// once holds no turn begun since it was asked, so the question stays for the
+// box to take its words back. Mutation: leave every question whose outcome is
+// unknown to the read, and its words are gone.
+test("a question the engine did not take, its answer lost with the panel closed, is back in the box when it opens again", async () => {
+  const engineNow = engineLosingAnswers((n) => lostIn(n > 1 ? "Release notes" : "Release", false));
+  const first = mount();
+  await act(async () => {
+    await openConversation(LOST_IN);
+  });
+  await askHere("Ship it?");
+  first.unmount();
+  await act(async () => engineNow.lose());
+  await eventually(() => expect(conversation().title).toBe("Release notes"));
+  mount();
+  const box = screen.getByRole("textbox", { name: "Ask Crewlet" }) as HTMLTextAreaElement;
+  await waitFor(() => expect(box.value).toBe("Ship it?"));
+  expect(document.body.textContent).toContain(
+    "The question could not be sent. Check your connection and try again.",
+  );
+  expect(document.body.textContent).toContain("Your question is back in the box below.");
+});
+
 // ASK CREWLET'S MODEL IS CHOSEN IN SETTINGS › MODELS ALONE: the panel offers no
 // picker and names no model; with none, a reader who may choose it is sent
 // there, and anybody else reads why with no way there.

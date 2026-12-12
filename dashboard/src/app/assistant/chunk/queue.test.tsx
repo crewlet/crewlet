@@ -404,6 +404,16 @@ const runningElsewhere = (open: boolean) => () => {
   };
 };
 
+/** The conversation as a read finds it with its first question alone, answered. */
+const answeredOnly = () => {
+  const read = runningElsewhere(false)();
+  return {
+    ...read,
+    messages: read.messages.filter((m) => m.turn_id === FIRST_TURN),
+    turns: read.turns.filter((t) => t.turn_id === FIRST_TURN),
+  };
+};
+
 const TURN_RUNNING = {
   error: "assistant_turn_running",
   message: "Ask Crewlet is still working on this conversation.",
@@ -463,12 +473,13 @@ test("an engine that keeps refusing with no answer in view is asked twice at mos
 
 // A GATEWAY'S ANSWER NAMING AN ANSWER RUNNING IS NO WORD OF THE ENGINE'S
 // ([RestError.unanswered]), and the question may have landed: it is never
-// kept to go again by itself, and stands as a question nobody answered.
-// Mutation: keep it on the code alone, and it waits and is sent twice.
+// kept to go again by itself, and stands as a question nobody answered where
+// the read made for it holds no turn begun since. Mutation: keep it on the
+// code alone, and it waits and is sent twice.
 test("a gateway's refusal naming an answer running keeps nothing to send again", async () => {
   const engineNow = engine({
     question: (n) => (n === 2 ? gatewayTurnRunning() : null),
-    transcript: runningElsewhere(false),
+    transcript: answeredOnly,
   });
   await answering();
   await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
@@ -486,13 +497,13 @@ test("a gateway's refusal naming an answer running keeps nothing to send again",
 
 // A PLAN'S QUESTION A GATEWAY TURNED AWAY NAMING AN ANSWER RUNNING is no word
 // of the engine's either ([RestError.unanswered]), and may have landed: it
-// stays in the thread as a question nobody answered, and hands the plan no
-// code to ask it again on. Mutation: withdraw it on the code alone, and it
-// leaves the thread.
+// stays in the thread as a question nobody answered where the read made for
+// it holds no turn begun since, and hands the plan no code to ask it again
+// on. Mutation: withdraw it on the code alone, and it leaves the thread.
 test("a gateway's refusal naming an answer running leaves a plan's question in the thread", async () => {
   const engineNow = engine({
     question: (n) => (n === 2 ? gatewayTurnRunning() : null),
-    transcript: runningElsewhere(false),
+    transcript: answeredOnly,
   });
   await answering();
   await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
