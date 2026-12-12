@@ -1120,3 +1120,46 @@ func TestABreakSpelledAtTwoLayersIsNoBreak(t *testing.T) {
 	}
 	streamAgrees(t, r, fmt.Sprintf("%q", text), text, got, true)
 }
+
+// A RUN OF BACKSLASHES ESCAPES AT THE LAYER ONE DECODE STEP AT A TIME REACHES
+// ([escapeStep]): a run of n escapes the byte after it at the first layer
+// where what is left of it is odd, so a break or a spacing escape spelled at
+// a layer is read at that layer alone ([layeredAt], [escapedBlankLen]), and a
+// run that is even at every layer escapes nothing.
+//
+// Mutation: escape at an even run, or at every run at once, and a row reads
+// at another layer.
+func TestARunOfBackslashesEscapesAtTheLayerItsDecodingReaches(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		text         string
+		layer        int
+		brk, spacing int
+	}{
+		{`\n`, 1, 2, 0},
+		{`\\n`, 2, 3, 0},
+		{`\\\n`, 1, 4, 0},
+		{`\\\\n`, 3, 5, 0},
+		{`\\\\\\n`, 2, 7, 0},
+		{`\r\n`, 1, 4, 0},
+		{`\\r\\n`, 2, 6, 0},
+		{`\r\\n`, 1, 0, 2},
+		{`\\r\n`, 2, 0, 3},
+		{`\t`, 1, 0, 2},
+		{`\\t`, 2, 0, 3},
+		{`\\\t`, 1, 0, 4},
+		{`\\\\u0009`, 3, 0, 9},
+		{`\\\\\\\\x`, 4, 0, 0},
+	} {
+		n := len(c.text) - len(strings.TrimLeft(c.text, `\`))
+		if got := escapeLayer(n); got != c.layer {
+			t.Errorf("%q: a run of %d escapes at layer %d, want %d", c.text, n, got, c.layer)
+		}
+		if got := layeredAt(c.text, 0, escapedBreaks[:]); got != c.brk {
+			t.Errorf("%q: a break of %d bytes, want %d", c.text, got, c.brk)
+		}
+		if got := escapedBlankLen(c.text, 0); got != c.spacing {
+			t.Errorf("%q: spacing of %d bytes, want %d", c.text, got, c.spacing)
+		}
+	}
+}
