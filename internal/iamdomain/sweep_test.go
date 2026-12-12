@@ -204,14 +204,14 @@ func TestASweepPastTheBucketCountIsRefused(t *testing.T) {
 	}
 }
 
-// EACH COLUMN IS COLLECTED AGAINST ITS OWN CARRIED INSTANT: a session's end
-// and an invitation's redemption, which the broker stamped, against Closed; a
-// session's absolute deadline and an invitation's expiry, which the fleet's
-// time stamped, against Expired. Every row here stopped at one instant, and a
-// record carrying the two bounds on either side of it collects one half.
+// EACH COLUMN IS COLLECTED AGAINST ITS OWN CARRIED INSTANT: a session's end,
+// an invitation's redemption and a credential's revocation, which the broker
+// stamped, against Closed; a session's absolute deadline, an invitation's
+// expiry and a credential's, which the fleet's time stamped, against Expired.
+// Every row here stopped at one instant, and a record carrying the two bounds
+// on either side of it collects one half.
 //
-// Mutation: collect any of the four against the other instant, and this is
-// red.
+// Mutation: collect any of the six against the other instant, and this is red.
 func TestEachColumnIsCollectedAgainstItsOwnCarriedInstant(t *testing.T) {
 	t.Parallel()
 	stopped := brokerAt.Add(-iamdomain.SessionRowGrace)
@@ -252,11 +252,29 @@ func TestEachColumnIsCollectedAgainstItsOwnCarriedInstant(t *testing.T) {
 			}
 			plantRedeemed(t, rig.db, "redeemed", stopped, bucket)
 			plantExpiring(t, rig.db, "expiring", stopped, bucket)
+			// A SERVICE ACCOUNT'S TWO TOKENS, in a bucket of its own: one the
+			// broker stamped revoked at `stopped`, one whose deadline it is.
+			pipeline := enrolPipeline(t, rig.writeRig)
+			setCredentials(t, rig.writeRig, pipeline, "tokens",
+				iamdomain.Credential{V: iamdomain.DocumentVersion, ID: "revoked",
+					Method: iamdomain.MethodToken, Verifier: "h1", RevokedAt: stopped},
+				iamdomain.Credential{V: iamdomain.DocumentVersion, ID: "lapsed",
+					Method: iamdomain.MethodToken, Verifier: "h2",
+					ExpiresAt: fleettime.StoredDeadline(stopped)})
+			if err := rig.db.Tx(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), `UPDATE iam_credentials
+					SET revoked_at = ? WHERE id = 'revoked'`, stopped.UnixMilli())
+				return err
+			}); err != nil {
+				t.Fatalf("plant the revocation's broker instant: %v", err)
+			}
 
-			rig.apply(sweepRecord(t, iamdomain.Sweep{
-				V: iamdomain.DocumentVersion, Bucket: bucket,
-				Expired: c.expired, Closed: c.closed,
-			}), brokerAt)
+			for _, b := range []iamdomain.Bucket{bucket, iamdomain.BucketOf(pipeline)} {
+				rig.apply(sweepRecord(t, iamdomain.Sweep{
+					V: iamdomain.DocumentVersion, Bucket: b,
+					Expired: c.expired, Closed: c.closed,
+				}), brokerAt)
+			}
 			for _, row := range []struct {
 				what  string
 				query string
@@ -266,6 +284,8 @@ func TestEachColumnIsCollectedAgainstItsOwnCarriedInstant(t *testing.T) {
 				{"the lapsed session", `SELECT COUNT(*) FROM iam_sessions WHERE lineage = 'lapsed'`, c.keepLapsed},
 				{"the redeemed invitation", `SELECT COUNT(*) FROM iam_invites WHERE id = 'redeemed'`, c.keepRedeemed},
 				{"the expired invitation", `SELECT COUNT(*) FROM iam_invites WHERE id = 'expiring'`, c.keepExpiry},
+				{"the revoked token", `SELECT COUNT(*) FROM iam_credentials WHERE id = 'revoked'`, c.keepEnded},
+				{"the lapsed token", `SELECT COUNT(*) FROM iam_credentials WHERE id = 'lapsed'`, c.keepLapsed},
 			} {
 				if kept := countRows(t, rig.db, row.query) == 1; kept != row.kept {
 					t.Errorf("%s kept: %v, want %v (Expired %s, Closed %s, stopped %s)",
