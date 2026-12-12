@@ -768,6 +768,8 @@ func (r *Reader) pastFlow(ctx context.Context, past *itemPast, seats SeatPast,
 				}
 				posture.Seats[row.assignee] = seat
 			}
+			// THE HISTORICAL INSTANT, never a fleet bound ([TrackerNow]): this
+			// rebuilds what the item's flow was at, judged as of then.
 			flow, err := past.evaluate(ctx, tx, flowAt{now: at.UTC(), posture: posture}, row, last)
 			if err != nil {
 				return err

@@ -655,7 +655,7 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 			// AND THE WATCHES, so a lead or an administrator stops one from
 			// the item's rail through the act route.
 			Watches: engine.OperatorWatches(e),
-			Fleet:   e.FleetTime,
+			Fleet:   e.FleetTime(),
 			// AND THE RANKED SEARCH. It reads, so it takes no actor —
 			// the corpus is the same for everybody and there is nothing
 			// to attribute — and without it the operator catalogue

@@ -40,7 +40,7 @@ var _ tools.SeatCallable = (*watchWorkItem)(nil)
 // read and write a registration makes beside it, and the fleet's time its end
 // is converted to.
 func watches(d WorkDeps) bool {
-	return d.Watches != nil && d.Writer != nil && d.Reader != nil && d.Fleet != nil
+	return d.Watches != nil && d.Writer != nil && d.Reader != nil && !d.Fleet.IsZero()
 }
 
 func (t *watchWorkItem) Name() string { return worklet.WatchWorkItemTool }
@@ -235,7 +235,7 @@ func (t *watchWorkItem) register(ctx context.Context, actor Actor, watcher WorkW
 	// ONE READING judges the agent's until and converts it: this node's clock,
 	// then the fleet's time pinned after it (watch.Registration.End).
 	now := t.deps.now()
-	fleet := t.deps.Fleet().Pinned()
+	fleet := t.deps.Fleet.Pinned()
 	asked, refusal := t.readRegistration(args, now)
 	if refusal != "" {
 		return failed(refusal), nil
@@ -496,7 +496,8 @@ func (t *watchWorkItem) stop(ctx context.Context, actor Actor, watcher WorkWatch
 // not yet passed) and whether another watch still runs for it.
 func (t *watchWorkItem) heldBy(item worklet.TaskDetail, w worklet.Watch) (waits, other bool) {
 	start := item.Task.StartAt
-	waits = start != nil && start.After(t.deps.now()) && item.Task.WaitReason == waitReasonOf(w.Said)
+	waits = start != nil && start.After(worklet.TrackerNow(t.deps.Fleet)) &&
+		item.Task.WaitReason == waitReasonOf(w.Said)
 	other = slices.ContainsFunc(item.Watches, func(o worklet.Watch) bool {
 		return o.Active() && o.ID != w.ID
 	})

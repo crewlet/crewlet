@@ -116,6 +116,13 @@
   - `internal/agent/builtin.TestAWatchsEndIsConvertedAtReceipt`
   - `internal/worklet.TestAWatchsEndEncodesAsItsTimeDid`
   - `internal/worklet.TestAWatchEndFinerThanItsRowIsRefused`
+  - `internal/worklet.TestATrackerReadIsNeverEarlyOnASkewedAsker`
+  - `internal/worklet.TestTheFlowDutyIsNeverEarlyOnANodeAhead`
+  - `internal/worklet.TestABackfilledFlowIsTheRecordedFlow`
+  - `internal/pickup.TestAPassReadsReadyWorkAtTheFleetsEarliestEdgeOnce`
+  - `internal/agent/builtin.TestTheWorkToolsAskAtTheFleetsEarliestEdge`
+  - `internal/agent/prefetch.TestATurnsOpenAsksAreReadAtTheFleetsEarliestEdgeOnce`
+  - `internal/api/queries.TestTheWorkAnswersAskAtTheFleetsEarliestEdge`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -253,6 +260,18 @@ names on the reading it validated it against (`watch.Registration.End`,
 rounded up to the microsecond its row keeps), and the duty's holder judges it
 on `watch.Clock`. A watch's next run is minted the same way by the holder that
 ran it (`watch.Run.Next`) and judged by whichever node holds the duty next.
+
+**A tracker read is asked at the fleet's earliest edge** (`worklet.TrackerNow`,
+held to `iam.WindowClockErr` and read once per pass): every judgment it makes
+is "has X passed" (an item's start, its due date through the company's day,
+the stuck and quiet windows, the due grace), so a node ahead never judges one
+early, and an "as of" it dates reads at most 2·`iam.WindowClockErr` behind.
+The instant crosses the estate as the operation's own `now`, so there is no
+wire change, and in a mixed fleet an older asker still sends its raw clock.
+What the read judges against stays as written: `updated_at` and
+`status_entered_at` are their writer's or the log's instants. A backfill of an
+item's past flow is judged at the historical instant it rebuilds, never at a
+fleet bound.
 
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the

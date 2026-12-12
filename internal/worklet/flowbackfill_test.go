@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -59,7 +60,8 @@ func backfillDutyOn(t *testing.T, r *roundTrip, postures worklet.Postures,
 	writer, err := worklet.NewWriter(worklet.WriterDeps{
 		Publisher: r.publisher, DB: r.db.Reader(), NodeID: r.nodeID, Claims: r.claims,
 		Actor: r.nodeID, ActorKind: worklet.AuthorSystem,
-		Now: func() time.Time { return r.at },
+		Now:   func() time.Time { return r.at },
+		Fleet: fleettime.New(func() time.Time { return r.at }, nil),
 	})
 	if err != nil {
 		t.Fatalf("system writer: %v", err)

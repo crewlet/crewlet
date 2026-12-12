@@ -427,7 +427,7 @@ func TestTheOperatorCatalogueIsDrawnFromTheSeatOne(t *testing.T) {
 		Work: builtin.WorkDeps{
 			Reader: stubWorkReader{}, Writer: stubWorkWriter,
 			Merges: stubWorkMerger, Moves: stubWorkMover, Watches: stubWorkWatcher,
-			Fleet: func() fleettime.Clock { return fleettime.New(nil, nil) },
+			Fleet: fleettime.New(nil, nil),
 		},
 		Pages: builtin.PageDeps{Reader: stubPageReader{}, Writer: stubPageWriter{}},
 	})})
@@ -459,7 +459,7 @@ func TestEveryToolAnOperatorIsOfferedCarriesItsHints(t *testing.T) {
 		Work: builtin.WorkDeps{
 			Reader: stubWorkReader{}, Writer: stubWorkWriter,
 			Merges: stubWorkMerger, Moves: stubWorkMover, Watches: stubWorkWatcher,
-			Fleet: func() fleettime.Clock { return fleettime.New(nil, nil) },
+			Fleet: fleettime.New(nil, nil),
 		},
 		Pages: builtin.PageDeps{Reader: stubPageReader{}, Writer: stubPageWriter{}},
 	})})

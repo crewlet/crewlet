@@ -87,7 +87,7 @@ func encodeSuiteGate(node string, readmit bool) ([]byte, error) {
 func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.ReplicatedReader) error {
 	w, err := worklet.NewWriter(worklet.WriterDeps{
 		Publisher: pub, DB: db, NodeID: statelogtest.SuiteWriter,
-		Actor: "suite", ActorKind: worklet.AuthorSystem,
+		Actor: "suite", ActorKind: worklet.AuthorSystem, Fleet: fleettime.New(nil, nil),
 	})
 	if err != nil {
 		return err

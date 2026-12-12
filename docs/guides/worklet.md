@@ -585,6 +585,8 @@ Every axis draws the absent value as its own labelled column: "nobody is assigne
 
 The day is cut at **the company's own midnight, on the company's [clock](../getting-started/configuration.md#the-companys-clock)** (the top-level `timezone`, UTC when absent): the instant a row's overdue mark derives from, every `due=` filter resolves against, and a person's own day and the workload's overdue counts are cut on, whether a seat, an operator's assistant or the dashboard asked. That is why the bands are the engine's, not each screen's: cut in a browser they used the *reader's* midnight and week, so a task could sit under Earlier on a row the same answer marked due today and not overdue.
 
+Every read that judges whether a time has passed (the day cut, an item's start, the stuck and quiet windows) asks at the earliest the fleet's time can be, so a node whose clock runs ahead reads no start passed, date overdue or item stuck early by its skew, and an answer's "as of" is at most 20 seconds behind.
+
 "Midnight" means the first moment of the company's date, which in a few zones is not 00:00. Chile, Cuba, Lebanon and Egypt start summer time by moving the clock from 00:00 to 01:00, so that day (and "today", and an all-day due date) begins at 01:00; where a zone sets the clock back from 01:00 to 00:00, as Cuba does, midnight happens twice and the day begins at the first. The week is the ISO week, Monday to Monday.
 
 The dashboard draws due and start dates as the company's date for every reader: a task due on the 30th reads Nov 30 in its rail, list row, card, history and calendar cell, never the 29th for a reader west of the company's clock.

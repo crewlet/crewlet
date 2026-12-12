@@ -178,7 +178,7 @@ type PageReader interface {
 // ---- work -------------------------------------------------------------- //
 
 func (s Sources) workItems(ctx context.Context, p Params) (any, error) {
-	now := s.clock()
+	now := s.trackerNow()
 	// THROUGH THE EXPANSION, so a `view=` or `preset=` is the defaults it
 	// stands for rather than a key nothing reads.
 	//
@@ -339,7 +339,7 @@ func (s Sources) workItem(ctx context.Context, p Params) (any, error) {
 	detail, err := s.Work.Task(ctx, ref, worklet.DetailWants{
 		Comments: true, History: true, Links: true, Fields: true,
 		Units: s.chartUnits(),
-		Clock: &worklet.DayClock{Now: s.clock(), Zone: s.zone()},
+		Clock: &worklet.DayClock{Now: s.trackerNow(), Zone: s.zone()},
 	}, fresh)
 	switch {
 	case unread && errors.Is(err, worklet.ErrNoTask):
@@ -571,7 +571,7 @@ func (s Sources) workViews(ctx context.Context, p Params) (any, error) {
 		// THE COUNT BESIDE A PIN IS THE BOARD IT OPENS: the view run on
 		// the company's own clock, which every relative date in it is
 		// cut on — the pair `work_items` parses with.
-		Counts: counts, Now: s.clock(), Zone: s.zone(),
+		Counts: counts, Now: s.trackerNow(), Zone: s.zone(),
 	})
 	if err != nil {
 		return nil, err
@@ -628,7 +628,7 @@ func (s Sources) workSavedViews(ctx context.Context, p Params) (any, error) {
 		Units:  s.chartUnits(),
 		Level:  fresh.Level, MaxLag: fresh.MaxLag, MaxLagSeq: fresh.MaxLagSeq,
 		Floors: fresh.Floors,
-		Counts: counts, Now: s.clock(), Zone: s.zone(),
+		Counts: counts, Now: s.trackerNow(), Zone: s.zone(),
 	})
 	if err != nil {
 		return nil, err
@@ -729,7 +729,7 @@ func (s Sources) workPerson(ctx context.Context, p Params) (any, error) {
 		MaxLag:    fresh.MaxLag,
 		MaxLagSeq: fresh.MaxLagSeq,
 		Floors:    fresh.Floors,
-	}, s.clock())
+	}, s.trackerNow())
 	if err != nil {
 		return nil, err
 	}
@@ -992,7 +992,7 @@ func (s Sources) workWorkload(ctx context.Context, p Params) (any, error) {
 		Units: s.chartUnits(),
 		Level: fresh.Level, MaxLag: fresh.MaxLag, MaxLagSeq: fresh.MaxLagSeq,
 		Floors: fresh.Floors,
-	}, s.clock(), s.zone())
+	}, s.trackerNow(), s.zone())
 	if err != nil {
 		return nil, err
 	}
@@ -1112,7 +1112,7 @@ func (s Sources) workActivity(ctx context.Context, p Params) (any, error) {
 		notified := p.Bool("notified", true)
 		q.Notified = &notified
 	}
-	answer, err := s.Work.Activity(ctx, q, s.clock())
+	answer, err := s.Work.Activity(ctx, q, s.trackerNow())
 	switch {
 	case errors.Is(err, worklet.ErrNoTask):
 		return nil, ErrNotFound
@@ -1162,7 +1162,7 @@ func (s Sources) workMyWork(ctx context.Context, p Params) (any, error) {
 		Floors: fresh.Floors,
 		// THE AGENT SEATS, so holding up counts the agent work a person holds.
 		Agents: agents,
-	}, s.clock(), s.zone())
+	}, s.trackerNow(), s.zone())
 	if err != nil {
 		return nil, err
 	}

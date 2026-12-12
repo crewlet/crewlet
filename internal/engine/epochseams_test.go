@@ -111,8 +111,9 @@ var classified = map[string]struct {
 	"worklet.WriterDeps.ActorKind": {seamNone, "what kind of party writes"},
 	"worklet.WriterDeps.Leads": {seamValue, "the leads a create's, a purge's and a " +
 		"dependency's wakes fall back to"},
-	"worklet.WriterDeps.Now":  {seamNone, "the clock"},
-	"worklet.WriterDeps.Zone": {seamValue, "the company's clock a date given as an instant is cut to a day by"},
+	"worklet.WriterDeps.Now":   {seamNone, "the clock"},
+	"worklet.WriterDeps.Fleet": {seamNone, "the fleet's time a departed seat's work is judged on"},
+	"worklet.WriterDeps.Zone":  {seamValue, "the company's clock a date given as an instant is cut to a day by"},
 
 	"estate.Backend.Tracker": {seamNone, "the copy's reader, over its rows and its log's read " +
 		"authority alone; the units it renders are ServerSeams.Units"},

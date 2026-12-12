@@ -667,7 +667,7 @@ func (e *Engine) openWork(ctx context.Context, company *Company, handle string) 
 	if reads := OperatorNative(e); reads.Tracker {
 		tracker = reads.Work
 	}
-	return openWorkOf(ctx, tracker, company.Config.Location(), handle, waiting)
+	return openWorkOf(ctx, tracker, worklet.TrackerNow(e.FleetTime()), company.Config.Location(), handle, waiting)
 }
 
 // trackerTasks is the tracker's task read open work is counted through.
@@ -676,8 +676,9 @@ type trackerTasks interface {
 }
 
 // openWorkOf is seat handle's open work: the runs waiting on a person, and the
-// work items asked on or assigned in tracker, nil where the company has none.
-func openWorkOf(ctx context.Context, tracker trackerTasks, loc *time.Location, handle string,
+// work items asked on or assigned in tracker, nil where the company has none,
+// every page read at now ([worklet.TrackerNow]).
+func openWorkOf(ctx context.Context, tracker trackerTasks, now time.Time, loc *time.Location, handle string,
 	waiting []accessreview.Run) (accessreview.Work, error) {
 
 	w := accessreview.Work{Runs: waiting[:min(len(waiting), accessreview.MaxListed)]}
@@ -687,7 +688,6 @@ func openWorkOf(ctx context.Context, tracker trackerTasks, loc *time.Location, h
 	if tracker == nil {
 		return w, nil
 	}
-	now := time.Now().UTC()
 	page := func(limit int, params worklet.MapParams) (worklet.Answer, error) {
 		return workPage(ctx, tracker, now, loc, limit, params)
 	}

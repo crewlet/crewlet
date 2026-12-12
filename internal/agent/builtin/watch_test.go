@@ -102,11 +102,11 @@ func watchArgs() map[string]any {
 // turn's seat (eng) holds in progress, decided by chart.
 func watchRig(t *testing.T, chart authz.Chart) (*tools.Registry, *fakeTracker, *fakeWatcher) {
 	t.Helper()
-	return watchRigOn(t, chart, watchFleet)
+	return watchRigOn(t, chart, watchFleet())
 }
 
 // watchRigOn is watchRig on a node whose fleet's time is fleet.
-func watchRigOn(t *testing.T, chart authz.Chart, fleet func() fleettime.Clock) (*tools.Registry, *fakeTracker,
+func watchRigOn(t *testing.T, chart authz.Chart, fleet fleettime.Clock) (*tools.Registry, *fakeTracker,
 	*fakeWatcher) {
 	t.Helper()
 	trk, w := newFakeTracker(), newFakeWatcher()
@@ -191,15 +191,13 @@ func TestAWatchIsRefusedSayingWhatToChange(t *testing.T) {
 // the named instant, and every node behind ends the watch an hour late.
 func TestAWatchsEndIsConvertedAtReceipt(t *testing.T) {
 	t.Parallel()
-	ahead := func() fleettime.Clock {
-		return fleettime.New(func() time.Time { return watchNow },
-			func() (time.Duration, time.Duration, bool) { return time.Hour, time.Second, true })
-	}
+	ahead := fleettime.New(func() time.Time { return watchNow },
+		func() (time.Duration, time.Duration, bool) { return time.Hour, time.Second, true })
 	reg, trk, w := watchRigOn(t, chartRefuses, ahead)
 	if got := callWorkAs(colleagueCaller(), t, reg, worklet.WatchWorkItemTool, watchArgs()); got.Failed {
 		t.Fatalf("the registration failed: %s", got.Output)
 	}
-	want := ahead().DeadlineIn(48 * time.Hour)
+	want := ahead.DeadlineIn(48 * time.Hour)
 	if len(w.records) != 1 || w.records[0].Until == nil || !w.records[0].Until.Equal(want) {
 		t.Fatalf("the definition is %+v, want its end at %s on the fleet's time", w.records, want.Shown())
 	}

@@ -69,7 +69,7 @@ func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 	// THE SEAT'S OWN OPEN ASKS, on Worklet's tracker alone: a vendor tracker
 	// holds no asks this engine can read.
 	if e.router != nil && company.Config.TrackerBackendFor() == config.TrackerWorklet {
-		src.Asks = ownAsks{work: e.router.Work()}
+		src.Asks, src.Fleet = ownAsks{work: e.router.Work()}, e.FleetTime()
 	}
 	// Left unset rather than a nil *Registry, which would satisfy the
 	// interface and then be dereferenced; unset renders raw platform ids.
@@ -94,9 +94,10 @@ func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 // serves the tracker.
 type ownAsks struct{ work estate.Work }
 
-func (a ownAsks) OwnAsks(ctx context.Context, asker, person string, limit int) (worklet.OwnAsks, error) {
+func (a ownAsks) OwnAsks(ctx context.Context, asker, person string, limit int,
+	now time.Time) (worklet.OwnAsks, error) {
 	return a.work.OwnAsks(ctx, worklet.OwnAsksQuery{Asker: asker, AskedOf: person, Limit: limit,
-		Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)}, time.Now())
+		Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)}, now)
 }
 
 // taskReads is the tracker's read of one task, as the estate router serves it.

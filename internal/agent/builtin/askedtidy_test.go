@@ -90,6 +90,7 @@ func askedSurface(t *testing.T, reader *askedTracker) map[string]tools.Callable 
 	out := map[string]tools.Callable{}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Work: builtin.WorkDeps{
+			Fleet:  fleettime.New(nil, nil),
 			Reader: reader, Writer: trk.as, Actor: builtin.PrincipalActor,
 		},
 		Authorize: builtin.Decide(chartRefuses, fleettime.New(nil, nil)),
@@ -367,6 +368,7 @@ func tidyRig(t *testing.T, chart authz.Chart) (map[string]tools.Callable, *trash
 	out := map[string]tools.Callable{}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Work: builtin.WorkDeps{
+			Fleet:  fleettime.New(nil, nil),
 			Reader: trk, Writer: trk.as, Actor: builtin.PrincipalActor,
 			TrashWriter: func(builtin.Actor) builtin.TrashWriter { return spy },
 		},
