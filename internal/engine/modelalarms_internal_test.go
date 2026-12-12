@@ -26,10 +26,11 @@ func conditionOf(t *testing.T, conditions []statelog.ModelCondition, key string)
 }
 
 // A MODEL'S CONDITION IS THE FLEET'S, JOINED FROM EVERY NODE'S STATUS RECORD: a
-// refusal on one node stands until an answer on ANY node is newer; the latest
-// window and the earliest wait across nodes are the entry's; a token's expiry
-// is computed from when the store wrote it; and "nothing signs it in" is this
-// node's reading, and only for an entry some seat or the assistant runs.
+// refusal on one node stands until an answer on ANY node is newer; the window
+// with the most left and the longest wait across nodes are the entry's; a
+// token's expiry is computed from when the store wrote it; and "nothing signs
+// it in" is this node's reading, and only for an entry some seat or the
+// assistant runs.
 //
 // Mutation: read the refusal off one node, take any node's window rather than
 // the latest, or raise "no sign-in" for an entry nothing runs, and this fails.
@@ -47,16 +48,16 @@ func TestAModelsConditionIsTheFleetsStatusRecords(t *testing.T) {
 	nodes := map[string][]coord.ModelStatus{
 		"node-1": {
 			{Key: "default", Resolves: true, LastAnswer: early,
-				SittingOut: &coord.ModelSitOut{Until: now.Add(time.Hour), Window: "session"},
-				Parked:     []coord.ParkedSeat{{Seat: seat, Since: late}}},
+				SittingOut: &coord.ModelSitOut{Until: now.Add(time.Hour), Left: time.Hour, Window: "session"},
+				Parked:     []coord.ParkedSeat{{Seat: seat, Since: late}}, ParkedFor: time.Minute},
 			{Key: "recovered", Resolves: true, LastFailure: &coord.ModelFailure{Kind: "auth", At: early, Said: "401"}},
 			{Key: "idle"}, {Key: "unsigned-run"},
 		},
 		"node-2": {
 			{Key: "default", Resolves: true,
 				LastFailure: &coord.ModelFailure{Kind: "auth", At: late, Said: "Failed to authenticate"},
-				SittingOut:  &coord.ModelSitOut{Until: now.Add(3 * time.Hour), Window: "weekly"},
-				Parked:      []coord.ParkedSeat{{Seat: seat, Since: early}}},
+				SittingOut:  &coord.ModelSitOut{Until: now.Add(3 * time.Hour), Left: 3 * time.Hour, Window: "weekly"},
+				Parked:      []coord.ParkedSeat{{Seat: seat, Since: early}}, ParkedFor: time.Hour},
 			{Key: "recovered", Resolves: true, LastAnswer: late},
 		},
 	}
@@ -64,7 +65,8 @@ func TestAModelsConditionIsTheFleetsStatusRecords(t *testing.T) {
 	lifetimes := map[string]time.Duration{"default": 365 * 24 * time.Hour, "recovered": 365 * 24 * time.Hour}
 	named := map[string]bool{"default": true, "recovered": true, "unsigned-run": true}
 
-	got := modelConditions(c, nodes, "node-1", stored, named, lifetimes, now)
+	got := modelConditions(c, nodes, "node-1", stored, named, lifetimes,
+		coord.StoreNowOn[coord.InNodeStatus](now.Add(time.Hour)), now)
 	def := conditionOf(t, got, "default")
 	if !def.RefusedAt.Equal(late) || def.RefusedSaid != "Failed to authenticate" {
 		t.Errorf("default's refusal = %v %q, want node-2's, newer than any answer", def.RefusedAt, def.RefusedSaid)
@@ -118,8 +120,8 @@ func TestAModelSitOutAnUncountedLiveNodeHoldsStandsOnItsLastRecord(t *testing.T)
 	leases := coordmemory.New()
 	fleet := coordmemory.NewFleet()
 	epoch := liveNode(t, leases, "node-b")
-	window := &coord.ModelSitOut{Until: now.Add(time.Hour), Since: now.Add(-time.Minute), Window: "weekly",
-		Said: "You've hit your weekly limit"}
+	window := &coord.ModelSitOut{Until: now.Add(time.Hour), Since: now.Add(-time.Minute), Left: time.Hour,
+		Window: "weekly", Said: "You've hit your weekly limit"}
 	if err := coordtest.PutNodeStatus(live, fleet, coord.NodeStatusRecord{Node: "node-b", Epoch: epoch, At: now,
 		Models: []coord.ModelStatus{{Key: "plan", SittingOut: window}}}); err != nil {
 		t.Fatalf("node-b's record: %v", err)
@@ -159,8 +161,8 @@ func TestThisNodesOwnModelRowsAreItsMemoryWhereNoRecordOfItsCounts(t *testing.T)
 	leases := coordmemory.New()
 	fleet := coordmemory.NewFleet()
 	epoch := liveNode(t, leases, "node-a")
-	window := &coord.ModelSitOut{Until: now.Add(time.Hour), Since: now.Add(-time.Minute), Window: "weekly",
-		Said: "You've hit your weekly limit"}
+	window := &coord.ModelSitOut{Until: now.Add(time.Hour), Since: now.Add(-time.Minute), Left: time.Hour,
+		Window: "weekly", Said: "You've hit your weekly limit"}
 	if err := coordtest.PutNodeStatus(live, fleet, coord.NodeStatusRecord{Node: "node-a", Epoch: epoch, At: now,
 		Models: []coord.ModelStatus{{Key: "plan", SittingOut: window}}}); err != nil {
 		t.Fatalf("node-a's record: %v", err)

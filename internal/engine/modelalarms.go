@@ -78,7 +78,16 @@ func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelo
 			Models: e.modelStatus(ctx), MCP: e.mcpStatus(ctx)}
 	}
 	if len(c.Config.Providers.LLM) > 0 {
-		e.modelsReading(c, statuses, now, out)
+		// THE BUCKET'S CLOCK, read after the rows it judges, and this node's
+		// own instant right after it, which the conditions are restated on.
+		statusNow, err := e.statusClock(ctx)
+		heard := e.now()
+		if err != nil {
+			log.WarnContext(ctx, "model_alarms_status_clock_unread", "error", err,
+				"detail", "the model alarms stand as last judged; no other clock judges the rows")
+		} else {
+			e.modelsReading(c, statuses, statusNow, heard, now, out)
+		}
 	}
 	if len(c.Config.MCPServers) > 0 {
 		out.MCPServers = mcpConditions(c, statuses, e.grantsReading(ctx, c))
@@ -110,23 +119,32 @@ func (e *Engine) heldRuns(ctx context.Context) []sandbox.PendingRun {
 }
 
 // modelsReading fills the model half of an alarm reading from the status
-// records [Engine.entriesReading] read.
+// records [Engine.entriesReading] read, judged at statusNow, restated on this
+// node's clock at heard, and gathered at now.
 func (e *Engine) modelsReading(c *Company, statuses map[string]coord.NodeStatusRecord,
-	now time.Time, out *statelog.Reading) {
+	statusNow coord.StoreNow[coord.InNodeStatus], heard, now time.Time, out *statelog.Reading) {
 
 	nodes := make(map[string][]coord.ModelStatus, len(statuses))
 	for node, status := range statuses {
 		nodes[node] = status.Models
 	}
 	out.Models = modelConditions(c, nodes, e.selfNode(), e.storedAt(), e.namedEntries(c),
-		e.tokenLifetimes(c), now)
+		e.tokenLifetimes(c), statusNow, heard)
 	out.ModelsAt = now
 }
 
 // modelConditions joins every node's rows into one condition per entry.
+//
+// JUDGED ON THE NODE STATUS BUCKET'S CLOCK, RESTATED ON THIS NODE'S: a window
+// is in force while the bucket's clock leaves it time, the latest is the one
+// with the most left, and the longest wait is the most waited
+// ([coord.ModelStatus.SitOutLeft], [coord.ModelStatus.Waited]). Each is
+// carried onto heard, an instant this node read after the bucket's clock, so
+// the alarm judging them at the reading's earlier instant ends a window late
+// and counts a wait short, never the other way, and no writer's clock enters.
 func modelConditions(c *Company, nodes map[string][]coord.ModelStatus, self string,
 	stored map[string]time.Time, named map[string]bool, lifetimes map[string]time.Duration,
-	now time.Time) []statelog.ModelCondition {
+	statusNow coord.StoreNow[coord.InNodeStatus], heard time.Time) []statelog.ModelCondition {
 
 	keys := slices.Sorted(maps.Keys(c.Config.Providers.LLM))
 	out := make([]statelog.ModelCondition, 0, len(keys))
@@ -146,6 +164,8 @@ func modelConditions(c *Company, nodes map[string][]coord.ModelStatus, self stri
 		}
 		var answered time.Time
 		var refused *coord.ModelFailure
+		var left, waited time.Duration
+		waits := false
 		for _, node := range slices.Sorted(maps.Keys(nodes)) {
 			for _, row := range nodes[node] {
 				if row.Key != key {
@@ -158,26 +178,25 @@ func modelConditions(c *Company, nodes map[string][]coord.ModelStatus, self stri
 					failure := *f
 					refused = &failure
 				}
-				if window := row.SittingOut; window != nil && now.Before(window.Until) &&
-					(m.SittingOut == nil || window.Until.After(m.SittingOut.Until)) {
-					latest := *window
-					m.SittingOut = &latest
+				if l := row.SitOutLeft(statusNow); l > left {
+					latest := *row.SittingOut
+					left, m.SittingOut = l, &latest
 				}
 				// THE FIRST WAIT, which travels whole beside the
 				// bounded list of seats ([coord.MaxModelParkedSeats]).
-				waiting := row.ParkedSince
-				for _, parked := range row.Parked {
-					if waiting.IsZero() || parked.Since.Before(waiting) {
-						waiting = parked.Since
-					}
-				}
-				if !waiting.IsZero() && (m.WaitingSince.IsZero() || waiting.Before(m.WaitingSince)) {
-					m.WaitingSince = waiting
+				if w, ok := row.Waited(statusNow); ok && (!waits || w > waited) {
+					waited, waits = w, true
 				}
 				if node == self && !row.Resolves && named[key] {
 					m.NoSignIn = true
 				}
 			}
+		}
+		if m.SittingOut != nil {
+			m.SittingOut.Until, m.SittingOut.Left = heard.Add(left), left
+		}
+		if waits {
+			m.WaitingSince = heard.Add(-waited)
 		}
 		if refused != nil && refused.At.After(answered) {
 			m.RefusedAt, m.RefusedSaid = refused.At, refused.Said

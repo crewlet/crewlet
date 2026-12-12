@@ -347,7 +347,7 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutWatchRun(ctx, "w-2", append([]byte{' '}, run...))
 		}})
 
-	retry := coord.ModelRetry{Key: escaped(coord.MaxModelEntryBytes), Mode: coord.RetryProbe, At: widestAt,
+	retry := coord.ModelRetry{Key: escaped(coord.MaxModelEntryBytes), Mode: coord.RetryProbe, Ask: seat,
 		By: actor, ByKind: iam.ActorOperator, OperatorID: credential}
 	add(PositionsWidest{Class: coord.ModelRetryClass, Key: coord.ModelRetryKey(retry.Key),
 		Bound: coord.SmallValueBytes, Record: retry,

@@ -49,7 +49,11 @@ var (
 		key:    coord.ModelRetryKey,
 		entry:  coord.ModelRetryEntry,
 		stored: func(r coord.ModelRetry, entry string, version uint64) coord.ModelRetry {
-			r.Key, r.At, r.Version = entry, r.At.UTC(), version
+			r.Key, r.Version, r.StoredAt = entry, version, coord.Stored[coord.InPositions]{}
+			return r
+		},
+		took: func(r coord.ModelRetry, at coord.Stored[coord.InPositions]) coord.ModelRetry {
+			r.StoredAt = at
 			return r
 		},
 	}
@@ -162,6 +166,20 @@ func (c entryClass[T]) create(ctx context.Context, f *FleetStore, entry string, 
 		return zero, false, unavailable("create "+c.name+" record of "+entry, err)
 	}
 	return c.stored(v, entry, revision), true, nil
+}
+
+// put writes an entry's record whatever it holds.
+func (c entryClass[T]) put(ctx context.Context, f *FleetStore, entry string, v T) (T, error) {
+	var zero T
+	raw, err := c.encode(entry, v)
+	if err != nil {
+		return zero, err
+	}
+	revision, err := f.positions.Put(ctx, c.key(entry), raw)
+	if err != nil {
+		return zero, unavailable("put "+c.name+" record of "+entry, err)
+	}
+	return c.stored(v, entry, revision), nil
 }
 
 // update writes an entry's record at the version it was read at. No version is
@@ -300,43 +318,15 @@ func (f *FleetStore) ListModelRetries(ctx context.Context) ([]coord.ModelRetry, 
 	return retryClass.list(ctx, f)
 }
 
-// PutModelRetry records a retry, keeping the later stamp.
-//
-// A READ, THEN A CREATE OR AN UPDATE AT THE VERSION READ, retried on a lost
-// race, so a later stamp is never overwritten by an earlier one.
+// PutModelRetry records a retry over whatever the entry holds: the latest
+// write in the register's order stands, whose clear is a superset of every
+// earlier one's (internal/coord's modelretry.go).
 func (f *FleetStore) PutModelRetry(ctx context.Context, r coord.ModelRetry) (coord.ModelRetry, error) {
 	if err := r.Validate(); err != nil {
 		return coord.ModelRetry{}, err
 	}
-	for range maxRetryRounds {
-		held, found, err := retryClass.read(ctx, f, r.Key)
-		if err != nil {
-			return coord.ModelRetry{}, err
-		}
-		if found && !r.At.After(held.At) {
-			return held, nil
-		}
-		var wrote bool
-		var stored coord.ModelRetry
-		if found {
-			stored, wrote, err = retryClass.update(ctx, f, r.Key, r, held.Version)
-		} else {
-			stored, wrote, err = retryClass.create(ctx, f, r.Key, r)
-		}
-		if err != nil {
-			return coord.ModelRetry{}, err
-		}
-		if wrote {
-			return stored, nil
-		}
-	}
-	return coord.ModelRetry{}, contended("PutModelRetry", r.Key)
+	return retryClass.put(ctx, f, r.Key, r)
 }
-
-// maxRetryRounds bounds [FleetStore.PutModelRetry]'s compare-and-set: a
-// person's gesture contends with at most a handful of others on the same
-// entry, so eight lost rounds is a store not settling, not a busy key.
-const maxRetryRounds = 8
 
 // DeleteModelRetry removes an entry's retry at a version.
 func (f *FleetStore) DeleteModelRetry(ctx context.Context, entry string, version uint64) (bool, error) {

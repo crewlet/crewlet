@@ -42,7 +42,8 @@ func rowOf(t *testing.T, rows []coord.ModelStatus, key string) coord.ModelStatus
 // since when. An entry sitting nothing out has no window, never a zero one.
 //
 // Mutation: publish another entry's window, drop the parked seats from a chain
-// member that is not its head, or publish the whole sign-in id, and this fails.
+// member that is not its head, publish the whole sign-in id, or a window's
+// time left as time past, and this fails.
 func TestEachEntrysRowIsItsSignInsStateOnThisNode(t *testing.T) {
 	t.Parallel()
 	c, _ := chainCompany(t,
@@ -64,8 +65,8 @@ func TestEachEntrysRowIsItsSignInsStateOnThisNode(t *testing.T) {
 	}
 	plan, spare := rowOf(t, rows, "plan"), rowOf(t, rows, "spare")
 	if plan.SittingOut == nil || !strings.Contains(plan.SittingOut.Said, "Usage limit reached") ||
-		plan.SittingOut.Until.IsZero() {
-		t.Errorf("the spent entry's window = %+v, want its sit-out in the vendor's words", plan.SittingOut)
+		plan.SittingOut.Until.IsZero() || plan.SittingOut.Left <= 0 {
+		t.Errorf("the spent entry's window = %+v, want its sit-out in the vendor's words, with time left", plan.SittingOut)
 	}
 	if spare.SittingOut != nil {
 		t.Errorf("the spare entry sits out %+v, want nothing", spare.SittingOut)

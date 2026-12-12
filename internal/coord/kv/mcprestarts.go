@@ -39,9 +39,9 @@ func (f *FleetStore) ListMCPRestarts(ctx context.Context) ([]coord.MCPRestart, e
 // PutMCPRestart records a restart, keeping the later stamp: a read, then a
 // create or an update at the version read, retried on a lost race.
 //
-// AT MOST [fleetCASAttempts] TIMES, not the person-paced [maxRetryRounds]:
-// every node that restarts the server records it, so its contenders are
-// bounded by the fleet's head count.
+// AT MOST [fleetCASAttempts] TIMES, not a person-paced bound: every node that
+// restarts the server records it, so its contenders are bounded by the
+// fleet's head count.
 func (f *FleetStore) PutMCPRestart(ctx context.Context, r coord.MCPRestart) (coord.MCPRestart, error) {
 	if err := r.Validate(); err != nil {
 		return coord.MCPRestart{}, err
