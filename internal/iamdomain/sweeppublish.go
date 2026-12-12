@@ -13,15 +13,12 @@ import (
 )
 
 // THE PUBLISHER HALF OF THE SWEEP (sweep.go is the half every data node runs),
-// run by ONE node under the fleet-singleton duty. It is the only place on the
-// retention path that reads a clock, each once per tick. The LOG's clock
-// ([LogClock]), which stamped every row's broker_at and every instant the
-// applier stores, turns a horizon into a POSITION (the newest trail row of a
-// class older than it, through `iam_history_class_idx`) and bounds what the
-// broker stamped; the fleet's time bounds the deadlines it stamped (ADR-0210).
-// Only positions and instants travel, so every node deletes the same rows, and
-// every bucket's record of a tick carries the same values rather than
-// sixty-four reads of a moving clock.
+// run by ONE node under the fleet-singleton duty: the only place on the
+// retention path that reads a clock, each once per tick (ADR-0210). The LOG's
+// ([LogClock]), which stamped every broker_at and every instant the applier
+// stores, turns a horizon into a POSITION (through `iam_history_class_idx`)
+// and bounds what the broker stamped; the fleet's bounds its deadlines. Only
+// positions and instants travel, so every node deletes the same rows.
 //
 // A bucket is DUE only when something in it is [SweepSlack] past its horizon,
 // and its record deletes everything past it: one record per bucket per day at

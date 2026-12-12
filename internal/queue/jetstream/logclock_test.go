@@ -32,6 +32,7 @@ func TestTheLogsClockIsTheOneItsRecordsAreStampedOn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the log's clock again: %v", err)
 	}
+	//fixedwait:stated three readings of the one stream leader's clock, the subject itself
 	if stored.Before(before) || after.Before(stored) {
 		t.Fatalf("the log's clock read %v then %v around a record stamped %v: not the clock "+
 			"its records are stamped on", before, after, stored)
