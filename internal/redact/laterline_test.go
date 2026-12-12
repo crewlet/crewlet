@@ -2,7 +2,9 @@ package redact_test
 
 import (
 	"bytes"
+	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -174,7 +176,8 @@ func TestALiveStreamWritesAValueALaterLineGivesAsTheWholeTextDoes(t *testing.T) 
 // it: over the same texts, at every line's end c, Secrets of the text up to
 // s = Settled(text[:c]) opens Secrets of the whole, as a caller showing only
 // the settled lines takes it (an assistant's turn, a box's kept output, a
-// run's title and its head, a frame's end read from its start).
+// run's title and its head, a frame's end read from its start), and Secrets
+// of the rest closes it, as a live stream showing each settled piece does.
 //
 // Mutation: as [TestAKeyWhoseValueALaterLineGivesHoldsThatLineAsItSettles]'s,
 // and a prefix ends in the line a second reading takes the value from, shown.
@@ -189,7 +192,7 @@ func TestWhatSettledSettlesIsTheWholeRedactionsStart(t *testing.T) {
 				c = len(text)
 			}
 			s := redact.SettledByBoth(t, text[:c])
-			if head := redact.Secrets(text[:s]); !strings.HasPrefix(want, head) {
+			if head := redact.Secrets(text[:s]); !strings.HasPrefix(want, head) || head+redact.Secrets(text[s:]) != want {
 				t.Fatalf("text %d, settled %d of %d:\ntext %q\nhead %q\nwant %q", i, s, c, text, head, want)
 			}
 			if end, _ := redact.SettledEnd(text[:s], 0); !strings.HasPrefix(want, end) {
@@ -226,5 +229,84 @@ func TestSettledStillReachesTheEndOfATextWhoseKeysAreDecided(t *testing.T) {
 	text := `{"log": "Password:\n"}` + "\n" + past
 	if got := redact.SettledByBoth(t, text); got != len(text) {
 		t.Errorf("a key whose readings find nothing below: Settled %d of %d", got, len(text))
+	}
+}
+
+// NO POINT SETTLES BETWEEN A KEY AND ITS SEPARATOR: a password key may cross a
+// line break before its separator (`pwd\n:`), and a cut there leaves no key, so
+// the value below the separator is shown. Over keys crossing a line or not,
+// trails of breaks after the separator, and one to three records with and
+// without values, a token before them, at every line's end Settled settles
+// where Secrets of the head and of the rest is Secrets of the whole, the sweep
+// held to the loop; and a live stream flushed after each write of every size to
+// 24 writes Secrets, of these and past wholeBytes, where a stream showed the
+// value of "pwd\n:\\n\r Zq7Kx0 pwd\n:\\n\r pwd\n:\\n\r " at every size.
+//
+// Mutation: drop the bar an unread hold stands up to its separator's line
+// with, or stand it where the hold is not unread only, and the value is shown.
+func TestNoPointSettlesBetweenAKeyAndItsSeparator(t *testing.T) {
+	t.Parallel()
+	const shown = "pwd\n:\\n\r Zq7Kx0 pwd\n:\\n\r pwd\n:\\n\r "
+	var texts []string
+	for _, key := range []string{"pwd", "Password"} {
+		for _, gap := range []string{"", "\n", "\r\n", " \n"} {
+			for _, sep := range []string{":", "=", ": "} {
+				for _, trail := range []string{"", `\n`, "\\n\r", "\r", "\n", `\n `, "\\n\r ", "\r ", "\n "} {
+					for n := 1; n <= 3; n++ {
+						for values := range 1 << n {
+							var b strings.Builder
+							for i := range n {
+								b.WriteString(key + gap + sep + trail)
+								if values&(1<<i) != 0 {
+									fmt.Fprintf(&b, "Zq7Kx%d ", i)
+								}
+							}
+							texts = append(texts, b.String())
+						}
+					}
+				}
+			}
+		}
+	}
+	if !slices.Contains(texts, shown) {
+		t.Fatalf("the texts hold no %q", shown)
+	}
+	live := func(text, want string) {
+		t.Helper()
+		for size := 1; size <= 24; size++ {
+			var out bytes.Buffer
+			s := redact.HeldToTheLoop(t, redact.NewLiveStream(&out))
+			for at := 0; at < len(text); at += size {
+				_, _ = s.Write([]byte(text[at:min(len(text), at+size)]))
+				_, _, _ = s.Flush()
+			}
+			if err := s.Close(); err != nil || out.String() != want {
+				t.Errorf("%q written %d bytes at a time, each flushed: Close answered %v, and the stream wrote another text than Secrets", text[max(0, len(text)-60):], size, err)
+				return
+			}
+		}
+	}
+	// Past wholeBytes, where the stages are handed what settles; and lines
+	// after a token its marker is shorter than, which settle and move the key
+	// in the text the password's rule reads.
+	long := strings.Repeat("build step ok\n", redact.WholeBytes/14+10) + shown
+	token := "github_pat_" + strings.Repeat("Zz9", 20)
+	texts = append(texts, token+"\nok\nok\nok\n"+shown, token+" ok\nok\n"+shown)
+	for _, text := range []string{long, long + "more\n"} {
+		live(text, redact.Secrets(text))
+	}
+	for _, text := range texts {
+		want := redact.Secrets(text)
+		for c := 0; c < len(text); {
+			if j := strings.IndexByte(text[c:], '\n'); j >= 0 {
+				c += j + 1
+			} else {
+				c = len(text)
+			}
+			if s := redact.SettledByBoth(t, text[:c]); redact.Secrets(text[:s])+redact.Secrets(text[s:]) != want {
+				t.Errorf("%q settled %d of %d: Secrets of its pieces is not Secrets of the whole %q", text, s, c, want)
+			}
+		}
+		live(text, want)
 	}
 }
