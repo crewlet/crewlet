@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -172,7 +173,7 @@ const qaBase = "https://crewlet.example.com"
 // artifactsSeam is the artifacts' source over e.
 func artifactsSeam(e *artifactsEstate) *queries.ArtifactsSource {
 	return &queries.ArtifactsSource{
-		Gate: artifactsapi.Gate{Heads: e, Chart: authz.NoChart{}, Marks: e, Roster: noUnits{},
+		Gate: artifactsapi.Gate{Clock: fleettime.New(nil, nil), Heads: e, Chart: authz.NoChart{}, Marks: e, Roster: noUnits{},
 			Limits:       func() artifacts.Limits { return artifacts.Limits{CompanyBytes: 1, Artifacts: 1} },
 			ExternalBase: qaBase},
 		Reads: e,
@@ -184,7 +185,7 @@ func seated(t *testing.T, seat string, grants ...iam.Grant) context.Context {
 	t.Helper()
 	return iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.NewSHA1(uuid.Nil, []byte(seat)),
 		Login: seat + ".person", Kind: iam.KindPerson, Seat: seat, Grants: grants, Stage: iam.StageActive,
-		ReauthAt: time.Now().Add(time.Hour)})
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)})
 }
 
 // EVERY ARTIFACTS QUESTION DECLARES WHO ASKS IT: the listing everybody, every
@@ -214,8 +215,8 @@ func TestEveryArtifactsQuestionDeclaresWhoAsksIt(t *testing.T) {
 		"inbox": "decided_by:" + string(authz.ActionInbox),
 	}
 	bare, r := queries.NewRegistry(), queries.NewRegistry()
-	queries.Register(bare, queries.Sources{})
-	queries.Register(r, queries.Sources{Artifacts: artifactsSeam(&artifactsEstate{})})
+	queries.Register(bare, queries.Sources{FleetTime: fleettime.New(nil, nil)})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Artifacts: artifactsSeam(&artifactsEstate{})})
 	added := 0
 	for _, what := range r.Names() {
 		if slices.Contains(bare.Names(), what) {
@@ -237,7 +238,7 @@ func TestTheArtifactsQuestionsAnswerThroughTheOneAdmission(t *testing.T) {
 	t.Parallel()
 	e := &artifactsEstate{}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Artifacts: artifactsSeam(e)})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Artifacts: artifactsSeam(e)})
 
 	// A CALLER WITH NO RELATION IS TOLD IT IS NOT FOUND, as an unknown id.
 	for _, id := range []artifacts.ID{qaPrivate, artifacts.IDFor("nothing")} {
@@ -311,7 +312,7 @@ func TestTheArtifactsQuestionsAnswerThroughTheOneAdmission(t *testing.T) {
 func TestAnArtifactIsAnsweredWithItsLink(t *testing.T) {
 	t.Parallel()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Artifacts: artifactsSeam(&artifactsEstate{})})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Artifacts: artifactsSeam(&artifactsEstate{})})
 	want := qaPage.Link(qaBase)
 
 	detail, err := r.Answer(seated(t, "bob"), "artifact", map[string]any{"id": qaPage.String()})
@@ -365,7 +366,7 @@ func TestTheCompanyTrailListsEveryArtifactsRecordsToAnAdministrator(t *testing.T
 	t.Parallel()
 	e := &artifactsEstate{}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Artifacts: artifactsSeam(e)})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Artifacts: artifactsSeam(e)})
 	if _, err := r.Answer(seated(t, "bob", iam.GrantArtifacts), "artifact_trail", nil); !errors.Is(err,
 		queries.ErrUnauthorized) {
 		t.Errorf("a person asking the company trail: %v, want refused", err)

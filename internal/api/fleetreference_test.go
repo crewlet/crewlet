@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
@@ -78,7 +79,7 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	}
 
 	registry := queries.NewRegistry()
-	queries.Register(registry, queries.Sources{
+	queries.Register(registry, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, Plane: plane, Objects: agreedNATS{plane}, NodeID: "core-1",
 		Now: func() time.Time { return at },
 	})

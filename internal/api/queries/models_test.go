@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/modelcatalog"
 	"github.com/crewlet/crewlet/internal/org"
@@ -73,6 +74,11 @@ func (f fakeDevices) ListDeviceSignIns(context.Context) ([]coord.DeviceSignIn, e
 	return f, nil
 }
 
+// fleetAt is the fleet's time d past pinned, unmeasured.
+func fleetAt(d time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return pinned.Add(d) }, nil)
+}
+
 // fakeModelChecks is each entry's latest check, as the engine reads it: a lapsed
 // record is the engine's to leave out, so this holds none.
 type fakeModelChecks map[string]coord.ModelCheck
@@ -108,6 +114,7 @@ func modelSources(t *testing.T, backend coord.Backend) queries.Sources {
 		},
 		DeviceSignIns: fakeDevices{},
 		ModelChecks:   fakeModelChecks{},
+		FleetTime:     fleetAt(0),
 	}
 }
 
@@ -571,7 +578,7 @@ func (fakeCatalogue) Provider(_ context.Context, provider string) (modelcatalog.
 // THE VENDOR'S PAGE, and OpenCode its provider's models in its own grammar.
 func TestAModelStepIsOfferedTheCataloguesModels(t *testing.T) {
 	t.Parallel()
-	s := queries.Sources{Catalogue: fakeCatalogue{}}
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Catalogue: fakeCatalogue{}}
 	got := answer(t, s, "llm_models", map[string]any{"harness": "claude-code"}).(queries.ModelsAnswer)
 	if got.Provider != "anthropic" || got.Source != "models.dev" || len(got.Models) != 1 ||
 		got.DocsURL == "" || !slices.ContainsFunc(got.Aliases, func(a queries.ModelAliasRow) bool {
@@ -626,8 +633,9 @@ func TestADeviceSignInIsReadUntilItLapses(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
 	s := queries.Sources{DeviceSignIns: fakeDevices{{ID: id, Entry: "codex-review", Node: "node-a",
-		Status: coord.DeviceApproved, StartedAt: pinned.Add(-5 * time.Minute),
-		ExpiresAt: pinned.Add(10 * time.Minute), RevisionID: "r-9", Epoch: 42}}}
+		Status: coord.DeviceApproved, StartedAt: fleetAt(-5 * time.Minute).Started(),
+		ExpiresAt: fleetAt(0).DeadlineIn(10 * time.Minute), RevisionID: "r-9", Epoch: 42}},
+		FleetTime: fleetAt(0)}
 	got := asMap(t, answer(t, s, "llm_device_sign_in", map[string]any{"id": id.String()}))
 	if got["status"] != "approved" || got["entry"] != "codex-review" {
 		t.Errorf("answer = %v", got)
@@ -635,7 +643,7 @@ func TestADeviceSignInIsReadUntilItLapses(t *testing.T) {
 	if reload, _ := got["reload"].(map[string]any); reload["revision_id"] != "r-9" || reload["epoch"] != float64(42) {
 		t.Errorf("reload = %v", got["reload"])
 	}
-	s.Now = func() time.Time { return pinned.Add(time.Hour) }
+	s.FleetTime = fleetAt(time.Hour)
 	r := queries.NewRegistry()
 	queries.Register(r, s)
 	if _, err := r.Answer(everyGrant(t), "llm_device_sign_in", map[string]any{"id": id.String()}); !errors.Is(err, queries.ErrNotFound) {
@@ -653,17 +661,17 @@ func TestADeviceSignInIsReadUntilItLapses(t *testing.T) {
 func TestAModelsCheckIsReadByItsEntryFromAnyNode(t *testing.T) {
 	t.Parallel()
 	running := coord.ModelCheck{ID: uuid.New(), Entry: "sonnet", Node: "node-b", Smoke: true,
-		StartedAt: pinned.Add(-time.Minute), Deadline: pinned.Add(2 * time.Minute), By: "jane.doe",
+		StartedAt: fleetAt(-time.Minute).Started(), Deadline: fleetAt(0).DeadlineIn(2 * time.Minute), By: "jane.doe",
 		ByKind: iam.ActorHuman}
 	checks := fakeModelChecks{"sonnet": running}
-	s := queries.Sources{ModelChecks: checks, Now: func() time.Time { return pinned }}
+	s := queries.Sources{ModelChecks: checks, FleetTime: fleetAt(0)}
 	got := asMap(t, answer(t, s, "llm_check", map[string]any{"key": "sonnet"}))
 	if got["state"] != "running" || got["node"] != "node-b" || got["ended_at"] != nil || got["check"] != nil ||
 		got["failure"] != nil || got["smoke"] != true || got["by"] != "jane.doe" {
 		t.Errorf("a running check = %v", got)
 	}
 
-	s.Now = func() time.Time { return pinned.Add(3 * time.Minute) }
+	s.FleetTime = fleetAt(3 * time.Minute)
 	got = asMap(t, answer(t, s, "llm_check", map[string]any{"key": "sonnet"}))
 	if failure, _ := got["failure"].(string); got["state"] != "lost" || !strings.Contains(failure, "node-b") ||
 		got["ended_at"] != nil {
@@ -671,7 +679,7 @@ func TestAModelsCheckIsReadByItsEntryFromAnyNode(t *testing.T) {
 	}
 
 	ended := running
-	ended.EndedAt, ended.Answer = pinned, json.RawMessage(`{"ok":true,"lines":[{"check":"smoke","ok":true}]}`)
+	ended.EndedAt, ended.Answer = fleetAt(0).Started(), json.RawMessage(`{"ok":true,"lines":[{"check":"smoke","ok":true}]}`)
 	checks["sonnet"] = ended
 	got = asMap(t, answer(t, s, "llm_check", map[string]any{"key": "sonnet"}))
 	check, _ := got["check"].(map[string]any)
@@ -680,7 +688,7 @@ func TestAModelsCheckIsReadByItsEntryFromAnyNode(t *testing.T) {
 		t.Errorf("an ended check = %v, want what it found", got)
 	}
 	failed := running
-	failed.EndedAt, failed.Failure = pinned, "the node checking the model stopped before the check ended; check again"
+	failed.EndedAt, failed.Failure = fleetAt(0).Started(), "the node checking the model stopped before the check ended; check again"
 	checks["sonnet"] = failed
 	got = asMap(t, answer(t, s, "llm_check", map[string]any{"key": "sonnet"}))
 	if got["state"] != "ended" || got["check"] != nil || got["failure"] != failed.Failure {
@@ -733,7 +741,7 @@ func TestTheModelsAnswerCarriesNoMoney(t *testing.T) {
 	queries.Register(r, s)
 	admin := iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.New(), Login: "ops",
 		Kind: iam.KindPerson, Stage: iam.StageActive, Grants: iam.AllGrants,
-		ReauthAt: time.Now().Add(time.Hour)})
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)})
 	data, err := r.Answer(admin, "llm_entries", nil)
 	if err != nil {
 		t.Fatal(err)

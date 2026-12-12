@@ -135,7 +135,7 @@ func (s *Service) readSeat(ctx context.Context, read exec.Grant, kind string, se
 	}
 	la := answer.Seats[i].Lanes[lane]
 	out.Enabled, out.Level, out.Scope = la.Desired.Enabled, la.Desired.Level, slices.Clone(la.Desired.Scope)
-	if view, ok := seataccess.ViewOf(answer, seat.Handle, lane, seataccess.ViewQuery{}); ok && la.Desired.Enabled {
+	if view, ok := seataccess.RowOf(answer, seat.Handle, lane); ok && la.Desired.Enabled {
 		out.Status, out.StatusLabel, out.Reason, out.Refusal = view.Status, view.StatusLabel, view.Reason,
 			view.Refusal
 	}

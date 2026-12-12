@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -27,6 +28,7 @@ func (w *googleWorld) Reconcile(ctx context.Context) ([]integration.Finding, err
 		return nil, err
 	}
 	report, err := seataccess.Sync(ctx, seataccess.SyncInput{
+		Fleet:  fleettime.New(w.sync.clock.now, nil),
 		Vendor: w.sync.vendor, Ledger: w.sync.ledger, Sink: w.sync.sink, Pass: "test", By: "test",
 		Now: w.sync.clock.now, Open: w.sync.open(),
 	})

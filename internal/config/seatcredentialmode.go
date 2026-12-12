@@ -29,7 +29,7 @@ const (
 // agent's account there. managed is a deployment whose company document only
 // named systems write (`api.auth.company_writers`).
 //
-// Engine mode: an enabled `provisioning` block for datadog, gitlab, mattermost,
+// Engine mode: an enabled `provisioning` block for datadog, gitlab,
 // cloudflare, expo, scaleway, aws, google_cloud and ssh, an enabled growth
 // block; atlassian's organization block on a Cloud site; github with
 // `provisioning` on a document the engine writes (the manifest flow records its
@@ -49,8 +49,6 @@ func (c *Company) SeatCredentialMode(kind string, managed bool) SeatCredentialMo
 		engine = in.GitLab != nil && in.GitLab.Enabled && in.GitLab.Provisioning != nil
 	case "atlassian":
 		engine = in.Atlassian != nil && in.Atlassian.IsCloud()
-	case "mattermost":
-		engine = in.Mattermost != nil && in.Mattermost.Enabled && in.Mattermost.Provisioning != nil
 	case "github":
 		engine = in.GitHub != nil && in.GitHub.Enabled && in.GitHub.Provisioning != nil && !managed
 	case "slack":

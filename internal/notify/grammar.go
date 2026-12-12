@@ -5,14 +5,11 @@ import (
 	"strings"
 )
 
-// The two shapes a chat backend's mentions come in.
-//
-// A backend either REWRITES a mention into markup before delivery (Slack
-// turns every one into `<@U123>` / `<!channel>`), or leaves it LITERAL in
-// the message text (Mattermost stores `@agent-swe` exactly as typed). Those
-// are the only two, they need entirely different matching, and both are
-// data-driven here so a third-party app's package declares its constants
-// rather than writing a third matcher.
+// A backend that REWRITES a mention into markup before delivery (Slack turns
+// every one into `<@U123>` / `<!channel>`) declares a [MarkupGrammar]: its
+// matching is data-driven, so a third-party app's package declares its
+// constants rather than writing a matcher. A backend whose names are seat
+// handles reads them out of the text with [Mentions].
 
 // MarkupGrammar matches a backend that rewrites mentions into structured
 // tokens before delivery.
@@ -37,7 +34,7 @@ func (g MarkupGrammar) Backend() string { return g.Name }
 
 // Detect implements [MentionGrammar].
 //
-// A DIRECT MENTION OUTRANKS A COLLECTIVE ADDRESS, on both grammars: being
+// A DIRECT MENTION OUTRANKS A COLLECTIVE ADDRESS: being
 // named personally is a stronger signal than being in the room when somebody
 // shouted, and the reason is what an operator reads to understand why a seat
 // answered.
@@ -53,69 +50,6 @@ func (g MarkupGrammar) Detect(text, selfIdentity string) (FollowReason, bool) {
 		return FollowCollective, true
 	}
 	return "", false
-}
-
-// LiteralGrammar matches a backend that leaves `@username` in the text.
-//
-// # Why a scanner and not a regular expression
-//
-// The rule needs two things Go's regexp cannot express, because RE2 has no
-// lookaround: the `@` must not be preceded by a word character or another
-// `@` (so `email@example.com` and `@@all` are not mentions), and the
-// username must not be a PREFIX of a longer one (so `@ana` does not match in
-// `@anabel`). Writing it as a scan over the text says both rules plainly and
-// runs in one pass, where a lookaround-free regex would need alternations
-// that encode the same rules unreadably and get them subtly wrong.
-type LiteralGrammar struct {
-	// Name is the backend namespace follows are stored under.
-	Name string
-
-	// Collectives are the everyone-in-the-room words, without the `@` and
-	// matched case-insensitively — "all", "channel", "here".
-	Collectives []string
-}
-
-// Backend implements [MentionGrammar].
-func (g LiteralGrammar) Backend() string { return g.Name }
-
-// Detect implements [MentionGrammar].
-func (g LiteralGrammar) Detect(text, selfIdentity string) (FollowReason, bool) {
-	self := strings.ToLower(strings.TrimPrefix(selfIdentity, "@"))
-	var collective bool
-	for token := range mentionTokens(text) {
-		if self != "" && matchesName(token, self) {
-			// Return on the FIRST personal mention rather than
-			// remembering it: nothing outranks it, so there is
-			// nothing left to find.
-			return FollowMention, true
-		}
-		for _, c := range g.Collectives {
-			if matchesName(token, strings.ToLower(c)) {
-				// Remembered, not returned — a personal mention
-				// later in the same message still outranks it.
-				collective = true
-			}
-		}
-	}
-	if collective {
-		return FollowCollective, true
-	}
-	return "", false
-}
-
-// matchesName compares one scanned token to a name.
-//
-// Two spellings are accepted: the token as scanned, and the token with
-// trailing `.` and `-` stripped. Both characters are legal INSIDE a name on
-// the backends that use this grammar, but at the end of one they are far
-// more often sentence punctuation — "thanks @agent-swe." names the seat.
-// Comparing the raw token first is what keeps a name that genuinely ends in
-// one of them matchable at all.
-func matchesName(token, name string) bool {
-	if token == name {
-		return true
-	}
-	return strings.TrimRight(token, ".-") == name
 }
 
 // Mentions are the names an `@` addresses in a body, lowercased,
@@ -150,8 +84,13 @@ func Mentions(text string) []string {
 //
 // A token is the maximal run of name characters, so a mention is compared
 // WHOLE. Matching a prefix instead is how `@ana` fires on `@anabel` — and on
-// a backend where a seat is addressed by username, that is one seat reading
+// a backend where a seat is addressed by handle, that is one seat reading
 // another's mail.
+//
+// A SCAN, NOT A REGULAR EXPRESSION: the `@` must not follow a word character
+// or another `@` (`email@example.com` and `@@all` are not mentions), which
+// needs the lookbehind RE2 lacks; a regex without it encodes the rule in
+// alternations that are unreadable and subtly wrong.
 func mentionTokens(text string) func(func(string) bool) {
 	return func(yield func(string) bool) {
 		for i := 0; i < len(text); i++ {
@@ -182,7 +121,7 @@ func mentionTokens(text string) func(func(string) bool) {
 // isNameByte reports whether b may appear in a chat username.
 //
 // ASCII only, and that is the backends' own rule rather than a shortcut:
-// Slack ids and Mattermost usernames are both drawn from this set, so a
+// Slack ids and chat usernames are both drawn from this set, so a
 // multi-byte rune can only ever END a token — which the loop handles by
 // treating it as a non-name byte.
 func isNameByte(b byte) bool {

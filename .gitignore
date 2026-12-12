@@ -102,7 +102,7 @@ __pycache__/
 
 .env
 # Minted-credential env files the provisioning CLIs write from the repo
-# root (.env.gitlab, .env.mattermost, any operator variant) — never
+# root (.env.gitlab, any operator variant) — never
 # committable.
 .env.*
 # ...except the committed template.

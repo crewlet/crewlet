@@ -108,6 +108,18 @@ func each(n int, format string) string {
 // clean exit, from a job its launch handed turnCap.
 func collectCapped(t *testing.T, h executor.Harness, stream string, turnCap int) sandbox.Result {
 	t.Helper()
+	runner, b := reportedRun(t, h, stream)
+	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	return res
+}
+
+// reportedRun is a box runner h ran a job in whose event stream is stream,
+// beside a report, a clean exit and what else its collection reads.
+func reportedRun(t testing.TB, h executor.Harness, stream string) (*executor.Runner, *sandbox.FakeSandbox) {
+	t.Helper()
 	runner := executor.New(h)
 	b := box(t, runner)
 	p := paths(b)
@@ -156,11 +168,7 @@ func collectCapped(t *testing.T, h executor.Harness, stream string, turnCap int)
 		}
 		b.Put(p.GeminiCount(), keptLine(strconv.Itoa(made)))
 	}
-	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
-	if err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
-	return res
+	return runner, b
 }
 
 // A RUN PAST ITS CAP NEVER COLLECTS AS A SUCCESS, for every runner: the

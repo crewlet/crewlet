@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -24,7 +25,7 @@ func TestAChangesFindingPathsAreAskedByTheirOwnKey(t *testing.T) {
 	stub := &stubCode{answer: func(gitlet.ReadQuery) (gitlet.ReadAnswer, error) {
 		return gitlet.ReadAnswer{FindingPaths: groups, Next: "2/open/a/b.go"}, nil
 	}}
-	answer, err := askNative(t, queries.Sources{Code: stub}, "code_change", map[string]any{"name": "web",
+	answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", map[string]any{"name": "web",
 		"change": "1", "part": "finding_paths", "limit": "7", "cursor": "1/open/a.go"})
 	if err != nil {
 		t.Fatalf("part=finding_paths: %v", err)
@@ -51,7 +52,7 @@ func TestAChangesFindingPathsAreAskedByTheirOwnKey(t *testing.T) {
 			params[k] = v
 		}
 		refused := &stubCode{answer: stub.answer}
-		if _, err := askNative(t, queries.Sources{Code: refused}, "code_change", params); !errors.Is(err,
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: refused}, "code_change", params); !errors.Is(err,
 			queries.ErrBadParams) || len(refused.asked) != 0 {
 			t.Errorf("%s beside finding_paths answered %v having asked the reader %d times, want bad_params "+
 				"before it", name, err, len(refused.asked))
@@ -76,7 +77,7 @@ func TestAChangesViewedFilesAreAskedByTheirOwnKey(t *testing.T) {
 		return gitlet.ReadAnswer{Viewed: rows, ViewedKey: key, Next: digest}, nil
 	}}
 	params := map[string]any{"name": "web", "change": "1", "part": "viewed", "limit": "7", "cursor": digest}
-	answer, err := askNative(t, queries.Sources{Code: stub}, "code_change", params)
+	answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", params)
 	if err != nil {
 		t.Fatalf("part=viewed: %v", err)
 	}
@@ -94,7 +95,7 @@ func TestAChangesViewedFilesAreAskedByTheirOwnKey(t *testing.T) {
 	}
 
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Code: stub})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub})
 	assisted, err := r.Answer(through(iam.Principal{ID: uuid.New(), Login: "pat:ada", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.Apps}), "code_change", params)
 	if err != nil {
@@ -115,7 +116,7 @@ func TestAChangesViewedFilesAreAskedByTheirOwnKey(t *testing.T) {
 			params[k] = v
 		}
 		refused := &stubCode{answer: stub.answer}
-		if _, err := askNative(t, queries.Sources{Code: refused}, "code_change", params); !errors.Is(err,
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: refused}, "code_change", params); !errors.Is(err,
 			queries.ErrBadParams) || len(refused.asked) != 0 {
 			t.Errorf("%s beside viewed answered %v having asked the reader %d times, want bad_params before it",
 				name, err, len(refused.asked))

@@ -40,6 +40,20 @@ type OperatorLimits struct {
 	// at most [MaxOperatorNotices], each id once ([OperatorNotice]).
 	Notices []OperatorNotice `json:"notices,omitempty"`
 
+	// Hold, where set, holds the whole company: no new turn starts on any
+	// node while running ones finish ([OperatorHold]). Nil holds nothing.
+	Hold *OperatorHold `json:"hold,omitempty"`
+
+	// Withheld is the features whatever runs the engine withholds from the
+	// company, each once, in the order of [Features]; every use of one is
+	// refused ([FeatureWithheldError]).
+	Withheld []Feature `json:"withheld,omitempty"`
+
+	// PlanPage is the https address of the page where the company's plan
+	// is changed, which a refusal of a withheld feature links to with what
+	// was asked ([PlanLink]); empty sets none.
+	PlanPage string `json:"plan_page,omitempty"`
+
 	// SetAt is when the limits were written.
 	SetAt time.Time `json:"set_at"`
 
@@ -52,14 +66,23 @@ type OperatorLimits struct {
 func (l OperatorLimits) UTC() OperatorLimits {
 	l.SetAt = l.SetAt.UTC()
 	l.Notices = slices.Clone(l.Notices)
+	l.Withheld = slices.Clone(l.Withheld)
 	for i, n := range l.Notices {
 		if n.EndsAt != nil {
 			at := n.EndsAt.UTC()
 			l.Notices[i].EndsAt = &at
 		}
 	}
+	if l.Hold != nil {
+		h := *l.Hold
+		h.Since = h.Since.UTC()
+		l.Hold = &h
+	}
 	return l
 }
+
+// Held reports whether the limits hold the company.
+func (l OperatorLimits) Held() bool { return l.Hold != nil }
 
 // MaxOperatorLimit bounds every limit: past a million people or seats the
 // number is a unit mistake, never a company.
@@ -88,6 +111,17 @@ func (l OperatorLimits) Validate() error {
 	case len(l.Notices) > MaxOperatorNotices:
 		return fmt.Errorf("%w: %d notices, and at most %d are held", ErrInvalidOperatorLimits,
 			len(l.Notices), MaxOperatorNotices)
+	case l.Hold != nil && !l.Hold.Reason.Valid():
+		return fmt.Errorf("%w: hold reason %q is not %s", ErrInvalidOperatorLimits, l.Hold.Reason,
+			words.Or(NoticeKinds))
+	case l.Hold != nil && l.Hold.Since.IsZero():
+		return fmt.Errorf("%w: a hold needs when it began", ErrInvalidOperatorLimits)
+	}
+	if err := validateWithheld(l.Withheld); err != nil {
+		return fmt.Errorf("%w: withheld: %w", ErrInvalidOperatorLimits, err)
+	}
+	if err := validatePlanPage(l.PlanPage); err != nil {
+		return fmt.Errorf("%w: plan_page %w", ErrInvalidOperatorLimits, err)
 	}
 	for i, n := range l.Notices {
 		if err := n.validate(); err != nil {
@@ -98,6 +132,21 @@ func (l OperatorLimits) Validate() error {
 		}
 	}
 	return nil
+}
+
+// OperatorHold is the company held by whatever runs the engine (a declined
+// card, a spending limit reached, maintenance): every node admits no new turn
+// while it is set, and running turns end normally. Lifting it resumes
+// admission. ADR-0205 holds the decision.
+type OperatorHold struct {
+	// Reason is why, in the closed set a notice's kind is drawn from, so the
+	// notice that tells the members carries the same word. The engine's
+	// refusals name it; the words a member reads are the notice's.
+	Reason NoticeKind `json:"reason"`
+
+	// Since is when the company was first held, kept by every write that
+	// keeps the hold.
+	Since time.Time `json:"since"`
 }
 
 // OperatorNotice is one notice whatever runs the engine sets on the company
@@ -225,4 +274,24 @@ type OperatorLimitsRecords interface {
 	// written yet), and reports false, writing nothing, where another
 	// write moved it first.
 	SetOperatorLimits(ctx context.Context, l OperatorLimits) (OperatorLimits, bool, error)
+}
+
+// OperatorLimitsUpdate is one answer of [OperatorLimitsWatch]: the record as
+// it stands, or the marker.
+type OperatorLimitsUpdate struct {
+	// Limits is the record, nil where none was ever written (or on the
+	// marker).
+	Limits *OperatorLimits
+
+	// Current marks the end of what existed when the watch started; every
+	// update after it is a change. Before it, no record means none is set.
+	Current bool
+}
+
+// OperatorLimitsWatch streams the limits record, so every node holds a copy
+// of what it enforces at every turn (the company's hold): the record as it
+// stands, the marker, then every write. The channel closes when ctx ends or
+// the watch stops hearing the store.
+type OperatorLimitsWatch interface {
+	WatchOperatorLimits(ctx context.Context) (<-chan OperatorLimitsUpdate, error)
 }

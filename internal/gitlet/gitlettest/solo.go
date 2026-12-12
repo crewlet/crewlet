@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/gitlet/query"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -402,17 +403,19 @@ const soloRouter = "solo-router"
 func (f *SoloFleet) route(t testing.TB) {
 	t.Helper()
 	q := f.broker()
-	ids := make([]string, len(f.git))
+	nodes := make(soloPlacement, len(f.git))
 	for i, g := range f.git {
-		ids[i] = g.o.ID
+		// A BOOT OF ITS OWN each time the fleet routes, as a process's start
+		// mints one, and the placement names it so.
+		nodes[i] = estate.Holder{Node: g.o.ID, Owner: incarnation.New(g.o.ID)}
 		// ON THE FLEET'S BROKER, so a process's death takes its subjects.
-		if _, err := estate.Serve(f.life.Context(), q, estate.ServerOptions{Taken: signedasktest.NewLedger(), Self: g.o.ID,
-			Held:  signedasktest.Uncounted,
-			Local: soloCopy{data: f.data}, Git: g, Envelopes: soloEnvelopes}); err != nil {
+		if _, err := estate.Serve(f.life.Context(), q, estate.ServerOptions{
+			Incarnation: nodes[i].Owner,
+			Held:        signedasktest.Uncounted,
+			Local:       soloCopy{data: f.data}, Git: g, Envelopes: soloEnvelopes}); err != nil {
 			t.Fatalf("gitlettest: %s serves the estate: %v", g.o.ID, err)
 		}
 	}
-	nodes := soloPlacement(ids)
 	git := GitPlacement{Placement: nodes, Node: func(id string) *GitletNode {
 		for _, g := range f.git {
 			if g.o.ID == id {
@@ -540,11 +543,12 @@ func (f *SoloFleet) Code(t testing.TB) estate.CodeSeam {
 }
 
 // soloPlacement is a solo fleet's Gitlet nodes as its routers' placements read
-// them: every one live while the fleet runs, since they live and die together.
-type soloPlacement []string
+// them, each under the boot it was routed with: every one live while the fleet
+// runs, since they live and die together, and never moved while it does.
+type soloPlacement []estate.Holder
 
-func (p soloPlacement) Holders() ([]string, error) { return slices.Clone(p), nil }
-func (p soloPlacement) Unanswered(string)          {}
+func (p soloPlacement) Holders() ([]estate.Holder, error) { return slices.Clone(p), nil }
+func (p soloPlacement) Unanswered(string)                 {}
 
 // soloCopy is the data node's copy as a Gitlet node's estate service answers
 // from it: its code half (gitlet.Served), its applier's wait, and whether it

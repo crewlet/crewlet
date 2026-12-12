@@ -823,3 +823,50 @@ func TestAGrantTheFleetCouldNotKeepIsRefusedBeforeAnybodyConsents(t *testing.T) 
 			"the scope asked for", grant.Scopes, found, err)
 	}
 }
+
+// measuredAhead sets e's clock ahead of the fleet's by ahead, measured
+// within 2 s, as a beat leaves it.
+func measuredAhead(e *Engine, now time.Time, ahead time.Duration) {
+	e.clock = func() time.Time { return now.Add(ahead) }
+	e.fleetTime = newFleetClock()
+	e.fleetTime.reading.Store(&clockReading{fleet: &fleetMeasure{offset: ahead, within: 2 * time.Second}})
+}
+
+// A SIGN-IN LANDS ON A NODE WHOSE CLOCK RUNS AHEAD: its state and its record
+// are stamped on the fleet's time where it began and judged on the fleet's
+// time where the browser lands, so a node measured 40 minutes ahead (past
+// the whole sign-in's life on its own clock) completes it, and refuses one
+// past its life by the fleet's time (ADR-0203).
+//
+// Mutation: judge the state, the record, its spend or its poll on the node's
+// own clock, and the live sign-in is refused or reads as lapsed.
+func TestASignInLandsOnANodeWhoseClockRunsAhead(t *testing.T) {
+	t.Parallel()
+	v := newOAuthVendor(t)
+	a, b := oauthNodes(t, v, "dcr")
+	now := time.Now()
+	measuredAhead(b, now, 40*time.Minute)
+	started, err := a.StartMCPSignIn(t.Context(), "vendor", signingJane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, state := v.authorize(t, started.AuthorizeURL)
+	if server, err := completeMCP(t.Context(), b, SignInLanding{State: state, Code: code,
+		Issuer: v.srv.URL}); err != nil || server != "vendor" {
+		t.Fatalf("CompleteSignIn on the node ahead = %q, %v", server, err)
+	}
+	if read, err := b.MCPSignIn(t.Context(), started.SignIn.ID); err != nil || read.Status != coord.OAuthSignInApproved {
+		t.Fatalf("the page polling the node ahead reads %+v, %v, want the approved sign-in", read, err)
+	}
+
+	started, err = a.StartMCPSignIn(t.Context(), "vendor", signingJane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, state = v.authorize(t, started.AuthorizeURL)
+	measuredAhead(b, now.Add(SignInTTL+time.Minute), 40*time.Minute)
+	if _, err := completeMCP(t.Context(), b, SignInLanding{State: state, Code: code,
+		Issuer: v.srv.URL}); !errors.Is(err, refusedState) {
+		t.Fatalf("a state past its life by the fleet's time answered %v", err)
+	}
+}

@@ -94,6 +94,8 @@ type RigOptions struct {
 	Search bool
 	// OwnURLs are the deployment's own addresses ([assistant.Deps.OwnURLs]).
 	OwnURLs []string
+	// Hold is the company's hold ([assistant.Deps.Hold]); nil holds nothing.
+	Hold assistant.Hold
 }
 
 // Assemble builds a rig over o. Its person is grace, holding Worklet, on
@@ -146,13 +148,13 @@ func Assemble(o RigOptions) (*Rig, error) {
 	}
 	r.sessions = sessions
 	svc, err := assistant.New(assistant.Deps{
-		Sessions: sessions,
-		Node:     node, Company: o.Company, Remote: o.Remote, Rate: o.Rate, Files: files,
+		Sessions: sessions, Node: node, Incarnation: node + ":boot-1",
+		Company: o.Company, Remote: o.Remote, Rate: o.Rate, Files: files,
 		Instructions: o.Instructions, Checks: o.Checks, OwnURLs: o.OwnURLs,
 		Acts:   func(context.Context, iam.Principal) ([]string, error) { return o.Acts, nil },
 		Models: models, Budget: o.Budget, Catalogue: offered,
 		Transcripts: r.Store, Records: r.Store, Dispatcher: dispatcher, Revoker: revoker,
-		Audit: r.Audit, Metrics: Metrics{}, Now: clock.Now,
+		Audit: r.Audit, Metrics: Metrics{}, Now: clock.Now, Hold: o.Hold,
 	})
 	if err != nil {
 		_ = sessions.Close()

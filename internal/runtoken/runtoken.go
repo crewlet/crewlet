@@ -127,6 +127,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -208,7 +209,8 @@ func (m Material) Usable() bool {
 type Signer struct {
 	activeTag string
 	keys      map[string][]byte
-	now       func() time.Time
+	clock     fleettime.Clock
+	allowance time.Duration
 	lifelong  bool
 }
 
@@ -225,12 +227,19 @@ type Options struct {
 	// is refused ([ErrNoKeyring]).
 	Material Material
 
-	// Now is the clock. Nil takes wall-clock time.
-	//
-	// WALL CLOCK, NOT MONOTONIC, because the expiry travels between
-	// processes and a monotonic reading's epoch is per-boot — meaningless
-	// anywhere but where it was taken.
-	Now func() time.Time
+	// Clock is the fleet's time tokens are minted and judged by: an expiry
+	// is a [fleettime.Deadline], so a token another node minted is never
+	// refused early (ADR-0203). Required, the engine's FleetTime(): fleet
+	// time is never worse than the raw clock, which it is until measured, so
+	// a domain one node mints and judges takes it too. WALL CLOCK, NOT
+	// MONOTONIC: the expiry travels between processes.
+	Clock fleettime.Clock
+
+	// Allowance is how long past its expiry a token is still taken, on the
+	// judging node's fleet time: zero for a token whose lifetime is a
+	// bound, twice objstore.AssumedClockSkew for one whose lifetime is a
+	// backstop something else bounds (ADR-0203). Never negative.
+	Allowance time.Duration
 
 	// Lifelong lets this domain's tokens carry no expiry of their own
 	// ([Signer.MintLifelong]): the tool bridge's alone (package doc, "Every
@@ -252,11 +261,15 @@ func New(opts Options) (*Signer, error) {
 			"secrets.keys, so a %s token has no key to be signed under",
 			ErrNoKeyring, opts.Material.ActiveID, opts.Domain)
 	}
-	now := opts.Now
-	if now == nil {
-		now = time.Now
+	if opts.Allowance < 0 {
+		return nil, fmt.Errorf("runtoken: a %s signer's allowance is %v; a token is "+
+			"never refused before its own expiry", opts.Domain, opts.Allowance)
 	}
-	s := &Signer{keys: map[string][]byte{}, now: now, lifelong: opts.Lifelong}
+	if opts.Clock.IsZero() {
+		return nil, fmt.Errorf("runtoken: a %s signer's Options.Clock is unset; pass the engine's FleetTime()",
+			opts.Domain)
+	}
+	s := &Signer{keys: map[string][]byte{}, clock: opts.Clock, allowance: opts.Allowance, lifelong: opts.Lifelong}
 	for _, key := range opts.Material.Keys {
 		tag := KeyTag(opts.Domain, key.ID)
 		s.keys[tag] = DeriveKey(opts.Domain, key.ID, key.Material)
@@ -292,7 +305,18 @@ const lifelong = "0"
 // what redaction keys on"), persisted as printed. An error, never a panic: a
 // subject can carry what a person named.
 func (s *Signer) Mint(subject string, ttl time.Duration) (string, error) {
-	return s.mint(subject, strconv.FormatInt(s.now().Add(max(ttl, minTTL)).Unix(), 10))
+	return s.MintUntil(subject, s.clock.DeadlineIn(max(ttl, minTTL)))
+}
+
+// MintUntil is [Signer.Mint] for a token whose expiry is a deadline the
+// caller holds, which it has judged live: a ticket's claims' own, past its
+// grace. The zero Deadline, a token nobody bounded, is refused.
+func (s *Signer) MintUntil(subject string, expires fleettime.Deadline) (string, error) {
+	if expires.IsZero() {
+		return "", errors.New("runtoken: a token's expiry is unset, and one read as 'never' " +
+			"is a token nobody bounded")
+	}
+	return s.mint(subject, strconv.FormatInt(expires.Shown().Unix(), 10))
 }
 
 // MintLifelong is [Signer.Mint] for a token with no expiry of its own, which
@@ -369,11 +393,22 @@ func (s *Signer) Validate(token string) string {
 		}
 		return parts[2]
 	}
-	expiry, err := strconv.ParseInt(parts[3], 10, 64)
-	if err != nil || !s.now().Before(time.Unix(expiry, 0)) {
+	expires, ok := expiryOf(parts[3])
+	if !ok || expires.Plus(s.allowance).Passed(s.clock) {
 		return ""
 	}
 	return parts[2]
+}
+
+// expiryOf is the deadline a token's expiry field encodes, in Unix seconds.
+//
+//fleettime:decode
+func expiryOf(field string) (fleettime.Deadline, bool) {
+	seconds, err := strconv.ParseInt(field, 10, 64)
+	if err != nil {
+		return fleettime.Deadline{}, false
+	}
+	return fleettime.StoredDeadline(time.Unix(seconds, 0)), true
 }
 
 func (s *Signer) sign(key []byte, payload string) string {

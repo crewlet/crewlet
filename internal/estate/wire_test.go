@@ -568,22 +568,22 @@ func TestTheEnvelopeIsWhatThisBuildSends(t *testing.T) {
 		want  string
 	}{
 		"a read request": {
-			value: request{ID: "r-1", Op: opTasks.spec.name, Args: json.RawMessage(`{"Query":{}}`),
+			value: request{ID: "r-1", To: "data-a:boot-1", Op: opTasks.spec.name, Args: json.RawMessage(`{"Query":{}}`),
 				Floors:   []statelog.Position{{Stream: trackerStream, Generation: 1, Seq: 7}},
 				Deadline: envelopeInstant, BudgetMS: 15_000, From: "agent-1"},
-			want: `{"id":"r-1","op":"tracker.tasks","args":{"Query":{}},` +
+			want: `{"id":"r-1","op":"tracker.tasks","to":"data-a:boot-1","args":{"Query":{}},` +
 				`"floors":[{"stream":"CREWLET_TRACKER_LOG","generation":1,"seq":7}],` +
 				`"deadline":"2026-10-04T12:00:00Z","budget_ms":15000,"from":"agent-1"}`,
 		},
 		"a read asked after a node refused it": {
-			value: request{ID: "r-4", Op: opTasks.spec.name, Args: json.RawMessage(`{"Query":{}}`),
+			value: request{ID: "r-4", To: "data-a:boot-1", Op: opTasks.spec.name, Args: json.RawMessage(`{"Query":{}}`),
 				Deadline: envelopeInstant,
 				Spent: &statelog.Spent{
 					Index:       []statelog.Position{{Stream: trackerStream, Generation: 1, Seq: 9}},
 					Waited:      []statelog.Position{{Stream: trackerStream, Generation: 1, Seq: 9}},
 					Unconfirmed: []string{pagesStream},
 				}},
-			want: `{"id":"r-4","op":"tracker.tasks","args":{"Query":{}},` +
+			want: `{"id":"r-4","op":"tracker.tasks","to":"data-a:boot-1","args":{"Query":{}},` +
 				`"deadline":"2026-10-04T12:00:00Z","spent":{` +
 				`"index":[{"stream":"CREWLET_TRACKER_LOG","generation":1,"seq":9}],` +
 				`"waited":[{"stream":"CREWLET_TRACKER_LOG","generation":1,"seq":9}],` +
@@ -595,25 +595,25 @@ func TestTheEnvelopeIsWhatThisBuildSends(t *testing.T) {
 		// provenance: being stated is no zero, and nothing of it crosses
 		// (ADR-0109).
 		"a write's last resort": {
-			value: request{ID: "r-2", Op: opCreateTask.spec.name, Actor: mustInput(t, swe),
+			value: request{ID: "r-2", To: "data-a:boot-1", Op: opCreateTask.spec.name, Actor: mustInput(t, swe),
 				Deadline: envelopeInstant, AcceptLagging: true},
-			want: `{"id":"r-2","op":"tracker.create_task","actor":{"handle":"swe","kind":"agent","provenance":{}},` +
+			want: `{"id":"r-2","op":"tracker.create_task","to":"data-a:boot-1","actor":{"handle":"swe","kind":"agent","provenance":{}},` +
 				`"deadline":"2026-10-04T12:00:00Z","accept_lagging":true}`,
 		},
 		// A CREDENTIAL'S WRITE CARRIES THE APPS IT USES, which hold the turn
 		// the write wakes (ADR-0109); a write that carries none, as the
 		// seat's above, sends no key for them at all.
 		"a credential's write": {
-			value: request{ID: "r-6", Op: opCreateTask.spec.name, Actor: mustInput(t, Actor{
+			value: request{ID: "r-6", To: "data-a:boot-1", Op: opCreateTask.spec.name, Actor: mustInput(t, Actor{
 				Handle: "token:ci", Kind: worklet.AuthorOperator,
 				Provenance: worklet.Provenance{OperatorID: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}},
 			}), Deadline: envelopeInstant},
-			want: `{"id":"r-6","op":"tracker.create_task","actor":{"handle":"token:ci","kind":"operator",` +
+			want: `{"id":"r-6","op":"tracker.create_task","to":"data-a:boot-1","actor":{"handle":"token:ci","kind":"operator",` +
 				`"provenance":{"OperatorID":"token:ci","Apps":["worklet"]}},"deadline":"2026-10-04T12:00:00Z"}`,
 		},
 		"admission's ping": {
 			value: pingEnvelope,
-			want: `{"id":"r-3","op":"estate.ping","args":{},` +
+			want: `{"id":"r-3","op":"estate.ping","to":"data-a:boot-1","args":{},` +
 				`"deadline":"2026-10-04T12:00:00Z","budget_ms":5000,"from":"agent-1"}`,
 		},
 		"an answer": {
@@ -632,6 +632,11 @@ func TestTheEnvelopeIsWhatThisBuildSends(t *testing.T) {
 		"a copy out of service": {
 			value: reply{Node: "data-a", Request: "r-1", Unserved: unservedOutOfService, Detail: "wrong"},
 			want:  `{"node":"data-a","request":"r-1","unserved":"out_of_service","detail":"wrong"}`,
+		},
+		"a node that restarted": {
+			value: reply{Node: "data-a", Request: "r-1", Unserved: unservedRestarted, Detail: "restarted",
+				Boot: "data-a:boot-2"},
+			want: `{"node":"data-a","request":"r-1","unserved":"restarted","detail":"restarted","boot":"data-a:boot-2"}`,
 		},
 		"a Gitlet node that cannot answer": {
 			value: reply{Node: "git-a", Request: "r-5", Unserved: unservedBehind, Detail: "syncing",
@@ -674,7 +679,7 @@ func mustInput(t *testing.T, v any) json.RawMessage {
 var envelopeInstant = time.Date(2026, 10, 4, 12, 0, 0, 0, time.UTC)
 
 // pingEnvelope is admission's ping as the envelope golden pins it.
-var pingEnvelope = request{ID: "r-3", Op: opPing.spec.name, Args: json.RawMessage(`{}`),
+var pingEnvelope = request{ID: "r-3", To: "data-a:boot-1", Op: opPing.spec.name, Args: json.RawMessage(`{}`),
 	Deadline: envelopeInstant, BudgetMS: 5_000, From: "agent-1"}
 
 // WHAT THE ROUTER ACTUALLY SENDS FOR ADMISSION'S PING is the golden above, read
@@ -704,9 +709,12 @@ func TestAdmissionsPingIsTheOneTheEnvelopePins(t *testing.T) {
 		t.Errorf("admission asked %q, want the data node's own subject %q",
 			sent[0].subject, Subject("data-a"))
 	}
-	admitted := fleetEnvelopes.admit(t.Context(), sent[0].payload, fleetEnvelopes.guard(), time.Now())
+	// ADDRESSED TO THE BOOT THE PLACEMENT NAMED: data-a's server, running as
+	// bootOf("data-a"), admits it.
+	admitted := fleetEnvelopes.admit(sent[0].payload, fleetEnvelopes.guard(), time.Now(),
+		bootOf("data-a"))
 	if admitted.Disposition != signedask.Admitted {
-		t.Fatalf("the ping does not open as a request the fleet signed: %s (%s)",
+		t.Fatalf("the ping does not open as a request the fleet signed for data-a as it runs: %s (%s)",
 			admitted.Disposition, admitted.Why)
 	}
 	req := admitted.Request
@@ -756,7 +764,7 @@ func (a *recordingAsker) Ask(ctx context.Context, subject string, payload []byte
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sent = append(a.sent, sentRequest{subject: subject, payload: slices.Clone(payload)})
-	req := opened(ctx, payload)
+	req := opened(payload)
 	if req.ID == "" {
 		return nil, errors.New("a request that does not open as the fleet's")
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -93,7 +94,7 @@ func listenerOptions(t *testing.T, public bool, draining bool) api.Options {
 			Publisher: memory.New(),
 		},
 		OtelReceiver: otlpReceiver(t, "http://127.0.0.1:1"),
-		Bridge: bridgeFor(t, mcpbridge.Options{
+		Bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 			Material: runtoken.OneKey("k", "k"), BaseURL: "http://x",
 		}),
 		Operator: operatorSurface(t, builtin.WorkDeps{Reader: stubWorkReader{}}),
@@ -101,7 +102,7 @@ func listenerOptions(t *testing.T, public bool, draining bool) api.Options {
 		// answers its own 404, which the walk below could not tell from a
 		// route mounted on the wrong listener.
 		Code:    fixedCode{git: fakeGitRoutes{}, reads: &fakeCodeReads{}},
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 	}
 }
 
@@ -283,7 +284,7 @@ func TestEachListenerSendsHSTSByItsOwnAddress(t *testing.T) {
 			a := newApp(t, api.Options{
 				Bootstrap: &b,
 				Runtime:   &fakeRuntime{state: api.RuntimeState{Posture: "serve"}},
-				Sources:   queries.Sources{Company: active(t)},
+				Sources:   queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 			})
 			for _, side := range []struct {
 				name string

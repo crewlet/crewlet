@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -180,7 +181,7 @@ func launchRecoverable(t *testing.T, extra ...tools.Callable) recoverableRun {
 		mux.Handle(mcpbridge.BrowserPattern, b.BrowserHandler())
 		server.Config.Handler = mux
 	}
-	launched := bridgeFor(t, mcpbridge.Options{Material: material, BaseURL: server.URL})
+	launched := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: material, BaseURL: server.URL})
 	serve(launched)
 
 	c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code",
@@ -249,7 +250,7 @@ func launchRecoverable(t *testing.T, extra ...tools.Callable) recoverableRun {
 		e: e, endpoint: box[config.ToolServerName].URL, server: box["probe"].URL,
 		tool: tool, later: later, jobs: jobs,
 		restart: func() {
-			e.bridge = bridgeFor(t, mcpbridge.Options{Material: material, BaseURL: server.URL})
+			e.bridge = bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: material, BaseURL: server.URL})
 			serve(e.bridge)
 		},
 	}

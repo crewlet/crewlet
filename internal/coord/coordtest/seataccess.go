@@ -117,14 +117,14 @@ var seatAccessCases = []fleetCase{
 	}},
 
 	{name: "a deleted record is gone, the rest survive, and deleting again is fine", fn: func(h *fleetHarness) {
-		h.putSeatAccess("mattermost", "sre", `{}`)
-		h.putSeatAccess("mattermost", "cto", `{}`)
+		h.putSeatAccess("jira", "sre", `{}`)
+		h.putSeatAccess("jira", "cto", `{}`)
 		for range 2 {
-			if err := h.f.DeleteSeatAccessRecord(h.ctx, "mattermost", "sre"); err != nil {
+			if err := h.f.DeleteSeatAccessRecord(h.ctx, "jira", "sre"); err != nil {
 				h.t.Fatalf("DeleteSeatAccessRecord: %v", err)
 			}
 		}
-		if got, want := h.seatAccessHandles("mattermost"), []string{"cto"}; !slices.Equal(got, want) {
+		if got, want := h.seatAccessHandles("jira"), []string{"cto"}; !slices.Equal(got, want) {
 			h.t.Fatalf("listed %v, want %v", got, want)
 		}
 	}},

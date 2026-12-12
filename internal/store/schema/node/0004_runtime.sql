@@ -144,9 +144,9 @@ CREATE INDEX pending_sandbox_run_paused_idx
 -- messages always deliver, replies deliver only in followed threads.
 --
 -- `backend` is part of the PRIMARY KEY rather than a tag, because thread
--- ids are unique only WITHIN a backend: a Mattermost root post id and a
--- Slack thread_ts come from different namespaces and could collide for
--- the same agent. Without it in the key, one backend's follow row could
+-- ids are unique only WITHIN a backend: a Chatlet thread id and a Slack
+-- thread_ts come from different namespaces and could collide for the
+-- same agent. Without it in the key, one backend's follow row could
 -- satisfy another backend's lookup.
 CREATE TABLE chat_thread_follows (
     backend      TEXT    NOT NULL,

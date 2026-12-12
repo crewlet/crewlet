@@ -32,7 +32,11 @@
 // password's with NO DATABLE PROOF, since the issuer's word is no step-up, its
 // bearer marked ([session.Bearer.Issuer]): its step-up asks the engine's own
 // factor alone, and it never enrols or replaces one. A redemption through the
-// issuer, proved by the invitation, opens a session that may only enrol. Where
+// issuer, proved by the invitation, opens a session that may only enrol. ADR-0208
+// hands an issuer that reads request objects an invitation a person here issued,
+// an ended one too, signed under a key each keyring entry derives ([requestKeys]),
+// published at GET /auth/oidc/jwks; any other keeps the plain request, and each
+// answer the issuer refuses with lands where the person can act. Where
 // the company's `sign_in.issuer_second_factor` asks a person's own factor, the
 // return seals a factor flight instead of a session, and POST
 // /auth/oidc/factor opens it on the code ([Service.IssuerFactor]). The
@@ -208,6 +212,10 @@
 // so a close that does not land fails the gesture rather than leaving two. The
 // new one records its own proof instant but keeps the old absolute deadline,
 // because restarting the clock would let confirming keep a session for ever.
+// The proof instant is stamped on the fleet's time at its earliest
+// ([fleettime.Clock.Proved]), and `reauth_at` and `step_up_due` judge the
+// ceiling composed from it as the authority table does, so a screen warns at
+// the threshold that refuses (ADR-0203).
 //
 // Only a session the rows still hold is ended: a sign-out of one already over
 // clears the cookie and writes and announces nothing, or every cookie ever
@@ -291,6 +299,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -328,7 +337,7 @@ type Directory interface {
 	// SessionsToSignOut is the live sessions the issuer's back-channel
 	// logout ends, and whether this node vouches for the list at end, the
 	// identity log's end when it arrived ([iamdomain.Reader.SessionsToSignOut]).
-	SessionsToSignOut(ctx context.Context, person, under string, now time.Time,
+	SessionsToSignOut(ctx context.Context, person, under string, fleet fleettime.Clock,
 		end uint64) ([]iamdomain.SessionRecord, bool, error)
 
 	// IdentityLogEnd is the identity log's last sequence, as the broker holds
@@ -357,7 +366,7 @@ type Directory interface {
 	// does, and otherwise the answer is an error — a node behind the log is
 	// missing the row of a session that is still running, and "ended" would
 	// be a lie about it. See [iamdomain.Reader.SessionStanding].
-	SessionStanding(ctx context.Context, lineage string, now time.Time) (
+	SessionStanding(ctx context.Context, lineage string, fleet fleettime.Clock) (
 		owner string, live bool, err error)
 
 	// ResetByID resolves one password reset link by its credential id, on
@@ -368,8 +377,14 @@ type Directory interface {
 	ResetByID(ctx context.Context, id string) (iamdomain.ResetRow, error)
 
 	// Person answers one directory row by id, or [iamdomain.ErrNotFound]:
-	// the signed-in caller's own, whose name `GET /auth/session` carries.
+	// the signed-in caller's own, whose name `GET /auth/session` carries,
+	// or an invitation's inviter's, whose address the issuer is handed.
 	Person(ctx context.Context, id string) (iamdomain.PersonRow, error)
+
+	// Requester is who holds one seat, and whether anybody does
+	// ([iamdomain.Reader.Requester]): the person an invitation issued as
+	// that seat names as its inviter.
+	Requester(ctx context.Context, seat string) (iamdomain.Requester, bool, error)
 }
 
 // Writer is what this surface writes, defined here for Directory's reason.
@@ -763,11 +778,13 @@ type Service struct {
 	audit     Audit
 	now       func() time.Time
 
-	// issuer is the configured issuer, or nil, and flights seals the cookie
-	// a sign-in through it rides in ([flight]).
-	issuer  RelyingParty
-	flights *flights
-	claims  NoticeClaims
+	// issuer is the configured issuer, or nil, flights seals the cookie a
+	// sign-in through it rides in ([flight]), and requests sign an
+	// invitation's request to it ([requestKeys]).
+	issuer   RelyingParty
+	flights  *flights
+	requests *requestKeys
+	claims   NoticeClaims
 
 	// rehashes are the password rewrites this surface runs after a
 	// sign-in has answered — see [Service.rehashPassword] — and what
@@ -854,7 +871,11 @@ func New(opts Options) (*Service, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.flights = sealer
+		requests, err := newRequestKeys(material)
+		if err != nil {
+			return nil, err
+		}
+		s.flights, s.requests = sealer, requests
 	}
 	return s, nil
 }

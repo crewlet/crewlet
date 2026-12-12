@@ -84,6 +84,9 @@ func (s *Stream) startPieces() {
 	for _, f := range s.p.feeds() {
 		f.poison = s.poison
 	}
+	if s.set != nil {
+		s.p.lend(s.set)
+	}
 }
 
 // pieceMap is a piece stream's end: THE ONE PLACE its offsets are read. It

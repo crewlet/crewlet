@@ -62,12 +62,18 @@ has the mechanism):
   skills it loaded were set up anew, so its
   [skill guard](tool-skills.md#session-scope--why-per-phase-not-per-turn) starts
   empty.
-- **That its box is new.** A base is continued only in a box of the launch's own,
-  so the lead says it is a fresh checkout, that what the session had not
-  committed and pushed went with its old box, and that absolute paths under the
-  base's home were that box's. A run offered `code_checkout` is told that only a
-  repository the box's setup clones is a fresh checkout: one the session checked
-  out of Gitlet is absent until checked out again, at its branch's head
+- **Which box it is in.** Where the base's turn left its box kept on this node,
+  the launch takes it, and the lead says its checkout, tools and uncommitted
+  changes are as that turn left them, its credentials written again, and which
+  files were removed for holding one
+  ([Code Sandbox](code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
+  Otherwise its box is new: the lead says it is a fresh checkout, that what the
+  session had not committed and pushed went with its old box, and that absolute
+  paths under the base's home were that box's, first saying where the old box
+  went on with another conversation's turn or is kept on another node. A run
+  offered `code_checkout` is told that only a repository the box's setup clones
+  is a fresh checkout: one the session checked out of Gitlet is absent until
+  checked out again, at its branch's head
   ([Code Sandbox](code-sandbox.md#repositories-on-gitlet)).
 
 A schedule's conversation is told all three in its own words: the block is
@@ -209,7 +215,7 @@ own box holds, which went on past every capture of it.
   whose run's record is gone by its end (finished by the seat's next holder, or
   a launch its fence refused) tells its conversation nothing, since the record
   held what it lost; each launch's own record still says it on the turn's page.
-  A reply the seat posts on another surface (Slack, Mattermost, an issue) is the
+  A reply the seat posts on another surface (Slack, an issue) is the
   seat's own words, to which the engine adds nothing; the turn's page and its
   Sessions say it there;
 - `crewlet.executor.session.not_continued{reason, instead, summary}` counts each
@@ -355,7 +361,9 @@ apart (an image, a whole PDF it read) one more, stored once however many of the
 seat's sessions hold it and spliced back into the session, byte for byte,
 wherever it is read or restored. A payload gone from the store leaves the session
 unreadable, so the next launch starts fresh (`restore_failed`). So a seat that
-moves between nodes finds its conversations' sessions wherever it lands.
+moves between nodes finds its conversations' sessions wherever it lands. The box
+a turn left is kept only on its node, never with the session: a turn continued
+in it restores the same kept session into it, over the box's own copy.
 
 **Keyed by the seat and the conversation.** A row is the seat's, under its handle,
 and its conversation's: `conversation_key` is the **conversation identity** the

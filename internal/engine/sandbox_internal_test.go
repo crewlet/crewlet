@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
@@ -41,6 +42,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/version"
@@ -607,6 +609,7 @@ func TestAnUnrecordableSuspensionReclaimsTheRunsBox(t *testing.T) {
 	// coordinator refuses to be built without one.
 	e := &Engine{}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Answers:  testAnswers(),
 		Audience: noAudience{},
@@ -769,6 +772,7 @@ func newChargeRig(t *testing.T, tokens, orgCap, seatCap int, resume sandbox.Resu
 		t.Fatalf("NewManager: %v", err)
 	}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Answers:  testAnswers(),
 		Audience: noAudience{},
@@ -997,6 +1001,7 @@ func TestRetiringASeatEndsItsRunsOrRefusesWithoutACoordinator(t *testing.T) {
 	}
 	equipped := &Engine{backends: &Backends{Fleet: fleet}}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Answers:  testAnswers(),
 		Audience: noAudience{},
@@ -1075,7 +1080,7 @@ func TestAParkPastItsShareOfTheRowIsRefusedByName(t *testing.T) {
 	rigRuns(t, e, nil)
 	company := e.Company()
 	seat := company.Org.AgentSeatByHandle("swe")
-	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{
+	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{Fleet: fleettime.New(nil, nil),
 		Reply: turn.NoReply(), Launcher: launcherStub{}, Sessions: e.sessions,
 		Turn: runner.Turn{RunID: "run-code", Context: &turnctx.Turn{RunID: "run-code", Seat: seat,
 			Org: company.Org}},
@@ -1083,7 +1088,7 @@ func TestAParkPastItsShareOfTheRowIsRefusedByName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunnerFor: %v", err)
 	}
-	res, err := turn.Run(t.Context(), r, company.TurnSettings(time.Time{}),
+	res, err := turn.Run(t.Context(), r, company.TurnSettings(fleettime.Deadline{}, fleettime.New(nil, nil)),
 		turn.Input{RunID: "run-code", Reply: turn.NoReply()})
 	if err != nil || !res.Suspended {
 		t.Fatalf("turn.Run = %+v, %v; the turn did not park", res, err)
@@ -1490,7 +1495,7 @@ func TestADeliveryAsTheSeatsControlTopicIsAttachedWaitsForItsRecovery(t *testing
 	t.Parallel()
 	live := t.Context()
 	c, seat := executorCompany(t)
-	bridge := bridgeFor(t, mcpbridge.Options{
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	})
 	e, _ := launchRig(t, c, bridge)

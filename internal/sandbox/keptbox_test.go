@@ -1,0 +1,810 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/objstore"
+)
+
+// keptStore is a node's kept-box records in memory ([KeptBoxes]).
+type keptStore struct {
+	mu    sync.Mutex
+	boxes map[string]KeptBox
+}
+
+func newKeptStore() *keptStore { return &keptStore{boxes: map[string]KeptBox{}} }
+
+func (s *keptStore) Keep(_ context.Context, box KeptBox) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.boxes[box.Box] = box
+	return nil
+}
+
+func (s *keptStore) Take(_ context.Context, box, turn, by string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.boxes[box]
+	if !ok || r.Turn != turn || !r.waiting() {
+		return false, nil
+	}
+	r.TakenBy = by
+	s.boxes[box] = r
+	return true, nil
+}
+
+func (s *keptStore) List(context.Context) ([]KeptBox, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []KeptBox
+	for _, id := range slices.Sorted(func(yield func(string) bool) {
+		for id := range s.boxes {
+			if !yield(id) {
+				return
+			}
+		}
+	}) {
+		out = append(out, s.boxes[id])
+	}
+	return out, nil
+}
+
+func (s *keptStore) Forget(_ context.Context, box string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.boxes, box)
+	return nil
+}
+
+// record is box's record and whether there is one.
+func (s *keptStore) record(box string) (KeptBox, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.boxes[box]
+	return r, ok
+}
+
+// headsSpy answers whether a later-reading turn ended with a session.
+type headsSpy struct{ later bool }
+
+func (h headsSpy) ReadAfter(context.Context, string, string, int64) (bool, error) {
+	return h.later, nil
+}
+
+// keptMeterSpy records each next turn's box.
+type keptMeterSpy struct {
+	mu   sync.Mutex
+	next []string
+}
+
+func (m *keptMeterSpy) NextTurnBox(outcome executorkeep.BoxOutcome, reason executorkeep.BoxLoss) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.next = append(m.next, string(outcome)+"/"+string(reason))
+}
+
+func (m *keptMeterSpy) KeptBytes(int64) {}
+
+func (m *keptMeterSpy) said() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.next)
+}
+
+// keepingProvider is a [FakeProvider] that keeps boxes as the local cells do
+// ([boxKeeper]): a kept box stays among its boxes, its setup key fixed, and a
+// take finds it as found says ([Local.TakeBox]), or gone where its home is.
+type keepingProvider struct {
+	*FakeProvider
+	key     string
+	bytes   int64
+	free    int64
+	removed []string
+	// live is what [keepingProvider.BoxBytes] measures a box at.
+	live int64
+
+	mu sync.Mutex
+	// measured is every box [keepingProvider.BoxBytes] measured, in order.
+	measured []string
+	secrets  map[string][]string
+	found    executorkeep.BoxOutcome
+	gone     map[string]bool
+}
+
+func newKeepingProvider(p *FakeProvider) *keepingProvider {
+	return &keepingProvider{FakeProvider: p, key: "setup-1", bytes: 1 << 30, free: 100 << 30,
+		removed: []string{"repo/.env"}, secrets: map[string][]string{}, found: executorkeep.BoxInPlace,
+		gone: map[string]bool{}}
+}
+
+// homeGone takes box's home off the node's disk, as a wiped volume does.
+func (p *keepingProvider) homeGone(box string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.gone[box] = true
+}
+
+func (p *keepingProvider) KeepBox(_ context.Context, id string, secrets []string) (KeptFacts, error) {
+	if p.Box(id) == nil {
+		return KeptFacts{}, errors.New("no such box")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.secrets[id] = secrets
+	return KeptFacts{SetupKey: p.key, Bytes: p.bytes, Removed: p.removed}, nil
+}
+
+func (p *keepingProvider) TakeBox(_ context.Context, kept KeptBox, spec Spec) (Sandbox, executorkeep.BoxOutcome,
+	error) {
+
+	box := p.Box(kept.Box)
+	if box == nil || !p.HoldsBox(kept.Box) {
+		return nil, "", boxGone{errors.New("no such box")}
+	}
+	p.hosts(kept.Box, spec.TurnID)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return box, p.found, nil
+}
+
+func (p *keepingProvider) SetupKey(context.Context, Spec, []SetupStep) (string, int, error) {
+	return p.key, 0, nil
+}
+
+func (p *keepingProvider) HoldsBox(id string) bool {
+	p.mu.Lock()
+	gone := p.gone[id]
+	p.mu.Unlock()
+	return p.Box(id) != nil && !gone
+}
+
+func (p *keepingProvider) FreeBytes() (int64, error) { return p.free, nil }
+
+func (p *keepingProvider) BoxBytes(_ context.Context, id string) (int64, error) {
+	if p.Box(id) == nil {
+		return 0, errors.New("no such box")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.measured = append(p.measured, id)
+	return p.live, nil
+}
+
+// measures is every box measured so far.
+func (p *keepingProvider) measures() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.measured)
+}
+
+// hosts records box as turn's on the node's host, as the local cells list
+// their boxes ([runBoxLister]).
+func (p *keepingProvider) hosts(box, turn string) {
+	p.FakeProvider.mu.Lock()
+	defer p.FakeProvider.mu.Unlock()
+	if p.FakeProvider.runs == nil {
+		p.FakeProvider.runs = map[string]HostBox{}
+	}
+	p.FakeProvider.runs[box] = HostBox{SandboxID: box, TurnID: turn, Placement: Direct}
+}
+
+// keptOf is what a box's keep was handed to scrub it of.
+func (p *keepingProvider) keptOf(id string) ([]string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s, ok := p.secrets[id]
+	return s, ok
+}
+
+// keepingNode is a [conversingRig] that keeps boxes: its cell a
+// [keepingProvider] under a budget of budget bytes.
+//
+//fixedwait:bubble
+func keepingNode(t *testing.T, budget int64) (*coordRig, *conversationLog, *keepingProvider, *keptStore,
+	*keptMeterSpy, *Manager) {
+
+	t.Helper()
+	rig, logbook, _ := conversingRig(t)
+	provider := newKeepingProvider(rig.provider)
+	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
+		Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: budget})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	rig.coordinator.SetManager(m)
+	rig.coordinator.node = "node-a"
+	store, meter := newKeptStore(), &keptMeterSpy{}
+	rig.coordinator.kept.store, rig.coordinator.kept.heads = store, headsSpy{}
+	rig.coordinator.kept.meter = meter
+	keptOnRead(rig, true)
+	return rig, logbook, provider, store, meter, m
+}
+
+// keptOnRead says whether every node applying the executor log reads an end
+// naming the node that kept its box ([SessionPolicy.KeptOnRead]).
+func keptOnRead(rig *coordRig, read bool) {
+	keep := rig.coordinator.keep.(*sessionKeep)
+	keep.mu.Lock()
+	defer keep.mu.Unlock()
+	keep.policy.KeptOnRead = read
+}
+
+// finish ends turnID's row as its settled ending does once its box is decided:
+// deleted, so its seat's next turn of the conversation may launch.
+func finish(t *testing.T, rig *coordRig, turnID string) {
+	t.Helper()
+	decided, _, err := rig.pending.DecideEnding(t.Context(), turnID, Decision{
+		License: License{WhileIn: Active, Launch: EveryLaunch}, Reclaim: true})
+	if err != nil {
+		t.Fatalf("DecideEnding: %v", err)
+	}
+	if _, deleted, err := rig.pending.Finish(t.Context(), turnID, decided.Ending.ID); err != nil || !deleted {
+		t.Fatalf("Finish = %v, %v; want the row deleted", deleted, err)
+	}
+}
+
+// settled is turnID's row as its settled ending reads it: a landed capture,
+// an ending that reclaims.
+func settled(rig *coordRig, turnID string) PendingRun {
+	run := rig.get(turnID)
+	run.Capture = &SessionCapture{State: CaptureLanded}
+	run.Ending = &RecordedEnding{ID: "end-" + turnID, Reclaim: true}
+	return run
+}
+
+// launchBase launches turnID continuing its conversation's head, the ended
+// turn base, briefed for every box it may get, and answers the box it ran in.
+func launchBase(t *testing.T, rig *coordRig, m *Manager, logbook *conversationLog, turnID string,
+	base executorkeep.TurnRow, decided *[]LaunchDecision) LaunchResult {
+
+	t.Helper()
+	req := continuingBase(turnID, frozenReadOf(logbook, base))
+	req.Session.Brief = "in the box your last turn left, then the fresh brief"
+	req.Session.Taken = "your last turn's box went on elsewhere, then the fresh brief"
+	req.Session.Elsewhere = "your last turn's box is on another node, then the fresh brief"
+	req.Session.Recreated = "in the box your last turn left, made again, then the fresh brief"
+	req.Session.Gone = "your last turn's box is gone, then the fresh brief"
+	if decided != nil {
+		req.Decided = func(d LaunchDecision) { *decided = append(*decided, d) }
+	}
+	res, err := rig.coordinator.Launch(t.Context(), m, req)
+	if err != nil {
+		t.Fatalf("launching %s: %v", turnID, err)
+	}
+	return res
+}
+
+// A CONVERSATION'S NEXT TURN CONTINUES IN THE BOX ITS LAST TURN LEFT: the
+// turn's settled ending keeps its box rather than reclaim it, scrubbed of what
+// its launch handed it, and names this node on its end; the next turn's launch
+// takes it, restores the kept session INTO it over the box's own copy, hands
+// the in-place lead and counts `in_place`; a later turn continuing the same
+// session gets a new box, told the box went on with another turn.
+//
+// Mutation: reclaim at the keep, hand Replaced in the kept box, restore without
+// Replace, or take a box another turn took, and this goes red.
+func TestAConversationsNextTurnContinuesInTheBoxItsLastTurnLeft(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		rig.handOver(t, "t2", HandedSecrets{Values: []string{handedToken}})
+		// ITS SESSION KEPT, as the turn's capture lands before it settles.
+		run0 := rig.get("t2")
+		if stamped, err := rig.pending.StampCapture(t.Context(), "t2",
+			SessionCapture{LaunchSeq: run0.LaunchSeq, CaptureSeq: 1, Launch: run0.LaunchID,
+				State: CaptureLanded, Final: true}); err != nil || !stamped {
+			t.Fatalf("StampCapture = %v, %v", stamped, err)
+		}
+		run := rig.get("t2")
+		box := run.SandboxID
+		if !rig.coordinator.settleNoted(t.Context(), run, nil) || !rig.gone("t2") {
+			t.Fatal("the turn's settled ending did not finish")
+		}
+		if provider.Box(box) == nil || slices.Contains(provider.KilledIDs(), box) {
+			t.Fatalf("the settled turn's box %s was reclaimed, not kept", box)
+		}
+		if secrets, ok := provider.keptOf(box); !ok || !slices.Contains(secrets, handedToken) {
+			t.Fatalf("the box was kept without its launch's values scrubbed: handed %v (%v)", secrets, ok)
+		}
+		if r, ok := store.record(box); !ok || r.Turn != "t2" || r.SetupKey != "setup-1" || !r.waiting() {
+			t.Fatalf("the node's record of the kept box = %+v (%v)", r, ok)
+		}
+		if on := rig.coordinator.keptOn(t.Context(), run); on != "node-a" {
+			t.Errorf("the kept turn's end names node %q as keeping its box, want node-a", on)
+		}
+
+		var decided []LaunchDecision
+		res := launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), &decided)
+		started := rig.runner.Started()
+		if got := rig.get("t3").SandboxID; got != box || res.Reused {
+			t.Fatalf("the next turn ran in %s (reused %v), want the kept box %s", got, res.Reused, box)
+		}
+		if last := started[len(started)-1]; last.Brief != "in the box your last turn left, then the fresh brief" {
+			t.Errorf("the next turn was handed %q, want the in-place lead", last.Brief)
+		}
+		carried := rig.runner.Carried()
+		if c := carried[len(carried)-1]; !c.Replace || string(c.Body) != "t2's" {
+			t.Errorf("the kept session was carried %+v, want t2's replacing the box's own copy", c)
+		}
+		if len(decided) != 1 || !decided[0].InPlace || !decided[0].Base || decided[0].Moved != "" {
+			t.Errorf("the launch's caller was told %+v, want the base continued in place", decided)
+		}
+		if r, _ := store.record(box); r.TakenBy != "t3" {
+			t.Errorf("the record names taker %q, want t3", r.TakenBy)
+		}
+
+		// t3 ends, its box still its own (a turn the waiter has yet to see
+		// end); a later turn continuing t2's session finds the box taken, even
+		// with the seat's setup changed since: a taken box is its taker's, never
+		// judged, nor deleted, by another turn.
+		finish(t, rig, "t3")
+		rig.coordinator.syncSeat(t.Context(), "swe")
+		provider.key = "setup-2"
+		other := continuingBase("t4", frozenReadOf(logbook, logbook.endedTurn(t, "t2", "s-t2", "t2's")))
+		other.Session.Brief = "in the box your last turn left, then the fresh brief"
+		other.Session.Taken = "your last turn's box went on elsewhere, then the fresh brief"
+		if _, err := rig.coordinator.Launch(t.Context(), m, other); err != nil {
+			t.Fatalf("launching t4: %v", err)
+		}
+		if got := rig.get("t4").SandboxID; got == box {
+			t.Fatal("a second next turn took the box another turn had taken")
+		}
+		started = rig.runner.Started()
+		if last := started[len(started)-1]; last.Brief != other.Session.Taken {
+			t.Errorf("the second next turn was handed %q, want the lead that says its box went on", last.Brief)
+		}
+		if got, want := meter.said(), []string{"fresh/not_kept", "in_place/", "fresh/taken"}; !slices.Equal(got, want) {
+			t.Errorf("the next turns' boxes were counted %v, want %v", got, want)
+		}
+	})
+}
+
+// A BOX IS KEPT ONLY FOR A NEXT TURN THAT CAN CONTINUE IN IT: not a lost or
+// stopped run's, not one whose capture was refused, not a sibling's (a turn
+// that read the conversation later already ended with a session), not past
+// its age, not on a node with no budget. Each is reclaimed as before.
+//
+// Mutation: drop any clause of keepable, or the head read, and its row keeps.
+func TestABoxIsKeptOnlyForANextTurnThatCanContinueInIt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		budget int64
+		later  bool
+		change func(*PendingRun)
+	}{
+		"a lost run":            {budget: 32 << 30, change: func(r *PendingRun) { r.Ending.Reason = "executor_lost" }},
+		"a stopped run":         {budget: 32 << 30, change: func(r *PendingRun) { r.Stop = &RunStop{By: "U0FOUNDER"} }},
+		"a refused capture":     {budget: 32 << 30, change: func(r *PendingRun) { r.Capture.State = CaptureRefused }},
+		"no conversation":       {budget: 32 << 30, change: func(r *PendingRun) { r.ConversationKey = "" }},
+		"a sibling":             {budget: 32 << 30, later: true},
+		"a box past its age":    {budget: 32 << 30, change: func(r *PendingRun) { r.BoxSince = r.BoxSince.Add(-KeptBoxMaxAge) }},
+		"a node keeping none":   {budget: 0},
+		"another node's box":    {budget: 32 << 30, change: func(r *PendingRun) { r.LaunchNode = "node-b" }},
+		"a box past the budget": {budget: 1 << 29},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, _, m := keepingNode(t, tc.budget)
+				rig.coordinator.node = "node-a"
+				rig.coordinator.kept.heads = headsSpy{later: tc.later}
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				run := settled(rig, "t2")
+				run.LaunchNode = "node-a"
+				if tc.change != nil {
+					tc.change(&run)
+				}
+				if rig.coordinator.keepBox(t.Context(), run) {
+					t.Fatal("the box was kept")
+				}
+				if _, ok := store.record(run.SandboxID); ok {
+					t.Error("a box not kept is recorded as kept")
+				}
+				_ = provider
+			})
+		})
+	}
+}
+
+// NO SWEEP RECLAIMS A KEPT BOX: the host's sweep, which reclaims a box no row
+// names, leaves one kept for its conversation's next turn and reclaims it once
+// its record is gone. Mutation: drop the sweep's KeepsBox check, and the kept
+// box is reclaimed.
+func TestNoSweepReclaimsAKeptBox(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := settled(rig, "t2")
+		if !rig.coordinator.keepBox(t.Context(), run) {
+			t.Fatal("the box was not kept")
+		}
+		provider.hosts(run.SandboxID, "t2")
+		finish(t, rig, "t2")
+		waiter, err := NewWaiter(WaiterOptions{Fleet: fleetOf(nil), Queue: rig.queue, Pending: rig.pending,
+			Manager: func() *Manager { return m }, Kept: rig.coordinator,
+			Readings: nodeReadings(t, func() *Manager { return m })})
+		if err != nil {
+			t.Fatalf("NewWaiter: %v", err)
+		}
+		if boxes, err := m.HostBoxes(t.Context()); err != nil || !slices.ContainsFunc(boxes, func(b HostBox) bool {
+			return b.SandboxID == run.SandboxID
+		}) {
+			t.Fatalf("the host lists %+v (%v), want the kept box among them for the sweep to pass over", boxes, err)
+		}
+		waiter.sweep(t.Context(), m, nil, "")
+		if slices.Contains(provider.KilledIDs(), run.SandboxID) {
+			t.Fatal("the sweep reclaimed a kept box")
+		}
+		if err := store.Forget(t.Context(), run.SandboxID); err != nil {
+			t.Fatalf("Forget: %v", err)
+		}
+		waiter.sweep(t.Context(), m, nil, "")
+		if !slices.Contains(provider.KilledIDs(), run.SandboxID) {
+			t.Fatal("the sweep left a box no row and no record names")
+		}
+	})
+}
+
+// THE WATCH RELEASES A KEPT BOX WHOSE SESSION THE LOG RELEASED, one past its
+// age, one its seat's setup no longer matches and one whose home is gone, and
+// keeps one whose row still names its session. Mutation: skip the row read, the
+// age, the setup key or the home, and the released, aged, mismatched or gone
+// box stays; forget a gone one, and its next turn is told nothing.
+func TestTheWatchReleasesAKeptBoxNoNextTurnCanTake(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		release, drop, age, setup bool
+		home, gone                bool
+	}{
+		"its home gone":            {home: true, gone: true},
+		"its session named":        {},
+		"its session released":     {release: true, gone: true},
+		"its row gone":             {release: true, drop: true, gone: true},
+		"past its age":             {age: true, gone: true},
+		"its seat's setup changed": {setup: true, gone: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				run := settled(rig, "t2")
+				if !rig.coordinator.keepBox(t.Context(), run) {
+					t.Fatal("the box was not kept")
+				}
+				logbook.endedTurn(t, "t2", "s-t2", "t2's")
+				if tc.release {
+					// The log releases a session by clearing its row's object, and
+					// a row past its record window is gone.
+					logbook.mu.Lock()
+					if row := logbook.rows["t2"]; tc.drop {
+						delete(logbook.rows, "t2")
+					} else {
+						row.Object = objstore.Object{}
+						logbook.rows["t2"] = row
+					}
+					logbook.mu.Unlock()
+				}
+				if tc.age {
+					r, _ := store.record(run.SandboxID)
+					r.BoxSince = r.BoxSince.Add(-KeptBoxMaxAge)
+					_ = store.Keep(t.Context(), r)
+				}
+				if tc.home {
+					provider.homeGone(run.SandboxID)
+				}
+				if tc.setup {
+					// A launch of the seat read a setup key the box was not made with.
+					rig.coordinator.kept.mu.Lock()
+					rig.coordinator.kept.keys["swe"] = "setup-2"
+					rig.coordinator.kept.mu.Unlock()
+				}
+				rig.coordinator.WatchKept(t.Context())
+				killed := slices.Contains(provider.KilledIDs(), run.SandboxID)
+				if killed != tc.gone {
+					t.Fatalf("the watch reclaimed the box: %v, want %v", killed, tc.gone)
+				}
+				r, ok := store.record(run.SandboxID)
+				switch {
+				case tc.release && ok:
+					t.Errorf("a box whose session was released is still recorded: %+v", r)
+				case tc.age && (!ok || r.Gone != executorkeep.BoxAged):
+					t.Errorf("an aged box's record = %+v (%v), want its tombstone saying aged", r, ok)
+				case tc.setup && (!ok || r.Gone != executorkeep.BoxMismatch):
+					t.Errorf("a changed setup's box record = %+v (%v), want its tombstone saying mismatch", r, ok)
+				case tc.home && (!ok || r.Gone != executorkeep.BoxGone):
+					t.Errorf("a gone home's box record = %+v (%v), want its tombstone saying gone", r, ok)
+				case !tc.gone && (!ok || !r.waiting()):
+					t.Errorf("a box whose session is named is not waiting: %+v (%v)", r, ok)
+				}
+			})
+		})
+	}
+}
+
+// KEPT BOXES STAY WITHIN THE NODE'S BUDGET, the longest idle evicted first, and
+// a disk short of a new box's room evicts too. Mutation: evict the newest
+// first, or ignore the free space, and this goes red.
+func TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, provider, store, _, m := keepingNode(t, 3<<30)
+		keeper := rig.coordinator.keeperOf(Direct)
+		at := time.Date(2026, 8, 23, 9, 0, 0, 0, time.UTC)
+		for i, id := range []string{"old", "mid"} {
+			if _, err := provider.Create(t.Context(), Spec{}); err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			made := provider.Box([]string{"box-1", "box-2"}[i])
+			_ = store.Keep(t.Context(), KeptBox{Box: made.ID(), Turn: id, Bytes: 1 << 30,
+				KeptAt: at.Add(time.Duration(i) * time.Hour), BoxSince: at, Placement: Direct})
+		}
+		if !rig.coordinator.roomFor(t.Context(), keeper, 2<<30) {
+			t.Fatal("no room was made for a box the budget holds")
+		}
+		if r, _ := store.record("box-1"); r.Gone != executorkeep.BoxEvicted {
+			t.Errorf("the longest idle box's record = %+v, want it evicted", r)
+		}
+		if r, _ := store.record("box-2"); !r.waiting() {
+			t.Errorf("the newer box was evicted too: %+v", r)
+		}
+		provider.free = 1 << 30
+		rig.coordinator.roomFor(t.Context(), keeper, 0)
+		if r, _ := store.record("box-2"); r.Gone != executorkeep.BoxEvicted {
+			t.Errorf("a disk short of a new box's room left %+v kept", r)
+		}
+		_ = m
+	})
+}
+
+// A NEXT TURN LAUNCHED ON ANOTHER NODE THAN ITS BOX is told where its box is: its
+// base's end names the node that kept the box, which is not this one, so the
+// launch starts in a new box, hands the lead saying so and counts `elsewhere`.
+// Mutation: drop the KeptOn check, and the launch says nothing of the box.
+func TestANextTurnOnAnotherNodeIsToldItsBoxIsThere(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, _, meter, m := keepingNode(t, 32<<30)
+		rig.coordinator.node = "node-a"
+		base := logbook.endedTurn(t, "b1", "s-base", "b1's")
+		read := frozenReadOf(logbook, base)
+		read.Session.KeptOn = "node-b"
+		req := continuingBase("t2", read)
+		req.Session.Brief = "in the box"
+		req.Session.Elsewhere = "your last turn's box is on another node, then the fresh brief"
+		var decided []LaunchDecision
+		req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
+		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+		started := rig.runner.Started()
+		if last := started[len(started)-1]; last.Brief != req.Session.Elsewhere {
+			t.Errorf("the run was handed %q, want the lead saying its box is on another node", last.Brief)
+		}
+		if len(decided) != 1 || decided[0].Moved != executorkeep.BoxElsewhere || decided[0].InPlace {
+			t.Errorf("the launch's caller was told %+v, want a new box, its last box elsewhere", decided)
+		}
+		if got := meter.said(); !slices.Equal(got, []string{"fresh/elsewhere"}) {
+			t.Errorf("the next turn's box was counted %v, want fresh/elsewhere", got)
+		}
+	})
+}
+
+// A NEXT TURN WHOSE SETUP NO LONGER MATCHES ITS LAST TURN'S BOX starts in a new
+// box, and the kept one is deleted: its image or setup steps changed since, so
+// continuing in it would run a setup the seat no longer declares. Mutation:
+// take a box without comparing its setup key, and the turn runs in it.
+func TestANextTurnWhoseSetupChangedStartsInANewBox(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := settled(rig, "t2")
+		if !rig.coordinator.keepBox(t.Context(), run) {
+			t.Fatal("the box was not kept")
+		}
+		finish(t, rig, "t2")
+		rig.coordinator.syncSeat(t.Context(), "swe")
+		provider.key = "setup-2"
+		launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
+		if got := rig.get("t3").SandboxID; got == run.SandboxID {
+			t.Fatal("the next turn ran in a box made with another setup")
+		}
+		if !slices.Contains(provider.KilledIDs(), run.SandboxID) {
+			t.Error("the box made with another setup was kept on")
+		}
+		if r, ok := store.record(run.SandboxID); !ok || r.Gone != executorkeep.BoxMismatch {
+			t.Errorf("its record = %+v (%v), want its tombstone saying mismatch", r, ok)
+		}
+		if got := meter.said(); !slices.Equal(got, []string{"fresh/not_kept", "fresh/mismatch"}) {
+			t.Errorf("the next turns' boxes were counted %v", got)
+		}
+	})
+}
+
+// A NEXT TURN IS TOLD WHAT THE TAKE FOUND OF ITS LAST TURN'S BOX: one whose
+// container was made again runs in that box, handed the lead saying what went
+// with the old container, and counts `recreated`; one whose home is gone runs
+// in a new box, handed the lead saying so, counts `fresh/gone`, and leaves the
+// record's tombstone saying gone. Mutation: hand Brief to a recreated box,
+// count it in place, or take a gone box's failure as `failed`, and this goes
+// red.
+func TestANextTurnIsToldWhatTheTakeFoundOfItsBox(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		found  executorkeep.BoxOutcome
+		gone   bool
+		brief  string
+		counts string
+	}{
+		"its container made again": {found: executorkeep.BoxRecreated,
+			brief: "in the box your last turn left, made again, then the fresh brief", counts: "recreated/"},
+		"its home gone": {found: executorkeep.BoxInPlace, gone: true,
+			brief: "your last turn's box is gone, then the fresh brief", counts: "fresh/gone"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				run := settled(rig, "t2")
+				if !rig.coordinator.keepBox(t.Context(), run) {
+					t.Fatal("the box was not kept")
+				}
+				finish(t, rig, "t2")
+				rig.coordinator.syncSeat(t.Context(), "swe")
+				provider.mu.Lock()
+				provider.found = tc.found
+				provider.mu.Unlock()
+				if tc.gone {
+					provider.homeGone(run.SandboxID)
+				}
+				var decided []LaunchDecision
+				launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), &decided)
+				started := rig.runner.Started()
+				if last := started[len(started)-1]; last.Brief != tc.brief {
+					t.Errorf("the next turn was handed %q, want %q", last.Brief, tc.brief)
+				}
+				if got := meter.said(); !slices.Equal(got, []string{"fresh/not_kept", tc.counts}) {
+					t.Errorf("the next turns' boxes were counted %v, want %s second", got, tc.counts)
+				}
+				inBox := rig.get("t3").SandboxID == run.SandboxID
+				if !tc.gone {
+					if !inBox || len(decided) != 1 || !decided[0].InPlace || !decided[0].Recreated {
+						t.Errorf("the next turn ran in its box: %v, its caller told %+v; want in place, recreated",
+							inBox, decided)
+					}
+					return
+				}
+				if inBox || len(decided) != 1 || decided[0].Moved != executorkeep.BoxGone || decided[0].InPlace {
+					t.Errorf("the next turn ran in its box: %v, its caller told %+v; want a new box, its last gone",
+						inBox, decided)
+				}
+				if r, ok := store.record(run.SandboxID); !ok || r.Gone != executorkeep.BoxGone {
+					t.Errorf("the gone box's record = %+v (%v), want its tombstone saying gone", r, ok)
+				}
+			})
+		})
+	}
+}
+
+// AN END NAMES THE NODE THAT KEPT ITS BOX ONLY ONCE EVERY LOG READER READS ONE
+// (executordomain.KeptOnEndVersion): before, an older applier would defer it.
+// Meanwhile a next turn that finds no record of its last turn's box here, and
+// no node named, cannot tell one kept elsewhere from none kept: it is handed
+// the plain new-box lead and counts `fresh/unknown_host`. Mutation: name the
+// node whatever the readers read, or count such a turn `not_kept`, and this
+// goes red.
+func TestAnEndNamesItsKeepingNodeOnlyOnceEveryReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, _, meter, m := keepingNode(t, 32<<30)
+		keptOnRead(rig, false)
+		var decided []LaunchDecision
+		req := continuingBase("t2", frozenReadOf(logbook, logbook.endedTurn(t, "b1", "s-base", "b1's")))
+		req.Session.Brief = "in the box your last turn left, then the fresh brief"
+		req.Session.Elsewhere = "your last turn's box is on another node, then the fresh brief"
+		req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
+		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+		started := rig.runner.Started()
+		if last := started[len(started)-1]; last.Brief != req.Session.Replaced {
+			t.Errorf("the run was handed %q, want the plain new-box lead", last.Brief)
+		}
+		if len(decided) != 1 || decided[0].Moved != "" || decided[0].InPlace {
+			t.Errorf("the launch's caller was told %+v, want a new box, said no more of", decided)
+		}
+		if got := meter.said(); !slices.Equal(got, []string{"fresh/unknown_host"}) {
+			t.Errorf("the next turn's box was counted %v, want fresh/unknown_host", got)
+		}
+		run := settled(rig, "t2")
+		if !rig.coordinator.keepBox(t.Context(), run) {
+			t.Fatal("the box was not kept")
+		}
+		if on := rig.coordinator.keptOn(t.Context(), run); on != "" {
+			t.Errorf("an end names node %q as keeping its box while a reader reads no such end", on)
+		}
+		keptOnRead(rig, true)
+		if on := rig.coordinator.keptOn(t.Context(), run); on != "node-a" {
+			t.Errorf("an end names node %q once every reader reads one, want node-a", on)
+		}
+	})
+}
+
+// A NODE WHOSE BUDGET IS 0 KEEPS NO BOX AND HANDS NONE OUT: its settled turn's
+// box is reclaimed before any work on it (the keeper never stops or scrubs
+// it), and a next turn finding a box kept under an earlier, larger budget
+// finds it evicted, never takes it. Mutation: drop keepable's budget check,
+// and the keeper keeps the box first; drop the take's budget pass, and the
+// next turn runs in the box.
+func TestANodeWithABudgetOfZeroKeepsNoBoxAndHandsNoneOut(t *testing.T) {
+	t.Parallel()
+	settle := func(t *testing.T, rig *coordRig, turn string) PendingRun {
+		t.Helper()
+		run0 := rig.get(turn)
+		if stamped, err := rig.pending.StampCapture(t.Context(), turn,
+			SessionCapture{LaunchSeq: run0.LaunchSeq, CaptureSeq: 1, Launch: run0.LaunchID,
+				State: CaptureLanded, Final: true}); err != nil || !stamped {
+			t.Fatalf("StampCapture = %v, %v", stamped, err)
+		}
+		run := rig.get(turn)
+		if !rig.coordinator.settleNoted(t.Context(), run, nil) || !rig.gone(turn) {
+			t.Fatal("the turn's settled ending did not finish")
+		}
+		return run
+	}
+	t.Run("its turn's box", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			rig, logbook, provider, store, _, m := keepingNode(t, 0)
+			launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+			run := settle(t, rig, "t2")
+			if _, kept := provider.keptOf(run.SandboxID); kept {
+				t.Error("the keeper stopped and scrubbed a box a budget of 0 cannot keep")
+			}
+			if !slices.Contains(provider.KilledIDs(), run.SandboxID) {
+				t.Error("the box was not reclaimed")
+			}
+			if r, ok := store.record(run.SandboxID); ok {
+				t.Errorf("a box not kept is recorded: %+v", r)
+			}
+		})
+	})
+	t.Run("a box kept under a larger budget", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
+			launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+			run := settle(t, rig, "t2")
+			if r, ok := store.record(run.SandboxID); !ok || !r.waiting() {
+				t.Fatalf("the box was not kept under the larger budget: %+v (%v)", r, ok)
+			}
+			// A REVISION SETS THE BUDGET TO 0, as a node's configuration is applied.
+			zero, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
+				Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: 0})
+			if err != nil {
+				t.Fatalf("NewManager: %v", err)
+			}
+			rig.coordinator.SetManager(zero)
+			launchBase(t, rig, zero, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
+			if got := rig.get("t3").SandboxID; got == run.SandboxID {
+				t.Fatal("the next turn ran in a box a budget of 0 does not allow")
+			}
+			if r, ok := store.record(run.SandboxID); !ok || r.Gone != executorkeep.BoxEvicted {
+				t.Errorf("its record = %+v (%v), want its tombstone saying evicted", r, ok)
+			}
+			if got := meter.said(); !slices.Equal(got, []string{"fresh/not_kept", "fresh/evicted"}) {
+				t.Errorf("the next turns' boxes were counted %v", got)
+			}
+		})
+	})
+}

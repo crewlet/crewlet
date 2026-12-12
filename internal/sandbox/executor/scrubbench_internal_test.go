@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -26,10 +27,10 @@ import (
 // to the bound (a PDF's base64), a million short lines of about 160 bytes, a
 // loaded-tools record whose tiny definitions all lose their line, and the
 // shapes a harness writes that set SessionScrubWait: a tool result's string of
-// `pwd=x `, one of `pwd=` lines torn by a take mid-write, a tool result's file
-// of `pwd=x` lines, and a string of `password: x `. Each reports s/scrub, the
-// plaintext and archive in MiB, and held-MiB, the heap in use after a
-// collection at every sixty-fourth read less the heap before ([heapSampler]);
+// `pwd=x `, one of `pwd=` lines torn by a take mid-write, the same among the
+// heads of armoured keys, a tool result's file of `pwd=x` lines, and a string
+// of `password: x `. Each reports s/scrub, the plaintext and archive in MiB,
+// and held-MiB, the most live heap above the heap before it ([benchHeld]):
 // the package doc's "The scrub's bounds, and what it holds" has the figures.
 //
 //	go test -run '^$' -bench '^BenchmarkTheScrubAtThePlaintextBound$' -benchtime 1x -timeout 60m
@@ -85,8 +86,12 @@ func BenchmarkTheScrubAtThePlaintextBound(b *testing.B) {
 		}},
 		// THE SHAPES THAT SET THE WAIT: short assignments the redaction weighs
 		// at every `=`, in a tool result's string, in one torn at its last line
-		// as a take mid-write finds it, and in a tool result's file; and a
-		// password's key and value repeated in a string.
+		// as a take mid-write finds it, and in that one among the heads of
+		// armoured keys, and in a tool result's file, by lines and as one
+		// unbroken line; a password's key and value repeated in a string; and
+		// the densest in values, torn: the shortest key and separator, and a
+		// punctuation byte, a value only beside the next key, six bytes a
+		// value, the fewest a key with a value of its own takes.
 		{"pwd_spaced_string", benchTranscript, func(w io.Writer, _ *rand.Rand) error {
 			return benchOneString(w, body, "pwd=x ")
 		}},
@@ -97,8 +102,25 @@ func BenchmarkTheScrubAtThePlaintextBound(b *testing.B) {
 			_, err := io.WriteString(w, `{"type":"user","message":`)
 			return err
 		}},
+		{"pwd_escaped_torn_among_key_heads", benchTranscript, func(w io.Writer, _ *rand.Rand) error {
+			if err := benchOneString(w, body-64, benchKeyHeadEvery("pwd=\n")); err != nil {
+				return err
+			}
+			_, err := io.WriteString(w, `{"type":"user","message":`)
+			return err
+		}},
 		{"pwd_lines_file", "projects/p/s/tool-results/out.txt", func(w io.Writer, _ *rand.Rand) error {
 			return benchRepeatTo(w, body, "pwd=x\n")
+		}},
+		{"value_dense_unbroken_line_file", "projects/p/s/tool-results/out.txt", func(w io.Writer, _ *rand.Rand) error {
+			return benchRepeatTo(w, body, `pwd=\n`)
+		}},
+		{"punctuation_values_torn", benchTranscript, func(w io.Writer, _ *rand.Rand) error {
+			if err := benchOneString(w, body-64, "pwd=; "); err != nil {
+				return err
+			}
+			_, err := io.WriteString(w, `{"type":"user","message":`)
+			return err
 		}},
 		{"password_spaced_string", benchTranscript, func(w io.Writer, _ *rand.Rand) error {
 			return benchOneString(w, body, "password: x ")
@@ -178,6 +200,14 @@ func benchOneString(w io.Writer, n int, line string) error {
 	return err
 }
 
+// benchKeyHeadEvery is the head of an armoured key, then line repeated to
+// about 110 KiB as JSON writes it.
+func benchKeyHeadEvery(line string) string {
+	const head = "-----BEGIN RSA PRIVATE KEY-----\nthe key is kept in the vault, not here\n"
+	quoted, _ := json.Marshal(line)
+	return head + strings.Repeat(line, (110<<10)/(len(quoted)-2))
+}
+
 // benchRepeatTo writes s repeated to at most n bytes.
 func benchRepeatTo(w io.Writer, n int, s string) error {
 	bw := bufio.NewWriterSize(w, 1<<20)
@@ -237,23 +267,29 @@ func writeBenchArchive(b *testing.B, file, member string, write func(io.Writer, 
 	return size + 3*512, gzipped
 }
 
-// benchHeld is what one more scrub of file held at most, read as
-// [holdsLiveBytes] reads it.
+// benchHeld is the most live heap one more scrub of file held, above the
+// live heap before it: read as each GC cycle ends ([watchLiveHeap]), at GOGC=1,
+// so a peak is marked within 1% of the heap. Never on the archive's reads,
+// which a well-compressed archive makes a few hundred of across a pass, too
+// few to land on a peak. A concurrent mark counts what is allocated during it
+// as live, so the reading errs high, never low.
 func benchHeld(b *testing.B, file string, scrub func(io.Reader, func() (io.ReadCloser, error)) error) uint64 {
 	b.Helper()
-	archive, err := os.ReadFile(file)
+	defer debug.SetGCPercent(debug.SetGCPercent(1))
+	open := func() (io.ReadCloser, error) { return os.Open(file) }
+	f, err := open()
 	if err != nil {
 		b.Fatal(err)
 	}
-	runtime.GC()
-	var before runtime.MemStats
-	runtime.ReadMemStats(&before)
-	most := before.HeapAlloc
-	reopen := func() (io.ReadCloser, error) { return io.NopCloser(&heapSampler{b: archive, most: &most}), nil }
-	if err = scrub(&heapSampler{b: archive, most: &most}, reopen); err != nil {
+	defer func() { _ = f.Close() }()
+	before := liveNow()
+	held := watchLiveHeap()
+	err = scrub(f, open)
+	most := held.stop()
+	if err != nil {
 		b.Fatal(err)
 	}
-	return most - before.HeapAlloc
+	return max(most, before) - before
 }
 
 // BenchmarkASecondTakeOfAPDFSession takes a session whose main thread holds a

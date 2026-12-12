@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -66,6 +67,19 @@ func buildWith(t *testing.T, b config.Bootstrap,
 	replace func(*authapi.Options)) *authapi.Service {
 
 	t.Helper()
+	svc, err := tryBuild(t, b, replace)
+	if err != nil {
+		t.Fatalf("authapi.New: %v", err)
+	}
+	return svc
+}
+
+// tryBuild is [buildWith] answering what [authapi.New] refused, for a case
+// whose subject is the refusal.
+func tryBuild(t *testing.T, b config.Bootstrap,
+	replace func(*authapi.Options)) (*authapi.Service, error) {
+
+	t.Helper()
 	signer := fixtureSigner(t)
 	throttle := credential.NewThrottle(credential.ThrottleDeps{
 		Now: func() time.Time { return clock },
@@ -105,7 +119,7 @@ func buildWith(t *testing.T, b config.Bootstrap,
 	}
 	svc, err := authapi.New(opts)
 	if err != nil {
-		t.Fatalf("authapi.New: %v", err)
+		return nil, err
 	}
 	// THE WORK A SURFACE RUNS AFTER ITS ANSWERS ENDS WITH THE CASE, as it
 	// ends with the listener on a node: cut at once, since a case that
@@ -115,19 +129,25 @@ func buildWith(t *testing.T, b config.Bootstrap,
 		cancel()
 		svc.Stop(cut)
 	})
-	return svc
+	return svc, nil
 }
 
 // fixtureSigner is the signer every surface here is built with, so a case can
 // read back a cookie the surface minted.
 func fixtureSigner(t *testing.T) *session.Signer {
 	t.Helper()
+	return signerOn(t, func() time.Time { return clock })
+}
+
+// signerOn is [fixtureSigner] on a clock the case moves.
+func signerOn(t *testing.T, now func() time.Time) *session.Signer {
+	t.Helper()
 	signer, err := session.New(session.Options{
 		Material: runtoken.Material{
 			ActiveID: "k1",
 			Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}},
 		},
-		Now: func() time.Time { return clock },
+		Clock: fleettime.New(now, nil),
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)
@@ -137,7 +157,7 @@ func fixtureSigner(t *testing.T) *session.Signer {
 
 type stubDirectory struct{}
 
-func (stubDirectory) SessionsToSignOut(context.Context, string, string, time.Time, uint64) (
+func (stubDirectory) SessionsToSignOut(context.Context, string, string, fleettime.Clock, uint64) (
 	[]iamdomain.SessionRecord, bool, error) {
 	return nil, true, nil
 }
@@ -162,7 +182,7 @@ func (stubDirectory) InvitationByID(context.Context, string) (iamdomain.Invitati
 	return iamdomain.InvitationRow{Vouched: true}, nil
 }
 
-func (stubDirectory) SessionStanding(context.Context, string, time.Time) (string, bool, error) {
+func (stubDirectory) SessionStanding(context.Context, string, fleettime.Clock) (string, bool, error) {
 	return "", false, nil
 }
 
@@ -173,6 +193,11 @@ func (stubDirectory) ResetByID(context.Context, string) (iamdomain.ResetRow, err
 
 func (stubDirectory) Person(_ context.Context, id string) (iamdomain.PersonRow, error) {
 	return iamdomain.PersonRow{}, fmt.Errorf("%w: %s", iamdomain.ErrNotFound, id)
+}
+
+// Requester answers that nobody holds the seat.
+func (stubDirectory) Requester(context.Context, string) (iamdomain.Requester, bool, error) {
+	return iamdomain.Requester{}, false, nil
 }
 
 type stubWriter struct{}

@@ -55,7 +55,7 @@ type hermesEvents struct {
 	transcript transcriptLines
 	// seq numbers the run's tool calls, and calls each started call's number.
 	seq   int
-	calls map[string]int
+	calls peakMap[string, int]
 	// words is the model's text since its last call or answer, said as one
 	// entry when the next call starts or the run ends.
 	words strings.Builder
@@ -69,7 +69,40 @@ type hermesEvents struct {
 	sawLine       bool
 	following     bool
 	capped        int
-	requests      []hermesRequest
+	record        hermesRecord
+}
+
+// hermesRecord is what the plugin's records say together, one a response
+// ([hermesRequest]), kept as running figures rather than each record, so
+// what a reading holds and what its measure walks ([heldBytes]) stay the
+// same however many responses the run made: their count, their usage summed,
+// the least window any stated, and the last one's turn with how many of that
+// turn's responses called a tool, as a turn's responses are recorded together
+// in the order its loop made them.
+type hermesRecord struct {
+	requests int
+	spend    runSpend
+	window   int64
+	turn     string
+	rounds   int
+}
+
+// add counts r in h.
+func (h *hermesRecord) add(r hermesRequest) {
+	h.requests++
+	h.spend.input += r.Usage.Input
+	h.spend.cacheRead += r.Usage.CacheRead
+	h.spend.cacheWrite += r.Usage.CacheWrite
+	h.spend.output += r.Usage.Output
+	if r.ContextLength > 0 && (h.window == 0 || r.ContextLength < h.window) {
+		h.window = r.ContextLength
+	}
+	if r.TurnID != h.turn {
+		h.turn, h.rounds = r.TurnID, 0
+	}
+	if r.ToolCalls > 0 {
+		h.rounds++
+	}
 }
 
 // bound is [hermesEvents.readBound], or [sandbox.MaxFileBytes] where unset.
@@ -84,7 +117,7 @@ func (d *hermesEvents) bound() int {
 func (d *hermesEvents) Entries(end bool) []string {
 	d.following = true
 	d.answer = ""
-	d.requests = nil
+	d.record = hermesRecord{}
 	if end {
 		d.sayWords()
 	}
@@ -111,15 +144,12 @@ func (d *hermesEvents) Line(line []byte) {
 	case "tool_use":
 		d.sayWords()
 		d.seq++
-		if d.calls == nil {
-			d.calls = map[string]int{}
-		}
-		d.calls[ev.CallID] = d.seq
+		d.calls.put(ev.CallID, d.seq)
 		for _, l := range activityline.Call(d.seq, ev.Name, compactInput(ev.Input)) {
 			d.transcript.add(l)
 		}
 	case "tool_result":
-		seq, known := d.calls[ev.CallID]
+		seq, known := d.calls.take(ev.CallID)
 		if !known {
 			d.seq++
 			seq = d.seq
@@ -127,7 +157,6 @@ func (d *hermesEvents) Line(line []byte) {
 				d.transcript.add(l)
 			}
 		}
-		delete(d.calls, ev.CallID)
 		if ev.IsError {
 			d.transcript.add(activityline.Failed(seq, firstNonBlank(ev.Output, "failed"), activityline.Took{}))
 			return
@@ -146,7 +175,7 @@ func (d *hermesEvents) Line(line []byte) {
 	case hermesRequestEvent:
 		var r hermesRequest
 		if !d.following && json.Unmarshal(ev.Line, &r) == nil {
-			d.requests = append(d.requests, r)
+			d.record.add(r)
 		}
 	case hermesCappedEvent:
 		d.capped = max(ev.Rounds, 1)
@@ -178,7 +207,7 @@ func (d *hermesEvents) Skipped(line LongLine) {
 	switch lineType(line) {
 	case hermesRequestEvent:
 		if !d.following {
-			d.requests = append(d.requests, hermesRequest{})
+			d.record.add(hermesRequest{})
 		}
 	case "":
 		d.undecided++
@@ -188,46 +217,19 @@ func (d *hermesEvents) Skipped(line LongLine) {
 // runSpend implements [runSpender]: the responses the plugin recorded, every
 // one this run's own, since the script empties the record before Hermes starts.
 func (d *hermesEvents) runSpend() (runSpend, bool) {
-	if len(d.requests) == 0 {
-		return runSpend{}, false
-	}
-	var s runSpend
-	for _, r := range d.requests {
-		s.input += r.Usage.Input
-		s.cacheRead += r.Usage.CacheRead
-		s.cacheWrite += r.Usage.CacheWrite
-		s.output += r.Usage.Output
-	}
-	return s, true
+	return d.record.spend, d.record.requests > 0
 }
 
 // reportedWindow implements [windowReporter]: the least window Hermes held the
 // run's model to, as each response's record states it.
-func (d *hermesEvents) reportedWindow() int64 {
-	var least int64
-	for _, r := range d.requests {
-		if r.ContextLength > 0 && (least == 0 || r.ContextLength < least) {
-			least = r.ContextLength
-		}
-	}
-	return least
-}
+func (d *hermesEvents) reportedWindow() int64 { return d.record.window }
 
 // roundCapped reports that the run ended on its round cap: Hermes said so as
 // it exited 1 ([hermesCappedEvent]) AND the last turn's record holds the cap's
 // tool rounds, each a response that called a tool. Either alone keeps the
 // run's own cause.
 func (d *hermesEvents) roundCapped() bool {
-	if d.capped == 0 || len(d.requests) == 0 {
-		return false
-	}
-	last, rounds := d.requests[len(d.requests)-1].TurnID, 0
-	for _, r := range d.requests {
-		if r.TurnID == last && r.ToolCalls > 0 {
-			rounds++
-		}
-	}
-	return rounds >= d.capped
+	return d.capped > 0 && d.record.requests > 0 && d.record.rounds >= d.capped
 }
 
 // Ended implements [Decoder]: the stream-json `result` event, which the client
@@ -243,7 +245,7 @@ func (d *hermesEvents) Ended() bool { return d.done }
 // alone (measured on 0.23.3: 31 for 31, 6 with a 429 and a 500 retried, and not
 // the summary a run its round cap stopped asks for). NOT THE TURN CAP'S COUNT,
 // which the session store holds, that summary included ([Hermes.storeRequests]).
-func (d *hermesEvents) Requests() int { return len(d.requests) }
+func (d *hermesEvents) Requests() int { return d.record.requests }
 
 // InFlight implements [Decoder]: one, the summary Hermes asks for once its own
 // --max-turns stops its loop (measured on 0.23.3: a cap of 3, the loop's 3
@@ -257,13 +259,13 @@ func (d *hermesEvents) Result() sandbox.Result {
 		return sandbox.Result{Error: "the harness produced no output"}
 	}
 	d.sayWords()
-	res := sandbox.Result{Text: d.answer, DeliveredRefs: deliveredRefs(d.answer), Turns: len(d.requests)}
+	res := sandbox.Result{Text: d.answer, DeliveredRefs: deliveredRefs(d.answer), Turns: d.record.requests}
 	if d.answerDropped > 0 {
 		res.Text = withNote(res.Text, fmt.Sprintf("(%s more of the answer not kept: past the %s a run's "+
 			"answer is read to)", humanSize(int64(d.answerDropped)), humanSize(int64(d.bound()))))
 	}
 	res.Success = d.done && d.exitCode == 0 && d.failure == "" && d.answer != "" && !d.roundCapped()
-	res.ResumeRefused = !res.Success && len(d.requests) == 0 && d.failure == hermesDisconnected
+	res.ResumeRefused = !res.Success && d.record.requests == 0 && d.failure == hermesDisconnected
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if !res.Success {
 		switch {

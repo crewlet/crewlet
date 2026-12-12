@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // Store is the slice of internal/assistantdomain the approval path reads and
@@ -155,7 +156,12 @@ type Deps struct {
 	// (internal/engine.LogDomain). Injected for StepOp's reason.
 	DomainOf func(stream string) string
 
-	// Now is the clock; nil is the wall clock in UTC.
+	// Clock is the fleet's time a person's step-up proof is judged on
+	// (ADR-0203). REQUIRED: the engine's FleetTime().
+	Clock fleettime.Clock
+
+	// Now is the clock a proposal's state is read on; nil is the wall clock
+	// in UTC.
 	Now func() time.Time
 }
 
@@ -185,6 +191,9 @@ func New(d Deps) (*Approver, error) {
 	case d.DomainOf == nil:
 		return nil, errors.New("approval: the stream's domain is required: an applied " +
 			"write tells open screens which log moved")
+	case d.Clock.IsZero():
+		return nil, errors.New("approval: Deps.Clock is required: a step-up proof is judged " +
+			"on the fleet's time; pass the engine's FleetTime()")
 	}
 	if d.Now == nil {
 		d.Now = func() time.Time { return time.Now().UTC() }

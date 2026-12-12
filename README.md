@@ -178,10 +178,10 @@ Crewlet is the engine; you choose the surfaces your agents work on: [Choosing yo
 | **Tracker** | [Jira](docs/integrations/jira.md) (Cloud or Data Center) or [GitLab](docs/integrations/gitlab.md) / [GitHub](docs/integrations/github.md) issues |
 | **Knowledge base** | [Confluence](docs/integrations/confluence.md) (searched at turn start and on demand, as the asking seat) |
 | **Code host** | [Gitlet, the engine's own](docs/concepts/gitlet.md) (clone and push over HTTPS, changes reviewed in the dashboard, can run beside a vendor), [GitLab](docs/integrations/gitlab.md) (gitlab.com or self-hosted) or [GitHub](docs/integrations/github.md) (github.com or Enterprise Server) |
-| **Chat** | [Chatlet, the engine's own](docs/concepts/chatlet.md) (dashboard rooms; the default where no vendor is declared), [Mattermost](docs/integrations/mattermost.md) (self-hosted, one bot identity per agent) or [Slack](docs/integrations/slack.md) (one app per agent) |
+| **Chat** | [Chatlet, the engine's own](docs/concepts/chatlet.md) (dashboard rooms; the default where no vendor is declared) or [Slack](docs/integrations/slack.md) (one app per agent) |
 | **Code sandbox** | [The engine host](docs/concepts/code-sandbox.md), as a process tree or a container, with Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, GitHub Copilot CLI, Grok Build, Muse Code, Kimi Code, Hermes Agent or Pi as the harness |
 
-The knowledge base is **single-homed**: one searcher per company, because two would make the answer to "what do we already know about this" depend on which was asked. It sits behind the backend-neutral `knowledge.Searcher` seam, so a second backend is a new implementation. Everything else composes: a company can run GitHub beside GitLab, or Slack beside Mattermost (a migration, an open-source presence).
+The knowledge base is **single-homed**: one searcher per company, because two would make the answer to "what do we already know about this" depend on which was asked. It sits behind the backend-neutral `knowledge.Searcher` seam, so a second backend is a new implementation. Everything else composes: a company can run GitHub beside GitLab (a migration, an open-source presence).
 
 Each agent's account at an integration (bot, service account or app), its access and its token are the engine's: turn the agent on, with its access, on the integration's Agents tab, and the reconcile loop creates the account and seals the token under a name it derives for the seat. The command line keeps what is company-wide, such as webhooks, and checks:
 
@@ -189,14 +189,11 @@ Each agent's account at an integration (bot, service account or app), its access
 crewlet gitlab     provision company.yaml -public-url <url> -env-file .env
 crewlet jira       provision company.yaml -public-url <url> -env-file .env
 crewlet github     provision company.yaml -public-url <url> -env-file .env
-crewlet mattermost doctor    company.yaml
 ```
 
-Each run records what it mints where you send it: an env file (`-env-file`), the fleet's encrypted secret store (`-secret-store`) or your terminal (`-print`); a run that would mint takes exactly one. It reads the company's values as the engine does, the secret store before the environment: through the running engine with `CREWLET_API_TOKEN` set to a Tier A token carrying `admin`, or through the running node `-api URL` names; with the engine stopped, from the fleet's store itself, reached through the node's own broker or the external one. A member of a cluster whose engine is stopped cannot reach the store alone, so a run that reads it is refused before changing anything, naming `-api`: every `gitlab`, `github` and `jira` run (`-dry-run` included), and a `mattermost` or `slack` run with something to provision. A `mattermost` or `slack` run with `-dry-run` or nothing to provision reads nothing of the store and runs on any node ([where a command reads the company's values](docs/reference/cli.md#where-a-command-reads-the-companys-values)). Beside a running engine, `-secret-store` is the sink the engine reads with no restart, at its next configuration apply; an env file reaches it only when it restarts from a shell that sourced the file.
+Each run records what it mints where you send it: an env file (`-env-file`), the fleet's encrypted secret store (`-secret-store`) or your terminal (`-print`); a run that would mint takes exactly one. It reads the company's values as the engine does, the secret store before the environment: through the running engine with `CREWLET_API_TOKEN` set to a Tier A token carrying `admin`, or through the running node `-api URL` names; with the engine stopped, from the fleet's store itself, reached through the node's own broker or the external one. A member of a cluster whose engine is stopped cannot reach the store alone, so a run that reads it is refused before changing anything, naming `-api`: every `gitlab`, `github` and `jira` run, `-dry-run` included ([where a command reads the company's values](docs/reference/cli.md#where-a-command-reads-the-companys-values)). Beside a running engine, `-secret-store` is the sink the engine reads with no restart, at its next configuration apply; an env file reaches it only when it restarts from a shell that sourced the file.
 
-What each command can do depends on the vendor: Mattermost and GitLab create an account per seat and mint its token; Jira and GitHub issue no credential for a provisioner, so those runs report which account each seat's own credential authenticates as and register the webhooks.
-
-Mattermost takes no URL: it holds one outbound websocket per agent seat instead of receiving webhooks, so it runs behind NAT with no tunnel.
+What each command can do depends on the vendor: GitLab creates an account per seat and mints its token; Jira and GitHub issue no credential for a provisioner, so those runs report which account each seat's own credential authenticates as and register the webhooks.
 
 With `-secret-store`, minted credentials go straight into the encrypted [secret store](docs/concepts/secret-store.md) the engine reads `${VAR}` from: no env file to source.
 
@@ -206,7 +203,7 @@ With `-secret-store`, minted credentials go straight into the encrypted [secret 
 
 ```mermaid
 flowchart LR
-    EXT["<b>External surfaces</b><br/>Mattermost / Slack · Jira / Confluence<br/>GitHub / GitLab"]
+    EXT["<b>External surfaces</b><br/>Slack · Jira / Confluence<br/>GitHub / GitLab"]
     API["<b>REST API + dashboard</b><br/><i>inside the engine's<br/>own process</i>"]
     Q["<b>Event stream</b><br/><i>embedded JetStream,<br/>clustered or external for a fleet</i>"]
     ENG["<b>Engine</b><br/><i>one turn engine<br/>per seat</i>"]

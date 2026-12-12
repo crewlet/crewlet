@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -1140,6 +1141,16 @@ type PendingRun struct {
 	Owner      string `json:"owner"`
 	OwnerEpoch int64  `json:"owner_epoch"`
 
+	// ParkedAt is when the turn last parked on this run, the parking segment's
+	// measured end, written by the park ([PendingStore.MarkSuspended]); and
+	// ClaimedAt when the current owner took the run over from another
+	// ([PendingStore.ClaimOwnership]), zero while its launching owner holds it.
+	// Busy time counts the park from the later of the two
+	// ([PendingRun.CountedPark], ADR-0207), so a park an owner that left
+	// counted is never counted again by the next.
+	ParkedAt  time.Time `json:"parked_at,omitzero"`
+	ClaimedAt time.Time `json:"claimed_at,omitzero"`
+
 	// TaskDescription is what a person reads the run by, in the launching turn's
 	// own words, redacted and unfenced: what the turn was asked, or the line a
 	// feed shows its trigger by ([LaunchRequest.Task]). A resume reads its brief
@@ -1579,8 +1590,9 @@ type PendingRun struct {
 	BoxHarnessEnd HarnessEnd `json:"-"`
 
 	// Deadline is when the launching turn stops being worked on: its wall-clock
-	// cap (a scheduled fire's) from when the turn began, UTC. Zero for any other
-	// trigger.
+	// cap (a scheduled fire's) from when the turn began, UTC, on the fleet's time:
+	// any node that collects or resumes the run judges it never early, at most
+	// 40 s late ([PendingRun.PastDeadline], ADR-0203). Zero for any other trigger.
 	//
 	// ON THE ROW because a detached run can outlast the cap by hours, the turn's
 	// own segments refuse rounds past it, and a run is no round of theirs. The
@@ -1589,7 +1601,7 @@ type PendingRun struct {
 	// session packed as its own exit packs it, [Coordinator.readBox]) and says
 	// why, so the turn resumes to judge what was done instead of being cut off
 	// unrecorded. Written by every launch of the turn.
-	Deadline time.Time `json:"deadline,omitzero"`
+	Deadline fleettime.Deadline `json:"deadline,omitzero"`
 
 	// LaunchNode is the node that launched the job the row's box was attached
 	// for: the node whose host the box is on.
@@ -2093,11 +2105,18 @@ func (r PendingRun) HeldSince() (time.Time, bool) {
 	return r.UpdatedAt, true
 }
 
-// PastDeadline reports whether the run's turn has passed its wall-clock cap at
-// now ([PendingRun.Deadline]); never for a turn with none.
-func (r PendingRun) PastDeadline(now time.Time) bool {
-	return !r.Deadline.IsZero() && !now.Before(r.Deadline)
+// PastDeadline reports whether the run's turn has passed its wall-clock cap on
+// c ([PendingRun.Deadline]), judged at the fleet's earliest ([windowClock]);
+// never for a turn with none.
+func (r PendingRun) PastDeadline(c fleettime.Clock) bool {
+	return !r.Deadline.IsZero() && r.Deadline.Passed(windowClock(c))
 }
+
+// windowClock is c as every window this package keeps on the fleet's time is
+// minted and judged on (a turn's cap, a held call's lapse, a save's count):
+// its measure counted only within iam.WindowClockErr, the one cap of every
+// window's clock, so each errs its safe way by at most 40 s (ADR-0203).
+func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(iam.WindowClockErr) }
 
 // PendingStore is the persistence surface for detached runs.
 //
@@ -3495,6 +3514,43 @@ type Suspension struct {
 	// Iteration is the turn iteration the executor suspended in, under which each
 	// launch's own record is filed.
 	Iteration int
+
+	// At is the parking segment's measured end, [PendingRun.ParkedAt].
+	At time.Time
+}
+
+// Parked are the statuses of a run whose turn is parked on it: everything but
+// launching, where the segment that launched it still runs and counts itself.
+var Parked = []string{StatusRunning, StatusAwaiting, StatusReseed, StatusAnswered, StatusResumed}
+
+// CountedPark is run's park as busy time counts it up to upTo (ADR-0207):
+// from the later of [PendingRun.ParkedAt] and [PendingRun.ClaimedAt], less
+// the stretch it waited on a person's answer, from its question to the answer
+// recorded, or to upTo while it still waits ([PendingRun.WaitsOnPerson]).
+// False where the row records no park.
+func (r PendingRun) CountedPark(upTo time.Time) (types.TurnPark, bool) {
+	if r.ParkedAt.IsZero() {
+		return types.TurnPark{}, false
+	}
+	park := types.TurnPark{Since: r.ParkedAt.UTC()}
+	if r.ClaimedAt.After(park.Since) {
+		park.Since = r.ClaimedAt.UTC()
+	}
+	var to time.Time
+	switch {
+	case r.AskedAt.IsZero():
+	case r.Answer != nil:
+		to = r.Answer.RecordedAt
+	case r.WaitsOnPerson():
+		to = upTo
+	}
+	if from := r.AskedAt.UTC(); !to.IsZero() && to.After(park.Since) {
+		park.PersonFrom, park.PersonTo = from, to.UTC()
+		if from.Before(park.Since) {
+			park.PersonFrom = park.Since
+		}
+	}
+	return park, true
 }
 
 // LaunchRecord is what one job's own record (`executor_collected`) needs that

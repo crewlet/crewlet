@@ -16,18 +16,16 @@ import (
 // surfaces would both route and both answer "where was this decided", and a
 // conversation is the one artefact this engine cannot reconcile afterwards.
 //
-// A company may run MATTERMOST AND SLACK TOGETHER (an org migrating between
-// them), so the vendor value names a POSTURE, not a product. See
-// [ChatBackend].
+// The vendor value names a POSTURE, not a product. See [ChatVendor].
 type Chat struct {
 	// Backend is which chat surface this company runs.
 	//
 	// Empty DERIVES: a company that declares a vendor chat block gets
 	// `vendor`, and one that declares none gets `chatlet` — so a company
 	// that configures nothing has somewhere for its seats to talk, and a
-	// company already on Mattermost or Slack keeps the surface it had
-	// without reading this note.
-	Backend ChatBackend `yaml:"backend,omitempty" json:"backend,omitempty" js:"enum=chatlet|vendor|none" desc:"Which chat surface: chatlet, vendor, or none. Empty derives from integrations.mattermost, integrations.slack and the seats' Slack apps."`
+	// company already on Slack keeps the surface it had without reading
+	// this note.
+	Backend ChatBackend `yaml:"backend,omitempty" json:"backend,omitempty" js:"enum=chatlet|vendor|none" desc:"Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack and the seats' Slack apps."`
 
 	// Chatlet is Chatlet's policy — the settings that exist
 	// because the company owns the messages rather than renting a place to
@@ -53,13 +51,10 @@ const (
 	//
 	// A POSTURE RATHER THAN A PRODUCT, which is where this axis differs
 	// from `tracker.backend: jira` and `knowledge.backend: confluence`.
-	// Each of those names its vendor because there is exactly one of them
-	// and a company on it is on it; chat has two served surfaces, and a
-	// company legitimately runs BOTH — Mattermost and Slack are different
-	// workspaces with different people in them, and an org migrating from
-	// one to the other runs the pair for months. A value naming a product
-	// would have no answer for that company, and `mattermost+slack` is not
-	// a backend, it is a list.
+	// Today the one vendor surface is Slack, but what the engine decides
+	// on is "people are reached on a vendor's chat", which [chatVendors]
+	// answers: a company may declare several such surfaces at once, and a
+	// list of products is not a backend.
 	ChatVendor ChatBackend = "vendor"
 
 	// ChatNone is a company whose seats do not talk to people in chat at
@@ -94,31 +89,18 @@ type chatVendor struct {
 }
 
 // chatVendors is EVERY vendor chat surface, in the order a screen names them
-// — the two [ChatVendor] is a posture over.
+// — the ones [ChatVendor] is a posture over.
 //
 // STATED ONCE, and read by everything that asks the question: which backend a
 // company derives ([Company.ChatBackendFor]), the refusals that name what to
 // delete ([Company.validateChat]), whether a company declares the surface at
 // all ([Company.DeclaresIntegration]), the list a client is told
 // ([Company.ChatVendors]) and the advisory naming a person nobody can
-// mention there ([Company.unreachableWarnings]). It was a list of names
-// beside a function that tested the same two blocks by hand, with nothing
-// tying them: a vendor added to one would have had the viewer answer
-// `vendor` naming none, or name one the backend decision never counted.
+// mention there ([Company.unreachableWarnings]). A list of names beside a
+// function testing the blocks by hand would tie nothing: a vendor added to
+// one would have the viewer answer `vendor` naming none, or name one the
+// backend decision never counted.
 var chatVendors = []chatVendor{
-	{
-		name: "mattermost",
-		declaredAt: func(c *Company) string {
-			if c.Integrations.Mattermost != nil {
-				return "integrations.mattermost"
-			}
-			return ""
-		},
-		howToDeclare: "integrations.mattermost",
-		title:        "Mattermost",
-		transport:    org.TransportMattermost,
-		contactKey:   "mattermost_user_id",
-	},
 	{
 		name: "slack",
 		// THE BLOCK, OR THE FIRST SEAT CARRYING AN APP. The org-level
@@ -264,8 +246,7 @@ func (n *ChatletConfig) MessageRetention() (time.Duration, bool) {
 }
 
 // Status is the working-indicator mode, applying the always default — the
-// same accessor, with the same default, that [Slack.Status] and
-// [Mattermost.Status] answer with.
+// same accessor, with the same default, that [Slack.Status] answers with.
 func (n *ChatletConfig) Status() WorkingStatus {
 	if n == nil || n.TypingStatus == "" {
 		return StatusAlways

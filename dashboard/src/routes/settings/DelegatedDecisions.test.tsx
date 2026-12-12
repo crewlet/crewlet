@@ -18,10 +18,18 @@ import { withDerived } from "~/test/org.ts";
 import type { DelegatedDecisionsAnswer, DelegatedVerdictRow } from "~/contract/delegated.ts";
 import { DelegatedDecisions, rowMatches, shiftDay } from "./DelegatedDecisions.tsx";
 
-const answer = vi.hoisted(() => ({ data: null as unknown, asked: [] as unknown[] }));
+const answer = vi.hoisted(() => ({
+  data: null as unknown,
+  asked: [] as unknown[],
+  // The notices every tab reads, which say what the company's plan withholds.
+  notices: { notices: [], withheld: [] } as unknown,
+}));
 
 vi.mock("~/lib/useQuery.ts", () => ({
-  useQuery: (_what: string, params: unknown) => {
+  useQuery: (what: string, params: unknown) => {
+    if (what === "operator_notices") {
+      return { data: answer.notices, loading: false, error: null, refusal: null };
+    }
     answer.asked.push(params);
     return {
       data: answer.data,
@@ -38,6 +46,7 @@ afterEach(() => {
   cleanup();
   answer.data = null;
   answer.asked = [];
+  answer.notices = { notices: [], withheld: [] };
   location.hash = "";
 });
 
@@ -423,4 +432,29 @@ test("a search reads the seat, the command, the server and the reason", () => {
 test("a company day moves by whole days", () => {
   expect(shiftDay("2026-11-01", -1)).toBe("2026-10-31");
   expect(shiftDay("2026-12-31", 1)).toBe("2027-01-01");
+});
+
+// APPROVALS WITHHELD FROM THE COMPANY'S PLAN (ADR-0209) are said above the
+// rules, with the plan page to ask for them on: every request goes to people
+// meanwhile, the rules stay drawn, kept for when the plan includes them, and
+// it says the writes the engine still takes: removing rules, or turning off.
+//
+// Mutation: drop the notice, and the screen reads as if delegates still decide.
+test("approvals withheld are said with the plan link, and the rules stay drawn", () => {
+  answer.notices = {
+    notices: [],
+    withheld: [
+      { feature: "approvals", plan_page: "https://console.example.com/plan?want=approvals" },
+    ],
+  };
+  answer.data = ANSWER;
+  mount();
+  expect(screen.getByText("Delegated decisions aren’t part of this company’s plan")).toBeTruthy();
+  expect(screen.getByText(/Every request goes to people meanwhile/)).toBeTruthy();
+  expect(
+    screen.getByText(/You can still remove rules, or turn delegated decisions off/),
+  ).toBeTruthy();
+  expect(screen.getByRole("link", { name: /See the plan/ }).getAttribute("href")).toBe(
+    "https://console.example.com/plan?want=approvals",
+  );
 });

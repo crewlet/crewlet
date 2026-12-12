@@ -10,6 +10,8 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -317,32 +319,53 @@ type Settings struct {
 	// so pure noise in a record of what already happened that matters.
 	SkipNames []string
 
-	// Now is the clock the wall-clock cap reads, injectable so a test can
-	// drive it without sleeping. Nil takes time.Now.
-	Now func() time.Time
+	// Fleet is the fleet's time the wall-clock cap is judged on (the
+	// engine's FleetTime), injectable so a test can drive it without
+	// sleeping. Required with a Deadline, and read only then.
+	Fleet fleettime.Clock
 
 	// Deadline is the instant the turn's wall-clock cap ends: a scheduled
-	// fire's TimeoutSeconds from when the turn BEGAN. Zero is unbounded.
-	//
-	// AN INSTANT, NOT A SPAN FROM THIS CALL: each executor launch parks the
-	// turn and the collecting segment is a later call, hours on, so a
-	// per-call clock bounds nothing. Carried across each park
-	// (execstate.State.Deadline).
+	// fire's TimeoutSeconds from when the turn BEGAN, on the fleet's time,
+	// so a segment on another node never ends it early (ADR-0203). Zero is
+	// unbounded. AN INSTANT, NOT A SPAN FROM THIS CALL: the collecting
+	// segment is a later call, hours on, so a per-call clock bounds nothing;
+	// carried across each park (execstate.State.Deadline).
 	//
 	// Checked BETWEEN ROUNDS, never mid-phase: a running phase may have
 	// fired side effects, and abandoning it leaves a half-written post with
 	// no record. The detached run carries the same instant and its poll ends
 	// a run past it (internal/sandbox's PendingRun.Deadline).
-	Deadline time.Time
+	Deadline fleettime.Deadline
 }
 
-// now is the clock, injectable so a test can drive the wall-clock cap without
-// sleeping through it.
-func (s Settings) now() time.Time {
-	if s.Now != nil {
-		return s.Now()
+// pastCap is the breach of a round the wall-clock cap refuses, nil where it
+// starts: checked once the segment's first round has run, on one reading of
+// the fleet's time, and never for a turn with no Deadline, which reads no
+// clock. started and ran are the segment's own, for the words alone.
+func (s Settings) pastCap(checked bool, started fleettime.Started, ran int) *Breach {
+	if !checked || s.Deadline.IsZero() {
+		return nil
 	}
-	return time.Now()
+	at := s.capClock()
+	if !s.Deadline.Passed(at) {
+		return nil
+	}
+	// SHOWN on the same reading, for the words alone.
+	past := max(at.Started().Shown().Sub(s.Deadline.Shown()), 0)
+	return &Breach{
+		Kind: types.GuardScheduledTimeout,
+		Detail: fmt.Sprintf(
+			"the turn passed its wall-clock cap at %s, %s ago, after this segment "+
+				"ran %s across %d round(s), so no further round was started",
+			s.Deadline.Shown().UTC().Format(time.RFC3339), past.Round(time.Second),
+			started.Age(at).Round(time.Second), ran),
+	}
+}
+
+// capClock is one reading of the fleet's time the wall-clock cap is judged
+// on, its measure held to iam.WindowClockErr: never early, at most 40 s late.
+func (s Settings) capClock() fleettime.Clock {
+	return s.Fleet.WithinAtMost(iam.WindowClockErr).Pinned()
 }
 
 func (s Settings) iterations() int {
@@ -465,6 +488,10 @@ func Run(ctx context.Context, ph Phases, set Settings, in Input) (_ Result, err 
 				"pass it, because every delivery check reads it",
 			in.Reply, ReplyNone, ReplyTool, ReplyEngine)
 	}
+	if !set.Deadline.IsZero() && set.Fleet.IsZero() {
+		return Result{}, errors.New("turn: Settings.Deadline is set with no Settings.Fleet: the " +
+			"wall-clock cap is judged on the fleet's time; pass the engine's FleetTime()")
+	}
 	if err := CheckDepth(in.Depth, set.DelegationDepthLimit); err != nil {
 		//nolint:nilerr // A breach is a turn OUTCOME, not a broken process — the
 		// distinction this function's doc comment exists to keep.
@@ -515,7 +542,12 @@ func Run(ctx context.Context, ph Phases, set Settings, in Input) (_ Result, err 
 		maxRounds = first
 	}
 
-	started := set.now()
+	// THE SEGMENT'S OWN START, for the breach's words alone; the cap is the
+	// turn's Deadline. No clock is read for a turn with none.
+	var started fleettime.Started
+	if !set.Deadline.IsZero() {
+		started = set.capClock().Started()
+	}
 	resuming := in.Resume
 	for round := first; round <= maxRounds; round++ {
 		// The wall-clock cap, at a ROUND BOUNDARY. THIS SEGMENT's first round
@@ -528,15 +560,8 @@ func Run(ctx context.Context, ph Phases, set Settings, in Input) (_ Result, err 
 		// and reads better as one. Every round after it is refused once the
 		// TURN's deadline has passed, however little of it this segment
 		// spent.
-		if now := set.now(); round > first && !set.Deadline.IsZero() && !now.Before(set.Deadline) {
-			res.Breach = &Breach{
-				Kind: types.GuardScheduledTimeout,
-				Detail: fmt.Sprintf(
-					"the turn passed its wall-clock cap at %s, %s ago, after this segment "+
-						"ran %s across %d round(s), so no further round was started",
-					set.Deadline.UTC().Format(time.RFC3339), now.Sub(set.Deadline).Round(time.Second),
-					now.Sub(started).Round(time.Second), round-first),
-			}
+		if breach := set.pastCap(round > first, started, round-first); breach != nil {
+			res.Breach = breach
 			return res, nil
 		}
 		res.Rounds = round

@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -146,10 +147,11 @@ func wireAPI(
 		Store: backends.Store, Cipher: cipher, Plane: backends.Fleet, Queue: backends.Queue,
 		Secrets:        fleetsecrets.New(backends.Fleet, cipher),
 		Grants:         e,
-		Holders:        configapi.DirectoryHolders(e.IAM()),
+		Holders:        configapi.DirectoryHolders(e.IAM(), e.FleetTime()),
 		CompanyWriters: boot.API.Auth.CompanyWriters,
 		SignInLimits:   boot.API.Auth.SignInLimits(),
 		Node:           nodeID,
+		Clock:          e.FleetTime(),
 	})
 	if err != nil {
 		return fail("config surface", err)
@@ -163,7 +165,7 @@ func wireAPI(
 	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
 		Fleet: backends.Fleet, Cipher: cipher, ActiveKeyID: boot.Secrets.ActiveKeyID,
-		Identity: keyring, Config: configSurface,
+		Identity: keyring, Config: configSurface, Clock: e.FleetTime(),
 	})
 	if err != nil {
 		return fail("secret surface", err)
@@ -224,7 +226,7 @@ func wireAPI(
 		ChatLive:     chatLive,
 		Objectives:   e.Objectives(),
 		QueueBackend: backends.Queue.Backend(),
-		Sources: queries.Sources{
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 			// THE ENGINE'S OWN fleet reader, as cmd/crewlet wires it, so
 			// the node the harness serves answers history the way a real
 			// node does — from every live member.
@@ -309,6 +311,7 @@ func wireAPI(
 		// THE ENGINE'S OWN TRAIL, as cmd/crewlet hands it: the guard
 		// reports every refused bearer and every token use through it.
 		AuthEvents: e.AuthEvents(),
+		FleetTime:  e.FleetTime(),
 		// GITLET AND THE CODE READS, through [api.EngineCode], asked per
 		// request: Gitlet is built with the native runtime, which a company
 		// applied after boot brings up after this wiring ran.

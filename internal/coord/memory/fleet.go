@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,23 +23,27 @@ import (
 // A SEMANTIC twin, held to the KV backend's suite, so it models what a naive
 // map would not:
 //
-//   - Expiry against a stored deadline and the caller's clock, so a lapsed
-//     claim is gone unswept; refused beyond [coord.MaxClaimTTL] as the KV's
-//     bucket refuses it.
+//   - Expiry of a claim's TTL from its own stamp on the twin's clock, so a
+//     lapsed claim is gone unswept; refused beyond [coord.MaxClaimTTL] (a
+//     spend claim [coord.MaxSpendClaimTTL]) as the KV's buckets refuse it.
 //   - A monotonic activation epoch surviving every write: it is a fencing
 //     token, and a restarted counter would reissue a number.
 //   - A rate window keyed by its start instant, so callers in one window share
 //     a counter and the next starts at zero with nothing to delete.
 type Fleet struct {
 	// Clock is the store's clock, which a record's stored instant is read
-	// off ([coord.StoodFor]), as the broker stamps an entry with its
-	// leader's. Nil means time.Now. Set before the twin is shared.
+	// off ([coord.Stored]), as the broker stamps an entry with its leader's,
+	// every bucket's alike. Nil means time.Now. Set before the twin is shared.
 	Clock func() time.Time
+
+	// jumped is how far [Fleet.JumpStoreClock] has moved Clock forward.
+	jumped atomic.Int64
 
 	mu sync.Mutex
 
 	windows   map[windowKey]int
-	claims    map[string]time.Time
+	claims    map[string]claimEntry[coord.InClaims]
+	spends    map[string]claimEntry[coord.InSpends]
 	worked    map[string]workedEntry
 	applies   map[string]coord.NodeApply
 	budgets   map[string]coord.Tally
@@ -187,12 +192,14 @@ type Fleet struct {
 	issueReports entryRecords[coord.IssueReport, coord.IssueReport]
 	// taken is the delivery memory, when each delivery was last taken, by
 	// key; edge is the edge's serving record ([coord.Deliveries]).
-	taken map[string]time.Time
+	taken map[string]coord.Stored[coord.InDeliveries]
 	edge  coord.EdgeRecord
 	// insightRecords are the operating insights the company shares, by class and week.
 	insightRecords entryRecords[coord.InsightRecord, coord.InsightRecord]
 	// platformMail is the queued platform mail, by idempotency key.
 	platformMail entryRecords[coord.PlatformMail, coord.PlatformMail]
+	// companyExports are the company's exports, by sequence number.
+	companyExports entryRecords[coord.CompanyExport, coord.CompanyExport]
 	// accepted are the definitions MCP tools' levels were decided on, by
 	// their whole key.
 	accepted entryRecords[coord.MCPAcceptedTool, coord.MCPAcceptedUpdate]
@@ -206,6 +213,8 @@ type Fleet struct {
 
 	// operatorLimits is the company's operator limits, nil until written.
 	operatorLimits *coord.OperatorLimits
+	// limitWatchers are the open watches of the limits record.
+	limitWatchers map[*watcher[coord.OperatorLimitsUpdate]]struct{}
 
 	// usageTotals is the usage totals series by entry, each absent until
 	// minted.
@@ -260,17 +269,41 @@ var _ coord.Fleet = (*Fleet)(nil)
 
 // storedNow is the instant the twin stores a record at, on its own clock.
 func (f *Fleet) storedNow() time.Time {
+	now := time.Now()
 	if f.Clock != nil {
-		return f.Clock().UTC()
+		now = f.Clock()
 	}
-	return time.Now().UTC()
+	return now.Add(time.Duration(f.jumped.Load())).UTC()
+}
+
+// JumpStoreClock moves the twin's one clock forward by d, as a failover to a
+// leader d ahead moves a bucket's ([coordtest.StoreClockJumper]): every stamp
+// already made stays where it was, and every later one and every judgment is
+// on the moved clock.
+func (f *Fleet) JumpStoreClock(d time.Duration) { f.jumped.Add(int64(d)) }
+
+// stamp is the twin's clock now as a stamp of bucket B: every bucket's stamps
+// are on its one clock.
+//
+//coord:storeclock
+func stamp[B coord.StoreBucket](f *Fleet) coord.Stored[B] { return coord.StoredOn[B](f.storedNow()) }
+
+// StoreClock reads the twin's one clock, which every bucket's stamps are on.
+func (f *Fleet) StoreClock(_ context.Context, bucket coord.BucketClock) (time.Time, error) {
+	switch bucket {
+	case coord.PositionsClock, coord.MailboxesClock, coord.DeliveriesClock, coord.ClaimsClock,
+		coord.SpendsClock, coord.ChatReadsClock:
+		return f.storedNow(), nil
+	}
+	return time.Time{}, fmt.Errorf("coord/memory: no bucket keeps the %q clock", bucket)
 }
 
 // NewFleet returns an empty twin.
 func NewFleet() *Fleet {
 	return &Fleet{
 		windows:           map[windowKey]int{},
-		claims:            map[string]time.Time{},
+		claims:            map[string]claimEntry[coord.InClaims]{},
+		spends:            map[string]claimEntry[coord.InSpends]{},
 		worked:            map[string]workedEntry{},
 		applies:           map[string]coord.NodeApply{},
 		budgets:           map[string]coord.Tally{},
@@ -316,9 +349,10 @@ func NewFleet() *Fleet {
 		checks:            newCheckRecords(),
 		sshTests:          newSSHTestRecords(),
 		issueReports:      newIssueReportRecords(),
-		taken:             map[string]time.Time{},
+		taken:             map[string]coord.Stored[coord.InDeliveries]{},
 		insightRecords:    newInsightRecords(),
 		platformMail:      newPlatformMail(),
+		companyExports:    newCompanyExports(),
 		oauth:             newGrantFamilies(),
 		googleIdentities:  newGoogleIdentityRecords(),
 		accepted:          newAcceptedRecords(),
@@ -367,7 +401,7 @@ func (f *Fleet) Allow(_ context.Context, bucket string, limit int, window time.D
 //
 // An empty key is an ERROR rather than (false, nil), as [coord.Claims] states:
 // a caller that named nothing has not lost a race to anybody.
-func (f *Fleet) Claim(_ context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (f *Fleet) Claim(_ context.Context, key string, ttl time.Duration) (bool, error) {
 	if key == "" {
 		return false, errors.New("coord/memory: a claim needs a key")
 	}
@@ -383,14 +417,57 @@ func (f *Fleet) Claim(_ context.Context, key string, ttl time.Duration, now time
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return claimOn(f.claims, key, ttl, f.storedNow()), nil
+}
 
-	if until, held := f.claims[key]; held && until.After(now) {
-		return false, nil
+// ClaimSpend records a setup state's key among the spend claims, as Claim
+// does among the claims, refused beyond [coord.MaxSpendClaimTTL].
+func (f *Fleet) ClaimSpend(_ context.Context, key string, ttl time.Duration) (bool, error) {
+	if key == "" {
+		return false, errors.New("coord/memory: a spend claim needs a key")
 	}
-	// A LAPSED claim is re-claimable, which is what makes a deliberate
-	// replay work: the record is not a tombstone, it is a window.
-	f.claims[key] = now.Add(ttl)
-	return true, nil
+	if ttl <= 0 {
+		return false, errors.New("coord/memory: a spend claim needs a positive ttl")
+	}
+	if ttl > coord.MaxSpendClaimTTL {
+		return false, fmt.Errorf("coord/memory: a %v spend claim exceeds coord.MaxSpendClaimTTL (%v): %w",
+			ttl, coord.MaxSpendClaimTTL, coord.ErrTTLTooLong)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return claimOn(f.spends, key, ttl, f.storedNow()), nil
+}
+
+// ReleaseSpend drops a spend claim.
+func (f *Fleet) ReleaseSpend(_ context.Context, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.spends, key)
+	return nil
+}
+
+// claimOn takes key in claims at the twin's instant now unless a claim there
+// still holds: each stamped at its own instant and judged on the twin's one
+// clock, as the KV judges a record on its bucket's (ADR-0210). A LAPSED claim
+// is re-claimable, which is what makes a deliberate replay work: the record is
+// not a tombstone, it is a window.
+//
+//coord:storeclock
+func claimOn[B coord.StoreBucket](claims map[string]claimEntry[B], key string, ttl time.Duration,
+	now time.Time) bool {
+
+	if held, ok := claims[key]; ok && !held.at.StoodFor(coord.StoreNowOn[B](now), held.ttl) {
+		return false
+	}
+	claims[key] = claimEntry[B]{at: coord.StoredOn[B](now), ttl: ttl}
+	return true
+}
+
+// claimEntry is one claim as the twin holds it: when it was stamped, and how
+// long it holds.
+type claimEntry[B coord.StoreBucket] struct {
+	at  coord.Stored[B]
+	ttl time.Duration
 }
 
 // Release drops a claim.
@@ -1351,11 +1428,11 @@ func (f *Fleet) AdvanceChatRead(_ context.Context, handle string,
 	return cloneChatRead(merged), nil
 }
 
-// SetChatReadAbsence stamps or clears a record's seat's absence from the
-// company, reporting whether the seat has a record; one without is left
-// without. The rule is [coord.ChatReadState.WithAbsence], shared with the
-// real backend.
-func (f *Fleet) SetChatReadAbsence(_ context.Context, handle string, since time.Time) (bool, error) {
+// SetChatReadAbsence marks or clears a record's seat's absence from the
+// company, stamped as the bucket takes it, reporting whether the seat has a
+// record; one without is left without. The rule is [coord.Absence.Marked],
+// shared with the real backend.
+func (f *Fleet) SetChatReadAbsence(_ context.Context, handle string, absent bool) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/memory: stamp a person's chat absence needs a handle")
 	}
@@ -1365,7 +1442,9 @@ func (f *Fleet) SetChatReadAbsence(_ context.Context, handle string, since time.
 	if !ok {
 		return false, nil
 	}
-	if next, changed := stored.WithAbsence(since); changed {
+	if mark, changed := stored.Absence.Marked(absent); changed {
+		next := stored
+		next.Absence = mark.Resolved(stamp[coord.InChatReads](f))
 		// The flush's hold, for the flush's reason.
 		if _, err := coord.EncodeChatRead(handle, next); err != nil {
 			return false, err
@@ -1378,16 +1457,16 @@ func (f *Fleet) SetChatReadAbsence(_ context.Context, handle string, since time.
 	return true, nil
 }
 
-// ForgetChatRead removes a person's record if it has been stamped absent at or
-// before absentBy, reporting whether it did.
-func (f *Fleet) ForgetChatRead(_ context.Context, handle string, absentBy time.Time) (bool, error) {
+// ForgetChatRead removes a person's record if it has been marked absent for
+// grace or more on the twin's clock, reporting whether it did.
+func (f *Fleet) ForgetChatRead(_ context.Context, handle string, grace time.Duration) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/memory: forget a person's chat state needs a handle")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	stored, ok := f.chatReads[handle]
-	if !ok || !stored.AbsentBy(absentBy) {
+	if !ok || !stored.Absence.StoodFor(coord.StoreNowOn[coord.InChatReads](f.storedNow()), grace) {
 		return false, nil
 	}
 	delete(f.chatReads, handle)
@@ -1396,13 +1475,13 @@ func (f *Fleet) ForgetChatRead(_ context.Context, handle string, absentBy time.T
 }
 
 // ChatReaders lists every seat holding read state, in handle order, each with
-// its absence stamp.
+// its absence mark.
 func (f *Fleet) ChatReaders(_ context.Context) ([]coord.ChatReader, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	readers := make([]coord.ChatReader, 0, len(f.chatReads))
 	for handle, stored := range f.chatReads {
-		readers = append(readers, coord.ChatReader{Handle: handle, AbsentSince: stored.AbsentSince})
+		readers = append(readers, coord.ChatReader{Handle: handle, Absence: stored.Absence})
 	}
 	slices.SortFunc(readers, func(a, b coord.ChatReader) int { return cmp.Compare(a.Handle, b.Handle) })
 	return readers, nil

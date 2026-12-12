@@ -55,6 +55,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	personinbox "github.com/crewlet/crewlet/internal/inbox" // a PERSON'S, apart from the seat's (internal/agent/inbox)
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/learning"
@@ -63,6 +64,7 @@ import (
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/observe"
@@ -76,6 +78,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -382,6 +385,14 @@ type Engine struct {
 	// the inbox holds taken for them. See seatpause.go.
 	pauses seatPauses
 
+	// hold is this node's watched copy of the company's hold, and the inbox
+	// holds taken for it. See companyhold.go.
+	hold companyHold
+
+	// withheld is this node's watched copy of the features whatever runs
+	// the company withholds, off the same watch. See withheld.go.
+	withheld withheldFeatures
+
 	// runners is this node's executor-cell readiness and its loop
 	// ([runnerProbe]), published on the node's status record.
 	runners runnerProbe
@@ -455,6 +466,9 @@ type Engine struct {
 	// which it guards, refuses an apply once a drain has begun.
 	applying sync.Mutex
 	stopped  bool
+	// followPending is the follow steps a refusal for now keeps pending, in
+	// the pass's order, which applying also guards ([pendingStep]).
+	followPending []*pendingStep
 
 	// watchdog ends this process when the seat host's heartbeat stops turning
 	// past the lease TTL. On the engine, not the seat host, for
@@ -490,6 +504,9 @@ type Engine struct {
 	// boxMemory is what the node sized its box line by ([Engine.keepBoxes]),
 	// nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
+	// readingsBudget is the most bytes the readings of its runs hold at
+	// once, sized with its lines ([Engine.limitMemory]); zero until they are.
+	readingsBudget atomic.Int64
 
 	// drainOnce makes the drain one operation however many callers ask:
 	// [Engine.Stop] drains for a caller that did not, and a second run would
@@ -574,14 +591,22 @@ type Engine struct {
 	// outside this package's tests) reads the node's disk ([Engine.cacheVolume]).
 	cacheDisk *cacheVolume
 
+	// gitCores is Options.gitCores, kept likewise: 0 (every engine built
+	// outside this package's tests) sizes an unset gitlet.max_processes by
+	// runtime.GOMAXPROCS (gitproc.Options.Cores).
+	gitCores int
+
 	// sizedByTheMachine is the reason [SizedByTheMachine] put on the context
 	// New was given, kept likewise: "" holds Gitlet in a test to declared
 	// figures ([Engine.undeclaredCodeCache]).
 	sizedByTheMachine string
 
-	// gitMemory is Options.gitMemory, kept likewise: zero has the git pool
-	// read the node's own memory ([Engine.buildGitletHost]).
-	gitMemory int64
+	// gitMemory is how nodememory.Declare, on the context New was given, has
+	// the git pool read the node's memory, kept likewise: its lanes and the
+	// code cache's background work are sized by it ([Engine.buildGitletHost]);
+	// nil reads the node's own, which a test binary refuses
+	// ([Engine.undeclaredCodeCache]).
+	gitMemory nodememory.Reader
 
 	// setMemoryLimit is Options.setMemoryLimit, kept likewise ([Engine.limitMemory]).
 	setMemoryLimit func(int64) int64
@@ -809,6 +834,10 @@ type Engine struct {
 	// reply it answers, and verifies both; built in [New] on EVERY node, since
 	// any node asks ([newBrokerWire]).
 	brokerWire *brokerWire
+
+	// brokerTwins is the last pair of boots logged answering as each member
+	// at once ([FleetBroker.twinBoots]).
+	brokerTwins twinsLog
 
 	// dataView watches the fleet's presence leases and answers every
 	// per-request question about data nodes: which one a stateless node's tool
@@ -1103,6 +1132,15 @@ type Engine struct {
 	// before the node: the reads of its runs' boxes it makes at once
 	// ([sandbox.CoordinatorOptions.Collections]).
 	turns int
+	// liveAdvancesAtMost is executor.LiveAdvancesAtMost of turns, read once
+	// at boot, and liveAdvancesBy what bounds it: the most sets of stage
+	// buffers its memory lines may keep ([Engine.budgetNode]).
+	liveAdvancesAtMost int
+	liveAdvancesBy     string
+	// stageSets are the sets its live readings redact through, made once
+	// with its memory lines and as many as they count
+	// ([Engine.keepLiveAdvances]); nil until then.
+	stageSets atomic.Pointer[stageSets]
 
 	// history is the fleet's turn-level history reader, and stopHistoryServe
 	// withdraws this node as an answerer (history.go).
@@ -1200,9 +1238,14 @@ type Engine struct {
 	turnHolds          runningTurns
 	stopCodeHoldsServe queue.Unsubscribe
 
+	// busy is the turn segments this process runs now, whose busy time the
+	// usage publisher counts while they run (busysegments.go).
+	busy busySegments
+
 	// executorTails answers a running executor's live output from the node
-	// that owns it, sandboxFeeds is this node's readings of the runs it owns,
-	// and stopTailServe withdraws this node as an answerer (executortail.go).
+	// that owns it, sandboxFeeds is this node's readings of the runs it owns
+	// ([Engine.buildRunReadings]), and stopTailServe withdraws this node as an
+	// answerer (executortail.go).
 	executorTails *sandbox.TailReader
 	sandboxFeeds  *sandbox.LiveFeeds
 	stopTailServe queue.Unsubscribe
@@ -1429,10 +1472,10 @@ type Options struct {
 	// free space.
 	cacheDisk *cacheVolume
 
-	// gitMemory is the memory, in bytes, the git pool sizes its lanes by and
-	// the code cache budgets its background work from in place of the node's
-	// own ([gitproc.Options.Memory]), zero for the node's own.
-	gitMemory int64
+	// gitCores is the cores an unset gitlet.max_processes is sized by in
+	// place of runtime.GOMAXPROCS, 0 for those, so a case about a node of
+	// many cores is not decided by the machine's.
+	gitCores int
 
 	// setMemoryLimit is what sets the runtime's memory limit in place of
 	// debug.SetMemoryLimit, so a case reads the limit its node would set; nil
@@ -1607,10 +1650,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: secrets keyring: %w", err)
 	}
+	// Every token below is on the fleet's time, the engine's FleetTime()
+	// before the engine is built: its offset is the clock's the beat measures.
+	fleetTime := newFleetClock()
+	onFleetTime := fleetTime.clock(time.Now)
 	bridge := opts.Bridge
 	if bridge == nil {
 		if bridge, err = mcpbridge.Build(boxURLs.Bridge.URL, material,
-			opts.BoxHostURL); err != nil {
+			opts.BoxHostURL, onFleetTime); err != nil {
 			return nil, fmt.Errorf("engine: tool bridge: %w", err)
 		}
 	}
@@ -1618,7 +1665,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	otel := opts.OtelReceiver
 	if otel == nil {
 		otel, err = sandbox.BuildOtelReceiver(getenv(environ),
-			material, opts.BoxHostURL)
+			material, opts.BoxHostURL, onFleetTime)
 		if err != nil {
 			return nil, fmt.Errorf("engine: sandbox telemetry: %w", err)
 		}
@@ -1627,14 +1674,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// receiver's and the bridge's, in a domain of its own and built here for
 	// their reason: the launching node mints it and whichever Gitlet node its
 	// box dials verifies it. Built on every node whatever its roles.
-	boxTokens, err := host.NewBoxTokens(material, nil)
+	boxTokens, err := host.NewBoxTokens(material, onFleetTime)
 	if err != nil {
 		return nil, fmt.Errorf("engine: box tokens: %w", err)
 	}
 	// A check's box's, likewise. EVERY node verifies it, Gitlet built or not:
 	// a box route on a node serving none of it tells a box why only once its
 	// token verifies (api.CodeSurface.VerifyBox).
-	checkTokens, err := host.NewCheckTokens(material, nil)
+	checkTokens, err := host.NewCheckTokens(material, onFleetTime)
 	if err != nil {
 		return nil, fmt.Errorf("engine: check tokens: %w", err)
 	}
@@ -1653,7 +1700,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
-	incarnation := config.NewIncarnation(nodeID)
+	process := incarnation.New(nodeID)
 	steers, err := newSteerDesk(nodeID, records, idsHeld(opts.Metrics))
 	if err != nil {
 		return nil, err
@@ -1715,7 +1762,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 
 	e := &Engine{
-		fleetTime: newFleetClock(),
+		fleetTime: fleetTime,
 		cloudIDs:  atlassian.NewCloudIDs(atlassian.CloudIDOptions{}),
 		boot:      opts.Bootstrap,
 		environ:   environ,
@@ -1763,8 +1810,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryRefresh:    opts.DirectoryRefresh,
 		gitHookArgv:         slices.Clone(opts.GitHook),
 		cacheDisk:           opts.cacheDisk,
+		gitCores:            opts.gitCores,
 		sizedByTheMachine:   sizedByTheMachine(ctx),
-		gitMemory:           opts.gitMemory,
+		gitMemory:           nodememory.Declared(ctx),
 		setMemoryLimit:      opts.setMemoryLimit,
 		compactorEstate:     opts.compactorEstate,
 		homeSeams:           opts.homeSeams,
@@ -1787,7 +1835,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		deadLetterLedger:    newDeadLetterLedger(backends.Queue, backends.Fleet),
 		objectives:          newObjectives(opts.Metrics),
 		mode:                mode,
-		incarnation:         incarnation,
+		incarnation:         process,
 		id:                  nodeID,
 		boxOwner:            fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
 		startedAt:           time.Now().UTC(),
@@ -1798,6 +1846,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
+	e.liveAdvancesAtMost, e.liveAdvancesBy = executor.LiveAdvancesAtMost(e.turns)
 	e.nextStart = opts.NextStart
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
@@ -2067,7 +2116,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 	// After the logs, so a raise of the bucket is weighed against every
 	// reservation they hold and never takes one a log being created needed.
-	e.raiseObjectsAtBoot(ctx, opts.Bootstrap, incarnation)
+	e.raiseObjectsAtBoot(ctx, opts.Bootstrap, process)
 	// The boundary: above is what this node holds, recovered; below is what its
 	// company configures ([Options.Recovered]). Logged because a deployment
 	// sizes its startup probe by the time from the process's first line to this
@@ -2099,6 +2148,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	//
 	// Built below the boundary with the rest of what the company configures. A
 	// revision that cannot be built exits the boot here, past the probe.
+	// THIS NODE'S READINGS OF ITS RUNS, before the sandbox runtime that
+	// advances and takes them and the answerer that shows them
+	// (executortail.go).
+	e.buildRunReadings(ctx)
 	var company *Company
 	if opts.Company != nil {
 		// On the node's registry of sign-ins, as every apply's revision is
@@ -2338,6 +2391,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		return nil, fmt.Errorf("engine: serve the tool bridge to the fleet: %w", err)
 	}
 
+	// THE LIMITS RECORD'S WATCH, in every mode: it publishes nothing, and a
+	// maintenance node's API still refuses what the company is withheld
+	// (withheld.go), which an unread record would answer 503 for the whole
+	// window. Its first answer is awaited below, beside the pauses'.
+	holdRead := e.startCompanyHold(ctx)
+
 	// Everything below this line publishes, and a maintenance-mode node starts
 	// none of it (duties, scheduler, change feeds, notifications, retention,
 	// reflection). The node above is not one: [Engine.Start] starts it in every
@@ -2382,7 +2441,11 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// ([Engine.Start] runs it), so the first mail this node is handed meets a
 	// node that knows. Bounded: past its budget the watch keeps trying and the
 	// screening defers until it answers.
-	e.startSeatPauses(ctx)
+	// And whether the company is on hold, within the same one wait.
+	budget, endBudget := primeBudget()
+	e.startSeatPauses(ctx, budget)
+	e.awaitCompanyHold(ctx, holdRead, budget)
+	endBudget()
 	// Where this node can start a box, probed now and kept: what its status
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
@@ -3150,6 +3213,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// And the pause watch, for the same reason: a resume landing on a
 	// client that is closing would lift a hold on nothing.
 	e.stopSeatPauses()
+	e.stopCompanyHold()
 	// The code-retention duty, whose every pass publishes purge steps and
 	// re-declarations on the code log: a pass running past the withdrawal below
 	// would append to a log a capacity coordinator may be sealing. Before
@@ -3374,6 +3438,10 @@ func (e *Engine) StallLag() time.Duration {
 // surfaces that report which seats it holds.
 func (e *Engine) Node() *node.Node { return e.node }
 
+// Incarnation is this process: the node's id and its boot, the owner of its
+// presence lease (incarnation.New).
+func (e *Engine) Incarnation() string { return e.incarnation }
+
 // Backends exposes the infrastructure this engine runs on, for the API `crewlet
 // run` serves beside it in one process: they share one broker and one store,
 // two connections to one broker fail independently, and the store is exclusive
@@ -3435,6 +3503,7 @@ func (e *Engine) conditionsFor(executorRows func(string) (bool, bool)) func(stri
 			heldBySandbox, sandboxAwaitsAnswer = executorRows(handle)
 		}
 		paused, known := e.pauseOfHandle(handle)
+		hold, holdKnown := e.companyHeld()
 		return inbox.Conditions{
 			// Freshness, not membership: a renew at t proves exclusivity through
 			// t+ttl, and a membership snapshot can be a full TTL stale, the window
@@ -3452,7 +3521,10 @@ func (e *Engine) conditionsFor(executorRows func(string) (bool, bool)) func(stri
 			// A person's pause, off this node's watched copy, and whether that copy
 			// has been read at all, which differs from "not paused" (seatpause.go).
 			Paused:       paused,
-			PauseUnknown: !known,
+			PauseUnknown: !known || !holdKnown,
+			// The company's hold, off this node's watched copy of the limits
+			// record (companyhold.go).
+			Held: hold != nil,
 		}
 	}
 }
@@ -3622,7 +3694,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// first: it reads a chat thread and searches the knowledge base over the
 	// network, and until a phase opened nothing said this run existed. Every
 	// returning path closes it ([Engine.publishTurnStarted]).
-	e.publishTurnStarted(ctx, tel, req.Depth, req.DelegationChain, false)
+	abandon := e.publishTurnStarted(ctx, tel, req.Depth, req.DelegationChain, false)
+	defer abandon()
 	// The turn's meter, before its first model call: the prefetch makes several
 	// on the seat's auxiliary chain, each charged through it
 	// ([turnTelemetry.aux]), so a window they fill is held before the executor's
@@ -3675,6 +3748,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		Compact: e.compactorFor(company),
 		Context: blocks,
 		Skills:  e.skills,
+		Fleet:   e.FleetTime(),
 		Reply:   reply,
 		// The seat's own writes since the turn began answer a pickup (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt, reply),
@@ -3761,7 +3835,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		log.InfoContext(ctx, "onboarding_pass_ran", "handle", req.Handle)
 	}
 	if !refused {
-		res, err = turn.Run(ctx, r, company.TurnSettings(tel.deadline),
+		res, err = turn.Run(ctx, r, company.TurnSettings(tel.deadline, e.FleetTime()),
 			turnInputFor(req, reply))
 		// What the turn answered without being woken for it: the waiting messages
 		// its thread block showed, which the dispatch records as worked through

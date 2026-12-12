@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -19,7 +20,7 @@ func TestACommentMarkIsAPersonsOwnFromTheirAssistant(t *testing.T) {
 	deps := artifactDeps(f, chart, requesters{})
 	var tool tools.Callable
 	for _, served := range builtin.OperatorTools(builtin.OperatorDeps{Artifacts: deps,
-		Authorize: builtin.Decide(chart)}) {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}) {
 		if served.Name() == builtin.ArtifactMarkInboxTool {
 			tool = served
 		}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -62,9 +63,18 @@ func askSigned(t *testing.T, q *memory.Queue, node string, req request) reply {
 	return askSignedOn(t, q, Subject(node), req)
 }
 
-// askSignedOn is [askSigned] on one subject of a node's — a [lane]'s.
+// askSignedOn is [askSigned] on one subject of a node's (a [lane]'s),
+// addressed, where the case named nobody, to the node the subject is.
 func askSignedOn(t *testing.T, q *memory.Queue, subject string, req request) reply {
 	t.Helper()
+	if req.To == "" {
+		token, _, _ := strings.Cut(strings.TrimPrefix(subject, SubjectPrefix+"."), ".")
+		segments, ok := coord.DocumentSegments(token)
+		if !ok || len(segments) != 1 {
+			t.Fatalf("%s is no node's estate subject", subject)
+		}
+		req.To = bootOf(segments[0])
+	}
 	req, sealed := signed(t, fleetEnvelopes, req)
 	replies, err := q.Ask(t.Context(), subject, sealed, 1)
 	if err != nil || len(replies) != 1 {
@@ -117,11 +127,9 @@ func sealUnbound(t *testing.T, req request) []byte {
 
 // opened is a request as a member of the test fleet reads it off the wire:
 // verified and decoded, the zero request where it is not the fleet's.
-func opened(ctx context.Context, sealed []byte) request {
-	// A WRITE IS UNRECORDED at a guard that keeps nothing, and verified all
-	// the same.
-	admitted := fleetEnvelopes.admit(ctx, sealed, fleetEnvelopes.guard(), time.Now())
-	if admitted.Disposition != signedask.Admitted && admitted.Disposition != signedask.Unrecorded {
+func opened(sealed []byte) request {
+	admitted := fleetEnvelopes.channel.Admit(sealed, fleetEnvelopes.guard(), time.Now())
+	if admitted.Disposition != signedask.Admitted {
 		return request{}
 	}
 	return admitted.Request
@@ -138,7 +146,7 @@ func TestARequestTheFleetDidNotSignRunsNothing(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t, "data-a")
 	node := f.nodes["data-a"]
-	write := request{ID: "r-forged", Op: opCreateTask.spec.name, Actor: mustInput(t, swe),
+	write := request{ID: "r-forged", To: bootOf("data-a"), Op: opCreateTask.spec.name, Actor: mustInput(t, swe),
 		Args:     json.RawMessage(`{"OpID":"op-forged","Task":{"Project":"ENG"}}`),
 		Deadline: time.Now().Add(time.Minute), BudgetMS: signedask.WaitMS(time.Minute)}
 
@@ -231,20 +239,20 @@ func TestAReplyTheRouterCannotBelieveIsNoAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, forge := range map[string]func(ctx context.Context, sealed []byte) []byte{
-		"the fleet's, in a shape this build cannot decode": func(context.Context, []byte) []byte {
+	for name, forge := range map[string]func(sealed []byte) []byte{
+		"the fleet's, in a shape this build cannot decode": func([]byte) []byte {
 			return fleetReplies.Seal([]byte(`{"node":"data-x","request":7}`))
 		},
-		"not signed by the fleet": func(ctx context.Context, sealed []byte) []byte {
-			return outsiders.sealReply(reply{Node: "data-x", Request: opened(ctx, sealed).ID,
+		"not signed by the fleet": func(sealed []byte) []byte {
+			return outsiders.sealReply(reply{Node: "data-x", Request: opened(sealed).ID,
 				Result: json.RawMessage(`{"TotalHint":99}`)})
 		},
-		"the fleet's answer to another request": func(context.Context, []byte) []byte {
+		"the fleet's answer to another request": func([]byte) []byte {
 			return fleetEnvelopes.sealReply(reply{Node: "data-x", Request: "somebody-elses",
 				Result: json.RawMessage(`{"TotalHint":99}`)})
 		},
-		"altered after it was signed": func(ctx context.Context, sealed []byte) []byte {
-			out := fleetEnvelopes.sealReply(reply{Node: "data-x", Request: opened(ctx, sealed).ID,
+		"altered after it was signed": func(sealed []byte) []byte {
+			out := fleetEnvelopes.sealReply(reply{Node: "data-x", Request: opened(sealed).ID,
 				Result: json.RawMessage(`{"TotalHint":11}`)})
 			return bytes.Replace(out, []byte(`"TotalHint":11`), []byte(`"TotalHint":99`), 1)
 		},
@@ -254,7 +262,7 @@ func TestAReplyTheRouterCannotBelieveIsNoAnswer(t *testing.T) {
 			f := newFleet(t)
 			impostor := f.start(t)
 			stop, err := impostor.Serve(t.Context(), Subject("data-x"), queue.ConcurrentAnswers,
-				func(ctx context.Context, raw []byte) ([]byte, error) { return forge(ctx, raw), nil })
+				func(_ context.Context, raw []byte) ([]byte, error) { return forge(raw), nil })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -316,7 +324,7 @@ func TestAReplayedRequestRunsOnce(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("captured %d requests, want the one", len(sent))
 	}
-	first := opened(t.Context(), sent[0])
+	first := opened(sent[0])
 	if first.ID == "" {
 		t.Fatal("the captured request does not open as the fleet's")
 	}
@@ -336,12 +344,13 @@ func TestAReplayedRequestRunsOnce(t *testing.T) {
 	}
 }
 
-// A WRITE REPLAYED AFTER ITS NODE RESTARTS RUNS ONCE: the node's own file
-// keeps the id of every write it took (ServerOptions.Taken), so the server it
-// starts again refuses a write captured before the restart as a replay, and
-// the write ran exactly once.
+// A WRITE REPLAYED AFTER ITS NODE RESTARTS RUNS ONCE: the write names the
+// node as it ran when it was asked ([request.To]), and the restarted node runs
+// under a new boot, so a write captured before the restart is answered
+// `restarted`, naming the boot that answered, and runs nothing: the write ran
+// exactly once, with no id kept past the process that took it.
 //
-// Mutations: request.Writes answers false, or the guard starts empty: the
+// Mutation: the server compares the request's node alone, not its boot: the
 // replay runs the write again, red.
 func TestAWriteReplayedAfterItsNodeRestartsRunsOnce(t *testing.T) {
 	t.Parallel()
@@ -349,8 +358,7 @@ func TestAWriteReplayedAfterItsNodeRestartsRunsOnce(t *testing.T) {
 	node := &fakeNode{name: "data-a", units: chartOf("data-a")}
 	f.nodes[node.name] = node
 	f.placement.set(func(p *fakePlacement) { p.nodes = []string{node.name} })
-	file := signedasktest.NewLedger()
-	stop := serveOver(t, f, node, file)
+	stop := serveBooted(t, f, node, bootOf(node.name))
 	capture := &capturingAsker{Asker: f.start(t)}
 	r, err := NewRouter(RouterOptions{Self: "agent-2", Queue: capture, Placement: f.placement, Git: f.git,
 		Session: NewSession(), Timing: Production(), Envelopes: fleetEnvelopes})
@@ -369,52 +377,26 @@ func TestAWriteReplayedAfterItsNodeRestartsRunsOnce(t *testing.T) {
 	if err := stop(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	serveOver(t, f, node, file)
+	serveBooted(t, f, node, "data-a:boot-2")
 	replies, err := f.start(t).Ask(t.Context(), Subject(node.name), sent[0], 1)
 	if err != nil || len(replies) != 1 {
 		t.Fatalf("replay = (%d replies, %v)", len(replies), err)
 	}
-	if rep := rawReply(t, replies[0]); rep.Unserved != unservedStale || !strings.Contains(rep.Detail, "replay") {
-		t.Fatalf("a write replayed after the restart was answered %+v, want it refused as a replay", rep)
+	if rep := rawReply(t, replies[0]); rep.Unserved != unservedRestarted || rep.Boot != "data-a:boot-2" {
+		t.Fatalf("a write replayed after the restart was answered %+v, want it refused as "+
+			"asked of the earlier boot", rep)
 	}
 	if got := node.ops(); !slices.Equal(got, []string{"op-once"}) {
 		t.Fatalf("the node ran %v, want the write once", got)
 	}
 }
 
-// A WRITE WHOSE ID THE NODE'S FILE WILL NOT KEEP RUNS NOTHING THERE: the node
-// answers it unrecorded, so the router asks the next data node (here, none),
-// while the node's reads, whose ids are memory's alone, are served as ever.
-//
-// Mutation: the server runs an unrecorded request: the task is created, red.
-func TestAWriteTheNodesFileWillNotKeepRunsNothing(t *testing.T) {
-	t.Parallel()
-	f := newFleet(t)
-	node := &fakeNode{name: "data-a", units: chartOf("data-a")}
-	f.nodes[node.name] = node
-	f.placement.set(func(p *fakePlacement) { p.nodes = []string{node.name} })
-	file := signedasktest.NewLedger()
-	serveOver(t, f, node, file)
-	file.Refuse(errors.New("disk full"))
-	_, err := f.client.WriterAs(swe).CreateTask(t.Context(), "op-refused", worklet.Task{Project: "ENG"}, nil)
-	var unserved *ErrUnserved
-	if !errors.As(err, &unserved) || !strings.Contains(unserved.Detail, "disk full") {
-		t.Fatalf("a write the file would not keep = %v, want it unserved naming the cause", err)
-	}
-	if node.askedFor("create") {
-		t.Fatal("a write the node's file would not keep ran")
-	}
-	if _, err := f.client.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); err != nil {
-		t.Errorf("a read while the file refuses = %v, want it served", err)
-	}
-}
-
-// serveOver serves node on the fleet's broker keeping its writes' ids in file,
-// as a node's own file outlives its process, and answers the withdrawal.
-func serveOver(t *testing.T, f *fleet, node *fakeNode, file signedask.Ledger) queue.Unsubscribe {
+// serveBooted serves node on the fleet's broker as boot, and answers the
+// withdrawal.
+func serveBooted(t *testing.T, f *fleet, node *fakeNode, boot string) queue.Unsubscribe {
 	t.Helper()
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Self: node.name,
-		Held: signedasktest.Uncounted, Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes, Taken: file})
+	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Incarnation: boot,
+		Held: signedasktest.Uncounted, Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes})
 	if err != nil {
 		t.Fatalf("serve %s: %v", node.name, err)
 	}
@@ -422,13 +404,14 @@ func serveOver(t *testing.T, f *fleet, node *fakeNode, file signedask.Ledger) qu
 	return stop
 }
 
-// A REQUEST NOBODY IS WAITING FOR RUNS NOTHING: one whose deadline had passed
-// when it arrived, one that names no deadline or no id, and one carrying a wait
-// that is no duration — none of which the fleet's own router sends, and each of
-// which is how a replay would outlive the window a node remembers ids for. The
-// wait a request carries is counted from its arrival, so a request that
-// carries its asker's whole wait is still refused once its deadline, which
-// binds it, has passed.
+// A REQUEST NOBODY IS WAITING FOR RUNS NOTHING: one whose deadline and the
+// channel's allowance for two clocks had passed when it arrived, one that
+// names no deadline or no id, and one carrying a wait that is no duration,
+// none of which the fleet's own router sends, and each of which is how a
+// replay would outlive the window a node remembers ids for. The wait a request
+// carries is counted from its arrival, so a request that carries its asker's
+// whole wait is still refused once its deadline and the allowance, which bind
+// it, have passed.
 //
 // Mutation: serve a carried wait that is no duration as a moment's, and that
 // write runs, red.
@@ -439,12 +422,12 @@ func TestARequestNobodyIsWaitingForRunsNothing(t *testing.T) {
 		Args: json.RawMessage(`{"OpID":"op-late","Task":{"Project":"ENG"}}`)}
 	whole := signedask.WaitMS(time.Minute)
 	for name, req := range map[string]request{
-		"past its deadline": {ID: "r-late", Op: write.Op, Actor: write.Actor, Args: write.Args,
-			Deadline: time.Now().Add(-time.Second), BudgetMS: whole},
-		"no deadline": {ID: "r-open", Op: write.Op, Actor: write.Actor, Args: write.Args, BudgetMS: whole},
-		"no id": {Op: write.Op, Actor: write.Actor, Args: write.Args,
+		"past its deadline and the allowance": {ID: "r-late", To: bootOf("data-a"), Op: write.Op, Actor: write.Actor,
+			Args: write.Args, Deadline: time.Now().Add(-clockAllowance - time.Second), BudgetMS: whole},
+		"no deadline": {ID: "r-open", To: bootOf("data-a"), Op: write.Op, Actor: write.Actor, Args: write.Args, BudgetMS: whole},
+		"no id": {To: bootOf("data-a"), Op: write.Op, Actor: write.Actor, Args: write.Args,
 			Deadline: time.Now().Add(time.Minute), BudgetMS: whole},
-		"a wait that is no duration": {ID: "r-spent", Op: write.Op, Actor: write.Actor, Args: write.Args,
+		"a wait that is no duration": {ID: "r-spent", To: bootOf("data-a"), Op: write.Op, Actor: write.Actor, Args: write.Args,
 			Deadline: time.Now().Add(time.Minute), BudgetMS: -1},
 	} {
 		replies, err := f.start(t).Ask(t.Context(), Subject("data-a"), sealUnbound(t, req), 1)
@@ -481,7 +464,7 @@ func TestEnvelopeDomainsNeverVerifyAsEachOther(t *testing.T) {
 		t.Error("a request opened as a reply")
 	}
 	for name, sealed := range map[string][]byte{"a reply": rep, "a tracker record": asRecord} {
-		if got := fleetEnvelopes.admit(t.Context(), sealed, fleetEnvelopes.guard(), time.Now()); got.Disposition != signedask.Tampered {
+		if got := fleetEnvelopes.admit(sealed, fleetEnvelopes.guard(), time.Now(), bootOf("data-a")); got.Disposition != signedask.Tampered {
 			t.Errorf("%s opened as a request: %s", name, got.Disposition)
 		}
 	}
@@ -499,7 +482,7 @@ func TestNothingIsBuiltWithoutEnvelopes(t *testing.T) {
 		Session: NewSession()}); !errors.Is(err, errNoEnvelopes) {
 		t.Errorf("a router with no envelopes = %v, want it refused", err)
 	}
-	if _, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-a",
+	if _, err := Serve(t.Context(), f.start(t), ServerOptions{Incarnation: bootOf("data-a"),
 		Held: signedasktest.Uncounted, Local: &fakeNode{}}); !errors.Is(err, errNoEnvelopes) {
 		t.Errorf("a server with no envelopes = %v, want it refused", err)
 	}
@@ -512,8 +495,8 @@ func TestNothingIsBuiltWithoutEnvelopes(t *testing.T) {
 func serveAs(t *testing.T, f *fleet, node *fakeNode, env *Envelopes) {
 	t.Helper()
 	f.nodes[node.name] = node
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
-		Held: signedasktest.Uncounted, Self: node.name, Local: node, Seams: node.seams(), Envelopes: env,
+	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
+		Held: signedasktest.Uncounted, Incarnation: bootOf(node.name), Local: node, Seams: node.seams(), Envelopes: env,
 	})
 	if err != nil {
 		t.Fatalf("serve %s: %v", node.name, err)

@@ -212,9 +212,9 @@ func (f *fleet) gitletNodes(t *testing.T, names []string, idle ...string) map[st
 			half.node = &fakeGit{name: name}
 			halves[name] = half.node
 		}
-		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
-			Held: signedasktest.Uncounted,
-			Self: name, Local: node, Git: half, Seams: node.seams(), Envelopes: fleetEnvelopes,
+		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
+			Held:        signedasktest.Uncounted,
+			Incarnation: bootOf(name), Local: node, Git: half, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		})
 		if err != nil {
 			t.Fatalf("serve %s: %v", name, err)
@@ -872,10 +872,14 @@ func (s *shiftingListing) read() GitListing {
 	return GitListing{Nodes: slices.Clone(l.Nodes), Budgets: maps.Clone(l.Budgets)}
 }
 
-func (s *shiftingListing) Holders() ([]string, error) {
+func (s *shiftingListing) Holders() ([]Holder, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.read().Nodes, nil
+	var out []Holder
+	for _, n := range s.read().Nodes {
+		out = append(out, Holder{Node: n, Owner: bootOf(n)})
+	}
+	return out, nil
 }
 
 func (s *shiftingListing) Unanswered(string) {}

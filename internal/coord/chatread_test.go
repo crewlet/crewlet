@@ -30,20 +30,22 @@ func TestAReadStateCarriesNoInstantItDoesNotHave(t *testing.T) {
 
 	until := time.Date(2026, 10, 8, 18, 0, 0, 0, time.UTC)
 	at := time.Date(2026, 10, 8, 9, 0, 0, 0, time.UTC)
-	set := coord.ChatReadState{DNDUntil: until, UpdatedAt: at, AbsentSince: at}
+	mark := coord.Absence[coord.InChatReads]{Absent: true, Since: coord.StoredOn[coord.InChatReads](at)}
+	set := coord.ChatReadState{DNDUntil: until, UpdatedAt: at, Absence: mark}
 	raw, err = json.Marshal(set)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
 	if got, want := string(raw), `{"dnd_until":"2026-10-08T18:00:00Z",`+
-		`"updated_at":"2026-10-08T09:00:00Z","absent_since":"2026-10-08T09:00:00Z"}`; got != want {
+		`"updated_at":"2026-10-08T09:00:00Z","absent":true,"absent_since":"2026-10-08T09:00:00Z"}`; got != want {
 		t.Fatalf("a state with every instant set encodes as %s, want %s", got, want)
 	}
 	var back coord.ChatReadState
 	if err := json.Unmarshal(raw, &back); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if !back.DNDUntil.Equal(until) || !back.UpdatedAt.Equal(at) || !back.AbsentSince.Equal(at) {
+	if !back.DNDUntil.Equal(until) || !back.UpdatedAt.Equal(at) || !back.Absent ||
+		!back.Since.Equal(mark.Since) {
 		t.Fatalf("the state read back as %+v, want %+v", back, set)
 	}
 }

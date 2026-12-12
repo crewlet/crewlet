@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -497,7 +498,7 @@ func TestACheckRecordIsPublishedByADataNode(t *testing.T) {
 			Started: &gitlet.CheckStarted{CheckKey: gitlet.CheckKey{RepoID: repo,
 				OID: "1111111111111111111111111111111111111111", Target: "refs/heads/main", Name: "unit", Attempt: 1},
 				Runner: "git-1", Placement: gitlet.PlacementContainer,
-				StartedAt: time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)}}
+				StartedAt: fleettime.StoredStarted(time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC))}}
 	}
 	for i := range 16 {
 		repo := fmt.Sprintf("019a0c2e-0000-7000-8000-%012d", 200+i)
@@ -778,7 +779,7 @@ func (g deskGit) MergePreview(_ context.Context, q gitlet.MergePreviewQuery) (gi
 // fleet's placements name.
 func serveDesk(t *testing.T, f *fleet, d *codeDesk) {
 	t.Helper()
-	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-d", Local: d,
+	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Incarnation: bootOf("data-d"), Local: d,
 		Held: signedasktest.Uncounted, Git: deskGit{d: d}, Envelopes: fleetEnvelopes})
 	if err != nil {
 		t.Fatal(err)
@@ -958,7 +959,7 @@ func TestEveryCodeOperationCrossesWhole(t *testing.T) {
 				Base: "7777777777777777777777777777777777777777", DefsOID: "8888888888888888888888888888888888888888",
 				Required: true, TimeoutSeconds: 600, Reason: gitlet.CheckReasonTimedOut,
 				Runner: "git-a", Placement: gitlet.PlacementContainer, Box: "box-7", Reporter: "founder",
-				QueuedAt: created, StartedAt: created, FinishedAt: created, DurationMs: 600_000,
+				QueuedAt: created, StartedAt: fleettime.StoredStarted(created), FinishedAt: created, DurationMs: 600_000,
 				ExitCode: new(137), Summary: "timed out", FailuresOmitted: 2, URL: "https://ci.example.com/1",
 				Queued: at, Finished: at}},
 			Check: &gitlet.CheckDetail{CheckRow: gitlet.CheckRow{CheckKey: gitlet.CheckKey{RepoID: ref.ID,
@@ -1307,7 +1308,7 @@ func TestEveryCodeOperationCrossesWhole(t *testing.T) {
 			Heads: []gitlet.DispatchedHead{{OID: "6666666666666666666666666666666666666666",
 				ChangeID: item.ChangeID, Revision: 3}}, DispatchedAt: created}},
 		"a claim naming its box": {Started: &gitlet.CheckStarted{CheckKey: attempt, Runner: "git-a",
-			Placement: gitlet.PlacementContainer, Box: "box-7", StartedAt: created}},
+			Placement: gitlet.PlacementContainer, Box: "box-7", StartedAt: fleettime.StoredStarted(created)}},
 		"an ending": {Finished: &gitlet.CheckFinished{CheckKey: attempt, State: gitlet.CheckStateFailed,
 			Reason: gitlet.CheckReasonExit, ExitCode: &exit, DurationMs: 61_000, Summary: "2 of 40 failed",
 			Tail: "--- FAIL: TestRetry", Failures: []gitlet.CheckFailure{{Path: "upload/retry_test.go", Line: 12,
@@ -1326,7 +1327,7 @@ func TestEveryCodeOperationCrossesWhole(t *testing.T) {
 				DefsOID: "8888888888888888888888888888888888888888", Required: true,
 				TimeoutSeconds: 600, Reason: gitlet.CheckReasonExit, Runner: "git-b",
 				Placement: gitlet.PlacementContainer, Box: "box-8", Reporter: "founder",
-				QueuedAt: created, StartedAt: created, FinishedAt: created, DurationMs: 61_000, ExitCode: &exit,
+				QueuedAt: created, StartedAt: fleettime.StoredStarted(created), FinishedAt: created, DurationMs: 61_000, ExitCode: &exit,
 				Summary: "2 of 40 failed", FailuresOmitted: 4, URL: "https://ci.example.com/run/1",
 				Queued: at, Finished: at}}
 		d.mu.Unlock()
@@ -2226,7 +2227,7 @@ func TestASeatsReadOnANodeWithNoChartIsAnsweredByAPeer(t *testing.T) {
 		}
 		return gitlet.Served{Reader: r}
 	}
-	nodes, _ := f.placement.Holders()
+	nodes := f.placement.names()
 	order := f.client.order(opCodeRead.spec, nodes)
 	chartless, charted := f.nodes[order[0]], f.nodes[order[1]]
 	chartless.set(func(n *fakeNode) { n.codeHalf = half(nil) })

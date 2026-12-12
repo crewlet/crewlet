@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -355,7 +356,7 @@ func TestTheApplierSignalsTheDirectoryOnlyWhenAStandingMoved(t *testing.T) {
 		{"a sign-in", false, func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 				Lineage: uuid.NewString(), Person: person, OpID: "op-session",
-				AbsoluteExpiresAt: brokerAt.Add(12 * time.Hour),
+				AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(12 * time.Hour)),
 			})
 			return err
 		}},
@@ -407,7 +408,7 @@ func bindNewWith(t *testing.T, rig *writeRig, login, seat string, grants []iam.G
 	if err := rig.enrol(iamdomain.Creation{
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: login, Email: login + "@example.com", Login: login,
-		Seat: rig.vacantSeat(seat), LinkExpiresAt: firstLinkExpiry, Grants: grants,
+		Seat: rig.vacantSeat(seat), LinkExpiresAt: firstLinkDeadline, Grants: grants,
 		OpID: "op-enrol-" + id, Reason: "a hire",
 	}); err != nil {
 		t.Fatalf("enrol %s onto %s: %v", login, seat, err)
@@ -520,7 +521,7 @@ func TestSeatClaimsIsEveryBindingAndEveryOpenInvitation(t *testing.T) {
 	}
 	rig.drain()
 
-	claims, err := reader.SeatClaims(t.Context(), brokerAt.Add(2*time.Hour))
+	claims, err := reader.SeatClaims(t.Context(), fleetAt(brokerAt.Add(2*time.Hour)))
 	if err != nil {
 		t.Fatalf("SeatClaims: %v", err)
 	}
@@ -563,7 +564,7 @@ func TestSeatClaimsIsEveryBindingAndEveryOpenInvitation(t *testing.T) {
 	}
 	inv := claims.Invitations[0]
 	listed, err := reader.Invitations(t.Context(), iamdomain.InvitationsQuery{
-		Now: brokerAt.Add(2 * time.Hour), Limit: iamdomain.MaxPageSize})
+		Fleet: fleetAt(brokerAt.Add(2 * time.Hour)), Limit: iamdomain.MaxPageSize})
 	if err != nil {
 		t.Fatalf("Invitations: %v", err)
 	}
@@ -594,7 +595,7 @@ func issueOnto(t *testing.T, rig *writeRig, address, seat string,
 		var err error
 		issued, err = rig.writer.Invite(t.Context(), iamdomain.InviteMint{
 			Email: address, Grants: []iam.Grant{iam.GrantWorklet},
-			Seat: rig.vacantSeat(seat), ExpiresAt: expires,
+			Seat: rig.vacantSeat(seat), ExpiresAt: fleettime.StoredDeadline(expires),
 			OpID: operationKey(), Reason: "onboarding",
 		})
 		return err
@@ -647,7 +648,7 @@ func TestClaimsBySeatAnswersOneClaimPerSeat(t *testing.T) {
 
 	claimsAt := func() (map[string]iamdomain.SeatClaim, error) {
 		t.Helper()
-		claims, err := reader.SeatClaims(t.Context(), brokerAt)
+		claims, err := reader.SeatClaims(t.Context(), fleetAt(brokerAt))
 		if err != nil {
 			t.Fatalf("SeatClaims: %v", err)
 		}
@@ -831,7 +832,7 @@ func TestASeatBindingCarriesTheHoldersSealedName(t *testing.T) {
 	if err := rig.enrol(iamdomain.Creation{
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah@example.com", Login: "sarah.chen",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		OpID: operationKey(), Reason: "a hire",
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -845,7 +846,7 @@ func TestASeatBindingCarriesTheHoldersSealedName(t *testing.T) {
 		t.Fatalf("enrol the pipeline: %v", err)
 	}
 	rig.drain()
-	claims, err := rig.reader(t).SeatClaims(t.Context(), brokerAt)
+	claims, err := rig.reader(t).SeatClaims(t.Context(), fleetAt(brokerAt))
 	if err != nil {
 		t.Fatalf("SeatClaims: %v", err)
 	}

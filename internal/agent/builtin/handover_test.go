@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/codesearch"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
@@ -441,7 +442,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 		ArtifactData: artifactDataDeps(data),
 		Chat:         chatDeps(talk),
 		Code:         codeWire,
-		Authorize:    builtin.Decide(chartLeads),
+		Authorize:    builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}
 	seat := tools.NewRegistry()
 	if _, err := builtin.Register(seat, deps); err != nil {
@@ -532,7 +533,7 @@ func (r *sweepRig) call(t *testing.T, c sweepCall) (tools.Result, error) {
 	}
 	if c.surface == "operator" {
 		founder, _ := iam.From(personBoundTo("founder", iam.AllGrants...))
-		founder.ReauthAt = time.Now().Add(time.Hour).UTC()
+		founder.ReauthAt = fleettime.New(nil, nil).LapseIn(time.Hour)
 		return entry.Tool.Call(withRequestKey(iam.WithPrincipal(context.Background(), founder), request(5)),
 			c.args)
 	}

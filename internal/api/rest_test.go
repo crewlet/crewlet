@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -47,7 +48,7 @@ func restApp(t *testing.T) *api.App {
 	}
 	return newApp(t, api.Options{
 		Runtime: &fakeRuntime{},
-		Sources: queries.Sources{Company: companySource(t, c)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, c)},
 	})
 }
 
@@ -84,7 +85,7 @@ func TestTheFleetsRouteAnswersTheFleetsQuestion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	a := newApp(t, api.Options{Runtime: &fakeRuntime{}, Sources: queries.Sources{
+	a := newApp(t, api.Options{Runtime: &fakeRuntime{}, Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, c), Coord: coordmemory.New(), NodeStatuses: coordmemory.NewFleet()}})
 	code, body := get(t, a, "/llm/fleets")
 	if code != http.StatusOK {
@@ -282,7 +283,7 @@ func TestALiteralWorkRouteIsNotShadowedByTheWildcard(t *testing.T) {
 	t.Parallel()
 	a := newApp(t, api.Options{
 		Runtime: &fakeRuntime{},
-		Sources: queries.Sources{Work: stubWorkReader{}},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Work: stubWorkReader{}},
 	})
 
 	rec := httptest.NewRecorder()
@@ -311,7 +312,7 @@ func TestALiteralWorkRouteCarriesItsQueryString(t *testing.T) {
 	t.Parallel()
 	a := newApp(t, api.Options{
 		Runtime: &fakeRuntime{},
-		Sources: queries.Sources{Work: stubWorkReader{}},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Work: stubWorkReader{}},
 	})
 
 	rec := httptest.NewRecorder()
@@ -481,7 +482,7 @@ func TestTheInboxIsServedAtThePathTheTableDocuments(t *testing.T) {
 	t.Parallel()
 	a := newApp(t, api.Options{
 		Runtime: &fakeRuntime{},
-		Sources: queries.Sources{Work: stubWorkReader{}},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Work: stubWorkReader{}},
 	})
 
 	rec := httptest.NewRecorder()

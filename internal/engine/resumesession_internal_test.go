@@ -291,7 +291,7 @@ func TestAParkedRunsReplyIsReadOffItsRowDefensively(t *testing.T) {
 	}{
 		{"nobody is waiting", "none", turn.NoReply()},
 		{"somebody is waiting, on no surface the trigger named", "tool", turn.ToolReply("")},
-		{"somebody is waiting on a named surface", "tool:mattermost", turn.ToolReply("mattermost")},
+		{"somebody is waiting on a named surface", "tool:slack", turn.ToolReply("slack")},
 		{"a colleague asked over A2A", "engine", turn.EngineReply()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

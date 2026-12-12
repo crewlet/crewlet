@@ -1459,3 +1459,38 @@ func TestAFireOnAnUnreadablePauseIsDispatched(t *testing.T) {
 		t.Fatalf("ledger rows = %v, want one fired row", rows)
 	}
 }
+
+// A FIRE ON A HELD COMPANY IS RECORDED skipped_held, NEVER skipped_paused:
+// nobody paused the seat, and every reader of a pause skip says somebody did
+// (ADR-0205). Claimed like a pause skip, so the lift does not replay it, and
+// an unreadable hold dispatches, its inbox holding it.
+func TestAFireOnAHeldCompanyIsSkippedHeld(t *testing.T) {
+	t.Parallel()
+	held := true
+	var heldErr error
+	h := build(t, roleOrg(), func(o *Options) {
+		o.Held = func() (bool, error) { return held, heldErr }
+		o.Paused = func(uuid.UUID) (bool, error) { return true, nil }
+	})
+	h.seed(tickAt(8, 59, 30))
+	if got := h.tick(tickAt(9, 0, 30)); got != 0 || len(h.q.inboxTasks()) != 0 {
+		t.Fatalf("Tick = %d with %d tasks sent, want none on a held company", got, len(h.q.inboxTasks()))
+	}
+	rows := h.ledger.rows(t)
+	if len(rows) != 1 || rows[0].Outcome != OutcomeSkippedHeld || rows[0].TargetHandle != "qa" {
+		t.Fatalf("ledger rows = %v, want one skipped_held row naming qa", rows)
+	}
+	held = false
+	h.seed(tickAt(8, 59, 30))
+	if got := h.tick(tickAt(9, 0, 30)); got != 0 {
+		t.Fatalf("Tick after the lift = %d, want 0: the held fire was replayed", got)
+	}
+
+	unread := build(t, roleOrg(), func(o *Options) {
+		o.Held = func() (bool, error) { return false, errors.New("not read yet") }
+	})
+	unread.seed(tickAt(8, 59, 30))
+	if got := unread.tick(tickAt(9, 0, 30)); got != 1 {
+		t.Fatalf("Tick on an unread hold = %d, want 1", got)
+	}
+}

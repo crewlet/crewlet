@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -75,10 +76,10 @@ func askMachineToken(t *testing.T, node *fakeNode, id, keyID string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := server{self: node.name, local: node, env: fleetEnvelopes, now: time.Now,
+	srv := server{self: node.name, incarnation: bootOf(node.name), local: node, env: fleetEnvelopes, now: time.Now,
 		seen: fleetEnvelopes.guard()}
 	req, sealed := signed(t, fleetEnvelopes, request{Op: opIdentityMachineToken.spec.name,
-		Args: args})
+		Args: args, To: bootOf(node.name)})
 	rep, why, err := fleetEnvelopes.openReply(srv.answer(t.Context(), laneShared, sealed), req.ID)
 	if err != nil || why != "" {
 		t.Fatalf("the answer was not believed: %q, %v", why, err)
@@ -120,7 +121,7 @@ func TestNoVerifierCrossesTheBroker(t *testing.T) {
 		t.Fatalf("the row came back with verifier %q, want the stored one, which the "+
 			"presented secret implies", row.Verifier)
 	}
-	if check := credential.CheckToken(presented, row, tokenNow, statelog.StallGrace); check.Answer !=
+	if check := credential.CheckToken(presented, row, fleettime.New(func() time.Time { return tokenNow }, nil), statelog.StallGrace); check.Answer !=
 		credential.TokenValid {
 		t.Fatalf("a good token checked %s (%s) on a node without the directory, want valid",
 			check.Answer, check.Detail)
@@ -136,7 +137,7 @@ func TestNoVerifierCrossesTheBroker(t *testing.T) {
 	if row.Verifier != "" {
 		t.Fatalf("a wrong secret's row came back with verifier %q, want none", row.Verifier)
 	}
-	if check := credential.CheckToken(wrong, row, tokenNow, statelog.StallGrace); check.Answer !=
+	if check := credential.CheckToken(wrong, row, fleettime.New(func() time.Time { return tokenNow }, nil), statelog.StallGrace); check.Answer !=
 		credential.TokenRefused {
 		t.Fatalf("a wrong secret checked %s (%s), want refused", check.Answer, check.Detail)
 	}
@@ -204,7 +205,7 @@ func fullToken() credential.TokenRow {
 	return credential.TokenRow{
 		Applied: tokenApplied, Lag: 3 * time.Second, Deferred: true, Found: true, IsToken: true,
 		Verifier:   credential.TokenVerifier(machineID, machineSecret),
-		ExpiresAt:  tokenNow.Add(24 * time.Hour),
+		ExpiresAt:  fleettime.StoredDeadline(tokenNow.Add(24 * time.Hour)),
 		RevokedAt:  tokenNow.Add(-time.Hour),
 		Grants:     []iam.Grant{iam.GrantWorklet, iam.GrantDoclet},
 		Epoch:      2,
@@ -303,7 +304,7 @@ type replayingBroker struct {
 func (b *replayingBroker) Ask(ctx context.Context, subject string, request []byte,
 	want int) ([][]byte, error) {
 
-	asked := opened(ctx, request)
+	asked := opened(request)
 	b.mu.Lock()
 	kept := b.kept
 	b.mu.Unlock()
@@ -356,7 +357,7 @@ func TestAReplayedTokenAnswerFailsAnotherNonce(t *testing.T) {
 		t.Fatalf("a replayed answer confirmed verifier %q for a question it does not answer",
 			second.Verifier)
 	}
-	if check := credential.CheckToken(presented, second, tokenNow, statelog.StallGrace); check.Answer !=
+	if check := credential.CheckToken(presented, second, fleettime.New(func() time.Time { return tokenNow }, nil), statelog.StallGrace); check.Answer !=
 		credential.TokenRefused {
 		t.Fatalf("a token decided on a replayed answer checked %s, want refused", check.Answer)
 	}

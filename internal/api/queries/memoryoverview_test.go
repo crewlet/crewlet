@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -25,7 +26,7 @@ func TestTheMemoryOverviewHandsEverySeatWhole(t *testing.T) {
 		return &config.Company{Name: "Acme"}, roster
 	}
 	memory := &stubMemory{}
-	s := queries.Sources{Company: company, Memory: memory, Chart: flatChart{}}
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Company: company, Memory: memory, Chart: flatChart{}}
 	if _, err := askTranscripts(t, s, "memory_overview", nil); err != nil {
 		t.Fatalf("memory_overview: %v", err)
 	}
@@ -79,7 +80,7 @@ func TestMemoryOverviewListsOnlyTheSeatsTheCallerMayRead(t *testing.T) {
 			t.Parallel()
 			memory := &stubMemory{}
 			r := queries.NewRegistry()
-			queries.Register(r, queries.Sources{Company: company, Memory: memory, Chart: c.chart})
+			queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: company, Memory: memory, Chart: c.chart})
 			_, err := r.Answer(c.ctx, "memory_overview", nil)
 			if c.err != nil {
 				if !errors.Is(err, c.err) {

@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -28,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -243,12 +245,13 @@ func newReposRig(t *testing.T, doc, base string) *reposRig {
 	q := memory.New()
 	pending := sandbox.NewCoordStore(coordmemory.NewFleet())
 	tokens, err := host.NewBoxTokens(runtoken.Material{ActiveID: "k1",
-		Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "the launch rig's run-token key"}}}, nil)
+		Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "the launch rig's run-token key"}}}, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatalf("NewBoxTokens: %v", err)
 	}
 	e := &Engine{backends: &Backends{Queue: q}, boxTokens: tokens, boxGitURL: base}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:  sandboxtest.Fleet(nil),
 		Pushes: noPushes{}, Answers: testAnswers(),
 		Audience: noAudience{}, Queue: q, Pending: pending, Manager: manager, Resume: &resumer{engine: e},
 	})
@@ -269,7 +272,7 @@ func (r *reposRig) deps() builtin.CodeDeps {
 	if requesters == nil {
 		requesters = noRequester{}
 	}
-	return builtin.CodeDeps{Code: r.host, Holder: r.host, Requesters: requesters, Chart: authz.NoChart{}}
+	return builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: r.host, Holder: r.host, Requesters: requesters, Chart: authz.NoChart{}}
 }
 
 // turn is a fresh turn of the seat handle, charged to item (nil for none).
@@ -644,7 +647,7 @@ func TestACheckoutNeedsGitlet(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rig := newReposRig(t, tc.doc, base)
-			_, err := rig.e.resolveRunRepos(t.Context(), builtin.CodeDeps{}, rig.turn(t, "swe", nil),
+			_, err := rig.e.resolveRunRepos(t.Context(), builtin.CodeDeps{Clock: fleettime.New(nil, nil)}, rig.turn(t, "swe", nil),
 				[]builtin.RepoRequest{{Repo: "web"}})
 			if err == nil || !strings.Contains(err.Error(), tc.says) {
 				t.Errorf("Launch answered %v, want a refusal saying %q", err, tc.says)

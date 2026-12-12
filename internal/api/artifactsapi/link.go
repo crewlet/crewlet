@@ -126,7 +126,7 @@ func (s *Service) linkWorkItem(w http.ResponseWriter, r *http.Request) {
 // refusal or an undecidable answer itself. It reports whether p may.
 func (s *Service) mayUpdateWorkItem(w http.ResponseWriter, r *http.Request, p iam.Principal) bool {
 	d := authz.Decide(r.Context(), p, authz.ActionWorkUpdate, authz.Object{Kind: authz.KindTask},
-		s.gate.Chart, s.gate.now())
+		s.gate.Chart, s.gate.Clock)
 	switch {
 	case d.Unknown():
 		unavailable(w, d.Err, "this node could not decide whether you may change work items")

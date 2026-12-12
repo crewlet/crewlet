@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/observe"
@@ -100,7 +101,7 @@ func auditedApp(t *testing.T, taker *fakeBackup) (*api.App, *recordedAudit) {
 				Writer: func(builtin.Actor) builtin.WorkWriter { return auditWork{} },
 			}}, true
 		},
-		Authorize: builtin.Decide(authz.NoChart{}),
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 		Audit:     audit,
 	}))
 	if err != nil {
@@ -108,7 +109,7 @@ func auditedApp(t *testing.T, taker *fakeBackup) (*api.App, *recordedAudit) {
 	}
 	a := newApp(t, api.Options{
 		Bootstrap: &b,
-		Sources:   queries.Sources{NodeID: "node-a"},
+		Sources:   queries.Sources{FleetTime: fleettime.New(nil, nil), NodeID: "node-a"},
 		Operator:  operators,
 		Backup:    taker,
 		Audit:     audit,

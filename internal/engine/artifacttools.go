@@ -47,6 +47,7 @@ func ArtifactToolDeps(e *Engine) builtin.ArtifactDeps {
 		Reader: estate, Writer: estate, Publisher: publisher, Comments: estate,
 		Routing:      ArtifactCommentRouter(e),
 		Chart:        ChartAuthorityOf(e),
+		Clock:        e.FleetTime(),
 		Requesters:   turnRequesters{engine: e},
 		Limits:       e.artifactLimits,
 		ManageOthers: e.artifactsManageOthers,

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -87,6 +88,12 @@ type Writer struct {
 	// byte-identical.
 	Now func() time.Time
 
+	// Fleet is the fleet's time, for every window another node judges: a
+	// link's, an invitation's or a token's expiry is minted on it and judged
+	// at its earliest, so a node whose clock runs ahead never ends one early
+	// (ADR-0203). [NewWriter] holds it to [iam.WindowClockErr].
+	Fleet fleettime.Clock
+
 	// events announces what a landed record decided ([Events]).
 	events Events
 }
@@ -147,6 +154,10 @@ type WriterDeps struct {
 	Grants    []iam.Grant
 	Now       func() time.Time
 
+	// Fleet is [Writer.Fleet], the engine's FleetTime(). REQUIRED: a window
+	// judged on this node's raw clock ends early wherever it runs ahead.
+	Fleet fleettime.Clock
+
 	// Events announces what a landed record decided. Optional; see
 	// [Events].
 	Events Events
@@ -182,6 +193,9 @@ func NewWriter(deps WriterDeps) (*Writer, error) {
 			"knows, and the kind is a COLUMN rather than a prefix on the name "+
 			"— a row carrying an unknown one cannot be filtered or attributed",
 			deps.ActorKind)
+	case deps.Fleet.IsZero():
+		return nil, errors.New("iamdomain: a writer needs WriterDeps.Fleet, the " +
+			"fleet's time every link, invitation and token expiry is judged on")
 	}
 	now := deps.Now
 	if now == nil {
@@ -193,7 +207,7 @@ func NewWriter(deps WriterDeps) (*Writer, error) {
 		publisher: deps.Publisher, db: deps.DB,
 		blinds: deps.Blinds, sealer: deps.Sealer, seats: deps.Seats,
 		Actor: deps.Actor, ActorKind: deps.ActorKind,
-		Grants: deps.Grants, Now: now, events: deps.Events,
+		Grants: deps.Grants, Now: now, Fleet: windowClock(deps.Fleet), events: deps.Events,
 		peopleLimit: deps.PeopleLimit,
 	}, nil
 }

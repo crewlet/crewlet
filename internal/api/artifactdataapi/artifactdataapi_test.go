@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -151,7 +152,7 @@ func rigWithMarks(t *testing.T) (*http.ServeMux, *store, *marks) {
 		Result: statelog.Result{Outcome: statelog.OutcomeApplied}}}
 	reads := &marks{}
 	svc, err := artifactdataapi.New(artifactdataapi.Options{
-		Gate: artifactsapi.Gate{Heads: heads{}, Chart: authz.NoChart{},
+		Gate: artifactsapi.Gate{Clock: fleettime.New(nil, nil), Heads: heads{}, Chart: authz.NoChart{},
 			Limits: func() artifacts.Limits {
 				return artifacts.Limits{DataBytes: 1 << 30, DataStoreBytes: 32 << 20, CompanyBytes: 1, Artifacts: 1}
 			}, Marks: reads},
@@ -172,7 +173,7 @@ func person(seat string) iam.Principal {
 	return iam.Principal{ID: uuid.NewSHA1(uuid.Nil, []byte(seat)), Login: seat + ".person",
 		Kind: iam.KindPerson, Seat: seat, Grants: []iam.Grant{iam.GrantArtifacts},
 		Stage: iam.StageActive, Via: iam.SessionName("lineage-" + seat),
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 }
 
 // do sends one request as p and answers the recorder.

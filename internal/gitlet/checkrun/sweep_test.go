@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/checkrun"
 )
@@ -21,7 +22,7 @@ func (f *fleet) claim(key gitlet.CheckKey, runner string, placement gitlet.Check
 	for _, named := range records {
 		res, err := f.d.Served().PublishChecks(f.t.Context(), gitlet.ChecksRequest{OpID: newOpID("code_check_claim"),
 			Started: &gitlet.CheckStarted{CheckKey: key, Runner: runner, Placement: placement, Box: named,
-				StartedAt: at}})
+				StartedAt: fleettime.StoredStarted(at)}})
 		if err != nil || res.Refusal != "" {
 			f.t.Fatalf("claim %s for %s naming box %q: (%+v, %v)", key.Name, runner, named, res, err)
 		}
@@ -32,7 +33,7 @@ func (f *fleet) claim(key gitlet.CheckKey, runner string, placement gitlet.Check
 // its clock now.
 func (f *fleet) sweeper(o checkrun.Order, now func() time.Time) *checkrun.Sweeper {
 	f.t.Helper()
-	s, err := checkrun.NewSweeper(checkrun.SweeperOptions{Estate: estate{f.d}, Order: o, Poll: checkrun.CheckPoll,
+	s, err := checkrun.NewSweeper(checkrun.SweeperOptions{Clock: fleettime.New(nil, nil), Estate: estate{f.d}, Order: o, Poll: checkrun.CheckPoll,
 		Now: now})
 	if err != nil {
 		f.t.Fatal(err)
@@ -87,5 +88,51 @@ func TestTheHomeSweepsOnlyARunnerThatIsGone(t *testing.T) {
 	}
 	if row, _ := f.row(live); row.State != gitlet.CheckStateRunning {
 		t.Errorf("a second sweep ended a live runner's attempt: %+v", row)
+	}
+}
+
+// fleetAt is a node's fleet time reading at, its measure erring within either
+// side.
+func fleetAt(at time.Time, within time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at },
+		func() (time.Duration, time.Duration, bool) { return 0, within, true })
+}
+
+// A HOME AHEAD OF THE FLEET NEVER ENDS A LIVE CHECK EARLY: the runner stamps
+// its claim at the latest the fleet's time can be and the home ages it at the
+// earliest, so a home whose own clock runs 50 minutes ahead, and two measures
+// erring 5 s each, leave the attempt running 3 s of the fleet's time past its
+// budget (late by the errors alone, never early); past the errors it is ended.
+//
+// Mutations: age on the home's own clock, or at the latest, and the live
+// attempt is ended, red.
+func TestAHomeAheadOfTheFleetNeverEndsALiveCheckEarly(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	t0 := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	live := f.queue(oidOf("1"), def("unit", time.Minute))
+	f.claim(live, "git-a", gitlet.PlacementContainer, "", t0.Add(5*time.Second))
+	budget := time.Minute + gitlet.CheckBoxGrace + checkrun.SweepPolls*checkrun.CheckPoll
+	home := func(at, err time.Duration) *checkrun.Sweeper {
+		s, err2 := checkrun.NewSweeper(checkrun.SweeperOptions{Estate: estate{f.d},
+			Order: &order{nodes: []string{"git-home", "git-a"}}, Poll: checkrun.CheckPoll,
+			Now:   func() time.Time { return t0.Add(at + 50*time.Minute) },
+			Clock: fleetAt(t0.Add(at), err)})
+		if err2 != nil {
+			t.Fatal(err2)
+		}
+		return s
+	}
+	if err := home(budget+3*time.Second, 5*time.Second).Work(t.Context(), f.repo, statelogZero); err != nil {
+		t.Fatalf("the sweep: %v", err)
+	}
+	if row, _ := f.row(live); row.State != gitlet.CheckStateRunning {
+		t.Fatalf("a home ahead of the fleet ended a live check inside its measures' errors: %+v", row)
+	}
+	if err := home(budget+11*time.Second, 0).Work(t.Context(), f.repo, statelogZero); err != nil {
+		t.Fatalf("the later sweep: %v", err)
+	}
+	if row, _ := f.row(live); row.State != gitlet.CheckStateErrored || row.Reason != gitlet.CheckReasonRunnerLost {
+		t.Errorf("an attempt past its budget on every clock = %+v, want errored runner_lost", row)
 	}
 }

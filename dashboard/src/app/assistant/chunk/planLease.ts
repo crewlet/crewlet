@@ -14,6 +14,8 @@
  * because the conversation's answer was still running never started, so its
  * claim is handed back and the act is taken again once no answer is open.
  * Turned away twice in a row with no answer in view, it waits for Try again.
+ * A claim taken for a card no longer drawn is handed back too, and its act
+ * taken again in whichever card draws the step next.
  */
 
 import type {
@@ -93,8 +95,11 @@ export function tabId(): string {
 
 /** How many times each step's act was turned away with no answer in view, by plan and step. */
 const unseen = new Map<string, number>();
-/** How many times each step's act was handed back, by plan and step: a new count is a new try. */
-const handed = new Map<string, number>();
+/**
+ * Each step's acts handed back, by plan and step: how many (a new count is a
+ * new try), and the newest plan version a hand-back left, holding no claim.
+ */
+const handed = new Map<string, { n: number; version: number }>();
 
 const stepKey = (plan: string, step: string) => `${plan}\u0000${step}`;
 
@@ -114,15 +119,28 @@ export function turnedAway(plan: string, step: string, answerInView: boolean): b
   return n < 2;
 }
 
-/** `step`'s act was handed back: the runner takes it again as a new try. */
-export function handedBack(plan: string, step: string): void {
+/**
+ * `step`'s act was handed back, the plan at `version` holding no claim of it:
+ * the runner takes it again as a new try.
+ */
+export function handedBack(plan: string, step: string, version: number): void {
   const key = stepKey(plan, step);
-  handed.set(key, (handed.get(key) ?? 0) + 1);
+  const was = handed.get(key);
+  handed.set(key, { n: (was?.n ?? 0) + 1, version: Math.max(version, was?.version ?? 0) });
 }
 
 /** How many times `step`'s act was handed back in this page view. */
 export function handBacks(plan: string, step: string): number {
-  return handed.get(stepKey(plan, step)) ?? 0;
+  return handed.get(stepKey(plan, step))?.n ?? 0;
+}
+
+/**
+ * Whether this view handed `step`'s act back since the plan at `version`: a
+ * claim of it that plan draws is gone, though no card drew the release (a
+ * card no longer drawn sent it), and the act is the runner's to take again.
+ */
+export function handedBackSince(plan: string, step: string, version: number): boolean {
+  return (handed.get(stepKey(plan, step))?.version ?? -1) > version;
 }
 
 /** `step`'s act started, or a press asked for it again: its count of refusals starts over. */

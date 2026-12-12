@@ -554,6 +554,10 @@ export const SCHEDULE_OUTCOMES = {
     one: "skipped a tick while its runner was paused",
     many: (n: number) => `skipped ${n.toLocaleString()} ticks while its runner was paused`,
   },
+  skipped_held: {
+    one: "skipped a tick while the company was on hold",
+    many: (n: number) => `skipped ${n.toLocaleString()} ticks while the company was on hold`,
+  },
 } as const satisfies Record<string, { one: string; many: (n: number) => string }>;
 
 /** The verb phrase of a schedule row: "ran", "ran 12 times", "skipped a
@@ -574,6 +578,6 @@ export function scheduleVerb(run: FeedScheduleRun): string {
 
 /** A chat surface's name as a reader knows it. */
 export function surfaceName(surface: string): string {
-  const known: Record<string, string> = { slack: "Slack", mattermost: "Mattermost" };
+  const known: Record<string, string> = { slack: "Slack" };
   return known[surface] ?? surface.charAt(0).toUpperCase() + surface.slice(1);
 }

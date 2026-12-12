@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
@@ -41,7 +42,7 @@ var (
 )
 
 func mustSteerWire(ring recordseal.Keyring) *signedask.Channel[steer.Request, steer.Reply] {
-	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel, ring)
+	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel, ring, steer.ClockAllowance)
 	if err != nil {
 		panic(err)
 	}
@@ -74,7 +75,7 @@ type fleetAsker struct {
 
 func (a *fleetAsker) Ask(ctx context.Context, subject string, request []byte, want int) ([][]byte, error) {
 	a.subject, a.want = subject, want
-	admitted := steerWire.Admit(ctx, request, steerWire.Guard(signedasktest.Uncounted), time.Now())
+	admitted := steerWire.Admit(request, steerWire.Guard(signedasktest.Uncounted), time.Now())
 	if admitted.Disposition != signedask.Admitted {
 		return nil, fmt.Errorf("the tool sent a request the fleet cannot take: %s", admitted.Why)
 	}
@@ -175,7 +176,7 @@ func newSteerRigOn(t *testing.T, asker builtin.FleetAsker, runs builtin.RunSteer
 			}
 			return actor, err
 		}},
-		Authorize: builtin.Decide(chart),
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil)),
 	}) {
 		if tool.Name() == builtin.SteerTurnTool {
 			return steerRig{tool: tool, caller: builtin.OutsideAnyTurn(iam.WithPrincipal(t.Context(), caller)), cto: cto}

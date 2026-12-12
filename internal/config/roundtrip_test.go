@@ -38,16 +38,13 @@ integrations:
     url: "${CONFLUENCE_URL}"
     webhook_secret: "${CONFLUENCE_WEBHOOK_SECRET}"
     token: "${CONFLUENCE_TOKEN}"
-  mattermost:
-    enabled: true
-    url: https://mm.example.com
-    team: acme
+  slack:
     typing_status: always
 roles:
   - name: Founder
     kind: human
     contact:
-      mattermost_user_id: founder
+      slack_user_id: U0FOUNDER
   - name: CEO
     handle: ceo
     llm: fast
@@ -95,8 +92,8 @@ func TestCompanyRoundTripsThroughYAML(t *testing.T) {
 	if got := reloaded.Providers.LLM["default"].Auth.APIKey; got != "${ANTHROPIC_API_KEY}" {
 		t.Fatalf("the key was rewritten as %q", got)
 	}
-	if reloaded.Integrations.Mattermost == nil || reloaded.Integrations.Mattermost.TypingStatus != StatusAlways {
-		t.Fatalf("an enum did not survive: %+v", reloaded.Integrations.Mattermost)
+	if reloaded.Integrations.Slack == nil || reloaded.Integrations.Slack.TypingStatus != StatusAlways {
+		t.Fatalf("an enum did not survive: %+v", reloaded.Integrations.Slack)
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -92,7 +93,7 @@ type invitedEstate struct{ *estate }
 func (invitedEstate) InvitationByID(context.Context, string) (iamdomain.InvitationRow, error) {
 	return iamdomain.InvitationRow{
 		ID: invitationID, Blind: "email:dana@example.com", InvitedBy: "founder",
-		Seat: "eng-lead", ExpiresAt: clock.Add(time.Hour), Sealed: "sealed-address",
+		Seat: "eng-lead", ExpiresAt: fleettime.StoredDeadline(clock.Add(time.Hour)), Sealed: "sealed-address",
 		Grants:   []iam.Grant{iam.GrantWorklet},
 		Verifier: iamdomain.InvitationVerifier(invitationSecret), Vouched: true,
 	}, nil
@@ -136,7 +137,12 @@ func newIssuerRigFor(t *testing.T, issuer *oidctest.Issuer, client string,
 		o.Bootstrap.Secrets = config.Secrets{ActiveKeyID: "k1", Keys: []config.SecretKey{{
 			ID: "k1", Material: base64.StdEncoding.EncodeToString(make([]byte, 32))}}}
 		o.Bootstrap.API.Auth.OIDC = config.APIOIDC{Issuer: issuer.URL, ClientID: client}
-		o.Issuer, o.Now, o.Claims = rp, r.clock, memory.NewFleet()
+		// THE CLAIMS' STORE ON THE RIG'S CLOCK, which a notice's claim lapses on.
+		claims := memory.NewFleet()
+		claims.Clock = r.clock
+		o.Issuer, o.Now, o.Claims = rp, r.clock, claims
+		// THE FLEET'S TIME ON THE RIG'S CLOCK too, which a flight is aged on.
+		o.Signer = signerOn(t, r.clock)
 		o.Sessions = o.Directory.(*estate)
 		if replace != nil {
 			replace(o)
@@ -685,12 +691,12 @@ func (r *issuerRig) issuerSession(t *testing.T, issuer, restricted bool, proved 
 	}
 	r.estate.mu.Lock()
 	r.estate.starts = append(r.estate.starts, iamdomain.SessionStart{Lineage: lineage.String(),
-		Person: r.estate.person.ID, ProvedAt: proved, EnrolmentOnly: restricted,
+		Person: r.estate.person.ID, ProvedAt: fleettime.New(func() time.Time { return proved }, nil).Proved(), EnrolmentOnly: restricted,
 		IssuerSession: under})
 	r.estate.mu.Unlock()
 	cookie, err := fixtureSigner(t).Mint(session.Mint{
 		Lineage: lineage, Person: r.estate.person.ID, StartPosition: 1,
-		SignedInAt: clock, AbsoluteExpiresAt: clock.Add(72 * time.Hour),
+		SignedInAt: fleettime.StoredStarted(clock), AbsoluteExpiresAt: fleettime.StoredDeadline(clock.Add(72 * time.Hour)),
 		EnrolmentOnly: restricted, Issuer: issuer,
 	})
 	if err != nil {
@@ -902,6 +908,7 @@ func stepUpRoutes(t *testing.T, r *issuerRig) http.Handler {
 	r.svc.Routes(mux)
 	// DECIDED AT THE RIG'S INSTANT, as the surface decides its own gestures,
 	// so a proof is fresh or stale by the rig's clock and never the wall's.
+	fleet := fleettime.New(func() time.Time { return clock }, nil)
 	atClock := func(r *http.Request, p authz.Policy) authz.Decision {
 		principal, how := iam.From(r.Context())
 		if how == iam.Unknown {
@@ -911,9 +918,9 @@ func stepUpRoutes(t *testing.T, r *issuerRig) http.Handler {
 		if p.Object != nil {
 			object = p.Object(r)
 		}
-		return authz.Decide(r.Context(), principal, p.Action, object, authz.NoChart{}, clock)
+		return authz.Decide(r.Context(), principal, p.Action, object, authz.NoChart{}, fleet)
 	}
-	router := authz.NewRouter(mux, atClock)
+	router := authz.NewRouter(mux, atClock, fleet)
 	reached := func(w http.ResponseWriter, _ *http.Request) {
 		httpjson.Write(w, http.StatusOK, map[string]string{"reached": "yes"})
 	}
@@ -928,7 +935,7 @@ func stepUpRoutes(t *testing.T, r *issuerRig) http.Handler {
 			t.Fatalf("mount %s: %v", pattern, err)
 		}
 	}
-	return auth.New(&b).WithSessions(arm).Middleware(mux)
+	return auth.New(&b, fleettime.New(nil, nil)).WithSessions(arm).Middleware(mux)
 }
 
 // A SIGN-IN THROUGH THE ISSUER IS NO STEP-UP: a session it opened is asked to

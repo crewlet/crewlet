@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -107,19 +108,17 @@ type surface struct {
 	// held is what the directory this surface asks says holds each seat,
 	// and directoryDown makes every read of it fail; asked is every question
 	// the surface put to it, in order (the seats each admits, read with
-	// [surface.admitted]), and askedAt the instant each was asked at.
+	// [surface.admitted]).
 	held          map[string]configapi.SeatHolder
 	directoryDown error
 	asked         []func(string) bool
-	askedAt       []time.Time
 }
 
 // holders is the directory a case's surface asks, answering from s.held.
-func (s *surface) holders(_ context.Context, asked func(string) bool, now time.Time) (
+func (s *surface) holders(_ context.Context, asked func(string) bool) (
 	map[string]configapi.SeatHolder, error) {
 
 	s.asked = append(s.asked, asked)
-	s.askedAt = append(s.askedAt, now)
 	if s.directoryDown != nil {
 		return nil, s.directoryDown
 	}
@@ -181,7 +180,7 @@ func newSurfaceWith(t *testing.T, mutate func(*configapi.Options)) *surface {
 		plane: fleet, grants: iam.AllGrants, secrets: fleetsecrets.New(fleet, cipher),
 		oauth: &fakeGrants{},
 	}
-	opts := configapi.Options{
+	opts := configapi.Options{Clock: fleettime.New(nil, nil),
 		Store: db, Plane: s.plane, Cipher: cipher, Secrets: s.secrets, Grants: s.oauth,
 		Holders: s.holders, Node: thisNode,
 		Now: func() time.Time { return pinned },
@@ -257,7 +256,7 @@ func (s *surface) do(t *testing.T, method, path, body string, headers map[string
 	caller := iam.Principal{
 		ID: uuid.NewSHA1(auth.TokenNamespace, []byte("ops")), Login: iam.TokenLogin("ops"),
 		Kind: iam.KindMachine, Stage: iam.StageActive, Grants: s.grants,
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	}
 	if s.caller != nil {
 		caller = *s.caller
@@ -1380,21 +1379,24 @@ func TestNewRefusesAMissingStorePlaneOrKeyring(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	fleet, cipher := coordmemory.NewFleet(), testCipher(t)
 
-	nobody := func(context.Context, func(string) bool, time.Time) (
+	nobody := func(context.Context, func(string) bool) (
 		map[string]configapi.SeatHolder, error) {
 
 		return nil, nil
 	}
 	vault, oauth := fleetsecrets.New(fleet, cipher), &fakeGrants{}
+	clk := fleettime.New(nil, nil)
 	for field, opts := range map[string]configapi.Options{
-		"Store":   {Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth},
-		"Plane":   {Store: db, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth},
-		"Cipher":  {Store: db, Plane: fleet, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth},
-		"Holders": {Store: db, Plane: fleet, Cipher: cipher, Node: thisNode, Secrets: vault, Grants: oauth},
-		"Node": {Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: " ", Secrets: vault,
+		"Store":   {Clock: clk, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth},
+		"Plane":   {Clock: clk, Store: db, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth},
+		"Cipher":  {Clock: clk, Store: db, Plane: fleet, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth},
+		"Holders": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Node: thisNode, Secrets: vault, Grants: oauth},
+		"Node": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: " ", Secrets: vault,
 			Grants: oauth},
-		"Secrets": {Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Grants: oauth},
-		"Grants":  {Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault},
+		"Secrets": {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Grants: oauth},
+		"Grants":  {Clock: clk, Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault},
+		"Clock": {Store: db, Plane: fleet, Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault,
+			Grants: oauth},
 	} {
 		svc, err := configapi.New(opts)
 		if err == nil {
@@ -1405,7 +1407,7 @@ func TestNewRefusesAMissingStorePlaneOrKeyring(t *testing.T) {
 			t.Errorf("the refusal does not name Options.%s: %v", field, err)
 		}
 	}
-	if _, err := configapi.New(configapi.Options{Store: db, Plane: fleet,
+	if _, err := configapi.New(configapi.Options{Clock: clk, Store: db, Plane: fleet,
 		Cipher: cipher, Holders: nobody, Node: thisNode, Secrets: vault, Grants: oauth}); err != nil {
 		t.Errorf("a store, a plane, a keyring, a directory, a node and a credential "+
 			"store were refused: %v", err)
@@ -1474,7 +1476,7 @@ func TestARevisionNamesItsAuthorBesideTheCredential(t *testing.T) {
 			caller: &iam.Principal{
 				ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 				Stage: iam.StageActive, Grants: iam.AllGrants, Via: pat,
-				ReauthAt: time.Now().Add(time.Hour),
+				ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 			},
 			want: iam.Actor{Name: "jane.doe", Kind: iam.ActorOperator, OperatorID: pat},
 		},

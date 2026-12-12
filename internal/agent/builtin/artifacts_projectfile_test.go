@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/org"
@@ -34,7 +35,7 @@ func newCopyRig(t *testing.T, req requesters) (artifactRig, *fakeFiles, *fakeObj
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{Artifacts: artifactDeps(f, chart, req),
 		Work: fileDeps(files, objects), Requesters: req,
-		Authorize: builtin.Decide(chart)}); err != nil {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	return artifactRig{f: f, reg: reg}, files, objects
@@ -270,7 +271,7 @@ func TestACopyIsDecidedAsReadProjectFileIs(t *testing.T) {
 			files, objects := newFakeFiles(), newFakeObjects()
 			keepFile(t, files, objects, "reports/q3.md", "# Q3")
 			create := operatorToolOver(t, builtin.OperatorDeps{Artifacts: deps,
-				Work: fileDeps(files, objects), Authorize: builtin.Decide(chart)},
+				Work: fileDeps(files, objects), Authorize: builtin.Decide(chart, fleettime.New(nil, nil))},
 				builtin.CreateArtifactTool)
 			ctx := iam.WithPrincipal(context.Background(), founderPrincipal(person.grants...))
 			got, err := create.Call(ctx, copyDoors[0].args(artifactRig{f: f}, ref))

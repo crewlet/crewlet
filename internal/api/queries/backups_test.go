@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -117,7 +118,7 @@ func auditLog(t *testing.T) *store.EventLog {
 }
 
 func backupSources(t *testing.T, r register, floor config.BackupFloor) queries.Sources {
-	return queries.Sources{
+	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Backups: r, BackupFloor: floor, Events: fleetOf(auditLog(t)),
 		Now: func() time.Time { return backupNow },
 	}

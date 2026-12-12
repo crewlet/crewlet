@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/artifactrender"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 )
@@ -36,12 +37,15 @@ type standings struct {
 	live  bool
 	err   error
 	asked []string
+	// on is the fleet time each ask judged the standing on.
+	on []fleettime.Clock
 }
 
-func (s *standings) SessionStanding(_ context.Context, lineage string, _ time.Time) (string, bool, error) {
+func (s *standings) SessionStanding(_ context.Context, lineage string, fleet fleettime.Clock) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.asked = append(s.asked, lineage)
+	s.on = append(s.on, fleet)
 	return s.owner, s.live, s.err
 }
 
@@ -209,7 +213,7 @@ func TestATierATokensLoginStandsForItsEntry(t *testing.T) {
 	b.API.Auth.Tokens = []config.APIToken{{ID: "ci", Token: "a-tier-a-token",
 		Grants: []iam.Grant{iam.GrantWorklet}}}
 	b.API.Auth.Admin = iam.AdminServe
-	g := auth.New(&b)
+	g := auth.New(&b, fleettime.New(nil, nil))
 	l := lineages(t, g, &standings{})
 	got, how := l.Principal(t.Context(), iam.TokenLogin("ci"))
 	if how != iam.Resolved || got.Login != iam.TokenLogin("ci") ||
@@ -301,10 +305,45 @@ func TestASessionsNameOnANodeBehindItNeverServesAWrite(t *testing.T) {
 func TestARendersNameStandsForNobodyOnTheOrigin(t *testing.T) {
 	t.Parallel()
 	b := config.DefaultBootstrap()
-	g := auth.New(&b)
+	g := auth.New(&b, fleettime.New(nil, nil))
 	l := lineages(t, g, &standings{owner: "agent-cto", live: true})
 	name := artifactrender.LineagePrefix + uuid.NewString()
 	if got, how := l.Principal(t.Context(), name); how != iam.Anonymous {
 		t.Fatalf("%q resolved %v to %+v, want anonymous", name, how, got)
+	}
+}
+
+// A SESSION'S STANDING IS JUDGED AT THE FLEET'S EARLIEST, as its cookie is:
+// another node stamped the row's absolute expiry at the fleet's latest, so a
+// node whose own clock runs 50 minutes ahead never reads a live session's
+// name as ended (ADR-0203).
+//
+// Mutation: judge the standing on the node's own clock, or at the latest, and
+// it is asked at the wrong instant.
+func TestASessionsStandingIsJudgedAtTheFleetsEarliest(t *testing.T) {
+	t.Parallel()
+	s := newSignedIn(t)
+	fleet := s.at
+	// THE FLEET'S EARLIEST IS fleet: the signer's clock reads a second on,
+	// known within a second.
+	signer, err := session.New(session.Options{Material: sessionKeyring(),
+		Clock: fleettime.New(func() time.Time { return fleet.Add(time.Second) },
+			func() (time.Duration, time.Duration, bool) { return 0, time.Second, true })})
+	if err != nil {
+		t.Fatalf("build a signer: %v", err)
+	}
+	s.signer = signer
+	g := s.guard()
+	s.at = fleet.Add(50 * time.Minute)
+	st := &standings{owner: sessionPerson, live: true}
+	if _, how := lineages(t, g, st).Principal(t.Context(), iam.SessionName(s.lineage.String())); how != iam.Resolved {
+		t.Fatalf("a live session's name resolved %v", how)
+	}
+	if len(st.on) != 1 {
+		t.Fatalf("the standing was asked %d times, want once", len(st.on))
+	}
+	if judged := st.on[0]; fleettime.StoredDeadline(fleet.Add(time.Nanosecond)).Passed(judged) ||
+		!fleettime.StoredDeadline(fleet).Passed(judged) {
+		t.Errorf("the standing was not judged at the fleet's earliest, %s", fleet)
 	}
 }

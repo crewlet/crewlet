@@ -21,7 +21,7 @@ import (
 const MaxNodeIDBytes = 64
 
 // MaxIncarnationBytes is the longest process incarnation: a node id, a colon
-// and a UUID (internal/config's NewIncarnation), 101 bytes, rounded up.
+// and a UUID (internal/incarnation's New), 101 bytes, rounded up.
 const MaxIncarnationBytes = 128
 
 // MaxActorBytes is the longest name a record's author fields (By, OperatorID)

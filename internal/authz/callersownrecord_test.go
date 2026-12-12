@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -27,10 +28,10 @@ func TestAPersonsGestureAboutASeatIsAdmittedOnTheirOwnRecord(t *testing.T) {
 	token := person("ana.ruiz")
 	token.Seat, token.Via = "ops-lead", iam.MachineTokenName(uuid.NewString())
 	policy := authz.Policy{Action: authz.ActionToolsApprove, Object: authz.CallersOwnRecord}
-	guard := authz.ContextGuard(authz.NoChart{})
+	guard := authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil))
 	mux := http.NewServeMux()
 	ran := 0
-	if err := authz.NewRouter(mux, guard).Handle("GET /approvals/{id}", policy,
+	if err := authz.NewRouter(mux, guard, fleettime.New(nil, nil)).Handle("GET /approvals/{id}", policy,
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			ran++
 			w.WriteHeader(http.StatusOK)

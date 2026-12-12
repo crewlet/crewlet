@@ -137,11 +137,9 @@ func shippedExample(where string) bool {
 // checks below must have read from it, counted from the company as the loader
 // parses it rather than by the walk under test.
 //
-// A COUNT FROM THE DOCUMENT, NOT A FLOOR OF ONE. The guard these feed used to
-// demand that every shipped example launch at least one such server, which
-// held while the example ran Mattermost's and a web-search vendor's servers;
-// an example whose every surface is a builtin declares none, and a floor of
-// one would demand a server it has no use for. What the guard is for is a
+// A COUNT FROM THE DOCUMENT, NOT A FLOOR OF ONE: an example whose every
+// surface is a builtin declares none, and a floor of one would demand a
+// server it has no use for. What the guard is for is a
 // walk that stops recognising a launch the document still makes, and that is
 // a declared server read as none.
 func runnerServersOf(t *testing.T, name string) int {
@@ -470,20 +468,20 @@ func TestTheRunnerGrammarFindsWhatACommandFetches(t *testing.T) {
 		argv     []string
 	}{
 		{"uvx mcp-atlassian==0.23.1", []string{"mcp-atlassian==0.23.1"}, "mcp-atlassian==0.23.1", nil},
-		{"uvx --python 3.12 mcp-server-mattermost", []string{"mcp-server-mattermost"}, "mcp-server-mattermost", nil},
+		{"uvx --python 3.12 mcp-server-fetch", []string{"mcp-server-fetch"}, "mcp-server-fetch", nil},
 		{"uvx --from mcp-atlassian==0.23.1 mcp-atlassian --transport stdio", []string{"mcp-atlassian==0.23.1"}, "mcp-atlassian==0.23.1", []string{"--transport", "stdio"}},
 		{"uvx --with mcp==1.30.0 mcp-atlassian==0.23.1", []string{"mcp==1.30.0", "mcp-atlassian==0.23.1"}, "mcp-atlassian==0.23.1", nil},
 		{"uvx mcp-atlassian@0.23.1", []string{"mcp-atlassian@0.23.1"}, "mcp-atlassian@0.23.1", nil},
 		{"uvx --with-editable ./plugin mcp-atlassian==0.23.1", []string{"mcp-atlassian==0.23.1"}, "mcp-atlassian==0.23.1", nil},
 		{"uvx --with-editable git+https://example.com/plugin mcp-atlassian==0.23.1", []string{"git+https://example.com/plugin", "mcp-atlassian==0.23.1"}, "mcp-atlassian==0.23.1", nil},
-		{"uv tool run --from=mcp-server-mattermost==0.6.1 mcp-server-mattermost", []string{"mcp-server-mattermost==0.6.1"}, "mcp-server-mattermost==0.6.1", nil},
+		{"uv tool run --from=mcp-server-fetch==2025.4.7 mcp-server-fetch", []string{"mcp-server-fetch==2025.4.7"}, "mcp-server-fetch==2025.4.7", nil},
 		{"uv tool install mcp-atlassian", []string{"mcp-atlassian"}, "", nil},
 		{"pipx run --spec mcp-atlassian==0.23.1 mcp-atlassian", []string{"mcp-atlassian==0.23.1"}, "mcp-atlassian==0.23.1", nil},
 		{"pip install --quiet uv==0.13.0", []string{"uv==0.13.0"}, "", nil},
 		{"pip install -r requirements.txt -e . uv", []string{"uv"}, "", nil},
 		{"pip install -e git+https://github.com/sooperset/mcp-atlassian", []string{"git+https://github.com/sooperset/mcp-atlassian"}, "", nil},
 		{"pip install --editable=../mcp-atlassian", nil, "", nil},
-		{"uv pip install mcp-server-mattermost", []string{"mcp-server-mattermost"}, "", nil},
+		{"uv pip install mcp-server-fetch", []string{"mcp-server-fetch"}, "", nil},
 		{"npx -y slack-mcp-server --transport stdio", []string{"slack-mcp-server"}, "slack-mcp-server", []string{"--transport", "stdio"}},
 		{"npx -p tavily-mcp@0.2.22 tavily-mcp", []string{"tavily-mcp@0.2.22"}, "tavily-mcp@0.2.22", nil},
 		{"npx -c 'tavily-mcp'", nil, "", nil},
@@ -491,7 +489,7 @@ func TestTheRunnerGrammarFindsWhatACommandFetches(t *testing.T) {
 		{"npm exec slack-mcp-server", []string{"slack-mcp-server"}, "slack-mcp-server", nil},
 		{"npm install", nil, "", nil},
 		{"npm i @scope/pkg@1.0.0 ./local", []string{"@scope/pkg@1.0.0"}, "", nil},
-		{"pip install -q -- uv mcp-server-mattermost==0.6.1", []string{"uv", "mcp-server-mattermost==0.6.1"}, "", nil},
+		{"pip install -q -- uv mcp-server-fetch==2025.4.7", []string{"uv", "mcp-server-fetch==2025.4.7"}, "", nil},
 	} {
 		inv, ok := invocationOf(strings.Fields(c.line))
 		if !ok {
@@ -524,7 +522,7 @@ func TestALaunchBehindAWrapperIsReadAsWhatItRuns(t *testing.T) {
 		{[]string{"/usr/bin/env", "-i", "PATH=/bin", "npx", "-y", "tavily-mcp"}, [][]string{{"npx", "-y", "tavily-mcp"}}},
 		{[]string{"env", "-S", "uvx mcp-atlassian==0.23.1"}, [][]string{{"uvx", "mcp-atlassian==0.23.1"}}},
 		{[]string{"sh", "-c", "cd /srv && exec uvx mcp-atlassian"}, [][]string{{"cd", "/srv"}, {"uvx", "mcp-atlassian"}}},
-		{[]string{"bash", "-lc", "pip install uv; FOO=1 uvx mcp-server-mattermost"}, [][]string{{"pip", "install", "uv"}, {"uvx", "mcp-server-mattermost"}}},
+		{[]string{"bash", "-lc", "pip install uv; FOO=1 uvx mcp-server-fetch"}, [][]string{{"pip", "install", "uv"}, {"uvx", "mcp-server-fetch"}}},
 		{[]string{"sh", "-c", "env A=b npx -y slack-mcp-server"}, [][]string{{"npx", "-y", "slack-mcp-server"}}},
 		{[]string{"glab", "mcp", "serve"}, [][]string{{"glab", "mcp", "serve"}}},
 	} {

@@ -134,6 +134,36 @@ func (m assistantModels) entry(take bool) (*Company, helperRun, error) {
 	return c, run, err
 }
 
+// AssistantHold is the company's hold as the assistant reads it
+// ([assistant.Hold]): this node's watched copy (companyhold.go), nil on a node
+// with no coordination store, which watches none.
+func AssistantHold(e *Engine) assistant.Hold {
+	if e.backends == nil || e.backends.Fleet == nil {
+		return nil
+	}
+	return assistantHold{e: e}
+}
+
+type assistantHold struct{ e *Engine }
+
+// Held is the hold now; errHoldUnread before this node has read it.
+func (h assistantHold) Held() (string, bool, error) {
+	hold, known := h.e.companyHeld()
+	switch {
+	case !known:
+		return "", false, errHoldUnread
+	case hold == nil:
+		return "", false, nil
+	}
+	return string(hold.Reason), true, nil
+}
+
+// Lifted is closed once the company is not held.
+func (h assistantHold) Lifted() <-chan struct{} { return h.e.holdLifted() }
+
+// LiftedAt is when this node last saw the hold lifted.
+func (h assistantHold) LiftedAt() time.Time { return h.e.holdLiftedAt() }
+
 // AssistantBudget is the meter an assistant turn charges its rounds through.
 func AssistantBudget(e *Engine) assistant.Budget { return assistantBudget{e: e} }
 
@@ -426,12 +456,12 @@ func (a assistantRecords) ParkTurn(ctx context.Context, w assistant.Write,
 }
 
 func (a assistantRecords) ResumeTurn(ctx context.Context, w assistant.Write,
-	turn uuid.UUID, node string) error {
+	turn uuid.UUID, node, incarnation string) error {
 	c, err := a.call(w)
 	if err != nil {
 		return err
 	}
-	return settled(a.w.ResumeTurn(ctx, c, turn, node))
+	return settled(a.w.ResumeTurn(ctx, c, turn, node, incarnation))
 }
 
 func (a assistantRecords) CloseTurn(ctx context.Context, w assistant.Write,

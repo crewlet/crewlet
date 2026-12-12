@@ -29,6 +29,7 @@ func (e *Engine) buildPlatformMail(boot *config.Bootstrap, backends *Backends) e
 	}
 	outbox, err := platformmail.New(platformmail.Options{
 		Store:   backends.Fleet,
+		Clock:   e.FleetTime(),
 		Cipher:  e.cipher,
 		Hook:    platformmail.NewHook(boot.PlatformMail.URL, boot.PlatformMail.KeyID, key, nil),
 		Sweep:   e.profile.RunsWorkers(),

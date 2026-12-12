@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -250,10 +251,10 @@ func (c *gatheringClaims) arrive() {
 	}
 }
 
-func (c *gatheringClaims) Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (c *gatheringClaims) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
 	c.arrive()
 	<-c.all
-	return c.Fleet.Claim(ctx, key, ttl, now)
+	return c.Fleet.Claim(ctx, key, ttl)
 }
 
 // A BURST OF THE ISSUER'S NOTICES IS TAKEN WHOLE. Notices in flight together
@@ -350,11 +351,11 @@ type failingClaims struct {
 	released []string
 }
 
-func (c *failingClaims) Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (c *failingClaims) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
 	if c.down {
 		return false, errors.New("the claims bucket is unreachable")
 	}
-	return c.Fleet.Claim(ctx, key, ttl, now)
+	return c.Fleet.Claim(ctx, key, ttl)
 }
 
 func (c *failingClaims) Release(ctx context.Context, key string) error {
@@ -453,7 +454,7 @@ func errorOf(rec *httptest.ResponseRecorder) string {
 // vouched unless the case says this node is behind. Each start is one record
 // of the log ([estate.IdentityLogEnd]), so a person's sessions are those
 // started by end.
-func (e *estate) SessionsToSignOut(_ context.Context, person, under string, _ time.Time,
+func (e *estate) SessionsToSignOut(_ context.Context, person, under string, _ fleettime.Clock,
 	end uint64) ([]iamdomain.SessionRecord, bool, error) {
 
 	e.mu.Lock()

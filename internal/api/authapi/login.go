@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -776,8 +777,8 @@ type signIn struct {
 	// sign-in and deadline, which the replacement keeps — see [Service.StepUp].
 	stepUp   bool
 	replaces string
-	signedIn time.Time
-	absolute time.Time
+	signedIn fleettime.Started
+	absolute fleettime.Deadline
 
 	// provedAt is when this sign-in's person proved who they are where that
 	// was NOT here and now; nil for every way in that was (password, second
@@ -787,9 +788,9 @@ type signIn struct {
 	// the enrolment-only session it replaces: the code proves possession of a
 	// seed that session was handed, not who holds it, and dating it now would
 	// give the restricted cookie's holder a step-up window its password never
-	// earned. A POINTER, so "proved nothing datable" (zero time) and "proved
-	// here" (nil) stay two answers.
-	provedAt *time.Time
+	// earned. A POINTER, so "proved nothing datable" (the zero Proved) and
+	// "proved here" (nil) stay two answers.
+	provedAt *fleettime.Proved
 
 	// because is what the replaced session's close records as its reason,
 	// and empty for a step-up's own ("replaced after confirming it's them").
@@ -843,12 +844,13 @@ func (s *Service) secondFactorRequired() bool {
 
 // proofOf is the instant a sign-in proved who somebody is: the replaced
 // session's for an enrolment's replacement, and this one for everything this
-// surface verified itself — see [signIn.provedAt].
-func (s *Service) proofOf(how signIn) time.Time {
+// surface verified itself — see [signIn.provedAt]. Stamped at the fleet's
+// earliest ([fleettime.Clock.Proved]), so no node counts it fresh late.
+func (s *Service) proofOf(how signIn) fleettime.Proved {
 	if how.provedAt != nil {
 		return *how.provedAt
 	}
-	return s.now()
+	return s.signer.Clock().Proved()
 }
 
 // sessionOpID is the operation a session's START is published under: a step
@@ -911,8 +913,8 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 	}
 	// A REPLACEMENT CONTINUES ITS SESSION'S SIGN-IN AND DEADLINE, so a step-up
 	// never stretches a session past the lifetime it signed in under.
-	signedIn := s.now()
-	expires := signedIn.Add(s.policy().SessionLifetime)
+	signedIn := s.signer.Clock().Started()
+	expires := signedIn.Deadline(s.policy().SessionLifetime)
 	if !how.absolute.IsZero() {
 		signedIn, expires = how.signedIn, how.absolute
 	}
@@ -1070,7 +1072,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		s.audit.Emit(r.Context(), types.IAMSessionStarted{
 			Person: held.ID, Login: held.Login, Method: how.method,
 			Lineage: lineage.String(), Remote: s.sourceOf(r),
-			SecondFactor: how.factor, ExpiresAt: expires,
+			SecondFactor: how.factor, ExpiresAt: expires.Shown(),
 		})
 	}
 	status := statusSignedIn
@@ -1079,7 +1081,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 	}
 	return loginResponse{
 		Person: held.ID, Login: held.Login, Seat: held.Seat,
-		ExpiresAt: expires, Position: at.String(), Status: status,
+		ExpiresAt: expires.Shown(), Position: at.String(), Status: status,
 	}, true
 }
 

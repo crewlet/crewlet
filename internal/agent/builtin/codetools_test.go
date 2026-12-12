@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -383,7 +384,7 @@ func codeRequesters() requesters {
 // Gitlet beside the requesters and the chart (the requester ceiling),
 // without either of which no code tool is offered. [writeDeps] adds writes.
 func codeDeps(host builtin.CodeReader) builtin.CodeDeps {
-	return builtin.CodeDeps{Code: host, Requesters: codeRequesters(), Chart: chartLeads}
+	return builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: host, Requesters: codeRequesters(), Chart: chartLeads}
 }
 
 // codeRegistry is a seat's registry holding the code tools over deps.
@@ -443,7 +444,7 @@ func operatorCode(t *testing.T, host builtin.CodeReader, clone func(string) stri
 	deps.Actor, deps.CloneURL = builtin.PrincipalActor, clone
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Code:      deps,
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		out[tool.Name()] = tool
 	}
@@ -468,7 +469,7 @@ func asUnboundToken() context.Context {
 	return iam.WithPrincipal(context.Background(), iam.Principal{
 		ID:   uuid.MustParse("018f3a9c-0000-7000-8000-00000000fee4"),
 		Kind: iam.KindMachine, Login: "token:ci", Stage: iam.StageActive,
-		Grants: []iam.Grant{iam.GrantGitlet}, ReauthAt: time.Now().Add(time.Hour).UTC(),
+		Grants: []iam.Grant{iam.GrantGitlet}, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	})
 }
 
@@ -530,7 +531,7 @@ func TestTheCodeToolsAreOneList(t *testing.T) {
 		t.Errorf("CodeTools lists %v, want %v", listed, every)
 	}
 
-	none := codeRegistry(t, builtin.CodeDeps{})
+	none := codeRegistry(t, builtin.CodeDeps{Clock: fleettime.New(nil, nil)})
 	for _, name := range builtin.CodeToolNames() {
 		if _, ok := none.Lookup(name); ok {
 			t.Errorf("a company hosting no code was given %s", name)
@@ -539,7 +540,7 @@ func TestTheCodeToolsAreOneList(t *testing.T) {
 			t.Errorf("an operator of a company hosting no code was offered %s", name)
 		}
 	}
-	if len(builtin.CodeTools(builtin.CodeDeps{})) != 0 {
+	if len(builtin.CodeTools(builtin.CodeDeps{Clock: fleettime.New(nil, nil)})) != 0 {
 		t.Error("CodeTools without Gitlet listed tools")
 	}
 	for name, deps := range map[string]builtin.CodeDeps{
@@ -2115,7 +2116,7 @@ func TestACodeReadInATurnAPersonWithoutGitletWokeIsRefused(t *testing.T) {
 	people["login:token:worklet"] = iam.Principal{Kind: iam.KindMachine, Login: "token:worklet",
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantWorklet}}
 	host := newGitletHost()
-	reg := codeRegistry(t, builtin.CodeDeps{Code: host, Requesters: people, Chart: chartLeads})
+	reg := codeRegistry(t, builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: host, Requesters: people, Chart: chartLeads})
 	turn := codeTurn(t)
 	turn.Requester, turn.Senders = "contractor", []types.CanonicalIdentity{{Handle: "contractor"}}
 	for _, call := range []struct {

@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -49,7 +50,7 @@ func TestOneRefusalIsOneDecisionOnAllThreeSurfaces(t *testing.T) {
 	turn := &turnctx.Turn{RunID: "run-1", WorkKey: "work-1", Seat: o.Roles[0], Org: o}
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{
-		Work: deps, Authorize: builtin.Decide(chart{}),
+		Work: deps, Authorize: builtin.Decide(chart{}, fleettime.New(nil, nil)),
 	}); err != nil {
 		t.Fatalf("register: %v", err)
 	}

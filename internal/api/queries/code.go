@@ -454,7 +454,7 @@ func (s Sources) codeRepoReaders(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := authz.Decide(ctx, asking, authz.ActionCodeRepoReaders, authz.Object{}, authz.NoChart{}, s.clock())
+	d := authz.Decide(ctx, asking, authz.ActionCodeRepoReaders, authz.Object{}, authz.NoChart{}, s.FleetTime)
 	switch {
 	case d.Unknown():
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, d.Err)

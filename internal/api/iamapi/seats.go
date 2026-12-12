@@ -3,11 +3,11 @@ package iamapi
 import (
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -69,11 +69,11 @@ type SeatHolding struct {
 // shown once, by the issue — and the address opened on this node's keyring
 // exactly as the invitation listing opens it, `sealed` where it cannot be.
 type SeatInvitation struct {
-	ID        string    `json:"id"`
-	Email     string    `json:"email,omitempty"`
-	Sealed    bool      `json:"sealed,omitempty"`
-	InvitedBy string    `json:"invited_by,omitempty"`
-	ExpiresAt time.Time `json:"expires_at"`
+	ID        string             `json:"id"`
+	Email     string             `json:"email,omitempty"`
+	Sealed    bool               `json:"sealed,omitempty"`
+	InvitedBy string             `json:"invited_by,omitempty"`
+	ExpiresAt fleettime.Deadline `json:"expires_at"`
 }
 
 // GetSeats is `GET /iam/seats`: every human seat of the running company and
@@ -121,9 +121,9 @@ func (s *Service) GetSeats(w http.ResponseWriter, r *http.Request) {
 			map[string]string{"hint": noCompanyHint})
 		return
 	}
-	// ONE SNAPSHOT OF BOTH HALVES, judged open at this node's clock — see
+	// ONE SNAPSHOT OF BOTH HALVES, judged open on the fleet's time — see
 	// [Directory.SeatClaims].
-	claims, err := s.directory.SeatClaims(r.Context(), s.now())
+	claims, err := s.directory.SeatClaims(r.Context(), s.fleet)
 	if err != nil {
 		s.unavailable(w, r, "read the seat claims", err)
 		return

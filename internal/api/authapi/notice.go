@@ -23,7 +23,7 @@ import (
 // claimed in ([coord.Claims]), so a replay to any node is refused while the
 // notice could still verify ([oidc.ReplayWindow]).
 type NoticeClaims interface {
-	Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error)
+	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
 	Release(ctx context.Context, key string) error
 }
 
@@ -188,7 +188,7 @@ func (s *Service) advanceLogout(ctx context.Context, p *pendingLogout) error {
 		}
 		p.end, p.atEnd = end, true
 	}
-	ending, vouched, err := s.directory.SessionsToSignOut(ctx, p.person, p.under, s.now(), p.end)
+	ending, vouched, err := s.directory.SessionsToSignOut(ctx, p.person, p.under, s.signer.Clock(), p.end)
 	switch {
 	case err != nil:
 		return err
@@ -376,7 +376,7 @@ func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, ticket *cr
 
 	sum := sha256.Sum256([]byte(s.issuer.Issuer() + "\x00" + id))
 	key := "oidc-notice|" + hex.EncodeToString(sum[:])
-	won, err := s.claims.Claim(r.Context(), key, oidc.ReplayWindow, s.now())
+	won, err := s.claims.Claim(r.Context(), key, oidc.ReplayWindow)
 	switch {
 	case err != nil:
 		log.WarnContext(r.Context(), "api_issuer_notice_unclaimed", "error", err)

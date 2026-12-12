@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -76,8 +77,10 @@ type Options struct {
 	// request guard its credential is decided again with.
 	Holds       Holds
 	Credentials *auth.Guard
-	// Guard is the authority the route is mounted on.
+	// Guard is the authority the route is mounted on, deciding each request
+	// on one reading of Clock, the engine's FleetTime() ([authz.DecidedAt]).
 	Guard authz.Guard
+	Clock fleettime.Clock
 	// CrossSite refuses a request that carries the session cookie and names
 	// no reader.
 	CrossSite *auth.CSRF
@@ -97,13 +100,13 @@ type Service struct {
 }
 
 // errOptions is a surface built without what it is served with.
-var errOptions = errors.New("browserapi: Watches, Decide, Recheck, Holds, Credentials, Guard, CrossSite " +
-	"and Audit are all required")
+var errOptions = errors.New("browserapi: Watches, Decide, Recheck, Holds, Credentials, Guard, Clock, " +
+	"CrossSite and Audit are all required")
 
 // New builds the stream's surface.
 func New(o Options) (*Service, error) {
 	if o.Watches == nil || o.Decide == nil || o.Recheck == nil || o.Holds == nil || o.Credentials == nil ||
-		o.Guard == nil || o.CrossSite == nil || o.Audit == nil {
+		o.Guard == nil || o.Clock.IsZero() || o.CrossSite == nil || o.Audit == nil {
 		return nil, errOptions
 	}
 	if o.Now == nil {
@@ -116,7 +119,7 @@ func New(o Options) (*Service, error) {
 // record: the router refuses an agent seat and the assistant before the
 // handler, which decides the verb again on the run's seat.
 func (s *Service) Routes(mux authz.Mux) error {
-	return authz.NewRouter(mux, s.o.Guard).Handle(framesRoute,
+	return authz.NewRouter(mux, s.o.Guard, s.o.Clock).Handle(framesRoute,
 		authz.Policy{Action: authz.ActionBrowserWatch, Object: authz.CallersOwnRecord},
 		http.HandlerFunc(s.serveFrames))
 }

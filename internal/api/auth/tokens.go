@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -51,7 +51,7 @@ type TokenDirectory interface {
 type Tokens struct {
 	directory TokenDirectory
 	chart     session.Chart
-	now       func() time.Time
+	fleet     fleettime.Clock
 }
 
 // TokensDeps is what the arm is built from.
@@ -64,8 +64,12 @@ type TokensDeps struct {
 	// UNKNOWN, never the seatless arm.
 	Chart session.Chart
 
-	// Now is the clock. Nil takes UTC wall time.
-	Now func() time.Time
+	// Fleet is the fleet's time a token's expiry is judged on, at its
+	// earliest, so a node whose clock runs ahead never refuses one early,
+	// and its proof is stamped on, at its earliest, so none honours it late
+	// (ADR-0203); held to [iam.WindowClockErr]. REQUIRED: the engine's
+	// FleetTime().
+	Fleet fleettime.Clock
 }
 
 // NewTokens builds the arm, or says which half is missing.
@@ -78,12 +82,12 @@ func NewTokens(deps TokensDeps) (*Tokens, error) {
 	case deps.Chart == nil:
 		return nil, errors.New("auth: the token arm needs a chart seam; a nil " +
 			"one would resolve every bound owner as seatless")
+	case deps.Fleet.IsZero():
+		return nil, errors.New("auth: the token arm needs TokensDeps.Fleet, the " +
+			"fleet's time a token's expiry is judged on; pass the engine's FleetTime()")
 	}
-	t := &Tokens{directory: deps.Directory, chart: deps.Chart, now: deps.Now}
-	if t.now == nil {
-		t.now = func() time.Time { return time.Now().UTC() }
-	}
-	return t, nil
+	return &Tokens{directory: deps.Directory, chart: deps.Chart,
+		fleet: deps.Fleet.WithinAtMost(iam.WindowClockErr)}, nil
 }
 
 // WithTokens installs the machine-token arm and returns the guard for
@@ -128,7 +132,6 @@ var errTokenUnavailable = errors.New("auth: this node could not establish " +
 func (g *Guard) token(r *http.Request, presented credential.Token) (*http.Request, *Refusal) {
 
 	ctx := r.Context()
-	now := g.machine.now()
 	// THE TOKEN WHOLE, its secret included — see [TokenDirectory].
 	row, err := g.machine.directory.MachineToken(ctx, presented)
 	if err != nil {
@@ -136,7 +139,7 @@ func (g *Guard) token(r *http.Request, presented credential.Token) (*http.Reques
 			"credential", presented.ID, "error", err)
 		return r.WithContext(iam.WithUnresolved(ctx, errTokenUnavailable)), nil
 	}
-	check := credential.CheckToken(presented, row, now, statelog.StallGrace)
+	check := credential.CheckToken(presented, row, g.machine.fleet, statelog.StallGrace)
 	switch check.Answer {
 	case credential.TokenValid:
 	case credential.TokenUnknown:
@@ -154,8 +157,8 @@ func (g *Guard) token(r *http.Request, presented credential.Token) (*http.Reques
 	}
 
 	// A MACHINE TOKEN ENDS ON ITS OWN AT ITS EXPIRY — see [Lifetime].
-	ctx = withLifetime(ctx, row.ExpiresAt)
-	p, refusal, unresolved := g.machinePrincipal(ctx, presented.ID, row, now)
+	ctx = withLifetime(ctx, row.ExpiresAt, g.machine.fleet)
+	p, refusal, unresolved := g.machinePrincipal(ctx, presented.ID, row, g.machine.fleet.Proved())
 	if unresolved != nil {
 		return r.WithContext(iam.WithUnresolved(ctx, unresolved)), nil
 	}
@@ -171,7 +174,7 @@ func (g *Guard) token(r *http.Request, presented credential.Token) (*http.Reques
 // ONE COMPOSITION for a token presented as a bearer and a token a view ticket
 // names ([Lineages]), so the two can never compose one token two ways.
 func (g *Guard) machinePrincipal(ctx context.Context, id string, row credential.TokenRow,
-	now time.Time) (p iam.Principal, refusal *Refusal, unresolved error) {
+	proved fleettime.Proved) (p iam.Principal, refusal *Refusal, unresolved error) {
 
 	owner := row.Owner
 	ownerID, err := uuid.Parse(owner.ID)
@@ -205,7 +208,7 @@ func (g *Guard) machinePrincipal(ctx context.Context, id string, row credential.
 	// internal/iamdomain refuses every administrative identity record whose
 	// operator is a machine token, whatever the route decided, so a leaked
 	// token never rewrites who may act.
-	g.proof.stamp(&p, now)
+	g.proof.stamp(&p, proved)
 	if owner.Seat == "" {
 		return p, nil, nil
 	}

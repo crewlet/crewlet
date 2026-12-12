@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -43,6 +44,9 @@ type machineRig struct {
 	admin     iam.AdminPosture
 	at        time.Time
 
+	// fleet is the arm's fleet time; zero is at, unmeasured.
+	fleet fleettime.Clock
+
 	// handed is the token the directory was last handed.
 	mu     sync.Mutex
 	handed credential.Token
@@ -64,7 +68,7 @@ func newMachineRig(t *testing.T) *machineRig {
 		row: credential.TokenRow{
 			Applied: 50, Found: true, IsToken: true,
 			Verifier:  credential.TokenVerifier(presented.ID, secret),
-			ExpiresAt: at.Add(24 * time.Hour),
+			ExpiresAt: fleettime.StoredDeadline(at.Add(24 * time.Hour)),
 			Grants:    []iam.Grant{iam.GrantWorklet, iam.GrantDoclet},
 			Epoch:     2,
 			Owner: credential.TokenOwner{
@@ -107,14 +111,18 @@ func (m *machineRig) guard(tr *trail) *auth.Guard {
 	m.t.Helper()
 	b := config.DefaultBootstrap()
 	b.API.Auth.Admin = m.admin
+	fleet := m.fleet
+	if fleet.IsZero() {
+		fleet = fleettime.New(func() time.Time { return m.at }, nil)
+	}
 	arm, err := auth.NewTokens(auth.TokensDeps{
 		Directory: m, Chart: m.chart,
-		Now: func() time.Time { return m.at },
+		Fleet: fleet,
 	})
 	if err != nil {
 		m.t.Fatalf("build the token arm: %v", err)
 	}
-	g := auth.New(&b).WithTokens(arm)
+	g := auth.New(&b, fleettime.New(nil, nil)).WithTokens(arm)
 	if tr != nil {
 		g = g.WithAudit(tr)
 	}
@@ -243,9 +251,9 @@ func TestAMachineTokenIsSteppedUpAndSaysItIsAToken(t *testing.T) {
 		t.Fatalf("the token resolved %v (status %d)", got.how, got.status)
 	}
 	p := got.principal
-	if !p.Proved(iam.RecencyStepUp, m.at) {
+	if !p.Proved(iam.RecencyStepUp, fleettime.New(func() time.Time { return m.at }, nil)) {
 		t.Errorf("a machine token is stale for step_up: deadline %s at %s",
-			p.ReauthAt, m.at)
+			p.ReauthAt.Shown(), m.at)
 	}
 	ctx := iam.WithPrincipal(t.Context(), p)
 	if id, fromToken := auth.PresentedToken(ctx); !fromToken || id != m.presented.ID {
@@ -262,7 +270,7 @@ func TestAMachineTokenIsSteppedUpAndSaysItIsAToken(t *testing.T) {
 		for _, owner := range []string{p.ID.String(), p.Login} {
 			d := authz.Decide(t.Context(), p, a, authz.Object{
 				Kind: authz.KindPerson, Owner: owner, Author: owner,
-			}, authz.NoChart{}, m.at)
+			}, authz.NoChart{}, fleettime.New(func() time.Time { return m.at }, nil))
 			spared := presence == authz.PresenceRequiredForOthers &&
 				d.Reason == authz.ReasonSelf
 			if d.Allowed && !spared {
@@ -298,7 +306,7 @@ func TestATokenThisNodeKnowsIsNoGoodIsRefused(t *testing.T) {
 			return wrong.Value()
 		}},
 		{"revoked", func(m *machineRig) { m.row.RevokedAt = m.at.Add(-time.Minute) }, nil},
-		{"expired", func(m *machineRig) { m.row.ExpiresAt = m.at.Add(-time.Second) }, nil},
+		{"expired", func(m *machineRig) { m.row.ExpiresAt = fleettime.StoredDeadline(m.at.Add(-time.Second)) }, nil},
 		{"an owner signed out everywhere since", func(m *machineRig) {
 			m.row.Owner.Epoch = 3
 		}, nil},
@@ -473,7 +481,7 @@ func TestATokensWriteIsAttributedToTheToken(t *testing.T) {
 	b := config.Bootstrap{}
 	b.API.Auth.Tokens = []config.APIToken{{ID: "ops", Token: "ops-token-value-long-enough-26",
 		Grants: []iam.Grant{iam.GrantWorklet}}}
-	got, _ := present(t, auth.New(&b), http.MethodGet, "/agents",
+	got, _ := present(t, auth.New(&b, fleettime.New(nil, nil)), http.MethodGet, "/agents",
 		"ops-token-value-long-enough-26")
 	by := auth.AttributionOf(iam.WithPrincipal(t.Context(), got.principal))
 	if got.how != iam.Resolved || got.principal.Via != "" ||
@@ -517,21 +525,83 @@ func TestATokenIsOnlyAsGoodAsTheArmThatChecksIt(t *testing.T) {
 	m := newMachineRig(t)
 	b := config.DefaultBootstrap()
 	b.API.Auth.Admin = iam.AdminServe
-	got, _ := present(t, auth.New(&b), http.MethodGet, "/agents",
+	got, _ := present(t, auth.New(&b, fleettime.New(nil, nil)), http.MethodGet, "/agents",
 		m.presented.Value())
 	if got.status != http.StatusUnauthorized {
 		t.Errorf("a node with no token arm answered %d, want 401", got.status)
 	}
 }
 
-// THE ARM REFUSES TO BE BUILT HALF-WIRED, naming which half.
-func TestTheTokenArmNeedsItsDirectoryAndItsChart(t *testing.T) {
+// THE ARM REFUSES TO BE BUILT HALF-WIRED, naming which half: a token's expiry
+// judged on no fleet time would read a wall clock that may run ahead.
+func TestTheTokenArmNeedsItsDirectoryChartAndFleetTime(t *testing.T) {
 	t.Parallel()
 	m := newMachineRig(t)
-	if _, err := auth.NewTokens(auth.TokensDeps{Chart: m.chart}); err == nil {
+	fleet := fleettime.New(func() time.Time { return m.at }, nil)
+	if _, err := auth.NewTokens(auth.TokensDeps{Chart: m.chart, Fleet: fleet}); err == nil {
 		t.Error("built with no directory")
 	}
-	if _, err := auth.NewTokens(auth.TokensDeps{Directory: m}); err == nil {
+	if _, err := auth.NewTokens(auth.TokensDeps{Directory: m, Fleet: fleet}); err == nil {
 		t.Error("built with no chart")
+	}
+	if _, err := auth.NewTokens(auth.TokensDeps{Directory: m, Chart: m.chart}); err == nil {
+		t.Error("built with no fleet time")
+	}
+}
+
+// A TIER A TOKEN PROVES ITSELF ON THE CAPPED CLOCK: the guard stamps the
+// proof a token presented here makes on the fleet's time held to
+// [iam.WindowClockErr], so on a node two hours ahead measured to within a
+// nanosecond more, the proof is the raw clock's and the step-up window runs
+// whole from it; at the cap, from the fleet's earliest.
+//
+// Mutation: build the guard on the clock as handed, and this is red.
+func TestATierATokensProofIsStampedOnTheCappedClock(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	const ahead, value = 2 * time.Hour, "ops-token-value-long-enough-26"
+	b := config.Bootstrap{}
+	b.API.Auth.Tokens = []config.APIToken{{ID: "ops", Token: value, Grants: []iam.Grant{iam.GrantWorklet}}}
+	for _, tc := range []struct {
+		within, proved time.Duration
+	}{{iam.WindowClockErr, -iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, ahead}} {
+		fleet := fleettime.New(func() time.Time { return at.Add(ahead) },
+			func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })
+		got, _ := present(t, auth.New(&b, fleet), http.MethodGet, "/agents", value)
+		want := fleettime.New(func() time.Time { return at.Add(tc.proved) }, nil).Proved().
+			Lapse(config.DefaultStepUp)
+		if got.how != iam.Resolved || !got.principal.ReauthAt.Equal(want) {
+			t.Errorf("on a measure within %s the token resolved %v with its proof good until %s, "+
+				"want %s", tc.within, got.how, got.principal.ReauthAt.Shown(), want.Shown())
+		}
+	}
+}
+
+// A TOKEN'S LIFETIME IS CARRIED ON THE CAPPED CLOCK: the clock a request
+// through a machine token carries to whatever ends with it (a live view's
+// timer) counts a measure past [iam.WindowClockErr] as none, so on a node two
+// hours ahead it reads the raw clock; at the cap, the fleet's latest.
+//
+// Mutation: build the arm on the clock as handed, and this is red.
+func TestATokensLifetimeIsCarriedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
+	t.Parallel()
+	const ahead = 2 * time.Hour
+	for _, tc := range []struct {
+		within, reads time.Duration
+	}{{iam.WindowClockErr, iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, ahead}} {
+		m := newMachineRig(t)
+		m.fleet = fleettime.New(func() time.Time { return m.at.Add(ahead) },
+			func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })
+		pat := httptest.NewRequest(http.MethodGet, auth.SocketPath, nil)
+		pat.Header.Set("Authorization", "Bearer "+m.presented.Value())
+		r, _ := m.guard(nil).Resolve(httptest.NewRecorder(), pat)
+		_, clock, ok := auth.Lifetime(r.Context())
+		if !ok {
+			t.Fatalf("on a measure within %s the token carried no lifetime", tc.within)
+		}
+		if want := fleettime.StoredDeadline(m.at.Add(tc.reads)); !clock.DeadlineIn(0).Equal(want) {
+			t.Errorf("on a measure within %s the carried clock stamps now as %s, want %s",
+				tc.within, clock.DeadlineIn(0).Shown(), want.Shown())
+		}
 	}
 }

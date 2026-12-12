@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -54,7 +55,7 @@ func TestTheProbeJudgesUnderTheChainsSmallestStandardWindow(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
-			e, _ := launchRigRestoring(t, c, bridgeFor(t, mcpbridge.Options{
+			e, _ := launchRigRestoring(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 				Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 			}), &keptLog{rows: map[string]executordomain.Session{}, archives: map[string][]byte{}})
 			if got := launcherOn(e, c, seat, "t1").continuationWindow(); !sameWindow(got, tc.want) {
@@ -167,7 +168,7 @@ func TestAnInBoxContinuationIsJudgedByItsCollectionsCount(t *testing.T) {
 			c, seat := executorCompany(t)
 			recorder := &probingRecorder{basis: runner.SessionBasis{
 				Window: claudeWindowOf("claude-sonnet-4-5")}}
-			r, err := c.RunnerFor(t.Context(), seat.Handle(), tools.NewRegistry(), RunnerInput{
+			r, err := c.RunnerFor(t.Context(), seat.Handle(), tools.NewRegistry(), RunnerInput{Fleet: fleettime.New(nil, nil),
 				Task: "fix the failing test", Reply: turn.ToolReply(""), Launcher: recorder,
 				Sessions: testSessions(t),
 				Resume: runnerResume(resumeInput{
@@ -233,7 +234,7 @@ func TestACapturedSessionIsJudgedByItsCapturesCount(t *testing.T) {
 				t.Fatalf("Get: %v", err)
 			}
 			recorder := &probingRecorder{basis: k.l.ProbeSession(k.ctx)}
-			r, err := c.RunnerFor(k.ctx, seat.Handle(), tools.NewRegistry(), RunnerInput{
+			r, err := c.RunnerFor(k.ctx, seat.Handle(), tools.NewRegistry(), RunnerInput{Fleet: fleettime.New(nil, nil),
 				Task: "fix the failing test", Reply: turn.ToolReply(""), Launcher: recorder,
 				Sessions: testSessions(t),
 				Resume: runnerResume(resumeInput{Run: row, State: execstate.State{Version: execstate.Version, Round: 1},

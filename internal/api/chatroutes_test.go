@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -187,7 +188,7 @@ func (quietChat) Search(context.Context, estate.ChatQuery) (estate.ChatSearchAns
 // registered.
 func TestNoChatPushKindIsAlsoAQuestion(t *testing.T) {
 	t.Parallel()
-	a := newApp(t, api.Options{Sources: queries.Sources{
+	a := newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Chat: quietChat{}, ChatSearch: quietChat{},
 	}})
 	names := a.Queries().Names()

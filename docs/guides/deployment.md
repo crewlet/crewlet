@@ -188,11 +188,38 @@ hours of each other:
   long the asker waits, which the node asked counts from the request's arrival
   on its own clock, time waiting for a free slot included, ending its work a
   reply's margin before; one whose wait ran out while it waited runs nothing.
-  It takes the
-  request only until the asker's deadline by its own clock, with no allowance,
-  so a node whose clock runs ahead of its asker's by more than the wait refuses
-  it: the estate's router asks the next data node, and a code search or a test
-  hears a node that did not answer.
+  It takes the request until the asker's deadline by the asker's clock and two
+  hours more by its own, so a node whose clock runs ahead of its asker's by
+  more than those two hours and the wait refuses it: the estate's router asks
+  the next data node, and a code search or a test hears a node that did not
+  answer.
+- A [note to a running turn](../concepts/agent-runtime.md#steering-a-running-turn)
+  sent before its executor launches is taken by the node running the turn
+  until the note's deadline, by the sending node's clock, and two hours more
+  by its own. A node whose clock runs ahead of the sender's by more than that
+  refuses every such note, and its sender is told the turn is unavailable.
+- Ask Crewlet's replay of a turn
+  [another node runs](../reference/api-endpoints.md#the-turns-stream), and a
+  stop of it, are taken by the running node until the request's deadline, by
+  the asking node's clock, and two hours more by its own. A replay carries how
+  long its asker waits, which the running node counts from the request's
+  arrival on its own clock to end its read. A running node whose clock runs
+  ahead of the asker's by more than the two hours refuses both: the stream
+  answers what the transcript holds, and a stop is answered unavailable.
+- The box bridge's relay of a seat's tool call, to the node holding the box's
+  session, takes the call's opening and each of its frames until their
+  deadline, by the sending node's clock, and two hours more by its own. A
+  holder whose clock runs ahead of the sender's by more than that refuses
+  them, and the sender hears a node that did not answer.
+- The live relay a data node with an out-of-service copy hears a sound peer's
+  appliers through is taken by that peer until the request's deadline, by the
+  asking node's clock, and two hours more by its own. A peer whose clock runs
+  ahead of the asking node's by more than that refuses it, and the asking node
+  hears a peer that did not answer.
+- A broker member's request to remove a voter is taken by the member asked
+  until its deadline, by the asking node's clock, and two hours more by its
+  own. A member whose clock runs ahead of the asking node's by more than that
+  refuses it, and the asking node hears a member that did not answer.
 - A person's stop of a run whose box is on another node's host is given up
   with nothing read once that host has been silent for the host grace by the
   clock of the node asking it, or once the stop is the host grace and two
@@ -223,20 +250,6 @@ hours of each other:
 - A held call answered by an administrator lapses a day after it was held, by
   the clock of the node deciding the answer: a policy's edge, moved by up to
   the two hours.
-- An [operating insight's](operating-insights.md) or an
-  [engine issue report's](engine-issue-reports.md#how-often) send whose node
-  stopped before it settled is given up, or taken over, once an hour and two
-  have passed since the coordination store took its claim, by the clock of the
-  node reading it. A node whose clock runs further ahead of the store's than
-  the two hours can read a send still under way as stopped: an insight is then
-  shown failed although it went, and a report may go twice.
-- A [joining node](retention.md#the-join-runbook) waits on every node whose
-  positions-register row names an artefact and was taken by the coordination
-  store within the last forty seconds and two hours, by the joining node's
-  clock, which nothing has measured yet at boot. A joiner whose clock runs
-  further ahead of the store's than the two hours can leave a draining donor
-  unnamed and drop its offer; a stopped node named this way costs the join its
-  five seconds of collecting offers.
 - The trim and its report age other machines' instants by the clock of the
   node reading them, each the edge of a policy or an alarm, moved by up to the
   two hours rather than a margin: an [eviction's](retention.md#eviction) fence
@@ -283,6 +296,19 @@ takes the store's word for it ([Coordination](../concepts/coordination.md#the-th
 Nor is whether the trim honours a backup's or a join's pin: the node holding
 the trim duty judges it on its own clock, from the moment it first sees it.
 
+Nor is any instant the coordination store stamped: a claim's life, an
+[operating insight's](operating-insights.md) or
+[engine issue report's](engine-issue-reports.md#how-often) send under way, the
+donors a [joining node](retention.md#the-join-runbook) waits on, a
+[platform mail's](platform-mail.md#queueing-and-retries) attempts and deadline,
+a removed seat's mailbox and [personal records](../concepts/seat-ownership.md#the-removed-seat),
+and the [webhook edge's](../concepts/webhook-catch-up.md) absence are each judged
+against the clock of the bucket that stamped them, read now, never a node's
+own. That is exact while one broker member leads the bucket, and off by two
+members' disagreement, two hours at most, across a change of its leader; a
+one-time setup state's spent claim is held past that
+([ADR-0210](../../adr/0210-every-instant-a-store-stamps-is-judged-on-its-own-buckets-clock.md)).
+
 NTP keeps machines within milliseconds of each other; a host without it drifts,
 and a virtual machine restored from a snapshot can come back hours off.
 
@@ -301,7 +327,10 @@ stream. A node without the `data` role writes a clock row of its own to the
 same register on the same beat and is measured against that median, which its
 row never joins, so no number of such nodes outvotes the nodes holding the
 estate; it raises `clock_skew` about its own clock and leaves the member's to
-the data nodes. So while no node raises it, every node and that member keep
+the data nodes. Several rules above are judged on such a node: a box read, a
+note to a running turn, Ask Crewlet's replay and stop, the box bridge's relay
+and a watch of a seat's browser, each taken by whichever node runs the turn,
+the box or the seat. So while no node raises it, every node and that member keep
 within an hour of the fleet's clock, and any two of them — every member of an
 embedded broker among them — within two hours of each other, inside every
 margin above. Each node also keeps its offset from the fleet's clock with the
@@ -316,6 +345,58 @@ keeping one from drifting, and it cannot see the other servers of an external
 NATS cluster disagree with the one it reads, so run an NTP client (chrony,
 systemd-timesyncd) everywhere the engine or its broker runs. [Watching a
 fleet](fleet.md#watching-a-fleet) says how to read the alarm across the nodes.
+
+#### Signed on one node, judged on another
+
+A deadline one node signs and another judges is read on **fleet time** where
+the measure holds: a person's [session](../concepts/identity-and-access.md#the-session-cookie) (its idle
+and absolute deadlines, wherever its row's standing is read, and the timer that ends a live view held
+open on it), an assistant grant cut to them, a
+[machine token](../concepts/identity-and-access.md#machine-tokens-a-persons-own-and-a-service-accounts)'s
+expiry, a password reset link and a first password link, an invitation (in every read that asks whether it
+is still open, so it holds its seat as long), an artifact's ticket and preview, an MCP server's
+OAuth sign-in (its state and its record), a seat's
+[Slack install link](../integrations/slack.md#per-agent-access-from-the-agents-tab) (its state and the claims on
+its nonce), a model's [device sign-in](../concepts/llm-backends.md#codex-signs-in-by-device-code) and
+[check](../reference/api-endpoints.md#post-llmproviderskeycheck) (each record's deadline and how long it answers), a GitHub App
+creation's link, and a sign-in through an OpenID Connect issuer while the browser is away at it (its ten
+minutes, and its start, refused only when it stands more than 60 seconds past the fleet's time), a scheduled
+turn's [wall-clock cap](../concepts/scheduling.md#hard-wall-clock-timeout) (wherever a segment, the poll or a
+collection judges it), and how long a seat's
+[save of a running session](../concepts/code-sandbox.md#a-running-jobs-session-saved-as-it-works) counts
+against its allowance. The signing node stamps the deadline at the latest the fleet's
+time can be (its clock less its offset, plus the most the measure can err
+by) and the judging node reads it at the earliest, so two clocks' errors make
+a deadline late by at most twice the sum of the two bounds and never early,
+however far either clock stands from the fleet's. A person's
+[step-up](../concepts/identity-and-access.md#some-gestures-ask-how-recently-you-proved-who-you-are)
+proof goes the other way: the node that took it stamps the instant at the earliest
+the fleet's time can be and every node judges its window at the latest, so the
+proof is honoured at most until its window ends, never late, and refused early by
+at most twice the sum of the two bounds. An agent's
+[grant beside its level](../integrations/cloudflare.md#giving-one-agent-one-more-permission)
+goes the same way: its `expires_at` is minted at the earliest and judged at
+the latest, so a grant is honoured at most until that instant on the fleet's
+clock (never late), and leaves the credential a minute before it. So does a spend, public or admin
+act held for an administrator, whose ask
+[lapses after a day](../integrations/meta-ads.md): no node lets an allow through past it. A check's
+[running attempt](../concepts/gitlet.md#who-runs-a-check) is stamped and aged the same
+way, so a home whose clock runs ahead never ends a live check; a check box's
+own token is taken two hours past its expiry, since the attempt's row is what
+ends its reads. The reasoning is
+[ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md).
+
+**Unmeasured, each side reads its own clock**, as before fleet time: the first
+beats after a node boots, while it cannot reach the register, or while its
+measure errs by more than an hour (a Slack install link: by more than 3
+minutes 45 seconds; a session, an assistant grant, a machine token, a password
+link, an invitation, an artifact's ticket, a scheduled turn's cap and a save's
+count: by more than 10 seconds, so each is honoured at most 40 seconds late,
+where a healthy measure errs by about a second; a step-up proof, an agent's
+grant and a held act's lapse likewise, so each ends at most 40 seconds early,
+where an hour a side could end a short window at once). Then a deadline is
+honoured late, or refused early, by the difference between the two raw clocks,
+and a signing node ahead of the fleet stamps a later expiry than it should.
 
 ### The room the stream's volume needs
 
@@ -477,13 +558,11 @@ so a bare `docker compose up` brings up nothing:
 ```bash
 cp .env.example .env                              # first time only
 docker compose --profile gitlab up -d             # GitLab (code host)
-docker compose --profile mattermost up -d --wait  # Mattermost (chat)
 ```
 
 | Service | Port | Details |
 |---------|------|---------|
 | GitLab | 8929 / 2424 | `gitlab/gitlab-ee`, configured `external_url http://gitlab.local:8929`: the published port and the URL GitLab builds its own links from are deliberately the same number. 2424 is git-over-SSH and optional; HTTPS plus a token is the path the engine takes |
-| Mattermost | 8065 | `${MATTERMOST_LISTEN_PORT:-8065}`. Mattermost accepts a websocket upgrade only from a browser whose `Origin` matches `MM_SERVICESETTINGS_SITEURL` exactly, host and scheme, so move the port and the site URL together or the page loads with the event stream silently dead |
 
 ---
 
@@ -697,7 +776,7 @@ The node **stops itself**: it logs `jetstream_connection_closed_for_good` and `e
 for good …` — followed by `; the start failed on it at:` and the step that met the closed
 connection, rather than that step's bare `nats: connection closed`. Run it under something that restarts a process exiting non-zero (a systemd unit with `Restart=on-failure`, a container restart policy, a Kubernetes deployment) and it comes back by itself once the cause is fixed. The same applies to the second connection the coordination store holds on an embedded broker, whose loss alone leaves every acknowledgement landing, so that drain waits for the running turns as `SIGTERM`'s does, and to this node's own embedded broker going away: a connection to it tries again once a second for as long as a boot gives that broker's listeners once started (30 seconds, solo or clustered), and nothing but a restart brings a broker in this process back. It tries that member and no other: a cluster member advertises its peers' client addresses and a node's connections ignore them, so a node whose own member has stopped exits for its supervisor to restart the two together rather than running a replica short. A snapshot donor's connection is the exception: it serves *peers*, and a node whose donor is down still serves its own company, so its closing never stops the node; the donor [dials again](retention.md) by itself.
 
-**The account needs more than publish and subscribe.** A node idempotently creates what it uses on every start: the eight engine streams (`CREWLET_AGENT`, `CREWLET_EVENTS`, `CREWLET_NOTIFICATIONS`, `CREWLET_CONFIG`, `CREWLET_MEMORY`, `CREWLET_DLQ`, `CREWLET_CUSTODY`, `CREWLET_FAILED`), the fourteen state-log domain streams (`CREWLET_TRACKER_LOG`, `CREWLET_TRACKER_VECTORS`, `CREWLET_PAGES_LOG`, `CREWLET_IAM_LOG`, `CREWLET_USAGE_LOG`, `CREWLET_CODE_LOG`, `CREWLET_ARTIFACTS_LOG`, `CREWLET_ARTIFACT_DATA_LOG`, `CREWLET_ASSISTANT_LOG`, `CREWLET_CHAT_LOG`, `CREWLET_EXECUTOR_LOG`, `CREWLET_ACCESS_LOG`, `CREWLET_ATLAS_LOG`, `CREWLET_ADVISOR_LOG`), a stream per extra subject namespace a company publishes under, two durable consumers per seat mailbox (the inbox and its priority lane, each an ordinary API call, measured at 1.7 ms), the twenty-eight `crewlet_*` KV buckets ([listed with what each holds](../concepts/architecture.md#5-where-state-lives)): three in the lease store, holding the seat and presence leases, the duty leases and the fencing epochs, and twenty-five in the fleet store holding the shared records (the object store's backend record and its collector's report among them), and, on the default `nats` object store, the `crewlet_files` object store bucket (its stream is `OBJ_crewlet_files`). A credential scoped to publishing and consuming fails at boot, on the first stream it tries to create.
+**The account needs more than publish and subscribe.** A node idempotently creates what it uses on every start: the eight engine streams (`CREWLET_AGENT`, `CREWLET_EVENTS`, `CREWLET_NOTIFICATIONS`, `CREWLET_CONFIG`, `CREWLET_MEMORY`, `CREWLET_DLQ`, `CREWLET_CUSTODY`, `CREWLET_FAILED`), the fourteen state-log domain streams (`CREWLET_TRACKER_LOG`, `CREWLET_TRACKER_VECTORS`, `CREWLET_PAGES_LOG`, `CREWLET_IAM_LOG`, `CREWLET_USAGE_LOG`, `CREWLET_CODE_LOG`, `CREWLET_ARTIFACTS_LOG`, `CREWLET_ARTIFACT_DATA_LOG`, `CREWLET_ASSISTANT_LOG`, `CREWLET_CHAT_LOG`, `CREWLET_EXECUTOR_LOG`, `CREWLET_ACCESS_LOG`, `CREWLET_ATLAS_LOG`, `CREWLET_ADVISOR_LOG`), a stream per extra subject namespace a company publishes under, two durable consumers per seat mailbox (the inbox and its priority lane, each an ordinary API call, measured at 1.7 ms), the twenty-nine `crewlet_*` KV buckets ([listed with what each holds](../concepts/architecture.md#5-where-state-lives)): three in the lease store, holding the seat and presence leases, the duty leases and the fencing epochs, and twenty-six in the fleet store holding the shared records (the object store's backend record and its collector's report among them), and, on the default `nats` object store, the `crewlet_files` object store bucket (its stream is `OBJ_crewlet_files`). A credential scoped to publishing and consuming fails at boot, on the first stream it tries to create.
 
 **A coordination read costs one ordered pass certified against the stream's key index, and an account needs the consumer, stream-info, message-get and purge APIs.** A node lists coordination records constantly (several fifteen-second duty loops on every tick, an operator's readmission or retention report once each), but no state-log read and no seat's write waits on a listing: the state-log write fence reads its own domain's published trim floor by key (one `$JS.API.STREAM.MSG.GET` to the `positions` stream's leader) and creates no consumer. Each listing is one pass over a temporary consumer (on a replicated bucket, two metadata-raft proposals), beside the stream's info narrowed to the listing's keys (one request per hundred thousand keys), which names every key that has a message.
 
@@ -843,7 +922,7 @@ crewlet run -config crewlet.yaml    # engine + embedded API on :80
 
 (`-api-port 8000` on the command line does the same.) Every single-host walkthrough in these docs uses this shape, and the embedded server **is** the webhook target the integrations register (e.g. `http://host.docker.internal:8000/webhooks/gitlab`). **Port 80 buys exactly one thing**: a webhook URL with no `:port` suffix, which matters when the address is pasted into a vendor's UI by hand or must survive a proxy that rewrites ports. It costs a privileged bind: as a non-root process on Linux that needs `sudo sysctl net.ipv4.ip_unprivileged_port_start=80` (persist in `/etc/sysctl.d/`) or `CAP_NET_BIND_SERVICE`.
 
-A company with no inbound webhook at all (chat on Mattermost or the engine's own, no vendor code host or tracker) gets nothing for the privileged bind: the bundled example, `examples/nimbus.config.yaml`, runs every surface on the engine itself and takes `api.port: 8000`. A company that registers a vendor's webhooks is the one port 80 pays for. Either way the seats' `direct` boxes dial that port on loopback for their tools, at the address the node derives from the socket it binds, so nothing has to match it; `CREWLET_MCP_BRIDGE_URL` comes in only once an entry places its runs in `container`, or on a node without `ingress`. Make sure nothing else already owns the port you pick.
+A company with no inbound webhook at all (chat on the engine's own, no vendor code host or tracker) gets nothing for the privileged bind: the bundled example, `examples/nimbus.config.yaml`, runs every surface on the engine itself and takes `api.port: 8000`. A company that registers a vendor's webhooks is the one port 80 pays for. Either way the seats' `direct` boxes dial that port on loopback for their tools, at the address the node derives from the socket it binds, so nothing has to match it; `CREWLET_MCP_BRIDGE_URL` comes in only once an entry places its runs in `container`, or on a node without `ingress`. Make sure nothing else already owns the port you pick.
 
 Do **not** also start a second node on the same host with such a file: both read the same `api.port`, and the second binder hits `EADDRINUSE` and fails its boot at once, naming the address, before it has recovered anything.
 
@@ -979,13 +1058,29 @@ started in. A seat's box is `<box root>/boxes/<id>`.
 It holds the run's checkout, the harness's home with a copy of the
 entry's login, temporary files (`TMPDIR` and the harness's own temporary root
 point inside it) and whatever the run installs and builds, and is removed
-when its run ends ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
+when its run ends ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)),
+unless it is kept for its conversation's next turn ([A conversation's next turn
+continues in the box its last turn
+left](../concepts/code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
 
 Size the box root's volume for every box at once: one per
-seat whose executor is at work (one at a time per seat), and one per
+seat whose executor is at work (one at a time per seat), one per
 run parked on a person's question, which keeps its box until it resumes or its
 pause TTL passes (`role.sandbox.pause_ttl_seconds`, else
-`providers.sandbox.default_pause_ttl_seconds`, 1800 seconds unless set).
+`providers.sandbox.default_pause_ttl_seconds`, 1800 seconds unless set), and
+the kept boxes' budget, `providers.sandbox.local.kept_boxes_max_bytes` (32 GiB unless
+set, 0 to keep none), which the parked runs' boxes share: a park evicts kept
+boxes to fit, never the parked one. The default assumes a box volume of at least 64 GiB: room for the kept
+boxes beside a few working boxes of the largest measured size (a Go build's box
+held 4.08 GB at its turn's end). A container box's writable layer counts toward
+the budget but lives on the container runtime's own disk, so size that one too.
+
+**Encrypt the box root's volume.** A kept box is plaintext on disk, as a running
+box is: its checkout, what it built and its harness's session. The engine
+removes every file it wrote from a credential and every file holding a value it
+handed the run before it keeps a box, but what the run wrote from what it read
+stays. Put `state_dir`, and a container runtime's storage, on an encrypted
+volume (LUKS, or a cloud provider's encrypted disk).
 
 **On a read-only root filesystem, set `state_dir`.** A non-root engine with only a data volume, `/tmp` and its home writable (a hardened container) otherwise makes every box under its home. Give
 `state_dir` its own volume the engine's user can write, not the
@@ -1093,6 +1188,25 @@ leaves is for what no line counts: native fragmentation. `engine_memory_limit`
 logs the limit, the memory and where it was read, what git holds, everything
 held outside the runtime and the boxes' line.
 
+A node running seats keeps two more floors in its runtime's line beside the
+others: one **set of stage buffers** (38 MiB) for the reads of its
+[live readings](../concepts/code-sandbox.md#watching-a-run-live), and the
+**readings' floor** (126 MiB): one reading of a run at its bound and one
+typical ([The boxes' line](#the-boxes-line)). A node whose boxes run on its
+own host and whose memory cannot hold them beside its boxes' floor, or one
+whose boxes have memory of their own and whose memory cannot hold the engine's
+lines with them, is refused at boot, naming the shortfall. Past those floors
+it keeps more readings, 20 MiB each, and more sets, 38 MiB each, one of each
+in turn, each up to its own count (the readings one for each run it holds, the
+sets its turns and its cores): its boxes' line past its floor; on a Gitlet
+node, past the transfers its lanes were sized to and its background's floor,
+counted once the lanes are, so a node's default lanes are the same whatever it
+keeps past the floors; elsewhere past the engine's own share.
+`engine_live_advances` logs how many sets and what bounded them (`turns`,
+`cores` or `memory`; where memory did, the memory one more set and every set
+up to the cap would need), and the readings' budget, its readings and what
+bounded them (`runs`, `turns` or `memory`).
+
 Inside the limit, the payload answers a node builds for its peers (a read of
 a box, a history or memory page, an assistant replay, a live relay's batches,
 a bridged call's frame, a run's tail, a code search's part, a knowledge
@@ -1122,11 +1236,48 @@ the memory leaves, in this order of keeping:
    keeps for those holders on each core it serves;
 3. one run at that peak, the least a node running seats exists for;
 4. on a Gitlet node, Gitlet's 2 GiB for each core the rest backs whole, and never
-   less than the 512 MiB of the one transfer it always runs
+   less than the one transfer it always runs (224 MiB) and its background's
+   floor beside it (375 MiB), 599 MiB
    ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node));
-5. the boxes, everything left.
+5. the readings past their floor, 20 MiB each, and the live readings' sets of
+   stage buffers past the first, 38 MiB each, one of each in turn, each up to
+   its own count ([The engine's memory limit](#the-engines-memory-limit));
+6. the boxes, everything left.
 
 A node hosting no such runs keeps no line, and sizes everything as before.
+
+A node hosting boxes also keeps, in the runtime's line, a **reading** of each
+run its boxes hold: the run's live view and the point its collection goes on
+from rather than reading the run's event stream from its first byte
+([Watching a run live](../concepts/code-sandbox.md#watching-a-run-live)). Its readings share a **budget of bytes**: after each read a reading is
+charged what it then holds (its decoding, its redaction's stages and the text
+its views keep), measured, not a bound. The budget's floor is one reading at
+its bound, 64.1 MiB (its redaction parked at its stated ceiling with its live
+text past the settled point, beside the text its views and its line buffers
+keep; measured, the most is 16.6 MiB, a last message near the 32 MiB a stream
+line may hold that redaction turns into markers end to end), and a typical
+one, 11.75 MiB (measured 10.1 MiB, a Codex run of fifty thousand requests, the
+heaviest runner's): 75.8 MiB, 126 MiB of the runtime's line with the heap's
+room and the limit's tenth. Past the floor it keeps a typical reading for each
+further run it holds at once, of what is past its floors: with
+`node.max_box_runs` set, that many runs; unset, as many as its boxes' line
+holds at the lightest one-turn peak among its harnesses; with no such line
+(`container` boxes with a memory of their own), a reading for each turn it runs
+at once (`node.max_concurrent`), at most 440 MiB at the defaults, 734 MiB of
+the runtime's line, which such a node reaches from about 8 GiB (370 MiB at
+4 GiB). A node with a line of Claude Code runs keeps 88 MiB at 4 GiB, 276 MiB
+at 8 GiB and 652 MiB at 16 GiB. After
+each charge the readings least recently advanced are let go until the rest fit,
+and one that alone holds past the budget is let go itself, so the readings
+never hold more; each is counted on `crewlet.executor.readings.dropped` and
+logged as `sandbox_reading_dropped` with what it held, and that run's
+collection reads its event stream
+from the first byte, as it would with no reading: slower, never wrong. A
+capped run's reading goes last, demoted to its turn cap's count, which is never
+let go: it is charged about 76 bytes a request on a base of about 68 KB, so
+below a cap of about 162 000 requests a count is charged less than a typical
+reading. Counts alone past the budget raise `reading_counts_over_budget`: give
+the node more memory, or lower the caps.
 
 Each launch into such a cell waits, in arrival order, until its run fits in the
 line beside the runs already holding it, each weighed at the session it resumes.
@@ -1142,10 +1293,19 @@ waiting longest; a node whose launches keep waiting is the Advisor's
 cannot hold raises `box_line_short`, naming the largest session the line
 resumes and the memory to add ([Alarms](../reference/alarms.md)).
 
-A node whose memory cannot hold the engine's lines and one run (or the set line)
-does not start: its error names its memory, what the engine keeps, the runs and
-the harness, the shortfall and what to change (more memory, a lower
-`node.max_box_runs`, or fewer Gitlet processes). The line is sized once, from
+A node whose memory cannot hold the engine's lines, the readings' floor and
+the first set among them, and one run (or the set line) does not start; nor
+does one hosting boxes with no line of its own (`container` boxes with a
+memory of their own) whose memory cannot hold the engine's lines. On eight
+cores or fewer such a node needs 2 666 MiB with `data`, `ingress` and `seats`
+at the default `node.max_concurrent`, and 2 369 MiB running only seats at
+`node.max_concurrent` 8. Its error names its memory and what bound it (the
+container's or EngineClass's limit, `memory.max`, where that is the least,
+else the machine's own memory, MemTotal), what the engine keeps and
+the readings' floor among it, the runs and the harness, the shortfall, and
+what to change, each with the most that fits: more memory, a lower
+`node.max_concurrent`, a lower `node.max_box_runs` where it is set, or fewer
+Gitlet processes. The line is sized once, from
 the node's first company, as the git lanes are. A later revision whose
 harnesses no longer fit beside the engine's lines is refused; one that only
 needs more than the node kept is applied, and `node_box_memory_reserved_short`
@@ -1979,16 +2139,15 @@ Every figure above is of the memory the executor's pools, the answers in flight,
 [page cache](#the-page-cache) and the read lane leave: a Gitlet node keeps them first and sizes
 Gitlet by what is left
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), 107 MiB for the
-transcript reads its API answers and 1 943 MiB where it runs seats too, 284 MiB for the answers in flight, a
+transcript reads its API answers and 2 215 MiB where it runs seats too, and 38 MiB for each further set of stage buffers and 20 MiB for each further reading its memory backs past its floors, 284 MiB for the answers in flight, a
 sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
 running seats also holds its harness calls and boxes
 ([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools
-alone take it past its memory, and its Go memory limit sits below them: under
-concurrent load at the bounds expect GC pressure, then the out-of-memory killer.
-It still boots and serves, logging
-`code_cache_memory_short` once, but at the default `node.max_concurrent` give a
-node running seats beside Gitlet 4 GiB of memory or more in all, or run Gitlet
-on a node of its own.
+alone take it past its memory, leaving nothing for its background work's
+floor ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
+It is refused at boot: at the default `node.max_concurrent` give a node running
+seats beside Gitlet 4 GiB of memory or more in all, or run Gitlet on a node of
+its own.
 
 The node that publishes also holds:
 
@@ -2129,7 +2288,7 @@ from that map — a guard test fails if the two drift.
 | `notification` | `external_notification`, `notification_skipped`, `notifications_coalesced`, `turn_trigger_skipped`, `wake_held` |
 | `system` | `agent_phase_completed`, `agent_phase_started`, `agent_turn_browser_held`, `agent_turn_completed`, `agent_turn_joined`, `agent_turn_started`, `agent_turn_steered`, `agent_turn_stopped`, `auxiliary_spend`, `budget_exhausted`, `executor_collected`, `change_merged`, `change_opened`, `code_check_finished`, `code_expunged`, `code_fetched`, `code_imported`, `code_mirror_pushed`, `code_queue_ejected`, `code_target_broken`, `llm_fleet_full`, `llm_fleet_moved`, `llm_fleet_room`, `llm_unavailable`, `phase.tool_skill_blocked`, `prompt.size`, `provider_fallback`, `review_submitted`, `seat_placed`, `seat_provider_parked`, `seat_provider_released`, `seat_released`, `skill_telemetry_write_failed`, `subagent_batched`, `turn.guard_breach` |
 | `task` | `executor_asked`, `executor_answered`, `executor_finished`, `executor_failed`, `executor_launched`, `executor_stopped`, `scheduled_fire_superseded`, `scheduled_task_fired`, `task_assigned`, `work_pickup`, `delegated_review` |
-| `webhook` | `inbound_delivery` — one row per delivery presented to one seat, from a [webhook route](../reference/api-endpoints.md) or a [Mattermost socket](../integrations/mattermost.md#running-on-a-fleet). The row is filed under the delivery's own label (`webhook:<event>`, `forge:<event>`, `socket:posted`) rather than under `inbound_delivery`, with the provider's exact bytes as its payload |
+| `webhook` | `inbound_delivery` — one row per delivery presented to one seat, from a [webhook route](../reference/api-endpoints.md). The row is filed under the delivery's own label (`webhook:<event>`, `forge:<event>`) rather than under `inbound_delivery`, with the provider's exact bytes as its payload |
 
 **The map is also the admission list.** A type that is not in it is not written
 and does not reach the activity feed — so the exclusions below are

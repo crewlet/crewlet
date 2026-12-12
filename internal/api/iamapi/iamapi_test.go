@@ -20,6 +20,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -68,7 +70,7 @@ func newRig(t *testing.T, options ...func(*iamapi.Options)) *rig {
 	}}
 	writer := &fakeWriter{}
 	audit := &recordingAudit{}
-	opts := iamapi.Options{
+	opts := iamapi.Options{Fleet: fleettime.New(func() time.Time { return at }, nil),
 		Audit:     audit,
 		Directory: directory,
 		Authority: func(principal iam.Principal) iamapi.Writer {
@@ -174,16 +176,21 @@ func administrator() iam.Principal {
 // it asks them to prove it again.
 func staleAdministrator() iam.Principal {
 	p := administrator()
-	p.ReauthAt = time.Now().Add(-time.Hour)
+	p.ReauthAt = reauthIn(-time.Hour)
 	return p
 }
 
 // proved gives p a proof of identity a minute old, the way the guard composes
 // a signed-in person's deadlines from their session.
 func proved(p iam.Principal) iam.Principal {
-	at := time.Now().Add(-time.Minute)
-	p.ReauthAt = at.Add(time.Hour)
+	p.ReauthAt = reauthIn(time.Hour - time.Minute)
 	return p
+}
+
+// reauthIn is a step-up ceiling d after the rig's fleet clock reads, the clock
+// every route of the rig decides on.
+func reauthIn(d time.Duration) fleettime.Lapse {
+	return fleettime.New(func() time.Time { return at }, nil).LapseIn(d)
 }
 
 // ordinary is somebody who signed in holding EVERY APP and not admin — the
@@ -197,9 +204,10 @@ func ordinary() iam.Principal {
 }
 
 type fakeDirectory struct {
-	people map[string]iamdomain.PersonRow
-	creds  map[string][]iamdomain.CredentialRow
-	err    error
+	people   map[string]iamdomain.PersonRow
+	creds    map[string][]iamdomain.CredentialRow
+	sessions []iamdomain.SessionRecord
+	err      error
 
 	// history is the trail `GET /iam/audit` pages.
 	history []iamdomain.HistoryRow
@@ -230,26 +238,27 @@ func (d *fakeDirectory) Invitations(_ context.Context, q iamdomain.InvitationsQu
 	}
 	var out iamdomain.InvitationPage
 	for _, row := range d.invitations {
-		if q.All || !row.Spent(q.Now) {
+		if q.All || !row.Spent(q.Fleet) {
 			out.Invitations = append(out.Invitations, row)
 		}
 	}
 	return out, nil
 }
 
-// SeatClaims answers every binding and the invitations OPEN at now, as the
-// reader's own predicate judges them — so a surface asking at any clock but
-// its own is answered about other invitations than it meant.
-func (d *fakeDirectory) SeatClaims(_ context.Context, now time.Time) (
+// SeatClaims answers every binding and the invitations OPEN on fleet, as the
+// reader's own predicate judges them — so a surface asking on any clock but
+// its own is answered about other invitations than it meant. claimedAt is
+// the fleet's earliest, where an invitation is judged.
+func (d *fakeDirectory) SeatClaims(_ context.Context, fleet fleettime.Clock) (
 	iamdomain.SeatClaims, error) {
 
-	d.claimedAt = now
+	d.claimedAt = fleet.DeadlinesPassedBy()
 	if d.claimsErr != nil {
 		return iamdomain.SeatClaims{}, d.claimsErr
 	}
 	out := iamdomain.SeatClaims{Bindings: d.bindings}
 	for _, inv := range d.seatInvites {
-		if inv.Seat != "" && inv.ExpiresAt.After(now) {
+		if inv.Seat != "" && !inv.ExpiresAt.Passed(fleet) {
 			out.Invitations = append(out.Invitations, inv)
 		}
 	}
@@ -312,7 +321,7 @@ func (d *fakeDirectory) Credentials(_ context.Context, person string) (
 func (d *fakeDirectory) Sessions(context.Context, string) (
 	[]iamdomain.SessionRecord, error) {
 
-	return nil, d.err
+	return d.sessions, d.err
 }
 
 func (d *fakeDirectory) History(context.Context, iamdomain.HistoryQuery) (
@@ -548,14 +557,15 @@ func (w *fakeWriter) MintToken(_ context.Context, in iamdomain.TokenMint) (
 
 	w.minted = in
 	w.op("mint", in.OpID)
-	at, err := w.did("mint")
-	if err == nil && at.Collapsed {
+	result, err := w.did("mint")
+	if err == nil && result.Collapsed {
 		// THE DOMAIN'S OWN ANSWER to a collapsed mint: what it granted is
 		// the decide's, and none of it is handed back.
-		return iamdomain.TokenMinted{Result: at}, iamdomain.ErrCollapsed
+		return iamdomain.TokenMinted{Result: result}, iamdomain.ErrCollapsed
 	}
-	return iamdomain.TokenMinted{Result: at, Grants: in.Grants,
-		ExpiresAt: in.ExpiresAt}, err
+	// The domain stamps the expiry from the lifetime, on the rig's clock.
+	return iamdomain.TokenMinted{Result: result, Grants: in.Grants,
+		ExpiresAt: fleettime.StoredDeadline(at.Add(in.Lifetime))}, err
 }
 
 func (w *fakeWriter) SetIdentity(_ context.Context, in iamdomain.IdentityEdit) (
@@ -973,9 +983,9 @@ func TestAPersonsCreateHandsOutTheirFirstPasswordLink(t *testing.T) {
 		t.Errorf("a create naming no login took %q and answered %v, want the "+
 			"one the address proposes", r.writer.created.Login, got.body["login"])
 	}
-	if want := at.Add(credential.EnrolmentLinkLifetime); !r.writer.created.LinkExpiresAt.Equal(want) {
+	if want := at.Add(credential.EnrolmentLinkLifetime); !r.writer.created.LinkExpiresAt.Shown().Equal(want) {
 		t.Errorf("the first link expires at %s, want an invitation's week, %s",
-			r.writer.created.LinkExpiresAt, want)
+			r.writer.created.LinkExpiresAt.Shown(), want)
 	}
 	person, _ := got.body["id"].(string)
 	blinder, err := fixtureBlinder()
@@ -1017,7 +1027,7 @@ func TestAPersonsCreateHandsOutTheirFirstPasswordLink(t *testing.T) {
 	}
 	if !machine.writer.created.LinkExpiresAt.IsZero() {
 		t.Errorf("a service account's create asked for a link expiring at %s",
-			machine.writer.created.LinkExpiresAt)
+			machine.writer.created.LinkExpiresAt.Shown())
 	}
 }
 
@@ -1563,9 +1573,9 @@ func TestTheInviteUrlIsReturnedExactlyOnce(t *testing.T) {
 		t.Errorf("the invitation binds seat %q, want the one named, trimmed",
 			r.writer.invited.Seat)
 	}
-	if r.writer.invited.ExpiresAt != at.Add(credential.EnrolmentLinkLifetime) {
+	if !r.writer.invited.ExpiresAt.Shown().Equal(at.Add(credential.EnrolmentLinkLifetime)) {
 		t.Errorf("the invitation expires at %s, want %s",
-			r.writer.invited.ExpiresAt, at.Add(credential.EnrolmentLinkLifetime))
+			r.writer.invited.ExpiresAt.Shown(), at.Add(credential.EnrolmentLinkLifetime))
 	}
 	if got.body["seat"] != "platform-lead" {
 		t.Errorf("the answer names seat %v, want the one the invitation holds",
@@ -1575,7 +1585,7 @@ func TestTheInviteUrlIsReturnedExactlyOnce(t *testing.T) {
 	// its link, and no route reads one invitation back: the one place the
 	// URL exists is the answer above.
 	r.directory.invitations = []iamdomain.InvitationRow{{
-		ID: id, Sealed: "sealed", ExpiresAt: at.Add(time.Hour),
+		ID: id, Sealed: "sealed", ExpiresAt: fleettime.StoredDeadline(at.Add(time.Hour)),
 		Verifier: iamdomain.InvitationVerifier(secret),
 	}}
 	listed := r.as(administrator(), http.MethodGet, "/iam/invitations", nil)
@@ -1673,7 +1683,7 @@ func TestAServiceAccountHoldingAdminLeavesTheCompanyWithNoAdmin(t *testing.T) {
 	r.directory.people[ciRelease.String()] = robot
 	r.directory.creds = map[string][]iamdomain.CredentialRow{
 		ciRelease.String(): {{ID: "tok", PersonID: ciRelease.String(),
-			Method: iamdomain.MethodToken, ExpiresAt: at.Add(time.Hour)}},
+			Method: iamdomain.MethodToken, ExpiresAt: fleettime.StoredDeadline(at.Add(time.Hour))}},
 	}
 	got := r.as(administrator(), http.MethodGet, "/iam/check", nil)
 	if got.status != http.StatusOK {
@@ -1883,7 +1893,7 @@ func TestALiveLinkIsAWayInAndNotAnEnrolment(t *testing.T) {
 	t.Parallel()
 	link := func(expires time.Time) []iamdomain.CredentialRow {
 		return []iamdomain.CredentialRow{{ID: "first", PersonID: alice.String(),
-			Method: iamdomain.MethodReset, ExpiresAt: expires}}
+			Method: iamdomain.MethodReset, ExpiresAt: fleettime.StoredDeadline(expires)}}
 	}
 	nocred := func(body map[string]any) bool {
 		finding := findingOf(body, string(iamapi.KindNoCredential))
@@ -1973,7 +1983,7 @@ func findingOf(body map[string]any, kind string) map[string]any {
 // a verb nobody wrote a rule for would be a hole that ships looking correct.
 func TestEveryRouteMountsWithAVerbTheTableKnows(t *testing.T) {
 	t.Parallel()
-	service, err := iamapi.New(iamapi.Options{
+	service, err := iamapi.New(iamapi.Options{Fleet: fleettime.New(nil, nil),
 		Directory: &fakeDirectory{},
 		Authority: func(iam.Principal) iamapi.Writer {
 			return &fakeWriter{}
@@ -1993,7 +2003,7 @@ func TestEveryRouteMountsWithAVerbTheTableKnows(t *testing.T) {
 	// AND THE CONTROL: a verb the table has no rule for is refused.
 	router := authz.NewRouter(http.NewServeMux(), func(*http.Request, authz.Policy) authz.Decision {
 		return authz.Decision{Allowed: true}
-	})
+	}, fleettime.New(nil, nil))
 	if err := router.Handle("GET /iam/nothing",
 		authz.Policy{Action: authz.Action("iam.nothing")},
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})); err == nil {
@@ -2697,6 +2707,75 @@ func TestABodyThatDoesNotDecodeIsToldInWords(t *testing.T) {
 			got.body["detail"] != tc.says {
 			t.Errorf("%s answered %d %v, want 400 invalid_body saying %q", tc.body,
 				got.status, got.body, tc.says)
+		}
+	}
+}
+
+// THE IDENTITY TRAIL IS THE AUDIT LOG'S, refused while it is withheld with the
+// feature and the plan page carrying it as `want`, nothing read, and read once
+// it is given back; a node that has not read the record is unavailable, never
+// an answer.
+//
+// Mutation: drop the trail's withheld check, and the administrator reads it.
+func TestTheIdentityTrailIsRefusedWhileTheAuditLogIsWithheld(t *testing.T) {
+	t.Parallel()
+	held := coord.Withholding{Features: []coord.Feature{coord.FeatureAuditLog},
+		PlanPage: "https://console.example.com/plan"}
+	r := newRig(t, func(o *iamapi.Options) { o.Withheld = held.Refuse })
+	r.directory.history = []iamdomain.HistoryRow{{ID: "e1", Class: iamdomain.ClassChange,
+		Op: iamdomain.OpRemove, PersonID: bob.String(), Actor: "alice.admin",
+		ActorKind: iam.KindPerson, Version: 1}}
+	got := r.as(administrator(), http.MethodGet, "/iam/audit", nil)
+	if got.status != http.StatusConflict || got.body["error"] != "feature_withheld" ||
+		got.body["feature"] != "audit_log" ||
+		got.body["plan_page"] != "https://console.example.com/plan?want=audit_log" {
+		t.Errorf("the trail while the audit log is withheld = %d %v, want 409 feature_withheld "+
+			"with its plan link", got.status, got.body)
+	}
+	if _, read := got.body["events"]; read {
+		t.Error("the refused trail served its entries")
+	}
+	given := newRig(t, func(o *iamapi.Options) { o.Withheld = coord.Withholding{}.Refuse })
+	given.directory.history = r.directory.history
+	if got := given.as(administrator(), http.MethodGet, "/iam/audit", nil); got.status != http.StatusOK {
+		t.Errorf("the trail with the audit log given back = %d %v, want 200", got.status, got.body)
+	}
+	unread := newRig(t, func(o *iamapi.Options) {
+		o.Withheld = func(coord.Feature) error { return coord.ErrUnavailable }
+	})
+	if got := unread.as(administrator(), http.MethodGet, "/iam/audit", nil); got.status != http.StatusServiceUnavailable {
+		t.Errorf("the trail before the record is read = %d %v, want 503", got.status, got.body)
+	}
+}
+
+// AN INVITATION IS STAMPED ON THE CAPPED CLOCK: a surface on a node two hours
+// ahead, measured exactly but to within a nanosecond more than
+// [iam.WindowClockErr], stamps the expiry on its raw clock; at the cap, at the
+// fleet's latest.
+//
+// Mutation: build the surface on the clock as handed, and this is red.
+func TestAnInvitationIsStampedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
+	t.Parallel()
+	const ahead = 2 * time.Hour
+	for _, tc := range []struct {
+		within, from time.Duration
+	}{{iam.WindowClockErr, iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, ahead}} {
+		fleet := fleettime.New(func() time.Time { return at.Add(ahead) },
+			func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })
+		r := newRig(t, func(o *iamapi.Options) { o.Fleet = fleet })
+		// The step-up this needs, proved on this node's own capped clock.
+		admin := administrator()
+		admin.ReauthAt = fleet.WithinAtMost(iam.WindowClockErr).Proved().Lapse(time.Hour)
+		got := r.as(admin, http.MethodPost, "/iam/invitations",
+			map[string]any{"email": "sarah@example.com", "seat": "platform-lead",
+				"grants": iam.Apps})
+		if got.status != http.StatusCreated {
+			t.Fatalf("on a measure within %s: status %d (body %v)", tc.within, got.status, got.body)
+		}
+		want := fleettime.StoredDeadline(at.Add(tc.from + credential.EnrolmentLinkLifetime))
+		if !r.writer.invited.ExpiresAt.Equal(want) {
+			t.Errorf("on a measure within %s the invitation expires %s, want %s", tc.within,
+				r.writer.invited.ExpiresAt.Shown(), want.Shown())
 		}
 	}
 }

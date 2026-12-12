@@ -793,7 +793,7 @@ func TestAClaimAtTheTurnsDeadlineWaitsForAnOwedRelease(t *testing.T) {
 	}
 
 	gated(rig).refuse(true)
-	rig.now = run.Deadline.Add(time.Minute)
+	rig.now = run.Deadline.Shown().Add(time.Minute)
 	if err := collectAgain(t, rig); !errors.Is(err, errReleaseOwed) {
 		t.Fatalf("a completion past its turn's deadline while the release is owed = %v; want it handed back", err)
 	}

@@ -1210,6 +1210,7 @@ func (r *coordRig) restart(t *testing.T, q Publisher, node string, fence Fence, 
 	old := r.coordinator
 	old.lease = notLeased
 	fresh, err := NewCoordinator(CoordinatorOptions{
+		Fleet:       fleetOf(old.now),
 		FailureKind: func(cause error) string { return "kind of: " + cause.Error() },
 		Pushes:      r.pushes, Audience: r.audience, Answers: rigAnswers(),
 		Queue: q, Pending: old.pending, Manager: r.manager,

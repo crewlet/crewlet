@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/signedask"
 )
@@ -64,7 +64,7 @@ func (rl *Relay) Forward(ctx context.Context, w http.ResponseWriter, req *Reques
 	defer func() { _ = stop(context.WithoutCancel(ctx)) }()
 	defer close(in.stopped)
 
-	node := config.IncarnationNode(owner)
+	node := incarnation.Node(owner)
 	verdict, why := rl.open(ctx, giveUp, node, owner, id, req, in)
 	switch verdict {
 	case Elsewhere:
@@ -253,7 +253,7 @@ func (in *inbound) answer(ctx context.Context, raw []byte) ([]byte, error) {
 		return nil, err
 	}
 	defer release()
-	admitted := in.rl.frames.Admit(ctx, raw, in.guard, in.rl.time.Now())
+	admitted := in.rl.frames.Admit(raw, in.guard, in.rl.time.Now())
 	if admitted.Disposition != signedask.Admitted {
 		if admitted.Disposition == signedask.Tampered {
 			log.ErrorContext(ctx, "relay_frame_refused", "relay", in.rl.name, "exchange", in.id,

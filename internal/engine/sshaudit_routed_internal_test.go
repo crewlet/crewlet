@@ -89,8 +89,8 @@ func TestANodeWithoutDataRecordsItsSSHThroughADataNode(t *testing.T) {
 	}
 	envelopes := routerEnvelopes(t)
 	served := &receivedAccess{}
-	stop, err := estate.Serve(t.Context(), started(), estate.ServerOptions{Taken: signedasktest.NewLedger(),
-		Held: signedasktest.Uncounted, Self: "data-1", Local: served, Envelopes: envelopes,
+	stop, err := estate.Serve(t.Context(), started(), estate.ServerOptions{
+		Held: signedasktest.Uncounted, Incarnation: testBoot("data-1"), Local: served, Envelopes: envelopes,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -97,7 +98,7 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
 	if err := w.mayAdminister(OpEnrol); err != nil {
 		return Created{}, err
 	}
-	if err := in.validate(w.Now()); err != nil {
+	if err := in.validate(w.Fleet); err != nil {
 		return Created{}, err
 	}
 	// The writer's own authority reads nothing, so it is asked first.
@@ -163,7 +164,7 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
 // firstPasswordLink is the first password link a created person's record
 // carries, derived from them under the company's key.
 func firstPasswordLink(blinder *Blinder, personID string,
-	expires time.Time) (*PasswordLink, error) {
+	expires fleettime.Deadline) (*PasswordLink, error) {
 
 	id, err := blinder.PasswordLinkID(personID)
 	if err != nil {
@@ -213,7 +214,7 @@ func (w *Writer) firstLinkAs(ctx context.Context, result statelog.Result,
 		return Created{Result: result}, err
 	case !found && result.Outcome != statelog.OutcomeApplied:
 		return Created{Result: result}, &NotReadBack{Result: result}
-	case found && row.Opens(link.Secret, w.Now()):
+	case found && row.Opens(link.Secret, w.Fleet):
 		link.ExpiresAt = row.ExpiresAt
 		return Created{Result: result, Link: &link}, nil
 	}
@@ -252,10 +253,10 @@ type Creation struct {
 	Seat string
 
 	// LinkExpiresAt is when a person's first password link stops opening:
-	// REQUIRED and ahead of the writer's clock for a person (a zero would mean
-	// `never`), refused for a service account. The surface reads it off
-	// [credential.EnrolmentLinkLifetime].
-	LinkExpiresAt time.Time
+	// REQUIRED and not yet passed on the fleet's time for a person (a zero
+	// would mean `never`), refused for a service account. The surface mints
+	// it off [credential.EnrolmentLinkLifetime] ([fleettime.Clock.DeadlineIn]).
+	LinkExpiresAt fleettime.Deadline
 
 	// OpID is the record's operation id in the state log's grammar; see
 	// [Redemption.OpID].
@@ -287,14 +288,14 @@ type PasswordLink struct {
 	// [credential.ResetVerifier] of it.
 	Secret string
 
-	// ExpiresAt is when it stops opening.
-	ExpiresAt time.Time
+	// ExpiresAt is when it stops opening, on the fleet's time.
+	ExpiresAt fleettime.Deadline
 }
 
 // validate refuses a create that could not land, before anything is sealed,
 // blinded or read. The seat and link come after findability and the login
 // grammar, whose refusals name the field typed wrong.
-func (in Creation) validate(now time.Time) error {
+func (in Creation) validate(fleet fleettime.Clock) error {
 	if err := validateEnrolment(enrolment{
 		personID: in.PersonID, kind: in.Kind, stage: in.Stage,
 		name: in.Name, email: in.Email, login: in.Login, grants: in.Grants,
@@ -321,10 +322,10 @@ func (in Creation) validate(now time.Time) error {
 		return fmt.Errorf("%w: a new person's password link "+
 			"needs an expiry date",
 			ErrInvalid)
-	case in.Kind == iam.KindPerson && !in.LinkExpiresAt.After(now):
+	case in.Kind == iam.KindPerson && in.LinkExpiresAt.Passed(fleet):
 		return fmt.Errorf("%w: the password link's expiry date %s "+
 			"has already passed", ErrInvalid,
-			in.LinkExpiresAt.UTC().Format(time.RFC3339))
+			in.LinkExpiresAt.Shown().Format(time.RFC3339))
 	}
 	return nil
 }
@@ -573,8 +574,7 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 		if err != nil {
 			return nil, err
 		}
-		now := w.Now()
-		if err = peopleWithin(ctx, tx, e.peopleLimit, e.personID, now); err != nil {
+		if err = peopleWithin(ctx, tx, e.peopleLimit, e.personID, w.Fleet); err != nil {
 			return nil, err
 		}
 		if e.blind != "" {
@@ -584,7 +584,7 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 			// AN OPEN INVITATION HOLDS ITS ADDRESS against a create. A
 			// redemption IS that invitation ([Writer.redeemable]).
 			if e.invitation == "" {
-				if err = heldByInvitation(ctx, tx, UniqueEmail, e.blind, now); err != nil {
+				if err = heldByInvitation(ctx, tx, UniqueEmail, e.blind, w.Fleet); err != nil {
 					return nil, err
 				}
 			}
@@ -604,7 +604,7 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 			// AND ITS SEAT. A redemption is held to persons alone: asked of
 			// both invitations, each link would refuse the other.
 			if e.invitation == "" {
-				if err = heldByInvitation(ctx, tx, UniqueSeat, e.seat, now); err != nil {
+				if err = heldByInvitation(ctx, tx, UniqueSeat, e.seat, w.Fleet); err != nil {
 					return nil, err
 				}
 			}
@@ -752,9 +752,9 @@ func validateEnrolment(e enrolment) error {
 // a seat it did not bind, a link spent or aged out. It answers who issued it,
 // who decided what the redemption confers.
 //
-// The writer's clock decides expiry, as [heldByInvitation]'s does. A zero
-// expiry is AGED OUT, never open for ever: no writer forms one, and the address
-// hold and the listing read it as closed too.
+// The fleet's time decides expiry, at its earliest, as [heldByInvitation]'s
+// bound does. A zero expiry is AGED OUT, never open for ever: no writer forms
+// one, and the address hold and the listing read it as closed too.
 func (w *Writer) redeemable(ctx context.Context, tx *sql.Tx,
 	e enrolment) (string, error) {
 
@@ -789,7 +789,7 @@ func (w *Writer) redeemable(ctx context.Context, tx *sql.Tx,
 	case spent != 0:
 		return "", forbidden("this invitation has already been used").
 			about("invitation %s", e.invitation)
-	case expires == 0 || !w.Now().Before(time.UnixMilli(expires)):
+	case deadlineAt(expires).Passed(w.Fleet):
 		return "", forbidden("this invitation has expired").
 			about("invitation %s", e.invitation)
 	}
@@ -965,7 +965,7 @@ func (w *Writer) SetIdentity(ctx context.Context, in IdentityEdit) (
 			// AN OPEN INVITATION HOLDS ITS SEAT: binding somebody else there
 			// would refuse its redemption.
 			if err := heldByInvitation(ctx, tx, UniqueSeat, next.SeatID,
-				w.Now()); err != nil {
+				w.Fleet); err != nil {
 				return nil, err
 			}
 		}
@@ -1395,13 +1395,13 @@ func countersOf(ctx context.Context, tx *sql.Tx, personID string) (Counters, err
 type SessionStart struct {
 	Lineage           string
 	Person            string
-	AbsoluteExpiresAt time.Time
+	AbsoluteExpiresAt fleettime.Deadline
 	OpID              string
 
 	// ProvedAt is when the holder proved who they are, or zero for a session
-	// opened on no proof ([Session.ProvedAt]). The WRITER's clock, like the
-	// absolute deadline beside it.
-	ProvedAt time.Time
+	// opened on no proof ([Session.ProvedAt]). Stamped by the WRITER, like
+	// the absolute deadline beside it.
+	ProvedAt fleettime.Proved
 
 	// EnrolmentOnly opens a session that may do nothing but enrol a second
 	// factor ([Session.EnrolmentOnly]); the SIGN-IN decides it.
@@ -1653,7 +1653,7 @@ func (w *Writer) SetCredentials(ctx context.Context, in CredentialSet) (
 		if err != nil {
 			return err
 		}
-		if person.Credentials, err = fitHeld(person.Credentials, w.Now(),
+		if person.Credentials, err = fitHeld(person.Credentials, w.Fleet,
 			counters, ErrInvalid); err != nil {
 			return err
 		}
@@ -1703,7 +1703,7 @@ type CredentialSet struct {
 // gestures by internal/authz and [Writer.mayAdminister]) or the minting party
 // lacks ([Writer.MayConfer]), another person's mint or a service account's
 // without admin ([Writer.mayMintFor]), an owner who may not act or binds a Tier
-// A token, and an expiry missing, past or beyond [credential.MaxTokenLifetime].
+// A token, and a lifetime missing or beyond [credential.MaxTokenLifetime].
 // Stamped with the owner's epoch and the company's generation, it ends when
 // either moves; nil grants resolve here ([Writer.tokenGrants]).
 func (w *Writer) MintToken(ctx context.Context, in TokenMint) (TokenMinted, error) {
@@ -1719,17 +1719,10 @@ func (w *Writer) MintToken(ctx context.Context, in TokenMint) (TokenMinted, erro
 		return TokenMinted{}, fmt.Errorf("%w: the token label is %d bytes, "+
 			"and the limit is %d", ErrInvalidToken,
 			len(in.Label), MaxTokenLabel)
-	case in.ExpiresAt.IsZero():
-		return TokenMinted{}, fmt.Errorf("%w: a token needs an expiry date",
-			ErrInvalidToken)
-	}
-	now := w.Now()
-	switch {
-	case !in.ExpiresAt.After(now):
-		return TokenMinted{}, fmt.Errorf("%w: the expiry date %s "+
-			"has already passed",
-			ErrInvalidToken, in.ExpiresAt.UTC().Format(time.RFC3339))
-	case in.ExpiresAt.Sub(now) > credential.MaxTokenLifetime:
+	case in.Lifetime <= 0:
+		return TokenMinted{}, fmt.Errorf("%w: a token needs a lifetime "+
+			"above zero", ErrInvalidToken)
+	case in.Lifetime > credential.MaxTokenLifetime:
 		return TokenMinted{}, fmt.Errorf("%w: a token can last %d days at most",
 			ErrInvalidToken, int(credential.MaxTokenLifetime/(24*time.Hour)))
 	}
@@ -1772,9 +1765,13 @@ func (w *Writer) MintToken(ctx context.Context, in TokenMint) (TokenMinted, erro
 			return err
 		}
 		epoch, generation := counters.Epoch, counters.Generation
+		// ONE READING, as SetPassword's w.Now(): the lifetime was held to its
+		// ceiling as a duration, and a second stamp to compare it with would
+		// be a second measure, which can refuse the longest lifetime.
+		expires := w.Fleet.DeadlineIn(in.Lifetime)
 		token := Credential{
 			V: DocumentVersion, ID: in.ID, Method: MethodToken,
-			Verifier: in.Verifier, Label: in.Label, ExpiresAt: in.ExpiresAt,
+			Verifier: in.Verifier, Label: in.Label, ExpiresAt: expires,
 			Grants: grants, Epoch: epoch, Generation: generation,
 		}
 		kept := make([]Credential, 0, len(owner.Credentials)+1)
@@ -1789,10 +1786,10 @@ func (w *Writer) MintToken(ctx context.Context, in TokenMint) (TokenMinted, erro
 		kept = append(kept, token)
 		// THE NEW TOKEN IS LIVE, so making room never drops it: only a
 		// credential already not verifying gives up its place.
-		if owner.Credentials, err = fitHeld(kept, now, counters, ErrInvalidToken); err != nil {
+		if owner.Credentials, err = fitHeld(kept, w.Fleet, counters, ErrInvalidToken); err != nil {
 			return err
 		}
-		minted = TokenMinted{Grants: grants, ExpiresAt: in.ExpiresAt,
+		minted = TokenMinted{Grants: grants, ExpiresAt: expires,
 			Epoch: epoch, Generation: generation}
 		rec.Mutation, err = EncodePerson(owner)
 		return err
@@ -1830,9 +1827,11 @@ type TokenMint struct {
 	// holds that the minting party may confer. See [Writer.MintToken].
 	Grants []iam.Grant
 
-	// ExpiresAt is REQUIRED, and at most [credential.MaxTokenLifetime]
-	// away.
-	ExpiresAt time.Time
+	// Lifetime is how long the token lasts: REQUIRED, and at most
+	// [credential.MaxTokenLifetime]. The mint stamps its expiry from it on
+	// the fleet's time ([fleettime.Clock.DeadlineIn]) and answers it in
+	// [TokenMinted.ExpiresAt].
+	Lifetime time.Duration
 
 	OpID   string
 	Reason string
@@ -1846,7 +1845,7 @@ type TokenMinted struct {
 	Result statelog.Result
 
 	Grants     []iam.Grant
-	ExpiresAt  time.Time
+	ExpiresAt  fleettime.Deadline
 	Epoch      uint64
 	Generation uint64
 }
@@ -2063,20 +2062,19 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 		if err = wholeDirectory(ctx, tx); err != nil {
 			return nil, err
 		}
-		now := w.Now()
-		if err = peopleWithin(ctx, tx, limit, "", now); err != nil {
+		if err = peopleWithin(ctx, tx, limit, "", w.Fleet); err != nil {
 			return nil, err
 		}
 		if err = taken(ctx, tx, UniqueSeat, seat, ""); err != nil {
 			return nil, err
 		}
-		if err = heldByInvitation(ctx, tx, UniqueSeat, seat, now); err != nil {
+		if err = heldByInvitation(ctx, tx, UniqueSeat, seat, w.Fleet); err != nil {
 			return nil, err
 		}
 		if err = taken(ctx, tx, UniqueEmail, blind, ""); err != nil {
 			return nil, err
 		}
-		if err = heldByInvitation(ctx, tx, UniqueEmail, blind, now); err != nil {
+		if err = heldByInvitation(ctx, tx, UniqueEmail, blind, w.Fleet); err != nil {
 			return nil, err
 		}
 		return mutation, nil
@@ -2105,7 +2103,7 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 //     redeemed or aged out ([Writer.Sweep]), so the link admits nobody:
 //     [ErrOperationReused], never a retry that would meet the same absence.
 func (w *Writer) issuedAs(ctx context.Context, id, blind, seat string,
-	in InviteMint, result statelog.Result) (time.Time, error) {
+	in InviteMint, result statelog.Result) (fleettime.Deadline, error) {
 
 	applied := result.Outcome == statelog.OutcomeApplied
 
@@ -2117,13 +2115,13 @@ func (w *Writer) issuedAs(ctx context.Context, id, blind, seat string,
 	case errors.Is(err, errNothingToPublish):
 		return expires, nil
 	case err != nil:
-		return time.Time{}, err
+		return fleettime.Deadline{}, err
 	case applied:
-		return time.Time{}, fmt.Errorf("%w: the invitation it sent has been "+
+		return fleettime.Deadline{}, fmt.Errorf("%w: the invitation it sent has been "+
 			"used or has expired. Send a new one with a new key",
 			ErrOperationReused)
 	}
-	return time.Time{}, &NotReadBack{Result: result, Invitation: true}
+	return fleettime.Deadline{}, &NotReadBack{Result: result, Invitation: true}
 }
 
 // NotReadBack is a create of a person, or an invitation's issue, that LANDED
@@ -2171,7 +2169,7 @@ var ErrOperationReused = errors.New("that Idempotency-Key was already used " +
 // issued something this call is not. The TERMS are compared (address, grants,
 // seat): the same address on other terms is a different request reusing the key.
 func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, id, blind, seat string,
-	in InviteMint, expiresAt *time.Time) error {
+	in InviteMint, expiresAt *fleettime.Deadline) error {
 
 	var (
 		held              string
@@ -2198,14 +2196,14 @@ func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, id, blind, seat s
 	case redeemed != 0:
 		return fmt.Errorf("%w: the invitation it sent has been used",
 			ErrOperationReused)
-	case expires == 0 || !w.Now().Before(time.UnixMilli(expires)):
+	case deadlineAt(expires).Passed(w.Fleet):
 		// NO EXPIRY IS AGED OUT, for [Writer.redeemable]'s reason.
 		return fmt.Errorf("%w: the invitation it sent has expired. Send a "+
 			"new one with a new key", ErrOperationReused)
 	}
 	// THE DEADLINE IT WAS ISSUED WITH is the one its link keeps: a later retry
 	// is not a later invitation.
-	*expiresAt = time.UnixMilli(expires).UTC()
+	*expiresAt = deadlineAt(expires)
 	return errNothingToPublish
 }
 
@@ -2236,7 +2234,7 @@ type InviteIssued struct {
 	// nowhere; a retry derives it again.
 	Secret string
 
-	ExpiresAt time.Time
+	ExpiresAt fleettime.Deadline
 }
 
 // heldByInvitation refuses a value an OPEN invitation holds (its address or
@@ -2246,12 +2244,11 @@ type InviteIssued struct {
 // and [InvitationRow.Spent] mirror. The statement comes from
 // [invitedStatements], never a caller.
 //
-// The WRITER'S CLOCK decides expiry, the one place in this domain it may (every
-// stored instant is the broker's): a clock minutes out only issues or refuses
-// beside a link at its edge, never puts two people on one value, since a
-// redemption's decide refuses a value a person holds.
+// The FLEET'S TIME decides expiry, bound at [fleettime.Clock.DeadlinesPassedBy]:
+// an invitation holds its values until every node agrees it has passed, never
+// freed early by a node whose clock runs ahead (ADR-0203).
 func heldByInvitation(ctx context.Context, tx *sql.Tx, field Unique, value string,
-	now time.Time) error {
+	fleet fleettime.Clock) error {
 
 	statement, ok := invitedStatements[field]
 	if !ok {
@@ -2259,7 +2256,7 @@ func heldByInvitation(ctx context.Context, tx *sql.Tx, field Unique, value strin
 			"seat, and %q is neither", field)
 	}
 	var id string
-	err := tx.QueryRowContext(ctx, statement, value, now.UnixMilli()).Scan(&id)
+	err := tx.QueryRowContext(ctx, statement, value, openBound(fleet)).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
@@ -2271,9 +2268,22 @@ func heldByInvitation(ctx context.Context, tx *sql.Tx, field Unique, value strin
 }
 
 // openInvitation is THE predicate an invitation is outstanding by, over
-// `iam_invites` and one bound instant: not redeemed, not aged out (a zero
+// `iam_invites` and one bound, [openBound]: not redeemed, not aged out (a zero
 // expiry included). See [heldByInvitation].
 const openInvitation = `redeemed_at = 0 AND expires_at > ?`
+
+// openBound is a window's column bound on fleet, [openInvitation]'s and a
+// session's absolute end's: a row stays open until the fleet is surely past
+// it, exactly as [InvitationRow.Spent] and [SessionRecord.Live] judge it.
+func openBound(fleet fleettime.Clock) int64 {
+	return millis(windowClock(fleet).DeadlinesPassedBy())
+}
+
+// windowClock is fleet as every identity window here is minted and judged on:
+// a measure erring past [iam.WindowClockErr] counts as none (ADR-0203).
+func windowClock(fleet fleettime.Clock) fleettime.Clock {
+	return fleet.WithinAtMost(iam.WindowClockErr)
+}
 
 // invitedStatements is the newest open invitation holding each value, each a
 // seek of that value's index (0041's address, 0042's seat), in the order the
@@ -2300,8 +2310,9 @@ type InviteMint struct {
 	// invitation holds. See [Writer.Invite].
 	Seat string
 
-	// ExpiresAt is when it stops being redeemable. REQUIRED.
-	ExpiresAt time.Time
+	// ExpiresAt is when it stops being redeemable, on the fleet's time
+	// ([fleettime.Clock.DeadlineIn]). REQUIRED.
+	ExpiresAt fleettime.Deadline
 
 	// OpID is the operation KEY, a uuid7, from which the invitation's id is
 	// derived ([Blinder.InvitationID]).
@@ -2385,13 +2396,13 @@ func (w *Writer) limitOfPeople(ctx context.Context) (*int, error) {
 // its persons at every stage (a retired one is reinstated by a stage change
 // nothing counts), except aside, and its open invitations. Every add is on the
 // directory subject, so two racing are decided one after the other.
-func peopleWithin(ctx context.Context, tx *sql.Tx, limit *int, except string, now time.Time) error {
+func peopleWithin(ctx context.Context, tx *sql.Tx, limit *int, except string, fleet fleettime.Clock) error {
 	if limit == nil {
 		return nil
 	}
 	var held int
 	if err := tx.QueryRowContext(ctx, peopleHeldStatement, string(iam.KindPerson),
-		except, now.UnixMilli()).Scan(&held); err != nil {
+		except, openBound(fleet)).Scan(&held); err != nil {
 		return fmt.Errorf("iamdomain: count the company's people: %w", err)
 	}
 	if held >= *limit {
@@ -2570,7 +2581,7 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 			V: DocumentVersion, ID: id, Method: MethodPassword,
 			Verifier: in.Verifier,
 		})
-		if person.Credentials, err = fitHeld(kept, now, counters, ErrInvalid); err != nil {
+		if person.Credentials, err = fitHeld(kept, w.Fleet, counters, ErrInvalid); err != nil {
 			return err
 		}
 		rec.Mutation, err = EncodePasswordChange(PasswordChange{
@@ -2695,7 +2706,7 @@ func (w *Writer) UpdatePerson(ctx context.Context, in PersonUpdate) (
 		if len(added) > 0 {
 			updated.Credentials = RevokeResetLinks(updated.Credentials, w.Now())
 		}
-		if updated.Credentials, err = fitHeld(updated.Credentials, w.Now(),
+		if updated.Credentials, err = fitHeld(updated.Credentials, w.Fleet,
 			counters, ErrInvalid); err != nil {
 			return err
 		}

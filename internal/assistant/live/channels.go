@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -24,11 +25,10 @@ import (
 // owner the request names against the turn it holds; somebody else's turn is
 // answered [AnswerNotYours], never served.
 //
-// Scattered to every node, answered only by the node the request names
-// ([ReplayRequest.Node]): only the node the turn's row names can say it is NOT
-// running it, telling a restarted runner from a slow one. A PROBE
-// ([ReplayRequest.Probe]) names no node and asks every node its newest seq, so
-// a next segment is numbered after all of them.
+// Scattered to every node, answered only by the node the request names, so a
+// restarted runner is told from a slow one: a replay names it by id, a PROBE
+// ([ReplayRequest.Probe]) names none and every node answers it, and a STOP
+// names its process ([StopRequest.To]; the package doc, "Across a fleet").
 
 // Answer is what a serving node answered a replay or a Stop.
 type Answer string
@@ -46,10 +46,14 @@ const (
 	// hold, for a turn the request says runs here: nothing was carried out,
 	// and Unverified names the keys it holds.
 	AnswerUnverified Answer = "unverified"
+	// AnswerRestarted is a stop naming this node under a boot it no longer
+	// runs: nothing was stopped or kept, and Boot names the boot it runs
+	// now.
+	AnswerRestarted Answer = "restarted"
 )
 
 // Answers are every [Answer].
-var Answers = []Answer{AnswerDone, AnswerNotRunning, AnswerNotYours, AnswerUnverified}
+var Answers = []Answer{AnswerDone, AnswerNotRunning, AnswerNotYours, AnswerUnverified, AnswerRestarted}
 
 // Valid reports whether a is an answer this build knows.
 func (a Answer) Valid() bool { return slices.Contains(Answers, a) }
@@ -68,14 +72,16 @@ type ReplayRequest struct {
 	// numbered for the turn ([ReplayReply.Last]). Node is empty, and every
 	// node answers.
 	Probe bool `json:"probe,omitempty"`
+	// BudgetMS is how long the asker waits (signedask.WaitMS), which the
+	// answering node counts from the request's arrival on its own clock
+	// (signedask.Due) to bound its read. REQUIRED: a request carrying none
+	// is answered by nobody, as an older unreleased build gets no
+	// compatibility; an older node ignores the field.
+	BudgetMS int64 `json:"budget_ms,omitzero"`
 }
 
 // Binding is the request's id and deadline (internal/signedask).
 func (r ReplayRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
-
-// Writes is false: a replay hands frames back and changes nothing
-// (internal/signedask).
-func (r ReplayRequest) Writes() bool { return false }
 
 // ReplayReply is the running node's answer: the page of frames, encrypted
 // under [ReplayAAD] in Page, where Answer is [AnswerDone].
@@ -100,19 +106,23 @@ type StopRequest struct {
 	V        int       `json:"v"`
 	ID       string    `json:"id"`
 	Deadline time.Time `json:"deadline"`
-	Node     string    `json:"node"`
-	Owner    uuid.UUID `json:"owner"`
-	Turn     uuid.UUID `json:"turn"`
+	// To is the process running the turn as the turn's row names it
+	// (assistantdomain.Turn.Incarnation): its node and boot, its presence
+	// lease's owner when the turn started (incarnation.New). Only
+	// that process takes the stop. REQUIRED: a stop naming no node, or no
+	// node's boot, stops nothing anywhere, as an older unreleased build
+	// gets no compatibility.
+	To    string    `json:"to"`
+	Owner uuid.UUID `json:"owner"`
+	Turn  uuid.UUID `json:"turn"`
 }
 
-// Binding is the request's id and deadline (internal/signedask).
+// Binding is the request's id and deadline (internal/signedask). A stop is
+// taken only by the boot it names ([StopRequest.To]), so a copy replayed after
+// a restart, even of a turn retried under the same id, is answered
+// `restarted` and stops nothing, and the guard refuses a copy inside one
+// process.
 func (r StopRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
-
-// Writes is true: a stop ends a turn, and a turn's id is its client's
-// idempotency key's, so a turn retried on the node after a restart is the
-// turn a replayed stop names (internal/signedask). Kept only in a data node's
-// durable file: only ingress serves stops, and ingress requires data.
-func (r StopRequest) Writes() bool { return true }
 
 // StopReply is the running node's answer: the state the turn ended in, where
 // Answer is [AnswerDone]. A state and nothing a person wrote.
@@ -124,6 +134,9 @@ type StopReply struct {
 	Answer     Answer         `json:"answer"`
 	State      wire.TurnState `json:"state,omitempty"`
 	Unverified string         `json:"unverified,omitempty"`
+	// Boot is, on an [AnswerRestarted] reply and only there, the boot the
+	// node runs now.
+	Boot string `json:"boot,omitempty"`
 }
 
 // Answers is the id of the request the reply answers (internal/signedask).
@@ -143,19 +156,43 @@ type replayPage struct {
 type addressed interface {
 	signedask.Request
 	target() (node string, turn uuid.UUID)
+	// addressedTo is whether the request is for node, running as
+	// incarnation: judged before the take, so no other node keeps it.
+	addressedTo(node, incarnation string) bool
 }
 
-// binder is a request [ask] binds to a fresh id and its deadline.
+// binder is a request [ask] binds to a fresh id, its deadline and the wait
+// its asker gives it.
 type binder[Q addressed] interface {
 	*Q
-	bind(id string, deadline time.Time)
+	bind(id string, deadline time.Time, wait time.Duration)
 }
 
-func (r *ReplayRequest) bind(id string, deadline time.Time) { r.ID, r.Deadline = id, deadline }
-func (r *StopRequest) bind(id string, deadline time.Time)   { r.ID, r.Deadline = id, deadline }
+func (r *ReplayRequest) bind(id string, deadline time.Time, wait time.Duration) {
+	r.ID, r.Deadline, r.BudgetMS = id, deadline, signedask.WaitMS(wait)
+}
+
+// bind carries no wait: a stop cancels a run at once ([Server.StopHere]).
+func (r *StopRequest) bind(id string, deadline time.Time, _ time.Duration) {
+	r.ID, r.Deadline = id, deadline
+}
 
 func (r ReplayRequest) target() (string, uuid.UUID) { return r.Node, r.Turn }
-func (r StopRequest) target() (string, uuid.UUID)   { return r.Node, r.Turn }
+
+// target is the node To names, empty where it names no node's boot.
+func (r StopRequest) target() (string, uuid.UUID) {
+	node, _, _ := incarnation.Split(r.To)
+	return node, r.Turn
+}
+
+// addressedTo is node for a replay naming it, and every node for a probe,
+// which alone may name none.
+func (r ReplayRequest) addressedTo(node, _ string) bool {
+	return r.Node == node || (r.Probe && r.Node == "")
+}
+
+// addressedTo is the one process To names.
+func (r StopRequest) addressedTo(_, process string) bool { return r.To == process }
 
 // reply is what both channels' replies share.
 type reply interface {
@@ -195,7 +232,13 @@ func askEach[Q addressed, R reply, PQ binder[Q]](ctx context.Context, f *Fleet,
 	askCtx, cancel := context.WithTimeout(ctx, f.askBudget)
 	defer cancel()
 	deadline, _ := askCtx.Deadline()
-	req.bind(signedask.NewID(), deadline)
+	wait := time.Until(deadline)
+	if wait <= 0 {
+		// A WAIT ALREADY SPENT is no request to send (signedask.WaitMS):
+		// nobody answers it.
+		return nil
+	}
+	req.bind(signedask.NewID(), deadline, wait)
 	id, _ := (*req).Binding()
 	_, turn := (*req).target()
 	sealed, err := ch.SealRequest(*req)
@@ -228,11 +271,12 @@ func askEach[Q addressed, R reply, PQ binder[Q]](ctx context.Context, f *Fleet,
 // LastSeq is the newest seq any node of the fleet numbered for owner's turn,
 // and the node that holds it, zero and empty where none did: the floor a
 // node opening the turn's next segment numbers after ([Hub.Open]), and where
-// a stream of a turn no record names the newest segment of is answered. Every node the roster counts is asked at once,
-// and the probe ends as soon as each has answered; a roster that cannot be
-// read leaves it to wait out its budget for whoever answers.
+// a stream of a turn no record names the newest segment of is answered. Every
+// node is asked at once, and the probe ends as soon as each node a runner lease
+// names ([runners]) has answered; a store that cannot be read leaves it to wait
+// out its budget for whoever answers.
 func (f *Fleet) LastSeq(ctx context.Context, owner, turn uuid.UUID) (string, uint64, error) {
-	nodes, err := f.roster.Nodes(ctx)
+	nodes, err := runners(ctx, f.leases)
 	if err != nil {
 		f.log.WarnContext(ctx, "assistant_probe_roster_unread", "turn", turn, "error", err,
 			"detail", "the probe waits out its budget for every node that answers")
@@ -276,7 +320,10 @@ func (f *Fleet) askReplay(ctx context.Context, owner, turn uuid.UUID, node strin
 		return replayPage{}, "", err
 	}
 	if !answered {
-		return replayPage{}, f.absent(ctx, node), nil
+		return replayPage{}, f.absent(ctx, node, func() (bool, error) {
+			running, unread := runners(ctx, f.leases)
+			return running[node], unread
+		}), nil
 	}
 	switch rep.Answer {
 	case AnswerDone:
@@ -314,21 +361,24 @@ func (f *Fleet) askReplay(ctx context.Context, owner, turn uuid.UUID, node strin
 
 // admitted opens one request this node was sent, and reports the request to
 // carry out, or a reply to send without carrying anything out, or neither
-// (the request is not this node's to answer, or not the fleet's).
+// (the request is not this node's to answer, or not the fleet's). elsewhere
+// answers a request addressed to another node or boot, nil for none.
 func admitted[Q addressed, R signedask.Reply](ctx context.Context, f *Fleet, ch *signedask.Channel[Q, R],
-	seen *signedask.Guard, raw []byte, unverified func(Q, string) R) (Q, *R, error) {
+	seen *signedask.Guard, raw []byte, unverified func(Q, string) R, elsewhere func(Q) *R) (Q, *R, error) {
 
 	var zero Q
-	// ADDRESSED BEFORE THE TAKE: a request names this node, or none (a probe
-	// every node answers), so only the node running the turn keeps a stop.
-	a := ch.AdmitTo(ctx, raw, seen, f.now(), func(q Q) bool {
-		node, _ := q.target()
-		return node == f.node || node == ""
+	// ADDRESSED BEFORE THE TAKE ([addressed.addressedTo]), so only the
+	// process running the turn keeps a stop.
+	a := ch.AdmitTo(raw, seen, f.now(), func(q Q) bool {
+		return q.addressedTo(f.node, f.incarnation)
 	})
 	switch a.Disposition {
 	case signedask.Admitted:
 		return a.Request, nil, nil
 	case signedask.NotAddressed:
+		if rep := elsewhere(a.Request); rep != nil {
+			return zero, rep, nil
+		}
 		return zero, nil, errNotThisNode
 	case signedask.KeyUnknown:
 		// UNTRUSTED, read for the one thing the answer needs: whether
@@ -366,16 +416,26 @@ func (f *Fleet) serving() Server {
 
 // answerReplay is the replay channel's answerer.
 func (f *Fleet) answerReplay(ctx context.Context, raw []byte) ([]byte, error) {
+	// THE REQUEST'S ARRIVAL at this process, stamped by the queue before any
+	// wait for a slot (queue.Arrived): its read is bounded by the asker's
+	// wait counted from it on this node's runtime clock (signedask.Due).
+	arrived := queue.Arrived(ctx)
 	req, early, err := admitted(ctx, f, f.replays, f.replayTaken, raw,
 		func(q ReplayRequest, why string) ReplayReply {
 			return ReplayReply{V: FleetWireVersion, Request: q.ID, Node: f.node, Turn: q.Turn,
 				Answer: AnswerUnverified, Unverified: why}
-		})
+		}, func(ReplayRequest) *ReplayReply { return nil })
 	switch {
 	case err != nil:
 		return nil, err
 	case early != nil:
 		return f.replays.SealReply(*early)
+	}
+	due, nobody := signedask.Due(arrived, req.BudgetMS, time.Now())
+	if nobody != "" {
+		f.log.WarnContext(ctx, "assistant_fleet_request_refused", "turn", req.Turn,
+			"disposition", string(signedask.Stale), "detail", nobody)
+		return nil, fmt.Errorf("live: a replay not to be taken: %s", nobody)
 	}
 	out := ReplayReply{V: FleetWireVersion, Request: req.ID, Node: f.node, Turn: req.Turn}
 	server := f.serving()
@@ -384,7 +444,7 @@ func (f *Fleet) answerReplay(ctx context.Context, raw []byte) ([]byte, error) {
 	}
 	if req.Probe {
 		// EVERY NODE ANSWERS A PROBE, one that knows nothing of the turn
-		// included, so the asker can stop as soon as the roster has.
+		// included, so the asker can stop as soon as every runner has.
 		last, probeErr := server.LastHere(ctx, req.Owner, req.Turn)
 		switch {
 		case errors.Is(probeErr, ErrNotRunning):
@@ -398,18 +458,18 @@ func (f *Fleet) answerReplay(ctx context.Context, raw []byte) ([]byte, error) {
 		}
 		return f.replays.SealReply(out)
 	}
-	// HELD FROM BEFORE THE READ until the reply is written, waited for no
-	// longer than an asker waits. On a gap the read crosses the estate router
-	// to a data node, whose answerers ask nobody (internal/queue's package
-	// doc, "The node's answer budget").
-	wait, cancel := context.WithTimeout(ctx, f.askBudget)
-	release, err := f.answers.Acquire(wait, queue.AnswerReplay, replayWeight)
-	cancel()
+	// THE READ ENDS A REPLY'S TRIP BEFORE ITS ASKER STOPS LISTENING, its
+	// answer budget held from before it until the reply is written. On a gap
+	// the read crosses the estate router to a data node, whose answerers ask
+	// nobody (internal/queue's package doc, "The node's answer budget").
+	readCtx, cancel := context.WithDeadline(ctx, due.Add(-replyMargin))
+	defer cancel()
+	release, err := f.answers.Acquire(readCtx, queue.AnswerReplay, replayWeight)
 	if err != nil {
 		return nil, fmt.Errorf("live: replay turn %s: %w", req.Turn, err)
 	}
 	defer release()
-	frames, ended, err := server.ReplayHere(ctx, req.Owner, req.Turn, req.After)
+	frames, ended, err := server.ReplayHere(readCtx, req.Owner, req.Turn, req.After)
 	switch {
 	case errors.Is(err, ErrNotRunning):
 		out.Answer = AnswerNotRunning
@@ -420,8 +480,8 @@ func (f *Fleet) answerReplay(ctx context.Context, raw []byte) ([]byte, error) {
 		out.Answer = AnswerNotYours
 	case err != nil:
 		// A FAULT this node cannot answer through, answered by nobody: the
-		// asker hears a runner that did not answer, which the roster
-		// tells from one that is gone.
+		// asker hears a runner that did not answer, which the runner
+		// leases tell from one that is gone.
 		return nil, fmt.Errorf("live: replay turn %s: %w", req.Turn, err)
 	default:
 		page := pageOf(frames, ended)
@@ -436,6 +496,33 @@ func (f *Fleet) answerReplay(ctx context.Context, raw []byte) ([]byte, error) {
 		out.Answer, out.Page = AnswerDone, enc
 	}
 	return f.replays.SealReply(out)
+}
+
+// stopElsewhere answers a stop the fleet signed for some process other than
+// this one as it runs now, which took no id and stopped nothing. One naming
+// this node under another boot says it restarted, naming the boot it runs now,
+// so its asker asks once more; one naming no node, or no node's boot
+// ([incarnation.Split]), is logged and answered by nobody, as one naming
+// another node is.
+func (f *Fleet) stopElsewhere(ctx context.Context, q StopRequest) *StopReply {
+	node, _, ok := incarnation.Split(q.To)
+	switch {
+	case q.To == "":
+		f.log.WarnContext(ctx, "assistant_fleet_request_refused", "turn", q.Turn,
+			"disposition", string(signedask.NotAddressed), "detail", "a stop names no node to "+
+				"carry it (an older build's asker: finish the upgrade); nothing was stopped")
+	case !ok:
+		f.log.WarnContext(ctx, "assistant_fleet_request_refused", "turn", q.Turn,
+			"disposition", string(signedask.NotAddressed), "detail", fmt.Sprintf("a stop names %q, "+
+				"which is no node's boot; nothing was stopped", q.To))
+	case node == f.node:
+		f.log.InfoContext(ctx, "assistant_fleet_request_refused", "turn", q.Turn,
+			"disposition", string(AnswerRestarted), "detail", "a stop names a boot this node "+
+				"no longer runs; nothing was stopped, and its asker is told the boot it runs now")
+		return &StopReply{V: FleetWireVersion, Request: q.ID, Node: f.node, Turn: q.Turn,
+			Answer: AnswerRestarted, Boot: f.incarnation}
+	}
+	return nil
 }
 
 // pageOf cuts frames to one page of at most [ReplayPageBytes] of encoded
@@ -460,7 +547,7 @@ func (f *Fleet) answerStop(ctx context.Context, raw []byte) ([]byte, error) {
 		func(q StopRequest, why string) StopReply {
 			return StopReply{V: FleetWireVersion, Request: q.ID, Node: f.node, Turn: q.Turn,
 				Answer: AnswerUnverified, Unverified: why}
-		})
+		}, func(q StopRequest) *StopReply { return f.stopElsewhere(ctx, q) })
 	switch {
 	case err != nil:
 		return nil, err

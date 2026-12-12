@@ -172,7 +172,6 @@ export const VENDORS: Readonly<Record<AtlasVendor, { name: string; mark?: MarkVe
   gitlet: { name: "Gitlet", mark: "crewlet" },
   google: { name: "Google", mark: "google" },
   google_cloud: { name: "Google Cloud", mark: "google-cloud" },
-  mattermost: { name: "Mattermost", mark: "mattermost" },
   meta: { name: "Meta", mark: "meta" },
   openai: { name: "OpenAI" },
   scaleway: { name: "Scaleway", mark: "scaleway" },

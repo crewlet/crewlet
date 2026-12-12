@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -340,7 +341,7 @@ func filesSurfaceOver(t *testing.T, halves func() (workapi.Halves, bool),
 	c authz.Chart, pace func() time.Time) *fileSurface {
 	t.Helper()
 	r := &rig{t: t, audit: &auditLog{}}
-	svc, err := workapi.New(workapi.Options{
+	svc, err := workapi.New(workapi.Options{Clock: fleettime.New(nil, nil),
 		Halves: halves, Chart: c, Operator: r.operator(c, halves),
 		Audit: r.audit, PaceClock: pace,
 	})

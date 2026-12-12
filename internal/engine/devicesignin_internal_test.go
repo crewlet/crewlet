@@ -13,11 +13,23 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
+
+// wallClock is this node's own clock moved by d, unmeasured: the fleet time a
+// record another node wrote d from now would carry.
+func wallClock(d time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return time.Now().Add(d) }, nil)
+}
+
+// wallStarted is a start d from now, and wallDeadline a deadline d from now,
+// on [wallClock].
+func wallStarted(d time.Duration) fleettime.Started   { return wallClock(d).Started() }
+func wallDeadline(d time.Duration) fleettime.Deadline { return wallClock(d).DeadlineIn(0) }
 
 // fakeDeviceLogin is a harness's device login a case drives: it prints its code at
 // once and waits for the case to end it or for its context to.
@@ -27,7 +39,7 @@ type fakeDeviceLogin struct {
 
 func (f *fakeDeviceLogin) login(ctx context.Context, _ *harness.Provider, out func(harness.DeviceCode)) error {
 	out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
-		ExpiresAt: time.Now().Add(15 * time.Minute)})
+		Lifetime: 15 * time.Minute})
 	select {
 	case err := <-f.finish:
 		return err
@@ -143,7 +155,7 @@ func TestADeviceSignInEndsWithItsNode(t *testing.T) {
 
 	// A NODE THAT DIED mid-session left a pending record nobody runs.
 	orphan := coord.DeviceSignIn{ID: uuid.New(), Entry: "other", Node: "node-gone",
-		Status: coord.DevicePending, StartedAt: time.Now(), ExpiresAt: time.Now().Add(15 * time.Minute),
+		Status: coord.DevicePending, StartedAt: wallStarted(0), ExpiresAt: wallDeadline(15 * time.Minute),
 		By: person.Name, ByKind: person.Kind}
 	if _, _, err := fleet.CreateDeviceSignIn(t.Context(), orphan); err != nil {
 		t.Fatal(err)
@@ -156,7 +168,7 @@ func TestADeviceSignInEndsWithItsNode(t *testing.T) {
 	// AND A RECORD PAST ITS LIFETIME is removed.
 	lapsed := orphan
 	lapsed.ID, lapsed.Entry, lapsed.Status = uuid.New(), "lapsed", coord.DeviceExpired
-	lapsed.ExpiresAt = time.Now().Add(-coord.DeviceSignInLinger - time.Minute)
+	lapsed.ExpiresAt = wallDeadline(-coord.DeviceSignInLinger - time.Minute)
 	if _, _, err := fleet.CreateDeviceSignIn(t.Context(), lapsed); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +210,7 @@ func TestUnknownLivenessIsNotADeadSession(t *testing.T) {
 	e.startDeviceSignIns(t.Context())
 	t.Cleanup(e.stopDeviceSignIns)
 	running := coord.DeviceSignIn{ID: uuid.New(), Entry: "codex-review", Node: "node-1",
-		Status: coord.DevicePending, StartedAt: time.Now(), ExpiresAt: time.Now().Add(15 * time.Minute),
+		Status: coord.DevicePending, StartedAt: wallStarted(0), ExpiresAt: wallDeadline(15 * time.Minute),
 		By: person.Name, ByKind: person.Kind}
 	if _, _, err := fleet.CreateDeviceSignIn(t.Context(), running); err != nil {
 		t.Fatal(err)
@@ -223,8 +235,8 @@ func TestALapsedSessionBlocksNoNewOne(t *testing.T) {
 	one := signInNode(t, fleet, leases, "node-1", login)
 	two := signInNode(t, fleet, leases, "node-2", login)
 	stale := coord.DeviceSignIn{ID: uuid.New(), Entry: "codex-review", Node: "node-1",
-		Status: coord.DevicePending, StartedAt: time.Now().Add(-time.Hour),
-		ExpiresAt: time.Now().Add(-coord.DeviceSignInLinger - time.Minute),
+		Status: coord.DevicePending, StartedAt: wallStarted(-time.Hour),
+		ExpiresAt: wallDeadline(-coord.DeviceSignInLinger - time.Minute),
 		By:        person.Name, ByKind: person.Kind}
 	if _, _, err := fleet.CreateDeviceSignIn(t.Context(), stale); err != nil {
 		t.Fatal(err)
@@ -320,7 +332,7 @@ func TestADeviceSignInsEndIsAudited(t *testing.T) {
 
 	// A SESSION WHOSE NODE IS GONE is audited by the sweep that fails it.
 	orphan := coord.DeviceSignIn{ID: uuid.New(), Entry: "other", Node: "node-gone",
-		Status: coord.DevicePending, StartedAt: time.Now(), ExpiresAt: time.Now().Add(15 * time.Minute),
+		Status: coord.DevicePending, StartedAt: wallStarted(0), ExpiresAt: wallDeadline(15 * time.Minute),
 		By: person.Name, ByKind: person.Kind}
 	if _, _, err := fleet.CreateDeviceSignIn(t.Context(), orphan); err != nil {
 		t.Fatal(err)
@@ -363,7 +375,7 @@ func TestARemovedModelsSignInGoesWithIt(t *testing.T) {
 		{ID: uuid.New(), Entry: "ended", Node: "node-1", Status: coord.DeviceExpired},
 		{ID: uuid.New(), Entry: "elsewhere", Node: "node-2", Status: coord.DevicePending},
 	} {
-		s.StartedAt, s.ExpiresAt, s.By, s.ByKind = time.Now(), time.Now().Add(15*time.Minute), person.Name, person.Kind
+		s.StartedAt, s.ExpiresAt, s.By, s.ByKind = wallStarted(0), wallDeadline(15*time.Minute), person.Name, person.Kind
 		if _, _, err := fleet.CreateDeviceSignIn(t.Context(), s); err != nil {
 			t.Fatal(err)
 		}

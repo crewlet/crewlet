@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -118,7 +119,7 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 		{"a node with no alarm table", patternsWork{}, read, nil,
 			advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true, EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true, Ledger: turns, AlarmsUnread: true}},
 	} {
-		s := Sources{Work: c.work, Usage: c.usage, AlarmsEvaluated: c.evaluated,
+		s := Sources{FleetTime: fleettime.New(nil, nil), Work: c.work, Usage: c.usage, AlarmsEvaluated: c.evaluated,
 			Alarms: func() []statelog.Alarm { return standing }}
 		got := s.advisorEvidence(t.Context(), &config.Company{}, now)
 		if !reflect.DeepEqual(got, c.want) {
@@ -146,10 +147,10 @@ func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, known := (Sources{}).fleetAlarms(t.Context()); known {
+	if _, known := (Sources{FleetTime: fleettime.New(nil, nil)}).fleetAlarms(t.Context()); known {
 		t.Error("a node with no coordination store says it read the fleet's alarms")
 	}
-	fleet, known := Sources{Coord: backend}.fleetAlarms(t.Context())
+	fleet, known := Sources{FleetTime: fleettime.New(nil, nil), Coord: backend}.fleetAlarms(t.Context())
 	if known {
 		t.Error("node-c has not evaluated its alarms, and the fleet's read as known")
 	}
@@ -179,7 +180,7 @@ func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, known := (Sources{Coord: settled}).fleetAlarms(t.Context()); !known {
+	if _, known := (Sources{FleetTime: fleettime.New(nil, nil), Coord: settled}).fleetAlarms(t.Context()); !known {
 		t.Error("every live node has evaluated, and the fleet's alarms read as unknown")
 	}
 	// A NODE SAYING NOTHING YET, its heartbeat carrying no status, may hold one.
@@ -187,7 +188,7 @@ func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 		Owner: "node-d:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	if _, known := (Sources{Coord: settled}).fleetAlarms(t.Context()); known {
+	if _, known := (Sources{FleetTime: fleettime.New(nil, nil), Coord: settled}).fleetAlarms(t.Context()); known {
 		t.Error("a live node with no status left the fleet's alarms known")
 	}
 }
@@ -269,7 +270,7 @@ func TestTheAdvisorNamesItsAlarmsUnreadOnce(t *testing.T) {
 		{"both unread", []string{advisor.UnreadWork, advisor.UnreadAlarms}, nil,
 			[]string{advisor.UnreadWork, advisor.UnreadAlarms}},
 	} {
-		s := Sources{Advisor: noticeLog{unread: c.unread}, Coord: c.fleet}
+		s := Sources{FleetTime: fleettime.New(nil, nil), Advisor: noticeLog{unread: c.unread}, Coord: c.fleet}
 		got, err := s.advisorNotices(t.Context(), Params{})
 		if err != nil {
 			t.Fatal(err)
@@ -297,7 +298,7 @@ func TestABlockingFindingsNoticeNamesItsFinding(t *testing.T) {
 		Severity: advisordomain.Severity(f.Severity), State: advisordomain.State(advisor.StateOpen), Body: body}
 	notices := func(rows ...advisordomain.FindingRow) []notice.Notice {
 		t.Helper()
-		got, err := Sources{Advisor: noticeLog{live: rows}, Now: func() time.Time { return now }}.
+		got, err := Sources{FleetTime: fleettime.New(nil, nil), Advisor: noticeLog{live: rows}, Now: func() time.Time { return now }}.
 			advisorNotices(t.Context(), Params{})
 		if err != nil {
 			t.Fatal(err)
@@ -337,7 +338,7 @@ func TestTheAdvisorReadsTheLedgerOverTheWeekByTheChartsHandles(t *testing.T) {
 		t.Fatal("the chart holds no ceo seat")
 	}
 	var asked usage.SpendQuery
-	s := Sources{
+	s := Sources{FleetTime: fleettime.New(nil, nil),
 		Company: func() (*config.Company, *org.Organization) { return cfg, roster },
 		Usage: ledgerUsage{asked: &asked, rows: []usage.TurnLedgerRow{
 			{AgentID: ceo.String(), Handle: "chief"}, {AgentID: "a-gone", Handle: "gone"}}},
@@ -377,7 +378,7 @@ func TestTheAdvisorReadsTheSeatsTheEnginePausedForAFailure(t *testing.T) {
 	}
 	app, _ := org.DeriveAgentID("Acme", "app")
 	ops, _ := org.DeriveAgentID("Acme", "ops")
-	s := Sources{Work: patternsWork{}, Pauses: pauseList{pauses: []coord.SeatPause{
+	s := Sources{FleetTime: fleettime.New(nil, nil), Work: patternsWork{}, Pauses: pauseList{pauses: []coord.SeatPause{
 		{Seat: app, Failure: &coord.SeatFailure{Kind: "sandbox_configuration", Basis: "b"}},
 		{Seat: ops},
 	}}}
@@ -412,7 +413,7 @@ func TestTheAlarmsHistoryIsReadOverTheWeek(t *testing.T) {
 	raised := now.Add(-time.Hour)
 	l := &episodeLog{rows: []advisordomain.AlarmEpisodeRow{{SeriesID: "s", Node: "data-1", Kind: "pool_starved",
 		Instance: "pool_starved", RaisedAt: raised}}}
-	got, err := Sources{Advisor: l}.alarmEpisodes(t.Context(), now)
+	got, err := Sources{FleetTime: fleettime.New(nil, nil), Advisor: l}.alarmEpisodes(t.Context(), now)
 	if err != nil || !l.since.Equal(now.Add(-advisor.Window)) {
 		t.Fatalf("read since %s (%v), want the week before %s", l.since, err, now)
 	}
@@ -478,7 +479,7 @@ func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, read := Sources{Coord: leases, NodeStatuses: fleet}.growthNotices(t.Context(), since.Add(time.Hour))
+	got, read := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet}.growthNotices(t.Context(), since.Add(time.Hour))
 	if !read {
 		t.Fatal("the status records read as unread")
 	}
@@ -517,7 +518,7 @@ func TestTheAdvisorNoticesNameTheClientsAMovedAddressLeftBehind(t *testing.T) {
 		Redirect: "https://old-tunnel.example.com/webhooks/mcp-oauth", At: time.Now()}
 	answer := func(r registeredClients) AdvisorNotices {
 		t.Helper()
-		got, err := Sources{Advisor: noticeLog{}, OAuthClients: r}.advisorNotices(t.Context(), Params{})
+		got, err := Sources{FleetTime: fleettime.New(nil, nil), Advisor: noticeLog{}, OAuthClients: r}.advisorNotices(t.Context(), Params{})
 		if err != nil {
 			t.Fatal(err)
 		}

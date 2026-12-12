@@ -398,9 +398,9 @@
 // [NodeWork.MemoryPools] adds up the pools a node runs, each at its worst by
 // the constant beside its measurement, half again, the heap's room under the
 // memory limit: where it hosts boxes, the base tier at its turns
-// (node.max_concurrent, bounding every read of its runs' boxes) and its peers'
-// reads, the takes, the large slot at its larger holder ([largeReadHeldBytes]),
-// and the readings' at a chain; and the transcript reads its API or its seats
+// (node.max_concurrent) and its peers' reads, the takes, the large slot
+// ([largeReadHeldBytes]), holdings' reads at a chain, and its runs' readings
+// (internal/nodebudget's count); and the transcript reads its API or its seats
 // make. A Gitlet node keeps them first (gitproc's Options.Reserve), from the
 // engine, which alone reads the roles: a registry filled at run time would size
 // them by whichever pools had started first.
@@ -848,16 +848,16 @@
 // stages (redact.StreamHeldBytes); a string's class held, and a unit kept as
 // text's copies of its runs; two JSON rewrites; the archive's and the spool's
 // readers and writers; a unit's two ways; and the plan, a sixteenth of the
-// plaintext. About 167 MiB at the bound and
+// plaintext. About 213 MiB at the bound and
 // [scrubLongestMax], 16 MiB of it the plan and 11 MiB that value, near nothing
 // in a real session. A test holds it at a smaller bound, and
 // BenchmarkTheScrubAtThePlaintextBound measures it at the real one, both
 // readings from disk.
 // On two cores of the build machine:
 //
-//	one string to the bound:   16.2 s a scrub, held 17.8 MiB (256 MiB from 28 MiB)
-//	a million short lines:     22.1 s a scrub, held 1.4 MiB (160 MiB from 19 MiB)
-//	tiny definitions:          21.2 to 21.9 s a scrub, held 17.4 MiB (256 MiB from 0.5 MiB)
+//	one string to the bound:   16.2 s a scrub, held 18.9 MiB (256 MiB from 28 MiB)
+//	a million short lines:     22.1 s a scrub, held 1.7 MiB (160 MiB from 19 MiB)
+//	tiny definitions:          21.2 to 21.9 s a scrub, held 17.6 MiB (256 MiB from 0.5 MiB)
 //	a string of `pwd=x `:      136 s a scrub
 //	a file of `pwd=x` lines:   123 s a scrub
 //	`pwd=` lines, torn:        183 s a scrub

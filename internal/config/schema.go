@@ -10,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -35,8 +36,7 @@ const (
 // DECODER reads ([textTypes], [yaml11BoolPattern]): an empty value is unset, so
 // every position but the company root admits null. Tier A resolves `${VAR}`
 // first: a text leaf takes one anywhere, a number or switch a WHOLE one; Tier B
-// keeps it verbatim, except a `pointer` field, which admits a whole one beside
-// its rule. A credential's position carries [secretKeyword].
+// keeps it verbatim. A credential's position carries [secretKeyword].
 func Schema(tier Tier) ([]byte, error) {
 	var root reflect.Type
 	var title, id string
@@ -240,8 +240,9 @@ func (g *schemaGen) overrides() map[reflect.Type]map[string]any {
 	return map[reflect.Type]map[string]any{
 		// AN INSTANT IS ONE RFC 3339 TIMESTAMP, which is what the decoder
 		// reads into it: never the struct's unexported fields.
-		reflect.TypeOf(time.Time{}):  {"type": textTypes, "format": "date-time"},
-		reflect.TypeOf(org.Toggle{}): toggle,
+		reflect.TypeOf(time.Time{}):       {"type": textTypes, "format": "date-time"},
+		reflect.TypeOf(fleettime.Lapse{}): {"type": textTypes, "format": "date-time"},
+		reflect.TypeOf(org.Toggle{}):      toggle,
 		reflect.TypeOf(org.ProviderKeys(nil)): {
 			"anyOf":       []any{text, textList},
 			"description": "A provider key, or a fallback chain of them.",
@@ -458,18 +459,12 @@ func (g *schemaGen) fieldSchema(t reflect.Type, directives map[string]string, se
 // textSchema is a string field: any scalar, read as its text, held to the
 // field's enum or pattern where it can be seen, or empty, which is unset —
 // and, in Tier A, let through wherever it carries a reference, since what
-// that resolves to is decided on the node rather than in the file. A Tier B
-// `pointer` field is let through as ONE WHOLE reference and nothing looser:
-// its consumer resolves no other shape, so a reference inside other text is
-// the literal it looks like, and the field's own rule refuses it.
+// that resolves to is decided on the node rather than in the file.
 func (g *schemaGen) textSchema(directives map[string]string) map[string]any {
 	// The reference a field admits beside its own rule, if any.
 	var reference map[string]any
-	switch _, pointer := directives["pointer"]; {
-	case g.resolvesReferences:
+	if g.resolvesReferences {
 		reference = referenceSchema()
-	case pointer:
-		reference = wholeReferenceSchema()
 	}
 	if v, ok := directives["enum"]; ok {
 		closed := map[string]any{"enum": enumValues(strings.Split(v, "|"))}
@@ -662,7 +657,7 @@ func inlined(f reflect.StructField) bool {
 // put a WRONG rule in a public artifact.
 //
 // THE KEYS THE GENERATOR READS are `required`; for a string `enum`,
-// `pattern`, `maxlen` and `pointer`; for a number `min` and `max`; for a map
+// `pattern` and `maxlen`; for a number `min` and `max`; for a map
 // `maxkeys`. A key outside that set, or a non-numeric bound, would be dropped
 // without a word, so the suite refuses both (TestEveryDirectiveMeansWhatItSays).
 func parseDirectives(tag string) map[string]string {

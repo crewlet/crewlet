@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 )
@@ -44,7 +45,8 @@ func holdFor(t *testing.T, svc *Service, p iam.Principal, ends time.Time,
 	rig := &heldRig{opened: sessionOf(p), verb: verb}
 	r := httptest.NewRequest(http.MethodGet, "/executors/t/browser/frames", nil)
 	rig.held = svc.hold(t.Context(), credential{
-		who: &asking{principal: p}, opened: rig.opened, ends: ends,
+		who: &asking{principal: p}, opened: rig.opened,
+		ends: fleettime.StoredDeadline(ends), clock: fleettime.New(svc.now, nil),
 		decide: func(ctx context.Context) (*http.Request, *auth.Refusal) {
 			rig.decisions.Add(1)
 			return decide(r.Clone(ctx))
@@ -270,7 +272,7 @@ func TestAHeldRequestIsDecidedByWhatDecidesASocket(t *testing.T) {
 			b.API.Auth.Tokens = []config.APIToken{{ID: "ci", Token: "a-tier-a-token-long-enough",
 				Grants: []iam.Grant{iam.GrantWorklet}}}
 			b.API.Auth.Admin = iam.AdminServe
-			guard := auth.New(&b)
+			guard := auth.New(&b, fleettime.New(nil, nil))
 			r := httptest.NewRequest(http.MethodGet, "/executors/t/browser/frames", nil)
 			r.Header.Set("Authorization", "Bearer a-tier-a-token-long-enough")
 			r, _ = guard.Resolve(httptest.NewRecorder(), r)
@@ -314,7 +316,7 @@ func TestARequestItsRouteDidNotResolveIsNeverHeld(t *testing.T) {
 	t.Parallel()
 	svc := newDecidingService(t, authz.NoChart{})
 	b := config.DefaultBootstrap()
-	guard := auth.New(&b)
+	guard := auth.New(&b, fleettime.New(nil, nil))
 	var rechecks atomic.Int64
 	for _, c := range []struct {
 		how  iam.Resolution

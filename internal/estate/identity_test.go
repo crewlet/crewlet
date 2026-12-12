@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -133,7 +134,7 @@ func liveToken() credential.TokenRow {
 	return credential.TokenRow{
 		Applied: tokenApplied, Found: true, IsToken: true,
 		Verifier:  credential.TokenVerifier(machineID, machineSecret),
-		ExpiresAt: tokenNow.Add(24 * time.Hour),
+		ExpiresAt: fleettime.StoredDeadline(tokenNow.Add(24 * time.Hour)),
 		Grants:    []iam.Grant{iam.GrantWorklet},
 		Epoch:     2,
 		Owner: credential.TokenOwner{
@@ -166,10 +167,10 @@ func TestABindingCrossesWithoutItsCredentials(t *testing.T) {
 	}
 
 	// THE WIRE ITSELF, not the decoded answer: what the serving node sent.
-	srv := server{self: "data-a", local: f.nodes["data-a"], env: fleetEnvelopes,
+	srv := server{self: "data-a", incarnation: bootOf("data-a"), local: f.nodes["data-a"], env: fleetEnvelopes,
 		now: time.Now, seen: fleetEnvelopes.guard()}
 	req, sealed := signed(t, fleetEnvelopes, request{Op: opIdentityBinding.spec.name,
-		Args: json.RawMessage(`{"Login":"jane.doe"}`)})
+		To: bootOf("data-a"), Args: json.RawMessage(`{"Login":"jane.doe"}`)})
 	rep, why, err := fleetEnvelopes.openReply(srv.answer(t.Context(), laneShared, sealed), req.ID)
 	if err != nil || why != "" || rep.Err != nil || rep.Unserved != "" {
 		t.Fatalf("the binding was answered (%+v, %q, %v)", rep, why, err)

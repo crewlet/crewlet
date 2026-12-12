@@ -175,7 +175,7 @@ func unreadyReason(err error) gitlet.UnreadyReason {
 // could serve failed with the refusal.
 func passesFill(rep reply) bool {
 	switch rep.Unserved {
-	case unservedNoBackend, unservedUnauthenticated, unservedStale, unservedUnrecorded:
+	case unservedNoBackend, unservedUnauthenticated, unservedStale:
 		return true
 	case unservedBehind, unservedBehindConfig:
 		return rep.Unready.PassesFill()
@@ -199,7 +199,9 @@ func (r *Router) routeGit(ctx context.Context, spec *opSpec, actor *Actor, x exc
 	w := &walk{}
 	own, ownHalf := r.ownGit(w)
 	budget := r.budgetFor(ctx, spec, x)
-	nodes, err := r.gitPlacement.Holders()
+	holders, err := r.gitPlacement.Holders()
+	nodes, owners := holderNodes(holders)
+	w.owners = owners
 	if err != nil {
 		// A placement that cannot say who serves git is UNKNOWN, never "no
 		// Gitlet node"; this node's own half needs no view, so it is the one
@@ -241,7 +243,7 @@ func (r *Router) routeGit(ctx context.Context, spec *opSpec, actor *Actor, x exc
 			}
 			continue
 		}
-		rep, got, err := r.askFor(ctx, spec, actor, attempt, node, budget, false, w.spent)
+		rep, got, err := r.askFor(ctx, spec, actor, attempt, node, w.owners[node], budget, false, w.spent)
 		if err != nil {
 			return nil, err
 		}
@@ -398,10 +400,11 @@ type homeReading struct {
 // no Gitlet node at all — none listed, and no half of this node's — is
 // [ErrNoGitletNode].
 func (r *Router) readHomes() (homeReading, error) {
-	nodes, err := r.gitPlacement.Holders()
+	holders, err := r.gitPlacement.Holders()
 	if err != nil {
 		return homeReading{}, fmt.Errorf("read who serves git: %w", err)
 	}
+	nodes, _ := holderNodes(holders)
 	_, own := r.gitHalf()
 	if !own && !slices.ContainsFunc(nodes, func(n string) bool { return n != "" && n != r.self }) {
 		return homeReading{}, ErrNoGitletNode

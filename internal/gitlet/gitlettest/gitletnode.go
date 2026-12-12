@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/compact"
@@ -30,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/query"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -94,7 +96,7 @@ func (c *Credentials) OperatorID(person string) string {
 // guard is the API's guard over [Credentials.Guard], each person's token bound
 // to their own seat and ci's to none.
 func (c *Credentials) guard() *auth.Guard {
-	return auth.New(c.Guard()).BindSeats(auth.SeatBindings{Directory: c, Chart: c})
+	return auth.New(c.Guard(), fleettime.New(nil, nil)).BindSeats(auth.SeatBindings{Directory: c, Chart: c})
 }
 
 // BoundSeat is the identity directory's row under a token's login
@@ -177,7 +179,7 @@ type GitOptions struct {
 	// 0 is the pool's default.
 	MaxTransfers, MaxProcesses int
 	// Memory is the memory the node declares to its pool, which sizes its
-	// lanes and its cache's background budget by it (gitproc.Options.Memory);
+	// lanes and its cache's background budget by it (gitproc.Options.ReadMemory);
 	// 0 is nodeMemory, never the machine's.
 	Memory int64
 	// CacheMaxBytes is the cache's budget; 0 is defaultCacheMaxBytes.
@@ -369,7 +371,7 @@ func (g *GitletNode) start(t testing.TB) *gitIncarnation {
 	}
 	defer layout.Release()
 	if n.pool, err = gitproc.New(ctx, gitproc.Options{Path: g.o.GitPath, Home: layout.Home,
-		MaxProcesses: g.o.MaxProcesses, MaxTransfers: g.o.MaxTransfers, Memory: g.o.Memory,
+		MaxProcesses: g.o.MaxProcesses, MaxTransfers: g.o.MaxTransfers, ReadMemory: nodememory.Fixed(g.o.Memory),
 		Metrics: n.metrics}); err != nil {
 		t.Fatalf("gitlettest: %s's git pool: %v", n.id, err)
 	}
@@ -534,12 +536,14 @@ type GitPlacement struct {
 // Listing is the Placement's own listing — one read of it — with what each Gitlet
 // node it lists says beside it.
 func (p GitPlacement) Listing() (estate.GitListing, error) {
-	nodes, err := p.Holders()
+	holders, err := p.Holders()
 	if err != nil {
 		return estate.GitListing{}, err
 	}
-	listing := estate.GitListing{Nodes: nodes, Budgets: map[string]int64{}}
-	for _, id := range nodes {
+	listing := estate.GitListing{Budgets: map[string]int64{}}
+	for _, h := range holders {
+		id := h.Node
+		listing.Nodes = append(listing.Nodes, id)
 		g := p.Node(id)
 		if g == nil {
 			continue

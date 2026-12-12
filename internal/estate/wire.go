@@ -284,6 +284,14 @@ type request struct {
 
 	Op string `json:"op"`
 
+	// To is the node asked, as it runs now: its incarnation, as its presence
+	// lease names it (incarnation.New, [Holder.Owner]). A node admits
+	// only a request naming itself as it runs now ([Envelopes.admit]): another
+	// node's is [unservedNotAddressed], another boot's [unservedRestarted].
+	// REQUIRED: a request naming no node runs nowhere, as an older unreleased
+	// build gets no compatibility.
+	To string `json:"to"`
+
 	// Args and Actor are the operation's INPUTS, its arguments and the actor
 	// it runs as, crossing under the wire's rule ([encodeInput],
 	// [decodeInput]): a key only where it carries a value, and a key the
@@ -334,15 +342,6 @@ type request struct {
 // Binding is the request's id and deadline, as its envelope binds them
 // ([signedask.Request]).
 func (r request) Binding() (string, time.Time) { return r.ID, r.Deadline }
-
-// Writes is true for every operation but a declared read, the git arm's
-// writes included: a write replayed at a node that restarted would run again
-// as the actor it names (internal/signedask). An operation this build does not
-// declare runs nothing, and is counted a write so it is never taken unkept.
-func (r request) Writes() bool {
-	spec, known := registry[r.Op]
-	return !known || spec.class != opRead
-}
 
 // unservedReason is why a node answered without running an operation.
 type unservedReason string
@@ -411,11 +410,18 @@ const (
 	// node has already taken its id ([signedask.Guard]). Nothing ran.
 	unservedStale unservedReason = "stale"
 
-	// unservedUnrecorded: the request is a write and this node's own file
-	// would not keep its id ([signedask.Unrecorded]), so it ran nothing
-	// rather than run a write a replay after a restart could run again.
-	// Every class moves on.
-	unservedUnrecorded unservedReason = "unrecorded"
+	// unservedNotAddressed: the request names another node ([request.To]), so
+	// this one took nothing and ran nothing. Every class moves on.
+	unservedNotAddressed unservedReason = "not_addressed"
+
+	// unservedRestarted: the request names this node under another boot
+	// ([request.To]): it restarted since the asker's placement read it. It took
+	// nothing and ran nothing, names the boot that answered ([reply.Boot]), and
+	// is NO FAULT of the node: the asker asks that boot once, inside the same
+	// attempt, and never suspects it. It never reaches the walk as a reason: one
+	// answering that follow, or one whose follow cannot be sent, is a reply not
+	// believed ([Router.ask]).
+	unservedRestarted unservedReason = "restarted"
 )
 
 // outOfService says which of node's copies is out of service, in the words a
@@ -444,6 +450,11 @@ type reply struct {
 	// why. Nothing was executed, so every class may move on.
 	Unserved unservedReason `json:"unserved,omitempty"`
 	Detail   string         `json:"detail,omitempty"`
+
+	// Boot is, on a [unservedRestarted] reply and only there, the boot that
+	// answered (incarnation.New): the one its asker asks again
+	// ([Router.ask]).
+	Boot string `json:"boot,omitempty"`
 
 	// Unready is, for a GIT operation the git half could not answer
 	// (gitlet.ErrGitUnready: `behind`, or `behind_config` for that reason),

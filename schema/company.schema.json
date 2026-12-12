@@ -621,7 +621,7 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.mattermost, integrations.slack and the seats' Slack apps.",
+          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack and the seats' Slack apps.",
           "enum": [
             "chatlet",
             "vendor",
@@ -3030,14 +3030,6 @@
             "null"
           ]
         },
-        "mattermost_user_id": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
         "slack_user_id": {
           "type": [
             "string",
@@ -3201,10 +3193,6 @@
         "jira": {
           "$ref": "#/$defs/Jira",
           "description": "Jira instance or Cloud site, org read account and webhook secret. Absent = disabled."
-        },
-        "mattermost": {
-          "$ref": "#/$defs/Mattermost",
-          "description": "Mattermost instance and team. Absent = disabled."
         },
         "meta_ads": {
           "$ref": "#/$defs/MetaAds",
@@ -3758,6 +3746,15 @@
             "null"
           ]
         },
+        "kept_boxes_max_bytes": {
+          "description": "Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted.",
+          "maximum": 17592186044416,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "network": {
           "description": "Container network; setting it to none also cuts off the harness's LLM.",
           "type": [
@@ -4308,107 +4305,6 @@
           "description": "One tool's level, keyed by the server's own name for the tool (before tool_prefix): allow, approve or blocked.",
           "type": [
             "object",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "Mattermost": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/MattermostProvisioning",
-          "description": "Inputs the reconcile loop and the provisioning CLI both read."
-        },
-        "team": {
-          "description": "Team slug the agent bots belong to.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "typing_status": {
-          "description": "When to show the typing indicator (default always); it costs a request every few seconds per thinking seat.",
-          "enum": [
-            "always",
-            "addressed",
-            "",
-            null
-          ]
-        },
-        "url": {
-          "description": "Instance base URL, e.g. https://chat.example.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "MattermostProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "admin_token": {
-          "description": "System-admin token used to create and to disable the bots.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "channels": {
-          "description": "Channels every bot joins.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "display_name_suffix": {
-          "description": "Suffix on each bot display name, e.g. \" (AI)\".",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "username_prefix": {
-          "description": "Prefix on each bot username, e.g. agent-.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
             "null"
           ]
         }
@@ -6064,10 +5960,6 @@
           "$ref": "#/$defs/RoleJira",
           "description": "This seat's Jira access: whether it is on, its project role and its projects."
         },
-        "mattermost": {
-          "$ref": "#/$defs/RoleMattermost",
-          "description": "This seat's Mattermost bot: whether it is on, its roles and its channels."
-        },
         "meta_ads": {
           "$ref": "#/$defs/RoleMetaAds",
           "description": "This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."
@@ -6127,84 +6019,6 @@
           },
           "type": [
             "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleMattermost": {
-      "additionalProperties": false,
-      "properties": {
-        "bot_token": {
-          "description": "Bot personal access token; one credential covers everything.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "channels": {
-          "description": "Channels this agent's bot is a member of.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent has a Mattermost bot. Off revokes its tokens and deactivates it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "roles": {
-          "description": "Mattermost roles: system_user, plus system_post_all_public or system_post_all, or system_admin.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "username": {
-          "anyOf": [
-            {
-              "pattern": "^[a-z0-9][a-z0-9._-]*$"
-            },
-            {
-              "const": ""
-            },
-            {
-              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
-            }
-          ],
-          "description": "Bot username, or one whole ${VAR} naming it; defaults to the seat handle.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
             "null"
           ]
         }
@@ -7336,7 +7150,6 @@
             "github",
             "gitlab",
             "google_cloud",
-            "mattermost",
             "scaleway",
             "slack",
             "",

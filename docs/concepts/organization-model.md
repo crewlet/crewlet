@@ -69,8 +69,8 @@ Role (a SEAT: can live at root level OR inside a unit)
 │                                       handle: nothing references a seat by it)
 ├── Responsibilities, BehavioralGuidelines []string
 ├── Contact *HumanContact              (human seats, optional: slack_user_id,
-│                                       mattermost_user_id, atlassian_account_id,
-│                                       github_login, gitlab_username — where a
+│                                       atlassian_account_id, github_login,
+│                                       gitlab_username — where a
 │                                       message can be sent. Who holds the seat
 │                                       on the engine's own surface is the
 │                                       identity directory's, not a field here)
@@ -116,7 +116,6 @@ Role (a SEAT: can live at root level OR inside a unit)
 │                                       Agent seats only)
 ├── Slack SlackIdentity                (role.integrations.slack: this seat's OWN
 │                                       Slack app, bot_token and signing_secret)
-├── Mattermost MattermostIdentity      (role.integrations.mattermost: its bot)
 └── Schedules []Schedule               (role-scoped recurring work; see
                                         [Scheduling](scheduling.md))
 ```

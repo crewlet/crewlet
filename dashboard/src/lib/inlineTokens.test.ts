@@ -35,7 +35,6 @@ function said(text: string, owners: readonly string[] = []): string[] {
 const GITHUB: LinkHost = { kind: "github", url: "https://github.com", owners: ["acme"] };
 const GHE: LinkHost = { kind: "github", url: "https://github.example.com" };
 const GITLAB: LinkHost = { kind: "gitlab", url: "https://code.example.com/scm", owners: ["g"] };
-const MATTERMOST: LinkHost = { kind: "mattermost", url: "https://chat.example.com" };
 const JIRA: LinkHost = { kind: "jira", url: "https://jira.example.com" };
 const WIKI: LinkHost = { kind: "confluence", url: "https://wiki.example.com/confluence" };
 
@@ -203,12 +202,6 @@ describe("what an address is", () => {
       label: "g/app#3",
     });
     expect(describeLink("https://code.example.com/other/g/app", [GITLAB])?.vendor).toBeNull();
-    expect(
-      describeLink("https://chat.example.com/team/channels/design-review", [MATTERMOST]),
-    ).toMatchObject({
-      vendor: "mattermost",
-      label: "~design-review",
-    });
     expect(describeLink("https://jira.example.com/browse/MOB-12", [JIRA])).toMatchObject({
       vendor: "atlassian",
       label: "MOB-12",
@@ -264,30 +257,18 @@ describe("what an address is", () => {
   });
 
   // A LABEL IS ONLY WHAT AN ADDRESS IS REBUILT FROM: a Confluence page's
-  // title and a path segment no app allows are the writer's words, and a
-  // label made of them says whatever the writer chose beside a vendor's mark.
+  // title is the writer's words, and a label made of them says whatever the
+  // writer chose beside a vendor's mark.
   //
-  // Mutation: label a page by its title, or a channel by any segment, and
-  // these show the writer's words.
+  // Mutation: label a page by its title and this shows the writer's words.
   test("no label carries words the rebuilt address drops", () => {
-    const own: LinkHost[] = [
-      { kind: "confluence", url: "https://acme.atlassian.net/wiki" },
-      MATTERMOST,
-    ];
+    const own: LinkHost[] = [{ kind: "confluence", url: "https://acme.atlassian.net/wiki" }];
     const page = describeLink(
       "https://acme.atlassian.net/wiki/spaces/D/pages/2/Sign+in+to+GitHub",
       own,
     );
     expect(page?.label).toBe("D page 2");
     expect(page?.label).not.toContain("GitHub");
-    const channel = describeLink("https://chat.example.com/team/channels/Sign%20in%20to%20GitHub", [
-      MATTERMOST,
-    ]);
-    expect(channel?.label).not.toContain("Sign in");
-    expect(channel?.canonical).toBeNull();
-    const post = describeLink("https://chat.example.com/Sign%20in/pl/abc123", [MATTERMOST]);
-    expect(post?.label).not.toContain("Sign in");
-    expect(post?.canonical).toBeNull();
   });
 
   // A CONFLUENCE PAGE IS REBUILT AS ITS SPACE AND ID ALONE: a segment before

@@ -1,3 +1,6 @@
+// Package signedasktest is a signed channel's meter for tests: [Held] counts
+// the ids a channel's guards hold (signedask.Meter), as the engine's ids_held
+// gauge does, and [Uncounted] binds a count nobody reads.
 package signedasktest
 
 import (

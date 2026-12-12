@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -18,7 +19,7 @@ import (
 func (h *fleetHarness) modelCheck(entry, node string) coord.ModelCheck {
 	return coord.ModelCheck{
 		ID: uuid.NewSHA1(uuid.NameSpaceURL, []byte("check/"+entry+"/"+node)), Entry: entry, Node: node,
-		Smoke: true, StartedAt: h.now(), Deadline: h.now().Add(3 * time.Minute),
+		Smoke: true, StartedAt: fleetAt(h.now()).Started(), Deadline: fleetAt(h.now()).DeadlineIn(3 * time.Minute),
 		By: "jane-doe", ByKind: iam.ActorHuman, OperatorID: sessionOf("jane-doe"),
 	}
 }
@@ -44,7 +45,7 @@ var modelCheckCases = []fleetCase{{
 			h.t.Fatalf("a second check of the entry = (%v, %v), want it refused", again, againErr)
 		}
 		ended := first
-		ended.EndedAt, ended.Answer = h.now().Add(40*time.Second), json.RawMessage(`{"ok":true,"lines":[]}`)
+		ended.EndedAt, ended.Answer = fleetAt(h.now().Add(40*time.Second)).Started(), json.RawMessage(`{"ok":true,"lines":[]}`)
 		moved, ok, err := h.f.UpdateModelCheck(h.ctx, ended)
 		if err != nil || !ok || moved.Version == first.Version {
 			h.t.Fatalf("UpdateModelCheck at the version read = %+v (%v, %v)", moved, ok, err)
@@ -75,13 +76,13 @@ var modelCheckCases = []fleetCase{{
 	name: "a model check names its id, entry, node, lifetime and author, and ends with an answer or a failure",
 	fn: func(h *fleetHarness) {
 		good := h.modelCheck("sonnet", "node-1")
-		ended := func(c *coord.ModelCheck) { c.EndedAt = c.StartedAt.Add(time.Second) }
+		ended := func(c *coord.ModelCheck) { c.EndedAt = fleetAt(h.now().Add(time.Second)).Started() }
 		for name, mutate := range map[string]func(*coord.ModelCheck){
 			"no id":               func(c *coord.ModelCheck) { c.ID = uuid.Nil },
 			"no entry":            func(c *coord.ModelCheck) { c.Entry = "" },
 			"no node":             func(c *coord.ModelCheck) { c.Node = "" },
-			"no start":            func(c *coord.ModelCheck) { c.StartedAt = time.Time{} },
-			"a deadline at start": func(c *coord.ModelCheck) { c.Deadline = c.StartedAt },
+			"no start":            func(c *coord.ModelCheck) { c.StartedAt = fleettime.Started{} },
+			"a deadline at start": func(c *coord.ModelCheck) { c.Deadline = c.StartedAt.Deadline(0) },
 			"no author":           func(c *coord.ModelCheck) { c.By = "" },
 			"no kind":             func(c *coord.ModelCheck) { c.ByKind = "" },
 			"running with an answer": func(c *coord.ModelCheck) {
@@ -94,7 +95,7 @@ var modelCheckCases = []fleetCase{{
 				c.Answer, c.Failure = json.RawMessage(`{}`), "the node stopped"
 			},
 			"ended before it started": func(c *coord.ModelCheck) {
-				c.EndedAt, c.Failure = c.StartedAt.Add(-time.Second), "the node stopped"
+				c.EndedAt, c.Failure = fleetAt(h.now().Add(-time.Second)).Started(), "the node stopped"
 			},
 			"an answer past its bound": func(c *coord.ModelCheck) {
 				ended(c)
@@ -126,7 +127,7 @@ var modelCheckCases = []fleetCase{{
 	name: "a model check's answer at its bound reads back whole",
 	fn: func(h *fleetHarness) {
 		c := h.modelCheck("sonnet", "node-1")
-		c.EndedAt, c.Answer = c.StartedAt.Add(time.Minute), answerOf(coord.MaxModelCheckAnswerBytes)
+		c.EndedAt, c.Answer = fleetAt(h.now().Add(time.Minute)).Started(), answerOf(coord.MaxModelCheckAnswerBytes)
 		if _, created, err := h.f.CreateModelCheck(h.ctx, c); err != nil || !created {
 			h.t.Fatalf("CreateModelCheck at the answer's bound = (%v, %v)", created, err)
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -52,6 +53,10 @@ type GrantDesk interface {
 	// after admit(raise) admits it. A lapsed request is [seataccess.ErrNoRequest];
 	// one it cannot save is a [*seataccess.GrantRefused].
 	Grant(ctx context.Context, asker, id string, permanent bool, admit func(raise bool) error) error
+
+	// Fleet is the fleet's time a seat's grants are judged and minted on (the
+	// engine's FleetTime): a grant lapses on every node at once.
+	Fleet() fleettime.Clock
 }
 
 // requestGrant is request_access's integration form.
@@ -90,6 +95,7 @@ func (t *requestAccess) requestGrant(ctx context.Context, turn *turnctx.Turn, ar
 		return failed(fmt.Sprintf("%s: %s's catalogue could not be read just now (%v); try again in "+
 			"a minute.", RequestAccessTool, seataccess.LaneName(lane), err)), nil
 	}
+	fleet := desk.Fleet().Pinned()
 	name := seataccess.LaneName(lane)
 	entry, listed := opts.Grantable(permission)
 	asked := seataccess.Grant{Permission: permission, Scope: scope, Target: target}
@@ -109,7 +115,7 @@ func (t *requestAccess) requestGrant(ctx context.Context, turn *turnctx.Turn, ar
 		return failed(fmt.Sprintf("%s: %s offers no permission %q an agent can be granted.%s Permissions "+
 			"that manage credentials, members or billing are never granted to an agent.",
 			RequestAccessTool, name, permission, nearest(opts, permission))), nil
-	case slices.ContainsFunc(seataccess.LiveGrants(want.Grants, time.Now()), func(g seataccess.Grant) bool {
+	case slices.ContainsFunc(seataccess.LiveGrants(want.Grants, fleet), func(g seataccess.Grant) bool {
 		return seataccess.GrantKey(g) == seataccess.GrantKey(asked)
 	}):
 		return failed(fmt.Sprintf("%s: you already hold %s there; read Your access.", RequestAccessTool,
@@ -138,14 +144,13 @@ func (t *requestAccess) requestGrant(ctx context.Context, turn *turnctx.Turn, ar
 		check.Grants = slices.Clone(check.Grants)
 		check.Grants[i].Unavailable = ""
 	}
-	asked.ExpiresAt = time.Now().UTC().Add(time.Duration(hours) * time.Hour)
-	if refusal := grantRefusal(check, want.Level, asked); refusal != "" {
-		return failed(RequestAccessTool + ": " + refusal + "."), nil
-	}
 	req := seataccess.GrantRequest{
 		ID: seataccess.NewRequestID(), Kind: lane.Kind(), Lane: lane, Handle: handle,
 		Permission: permission, Scope: scope, Hours: hours, Reason: why, Target: target,
 		Item: argString(args, "item"), Ask: person, AskedAt: time.Now().UTC(),
+	}
+	if refusal := grantRefusal(check, want.Level, req.Grant(false, fleet)); refusal != "" {
+		return failed(RequestAccessTool + ": " + refusal + "."), nil
 	}
 	if size := req.StoredBytes(); size > coord.MaxGrantRequestBytes {
 		return failed(fmt.Sprintf("%s: the request is %d bytes as it is kept, past the %d one request "+

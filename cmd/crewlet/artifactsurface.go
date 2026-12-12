@@ -66,11 +66,11 @@ func artifactsSurfaces(e *engine.Engine, boot *config.Bootstrap) (
 	// built from (engine.ArtifactServing), so a frame minted here and the
 	// document it loads there are one reading of the keyring and the URL.
 	if boot.API.Artifacts.ExternalBase() != "" {
-		tickets, origins, err := engine.ArtifactServing(boot) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
+		tickets, origins, err := engine.ArtifactServing(e, boot) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
 		if err != nil {
 			return nil, nil, fmt.Errorf("api: the artifact frames: %w", err)
 		}
-		frames, err := artifactserve.NewFrames(tickets, origins, nil)
+		frames, err := artifactserve.NewFrames(tickets, origins)
 		if err != nil {
 			return nil, nil, fmt.Errorf("api: the artifact frames: %w", err)
 		}
@@ -93,7 +93,7 @@ func artifactsGate(e *engine.Engine, boot *config.Bootstrap, arts estate.Artifac
 	return artifactsapi.Gate{
 		Heads: arts, Chart: engine.ChartAuthorityOf(e), Marks: arts,
 		Roster: companyRoster{e: e}, Limits: boot.Artifacts.Stamp,
-		ExternalBase: boot.API.ExternalBase(),
+		ExternalBase: boot.API.ExternalBase(), Clock: e.FleetTime(),
 		Company: func() config.CompanyArtifacts {
 			if company, _ := companyConfig(e); company != nil {
 				return company.Artifacts

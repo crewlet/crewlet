@@ -76,7 +76,7 @@ func GrowthToolDeps(e *Engine) builtin.GrowthDeps {
 		return builtin.GrowthDeps{}
 	}
 	return builtin.GrowthDeps{Products: e.growthProducts(), Requesters: turnRequesters{engine: e},
-		Chart: ChartAuthorityOf(e), Audit: e.GrowthAudit()}
+		Chart: ChartAuthorityOf(e), Clock: e.FleetTime(), Audit: e.GrowthAudit()}
 }
 
 // growthProducts are this node's growth products, made once.
@@ -163,7 +163,7 @@ func (c growthCards) Card(ctx context.Context, run sandbox.PendingRun, args map[
 		if err != nil {
 			return nil, err
 		}
-		card.LapsesAt = held.LapsesAt
+		card.LapsesAt = held.LapsesAt.Shown()
 		return &card, nil
 	}
 	return nil, nil

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // fake is a scripted Phases. Each phase reads the round-th entry of its
@@ -1082,10 +1083,10 @@ func TestAResumedTurnsFirstRoundOutrunsTheWallClockCap(t *testing.T) {
 	}
 	res, err := turn.Run(context.Background(), f, turn.Settings{
 		MaxIterations: 5,
-		Deadline:      now.Add(30 * time.Second),
+		Deadline:      fleettime.StoredDeadline(now.Add(30 * time.Second)),
 		// One minute per read, so the cap is already past by the time the
 		// loop reaches its first round boundary.
-		Now: func() time.Time { now = now.Add(time.Minute); return now },
+		Fleet: fleettime.New(func() time.Time { now = now.Add(time.Minute); return now }, nil),
 	}, turn.Input{RunID: "t1", Reply: turn.ToolReply(""), Resume: true, Round: 3})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -1120,11 +1121,11 @@ func TestAResumedTurnsWallClockBreachCountsOnlyItsOwnRounds(t *testing.T) {
 	}
 	res, err := turn.Run(context.Background(), f, turn.Settings{
 		MaxIterations: 5,
-		Deadline:      now.Add(30 * time.Second),
+		Deadline:      fleettime.StoredDeadline(now.Add(30 * time.Second)),
 		// One minute per read, and Run reads once to start the clock and once
 		// per round boundary — so the cap is already past when the re-entered
 		// round is exempted, and fires at the next boundary.
-		Now: func() time.Time { now = now.Add(time.Minute); return now },
+		Fleet: fleettime.New(func() time.Time { now = now.Add(time.Minute); return now }, nil),
 	}, turn.Input{
 		RunID: "t1", Reply: turn.ToolReply(""),
 		Resume: true, Round: 3,
@@ -1164,9 +1165,9 @@ func TestAResumedSegmentIsHeldToTheTurnsDeadline(t *testing.T) {
 	res, err := turn.Run(context.Background(), f, turn.Settings{
 		MaxIterations: 5,
 		// The turn began two hours before this segment, under a one-hour cap.
-		Deadline: began.Add(-time.Hour),
+		Deadline: fleettime.StoredDeadline(began.Add(-time.Hour)),
 		// A second per read: the segment has spent next to nothing of its own.
-		Now: func() time.Time { now = now.Add(time.Second); return now },
+		Fleet: fleettime.New(func() time.Time { now = now.Add(time.Second); return now }, nil),
 	}, turn.Input{RunID: "t1", Reply: turn.ToolReply(""), Resume: true, Round: 2})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -1367,9 +1368,9 @@ func TestAScheduledTurnStopsAtItsWallClockCap(t *testing.T) {
 	}
 	res, err := turn.Run(context.Background(), f, turn.Settings{
 		MaxIterations: 5,
-		Deadline:      now.Add(90 * time.Second),
+		Deadline:      fleettime.StoredDeadline(now.Add(90 * time.Second)),
 		// One minute passes per read; Run reads once per round boundary.
-		Now: func() time.Time { now = now.Add(time.Minute); return now },
+		Fleet: fleettime.New(func() time.Time { now = now.Add(time.Minute); return now }, nil),
 	}, turn.Input{RunID: "t-1", Reply: turn.NoReply()})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -1401,7 +1402,7 @@ func TestAnUncappedTurnRunsItsRounds(t *testing.T) {
 	}
 	res, err := turn.Run(context.Background(), f, turn.Settings{
 		MaxIterations: 3,
-		Now:           func() time.Time { return time.Unix(0, 0).Add(24 * time.Hour) },
+		Fleet:         fleettime.New(func() time.Time { return time.Unix(0, 0).Add(24 * time.Hour) }, nil),
 	}, turn.Input{RunID: "t-2", Reply: turn.NoReply()})
 	if err != nil {
 		t.Fatalf("Run: %v", err)

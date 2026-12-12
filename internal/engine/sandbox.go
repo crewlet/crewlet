@@ -100,15 +100,16 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 		runners = fakeRunners(play)
 	}
 	return sandbox.NewManager(sandbox.ManagerOptions{
-		Providers:        providers,
-		DefaultPlacement: sandbox.Placement(spec.RunIn()),
-		Runners:          runners,
-		HostGrace:        spec.HostGrace(),
-		DefaultPauseTTL:  secondsPtr(spec.PauseTTL()),
-		DefaultMaxTurns:  spec.MaxTurns(),
-		AttributeCommits: spec.AttributesCommits(),
-		DefaultSetup:     setupSteps(spec.Setup),
-		Telemetry:        otel,
+		Providers:         providers,
+		DefaultPlacement:  sandbox.Placement(spec.RunIn()),
+		Runners:           runners,
+		HostGrace:         spec.HostGrace(),
+		DefaultPauseTTL:   secondsPtr(spec.PauseTTL()),
+		DefaultMaxTurns:   spec.MaxTurns(),
+		AttributeCommits:  spec.AttributesCommits(),
+		DefaultSetup:      setupSteps(spec.Setup),
+		Telemetry:         otel,
+		KeptBoxesMaxBytes: spec.Local.KeptBoxesBudget(),
 	})
 }
 
@@ -1331,14 +1332,15 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// here every path publishes the completion below, so each start this
 	// frame makes is paired. A resume gathers no context of its own, so
 	// nothing slow is being skipped by waiting.
-	e.publishTurnStarted(ctx, tel, in.Run.DelegationDepth, in.Run.DelegationChain, true)
+	abandon := e.publishTurnStarted(ctx, tel, in.Run.DelegationDepth, in.Run.DelegationChain, true)
+	defer abandon()
 	// AND WHAT IT HOLDS, answered for by this node while the segment runs,
 	// as on the dispatch path — the row carries them too. See codeholds.go.
 	defer e.turnHolds.running(tel.holds)()
 	// THE TURN'S OWN DEADLINE, off the park: the cap bounds the turn a fire
 	// started, so the round this segment collects always runs and no round
 	// after it starts once that instant has passed ([turn.Settings.Deadline]).
-	res, err := turn.Run(ctx, r, company.TurnSettings(tel.deadline),
+	res, err := turn.Run(ctx, r, company.TurnSettings(tel.deadline, e.FleetTime()),
 		resumeInputFor(in, resumedReply))
 	// A SEGMENT THAT ENDED THE TURN — finished, or stopped by a person — is
 	// remembered here as ended, so a note that reaches this node after the
@@ -1572,6 +1574,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 	return RunnerInput{
 		Task:    resumeTask(in),
 		Compact: e.compactorFor(company),
+		Fleet:   e.FleetTime(),
 		// THE RUNNER NEEDS IT TOO, not just the loop. This field reaches
 		// runner.Config.Reply, which is what submit_work's own citation
 		// check reads — so a resumed turn with this unset accepted
@@ -2237,7 +2240,7 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	// The iteration rides BESIDE the blob: the coordinator files each
 	// launch's own record under it and never decodes the state.
 	suspended, err := rt.pending.MarkSuspended(ctx, turnID, sandbox.Suspension{
-		State: blob, Iteration: suspension.State.Round,
+		State: blob, Iteration: suspension.State.Round, At: charge.ended,
 	})
 	if errors.Is(err, sandbox.ErrRunEnding) || (err == nil && !suspended) {
 		// THE RUN WAS ENDED UNDER ITS LAUNCH. Where a person's stop ended
@@ -2836,6 +2839,9 @@ func (e *Engine) sandboxRuntimeOn(pending sandbox.PendingStore, manager *sandbox
 func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandbox.Manager) sandbox.CoordinatorOptions {
 	opts := sandbox.CoordinatorOptions{
 		Queue: e.backends.Queue, Pending: pending, Manager: manager,
+		// The fleet's time a run's cap, a held call's lapse and a seat's
+		// saves are judged on, read at each judgement.
+		Fleet:       e.FleetTime,
 		FailureKind: runner.ErrorKind,
 		// A resume this node or its infrastructure failed is handed back
 		// uncounted toward the give-up that ends a run, by the answer the
@@ -2896,6 +2902,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// AND A SEAT HOLDS UP TO ITS CAP OF RUNS, one per conversation
 		// (ADR-0169).
 		SeatCap: e.seatRunCap,
+		// AND EVERY COLLECTION OF A RUN'S BOX HERE goes on from the node's
+		// reading of the run (executortail.go).
+		Readings: e.readingTaker(),
 		// AND WHILE A RUN HOLDS A SEAT, the seat's held inbox is read and a
 		// wake from the run's requester about its work handed to it. See
 		// wakerouter.go.
@@ -2999,6 +3008,14 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// And every launch the engine weighed waits for its run's share of
 		// the node's box line, sized once as the node started (boxbudget.go).
 		BoxBudget: e.boxBudget(),
+		// And each box a conversation's turn ends in is kept where it ran for
+		// the conversation's next turn, recorded in the node's own file and
+		// held to the conversation's head (keptboxes.go, ADR-0204).
+		KeptBoxes: keptBoxes{db: e.backends.Store},
+		KeptMeter: keptMeter{metrics: e.metrics},
+	}
+	if e.executorHeads != nil {
+		opts.Heads = keptHeads{heads: e.executorHeads}
 	}
 	// ITS INCARNATION, whatever the lease store: the clock every instant this
 	// process stamps on a run's row names, as the bridge and the call holder
@@ -3149,7 +3166,7 @@ func (e *Engine) startSandboxWaiter(ctx context.Context) error {
 // by nothing else.
 func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration) sandbox.WaiterOptions {
 	return sandbox.WaiterOptions{
-		Queue: e.backends.Queue, Pending: rt.pending,
+		Queue: e.backends.Queue, Pending: rt.pending, Fleet: e.FleetTime,
 		// THE COORDINATOR'S CURRENT MANAGER, asked on every tick: an apply
 		// swaps it, and the poll outlives every revision.
 		Manager:  rt.coordinator.Manager,
@@ -3167,6 +3184,12 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// AND EVERY PASS RECOUNTS THE NODE'S BOX BUDGET from the runs it lists,
 		// and reclaims paused boxes for a launch that waits on it.
 		Boxes: rt.coordinator,
+		// AND EVERY RUN IT FINDS WORKING HAS ITS READING ADVANCED, so its
+		// collection goes on from it (executortail.go).
+		Readings: e.runReadings(),
+		// AND NO PASS RECLAIMS A BOX KEPT for its conversation's next turn,
+		// which the coordinator's own watch does (keptbox.go there).
+		Kept: rt.coordinator,
 	}
 }
 
@@ -3316,6 +3339,10 @@ const (
 	// pauses yet. Moved by the pause watch: a resume, or its first complete
 	// answer.
 	waitPause sandbox.Condition = "pause"
+
+	// waitHold: whatever runs the company holds it. Moved by the watch that
+	// sees the hold lifted (companyhold.go).
+	waitHold sandbox.Condition = "hold"
 
 	// waitTurnEngine — the company configures no model. Moved by the apply
 	// that brings one.
@@ -3653,6 +3680,13 @@ func (e *Engine) mayResumeAnswer(_ context.Context, handle string) (sandbox.Refu
 			Reason: "this node has not yet read whether the seat is paused"}, true
 	case c.Paused:
 		return sandbox.Refusal{Condition: waitPause, Reason: "a person paused this seat"}, true
+	case c.Held:
+		hold, _ := e.companyHeld()
+		reason := "the company is on hold"
+		if hold != nil {
+			reason = holdReason(hold)
+		}
+		return sandbox.Refusal{Condition: waitHold, Reason: reason}, true
 	case !c.TurnEngineReady:
 		return sandbox.Refusal{Condition: waitTurnEngine, Reason: "no turn engine"}, true
 	case !c.AdmitsTriggers:
@@ -4096,6 +4130,7 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	// and reports lifted.
 	e.forgetPauseHold(seat.ID)
 	e.forgetModelHold(seat.ID)
+	e.forgetCompanyHold(seat.ID)
 	// AND WHAT IT READ OF THE SEAT'S HELD CONVERSATIONS: the next holder reads its own.
 	e.conversations.forget(seat.ID)
 	// AND THE TOOL SESSIONS OF ITS EXECUTOR RUNS, which the seat's next

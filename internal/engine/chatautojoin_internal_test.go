@@ -43,7 +43,7 @@ func TestEveryAutoJoinRoomIsHandedTheChartAsTheEngine(t *testing.T) {
 	t.Parallel()
 	desk := &autoJoinDesk{rooms: []string{"general", "random", "launch"}, failOn: "random"}
 	seats := []string{"ceo", "jane", "qa"}
-	applyAutoJoin(t.Context(), desk, seats)
+	applyAutoJoin(t.Context(), desk, &followRun{}, seats)
 	if !slices.Equal(desk.asked, desk.rooms) {
 		t.Fatalf("the pass asked about %v, want every auto-join room %v: a "+
 			"room that failed must not stop the rooms after it", desk.asked, desk.rooms)
@@ -58,7 +58,7 @@ func TestEveryAutoJoinRoomIsHandedTheChartAsTheEngine(t *testing.T) {
 	}
 
 	quiet := &autoJoinDesk{listErr: errors.New("the estate is away")}
-	applyAutoJoin(t.Context(), quiet, seats)
+	applyAutoJoin(t.Context(), quiet, &followRun{}, seats)
 	if len(quiet.asked) != 0 {
 		t.Errorf("a pass that could not list the rooms wrote into %v", quiet.asked)
 	}

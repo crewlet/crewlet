@@ -92,17 +92,19 @@
 // deadline refuses it anyway.
 //
 // THE DEADLINE IS THE SENDING NODE'S INSTANT, JUDGED ON THE TAKING NODE'S
-// CLOCK, and two machines' clocks stand apart. A channel says how far it lets
-// them ([ClockAllowance]): its taking node admits a request until the deadline
-// plus that allowance by its own clock, and remembers the id as long — the
-// memory moves with the admission, or a replay arriving after the id was
-// forgotten, but inside the allowance, would be taken again. A channel built
-// without one judges the deadline on the taking node's clock alone. It is the
-// channel's to state, and none unless it does, because what a wider window
-// costs is a longer replay window, and what a replay does is the channel's
-// receiver's to weigh. A [Guard] is one per serving node and channel, never
-// shared: a scatter hands one request to every node, and each must take it
-// once.
+// CLOCK, and two machines' clocks stand apart. So EVERY CHANNEL STATES ITS
+// ALLOWANCE, an argument of [New] with no default: its taking node admits a
+// request until the deadline plus that allowance by its own clock, and
+// remembers the id as long. The memory moves with the admission, or a replay
+// arriving after the id was forgotten, but inside the allowance, would be
+// taken again. A channel built with none does not compile: judged on the
+// taking node's clock alone, a request from a node whose clock stands behind
+// by more than its wait is refused every time. What the allowance costs is a
+// longer replay window, and what a replay does is the channel's receiver's to
+// weigh, so each channel's allowance is a constant in its own package whose
+// comment says what a replay inside it does. A [Guard] is one per serving node
+// and channel, never shared: a scatter hands one request to every node, and
+// each must take it once.
 //
 // THE WAIT CROSSES AS A DURATION, never as the deadline: read on the taking
 // node's clock, the asker's instant cut the work it bounds short by the
@@ -122,33 +124,29 @@
 // is what makes it unique across a fleet without a coordinator and
 // unguessable by a member of the fleet that did not see the request.
 //
-// # A write's id outlives a restart
+// # A restart forgets, so a write names the process it is for
 //
-// A node that restarted inside a request's window would have forgotten an id
-// it held only in memory, and a captured request replayed at it would be taken
-// again: harmless for a read, and for a write the write runs again as the
-// actor it names. So every request says whether it writes
-// ([Request.Writes]), and a guard keeps a write's id in the node's own file
-// ([Channel.KeptGuard], [Ledger]), committed BEFORE the request is admitted,
-// for exactly as long as it holds it in memory. The FILE HAS THE LAST WORD: a
-// write whose id it holds already is a replay, whatever the memory says, so a
-// restart forgets nothing and the guard reads nothing back at boot. A write
-// whose id the file refuses runs nothing
-// ([Unrecorded]), and a guard without a file refuses every write: nothing
-// that writes is ever taken unrecorded. Reads stay in memory, where a restart
-// costs nothing. Each channel's request says whether it writes, and why a
-// note to a turn, the box bridge's relay and a watch of a seat's browser need
-// no file: each is taken only by the process it names, which a restart
-// replaces.
-//
-// The file holds no id past its window: each bucket the memory drops
-// ([Guard]) deletes every row past its own, and so does a guard's start, so its
-// rows are bounded as the memory is, by the writes a channel admits inside one
-// window.
+// A guard lives in memory, so a node that restarted inside a request's window
+// has forgotten the ids it took, and a captured request replayed at it would
+// be taken again: harmless for a read, and for a write the write runs again
+// as the actor it names. So a request whose replay would write names the
+// process it is for, its node as it runs now (`{node}:{boot}` for an estate
+// write, a broker removal and an Ask Crewlet stop), and only that process
+// takes it, judged before the take ([Channel.AdmitTo]). A replay after a
+// restart names an earlier boot and is [NotAddressed], so what the old process
+// took, the new one never takes, and no id need outlive the process that
+// holds it. A watch of a seat's browser and the box bridge's OPEN name their
+// holder's boot too, judged by the server after the take. Every other
+// channel accepts a replay after a restart, for a reason
+// internal/engine's TestEverySignedAskChannelSaysWhatAReplayAfterARestartDoes
+// states: a read or a probe, a note a restarted desk answers as no turn's, a
+// frame nobody serves any more, or a one-way frame, which keeps no id at all.
+// That test holds every channel the tree builds to a boot it names or to a
+// reason, so a new channel has to decide.
 //
 // BOTH INSTANTS ARE THIS NODE'S WALL CLOCK: admission judges the deadline on
-// it, and an id is kept until the deadline plus the allowance on it, so the
-// two move together. A clock stepped back only keeps an id longer; one
+// it, and an id is held until the deadline plus the allowance on it, so the
+// two move together. A clock stepped back only holds an id longer; one
 // stepped forward forgets an id only once it refuses the request anyway.
 //
 // # What a guard holds
@@ -171,9 +169,9 @@
 // TWO IDS MAY SHARE A KEY: with n ids held, a fresh request meets one at odds
 // of n in 2^64, about one in twenty trillion at a million. It is then refused
 // as a replay ([Stale]), nothing runs and its asker asks again; a shared key
-// never admits a replay, and the node's file keeps a write by its full id.
+// never admits a replay.
 //
-// # What arrives is one of seven, and each is handled once
+// # What arrives is one of six, and each is handled once
 //
 // [Channel.Admit] decides what a serving node may do with what it was sent:
 //
@@ -193,11 +191,9 @@
 //     deadline, its deadline and the allowance its channel gives two nodes'
 //     clocks had passed when it arrived, or this node has already taken its
 //     id. Runs nothing.
-//   - UNRECORDED: the fleet's, a write, and this node could not keep its id
-//     in its own file. A fact about THIS NODE: it runs nothing, and the asker
-//     may ask another.
-//   - NOT ADDRESSED: the fleet's, and for another node of a scatter
-//     ([Channel.AdmitTo]). Takes nothing, so only the node it names keeps it.
+//   - NOT ADDRESSED: the fleet's, and for another node, or this node under
+//     another boot ([Channel.AdmitTo]). Takes nothing, so only the node it
+//     names, as it runs now, keeps it.
 //
 // # And one way, for a frame a node shows to people
 //
@@ -220,13 +216,12 @@
 //
 // THE EXPIRY IS THE SENDING NODE'S INSTANT, JUDGED ON THE RECEIVING NODE'S
 // CLOCK, as a request's deadline is, so a one-way channel states its allowance
-// for two clocks as a request channel does ([ClockAllowance], which [NewOneWay]
-// takes as [New] does), and a receiver believes a frame until its expiry plus
-// that allowance. A receiver remembers no frame, so every copy of one is
-// believed as long as the original: what keeps a copy harmless inside the
-// allowance is what the channel's receiver makes of it, which is the channel's
-// to weigh before it states one. A channel built without one judges the expiry
-// on the receiving node's clock alone.
+// for two clocks as a request channel does (an argument of [NewOneWay], as of
+// [New]), and a receiver believes a frame until its expiry plus that
+// allowance. A receiver remembers no frame, so every copy of one is believed
+// as long as the original: what keeps a copy harmless inside the allowance is
+// what the channel's receiver makes of it, which is the channel's to weigh
+// before it states one.
 //
 // # And a read whose answer is shown
 //
@@ -255,7 +250,6 @@
 package signedask
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -264,12 +258,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/words"
 )
-
-var log = logging.Get("signedask")
 
 // Request is a channel's request as the envelope binds it.
 //
@@ -281,12 +272,6 @@ type Request interface {
 	// instant, by the sending node's clock, after which nobody is waiting
 	// for its answer.
 	Binding() (id string, deadline time.Time)
-
-	// Writes reports whether carrying the request out changes anything a
-	// second run would change again: a write as the actor it names, a voter
-	// removed, a note offered, a turn stopped. Its id is then kept in the
-	// node's own file until its window ends ([Channel.KeptGuard]).
-	Writes() bool
 }
 
 // Reply is a channel's reply as the envelope binds it.
@@ -315,51 +300,23 @@ type Channel[Q Request, R Reply] struct {
 	repliesOpened  *recordseal.Verifier
 
 	// apart is how far this channel lets the sending and the taking node's
-	// clocks stand apart ([ClockAllowance]); zero unless it was built with
-	// one.
+	// clocks stand apart, as [New] was given it.
 	apart time.Duration
 }
 
-// Option is a choice a channel is built with ([New], [NewOneWay]).
-type Option func(*options)
-
-// options is what the [Option]s a channel was built with chose.
-type options struct {
-	apart time.Duration
-}
-
-// ClockAllowance is how far apart, at most, the clocks of the node that sends a
-// request or a frame and the node that takes it may stand. A request's taking
-// node admits it until its deadline plus apart by its own clock, and remembers
-// its id exactly as long — or a replay arriving after it forgot the id, inside
-// the allowance, would be taken again. A one-way frame's receiver believes it
-// until its expiry plus apart, remembering nothing. Each channel states its
-// own, because a wider window keeps every id longer (a write's in the node's
-// file too) and is a longer one for a replay: of a frame, or of a read at a
-// node that restarted inside it, whose harm is the channel's to weigh. A
-// channel built without it judges the sender's instant on its own clock alone.
-// [New] and [NewOneWay] refuse a negative one.
-func ClockAllowance(apart time.Duration) Option {
-	return func(o *options) { o.apart = apart }
-}
-
-// choose is what opts choose for the channel name, refusing a negative clock
-// allowance, which would refuse a request before its deadline or a frame before
-// its expiry, and is a wiring fault in the channel that states it.
-func choose(name string, opts []Option) (options, error) {
-	var chosen options
-	for _, opt := range opts {
-		opt(&chosen)
+// refuseNegative refuses a negative allowance for the channel name: it would
+// refuse a request before its deadline or a frame before its expiry, and is a
+// wiring fault in the channel that states it.
+func refuseNegative(name string, apart time.Duration) error {
+	if apart < 0 {
+		return fmt.Errorf("signedask: %s: a clock allowance of %v is negative; it is how "+
+			"far two nodes' clocks may stand apart, zero or more", name, apart)
 	}
-	if chosen.apart < 0 {
-		return chosen, fmt.Errorf("signedask: %s: a clock allowance of %v is negative — it is how "+
-			"far two nodes' clocks may stand apart, zero or more", name, chosen.apart)
-	}
-	return chosen, nil
+	return nil
 }
 
 // allowed is the clause a stale sentence names its channel's clock allowance
-// in, empty where the channel states none.
+// in, empty where the channel allows zero.
 func allowed(apart time.Duration) string {
 	if apart <= 0 {
 		return ""
@@ -367,25 +324,28 @@ func allowed(apart time.Duration) string {
 	return fmt.Sprintf(", and the %v this channel allows two nodes' clocks to stand apart,", apart)
 }
 
-// New builds a node's half of the channel name from the fleet keyring — Tier A
+// New builds a node's half of the channel name from the fleet keyring (Tier A
 // `secrets.keys` and `secrets.active_key_id`, the ring every state-log record
-// is signed under — with the choices opts make ([ClockAllowance]). It refuses
-// a keyring that names no active key or holds no key at all, for the state
-// log's reason: a node that signed under nothing would be refused by every
-// peer, one request at a time, for ever. And it refuses a negative clock
-// allowance, which would refuse a request before its own deadline and is a
-// wiring fault in the channel that states it.
-func New[Q Request, R Reply](name string, ring recordseal.Keyring, opts ...Option) (*Channel[Q, R], error) {
+// is signed under), allowing the sending and the taking node's clocks to stand
+// up to apart: a request is admitted until its deadline plus apart by the
+// taking node's clock, and its id remembered as long (package doc, "A
+// signature can be replayed, so it is bound"). It refuses a keyring that names
+// no active key or holds no key at all, for the state log's reason: a node
+// that signed under nothing would be refused by every peer, one request at a
+// time, for ever. And it refuses a negative apart, which would refuse a
+// request before its own deadline and is a wiring fault in the channel that
+// states it.
+func New[Q Request, R Reply](name string, ring recordseal.Keyring, apart time.Duration) (*Channel[Q, R], error) {
 	if name == "" {
-		return nil, errors.New("signedask: a channel needs a name — it is the key domain " +
+		return nil, errors.New("signedask: a channel needs a name: it is the key domain " +
 			"its envelopes are signed under")
 	}
-	chosen, err := choose(name, opts)
-	if err != nil {
+	if err := refuseNegative(name, apart); err != nil {
 		return nil, err
 	}
 	c := &Channel[Q, R]{name: name, requestDomain: name + ".request", replyDomain: name + ".reply",
-		apart: chosen.apart}
+		apart: apart}
+	var err error
 	if c.requests, err = recordseal.NewSigner(c.requestDomain, ring); err != nil {
 		return nil, fmt.Errorf("signedask: %s: sign the requests this node sends: %w", name, err)
 	}
@@ -434,7 +394,7 @@ func (c *Channel[Q, R]) SealRequest(req Q) ([]byte, error) {
 
 // Disposition is what a serving node may do with one request it was sent.
 //
-// A NAMED TYPE WITH SEVEN VALUES rather than a bool, for the state log's own
+// A NAMED TYPE WITH SIX VALUES rather than a bool, for the state log's own
 // [recordseal.Verdict] reason: the failures have different answers — a key this
 // node does not hold is "ask another node", a tampered frame is "ask nobody,
 // believe nothing" — and a caller handed `false` for all of them would have to
@@ -452,11 +412,8 @@ const (
 	Undecodable Disposition = "undecodable"
 	// Stale is a request the fleet signed that is not to be taken now.
 	Stale Disposition = "stale"
-	// Unrecorded is a write the fleet signed whose id this node could not
-	// keep in its own file, so it runs nothing here.
-	Unrecorded Disposition = "unrecorded"
-	// NotAddressed is a request the fleet signed for another node
-	// ([Channel.AdmitTo]): nothing taken, nothing kept.
+	// NotAddressed is a request the fleet signed for another node, or for
+	// this one under another boot ([Channel.AdmitTo]): nothing taken.
 	NotAddressed Disposition = "not_addressed"
 )
 
@@ -465,9 +422,9 @@ type Admission[Q Request] struct {
 	Disposition Disposition
 
 	// Request is the request. VERIFIED where the disposition is [Admitted],
-	// [Stale] or [Unrecorded]; UNTRUSTED where it is [KeyUnknown] — decoded so the
-	// answer can say which id and which object it is about, and never
-	// carried out — and the zero value otherwise.
+	// [Stale] or [NotAddressed]; UNTRUSTED where it is [KeyUnknown], decoded so
+	// the answer can say which id and which object it is about and never
+	// carried out; and the zero value otherwise.
 	Request Q
 
 	// ID is the id a reply to it names: the verified id, or for
@@ -482,24 +439,22 @@ type Admission[Q Request] struct {
 
 // Admit opens one request a serving node was sent and decides what it may do
 // with it, judging its deadline on now — this node's clock — within the
-// allowance the channel gives two nodes' clocks ([ClockAllowance]), and its id
+// allowance the channel gives two nodes' clocks ([New]'s apart), and its id
 // against what seen has taken. An id is TAKEN only when the request is
 // admitted — and taken whether or not the caller then runs it, because every
 // asker mints a fresh id for every ask: a second arrival of one id is a replay
-// whatever the first was answered. A write is admitted only once its id is
-// committed to the node's file; ctx ends its wait for that commit only until
-// the file has taken it into one, answering [Unrecorded] with nothing kept.
-func (c *Channel[Q, R]) Admit(ctx context.Context, sealed []byte, seen *Guard, now time.Time) Admission[Q] {
-	return c.AdmitTo(ctx, sealed, seen, now, nil)
+// whatever the first was answered.
+func (c *Channel[Q, R]) Admit(sealed []byte, seen *Guard, now time.Time) Admission[Q] {
+	return c.AdmitTo(sealed, seen, now, nil)
 }
 
 // AdmitTo is [Channel.Admit] on a channel whose requests each name the node
-// they are for, scattered to every node: addressed says whether this node is
-// the one. It is asked only of a request the fleet signed, after it decoded,
-// so nothing unsigned learns which node holds what; and BEFORE the take, so a
-// request for another node is [NotAddressed], taking no id and writing no row.
-// Nil addresses every request.
-func (c *Channel[Q, R]) AdmitTo(ctx context.Context, sealed []byte, seen *Guard, now time.Time,
+// they are for (scattered to every node, or asked of one node as it runs now):
+// addressed says whether this node is the one. It is asked only of a request
+// the fleet signed, after it decoded, so nothing unsigned learns which node
+// holds what; and BEFORE the take, so a request for another node is
+// [NotAddressed], taking no id. Nil addresses every request.
+func (c *Channel[Q, R]) AdmitTo(sealed []byte, seen *Guard, now time.Time,
 	addressed func(Q) bool) Admission[Q] {
 
 	var out Admission[Q]
@@ -532,8 +487,8 @@ func (c *Channel[Q, R]) AdmitTo(ctx context.Context, sealed []byte, seen *Guard,
 		out.Disposition, out.Why = NotAddressed, "the request is for another node"
 		return out
 	}
-	if refused, why := seen.take(ctx, id, deadline, c.apart, now, req.Writes()); why != "" {
-		out.Disposition, out.Why = refused, why
+	if why := seen.take(id, deadline, c.apart, now); why != "" {
+		out.Disposition, out.Why = Stale, why
 		return out
 	}
 	out.Disposition = Admitted
@@ -586,12 +541,10 @@ func (c *Channel[Q, R]) OpenReply(sealed []byte, asked string) (rep R, why strin
 
 // Guard is the ids of the requests one serving node has taken on one channel,
 // each until its channel would refuse it anyway: its deadline plus the
-// allowance the channel gives two nodes' clocks ([ClockAllowance]). A request
+// allowance the channel gives two nodes' clocks ([New]'s apart). A request
 // whose id it holds is a replay, and one past that instant is refused before it
-// is looked up, so an id forgotten then is refused either way. A write's id is
-// kept in the node's file as well (package doc, "A write's id outlives a
-// restart"), and what the memory costs is the package doc's "What a guard
-// holds".
+// is looked up, so an id forgotten then is refused either way. What the memory
+// costs is the package doc's "What a guard holds".
 //
 // ONE PER SERVING NODE AND CHANNEL, never shared between nodes: a scatter
 // hands the same request to every node, and each of them takes it once.
@@ -612,27 +565,9 @@ type Guard struct {
 	// is nothing the fleet or anybody else can know in advance.
 	seed maphash.Seed
 
-	// file keeps the ids of the writes this guard takes under channel; nil
-	// on a guard that keeps nothing past a restart, which refuses every
-	// write ([Channel.Guard]).
-	file    Ledger
-	channel string
 	// move moves the count of the ids this guard's channel's guards hold, as
 	// its [Meter] bound it when the guard was built.
 	move func(by int64)
-}
-
-// Ledger is the node's own file as a guard keeps the ids of the writes it
-// takes in it (internal/store's TakenRequests). Every row names its channel,
-// so one file holds every channel's apart.
-type Ledger interface {
-	// Keep records id as taken on channel until until, committed durably
-	// before it returns. fresh is false, and nothing changed, where the file
-	// holds the id already: a replay.
-	Keep(ctx context.Context, channel, id string, until time.Time) (fresh bool, err error)
-
-	// Forget deletes channel's ids whose until is not after now.
-	Forget(ctx context.Context, channel string, now time.Time) error
 }
 
 // Meter binds a guard to the count of the ids its channel's guards hold:
@@ -653,10 +588,10 @@ type Meter func(channel string) (move func(by int64))
 // hour-scale allowance while a take probes at most a few dozen small maps.
 const guardBucket = 5 * time.Minute
 
-// Guard is an empty guard for this channel that keeps nothing past a restart,
-// for a channel none of whose requests writes ([Request.Writes]): it refuses a
-// write as [Unrecorded], so a channel wired without its file runs no write at
-// all. It counts the ids it holds where meter binds it.
+// Guard is an empty guard for this channel, counting the ids it holds where
+// meter binds it. It lives in memory: a restart is answered by the address a
+// request names (package doc, "A restart forgets, so a write names the
+// process it is for").
 //
 // A NIL METER, or one binding nothing, PANICS: an owner that forgot to bind
 // its meter is a wiring fault in code, found the first time anything builds
@@ -671,29 +606,7 @@ func (c *Channel[Q, R]) Guard(meter Meter) *Guard {
 		panic("signedask: " + c.name + ": a guard needs a Meter, or the ids it holds go uncounted: " +
 			"bind its owner's Held")
 	}
-	return &Guard{buckets: map[int64]map[uint64]struct{}{}, seed: maphash.MakeSeed(),
-		channel: c.name, move: move}
-}
-
-// KeptGuard is this channel's guard over the node's own file: every write it
-// takes is kept there until its window ends, and one the file holds already,
-// from before a restart, is a replay. It starts by deleting the ids past their
-// window, judged on now, and refuses to start where the file refuses that: a
-// file it cannot write is one it could keep no write in. meter is as
-// [Channel.Guard]'s.
-func (c *Channel[Q, R]) KeptGuard(ctx context.Context, file Ledger, now time.Time,
-	meter Meter) (*Guard, error) {
-
-	if file == nil {
-		return nil, fmt.Errorf("signedask: %s: a guard that keeps its writes needs the node's file", c.name)
-	}
-	g := c.Guard(meter)
-	if err := file.Forget(ctx, c.name, now); err != nil {
-		return nil, fmt.Errorf("signedask: %s: clear the requests this node took past their window "+
-			"(the node file's signed_request_taken table): %w", c.name, err)
-	}
-	g.file = file
-	return g, nil
+	return &Guard{buckets: map[int64]map[uint64]struct{}{}, seed: maphash.MakeSeed(), move: move}
 }
 
 // Close forgets every id the guard holds and withdraws them from its gauge,
@@ -711,79 +624,47 @@ func (g *Guard) Close() {
 
 // take records one request's id until its deadline plus apart — the last
 // instant its channel admits it, by this node's clock — answering why it may
-// not be taken now, and as what: empty where it was taken. The id is
+// not be taken now, as a [Stale] refusal: empty where it was taken. The id is
 // remembered exactly as long as it is admitted, never only to the deadline, or
 // a replay arriving after its bucket was dropped but inside the allowance
-// would be taken again. A write's id is held in memory first, so a concurrent
-// replay meets it, and committed to the file before it counts as taken.
-func (g *Guard) take(ctx context.Context, id string, deadline time.Time, apart time.Duration,
-	now time.Time, writes bool) (Disposition, string) {
-
+// would be taken again.
+func (g *Guard) take(id string, deadline time.Time, apart time.Duration, now time.Time) string {
 	until := deadline.Add(apart)
 	switch {
 	case g == nil:
 		// A WIRING FAULT, answered as refusals rather than a panic in a
 		// handler that serves the fleet: without a guard a replay could
 		// not be told from the request it repeats.
-		return Stale, "this node keeps no record of the requests it has taken, so it could " +
+		return "this node keeps no record of the requests it has taken, so it could " +
 			"not tell a replay from the request it repeats"
 	case id == "":
-		return Stale, "the request names no id, so a replay of it could not be told from it"
+		return "the request names no id, so a replay of it could not be told from it"
 	case deadline.IsZero():
-		return Stale, "the request names no deadline, so nothing bounds how long its id " +
+		return "the request names no deadline, so nothing bounds how long its id " +
 			"would have to be remembered"
 	case !now.Before(until):
-		return Stale, fmt.Sprintf("the request's deadline %s%s had passed when it arrived — "+
+		return fmt.Sprintf("the request's deadline %s%s had passed when it arrived: "+
 			"nobody is waiting for its answer", deadline.UTC().Format(time.RFC3339Nano), allowed(apart))
-	case writes && g.file == nil:
-		return Unrecorded, "this node keeps the ids it takes on this channel in memory only, " +
-			"and a write's id must outlive a restart; nothing ran"
 	}
-	dropped, why := g.hold(id, until, now)
-	if dropped && g.file != nil {
-		// A FAILED FORGET LEAVES ROWS THE NEXT DROP OR THE NEXT BOOT
-		// DELETES, so it refuses nothing.
-		if err := g.file.Forget(ctx, g.channel, now); err != nil {
-			log.WarnContext(ctx, "signed_requests_not_forgotten", "channel", g.channel,
-				"error", err.Error(), "detail", "the next dropped bucket or boot deletes them")
-		}
-	}
-	if why != "" {
-		return Stale, why
-	}
-	if !writes {
-		return "", ""
-	}
-	fresh, err := g.file.Keep(ctx, g.channel, id, until)
-	switch {
-	case err != nil:
-		g.release(id, until)
-		log.ErrorContext(ctx, "signed_request_unrecorded", "channel", g.channel, "request", id,
-			"error", err.Error(), "detail", "the node file did not keep the id of a write, so "+
-				"it ran nothing here; the asker may ask another node")
-		return Unrecorded, fmt.Sprintf("this node could not keep request %s in its own file (%v), "+
-			"so it ran nothing", id, err)
-	case !fresh:
-		return Stale, fmt.Sprintf("request %s was taken already, so this is a replay of it", id)
-	}
-	return "", ""
+	return g.hold(id, until, now)
 }
 
 // hold enters id in memory until until, first dropping every bucket that has
-// ended by now; dropped says one was. It probes every live bucket rather than
-// until's alone, so an id is one take however its copies' deadlines differ.
+// ended by now, answering why it was not taken: empty where it was. It probes
+// every live bucket rather than until's alone, so an id is one take however its
+// copies' deadlines differ.
 //
 // A KEY HELD ALREADY IS A REPLAY, though two ids may share one: such a fresh
 // request is refused, nothing runs and its asker asks again, so a shared key
 // costs an ask and never admits a replay (package doc, "What a guard holds").
-func (g *Guard) hold(id string, until, now time.Time) (dropped bool, why string) {
+func (g *Guard) hold(id string, until, now time.Time) string {
 	key, end := g.key(id), bucketEnd(until)
 	g.mu.Lock()
 	if g.closed {
 		g.mu.Unlock()
 		// STALE, as a request nobody waits for: its owner stopped serving, so
 		// no answer from here is coming, and the asker asks elsewhere.
-		return false, "this node has stopped taking requests on this channel here"
+		return "this node has stopped taking requests on this channel here"
 	}
 	was := g.held
 	replay := false
@@ -791,7 +672,6 @@ func (g *Guard) hold(id string, until, now time.Time) (dropped bool, why string)
 		if !now.Before(time.Unix(ends, 0)) {
 			g.held -= len(ids)
 			delete(g.buckets, ends)
-			dropped = true
 			continue
 		}
 		if _, held := ids[key]; held {
@@ -811,29 +691,9 @@ func (g *Guard) hold(id string, until, now time.Time) (dropped bool, why string)
 	g.mu.Unlock()
 	g.count(moved)
 	if replay {
-		return dropped, fmt.Sprintf("request %s was taken already, so this is a replay of it", id)
+		return fmt.Sprintf("request %s was taken already, so this is a replay of it", id)
 	}
-	return dropped, ""
-}
-
-// release forgets id, taken until until, a write the file would not keep: it
-// ran nothing, so it may be taken again.
-func (g *Guard) release(id string, until time.Time) {
-	key, end := g.key(id), bucketEnd(until)
-	g.mu.Lock()
-	ids := g.buckets[end]
-	_, held := ids[key]
-	if held {
-		delete(ids, key)
-		if len(ids) == 0 {
-			delete(g.buckets, end)
-		}
-		g.held--
-	}
-	g.mu.Unlock()
-	if held {
-		g.count(-1)
-	}
+	return ""
 }
 
 // key is id as this guard holds it: 64 bits under its own seed.

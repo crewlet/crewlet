@@ -234,18 +234,30 @@ const (
 	ExecutorBoxMemoryCorrectedBytes = "crewlet.executor.box_memory.corrected_bytes"
 	ExecutorBoxMemoryReclaimed      = "crewlet.executor.box_memory.reclaimed"
 
+	ExecutorReadingsDropped          = "crewlet.executor.readings.dropped"
+	ExecutorReadingsCountsOverBudget = "crewlet.executor.readings.counts_over_budget"
+
 	ExecutorSessionNotContinued  = "crewlet.executor.session.not_continued"
 	ExecutorSessionTrimmed       = "crewlet.executor.session.trimmed"
 	ExecutorSessionCarryFallback = "crewlet.executor.session.carry_fallback"
 	ExecutorCollectWithheld      = "crewlet.executor.collect.withheld"
 
 	ExecutorHomeCuts = "crewlet.executor.home.cuts"
+
+	ExecutorNextTurnBox    = "crewlet.executor.next_turn.box"
+	ExecutorKeptBoxesBytes = "crewlet.executor.kept_boxes.bytes"
 )
 
 // THE AUXILIARY PASSES' BUDGET GATE, which internal/engine asks before each
 // optional pass that calls a model (learningbudget.go).
 const (
 	AuxiliaryDeclined = "crewlet.auxiliary.declined"
+)
+
+// THE CONFIG APPLY'S FOLLOW STEPS a refusal for now keeps pending, which
+// internal/engine re-runs on the reconciler's tick (followpending.go).
+const (
+	FollowStepsPending = "crewlet.config_apply.follow_steps.pending"
 )
 
 // A TURN'S PREFETCH, which internal/agent/prefetch renders and internal/engine
@@ -260,4 +272,13 @@ const (
 const (
 	QueueAnswerHeldBytes = "crewlet.queue.answers.held_bytes"
 	QueueAnswerWait      = "crewlet.queue.answers.wait"
+)
+
+// TWO PROCESSES UNDER ONE NODE ID, as an asker meets them: internal/estate's
+// router, internal/engine's fleet broker and internal/assistant/live's stop
+// record these.
+const (
+	AssistantDuplicateBoots = "crewlet.assistant.duplicate_boots"
+	BrokerDuplicateBoots    = "crewlet.broker.duplicate_boots"
+	EstateDuplicateBoots    = "crewlet.estate.duplicate_boots"
 )

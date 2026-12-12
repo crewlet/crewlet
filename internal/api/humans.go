@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/colleague"
@@ -18,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -107,7 +107,7 @@ func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, 
 	}
 	// AND THE THIRD CREDENTIAL, a machine token the directory minted.
 	tokens, err := auth.NewTokens(auth.TokensDeps{
-		Directory: e, Chart: engine.SeatViewOf(e),
+		Directory: e, Chart: engine.SeatViewOf(e), Fleet: e.FleetTime(),
 	})
 	if err != nil {
 		return HumanSurfaces{}, fmt.Errorf("api: the machine-token arm: %w", err)
@@ -190,6 +190,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	}
 	signer, err := session.New(session.Options{
 		Material: material,
+		Clock:    e.FleetTime(),
 		Limits:   sessionLimits(policy),
 	})
 	if err != nil {
@@ -315,15 +316,15 @@ type signInDirectory struct {
 }
 
 func (d signInDirectory) SessionStanding(ctx context.Context, lineage string,
-	now time.Time) (string, bool, error) {
+	fleet fleettime.Clock) (string, bool, error) {
 
-	return d.engine.SessionStanding(ctx, lineage, now)
+	return d.engine.SessionStanding(ctx, lineage, fleet)
 }
 
 func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,
-	now time.Time, end uint64) ([]iamdomain.SessionRecord, bool, error) {
+	fleet fleettime.Clock, end uint64) ([]iamdomain.SessionRecord, bool, error) {
 
-	return d.engine.SessionsToSignOut(ctx, person, under, now, end)
+	return d.engine.SessionsToSignOut(ctx, person, under, fleet, end)
 }
 
 func (d signInDirectory) IdentityLogEnd(ctx context.Context) (uint64, error) {
@@ -363,7 +364,10 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 			"Set `secrets.keys` in this node's config file")
 	}
 	surface, err := iamapi.New(iamapi.Options{
-		Directory: reader,
+		Directory: reader, Fleet: e.FleetTime(),
+		// What whatever runs the engine withholds: the identity trail is
+		// the audit log's (ADR-0209).
+		Withheld: engine.WithheldFeatures(e),
 		// ONE WRITER PER CALLER. The node's own writer acts as the
 		// DEPLOYMENT, which is right for a bootstrap and wrong for
 		// everything here: a directory whose author field is the node
@@ -396,7 +400,7 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		// A the request guard is: which bearer authenticates is a pure
 		// function of that document, and this surface is built before the
 		// API's own guard exists.
-		TokenIDs: auth.New(boot).TokenIDs,
+		TokenIDs: auth.New(boot, e.FleetTime()).TokenIDs,
 		// AND WHICH OF THEM ALONE MAY CHANGE A MANAGED COMPANY DOCUMENT
 		// (ADR-0030), from the same Tier A the config surface enforces it
 		// from.
@@ -461,7 +465,7 @@ func operatorSurface(e *engine.Engine, authority authz.Chart,
 		// THE AUTHORITY DECISION, which is the SAME one every seat's
 		// registry is built with — one table, one function, every surface.
 		// It reads the chart per call, because an apply replaces it.
-		Authorize: builtin.Decide(authority),
+		Authorize: builtin.Decide(authority, e.FleetTime()),
 		Runs: builtin.RunDeps{Desk: sandbox.AnswerDesk{
 			Pending: sandbox.NewCoordStore(e.Backends().Fleet),
 			Queue:   e.Backends().Queue,
@@ -517,6 +521,7 @@ func workSurface(e *engine.Engine, operators *operator.Server,
 	surface, err := workapi.New(workapi.Options{
 		Halves:   func() (workapi.Halves, bool) { return nativeHalves(e) },
 		Chart:    authority,
+		Clock:    e.FleetTime(),
 		Operator: operators,
 		// A VERB WITH NO TOOL is recorded onto the same queue the
 		// dispatch records a tool's call onto.
@@ -883,7 +888,7 @@ type chatReadStore interface {
 // chatReads is a person's read state as the chat tools read and write it: the
 // [builtin.ChatCursors] seam, and [builtin.ChatDeps.ReadState] through its
 // ReadState. The maintenance sweep's absence stamp
-// ([coord.ChatReadState.AbsentSince]) is neither answered nor handed back.
+// ([coord.ChatReadState.Absence]) is neither answered nor handed back.
 //
 // THE STORE'S ERROR IS RETURNED AS IT IS: the tool tells a refused merge
 // ([coord.ErrInvalidReadState]) from a lost answer ([coord.ErrWriteUnknown],
@@ -903,7 +908,7 @@ func (r chatReads) ReadState(ctx context.Context, handle string) (coord.ChatRead
 	if err != nil {
 		return coord.ChatReadState{}, err
 	}
-	state.AbsentSince = time.Time{}
+	state.Absence = coord.Absence[coord.InChatReads]{}
 	return state, nil
 }
 
@@ -915,6 +920,6 @@ func (r chatReads) AdvanceChatRead(ctx context.Context, handle string,
 	if err != nil {
 		return coord.ChatReadState{}, err
 	}
-	state.AbsentSince = time.Time{}
+	state.Absence = coord.Absence[coord.InChatReads]{}
 	return state, nil
 }

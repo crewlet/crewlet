@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -79,7 +80,7 @@ type signedIn struct {
 func signIn(t *testing.T) *signedIn {
 	t.Helper()
 	at := time.Now().UTC()
-	signer, err := session.New(session.Options{Material: keyring(), Now: time.Now})
+	signer, err := session.New(session.Options{Material: keyring(), Clock: fleettime.New(time.Now, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func signIn(t *testing.T) *signedIn {
 			t.Fatal(err)
 		}
 		cookie, err := signer.Mint(session.Mint{Lineage: lineage, Person: p.ID.String(), Epoch: 3, Generation: 1,
-			StartPosition: 1, SignedInAt: at, AbsoluteExpiresAt: at.Add(8 * time.Hour)})
+			StartPosition: 1, SignedInAt: fleettime.StoredStarted(at), AbsoluteExpiresAt: fleettime.StoredDeadline(at.Add(8 * time.Hour))})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,7 +110,7 @@ func keyring() runtoken.Material {
 // guard resolves each person's cookie through s.
 func (s *signedIn) guard(t *testing.T, b *config.Bootstrap) *auth.Guard {
 	t.Helper()
-	signer, err := session.New(session.Options{Material: keyring(), Now: time.Now})
+	signer, err := session.New(session.Options{Material: keyring(), Clock: fleettime.New(time.Now, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func (s *signedIn) guard(t *testing.T, b *config.Bootstrap) *auth.Guard {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return auth.New(b).WithSessions(arm)
+	return auth.New(b, fleettime.New(nil, nil)).WithSessions(arm)
 }
 
 func (s *signedIn) Resolve(_ context.Context, _, person string) (session.Identity, error) {
@@ -127,7 +128,7 @@ func (s *signedIn) Resolve(_ context.Context, _, person string) (session.Identit
 	out := s.out[person]
 	s.mu.Unlock()
 	return session.Identity{Applied: 1, Generation: 1,
-		Session: session.LineageRow{Found: !out, Epoch: 3, ProvedAt: s.at},
+		Session: session.LineageRow{Found: !out, Epoch: 3, ProvedAt: fleettime.New(func() time.Time { return s.at }, nil).Proved()},
 		Person: session.PersonRow{Found: found, Epoch: 3, Stage: iam.StageActive, Login: p.Login, Seat: p.Seat,
 			Grants: p.Grants}}, nil
 }
@@ -432,7 +433,7 @@ func newSurfaceOver(t *testing.T, w browserapi.Watches, r *runs) *surface {
 	b.API.Auth.Admin = iam.AdminServe
 	sessions, company := signIn(t), newChart()
 	guard := sessions.guard(t, &b)
-	held, err := stream.NewService(livestate.New(), stream.Options{
+	held, err := stream.NewService(livestate.New(), stream.Options{Fleet: fleettime.New(nil, nil),
 		Health:    func() stream.Health { return status("ok") },
 		Posture:   func(stream.Health) stream.FramePosture { return stream.FrameLive },
 		Seats:     func() tokens.Seats { return tokens.Seats{} },
@@ -450,10 +451,10 @@ func newSurfaceOver(t *testing.T, w browserapi.Watches, r *runs) *surface {
 	t.Cleanup(held.Stop)
 	s := &surface{mux: http.NewServeMux(), guard: guard, held: held, sessions: sessions, chart: company, runs: r,
 		audit: &audit{}, watches: w}
-	sources := queries.Sources{Sandbox: s.runs, Chart: company}
-	s.svc, err = browserapi.New(browserapi.Options{Watches: w, Decide: sources.MayWatchBrowser,
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: s.runs, Chart: company}
+	s.svc, err = browserapi.New(browserapi.Options{Clock: fleettime.New(nil, nil), Watches: w, Decide: sources.MayWatchBrowser,
 		Recheck: sources.WatchDecision, Holds: held, Credentials: guard,
-		Guard: authz.ContextGuard(company), CrossSite: auth.NewCSRF(&b), Audit: s.audit})
+		Guard: authz.ContextGuard(company, fleettime.New(nil, nil)), CrossSite: auth.NewCSRF(&b), Audit: s.audit})
 	if err != nil {
 		t.Fatal(err)
 	}

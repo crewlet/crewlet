@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/kept"
@@ -791,7 +792,7 @@ func worstRow(t *testing.T) PendingRun {
 		Raw: plain(128), Digest: plain(64), Arguments: plain(MaxHeldArgsBytes - 2), Fixed: true,
 		Approvers: plain(32), Binding: plain(maxHeldBindingBytes), Acting: acting, Act: plain(32),
 		Subject: plain(maxHeldBindingBytes), Delegation: delegation, HeldAt: worstAt,
-		HeldClock: plain(maxIncarnationBytes), LapsesAt: worstAt, CallingAt: worstAt, MadeAt: worstAt}
+		HeldClock: plain(maxIncarnationBytes), LapsesAt: lapseAt(worstAt), CallingAt: worstAt, MadeAt: worstAt}
 	held.Result = heldResultAtItsWorst(t, *held)
 	// THE CALL A PERSON APPROVED, as the store records it on the held call
 	// ([approvedCall]) and a reset carries it on to the log it is owed to
@@ -928,7 +929,7 @@ func worstRow(t *testing.T) PendingRun {
 			Entry:         plain(executorkeep.EntryMaxBytes),
 			ArchiveFormat: 99, Home: plain(1024), Workspace: plain(1024), ContextTokens: math.MaxInt64,
 			Interrupted: true, CapturedAt: worstAt, WentOn: true, Lost: true, EndedAt: worstAt,
-			PlainBytes: executorkeep.SessionPlainMaxBytes}},
+			PlainBytes: executorkeep.SessionPlainMaxBytes, KeptOn: plain(executorkeep.NodeIDMaxBytes)}},
 		func(b *ConversationBase, pad string) {
 			b.Extra = map[string]json.RawMessage{"pad": json.RawMessage(`"` + pad + `"`)}
 		})
@@ -1052,7 +1053,7 @@ func worstRow(t *testing.T) PendingRun {
 		Question: markup(decision.MaxQuestion), QuestionContext: markup(MaxAskContextBytes),
 		Decision: &decision.Decision{Question: markup(decision.MaxQuestion), Options: options,
 			Recommended: options[0].ID, Rationale: markup(decision.MaxRationale), Evidence: evidence,
-			Role: decision.RoleApprover, Inform: &decision.Inform{Surface: decision.InformMattermost,
+			Role: decision.RoleApprover, Inform: &decision.Inform{Surface: decision.InformSlack,
 				Channel: markup(decision.MaxInformChannel)}},
 		Audience:          markup(MaxAskToBytes),
 		HeldCall:          held,
@@ -1081,10 +1082,13 @@ func worstRow(t *testing.T) PendingRun {
 		ExecuteState: json.RawMessage(state), Charged: true, CompanyCharged: true,
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
-		PausedAt: worstAt, Deadline: worstAt, LaunchNode: plain(64),
+		PausedAt: worstAt, Deadline: fleettime.StoredDeadline(worstAt), LaunchNode: plain(64),
 		// THE WEIGHT ITS BOX HOLDS of the node's box line, and when its launch
 		// began waiting for it.
 		BoxWeight: math.MaxInt64, MemoryWaitSince: worstAt,
+		// WHEN ITS TURN PARKED AND WHEN ITS OWNER TOOK IT OVER, which busy
+		// time counts its park from.
+		ParkedAt: worstAt, ClaimedAt: worstAt,
 		Lost: &JobLoss{Cause: LossCause(plain(32)), Node: plain(64), At: worstAt}, RoundLosses: math.MaxInt,
 		Round: uuid.NewString(), AnsweredJob: uuid.NewString(),
 		HeldFor: Condition(plain(32)), HeldUntil: worstAt, Holds: math.MaxUint64,

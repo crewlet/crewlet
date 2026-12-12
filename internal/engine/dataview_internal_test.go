@@ -38,7 +38,10 @@ func TestADataNodeThatJoinsIsRoutedToAtOnce(t *testing.T) {
 	waitUntil(t, 5*time.Second, "the view's first listing", func() bool {
 		return !view.ListedAt().IsZero()
 	})
-	routed := func() ([]string, error) { return e.estatePlacement().Holders() }
+	routed := func() ([]string, error) {
+		holders, err := e.estatePlacement().Holders()
+		return holderIDs(holders), err
+	}
 	if nodes, err := routed(); err != nil || len(nodes) != 0 {
 		t.Fatalf("before anybody claimed, the router asks %v (%v), want nobody", nodes, err)
 	}

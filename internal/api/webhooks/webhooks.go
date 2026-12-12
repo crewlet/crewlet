@@ -526,7 +526,7 @@ func (r *Receiver) claim(ctx context.Context, d delivery) bool {
 	}
 	// THE CLAIM CARRIES ITS OWN DEADLINE, [coord.ClaimTTL], under the
 	// bucket's ceiling: see [coord.Claims].
-	won, err := r.claims.Claim(ctx, claimKey(d), coord.ClaimTTL, r.now())
+	won, err := r.claims.Claim(ctx, claimKey(d), coord.ClaimTTL)
 	if err != nil {
 		log.WarnContext(ctx, "delivery_dedupe_unavailable", "source", d.source, "error", err,
 			"detail", "handling the delivery, which may duplicate one a peer took")
@@ -560,13 +560,11 @@ func claimKey(d delivery) string { return redeliver.DeliveryKey(d.source, d.key)
 // is safely queued, and cannot fail the delivery.
 //
 // PUBLISHED, NOT APPENDED, though this node holds the store it would land in
-// (the API runs only on a node with `data`): the Mattermost socket fleet runs
-// on every node, stateless ones included, so a delivery reaches a data node's
-// store only by being published, and ONE record that both edges publish is one
-// rule for what a delivery row is — filed under its label, with the provider's
-// bytes, by internal/observe. Publishing is also what puts the delivery on
-// EVERY node's live projection rather than only on the one that took it, which
-// a direct ingest into this node's stream could not.
+// (the API runs only on a node with `data`): a published record is filed by
+// internal/observe under its label, with the provider's bytes, one rule for
+// what a delivery row is. Publishing is also what puts the delivery on EVERY
+// node's live projection rather than only on the one that took it, which a
+// direct ingest into this node's stream could not.
 func (r *Receiver) record(ctx context.Context, v verified, d delivery) {
 	// WithoutCancel: the wake is already queued, so the record is owed
 	// whatever the client does next. A caller that hangs up the instant it

@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -59,10 +60,7 @@ providers:
       model: claude-sonnet-5
       auth: {mode: api-key, api_key: "${K}"}
 integrations:
-  mattermost:
-    enabled: true
-    url: https://mm.example.com
-    team: acme
+  slack: {}
   gitlab:
     enabled: true
     url: https://gitlab.example.com
@@ -72,9 +70,10 @@ roles:
     handle: ceo
     llm: zulu
     integrations:
-      mattermost:
+      slack:
         enabled: false
         bot_token: "${TOK}"
+        signing_secret: "${SIGN}"
     schedules:
       - name: standup
         cron: "0 9 * * 1-5"
@@ -143,7 +142,7 @@ func TestSchedulesProjectsWhatIsConfigured(t *testing.T) {
 	// COMPUTED from the org rather than stored, so a schedule an operator
 	// just added shows immediately rather than after its first fire.
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 	}, "schedules", nil))
 
@@ -183,7 +182,7 @@ func TestAZonelessScheduleIsDescribedOnTheCompanysClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 	}, "schedules", nil))
 	rows, _ := body["schedules"].([]any)
@@ -207,7 +206,7 @@ func TestAZonelessScheduleIsDescribedOnTheCompanysClock(t *testing.T) {
 func TestIntegrationsSaysHowEachSurfaceIsWired(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 	}, "integrations", nil))
 
@@ -217,7 +216,7 @@ func TestIntegrationsSaysHowEachSurfaceIsWired(t *testing.T) {
 		entry, _ := row.(map[string]any)
 		byKind[entry["key"].(string)] = entry
 	}
-	for _, kind := range []string{"gitlab", "mattermost"} {
+	for _, kind := range []string{"gitlab", "slack"} {
 		if _, present := byKind[kind]; !present {
 			t.Errorf("%s is configured and absent from the answer", kind)
 		}
@@ -225,14 +224,14 @@ func TestIntegrationsSaysHowEachSurfaceIsWired(t *testing.T) {
 	if _, present := byKind["jira"]; present {
 		t.Error("an integration the company does not configure was reported")
 	}
-	// LISTED rather than counted: "which seats reach Mattermost" is the
+	// LISTED rather than counted: "which seats reach Slack" is the
 	// question that follows "how many", and the answer is already in the
 	// config. By HANDLE, which a reader can follow to the seat — a name is
 	// prose two seats may share.
-	seats, _ := byKind["mattermost"]["seats"].([]any)
+	seats, _ := byKind["slack"]["seats"].([]any)
 	if len(seats) != 1 || seats[0] != "ceo" {
-		t.Errorf("mattermost seats = %v, want the one seat with a bot of its own",
-			byKind["mattermost"]["seats"])
+		t.Errorf("slack seats = %v, want the one seat with an app of its own",
+			byKind["slack"]["seats"])
 	}
 }
 
@@ -243,7 +242,7 @@ func TestAMissingSecretIsReportedAsFalseNotAsAbsent(t *testing.T) {
 	// delivery, and only an operator can tell those apart.
 	cfg := company(t)
 	cfg.Integrations.GitLab.SigningSecret = ""
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 	}, "integrations", nil))
 
@@ -268,21 +267,20 @@ func TestAMissingSecretIsReportedAsFalseNotAsAbsent(t *testing.T) {
 
 func TestASurfaceWithNoSecretReportsNull(t *testing.T) {
 	t.Parallel()
-	// Mattermost holds one outbound websocket per seat and verifies no
-	// inbound delivery, so it has no secret of its own at all; Forge's app
-	// id is the JWT AUDIENCE, in every manifest the operator installs.
-	// Reporting either as a secret that is present would invite an operator
-	// to go looking for the one they had not set.
+	// Forge's app id is the JWT AUDIENCE, in every manifest the operator
+	// installs, so the relay has no secret of its own at all. Reporting it as
+	// a secret that is present would invite an operator to go looking for
+	// the one they had not set.
 	cfg := company(t)
 	// SET DIRECTLY rather than parsed, because the assertion is about the
 	// FIELD: the row is built from it, and it has to answer null however
 	// the field got there.
 	cfg.Integrations.ForgeAppID = "app-123"
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 	}, "integrations", nil))
 
-	want := map[string]bool{"forge": false, "mattermost": false}
+	want := map[string]bool{"forge": false}
 	rows, _ := body["integrations"].([]any)
 	for _, row := range rows {
 		entry, _ := row.(map[string]any)
@@ -331,7 +329,7 @@ func TestFleetReadsTheLeaseTable(t *testing.T) {
 	claim(seatLease(t, cfg, "ceo"), "node-a:1", nil)
 	claim(coord.WorkerResource("scheduler"), "node-a:1", nil)
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
 		Company: companySource(t, cfg),
 	}, "fleet", nil))
@@ -401,7 +399,7 @@ func TestEveryFleetRowsTimeLeftIsTheStoresReading(t *testing.T) {
 		"read on the store's clock":          {coord: backend, want: float64(60)},
 		"a store whose clock cannot be read": {coord: clocklessCoord{backend}},
 	} {
-		body := asMap(t, answer(t, queries.Sources{Coord: tc.coord, NodeID: "node-a",
+		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: tc.coord, NodeID: "node-a",
 			Company: companySource(t, cfg), Now: time.Now}, "fleet", nil))
 		for _, list := range []string{"nodes", "seats", "duties"} {
 			rows, _ := body[list].([]any)
@@ -448,7 +446,7 @@ func TestFleetSaysWhatEachNodesBrokerIs(t *testing.T) {
 		}
 	}
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
 		Company: companySource(t, cfg),
 	}, "fleet", nil))
@@ -483,7 +481,7 @@ func TestFleetNamesTheSeatsNoNodeCanRun(t *testing.T) {
 	cfg := company(t)
 	cfg.Roles[1].Placement = &config.RolePlacement{Labels: map[string]string{"zone": "us"}}
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
 		Company: companySource(t, cfg),
 	}, "fleet", nil))
@@ -519,7 +517,7 @@ func TestFleetNamesTheRolesNobodyIsRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
 		Company: companySource(t, cfg),
 	}, "fleet", nil))
@@ -557,7 +555,7 @@ func TestFleetNamesGitletOnlyWhereCodeIsHosted(t *testing.T) {
 	for _, host := range []config.CodeBackend{config.CodeNone, config.CodeGitlet} {
 		cfg := company(t)
 		cfg.Code.Backend = host
-		body := asMap(t, answer(t, queries.Sources{
+		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 			Coord: backend, NodeID: "node-a",
 			Company: companySource(t, cfg),
 		}, "fleet", nil))
@@ -592,7 +590,7 @@ func TestTheAdminWorkspacesAnswersAreAdmins(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord:   coordmemory.New(),
 		NodeID:  "node-a",
 		Company: companySource(t, cfg),
@@ -641,7 +639,7 @@ func TestAnUnreachableLeaseTableIsUnavailableRatherThanFailed(t *testing.T) {
 	faulty := coordtest.NewFaulty(coordmemory.New())
 	faulty.Break(nil)
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Coord: faulty, NodeID: "node-a"})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: faulty, NodeID: "node-a"})
 
 	_, err := r.Answer(everyGrant(t), "fleet", nil)
 	if !errors.Is(err, queries.ErrUnavailable) {
@@ -661,7 +659,7 @@ func TestACoordinationFailureThatIsNotAnOutageIsNotRetried(t *testing.T) {
 	faulty := coordtest.NewFaulty(coordmemory.New())
 	faulty.Break(errors.New("lease record: unexpected end of JSON input"))
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Coord: faulty})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: faulty})
 
 	_, err := r.Answer(everyGrant(t), "fleet", nil)
 	if err == nil {
@@ -678,7 +676,7 @@ func TestAQuestionWithNoSourceIsUnknownRatherThanEmpty(t *testing.T) {
 	// different answers, and a dashboard that drew the second for the
 	// first would report a company with no nodes that has several.
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil)})
 	for _, what := range []string{
 		"fleet", "schedules", "integrations", "executor_sessions",
 		"agent_memory", "config", "config_audit", "config_diff",
@@ -698,7 +696,7 @@ func TestAQuestionWithNoSourceIsUnknownRatherThanEmpty(t *testing.T) {
 func TestAgentMemoryNeedsASeat(t *testing.T) {
 	t.Parallel()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Memory: &stubMemory{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Memory: &stubMemory{}})
 	if _, err := r.Answer(everyGrant(t), "agent_memory", nil); err == nil {
 		t.Fatal("an agent_memory query with no id was answered")
 	}
@@ -721,7 +719,7 @@ func TestAgentMemoryIsAskedOfTheHolderWithTheSeatWhole(t *testing.T) {
 		t.Fatal("the fixture has no cto seat")
 	}
 	memory := &stubMemory{}
-	answer(t, queries.Sources{
+	answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Memory:  memory,
 	}, "agent_memory", map[string]any{"id": "cto", "limit": 1})
@@ -731,7 +729,7 @@ func TestAgentMemoryIsAskedOfTheHolderWithTheSeatWhole(t *testing.T) {
 			memory.seat, memory.limit)
 	}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Company: companySource(t, cfg), Memory: &stubMemory{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg), Memory: &stubMemory{}})
 	if _, err := r.Answer(everyGrant(t), "agent_memory",
 		map[string]any{"id": agentID.String()}); !errors.Is(err, queries.ErrNotFound) {
 		t.Errorf("asked by the seat's uuid: %v, want not found", err)
@@ -749,14 +747,14 @@ func TestAgentMemoryAsksTheHolderForTheSkillsInTheirOrder(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	memory := &stubMemory{}
-	answer(t, queries.Sources{Company: companySource(t, cfg), Memory: memory},
+	answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg), Memory: memory},
 		"agent_memory", map[string]any{"id": "cto", "skills_order": "uses"})
 	if memory.skills != learning.SkillsMostUsed {
 		t.Errorf("the holder was asked for the skills in %q, want %q",
 			memory.skills, learning.SkillsMostUsed)
 	}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Company: companySource(t, cfg), Memory: &stubMemory{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg), Memory: &stubMemory{}})
 	if _, err := r.Answer(everyGrant(t), "agent_memory",
 		map[string]any{"id": "cto", "skills_order": "-uses"}); !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("an order the store does not read: %v, want bad params", err)
@@ -789,7 +787,7 @@ func TestFleetCarriesEachNodesConfigState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, Plane: plane, NodeID: "node-a",
 	}, "fleet", nil))
 
@@ -824,7 +822,7 @@ func TestAnUnreadableControlPlaneDoesNotBlankTheFleet(t *testing.T) {
 	}
 	// A plane that CANNOT be read, which is the case this covers: the
 	// config column is unavailable while the lease view is fine.
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, Plane: brokenPlane{}, NodeID: "node-a",
 	}, "fleet", nil))
 
@@ -844,7 +842,7 @@ func TestAnUnreadableLeaseTableFailsTheFleetQuery(t *testing.T) {
 	// with nothing running, which is the one thing this view must never
 	// invent.
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord:  brokenCoord(errors.New("store down")),
 		NodeID: "node-a",
 	})
@@ -876,7 +874,7 @@ func TestASeatOnAnIngressOnlyNodeIsStillUnplaceable(t *testing.T) {
 	cfg := company(t)
 	cfg.Roles[1].Placement = &config.RolePlacement{Labels: map[string]string{"zone": "eu"}}
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "edge",
 		Company: companySource(t, cfg),
 	}, "fleet", nil))
@@ -905,7 +903,7 @@ func TestASeatOnlyAWithdrawnNodeMatchesIsUnplaceable(t *testing.T) {
 	cfg := company(t)
 	cfg.Roles[1].Placement = &config.RolePlacement{Labels: map[string]string{"zone": "eu"}}
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
 		Company: companySource(t, cfg),
 	}, "fleet", nil))
@@ -938,7 +936,7 @@ func TestASeatThatIsHeldIsNotReportedUnplaceable(t *testing.T) {
 	}
 	cfg.Roles[1].Placement = &config.RolePlacement{Labels: map[string]string{"zone": "us"}}
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
 		Company: companySource(t, cfg),
 	}, "fleet", nil))
@@ -979,7 +977,7 @@ func TestFleetCarriesEachNodesOwnLiveStatus(t *testing.T) {
 	})
 
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
 		Company: companySource(t, cfg),
 	}, "fleet", nil))
@@ -1019,9 +1017,9 @@ func TestFleetCarriesEachNodesOwnLiveStatus(t *testing.T) {
 func TestIntegrationsTellsRoutedFromMerelyConfigured(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
-		// The engine names gitlab and nothing else, so mattermost is the
+		// The engine names gitlab and nothing else, so slack is the
 		// configured-but-unrouted side of the comparison.
 		Routed: func(context.Context) []string { return []string{"gitlab"} },
 	}, "integrations", nil))
@@ -1035,8 +1033,8 @@ func TestIntegrationsTellsRoutedFromMerelyConfigured(t *testing.T) {
 	if got := byKind["gitlab"]["routes"]; got != true {
 		t.Errorf("gitlab routes = %v, want true", got)
 	}
-	if got := byKind["mattermost"]["routes"]; got != false {
-		t.Errorf("mattermost routes = %v, want false — a surface the engine "+
+	if got := byKind["slack"]["routes"]; got != false {
+		t.Errorf("slack routes = %v, want false — a surface the engine "+
 			"registered no parser for ingests and wakes nobody, and that is "+
 			"the whole point of the field", got)
 	}
@@ -1056,14 +1054,13 @@ func TestIntegrationsTellsAResolvedSecretFromAConfiguredOne(t *testing.T) {
 	cfg, err := config.ParseCompany([]byte(`
 name: Acme
 integrations:
-  mattermost: {enabled: true, url: https://mm.example.com, team: acme}
   gitlab: {enabled: true, url: https://gitlab.example.com, signing_secret: "${GL}"}
   jira: {url: https://jira.example.com, token: t, webhook_secret: "${JR}"}
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		// The engine resolved gitlab's secret and not jira's — which is
 		// exactly what an unset ${VAR} on one of them looks like.
@@ -1088,18 +1085,13 @@ integrations:
 			"down and this process could not resolve it, which is a route "+
 			"refusing every delivery", got)
 	}
-	// A surface with no secret at all stays null on BOTH: it has nothing to
-	// resolve, and "no secret here" must not read as "a secret that failed".
-	if got := byKind["mattermost"]["secret_usable"]; got != nil {
-		t.Errorf("mattermost secret_usable = %v, want null", got)
-	}
 }
 
 // AND A NODE THAT HAS RESOLVED NOTHING YET DOES NOT GUESS.
 func TestANodeThatCannotSayWhatResolvedAnswersNull(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		// No Verifiable: the shape of a node whose engine has not started
 		// its notification service yet.
@@ -1130,7 +1122,7 @@ func TestANodeThatCannotSayWhatResolvedAnswersNull(t *testing.T) {
 func TestANodeThatCannotSayWhatRoutesAnswersNull(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		// No Routed: nothing has registered a parser yet.
 	}, "integrations", nil))
@@ -1158,7 +1150,7 @@ func TestANodeThatCannotSayWhatRoutesAnswersNull(t *testing.T) {
 func TestAnEngineRoutingNothingIsNotUnknown(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Routed:  func(context.Context) []string { return []string{} },
 	}, "integrations", nil))
@@ -1198,7 +1190,7 @@ func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 	cfg.Integrations.Jira = &config.Jira{
 		URL: "https://jira.example.com", Token: "t", WebhookSecret: "jr",
 	}
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Routed:  func(context.Context) []string { return []string{"gitlab"} },
 		Reconciles: func(context.Context) []integration.State {
@@ -1269,8 +1261,8 @@ func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
-	cfg.Integrations.Slack = &config.Slack{}
-	body := asMap(t, answer(t, queries.Sources{
+	cfg.Integrations.SSH = &config.SSH{Enabled: true}
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Converges: func(kind integration.Kind) bool {
 			return kind != integration.KindSlack
@@ -1310,7 +1302,7 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 		// which nothing here says is broken.
 		"slack": "connected",
 		// Configured, a pass converges it, and it has not reported yet.
-		"mattermost": "not_connected",
+		"ssh": "not_connected",
 		// Nothing configured.
 		"datadog": "not_in_use",
 	} {
@@ -1505,7 +1497,7 @@ func TestTheMemoryScreenReadsWhatThisAnswerSends(t *testing.T) {
 		},
 	}}
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Memory:  &memread.Reader{Owner: "node-a:1", Local: stores},
 		Company: companySource(t, cfg),
 	}, "agent_memory", map[string]any{"id": "ceo"}))
@@ -1524,7 +1516,7 @@ func TestTheMemoryScreenReadsWhatThisAnswerSends(t *testing.T) {
 	holdShape(t, "EpisodeCompaction", compactions, false)
 	// ONE EPISODE WHOLE, which the listing carries the openings of: the
 	// same row shape, inside its own answer.
-	detail := asMap(t, answer(t, queries.Sources{
+	detail := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Memory:  &memread.Reader{Owner: "node-a:1", Local: stores},
 		Company: companySource(t, cfg),
 	}, "agent_episode", map[string]any{"id": "ceo", "episode": "ep-1"}))
@@ -1542,7 +1534,7 @@ func TestTheMemoryScreenReadsWhatThisAnswerSends(t *testing.T) {
 
 	// THE DIARIES LIST'S ANSWER, over the same memory: one row per agent
 	// seat in the chart, each with its totals and its newest note.
-	overview := asMap(t, answer(t, queries.Sources{
+	overview := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Memory:  &memread.Reader{Owner: "node-a:1", Local: stores},
 		Company: companySource(t, cfg),
 	}, "memory_overview", nil))
@@ -1577,7 +1569,7 @@ func TestTheMemoryOverviewListsEveryAgentSeat(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	stores := &memread.Stores{}
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Memory:  &memread.Reader{Owner: "node-a:1", Local: stores},
 		Company: companySource(t, cfg),
 	}, "memory_overview", nil))
@@ -1643,9 +1635,7 @@ func TestIntegrationsCountsWhatBecameOfTheDeliveries(t *testing.T) {
 			t.Fatalf("append: %v", err)
 		}
 	}
-	// Two inbound deliveries on the edge's own category — GitLab's, since
-	// only a webhook route writes one: Mattermost arrives over a websocket
-	// and leaves no delivery row, whatever becomes of its posts…
+	// Two inbound deliveries on the edge's own category, GitLab's…
 	for i := range 2 {
 		if err := log.Append(t.Context(), store.EventRecord{
 			ID: "w" + strconv.Itoa(i), Type: "webhook:push", Time: now,
@@ -1657,10 +1647,10 @@ func TestIntegrationsCountsWhatBecameOfTheDeliveries(t *testing.T) {
 	// …and what became of them, on the engine's.
 	write("s1", "notification_skipped", "gitlab")
 	write("s2", "notification_skipped", "gitlab")
-	write("c1", "notifications_coalesced", "mattermost")
+	write("c1", "notifications_coalesced", "slack")
 
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleetOf(log),
 	}, "integrations", nil))
 	rows, _ := body["integrations"].([]any)
@@ -1675,8 +1665,8 @@ func TestIntegrationsCountsWhatBecameOfTheDeliveries(t *testing.T) {
 	if got := byKind["gitlab"]["coalesced"]; got != float64(0) {
 		t.Errorf("gitlab coalesced = %v, want 0", got)
 	}
-	if got := byKind["mattermost"]["coalesced"]; got != float64(1) {
-		t.Errorf("mattermost coalesced = %v, want 1", got)
+	if got := byKind["slack"]["coalesced"]; got != float64(1) {
+		t.Errorf("slack coalesced = %v, want 1", got)
 	}
 	// The inbound count is unchanged and still comes from the edge's rows.
 	if got := byKind["gitlab"]["inbound"]; got != float64(2) {
@@ -1700,48 +1690,6 @@ func appendDelivery(t *testing.T, log *store.EventLog, source string, d types.In
 	}
 	if err := log.Append(t.Context(), row); err != nil {
 		t.Fatalf("append %s delivery: %v", source, err)
-	}
-}
-
-// A SURFACE READ OVER A SOCKET COUNTS ITS DELIVERIES like any other.
-//
-// A Mattermost post used to be woken straight onto a seat's inbox with no row
-// behind it, so the surface's count was a null — "nothing measured" on the
-// busiest chat surface a company had. Its socket now records each post it
-// presents to a seat, once across the fleet, so the count is the same
-// measurement every surface makes: one post to two bots is two deliveries, as
-// one Slack message to two agents' apps is.
-//
-// Mutation: drop the socket's rows from the count, and its `inbound` reads 0
-// over two posts.
-func TestASurfaceReadOverASocketCountsItsDeliveries(t *testing.T) {
-	t.Parallel()
-	log := openStore(t).Events()
-	at := time.Now().UTC().Add(-time.Hour)
-	for i, handle := range []string{"ceo", "cto"} {
-		appendDelivery(t, log, "mattermost", types.InboundDelivery{
-			Label: "socket:posted", Route: "mattermost", Text: "posted in town-square",
-			Recipient: handle, DeliveryKey: "post-1",
-		}, at.Add(time.Duration(i)*time.Second))
-	}
-	appendOutcome(t, log, "drop", "notification_skipped", "mattermost", at)
-	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
-		Company: companySource(t, cfg), Events: fleetOf(log),
-	}, "integrations", nil))
-	mattermost := surfacesOf(t, body)["mattermost"]
-	if got := mattermost["inbound"]; got != float64(2) {
-		t.Errorf("mattermost inbound = %v, want 2 — one post presented to two seats", got)
-	}
-	if mattermost["last_at"] == nil {
-		t.Error("mattermost last_at is null over two recorded posts")
-	}
-	if mattermost["inbound_kind"] != "websocket" || mattermost["skipped"] != float64(1) {
-		t.Errorf("mattermost inbound_kind %v, skipped %v — want the websocket named and its "+
-			"drop counted", mattermost["inbound_kind"], mattermost["skipped"])
-	}
-	if got := surfacesOf(t, body)["gitlab"]["inbound"]; got != float64(0) {
-		t.Errorf("gitlab inbound = %v, want a measured 0", got)
 	}
 }
 
@@ -1770,7 +1718,7 @@ func TestARelayedDeliveryCountsAtItsIngressOnce(t *testing.T) {
 	}, at.Add(2*time.Second))
 	cfg := company(t)
 	cfg.Integrations.ForgeAppID = "app-123"
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleetOf(log),
 	}, "integrations", nil))
 	rows := surfacesOf(t, body)
@@ -1827,7 +1775,7 @@ func TestIntegrationOutcomesAreCountedAtTheDeliveriesInstant(t *testing.T) {
 	}
 
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleet,
 	}, "integrations", nil))
 	rows, _ := body["integrations"].([]any)
@@ -1916,12 +1864,12 @@ func TestIntegrationOutcomesOutnumberingDeliveriesCoverTheInboundWindow(t *testi
 	merges := make([]store.EventRecord, 0, queries.MaxEventPage)
 	for i := range queries.MaxEventPage {
 		merges = append(merges, outcomeEvent(fmt.Sprintf("merge-%03d", i), "notifications_coalesced",
-			"mattermost", at.Add(-time.Hour).Add(time.Duration(i)*time.Millisecond)))
+			"slack", at.Add(-time.Hour).Add(time.Duration(i)*time.Millisecond)))
 	}
 	storetest.WriteEvents(t, log, merges)
 
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleet,
 	}, "integrations", nil))
 	if got, want := body["traffic_since"], floor.Format(time.RFC3339Nano); got != want {
@@ -1939,8 +1887,8 @@ func TestIntegrationOutcomesOutnumberingDeliveriesCoverTheInboundWindow(t *testi
 			"at the floor and inside the window, and neither the one under the floor nor the "+
 			"one at the instant", got)
 	}
-	if got := rows["mattermost"]["coalesced"]; got != float64(queries.MaxEventPage) {
-		t.Errorf("mattermost coalesced = %v, want all %d merges in the window", got, queries.MaxEventPage)
+	if got := rows["slack"]["coalesced"]; got != float64(queries.MaxEventPage) {
+		t.Errorf("slack coalesced = %v, want all %d merges in the window", got, queries.MaxEventPage)
 	}
 }
 
@@ -1949,9 +1897,8 @@ func TestIntegrationOutcomesOutnumberingDeliveriesCoverTheInboundWindow(t *testi
 //
 // An empty page with nothing past it is not "no window": it is a count of zero
 // over exactly the month, and the month's drops and merges are counted beside
-// it. This is the Mattermost row's ordinary case, since a websocket writes no
-// delivery row; treated as an empty window it read "Dropped 0" over a month
-// of drops. `traffic_since` names the floor under the instant the answer was
+// it: treated as an empty window, a surface that received nothing read
+// "Dropped 0" over a month of drops. `traffic_since` names the floor under the instant the answer was
 // read, to the microsecond.
 //
 // Mutation: name no window when the page is empty, and every drop and merge is
@@ -1963,13 +1910,13 @@ func TestNoDeliveryCountsTheOutcomesOfTheWholeHistory(t *testing.T) {
 	fleet := eventfan.Solo("node-a", log)
 	fleet.Clock = func() time.Time { return at }
 	floor := at.Add(-store.EventHistory)
-	appendOutcome(t, log, "drop-1", "notification_skipped", "mattermost", floor.Add(time.Hour))
-	appendOutcome(t, log, "drop-2", "notification_skipped", "mattermost", at.Add(-time.Hour))
-	appendOutcome(t, log, "drop-old", "notification_skipped", "mattermost", floor.Add(-time.Second))
-	appendOutcome(t, log, "merge", "notifications_coalesced", "mattermost", at.Add(-time.Hour))
+	appendOutcome(t, log, "drop-1", "notification_skipped", "slack", floor.Add(time.Hour))
+	appendOutcome(t, log, "drop-2", "notification_skipped", "slack", at.Add(-time.Hour))
+	appendOutcome(t, log, "drop-old", "notification_skipped", "slack", floor.Add(-time.Second))
+	appendOutcome(t, log, "merge", "notifications_coalesced", "slack", at.Add(-time.Hour))
 
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleet,
 	}, "integrations", nil))
 	if body["traffic_known"] != true {
@@ -1979,10 +1926,10 @@ func TestNoDeliveryCountsTheOutcomesOfTheWholeHistory(t *testing.T) {
 		t.Errorf("traffic_since = %v, want the history floor, %s", got, want)
 	}
 	rows := surfacesOf(t, body)
-	mattermost := rows["mattermost"]
-	if mattermost["skipped"] != float64(2) || mattermost["coalesced"] != float64(1) {
-		t.Errorf("mattermost skipped %v, coalesced %v — want the month's two drops and its "+
-			"merge, never the drop under the floor", mattermost["skipped"], mattermost["coalesced"])
+	slack := rows["slack"]
+	if slack["skipped"] != float64(2) || slack["coalesced"] != float64(1) {
+		t.Errorf("slack skipped %v, coalesced %v — want the month's two drops and its "+
+			"merge, never the drop under the floor", slack["skipped"], slack["coalesced"])
 	}
 	if got := rows["gitlab"]["skipped"]; got != float64(0) {
 		t.Errorf("gitlab skipped = %v, want 0 — a measured zero over the month", got)
@@ -2024,7 +1971,7 @@ func TestACappedDeliveryPageNamesTheWindowItsOutcomesAreCountedOver(t *testing.T
 	appendOutcome(t, log, "past-edge", "notification_skipped", "gitlab", edge.Add(time.Microsecond))
 
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleet,
 	}, "integrations", nil))
 	if got, want := body["traffic_since"], edge.Add(time.Microsecond).Format(time.RFC3339Nano); got != want {
@@ -2070,7 +2017,7 @@ func TestTheNewestDeliveryIsNeverBeforeItsWindow(t *testing.T) {
 	storetest.WriteEvents(t, log, deliveries)
 
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleet,
 	}, "integrations", nil))
 	raw, _ := body["traffic_since"].(string)
@@ -2099,7 +2046,7 @@ func TestTheNewestDeliveryIsNeverBeforeItsWindow(t *testing.T) {
 func TestUncountedOutcomesAreNullRatherThanZero(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 	}, "integrations", nil))
 	rows, _ := body["integrations"].([]any)
@@ -2130,7 +2077,7 @@ func TestAnUnreadableEventLogReportsNullOutcomes(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleetOf(log),
 	}, "integrations", nil))
 	rows, _ := body["integrations"].([]any)
@@ -2176,7 +2123,7 @@ func TestAnUncountableOutcomeIsNullBesideItsDeliveries(t *testing.T) {
 		t.Fatalf("append: %v", err)
 	}
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Events:  uncountableOutcomes{fleetOf(log)},
 	}, "integrations", nil))
@@ -2208,7 +2155,7 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 
 	t.Run("cannot say", func(t *testing.T) {
 		t.Parallel()
-		rows := integrationRows(t, queries.Sources{
+		rows := integrationRows(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 			Company: companySource(t, cfg),
 		})
 		for kind, row := range rows {
@@ -2221,7 +2168,7 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 
 	t.Run("a finding", func(t *testing.T) {
 		t.Parallel()
-		rows := integrationRows(t, queries.Sources{
+		rows := integrationRows(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 			Company: companySource(t, cfg),
 			Reconciles: func(context.Context) []integration.State {
 				return []integration.State{{
@@ -2288,8 +2235,8 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 		// asserted, which is not the same as the process being unable to
 		// say: the field is null either way, and only the presence of
 		// OTHER rows' answers tells them apart.
-		if got := rows["mattermost"]["reconcile"]; got != nil {
-			t.Errorf("mattermost reconcile = %v, want null until the loop reaches it", got)
+		if got := rows["slack"]["reconcile"]; got != nil {
+			t.Errorf("slack reconcile = %v, want null until the loop reaches it", got)
 		}
 	})
 }
@@ -2325,10 +2272,6 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  mattermost:
-    enabled: true
-    url: https://mm.example.com
-    team: acme
   slack:
     typing_status: addressed
 units:
@@ -2338,9 +2281,6 @@ units:
         handle: swe
         llm: zulu
         integrations:
-          mattermost:
-            enabled: false
-            bot_token: "${MM}"
           slack:
             enabled: false
             bot_token: "${SLACK_BOT_TOKEN_SWE}"
@@ -2352,15 +2292,15 @@ units:
             handle: sre
             llm: zulu
             integrations:
-              mattermost:
+              slack:
                 enabled: false
-                bot_token: "${MM2}"
+                bot_token: "${SLACK_BOT_TOKEN_SRE}"
 `
 	cfg, err := config.ParseCompany([]byte(doc))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 	}, "integrations", nil))
 
@@ -2373,16 +2313,16 @@ units:
 
 	// A seat one unit deep and a seat two deep, both carrying their own
 	// identity, and neither at the top level.
-	seats, _ := byKind["mattermost"]["seats"].([]any)
+	seats, _ := byKind["slack"]["seats"].([]any)
 	if len(seats) != 2 {
-		t.Fatalf("mattermost seats = %v, want the two seats in units", seats)
+		t.Fatalf("slack seats = %v, want the two seats in units", seats)
 	}
 	if seats[0] != "sre" || seats[1] != "swe" {
-		t.Errorf("mattermost seats = %v, want their handles, sorted", seats)
+		t.Errorf("slack seats = %v, want their handles, sorted", seats)
 	}
 
 	// And the Slack count, which decides whether the row claims a secret at
-	// all, sees the one seat that has an app.
+	// all, sees the one seat that carries a signing secret.
 	if present := byKind["slack"]["secret_present"]; present != true {
 		t.Errorf("slack secret_present = %v, want true: one seat in a unit "+
 			"carries a signing secret", present)
@@ -2402,7 +2342,7 @@ func TestAMovedWebhookBaseIsReportedPerSurface(t *testing.T) {
 	// typed at the third-party app, so nothing converges it and the
 	// comparison is the only thing that can say the address moved.
 	cfg.Integrations.Slack = &config.Slack{}
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company:     companySource(t, cfg),
 		WebhookBase: func() string { return "https://now.example.com" },
 		Reconciles: func(context.Context) []integration.State {
@@ -2447,7 +2387,7 @@ func TestAnUnknowableWebhookBaseLeavesTheAnswerNull(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	cfg.Integrations.Slack = &config.Slack{}
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		// WebhookBase deliberately unset: this process cannot say.
 		Reconciles: func(context.Context) []integration.State {
@@ -2483,7 +2423,7 @@ func TestAnUnknowableWebhookBaseLeavesTheAnswerNull(t *testing.T) {
 func TestAnUnrecordedEndpointIsNullRatherThanMoved(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{{Kind: integration.KindGitLab}}
@@ -2517,7 +2457,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	// Every block present, so each ladder branch is reachable. The values
 	// only have to be non-nil: what is asserted is that a row appears.
 	cfg.Integrations.Slack = &config.Slack{}
-	cfg.Integrations.Mattermost = &config.Mattermost{Enabled: true, URL: "https://chat.example.com"}
 	cfg.Integrations.GitHub = &config.GitHub{Enabled: true}
 	cfg.Integrations.GitLab = &config.GitLab{Enabled: true}
 	cfg.Integrations.Jira = &config.Jira{}
@@ -2541,7 +2480,7 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.AppStoreConnect = &config.AppStoreConnect{Enabled: true}
 	cfg.Integrations.AppleAds = &config.AppleAds{Enabled: true}
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 	}, "integrations", nil))
 
@@ -2578,7 +2517,7 @@ func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	cfg.Integrations.Expo = &config.Expo{Enabled: true, Provisioning: &config.ExpoProvisioning{
 		AccountName: "example-org",
 	}}
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		// BOTH KNOWN, so a null here is this surface's own answer rather
 		// than a process that could not say: with these nil every row
@@ -2604,15 +2543,12 @@ func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 					"none to verify and none to route", key, field, got)
 			}
 		}
-		// AND IT ADVERTISES NO ADDRESS. The row's default was `webhook` at
-		// `/webhooks/<kind>`, so the organization named `/webhooks/atlassian`,
-		// a route webhooks.go does not register, as the address to check a
-		// settings page against.
-		for _, field := range []string{"inbound_kind", "inbound_path"} {
-			if got := org[field]; got != nil {
-				t.Errorf("%s %s = %v, want null: nothing is ever addressed to it, "+
-					"and no such route is served", key, field, got)
-			}
+		// AND IT ADVERTISES NO ADDRESS: `/webhooks/atlassian` is a route
+		// webhooks.go does not register, so no address to check a settings
+		// page against.
+		if got := org["inbound_path"]; got != nil {
+			t.Errorf("%s inbound_path = %v, want null: nothing is ever addressed to it, "+
+				"and no such route is served", key, got)
 		}
 	}
 }
@@ -2625,7 +2561,7 @@ func TestAHeldForgeRelayNamesTheFieldThatClearsIt(t *testing.T) {
 	const why = "Forge relay events for Jira are refused until integrations.jira.cloud_id (with site_url) is set"
 	cfg := company(t)
 	cfg.Integrations.ForgeAppID = "ari:cloud:ecosystem::app/a1b2"
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company:   companySource(t, cfg),
 		Converges: func(integration.Kind) bool { return false },
 		Held: func(context.Context) map[string]string {
@@ -2675,7 +2611,7 @@ func TestAForgeLookupHoldShowsOnANodeThatNeverAskedTheSite(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			body := asMap(t, answer(t, queries.Sources{
+			body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 				Company:   companySource(t, cfg),
 				Converges: func(integration.Kind) bool { return true },
 				Held:      func(context.Context) map[string]string { return tc.local },
@@ -2713,7 +2649,7 @@ func TestTheForgeRelayRoutesAsTheProductItRelays(t *testing.T) {
 		t.Helper()
 		cfg := company(t)
 		cfg.Integrations.ForgeAppID = "ari:cloud:ecosystem::app/a1b2"
-		body := asMap(t, answer(t, queries.Sources{
+		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 			Company: companySource(t, cfg),
 			Routed:  func(context.Context) []string { return routed },
 		}, "integrations", nil))
@@ -2746,37 +2682,6 @@ func TestTheForgeRelayRoutesAsTheProductItRelays(t *testing.T) {
 	}
 }
 
-// AND MATTERMOST STILL ANSWERS, which is the half that makes the rule a rule
-// rather than "null anything with no inbound address".
-//
-// Mattermost has no address either — the engine DIALS OUT — but it then
-// receives everything said in its team, and whether a parser turns that into
-// work for a seat is a real question with a real answer. Kind.Ingress cannot
-// tell the two apart; Kind.Ingests can.
-func TestMattermostStillReportsWhetherItRoutes(t *testing.T) {
-	t.Parallel()
-	cfg := company(t)
-	cfg.Integrations.Mattermost = &config.Mattermost{URL: "https://chat.example.com", Team: "acme"}
-	body := asMap(t, answer(t, queries.Sources{
-		Company: companySource(t, cfg),
-		Routed:  func(context.Context) []string { return []string{"mattermost"} },
-	}, "integrations", nil))
-
-	rows, _ := body["integrations"].([]any)
-	for _, row := range rows {
-		entry, _ := row.(map[string]any)
-		if entry["key"] != "mattermost" {
-			continue
-		}
-		if got := entry["routes"]; got != true {
-			t.Fatalf("mattermost routes = %v, want true: it ingests over a "+
-				"websocket and a parser routes it", got)
-		}
-		return
-	}
-	t.Fatal("mattermost has no row")
-}
-
 // A ROW FOLLOWS THE BLOCK THAT MAKES A DELIVERY REACH A SEAT.
 //
 // The PARSER that turns a delivery into work for a seat is registered only
@@ -2792,7 +2697,7 @@ func TestARowNeedsTheBlockThatRoutesItRatherThanALeftoverSecret(t *testing.T) {
 	t.Parallel()
 	rowFor := func(t *testing.T, cfg *config.Company, kind string) map[string]any {
 		t.Helper()
-		body := asMap(t, answer(t, queries.Sources{
+		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 			Company: companySource(t, cfg),
 		}, "integrations", nil))
 		rows, _ := body["integrations"].([]any)
@@ -2924,7 +2829,7 @@ func TestAnEnabledFalseRowIsAlwaysADeliberatePause(t *testing.T) {
 			PrivateKey: "${PEM}", WebhookSecret: "${HOOK}",
 		}
 	})
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 	}, "integrations", nil))
 	rows, _ := body["integrations"].([]any)
@@ -2978,7 +2883,7 @@ func TestTheFleetNamesTheRevisionAndNotJustTheEpoch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, Plane: plane, NodeID: "node-a",
 	}, "fleet", nil))
 
@@ -3074,7 +2979,7 @@ func TestTheFleetViewSaysWhichRevisionEachNodeServes(t *testing.T) {
 		}
 	}
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, Plane: plane, NodeID: "node-a",
 	}, "fleet", nil))
 	byID := map[string]map[string]any{}
@@ -3118,7 +3023,7 @@ func TestAFleetWithNoActivationCarriesNoRecord(t *testing.T) {
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, Plane: coordmemory.NewFleet(), NodeID: "node-a",
 	}, "fleet", nil))
 	if body["activation"] != nil {
@@ -3157,7 +3062,7 @@ func TestTheFleetSaysHowFarANodesOwnCopyHasComeUp(t *testing.T) {
 	}.Meta()})
 	claim("node-b", map[string]any{coord.StatusKey: coord.NodeStatus{}.Meta()})
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
 	}, "fleet", nil))
 	byID := map[string]map[string]any{}
@@ -3207,7 +3112,7 @@ func TestTheFleetReportsEachNodesAdminPosture(t *testing.T) {
 	// third opinion.
 	claim("node-c", coord.NodeStatus{})
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
 	}, "fleet", nil))
 	byID := map[string]map[string]any{}
@@ -3262,7 +3167,7 @@ func TestTheFleetSaysWhatIsFiringOnEachNode(t *testing.T) {
 	claim("node-b", coord.NodeStatus{AlarmsEvaluated: true})
 	claim("node-c", coord.NodeStatus{})
 
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
 	}, "fleet", nil))
 	byID := map[string]map[string]any{}
@@ -3310,7 +3215,7 @@ func TestTheFleetViewShowsANodeWithoutDatasAlarms(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	body := asMap(t, answer(t, queries.Sources{Coord: backend, NodeID: "sat-1"}, "fleet", nil))
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeID: "sat-1"}, "fleet", nil))
 	var row map[string]any
 	for _, r := range rows(t, body["nodes"]) {
 		if r["id"] == "sat-1" {

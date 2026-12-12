@@ -113,6 +113,7 @@ func TestAReloadKeepsTheBoxesAlreadyOnADroppedCellReachable(t *testing.T) {
 		DefaultPlacement: Direct,
 	})
 	coordinator, err := NewCoordinator(CoordinatorOptions{
+		Fleet:   fleetOf(nil),
 		Pushes:  &pushSpy{},
 		Answers: rigAnswers(),
 		Lease:   leased(rigLease),

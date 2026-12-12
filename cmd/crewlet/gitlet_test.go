@@ -36,7 +36,6 @@ import (
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
-	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -118,12 +117,7 @@ func codeNodeAmended(t *testing.T, d codeDeclaration, tokens map[string]string,
 	// reaches this node as its operator: a node client reads its token from
 	// the invocation's environment and nothing else.
 	const token = cliFixtureToken
-	n := bootUnconfiguredWith(t, token, func(b *config.Bootstrap) {
-		// THE CASE'S OWN, never the machine's: an explicit cache budget
-		// and a pinned transfer lane ([brokertest.GitletCacheIn]), so the
-		// room this machine's disk has beside the declared broker and the
-		// cores it runs on decide nothing about what it serves.
-		brokertest.GitletCacheIn(&b.Gitlet)
+	n := bootGitletUnconfigured(t, token, func(b *config.Bootstrap) {
 		for _, id := range slices.Sorted(maps.Keys(tokens)) {
 			// A TOKEN STATES WHAT IT MAY DO — Tier A refuses one that
 			// lists nothing — and Gitlet is the code permission: a

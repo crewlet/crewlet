@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -89,7 +90,7 @@ func readersCatalogueOver(wired builtin.CodeDeps, readers builtin.RepoReaders) m
 		wired.Actor = builtin.PrincipalActor
 	}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
-		Code: wired, Readers: deps, Authorize: builtin.Decide(chartLeads),
+		Code: wired, Readers: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		out[tool.Name()] = tool
 	}

@@ -32,11 +32,11 @@ flowchart TB
 
     MCPS["<b>MCP servers</b><br/>stdio children this process supervises,<br/>or remote http endpoints"]
 
-    SURF["<b>Where the work happens</b><br/><i>all optional, all independent</i><br/><b>Chat</b> — Slack · Mattermost<br/><b>Tracker + knowledge base</b> — Jira · Confluence<br/><b>Code host</b> — GitHub · GitLab"]
+    SURF["<b>Where the work happens</b><br/><i>all optional, all independent</i><br/><b>Chat</b> — Slack<br/><b>Tracker + knowledge base</b> — Jira · Confluence<br/><b>Code host</b> — GitHub · GitLab"]
 
     FOUNDER -->|"YAML seed · REST · dashboard"| NODE
     HUMANS --- SURF
-    SURF -->|"webhook — or, for Mattermost,<br/>an outbound websocket"| NODE
+    SURF -->|"webhook"| NODE
     NODE -->|"tool calls, made as each agent"| MCPS
     MCPS -->|"the agent's own credentials"| SURF
 ```
@@ -436,18 +436,12 @@ publishes hangs beneath it, so a delivery and the turn it woke are one story at
 the collector. The same ids are columns on the event rows whether or not a
 collector exists.
 
-**There are two inbound edges.** Six third-party apps plus Atlassian's Forge
+**Every app arrives on one edge.** Six third-party apps plus Atlassian's Forge
 relay arrive as verified HTTP on `/webhooks/*` and take every step above. Five
 are verified by an HMAC over the body; Datadog by a constant-time
 comparison of a shared token, because its provider attaches only fixed-value
 headers, with nothing varying with the payload to sign.
-Mattermost holds **one websocket per seat** on every node, outbound,
-so it needs no public URL and no signing secret. It joins only
-at the republish onto `crewlet.notifications.inbound`, after a
-fleet-wide claim like the webhook edge's, because every node reads every seat's
-socket and only one may deliver each post
-([Running on a fleet](../integrations/mattermost.md#running-on-a-fleet)).
-Both edges record each delivery as an `inbound_delivery` event. From that subject onward everything is identical.
+Each delivery is recorded as an `inbound_delivery` event.
 
 A schedule firing, an `a2a_ask` from a colleague and a completed executor launch
 enter further down: they publish straight to
@@ -610,7 +604,7 @@ What each of the four holds, in full:
 | `memory_change_sequence` | One counter, which every new memory row, every vector set on a note or an episode, and every change to a counterparty profile, skill or onboarding marker is stamped from, so the [memory changelog](seat-ownership.md#a-seats-memory-follows-it) carries what changed since the last row it acknowledged. It only ever increases: a row's rowid is handed out again once the newest row is deleted, and a watermark over it skipped the next row written |
 | `alarm_standing` | The alarm instances this node's tracker has up, each with the instant it was raised, so the first evaluation after a restart says only what changed: a standing alarm is not raised again, one that cleared while the node was down is cleared once with its original instant ([Alarms](../reference/alarms.md)) |
 | `mcp_instance_down` | When each tool server instance this node holds stopped serving, so its status and its alarms date an outage from its start after a restart; a row goes when the instance serves again, when no pass starts it here, or when another node holds its seat ([Alarms](../reference/alarms.md)) |
-| `signed_request_taken` | The id of every signed request this node took whose replay would write (an estate write, a broker removal, an Ask Crewlet stop), until its channel stops admitting it, so a request captured before a restart and replayed after it is refused rather than run again ([Scaling out](scaling.md#how-a-request-reaches-the-estate)) |
+| `kept_boxes` | The boxes this node keeps where they ran after their turn, for their conversation's next turn: the turn whose session continues in each, what a launch must match to take it, its bytes, when it was kept, the paths its credential scan removed, and the turn that took it ([Code sandbox](code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)) |
 | `llm_sign_in_window` | The newest reading of each model sign-in's limit windows this node's calls heard, read back at each apply so an LLM fleet balances on what its members last reported after a restart; one heard over half an hour ago reads as unknown |
 | `company_config` · `scheduled_runs` | Every config revision this node has met, with three facts only it can know — the revision it boots on, the fleet's revision as it last saw it, and an offline change it has not published ([Control plane](control-plane.md#a-nodes-own-store-keeps-three-facts-apart)) — and cron bookkeeping. Which revision is the company is the activation pointer, below, never a row here |
 | `kb_docs` · `kb_postings` | The **lexical** half of the knowledge search index over those rows, built asynchronously behind them and droppable wholesale when the analyzer changes. The semantic half is not here — an embedding costs a provider call, so it is derived once by the fleet and lives in the estate below |
@@ -687,7 +681,7 @@ days keep none.
 | **`crewlet_config`** | The activation pointer — its own revision **is** the epoch — and the sealed company document it names, `body.<sha256>` |
 | **`crewlet_status`** | One key per node: the epoch and revision it last attempted, how that went (`error` or `degraded` is a refusal), and the revision it serves. A refused re-activation of the revision a node already runs names one revision in both, so a refusal is read from the status, never from the two differing |
 | `crewlet_node_status` | A node's [status record](coordination.md#its-status-record) as rows, each its own key of at most 16 KiB: `node_status.<node>` (its runners, what it runs on and the runs of its seats waiting for an operator), one `mcp_status.<node>.<server>` per MCP server, one `model_status.<node>.<entry>` per model entry and `growth_status.<node>`; beside its presence rather than on it, each row counted only at the epoch of the node's own row and its presence. The bucket's age, the same minute as `crewlet_status`, removes a dead node's |
-| **`crewlet_ledger`** · **`crewlet_claims`** · `crewlet_fires` | Turn completions, webhook delivery claims, scheduled-fire claims |
+| **`crewlet_ledger`** · **`crewlet_claims`** · `crewlet_spends` · `crewlet_fires` | Turn completions, webhook delivery claims, the spent markers of one-time setup states, scheduled-fire claims |
 | `crewlet_rebases` | The instant a unit of work's writes are minted at when its own start is older than the operation ledger remembers, so a crash re-run, a retried resume or the next half of the turn mints where the attempt before it did. The bucket's age, 30 days, is the ledger's retention |
 | **`crewlet_token_windows`** · `crewlet_rate` · `crewlet_counter_windows` | The token counters (one record per scope, a slot for each calendar window, aged 32 days past its last charge), the rate windows of the notification valve and of a person's Ask Crewlet turns, each window at most a minute wide and kept three, and the counter windows up to a day wide, aged three days: the requests a [delegate](../guides/delegated-decisions.md) may allow in an hour and the records an agent may make in the [atlas](atlas.md#what-agents-record) in a UTC day |
 | **`crewlet_secrets`** · `crewlet_channels` · `crewlet_sandbox_runs` | The company's sealed credentials, open A2A channels, every agent seat's executor run |
@@ -939,7 +933,7 @@ here.
 |---|---|---|
 | The org chart, seats, handles | `internal/org` | [Organization model](organization-model.md) · [Humans in the org chart](humans-in-the-org.md) |
 | The two config tiers, the apply | `internal/config` | [Configuration](configuration.md) |
-| Webhook routes, verification, parsers | `internal/api/webhooks`, `internal/whsec` | [Jira](../integrations/jira.md) · [Confluence](../integrations/confluence.md) · [GitHub](../integrations/github.md) · [GitLab](../integrations/gitlab.md) · [Slack](../integrations/slack.md) · [Mattermost](../integrations/mattermost.md) |
+| Webhook routes, verification, parsers | `internal/api/webhooks`, `internal/whsec` | [Jira](../integrations/jira.md) · [Confluence](../integrations/confluence.md) · [GitHub](../integrations/github.md) · [GitLab](../integrations/gitlab.md) · [Slack](../integrations/slack.md) |
 | Routing a delivery to a seat | `internal/notify` | [Event system](event-system.md) |
 | Subjects, streams, delivery semantics | `internal/queue`, `internal/events` | [Event system](event-system.md) |
 | Inbox batching and coalescing | `internal/queue` (drain, partition), `internal/agent/inbox` (guard order), `internal/notify` (merge; defines both keys, inbox partition and conversation identity), `internal/engine` (which of the three runs when) | [Event system](event-system.md#inbox-batching--coalescing) |

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -29,13 +30,13 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 	now := func() time.Time { return time.Unix(1_700_000_000, 0).UTC() }
 	session := func(restricted bool) any {
 		return Session{V: DocumentVersion, Person: person, Epoch: 1,
-			AbsoluteExpiresAt: now().Add(time.Hour), ProvedAt: now(),
+			AbsoluteExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour)), ProvedAt: fleettime.New(func() time.Time { return now() }, nil).Proved(),
 			EnrolmentOnly: restricted}
 	}
 	invitation := func(seat string) any {
 		return Invitation{V: DocumentVersion, ID: "inv-1", EmailBlind: blind,
 			Sealed: "sealed:address", Verifier: InvitationVerifier("secret"),
-			Seat: seat, ExpiresAt: now().Add(time.Hour)}
+			Seat: seat, ExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour))}
 	}
 	document := Person{V: DocumentVersion, Kind: iam.KindPerson,
 		Stage: iam.StageActive, NameSealed: "sealed:name"}
@@ -91,7 +92,7 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 			PeopleScope(person), person, session(true)},
 		{"a session start under the issuer's session", OpOpen, SessionSubject("lineage-3"),
 			PeopleScope(person), person, Session{V: DocumentVersion, Person: person, Epoch: 1,
-				AbsoluteExpiresAt: now().Add(time.Hour), IssuerSession: "issuer-session-blind"}},
+				AbsoluteExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour)), IssuerSession: "issuer-session-blind"}},
 		{"a session end", OpClose, SessionSubject("lineage-1"), PeopleScope(person), person,
 			nil},
 		{"an invalidation", OpInvalidate, InvalidationSubject(), RootScope(), "",

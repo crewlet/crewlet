@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -135,7 +136,7 @@ type TurnRef struct {
 	// Deadline is when the turn's wall-clock cap ends, zero for none —
 	// written onto the row so the poll can end a run that outlasts it. See
 	// [PendingRun.Deadline].
-	Deadline time.Time
+	Deadline fleettime.Deadline
 }
 
 // LaunchRequest is everything one executor run needs.
@@ -459,6 +460,13 @@ type LaunchRequest struct {
 
 	// Now is the clock. Nil takes time.Now.
 	Now func() time.Time
+
+	// inKept says the launch took the box its conversation's last turn left,
+	// keptOutcome which box that is, and keptLoss why not where it did not
+	// ([Coordinator.takeKept]); set by [Coordinator.Launch] alone.
+	inKept      bool
+	keptOutcome executorkeep.BoxOutcome
+	keptLoss    executorkeep.BoxLoss
 }
 
 // withServers is base with named's servers added, a name both hold taking
@@ -1097,7 +1105,21 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		return LaunchResult{}, err
 	}
 	defer admission.Release()
-	box, runner, reused, err := c.acquire(ctx, m, req, opened.Prior)
+	// THE BOX THE CONVERSATION'S LAST TURN LEFT, where it is kept here and this
+	// launch continues that turn's session (keptbox.go); else the turn's own
+	// previous box or a new one.
+	var (
+		box    Sandbox
+		runner Runner
+		reused bool
+	)
+	took := c.takeKept(ctx, m, req, opened)
+	req.inKept, req.keptOutcome, req.keptLoss = took.box != nil, took.outcome, took.reason
+	if took.box != nil {
+		box, runner = took.box, took.runner
+	} else {
+		box, runner, reused, err = c.acquire(ctx, m, req, opened.Prior)
+	}
 	if err != nil {
 		// The row is open and this launch is over. Every failure past this
 		// point closes it: a run left LAUNCHING is polled by nothing and

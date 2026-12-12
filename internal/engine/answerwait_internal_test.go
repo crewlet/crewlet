@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -113,6 +114,7 @@ func TestADeliveryThatReachesAHeldSeatTakesTheHoldTheQueueRefused(t *testing.T) 
 	rt := e.sandbox.Load()
 	hold := &refusedOnce{inner: seatHold{engine: e}}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Answers: e.answers, Queue: e.backends.Queue, Pending: rt.pending,
 		Manager: rt.coordinator.Manager(), Resume: &resumeSpy{}, Hold: hold,
@@ -204,6 +206,20 @@ func TestMayResumeAnswerNamesWhatEachRefusalWaitsOn(t *testing.T) {
 	e.pauses.mu.Lock()
 	delete(e.pauses.pauses, swe)
 	e.pauses.mu.Unlock()
+
+	// THE COMPANY'S HOLD, which only its lift moves (companyhold.go).
+	e.hold.mu.Lock()
+	e.hold.hold = &coord.OperatorHold{Reason: coord.NoticeLimit, Since: time.Now()}
+	e.hold.mu.Unlock()
+	if refusal, refused := e.mayResumeAnswer(t.Context(), "swe"); !refused ||
+		refusal.Condition != waitHold || !refusal.Until.IsZero() ||
+		!strings.Contains(refusal.Reason, "on hold (limit)") {
+		t.Errorf("a held company = %+v (%v), want refused on the hold, which no clock lifts",
+			refusal, refused)
+	}
+	e.hold.mu.Lock()
+	e.hold.hold = nil
+	e.hold.mu.Unlock()
 
 	e.notify.mu.Lock()
 	e.notify.admits = func() bool { return false }
@@ -328,6 +344,7 @@ func spyRuntime(t *testing.T, e *Engine) (*sandbox.Coordinator, *resumeSpy) {
 	}
 	resumer := &resumeSpy{}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Answers: e.answers, Queue: e.backends.Queue, Pending: rt.pending,
 		Manager: rt.coordinator.Manager(), Resume: resumer,
@@ -429,6 +446,7 @@ func TestAnInheritedAnswerResumesAsItsSeatIsEstablished(t *testing.T) {
 		return refusal, refused
 	}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Answers: e.answers, Queue: e.backends.Queue, Pending: store,
 		Manager: rt.coordinator.Manager(), Resume: resumer,

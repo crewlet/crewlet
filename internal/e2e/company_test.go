@@ -416,7 +416,9 @@ func startNode(t *testing.T, spec nodeSpec) *node {
 func newEngine(ctx context.Context, opts engine.Options) (
 	*engine.Engine, *api.EngineChatLive, []func(), error) {
 
-	e, err := engine.New(ctx, opts)
+	// Every node on the memory a fixture's Gitlet is told it has, declared
+	// here, the package's one engine.New, so no boot path leaves it to the runner.
+	e, err := engine.New(brokertest.GitletMemoryIn(ctx), opts)
 	if err != nil {
 		return nil, nil, nil, err
 	}

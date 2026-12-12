@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -443,7 +444,7 @@ func writeSurface(w *ledgerFake) map[string]tools.Callable {
 		HomeBoard: builtin.HomeBoardDeps{Boards: landingBoards{}, Actor: builtin.PrincipalActor},
 		// AND AN INSTRUCTIONS STORE whose every save lands, for the same reason.
 		Instructions: builtin.InstructionsDeps{Store: landingInstructions{}, Actor: builtin.PrincipalActor},
-		Authorize:    builtin.Decide(chartLeads),
+		Authorize:    builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		if !mcp.ReadOnlyProven(builtin.AnnotationsFor(tool.Name())) {
 			out[tool.Name()] = tool

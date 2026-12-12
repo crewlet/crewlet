@@ -477,7 +477,6 @@ test("a reason leads a tile as a sentence", () => {
 test("a delivery's event drops the engine's filing prefix", () => {
   expect(deliveryEvent("webhook:push")).toBe("push");
   expect(deliveryEvent("forge:avi:jira:created:issue")).toBe("avi:jira:created:issue");
-  expect(deliveryEvent("socket:posted")).toBe("posted");
 });
 
 // --- a per-seat vendor ------------------------------------------------------ //

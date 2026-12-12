@@ -109,12 +109,19 @@ func (w *seatWait) answer() SeatRunsWaiting {
 // whatever becomes of it ([Coordinator.stillWaited]): the earlier of the turn's
 // cap and the call's own bound, whichever is set; zero where neither is, and
 // only the call's update or its process's end stops the wait.
+//
+// SAID, NEVER JUDGED: it reaches only a log line (SeatRunsWaiting.Until), so
+// the cap is Shown beside the call's bound, which its process stamped raw. The
+// line can name the later of two that stand closer than their stampers'
+// clocks stand from the fleet's (objstore.AssumedClockSkew each at most; the
+// cap's 2·iam.WindowClockErr where measured); each wait ends at its own judge.
 func waitEnds(run PendingRun, call BridgeCall) time.Time {
+	deadline := run.Deadline.Shown()
 	switch {
 	case run.Deadline.IsZero():
 		return call.Until
-	case call.Until.IsZero() || run.Deadline.Before(call.Until):
-		return run.Deadline
+	case call.Until.IsZero() || deadline.Before(call.Until):
+		return deadline
 	default:
 		return call.Until
 	}
@@ -279,11 +286,11 @@ func (c *Coordinator) readRunners(ctx context.Context, runners []string, read, g
 // or its runner gone.
 func (c *Coordinator) stillWaited(inFlight []BridgeCall, run PendingRun, gone map[string]bool,
 ) (waiting []BridgeCall, left []unfinishedCall) {
-	now := c.now()
+	now, fleet := c.now(), c.fleet().Pinned()
 	for _, call := range inFlight {
 		until := call.until(c.incarnation)
 		switch {
-		case !run.Deadline.IsZero() && !now.Before(run.Deadline):
+		case run.PastDeadline(fleet):
 			left = append(left, unfinishedCall{call: call, why: "the turn's cap passed"})
 		case !until.IsZero() && !now.Before(until):
 			left = append(left, unfinishedCall{call: call, why: "its own bound passed"})
@@ -307,8 +314,8 @@ func (c *Coordinator) nextDue(inFlight []BridgeCall, run PendingRun) time.Durati
 			due = min(due, max(t.Sub(now), 0))
 		}
 	}
-	if len(inFlight) > 0 {
-		at(run.Deadline)
+	if len(inFlight) > 0 && !run.Deadline.IsZero() {
+		due = min(due, run.Deadline.Until(windowClock(c.fleet())))
 	}
 	for _, call := range inFlight {
 		at(call.until(c.incarnation))

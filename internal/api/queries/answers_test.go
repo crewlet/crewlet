@@ -19,6 +19,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/store"
@@ -113,7 +114,7 @@ func TestAQuestionWithNoSourceIsNotRegistered(t *testing.T) {
 	// has no Worklet board), and distinct from an empty one: a dashboard
 	// drawing "no events" for "nothing here reads the event log" would
 	// report a quiet company that is not quiet.
-	r := registryOver(t, queries.Sources{})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil)})
 	// EXCEPT THE ONES WHOSE SOURCE IS THE CALLER. `viewer` answers who
 	// presented this credential, which is a fact about the request rather
 	// than about anything this process was wired with — so a node with no
@@ -154,8 +155,8 @@ func TestEachSourceRegistersItsOwnQuestions(t *testing.T) {
 		// `viewer` answers who presented this credential, which is a fact
 		// about the REQUEST rather than about anything this process was
 		// wired with; `references` asks this registry's own questions.
-		{"a node with no sources at all", queries.Sources{}, []string{"references", "viewer"}},
-		{"the live projection alone", queries.Sources{State: state},
+		{"a node with no sources at all", queries.Sources{FleetTime: fleettime.New(nil, nil)}, []string{"references", "viewer"}},
+		{"the live projection alone", queries.Sources{FleetTime: fleettime.New(nil, nil), State: state},
 			[]string{"agent", "live_call", "references", "tokens", "viewer"}},
 		// `turn` is what made "everything that happened in this unit of
 		// work" askable at all (see migration 0015); `turns` is the list
@@ -164,7 +165,7 @@ func TestEachSourceRegistersItsOwnQuestions(t *testing.T) {
 		// payloads, which the event listing deliberately cannot serve;
 		// and `event_series` is the log's own time axis, which a page of
 		// rows has no dimension for.
-		{"the fleet's history alone", queries.Sources{Events: fleetOf(db.Events())},
+		{"the fleet's history alone", queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())},
 			[]string{"event", "event_series", "events", "phases", "references",
 				"trace", "turn", "turns", "viewer"}},
 		// `token_series` is the spend with a time axis, which the
@@ -176,10 +177,10 @@ func TestEachSourceRegistersItsOwnQuestions(t *testing.T) {
 		// is still the feed: it is registered wherever any half is. And
 		// `schedule_runs` because one schedule's fires, and what became
 		// of each, are those same replicated rows.
-		{"the usage domain alone", queries.Sources{Usage: usage.Reader{Estate: db.Replicated()}},
+		{"the usage domain alone", queries.Sources{FleetTime: fleettime.New(nil, nil), Usage: usage.Reader{Estate: db.Replicated()}},
 			[]string{"company_feed", "page_reads", "references", "schedule_runs", "seat_activity",
 				"token_series", "turn_outcomes", "viewer"}},
-		{"all of them", queries.Sources{
+		{"all of them", queries.Sources{FleetTime: fleettime.New(nil, nil),
 			State: state, Events: fleetOf(db.Events()), Usage: usage.Reader{Estate: db.Replicated()},
 		}, []string{"agent", "company_feed", "event", "event_series", "events", "live_call",
 			"page_reads", "phases", "references", "schedule_runs", "seat_activity", "token_series",
@@ -244,7 +245,7 @@ func TestLiveCallAnswersOneSeatsCallWhole(t *testing.T) {
 			"prompt_messages": []any{map[string]any{"role": "system", "content": "you are the lead"}},
 		},
 	})
-	r := registryOver(t, queries.Sources{State: state, Company: companySource(t, cfg)})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), State: state, Company: companySource(t, cfg)})
 
 	got := ask(t, r, "live_call", map[string]any{"agent_id": ids["ada"]})
 	calls, _ := got["live_calls"].([]any)
@@ -281,7 +282,7 @@ func TestLiveCallAnswersAtTheSeatsCallSequence(t *testing.T) {
 	state.Apply(&livestate.Envelope{
 		ID: "e1", Type: "agent_phase_started", Timestamp: "2026-06-14T12:00:00Z", Category: "task", Payload: call,
 	})
-	r := registryOver(t, queries.Sources{State: state})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), State: state})
 
 	running := ask(t, r, "live_call", map[string]any{"agent_id": "a-lead"})
 	seq := state.AgentOverlay("a-lead").LiveCallSeq
@@ -312,7 +313,7 @@ func TestAgentAnswersOneSeatsLiveState(t *testing.T) {
 			"agent_id": ids["ada"], "role": "Engineer", "turn_id": "tn-1",
 		},
 	})
-	r := registryOver(t, queries.Sources{State: state, Company: companySource(t, cfg)})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), State: state, Company: companySource(t, cfg)})
 
 	got := ask(t, r, "agent", map[string]any{"id": "ada"})
 	// READ AS A CLIENT READS IT: the overlay reaches a reader through the
@@ -335,7 +336,7 @@ func TestAgentAnswersASeatItHasNeverSeen(t *testing.T) {
 	// A seat configured and never spawned is exactly this, and a 404 there
 	// would make a healthy new company look broken.
 	cfg, _ := namesakes(t)
-	r := registryOver(t, queries.Sources{State: livestate.New(), Company: companySource(t, cfg)})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), State: livestate.New(), Company: companySource(t, cfg)})
 	got := ask(t, r, "agent", map[string]any{"id": "bob"})
 	if got["role"] != "Engineer" || got["live"] != nil {
 		t.Errorf("answer = %+v", got)
@@ -348,7 +349,7 @@ func TestAgentRefusesAHandleNoSeatAnswersTo(t *testing.T) {
 	// wearing whatever name was typed, which is what reading the id as a
 	// role name answered.
 	cfg, _ := namesakes(t)
-	r := registryOver(t, queries.Sources{State: livestate.New(), Company: companySource(t, cfg)})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), State: livestate.New(), Company: companySource(t, cfg)})
 	for _, id := range []string{"nobody", "Engineer"} {
 		_, err := r.Answer(everyGrant(t), "agent", map[string]any{"id": id})
 		if !errors.Is(err, queries.ErrNotFound) {
@@ -359,7 +360,7 @@ func TestAgentRefusesAHandleNoSeatAnswersTo(t *testing.T) {
 
 func TestAgentNeedsAHandle(t *testing.T) {
 	t.Parallel()
-	r := registryOver(t, queries.Sources{State: livestate.New()})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), State: livestate.New()})
 	if _, err := r.Answer(everyGrant(t), "agent", nil); !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("err = %v, want ErrBadParams", err)
 	}
@@ -375,7 +376,7 @@ func TestTokensAnswersTheLiveWindow(t *testing.T) {
 			"role": "Lead", "phase": "plan", "total_tokens": 12,
 		},
 	})
-	r := registryOver(t, queries.Sources{State: state})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), State: state})
 
 	// THE ROLLUP, not the records. store.js reads `.totals` off this and
 	// the spend view reads `.since`/`.until`; a list of raw records fails the
@@ -435,7 +436,7 @@ func TestEventsAnswersAPageNewestFirst(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
 	seedEvents(t, db.Events(), 5, nil)
-	r := registryOver(t, queries.Sources{Events: fleetOf(db.Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())})
 
 	got := ask(t, r, "events", map[string]any{"limit": float64(3)})
 	rows, _ := got["events"].([]store.EventRecord)
@@ -454,7 +455,7 @@ func TestAPageEchoesTheCursorToResumeFrom(t *testing.T) {
 	// not drift.
 	db := openStore(t)
 	seedEvents(t, db.Events(), 5, nil)
-	r := registryOver(t, queries.Sources{Events: fleetOf(db.Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())})
 
 	first := ask(t, r, "events", map[string]any{"limit": float64(2)})
 	next, _ := first["next"].(map[string]any)
@@ -485,7 +486,7 @@ func TestACursorWithoutItsTimestampIsRefused(t *testing.T) {
 	// microsecond resolution — so a cursor missing half its key would skip
 	// or repeat whatever collided with it, silently.
 	db := openStore(t)
-	r := registryOver(t, queries.Sources{Events: fleetOf(db.Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())})
 	_, err := r.Answer(everyGrant(t), "events", map[string]any{"before_id": "e1"})
 	if !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("err = %v, want ErrBadParams", err)
@@ -498,7 +499,7 @@ func TestTheLimitIsClampedNotObeyed(t *testing.T) {
 	// every other tab shares.
 	db := openStore(t)
 	seedEvents(t, db.Events(), 20, nil)
-	r := registryOver(t, queries.Sources{Events: fleetOf(db.Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())})
 
 	got := ask(t, r, "events", map[string]any{"limit": float64(1 << 20)})
 	rows, _ := got["events"].([]store.EventRecord)
@@ -527,7 +528,7 @@ func TestTheStoresOwnFiltersArePassedThrough(t *testing.T) {
 			rec.Actor = "CTO"
 		}
 	})
-	r := registryOver(t, queries.Sources{Events: fleetOf(db.Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())})
 
 	got := ask(t, r, "events", map[string]any{"type": "agent_turn_completed"})
 	rows, _ := got["events"].([]store.EventRecord)
@@ -554,7 +555,7 @@ func TestAnEmptyPageSaysHistoryIsExhausted(t *testing.T) {
 	// post-filters — so only a zero-row page ends it. Saying so beats a
 	// client inferring it wrongly.
 	db := openStore(t)
-	r := registryOver(t, queries.Sources{Events: fleetOf(db.Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())})
 
 	got := ask(t, r, "events", nil)
 	if got["exhausted"] != true {
@@ -576,7 +577,7 @@ func TestEventAnswersOneRowWithItsPayload(t *testing.T) {
 	// one.
 	db := openStore(t)
 	seedEvents(t, db.Events(), 1, nil)
-	r := registryOver(t, queries.Sources{Events: fleetOf(db.Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())})
 
 	rows := ask(t, r, "events", nil)["events"].([]store.EventRecord)
 	got, err := r.Answer(everyGrant(t), "event", map[string]any{"id": rows[0].ID})
@@ -593,7 +594,7 @@ func TestEventAnswersOneRowWithItsPayload(t *testing.T) {
 func TestEventAndTraceNeedTheirIdentifiers(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
-	r := registryOver(t, queries.Sources{Events: fleetOf(db.Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())})
 	for _, what := range []string{"event", "trace"} {
 		if _, err := r.Answer(everyGrant(t), what, nil); !errors.Is(err, queries.ErrBadParams) {
 			t.Errorf("%s: err = %v, want ErrBadParams", what, err)
@@ -616,7 +617,7 @@ func TestTraceAnswersEverythingSharingOne(t *testing.T) {
 		rec.ID = "on-b"
 		rec.Time = rec.Time.Add(time.Minute)
 	})
-	r := registryOver(t, queries.Sources{Events: fleet})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleet})
 
 	got := ask(t, r, "trace", map[string]any{"trace_id": "tr-1"})
 	rows, _ := got["events"].([]store.EventRecord)
@@ -659,7 +660,7 @@ func TestATraceOfExactlyTheCapIsNotReportedCut(t *testing.T) {
 		})
 	}
 	storetest.WriteEvents(t, log, recs)
-	r := registryOver(t, queries.Sources{Events: fleetOf(log)})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)})
 
 	got := ask(t, r, "trace", map[string]any{"trace_id": "tr-exact"})
 	if rows, _ := got["events"].([]store.EventRecord); len(rows) != store.MaxTraceEvents {
@@ -789,7 +790,7 @@ token_budget: {week: 10000, month: 40000}
 		t.Fatalf("charge: %v", err)
 	}
 
-	r := registryOver(t, queries.Sources{
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		State:   livestate.New(),
 		Company: companySource(t, cfg),
 		Budget:  budgets,
@@ -875,7 +876,7 @@ token_budget: {day: 1000}
 	} {
 		budgets := coordmemory.NewFleet()
 		chargeAt(t, budgets, coord.AgentScope(id.String()), tc.spent, coord.Caps{period.Day: 1000}, nil)
-		r := registryOver(t, queries.Sources{
+		r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 			State: livestate.New(), Company: companySource(t, cfg),
 			Budget: budgets, Now: func() time.Time { return budgetsAt },
 		})
@@ -928,7 +929,7 @@ token_budget: {day: 1000}
 	}
 	orgDay := func(at time.Time) types.BudgetWindow {
 		t.Helper()
-		r := registryOver(t, queries.Sources{
+		r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 			State: livestate.New(), Company: companySource(t, cfg),
 			Budget: budgets, Now: func() time.Time { return at },
 		})
@@ -964,7 +965,7 @@ roles:
     llm: p
 token_budget: {month: 10000}
 `)
-	r := registryOver(t, queries.Sources{
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		State: livestate.New(), Company: companySource(t, cfg),
 	})
 	got, raw := askBudgets(t, r)
@@ -1017,7 +1018,7 @@ token_budget: {day: 10000}
 		t.Fatalf("setup: refusal = %+v, want the seat to refuse", refusal)
 	}
 
-	r := registryOver(t, queries.Sources{
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		State:   livestate.New(),
 		Company: companySource(t, cfg),
 		Budget:  budgets,
@@ -1072,7 +1073,7 @@ func TestAnAgentAnswerCarriesItsFinishedCalls(t *testing.T) {
 	log := db.Events()
 	seedPhases(t, log, ids["ada"], ids["bob"])
 
-	r := registryOver(t, queries.Sources{
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		State: livestate.New(), Events: fleetOf(log), Company: companySource(t, cfg),
 	})
 	got := ask(t, r, "agent", map[string]any{"id": "ada"})
@@ -1122,7 +1123,7 @@ func TestAgentHistoryResolvesFromTheHandle(t *testing.T) {
 	log := db.Events()
 	seedPhases(t, log, ids["ada"], ids["bob"])
 
-	r := registryOver(t, queries.Sources{
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		State: livestate.New(), Events: fleetOf(log), Company: companySource(t, cfg),
 	})
 	history, _ := ask(t, r, "agent", map[string]any{"id": "ada"})["llm_history"].([]store.EventRecord)
@@ -1145,7 +1146,7 @@ func TestAgentHistoryResolvesFromTheHandle(t *testing.T) {
 func TestAnAgentAnswerSurvivesWithNoEventLog(t *testing.T) {
 	t.Parallel()
 	cfg, _ := namesakes(t)
-	r := registryOver(t, queries.Sources{State: livestate.New(), Company: companySource(t, cfg)})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), State: livestate.New(), Company: companySource(t, cfg)})
 	got := ask(t, r, "agent", map[string]any{"id": "ada"})
 
 	if got["role"] != "Engineer" {
@@ -1201,7 +1202,7 @@ func TestAMissingEventIsNotFoundRatherThanAFailure(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
 	seedEvents(t, db.Events(), 1, nil)
-	r := registryOver(t, queries.Sources{Events: fleetOf(db.Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())})
 
 	_, err := r.Answer(everyGrant(t), "event", map[string]any{"id": "ev-nobody-published"})
 	if !errors.Is(err, queries.ErrNotFound) {
@@ -1227,7 +1228,7 @@ func TestAnEmptyTraceAnswersAnArrayNotNull(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
 	seedEvents(t, db.Events(), 1, nil)
-	r := registryOver(t, queries.Sources{Events: fleetOf(db.Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())})
 
 	for _, tc := range []struct {
 		what  string
@@ -1263,7 +1264,7 @@ func TestASeatWithNoFinishedPhasesAnswersRatherThanPanics(t *testing.T) {
 	// come from this seat having no phases, not from an empty table.
 	seedEvents(t, db.Events(), 3, nil)
 	cfg, _ := namesakes(t)
-	r := registryOver(t, queries.Sources{
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		State: livestate.New(), Events: fleetOf(db.Events()), Company: companySource(t, cfg),
 	})
 
@@ -1343,7 +1344,7 @@ func TestAnAgentAnswerCarriesNoTranscriptToAStatusReader(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			r := registryOver(t, queries.Sources{
+			r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 				State: state, Events: fleetOf(log), Company: companySource(t, cfg),
 				Chart: leadsChart{lead: "lead", report: "ada"},
 			})
@@ -1417,7 +1418,7 @@ func TestAnAgentAnswerCanLeaveItsCallsOut(t *testing.T) {
 	cfg, ids := namesakes(t)
 	db := openStore(t)
 	seedPhases(t, db.Events(), ids["ada"], ids["bob"])
-	r := registryOver(t, queries.Sources{
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		State: livestate.New(), Events: fleetOf(db.Events()), Company: companySource(t, cfg),
 	})
 	got := ask(t, r, "agent", map[string]any{"id": "ada", "history": "false"})
