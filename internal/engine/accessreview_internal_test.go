@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seataccess"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // AN AGENT WHOSE ACCESS CHANGED REVIEWS ITS OPEN WORK ONCE (ADR-0111): what
@@ -635,5 +636,49 @@ func TestWordsBesideTheAccessLeaveAPendingReviewAsMeasured(t *testing.T) {
 	}
 	if _, owed := measured(renamed, toldAs("t-renamed", sreSnapshot(after))); owed {
 		t.Error("once the change is told, a renamed level alone owes a review")
+	}
+}
+
+// A TOLD REVIEW ENDS BY THE ACCESS LOG'S ORDER: the seat is told as it stands
+// once its baseline is the told turn's own record or one after it on the log,
+// and two nodes' clocks order nothing. A baseline before the told record, on
+// another stream, or against a record an older build kept without its place,
+// leaves the review to the told turn's own end.
+//
+// Mutation: compare the instants, or read an unordered pair as ended, and a row
+// goes red.
+func TestAToldReviewEndsByTheLogsOrder(t *testing.T) {
+	t.Parallel()
+	keyed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	stream := accessdomain.Domain{}.Stream().Name
+	at := func(seq uint64) statelog.Position { return statelog.Position{Stream: stream, Generation: 1, Seq: seq} }
+	told := toldPosition(at(50), keyed)
+	seams := reviewSeams{ended: func(context.Context, string, string) (bool, error) { return true, nil }}
+	for _, tc := range []struct {
+		name    string
+		base    accessdomain.ToldRow
+		keyedTo time.Time
+		told    types.ToldPosition
+		ended   bool
+	}{
+		{"the told turn's own record", accessdomain.ToldRow{Turn: "t-review", Position: at(50)}, keyed, told, true},
+		// ITS INSTANT EARLIER, ITS PLACE LATER: a later turn told the seat as
+		// it stands.
+		{"a later turn's record", accessdomain.ToldRow{Turn: "t-next", Position: at(60),
+			At: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)}, keyed, told, true},
+		{"an earlier turn's record", accessdomain.ToldRow{Turn: "t-before", Position: at(40),
+			At: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}, keyed, told, false},
+		{"a record on a remade stream", accessdomain.ToldRow{Turn: "t-next", Position: at(60)},
+			keyed.Add(time.Hour), told, false},
+		{"a told record kept without its place", accessdomain.ToldRow{Turn: "t-next", Position: at(60)},
+			keyed, types.ToldPosition{}, false},
+	} {
+		base := tc.base
+		p := accessreview.Pending{ToldTurn: "t-review", ToldPosition: tc.told}
+		m := accessMeasure{base: &base, keyedTo: tc.keyedTo}
+		ended, err := toldTurnEnded(t.Context(), seams, "ceo", p, m, false, true)
+		if err != nil || ended != tc.ended {
+			t.Errorf("%s: ended %v (%v), want %v", tc.name, ended, err, tc.ended)
+		}
 	}
 }

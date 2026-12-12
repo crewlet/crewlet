@@ -545,7 +545,7 @@ func (e *Engine) writeTold(ctx context.Context, told *toldTurn, turnID, workKey 
 	}
 	e.publishCapabilityTold(writeCtx, told)
 	if !told.pending.Baseline {
-		e.noteReviewTold(writeCtx, told.pending.Handle, told.pending.Turn, told.pending.Digest)
+		e.noteReviewTold(writeCtx, told.pending.Handle, told.pending.Turn, told.pending.Digest, at)
 	}
 	// LANDED BUT NOT YET READ settles nothing: the next need's write finds
 	// the record there ([Engine.recordedTold]) and reads it again.
