@@ -247,7 +247,10 @@ type Credential struct {
 	// ExpiresAt is when a reset link, a first password link or a machine
 	// token stops verifying, on the fleet's time (ADR-0203); zero on a
 	// method that does not expire. RevokedAt is a fact, not a window: set is
-	// revoked, whatever instant it names.
+	// revoked, whatever instant it names. The instant is its writer's, kept
+	// here only to order which lapsed credentials are dropped first
+	// ([lapsedAt]) and never judged against a clock: the row's `revoked_at`
+	// is the broker's instant the applier stamped (ADR-0210).
 	ExpiresAt fleettime.Deadline `json:"expires_at,omitzero"`
 	RevokedAt time.Time          `json:"revoked_at,omitzero"`
 
@@ -604,12 +607,19 @@ type Sweep struct {
 	Changes  uint64 `json:"changes,omitempty"`
 	Sessions uint64 `json:"sessions,omitempty"`
 
-	// Expired is the instant over sessions, invitations and credentials
-	// (ended, expired, redeemed or revoked) are collected against, already
-	// net of [SessionRowGrace], so the applier compares and never subtracts.
-	// The publisher read it once: every node compares this carried value
-	// with the broker instants its rows hold, whatever its own clock says.
+	// Expired and Closed are the two instants rows that are over are
+	// collected against, each already net of [SessionRowGrace], so the
+	// applier compares and never subtracts. Expired judges a deadline the
+	// fleet's time stamped (a session's absolute expiry, an invitation's, a
+	// credential's) and was read on the fleet's time; Closed judges an
+	// instant this log's applier stamped from the broker (a session's end, an
+	// invitation's redemption, a credential's revocation) and was read on the
+	// log's clock, as the horizons are (ADR-0210). The publisher read each
+	// once, and a zero one collects nothing of its kind. Closed is CARRIED
+	// EVEN ZERO, so every sweep is stamped [LogClockVersion]: a build before
+	// it would judge those instants against Expired.
 	Expired time.Time `json:"expired,omitzero"`
+	Closed  time.Time `json:"closed"`
 
 	Extra map[string]json.RawMessage `json:"-"`
 }

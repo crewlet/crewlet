@@ -150,12 +150,14 @@ func (a *Applier) writeCredentials(ctx context.Context, tx *sql.Tx,
 		return 0, nil
 	}
 
-	// A CREDENTIAL KEEPS THE INSTANT IT WAS CREATED: every record restates all
-	// of a person's credentials and the document holds no creation time, so one
-	// the set already held keeps its row's and only a new one takes this
-	// record's. Restamping all would make every change to a person read as
-	// creating every credential they hold.
-	created, err := credentialsCreated(ctx, tx, id)
+	// A CREDENTIAL KEEPS THE INSTANTS IT WAS CREATED AND REVOKED: every record
+	// restates all of a person's credentials, so one the set already held keeps
+	// its row's and only a new one, or a new revocation, takes this record's.
+	// Restamping all would make every change to a person read as creating
+	// every credential they hold. The revocation is the broker's instant, not
+	// the document's authored one, so the sweep judges it on the log's clock
+	// (ADR-0210, [LogClockVersion]).
+	held, err := credentialsHeld(ctx, tx, id)
 	if err != nil {
 		return 0, err
 	}
@@ -173,9 +175,16 @@ func (a *Applier) writeCredentials(ctx context.Context, tx *sql.Tx,
 			return written, fmt.Errorf("iamdomain: encode a credential for "+
 				"%s: %w", id, err)
 		}
-		createdAt, held := created[credential.ID]
-		if !held {
+		was, kept := held[credential.ID]
+		createdAt, revokedAt := was.created, was.revoked
+		if !kept {
 			createdAt = at.unix()
+		}
+		switch {
+		case credential.RevokedAt.IsZero():
+			revokedAt = 0
+		case revokedAt == 0:
+			revokedAt = at.unix()
 		}
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO iam_credentials
@@ -184,7 +193,7 @@ func (a *Applier) writeCredentials(ctx context.Context, tx *sql.Tx,
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			credential.ID, id, string(credential.Method),
 			[]byte(credential.Verifier),
-			millis(credential.ExpiresAt.Shown()), millis(credential.RevokedAt),
+			millis(credential.ExpiresAt.Shown()), revokedAt,
 			at.bucket(), createdAt, at.packed, document)
 		if err != nil {
 			return written, fmt.Errorf("iamdomain: write a credential for "+
@@ -195,31 +204,35 @@ func (a *Applier) writeCredentials(ctx context.Context, tx *sql.Tx,
 	return written, nil
 }
 
-// credentialsCreated is when each credential a person's rows hold was
-// created, by id.
-func credentialsCreated(ctx context.Context, tx *sql.Tx, id string) (
-	map[string]int64, error) {
+// credentialsHeld is when each credential a person's rows hold was created
+// and revoked (zero for one that was not), by id.
+func credentialsHeld(ctx context.Context, tx *sql.Tx, id string) (
+	map[string]heldCredential, error) {
 
-	rows, err := tx.QueryContext(ctx,
-		`SELECT id, created_at FROM iam_credentials WHERE person_id = ?`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT id, created_at, revoked_at
+		FROM iam_credentials WHERE person_id = ?`, id)
 	if err != nil {
 		return nil, fmt.Errorf("iamdomain: read person %s's credentials: %w", id, err)
 	}
 	defer rows.Close()
-	out := map[string]int64{}
+	out := map[string]heldCredential{}
 	for rows.Next() {
 		var (
 			credential string
-			at         int64
+			was        heldCredential
 		)
-		if err := rows.Scan(&credential, &at); err != nil {
+		if err := rows.Scan(&credential, &was.created, &was.revoked); err != nil {
 			return nil, fmt.Errorf("iamdomain: scan person %s's credential: %w",
 				id, err)
 		}
-		out[credential] = at
+		out[credential] = was
 	}
 	return out, rows.Err()
 }
+
+// heldCredential is the two broker instants a credential's row keeps across
+// the records that restate it.
+type heldCredential struct{ created, revoked int64 }
 
 // The two statements [Applier.writeStage] runs, each by the person's key under
 // the version guard: the document the row held, and the stage it moves to.
