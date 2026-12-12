@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -154,7 +155,8 @@ func Assemble(o RigOptions) (*Rig, error) {
 		Acts:   func(context.Context, iam.Principal) ([]string, error) { return o.Acts, nil },
 		Models: models, Budget: o.Budget, Catalogue: offered,
 		Transcripts: r.Store, Records: r.Store, Dispatcher: dispatcher, Revoker: revoker,
-		Audit: r.Audit, Metrics: Metrics{}, Now: clock.Now, Hold: o.Hold,
+		Audit: r.Audit, Metrics: Metrics{}, Now: clock.Now, Clock: fleettime.New(clock.Now, nil),
+		Hold: o.Hold,
 	})
 	if err != nil {
 		_ = sessions.Close()

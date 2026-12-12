@@ -21,6 +21,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -63,7 +64,7 @@ func TestTheLargestRecordFitsItsDeclaration(t *testing.T) {
 				RequestDigest: hex64("a"), Digest: "sha256:" + hex64("d"), OpKey: op("approve"),
 				SourceRevision: long, StepUp: true,
 				CardSealed: seal(assistantdomain.CardMaxBytes, assistantdomain.ColumnCard),
-				ExpiresAt:  monday,
+				ExpiresAt:  fleettime.StoredLapse(monday),
 			}},
 		"a parked turn": {assistantdomain.TurnSubject(conversation, record),
 			assistantdomain.OpTurnParked, assistantdomain.TurnParked{
@@ -273,7 +274,7 @@ func TestAProposalsRequestReadsBackWhole(t *testing.T) {
 		Turn: turn, Proposal: id, Tool: "save_view", Scope: wire.ScopeServer, Method: "PUT",
 		Path: "/worklet/views/1", Query: query, Body: []byte(`{"name":"Mine"}`),
 		RequestDigest: hex64("b"), Digest: "sha256:" + hex64("c"), OpKey: op("approve"),
-		Card: proposalCard(id), ExpiresAt: monday.Add(15 * 60e9),
+		Card: proposalCard(id), ExpiresAt: fleettime.StoredLapse(monday.Add(15 * 60e9)),
 	}); err != nil {
 		t.Fatalf("create the proposal: %v", err)
 	}

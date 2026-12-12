@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -375,7 +376,7 @@ func TestAListingReadsABrowserRunAsOneStateUntilItEnds(t *testing.T) {
 		Method: wire.BrowserMethod, Path: wire.BrowserActionPath + string(wire.BrowserOpen),
 		Body: []byte(`{"url":"https://google.com"}`), RequestDigest: hex64("b"),
 		Digest: "sha256:" + hex64("e"), OpKey: op("open"), Card: proposalCard(uuid.New()),
-		SourceRevision: uuid.NewString(), ExpiresAt: monday.Add(15 * time.Minute),
+		SourceRevision: uuid.NewString(), ExpiresAt: fleettime.StoredLapse(monday.Add(15 * time.Minute)),
 	}); err != nil {
 		t.Fatalf("record the site's call: %v", err)
 	}
@@ -430,7 +431,7 @@ func TestAListingSaysABrowserRunNeedsThePersonOnlyWhileItAsksThem(t *testing.T) 
 			Method: wire.BrowserMethod, Path: wire.BrowserActionPath + string(tc.call),
 			Body: []byte(`{}`), RequestDigest: hex64("b"), Digest: "sha256:" + hex64("e"),
 			OpKey: op(string(tc.call) + string(tc.state)), Card: proposalCard(uuid.New()),
-			SourceRevision: uuid.NewString(), ExpiresAt: monday.Add(15 * time.Minute),
+			SourceRevision: uuid.NewString(), ExpiresAt: fleettime.StoredLapse(monday.Add(15 * time.Minute)),
 		}); err != nil {
 			t.Fatalf("record the %s call: %v", tc.call, err)
 		}
@@ -605,7 +606,7 @@ func TestTheBackstopNominatesATurnWhoseBrowserCallNoTabClaimed(t *testing.T) {
 		Turn: turn, Proposal: id, Tool: "browser_read", Scope: wire.ScopeBrowser,
 		Method: "BROWSER", Path: "/browser-actions/browser.read", Body: []byte(`{"outline":true}`),
 		RequestDigest: hex64("b"), Digest: "sha256:" + hex64("e"), OpKey: op("browser"),
-		SourceRevision: "scope-1", Card: proposalCard(id), ExpiresAt: monday.Add(15 * time.Minute),
+		SourceRevision: "scope-1", Card: proposalCard(id), ExpiresAt: fleettime.StoredLapse(monday.Add(15 * time.Minute)),
 	}); err != nil {
 		t.Fatalf("create the browser call: %v", err)
 	}
@@ -678,10 +679,13 @@ func TestAnAnsweredBrowserCallNeverHoldsItsTurn(t *testing.T) {
 }
 
 // THE BACKSTOP NOMINATES EXACTLY THE TURNS PROPOSAL.LAPSED CLOSES, for every
-// scope and state at every instant: the SQL is Lapsed's rule, so a turn the
-// rule would close is never left parked unnominated, and a turn it would keep
-// is never nominated on every pass. Mutation: drop any clause of the SQL and a
-// row goes red.
+// scope and state at every instant, on ONE pinned reading of a clock
+// unmeasured, measured within iam.WindowClockErr, or measured between it and
+// objstore.AssumedClockSkew (which the cap reads as the raw clock): the SQL is
+// Lapsed's rule, so a turn the rule would close is never left parked
+// unnominated, and a turn it would keep is never nominated on every pass.
+// Mutation: drop any clause of the SQL, or the cap from proposal.ExpiredBy or
+// from Lapsed's expiry alone, and a row goes red.
 func TestTheBackstopNominatesExactlyTheTurnsLapsedCloses(t *testing.T) {
 	t.Parallel()
 	n := newHarness(t)
@@ -705,23 +709,83 @@ func TestTheBackstopNominatesExactlyTheTurnsLapsedCloses(t *testing.T) {
 		}
 	}
 	first := all[0].p.CreatedAt
-	for _, after := range []time.Duration{time.Second, 44 * time.Second, 50 * time.Second,
-		3 * time.Minute, 4 * time.Minute, 15 * time.Minute, 16 * time.Minute, time.Hour} {
-		now := first.Add(after)
-		due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(now), len(all)+1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		nominated := map[uuid.UUID]bool{}
-		for _, ref := range due {
-			nominated[ref.Turn] = true
-		}
-		for _, k := range all {
-			if want := proposal.Lapsed([]assistantdomain.Proposal{k.p}, now); nominated[k.turn] != want {
-				t.Errorf("a %s %s proposal on %s, %s in: nominated %v, Lapsed says %v",
-					k.p.Scope, k.p.State, k.p.Path, after, nominated[k.turn], want)
+	for _, within := range []time.Duration{0, iam.WindowClockErr, 3 * iam.WindowClockErr} {
+		for _, after := range []time.Duration{time.Second, 44 * time.Second, 50 * time.Second,
+			3 * time.Minute, 4 * time.Minute, 15*time.Minute - within, 15 * time.Minute,
+			16 * time.Minute, time.Hour} {
+			now := first.Add(after)
+			fleet := measuredAhead(now, within).Pinned()
+			due, err := n.reader.ParkedPast(t.Context(), proposal.ExpiredBy(fleet), proposal.BrowserCutoffs(now),
+				len(all)+1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nominated := map[uuid.UUID]bool{}
+			for _, ref := range due {
+				nominated[ref.Turn] = true
+			}
+			for _, k := range all {
+				want := proposal.Lapsed([]assistantdomain.Proposal{k.p}, fleet, now)
+				if nominated[k.turn] != want {
+					t.Errorf("a %s %s proposal on %s, %s in, measured within %s: nominated %v, "+
+						"Lapsed says %v", k.p.Scope, k.p.State, k.p.Path, after, within, nominated[k.turn], want)
+				}
 			}
 		}
+	}
+}
+
+// measuredAhead is a clock reading at now whose measure puts the fleet's time
+// within ahead of it, known within as much, so its latest edge is 2·within
+// ahead where the measure is counted; zero is unmeasured.
+func measuredAhead(now time.Time, within time.Duration) fleettime.Clock {
+	if within == 0 {
+		return fleettime.New(func() time.Time { return now }, nil)
+	}
+	return fleettime.New(func() time.Time { return now },
+		func() (time.Duration, time.Duration, bool) { return -within, within, true })
+}
+
+// A PROPOSAL'S EXPIRY KEEPS ITS BYTES AS A LAPSE: the record payload encodes it
+// as its time did, and the row stores the same microseconds, so a record or a
+// row an earlier build wrote reads alike. Golden: the bytes and the column are
+// literals, not recomputed from the instant.
+func TestAProposalsExpiryKeepsItsRecordAndRowBytes(t *testing.T) {
+	t.Parallel()
+	expires := fleettime.StoredLapse(monday.Add(15 * time.Minute))
+	payload, err := json.Marshal(assistantdomain.ProposalCreated{V: 1, Turn: "t", Owner: "o",
+		Tool: "create_task", Scope: wire.ScopeServer, Method: "POST", Path: "/operator/act/create_task",
+		RequestDigest: "r", Digest: "d", OpKey: "k", CardSealed: "c", ExpiresAt: expires})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const golden = `{"v":1,"turn":"t","owner":"o","tool":"create_task","scope":"server",` +
+		`"method":"POST","path":"/operator/act/create_task","request_digest":"r","digest":"d",` +
+		`"op_key":"k","card_sealed":"c","expires_at":"2031-04-07T09:15:00Z"}`
+	if string(payload) != golden {
+		t.Errorf("the record payload is\n%s\nwant\n%s", payload, golden)
+	}
+	var back assistantdomain.ProposalCreated
+	if err := json.Unmarshal([]byte(golden), &back); err != nil || !back.ExpiresAt.Equal(expires) {
+		t.Errorf("the golden payload decodes to %v, %v; want %v", back.ExpiresAt.Shown(), err, expires.Shown())
+	}
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	turn := n.openTurn(c, n.conversation(c, ""))
+	id := n.propose(c, turn)
+	var column int64
+	if err := n.db.Read(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT expires_at FROM assistant_proposals WHERE id = ?`,
+			id.String()).Scan(&column)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if column != 1_933_319_700_000_000 {
+		t.Errorf("the row stores expires_at %d, want 1933319700000000 (2031-04-07T09:15:00Z)", column)
+	}
+	got, err := n.reader.Proposal(t.Context(), c.Owner, id)
+	if err != nil || !got.ExpiresAt.Equal(expires) {
+		t.Errorf("the row reads back expiring %v, %v; want %v", got.ExpiresAt.Shown(), err, expires.Shown())
 	}
 }
 
@@ -737,7 +801,7 @@ func (n *node) shaped(c assistantdomain.Call, turn uuid.UUID, scope wire.Proposa
 		Turn: turn, Proposal: id, Tool: "browser_read", Scope: scope, Method: method, Path: path,
 		Body: []byte(`{}`), RequestDigest: hex64("b"), Digest: "sha256:" + hex64("e"),
 		OpKey: op("shaped"), SourceRevision: "scope-1", Card: proposalCard(id),
-		ExpiresAt: time.Now().Add(proposal.TTL).UTC().Truncate(time.Second),
+		ExpiresAt: fleettime.StoredLapse(time.Now().Add(proposal.TTL).UTC().Truncate(time.Second)),
 	}); err != nil {
 		n.t.Fatalf("create a %s proposal: %v", scope, err)
 	}

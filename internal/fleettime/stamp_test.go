@@ -509,8 +509,33 @@ func TestAStoredStampIsTheInstantItsDecoderRead(t *testing.T) {
 	if got := fleettime.StoredDeadline(at).Shown(); !got.Equal(at) || got.Location() != time.UTC {
 		t.Errorf("StoredDeadline shows %v, want %v in UTC", got, at)
 	}
+	if got := fleettime.StoredLapse(at).Shown(); !got.Equal(at) || got.Location() != time.UTC {
+		t.Errorf("StoredLapse shows %v, want %v in UTC", got, at)
+	}
 	if got := fleettime.StoredStarted(at).Shown(); !got.Equal(at) || got.Location() != time.UTC {
 		t.Errorf("StoredStarted shows %v, want %v in UTC", got, at)
+	}
+}
+
+// A TRUNCATED LAPSE IS NEVER LATER: rounding to an encoding's grain moves it
+// down to the grain, never up, so a lapse held to the second is honoured no
+// longer than the one minted; and the zero Lapse stays zero, passed.
+func TestATruncatedLapseIsNeverLater(t *testing.T) {
+	t.Parallel()
+	for _, frac := range []time.Duration{0, time.Nanosecond, 499 * time.Millisecond, 500 * time.Millisecond,
+		time.Second - time.Nanosecond} {
+		minted := fleettime.StoredLapse(t0.Add(frac))
+		got := minted.Truncate(time.Second)
+		if minted.After(got) == (frac == 0) {
+			t.Errorf("%s past the second: truncated to %v from %v, want the second below or itself",
+				frac, got.Shown(), minted.Shown())
+		}
+		if !got.Equal(fleettime.StoredLapse(t0)) {
+			t.Errorf("%s past the second: truncated to %v, want %v", frac, got.Shown(), t0)
+		}
+	}
+	if zero := (fleettime.Lapse{}).Truncate(time.Second); !zero.IsZero() {
+		t.Errorf("the zero Lapse truncated to %v, want zero", zero.Shown())
 	}
 }
 

@@ -93,6 +93,11 @@ func TestTheCompilerRefusesAStampWherePolarityWouldBreak(t *testing.T) {
 		{"a proof's window where a deadline is wanted", `
 			var dl fleettime.Deadline = c.Proved().Lapse(time.Minute)
 			_ = dl`, "as fleettime.Deadline value"},
+		{"control: a stored lapse truncated and judged", `
+			_ = fleettime.StoredLapse(c.LapseIn(time.Minute).Shown()).Truncate(time.Second).Passed(c)`, ""},
+		{"a stored lapse where a deadline is wanted", `
+			var dl fleettime.Deadline = fleettime.StoredLapse(c.LapseIn(time.Minute).Shown())
+			_ = dl`, "as fleettime.Deadline value"},
 		{"a lapse sooner than a deadline", `
 			_ = c.LapseIn(time.Minute).Sooner(c.DeadlineIn(time.Hour))`, "cannot use"},
 		{"a raw edge read off a clock", `

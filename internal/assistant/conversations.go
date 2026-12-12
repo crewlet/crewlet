@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -140,9 +141,9 @@ func (s *Service) render(t assistantdomain.Transcript, reader iam.Principal) wir
 	for _, pr := range t.Proposals {
 		proposals[pr.ID] = pr
 	}
-	now := s.now()
+	fleet, now := s.clock.Pinned(), s.now()
 	for _, c := range t.Cards {
-		out.Cards = append(out.Cards, shown(c, reader, proposals, now))
+		out.Cards = append(out.Cards, shown(c, reader, proposals, fleet, now))
 	}
 	for _, a := range t.AuditReads {
 		out.AuditReads = append(out.AuditReads, a.Wire())
@@ -175,10 +176,11 @@ func (s *Service) render(t assistantdomain.Transcript, reader iam.Principal) wir
 
 // shown is a stored card as reader is shown it now: a notice in its place
 // when they no longer hold every app it was built from ([cards.Visible]), and a
-// proposal card at its proposal's state at now ([proposal.StateNow]), so one
-// past its approval wait reads expired whether or not its expiry is recorded.
+// proposal card at its proposal's state on fleet and now ([proposal.StateNow]),
+// so one past its approval wait reads expired whether or not its expiry is
+// recorded.
 func shown(c assistantdomain.Card, reader iam.Principal,
-	proposals map[uuid.UUID]assistantdomain.Proposal, now time.Time) wire.CardEvent {
+	proposals map[uuid.UUID]assistantdomain.Proposal, fleet fleettime.Clock, now time.Time) wire.CardEvent {
 
 	ev := c.Event()
 	visible, ok := cards.Visible(c.Apps, ev.Card, reader)
@@ -189,7 +191,7 @@ func shown(c assistantdomain.Card, reader iam.Principal,
 	if ev.Card.Type == wire.CardProposal && ev.Card.Proposal != nil {
 		if pr, ok := proposals[ev.Card.Proposal.ProposalID]; ok {
 			pc := *ev.Card.Proposal
-			pc.State, pc.Receipt, pc.Failure = proposal.StateNow(pr, now), pr.Receipt, pr.Failure
+			pc.State, pc.Receipt, pc.Failure = proposal.StateNow(pr, fleet, now), pr.Receipt, pr.Failure
 			ev.Card.Proposal = &pc
 		}
 	}

@@ -14,9 +14,18 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 var noon = time.Date(2031, 4, 7, 12, 0, 0, 0, time.UTC)
+
+// fixedAt is an unmeasured fleet clock reading at: both its edges are at.
+func fixedAt(at time.Time) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at }, nil)
+}
+
+// lapseAt is an expiry at at, as the store reads one back.
+func lapseAt(at time.Time) fleettime.Lapse { return fleettime.StoredLapse(at) }
 
 // preview is a valid server write preview.
 func preview() proposal.Preview {
@@ -36,7 +45,7 @@ func draft() proposal.Draft {
 	return proposal.Draft{
 		Owner: uuid.New(), Conversation: uuid.New(), Turn: uuid.New(),
 		Tool: "create_task", Act: "create_work_item", Scope: wire.ScopeServer,
-		Preview: preview(), Now: noon,
+		Preview: preview(), Clock: fixedAt(noon),
 	}
 }
 
@@ -70,8 +79,8 @@ func TestAProposalIsDrawnFromItsPreviewAlone(t *testing.T) {
 		t.Errorf("the card shows digest %q and the proposal holds %q", card.Digest, n.Digest)
 	case card.State != wire.ProposalProposed:
 		t.Errorf("a new proposal's card is %s", card.State)
-	case !n.ExpiresAt.Equal(noon.Add(proposal.TTL)) || !card.ExpiresAt.Equal(n.ExpiresAt):
-		t.Errorf("expires %v on the proposal and %v on the card", n.ExpiresAt, card.ExpiresAt)
+	case !n.ExpiresAt.Equal(lapseAt(noon.Add(proposal.TTL))) || !card.ExpiresAt.Equal(n.ExpiresAt.Shown()):
+		t.Errorf("expires %v on the proposal and %v on the card", n.ExpiresAt.Shown(), card.ExpiresAt)
 	case card.Changes[0].Kind != wire.ChangeFact:
 		t.Errorf("the first row is a %s: facts come first (D10)", card.Changes[0].Kind)
 	case string(n.Body) != string(d.Preview.Request.Body) || n.Path != d.Preview.Request.Path:
@@ -107,7 +116,7 @@ func TestAProposalWhoseDigestMovedIsRefused(t *testing.T) {
 		"scope":           func(p *assistantdomain.Proposal) { p.Scope = wire.ScopePage },
 		"source revision": func(p *assistantdomain.Proposal) { p.SourceRevision = "task:ENG-1@9" },
 		"step up":         func(p *assistantdomain.Proposal) { p.StepUp = !p.StepUp },
-		"expiry":          func(p *assistantdomain.Proposal) { p.ExpiresAt = p.ExpiresAt.Add(time.Hour) },
+		"expiry":          func(p *assistantdomain.Proposal) { p.ExpiresAt = lapseAt(p.ExpiresAt.Shown().Add(time.Hour)) },
 	}
 	for name, mutate := range cases {
 		p := stored(d, n)
@@ -247,31 +256,36 @@ func TestEveryProposalMoveIsOneTheStateMachineAllows(t *testing.T) {
 // THE STATES NOBODY RECORDS AS THEY BECOME TRUE are decided at read.
 func TestAProposalsStateNowIsDecidedOnRead(t *testing.T) {
 	t.Parallel()
-	p := assistantdomain.Proposal{State: wire.ProposalProposed, ExpiresAt: noon,
+	p := assistantdomain.Proposal{State: wire.ProposalProposed, ExpiresAt: lapseAt(noon),
 		CreatedAt: noon.Add(-time.Minute)}
-	if got := proposal.StateNow(p, noon.Add(-time.Second)); got != wire.ProposalProposed {
+	if got := stateAt(p, noon.Add(-time.Second)); got != wire.ProposalProposed {
 		t.Errorf("an unexpired proposal reads %s", got)
 	}
-	if got := proposal.StateNow(p, noon); got != wire.ProposalExpired {
+	if got := stateAt(p, noon); got != wire.ProposalExpired {
 		t.Errorf("a proposal at its expiry reads %s", got)
 	}
 	for _, state := range []wire.ProposalState{wire.ProposalApproved, wire.ProposalExecuting} {
 		p := assistantdomain.Proposal{Scope: wire.ScopeServer, State: state, DecidedAt: noon}
-		if got := proposal.StateNow(p, noon.Add(proposal.UnknownAfter-time.Second)); got != state {
+		if got := stateAt(p, noon.Add(proposal.UnknownAfter-time.Second)); got != state {
 			t.Errorf("a %s proposal still inside its grant reads %s", state, got)
 		}
-		if got := proposal.StateNow(p, noon.Add(proposal.UnknownAfter)); got != wire.ProposalUnknown {
+		if got := stateAt(p, noon.Add(proposal.UnknownAfter)); got != wire.ProposalUnknown {
 			t.Errorf("a %s proposal with no settlement past UnknownAfter reads %s", state, got)
 		}
 	}
 	page := assistantdomain.Proposal{Scope: wire.ScopePage, State: wire.ProposalApproved, DecidedAt: noon}
-	if got := proposal.StateNow(page, noon.Add(time.Hour)); got != wire.ProposalApproved {
+	if got := stateAt(page, noon.Add(time.Hour)); got != wire.ProposalApproved {
 		t.Errorf("an unclaimed page action reads %s: nothing was sent, so it is never unknown", got)
 	}
-	if got := proposal.StateNow(assistantdomain.Proposal{State: wire.ProposalApplied},
+	if got := stateAt(assistantdomain.Proposal{State: wire.ProposalApplied},
 		noon.Add(time.Hour)); got != wire.ProposalApplied {
 		t.Errorf("a settled proposal reads %s", got)
 	}
+}
+
+// stateAt is p's state on one unmeasured reading at at.
+func stateAt(p assistantdomain.Proposal, at time.Time) wire.ProposalState {
+	return proposal.StateNow(p, fixedAt(at), at)
 }
 
 // A PARKED TURN LAPSES ONLY WHEN NOTHING CAN MOVE IT: every proposal settled
@@ -281,7 +295,7 @@ func TestAProposalsStateNowIsDecidedOnRead(t *testing.T) {
 func TestAParkedTurnLapsesWhenNoneOfItsProposalsCanMove(t *testing.T) {
 	t.Parallel()
 	waiting := assistantdomain.Proposal{Scope: wire.ScopeServer, State: wire.ProposalProposed,
-		ExpiresAt: noon}
+		ExpiresAt: lapseAt(noon)}
 	cases := []struct {
 		name string
 		ps   []assistantdomain.Proposal
@@ -292,49 +306,49 @@ func TestAParkedTurnLapsesWhenNoneOfItsProposalsCanMove(t *testing.T) {
 			noon.Add(-time.Second), false},
 		{"a proposal past its expiry", []assistantdomain.Proposal{waiting}, noon, true},
 		{"one expired and one still waiting", []assistantdomain.Proposal{waiting,
-			{Scope: wire.ScopeServer, State: wire.ProposalProposed, ExpiresAt: noon.Add(time.Hour)}},
+			{Scope: wire.ScopeServer, State: wire.ProposalProposed, ExpiresAt: lapseAt(noon.Add(time.Hour))}},
 			noon, false},
 		{"a write in doubt", []assistantdomain.Proposal{{Scope: wire.ScopeServer,
-			State: wire.ProposalApproved, DecidedAt: noon.Add(-time.Hour), ExpiresAt: noon}},
+			State: wire.ProposalApproved, DecidedAt: noon.Add(-time.Hour), ExpiresAt: lapseAt(noon)}},
 			noon, false},
 		{"a page action approved and never reported past its expiry",
 			[]assistantdomain.Proposal{{Scope: wire.ScopePage, State: wire.ProposalApplying,
-				ExpiresAt: noon}}, noon, true},
+				ExpiresAt: lapseAt(noon)}}, noon, true},
 		{"a page action approved inside its lifetime",
 			[]assistantdomain.Proposal{{Scope: wire.ScopePage, State: wire.ProposalApproved,
-				ExpiresAt: noon}}, noon.Add(-time.Second), false},
+				ExpiresAt: lapseAt(noon)}}, noon.Add(-time.Second), false},
 		{"settled proposals", []assistantdomain.Proposal{
 			{State: wire.ProposalApplied}, {State: wire.ProposalDeclined}}, noon, true},
 		// A BROWSER CALL waits for a claim only within its window, and for
 		// its report until its expiry (ADR-0186).
 		{"a browser call unclaimed inside its window and grace", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApproved, CreatedAt: noon,
-			ExpiresAt: noon.Add(proposal.TTL)}},
+			ExpiresAt: lapseAt(noon.Add(proposal.TTL))}},
 			noon.Add(proposal.BrowserClaimWindow + proposal.BrowserLapseGrace - time.Second), false},
 		{"a browser call no tab claimed in its window and grace", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApproved, CreatedAt: noon,
-			ExpiresAt: noon.Add(proposal.TTL)}}, noon.Add(proposal.BrowserClaimWindow + proposal.BrowserLapseGrace), true},
+			ExpiresAt: lapseAt(noon.Add(proposal.TTL))}}, noon.Add(proposal.BrowserClaimWindow + proposal.BrowserLapseGrace), true},
 		{"a claimed browser step inside its report window", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon, DecidedAt: noon,
-			Path: wire.BrowserActionPath + "browser.act", ExpiresAt: noon.Add(proposal.TTL)}},
+			Path: wire.BrowserActionPath + "browser.act", ExpiresAt: lapseAt(noon.Add(proposal.TTL))}},
 			noon.Add(proposal.BrowserStepWindow + proposal.BrowserLapseGrace - time.Second), false},
 		{"a claimed browser step never reported past its report window", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon, DecidedAt: noon,
-			Path: wire.BrowserActionPath + "browser.act", ExpiresAt: noon.Add(proposal.TTL)}},
+			Path: wire.BrowserActionPath + "browser.act", ExpiresAt: lapseAt(noon.Add(proposal.TTL))}},
 			noon.Add(proposal.BrowserStepWindow + proposal.BrowserLapseGrace), true},
 		{"a hand-off the person is still signing in through, past the proposal's own expiry",
 			[]assistantdomain.Proposal{{Scope: wire.ScopeBrowser, State: wire.ProposalApplying,
 				CreatedAt: noon, DecidedAt: noon.Add(10 * time.Minute),
-				Path: wire.BrowserActionPath + "browser.handoff", ExpiresAt: noon.Add(proposal.TTL)}},
+				Path: wire.BrowserActionPath + "browser.handoff", ExpiresAt: lapseAt(noon.Add(proposal.TTL))}},
 			noon.Add(20 * time.Minute), false},
 		{"a hand-off never reported past its report window", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon,
 			DecidedAt: noon.Add(10 * time.Minute), Path: wire.BrowserActionPath + "browser.handoff",
-			ExpiresAt: noon.Add(proposal.TTL)}},
+			ExpiresAt: lapseAt(noon.Add(proposal.TTL))}},
 			noon.Add(10*time.Minute + proposal.BrowserHandoffWindow + proposal.BrowserLapseGrace), true},
 	}
 	for _, c := range cases {
-		if got := proposal.Lapsed(c.ps, c.at); got != c.want {
+		if got := proposal.Lapsed(c.ps, fixedAt(c.at), c.at); got != c.want {
 			t.Errorf("%s: Lapsed = %v, want %v", c.name, got, c.want)
 		}
 	}

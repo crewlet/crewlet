@@ -157,8 +157,7 @@ func (a *Approver) Approve(ctx context.Context, ap Approval) (wire.ProposalAnswe
 	if err != nil {
 		return wire.ProposalAnswer{}, err
 	}
-	now := a.d.Now()
-	switch state := proposal.StateNow(p, now); {
+	switch state := proposal.StateNow(p, a.d.Clock.Pinned(), a.d.Now()); {
 	case state == wire.ProposalExpired && p.State == wire.ProposalProposed:
 		a.expire(ctx, d, p)
 		return wire.ProposalAnswer{}, ErrExpired
@@ -266,7 +265,7 @@ func (a *Approver) answerNow(ctx context.Context, d decider, id uuid.UUID) (wire
 		// it), and only its state now went unread.
 		return wire.ProposalAnswer{}, unsettled(d.key, err)
 	}
-	state := proposal.StateNow(p, a.d.Now())
+	state := proposal.StateNow(p, a.d.Clock.Pinned(), a.d.Now())
 	if state == wire.ProposalProposed {
 		// Recorded and not yet applied here: the record's own state.
 		state = wire.ProposalApproved

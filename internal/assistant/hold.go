@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -57,29 +58,29 @@ func (s *Service) refuseHeld() error {
 
 // waitsOnHold reports whether a parked turn whose proposals are own may not
 // lapse yet: the company is held (or its hold is not read, or was lifted less
-// than [HoldLiftGrace] ago), and one of them has not reached its own expiry,
-// so a decided resume may still be waiting for, or acting on, the lift.
-func (s *Service) waitsOnHold(own []assistantdomain.Proposal) bool {
+// than [HoldLiftGrace] before now, by this node's own receipt), and one of
+// them has not reached its own expiry on fleet ([proposal.Expired]), so a
+// decided resume may still be waiting for, or acting on, the lift.
+func (s *Service) waitsOnHold(own []assistantdomain.Proposal, fleet fleettime.Clock, now time.Time) bool {
 	if s.hold == nil {
 		return false
 	}
-	now := s.now()
 	if _, held, err := s.hold.Held(); err == nil && !held &&
 		!now.Before(s.hold.LiftedAt().Add(HoldLiftGrace)) {
 		return false
 	}
 	for _, p := range own {
-		if !proposal.Expired(p.ExpiresAt, now) {
+		if !proposal.Expired(p.ExpiresAt, fleet) {
 			return true
 		}
 	}
 	return false
 }
 
-// expiryOf is the latest instant a parked turn's proposals reach their own
-// expiry, the zero instant where it has none.
-func expiryOf(t assistantdomain.Transcript, turn assistantdomain.Turn) time.Time {
-	var until time.Time
+// expiryOf is the latest of a parked turn's proposals' own expiries, the
+// zero Lapse, passed, where it has none.
+func expiryOf(t assistantdomain.Transcript, turn assistantdomain.Turn) fleettime.Lapse {
+	var until fleettime.Lapse
 	for _, p := range t.Proposals {
 		if p.Turn == turn.ID && p.ExpiresAt.After(until) {
 			until = p.ExpiresAt
@@ -93,7 +94,7 @@ func expiryOf(t assistantdomain.Transcript, turn assistantdomain.Turn) time.Time
 // would have. Its read grant is kept as long; it is revoked where the turn's
 // own expiry (until) or the node's drain comes first. ctx keeps the deciding
 // request's values, never its cancellation. False where the node is closing.
-func (s *Service) resumeOnLift(ctx context.Context, r approval.Resumption, until time.Time) bool {
+func (s *Service) resumeOnLift(ctx context.Context, r approval.Resumption, until fleettime.Lapse) bool {
 	lifted := s.hold.Lifted()
 	s.mu.Lock()
 	if s.closed {
@@ -105,7 +106,7 @@ func (s *Service) resumeOnLift(ctx context.Context, r approval.Resumption, until
 	ctx = context.WithoutCancel(ctx)
 	go func() {
 		defer s.reaperWG.Done()
-		expiry := time.NewTimer(max(until.Sub(s.now()), 0))
+		expiry := time.NewTimer(proposal.ExpiresIn(until, s.clock))
 		defer expiry.Stop()
 		select {
 		case <-lifted:

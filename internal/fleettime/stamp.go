@@ -109,6 +109,11 @@ func (l Lapse) Until(c Clock) time.Duration {
 	return max(l.lapse.Sub(c.latest()), 0)
 }
 
+// Truncate is l rounded down to a multiple of d since the zero time, as its
+// time's Truncate rounds: never later, so it keeps a lapse's promise, for a
+// lapse an encoding holds only to the second. The zero Lapse stays zero.
+func (l Lapse) Truncate(d time.Duration) Lapse { return Lapse{lapse: l.lapse.Truncate(d)} }
+
 // IsZero reports the zero Lapse, as its time's IsZero does.
 func (l Lapse) IsZero() bool { return l.lapse.IsZero() }
 
@@ -137,6 +142,10 @@ func (l *Lapse) UnmarshalYAML(decode func(any) error) error {
 	l.lapse = t.UTC()
 	return nil
 }
+
+// StoredLapse is a lapse a decoder read back from its own encoding. Its caller
+// carries the `//fleettime:decode` marker.
+func StoredLapse(t time.Time) Lapse { return Lapse{lapse: t.UTC()} }
 
 // Started is the start of an age counted for its holder: never aged early by
 // any node. The zero Started is never older than anything.

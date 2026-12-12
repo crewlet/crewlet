@@ -156,12 +156,13 @@ type Deps struct {
 	// (internal/engine.LogDomain). Injected for StepOp's reason.
 	DomainOf func(stream string) string
 
-	// Clock is the fleet's time a person's step-up proof is judged on
-	// (ADR-0203). REQUIRED: the engine's FleetTime().
+	// Clock is the fleet's time a person's step-up proof and a proposal's
+	// expiry are judged on (ADR-0203), raw: proposal caps it for the expiry.
+	// REQUIRED: the engine's FleetTime().
 	Clock fleettime.Clock
 
-	// Now is the clock a proposal's state is read on; nil is the wall clock
-	// in UTC.
+	// Now is the clock the windows the state log stamps are read on (a
+	// write's unknown, a browser call's claim); nil is the wall clock in UTC.
 	Now func() time.Time
 }
 
@@ -192,8 +193,8 @@ func New(d Deps) (*Approver, error) {
 		return nil, errors.New("approval: the stream's domain is required: an applied " +
 			"write tells open screens which log moved")
 	case d.Clock.IsZero():
-		return nil, errors.New("approval: Deps.Clock is required: a step-up proof is judged " +
-			"on the fleet's time; pass the engine's FleetTime()")
+		return nil, errors.New("approval: Deps.Clock is required: a step-up proof and a " +
+			"proposal's expiry are judged on the fleet's time; pass the engine's FleetTime()")
 	}
 	if d.Now == nil {
 		d.Now = func() time.Time { return time.Now().UTC() }

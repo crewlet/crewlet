@@ -61,10 +61,10 @@
 //   - Shown, on each type: the instant for display, a log line, or an encoding
 //     (a signed string's Unix seconds, a row's column). What it answers is
 //     never judged against a clock.
-//   - StoredDeadline and StoredStarted: a stamp a decoder read back from its
-//     own column, string or token. The enclosing function carries a
-//     `//fleettime:decode` marker, so a rebuilt stamp is never minted anywhere
-//     but where its own encoding is read.
+//   - StoredDeadline, StoredLapse and StoredStarted: a stamp a decoder read
+//     back from its own column, string or token. The enclosing function
+//     carries a `//fleettime:decode` marker, so a rebuilt stamp is never
+//     minted anywhere but where its own encoding is read.
 //   - JSON: each type marshals and unmarshals byte for byte as time.Time does,
 //     so a record or a wire body keeps its bytes across the retype. A Lapse
 //     does in YAML too, so a company document that holds one keeps its

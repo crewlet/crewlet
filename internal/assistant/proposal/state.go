@@ -8,12 +8,22 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // TTL is how long a proposal waits on its person: fifteen minutes, long
 // enough to read a change and check it against the screen it is about, short
-// enough that the object it previewed has rarely moved (ADR-0051).
+// enough that the object it previewed has rarely moved (ADR-0051). Its expiry
+// is a [fleettime.Lapse] on [windowClock]: never honoured late by any node,
+// and at most 4·iam.WindowClockErr and the second it is held to early.
 const TTL = 15 * time.Minute
+
+// windowClock is c held to iam.WindowClockErr, the cap every window ADR-0203
+// lists keeps: the ONE place this package caps a clock, so the mint and every
+// judge of an expiry read the fleet's time alike, and no caller hands a judge
+// an uncapped clock.
+func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(iam.WindowClockErr) }
 
 // BrowserClaimWindow is how long a browser call waits for the tab holding its
 // scope to claim it: thirty seconds, room for a drawer whose stream dropped
@@ -192,28 +202,44 @@ func Allowed(from, to wire.ProposalState) bool {
 	return false
 }
 
-// Expired reports whether a proposal expiring at expires has expired at now.
-func Expired(expires, now time.Time) bool { return !now.Before(expires) }
+// Expired reports whether a proposal expiring at expires has expired on c,
+// the fleet's time held to [windowClock]: never later than expires.
+func Expired(expires fleettime.Lapse, c fleettime.Clock) bool {
+	return expires.Passed(windowClock(c))
+}
 
-// Within reports whether p is still within its lifetime ([TTL]) at now,
+// ExpiredBy is the instant every expiry at or before which has [Expired] on
+// c: the bound a store's query selects expired proposals by, `expires_at <= ?`
+// selecting exactly those Expired would.
+func ExpiredBy(c fleettime.Clock) time.Time { return windowClock(c).LapsesPassedBy() }
+
+// ExpiresIn is the most time left before expires has [Expired] on c, zero once
+// it has: a DOOR (fleettime's package doc) for a local timer that must fire no
+// later than the proposal expires.
+func ExpiresIn(expires fleettime.Lapse, c fleettime.Clock) time.Duration {
+	return expires.Until(windowClock(c))
+}
+
+// Within reports whether p is still within its lifetime ([TTL]) on c,
 // whatever its state: an applied proposal's lifetime is how long its change
 // counts as just made.
-func Within(p assistantdomain.Proposal, now time.Time) bool { return !Expired(p.ExpiresAt, now) }
+func Within(p assistantdomain.Proposal, c fleettime.Clock) bool { return !Expired(p.ExpiresAt, c) }
 
-// StateNow is the state a stored proposal is in at now, with the two states
+// StateNow is the state a stored proposal is in now, with the two states
 // nobody records the instant they become true decided here: a proposed
-// proposal past its expiry is expired, and an approved or executing SERVER
-// write with no settlement [UnknownAfter] after its last move is unknown. A
-// page action is never unknown: nothing durable was sent, so an approved one
-// nobody claimed is still the page's to apply, and its turn ends with its own
-// expiry.
+// proposal past its expiry on c ([Expired]) is expired, and an approved or
+// executing SERVER write with no settlement [UnknownAfter] after its last move
+// at now is unknown. A page action is never unknown: nothing durable was
+// sent, so an approved one nobody claimed is still the page's to apply, and
+// its turn ends with its own expiry.
 //
 // THE ONE READING every surface renders a proposal card by, so a reload, a
-// stream attach and an approval all agree on what a card offers.
-func StateNow(p assistantdomain.Proposal, now time.Time) wire.ProposalState {
+// stream attach and an approval all agree on what a card offers. One decision
+// passes one [fleettime.Clock.Pinned] reading.
+func StateNow(p assistantdomain.Proposal, c fleettime.Clock, now time.Time) wire.ProposalState {
 	switch p.State {
 	case wire.ProposalProposed:
-		if Expired(p.ExpiresAt, now) {
+		if Expired(p.ExpiresAt, c) {
 			return wire.ProposalExpired
 		}
 	case wire.ProposalApproved, wire.ProposalExecuting:
@@ -232,26 +258,27 @@ func StateNow(p assistantdomain.Proposal, now time.Time) wire.ProposalState {
 }
 
 // Lapsed reports whether a parked turn waits on nothing any more: none of its
-// proposals (ps, the turn's own) can still move it. Each one is settled at
-// now ([StateNow]), is a page action approved or applying past its expiry,
-// which the page never reported, or is a browser call no tab claimed within
-// [BrowserClaimWindow] or reported within its report window ([ReportBy]),
-// each with its grace. A server write in doubt (unknown) is NOT
-// lapsed: the person's Retry still settles it, and the turn waits for that.
+// proposals (ps, the turn's own) can still move it. Each one is settled
+// ([StateNow] on c and now), is a page action approved or applying past its
+// expiry on c, which the page never reported, or is a browser call no tab
+// claimed within [BrowserClaimWindow] or reported within its report window
+// ([ReportBy]), each with its grace, at now. A server write in doubt
+// (unknown) is NOT lapsed: the person's Retry still settles it, and the turn
+// waits for that.
 //
 // THE ONE RULE every place that ends a parked turn as expired reads: a Start
 // in its conversation, a reload, an expired decision and the reaper's
 // backstop.
-func Lapsed(ps []assistantdomain.Proposal, now time.Time) bool {
+func Lapsed(ps []assistantdomain.Proposal, c fleettime.Clock, now time.Time) bool {
 	for _, p := range ps {
-		switch state := StateNow(p, now); {
+		switch state := StateNow(p, c, now); {
 		case state.Settled():
-		case p.Scope == wire.ScopePage && Expired(p.ExpiresAt, now) &&
+		case p.Scope == wire.ScopePage && Expired(p.ExpiresAt, c) &&
 			(state == wire.ProposalApproved || state == wire.ProposalApplying):
 		case p.Scope == wire.ScopeBrowser && state == wire.ProposalApproved &&
-			Expired(ClaimBy(p).Add(BrowserLapseGrace), now):
+			!now.Before(ClaimBy(p).Add(BrowserLapseGrace)):
 		case p.Scope == wire.ScopeBrowser && state == wire.ProposalApplying &&
-			Expired(ReportBy(p).Add(BrowserLapseGrace), now):
+			!now.Before(ReportBy(p).Add(BrowserLapseGrace)):
 		default:
 			return false
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/redact"
 )
@@ -67,10 +68,11 @@ func (s *Service) closeDerived(ctx context.Context, w Write, turn uuid.UUID,
 }
 
 // lapse closes row expired when it is parked and none of the proposals it
-// waits on can still move it (t is its conversation's transcript). It
-// answers whether the turn is over now, by this close or any earlier end.
+// waits on can still move it (t is its conversation's transcript), judged on
+// one reading: fleet pinned and now. It answers whether the turn is over now,
+// by this close or any earlier end.
 func (s *Service) lapse(ctx context.Context, owner uuid.UUID, row assistantdomain.Turn,
-	t assistantdomain.Transcript) (bool, error) {
+	t assistantdomain.Transcript, fleet fleettime.Clock, now time.Time) (bool, error) {
 
 	if row.State != wire.TurnWaitingForApproval {
 		return row.State.Final(), nil
@@ -81,7 +83,7 @@ func (s *Service) lapse(ctx context.Context, owner uuid.UUID, row assistantdomai
 			own = append(own, p)
 		}
 	}
-	if !proposal.Lapsed(own, s.now()) || s.waitsOnHold(own) {
+	if !proposal.Lapsed(own, fleet, now) || s.waitsOnHold(own, fleet, now) {
 		return false, nil
 	}
 	w := expiryWrite(owner, row)
@@ -113,7 +115,7 @@ func (s *Service) lapseOpen(ctx context.Context, owner uuid.UUID,
 	}
 	for _, row := range t.Turns {
 		if row.ID == open && row.State == wire.TurnWaitingForApproval {
-			closed, err := s.lapse(ctx, owner, row, t)
+			closed, err := s.lapse(ctx, owner, row, t, s.clock.Pinned(), s.now())
 			return !closed, err
 		}
 	}
@@ -130,7 +132,7 @@ func (s *Service) Lapse(ctx context.Context, owner, conversation, turn uuid.UUID
 	}
 	for _, row := range t.Turns {
 		if row.ID == turn {
-			_, err := s.lapse(ctx, owner, row, t)
+			_, err := s.lapse(ctx, owner, row, t, s.clock.Pinned(), s.now())
 			return err
 		}
 	}
@@ -142,8 +144,15 @@ func (s *Service) Lapse(ctx context.Context, owner, conversation, turn uuid.UUID
 // closed expired where it has lapsed. It answers how many it closed. A turn
 // that cannot be decided now is logged and left to the next pass.
 func (s *Service) ReapLapsed(ctx context.Context) (int, error) {
-	now := s.now()
-	due, err := s.transcripts.ParkedPast(ctx, now, proposal.BrowserCutoffs(now), expiryReapBatch)
+	// ONE PINNED READING NOMINATES AND DECIDES. The bound is the edge
+	// proposal.Expired judges at on fleet (proposal.ExpiredBy), and Passed is
+	// !latest.Before(lapse), the same set as `expires_at <= latest`, so the
+	// store never leaves out a turn lapse's Lapsed would close on the same
+	// reading. Both cap the clock at iam.WindowClockErr in proposal's one
+	// helper, so neither reads a measure the other refuses.
+	fleet, now := s.clock.Pinned(), s.now()
+	due, err := s.transcripts.ParkedPast(ctx, proposal.ExpiredBy(fleet), proposal.BrowserCutoffs(now),
+		expiryReapBatch)
 	if err != nil {
 		return 0, s.readFailure(err)
 	}
@@ -156,7 +165,7 @@ func (s *Service) ReapLapsed(ctx context.Context) (int, error) {
 					continue
 				}
 				var over bool
-				if over, err = s.lapse(ctx, ref.Owner, row, t); over {
+				if over, err = s.lapse(ctx, ref.Owner, row, t, fleet, now); over {
 					closed++
 				}
 			}
