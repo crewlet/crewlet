@@ -1880,6 +1880,13 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 			if r.form != runBlock && r.hash == 0 {
 				noRun = 0
 			}
+		} else if colon && tableRowClose(text, start, sep) {
+			r.form, r.tableRow = runBlock, true
+			var ok bool
+			if ok, noRun = r.runBelow(sep, &v); ok && v.run.form != runNone {
+				return v
+			}
+			r.form, r.tableRow = runNone, false
 		}
 	}
 	if !tContains(text[sep:end], "\n") && !tContains(text[sep:end], `\n`) {
@@ -2298,6 +2305,11 @@ type valueRead[T textual] struct {
 	// appending what a line after the first of a file written a line at a
 	// time ends in ([appendingOf]), each or "".
 	suffix, closing, appending T
+	// tableRow is whether the read tries a table's row's closing `|` as a
+	// block's header ([tableRowClose]): a line below that ends in `|` is
+	// another row and ends the block; where no block's line follows, the row
+	// is read as a row.
+	tableRow bool
 	// markupOnly is whether the suffix is the markup that closes the key's
 	// line ([outermost]) and nothing else: the suffix of a line that ends in
 	// it, and of no other, which is read as though nothing had followed the
@@ -2960,6 +2972,10 @@ func (r *valueRead[T]) runAt(v *aValue, pos, lineEnd, next, bound int, crossed b
 		// A line the gutter would be all of only in the read's eyes is
 		// the value's first line.
 		return runBlank, 0
+	}
+	if r.tableRow && tHasSuffix(tTrimRight(content, " \t\r"), "|") {
+		// Another row of the key's table ([valueRead.tableRow]).
+		return runEnds, pos
 	}
 	ok := !r.none[k] && !otherSource(prefix[:len(prefix)-head], content)
 	var st lineRun

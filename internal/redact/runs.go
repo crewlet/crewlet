@@ -398,25 +398,35 @@ func skipSpaces[T textual](s T, i int) int {
 // a plain value or a sequence, which its first line decides ([openLines]),
 // where it is spaces or a comment alone, or a `#` value YAML reads as a
 // comment ([hashValue]). A table's row (`| Password: |`) opens none: the `|`
-// closing it is no header.
+// closing it is a header only by the lines below ([tableRowClose]).
 func keyLineForm[T textual](text T, start, sep int, colon bool) runForm {
 	rest := text[sep:]
 	switch {
 	case colon && blockHeader(rest):
-		if i := skipSpaces(rest, 0); rest[i] == '|' && lineDone(rest, i+1) {
-			opening := text[segmentStart(text, start):start]
-			if q := tLastIndexByte(opening, '"'); q >= 0 {
-				opening = opening[q+1:]
-			}
-			if tHasPrefix(tTrimLeft(opening, " \t"), "|") {
-				return runNone
-			}
+		if tableRowClose(text, start, sep) {
+			return runNone
 		}
 		return runBlock
 	case lineDone(rest, 0) || hashValue(rest) > 0:
 		return runPlain
 	}
 	return runNone
+}
+
+// tableRowClose reports whether the `|` alone after the separator ending at
+// sep closes a table's row the key at start stands in, its line opening with
+// a `|` after any quote: a row's close, or a block's header where the lines
+// below are a block's and no row's ([valueRead.tableRow]).
+func tableRowClose[T textual](text T, start, sep int) bool {
+	rest := text[sep:]
+	if i := skipSpaces(rest, 0); i == len(rest) || rest[i] != '|' || !lineDone(rest, i+1) {
+		return false
+	}
+	opening := text[segmentStart(text, start):start]
+	if q := tLastIndexByte(opening, '"'); q >= 0 {
+		opening = opening[q+1:]
+	}
+	return tHasPrefix(tTrimLeft(opening, " \t"), "|")
 }
 
 // hashValue is where in rest, a key's line after its separator, a value
