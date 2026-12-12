@@ -220,6 +220,38 @@ func TestTheSoonerOfTwoLapsesPassesFirst(t *testing.T) {
 	}
 }
 
+// THE LATER OF TWO DEADLINES IS THE ONE THAT PASSES LAST, whichever is asked:
+// it passes only once both have, so neither promise is cut short. A zero
+// Deadline, passed already, gives way to a live one either side, and two zero
+// ones stay zero and passed.
+func TestTheLaterOfTwoDeadlinesPassesLast(t *testing.T) {
+	t.Parallel()
+	c := fleettime.New(func() time.Time { return t0 }, nil)
+	near, far := c.DeadlineIn(time.Minute), c.DeadlineIn(time.Hour)
+	var zero fleettime.Deadline
+	for name, got := range map[string]fleettime.Deadline{
+		"near later than far": near.Later(far), "far later than near": far.Later(near),
+	} {
+		if !got.Equal(far) {
+			t.Errorf("%s is %s, want %s", name, got.Shown(), far.Shown())
+		}
+	}
+	half := fleettime.New(func() time.Time { return t0.Add(30 * time.Minute) }, nil)
+	if !near.Passed(half) || near.Later(far).Passed(half) {
+		t.Error("half an hour on, the nearer has not passed or the later of the two has")
+	}
+	for name, got := range map[string]fleettime.Deadline{
+		"zero later than a live one": zero.Later(near), "a live one later than zero": near.Later(zero),
+	} {
+		if !got.Equal(near) || got.Passed(c) {
+			t.Errorf("%s is %s, passed %t; want the live one, not passed", name, got.Shown(), got.Passed(c))
+		}
+	}
+	if both := zero.Later(zero); !both.IsZero() || !both.Passed(c) {
+		t.Errorf("the later of two zero deadlines is %s, passed %t; want zero, passed", both.Shown(), both.Passed(c))
+	}
+}
+
 // TWO LAPSES ORDER BY THEMSELVES, with no clock: the later is After the
 // earlier, neither is After itself, a lapse After a bound minted beside it on
 // the same reading is exactly one that outlasts the bound, and the zero
