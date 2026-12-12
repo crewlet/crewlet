@@ -993,16 +993,18 @@ func New(opts Options) (*App, error) {
 	// socket is (internal/api/browserapi).
 	// TAKEN by a person who may steer the seat, where the engine's store
 	// offers the control class: decided on the run's record and the holder's
-	// view, which a node with followers always reads, so browserapi.New
-	// refuses a control missing either rather than mounting none. Whether the
-	// person asking may take it is offered on `executor_browser` too, its
-	// reader asked with the take's own admission (browserapi.Service.Offering).
+	// view, and handed back through the seat's holder, which a node with
+	// followers always reads and asks, so browserapi.New refuses a control
+	// missing any of them rather than mounting none. Whether the person
+	// asking may take it is offered on `executor_browser` too, its reader
+	// asked with the take's own admission (browserapi.Service.Offering).
 	if watches := opts.Runtime.BrowserWatches(); watches != nil {
 		o := browserapi.Options{Watches: watches, Decide: sources.MayWatchBrowser,
 			Recheck: sources.WatchDecision, Holds: a.stream, Credentials: a.guard,
 			Chart: sources.Chart, Clock: opts.FleetTime, CrossSite: a.csrf, Audit: opts.Audit, Now: now}
 		if controls := opts.Runtime.BrowserControls(); controls != nil {
 			o.Controls, o.Runs, o.Views = controls, sources.Sandbox, opts.Runtime.BrowserViews()
+			o.Inputs = opts.Runtime.BrowserInputs()
 			o.Company = func() *org.Organization {
 				if sources.Company == nil {
 					return nil

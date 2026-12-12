@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -245,6 +246,17 @@ func (noWatches) Watch(context.Context, screen.Admission) (browserapi.Watched, e
 
 // BrowserControls is the control a case set, none otherwise.
 func (f *fakeRuntime) BrowserControls() browserapi.Controls { return f.controls }
+
+// BrowserInputs hears nobody holding any seat: what a hand-back does is held
+// by browserapi's own cases.
+func (f *fakeRuntime) BrowserInputs() browserapi.Inputs { return silentHolders{} }
+
+// silentHolders is a fleet where nobody holds a seat.
+type silentHolders struct{}
+
+func (silentHolders) Ask(context.Context, control.Input) (control.InputHeard, error) {
+	return control.InputHeard{}, nil
+}
 
 // unanchoredControls is a memory store's control class opening no run's seat,
 // so a take decides nothing: what a take does is held by browserapi's own

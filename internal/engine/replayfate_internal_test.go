@@ -30,6 +30,7 @@ var replayAfterRestart = map[string]replayFate{
 	"fleet.broker":     {addressed: "internal/engine.TestARemovalReplayedAfterTheMemberRestartsRemovesNothing"},
 	"assistant.stop":   {addressed: "internal/assistant/live.TestAStopReplayedAfterARestartStopsNothing"},
 	"browser.view":     {addressed: "internal/browser/screen.TestOnlyTheIncarnationTheSeatsLeaseNamesAnswersAView"},
+	"browser.input":    {addressed: "internal/browser/control.TestOnlyTheSeatsHolderAnswersAnInputAndAMoveIsAskedAgain"},
 	"mcpbridge.open":   {addressed: "internal/httprelay.TestAnOpenReplayedAtARestartedHolderRunsNothing"},
 	"mcpbridge.frame":  {tolerated: "a frame goes to its exchange's subject, which nobody serves once the process that opened it restarts"},
 	"seat.steer":       {tolerated: "a restarted desk holds no turn, so the note is answered as no turn's; one that reached a run's record is kept once by its NoteID"},

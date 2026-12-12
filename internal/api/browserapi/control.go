@@ -201,59 +201,15 @@ func (s *Service) take(w http.ResponseWriter, r *http.Request, p iam.Principal, 
 }
 
 // renew is the package doc's renewal: the caller's own live tenure of the
-// path's run, the verb decided again on the run's seat, a refusal ending the
-// tenure revoked, then the store.
+// path's run, the verb decided again on the run's seat ([Service.ownTenure]),
+// then the store.
 func (s *Service) renew(w http.ResponseWriter, r *http.Request, p iam.Principal, turn, launch uuid.UUID,
 	owner coord.BrowserControlOwner, epoch int64) {
 
+	if _, ok := s.ownTenure(w, r, p, gesture{turn: turn, launch: launch, epoch: epoch}, owner); !ok {
+		return
+	}
 	ctx := r.Context()
-	c, found, err := s.o.Controls.BrowserControl(ctx, launch)
-	switch {
-	case err != nil:
-		unavailable(ctx, w, "executor_browser_control_unread", err, turn.String(), launch)
-		return
-	case !found || c.Turn != turn:
-		notHeld(w, "")
-		return
-	}
-	if held, live := c.Held(); !live || held.Epoch != epoch || held.Owner != owner {
-		s.recordEnd(ctx, gesture{turn: turn, launch: launch, agent: c.Seat, handle: s.handleOf(c), epoch: epoch}, c,
-			owner)
-		notHeld(w, tenureEnd(c, owner, epoch))
-		return
-	}
-	seat, cached := s.seats.get(turn.String())
-	if !cached {
-		var run sandbox.PendingRun
-		run, found, err = s.o.Runs.Get(ctx, turn.String())
-		switch {
-		case err != nil:
-			unavailable(ctx, w, "executor_browser_control_unread", err, turn.String(), launch)
-			return
-		case !found:
-			refusalOf(&screen.Unwatchable{Outcome: screen.OutcomeNotRunning}).write(w)
-			return
-		}
-		var unanchored unadmitted
-		if seat, _, unanchored = s.seatOf(turn.String(), run); unanchored != nil {
-			unanchored(w, r)
-			return
-		}
-		s.seats.put(turn.String(), seat)
-	}
-	handle, _ := seat.Owner(s.o.Company())
-	d := s.decide(ctx, p, authz.Object{Kind: authz.KindPerson, ID: turn.String(), Owner: handle},
-		authz.DecidedAt(ctx, s.o.Clock))
-	if !d.Unknown() && !d.Allowed {
-		g := gesture{turn: turn, launch: launch, agent: c.Seat, handle: handle, epoch: epoch}
-		left, ended := s.endTenure(ctx, g, owner, coord.ControlRevoked)
-		s.recordEnd(ctx, g, left, owner)
-		s.tell(launch, ended)
-	}
-	if d.Unknown() || !d.Allowed {
-		authz.EnvelopeRefusal(w, r, controlPolicy, d)
-		return
-	}
 	c, renewed, err := s.o.Controls.RenewBrowserControl(ctx, launch, owner, epoch, coord.BrowserControlTTL)
 	switch {
 	case err != nil:
@@ -263,6 +219,70 @@ func (s *Service) renew(w http.ResponseWriter, r *http.Request, p iam.Principal,
 	default:
 		httpjson.Write(w, http.StatusOK, map[string]int64{"epoch": epoch})
 	}
+}
+
+// ownTenure holds a renewal and a hand-back by p to the caller's own live
+// tenure of the path's run, g's, the verb decided again on the run's seat on
+// the one reading of the fleet's time the route pinned, as a take's admission
+// is, answering the request itself otherwise: 409 control_not_held naming how
+// the tenure ended, recorded where a gesture of theirs ended it; 503 where the
+// store, the run's record or the verb could not be read or decided, or the
+// record's seal names no seat ([Service.seatOf], which alone reports why); 409
+// not_running where the record is gone; and the verb's refusal, ending the
+// tenure `revoked`, the one change it stores, told to the views. g as decided
+// otherwise, its seat and handle the anchor's.
+func (s *Service) ownTenure(w http.ResponseWriter, r *http.Request, p iam.Principal, g gesture,
+	owner coord.BrowserControlOwner) (gesture, bool) {
+
+	ctx := r.Context()
+	c, found, err := s.o.Controls.BrowserControl(ctx, g.launch)
+	switch {
+	case err != nil:
+		unavailable(ctx, w, "executor_browser_control_unread", err, g.turn.String(), g.launch)
+		return g, false
+	case !found || c.Turn != g.turn:
+		notHeld(w, "")
+		return g, false
+	}
+	g.agent = c.Seat
+	if held, live := c.Held(); !live || held.Epoch != g.epoch || held.Owner != owner {
+		g.handle = s.handleOf(c)
+		s.recordEnd(ctx, g, c, owner)
+		notHeld(w, tenureEnd(c, owner, g.epoch))
+		return g, false
+	}
+	seat, cached := s.seats.get(g.turn.String())
+	if !cached {
+		var run sandbox.PendingRun
+		run, found, err = s.o.Runs.Get(ctx, g.turn.String())
+		switch {
+		case err != nil:
+			unavailable(ctx, w, "executor_browser_control_unread", err, g.turn.String(), g.launch)
+			return g, false
+		case !found:
+			refusalOf(&screen.Unwatchable{Outcome: screen.OutcomeNotRunning}).write(w)
+			return g, false
+		}
+		var unanchored unadmitted
+		if seat, _, unanchored = s.seatOf(g.turn.String(), run); unanchored != nil {
+			unanchored(w, r)
+			return g, false
+		}
+		s.seats.put(g.turn.String(), seat)
+	}
+	g.handle, _ = seat.Owner(s.o.Company())
+	d := s.decide(ctx, p, authz.Object{Kind: authz.KindPerson, ID: g.turn.String(), Owner: g.handle},
+		authz.DecidedAt(ctx, s.o.Clock))
+	if !d.Unknown() && !d.Allowed {
+		left, ended := s.endTenure(ctx, g, owner, coord.ControlRevoked)
+		s.recordEnd(ctx, g, left, owner)
+		s.tell(g.launch, ended)
+	}
+	if d.Unknown() || !d.Allowed {
+		authz.EnvelopeRefusal(w, r, controlPolicy, d)
+		return g, false
+	}
+	return g, true
 }
 
 // serveRelease ends the caller's own tenure, named by its launch, epoch and
@@ -460,9 +480,10 @@ func (s *Service) untaken(ctx context.Context, g gesture, owner coord.BrowserCon
 }
 
 // recordEnd records the end of the gesture's tenure of owner's where c holds
-// it ended by a gesture of theirs, `released` or `revoked`: whichever answer
-// found it, a release's, a renewal's or a take's let go, the record is the
-// one row ([Service.record]).
+// it ended by a gesture of theirs, `released`, `revoked` or, read by a
+// hand-back, which alone knows what they said, `handed_back`: whichever answer
+// found it, a release's, a renewal's, a take's let go or a hand-back's, the
+// record is the one row ([Service.record]).
 func (s *Service) recordEnd(ctx context.Context, g gesture, c coord.BrowserControl, owner coord.BrowserControlOwner) {
 	t, ok := c.Of(g.epoch)
 	switch {
@@ -471,6 +492,8 @@ func (s *Service) recordEnd(ctx context.Context, g gesture, c coord.BrowserContr
 		s.audit(ctx, g, types.ControlPhaseReleased, t.EndedAt)
 	case t.EndedBy == coord.ControlRevoked:
 		s.audit(ctx, g, types.ControlPhaseRevoked, t.EndedAt)
+	case t.EndedBy == coord.ControlHandedBack && g.result.Valid():
+		s.audit(ctx, g, types.ControlPhaseHandedBack, t.EndedAt)
 	}
 }
 
@@ -544,19 +567,28 @@ func tenureEnd(c coord.BrowserControl, owner coord.BrowserControlOwner, epoch in
 }
 
 // gesture is what every record of a gesture on a run's job names: whose
-// browser, which run's job and which tenure.
+// browser, which run's job and which tenure; and a hand-back's, what the
+// person said they did and whether they left a note.
 type gesture struct {
 	turn, launch, agent uuid.UUID
 	handle              string
 	epoch               int64
+	result              browser.HandBackResult
+	noted               bool
 }
 
-// record is the gesture's record of phase, by the request's caller.
+// record is the gesture's record of phase, by the request's caller: a
+// `handed_back` record says what they said they did and whether they left a
+// note, never the note.
 func (g gesture) record(ctx context.Context, phase types.ControlPhase) types.ExecutorBrowserControlled {
 	by := auth.AttributionOf(ctx)
-	return types.ExecutorBrowserControlled{ActorName: by.Name, ActorKind: string(by.Kind),
+	e := types.ExecutorBrowserControlled{ActorName: by.Name, ActorKind: string(by.Kind),
 		OperatorID: by.OperatorID, Phase: phase, Agent: g.agent.String(), AgentHandle: g.handle,
 		RunTurnID: g.turn.String(), LaunchID: g.launch.String(), Epoch: g.epoch}
+	if phase == types.ControlPhaseHandedBack {
+		e.Result, e.Noted = g.result, g.noted
+	}
+	return e
 }
 
 // signedInPerson is the caller where they are a person signed in through
@@ -569,7 +601,7 @@ func signedInPerson(w http.ResponseWriter, r *http.Request) (iam.Principal, bool
 	}
 	if why := iam.SignedInPerson(p); why != "" {
 		httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeForbidden, map[string]string{
-			"detail": "Only a person signed in through their own dashboard session can take an agent's " +
+			"detail": "Only a person signed in through their own dashboard session can control an agent's " +
 				"browser: " + why + "."})
 		return iam.Principal{}, false
 	}

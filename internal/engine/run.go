@@ -1168,13 +1168,18 @@ type Engine struct {
 	// answerer of its seats' browsers, browserReader answers a person reading
 	// one's state here, browserFollowers feed their streams of one, and
 	// browserControls follows who controls each, nil where the store offers
-	// no control class (browserscreen.go).
+	// no control class; inputWires sign a person's hand-back of one, which
+	// browserInputs asks a seat's holder for, and stopInputServe withdraws
+	// the node as the answerer of (browserscreen.go).
 	screenWires      *screen.Wires
 	screenPublisher  *screen.Publisher
 	stopViewServe    queue.Unsubscribe
 	browserReader    *screen.Reader
 	browserFollowers *screen.Followers
 	browserControls  *control.Controls
+	inputWires       *control.Wires
+	browserInputs    *control.Inputs
+	stopInputServe   queue.Unsubscribe
 
 	// runSteers is this node's half of the notes a turn's executor holds on
 	// its record, from launch to the turn's end (runsteer.go, ADR-0067).
@@ -1597,6 +1602,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// A person's hand-back of a seat's browser: an instruction, which ends
+	// their control and puts their note in front of the agent
+	// (internal/browser/control).
+	inputWires, err := control.NewWires(records)
+	if err != nil {
+		return nil, err
+	}
 	// A person's answer to a parked run waits on the run's row in the
 	// coordination store and reaches the resumed run as their words: sealed
 	// like every instruction (internal/sandbox, answerseal.go).
@@ -1792,6 +1804,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		screenLimits:    screen.NewLimits(nil),
 		screenWires:     screenWires,
 		screenPublisher: screenPublisher,
+		inputWires:      inputWires,
 		runSteers: newRunSteers(steerSeals, sandbox.NewCoordStore(backends.Fleet), backends.Queue).
 			claimingIn(ledgerstore.NewFleetCompletions(backends.Fleet)).
 			seeingThrough(ledgerstore.NewSeenThrough(backends.Fleet)),

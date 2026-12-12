@@ -65,7 +65,12 @@
 //     on the broker could have any box's browser show its screen, or list
 //     anybody as watching it. Its reply is signed and not encrypted, so the
 //     page a watch's reply carries crosses the fleet in clear, as the
-//     screen's broadcast does.
+//     screen's broadcast does;
+//   - a PERSON'S HAND-BACK OF AN AGENT'S BROWSER (internal/browser/control):
+//     the node holding the seat ends the person's control under the lease the
+//     request names, and hands the box what they said they did and their note.
+//     So unsigned, anybody on the broker could end anybody's control of an
+//     agent's browser, or put words in front of the agent as that person.
 //
 // # One frame, the state log's
 //
@@ -135,9 +140,9 @@
 // takes it, judged before the take ([Channel.AdmitTo]). A replay after a
 // restart names an earlier boot and is [NotAddressed], so what the old process
 // took, the new one never takes, and no id need outlive the process that
-// holds it. A watch of a seat's browser and the box bridge's OPEN name their
-// holder's boot too, judged by the server after the take. Every other
-// channel accepts a replay after a restart, for a reason
+// holds it. A watch of a seat's browser, a person's hand-back of it and the
+// box bridge's OPEN name their holder's boot too, judged by the server after
+// the take. Every other channel accepts a replay after a restart, for a reason
 // internal/engine's TestEverySignedAskChannelSaysWhatAReplayAfterARestartDoes
 // states: a read or a probe, a note a restarted desk answers as no turn's, a
 // frame nobody serves any more, or a one-way frame, which keeps no id at all.

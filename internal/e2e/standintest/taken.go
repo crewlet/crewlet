@@ -95,7 +95,8 @@ func takenAsk(ctx context.Context, args codingArgs, hooks codingHooks, thread *c
 }
 
 // takenCarryOn is a [ModeTaken] run carrying on one that asked: it makes two
-// calls, holds until released, then submits as [browseCarryOn] does.
+// calls, holds until released, makes a third, its first since its case
+// handed its browser back, holds again, then submits as [browseCarryOn] does.
 func takenCarryOn(ctx context.Context, args codingArgs, hooks codingHooks, thread *codingSessionThread,
 	stream codingStream) error {
 	s, err := openBrowse(ctx, args)
@@ -109,6 +110,12 @@ func takenCarryOn(ctx context.Context, args codingArgs, hooks codingHooks, threa
 		if err = s.file(ctx, hooks, thread, stream, release); err != nil {
 			return err
 		}
+	}
+	if err = browseHold(release); err != nil {
+		return err
+	}
+	if err = s.file(ctx, hooks, thread, stream, release); err != nil {
+		return err
 	}
 	if err = browseHold(release); err != nil {
 		return err

@@ -241,12 +241,13 @@ func (r *Reader) ask(ctx context.Context, shared *read, run sandbox.PendingRun, 
 }
 
 // Forget ends the node's shared read of launch, heard or still out, as a
-// person's gesture here that stored a change to its control is answered
-// (internal/api/browserapi): a read begun after asks the holder afresh,
-// answered as the holder's hub then tells the control, while a read already
-// waiting on an ask keeps that ask's answer. Each costs the holder at most one
-// ask more than [readReuse] allows. A change stored by another node, or by the
-// holder's own job, reaches this node's reads within readReuse.
+// person's gesture here that stored a change to its control, by this node's
+// write or the holder's, is answered (internal/api/browserapi): a read begun
+// after asks the holder afresh, answered as the holder's hub then tells the
+// control, while a read already waiting on an ask keeps that ask's answer.
+// Each costs the holder at most one ask more than [readReuse] allows. A change
+// a gesture on another node stored, or one the holder's job made on its own,
+// reaches this node's reads within readReuse.
 func (r *Reader) Forget(launch uuid.UUID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

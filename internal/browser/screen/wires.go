@@ -34,7 +34,7 @@ const (
 // deadline plus this (signedask's guard), about a hundred bytes an id, so a
 // viewer node's pace bounds them: its followers ask a launch's holder at most
 // once a second ([renewFloor]), 7,200 ids, its reads once each ten seconds
-// ([readReuse]), 720 more, about 0.8 MB in all, and once a change it stored.
+// ([readReuse]), 720 more, about 0.8 MB in all, and once each gesture's change.
 const ClockAllowance = 2 * objstore.AssumedClockSkew
 
 // Wires are a node's halves of the browser's channels, built once from the

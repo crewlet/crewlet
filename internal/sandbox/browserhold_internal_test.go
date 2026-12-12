@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // A LATER BUILD'S KEYS IN A ROUND'S HOLDS RIDE THIS BUILD'S WRITE. The holds
@@ -85,5 +88,49 @@ func TestAHoldThisBuildWouldNotWriteIsNeverRead(t *testing.T) {
 			{Launch: job, Epoch: 2, Seat: "grace", From: time.Unix(200, 0).UTC()}}}}
 	if holds, _ := run.RoundBrowserHolds(); len(holds) != 1 || holds[0].Seat != "grace" {
 		t.Errorf("the round reads %+v, want grace's hold alone", holds)
+	}
+}
+
+// A HOLD KEEPS A RESULT ONLY OF A HAND-BACK, AND A LATER BUILD'S AS NONE. The
+// end that completes an open hold carries what the person said they did on a
+// hand-back, and the record keeps it with the end; a result on any other end,
+// or one this build does not know, is refused to its writer; and a result a
+// later build wrote is read as none, the hold kept for the review.
+//
+// Mutations, each red: complete the hold without its result; write a result
+// on a release; drop a hold whose result this build does not know; read that
+// result as given.
+func TestAHoldKeepsAResultOnlyOfAHandBackAndALaterBuildsAsNone(t *testing.T) {
+	t.Parallel()
+	job := uuid.NewString()
+	from, to := time.Unix(100, 0).UTC(), time.Unix(160, 0).UTC()
+	run := PendingRun{TurnID: "t1", LaunchID: job, Round: job}
+	open := BrowserHold{Launch: job, Epoch: 1, Seat: "grace", From: from}
+	handed := open
+	handed.To, handed.EndedBy, handed.Result = to, coord.ControlHandedBack, browser.HandBackCouldnt
+	for _, h := range []BrowserHold{open, handed} {
+		if write, holds := recordedHold(&run, h); !write || !holds {
+			t.Fatalf("recording %+v answered write %v, holds %v", h, write, holds)
+		}
+	}
+	if holds, _ := run.RoundBrowserHolds(); len(holds) != 1 || holds[0].Result != browser.HandBackCouldnt {
+		t.Errorf("the round reads %+v, want grace's hold handed back, saying she could not", holds)
+	}
+	for _, bad := range []BrowserHold{
+		{Launch: job, Epoch: 2, Seat: "grace", From: from, To: to, EndedBy: coord.ControlReleased,
+			Result: browser.HandBackDone},
+		{Launch: job, Epoch: 2, Seat: "grace", From: from, To: to, EndedBy: coord.ControlHandedBack,
+			Result: "partly"},
+	} {
+		if bad.check() == nil {
+			t.Errorf("a hold ended %s with the result %q is written", bad.EndedBy, bad.Result)
+		}
+	}
+	later := handed
+	later.Result = "partly"
+	run.BrowserHolds = &BrowserHolds{Round: job, Holds: []BrowserHold{later}}
+	if holds, _ := run.RoundBrowserHolds(); len(holds) != 1 || holds[0].Result != "" {
+		t.Errorf("a hold a later build handed back with the result %q reads %+v, want it kept, its result none",
+			later.Result, holds)
 	}
 }

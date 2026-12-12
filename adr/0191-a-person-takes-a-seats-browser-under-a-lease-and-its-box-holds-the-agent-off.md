@@ -26,7 +26,7 @@
   - `internal/browser/screen.TestAHubWhoseBoxPlaysNoHoldOffersNoControl`
   - `internal/api/browserapi.TestOnlyAPersonSignedInThroughTheirOwnBrowserTakesABrowser`
   - `internal/api/browserapi.TestControlIsDecidedOnTheRunsSealedAnchor`
-  - `internal/api/browserapi.TestEveryRenewalDecidesTheVerbAgainAndARefusalRevokes`
+  - `internal/api/browserapi.TestEveryRenewalAndHandBackDecidesTheVerbAgainAndARefusalRevokes`
   - `internal/authz.TestControllingABrowserIsDecidedForExactlyWhoMaySteerTheSeat`
   - `internal/browser/control.TestAHoldIsOnTheRecordFromItsTakeUntilItsEnd`
   - `internal/browser/control.TestAnEndNoJobReadLiveIsOnTheRecordOnceTheNextJobReadsIt`
@@ -34,6 +34,7 @@
   - `internal/e2e.TestAPersonTakesASeatsBrowserFromItsAgentInAContainer`
   - `internal/api/browserapi.TestTheViewOffersControlExactlyWhereATakeIsAdmitted`
   - `internal/browser/screen.TestAStreamOffersTheBrowserAsTheStateReadDoesThroughAPark`
+  - `internal/browser/control.TestAHandBackEndsTheLeaseBeforeItReleasesTheBox`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -194,3 +195,44 @@ which its helper decides; the words of each end and how many wait, which the
 control package decides; the lease class itself, which is coord's; and how a
 box's screen reaches the seat's holder, which is
 [ADR-0182](0182-a-seats-browser-screen-leaves-its-box-only-for-its-seats-holder.md)'s.
+
+## Amendment: a hand-back ends the lease before the box lets go, and its note is told to the agent alone
+
+**A person hands a seat's browser back through the node holding the seat,
+whose job ends the lease before anything reaches the box.** The node serving
+the person asks the seat's holder on a signed channel
+([ADR-0031](0031-every-state-log-record-is-signed.md)'s amendment "a person's
+hand-back of a seat's browser is an instruction"). The job ends the lease
+`handed_back` with a compare-and-set at the hold's epoch for its owner, and
+only where that write is what ended it does it queue the end's words, with
+what the person said they did and their note, in the move that lets the box
+go. A write that found the lease ended already, or that the store did not
+answer, tells no note, and the end is told as a read finds it; one the store
+did not answer may have landed, so the holder answers it unsettled and the
+node serving the person settles the lease as where no holder answers. Where no
+holder carries the hand-back out, the node serving the person ends the lease
+itself and the note reaches nobody.
+
+**The note is told to the agent, fenced as the person's words, and kept on no
+record but the hold's trace.** The runtime audit records what the person said
+they did and whether they left a note, never the note, and the run's record,
+and so its reviewer, keeps what they said they did. The detail is
+`internal/browser/control`'s, and the route's `internal/api/browserapi`'s.
+
+**Why not a note on the lease's record.** The lease is the coordination
+store's, which decides between writers and authenticates none of them, so a
+note there is the unsealed instruction channel
+[ADR-0067](0067-a-note-to-an-executor-waits-sealed-on-its-record.md) closes for
+a note to an executor: words a model reads as a person's, written by anything
+that can write the store. And the record carries its four newest ends within
+the 9 KiB a lease's meta may carry, which four notes at their bound would pass.
+
+**Why not the note in the audit.** The runtime audit records what a person
+did through the engine, never a call's arguments, and holds nothing done in
+the browser; a note is a hand-back's argument, one person's words to one
+agent, often about the page they acted on. What they said they did, and
+whether they left a note, is what its reader needs.
+
+**Why not let the box go before the write.** The agent would be told an end
+the store had not written: a write that then failed, or found the hold
+revoked or lapsed, would leave it a note and an end that never happened.

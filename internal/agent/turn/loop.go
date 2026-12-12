@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -140,12 +141,14 @@ type RefusedReply struct {
 }
 
 // BrowserHold is a person's hold of the browser of the round's run: their
-// seat's handle, from when and to when, and how it ended, To and EndedBy zero
-// where the run's record has no end.
+// seat's handle, from when and to when, how it ended, and on a hand-back what
+// they said they did, To, EndedBy and Result zero where the run's record has
+// none.
 type BrowserHold struct {
 	Seat     string `untrusted:"name"`
 	From, To time.Time
 	EndedBy  coord.BrowserControlEnd
+	Result   browser.HandBackResult
 }
 
 // Review is what the reviewer produced.

@@ -279,6 +279,10 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant.TestARecalledAnswerIsFencedAsWhatItsTurnReadAcrossARecall",
 		"internal/assistant.TestRecalledWordsAreReadAsOutsideText",
 	}},
+	// A person's note handing a seat's browser back to its agent.
+	"internal/browser/control/words.go:noteLabel": {hosted, []string{
+		"internal/browser/control.TestTheWordsNeutraliseTheHolderAndFenceTheNoteAsAColleaguesWords",
+	}},
 	// The line a plan recorded for a browser run, written after the page.
 	"internal/assistant/recall.go:runRecalled": {vendor, []string{
 		"internal/assistant.TestARecalledAnswerIsFencedAsWhatItsTurnReadAcrossARecall",
