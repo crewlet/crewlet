@@ -328,6 +328,33 @@ func (unreadNodes) NodeStatusRecords(context.Context, coord.NodeStatusRead) ([]c
 	return nil, errors.New("records unavailable")
 }
 
+// A SERVER'S CURRENT TEST IS THE ONE WRITTEN LAST, WHATEVER CLOCK PRESSED IT:
+// of two authorities' tests of one server, the one written last passed but
+// was pressed through a node whose clock is an hour behind the other's
+// failure. The server raises no failed test: picked by its stamp, the stale
+// failure would stand.
+//
+// Mutation: pick by At again, and db-1 raises a failed test.
+func TestAServersCurrentTestIsTheOneWrittenLast(t *testing.T) {
+	t.Parallel()
+	c := company()
+	src := records(t, c)
+	digest := hostDigest(t, c, "db-1")
+	src.ServerTests = fakeTests{
+		{Host: "db-1", Authority: "SHA256:current", HostDigest: digest, At: now.Add(-2 * time.Hour), OK: true,
+			Version: 9},
+		{Host: "db-1", Authority: "SHA256:staged", HostDigest: digest, At: now.Add(-time.Hour), OK: false,
+			Version: 7},
+	}
+	db, ok := read(t, c, src).View.Find(atlas.MustRef(atlas.KindHost, "ssh/db-1").ID())
+	if !ok {
+		t.Fatal("db-1 is not in the atlas")
+	}
+	if got := signalsOf(db); slices.Contains(got, atlas.SignalServerTestFailed) {
+		t.Errorf("db-1 raised %v from a failure written before its passing test", got)
+	}
+}
+
 // A NODE'S STATUS RECORD COUNTS ONLY AT ITS PRESENCE'S EPOCH, AND ONE NOT READ
 // IS SAID. What a node says of its tools and its models joins the entries only
 // while the node holds its presence at the epoch the record was written under:
