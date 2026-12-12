@@ -67,6 +67,7 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		// A WRITER, so it embeds each note as it is written — read at call
 		// time, like every other embed seam (see [Engine.embedText]).
 		deps.Diary = learning.NewDiary(db, learning.WithEmbed(e.embedText))
+		deps.Fleet = e.FleetTime()
 		deps.Onboarding = learning.NewOnboarding(db)
 	}
 	// THE REGISTRY, NOT ITS CONTENT: load_tool_skill is registered whenever

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/embeddings"
@@ -531,7 +532,7 @@ func TestRefreshMemoryRefiltersOnAHint(t *testing.T) {
 		{Kind: "convention", Content: "semantic commit messages"},
 	}}
 	diary := &countingDiary{}
-	tool := registered(t, builtin.Deps{Diary: diary, Recall: recall},
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: diary, Recall: recall},
 		builtin.RefreshMemoryTool)
 
 	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{
@@ -558,7 +559,7 @@ func TestRefreshMemoryRefiltersOnAHint(t *testing.T) {
 func TestRefreshMemoryTellsTheFilterWhoIsAsking(t *testing.T) {
 	t.Parallel()
 	recall := &fakeRecall{}
-	tool := registered(t, builtin.Deps{Diary: &countingDiary{}, Recall: recall},
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: &countingDiary{}, Recall: recall},
 		builtin.RefreshMemoryTool)
 	turn := turnFor(t, "agent-ceo")
 	turn.Senders = []types.CanonicalIdentity{
@@ -577,7 +578,7 @@ func TestRefreshMemoryTellsTheFilterWhoIsAsking(t *testing.T) {
 func TestRefreshMemoryFilesTheFilterUnderTheTurn(t *testing.T) {
 	t.Parallel()
 	recall := &fakeRecall{}
-	tool := registered(t, builtin.Deps{Diary: &countingDiary{}, Recall: recall},
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: &countingDiary{}, Recall: recall},
 		builtin.RefreshMemoryTool)
 	turn := turnFor(t, "agent-ceo")
 	turn.AuxSpend = auxspend.NewTally()
@@ -596,7 +597,7 @@ func TestRefreshMemoryFilesTheFilterUnderTheTurn(t *testing.T) {
 func TestRefreshMemoryCapsDistinctHintsAndNotRepeats(t *testing.T) {
 	t.Parallel()
 	recall := &fakeRecall{notes: []learning.DiaryEntry{{Kind: "k", Content: "c"}}}
-	tool := registered(t, builtin.Deps{
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil),
 		Diary: &countingDiary{}, Recall: recall, RefreshesPerTurn: 2,
 	}, builtin.RefreshMemoryTool)
 	turn := turnFor(t, "agent-ceo")
@@ -638,7 +639,7 @@ func TestARepeatedHintCostsNoSecondFilterCall(t *testing.T) {
 		{Kind: "preference", Content: "one"},
 		{Kind: "preference", Content: "two"},
 	}}
-	tool := registered(t, builtin.Deps{
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil),
 		Diary: &countingDiary{}, Recall: recall, RefreshesPerTurn: 2,
 	}, builtin.RefreshMemoryTool)
 	turn := turnFor(t, "agent-ceo")
@@ -677,7 +678,7 @@ func TestARepeatedHintHonoursItsOwnLimit(t *testing.T) {
 		{Kind: "preference", Content: "two"},
 		{Kind: "preference", Content: "three"},
 	}}
-	tool := registered(t, builtin.Deps{
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil),
 		Diary: &countingDiary{}, Recall: recall, RefreshesPerTurn: 2,
 	}, builtin.RefreshMemoryTool)
 	turn := turnFor(t, "agent-ceo")
@@ -701,7 +702,7 @@ func TestARepeatedHintHonoursItsOwnLimit(t *testing.T) {
 func TestAFailedFilterSpendsItsSlotAndIsNotCached(t *testing.T) {
 	t.Parallel()
 	recall := &fakeRecall{err: errors.New("the aux model is down")}
-	tool := registered(t, builtin.Deps{
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil),
 		Diary: &countingDiary{}, Recall: recall, RefreshesPerTurn: 1,
 	}, builtin.RefreshMemoryTool)
 	turn := turnFor(t, "agent-ceo")
@@ -731,7 +732,7 @@ func TestAFailedFilterSpendsItsSlotAndIsNotCached(t *testing.T) {
 func TestAnEmptyFilterAnswerIsCachedToo(t *testing.T) {
 	t.Parallel()
 	recall := &fakeRecall{} // the filter matches nothing
-	tool := registered(t, builtin.Deps{
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil),
 		Diary: &countingDiary{}, Recall: recall, RefreshesPerTurn: 2,
 	}, builtin.RefreshMemoryTool)
 	turn := turnFor(t, "agent-ceo")
@@ -756,7 +757,7 @@ func TestAnEmptyFilterAnswerIsCachedToo(t *testing.T) {
 func TestTheHintLedgerForgetsOldTurns(t *testing.T) {
 	t.Parallel()
 	recall := &fakeRecall{notes: []learning.DiaryEntry{{Kind: "k", Content: "c"}}}
-	tool := registered(t, builtin.Deps{
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil),
 		Diary: &countingDiary{}, Recall: recall, RefreshesPerTurn: 1,
 	}, builtin.RefreshMemoryTool)
 
@@ -829,7 +830,7 @@ type countingDiary struct{ limit int }
 
 func (c *countingDiary) Write(context.Context, learning.DiaryEntry) error { return nil }
 
-func (c *countingDiary) Recent(_ context.Context, _ string, _ time.Time, limit int) ([]learning.DiaryEntry, error) {
+func (c *countingDiary) Recent(_ context.Context, _ string, _ fleettime.Clock, limit int) ([]learning.DiaryEntry, error) {
 	c.limit = limit
 	return nil, nil
 }

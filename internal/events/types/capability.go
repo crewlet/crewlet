@@ -1,6 +1,7 @@
 package types
 
 import (
+	"errors"
 	"strconv"
 	"time"
 
@@ -56,4 +57,36 @@ func (e AgentCapabilityTold) SummaryFor(actor string) string {
 		return who + " was told 1 change to its access"
 	}
 	return who + " was told " + strconv.Itoa(e.Changes) + " changes to its access"
+}
+
+// ToldPosition is a place on the access log's stream, where a seat's told
+// records are: what a note was told through, or where an access change lies.
+// Packed is statelog.Position.Packed, the one form a column compares, and
+// KeyedTo the stream's creation instant, its identity: a stream remade from
+// scratch counts from 1 again, so a position read on another stream orders
+// nothing. It lives here, not as a statelog.Position, because store imports
+// this package and statelog imports store.
+type ToldPosition struct {
+	Stream  string    `json:"stream"`
+	Packed  int64     `json:"packed"`
+	KeyedTo time.Time `json:"keyed_to"`
+}
+
+// ErrUnordered says two told positions cannot be ordered: either is unknown,
+// or they lie on different streams.
+var ErrUnordered = errors.New("the two told positions are not on one known stream")
+
+// Before reports whether p lies strictly before q on one stream. Unknown or
+// foreign is [ErrUnordered], never false: false reads as "after", which would
+// clear a note a change may have made wrong.
+func (p ToldPosition) Before(q ToldPosition) (bool, error) {
+	if !p.Ordered() || !q.Ordered() || p.Stream != q.Stream || !p.KeyedTo.Equal(q.KeyedTo) {
+		return false, ErrUnordered
+	}
+	return p.Packed < q.Packed, nil
+}
+
+// Ordered reports whether p names a place on a known stream.
+func (p ToldPosition) Ordered() bool {
+	return p.Stream != "" && p.Packed > 0 && !p.KeyedTo.IsZero()
 }

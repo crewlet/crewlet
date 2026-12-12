@@ -59,10 +59,14 @@ type Pending struct {
 	// reverted and made again is measured again, at a new instant.
 	ChangedAt time.Time `json:"changed_at"`
 
-	// ToldTurn is the turn first told the change, and ToldAt when; empty
-	// until one is.
-	ToldTurn string    `json:"told_turn,omitempty"`
-	ToldAt   time.Time `json:"told_at,omitzero"`
+	// ToldTurn is the turn first told the change, ToldPosition where its
+	// told record lies on the access log, and ToldAt when it landed by this
+	// node's clock; empty until one is. The position decides whether the
+	// told turn has ended its review; ToldAt only which questions a note sits
+	// beside ([Pending.Stale]).
+	ToldTurn     string             `json:"told_turn,omitempty"`
+	ToldPosition types.ToldPosition `json:"told_position,omitzero"`
+	ToldAt       time.Time          `json:"told_at,omitzero"` //fleettime:local display only: which questions the Inbox shows the note beside
 
 	// Lines are the change in a person's words, at most [capability.MaxLines].
 	Lines []string `json:"lines"`
@@ -74,8 +78,12 @@ func (p Pending) Same(baseline, digest string) bool {
 }
 
 // Stale reports whether a question asked at asked was raised under the access
-// before this change: before any turn was told it.
-func (p Pending) Stale(asked time.Time) bool {
+// before this change: before any turn was told it. By two nodes' clocks, which
+// is enough for what it decides: whether the Inbox shows the change beside the
+// question.
+func (p Pending) Stale(
+	asked time.Time, //fleettime:local display only, as ToldAt is
+) bool {
 	return p.ToldAt.IsZero() || asked.Before(p.ToldAt)
 }
 

@@ -65,7 +65,7 @@ func (e *Engine) buildReflectionWorkers(c *Company) []learning.Worker {
 	if models != nil && cfg.Reflect.Enabled.Or(true) && cfg.Reflect.PersistDecider.Or(true) {
 		decider, err := learning.NewPersistDecider(models,
 			learning.NewDiary(db, learning.WithEmbed(e.embedText)),
-			learning.PersistOptions{})
+			learning.PersistOptions{Clock: e.FleetTime()})
 		if err != nil {
 			log.Warn("persist_decider_unavailable", "error", err,
 				"detail", "turns will not be classified and nothing will be "+

@@ -144,6 +144,11 @@ type turnTelemetry struct {
 	// Set after the prefetch, which is the only thing that knows them.
 	skills []string
 
+	// told is where on the access log the turn was told through, set before
+	// the turn's identity is: the dispatch's handle, or a resume's read of
+	// the turn's own told record. Nil reads as unknown.
+	told *turnctx.Told
+
 	// workItem is the item this turn is on as dispatch resolved it — the
 	// trigger's, the asker's or the parked row's — and workItemBasis the
 	// rule that named it; both empty for a turn nothing named an item for.
@@ -373,6 +378,8 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			Seen: turnctx.NewSeen(),
 			// The turn's deadline, for the runs it launches to carry.
 			Deadline: t.deadline,
+			// Where the turn was told through, which its notes carry.
+			Told: t.told,
 			// Both off the pinned epoch, so a colleague lookup mid-turn
 			// resolves against the roster the turn started under.
 			Seat: company.Org.AgentSeatByHandle(t.handle),
@@ -612,6 +619,11 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		SkillsUsed:      t.skills,
 		Interactions:    recordedInteractions(t.interactions),
 		ConversationKey: t.convKey,
+	}
+	// WHERE THE TURN WAS TOLD THROUGH, which its reflection's notes carry;
+	// read, never written: a completion tells the seat nothing.
+	if at := t.told.Settled(); at.Ordered() {
+		completed.ToldThrough = &at
 	}
 	if !res.Suspended && t.measuredWhole() {
 		// THE WHOLE TURN, on the record that ends it: every segment's measurement

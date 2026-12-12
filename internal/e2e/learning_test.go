@@ -204,7 +204,7 @@ func TestACompletedTurnLeavesWhatReflectionLearnsFrom(t *testing.T) {
 		diary := learning.NewDiary(n.engine.Backends().Store)
 		awaitRows(t, "the classifier's diary row", func() (int, error) {
 			rows, err := diary.Recent(context.Background(), seat.AgentID.String(),
-				time.Now().UTC(), 10)
+				n.engine.FleetTime(), 10)
 			return len(rows), err
 		})
 	})

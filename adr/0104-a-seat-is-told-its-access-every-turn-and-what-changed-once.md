@@ -14,7 +14,7 @@
   - `internal/engine.TestATurnThatNeverLaunchedToldNothing`
   - `internal/agent/runner.TestARelaunchCarriesTheSameBlock`
   - `internal/agent/runner.TestAContinuedConversationIsToldTheChange`
-  - `internal/agent/prefetch.TestANoteOlderThanAChangeNamingItIsMarked`
+  - `internal/agent/prefetch.TestANoteToldBeforeAChangeNamingItIsMarked`
   - `internal/capability.TestADefaultToolLevelChangeIsTold`
   - `internal/capability.TestTheLargestSnapshotFitsItsRecord`
   - `internal/capability.TestAShortenedSnapshotIsComparedAtItsOwnLevel`
@@ -31,7 +31,9 @@
   - `internal/agent/prefetch.TestANoteThatMayHaveBecomeFalseIsHeldBack`
   - `internal/learning.TestTheHeldPredicateIsHeldBack`
   - `internal/learning.TestAHeldNoteIsRetiredAfterItsLife`
-  - `internal/engine.TestASeatsAccessInstantDoesNotAgeOut`
+  - `internal/engine.TestASeatsAccessChangeDoesNotAgeOut`
+  - `internal/agent/builtin.TestANoteCarriesWhereItsTurnWasToldThrough`
+  - `internal/agent/turnctx.TestTwoFirstNotesWriteOneToldRecord`
   - `internal/capability.TestASnapshotReadsWhatTheSeatReaches`
   - `internal/capability.TestAPermissionOnlyTheAppHoldsIsTheGrantsToAdd`
   - `internal/capability.TestAnOlderBaselineIsNoChangeFromWhatTheAppHolds`
@@ -52,11 +54,15 @@ from it, reads the seat's last told record off the access log at
 `linearizable`, and renders "## What changed since your last turn" where the
 two differ by a change on the closed list. Both are frozen on the turn. The
 turn's first launch to reach a run writes the told record, once per turn, and
-that record is the next turn's baseline. Notes written before a told change and
-naming it are marked as such for 90 days, never edited or deleted. A note also
+that record is the next turn's baseline. A note carries where on the access
+log its turn was told through (the turn's own told record, written on the
+turn's first need of it, else what its dispatch read through), so it is
+ordered against a change by the log and never by two nodes' clocks. Notes told
+through a place before a told change and naming it are marked as such for 90
+days, never edited or deleted. A note also
 says what it is about, a closed class its writer names (`company`,
 `preference`, `capability` or `platform`), and which engine build wrote it. A
-`capability` note written before the seat was last told its access (its newest
+`capability` note told through a place before the seat was last told its access (its newest
 told record however old, or the turn itself where it tells a change), and a
 `platform` note another build wrote, are held back by the memory reads
 themselves, with a line saying how many, until a turn keeps the fact again. A

@@ -387,7 +387,9 @@ at most twice the sum of the two bounds. An agent's
 [grant beside its level](../integrations/cloudflare.md#giving-one-agent-one-more-permission)
 goes the same way: its `expires_at` is minted at the earliest and judged at
 the latest, so a grant is honoured at most until that instant on the fleet's
-clock (never late), and leaves the credential a minute before it. So does a spend, public or admin
+clock (never late), and leaves the credential a minute before it. A
+[short note](../concepts/agent-learning.md#2-diary-and-reflect_and_persist-in-flight-personal-memory)
+in a seat's memory goes the same way: no node shows it past its TTL. So does a spend, public or admin
 act held for an administrator, whose ask
 [lapses after a day](../integrations/meta-ads.md): no node lets an allow through past it, and so does
 an Ask Crewlet [proposal](../concepts/assistant.md#approving-a-change)'s 15 minutes: no node approves it,

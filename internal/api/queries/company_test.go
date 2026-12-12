@@ -1440,13 +1440,13 @@ func TestTheMemoryScreenReadsWhatThisAnswerSends(t *testing.T) {
 	stores := &memread.Stores{
 		Diary: learning.NewDiary(db), Episodes: learning.NewEpisodes(db),
 		Skills: learning.NewSkills(db), Onboarding: learning.NewOnboarding(db),
-		Now: func() time.Time { return pinned },
+		Fleet: fleettime.New(func() time.Time { return pinned }, nil),
 	}
 	if err := stores.Diary.Write(t.Context(), learning.DiaryEntry{
 		ID: "d-1", AgentID: ceo, Kind: learning.DiaryShort,
 		Content:  "the release window moved to Thursday",
-		TTLUntil: pinned.Add(time.Hour), Source: "tool:reflect_and_persist",
-		TurnID: "turn-1", CreatedAt: pinned,
+		TTLUntil: stores.Fleet.LapseIn(time.Hour), Source: "tool:reflect_and_persist",
+		TurnID: "turn-1", CreatedAt: stores.Fleet.Started(),
 	}); err != nil {
 		t.Fatalf("diary: %v", err)
 	}
