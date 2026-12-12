@@ -71,6 +71,7 @@
   - `internal/api/queries.TestASeatJobsNewestHomeIsTheYoungestByAge`
   - `internal/api/queries.TestARowWithNoSpansGoesStaleLateAndNeverTurnsOver`
   - `internal/api/queries.TestAMembersWorkInFlightDatesItsLastServeByItsAge`
+  - `internal/engine.TestAPeersWindowSitsThisNodeOutNeverEarlyWhateverItsWritersClock`
   - `internal/engine.TestARestartEndsWhatBeganBeforeTheAskOnEveryNodesOwnClock`
   - `internal/engine.TestARestartAskIsAppliedOnce`
   - `internal/engine.TestARestartHeardOnAnUnreadClockRestartsAtTheHearing`
@@ -99,7 +100,8 @@ stamp, a window ends late by at most the write and a wait or an age counts
 short, never early while one leader stamps and judges. So the newest report,
 a refusal against an answer (a tie reads refused) and a member's last serve
 are ordered by age, alike on the Models page, in the Fleets view and in the
-model alarms.
+model alarms, and a node's plan takes a peer's reading restated on its own
+clock from them, once, at its first hearing.
 A person's retry of a model, or restart of an MCP server, is an ask, which each
 node applies once, clearing what it opened, or restarting what it started,
 before the instant it heard the record less the record's age on the register's

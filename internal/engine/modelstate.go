@@ -99,10 +99,16 @@ func sitOutFor(state harness.PlanState, model string, now time.Time) *coord.Mode
 // limitsAt is a plan's windows on the wire as of now, the state's instant:
 // each reading's age and what is left of its window then, which every reader
 // carries from the row's stamp ([coord.ModelStatus.LimitAge],
-// [coord.ModelStatus.LimitLeft]), as [sitOutFor] does a sit-out's.
+// [coord.ModelStatus.LimitLeft]), as [sitOutFor] does a sit-out's. Only the
+// readings this node made: one heard from another node is that node's to
+// publish, and published here it would come back to it restated
+// ([harness.Limit.Heard]).
 func limitsAt(limits []harness.Limit, now time.Time) []coord.ModelLimit {
 	var out []coord.ModelLimit
 	for _, l := range limits {
+		if l.Heard {
+			continue
+		}
 		row := coord.ModelLimit{Window: string(l.Window), Hours: l.Hours, Model: l.Model, State: string(l.State),
 			Used: l.Used, ResetsAt: l.ResetsAt, Seen: l.Seen, SeenAgo: ago(l.Seen, now), Read: l.Read}
 		if !l.ResetsAt.IsZero() {

@@ -747,7 +747,7 @@ A member's state comes from its plan, never from traffic: no call is sent to a m
 
 - **Claude Code signed in with a login kept in files** reads its usage screen, `claude -p /usage --output-format json`: no turn, no API time, no cost (measured on 2.1.325), with each window's percent used and reset. The model's address is pointed at a closed local port for the read, so a build that no longer knows the command cannot send it to a model, and a read that reports a turn is refused and not made again by that build. A setup token (`CLAUDE_CODE_OAUTH_TOKEN`) carries no scope to read the plan, and an API key has no plan, so those entries keep the newest status their own runs reported.
 - **Every sign-in is read about every five minutes** (jittered between four and six), at once when a node first sees it (an apply, a new sign-in) and when a call hears a limit (at most once a minute). The read's endpoint refuses a burst past five reads; one every thirty seconds held for minutes, so this is a tenth of what it allows.
-- **One node reads each sign-in**: the first, in rendezvous order, of the live nodes that sign it in with a login. Each further node takes over once the newest reading is an interval older per place it stands behind, so a reader that stops answering costs one interval. Readings travel on every node's status record, and each node keeps the newest it hears, so every node routes by the same reading.
+- **One node reads each sign-in**: the first, in rendezvous order, of the live nodes that sign it in with a login. Each further node takes over once the newest reading is an interval older per place it stands behind, so a reader that stops answering costs one interval. A node's status record carries only the readings that node made, and every node keeps the newest it hears, so every node routes by the same reading: the youngest by its age on the coordination store's clock, restated on the hearing node's own clock once, when it first hears it, so a node whose clock is off neither ends nor opens a window early. A reader that stops takes its readings off the records, while every node keeps them until the next reader in rank reads the sign-in. A node keeps its readings across a restart, but as heard, since it does not keep which node made each, so it publishes none until it reads the sign-in again: at once in first place, otherwise an interval per place behind it after it first sees the sign-in, the same wait as for a reader that stopped, while the first in rank, reading on its own schedule, publishes the window.
 - **A reading decides.** A session or weekly window at 100% sits the sign-in out until that window's reset, on every node. A reading below 80% used (`llm.LimitWarnAt`, the same line at which an LLM fleet stops giving a member new work) ends a session or weekly sit-out opened before it: the plan reset or was raised. Between the two the sit-out holds to its reset.
 - **A read that fails changes nothing**, and is tried again after 5, 10, 20, then 30 minutes. A member is never taken out because its read failed: the vendor's status endpoint being down says nothing about its model. A stale reading (older than 30 minutes) leaves a sit-out to run to its reset, and otherwise reads as share unknown, so the member serves and reports.
 
@@ -3089,8 +3089,8 @@ node runs on every call, and the dashboard asks again when the node applies one.
 
 **Status comes from every node's status record.** Each node publishes, per model: how it signs in
 there, whether it sits out a vendor's limit and until when, last answer and last failure, seats
-parked on it, its sign-in's limit windows as its calls last heard them and, for a harness login,
-that login's state on disk. The page joins them. A model is `sitting_out` while any live node sits
+parked on it, the limit windows its own calls and plan reads last reported and, for a harness
+login, that login's state on disk. The page joins them. A model is `sitting_out` while any live node sits
 it out, `no_sign_in` when nothing signs it in on the node answering, `rejected` after a sign-in
 refusal no older than its last answer, whatever else failed since, or past its credential's expiry,
 `expiring` within seven days of that expiry, `untested` before anything said whether it works, and
@@ -3098,7 +3098,9 @@ refusal no older than its last answer, whatever else failed since, or past its c
 is shown as one that did not say. Each model's **Limits** draw one bar per window from the newest
 report across nodes: a warning from 80% used, the window it sits out as reached until it is tried
 again, a reading older than half an hour as stale, and a window past its reset as turned over; a
-model whose harness reports none says "None reported". The list draws each window on one
+model whose harness reports none says "None reported". A window shows only from the node that read
+it: once that node stops or restarts, the window leaves the page until a reader reads the sign-in
+again, while every node still routes by it. The list draws each window on one
 line; hovering or focusing it lists every window's use and exact reset (also each bar's accessible
 name). The model's page writes the reset under each bar. Members read every condition; only an admin
 reads the credential's name, hint, who stored it and when, the account a login names and the
