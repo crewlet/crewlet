@@ -272,11 +272,11 @@
 //
 // # What a password's rule still publishes
 //
-// A password's value is read on its key's line, or on a later one where the
-// wrapping every line shares puts it ([readValue]). Markup the line opens with
-// that the key's line does not (`|`, `-`, `>`) is read past to the value and
-// replaced with it ([ownMarkup]); a JSON string escaped in layers is read
-// decoded too ([decodedReading]). THE RULE LEANS TO HIDE: replaced markup
+// A password's value is read on its key's line, or below where the wrapping
+// every line shares puts it, past spacing ([readValue], [escapedSpacing]).
+// Markup the line opens with that the key's does not (`|`, `-`, `>`) is
+// replaced with the value ([ownMarkup]); a JSON string escaped in layers is
+// read decoded too ([decodedReading]). THE RULE LEANS TO HIDE: replaced markup
 // costs formatting, markup taken for a value shows it. What neither finds is
 // published:
 //
@@ -1430,15 +1430,14 @@ func passwordKeyEnd[T textual](text T, i int) int {
 	return passwordTrailEnd(text, j)
 }
 
-// passwordTrailEnd is where [passwordTrail] read from j ends, its letters in
-// either case under (?i).
+// passwordTrailEnd is where [passwordTrail] read from j ends.
 func passwordTrailEnd[T textual](text T, j int) int {
 	for j < len(text) {
-		switch {
+		switch n := escapedBreakAt(text, j); {
 		case reSpace(text[j]):
 			j++
-		case text[j] == '\\' && j+1 < len(text) && strings.ContainsRune("nNrR", rune(text[j+1])):
-			j += 2
+		case n > 0:
+			j += n
 		default:
 			return j
 		}
@@ -1619,9 +1618,11 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 	}()
 	if !tContains(text[sep:end], "\n") && !tContains(text[sep:end], `\n`) {
 		// The separator's line goes on: what follows it there, past the
-		// markup that closes what the line opened, its first word read as
-		// the rule's `\S+` read it.
-		r.from, r.opening = pastMarkup(text, start, sep-1, end, prior)
+		// markup that closes what the line opened and the spacing after
+		// it, its first word read as the rule's `\S+` read it.
+		var markupEnd int
+		markupEnd, r.opening = pastMarkup(text, start, sep-1, end, prior)
+		r.from = pastSpacing(text, markupEnd, len(text), len(text) < len(whole))
 		if q := quotedMarker(text, r.from); q > r.from {
 			// A quote and then a marker: a pass took the value, as a
 			// marker where the value begins says ([valueRead.lines]).
@@ -1638,11 +1639,11 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 				return aValue{from: r.from, to: keyLineValue(whole, text, r.from, r.record()), decided: end, ran: true}
 			}
 			r.setSuffix(trimLine(text[r.from:lineEnd]))
-		case r.from > end:
+		case markupEnd > end:
 			// The markup alone ends the key's line, or its piece of a
 			// string: read with no suffix, a blank row below gave its
 			// closing for the value and the value under it was shown.
-			markup := tTrimRight(text[end:r.from], " \t")
+			markup := tTrimRight(text[end:markupEnd], " \t")
 			r.setSuffix(outermost(trimLine(markup)))
 			r.markupOnly = true
 			r.closer = [2]int{end + len(markup) - len(r.suffix), end + len(markup)}
@@ -1678,7 +1679,7 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 // word after it that is a value ([ownMarkup]) and that key's label: the label's
 // words are the key's (`*** Retype password:`), no value.
 func keyLineValue[T textual](whole, text T, from int, c *lineStarts) int {
-	return valueEnd(whole, ownMarkup(text, from, len(text), keyBefore(text, from)), c)
+	return valueEnd(whole, ownMarkup(text, from, len(text), len(text) < len(whole), keyBefore(text, from)), c)
 }
 
 // restValue is the value on the rest of a line an escaped break left, from
@@ -1688,7 +1689,7 @@ func keyLineValue[T textual](whole, text T, from int, c *lineStarts) int {
 // key's (`- Confirm password:`), and markup with no value before it is read
 // as it was.
 func restValue[T textual](whole, text T, rest int, c *lineStarts) (aValue, bool) {
-	at := ownMarkup(text, rest, len(text), keyBefore(text, rest))
+	at := ownMarkup(text, rest, len(text), len(text) < len(whole), keyBefore(text, rest))
 	return aValue{from: rest, to: valueEnd(whole, at, c)}, at > rest
 }
 
@@ -1709,13 +1710,14 @@ func outermost[T textual](markup T) T {
 // word there is a value ([isValue]); or, where that word and those after it are
 // markup alone (a table's `|`, a bullet's `-`, a quote's `>`, a list's number,
 // [listMarker]) and a word that is a value follows on the line, at that word,
-// the markup read as the line's own and replaced with it. Where keyBefore says
-// a key begins at or before that word, or the keys' reading holds it
-// ([keysHold]), the markup is the value, as a
-// masked `***` is: the key names its own value, and the run is the key's.
+// the markup read as the line's own and replaced with it, its words read
+// apart past spacing ([pastSpacing], cut saying text goes on past end unread).
+// Where keyBefore says a key begins at or before that word, or the keys'
+// reading holds it ([keysHold]), the markup is the value, as a masked `***`
+// is: the key names its own value, and the run is the key's.
 // It reads no further than the first value word, so a line of many keys is
 // read once ([TestALineOfManyPasswordKeysIsLinear]).
-func ownMarkup[T textual](text T, from, end int, keyBefore func(w int) bool) int {
+func ownMarkup[T textual](text T, from, end int, cut bool, keyBefore func(w int) bool) int {
 	for i := from; i < end; {
 		w := i + 1
 		for w < end && !valueSpace(text[w]) && !tHasPrefix(text[w:], `\n`) {
@@ -1727,9 +1729,7 @@ func ownMarkup[T textual](text T, from, end int, keyBefore func(w int) bool) int
 			}
 			return i
 		}
-		for i = w; i < end && (text[i] == ' ' || text[i] == '\t'); {
-			i++
-		}
+		i = pastSpacing(text, w, end, cut)
 		if i < end && (valueSpace(text[i]) || tHasPrefix(text[i:], `\n`)) {
 			// The line ends in markup alone, the value: read no further, so
 			// a key's read costs its own line, whatever follows.
@@ -2271,7 +2271,8 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 				content = ended
 			}
 			gutterEnd, g, k := r.gutterIn(content, crossed)
-			rest := tTrimLeft(content[gutterEnd:], " \t")
+			lineCut := lineEnd == len(r.text) && len(r.text) < len(r.whole)
+			rest := content[pastSpacing(content, gutterEnd, len(content), lineCut):]
 			blank := len(tTrimSpace(rest)) == 0
 			// The longest the read has spelled: a blank line of the
 			// wrapping is one only by its whole gutter.
@@ -2284,7 +2285,7 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 			to, ran := from, false
 			if !blank {
 				keyAt := func(w int) bool { return key >= 0 && pos+key < w }
-				to, ran = valueEnd(r.whole, ownMarkup(r.text, from, at+len(content), keyAt), r.record()), true
+				to, ran = valueEnd(r.whole, ownMarkup(r.text, from, at+len(content), lineCut, keyAt), r.record()), true
 			}
 			if suffixed && to >= at+len(content) {
 				to, ran = at+len(content), false
@@ -3010,6 +3011,54 @@ func valueSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'
 }
 
+// escapedSpacing is an escape that spells whitespace or a control character,
+// a code point at or below U+0020 or U+007F, as loggers write one: JSON's
+// `\b \f \n \r \t \u001b`, Go's %q (`\a \v \x1b`), Python's repr (`\x0b`),
+// Rust's {:?} (`\0`, `\u{1b}`, the brace form JavaScript and Swift write too),
+// Ruby's inspect (`\e`), and `\U0000001b`, in either case, as an upper-cased
+// log spells them. A WORD OF IT ALONE IS SPACING, NEVER A VALUE
+// ([pastSpacing]): read as a word, its letter made `\t` the value and the
+// value after it was published. Glued to a word, it is that word's, so a value
+// that opens with one is hidden whole and a path (`C:\Names`) is read as it is.
+const escapedSpacing = `\\(?:[0abefnrtv]` +
+	`|x` + spacingCode +
+	`|u00` + spacingCode +
+	`|U000000` + spacingCode +
+	`|u\{(?:0{0,5}[0-9A-Fa-f]|0{0,4}` + spacingCode + `)\})`
+
+// spacingCode is two hex digits of a code point [escapedSpacing] spells.
+const spacingCode = `(?:[01][0-9A-Fa-f]|20|7[Ff])`
+
+// spacingWordPattern is a word of [escapedSpacing] alone, in either case.
+var spacingWordPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?i:(?:` + escapedSpacing + `)+)$`)
+})
+
+// pastSpacing is where a value is read from, from i before end: past the
+// bytes a value's word ends at ([valueSpace]) but a line break, and the words
+// of [escapedSpacing] alone there, a word ending as [wordEnd] ends one. Read
+// past spaces and tabs alone, a line below that opened with a CR read its
+// value from it, where the value's word ends, and hid nothing. Where text goes
+// on past end unread (cut), a word that reaches end may be glued to what
+// follows it, and is read as a word.
+func pastSpacing[T textual](text T, i, end int, cut bool) int {
+	for i < end {
+		switch {
+		case text[i] != '\n' && valueSpace(text[i]):
+			i++
+		case text[i] == '\\':
+			w := wordEnd(text[:end], i)
+			if w == i || w == end && cut || !reMatch(spacingWordPattern(), text[i:w]) {
+				return i
+			}
+			i = w
+		default:
+			return i
+		}
+	}
+	return i
+}
+
 // lineEndUnnamed is where the line holding from ends, and whether a password's
 // key and separator begin on it first.
 //
@@ -3217,6 +3266,28 @@ func valueBack[T textual](text T, at, i int) int {
 // a marker for each piece between them ([writeValue]), which [GrowthBound]
 // counts.
 var escapedBreaks = [...]string{`\n`, `\r\n`}
+
+// escapedBreakPattern is [escapedBreaks] as a regular expression's
+// alternatives.
+func escapedBreakPattern() string {
+	quoted := make([]string, len(escapedBreaks))
+	for i, b := range escapedBreaks {
+		quoted[i] = regexp.QuoteMeta(b)
+	}
+	return strings.Join(quoted, "|")
+}
+
+// escapedBreakPending reports whether rest, the end of a window, opens an
+// escaped break it ends before ([escapedBreaks]): whether the bytes after
+// decide if the trail goes on.
+func escapedBreakPending[T textual](rest T) bool {
+	for _, b := range escapedBreaks {
+		if len(rest) > 0 && len(rest) < len(b) && strings.HasPrefix(b, string(rest)) {
+			return true
+		}
+	}
+	return false
+}
 
 // escapedBreakAt is how long the escaped line break beginning at i is
 // ([escapedBreaks]), or 0.
