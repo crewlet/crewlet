@@ -24,6 +24,7 @@ func TestEveryClockIsReadOffTheBucketThatStampsIt(t *testing.T) {
 		coord.ClaimsClock:     f.claims,
 		coord.SpendsClock:     f.spends,
 		coord.ChatReadsClock:  f.chatReads,
+		coord.NodeStatusClock: f.nodeStatus,
 	} {
 		kv, err := f.clockedBucket(clock)
 		if err != nil {

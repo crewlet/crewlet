@@ -136,7 +136,8 @@ func TestAFleetsMembersAreReadAsTheBalancerReadsThem(t *testing.T) {
 	}})
 	presentNode(t, backend, "node-b", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "key", SignIn: "api-key", Resolves: true,
-			SittingOut: &coord.ModelSitOut{Until: pinned.Add(40 * time.Minute), Since: minute, Window: "unknown"}},
+			SittingOut: &coord.ModelSitOut{Until: pinned.Add(40 * time.Minute), Since: minute, Left: 40 * time.Minute,
+				Window: "unknown"}},
 		{Key: "old", SignIn: "token", Resolves: true,
 			Limits: []coord.ModelLimit{{Window: "session", State: "warning", Used: used(0.95),
 				Seen: pinned.Add(-40 * time.Minute)}},
@@ -224,9 +225,9 @@ func TestASeatWaitsForItsFleetsEarliestRoom(t *testing.T) {
 	backend := coordmemory.New()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "a", SignIn: "token", Resolves: true,
-			SittingOut: &coord.ModelSitOut{Until: pinned.Add(3 * time.Hour), Window: "weekly"}},
+			SittingOut: &coord.ModelSitOut{Until: pinned.Add(3 * time.Hour), Left: 3 * time.Hour, Window: "weekly"}},
 		{Key: "b", SignIn: "token", Resolves: true,
-			SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Window: "session"}},
+			SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Left: time.Hour, Window: "session"}},
 	}})
 	got := llmFleetsOf(t, llmFleetSources(t, backend, nil))
 	night := assignmentOf(t, got, "night")

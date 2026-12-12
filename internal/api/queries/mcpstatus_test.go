@@ -101,9 +101,13 @@ func reclaimPresence(t *testing.T, backend coord.Backend, id string) {
 // it claimed in that table, as a fleet's two stores are.
 var recordsBeside sync.Map
 
-// recordsOf is the status record store beside backend, made on first use.
+// recordsOf is the status record store beside backend, made on first use, its
+// clock the suite's pinned instant, as the readers' is ([answer]): a row read
+// back is as old on the bucket's clock as a case states, which is none.
 func recordsOf(backend coord.Backend) *coordmemory.Fleet {
-	records, _ := recordsBeside.LoadOrStore(backend, coordmemory.NewFleet())
+	fresh := coordmemory.NewFleet()
+	fresh.Clock = func() time.Time { return pinned }
+	records, _ := recordsBeside.LoadOrStore(backend, fresh)
 	return records.(*coordmemory.Fleet)
 }
 
@@ -745,13 +749,17 @@ func (unreadableLeases) ListLive(context.Context, coord.Class) ([]coord.Lease, e
 	return nil, errors.New("the coordination store did not answer")
 }
 
-// unreadableRecords is a status record store whose listing fails, as a store
-// blip makes it.
+// unreadableRecords is a status record store whose listing and clock fail, as
+// a store blip makes them.
 type unreadableRecords struct{}
 
 func (unreadableRecords) NodeStatusRecords(context.Context, coord.NodeStatusRead) ([]coord.NodeStatusRecord,
 	error) {
 	return nil, errors.New("the coordination store did not answer")
+}
+
+func (unreadableRecords) StoreClock(context.Context, coord.BucketClock) (time.Time, error) {
+	return time.Time{}, errors.New("the coordination store did not answer")
 }
 
 func mustJSON(t *testing.T, v any) []byte {

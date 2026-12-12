@@ -449,7 +449,7 @@ func TestAFleetSitOutIsReadOffALivePeersRecord(t *testing.T) {
 	first := claim("node-b:1")
 	if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: "node-b", Epoch: first,
 		Models: []coord.ModelStatus{{Key: "zulu", SittingOut: &coord.ModelSitOut{
-			Until: time.Now().Add(time.Hour), Window: "session"}}},
+			Until: time.Now().Add(time.Hour), Left: time.Hour, Window: "session"}}},
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -140,9 +140,9 @@ type Fleet struct {
 	saveLedgers map[string]versioned
 
 	// nodeStatuses is every row of the nodes' status as the KV keeps it,
-	// its bytes, by its key: decoded on every read, so a reader meets what
-	// a real store hands back.
-	nodeStatuses map[string][]byte
+	// its bytes and when the twin took them, by its key: decoded on every
+	// read, so a reader meets what a real store hands back.
+	nodeStatuses map[string]statusRow
 
 	pauses      map[uuid.UUID]coord.SeatPause
 	positions   map[string]coord.NodePositions
@@ -292,7 +292,7 @@ func stamp[B coord.StoreBucket](f *Fleet) coord.Stored[B] { return coord.StoredO
 func (f *Fleet) StoreClock(_ context.Context, bucket coord.BucketClock) (time.Time, error) {
 	switch bucket {
 	case coord.PositionsClock, coord.MailboxesClock, coord.DeliveriesClock, coord.ClaimsClock,
-		coord.SpendsClock, coord.ChatReadsClock:
+		coord.SpendsClock, coord.ChatReadsClock, coord.NodeStatusClock:
 		return f.storedNow(), nil
 	}
 	return time.Time{}, fmt.Errorf("coord/memory: no bucket keeps the %q clock", bucket)
@@ -340,7 +340,7 @@ func NewFleet() *Fleet {
 		pauses:            map[uuid.UUID]coord.SeatPause{},
 		uploads:           map[string]versioned{},
 		saveLedgers:       map[string]versioned{},
-		nodeStatuses:      map[string][]byte{},
+		nodeStatuses:      map[string]statusRow{},
 		retries:           newRetryRecords(),
 		signIns:           newSignInRecords(),
 		modelChecks:       newModelCheckRecords(),

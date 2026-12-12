@@ -374,9 +374,11 @@ type MCPServerNode struct {
 
 // NodeStatusReader is the fleet's node status records
 // ([coord.NodeStatusRecords]) as the questions that draw each node's rows read
-// them.
+// them, and the clock of the bucket that keeps them, which a model's window is
+// judged on.
 type NodeStatusReader interface {
 	NodeStatusRecords(ctx context.Context, read coord.NodeStatusRead) ([]coord.NodeStatusRecord, error)
+	coord.StoreClocks
 }
 
 // liveStatuses is the live nodes' presence leases and the status records

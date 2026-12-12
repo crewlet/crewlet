@@ -792,11 +792,14 @@ type ModelCondition struct {
 	// or the assistant names it. An entry nobody runs is no alarm.
 	NoSignIn bool
 
-	// SittingOut is the latest window it sits out across live nodes, nil if none.
-	SittingOut *coord.ModelSitOut
-
-	// WaitingSince is the earliest instant a seat was parked on a chain naming
-	// it, across live nodes; zero when none waits.
+	// SittingOut is the window with the most left across live nodes, nil if
+	// none, and WaitingSince when the longest wait began; zero when none
+	// waits. Each is RESTATED ON THE GATHERING NODE'S CLOCK from what the
+	// node status bucket's clock leaves of it (internal/engine's
+	// modelConditions), after [Reading.ModelsAt]: a reading is judged only
+	// where it was gathered, so a window ends late and a wait counts short
+	// against ModelsAt, never early.
+	SittingOut   *coord.ModelSitOut
 	WaitingSince time.Time
 }
 

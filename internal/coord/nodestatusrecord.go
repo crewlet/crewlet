@@ -369,9 +369,13 @@ type ModelStatus struct {
 	// the [MaxModelParkedSeats] longest-waiting of them; ParkedCount is how
 	// many there are and ParkedSince when the first of them parked, so a
 	// reader says "and N more" and dates the wait without the whole list.
+	// ParkedFor is how long that first one had waited when the row was
+	// built: what a reader judges the wait by ([ModelStatus.Waited]), since
+	// ParkedSince is the writer's clock and only shown.
 	Parked      []ParkedSeat
 	ParkedCount int
 	ParkedSince time.Time
+	ParkedFor   time.Duration
 
 	// HostLogin is the entry's harness login on this node's disk, only for an
 	// entry that signs in with credential files: nil for every other.
@@ -396,6 +400,32 @@ type ModelStatus struct {
 	// name every one: a reader under-reports past the lists, and knows by how
 	// much. A writer's own count is kept where it is the larger.
 	HomesCount, RunningCount int
+
+	// StoredAt is when the node status bucket took the row, on its own
+	// clock, zero on a row this node built from its memory. Not on the wire.
+	StoredAt Stored[InNodeStatus]
+}
+
+// SitOutLeft is what is left of the row's window by now, zero where it sits
+// none out: [ModelSitOut.Left] less the row's age on the node status
+// bucket's clock (ADR-0210). The writer built Left before the bucket stamped
+// the row, so the end is late by at most that write, never early, and no
+// node's clock enters. A row this node built, unstamped, has all of Left.
+func (m ModelStatus) SitOutLeft(now StoreNow[InNodeStatus]) time.Duration {
+	if m.SittingOut == nil {
+		return 0
+	}
+	return max(m.StoredAt.Until(now, m.SittingOut.Left), 0)
+}
+
+// Waited is how long the row's first parked seat has waited by now, false
+// where none is parked: [ModelStatus.ParkedFor] plus the row's age on the
+// node status bucket's clock, short by the write's latency, never long.
+func (m ModelStatus) Waited(now StoreNow[InNodeStatus]) (time.Duration, bool) {
+	if len(m.Parked) == 0 && m.ParkedCount == 0 {
+		return 0, false
+	}
+	return m.ParkedFor + m.StoredAt.Age(now), true
 }
 
 // FleetRunning is one job's work in flight on an entry: the fleet that gave
@@ -442,8 +472,13 @@ const MaxModelLimitModelBytes = 32
 type ModelSitOut struct {
 	// Until is when the entry is tried again, ResetsAt when the vendor said
 	// the limit lifts (zero where it named no instant), and Since the
-	// report that opened the window.
+	// report that opened the window: the writer's instants, shown and never
+	// judged off its node ([ModelStatus.SitOutLeft] is).
 	Until, ResetsAt, Since time.Time
+
+	// Left is how long the window had left when the row was built, zero or
+	// less for none.
+	Left time.Duration
 
 	// Window is which of the vendor's limits it is, in harness's words
 	// (session, weekly, model, unknown).
@@ -836,6 +871,7 @@ func (m ModelStatus) meta() map[string]any {
 		sit := map[string]any{
 			"until":  stamp(o.Until),
 			"since":  stamp(o.Since),
+			"left":   millisUp(o.Left),
 			"window": fitWithin(o.Window, MaxModelWordBytes),
 			"said":   fitWithin(o.Said, MaxModelSaidBytes),
 		}
@@ -873,6 +909,7 @@ func (m ModelStatus) meta() map[string]any {
 		row["parked"] = parked
 		row["parked_count"] = count
 		row["parked_since"] = stamp(since)
+		row["parked_for"] = int64(m.ParkedFor / time.Millisecond)
 	}
 	if h := m.HostLogin; h != nil {
 		login := map[string]any{"state": fitWithin(string(h.State), MaxModelWordBytes),
@@ -1009,6 +1046,23 @@ func (c RunnerCell) meta() map[string]any {
 	return cell
 }
 
+// millisUp is d on the wire in whole milliseconds, rounded up: a window's
+// time left read back is never shorter than its writer's.
+func millisUp(d time.Duration) int64 {
+	ms := int64(d / time.Millisecond)
+	if d%time.Millisecond > 0 {
+		ms++
+	}
+	return ms
+}
+
+// millis reads a span in milliseconds back, held to what a Duration holds.
+func millis(v any) time.Duration {
+	ms, _ := int64FromMeta(v)
+	const most = math.MaxInt64 / int64(time.Millisecond)
+	return time.Duration(min(max(ms, -most), most)) * time.Millisecond
+}
+
 // stamp is an instant on the wire: RFC 3339 in UTC to the nanosecond, so a
 // model's last answer and its last failure on two nodes still order the way
 // they happened when they land in the same second.
@@ -1079,6 +1133,7 @@ func modelFromMeta(key string, row map[string]any) ModelStatus {
 			Until:    instant(sit["until"]),
 			ResetsAt: instant(sit["resets_at"]),
 			Since:    instant(sit["since"]),
+			Left:     millis(sit["left"]),
 			Window:   stringFromMeta(sit["window"]),
 			Said:     stringFromMeta(sit["said"]),
 		}
@@ -1092,6 +1147,7 @@ func modelFromMeta(key string, row map[string]any) ModelStatus {
 	}
 	m.ParkedCount = intFromMeta(row["parked_count"])
 	m.ParkedSince = instant(row["parked_since"])
+	m.ParkedFor = millis(row["parked_for"])
 	for _, p := range listFromMeta(row["parked"]) {
 		seat, ok := p.(map[string]any)
 		if !ok {
