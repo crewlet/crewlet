@@ -983,3 +983,27 @@ func TestAWrappersGutterEndsInItsStringsQuote(t *testing.T) {
 		}
 	}
 }
+
+// AN EMPTY ITEM AND A TAB OPEN A RUN AS A BLANK DOES: a line that is `-`
+// alone is an item, so it opens a sequence, and a line a tab indents is
+// indented past its key, so it opens a plain value. Neither is the line with
+// no blank, item or backslash that a read below a key takes for one that
+// opens no run ([flatLine]).
+//
+// Mutation: read a line with a `-` and no blank, or a tab and no space, as
+// one that opens no run, and a row shows a line of its value.
+func TestAnEmptyItemAndATabOpenARunAsABlankDoes(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(2546, 7))
+	for _, c := range []struct{ text, want string }{
+		{"password:\n-\n- abc1\nnext: x\n", "password:\n-\n- " + passwordMarker + "\nnext: x\n"},
+		{"password:\n-\n  abc1\nnext: x\n", "password:\n-\n  " + passwordMarker + "\nnext: x\n"},
+		{"password:\n\tabc1\n\tdef2\nnext: x\n", "password:\n\t" + passwordMarker + "\n\t" + passwordMarker + "\nnext: x\n"},
+	} {
+		if got := Secrets(c.text); got != c.want {
+			t.Errorf("%q: %s", c.text, parted(got, c.want))
+			continue
+		}
+		streamAgrees(t, r, fmt.Sprintf("%q", c.text), c.text, c.want, true)
+	}
+}
