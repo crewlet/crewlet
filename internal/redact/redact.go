@@ -2805,6 +2805,8 @@ func (r *valueRead[T]) runBelow(sep int, v *aValue) (ok bool, at int) {
 		// no quote either and not blank, under a key whose line holds
 		// nothing before it ([valueRead.gutter]), it is no gutter alone, read
 		// on past. The gutter read stays read: the read on reads it again.
+		// The uncrossed gutter would answer alike: where the crossed one
+		// alone holds bytes, they end in a break or quote no flat line spells.
 		if flatLine(r.whole[pos:lineEnd]) && len(r.gutter(crossed)) == 0 {
 			return false, pos
 		}
