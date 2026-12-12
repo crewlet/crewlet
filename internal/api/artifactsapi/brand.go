@@ -196,7 +196,7 @@ func (s *Service) brandFile(w http.ResponseWriter, r *http.Request) {
 	essence, _, _ := strings.Cut(f.ContentType, ";")
 	ext, _ := brandformat.Ext(strings.TrimSpace(essence))
 	entry := artifacts.Entry{Path: "brand-" + f.Slot + "." + ext, ContentType: f.ContentType, Object: f.Object}
-	body, err := s.objects.Open(r.Context(), f.Object)
+	body, err := s.objects.OpenServed(r.Context(), f.Object)
 	if err == nil {
 		defer body.Close()
 		head := make([]byte, min(int64(downloadHead), f.Object.Size))

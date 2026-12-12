@@ -77,6 +77,35 @@ func TestANodesLinesAreItsPoolsItsPageCacheAndItsReadLane(t *testing.T) {
 	}
 }
 
+// A NODE'S RUNTIME LINE COUNTS ITS OBJECT STORE'S BUFFERS WHOLE, whatever else
+// it runs: the backend's figure with the heap's room, over nine tenths, on a
+// node with no other pool and beside a node's boxes alike; none where the
+// node holds none.
+//
+// Mutations, each red: count the buffers only where the node hosts boxes;
+// count them without the heap's room; count one part short.
+func TestANodesRuntimeLineCountsItsObjectStoresBuffers(t *testing.T) {
+	t.Parallel()
+	const memory, buffers = int64(8) << 30, int64(160) << 20
+	for _, work := range []executor.NodeWork{{}, {Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true}} {
+		work.ObjectBuffers = buffers
+		l := nodebudget.Node{Work: work, Conns: 32}.Of(memory, 0)
+		at := work
+		at.ReadingBudget, at.LiveAdvances = l.ReadingBudget, l.LiveAdvances
+		bare := at
+		bare.ObjectBuffers = 0
+		if pools := at.MemoryPools(memory); pools-bare.MemoryPools(memory) != buffers*3/2 ||
+			l.Runtime != pools*10/9 {
+			t.Errorf("boxes %v: the runtime's line is %d of pools %d, %d past the same pools without %d "+
+				"bytes of object buffers; want them with the heap's room, over nine tenths", work.Boxes,
+				l.Runtime, pools, pools-bare.MemoryPools(memory), buffers)
+		}
+	}
+	if l := (nodebudget.Node{Conns: 32}).Of(memory, 0); l.Runtime != 0 {
+		t.Errorf("a node with no pool and no object buffers keeps a runtime line of %d, want none", l.Runtime)
+	}
+}
+
 // seatsNode is a node of cores running seats beside its boxes, on a company
 // whose boxes on its host run harnesses: its live readings redact at most at
 // its cores (executor.LiveAdvancesAtMost, its 32 turns past them).

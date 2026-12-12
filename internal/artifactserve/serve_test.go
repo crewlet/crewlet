@@ -106,6 +106,32 @@ func TestAFileIsServedAsItsManifestSaysAndNoLongerThanTheTicket(t *testing.T) {
 	}
 }
 
+// A STREAMED FILE IS A SERVED READ: the viewer's client paces it, so it never
+// holds what the engine's own reads wait for (objstore.Store.OpenServed). The
+// page document, which the origin reads whole to fill in its runtime, is the
+// origin's own read.
+func TestAStreamedFileIsAServedRead(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	f := r.frame()
+	for _, c := range []struct {
+		req    request
+		served int64
+	}{
+		{request{url: base(f) + "logo.png", dest: "image"}, 1},
+		{request{url: root(f), dest: "iframe"}, 0},
+	} {
+		gets, served := r.holding.gets.Load(), r.holding.served.Load()
+		if res := r.do(c.req); res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", c.req.url, res.StatusCode)
+		}
+		if r.holding.gets.Load() != gets+1 || r.holding.served.Load() != served+c.served {
+			t.Errorf("%s read %d objects, %d of them served; want 1 and %d", c.req.url,
+				r.holding.gets.Load()-gets, r.holding.served.Load()-served, c.served)
+		}
+	}
+}
+
 // TestACompressibleFileIsGzippedForAClientThatAsks: kept compressed when small,
 // compressed as it streams when large, with its own validator, and identity
 // for a client that does not ask.

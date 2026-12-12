@@ -140,6 +140,15 @@ type metered struct {
 	err   error
 }
 
+// Most is the most bytes the put yields: its limit, or less where its body
+// says so ([MostOf]). Read before the first byte, as a backend does.
+func (m *metered) Most() (int64, bool) {
+	if inner, ok := MostOf(m.r); ok && inner < m.limit {
+		return inner, true
+	}
+	return m.limit, true
+}
+
 func (m *metered) Read(p []byte) (int, error) {
 	if m.err != nil {
 		return 0, m.err
@@ -198,20 +207,45 @@ func (s *Store) Open(ctx context.Context, o Object) (io.ReadCloser, error) {
 // o's deadline runs while the others stream. Each of those objects' own opens
 // keeps its own budget, and every wait on the backend is held to [Stall].
 func (s *Store) OpenSpanning(ctx context.Context, o Object, span int64) (io.ReadCloser, error) {
+	return s.open(ctx, o, span, s.backend.Get)
+}
+
+// OpenServed is [Store.Open] for a reader the engine does not pace: a download
+// a person's client takes at its own speed, read through the backend's way for
+// such reads where it keeps one apart ([Served]), so a slow client never holds
+// what an upload or the engine's own read waits for.
+func (s *Store) OpenServed(ctx context.Context, o Object) (io.ReadCloser, error) {
+	get := s.backend.Get
+	if served, ok := s.backend.(Served); ok {
+		get = served.GetServed
+	}
+	return s.open(ctx, o, o.Size, get)
+}
+
+// getter is one of a backend's reads: [Backend.Get] or [Served.GetServed].
+type getter func(ctx context.Context, name string, off, n int64) (io.ReadCloser, error)
+
+// open is [Store.OpenSpanning] through get.
+func (s *Store) open(ctx context.Context, o Object, span int64, get getter) (io.ReadCloser, error) {
 	if err := o.Validate(); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, ReadBudget(max(span, o.Size)))
-	body, err := s.begin(ctx, cancel, o, 0, -1)
+	ctx, t := withTurns(ctx)
+	body, err := s.begin(ctx, cancel, t, o, 0, -1, get)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("objstore: open %s: %w", o.Key, err)
 	}
 	return &verifier{
-		object: o, body: &watched{ctx: ctx, cancel: cancel, r: body, what: o.Key, stall: s.stall},
+		object: o, body: &watched{ctx: ctx, cancel: cancel, r: body, what: o.Key, stall: s.stall, turns: t},
 		digest: sha256.New(),
 	}, nil
 }
+
+// Most is what is left of the object to hand out, so a put copying it takes
+// a buffer of its size ([MostOf]).
+func (v *verifier) Most() (int64, bool) { return v.object.Size - v.n + int64(len(v.held)), true }
 
 // verifier is an open object's reader: see [Store.Open].
 type verifier struct {
@@ -305,17 +339,20 @@ func (v *verifier) Close() error { return v.body.Close() }
 // begin asks the backend for n bytes of o from off — to the end where n is
 // negative — under the stall watchdog: a backend that has handed back no
 // stream within [Stall] has the read's context cancelled (cancel) and the
-// read fails as [ErrStalled], as a Read waiting as long does ([watched]).
+// read fails as [ErrStalled], as a Read waiting as long does ([watched]). A
+// wait for its turn at the backend is not counted ([WaitingTurn]).
 //
 // THE OPEN IS A WAIT ON THE BACKEND LIKE ANY READ, and the longest: it looks
 // the object up and fetches the first bytes before returning a stream, and no
 // Read exists for [watched] to time. Unwatched, an open the backend kept
 // failing and retrying held the read and its node slot for the whole budget,
 // hours for a pack bundle near its ceiling.
-func (s *Store) begin(ctx context.Context, cancel context.CancelFunc, o Object, off, n int64) (io.ReadCloser, error) {
-	timer := time.AfterFunc(s.stall, cancel)
-	body, err := s.backend.Get(ctx, o.Key.Name(), off, n)
-	if timer.Stop() {
+func (s *Store) begin(ctx context.Context, cancel context.CancelFunc, t *turns, o Object, off, n int64,
+	get getter) (io.ReadCloser, error) {
+
+	stop := t.watch(s.stall, cancel)
+	body, err := get(ctx, o.Key.Name(), off, n)
+	if stop() {
 		return body, err
 	}
 	// THE WATCHDOG FIRED, whatever the backend then answered: the read's
@@ -329,14 +366,16 @@ func (s *Store) begin(ctx context.Context, cancel context.CancelFunc, o Object, 
 }
 
 // watched is a backend's stream under the stall watchdog: a Read that waits
-// longer than [Stall] cancels ctx — which every backend's stream answers
-// by ending ([Backend.Get]) — and fails as stalled ([ErrStalled]).
+// longer than [Stall], its waits for a turn not counted ([WaitingTurn]),
+// cancels ctx — which every backend's stream answers by ending
+// ([Backend.Get]) — and fails as stalled ([ErrStalled]).
 type watched struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	r      io.ReadCloser
 	what   Key
 	stall  time.Duration
+	turns  *turns
 
 	closeOnce sync.Once
 	closeErr  error
@@ -346,19 +385,9 @@ func (w *watched) Read(p []byte) (int, error) {
 	if err := w.ctx.Err(); err != nil {
 		return 0, err
 	}
-	stalled := false
-	var mu sync.Mutex
-	timer := time.AfterFunc(w.stall, func() {
-		mu.Lock()
-		stalled = true
-		mu.Unlock()
-		w.cancel()
-	})
+	stop := w.turns.watch(w.stall, w.cancel)
 	n, err := w.r.Read(p)
-	timer.Stop()
-	mu.Lock()
-	defer mu.Unlock()
-	if stalled && err != nil && err != io.EOF {
+	if stalled := !stop(); stalled && err != nil && err != io.EOF {
 		return n, fmt.Errorf("objstore: %s %w: the backend handed over nothing "+
 			"for %v: %w", w.what, ErrStalled, w.stall, err)
 	}
@@ -409,12 +438,13 @@ func (s *Store) ReadAt(ctx context.Context, o Object, off, n int64) ([]byte, err
 		ask++
 	}
 	ctx, cancel := context.WithTimeout(ctx, ReadBudget(off+ask))
-	body, err := s.begin(ctx, cancel, o, off, ask)
+	ctx, t := withTurns(ctx)
+	body, err := s.begin(ctx, cancel, t, o, off, ask, s.backend.Get)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("objstore: read %s: %w", o.Key, err)
 	}
-	r := &watched{ctx: ctx, cancel: cancel, r: body, what: o.Key, stall: s.stall}
+	r := &watched{ctx: ctx, cancel: cancel, r: body, what: o.Key, stall: s.stall, turns: t}
 	defer func() { _ = r.Close() }()
 	// ONE BYTE PAST THE PAGE, so a backend answering more than the page —
 	// the probe's byte, or one that ignored its range — is caught rather

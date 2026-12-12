@@ -19,6 +19,7 @@ import (
 	enginenode "github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/sourcetree"
@@ -1181,7 +1182,8 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 		"falls short of the floor " + lowered,
 		"It clears when the node is given that memory back, in place or at a boot; " +
 			fmt.Sprintf(restart, "gitlet.max_transfers"),
-		fmt.Sprintf("first the Go runtime's share for the executor's pools it runs (%s MiB of transcript reads, %s "+
+		fmt.Sprintf("first the Go runtime's share for the executor's pools it runs and its object store's buffers "+
+			"(%s MiB of transcript reads and buffers, %s "+
 			"MiB on a node running seats, and %s MiB for each further set of stage buffers and %s MiB for each "+
 			"further reading its memory backs past its floors) and the answers in flight (%s MiB), the store's "+
 			"page cache (a sixteenth of its memory) and its read lane (%s a core), and on a node whose boxes "+
@@ -1203,7 +1205,8 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 				"each core its memory backs at %s a core less what keeps the background work its floor (%s "+
 				"MiB, one compaction of a repository of %s objects)", transfer, serving, core, floorMiB,
 				floorObjects),
-			fmt.Sprintf("both of what the executor's pools (%s MiB, or %s MiB on a node running seats too, and "+
+			fmt.Sprintf("both of what the executor's pools and the object store's buffers (%s MiB, or %s MiB on a "+
+				"node running seats too, and "+
 				"%s MiB for each further set of stage buffers and %s MiB for each further reading its memory "+
 				"backs past its floors), the answers in flight (%s MiB), the store's "+
 				"[page cache](../guides/deployment.md#the-page-cache) and the read lane (%s a core) leave", alone,
@@ -1222,7 +1225,7 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 		{filepath.Join("docs", "guides", "deployment.md"), []string{
 			fmt.Sprintf("keeps them first and sizes Gitlet by what is left "+
 				"([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), %s MiB for the transcript reads its "+
-				"API answers and %s MiB where it runs seats too, and %s MiB for each further set of stage "+
+				"API answers and its object store's buffers and %s MiB where it runs seats too, and %s MiB for each further set of stage "+
 				"buffers and %s MiB for each further reading its memory backs past its floors, %s MiB for the "+
 				"answers in flight", alone, seats, perSet, perReading, mib(nodebudget.AnswersLine)),
 			fmt.Sprintf("It is refused at boot: at the default `node.max_concurrent` give a node running seats "+
@@ -1428,7 +1431,8 @@ func seatsBesideGitlet(t *testing.T) []string {
 	t.Helper()
 	turn := executor.NodeWork{Boxes: true, Turns: 1}.MemoryPools(0) - executor.NodeWork{Boxes: true}.MemoryPools(0)
 	want := []string{
-		fmt.Sprintf("%s MiB for the [transcript reads](code-sandbox.md#reading-a-seats-sessions) its API answers, "+
+		fmt.Sprintf("%s MiB for the [transcript reads](code-sandbox.md#reading-a-seats-sessions) its API answers "+
+			"and its [object store](object-store.md)'s buffers, "+
 			"and on a node running seats too %s MiB at the default `node.max_concurrent`",
 			mib(runtimeShare(false, 0)), mib(runtimeShare(true, 0))),
 		fmt.Sprintf("reads of its boxes for its peers, %.1f MiB a turn,", float64(turn)/(1<<20)),
@@ -1633,9 +1637,10 @@ func runtimeShare(seats bool, memory int64) int64 {
 	return nodebudget.Node{Work: nodeWork(seats)}.Of(memory, 0).Runtime
 }
 
-// nodeWork is the executor's work a Gitlet node runs, as runtimeShare sizes it.
+// nodeWork is the executor's work a Gitlet node runs, as runtimeShare sizes it,
+// on the default object store's buffers (the engine's objectBuffers).
 func nodeWork(seats bool) executor.NodeWork {
-	w := executor.NodeWork{PersonReads: true}
+	w := executor.NodeWork{PersonReads: true, ObjectBuffers: natsobj.BufferBytes}
 	if seats {
 		w.Boxes, w.Turns, w.PeerReads = true, enginenode.DefaultMaxConcurrent, queue.ConcurrentAnswers
 	}

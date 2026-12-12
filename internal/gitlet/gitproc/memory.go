@@ -1,7 +1,9 @@
 package gitproc
 
 import (
+	"cmp"
 	"fmt"
+	"runtime"
 
 	"github.com/crewlet/crewlet/internal/nodememory"
 )
@@ -139,25 +141,100 @@ func processesHeld(o Options, memory int64, most int) (int, error) {
 // the cores, whose lanes the node's memory held as New read it, with
 // Options.Background beside them; zero where not even one did. An unset
 // MaxProcesses is sized to it, and at least one.
-func (p *Pool) ProcessesHeld() int { return p.held }
+func (p *Pool) ProcessesHeld() int { return p.lanes.Held }
 
 // Reserved is what New kept of the node's memory beside Gitlet before sizing
 // the lanes (Options.Reserve), fixed for the pool's life as the lanes are.
-func (p *Pool) Reserved() int64 { return p.reserved }
+func (p *Pool) Reserved() int64 { return p.lanes.Reserved }
 
 // ReservedAt is what Options.Reserve keeps of a node of memory bytes: what the
 // node would keep beside Gitlet given that memory, as a short node is told to
 // have (internal/gitlet/cache's MemoryNeeded). Never negative.
 func (p *Pool) ReservedAt(memory int64) int64 {
-	if p.reserve == nil {
-		return 0
-	}
-	return max(0, p.reserve(memory, p.Slots(ClassRead)))
+	return p.lanes.ReservedAt(memory)
 }
 
 // Memory is the node's memory as New read it, and what the pool's lanes were
 // sized by.
-func (p *Pool) Memory() nodememory.Memory { return p.memory }
+func (p *Pool) Memory() nodememory.Memory { return p.lanes.Memory }
+
+// Lanes is how New sized the pool's lanes.
+func (p *Pool) Lanes() Lanes { return p.lanes }
+
+// Lanes is how a pool's lanes are sized on the node's memory: what [New]
+// sizes them by, and what [SizeLanes] answers alone, running nothing, for a
+// node whose pool is not built (internal/engine's object store migration
+// sizes the lines the node would keep on the target's backend).
+type Lanes struct {
+	// Memory is the node's memory as Options.ReadMemory read it, and Cores
+	// the cores the lanes were sized for.
+	Memory nodememory.Memory
+	Cores  int
+	// Reads is the read lane's slots, sized by ReadsBy (gitlet.max_processes,
+	// memory or cores), and Transfers the transfer lane's.
+	Reads     int64
+	ReadsBy   string
+	Transfers int64
+	// Held is [Pool.ProcessesHeld], Reserved [Pool.Reserved].
+	Held     int
+	Reserved int64
+
+	reserve func(memory int64, readSlots int) int64
+}
+
+// ReservedAt is [Pool.ReservedAt] of a pool sized as l.
+func (l Lanes) ReservedAt(memory int64) int64 {
+	if l.reserve == nil {
+		return 0
+	}
+	return max(0, l.reserve(memory, int(l.Reads)))
+}
+
+// SizeLanes sizes the lanes of a pool of o as [New] does, without git.
+func SizeLanes(o Options) (Lanes, error) {
+	if o.MaxProcesses < 0 {
+		return Lanes{}, fmt.Errorf("gitproc: gitlet.max_processes %d is negative: 0 is one a core", o.MaxProcesses)
+	}
+	if o.MaxTransfers < 0 {
+		return Lanes{}, fmt.Errorf("gitproc: gitlet.max_transfers %d is negative: 0 is %d for each process slot",
+			o.MaxTransfers, TransfersPerProcess)
+	}
+	if o.Cores < 0 || o.Background < 0 {
+		return Lanes{}, fmt.Errorf("gitproc: Options.Cores %d and Options.Background %d are never negative",
+			o.Cores, o.Background)
+	}
+	memory, err := resolveMemory(o.memoryReader())
+	if err != nil {
+		return Lanes{}, err
+	}
+	l := Lanes{Memory: memory, Cores: cmp.Or(o.Cores, runtime.GOMAXPROCS(0)), reserve: o.Reserve}
+	if l.Held, err = processesHeld(o, memory.Bytes, cmp.Or(o.MaxProcesses, l.Cores)); err != nil {
+		return Lanes{}, err
+	}
+	l.Reads, l.ReadsBy = int64(o.MaxProcesses), "gitlet.max_processes"
+	if l.Reads == 0 {
+		l.Reads, l.ReadsBy = int64(max(1, l.Held)), "memory"
+		if l.Held == l.Cores {
+			l.ReadsBy = "cores"
+		}
+	}
+	if l.Reserved, err = resolveReserve(o, memory.Bytes, int(l.Reads)); err != nil {
+		return Lanes{}, err
+	}
+	l.Transfers = int64(o.MaxTransfers)
+	if l.Transfers == 0 {
+		l.Transfers = defaultTransfers(l.Reads, max(0, memory.Bytes-l.Reserved))
+	}
+	return l, nil
+}
+
+// memoryReader is Options.ReadMemory, or nodememory.Read where it is unset.
+func (o Options) memoryReader() nodememory.Reader {
+	if o.ReadMemory == nil {
+		return nodememory.Read
+	}
+	return o.ReadMemory
+}
 
 // ReadMemory is the node's memory now, read again as New read it
 // (Options.ReadMemory). A budget holder (the cache's maintenance) rereads it

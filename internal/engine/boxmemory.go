@@ -38,21 +38,11 @@ var ErrBoxMemoryShort = errors.New("engine: this node's memory cannot hold its b
 var ErrRunsFloorShort = errors.New("engine: this node's memory cannot hold the engine's lines for the runs it hosts")
 
 // boxMemory is what the node sized its box line by: its memory and where it
-// read it, the engine's other lines, and the line.
+// read it, the engine's other lines, the line, and whether it serves Gitlet.
 type boxMemory struct {
 	memory, engine, line int64
 	from                 string
-}
-
-// keepBoxes holds the node's box line as boot and lines sized it on a node of
-// m, or refuses a node short of its floors ([floors.fit]).
-func (e *Engine) keepBoxes(boot *config.Bootstrap, m nodememory.Memory, lines nodebudget.Lines) error {
-	f := floorsOf(e.budgetNode(boot), boot, m, lines)
-	if err := f.fit(boot); err != nil {
-		return err
-	}
-	e.boxMemory.Store(&boxMemory{memory: m.Bytes, engine: f.engine, line: lines.Boxes, from: m.From})
-	return nil
+	gitlet               bool
 }
 
 // floorsOf is the floors of n, as boot configures it, on a node of m whose

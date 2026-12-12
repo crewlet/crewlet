@@ -311,14 +311,12 @@
 package gitproc
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -428,16 +426,10 @@ type Pool struct {
 
 	read, maint, transfer *lane
 
-	// memory is the node's memory the lanes were sized by, and readMemory how
-	// it is read again ([Pool.ReadMemory]).
-	memory     nodememory.Memory
+	// lanes is how the lanes were sized ([SizeLanes]), and readMemory how
+	// the node's memory is read again ([Pool.ReadMemory]).
+	lanes      Lanes
 	readMemory nodememory.Reader
-	// reserved is what Options.Reserve kept of memory ([Pool.Reserved]), and
-	// reserve the function itself ([Pool.ReservedAt]).
-	reserved int64
-	reserve  func(memory int64, readSlots int) int64
-	// held is [Pool.ProcessesHeld].
-	held int
 
 	// slotWait, killGrace, remoteStall and captureMax are SlotWait,
 	// KillGrace, TransferStall (Remote.config derives a remote run's TCP
@@ -548,46 +540,9 @@ func New(ctx context.Context, o Options) (*Pool, error) {
 		return nil, fmt.Errorf("gitproc: the git binary %q is not an absolute path", git)
 	}
 
-	if o.MaxProcesses < 0 {
-		return nil, fmt.Errorf("gitproc: gitlet.max_processes %d is negative: 0 is one a core", o.MaxProcesses)
-	}
-	if o.MaxTransfers < 0 {
-		return nil, fmt.Errorf("gitproc: gitlet.max_transfers %d is negative: 0 is %d for each process slot", o.MaxTransfers, TransfersPerProcess)
-	}
-	if o.Cores < 0 || o.Background < 0 {
-		return nil, fmt.Errorf("gitproc: Options.Cores %d and Options.Background %d are never negative", o.Cores,
-			o.Background)
-	}
-	readMemory := o.ReadMemory
-	if readMemory == nil {
-		readMemory = nodememory.Read
-	}
-	memory, err := resolveMemory(readMemory)
+	lanes, err := SizeLanes(o)
 	if err != nil {
 		return nil, err
-	}
-	cores := o.Cores
-	if cores == 0 {
-		cores = runtime.GOMAXPROCS(0)
-	}
-	held, err := processesHeld(o, memory.Bytes, cmp.Or(o.MaxProcesses, cores))
-	if err != nil {
-		return nil, err
-	}
-	cpuSlots, slotsBy := int64(o.MaxProcesses), "gitlet.max_processes"
-	if cpuSlots == 0 {
-		cpuSlots, slotsBy = int64(max(1, held)), "memory"
-		if held == cores {
-			slotsBy = "cores"
-		}
-	}
-	reserved, err := resolveReserve(o, memory.Bytes, int(cpuSlots))
-	if err != nil {
-		return nil, err
-	}
-	transferSlots := int64(o.MaxTransfers)
-	if transferSlots == 0 {
-		transferSlots = defaultTransfers(cpuSlots, max(0, memory.Bytes-reserved))
 	}
 
 	home, err := prepareHome(o.Home)
@@ -654,19 +609,16 @@ func New(ctx context.Context, o Options) (*Pool, error) {
 			// error event is no region and is written at any depth.
 			"GIT_TRACE2_EVENT_NESTING=1",
 		},
-		memory:     memory,
-		readMemory: readMemory,
-		reserved:   reserved,
-		reserve:    o.Reserve,
-		held:       held,
-		read:       newLane(ClassRead, cpuSlots),
-		maint:      newLane(ClassMaintenance, (cpuSlots+1)/2),
+		lanes:      lanes,
+		readMemory: o.memoryReader(),
+		read:       newLane(ClassRead, lanes.Reads),
+		maint:      newLane(ClassMaintenance, (lanes.Reads+1)/2),
 		// THE TRANSFER LANE GRANTS BY SHARE (share.go): a held slot is
 		// charged the share of a core it stands for on this shape
 		// (occupancyRate), and a coding box's class is capped at half
 		// the lane (ShareClass.Cap).
-		transfer: newShareLane(transferSlots, newShareBook(time.Now, int(transferSlots),
-			occupancyRate(cpuSlots, transferSlots), o.Metrics)),
+		transfer: newShareLane(lanes.Transfers, newShareBook(time.Now, int(lanes.Transfers),
+			occupancyRate(lanes.Reads, lanes.Transfers), o.Metrics)),
 		slotWait:    SlotWait,
 		killGrace:   KillGrace,
 		remoteStall: TransferStall,
@@ -704,9 +656,10 @@ func New(ctx context.Context, o Options) (*Pool, error) {
 	}
 	p.version = found
 	p.log.Info("code_git_ready", "path", git, "version", found.String(),
-		"read_slots", p.read.size, "read_slots_by", slotsBy, "cores", cores, "processes_held", held,
-		"maintenance_slots", p.maint.size, "transfer_slots", p.transfer.size,
-		"home", home, "memory", memory.Bytes, "memory_from", memory.From, "reserved", reserved,
+		"read_slots", p.read.size, "read_slots_by", lanes.ReadsBy, "cores", lanes.Cores,
+		"processes_held", lanes.Held, "maintenance_slots", p.maint.size, "transfer_slots", p.transfer.size,
+		"home", home, "memory", lanes.Memory.Bytes, "memory_from", lanes.Memory.From,
+		"reserved", lanes.Reserved,
 		"trace_evt", res.Trace.EventVersion)
 	return p, nil
 }

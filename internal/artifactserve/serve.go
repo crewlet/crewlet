@@ -517,7 +517,7 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, c artifacts.Tic
 	obj objstore.Object, start, length int64, status int, gz bool) {
 
 	ctx := r.Context()
-	rc, err := h.objects.Open(ctx, obj)
+	rc, err := h.objects.OpenServed(ctx, obj)
 	if err != nil {
 		h.contentFailed(w, r, c, obj, err)
 		return

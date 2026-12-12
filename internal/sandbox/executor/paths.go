@@ -396,14 +396,14 @@
 // # The memory a node keeps for these pools
 //
 // [NodeWork.MemoryPools] adds up the pools a node runs, each at its worst by
-// the constant beside its measurement, half again, the heap's room under the
-// memory limit: where it hosts boxes, the base tier at its turns
-// (node.max_concurrent) and its peers' reads, the takes, the large slot
-// ([largeReadHeldBytes]), holdings' reads at a chain, and its runs' readings
-// (internal/nodebudget's count); and the transcript reads its API or its seats
-// make. A Gitlet node keeps them first (gitproc's Options.Reserve), from the
-// engine, which alone reads the roles: a registry filled at run time would size
-// them by whichever pools had started first.
+// its measured constant, half again, the heap's room under the memory limit:
+// with boxes, the base tier at its turns (node.max_concurrent) and its peers'
+// reads, the takes, the large slot ([largeReadHeldBytes]), holdings' reads at
+// a chain and its runs' readings (internal/nodebudget's count); the transcript
+// reads of its API or seats; and everywhere its object store's buffers. A
+// Gitlet node keeps them first (gitproc's Options.Reserve), from the engine,
+// which alone reads the roles: a registry filled at run time would size them
+// by the pools started first.
 //
 // # A hook's note, confirmed off its job's main thread
 //

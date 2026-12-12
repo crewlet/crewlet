@@ -133,6 +133,10 @@ func (o engineObjects) Open(ctx context.Context, obj objstore.Object) (io.ReadCl
 	return o.e.OpenObject(ctx, obj)
 }
 
+func (o engineObjects) OpenServed(ctx context.Context, obj objstore.Object) (io.ReadCloser, error) {
+	return o.e.ServeObject(ctx, obj)
+}
+
 // companyRoster is the running company's units and seats, as the chart holds
 // them on this node: what a listing's relations are enumerated over.
 type companyRoster struct{ e *engine.Engine }

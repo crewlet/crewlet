@@ -551,7 +551,8 @@ func (v Verified) RestoreObjects(ctx context.Context, target objstore.Backend, p
 		case err != nil && !errors.Is(err, objstore.ErrNotFound):
 			return fmt.Errorf("restore: ask the object store about %s: %w", e.name, err)
 		}
-		body := &digestReader{r: f, sum: sha256.New(), want: e.hash, name: filepath.Join(e.dir, e.rel)}
+		body := &digestReader{r: f, size: info.Size(), sum: sha256.New(), want: e.hash,
+			name: filepath.Join(e.dir, e.rel)}
 		if err := target.Put(ctx, e.name, body, objstore.PutMeta{}); err != nil {
 			return fmt.Errorf("restore: put %s into the object store: %w", e.name, err)
 		}
@@ -571,10 +572,15 @@ func (v Verified) RestoreObjects(ctx context.Context, target objstore.Backend, p
 // so a put of the wrong bytes fails and stores nothing ([objstore.Backend]).
 type digestReader struct {
 	r    io.Reader
+	size int64
 	sum  hash.Hash
 	want objstore.Hash
 	name string
 }
+
+// Most is the file's size, so its put takes a buffer of that size
+// (objstore.MostOf); a file that grew since is refused by its put.
+func (d *digestReader) Most() (int64, bool) { return d.size, true }
 
 func (d *digestReader) Read(p []byte) (int, error) {
 	n, err := d.r.Read(p)

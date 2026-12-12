@@ -64,13 +64,13 @@ const firstByteWeight = 4
 // never reused ([objstore.Key]), so a later 412 is a bucket written into
 // mid-read: a failed read, never two objects stitched together. An object
 // with no tag is refused past its first range: nothing to hold the rest to.
-func (b *Backend) getWide(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
+func (b *Backend) getWide(ctx context.Context, via *reach, name string, off, n int64) (io.ReadCloser, error) {
 	// THE READ'S CONTEXT, which every range's descends from: Close, a
 	// failure the reader is handed and the caller giving up all end every
 	// request of the read at once, the one being streamed too.
 	ranges, stop := context.WithCancel(ctx)
 	asked := time.Now()
-	out, err := b.client.GetObject(ranges, b.rangeInput(name, off, int64(b.partBytes), nil))
+	out, err := via.client.GetObject(ranges, b.rangeInput(name, off, int64(b.partBytes), nil))
 	switch {
 	case missing(err):
 		stop()
@@ -109,7 +109,7 @@ func (b *Backend) getWide(ctx context.Context, name string, off, n int64) (io.Re
 	}
 	first := &rangeRead{off: off, n: int(got), ctx: ranges, streamed: true, body: out.Body,
 		moved: make(chan struct{}, 1)}
-	w := &wideRead{b: b, ctx: ranges, stop: stop, name: name, etag: out.ETag, size: size,
+	w := &wideRead{b: b, via: via, ctx: ranges, stop: stop, name: name, etag: out.ETag, size: size,
 		ranges: []*rangeRead{first}, last: ranges, next: off + got, end: end, pos: off,
 		frontAt: time.Now()}
 	w.firstByte.Store(int64(max(answered, time.Nanosecond)))
@@ -191,7 +191,10 @@ func (o *oneRange) Close() error {
 // ONE READER: Read and Close are the caller's, in turn. Close may still be
 // called while a Read waits, and ends it.
 type wideRead struct {
-	b    *Backend
+	b *Backend
+	// via is how the read reaches the bucket: its client, and the spares
+	// its buffers are.
+	via  *reach
 	ctx  context.Context // the read's, every range's ancestor
 	stop context.CancelFunc
 	name string
@@ -226,7 +229,7 @@ type wideRead struct {
 	end    int64           // where the read ends
 	pos    int64           // the next byte the reader is handed
 
-	// held is buffers held, each one of the node's spares ([spareParts]).
+	// held is buffers held, each one of its reach's spares ([reach.spares]).
 	//
 	// THE READ IS AS WIDE AS ITS READER: a buffer is taken only while one is
 	// free, never waited for, up to [partsInFlight]: one to begin with, then
@@ -488,9 +491,13 @@ func (w *wideRead) fit(spent, waited time.Duration) {
 		w.debt = 0
 		// ONLY WHILE A RANGE IS LEFT TO PUT IT TO: a buffer taken with
 		// none would go straight back.
-		for w.held < want && (w.next < w.end || w.waiting() != nil) && w.b.takeSpare() {
+		for w.held < want && (w.next < w.end || w.waiting() != nil) {
+			buf, ok := w.via.spares.take()
+			if !ok {
+				break
+			}
 			w.held++
-			w.give(w.b.parts.Get().(*[]byte))
+			w.give(buf)
 		}
 		return
 	}
@@ -568,9 +575,11 @@ func (w *wideRead) plan() {
 	if w.broken.Load() {
 		return
 	}
-	if w.held == 0 && (w.next < w.end || w.waiting() != nil) && w.b.takeSpare() {
-		w.held++
-		w.give(w.b.parts.Get().(*[]byte))
+	if w.held == 0 && (w.next < w.end || w.waiting() != nil) {
+		if buf, ok := w.via.spares.take(); ok {
+			w.held++
+			w.give(buf)
+		}
 	}
 	if w.debt > 0 {
 		return
@@ -680,13 +689,12 @@ func (w *wideRead) ask(buf *[]byte) {
 
 // release gives a buffer, and the spare it was taken as, back to the node.
 //
-// SAFE TO POOL, unlike a failed upload's part: a range's bytes are read into
+// SAFE TO KEEP, unlike a failed upload's part: a range's bytes are read into
 // its buffer by its own goroutine, which is gone by the time its buffer is
 // released — handed out whole, or waited for by Close — and a response body
 // hands nothing it reads to the transport.
 func (w *wideRead) release(buf *[]byte) {
-	w.b.parts.Put(buf)
-	w.b.returnSpares(1)
+	w.via.spares.give(buf)
 	w.held--
 }
 
@@ -712,7 +720,7 @@ func (w *wideRead) fetch(r *rangeRead) {
 
 func (w *wideRead) fetchRange(r *rangeRead) error {
 	asked := time.Now()
-	out, err := w.b.client.GetObject(r.ctx, w.b.rangeInput(w.name, r.off, int64(r.n), w.etag))
+	out, err := w.via.client.GetObject(r.ctx, w.b.rangeInput(w.name, r.off, int64(r.n), w.etag))
 	if err != nil {
 		return w.rangeFailed(r.off, err)
 	}

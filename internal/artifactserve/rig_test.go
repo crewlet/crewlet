@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -73,11 +74,21 @@ func (c *clock) advance(d time.Duration) {
 // holding is the object store's backend, whose next read, once a case holds
 // it, waits until its context ends or the case fails it: a broker that has not
 // answered yet.
+//
+// It serves reads apart (objstore.Served), counting every read and how many
+// were served, so a case can tell a download from the origin's own read.
 type holding struct {
 	*memobj.Backend
 	mu   sync.Mutex
 	fail chan error
 	held chan struct{}
+
+	gets, served atomic.Int64
+}
+
+func (h *holding) GetServed(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
+	h.served.Add(1)
+	return h.Get(ctx, name, off, n)
 }
 
 // hold arms the next read: held closes once it waits, and fail ends it.
@@ -89,6 +100,7 @@ func (h *holding) hold() (held <-chan struct{}, fail chan<- error) {
 }
 
 func (h *holding) Get(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
+	h.gets.Add(1)
 	h.mu.Lock()
 	fail, held := h.fail, h.held
 	h.fail, h.held = nil, nil

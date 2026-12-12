@@ -359,6 +359,24 @@ type BatchDeleter interface {
 	DeleteBatch(ctx context.Context, names []string) error
 }
 
+// Served is a [Backend] that reads for a reader the engine does not pace (a
+// download a person's client takes at its own speed) apart from its own reads:
+// an S3 bucket, reached for them through connections and spare buffers of
+// their own (s3obj), so a slow client holds nothing an upload or the engine's
+// own read waits for.
+//
+// AN OPTIONAL HALF OF THE CONTRACT, as [Ranged] is: a backend with one way to
+// its store (the broker's one connection, a map) has no pacing to keep apart,
+// and [Store.OpenServed] reads it with [Backend.Get]. Declared here for
+// [Ranged]'s reason: the suite certifies it (objstoretest) and the store reads it.
+type Served interface {
+	Backend
+
+	// GetServed is [Backend.Get] for a reader paced outside the engine, held
+	// to every promise Get makes.
+	GetServed(ctx context.Context, name string, off, n int64) (io.ReadCloser, error)
+}
+
 // CheckRead refuses the reads every backend refuses: a negative offset, an
 // empty range — nothing asks for none, and S3 has no way to spell one — and a
 // context with no deadline ([ErrNoDeadline]). ONE RULE, so the three backends

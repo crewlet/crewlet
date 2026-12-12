@@ -15,10 +15,11 @@
 // git's processes (each admitted transfer, the background budget and the read
 // lane), the store's page cache, which lives in Turso's native engine, and its
 // boxes' harness runs. The tenth is the margin for what no line counts: native
-// fragmentation. So the runtime's line is the executor's pools, kept
-// with the heap's room under the limit (executor.NodeWork.MemoryPools), over
-// nine tenths: what keeps the limit at or above the pools wherever the node
-// holds what it keeps. The serving share (internal/gitlet/cache) is the rest of
+// fragmentation. So the runtime's line is the executor's pools, the object
+// store's transfer buffers among them on every node (internal/objstore's "The
+// buffers a put holds"), kept with the heap's room under the limit
+// (executor.NodeWork.MemoryPools), over nine tenths: what keeps the limit at
+// or above the pools wherever the node holds what it keeps. The serving share (internal/gitlet/cache) is the rest of
 // the runtime's limit: the broker, the engine's own heap and the store beyond
 // its page cache.
 //

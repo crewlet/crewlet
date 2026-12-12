@@ -84,9 +84,12 @@ type Pipeline interface {
 }
 
 // Objects is the object store a version's bytes are read back through, each
-// checked against the digest its manifest names ([objstore.Store.Open]).
+// checked against the digest its manifest names ([objstore.Store.Open]): Open
+// for a read the service consumes, OpenServed for one a client downloads at
+// its own pace ([objstore.Store.OpenServed]).
 type Objects interface {
 	Open(ctx context.Context, o objstore.Object) (io.ReadCloser, error)
+	OpenServed(ctx context.Context, o objstore.Object) (io.ReadCloser, error)
 }
 
 // Framer mints the frame the dashboard embeds a version in, on the artifact

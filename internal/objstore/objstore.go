@@ -58,6 +58,41 @@
 // a failure to retry. [MiBPace] is the one floor every transfer is held to, so
 // no bound is retuned out from under another.
 //
+// # The buffers a put holds
+//
+// A backend holds what a put sends in buffers of its own, and every buffer is
+// taken from its backend's node-wide [Buffers], whose whole the node's memory
+// lines count (each backend's BufferBytes, internal/nodebudget): the s3
+// backend's first part of each upload (its later parts are spares, taken only
+// while free), the broker's one message of each put. A take is charged what
+// it allocates: a whole part or message, or one byte past what the body says
+// it holds ([MostOf]; a put through [Store] says at most its limit), the byte
+// that shows it ended. It is given back once the buffer is freed, after the
+// last request that may still name it, so an upload in parts holds its first
+// for its whole life. Takes wait in arrival order, so a whole part waiting is
+// never passed by small puts behind it.
+//
+// NO TAKE IS NESTED. A put takes once, before it reads its body, and no body
+// a put reads makes a put of its own: every caller's is bytes in memory, a
+// file, a request's body, a pipe from a box's sealer or another backend's get
+// (a migration's copy). A body that put from inside its own read could wait
+// for a share behind the one its put holds, and an exhausted budget would
+// never free. A share lives as long as its put: the backend's side is held to
+// [Stall] and each request's [MiBPace] budget; the body's side to its caller,
+// whose context ends the put at its next read ([ContextReader]) and whose
+// bodies are paced (an upload's at [MiBPace]) or the node's own.
+//
+// # Served reads wait their turn
+//
+// A read whose bytes go to an outside client goes through [Store.OpenServed]
+// and a backend's [Served] get, which the serving surfaces' interfaces name:
+// a client paces it, and nothing the engine's own work waits for, neither a
+// connection nor a buffer, is held at that pace. On s3 at most 32 downloads
+// stream from the bucket per node; more wait their turn in arrival order. A
+// turn waited for is no stall ([WaitingTurn]): the watchdogs count the stall
+// from the turn's end. The read's own deadline ([ReadBudget]) still runs from
+// its open, so a download queued past it fails as late, not as stalled.
+//
 // # What checking every byte costs, measured
 //
 // A put hashes every byte it stores and a read every byte it hands out, once

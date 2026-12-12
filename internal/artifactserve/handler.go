@@ -52,9 +52,12 @@ type Artifacts interface {
 }
 
 // Objects is the fleet's object store as the origin reads it: every read
-// checked against the row ([objstore.Store.Open]).
+// checked against the row ([objstore.Store.Open]). A body the origin holds
+// whole is Open's; one streamed to a viewer at its pace is OpenServed's
+// ([objstore.Store.OpenServed]).
 type Objects interface {
 	Open(ctx context.Context, o objstore.Object) (io.ReadCloser, error)
+	OpenServed(ctx context.Context, o objstore.Object) (io.ReadCloser, error)
 }
 
 // Credentials answers who the credential a ticket names stands for NOW, from

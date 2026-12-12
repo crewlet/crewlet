@@ -78,7 +78,21 @@ const purgeWait = 5 * time.Second
 // took the node's connection down, and failed through a frozen leaf on a
 // metadata lookup a never-reused key does not need. See [put].
 func (b *Backend) Put(ctx context.Context, name string, r io.Reader, m objstore.PutMeta) error {
-	p := &put{b: b, name: name, nuid: nuid.Next(), changed: make(chan struct{})}
+	// ITS ONE BUFFER IS TAKEN FROM [Backend.buffers] FIRST, and given back
+	// once the publisher that may still name it is cleaned up (deferred
+	// after this): a message, or one byte past a body that says it is
+	// shorter ([objstore.MostOf]), the byte that shows it ended, charged
+	// with what the put holds beside it ([putHeldBytes]).
+	size := MessageBytes
+	if most, ok := objstore.MostOf(r); ok && most < int64(size) {
+		size = int(most) + 1
+	}
+	release, err := b.buffers.Take(ctx, int64(size+putHeldBytes))
+	if err != nil {
+		return fmt.Errorf("natsobj: put %s: %w", name, err)
+	}
+	defer release()
+	p := &put{b: b, name: name, nuid: nuid.Next(), size: size, changed: make(chan struct{})}
 	putCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	p.cancel = cancel
@@ -129,6 +143,8 @@ type put struct {
 	b    *Backend
 	name string
 	nuid string
+	// size is the put's one buffer ([Backend.Put]).
+	size int
 	pub  jetstream.JetStream
 
 	// cancel ends the put's context with a cause: the stall
@@ -168,7 +184,7 @@ type put struct {
 // the broker has acknowledged every one — or the first failure.
 func (p *put) run(ctx context.Context, r io.Reader, m objstore.PutMeta) error {
 	body := objstore.ContextReader(ctx, r)
-	buf := make([]byte, MessageBytes)
+	buf := make([]byte, p.size)
 	digest := sha256.New()
 	var size uint64
 	var chunks uint32
@@ -182,6 +198,9 @@ func (p *put) run(ctx context.Context, r io.Reader, m objstore.PutMeta) error {
 				return cause
 			}
 			return err
+		}
+		if !end && p.size < MessageBytes {
+			return fmt.Errorf("the body yielded more than the %d bytes it said it holds", p.size-1)
 		}
 		if n > 0 {
 			_, _ = digest.Write(buf[:n])

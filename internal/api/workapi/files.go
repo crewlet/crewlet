@@ -47,9 +47,12 @@ const filesPattern = "/worklet/files/{project}/{path...}"
 // ITS OWN SEAM rather than [builtin.WorkDeps.Objects], which reads a file a
 // page at a time for a tool that answers a model: a route streaming a
 // gibibyte takes the object whole, as one reader.
+//
+// A DOWNLOAD IS SERVED ([objstore.Store.OpenServed]): its client paces it, so
+// it reads the way kept apart from the engine's own work.
 type ObjectStore interface {
 	Put(ctx context.Context, r io.Reader, limit int64, m objstore.PutMeta) (objstore.Object, error)
-	Open(ctx context.Context, o objstore.Object) (io.ReadCloser, error)
+	OpenServed(ctx context.Context, o objstore.Object) (io.ReadCloser, error)
 }
 
 // servesFileReads reports whether these halves hold what a DOWNLOAD reads: the
@@ -151,7 +154,7 @@ func (s *served) getFile(w http.ResponseWriter, r *http.Request) {
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
-	body, err := s.Objects.Open(r.Context(), object)
+	body, err := s.Objects.OpenServed(r.Context(), object)
 	if err == nil {
 		defer body.Close()
 		head := make([]byte, min(int64(downloadHead), f.Size))

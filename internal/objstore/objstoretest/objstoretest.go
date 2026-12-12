@@ -18,10 +18,12 @@
 // definite answer, listed and deletable, rather than a failure. A backend that
 // lists a range of its names in order ([objstore.Ranged]) is held to that too,
 // and so is one that deletes many names in one request
-// ([objstore.BatchDeleter]); one that does not claim either is held to not
-// offering it — an ordering nothing certified is one an audit would read
-// objects as lost by, and a batch nothing certified one that could delete a
-// file somebody keeps.
+// ([objstore.BatchDeleter]), and one that reads for a reader the engine does
+// not pace apart from its own ([objstore.Served]); one that does not claim one
+// is held to not offering it — an ordering nothing certified is one an audit
+// would read objects as lost by, a batch nothing certified one that could
+// delete a file somebody keeps, and a served read nothing certified one that
+// could hand a person other bytes.
 //
 // And ONE BENCHMARK SUITE ([Bench]) every backend runs from a
 // `BenchmarkBackend` of its own, as it runs [Run] from `TestContract`: the
@@ -94,6 +96,12 @@ type Options struct {
 	// collector never hands a batch to a deletion nothing certified.
 	BatchDeletes bool
 
+	// Served says the backend reads for a reader the engine does not pace
+	// apart from its own ([objstore.Served]), which the suite then holds to
+	// every read Get answers. Unset, the suite holds it to NOT implementing
+	// the interface, so no download goes a way nothing certified.
+	Served bool
+
 	// Stalling builds a backend whose stall bound is short — a case's,
 	// never [objstore.Stall] — and answers it with that bound, the most its
 	// clean-up after a stall may add to the put's time, and a freeze that
@@ -141,6 +149,7 @@ func Run(t *testing.T, newBackend Factory, opts Options) {
 		{"a_name_holding_no_object_is_corrupt_listed_and_deletable", aNameHoldingNoObjectIsCorrupt},
 		{"a_range_lists_its_names_in_order", aRangeListsItsNamesInOrder},
 		{"a_batch_deletion_removes_exactly_its_names", aBatchDeletionRemovesExactlyItsNames},
+		{"a_served_read_answers_what_a_get_does", aServedReadAnswersWhatAGetDoes},
 	}
 	for _, c := range cases {
 		// IN PARALLEL: each case is handed a backend of its own from the
@@ -336,6 +345,50 @@ func aRangedGetAnswersItsRange(t *testing.T, b objstore.Backend, opts Options) {
 		if _, err := get(t, b, "ranged", c.off, c.n); err == nil {
 			t.Errorf("Get(%d, %d) was answered; a negative offset and an empty range are refused", c.off, c.n)
 		}
+	}
+}
+
+// A SERVED READ ANSWERS WHAT A GET DOES, range for range, a name never put
+// and a read with no deadline included: it is the same read, only reached a
+// different way, and a download that read differently from the engine's own
+// read of the object would hand a person other bytes than the row's.
+func aServedReadAnswersWhatAGetDoes(t *testing.T, b objstore.Backend, opts Options) {
+	s, ok := b.(objstore.Served)
+	if !opts.Served {
+		if ok {
+			t.Fatal("the backend serves reads apart and the suite was not told to certify it: set Options.Served")
+		}
+		return
+	}
+	if !ok {
+		t.Fatal("the suite was told the backend serves reads apart, and it does not implement objstore.Served")
+	}
+	data := large(opts)
+	put(t, b, "served", data)
+	size, p := int64(len(data)), opts.piece()
+	for _, c := range []struct{ off, n int64 }{{0, -1}, {0, 10}, {p - 5, 10}, {p + 3, -1}, {size - 10, 100}, {size, 5}} {
+		want, err := get(t, b, "served", c.off, c.n)
+		if err != nil {
+			t.Fatalf("Get(%d, %d): %v", c.off, c.n, err)
+		}
+		r, err := s.GetServed(readCtx(t), "served", c.off, c.n)
+		if err != nil {
+			t.Fatalf("GetServed(%d, %d): %v", c.off, c.n, err)
+		}
+		got, err := io.ReadAll(r)
+		_ = r.Close()
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("GetServed(%d, %d) answered %d bytes (%v), and Get %d", c.off, c.n, len(got), err, len(want))
+		}
+	}
+	if _, err := s.GetServed(readCtx(t), "absent", 0, -1); !errors.Is(err, objstore.ErrNotFound) {
+		t.Fatalf("GetServed of a name never put = %v, want ErrNotFound", err)
+	}
+	if r, err := s.GetServed(t.Context(), "served", 0, -1); !errors.Is(err, objstore.ErrNoDeadline) {
+		if err == nil {
+			_ = r.Close()
+		}
+		t.Fatalf("GetServed with no deadline = %v, want ErrNoDeadline", err)
 	}
 }
 

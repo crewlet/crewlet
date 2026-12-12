@@ -177,7 +177,7 @@ func (b *Backend) presignedPut(ctx context.Context, name string, body []byte,
 		}
 		req.Header.Set(k, v)
 	}
-	resp, err := b.http.Do(req)
+	resp, err := b.engine.http.Do(req)
 	if err != nil {
 		return 0, "", fmt.Errorf("s3obj: reach bucket %q with the probe's put: %w", b.bucket, err)
 	}

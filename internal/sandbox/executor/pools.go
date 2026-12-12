@@ -32,6 +32,11 @@ type NodeWork struct {
 	// live view and the checkpoint its collection goes on from, charged what
 	// it holds: internal/nodebudget's, at most [ReadingBudgetCeiling].
 	ReadingBudget int64
+	// ObjectBuffers is the most the node's object store holds in transfer
+	// buffers at once, on every node: its backend's constant
+	// (s3obj.BufferBytes, natsobj.BufferBytes), which the engine names as it
+	// alone reads the node's store.objects.
+	ObjectBuffers int64
 }
 
 // MemoryPools is the most w's pools hold at once on a node of memory bytes,
@@ -42,7 +47,7 @@ type NodeWork struct {
 // node keeps for these pools"). One term a pool; a pool whose worst is a share
 // of the node's memory reads memory.
 func (w NodeWork) MemoryPools(memory int64) int64 {
-	live := int64(w.transcriptReads()) * TranscriptReadHeldBytes
+	live := int64(w.transcriptReads())*TranscriptReadHeldBytes + w.ObjectBuffers
 	if w.Boxes {
 		live += int64(w.Turns+w.PeerReads)*baseTierReadBytes +
 			SessionTakesAtOnce*takeBaseHeldBytes +
