@@ -382,6 +382,8 @@ func modelRecord() coord.NodeStatusRecord {
 			},
 			Homes: []coord.FleetHome{{Fleet: "opus", Subject: "engineer", Job: "execute", At: at.Add(-time.Second),
 				Ago: time.Second}},
+			Running: []coord.FleetRunning{{Fleet: "opus", Subject: "engineer", Job: "execute",
+				Since: at.Add(-time.Minute), Ago: time.Minute + 9*time.Millisecond}},
 		}, {
 			Key: "review", SignIn: "credentials",
 			LastFailure: &coord.ModelFailure{Kind: "auth", At: at, Ago: 2 * time.Millisecond,

@@ -65,7 +65,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 	}
 	for i := range widestFleetWork {
 		model.Running = append(model.Running, coord.FleetRunning{Fleet: name(i), Subject: name(i), Job: name(i),
-			Since: widestInstant})
+			Since: widestInstant, Ago: math.MinInt64})
 	}
 	resetsIn := time.Duration(math.MaxInt64)
 	for range 4 * coord.MaxModelLimits {
@@ -259,7 +259,7 @@ func TestEveryModelRowHoldsItsFleetWorkAndCountsWithinItsBound(t *testing.T) {
 				Since: widestInstant})
 			homes = append(homes, coord.FleetHome{Fleet: "opus", Subject: name, Job: "execute", At: widestInstant})
 			wireRunning = append(wireRunning, map[string]any{"fleet": "opus", "subject": name, "job": "execute",
-				"since": since})
+				"since": since, "since_ago": json.Number("0")})
 			wireHomes = append(wireHomes, map[string]any{"fleet": "opus", "subject": name, "job": "execute",
 				"at": since, "home_ago": json.Number("0")})
 		}

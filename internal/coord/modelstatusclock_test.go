@@ -144,11 +144,12 @@ func TestATimeLeftIsNeverReadBackShorterNorAWaitLonger(t *testing.T) {
 	}
 }
 
-// A READING, AN ANSWER, A FAILURE AND A HOME ARE AGED FROM THE ROW'S STAMP ON
-// THE NODE STATUS BUCKET'S CLOCK (ADR-0210), and a window's time left is run
-// down from it: each span its writer measured at build, carried from the
-// bucket's stamp, so a writer an hour off the store dates none of them by its
-// own clock, and its instants (Seen, ResetsAt, At, LastAnswer) decide nothing.
+// A READING, AN ANSWER, A FAILURE, A HOME AND WORK IN FLIGHT ARE AGED FROM THE
+// ROW'S STAMP ON THE NODE STATUS BUCKET'S CLOCK (ADR-0210), and a window's
+// time left is run down from it: each span its writer measured at build,
+// carried from the bucket's stamp, so a writer an hour off the store dates
+// none of them by its own clock, and its instants (Seen, ResetsAt, At,
+// LastAnswer, Since) decide nothing.
 //
 // Mutation: age any of them from its instant against the reader's clock, or
 // run the time left down the wrong way, and this is red.
@@ -167,7 +168,9 @@ func TestEveryEventOnAModelRowIsAgedFromTheRowsStampOnTheStatusBucketsClock(t *t
 				Limits: []coord.ModelLimit{{Window: "session", State: "reached", Seen: built.Add(-10 * time.Minute),
 					SeenAgo: 10 * time.Minute, ResetsAt: built.Add(in), ResetsIn: &in}},
 				Homes: []coord.FleetHome{{Fleet: "opus", Subject: "engineer", Job: "execute",
-					At: built.Add(-2 * time.Minute), Ago: 2 * time.Minute}}}}}, stored)
+					At: built.Add(-2 * time.Minute), Ago: 2 * time.Minute}},
+				Running: []coord.FleetRunning{{Fleet: "opus", Subject: "sre", Job: "review",
+					Since: built.Add(-3 * time.Minute), Ago: 3 * time.Minute}}}}}, stored)
 		now := coord.StoreNowOn[coord.InNodeStatus](stored.Add(15 * time.Minute))
 		answered, aok := m.AnswerAge(now)
 		failed, fok := m.FailureAge(now)
@@ -179,6 +182,9 @@ func TestEveryEventOnAModelRowIsAgedFromTheRowsStampOnTheStatusBucketsClock(t *t
 		}
 		if got := m.HomeAge(m.Homes[0], now); got != 17*time.Minute {
 			t.Errorf("%s: the home is %v old, want 17m", name, got)
+		}
+		if got := m.RunningAge(m.Running[0], now); got != 18*time.Minute {
+			t.Errorf("%s: the work in flight is %v old, want 18m", name, got)
 		}
 		for after, want := range map[time.Duration]time.Duration{
 			0: in, in - time.Second: time.Second, in: 0, in + time.Hour: 0,
@@ -203,7 +209,8 @@ func TestARowThisNodeBuiltKeepsItsSpansAsBuilt(t *testing.T) {
 	own := coord.ModelStatus{Key: "default", LastAnswer: time.Now(), AnsweredAgo: time.Minute,
 		LastFailure: &coord.ModelFailure{Kind: "auth", Ago: 2 * time.Minute},
 		Limits:      []coord.ModelLimit{{Window: "session", State: "ok", SeenAgo: 3 * time.Minute, ResetsIn: &in}},
-		Homes:       []coord.FleetHome{{Fleet: "opus", Subject: "engineer", Ago: 4 * time.Minute}}}
+		Homes:       []coord.FleetHome{{Fleet: "opus", Subject: "engineer", Ago: 4 * time.Minute}},
+		Running:     []coord.FleetRunning{{Fleet: "opus", Subject: "sre", Ago: 5 * time.Minute}}}
 	for name, now := range map[string]coord.StoreNow[coord.InNodeStatus]{
 		"an unread clock": {}, "a read clock": coord.StoreNowOn[coord.InNodeStatus](time.Now().Add(time.Hour)),
 	} {
@@ -211,7 +218,8 @@ func TestARowThisNodeBuiltKeepsItsSpansAsBuilt(t *testing.T) {
 		failed, _ := own.FailureAge(now)
 		left, known := own.LimitLeft(own.Limits[0], now)
 		if answered != time.Minute || failed != 2*time.Minute || own.LimitAge(own.Limits[0], now) != 3*time.Minute ||
-			own.HomeAge(own.Homes[0], now) != 4*time.Minute || !known || left != in {
+			own.HomeAge(own.Homes[0], now) != 4*time.Minute || own.RunningAge(own.Running[0], now) != 5*time.Minute ||
+			!known || left != in {
 			t.Errorf("%s: this node's own row aged to %v, %v, %v, %v with %v (%v) left, want its spans as built",
 				name, answered, failed, own.LimitAge(own.Limits[0], now), own.HomeAge(own.Homes[0], now), left, known)
 		}
@@ -252,11 +260,12 @@ func TestAnAgeIsNeverReadBackLongerNorATimeLeftShorter(t *testing.T) {
 				Limits: []coord.ModelLimit{
 					{Window: "session", State: "ok", Seen: stored, SeenAgo: wrote, ResetsAt: stored, ResetsIn: &wrote},
 					{Window: "weekly", State: "reached", Seen: stored, ResetsAt: stored, ResetsIn: &over}},
-				Homes: []coord.FleetHome{{Fleet: "opus", Subject: "engineer", At: stored, Ago: wrote}}}}}, stored)
+				Homes:   []coord.FleetHome{{Fleet: "opus", Subject: "engineer", At: stored, Ago: wrote}},
+				Running: []coord.FleetRunning{{Fleet: "opus", Subject: "sre", Since: stored, Ago: wrote}}}}}, stored)
 		if m.AnsweredAgo != c.ago || m.LastFailure.Ago != c.ago || m.Limits[0].SeenAgo != c.ago ||
-			m.Homes[0].Ago != c.ago {
-			t.Errorf("ages of %v read back as %v, %v, %v, %v; want %v each", wrote, m.AnsweredAgo, m.LastFailure.Ago,
-				m.Limits[0].SeenAgo, m.Homes[0].Ago, c.ago)
+			m.Homes[0].Ago != c.ago || m.Running[0].Ago != c.ago {
+			t.Errorf("ages of %v read back as %v, %v, %v, %v, %v; want %v each", wrote, m.AnsweredAgo,
+				m.LastFailure.Ago, m.Limits[0].SeenAgo, m.Homes[0].Ago, m.Running[0].Ago, c.ago)
 		}
 		if m.Limits[0].ResetsIn == nil || *m.Limits[0].ResetsIn != c.in {
 			t.Errorf("a window with %v left read back with %v, want %v", wrote, m.Limits[0].ResetsIn, c.in)

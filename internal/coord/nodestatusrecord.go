@@ -475,6 +475,12 @@ func (m ModelStatus) HomeAge(h FleetHome, now StoreNow[InNodeStatus]) time.Durat
 	return h.Ago + m.StoredAt.Age(now)
 }
 
+// RunningAge is how long before now the row's work in flight r started,
+// judged as [ModelStatus.AnswerAge] is.
+func (m ModelStatus) RunningAge(r FleetRunning, now StoreNow[InNodeStatus]) time.Duration {
+	return r.Ago + m.StoredAt.Age(now)
+}
+
 // SignInRefused reports whether a refusal failed long ago stands over the
 // newest answer, answered long ago (answers false for none): the one order
 // the Models page, the Fleets view and the model alarms read, on spans no
@@ -487,10 +493,12 @@ func SignInRefused(failed, answered time.Duration, answers bool) bool {
 
 // FleetRunning is one job's work in flight on an entry: the fleet that gave
 // it the work (none when pinned), the seat's handle or the helper, the job,
-// and since when.
+// and since when. Since is the writer's clock, shown only, never judged; Ago
+// is how long before the row was built that was ([ModelStatus.RunningAge]).
 type FleetRunning struct {
 	Fleet, Subject, Job string
 	Since               time.Time
+	Ago                 time.Duration
 }
 
 // FleetHome is one seat job's home on an LLM fleet: the fleet, the seat's
@@ -1006,10 +1014,11 @@ func (m ModelStatus) meta() map[string]any {
 	var running, homes []map[string]any
 	for _, r := range m.Running {
 		running = append(running, map[string]any{
-			"fleet":   textcut.Bytes(r.Fleet, MaxFleetHomeNameBytes),
-			"subject": textcut.Bytes(r.Subject, MaxFleetHomeNameBytes),
-			"job":     textcut.Bytes(r.Job, MaxFleetHomeNameBytes),
-			"since":   stamp(r.Since),
+			"fleet":     textcut.Bytes(r.Fleet, MaxFleetHomeNameBytes),
+			"subject":   textcut.Bytes(r.Subject, MaxFleetHomeNameBytes),
+			"job":       textcut.Bytes(r.Job, MaxFleetHomeNameBytes),
+			"since":     stamp(r.Since),
+			"since_ago": millisDown(r.Ago),
 		})
 	}
 	named := slices.Clone(m.Homes)
@@ -1281,7 +1290,7 @@ func modelFromMeta(key string, row map[string]any) ModelStatus {
 		}
 		// Work naming no subject serves nobody, and is dropped.
 		running := FleetRunning{Fleet: stringFromMeta(r["fleet"]), Subject: stringFromMeta(r["subject"]),
-			Job: stringFromMeta(r["job"]), Since: instant(r["since"])}
+			Job: stringFromMeta(r["job"]), Since: instant(r["since"]), Ago: millis(r["since_ago"])}
 		if running.Subject != "" {
 			m.Running = append(m.Running, running)
 		}
