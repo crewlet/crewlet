@@ -7327,6 +7327,16 @@
             "null"
           ]
         },
+        "password_sign_in": {
+          "description": "Who may still sign in with a password on a node that signs people in through its OpenID Connect issuer: everyone, admins (people holding admin, the way in while the issuer is down) or off (single sign-on only). Empty is admins. A node with no issuer lets everyone. At most what the node's api.auth.limits.password_sign_in allows.",
+          "enum": [
+            "everyone",
+            "admins",
+            "off",
+            "",
+            null
+          ]
+        },
         "require_second_factor": {
           "description": "Whether a person signing in with a password must also give a second factor. Empty is true. false needs api.auth.limits.second_factor: optional on the node.",
           "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",

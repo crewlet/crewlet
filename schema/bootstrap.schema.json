@@ -1697,6 +1697,24 @@
           ],
           "description": "Shortest password floor the company may set (default 12, 12..256)."
         },
+        "password_sign_in": {
+          "anyOf": [
+            {
+              "enum": [
+                "everyone",
+                "admins",
+                "off",
+                "",
+                null
+              ]
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}",
+              "type": "string"
+            }
+          ],
+          "description": "The most the company's sign_in.password_sign_in may allow on a node with an OpenID Connect issuer: everyone (the default), admins or off (single sign-on only)."
+        },
         "second_factor": {
           "anyOf": [
             {

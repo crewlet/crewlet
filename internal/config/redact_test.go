@@ -548,6 +548,10 @@ func TestEveryCredentialFieldIsTagged(t *testing.T) {
 			"to, a number of characters, never a password",
 		"SignInLimits.MinPasswordLength": "the lowest floor the company may " +
 			"set, a number of characters, never a password",
+		"SignIn.PasswordSignIn": "who may sign in with a password (everyone, " +
+			"admins or off), never a password",
+		"SignInLimits.PasswordSignIn": "the most the company's password_sign_in " +
+			"may allow, a policy value, never a password",
 		"MCPServer.SeatCredentials": "which seat credential a server reads and " +
 			"under which key: integration, field and key names, never a value; " +
 			"the engine binds the sealed value itself",
