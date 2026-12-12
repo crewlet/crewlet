@@ -3621,7 +3621,8 @@ func gutterLen[T textual](content, prefix T) (n, at int) {
 
 // gutterShapeAt is [shapeAt] as a password's value is read past a gutter by
 // ([gutterLen]): a run of digits takes with it the fraction after it, a `.`
-// and digits.
+// and digits, and spacing an escape spells is a blank ([escapedBlankLen]),
+// so a logged tab ends a line number's gutter as the tab did.
 //
 // Because a log writes a timestamp's fraction only where it is not zero — Go's
 // RFC 3339 with nanoseconds drops a zero one, and every trailing zero — so
@@ -3630,6 +3631,18 @@ func gutterLen[T textual](content, prefix T) (n, at int) {
 // value and the value after it was published.
 func gutterShapeAt[T textual](p T, i int) (byte, int) {
 	c, next := shapeAt(p, i)
+	if n := escapedBlankLen(p, i); n > 0 {
+		c, next = ' ', i+n
+	}
+	for c == ' ' && next < len(p) {
+		if n := escapedBlankLen(p, next); n > 0 {
+			next += n
+		} else if isSpace(p[next]) {
+			next++
+		} else {
+			break
+		}
+	}
 	if c == '0' && next+1 < len(p) && p[next] == '.' && '0' <= p[next+1] && p[next+1] <= '9' {
 		_, next = shapeAt(p, next+1)
 	}

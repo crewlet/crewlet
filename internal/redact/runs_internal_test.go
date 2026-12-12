@@ -1036,8 +1036,9 @@ func TestALineTheKeysStringsOpeningAloneSpellsIsBlank(t *testing.T) {
 // A LINE OF THE GUTTER AND AN ESCAPED SPACING IS BLANK AT EVERY DEPTH A RUN
 // READS: the gutter alone, or `\t` or `\u0009` after it, written as it is and
 // logged once and twice (`\\t`, `\\\\t`), is a blank line of the wrapping, and
-// the value below it is hidden. A value on its key's line is read a layer
-// down alone ([decodedReading]), so `\\t` written as it is is a word there.
+// the value below it is hidden, a logged tab ending a line number's gutter as
+// the tab did. A value on its key's line is read a layer down alone
+// ([decodedReading]), so `\\t` written as it is is a word there.
 //
 // Mutation: read a run's spacing or a gutter's at one depth alone, a value's
 // on its key's line at any depth, or an escape deeper than a run's breaks as
@@ -1047,11 +1048,6 @@ func TestAnEscapedSpacingLineIsBlankAtEveryDepthARunReads(t *testing.T) {
 	k := runKey{"password", passwordMarker}
 	for _, lv := range runLevels {
 		for _, g := range runGutters {
-			if lv.name != "as written" && g.name == "a line number and a tab" {
-				// Logged, the tab is an escape the gutter's shape reads
-				// as punctuation and a letter.
-				continue
-			}
 			for _, sp := range []string{"", `\t`, `\u0009`} {
 				plain, plainWant := runCase(g, 12, k, runShapes[0], []string{sp})
 				text, want := lv.write(plain), lv.write(plainWant)
@@ -1072,5 +1068,32 @@ func TestAnEscapedSpacingLineIsBlankAtEveryDepthARunReads(t *testing.T) {
 	}
 	if got := Secrets(`password: | \\t x` + "\n"); !strings.HasSuffix(got, " x\n") {
 		t.Errorf("a value past its line's markup: %q hides the word after `\\\\t`", got)
+	}
+}
+
+// A LOGGED TAB ENDS A LINE NUMBER'S GUTTER AS THE TAB DID: under `nl`'s gutter
+// logged once and twice (`    12\t`, `    12\\t`), a line of the gutter alone
+// is a blank line of the wrapping, so a block's lines below it and a value on
+// the line after it are hidden, by the run and by the read of a value on one
+// line alike ([gutterShapeAt]). A stream writes what the whole text does.
+//
+// Mutation: read the escape as punctuation and a letter, and a row shows a
+// line of its value.
+func TestALoggedTabEndsALineNumbersGutter(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(2546, 9))
+	for _, plain := range []string{
+		"    11\tstarting job\n    12\tpassword: |\n    13\t\n    14\t  abc1\n    15\t  def2\n    16\tuser: bob\n",
+		"    11\tstarting job\n    12\tpassword:\n    13\t\n    14\tabc1\n    15\tuser: bob\n",
+	} {
+		for _, text := range []string{jsonQuoted(plain), jsonQuoted(jsonQuoted(plain))} {
+			got := Secrets(text)
+			for _, line := range []string{"abc1", "def2"} {
+				if strings.Contains(got, line) {
+					t.Errorf("%q: shows %s: %q", text, line, got)
+				}
+			}
+			streamAgrees(t, r, fmt.Sprintf("%q", text), text, got, true)
+		}
 	}
 }
