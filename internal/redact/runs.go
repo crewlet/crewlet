@@ -334,7 +334,8 @@ func lineEndAt[T textual](s T, i int) bool { return i >= len(s) || breakAt(s, i)
 // written, a string escaped in layers included, where the read of a value on
 // one line reads a logged string a layer down ([decodedReading]).
 func breakAt[T textual](s T, i int) bool {
-	return s[i] == '\n' || layeredAt(s, i, escapedBreaks[:]) > 0
+	// Every escaped spelling opens with a backslash.
+	return s[i] == '\n' || s[i] == '\\' && layeredAt(s, i, escapedBreaks[:]) > 0
 }
 
 // layeredAt is how long the first of spellings that begins at s[i] is, as a
@@ -355,6 +356,9 @@ next:
 			r := j
 			for r < len(s) && s[r] == '\\' {
 				r++
+			}
+			if r == j {
+				continue next
 			}
 			l := escapeLayer(r - j)
 			if l == 0 || layer != 0 && l != layer {
