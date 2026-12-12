@@ -40,6 +40,7 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useLastHealth } from "~/lib/useLastHealth.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import {
+  readThroughWaits,
   rest,
   RestError,
   type FleetActivation,
@@ -454,12 +455,14 @@ function YamlDialog({ savedRevision, onClose }: { savedRevision: string; onClose
 
   useEffect(() => {
     const controller = new AbortController();
-    void rest
-      .request("GET", "/config", {
-        query: { format: "yaml" },
-        read: "text",
-        signal: controller.signal,
-      })
+    // ITS OWN READ, made as it opens: one the engine refused naming a wait is
+    // made again once the wait is out, the dialog loading meanwhile, until it
+    // closes ([readThroughWaits]).
+    void readThroughWaits(
+      (signal) =>
+        rest.request("GET", "/config", { query: { format: "yaml" }, read: "text", signal }),
+      controller.signal,
+    )
       .then((answer) => {
         if (controller.signal.aborted) return;
         setState({
