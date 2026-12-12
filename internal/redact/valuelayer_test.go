@@ -2,6 +2,7 @@ package redact_test
 
 import (
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/redact"
@@ -92,4 +93,32 @@ func TestAQuotedKeysOwnQuoteIsNoGutter(t *testing.T) {
 	} {
 		writesAlike(t, r, c.name, c.text, c.want)
 	}
+}
+
+// A RUN READS AN ESCAPED `\r\n` AS IT READS `\n`: in a string, a carriage
+// return escaped at the layer of the run's breaks is its break's, so a run
+// broken with `\r\n` is read and written as its twin broken with `\n`, the
+// `\r` kept beside each break, at every layer; a `\r` escaped at another
+// layer is the value's own text, hidden with it.
+//
+// Mutation: read a line's break as its `\n` alone, where its content ends or
+// where its form is read, and a twin differs; read a `\r` of any layer as the
+// break's, and the last row keeps a byte of the value.
+func TestARunReadsAnEscapedCarriageReturnsBreakAsItsTwin(t *testing.T) {
+	t.Parallel()
+	m := "[REDACTED:password]"
+	r := rand.New(rand.NewPCG(2546, 16))
+	for _, c := range []struct{ name, text, brk string }{
+		{"a block", `{"log": "password: |\n  abc1\n  def2\n"}` + "\n", `\n`},
+		{"a sequence", `{"log": "- password:\n  - abc1\n  - def2\n"}` + "\n", `\n`},
+		{"a plain value", `{"log": "password:\n  abc1\n  def2\nuser: bob"}` + "\n", `\n`},
+		{"a map under the key", `{"log": "password:\n  nested:\n    abc1\n"}` + "\n", `\n`},
+		{"an empty item", `{"log": "- password:\n  -\n  - abc1\n"}` + "\n", `\n`},
+		{"logged twice", `{"log":"{\"log\":\"password: |\\n  abc1\\n  def2\\n\"}"}` + "\n", `\\n`},
+	} {
+		cr := strings.Replace(c.brk, "n", "r", 1) + c.brk
+		want := strings.ReplaceAll(redact.Secrets(c.text), c.brk, cr)
+		writesAlike(t, r, c.name, strings.ReplaceAll(c.text, c.brk, cr), want)
+	}
+	writesAlike(t, r, "a return a layer deeper", `{"log": "password: |\n  abc1\\r\n  def2\\r\n"}`+"\n", `{"log": "password: |\n  `+m+`\n  `+m+`\n"}`+"\n")
 }

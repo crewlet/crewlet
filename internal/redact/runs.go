@@ -367,6 +367,38 @@ next:
 	return 0
 }
 
+// layeredBefore is where the longest of spellings that ends at s[e] begins, no
+// earlier than from, as [layeredAt] reads it: read back, each backslash in it
+// a run of them; or e where none ends there.
+func layeredBefore[T textual](s T, from, e int, spellings []string) int {
+	start := e
+next:
+	for _, b := range spellings {
+		j := e
+		for k := len(b) - 1; k >= 0; k-- {
+			if b[k] != '\\' {
+				if j <= from || s[j-1] != b[k] {
+					continue next
+				}
+				j--
+				continue
+			}
+			r := j
+			for r > from && s[r-1] == '\\' {
+				r--
+			}
+			if r == j {
+				continue next
+			}
+			j = r
+		}
+		if j < start && layeredAt(s, j, spellings) == e-j {
+			start = j
+		}
+	}
+	return start
+}
+
 // escapeStep undoes one layer of a string's escaping on a run of n
 // backslashes: n/2 are left, and the byte after the run is escaped where n is
 // odd. A string escaped in layers is read by repeating it ([escapeLayer]).
@@ -626,6 +658,8 @@ func runLineFrom[T textual](r lineRun, text T, i, frame, end int) (runFate, int)
 		return runEnds, i
 	}
 	indent, k := i-frame, int(r.k)
+	// What a line's form is read from ends before its break, whole.
+	end = contentEnd(text, i, end)
 	content := text[i:end]
 	switch r.form {
 	case runBlock:
@@ -813,17 +847,16 @@ func runContentEnd[T textual](r lineRun, text T, from, lineEnd int) (int, bool) 
 
 // contentEnd is where the content of a line from from ends, the line ending
 // at lineEnd: there, or before what is its break's, the carriage return a
-// real break opens with, or the backslashes before an escaped one, which a
-// string escaped twice writes before its break.
+// real break opens with, or the whole of an escaped one, every backslash a
+// string escaped in layers writes in it and the `\r` it opens with at its
+// layer included ([layeredBefore]).
 func contentEnd[T textual](text T, from, lineEnd int) int {
 	switch {
 	case lineEnd >= len(text) || lineEnd <= from:
 	case text[lineEnd] == '\n' && text[lineEnd-1] == '\r':
 		return lineEnd - 1
-	case text[lineEnd] == '\\':
-		for lineEnd > from && text[lineEnd-1] == '\\' {
-			lineEnd--
-		}
+	case text[lineEnd] == '\\' && lineEnd+1 < len(text) && text[lineEnd+1] == 'n':
+		lineEnd = layeredBefore(text, from, lineEnd+2, escapedBreaks[:])
 	}
 	return max(from, lineEnd)
 }
