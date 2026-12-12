@@ -7,18 +7,18 @@ import (
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
-// A VALUE IS WRITTEN APART AT ITS STRING'S BREAKS ALONE: a password's value is
-// written a marker for each piece between the escaped breaks of the layer the
-// key's line is written at, read from the nearer of the quote and the break
-// before the key ([redact.Secrets]), each break's whole spelling outside the
-// markers; a break one layer deeper is the value's text and hidden with it,
-// and a key in no string has its value written whole. The whole text, a
-// stream torn at every byte or at random, a live view and a second pass all
-// write the same.
+// A VALUE IS WRITTEN APART AT ITS STRING'S BREAKS ALONE: a marker for each
+// piece between the escaped breaks of the layer of the nearer of the quote and
+// the break before the key ([redact.Secrets]), each break's spelling outside
+// the markers; a deeper break is the value's text, and a key in no string has
+// its value written whole. The whole text, a stream torn at every byte or at
+// random, a live view and a second pass all write the same.
 //
 // Mutation: write a value apart at the last backslash and `n` of any break,
-// at one layer whatever the key's string, or at layer 1 in no string, and a
-// row writes a break's backslash under a marker or a deeper break as a line's.
+// at one layer whatever the key's string or at layer 1 in no string, or open a
+// string only at a quote of its breaks' layer ([stringOpening]), and a row
+// writes a backslash under a marker, a deeper break as a line's, or a run's
+// line as the key's.
 func TestAValueIsWrittenApartAtItsStringsBreaksAlone(t *testing.T) {
 	t.Parallel()
 	m := "[REDACTED:password]"
@@ -34,6 +34,7 @@ func TestAValueIsWrittenApartAtItsStringsBreaksAlone(t *testing.T) {
 		{"a deeper break ending the value", `{"log":"password: abc1\\ndef2\n"}` + "\n", `{"log":"password: ` + m + `\n"}` + "\n"},
 		{"a deeper break ending the value, logged twice", `{"log":"{\"log\":\"password: abc1\\\\ndef2\\n\"}"}` + "\n", `{"log":"{\"log\":\"password: ` + m + `\\n\"}"}` + "\n"},
 		{"a key after a break a layer deeper than its string", `{"log":"x\\npassword: abc1\\nuser: bob"}` + "\n", `{"log":"x\\npassword: ` + m + `\\n` + m + ` bob"}` + "\n"},
+		{"a run whose breaks are a layer deeper than its string", `"12:00:01 password: |\\n12:00:01   abc1\\n12:00:01   def2\\n12:00:01 "` + "\n", `"12:00:01 password: |\\n12:00:01   ` + m + `\\n12:00:01   ` + m + `\\n12:00:01 "` + "\n"},
 		{"a break in no string", `export PASSWORD=Xk9\nQ2#vL8` + "\n", `export PASSWORD=` + m + "\n"},
 		{"a word read across a break in no string", "x\n" + `password: abc1\nuser: bob` + "\n", "x\npassword: " + m + " bob\n"},
 	} {

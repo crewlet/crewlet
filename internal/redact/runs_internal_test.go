@@ -168,6 +168,67 @@ var runLevels = []struct {
 	{"logged twice", func(s string) string { return jsonQuoted(jsonQuoted(s)) }},
 }
 
+// A RUN'S LINES ARE WRITTEN BY THE RUN ALONE: a reading of the key's string
+// from its quote or its line's start that overlaps the run, or lies between
+// the key and it, widens it by no gutter, bullet or byte ([readValuePlain]),
+// and a quoted word in the gutter is no string's opening ([stringOpening]):
+// written as it is and logged once and twice, whole, by a stream, by what
+// Settled settles and by a second pass alike.
+//
+// Mutation: let such a reading widen the run or join it as a second range,
+// read a run a pass wrote as no run, or open a string at any escaped quote,
+// and a row hides a gutter or a bullet, shows a value, or changes twice.
+func TestARunsLinesAreWrittenByTheRunAlone(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(2546, 13))
+	m := passwordMarker
+	for _, c := range []struct{ name, text, want string }{
+		{"a sequence's first item", "password:\n  - abc1\n  - def2\n", "password:\n  - " + m + "\n  - " + m + "\n"},
+		{
+			"under a timestamp", "12:00:01 password:\n12:00:01   abc1\n12:00:01   def2\n12:00:01 ",
+			"12:00:01 password:\n12:00:01   " + m + "\n12:00:01   " + m + "\n12:00:01 ",
+		},
+		{
+			"before a line of the gutter alone", "12:00:01 password:\n12:00:01     abc1\n12:00:01 ",
+			"12:00:01 password:\n12:00:01     " + m + "\n12:00:01 ",
+		},
+		{"under a quoted word", "\"hi\" password:\n\"hi\"   abc1\n", "\"hi\" password:\n\"hi\"   " + m + "\n"},
+	} {
+		for _, lv := range runLevels {
+			text, want := lv.write(c.text), lv.write(c.want)
+			name := lv.name + ", " + c.name
+			if got := Secrets(text); got != want {
+				t.Errorf("%s: %s", name, parted(got, want))
+				continue
+			}
+			if again := Secrets(want); again != want {
+				t.Errorf("%s: a second pass changed %q to %q", name, want, again)
+			}
+			streamAgrees(t, r, name, text, want, false)
+			settlesWhole(t, name, text, want)
+		}
+	}
+}
+
+// settlesWhole reports, by t, where what Settled settles of text, cut after
+// each of its lines, redacts to other than the start of want, the whole
+// text's redaction, or the rest to other than its end.
+func settlesWhole(t *testing.T, name, text, want string) {
+	t.Helper()
+	for c := 0; c < len(text); {
+		if j := strings.IndexByte(text[c:], '\n'); j >= 0 {
+			c += j + 1
+		} else {
+			c = len(text)
+		}
+		s := SettledByBoth(t, text[:c])
+		if head := Secrets(text[:s]); !strings.HasPrefix(want, head) || head+Secrets(text[s:]) != want {
+			t.Errorf("%s: settled %d of %d writes %q, then %q", name, s, c, head, Secrets(text[s:]))
+			return
+		}
+	}
+}
+
 // streamAgrees reports, by t, where a [Stream] fed text in each of the ways a
 // text arrives writes other than want: in pieces of 1, 3 and 7 bytes where
 // every is set, at random cuts, and whole.
@@ -271,18 +332,32 @@ func TestEveryLineOfAValueWrittenOverSeveralLinesIsHidden(t *testing.T) {
 
 // BLANK LINES BEFORE A VALUE'S FIRST LINE ARE WRITTEN AS THEY STAND, and the
 // value's gutter is the first line's after them: an empty line, a line of the
-// gutter alone and one of the gutter and spaces, under every gutter.
+// gutter alone and one of the gutter and spaces, under every gutter, written
+// as it is and logged once and twice, the key first in the text or not, by a
+// stream and by what Settled settles alike. A reading of the key's string from
+// its quote or its line's start widens no run by its gutter or header.
 //
 // Mutation: fix the gutter on a blank line, and the lines after it end the
-// run.
+// run; or let a reading the run overlaps widen it, and a key first in a
+// logged string has its run's gutters written under one marker.
 func TestBlankLinesBeforeAValuesFirstLineFixNothing(t *testing.T) {
 	t.Parallel()
+	r := rand.New(rand.NewPCG(2546, 12))
 	k := runKey{"password", passwordMarker}
-	for _, g := range runGutters {
-		for _, between := range [][]string{{""}, {"", ""}, {"   "}, {"", "  "}} {
-			text, want := runCase(g, 12, k, runShapes[0], between)
-			if got := Secrets(text); got != want {
-				t.Errorf("%q under %s: %s", between, g.name, parted(got, want))
+	for _, lv := range runLevels {
+		for _, g := range runGutters {
+			for _, at := range []int{1, 12} {
+				for _, between := range [][]string{{""}, {"", ""}, {"   "}, {"", "  "}} {
+					plain, plainWant := runCase(g, at, k, runShapes[0], between)
+					text, want := lv.write(plain), lv.write(plainWant)
+					name := fmt.Sprintf("%s, %q under %s at line %d", lv.name, between, g.name, at)
+					if got := Secrets(text); got != want {
+						t.Errorf("%s: %s", name, parted(got, want))
+						continue
+					}
+					streamAgrees(t, r, name, text, want, false)
+					settlesWhole(t, name, text, want)
+				}
 			}
 		}
 	}

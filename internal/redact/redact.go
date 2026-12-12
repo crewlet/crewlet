@@ -1747,9 +1747,14 @@ func readValuePlain[T textual](whole T, start, end int, prior [][2]int, lines *l
 			continue
 		}
 		if o.to <= o.from || o.from < v.to && v.from < o.to && v.to > v.from {
-			if o.to > o.from && v.to > v.from {
+			// A run's lines are each the run's to write ([writeRun]).
+			if o.to > o.from && v.to > v.from && v.run.form == runNone {
 				v.from, v.to = min(v.from, o.from), max(v.to, o.to)
 			}
+			continue
+		}
+		if v.run.form != runNone && o.from < v.from {
+			// Between the key and a run, on blank lines the run went past.
 			continue
 		}
 		o.to = min(o.to, len(whole), start+MaxReach)
@@ -2964,8 +2969,10 @@ func (r *valueRead[T]) runAt(v *aValue, pos, lineEnd, next, bound int, crossed b
 		return runEnds, min(len(r.whole), bound)
 	}
 	if marksAValue(st, r.whole, from, lineEnd, passwordMarker) {
-		// The value a pass wrote, which leaves none to replace.
+		// The value a pass wrote, which leaves none to replace: the run's
+		// still, so no other reading takes its markup ([readValuePlain]).
 		*v = r.decided(from, from, pos, false)
+		v.run = st
 		return runContinues, 0
 	}
 	r.runOn(content, pos+lead, gutterEnd, g, k, tTrimLeft(content[gutterEnd:], " \t"), next)
@@ -3181,13 +3188,38 @@ func flatLine[T textual](line T) bool {
 // in a string spelled none of its gutter, and a row's opening was taken for the
 // value. A later piece begins inside its string, so its wrapping is what the
 // string's first piece has up to this opening, start being that piece's end.
+// Where the first escaped break after start is a layer down ([escapeLayer]),
+// a quote of that layer is the opening where one stands ([quoteLayer]), or a
+// key first in a string logged twice took the inner quote into its gutter.
 func stringOpening[T textual](text T, lo, start int, prior [][2]int) int {
-	for i := start - 1; i >= lo; i-- {
-		if text[i] == '"' && (i == lo || text[i-1] != '\\') && !inSpan(prior, i) {
-			return i + 1
+	layer := 1
+	for i := start; i+1 < min(len(text), start+MaxReach) && text[i] != '\n'; i++ {
+		if text[i] == '\\' && text[i+1] == 'n' {
+			k := 1
+			for i-k >= start && text[i-k] == '\\' {
+				k++
+			}
+			layer = max(escapeLayer(k), 1)
+			break
 		}
 	}
-	return lo
+	open := lo
+	for i := start - 1; i >= lo; i-- {
+		if text[i] != '"' || inSpan(prior, i) {
+			continue
+		}
+		k := 0
+		for i-k > lo && text[i-1-k] == '\\' {
+			k++
+		}
+		if quoteLayer(k) == layer {
+			return i + 1
+		}
+		if k == 0 && open == lo {
+			open = i + 1
+		}
+	}
+	return open
 }
 
 // gutterFrom is what a key's line has before the key at start: [keyPrefix] from
