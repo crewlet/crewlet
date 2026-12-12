@@ -8492,7 +8492,7 @@ The answer is `200` with what each node found:
 
 **Never in an answer:** a header or variable value the server is started with (a server or process that repeats one has it withheld), an address with a credential in it, the server's instructions. Every sentence is redacted and bounded to 512 bytes on the node that wrote it.
 
-**The latest test is kept.** It is recorded in the coordination store, one record per server, and [the server's detail](#get-mcp-serversname) answers it as `last_check` to every administrator on any node. A later test replaces it; the record goes when the configuration stops declaring the server.
+**The latest test is kept.** It is recorded in the coordination store, one record per server, and [the server's detail](#get-mcp-serversname) answers it as `last_check` to every administrator on any node. The last test to finish is shown, whatever its `at`, which is when it was asked for on the node it was asked through and never decides which shows; the record goes when the configuration stops declaring the server.
 
 | Status | `error` | When |
 |---|---|---|
