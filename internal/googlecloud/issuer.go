@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
@@ -15,18 +15,13 @@ import (
 // Google Cloud connection's words.
 
 // GrantSettled is when Google has surely applied Crewlet's grant on rec's
-// account: [GrantSettle] after the account was made or after the lane's last
-// recorded grant, whichever is later. Before it, Google refusing the token is
-// Google still applying the grant ([StillGranting]).
-func GrantSettled(rec seataccess.Record) time.Time {
-	var at time.Time
-	if rec.Account != nil {
-		at = rec.Account.CreatedAt.Add(GrantSettle)
-	}
-	if s := rec.Lanes[seataccess.LaneGoogleCloud].Settling; s != nil && s.Reason == ReasonGranting && s.Until.After(at) {
-		at = s.Until
-	}
-	return at
+// account: [GrantSettle] past the write the lane's recorded settling marks,
+// in fleet time, judged on [seataccess.SettleClock]. Before it, Google
+// refusing the token is Google still applying the grant ([StillGranting]).
+// The account's creation is such a write, and every grant one; the zero
+// Deadline, passed, where the lane records none.
+func GrantSettled(rec seataccess.Record) fleettime.Deadline {
+	return settledBy(rec.Lanes[seataccess.LaneGoogleCloud].Settling, GrantSettle)
 }
 
 // StillGranting reports a seat token Google refused as it refuses one whose

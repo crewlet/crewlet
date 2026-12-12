@@ -210,7 +210,7 @@ type Vendor struct {
 
 	// Settle makes Apply report every step of an op done with its grant
 	// still settling at the vendor ([seataccess.StepResult.Settling]).
-	Settle map[seataccess.Op]*seataccess.Settling
+	Settle map[seataccess.Op]*seataccess.StepSettling
 
 	// Applied is every step taken, as "handle/lane/op/verb".
 	Applied []string

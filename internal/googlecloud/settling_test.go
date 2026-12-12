@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -27,7 +28,7 @@ func (w *syncWorld) tool() (seataccess.ToolState, string, seataccess.ToolState) 
 	w.t.Helper()
 	lr := w.record().Lanes[lane]
 	want, _ := seataccess.DesiredOf(&w.company.Roles[0], lane)
-	state, reason := seataccess.ToolOf(w.company, "sre", lane, want, lr.Observed, lr.Settling, w.clock.now())
+	state, reason := seataccess.ToolOf(w.company, "sre", lane, want, lr.Observed, lr.Settling, w.fleet())
 	return state, reason, seataccess.ToolStateOf(w.company, "sre", lane, want, lr.Observed)
 }
 
@@ -39,10 +40,13 @@ func (w *syncWorld) wantWaiting(reason string, window time.Duration) {
 		w.t.Fatalf("the tool reads %s %q, want waiting on %q", state, said, reason)
 	}
 	s := w.record().Lanes[lane].Settling
-	if left := s.Until.Sub(w.clock.now()); left <= 0 || left > window {
+	if left := s.Until.Until(w.fleet()); left <= 0 || left > window {
 		w.t.Errorf("the lane waits on %q for %s more, want at most %s", s.Reason, left, window)
 	}
 }
+
+// fleet is the world's clock as the fleet's time, measured with no error.
+func (w *syncWorld) fleet() fleettime.Clock { return fleettime.New(w.clock.now, nil) }
 
 // wantSettled fails the test unless the seat's tool reads as it would with
 // nothing settling.

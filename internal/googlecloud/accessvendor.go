@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -272,7 +273,7 @@ func (s *accessSession) Observe(ctx context.Context, in seataccess.ObserveInput)
 			out[handle] = map[seataccess.Lane]seataccess.Observed{seataccess.LaneGoogleCloud: {}}
 			continue
 		}
-		observed, err := s.observe(ctx, *rec)
+		observed, err := s.observe(ctx, *rec, in.Fleet)
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return nil, ctx.Err()
@@ -296,47 +297,27 @@ func (s *accessSession) Observe(ctx context.Context, in seataccess.ObserveInput)
 // A STALE ANSWER INSIDE THE BOUND IS NEVER DRIFT: within observeBudget of the
 // lane's last write, an account that does not read back as that sync left it
 // is read again until it does or the bound ends, and only then is what Google
-// shows what the plan judges.
-func (s *accessSession) observe(ctx context.Context, rec seataccess.Record) (seataccess.Observed, error) {
-	settled := lastWrite(rec).Add(observeBudget)
+// shows what the plan judges. The bound is observeBudget past the write the
+// lane's settling marks, judged on fleet; a lane with none reads once.
+func (s *accessSession) observe(ctx context.Context, rec seataccess.Record,
+	fleet fleettime.Clock) (seataccess.Observed, error) {
+	settled := settledBy(rec.Lanes[seataccess.LaneGoogleCloud].Settling, observeBudget)
+	if !settled.IsZero() && fleet.IsZero() {
+		return seataccess.Observed{}, errors.New("googlecloud: a recorded settling is judged on the " +
+			"fleet's time; set ObserveInput.Fleet to the engine's FleetTime()")
+	}
 	var got seataccess.Observed
 	_, err := awaitObserved(ctx, s.client.clock(), readLastWrites, func() (bool, error) {
 		var err error
 		if got, err = s.read(ctx, rec); err != nil {
 			return true, err
 		}
-		return !s.client.clock().Now().Before(settled) || agrees(rec, got), nil
+		return settled.IsZero() || settled.Passed(seataccess.SettleClock(fleet)) || agrees(rec, got), nil
 	})
 	if _, settling := SettlingReason(err); settling {
 		return got, nil
 	}
 	return got, err
-}
-
-// lastWrite is when the engine last wrote this seat's account: its creation,
-// the last sync of its lane that took a step, or the write its recorded
-// settling waits on.
-//
-// THE SETTLING IS THE DURABLE MARK: a quiet pass after a write replaces the
-// lane's sync with one that took no step, and the write it waits on is still
-// the last one, so a stale read then is still inside the bound.
-func lastWrite(rec seataccess.Record) time.Time {
-	var at time.Time
-	if rec.Account != nil {
-		at = rec.Account.CreatedAt
-	}
-	lr, ok := rec.Lanes[seataccess.LaneGoogleCloud]
-	if !ok {
-		return at
-	}
-	if lr.Sync != nil && lr.Sync.At.After(at) &&
-		slices.ContainsFunc(lr.Sync.Steps, func(s seataccess.StepOutcome) bool { return s.Done }) {
-		at = lr.Sync.At
-	}
-	if written := writtenAt(lr.Settling); written.After(at) {
-		at = written
-	}
-	return at
 }
 
 // agrees reports an observation that is what the lane's last converged sync
@@ -456,7 +437,7 @@ type writes struct {
 }
 
 // note records a write made at at: a grant of access, or any other change.
-// A nil writes records nothing, for a step whose seat is turned off.
+// A nil writes records nothing, for a removal, whose record closes.
 func (w *writes) note(grant bool, at time.Time) {
 	if w == nil {
 		return
@@ -518,7 +499,9 @@ func (s *accessSession) Apply(ctx context.Context, in seataccess.ApplyInput) (se
 			return s.disable(ctx, in)
 		}
 		return s.withAccount(ctx, in, func(sa ServiceAccount) (seataccess.StepResult, error) {
-			return seataccess.StepResult{}, s.converge(ctx, sa.Email, seataccess.Desired{}, known(in), nil)
+			var w writes
+			err := s.converge(ctx, sa.Email, seataccess.Desired{}, known(in), &w)
+			return w.result(), err
 		})
 	case seataccess.OpRemove:
 		return s.remove(ctx, in)
@@ -819,15 +802,19 @@ func (s *accessSession) enable(ctx context.Context, in seataccess.ApplyInput) (s
 // waits until it reads back so. Its roles go in the op's next step.
 func (s *accessSession) disable(ctx context.Context, in seataccess.ApplyInput) (seataccess.StepResult, error) {
 	return s.withAccount(ctx, in, func(sa ServiceAccount) (seataccess.StepResult, error) {
+		var w writes
 		if !sa.Disabled {
 			if err := s.client.DisableServiceAccount(ctx, sa.Email); err != nil {
 				return seataccess.StepResult{}, s.refused(err, "")
 			}
+			w.note(false, s.client.clock().Now())
 		}
 		if err := s.awaitDisabled(ctx, sa.UniqueID, true); err != nil {
 			return seataccess.StepResult{}, err
 		}
-		return seataccess.StepResult{Disabled: true}, nil
+		res := w.result()
+		res.Disabled = true
+		return res, nil
 	})
 }
 

@@ -77,9 +77,10 @@ type LaneRecord struct {
 	// Sync is what the last sync did.
 	Sync *SyncResult `json:"sync,omitempty"`
 
-	// Settling is the grant a sync's step reported its vendor still
-	// applying, kept fleet-wide until it ends and cleared by the first
-	// write after; nil where none is ([StepResult.Settling]).
+	// Settling is what the lane's vendor is still applying, the longest of
+	// what its syncs' steps reported ([StepResult.Settling]), kept
+	// fleet-wide until it ends and cleared by the first write after; nil
+	// where none is.
 	Settling *Settling `json:"settling,omitempty"`
 
 	// Words is the grant in the vendor's own names as the last writing sync

@@ -101,6 +101,14 @@
   - `internal/assistant.TestAServiceOnNoFleetClockIsRefused`
   - `internal/assistantdomain.TestTheBackstopNominatesExactlyTheTurnsLapsedCloses`
   - `internal/assistantdomain.TestAProposalsExpiryKeepsItsRecordAndRowBytes`
+  - `internal/fleettime.TestTheLaterOfTwoDeadlinesPassesLast`
+  - `internal/seataccess.TestASettlingIsNeverClearedEarlyOnAnotherNode`
+  - `internal/seataccess.TestASettlingIsConvertedOnceAtReceipt`
+  - `internal/seataccess.TestALaneKeepsTheSettlingThatEndsLast`
+  - `internal/seataccess.TestASettlingEncodesAsItsTimeDid`
+  - `internal/seataccess.TestASyncWithNoFleetClockIsRefused`
+  - `internal/googlecloud.TestEachSpanIsNeverEarlierThanTheRawTermItReplaced`
+  - `internal/googlecloud.TestAnObserveWithNoFleetClockIsRefused`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -218,6 +226,21 @@ polarity, applied in `proposal`'s one helper at its mint and every judge
 the up to a second its truncation takes, 41 s. A held call's `HeldAt` stays
 on its node's raw clock, so its lapse is checked against it as a shape alone:
 within `objstore.AssumedClockSkew` and twice the cap of a day after it.
+
+**An instant from outside the engine is converted at receipt**: the node that
+receives it measures what is left of it on one reading of its own clock and
+mints a deadline that far out on that reading, held to `iam.WindowClockErr`.
+It travels as that deadline wherever the record carrying it has no store
+stamp of the write being judged (one that has carries the duration,
+ADR-0210). It is never early relative to the receiving node's reading at
+receipt, and at most 40 s late; the receiver's own skew against whoever
+stated the instant is inherent to reading it, as checking it against now
+already is. A seat access lane's settling (`seataccess.Settling`) is one: the
+syncing node converts its vendor's guess on the pass's reading
+(`syncer.settlingOf`), the lane keeps the one that ends last
+(`fleettime.Deadline.Later`), and every judge (`seataccess.ToolOf`, the sync,
+Google Cloud's read-back bound and `googlecloud.GrantSettled`, each a span
+past the settling built with `Deadline.Plus`) reads `seataccess.SettleClock`.
 
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the
