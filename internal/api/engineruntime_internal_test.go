@@ -30,8 +30,8 @@ import (
 // launch echoed, a watch of it is refused not_running, its control holds no
 // record, and a record naming no seat opens none. Mutations, each red: answer
 // nil from ExecutorTails, ExecutorBrowsers, BrowserViews, BrowserWatches or
-// BrowserControls, another reader from BrowserViews, or leave the engine's
-// reader or followers unbuilt; the API's own cases, on a stand-in, stay green.
+// BrowserControls, another reader from ExecutorBrowsers or BrowserViews, or
+// leave the engine's reader or followers unbuilt; the API's stand-ins pass.
 func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
 	t.Parallel()
 	e := nodeEngine(t, "")
@@ -60,6 +60,10 @@ func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
 	if browsers == nil || e.BrowserReader() == nil {
 		t.Fatalf("a data node's runtime answers browser reader %v over the engine's %v: the node registers "+
 			"no executor_browser", browsers, e.BrowserReader())
+	}
+	if browsers != e.BrowserReader() {
+		t.Fatalf("a data node's runtime answers browser reader %v over the engine's reader %v: executor_browser "+
+			"asks a reader no take tells", browsers, e.BrowserReader())
 	}
 	if views := runtime.BrowserViews(); views == nil || views != browserapi.Views(e.BrowserReader()) {
 		t.Fatalf("a data node's runtime answers a take views %v over the engine's reader %v: a take tells no "+
