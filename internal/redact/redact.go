@@ -1604,7 +1604,7 @@ func sameLine[T textual](text T, a, b int) bool {
 func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, lines *lineStarts) (v aValue) {
 	text := whole[:min(len(whole), start+MaxReach)]
 	end = min(end, len(text))
-	sep := start + tIndexAny(text[start:end], ":=") + 1
+	sep := separatorEnd(text, start, end)
 	r := valueRead[T]{text: text, whole: whole, start: start, end: end, from: end, prior: prior, pick: pick,
 		held: lines != nil}
 	if r.held {
@@ -2040,6 +2040,11 @@ type valueRead[T textual] struct {
 	// later is whether the wrapper is the string's first piece's, the key
 	// being on a later piece of it ([valueRead.gutter]).
 	later bool
+	// realTo is where the real line the read is in ends, and realWord where
+	// its last piece holding a word begins, or -1 ([valueRead.realEnd]);
+	// spelledTo is where the real line ends whose first piece spelled the
+	// gutter, each piece before it read as that line ([valueRead.ending]).
+	realTo, realWord, spelledTo int
 	// gutterAt is where on the key's line the gutter of the line the read
 	// is at ends, and endingAt where on the line the value was read on what
 	// it ends in begins ([aValue]), each or 0. opening is where the markup
@@ -2218,11 +2223,15 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 		trimmed := trimLine(line)
 		key := keyAtLine(r.record(), r.text, pos, lineEnd, keyBelow)
 		suffixed := len(r.suffix) != 0
+		spelled := suffixed && (pos < r.spelledTo || r.spellsGutter(trimDebris(line[leadingSpace(line):]), crossed))
+		if spelled && escapedOnly(lineEnd, next, len(r.whole)) {
+			r.spelledTo, _ = r.realEnd(next)
+		}
 		if suffixed && r.markupOnly && len(trimmed) != 0 {
 			// A row a pass has replaced a value on closes as the key's
 			// did only where nothing the marker stands for could have
 			// carried its closing past the bound ([readValue]).
-			_, suffixed = r.ending(trimmed, lineEnd, next)
+			_, suffixed = r.ending(trimmed, lineEnd, next, spelled)
 			suffixed = suffixed && !tContains(line, passwordMarker)
 		}
 		switch {
@@ -2253,9 +2262,17 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 			lead := leadingSpace(line)
 			at := pos + lead
 			content := trimDebris(line[lead:])
+			lineCut := lineEnd == len(r.text) && len(r.text) < len(r.whole)
 			if suffixed {
-				ended, ok := r.ending(trimmed, lineEnd, next)
-				if !ok && r.reached(lineEnd, next) && r.taken(content, crossed) {
+				ended, ok := r.ending(trimmed, lineEnd, next, spelled)
+				if !ok && spelled && r.reached(lineEnd, next, spelled) && gutterOnly(content, r.gutterEnd(content, crossed), lineCut) {
+					// A piece the gutter alone spells, its real line cut by
+					// the bound: the piece after it says where the value
+					// begins, as a second pass, a marker there pushing the
+					// line's end past the bound, must read it.
+					break
+				}
+				if !ok && r.reached(lineEnd, next, spelled) && r.taken(content, crossed) {
 					// READ TO THE BOUND, with a marker where the value
 					// would begin: the key's value was taken by a pass
 					// before, whose marker, longer than the value,
@@ -2271,9 +2288,8 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 				content = ended
 			}
 			gutterEnd, g, k := r.gutterIn(content, crossed)
-			lineCut := lineEnd == len(r.text) && len(r.text) < len(r.whole)
 			rest := content[pastSpacing(content, gutterEnd, len(content), lineCut):]
-			blank := len(tTrimSpace(rest)) == 0
+			blank := gutterOnly(content, gutterEnd, lineCut)
 			// The longest the read has spelled: a blank line of the
 			// wrapping is one only by its whole gutter.
 			if g > 0 {
@@ -2331,7 +2347,7 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 // UP TO THE END OF THE REAL LINE: punctuation a further escaped break follows
 // is the string's next line, and may be the value, which a second pass would
 // otherwise read elsewhere.
-func (r *valueRead[T]) ending(trimmed T, lineEnd, next int) (T, bool) {
+func (r *valueRead[T]) ending(trimmed T, lineEnd, next int, spelled bool) (T, bool) {
 	ends, cut, endAt := trimmed, true, lineRest(r.text, lineEnd, next, len(r.whole))
 	if endAt != lineEnd {
 		ends, cut = trimLine(r.text[next:endAt]), false
@@ -2345,6 +2361,34 @@ func (r *valueRead[T]) ending(trimmed T, lineEnd, next int) (T, bool) {
 		// the bound, took the key's own quote.
 		return trimmed[:0], false
 	}
+	// A piece spelling the gutter whole (spelled), a word later on its real
+	// line, ends as that real line does, as does each piece after it there:
+	// judged by its first piece, a record opening with a break
+	// (`{"log": "\n hunter2x9"}` under `{"log": "password:"}`) ended in no
+	// `}`, and the key's `"}` was taken for the value. A piece of the gutter
+	// (`printf '%s\n'`) or punctuation alone after it is no such line.
+	if content, ok := r.endsAs(trimmed, ends, cut); ok || !cut || !spelled || !escapedOnly(lineEnd, next, len(r.whole)) {
+		return content, ok
+	}
+	endAt, word := r.realEnd(next)
+	if r.cutAt(endAt) || word < next {
+		return trimmed[:0], false
+	}
+	return r.endsAs(trimmed, trimLine(r.text[next:endAt]), false)
+}
+
+// spellsGutter reports whether content, a line below the key trimmed, opens
+// with the whole of the gutter the key's line has ([gutterLen]).
+func (r *valueRead[T]) spellsGutter(content T, crossed bool) bool {
+	_, at, k := r.gutterIn(content, crossed)
+	return at > 0 && at == len(r.gutters[k])
+}
+
+// endsAs is trimmed's content, and whether it ends as the key's line did
+// ([valueRead.ending]), ends being what it ends in: cut, the line itself,
+// whose content is what precedes the suffix; else what follows it up to the
+// end of its real line, its content then trimmed whole.
+func (r *valueRead[T]) endsAs(trimmed, ends T, cut bool) (T, bool) {
 	for i, s := range [...]T{r.suffix, r.closing, r.appending, unquoted(r.suffix), unquoted(r.closing), unquoted(r.appending)} {
 		if len(s) == 0 || !tHasSuffixOf(ends, s) {
 			continue
@@ -2362,6 +2406,43 @@ func (r *valueRead[T]) ending(trimmed T, lineEnd, next int) (T, bool) {
 		return tTrimRight(content, " \t"), true
 	}
 	return trimmed[:0], false
+}
+
+// realEnd is [realLineEnd] for the real line the piece starting at next
+// belongs to, read once per real line: the read goes forward, so a piece at
+// or before the end it read last is of that line, and a line of many escaped
+// breaks is read once, not once for each piece.
+func (r *valueRead[T]) realEnd(next int) (int, int) {
+	if next > r.realTo {
+		r.realTo, r.realWord = realLineEnd(r.text, next, len(r.whole))
+	}
+	return r.realTo, r.realWord
+}
+
+// realLineEnd is where the real line ends that the line starting at pos is a
+// piece of ([lineAt]), in a text total bytes long, past every escaped break
+// with no real one after it; and where the last piece from pos holding a
+// letter or a digit begins, or -1.
+func realLineEnd[T textual](s T, pos, total int) (int, int) {
+	word := -1
+	for {
+		end, next := lineAt(s, pos)
+		if !wordless(trimLine(s[pos:end])) {
+			word = pos
+		}
+		if !escapedOnly(end, next, total) {
+			return end, word
+		}
+		pos = next
+	}
+}
+
+// gutterOnly reports whether content, a line or a piece of one trimmed, holds
+// nothing past n, where the gutter it shares with the key's line ends
+// ([gutterLen]), but spacing ([pastSpacing], cut as there): it is a blank line
+// of the wrapping, and the read goes on past it.
+func gutterOnly[T textual](content T, n int, cut bool) bool {
+	return len(tTrimSpace(content[pastSpacing(content, n, len(content), cut):])) == 0
 }
 
 // unquoted is suffix without the quote it opens with, where a redirect or a
@@ -2401,18 +2482,23 @@ func lineRest[T textual](s T, lineEnd, next, total int) int {
 // changed where [valueRead.ending] says the line ends: the line goes on past
 // the bound, or the line after an escaped break that ends it does and what was
 // read of that holds no letter and no digit, so it could still turn out to be
-// the punctuation the line ends in.
+// the punctuation the line ends in; or, spelled, the real line does.
 //
 // NOT WHERE WHAT WAS READ OF THE LINE AFTER THE BREAK HOLDS A WORD: such a line
 // is none the line ends in however it goes on, and the bound decided nothing;
 // read as cut, it named no value, where a second pass, the value's marker now
 // ending the line inside the bound, took the key's quote.
-func (r *valueRead[T]) reached(lineEnd, next int) bool {
+func (r *valueRead[T]) reached(lineEnd, next int, spelled bool) bool {
 	switch {
 	case r.cutAt(lineEnd):
 		return true
 	case !escapedOnly(lineEnd, next, len(r.whole)):
 		return false
+	}
+	if end, _ := r.realEnd(next); spelled && r.cutAt(end) {
+		// A piece spelling the gutter ends as its real line does
+		// ([valueRead.ending]).
+		return true
 	}
 	end, _ := lineAt(r.text, next)
 	return r.cutAt(end) && wordless(r.text[next:end])
@@ -3394,7 +3480,7 @@ func valueHolds(text string, read *int) []valueHold {
 		}
 		v := readValue(text, start, end, prior, &seen)
 		if strings.IndexByte(text[start:v.decided], '\n') >= 0 {
-			holds = append(holds, valueHold{start: start, decided: v.decided, unread: v.unread})
+			holds = append(holds, valueHold{start: start, sepEnd: separatorEnd(text, start, end), decided: v.decided, unread: v.unread})
 		}
 		from = beyond(text, start)
 		if v.to > v.from {
@@ -3441,12 +3527,19 @@ func isTokenMarker(m string) bool {
 	return false
 }
 
-// valueHold is a password key [valueHolds] reports: where it begins, where the
-// line that decided its value begins, and whether a text cut before that line
-// reads the same value ([aValue]).
+// valueHold is a password key [valueHolds] reports: where it begins and where
+// its separator ends ([separatorEnd], 0 where none was read), where the line
+// that decided its value begins, and whether a text cut past the separator and
+// before that line reads the same value ([aValue]).
 type valueHold struct {
-	start, decided int
-	unread         bool
+	start, sepEnd, decided int
+	unread                 bool
+}
+
+// separatorEnd is where the separator of the password key text matches from
+// start to end ends: past the match's first `:` or `=`.
+func separatorEnd[T textual](text T, start, end int) int {
+	return start + tIndexAny(text[start:end], ":=") + 1
 }
 
 // passwordInput is text as the password's rule reads it in [Secrets]: its keys'
@@ -6569,18 +6662,18 @@ func inBase64(c byte) bool {
 	return c == '+' || c == '/' || c == '='
 }
 
-// Settled is how much of text, a text still being written a complete line at
-// a time, can be redacted and shown now: the length of its longest prefix
-// ending on a line break whose redaction nothing written after it can change.
-// THE PROMISE IS EXACT: redacting the text in pieces cut at each point it
-// returns is redacting it whole, however the rest arrives. A line is held back
-// by a key's block still OPEN ([keyBlocks]); by lines an END NOT WRITTEN YET
-// could read back over ([backHold]), so a mixed-case name waits as a key's
-// line; by a key whose block runs across the point; and by a password key
-// whose value, as the rule ([valueHolds]) or the claims read it (unalike after
-// `-----END RSA PRIVATE KEY-----|passwd:`), a later line decides, within
-// [MaxReach]. Nothing past the last line break settles. READ IN ANY PIECES,
-// IT ANSWERS WHAT IT ANSWERS WHOLE ([settling]), and never falls.
+// Settled is how much of text, a text still being written a complete line at a
+// time, can be redacted and shown now: the length of its longest prefix ending
+// on a line break whose redaction nothing written after it can change. THE
+// PROMISE IS EXACT: redacting the text in pieces cut at each point it returns
+// is redacting it whole, however the rest arrives. A line is held back by a
+// key's block still OPEN ([keyBlocks]); by lines an END NOT WRITTEN YET could
+// read back over ([backHold]), so a mixed-case name waits as a key's line; by a
+// key whose block runs across the point; and by a password key whose separator,
+// or whose value as the rule ([valueHolds]) or the claims read it (unalike
+// after `-----END RSA PRIVATE KEY-----|passwd:`), a later line decides, within
+// [MaxReach]. Nothing past the last line break settles. READ IN ANY PIECES, IT
+// ANSWERS WHAT IT ANSWERS WHOLE ([settling]), and never falls.
 func Settled(text string) int {
 	s := settling[string]{text: text}
 	return s.next()
@@ -6700,7 +6793,7 @@ func holding(text string) (h heldLines, read int) {
 	input := passwordInput(reading(h.whole), written)
 	h.holds = valueHolds(input.text, &read)
 	for k, v := range h.holds {
-		h.holds[k].start, h.holds[k].decided = input.at(v.start), input.at(v.decided)
+		h.holds[k].start, h.holds[k].sepEnd, h.holds[k].decided = input.at(v.start), input.at(v.sepEnd), input.at(v.decided)
 	}
 	if k := pendingInToken(h.whole, input); k >= 0 {
 		h.holds = append(h.holds, valueHold{start: k, decided: len(h.whole)})
@@ -6713,7 +6806,7 @@ func holding(text string) (h heldLines, read int) {
 	if c != nil && c.read {
 		raw := passwordInput(reading(h.whole), nil)
 		for _, v := range valueHolds(raw.text, &read) {
-			v.start, v.decided = raw.at(v.start), raw.at(v.decided)
+			v.start, v.sepEnd, v.decided = raw.at(v.start), raw.at(v.sepEnd), raw.at(v.decided)
 			h.holds = append(h.holds, v)
 			h.claims = append(h.claims, v)
 		}
@@ -6756,6 +6849,17 @@ func (h heldLines) settled() int {
 	rw := h.sweep(bars, end, end, nil)
 	for _, v := range h.holds {
 		bars = append(bars, bar{lo: v.start, hi: v.decided, unread: v.unread})
+		if !v.unread {
+			continue
+		}
+		if k := lineStart(h.whole, v.sepEnd); k > v.start {
+			// An unread hold's value reads the same at any cut past its
+			// key's separator, never at one before it, which leaves no
+			// key: past `pwd\n` alone, `:` and the value below it are no
+			// key's ([valueHold]). Every line start before the separator's
+			// end is at or before its line's.
+			bars = append(bars, bar{lo: v.start, hi: k})
+		}
 	}
 	slices.SortFunc(bars, byHi)
 	return h.sweep(bars, end, rw, h.claimPairs())

@@ -89,7 +89,7 @@ type MCPServerAnswer struct {
 
 	// ServerInfo is what the server said of itself in its handshake, and
 	// Instructions what it offers a client for using it, both as the
-	// listing changed last gave them: null and "" where no live node's
+	// listing written last gave them: null and "" where no live node's
 	// listing carries them. THE SERVER'S OWN WORDS, bounded
 	// ([coord.MaxMCPServerInfoBytes], [coord.MaxMCPInstructionsBytes]).
 	ServerInfo   *coord.MCPServerInfo `json:"server_info"`
@@ -110,8 +110,9 @@ type MCPServerAnswer struct {
 	InstanceNodes []MCPInstanceNodeView `json:"instance_nodes"`
 
 	// LastSuccess is when an instance last answered, and LastFailure the
-	// latest failure of any instance read, kept after it came back: null
-	// where none has, or no node holding one answered.
+	// latest failure of any instance read, kept after it came back, each
+	// on the asking node's clock ([coord.MCPInstance]): null where none has,
+	// or no node holding one answered.
 	LastSuccess *time.Time      `json:"last_success"`
 	LastFailure *MCPFailureView `json:"last_failure"`
 
@@ -639,8 +640,9 @@ func foldToolUsage(rows []usage.ServerToolCallsRow, handleOf func(string) string
 	return out
 }
 
-// latestIdentified is the listing changed last that carries the server's
-// identity, nil where none does.
+// latestIdentified is the listing written last that carries the server's
+// identity, nil where none does: in the store's order, never by the writing
+// nodes' clocks ([coord.MCPListing.WrittenAfter]).
 func latestIdentified(listings []coord.MCPListing) *coord.MCPListing {
 	var latest *coord.MCPListing
 	for i := range listings {
@@ -648,7 +650,7 @@ func latestIdentified(listings []coord.MCPListing) *coord.MCPListing {
 		if l.Info == nil {
 			continue
 		}
-		if latest == nil || l.At.After(latest.At) {
+		if latest == nil || l.WrittenAfter(*latest) {
 			latest = l
 		}
 	}

@@ -21,7 +21,11 @@ var restartClass = entryClass[coord.MCPRestart]{
 		// The entry it is filed under, whatever its body says; a key
 		// [coord.MCPRestartEntryOf] accepted names a server and maybe a seat.
 		r.Server, r.Seat, _ = coord.MCPRestartTarget(entry)
-		r.At, r.Version = r.At.UTC(), version
+		r.At, r.Version, r.StoredAt = r.At.UTC(), version, coord.Stored[coord.InPositions]{}
+		return r
+	},
+	took: func(r coord.MCPRestart, at coord.Stored[coord.InPositions]) coord.MCPRestart {
+		r.StoredAt = at
 		return r
 	},
 }
@@ -36,42 +40,14 @@ func (f *FleetStore) ListMCPRestarts(ctx context.Context) ([]coord.MCPRestart, e
 	return restartClass.list(ctx, f)
 }
 
-// PutMCPRestart records a restart, keeping the later stamp: a read, then a
-// create or an update at the version read, retried on a lost race.
-//
-// AT MOST [fleetCASAttempts] TIMES, not a person-paced bound: every node that
-// restarts the server records it, so its contenders are bounded by the
-// fleet's head count.
+// PutMCPRestart records a restart over whatever the entry holds: the latest
+// write in the register's order stands, whose restart is a superset of every
+// earlier one's (internal/coord's mcprestart.go).
 func (f *FleetStore) PutMCPRestart(ctx context.Context, r coord.MCPRestart) (coord.MCPRestart, error) {
 	if err := r.Validate(); err != nil {
 		return coord.MCPRestart{}, err
 	}
-	entry := r.Entry()
-	var stored coord.MCPRestart
-	settled, err := casRetry(ctx, &f.positionTrips, "record the MCP restart of "+entry, func() (bool, error) {
-		held, found, err := restartClass.read(ctx, f, entry)
-		if err != nil {
-			return false, err
-		}
-		if found && !r.At.After(held.At) {
-			stored = held
-			return true, nil
-		}
-		var wrote bool
-		if found {
-			stored, wrote, err = restartClass.update(ctx, f, entry, r, held.Version)
-		} else {
-			stored, wrote, err = restartClass.create(ctx, f, entry, r)
-		}
-		return wrote, err
-	})
-	switch {
-	case err != nil:
-		return coord.MCPRestart{}, err
-	case !settled:
-		return coord.MCPRestart{}, contended("PutMCPRestart", entry)
-	}
-	return stored, nil
+	return restartClass.put(ctx, f, r.Entry(), r)
 }
 
 // DeleteMCPRestart removes a restart at a version.
