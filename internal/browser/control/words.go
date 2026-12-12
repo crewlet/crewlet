@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -30,10 +31,11 @@ func cutWords(b provenance.Boundary, holder string, since time.Time) string {
 }
 
 // lostWords is what the model is told of a hold whose end never reached its
-// box: true of a lapse, of a run's end, and of any end the box missed alike.
+// box: true of a lapse, of a run's end, of a hand-back and of any end the box
+// missed alike, so it names none.
 func lostWords(b provenance.Boundary, holder string, since time.Time) string {
-	return fmt.Sprintf("%s had your browser from %s UTC, and Crewlet lost touch with it before it was handed back.",
-		holderName(b, holder), clockOf(since))
+	return fmt.Sprintf("%s had your browser from %s UTC, and Crewlet lost touch with it before telling you how "+
+		"their control ended.", holderName(b, holder), clockOf(since))
 }
 
 // endWords is what the model is told of a person's control that ended, t its
@@ -59,8 +61,40 @@ func endWords(b provenance.Boundary, t coord.BrowserControlTenure) string {
 	case coord.ControlRevoked:
 		how = ", until they lost the right to control it"
 	}
-	return fmt.Sprintf("%s had control of your browser from %s to %s UTC%s.", holderName(b, t.Holder.Seat),
-		clockOf(t.TakenAt), clockOf(t.EndedAt), how)
+	return controlledWords(b, t) + how + "."
+}
+
+// controlledWords is who had control of the browser in t and from when to
+// when, the store's instants, which every end's words open with.
+func controlledWords(b provenance.Boundary, t coord.BrowserControlTenure) string {
+	return fmt.Sprintf("%s had control of your browser from %s to %s UTC", holderName(b, t.Holder.Seat),
+		clockOf(t.TakenAt), clockOf(t.EndedAt))
+}
+
+// handedWords is what the model is told of t, a person's control that ended
+// as they handed the browser back through this job: who, from when to when,
+// what they said they did, and their note, where they gave one, fenced as
+// their words for self, the job's seat. A result this build does not know is
+// told as any hand-back is ([endWords]), its note with it.
+func handedWords(b provenance.Boundary, self string, t coord.BrowserControlTenure, result browser.HandBackResult,
+	note string) string {
+
+	words := endWords(b, t)
+	if said := result.Said(); said != "" {
+		words = controlledWords(b, t) + ", and handed it back, saying they " + said + "."
+	}
+	if note == "" {
+		return words
+	}
+	return words + " Their note:\n" + noteLabel(self, t.Holder.Seat).Fence(b, note)
+}
+
+// noteLabel is the label of a note holder, their seat's handle, handed the
+// browser of self's job back with: the hosted rule's, since a hand-back is a
+// person's words on a surface the engine hosts, every one of them named.
+func noteLabel(self, holder string) provenance.Label {
+	return provenance.LabelForHosted(self, provenance.SourceBrowserHandBack,
+		[]provenance.Author{{Kind: iam.ActorHuman, Seat: holder}}, true)
 }
 
 // holderName is holder as the words name them: neutralised under the job's

@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -337,6 +338,10 @@ type Writer struct {
 	// is forbidden.
 	Now func() time.Time
 
+	// fleet is the fleet's time a departed seat's open work is judged on
+	// ([Writer.RehomeDeparted], [TrackerNow]).
+	fleet fleettime.Clock
+
 	// Zone is the company's clock (ADR-0018), which a value that holds a DAY is
 	// cut in: an instant given for a date field or a project's target date is
 	// stored as the date it falls on HERE ([coerceDay]). READ PER CALL, because
@@ -373,6 +378,10 @@ type WriterDeps struct {
 	ActorKind AuthorKind
 	Leads     Leads
 	Now       func() time.Time
+
+	// Fleet is the fleet's time a departed seat's open work is judged on.
+	// Required: the engine's FleetTime().
+	Fleet fleettime.Clock
 
 	// Zone is the company's clock — see [Writer.Zone].
 	Zone func() *time.Location
@@ -578,6 +587,9 @@ func NewWriter(d WriterDeps) (*Writer, error) {
 			"nobody can attribute")
 	case !d.ActorKind.Valid():
 		return nil, fmt.Errorf("worklet: %q is not an author kind", d.ActorKind)
+	case d.Fleet.IsZero():
+		return nil, fmt.Errorf("worklet: a writer judges a departed seat's work on the fleet's " +
+			"time; set WriterDeps.Fleet to the engine's FleetTime()")
 	}
 	now := d.Now
 	if now == nil {
@@ -586,7 +598,7 @@ func NewWriter(d WriterDeps) (*Writer, error) {
 	return &Writer{
 		publisher: d.Publisher, db: d.DB, claims: d.Claims, nodeID: d.NodeID,
 		Actor: d.Actor, ActorKind: d.ActorKind, Leads: d.Leads, World: d.World,
-		Now: now, Zone: d.Zone,
+		Now: now, fleet: d.Fleet, Zone: d.Zone,
 	}, nil
 }
 

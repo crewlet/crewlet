@@ -94,7 +94,7 @@ func (s Sources) workInbox(ctx context.Context, p Params) (any, error) {
 		}
 		q.Since = at
 	}
-	answer, err := s.Work.Inbox(ctx, q, s.clock())
+	answer, err := s.Work.Inbox(ctx, q, s.trackerNow())
 	switch {
 	case errors.Is(err, worklet.ErrBadQuery):
 		// THE CALLER'S, like a malformed `since` above: a cursor that is
@@ -181,7 +181,7 @@ func (s Sources) composedInbox(ctx context.Context, p Params) (any, error) {
 				"read yet: %w", ErrUnavailable, handle, d.Err)
 		case d.Allowed:
 			sources = append(sources, trackerInbox{work: s.Work, fresh: fresh.On(topics.TrackerLogStream),
-				now: s.clock()})
+				now: s.trackerNow()})
 		}
 	}
 	// THE CODE HALF IS GITLET'S, as the tracker's is Worklet's: a caller

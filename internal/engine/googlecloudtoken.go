@@ -85,7 +85,8 @@ func (g googleCloudSeatIssuer) issuing(c *Company, seat *org.Role, env *config.R
 		token, err := g.tokens.Token(ctx, client.Connection(), rec.Account.ID,
 			[]string{googleauth.ScopeCloudPlatform}, life)
 		switch {
-		case err != nil && googlecloud.StillGranting(err) && time.Now().Before(googlecloud.GrantSettled(rec)):
+		case err != nil && googlecloud.StillGranting(err) &&
+			!googlecloud.GrantSettled(rec).Passed(seataccess.SettleClock(g.engine.FleetTime())):
 			return issuedToken{}, fmt.Errorf("%w: %w", errGoogleCloudSettling, err)
 		case err != nil:
 			return issuedToken{}, err

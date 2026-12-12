@@ -137,6 +137,9 @@ func (e *Engine) applyMCPRestart(ctx context.Context, r coord.MCPRestart) {
 	}
 	var age time.Duration
 	storeNow, err := coord.ReadStoreNow[coord.InPositions](ctx, e.backends.Fleet)
+	// This node's receipt, read once beside the store's clock and never stored
+	// or judged elsewhere (fleettime's package doc):
+	//fleettime:local
 	heard := e.now()
 	if err != nil {
 		log.WarnContext(ctx, "mcp_restart_age_unread", "server", r.Server, "error", err, "age_unread", true,

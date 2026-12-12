@@ -62,7 +62,7 @@
  * `own_record_marked` for a call that kept the caller's own bookkeeping,
  * `backup_requested`, `model_acted`, `mcp_server_acted`, the Dashboard Assistant's `assistant_turn_completed`
  * and `assistant_conversation_read`, `executor_browser_watched` for a watch of an agent's browser, and
- * `executor_browser_controlled` for a take of one and its end, each
+ * `executor_browser_controlled` for a take of one and its end, a hand-back among them, each
  * with the envelope source `operator`), and it is read
  * here as `Runtime`: every call, whatever became of it, under the author and
  * kind the engine recorded (`actor`, and the `actor_kind` and `operator_id`
@@ -392,8 +392,8 @@ const RUNTIME_ROW: Record<
     noSubject: "No agent recorded",
   }),
   // A TAKE OF AN AGENT'S BROWSER NAMES THE AGENT, as a watch does; its take,
-  // release and revocation read apart by their detail, and nothing done in
-  // the browser is in any of them.
+  // release, revocation and hand-back read apart by their detail, and nothing
+  // done in the browser is in any of them, nor the note a hand-back left.
   executor_browser_controlled: (row, seatNamed) => ({
     kind: "browser control",
     subject: seatNamed(row),

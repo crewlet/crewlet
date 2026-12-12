@@ -23,7 +23,8 @@ const (
 const (
 	refusal = "jane has had your browser since 14:05 UTC. Do other work until they hand it back."
 	cutOff  = "This browser call was still running 1m30s after jane took your browser, so it was stopped."
-	lost    = "jane had your browser from 14:05 UTC, and Crewlet lost touch with it before it was handed back."
+	lost    = "jane had your browser from 14:05 UTC, and Crewlet lost touch with it before telling you how " +
+		"their control ended."
 )
 
 // holdOf is the hold record a relay of job hands on for epoch, as each poll's

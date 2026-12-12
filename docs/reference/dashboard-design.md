@@ -5069,7 +5069,7 @@ proven read (through the act route, an assistant over `/operator/mcp` or the
 human write surface, whose chat erase, prune and horizon are rows named by their
 verbs: `chat.erase`, `chat.prune`, `chat.channel.retention`), every backup, and
 every watch of an agent's browser, as it started and as it ended, and every take
-of one, its release and its revocation.
+of one, its release, its revocation and its hand-back.
 **Chatlet is not a source of its own**: the other four are change records and a
 transcript is content (a private room's is not an administrator's to read),
 while what a person *did* in chat is already here, every chat write being a call

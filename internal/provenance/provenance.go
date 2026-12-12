@@ -211,6 +211,11 @@ const (
 	// in (ADR-0186). Written by whoever runs that site, so it is read at
 	// [TrustExternal] naming no writer.
 	SourceBrowserPage Source = "browser_page"
+
+	// SourceBrowserHandBack is the note a person handed a seat's browser back
+	// to its agent with (internal/browser/control), on a surface the engine
+	// hosts: read by the hosted rule, naming the person by their seat.
+	SourceBrowserHandBack Source = "browser_hand_back"
 )
 
 // Sources are every surface.
@@ -223,7 +228,7 @@ var Sources = []Source{
 	SourceRepoFile, SourceRepoPatch, SourceRepoCommit,
 	SourceChangeDescription, SourceChangeReview, SourceChangeComment, SourceCheckLog,
 	SourceTurnEnding, SourceServerOutput, SourceDelegatedRequest, SourceAtlas, SourceWebPage,
-	SourceBrowserPage, SourceAssistantInstructions,
+	SourceBrowserPage, SourceBrowserHandBack, SourceAssistantInstructions,
 }
 
 // Valid reports whether s is one of [Sources].

@@ -111,6 +111,11 @@ func gated(deps builtin.Deps) builtin.Deps {
 	if deps.Authorize == nil {
 		deps.Authorize = builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	}
+	// THE FLEET'S TIME A CASE'S TRACKER READS ARE ASKED AT, on the case's own
+	// clock where it set one; a case about an unset one registers ungated.
+	if deps.Work.Fleet.IsZero() {
+		deps.Work.Fleet = fleettime.New(deps.Work.Now, nil)
+	}
 	// THE COMPOSER A FAMILY'S CASE WIRED, handed to the registry as a seat's
 	// registry is handed one (internal/engine's equip), so the gate binds the
 	// turn's ceiling from it and the family reads the same composition.
@@ -1143,6 +1148,7 @@ func fullDeps(t *testing.T) builtin.Deps {
 			// AND THE MOVE, AND THE WATCH.
 			Moves:   newFakeTracker().moves,
 			Watches: newFakeWatcher().as,
+			Fleet:   watchFleet(),
 			Search:  newFakeTracker(),
 			// AND THE PROJECT FILES, both halves and the store their
 			// bytes live in — the four file tools register only with all

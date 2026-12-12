@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -22,6 +23,7 @@ var browserHoldCases = []struct {
 	{"AHoldOfALaunchTheRowNoLongerRunsJoinsNoRound", testAHoldOfALaunchTheRowNoLongerRunsJoinsNoRound},
 	{"TheRoundKeepsItsHoldsOldestFirstWhateverOrderTheirWritesLandIn",
 		testTheRoundKeepsItsHoldsOldestFirstWhateverOrderTheirWritesLandIn},
+	{"AHandBacksEndKeepsWhatThePersonSaidTheyDid", testAHandBacksEndKeepsWhatThePersonSaidTheyDid},
 }
 
 // browserHold is ada's hold of job's browser at epoch, open, taken epoch
@@ -217,9 +219,38 @@ func testTheRoundKeepsItsHoldsOldestFirstWhateverOrderTheirWritesLandIn(t *testi
 	}
 }
 
+// A HAND-BACK'S END KEEPS WHAT THE PERSON SAID THEY DID. The node holding the
+// seat completes a hold it ended as a hand-back with the person's result,
+// which the row keeps through the store for the round's review; a result on
+// any other end is refused, and the note is no field of the record at all.
+//
+// Mutation: leave the result off the completed entry, or off the row's
+// encoding, and the review reads a bare hand-back.
+func testAHandBacksEndKeepsWhatThePersonSaidTheyDid(t *testing.T, s sandbox.PendingStore, _ coord.SandboxRuns) {
+	ctx := t.Context()
+	const turn = "t-browser-hold-handed"
+	job := mustLaunched(t, s, run(turn))
+	open := browserHold(job, 1)
+	handed := endedHold(open, coord.ControlHandedBack)
+	handed.Result = browser.HandBackCouldnt
+	released := endedHold(browserHold(job, 2), coord.ControlReleased)
+	released.Result = browser.HandBackDone
+	if _, err := s.RecordBrowserHold(ctx, turn, released); err == nil {
+		t.Errorf("a hold released with the result %q was recorded", released.Result)
+	}
+	for _, h := range []sandbox.BrowserHold{open, handed} {
+		if ok, err := s.RecordBrowserHold(ctx, turn, h); err != nil || !ok {
+			t.Fatalf("RecordBrowserHold(ended %v) = %v, %v; want it held", h.Ended(), ok, err)
+		}
+	}
+	if holds, _ := mustGet(t, s, turn).RoundBrowserHolds(); len(holds) != 1 || !sameHold(holds[0], handed) {
+		t.Errorf("the round holds %+v, want ada's hold handed back, saying she could not", holds)
+	}
+}
+
 // sameHold reports whether two holds say the same, whatever zone their
 // instants were read in.
 func sameHold(a, b sandbox.BrowserHold) bool {
 	return a.Launch == b.Launch && a.Epoch == b.Epoch && a.Seat == b.Seat && a.From.Equal(b.From) &&
-		a.To.Equal(b.To) && a.EndedBy == b.EndedBy
+		a.To.Equal(b.To) && a.EndedBy == b.EndedBy && a.Result == b.Result
 }

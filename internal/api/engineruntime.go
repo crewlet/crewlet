@@ -293,6 +293,15 @@ func (r engineRuntime) BrowserControls() browserapi.Controls {
 	return nil
 }
 
+// BrowserInputs is the engine's asker of the holders of its seats' browsers,
+// nil where it built none, for IssueReports' reason.
+func (r engineRuntime) BrowserInputs() browserapi.Inputs {
+	if inputs := r.engine.BrowserInputs(); inputs != nil {
+		return inputs
+	}
+	return nil
+}
+
 // engineControls is a store's control class beside the engine's opener of a
 // run's sealed seat ([engine.Engine.RunSeat]).
 type engineControls struct {

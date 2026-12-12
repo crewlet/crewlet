@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -21,6 +22,7 @@ func TestHowLongWorkStoodInEachStateIsReadOffTheFlowRecord(t *testing.T) {
 	writer, err := worklet.NewWriter(worklet.WriterDeps{
 		Publisher: r.publisher, DB: r.db.Reader(), NodeID: r.nodeID, Claims: r.claims,
 		Actor: r.nodeID, ActorKind: worklet.AuthorSystem, Now: func() time.Time { return r.at },
+		Fleet: fleettime.New(func() time.Time { return r.at }, nil),
 	})
 	if err != nil {
 		t.Fatalf("system writer: %v", err)

@@ -8,10 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/pickup"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/workkey"
@@ -94,11 +97,13 @@ func pickupWorkKey(ev *events.Event) string { return workkey.Derive([]string{ev.
 type tracker struct {
 	mu    sync.Mutex
 	items []worklet.ReadyItem
+	asked []time.Time
 }
 
-func (t *tracker) ReadyWork(_ context.Context, q worklet.ReadyWorkQuery, _ time.Time) (worklet.ReadyWork, error) {
+func (t *tracker) ReadyWork(_ context.Context, q worklet.ReadyWorkQuery, now time.Time) (worklet.ReadyWork, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.asked = append(t.asked, now)
 	from := min(q.Page*worklet.ReadyRows, len(t.items))
 	to := min(from+worklet.ReadyRows, len(t.items))
 	// A WORD ON AN ITEM IS A NEW VERSION of it, which the real fingerprint
@@ -156,7 +161,7 @@ func (h *holder) LaneWaiting(context.Context, pickup.Seat) (bool, error) {
 // node is one engine's picker over the shared fleet and tracker.
 func node(f *fleet, tr *tracker, in *inbox, h *holder) *pickup.Picker {
 	return &pickup.Picker{Holder: h, Ready: tr, Ledger: f, Claims: f, Publisher: in,
-		Now: f.clock, Cooldown: 10 * time.Minute}
+		Now: f.clock, Fleet: fleettime.New(f.clock, nil), Cooldown: 10 * time.Minute}
 }
 
 func idleHolder() *holder { return &holder{c: idle()} }
@@ -385,6 +390,49 @@ func TestASeatWithNothingReadyIsHandedNothing(t *testing.T) {
 	p.Pass(context.Background(), nil)
 	if out := pass(p); out.Skip != pickup.SkipSettling {
 		t.Errorf("a seat handed back and held again = %+v, want it settling", out)
+	}
+}
+
+// A PASS READS READY WORK AT THE FLEET'S EARLIEST EDGE, ONCE (ADR-0203): on a
+// node an hour ahead of the fleet, every seat's read is asked at
+// [worklet.TrackerNow], so an item whose start is still ahead on the fleet's
+// time is never handed early, and the fleet's clock is read once per pass, so
+// two seats of one pass are judged at one instant. A pass with no fleet clock
+// reads nothing and says why.
+//
+// Mutation: ask at the picker's own clock, read the fleet per seat, or pass
+// with no fleet clock, and this fails.
+func TestAPassReadsReadyWorkAtTheFleetsEarliestEdgeOnce(t *testing.T) {
+	t.Parallel()
+	f, tr := newFleet(), &tracker{}
+	fleetAt, within := f.clock(), 5*time.Second
+	f.advance(time.Hour)
+	reads := 0
+	p := node(f, tr, &inbox{}, idleHolder())
+	p.Fleet = fleettime.New(func() time.Time { reads++; return f.clock() },
+		func() (time.Duration, time.Duration, bool) { return time.Hour, within, true })
+	seats := []pickup.Seat{the, {ID: uuid.MustParse("6a1f3c52-9d0e-4b7a-8c31-2e5f7d9a0b15"), Handle: "reviewer", Role: "Reviewer"}}
+	p.Pass(context.Background(), seats)
+
+	if reads != 1 {
+		t.Errorf("a pass read the fleet's clock %d times, want once", reads)
+	}
+	if len(tr.asked) != len(seats) {
+		t.Fatalf("a pass read ready work %d times, want once per seat", len(tr.asked))
+	}
+	for _, at := range tr.asked {
+		if !at.Equal(fleetAt.Add(-within)) {
+			t.Errorf("ready work was asked at %v, want the fleet's earliest edge %v", at,
+				fleetAt.Add(-within))
+		}
+	}
+
+	unset := node(newFleet(), &tracker{}, &inbox{}, idleHolder())
+	unset.Fleet = fleettime.Clock{}
+	for _, out := range unset.Pass(context.Background(), seats) {
+		if out.Skip != pickup.SkipUnknown || out.Err == nil {
+			t.Errorf("a pass with no fleet clock answered %+v, want it refused", out)
+		}
 	}
 }
 

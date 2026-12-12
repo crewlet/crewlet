@@ -35,17 +35,31 @@ import (
 // channel: it reads a node's memory and instructs nothing; a reply names its
 // request's id, so a stray reply is never read as this one's.
 
+// EVERY INSTANT IS DATED ON THE ASKING NODE'S CLOCK: a peer answers each as
+// the span before it built its answer, on its own clock, and the asker dates
+// that span back from when it heard the reply ([mcpInstanceWire.dated]), its
+// own instances alike. A peer's clock ahead would otherwise make its old
+// failure the server's latest. The reply's latency makes an instant read up
+// to that much LATER than it was, never earlier, within the read's budget.
+
 // mcpInstanceReadBudget is the fleet's history read budget
 // ([eventfan.FleetReadBudget]): the same kind of read, a person's screen waiting
 // on every node's memory, which names a node not answered by then rather than
 // wait on it.
 const mcpInstanceReadBudget = eventfan.FleetReadBudget
 
-// mcpInstancesWire is the request and reply shape this build speaks; a node
-// answers only a request in its own version, and an asker reads only a reply
-// in it. Evolution is a new version, since a field a peer did not send would
-// read as a zero.
-const mcpInstancesWire = 1
+// mcpInstancesWire is the reply shape this build speaks, and
+// mcpInstancesAsk the request's. Evolution is a new version, since a field a
+// peer did not send would read as a zero. Every version's request opens with
+// {v, id, nodes}, so a node named in a request it cannot read refuses it,
+// stamped with its own reply version, and an asker reads a refusal before the
+// version: a peer on another build is named so, never waited out. The request
+// is unchanged since its first version, so an older node still answers it, in
+// a reply this build refuses by name.
+const (
+	mcpInstancesWire = 2
+	mcpInstancesAsk  = 1
+)
 
 // mcpInstancesRequest asks the nodes named for their instances of one server.
 type mcpInstancesRequest struct {
@@ -58,11 +72,74 @@ type mcpInstancesRequest struct {
 // mcpInstancesReply is one node's answer: its instances of the server, at most
 // [coord.MaxMCPInstances] of them, and how many it holds.
 type mcpInstancesReply struct {
-	Version   int                 `json:"v"`
-	ID        string              `json:"id"`
-	Node      string              `json:"node"`
-	Instances []coord.MCPInstance `json:"instances"`
-	Count     int                 `json:"count"`
+	Version   int               `json:"v"`
+	ID        string            `json:"id"`
+	Node      string            `json:"node"`
+	Instances []mcpInstanceWire `json:"instances"`
+	Count     int               `json:"count"`
+	// Refused is why the node answered nothing: a request in a version it
+	// cannot read. Read before the version, which is the refuser's own.
+	Refused string `json:"refused,omitempty"`
+}
+
+// mcpInstanceWire is one instance as a node answers it: [coord.MCPInstance]
+// with each instant the span before the answer was built, on the answering
+// node's clock. An absent span is no instant, never "just now".
+type mcpInstanceWire struct {
+	Server        string                 `json:"server"`
+	Seat          uuid.UUID              `json:"seat"`
+	Node          string                 `json:"node"`
+	State         coord.MCPInstanceState `json:"state"`
+	SinceFor      *time.Duration         `json:"since_for,omitempty"`
+	Restarts      int                    `json:"restarts"`
+	Tools         int                    `json:"tools"`
+	Failure       *mcpFailureWire        `json:"failure,omitempty"`
+	Wait          string                 `json:"wait,omitempty"`
+	LastFailure   *mcpFailureWire        `json:"last_failure,omitempty"`
+	LastAnswerAgo *time.Duration         `json:"last_answer_ago,omitempty"`
+}
+
+// mcpFailureWire is [coord.MCPInstanceFailure] as a node answers it, its
+// instant a span as [mcpInstanceWire]'s are.
+type mcpFailureWire struct {
+	Class string         `json:"class"`
+	Said  string         `json:"said"`
+	Ago   *time.Duration `json:"ago,omitempty"`
+}
+
+// spanBefore is how long before built t was, none for the zero instant;
+// never negative, so an instant past the build (a clock stepped back) is
+// "just now".
+func spanBefore(built, t time.Time) *time.Duration {
+	if t.IsZero() {
+		return nil
+	}
+	ago := max(built.Sub(t), 0)
+	return &ago
+}
+
+// datedAgo is the instant ago before heard, the zero instant for none, and
+// never after heard, whatever a peer sent.
+func datedAgo(heard time.Time, ago *time.Duration) time.Time {
+	if ago == nil {
+		return time.Time{}
+	}
+	return heard.Add(-max(*ago, 0))
+}
+
+// dated is w on this node's clock, its spans counted back from heard: when
+// this node heard the answer, or built it for its own instances.
+func (w mcpInstanceWire) dated(heard time.Time) coord.MCPInstance {
+	failure := func(f *mcpFailureWire) *coord.MCPInstanceFailure {
+		if f == nil {
+			return nil
+		}
+		return &coord.MCPInstanceFailure{Class: f.Class, Said: f.Said, At: datedAgo(heard, f.Ago)}
+	}
+	return coord.MCPInstance{Server: w.Server, Seat: w.Seat, Node: w.Node, State: w.State,
+		Since: datedAgo(heard, w.SinceFor), Restarts: w.Restarts, Tools: w.Tools,
+		Failure: failure(w.Failure), Wait: w.Wait, LastFailure: failure(w.LastFailure),
+		LastAnswer: datedAgo(heard, w.LastAnswerAgo)}
 }
 
 // mcpReading is one instance as this node holds it at the moment it is read:
@@ -184,25 +261,25 @@ func (e *Engine) epochTools() *tools.Registry {
 	return nil
 }
 
-// instance is the reading as a peer is answered it: every sentence bounded to
-// [coord.MaxMCPErrorBytes] and passed through the redaction pass first, since
-// a failure carries what a server or its process said, which can hold a
-// credential it never meant to print.
-func (r mcpReading) instance(node string) coord.MCPInstance {
-	out := coord.MCPInstance{
-		Server: r.server, Seat: r.seat, Node: node, State: r.state, Since: r.since,
-		Restarts: r.restarts, Tools: r.tools, LastAnswer: r.answered,
+// instance is the reading as a peer is answered it, its instants as spans
+// before built: every sentence bounded to [coord.MaxMCPErrorBytes] and passed
+// through the redaction pass first, since a failure carries what a server or
+// its process said, which can hold a credential it never meant to print.
+func (r mcpReading) instance(node string, built time.Time) mcpInstanceWire {
+	out := mcpInstanceWire{
+		Server: r.server, Seat: r.seat, Node: node, State: r.state, SinceFor: spanBefore(built, r.since),
+		Restarts: r.restarts, Tools: r.tools, LastAnswerAgo: spanBefore(built, r.answered),
 	}
 	if r.failure != nil {
-		out.Failure = &coord.MCPInstanceFailure{Class: string(r.class), Said: boundedSaid(r.failure.Error()),
-			At: r.since}
+		out.Failure = &mcpFailureWire{Class: string(r.class), Said: boundedSaid(r.failure.Error()),
+			Ago: spanBefore(built, r.since)}
 	}
 	if r.wait != nil {
 		out.Wait = boundedSaid(r.wait.Error())
 	}
 	if r.last != nil {
-		out.LastFailure = &coord.MCPInstanceFailure{Class: string(r.last.Class),
-			Said: boundedSaid(r.last.Said), At: r.last.At}
+		out.LastFailure = &mcpFailureWire{Class: string(r.last.Class),
+			Said: boundedSaid(r.last.Said), Ago: spanBefore(built, r.last.At)}
 	}
 	return out
 }
@@ -212,10 +289,11 @@ func (r mcpReading) instance(node string) coord.MCPInstance {
 func boundedSaid(s string) string { return textcut.Within(redact.Secrets(s), coord.MaxMCPErrorBytes) }
 
 // localMCPInstances is this node's instances of server, the first
-// [coord.MaxMCPInstances] by seat id, and how many it holds.
-func (e *Engine) localMCPInstances(ctx context.Context, server string) ([]coord.MCPInstance, int) {
+// [coord.MaxMCPInstances] by seat id, their instants as spans before built,
+// and how many it holds.
+func (e *Engine) localMCPInstances(ctx context.Context, server string, built time.Time) ([]mcpInstanceWire, int) {
 	node := e.selfNode()
-	out := []coord.MCPInstance{}
+	out := []mcpInstanceWire{}
 	count := 0
 	for _, r := range e.mcpReadings(ctx) {
 		if r.server != server {
@@ -223,10 +301,18 @@ func (e *Engine) localMCPInstances(ctx context.Context, server string) ([]coord.
 		}
 		count++
 		if len(out) < coord.MaxMCPInstances {
-			out = append(out, r.instance(node))
+			out = append(out, r.instance(node, built))
 		}
 	}
 	return out, count
+}
+
+// mcpPeerAnswer is what one peer answered: its instances, dated on this
+// node's clock, and how many it holds; or why its reply was not read.
+type mcpPeerAnswer struct {
+	instances []coord.MCPInstance
+	count     int
+	refused   string
 }
 
 // MCPInstances reads every instance of server the nodes named hold: this
@@ -244,7 +330,7 @@ func (e *Engine) MCPInstances(ctx context.Context, server string, nodes []string
 			peers = append(peers, node)
 		}
 	}
-	replies := map[string]mcpInstancesReply{}
+	replies := map[string]mcpPeerAnswer{}
 	reason := ""
 	if len(peers) > 0 {
 		var err error
@@ -255,19 +341,29 @@ func (e *Engine) MCPInstances(ctx context.Context, server string, nodes []string
 	}
 	for _, node := range nodes {
 		if node == self {
-			instances, count := e.localMCPInstances(ctx, server)
-			out.Instances = append(out.Instances, instances...)
+			// This node's own instances, dated by its own clock and never
+			// stored or judged elsewhere (fleettime's package doc):
+			//fleettime:local
+			built := e.now()
+			instances, count := e.localMCPInstances(ctx, server, built)
+			for _, in := range instances {
+				out.Instances = append(out.Instances, in.dated(built))
+			}
 			out.Nodes = append(out.Nodes, coord.MCPInstanceNode{Node: node, Answered: true, Count: count})
 			continue
 		}
 		reply, answered := replies[node]
-		if !answered {
+		switch {
+		case !answered:
 			out.Nodes = append(out.Nodes, coord.MCPInstanceNode{Node: node, Reason: reason})
 			continue
+		case reply.refused != "":
+			out.Nodes = append(out.Nodes, coord.MCPInstanceNode{Node: node, Reason: reply.refused})
+			continue
 		}
-		out.Instances = append(out.Instances, reply.Instances...)
+		out.Instances = append(out.Instances, reply.instances...)
 		out.Nodes = append(out.Nodes, coord.MCPInstanceNode{Node: node, Answered: true,
-			Count: max(reply.Count, len(reply.Instances))})
+			Count: max(reply.count, len(reply.instances))})
 	}
 	return out, nil
 }
@@ -275,12 +371,12 @@ func (e *Engine) MCPInstances(ctx context.Context, server string, nodes []string
 // askMCPInstances asks peers for their instances of server, and answers each
 // one that replied in time, by node, with the reason the rest are named for.
 func (e *Engine) askMCPInstances(ctx context.Context, server string, peers []string,
-) (map[string]mcpInstancesReply, string, error) {
+) (map[string]mcpPeerAnswer, string, error) {
 	if e.backends == nil || e.backends.Queue == nil {
 		return nil, "this node has no broker to ask its peers over", nil
 	}
 	id := signedask.NewID()
-	raw, err := json.Marshal(mcpInstancesRequest{Version: mcpInstancesWire, ID: id, Server: server, Nodes: peers})
+	raw, err := json.Marshal(mcpInstancesRequest{Version: mcpInstancesAsk, ID: id, Server: server, Nodes: peers})
 	if err != nil {
 		return nil, "", fmt.Errorf("engine: encode an MCP instance read: %w", err)
 	}
@@ -290,26 +386,52 @@ func (e *Engine) askMCPInstances(ctx context.Context, server string, peers []str
 	for _, p := range peers {
 		asked[p] = true
 	}
-	out := make(map[string]mcpInstancesReply, len(peers))
+	out := make(map[string]mcpPeerAnswer, len(peers))
 	err = e.backends.Queue.AskEach(askCtx, topics.ObserveMCPInstances, raw, func(body []byte) bool {
-		var reply mcpInstancesReply
-		if json.Unmarshal(body, &reply) != nil || reply.Version != mcpInstancesWire || reply.ID != id ||
-			!asked[reply.Node] {
+		// The asking node's receipt, which dates every peer's spans on this
+		// node's clock and is never stored (fleettime's package doc):
+		//fleettime:local
+		heard := e.now()
+		var head struct {
+			Version int    `json:"v"`
+			ID      string `json:"id"`
+			Node    string `json:"node"`
+			Refused string `json:"refused"`
+		}
+		if json.Unmarshal(body, &head) != nil || head.ID != id || !asked[head.Node] {
 			return true
 		}
-		if _, dup := out[reply.Node]; !dup {
+		if _, dup := out[head.Node]; dup {
+			return len(out) < len(peers)
+		}
+		switch {
+		case head.Refused != "":
+			out[head.Node] = mcpPeerAnswer{refused: head.Refused}
+		case head.Version < mcpInstancesWire:
+			out[head.Node] = mcpPeerAnswer{refused: "runs an older build, whose answer this one cannot read"}
+		case head.Version > mcpInstancesWire:
+			out[head.Node] = mcpPeerAnswer{refused: "runs a newer build, whose answer this one cannot read"}
+		default:
+			var reply mcpInstancesReply
+			if decodeErr := json.Unmarshal(body, &reply); decodeErr != nil {
+				out[head.Node] = mcpPeerAnswer{refused: "its answer could not be read: " + decodeErr.Error()}
+				break
+			}
 			// ITS OWN INSTANCES ONLY: a reply naming instances of another
 			// server, or another node's, is not this read's answer.
-			reply.Instances = slices.DeleteFunc(reply.Instances, func(in coord.MCPInstance) bool {
-				return in.Server != server || in.Node != reply.Node || !in.State.Valid()
-			})
-			out[reply.Node] = reply
+			answer := mcpPeerAnswer{instances: []coord.MCPInstance{}, count: reply.Count}
+			for _, in := range reply.Instances {
+				if in.Server == server && in.Node == head.Node && in.State.Valid() {
+					answer.instances = append(answer.instances, in.dated(heard))
+				}
+			}
+			out[head.Node] = answer
 		}
 		return len(out) < len(peers)
 	})
 	if err != nil {
 		if errors.Is(err, queue.ErrUnavailable) {
-			return map[string]mcpInstancesReply{}, "this node could not reach the broker to ask", nil
+			return map[string]mcpPeerAnswer{}, "this node could not reach the broker to ask", nil
 		}
 		return nil, "", fmt.Errorf("engine: ask the nodes for their MCP instances: %w", err)
 	}
@@ -352,18 +474,38 @@ func (e *Engine) stopMCPInstances(ctx context.Context) {
 // nothing for it.
 var errMCPInstancesNotAsked = errors.New("engine: the MCP instance read names other nodes")
 
-// answerMCPInstances answers one read of this node's instances, or nothing
-// for a read that does not name this node or that this build cannot read.
+// answerMCPInstances answers one read of this node's instances, refuses one
+// that names this node in a version it cannot read, and answers nothing for
+// one that does not name it.
 func (e *Engine) answerMCPInstances(ctx context.Context, raw []byte) ([]byte, error) {
-	var req mcpInstancesRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
+	var head struct {
+		Version int      `json:"v"`
+		ID      string   `json:"id"`
+		Nodes   []string `json:"nodes"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
 		return nil, fmt.Errorf("engine: an MCP instance read this build cannot read: %w", err)
 	}
 	self := e.selfNode()
-	if req.Version != mcpInstancesWire || req.Server == "" || !slices.Contains(req.Nodes, self) {
+	if !slices.Contains(head.Nodes, self) {
 		return nil, errMCPInstancesNotAsked
 	}
-	instances, count := e.localMCPInstances(ctx, req.Server)
+	if head.Version != mcpInstancesAsk {
+		// A REPLY, NOT AN ERROR: an error sends nothing, and the asker
+		// would wait out its budget for a node that will never answer.
+		return json.Marshal(mcpInstancesReply{Version: mcpInstancesWire, ID: head.ID, Node: self,
+			Refused: fmt.Sprintf("this node reads MCP instance requests in v%d and was asked in v%d; "+
+				"it is running a different build", mcpInstancesAsk, head.Version)})
+	}
+	var req mcpInstancesRequest
+	if err := json.Unmarshal(raw, &req); err != nil || req.Server == "" {
+		return nil, errMCPInstancesNotAsked
+	}
+	// e.now() is the instant the answered spans are measured from, on this
+	// answering node; the asker dates them on its own receipt (fleettime's
+	// package doc):
+	//fleettime:local
+	instances, count := e.localMCPInstances(ctx, req.Server, e.now())
 	return json.Marshal(mcpInstancesReply{Version: mcpInstancesWire, ID: req.ID, Node: self,
 		Instances: instances, Count: count})
 }

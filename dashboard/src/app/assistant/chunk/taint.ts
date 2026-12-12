@@ -40,6 +40,7 @@ export const TAINT_SOURCE_WORDS: Readonly<Record<AssistantTaintSource, string>> 
   atlas: "the Atlas",
   web_page: "a web page",
   browser_page: "a page in an agent's browser",
+  browser_hand_back: "a person's note handing back an agent's browser",
   assistant_instructions: "Ask Crewlet's instructions",
 };
 

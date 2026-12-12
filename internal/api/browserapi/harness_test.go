@@ -477,6 +477,7 @@ type surface struct {
 	watches  browserapi.Watches
 	controls *controls
 	views    *views
+	holder   *holder
 }
 
 // newRuns are the fleet's records of runs.
@@ -547,12 +548,14 @@ func serveSurface(t *testing.T, w browserapi.Watches, r *runs, controlled bool, 
 	if read == nil {
 		read = s.views
 	}
+	s.holder = &holder{controls: s.controls}
 	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: s.runs, Chart: company}
 	o := browserapi.Options{Clock: fleettime.New(nil, nil), Watches: w, Decide: sources.MayWatchBrowser,
 		Recheck: sources.WatchDecision, Holds: held, Credentials: guard, Chart: company,
 		CrossSite: auth.NewCSRF(&b), Audit: s.audit}
 	if controlled {
-		o.Controls, o.Runs, o.Views, o.Company = s.controls, s.runs, read, func() *org.Organization { return nil }
+		o.Controls, o.Runs, o.Views, o.Inputs = s.controls, s.runs, read, s.holder
+		o.Company = func() *org.Organization { return nil }
 	}
 	s.svc, err = browserapi.New(o)
 	if err != nil {

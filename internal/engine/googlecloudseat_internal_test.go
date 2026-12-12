@@ -41,7 +41,7 @@ func googleCloudLane(t *testing.T, e *Engine, c *Company, settling *seataccess.S
 	q := setupapi.AccessQuery{Kind: integration.KindGoogleCloud, Company: c.Config, Roster: c.Org}
 	desired := map[seataccess.Lane]seataccess.Desired{seataccess.LaneGoogleCloud: want}
 	sa, err := (&SeatAccessAPI{engine: e}).seatAnswer(q, vendor, false,
-		seataccess.SeatRef{Handle: "builder"}, desired, rec, true, nil)
+		seataccess.SeatRef{Handle: "builder"}, desired, rec, true, nil, e.FleetTime().Pinned())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,8 @@ func TestAGoogleCloudSeatThroughIssuingBoxAndTool(t *testing.T) {
 			t.Errorf("the lane's wire does not hold %s: %s", want, wire)
 		}
 	}
-	settling := &seataccess.Settling{Reason: googlecloud.ReasonGranting, Until: time.Now().Add(time.Minute)}
+	settling := &seataccess.Settling{Reason: googlecloud.ReasonGranting,
+		Until: seataccess.SettleClock(e.FleetTime()).DeadlineIn(time.Minute)}
 	if lane := googleCloudLane(t, e, c, settling); lane.Tool != seataccess.ToolWaiting ||
 		lane.ToolReason != googlecloud.ReasonGranting {
 		t.Errorf("while Google applies the grant the tool reads %s %q", lane.Tool, lane.ToolReason)

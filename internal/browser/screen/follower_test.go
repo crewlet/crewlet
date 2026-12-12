@@ -2329,6 +2329,9 @@ func TestAStreamsViewTellsWhatTheStateReadTells(t *testing.T) {
 	nextPage := hubView(OutcomeReady)
 	nextPage.Rev, nextPage.Tabs = 12, []browser.Tab{{ID: "t1", Title: "The ledger, saved",
 		URL: "https://example.com/ledger", Front: true}}
+	// THE HUB'S VIEW ONCE KIM HANDS THE BROWSER BACK: its control free.
+	handedBack := hubView(OutcomeReady)
+	handedBack.Control = &control.View{Phase: control.PhaseFree}
 	cases := []struct {
 		name string
 		// from is the holder's answer the stream is first shown, nil for the
@@ -2341,6 +2344,9 @@ func TestAStreamsViewTellsWhatTheStateReadTells(t *testing.T) {
 		next         *View
 		want         ViewOutcome
 		ends, hubs   bool
+		// offered is whether kim's take is admitted, so that a browser a take
+		// can hold is offered to her.
+		offered bool
 	}{
 		{name: "a run parked on its question", record: parked, want: OutcomeBoxPaused},
 		{name: "the box's next page, heard after the park", record: parked, next: nextPage, want: OutcomeBoxPaused},
@@ -2364,6 +2370,11 @@ func TestAStreamsViewTellsWhatTheStateReadTells(t *testing.T) {
 		{name: "a hub whose relay went silent", answer: says(answerHelperSilent, hubView(OutcomeHelperSilent)),
 			want: OutcomeHelperSilent, hubs: true},
 		{name: "a hub hearing its relay", want: OutcomeReady, hubs: true},
+		// Both tell the browser free, nobody holding it, and offer it to kim,
+		// whose take is admitted. Mutations, each red: name a free control's
+		// holder on the stream alone; offer a browser only while it is held.
+		{name: "kim's hold handed back", answer: says(answerReady, handedBack), want: OutcomeReady, hubs: true,
+			offered: true},
 	}
 	covered := map[ViewOutcome]bool{}
 	for _, c := range cases {
@@ -2387,7 +2398,7 @@ func TestAStreamsViewTellsWhatTheStateReadTells(t *testing.T) {
 				holder := serveHolder(t, broker, viewOwner, first)
 				records := &recordsOf{run: running(), found: true}
 				v := newViewer(t, broker, leases, records)
-				s := v.watch(t, kim, "kim")
+				s := v.watchTaking(t, kim, "kim", c.offered)
 				shown, err := v.drain(t, s)
 				last := lastView(shown)
 				if err != nil || last == nil || last.Control == nil || !last.Control.You {
@@ -2417,7 +2428,7 @@ func TestAStreamsViewTellsWhatTheStateReadTells(t *testing.T) {
 				}
 				run, found, _ := records.read()
 				read, rerr := newReader(t, broker, leases).View(t.Context(), ViewQuery{Run: run, Found: found,
-					TurnID: run.TurnID, LaunchID: uuid.MustParse(job), Viewer: kim})
+					TurnID: run.TurnID, LaunchID: uuid.MustParse(job), Viewer: kim, TakeAdmitted: c.offered})
 				if rerr != nil || read.Outcome != c.want {
 					t.Fatalf("the state read tells %s (%v), want %s", read.Outcome, rerr, c.want)
 				}
@@ -2448,6 +2459,10 @@ func TestAStreamsViewTellsWhatTheStateReadTells(t *testing.T) {
 				if (read.Control != nil) != c.hubs {
 					t.Errorf("the state read tells control %+v, the hub's own word telling the outcome %v: want "+
 						"kim's hold told beside it alone", read.Control, c.hubs)
+				}
+				if last.MayControl != c.offered || read.MayControl != c.offered {
+					t.Errorf("the stream offers kim the browser %v and the state read %v, want %v",
+						last.MayControl, read.MayControl, c.offered)
 				}
 				if !slices.Equal(last.Tabs, page.Tabs) || !slices.Equal(last.Dialogs, page.Dialogs) ||
 					last.Boot != page.Boot || last.Rev != page.Rev {

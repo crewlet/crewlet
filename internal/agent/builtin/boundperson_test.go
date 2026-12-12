@@ -75,6 +75,7 @@ func boundSurface(t *testing.T, trk *fakeTracker, chart *seatChart) *tools.Regis
 	reg := tools.NewRegistry()
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Work: builtin.WorkDeps{
+			Fleet:  fleettime.New(nil, nil),
 			Reader: trk, Writer: trk.as, Units: stubUnits{},
 			ProjectWriter: func(builtin.Actor) builtin.ProjectWriter { return trk },
 			// THE SEAT'S TEAM OWNS ENG AND THE LOGIN OWNS NOTHING: a home

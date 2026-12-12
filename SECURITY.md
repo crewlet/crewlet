@@ -327,19 +327,23 @@ updates.
   Ask Crewlet turn running on another node (the running node hands the turn
   over, or stops it, for the person the request names), a code search of
   several repositories (each Gitlet node reads its repositories as the asker
-  the request names, judged by that asker's grants), and a test of an MCP
+  the request names, judged by that asker's grants), a test of an MCP
   server asked of the nodes it runs on (each launches the server's command, or
   dials its address, as the company and with the credentials the server is
-  started with, a draft entry's included), and a person's watch of a seat's
+  started with, a draft entry's included), a person's watch of a seat's
   browser, asked of the node holding the seat (that node has the box's
-  browser show its screen to the fleet, and lists the person as watching).
+  browser show its screen to the fleet, and lists the person as watching),
+  and a person's hand-back of a seat's browser, asked of that node too (it
+  ends the person's control and hands the box their note for the agent).
   Unsigned, each would let anything the broker admitted write as anybody,
   change the broker's quorum past every check the operator's route makes, put
   words in front of a running agent under anybody's name, have a run's box
   read back and paused, call a running seat's tools as that seat, stop
   anybody's Ask Crewlet turn, read any repository as anybody, have a node
-  launch any command, or dial any address, with the company's credentials, or
-  have any box's browser show its screen, or list anybody as watching it.
+  launch any command, or dial any address, with the company's credentials,
+  have any box's browser show its screen or list anybody as watching it, or
+  end anybody's control of a seat's browser and put words in front of its
+  agent under their name.
   So is the live relay, which only reads but whose answers a data node whose
   own copy is out of service pushes to its dashboards as a sound peer's
   committed chat messages and datastore documents: unsigned, anything the
@@ -355,7 +359,9 @@ updates.
   the allowance its channel gives two machines' clocks, could still admit it;
   a node that restarted inside that window has forgotten the ids it took, so
   what keeps a replay harmless there is the channel's own receiver: a box read
-  is made only where the run's record licenses it. A frame under a key the
+  is made only where the run's record licenses it, and a hand-back is carried
+  out only by the process it names, as a compare-and-set at the hold's epoch
+  for its owner that ends nothing twice. A frame under a key the
   receiver does not hold is not applied, or not run; one that fails under a key
   it holds is refused and logged. Neither the admission nor the signing
   encrypts: the records, the event stream and the coordination store cross the

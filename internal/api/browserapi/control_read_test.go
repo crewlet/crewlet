@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
@@ -399,17 +400,17 @@ func takenAndHeard(t *testing.T, f *twoNodes) uuid.UUID {
 }
 
 // EVERY CHANGE A GESTURE STORES IS TOLD TO THE NODE'S VIEWS, AND NOTHING ELSE
-// IS. A gesture that stored a change (a take answered taken, an end answered
-// ended: a release, a revocation, a take let go) tells the views of its launch
-// once and last, the store holding it and every record it publishes published.
-// A take kept or held, one its admission or the view refuses, a renewal, one
-// refused on a seal naming no seat, a repeated release and a gesture the store
-// did not answer tell nothing: the holder is asked afresh only for a change.
+// IS. A take answered taken or an end answered ended (a release, a revocation,
+// a take let go, a hand-back its holder or this node ended) tells the views of
+// its launch once and last, the store holding it, every record published. A
+// take kept or held, a renewal, a gesture refused before it stores anything, a
+// repeated release or hand-back, one found handed back or ended otherwise, and
+// one the store did not answer tell nothing.
 //
-// Mutations, each red: tell the views before the store answers or the record,
-// or of a take kept, a gesture refused or an end the store did not answer
-// ended; tell nothing of a release, a revocation or a take let go, or of a take
-// let go only where the store answered its end.
+// Mutations, each red: tell before the store answers or the record; tell of a
+// take kept, a gesture refused, an end the store did not answer or a hand-back
+// found handed back; tell nothing of a release, a revocation, a take let go or
+// a hand-back, or of a take let go only where the store answered its end.
 func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t, &watches{})
@@ -573,7 +574,7 @@ func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	unadmitted("a take whose run's seal vouches for no seat", unsealed, http.StatusServiceUnavailable)
 
 	// Ana's take of another job, made on another node: this one keeps no seat
-	// for its run, so her renewal here reads its record.
+	// for its run, so her renewal and hand-back here read its record.
 	elsewhere, job := s.run("swe")
 	record, _, _ := s.runs.Get(t.Context(), elsewhere.String())
 	stored, _ := s.tenure(t, launch)
@@ -592,6 +593,154 @@ func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	status("a renewal of a take another node made, its run's seal vouching for no seat",
 		statusOf(s.renew(t, ana, elsewhere, job, owner.Take, theirs.Current.Epoch)), http.StatusServiceUnavailable)
 	tells("a renewal of a take another node made, its run's seal vouching for no seat")
+
+	// HER HAND-BACK OF THAT TAKE, refused before it stores anything: its run's
+	// seal vouching for no seat, its record unread or gone, its tenure unread or
+	// named by another run's path, or the verb undecided.
+	handBackElsewhere := func(gesture string, path uuid.UUID, want int) {
+		t.Helper()
+		code, _, _ := s.handBack(t, ana, path, job, owner.Take, theirs.Current.Epoch, browser.HandBackDone,
+			"Approved the invoice.")
+		status(gesture, code, want)
+		tells(gesture)
+	}
+	handBackElsewhere("a hand-back of a take another node made, its run's seal vouching for no seat", elsewhere,
+		http.StatusServiceUnavailable)
+	s.runs.mu.Lock()
+	s.runs.unread = errors.New("the fleet's store is unreachable")
+	s.runs.mu.Unlock()
+	handBackElsewhere("a hand-back of a take another node made, its run's record unread", elsewhere,
+		http.StatusServiceUnavailable)
+	s.runs.mu.Lock()
+	s.runs.unread = nil
+	gone := s.runs.by[elsewhere.String()]
+	delete(s.runs.by, elsewhere.String())
+	s.runs.mu.Unlock()
+	handBackElsewhere("a hand-back of a take another node made, its run no longer recorded", elsewhere,
+		http.StatusConflict)
+	s.runs.set(gone)
+	s.controls.failing("read", down)
+	handBackElsewhere("a hand-back whose tenure the store does not answer", elsewhere, http.StatusServiceUnavailable)
+	s.controls.failing("read", answered)
+	handBackElsewhere("a hand-back of that take through another run's path", turn, http.StatusConflict)
+	s.controls.mu.Lock()
+	s.controls.anchors[elsewhere.String()] = builtin.RunSeat{Agent: record.AgentID, Handle: "swe"}
+	s.controls.mu.Unlock()
+	s.chart.mu.Lock()
+	s.chart.unread = errors.New("the company cannot be read")
+	s.chart.mu.Unlock()
+	handBackElsewhere("a hand-back whose verb cannot be decided", elsewhere, http.StatusServiceUnavailable)
+	s.chart.mu.Lock()
+	s.chart.unread = nil
+	s.chart.mu.Unlock()
+
+	// A HAND-BACK, on a take of its own each: its end stored by the seat's
+	// holder or by this node's own end, told; found handed back already,
+	// ended otherwise or not ended, nothing. The class mints its epochs for
+	// every launch, so the next follows her take of the other job.
+	epoch := theirs.Current.Epoch
+	takeAnew := func(gesture string) (uuid.UUID, int64) {
+		t.Helper()
+		take := uuid.New()
+		epoch++
+		status(gesture+"'s take", statusOf(s.take(t, ana, turn, launch, take)), http.StatusAccepted)
+		tells(gesture+"'s take", taken(epoch))
+		return take, epoch
+	}
+	handBack := func(gesture string, take uuid.UUID, epoch int64,
+		answer func(context.Context, *holder, control.Input) control.InputHeard, note string, want int,
+		said browserapi.NoteDelivery) {
+
+		t.Helper()
+		s.holder.answering(answer)
+		code, _, body := s.handBack(t, ana, turn, launch, take, epoch, browser.HandBackDone, note)
+		s.holder.answering(nil)
+		if code != want || code == http.StatusOK && body["note"] != string(said) {
+			t.Fatalf("%s answered %d %v, want %d %s", gesture, code, body, want, said)
+		}
+	}
+	const note = "Approved the invoice."
+	take, at := takeAnew("a hand-back its holder carries out")
+	handBack("a hand-back its holder carries out", take, at, nil, note, http.StatusOK, browserapi.NoteDelivered)
+	tells("a hand-back its holder carries out", ended(at, coord.ControlHandedBack))
+	handBack("the hand-back again", take, at, nil, note, http.StatusConflict, "")
+	tells("the hand-back again")
+	take, at = takeAnew("a hand-back with no note")
+	handBack("a hand-back with no note", take, at, nil, "", http.StatusOK, browserapi.NoteNone)
+	tells("a hand-back with no note its holder carries out", ended(at, coord.ControlHandedBack))
+	for _, c := range []struct {
+		name   string
+		answer func(context.Context, *holder, control.Input) control.InputHeard
+		note   string
+		said   browserapi.NoteDelivery
+		ends   bool
+	}{
+		{"a hand-back nobody hears, ended here", silent, note, browserapi.NoteUndelivered, true},
+		{"a hand-back nobody hears, with no note", silent, "", browserapi.NoteNone, true},
+		{"a hand-back whose holder's store did not answer it", saying(control.InputUnsettled), note,
+			browserapi.NoteUndelivered, true},
+		{"a hand-back carried out, its holder's answer lost", answerLost, note, browserapi.NoteUnknown, false},
+		{"a hand-back carried out with no note, its answer lost", answerLost, "", browserapi.NoteNone, false},
+		{"a hand-back whose holder's write landed unanswered", unsettledLanded, note, browserapi.NoteUnknown,
+			false},
+	} {
+		take, at := takeAnew(c.name)
+		handBack(c.name, take, at, c.answer, c.note, http.StatusOK, c.said)
+		if c.ends {
+			tells(c.name, ended(at, coord.ControlHandedBack))
+		} else {
+			tells(c.name)
+		}
+	}
+	take, at = takeAnew("a hand-back its holder cannot carry out yet")
+	for _, c := range []struct {
+		name   string
+		result control.InputResult
+		want   int
+	}{
+		{"a hand-back its holder cannot carry out yet", control.InputUnavailable, http.StatusServiceUnavailable},
+		{"a hand-back its holder's build cannot read", control.InputUndeclared, http.StatusServiceUnavailable},
+		{"a hand-back its holder finds invalid", control.InputInvalid, http.StatusInternalServerError},
+	} {
+		handBack(c.name, take, at, saying(c.result), note, c.want, "")
+		tells(c.name)
+	}
+	s.controls.failing("end", down)
+	handBack("a hand-back nobody hears whose end the store does not answer", take, at, silent, note,
+		http.StatusServiceUnavailable, "")
+	s.controls.failing("end", answered)
+	tells("a hand-back nobody hears whose end the store does not answer")
+	handBack("that hand-back asked again", take, at, nil, note, http.StatusOK, browserapi.NoteDelivered)
+	tells("that hand-back asked again", ended(at, coord.ControlHandedBack))
+	take, at = takeAnew("a hand-back nobody hears whose end landed unanswered")
+	s.controls.failing("end", lost)
+	handBack("a hand-back nobody hears whose end landed unanswered", take, at, silent, note, http.StatusOK,
+		browserapi.NoteUnknown)
+	s.controls.failing("end", answered)
+	tells("a hand-back nobody hears whose end landed unanswered")
+	take, at = takeAnew("a hand-back the job's end beat")
+	handBack("a hand-back the job's end beat", take, at, endingFirst(coord.ControlJobEnded), note,
+		http.StatusConflict, "")
+	tells("a hand-back the job's end beat")
+	take, at = takeAnew("a hand-back whose record is refused")
+	refusing(unrecorded)
+	handBack("a hand-back whose record is refused", take, at, nil, note, http.StatusOK, browserapi.NoteDelivered)
+	refusing(nil)
+	tells("a hand-back whose record is refused", ended(at, coord.ControlHandedBack))
+	take, at = takeAnew("a hand-back the verb refuses")
+	s.chart.lead("ana", "ops")
+	handBack("a hand-back the verb refuses", take, at, nil, note, http.StatusForbidden, "")
+	s.chart.lead("ana", "swe")
+	tells("a hand-back the verb refuses, which revoked it", ended(at, coord.ControlRevoked))
+	take, at = takeAnew("a hand-back the verb refuses, its end unanswered")
+	s.chart.lead("ana", "ops")
+	s.controls.failing("end", down)
+	handBack("a hand-back the verb refuses, its end unanswered", take, at, nil, note, http.StatusForbidden, "")
+	s.controls.failing("end", answered)
+	s.chart.lead("ana", "swe")
+	tells("a hand-back the verb refuses whose end the store does not answer")
+	status("its release", s.release(t, ana, turn, launch, take, at), http.StatusNoContent)
+	tells("its release", ended(at, coord.ControlReleased))
 
 	s.views.mu.Lock()
 	s.views.by[launch] = screen.Status{Outcome: screen.OutcomeOwnerSilent}

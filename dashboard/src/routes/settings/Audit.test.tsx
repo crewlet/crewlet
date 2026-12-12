@@ -673,7 +673,8 @@ test("a watch of an agent's browser is a Live row naming the agent", async () =>
 });
 
 // A TAKE OF AN AGENT'S BROWSER IS A LIVE ROW NAMING THE AGENT, as a watch is:
-// its take and its release told apart by their detail.
+// its take, its release and its hand-back told apart by their detail, the
+// hand-back saying what the person said they did.
 //
 // Mutation: map the take to another Where in runtimeWhere, and the row is not
 // Live's.
@@ -697,6 +698,10 @@ test("a take of an agent's browser is a Live row naming the agent", async () => 
       events: [
         gesture("ev-take", "jane took control of ada's browser"),
         gesture("ev-release", "jane let go of ada's browser"),
+        gesture(
+          "ev-hand-back",
+          "jane handed ada's browser back with a note, saying they did what they took it for",
+        ),
       ],
       next: null,
       exhausted: true,
@@ -712,6 +717,10 @@ test("a take of an agent's browser is a Live row naming the agent", async () => 
   expect(within(released).getByRole("link", { name: "Ada Okonkwo" }).getAttribute("href")).toBe(
     "#/live/executors",
   );
+  const handed = screen
+    .getByText("Handed ada's browser back with a note, saying they did what they took it for.")
+    .closest(".crewlet-data-grid__row") as HTMLElement;
+  expect(within(handed).getByText("browser control")).toBeTruthy();
   expect(runtimeWhere({ type: "executor_browser_controlled", tags: {} })).toBe("live");
 });
 

@@ -406,9 +406,9 @@ flowchart TD
   its window. There is no cap: one would refuse honest requests under load or
   forget an id inside its window.
   `crewlet.signedask.ids_held` counts the ids held, by channel. A note, a
-  relayed tool call and a watch of a seat's browser are likewise taken only by
-  the process they name (the turn's desk, the holder's incarnation), and a
-  restarted one runs none of them.
+  relayed tool call, a watch of a seat's browser and a person's hand-back of it
+  are likewise taken only by the process they name (the turn's desk, the
+  holder's incarnation), and a restarted one runs none of them.
 - **Nobody answering is an answer that says so**, with what each data node said,
   never an empty list, which would say the company has none of what was asked
   for. A write that went **unanswered** is different: a node may have run it, so

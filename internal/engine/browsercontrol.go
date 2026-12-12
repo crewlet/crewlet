@@ -23,10 +23,11 @@ var browserHeldNamespace = uuid.MustParse("5b8e1c3a-9d2f-5e4b-8a7c-6d1e2f3a4b5c"
 
 // browserHolds is this node's book of the holds of its seats' browsers
 // (control.HoldBook): each hold is kept on its run's record, open from its
-// take and completed at its end, and each that ended is published as its
-// turn's agent_turn_browser_held, under the run's identity its record holds;
-// a run whose record is gone is named by the turn and seat its job was opened
-// for. A node with no fleet record keeps no hold on any.
+// take and completed at its end, a hand-back's with the person's result, and
+// each that ended is published as its turn's agent_turn_browser_held, with
+// their result and note, under the run's identity its record holds; a run
+// whose record is gone is named by the turn and seat its job was opened for.
+// A node with no fleet record keeps no hold on any.
 type browserHolds struct {
 	records holdRecords
 	pub     queue.Publisher
@@ -55,7 +56,7 @@ func (b browserHolds) record(ctx context.Context, h control.Held) error {
 	t := h.Tenure
 	hold := sandbox.BrowserHold{Launch: h.Launch.String(), Epoch: t.Epoch, Seat: t.Holder.Seat, From: t.TakenAt}
 	if t.Ended() {
-		hold.To, hold.EndedBy = t.EndedAt, t.EndedBy
+		hold.To, hold.EndedBy, hold.Result = t.EndedAt, t.EndedBy, h.Result
 	}
 	if _, err := b.records.RecordBrowserHold(ctx, h.Turn, hold); err != nil {
 		return fmt.Errorf("engine: keeping a hold of run %s's browser on its record: %w", h.Turn, err)
@@ -79,8 +80,9 @@ func (b browserHolds) Published(ctx context.Context, h control.Held) error {
 	held := types.AgentTurnBrowserHeld{Agent: ident.turn.Agent, AgentHandle: ident.turn.AgentHandle,
 		RoleName: ident.turn.Role, TurnID: ident.turn.TurnID, WorkKey: ident.turn.WorkKey,
 		LaunchID: h.Launch.String(), Epoch: t.Epoch, Person: t.Holder.Seat, From: t.TakenAt.UTC(),
-		To: t.EndedAt.UTC(), EndedBy: t.EndedBy, ArmedAt: h.ArmedAt, AgentHeldOff: h.HeldOff,
-		Origins: []string{}, TabsOpened: []browser.ReportedTab{}, TabsClosed: []browser.ReportedTab{}}
+		To: t.EndedAt.UTC(), EndedBy: t.EndedBy, Result: h.Result, Note: h.Note, ArmedAt: h.ArmedAt,
+		AgentHeldOff: h.HeldOff, Origins: []string{}, TabsOpened: []browser.ReportedTab{},
+		TabsClosed: []browser.ReportedTab{}}
 	if r := h.Report; r != nil {
 		held.BoxReport, held.ModelRefused, held.Cut, held.TabsMore, held.Hubs = true, r.ModelRefused, r.Cut, r.More,
 			r.Hubs
