@@ -3092,12 +3092,12 @@ there, whether it sits out a vendor's limit and until when, last answer and last
 parked on it, its sign-in's limit windows as its calls last heard them and, for a harness login,
 that login's state on disk. The page joins them. A model is `sitting_out` while any live node sits
 it out, `no_sign_in` when nothing signs it in on the node answering, `rejected` after a refusal
-newer than its last answer or past its credential's expiry, `expiring` within seven days of that
+no older than its last answer or past its credential's expiry, `expiring` within seven days of that
 expiry, `untested` before anything said whether it works, and `ready` otherwise. A live node with no
 [status record](coordination.md#its-status-record) counted is shown as one that did not say. Each
 model's **Limits** draw one bar per window from the newest report across nodes: a warning from 80%
 used, the window it sits out as reached until it is tried again, a reading older than half an hour
-as stale; a model whose harness reports none says "None reported". The list draws each window on one
+as stale, and a window past its reset as turned over; a model whose harness reports none says "None reported". The list draws each window on one
 line; hovering or focusing it lists every window's use and exact reset (also each bar's accessible
 name). The model's page writes the reset under each bar. Members read every condition; only an admin
 reads the credential's name, hint, who stored it and when, the account a login names and the
@@ -3120,7 +3120,12 @@ is over: every chain parked on it probes again at once, and one still limited pa
 vendor's fresh word. Each node clears the windows it opened before the ask, however late it hears
 it, and keeps the vendor's word after; whether a model sits out on another node, and until when,
 is judged on the coordination store's clock, never a node's own
-([ADR-0210](../../adr/0210-every-instant-a-store-stamps-is-judged-on-its-own-buckets-clock.md)).
+([ADR-0210](../../adr/0210-every-instant-a-store-stamps-is-judged-on-its-own-buckets-clock.md)). So is
+every other order and age the page and the Fleets view read off two nodes' records: which report of a
+window is the newest, when it goes stale or turns over, whether a refusal stands over the last answer
+(one at the same moment does), and which home a seat's job last took. Each record carries how long
+ago each of these was when it was written, which the reader ages from the record's stamp; the times
+shown are still the reporting node's.
 
 **Test** runs `crewlet llm doctor`'s checks on the answering node, line by line, with or without
 real completions; a test of an existing model is a real call on its sign-in, remembered as any call
