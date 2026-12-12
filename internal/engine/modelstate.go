@@ -29,8 +29,8 @@ func (e *Engine) modelStatus(ctx context.Context) []coord.ModelStatus {
 		return nil
 	}
 	parked := e.parkedByEntry()
-	homes, running := e.fleetHomes(), e.fleetRunning()
 	now := e.now()
+	homes, running := e.fleetHomes(now), e.fleetRunning()
 	keys := slices.Sorted(maps.Keys(c.Config.Providers.LLM))
 	rows := make([]coord.ModelStatus, 0, len(keys))
 	for _, key := range keys {
@@ -67,15 +67,14 @@ func (e *Engine) modelStatus(ctx context.Context) []coord.ModelStatus {
 		if v := e.verifiedAt(key, now); v.After(row.LastAnswer) {
 			row.LastAnswer = v
 		}
+		if !row.LastAnswer.IsZero() {
+			row.AnsweredAgo = ago(row.LastAnswer, now)
+		}
 		if f := state.LastFailure; f != nil {
-			row.LastFailure = &coord.ModelFailure{Kind: f.Kind.String(), At: f.At, Said: f.Said}
+			row.LastFailure = &coord.ModelFailure{Kind: f.Kind.String(), At: f.At, Ago: ago(f.At, now), Said: f.Said}
 		}
 		row.HostLogin = e.hostLoginOf(key)
-		for _, l := range state.Limits {
-			row.Limits = append(row.Limits, coord.ModelLimit{Window: string(l.Window), Hours: l.Hours,
-				Model: l.Model, State: string(l.State), Used: l.Used, ResetsAt: l.ResetsAt, Seen: l.Seen,
-				Read: l.Read})
-		}
+		row.Limits = limitsAt(state.Limits, now)
 		rows = append(rows, row)
 	}
 	return rows
@@ -97,17 +96,38 @@ func sitOutFor(state harness.PlanState, model string, now time.Time) *coord.Mode
 	return nil
 }
 
+// limitsAt is a plan's windows on the wire as of now, the state's instant:
+// each reading's age and what is left of its window then, which every reader
+// carries from the row's stamp ([coord.ModelStatus.LimitAge],
+// [coord.ModelStatus.LimitLeft]), as [sitOutFor] does a sit-out's.
+func limitsAt(limits []harness.Limit, now time.Time) []coord.ModelLimit {
+	var out []coord.ModelLimit
+	for _, l := range limits {
+		row := coord.ModelLimit{Window: string(l.Window), Hours: l.Hours, Model: l.Model, State: string(l.State),
+			Used: l.Used, ResetsAt: l.ResetsAt, Seen: l.Seen, SeenAgo: ago(l.Seen, now), Read: l.Read}
+		if !l.ResetsAt.IsZero() {
+			in := l.ResetsAt.Sub(now)
+			row.ResetsIn = &in
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// ago is how long before now this node's own instant t was, never negative.
+func ago(t, now time.Time) time.Duration { return max(now.Sub(t), 0) }
+
 // fleetHomes is every seat job's LLM fleet home this node keeps, under the
-// member it names, the most recent first: what the status record's model rows
-// publish ([coord.ModelStatus.Homes]).
-func (e *Engine) fleetHomes() map[string][]coord.FleetHome {
+// member it names, the most recent first, each aged as of now: what the
+// status record's model rows publish ([coord.ModelStatus.Homes]).
+func (e *Engine) fleetHomes(now time.Time) map[string][]coord.FleetHome {
 	out := map[string][]coord.FleetHome{}
 	if e.ledger == nil {
 		return out
 	}
 	for _, h := range e.ledger.Homes() {
 		out[h.Member] = append(out[h.Member], coord.FleetHome{Fleet: h.Fleet, Subject: h.Subject,
-			Job: h.Job.Job, At: h.At})
+			Job: h.Job.Job, At: h.At, Ago: ago(h.At, now)})
 	}
 	return out
 }
