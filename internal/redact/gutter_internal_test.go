@@ -696,6 +696,7 @@ func TestEveryReadingOfAStringsFirstPieceIsHidden(t *testing.T) {
 			t.Fatalf("no key in %q", text)
 		}
 		got := readValuePlain(text, start, end, nil, nil)
+		inside := func(r, s [2]int) bool { return s[0] <= r[0] && r[1] <= s[1] }
 		var reads [][2]int
 		for pick := range 3 {
 			o := readValueAs(text, start, end, nil, pick, nil)
@@ -709,7 +710,7 @@ func TestEveryReadingOfAStringsFirstPieceIsHidden(t *testing.T) {
 				}
 			}
 			reads = append(reads, r)
-			if !(got.from <= r[0] && r[1] <= got.to) && !(got.also[0] <= r[0] && r[1] <= got.also[1]) {
+			if !inside(r, [2]int{got.from, got.to}) && !inside(r, got.also) {
 				t.Errorf("%q: reading %d names %q, outside [%d,%d) and %v", text, pick, text[r[0]:r[1]], got.from,
 					got.to, got.also)
 			}
