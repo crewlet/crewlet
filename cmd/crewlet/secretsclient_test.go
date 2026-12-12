@@ -30,6 +30,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provision"
@@ -1040,7 +1041,7 @@ func (c *nodeCompany) Reload(_ context.Context, summary string, _ iam.Actor,
 func secretsNodeReading(t *testing.T, fleet coord.Fleet, cipher secrets.Cipher,
 	c *nodeCompany) *secretsClient {
 	t.Helper()
-	svc, err := secretsapi.New(secretsapi.Options{Fleet: fleet,
+	svc, err := secretsapi.New(secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet,
 		Cipher: cipher, ActiveKeyID: "k1", Config: c})
 	if err != nil {
 		t.Fatal(err)
@@ -1071,7 +1072,7 @@ func secretsNodeReading(t *testing.T, fleet coord.Fleet, cipher secrets.Cipher,
 		ID:    uuid.NewSHA1(auth.TokenNamespace, []byte("ops")),
 		Login: iam.TokenLogin("ops"), Kind: iam.KindMachine,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	}
 	server := httptest.NewServer(asEngine(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mux.ServeHTTP(w, r.WithContext(iam.WithPrincipal(r.Context(), caller)))

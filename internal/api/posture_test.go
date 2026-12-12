@@ -86,7 +86,7 @@ func TestThePostureMatrix(t *testing.T) {
 	// route that is not there rather than one that refused — and a matrix
 	// full of 404s certifies nothing while looking like a pass. The
 	// credential store is the REAL /secrets surface for the same reason.
-	sources := queries.Sources{Company: active(t), Coord: coordmemory.New(),
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t), Coord: coordmemory.New(),
 		Work: stubWorkReader{}, Pages: posturePages{}, OperatorLimits: coordmemory.NewFleet()}
 	store := postureSecrets(t)
 	machine := postureTokens(t)
@@ -508,7 +508,7 @@ func postureSecrets(t *testing.T) *secretsapi.Service {
 	if err != nil {
 		t.Fatalf("NewCipher: %v", err)
 	}
-	svc, err := secretsapi.New(secretsapi.Options{
+	svc, err := secretsapi.New(secretsapi.Options{Clock: fleettime.New(nil, nil),
 		Fleet: coordmemory.NewFleet(), Cipher: cipher, ActiveKeyID: "k1",
 		Config: postureReads{},
 	})

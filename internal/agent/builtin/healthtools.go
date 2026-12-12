@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
@@ -109,6 +110,11 @@ type HealthDeps struct {
 	// granted seat. code_status takes its own from Code.
 	Requesters Requesters
 	Chart      authz.Chart
+
+	// Clock is the fleet's time a requester's step-up proof is judged on
+	// (ADR-0203). REQUIRED beside Chart: the engine's FleetTime(); a zero one
+	// panics on the first decision, naming fleettime.New.
+	Clock fleettime.Clock
 
 	// Self is this node's id, which fleet_health's answer marks.
 	Self string
@@ -447,7 +453,7 @@ func sortedAfter[T any](rows []T, idOf func(T) string, cursor string) int {
 // asker's, so the health row would refuse every turn anybody woke. code_status
 // decides on Gitlet's read verb for the same reason.
 func (t *fleetHealth) forRequester(ctx context.Context, turn *turnctx.Turn) *tools.Result {
-	return companyRequester(ctx, turn, t.deps.Requesters, t.deps.Chart, t.Name(), requesterTerms{
+	return companyRequester(ctx, turn, t.deps.Requesters, t.deps.Chart, t.deps.Clock, t.Name(), requesterTerms{
 		action: authz.ActionFleetHealthRead, done: "the deployment's health is read", nothing: "Nothing was read.",
 	})
 }
@@ -471,7 +477,7 @@ type requesterTerms struct {
 // name (ADR-0109), and what these tools read is no app, so neither a
 // `[worklet]` nor an `[admin]` token's turn reads them.
 func companyRequester(ctx context.Context, turn *turnctx.Turn, requesters Requesters, chart authz.Chart,
-	tool string, terms requesterTerms) *tools.Result {
+	clock fleettime.Clock, tool string, terms requesterTerms) *tools.Result {
 	// Who calls, as the gate decided: the context's principal, else the
 	// turn's seat (turnctx.WithPrincipal).
 	p, _ := iam.From(turnctx.WithPrincipal(ctx, turn))
@@ -492,7 +498,7 @@ func companyRequester(ctx context.Context, turn *turnctx.Turn, requesters Reques
 		r := credentialRefused(tool, terms)
 		return &r
 	}
-	dec := authz.DecideWithin(ctx, p, ceiling, terms.action, authz.Object{}, chart, time.Now().UTC())
+	dec := authz.DecideWithin(ctx, p, ceiling, terms.action, authz.Object{}, chart, clock)
 	switch {
 	case dec.Unknown():
 		r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, dec.Err),

@@ -197,7 +197,6 @@ func seatedArms(t *testing.T) (*auth.Guard, []seatedArm) {
 		t.Fatalf("build the session arm: %v", err)
 	}
 	tokens, err := auth.NewTokens(auth.TokensDeps{Directory: machine, Chart: machine.chart,
-		Now:   func() time.Time { return machine.at },
 		Fleet: fleettime.New(func() time.Time { return machine.at }, nil)})
 	if err != nil {
 		t.Fatalf("build the token arm: %v", err)
@@ -205,7 +204,7 @@ func seatedArms(t *testing.T) (*auth.Guard, []seatedArm) {
 	bearer := func(value string) func(*http.Request) {
 		return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+value) }
 	}
-	g := auth.New(&b).BindSeats(auth.SeatBindings{Directory: binding, Chart: tierA}).
+	g := auth.New(&b, fleettime.New(nil, nil)).BindSeats(auth.SeatBindings{Directory: binding, Chart: tierA}).
 		WithSessions(sessions).WithTokens(tokens)
 	return g, []seatedArm{
 		{"a signed-in person", person.chart, person.withCookie, true},

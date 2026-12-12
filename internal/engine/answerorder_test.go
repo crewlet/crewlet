@@ -428,6 +428,7 @@ func runAnswerOrder(t *testing.T, q queue.EventQueue) {
 	resumer := &answerResumer{store: store}
 	clock := &handCranked{}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Answers:  fleetAnswers(),
 		Audience: noAudience{}, Queue: q, Pending: store, Manager: manager,
 		Resume: resumer, Hold: inboxHold{q: q}, After: clock.after, Pushes: noPushes{},

@@ -129,11 +129,11 @@ func TestAnAssistNeverRowRefusesAnAssistedPrincipal(t *testing.T) {
 		seatOnly, _ := authz.SeatOnlyOf(a)
 		admitted := false
 		for name, object := range assistObjects(keyboard) {
-			want := authz.Decide(t.Context(), keyboard, a, object, nimbus(), decidedAt)
+			want := authz.Decide(t.Context(), keyboard, a, object, nimbus(), decidedOn)
 			admitted = admitted || want.Allowed
 			for _, scope := range iam.AssistScopes {
 				got := authz.Decide(t.Context(), assisted(keyboard, scope), a, object,
-					nimbus(), decidedAt)
+					nimbus(), decidedOn)
 				switch {
 				case got.Allowed || got.Unknown():
 					t.Errorf("%s about %s through a %s grant decided %+v, want "+
@@ -166,12 +166,12 @@ func TestAnAssistNeverRowRefusesAnAssistedPrincipal(t *testing.T) {
 	for _, a := range []authz.Action{authz.ActionArtifactTrash,
 		authz.ActionArtifactForce, authz.ActionArtifactTransfer} {
 		if want := authz.Decide(t.Context(), stranger, a, private, nimbus(),
-			decidedAt); !want.NotFound() {
+			decidedOn); !want.NotFound() {
 			t.Fatalf("the control decided %+v on %s, want not found", want, a)
 		}
 		for _, scope := range iam.AssistScopes {
 			if got := authz.Decide(t.Context(), assisted(stranger, scope), a,
-				private, nimbus(), decidedAt); !got.NotFound() {
+				private, nimbus(), decidedOn); !got.NotFound() {
 				t.Errorf("%s on an artifact the person holds no relation to decided "+
 					"%+v through a %s grant, which names that it exists", a, got, scope)
 			}
@@ -208,11 +208,11 @@ func TestAReadGrantTakesOnlyAssistReadRows(t *testing.T) {
 		}
 		presence, _ := authz.PresenceOf(a)
 		for name, object := range assistObjects(keyboard) {
-			want := authz.Decide(t.Context(), keyboard, a, object, nimbus(), decidedAt)
+			want := authz.Decide(t.Context(), keyboard, a, object, nimbus(), decidedOn)
 			read := authz.Decide(t.Context(), assisted(keyboard, iam.AssistScopeRead), a,
-				object, nimbus(), decidedAt)
+				object, nimbus(), decidedOn)
 			exec := authz.Decide(t.Context(), assisted(keyboard, iam.AssistScopeExec), a,
-				object, nimbus(), decidedAt)
+				object, nimbus(), decidedOn)
 			switch class {
 			case authz.AssistRead:
 				if presence != authz.PresenceOptional {
@@ -240,7 +240,7 @@ func TestAReadGrantTakesOnlyAssistReadRows(t *testing.T) {
 			}
 			for _, scope := range []iam.AssistScope{"", "write"} {
 				got := authz.Decide(t.Context(), assisted(keyboard, scope), a, object,
-					nimbus(), decidedAt)
+					nimbus(), decidedOn)
 				if got.Allowed {
 					t.Errorf("%s about %s was admitted through a grant whose scope "+
 						"is %q, which reaches reads alone", a, name, scope)
@@ -249,7 +249,7 @@ func TestAReadGrantTakesOnlyAssistReadRows(t *testing.T) {
 			malformed := keyboard
 			malformed.Via, malformed.AssistScope = iam.AssistPrefix+"x", iam.AssistScopeExec
 			if got := authz.Decide(t.Context(), malformed, a, object, nimbus(),
-				decidedAt); class == authz.AssistNever && got.Allowed {
+				decidedOn); class == authz.AssistNever && got.Allowed {
 				t.Errorf("%s about %s was admitted through %q, a credential of the "+
 					"assistant's class", a, name, malformed.Via)
 			}

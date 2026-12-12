@@ -37,5 +37,32 @@ func (f *Fleet) SetOperatorLimits(_ context.Context, l coord.OperatorLimits) (co
 	l = l.UTC()
 	l.Version = f.version
 	f.operatorLimits = &l
+	for w := range f.limitWatchers {
+		// Each watcher gets its own copy, as the pause watch's do.
+		c := l
+		w.push(coord.OperatorLimitsUpdate{Limits: &c})
+	}
 	return l, true, nil
+}
+
+// WatchOperatorLimits streams the record, the marker, then every write, taken
+// under the same lock as the registration, as [Fleet.WatchSeatPauses] does.
+func (f *Fleet) WatchOperatorLimits(ctx context.Context) (<-chan coord.OperatorLimitsUpdate, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var current []coord.OperatorLimitsUpdate
+	if f.operatorLimits != nil {
+		c := *f.operatorLimits
+		current = append(current, coord.OperatorLimitsUpdate{Limits: &c})
+	}
+	w := newWatcher(append(current, coord.OperatorLimitsUpdate{Current: true})...)
+	if f.limitWatchers == nil {
+		f.limitWatchers = map[*watcher[coord.OperatorLimitsUpdate]]struct{}{}
+	}
+	f.limitWatchers[w] = struct{}{}
+	return w.serve(ctx, func() {
+		f.mu.Lock()
+		delete(f.limitWatchers, w)
+		f.mu.Unlock()
+	}), nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -104,6 +105,11 @@ type CodeDeps struct {
 	// one to whoever asks a seat for it.
 	Requesters Requesters
 	Chart      authz.Chart
+
+	// Clock is the fleet's time a requester's step-up proof is judged on
+	// (ADR-0203). REQUIRED beside Chart: the engine's FleetTime(); a zero one
+	// panics on the first decision, naming fleettime.New.
+	Clock fleettime.Clock
 
 	// Writer is Gitlet's writes (engine-built writes to a repository's home
 	// Gitlet node, lifecycle requests to a data node), routed as Code's reads
@@ -356,7 +362,7 @@ func (d CodeDeps) callerOn(ctx context.Context, turn *turnctx.Turn, tool string,
 		return c, nil
 	}
 	dec := authz.DecideWithin(ctx, turnctx.Principal(turn), ceiling, action, authz.Object{}, d.Chart,
-		time.Now().UTC())
+		d.Clock)
 	switch {
 	case dec.Unknown():
 		r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, dec.Err),

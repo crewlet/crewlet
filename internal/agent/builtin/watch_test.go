@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 	enginewatch "github.com/crewlet/crewlet/internal/watch"
@@ -105,7 +106,7 @@ func watchRig(t *testing.T, chart authz.Chart) (*tools.Registry, *fakeTracker, *
 	if _, err := builtin.Register(reg, builtin.Deps{
 		Work: builtin.WorkDeps{Reader: trk, Writer: trk.as, Watches: w.as,
 			Now: func() time.Time { return watchNow }},
-		Authorize: builtin.Decide(chart),
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil)),
 	}); err != nil {
 		t.Fatalf("register: %v", err)
 	}

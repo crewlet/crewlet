@@ -202,6 +202,7 @@ func continuingKept(kept SessionCapture) LaunchRequest {
 func launchRestoring(t *testing.T, rig *coordRig, restore SessionRestore, req LaunchRequest) (LaunchResult, error) {
 	t.Helper()
 	c, err := NewCoordinator(CoordinatorOptions{
+		Fleet:   fleetOf(nil),
 		Answers: rigAnswers(), Leads: rigLeads(),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,
 		Resume: &resumeSpy{}, Audience: &audienceSpy{}, Pushes: &pushSpy{},
@@ -1996,6 +1997,7 @@ func TestACompanyThatKeepsNoSessionContinuesNoneItKeptBefore(t *testing.T) {
 			t.Fatalf("the relaunch continues %+v (%q), want none, said: the company keeps none", continued, why)
 		}
 		launcher, err := NewCoordinator(CoordinatorOptions{
+			Fleet:   fleetOf(nil),
 			Answers: rigAnswers(), Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,
 			Resume: &resumeSpy{}, Audience: &audienceSpy{}, Lease: leased(rigLease), Pushes: &pushSpy{},
 			Restore: restore, Keep: keep, SpoolDir: rig.coordinator.spoolDirectory(),

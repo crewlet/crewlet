@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // leadSeat is the agent id the long phase runs on, which is what names its row:
@@ -172,7 +173,7 @@ func buildLongPhase() ([]livestate.Envelope, error) {
 func TestARunningPhasePushesWhatMovedAndTheTabHoldsTheWholeCall(t *testing.T) {
 	t.Parallel()
 	frames := longPhase(t)
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	var held map[string]any
 	lean, whole, streaming, largestStreaming := 0, 0, 0, 0
 	for i, env := range frames {
@@ -314,7 +315,7 @@ func mergeLikeTheDashboard(held, next map[string]any) (map[string]any, bool) {
 func TestATabThatMissedACallsClearingIsToldItIsBehind(t *testing.T) {
 	t.Parallel()
 	frames := longPhase(t)
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	var held map[string]any
 	apply := func() bool {
 		t.Helper()
@@ -405,7 +406,7 @@ func keysOf(m map[string]any) []string { return slices.Sorted(maps.Keys(m)) }
 // call whole rather than draw an older copy as current.
 func TestAPushAfterADroppedOneSaysWhatTheTabMissed(t *testing.T) {
 	t.Parallel()
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	frames := longPhase(t)
 	for _, env := range frames[:3] {
 		s.Ingest(env)

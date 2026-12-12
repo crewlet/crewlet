@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
@@ -54,10 +55,10 @@ func operateRun(t *testing.T, seal *sandbox.CallSeal) sandbox.PendingRun {
 func operateSurface(t *testing.T, desk *fakeApprovals, seal *sandbox.CallSeal) *mcpapi.Service {
 	t.Helper()
 	company := &config.Company{Integrations: config.Integrations{SSH: &config.SSH{Approvers: []string{"ops-lead"}}}}
-	svc, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return company },
+	svc, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return company },
 		Registry: &fakeRegistry{}, Detail: listedDetail(), Restarter: &fakeRestarter{}, Checker: &fakeChecker{},
 		Tools: &fakeToolDocuments{}, Values: valueStore(t), SignIns: &fakeSignIns{}, Audit: &recordedAudit{},
-		Approvals: desk, HeldCalls: seal, Guard: authz.ContextGuard(leadOf{lead: "cto", seat: "swe"})})
+		Approvals: desk, HeldCalls: seal, Guard: authz.ContextGuard(leadOf{lead: "cto", seat: "swe"}, fleettime.New(nil, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

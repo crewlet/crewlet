@@ -191,6 +191,7 @@ func (e *Engine) syncSeatAccess(
 		Handles:    in.handles,
 		Disconnect: in.disconnect,
 		OnDrift:    e.publishDriftRestored,
+		Fleet:      e.FleetTime(),
 		// THE MIGRATION'S GATE: until the document marks the integration
 		// migrated, its seats say nothing per seat and, read as off, would
 		// have every account turned off. A disconnect is not gated: it acts

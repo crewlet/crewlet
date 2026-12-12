@@ -780,3 +780,22 @@ func TestAGitletRefusalNamesItsOwnWord(t *testing.T) {
 		t.Errorf("a refusal that is not Gitlet's named a host word: %v", got)
 	}
 }
+
+// A HELD COMPANY'S REFUSAL IS ITS OWN CODE: 409 company_held, never conflict,
+// so a program tells the company's hold (ADR-0205) from a state it collided
+// with, and carries the person's words. Mutation: map the class to
+// CodeConflict and this fails.
+func TestAHeldCompanysRefusalIsCompanyHeld(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	operator.Fail(rec, crewletmcp.RefusalCompanyHeld, caveat.CompanyHeld(), "", nil)
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("answered %q: %v", rec.Body, err)
+	}
+	if rec.Code != http.StatusConflict || body["error"] != string(httpjson.CodeCompanyHeld) ||
+		!strings.Contains(fmt.Sprint(body["detail"]), "on hold") {
+		t.Errorf("a held company's refusal answered %d %v, want 409 company_held with the "+
+			"person's words", rec.Code, body)
+	}
+}

@@ -27,8 +27,22 @@ import (
 // is told the right sentence without a change of its own. A function that
 // answers "" leaves the code's own sentence in place.
 var situated = map[Code]func(Detail) string{
-	CodeUnauthorized:   unauthorizedMessage,
-	CodeUploadConsumed: uploadConsumedMessage,
+	CodeUnauthorized:    unauthorizedMessage,
+	CodeUploadConsumed:  uploadConsumedMessage,
+	CodeFeatureWithheld: featureWithheldMessage,
+}
+
+// KeyPlanPage is the detail key a `feature_withheld` refusal carries the plan
+// page in, `want` set to the feature asked for.
+const KeyPlanPage = "plan_page"
+
+// featureWithheldMessage sends the person to the plan page where one is set.
+func featureWithheldMessage(detail Detail) string {
+	if page, _ := detail[KeyPlanPage].(string); page != "" {
+		return "This feature is not part of this company's plan, so nothing was done. " +
+			"Its plan page says how to add it."
+	}
+	return ""
 }
 
 // ReasonKeyReused is the [KeyReason] of an `upload_consumed` whose upload

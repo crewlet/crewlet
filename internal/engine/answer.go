@@ -80,6 +80,9 @@ func (b answerBudget) Refusing(ctx context.Context) (builtin.BudgetRefusal, bool
 	}, true, nil
 }
 
+// Held is the company's hold, off this node's watched copy (companyhold.go).
+func (b answerBudget) Held() (string, bool, error) { return assistantHold{e: b.engine}.Held() }
+
 // KnowledgeCorpus is where this node's knowledge corpus last changed — the
 // tracker's, the pages' and the vectors' rows, joined — and false where there
 // is no such place to name.

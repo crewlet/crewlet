@@ -277,7 +277,7 @@ func (t *renderArtifact) admit(c artifactCaller, id artifacts.ID) func(context.C
 			return iam.Unknown
 		}
 		d := authz.DecideWithin(ctx, c.principal, c.ceiling, authz.ActionArtifactRender,
-			art.objectOf(h), art.Chart, art.now())
+			art.objectOf(h), art.Chart, art.Clock)
 		switch {
 		case d.Unknown():
 			return iam.Unknown

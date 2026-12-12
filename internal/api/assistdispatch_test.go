@@ -103,7 +103,7 @@ func newAssistAppWith(t *testing.T, grants []iam.Grant, more func(*api.Options))
 	// PROVED ON THE WALL CLOCK, which is the clock a route's step-up is
 	// judged on (authz.ContextGuard decides at time.Now()).
 	rows[out.person] = session.Identity{Applied: cookieApplied, Generation: 1,
-		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: time.Now()},
+		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: fleettime.New(nil, nil).Proved()},
 		Person: session.PersonRow{Found: true, Epoch: 1, Stage: iam.StageActive,
 			Login: "jane.doe", Seat: assistSeat, Grants: grants}}
 	out.cookie = &http.Cookie{Name: session.CookieName(out.b.API.ExternalBase()), Value: bearer}
@@ -229,7 +229,7 @@ func TestTheDispatcherServesTheAPIsOwnHandler(t *testing.T) {
 type verbProbe map[string]authz.Action
 
 func (v verbProbe) Routes(mux authz.Mux) error {
-	router := authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}))
+	router := authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil)), fleettime.New(nil, nil))
 	for pattern, action := range v {
 		if err := router.Handle(pattern, authz.Policy{Action: action},
 			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -11,6 +11,7 @@ import { mergeConfig } from "vite";
 import { defineConfig } from "vitest/config";
 import { playwright } from "@vitest/browser-playwright";
 import app from "./vite.config.ts";
+import { CASE_BOUND_MS, HOOK_BOUND_MS } from "./src/test/bounds.ts";
 import { dictationCommands, dictationSocket } from "./src/test/dictationSocket.ts";
 
 /** Two seconds of a voiced tone, the fake microphone's sound for the dictation suite. */
@@ -48,6 +49,12 @@ const config = mergeConfig(
     plugins: [dictationSocket()],
     test: {
       include: ["src/**/*.layout.test.tsx"],
+      // THE SUITE'S BOUNDS (`src/test/bounds.ts`), not browser mode's own 15 s
+      // for a case and 30 s for a hook, which nobody here sized: under 15 s a
+      // case holding two of the suite's waits gives out before its second can
+      // say what it waited for.
+      testTimeout: CASE_BOUND_MS,
+      hookTimeout: HOOK_BOUND_MS,
       browser: {
         enabled: true,
         headless: true,

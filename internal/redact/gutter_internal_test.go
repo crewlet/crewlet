@@ -277,7 +277,7 @@ func TestALateKeyOnTheLineABlockEndsOnIsAMiss(t *testing.T) {
 // value run on across escaped breaks past that window, which no read slices.
 //
 // Mutation: clip a value's start past a window to one past it, as its end is
-// ([keyStage.claimsIn]), and the window reads the value as none and its block
+// ([claims.password]), and the window reads the value as none and its block
 // takes the key.
 func TestAValueThatBeginsPastAWindowReadsThereAsAValue(t *testing.T) {
 	t.Parallel()
@@ -340,7 +340,7 @@ func TestAStreamClaimsAValueItReadsOpenWithItsGutter(t *testing.T) {
 // A CLAIM READS IN A WINDOW AS NAMING WHAT IT NAMES, wherever the window ends:
 // a key whose separator ends past the window names no value there, whether
 // that end is known or still to come, and a value that begins past the window,
-// decided or read open, reads as one ([keyStage.claimsIn]).
+// decided or read open, reads as one ([keyStage.view]).
 //
 // Mutation: read every claim whose value begins past the window as a value,
 // and a key with none reads as one, so a block no END closes would end before
@@ -361,8 +361,10 @@ func TestAClaimReadsInAWindowAsNamingWhatItNames(t *testing.T) {
 		{"a value read open past the window", [12]int{90, 95, 150, -1}, true},
 	} {
 		k := &keyStage{}
-		k.sources = []*claimSource{{keys: k, words: [][12]int{c.w}}}
-		p := k.claimsIn(text, 0).passwords[0]
+		src := &claimSource{keys: k}
+		k.sources = []*claimSource{src}
+		src.valued([3]int{c.w[0], c.w[1], c.w[3]}, c.w[2], [6]int{}, [2]int{}, nil)
+		p := viewed(k, text, 0)[0]
 		if got := p[3] > p[2]; got != c.value {
 			t.Errorf("%s: the window reads %v as naming a value: %v, want %v", c.name, p, got, c.value)
 		}
@@ -384,7 +386,7 @@ func TestAKeyABlockHoldsCutsNoOtherBlock(t *testing.T) {
 	key := strings.Index(text, "passwd:")
 	value := strings.LastIndex(text, g+testKeyLine) + len(g)
 	spans := [][2]int{{0, line + len(g+testEnd)}, {strings.LastIndex(text, testBegin), len(text) - 1}}
-	c := &claims{text: text, read: true, passwords: [][12]int{{key, key + len("passwd:"), value, value + len(testKeyLine), line + len(g)}}}
+	c := &claims[int]{text: text, read: true, passwords: [][12]int{{key, key + len("passwd:"), value, value + len(testKeyLine), line + len(g)}}}
 	c.build()
 	if got := c.apartIn(slices.Clone(spans), spans); !slices.Equal(got, spans) {
 		t.Errorf("the blocks %v were written as %v", spans, got)
@@ -411,7 +413,7 @@ func TestAStepThatOnlyWritesReadsTheClaimsAsTheWholeTextDoes(t *testing.T) {
 		shape := `{"log": "` + testBegin + `\n` + testKeyLine + ` password: \nu1SU1Lf9x.Ab3x\n` + testKeyLine[:20] + `\n` + g + testBegin + `\n` +
 			g + testKeyLine + `\n` + g + testEnd + `|passwd:\n` + g + gutterValue + `\n"}` + "\n" + strings.Repeat("ok\n", 60<<10)
 		spans, _, c := readKeys(shape)
-		bare := &claims{text: shape}
+		bare := &claims[int]{text: shape}
 		tested = tested || c != nil && !slices.Equal(bare.apart(spans), c.apart(spans))
 		end := strings.LastIndex(shape, testEnd) + len(testEnd)
 		for _, at := range []int{end + 64, end + 4<<10, end + 32<<10} {
@@ -444,7 +446,7 @@ func TestAClaimEndedNamesWhatItNamedOpen(t *testing.T) {
 	src.endWord(-1, 30)
 	src.word([3]int{40, -1, -1})
 	src.endWord(45, 45)
-	got := k.claimsIn(strings.Repeat("x", 100), 0).passwords
+	got := viewed(k, strings.Repeat("x", 100), 0)
 	if len(got) != 2 || got[0][3] <= got[0][2] || got[1][3] > got[1][2] {
 		t.Errorf("the claims read %v: want a value from 16 to 30 for the first key and none for the second", got)
 	}
@@ -529,7 +531,7 @@ func TestNoValueIsPublishedWhereABlockRunsOnFromItsLineOrStandsInItsKeysRow(t *t
 //
 // Mutation: hand a value's claim without where its line's ending begins
 // ([ruleStage.seamsAt]), or leave it out of the window's claims
-// ([keyStage.claimsIn]), and a shape is written otherwise.
+// ([claims.password]), and a shape is written otherwise.
 func TestAStreamWritesABlockApartFromAValuesLineAsTheWholeTextDoes(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1170, 73))
@@ -589,7 +591,7 @@ func TestABlockWhoseFirstLineOpensAsTheKeysRowStaysOneMarker(t *testing.T) {
 // reads it: under a BEGIN no END closes, a password's key on the base64's
 // line, then blanks to the end, at the byte that takes the text through the
 // stages and past a window. The keys' stage places such a word one past its
-// window ([keyStage.claimsIn]), however the text is cut: the stream writes
+// window ([claims.password]), however the text is cut: the stream writes
 // Secrets of it or refuses, and never panics.
 //
 // Mutation: read the line where such a value starts ([claims.readsAValue]),

@@ -221,7 +221,7 @@ type ScheduleRunsQuery struct {
 
 	// Outcome narrows to the fires under one outcome as the history reports
 	// it ([fireOutcomeSQL]): `fired`, `fired_manually` for a run a person
-	// asked for now, `skipped_catchup`, `skipped_paused`, or
+	// asked for now, `skipped_catchup`, `skipped_paused`, `skipped_held`, or
 	// `skipped_superseded` for a fire its seat did not run because a later
 	// fire of the schedule ran in its place. Empty is every one.
 	Outcome string

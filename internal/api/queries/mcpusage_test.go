@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -164,7 +165,7 @@ func TestAServersDetailAnswersItsUsageAndItsRecentCalls(t *testing.T) {
 // Mutation: drop the refusal, and the page lists every turn.
 func TestATurnsPageByToolNamesItsServer(t *testing.T) {
 	t.Parallel()
-	r := registryOver(t, queries.Sources{Events: fleetOf(openStore(t).Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(openStore(t).Events())})
 	if _, err := r.Answer(everyGrant(t), "turns", map[string]any{"tool": "gh_get_issue"}); !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("a tool with no server answered %v, want bad params", err)
 	}

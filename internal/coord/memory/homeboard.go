@@ -40,7 +40,7 @@ func (f *Fleet) HomeBoard(_ context.Context, handle string) (coord.HomeBoard, ui
 }
 
 // SaveHomeBoard replaces a seat's board if it is still at revision, keeping
-// its absence stamp.
+// its absence mark.
 func (f *Fleet) SaveHomeBoard(_ context.Context, handle string, board json.RawMessage,
 	at time.Time, revision uint64) (uint64, bool, error) {
 
@@ -59,15 +59,16 @@ func (f *Fleet) SaveHomeBoard(_ context.Context, handle string, board json.RawMe
 	f.version++
 	f.homeBoards[handle] = homeBoard{
 		board: coord.HomeBoard{Board: bytes.Clone(board), UpdatedAt: at.UTC(),
-			AbsentSince: held.board.AbsentSince},
+			Absence: held.board.Absence},
 		revision: f.version,
 	}
 	return f.version, true, nil
 }
 
-// SetHomeBoardAbsence stamps or clears a board's seat's absence, reporting
-// whether the seat has a board; one without is left without.
-func (f *Fleet) SetHomeBoardAbsence(_ context.Context, handle string, since time.Time) (bool, error) {
+// SetHomeBoardAbsence marks or clears a board's seat's absence, stamped as
+// the positions register takes it, reporting whether the seat has a board;
+// one without is left without.
+func (f *Fleet) SetHomeBoardAbsence(_ context.Context, handle string, absent bool) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/memory: a Home board's absence is stamped per seat")
 	}
@@ -77,36 +78,38 @@ func (f *Fleet) SetHomeBoardAbsence(_ context.Context, handle string, since time
 	if !ok {
 		return false, nil
 	}
-	if next, changed := held.board.WithAbsence(since); changed {
+	if mark, changed := held.board.Absence.Marked(absent); changed {
+		next := held.board
+		next.Absence = mark.Resolved(stamp[coord.InPositions](f))
 		f.version++
 		f.homeBoards[handle] = homeBoard{board: next, revision: f.version}
 	}
 	return true, nil
 }
 
-// ForgetHomeBoard removes a seat's board if it was stamped absent at or before
-// absentBy, reporting whether it did.
-func (f *Fleet) ForgetHomeBoard(_ context.Context, handle string, absentBy time.Time) (bool, error) {
+// ForgetHomeBoard removes a seat's board if it was marked absent for grace or
+// more on the twin's clock, reporting whether it did.
+func (f *Fleet) ForgetHomeBoard(_ context.Context, handle string, grace time.Duration) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/memory: a Home board is forgotten per seat")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	held, ok := f.homeBoards[handle]
-	if !ok || !held.board.AbsentBy(absentBy) {
+	if !ok || !held.board.Absence.StoodFor(coord.StoreNowOn[coord.InPositions](f.storedNow()), grace) {
 		return false, nil
 	}
 	delete(f.homeBoards, handle)
 	return true, nil
 }
 
-// HomeBoardOwners is every seat holding a board, by handle, with its stamp.
+// HomeBoardOwners is every seat holding a board, by handle, with its mark.
 func (f *Fleet) HomeBoardOwners(context.Context) ([]coord.HomeBoardOwner, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	owners := make([]coord.HomeBoardOwner, 0, len(f.homeBoards))
 	for handle, held := range f.homeBoards {
-		owners = append(owners, coord.HomeBoardOwner{Handle: handle, AbsentSince: held.board.AbsentSince})
+		owners = append(owners, coord.HomeBoardOwner{Handle: handle, Absence: held.board.Absence})
 	}
 	slices.SortFunc(owners, func(a, b coord.HomeBoardOwner) int { return cmp.Compare(a.Handle, b.Handle) })
 	return owners, nil

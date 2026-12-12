@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // keeper is a table that keeps every policy it is told.
@@ -26,12 +27,12 @@ func TestARouterReportsEveryPolicyToATableThatKeepsThem(t *testing.T) {
 	outer := &keeper{ServeMux: http.NewServeMux(), policies: map[string]authz.Policy{}}
 	ok := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
 
-	direct := authz.NewRouter(outer, nil)
+	direct := authz.NewRouter(outer, nil, fleettime.New(nil, nil))
 	if err := direct.Handle("GET /worklet", authz.Policy{Action: authz.ActionWorkList}, ok); err != nil {
 		t.Fatal(err)
 	}
 	inner := http.NewServeMux()
-	sub := authz.NewRouter(authz.Within(inner, outer), nil)
+	sub := authz.NewRouter(authz.Within(inner, outer), nil, fleettime.New(nil, nil))
 	if err := sub.Handle("GET /config", authz.Policy{Action: authz.ActionConfigRead}, ok); err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/colleague"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -67,7 +68,7 @@ func ownRecordToolsDecidedBy(t *testing.T, person *personSpy, views *viewStore,
 
 	t.Helper()
 	if authorize == nil {
-		authorize = builtin.Decide(handleChart{})
+		authorize = builtin.Decide(handleChart{}, fleettime.New(nil, nil))
 	}
 	trk := newFakeTracker()
 	company := ownRecordCompany()
@@ -148,7 +149,7 @@ func TestAMissedNameListsTheRosterToWhoeverMayReadIt(t *testing.T) {
 		{"a tracker holder", []iam.Grant{iam.GrantWorklet}, nil, true},
 		{"an admin", []iam.Grant{iam.GrantAdmin}, nil, true},
 		{"a caller the roster question is refused", []iam.Grant{iam.GrantAdmin},
-			refuseRoster(builtin.Decide(handleChart{})), false},
+			refuseRoster(builtin.Decide(handleChart{}, fleettime.New(nil, nil))), false},
 	} {
 		surface := ownRecordToolsDecidedBy(t, &personSpy{}, &viewStore{}, c.authorize)
 		got, err := surface[worklet.SetPrioritiesTool].Call(
@@ -306,7 +307,7 @@ func personDeps(person *personSpy, dir *directory) builtin.WorkDeps {
 		Seats:        func() []colleague.Seat { return builtin.Corpus(company, nil, nil) },
 		Actor:        builtin.PrincipalActor,
 		Holders:      dir,
-		Authorize:    builtin.Decide(handleChart{}),
+		Authorize:    builtin.Decide(handleChart{}, fleettime.New(nil, nil)),
 	}
 }
 

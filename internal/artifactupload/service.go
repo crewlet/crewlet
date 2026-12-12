@@ -11,6 +11,8 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	"github.com/crewlet/crewlet/internal/artifactupload/vendor"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
@@ -162,9 +164,13 @@ type Deps struct {
 	// nil counts none.
 	Objectives Objectives
 
-	// Now is the clock every reservation and key is judged by; nil is the
-	// wall clock.
+	// Now is the clock every key is minted on and an upload's window is
+	// timed by; nil is the wall clock.
 	Now func() time.Time
+
+	// Clock is the fleet's time a hold's lapse is minted and judged on, the
+	// engine's FleetTime(): every node reads the one ledger ([holdClock]).
+	Clock fleettime.Clock
 
 	// Monotonic is the clock a finalize's exclusive window is held on, never
 	// compared with another machine's; nil is the wall clock with its
@@ -193,6 +199,7 @@ type Service struct {
 	meter    Meter
 	judged   Objectives
 	now      func() time.Time
+	fleet    fleettime.Clock
 	mono     func() time.Time
 	turns    *turnGuard
 }
@@ -228,12 +235,16 @@ func New(deps Deps) (*Service, error) {
 	case len(deps.Hosts.Hosts) == 0:
 		return nil, errors.New("artifactupload: the CDN allowlist is required: the linter " +
 			"holds every page's scripts to it")
+	case deps.Clock.IsZero():
+		return nil, errors.New("artifactupload: Deps.Clock is unset; pass the engine's FleetTime(): " +
+			"every node judges a hold's lapse")
 	}
 	s := &Service{
 		objects: deps.Objects, res: deps.Reservations, leases: deps.Leases, ttl: deps.FinalizeTTL,
 		holder: deps.Holder, writes: deps.Writes, reads: deps.Reads,
 		presign: deps.Presign, limits: deps.Limits, vendor: deps.Vendor, hosts: deps.Hosts,
 		runtimes: deps.Runtimes, kits: deps.Kits, meter: deps.Meter, judged: deps.Objectives, now: deps.Now,
+		fleet: holdClock(deps.Clock),
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }
@@ -270,8 +281,16 @@ const holdTail = collect.PendingGrace + 2*collect.CollectInterval
 // reservation's records at least this long after their last write.
 const MaxHold = objstore.MaxPresignTerm + time.Duration((artifacts.MaxTextFileBytes+objstore.MiB-1)/objstore.MiB)*objstore.MiBPace + holdTail
 
-// holdUntil is the end of a hold whose bytes are stored no later than last.
-func holdUntil(last time.Time) time.Time { return last.Add(holdTail) }
+// holdIn is the end of a hold whose bytes are stored no later than last from
+// now, stamped at the fleet's latest: no node drops it before the collector
+// could have taken them (ADR-0203).
+func (s *Service) holdIn(last time.Duration) fleettime.Deadline {
+	return s.fleet.DeadlineIn(last + holdTail)
+}
+
+// holdClock is the fleet's time a hold is minted and judged on, held to
+// [iam.WindowClockErr]: a hold is one of the windows ADR-0203 lists.
+func holdClock(fleet fleettime.Clock) fleettime.Clock { return fleet.WithinAtMost(iam.WindowClockErr) }
 
 // MaxReportWarnings bounds the warnings a publish answers: past fifty the
 // author has the patterns (the linter reports ten of a kind a file), and the

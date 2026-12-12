@@ -143,6 +143,7 @@ func browserCoordinator(t *testing.T, rig *waiterRig,
 	refresh func(context.Context, *Manager, PendingRun, Sandbox, RecordHanded)) *Coordinator {
 	t.Helper()
 	c, err := NewCoordinator(CoordinatorOptions{
+		Fleet:  fleetOf(func() time.Time { return rig.now }),
 		Pushes: &pushSpy{}, Answers: rigAnswers(), Leads: rigLeads(),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,
 		Resume: &resumeSpy{}, Audience: &audienceSpy{},

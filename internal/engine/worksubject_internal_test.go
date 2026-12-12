@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/changefeed"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -539,12 +540,12 @@ func TestAScheduledTurnParksWithItsDeadline(t *testing.T) {
 		t.Fatalf("decode the suspension: ok=%v err=%v", ok, err)
 	}
 	ends := began.Add(30 * time.Minute)
-	if state.Deadline.Before(ends) || state.Deadline.After(ends.Add(time.Minute)) {
+	if shown := state.Deadline.Shown(); shown.Before(ends) || shown.After(ends.Add(time.Minute)) {
 		t.Errorf("the turn parks deadline %v, want its cap from when it began, about %v",
-			state.Deadline, ends)
+			state.Deadline.Shown(), ends)
 	}
 	if !row.Deadline.Equal(state.Deadline) {
-		t.Errorf("the run carries deadline %v, want the turn's %v", row.Deadline, state.Deadline)
+		t.Errorf("the run carries deadline %v, want the turn's %v", row.Deadline.Shown(), state.Deadline.Shown())
 	}
 }
 
@@ -621,14 +622,14 @@ func TestAParkCarriesWhatTheTurnWrote(t *testing.T) {
 	company := e.Company()
 	seat := company.Org.AgentSeatByHandle("swe")
 	turnContext := &turnctx.Turn{RunID: "run-code", Seat: seat, Org: company.Org}
-	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{
+	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{Fleet: fleettime.New(nil, nil),
 		Reply: turn.NoReply(), Launcher: launcherStub{}, Sessions: e.sessions,
 		Turn: runner.Turn{RunID: "run-code", Context: turnContext},
 	})
 	if err != nil {
 		t.Fatalf("RunnerFor: %v", err)
 	}
-	res, err := turn.Run(t.Context(), r, company.TurnSettings(time.Time{}),
+	res, err := turn.Run(t.Context(), r, company.TurnSettings(fleettime.Deadline{}, fleettime.New(nil, nil)),
 		turn.Input{RunID: "run-code", Reply: turn.NoReply()})
 	if err != nil || !res.Suspended {
 		t.Fatalf("turn.Run = %+v, %v; the turn did not park", res, err)
@@ -643,7 +644,7 @@ func TestAParkCarriesWhatTheTurnWrote(t *testing.T) {
 	written.Add(workletTask)
 	deadline := time.Date(2026, 9, 1, 9, 30, 0, 0, time.UTC)
 	if resumable, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
-		written: written, ask: "the ask", deadline: deadline,
+		written: written, ask: "the ask", deadline: fleettime.StoredDeadline(deadline),
 	}, segmentCharge{}); err != nil || !resumable {
 		t.Fatalf("persistSuspension = %v, %v; want the run recorded", resumable, err)
 	}
@@ -653,8 +654,8 @@ func TestAParkCarriesWhatTheTurnWrote(t *testing.T) {
 	}
 	// AND WHEN THE TURN'S CAP ENDS: the segment that collects the run is
 	// held to the turn's deadline, not to one measured from its own start.
-	if !state.Deadline.Equal(deadline) {
-		t.Errorf("the suspension carries deadline %v, want the turn's %v", state.Deadline, deadline)
+	if !state.Deadline.Shown().Equal(deadline) {
+		t.Errorf("the suspension carries deadline %v, want the turn's %v", state.Deadline.Shown(), deadline)
 	}
 	if len(state.Written) != 1 || state.Written[0] != workletTask || state.WrittenMany {
 		t.Errorf("the suspension carries %+v (many %v), want the task written before the park",

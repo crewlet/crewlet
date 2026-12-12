@@ -12,7 +12,7 @@
     "test": "node scripts/owned-tmpdir.mjs vitest run",
     "test:layout": "node scripts/owned-tmpdir.mjs vitest run --config vitest.layout.config.ts",
     "test:watch": "node scripts/owned-tmpdir.mjs vitest",
-    "bench": "node scripts/owned-tmpdir.mjs vitest bench --run",
+    "bench": "node scripts/owned-tmpdir.mjs vitest bench --run --config vitest.bench.config.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

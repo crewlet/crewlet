@@ -103,9 +103,11 @@ func (e *Engine) heldParks() heldParks {
 }
 
 // inboxParkedHere reports whether one of this node's parks holds seat's inbox:
-// the budget's, on whatever floor it waits for room for, or the provider's.
+// the budget's, on whatever floor it waits for room for, the provider's, or the
+// company's hold.
 func (e *Engine) inboxParkedHere(seat uuid.UUID) bool {
-	return e.budgetParks.parking(seat) != nil || e.providerParks.parking(seat) != nil
+	return e.budgetParks.parking(seat) != nil || e.providerParks.parking(seat) != nil ||
+		e.hold.parks.parking(seat) != nil
 }
 
 // parked is whether a park of the node holding seat holds its inbox: this

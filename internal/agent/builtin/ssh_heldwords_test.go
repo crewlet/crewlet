@@ -11,9 +11,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -23,13 +25,13 @@ func heldOperate(t *testing.T, args map[string]any) sandbox.Ask {
 	t.Helper()
 	cfg, o, chart := sshFixture(t)
 	reg := tools.NewRegistry()
-	if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Servers: &fakeServers{cfg: cfg},
+	if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil), Servers: &fakeServers{cfg: cfg},
 		Requesters: healthRequesters(), Chart: chart}}); err != nil {
 		t.Fatal(err)
 	}
 	desk := &askDesk{outcome: sandbox.AskRecorded}
 	exec := tools.NewSurface("execute", reg.Snapshot(), []string{builtin.SSHOperateTool}).
-		WithHolder(builtin.NewCallHold(desk, callSeal(t), nil, nil)).ForTurn(sshTurn(o, "sre", "", nil))
+		WithHolder(builtin.NewCallHold(desk, callSeal(t), nil, nil, sandboxtest.Fleet(nil))).ForTurn(sshTurn(o, "sre", "", nil))
 	res, err := exec.Execute(asExecutor("sre"), llm.ToolCall{Name: builtin.SSHOperateTool, Arguments: args})
 	if err != nil {
 		t.Fatal(err)

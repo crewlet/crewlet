@@ -1605,6 +1605,23 @@ func TestTheSeatBudgetsSchemaStatesItsFloorAndCeiling(t *testing.T) {
 	}
 }
 
+// A SEAT GRANT'S EXPIRY IS A DATE-TIME IN THE SCHEMA, as the instant it held
+// before it became a fleettime.Lapse: an editor offers the timestamp the
+// decoder reads, never the stamp's unexported field. Mutation: drop the
+// Lapse entry from the schema's overrides and its format is gone.
+func TestASeatGrantsExpiryIsADateTimeInTheSchema(t *testing.T) {
+	t.Parallel()
+	defs, _ := schemaDoc(t, TierCompany)["$defs"].(map[string]any)
+	grant, _ := defs["SeatGrant"].(map[string]any)
+	props, _ := grant["properties"].(map[string]any)
+	for _, field := range []string{"expires_at", "granted_at"} {
+		prop, _ := props[field].(map[string]any)
+		if prop["format"] != "date-time" {
+			t.Errorf("%s is %v in the schema, want a date-time", field, prop)
+		}
+	}
+}
+
 // The artifact has to work on the config it ships beside. The example
 // carries the `# yaml-language-server: $schema=` modeline, so a schema that
 // rejected it would put red underlines through the file a new operator

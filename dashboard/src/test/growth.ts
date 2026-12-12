@@ -17,7 +17,10 @@
  * under the bound at worst, and the historical regressions read 471 to 1,073,
  * 2.6 times over it at worst. A regression whose linear term is large reads
  * well under 1,024 at a small run, so a case whose regression read under
- * twice the bound takes a larger base run (`inlineTokens.test.ts`). Sixteen
+ * twice the bound takes a larger base run (`inlineTokens.test.ts`). That can
+ * narrow the other margin: a pass that allocates as it reads costs more a
+ * character once what it holds outgrows V8's young generation, and the rooms
+ * case reads about three times under the bound at its base of 8,000. Sixteen
  * times, with a bound of 64, was not enough under a full parallel suite.
  *
  * THE PROCESS'S CPU TIME, NOT THE WALL CLOCK. Under a full parallel suite

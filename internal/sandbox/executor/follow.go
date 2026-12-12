@@ -53,6 +53,23 @@ const liveAnswerRoom = 500 * time.Millisecond
 // waiting for a set holds no more than this.
 const liveBatchBytes = 4 * failureReadPiece
 
+// stageSets is the node's stage buffers as a read takes them
+// ([redact.StageBuffers]): in the ordinary line, or in the first.
+type stageSets interface {
+	Take(ctx context.Context) (*redact.StageSet, error)
+	TakeFirst(ctx context.Context) (*redact.StageSet, error)
+}
+
+// firstBatches is how many batches of a turn cap's count's read take the
+// first line of the node's stage buffers ([redact.StageBuffers.TakeFirst]):
+// those past where the stream stood at the count's last read, once the
+// reading has caught up to it. Two of [liveBatchBytes], 256 KiB a 2 s tick,
+// at least what the fastest stream measured writes in one (68 KiB/s, 136
+// KiB), so a count keeping up never queues behind the node's catch-ups, and a
+// catch-up (a backlog, a new version read from its first byte) is queued as
+// any other: the first line's takes are bounded, so the rest meet a bound.
+const firstBatches = 2
+
 // liveRangeAll asks [sandbox.Sandbox.OpenRange] for all a file holds past an
 // offset, short of overflowing one.
 const liveRangeAll = math.MaxInt64 / 2
@@ -124,9 +141,11 @@ func (f *follower) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.LiveR
 }
 
 // Advance implements [sandbox.LiveReading]: the event stream alone, read on
-// for its collection under the share a view's read takes; what it settles
-// waits in the transcript's view for the next Read.
-func (f *follower) Advance(ctx context.Context, box sandbox.Sandbox) error {
+// for its collection, or for a turn cap's count where count says so, under
+// the share a view's read takes; what it settles waits in the transcript's
+// view for the next Read. A count's read takes the first line of the node's
+// stage buffers for its new bytes alone ([firstBatches]).
+func (f *follower) Advance(ctx context.Context, box sandbox.Sandbox, count bool) error {
 	paths := PathsFor(box)
 	out := f.runner.harness.Output(paths)
 	if !out.Events {
@@ -137,9 +156,43 @@ func (f *follower) Advance(ctx context.Context, box sandbox.Sandbox) error {
 		return err
 	}
 	f.events.keepLast = out.keepsLast()
+	f.events.counting = count
 	err = f.events.read(ctx, box, out.Stdout, f.now().Add(liveReadShare), done, f.now)
+	f.events.counting, f.events.firstLeft = false, 0
 	f.hear()
 	return err
+}
+
+// Count implements [sandbox.LiveReading]: what the event stream's decoder has
+// counted, the decoder its collection goes on from.
+func (f *follower) Count() sandbox.LiveCount {
+	s := &f.events
+	if !s.began {
+		return sandbox.LiveCount{}
+	}
+	return sandbox.LiveCount{RequestCount: decoderCount(s.decoded.dec), Counted: true, File: s.id, At: s.pos,
+		Behind: s.behind()}
+}
+
+// Demote implements [sandbox.LiveReading]: the event stream's decoder and its
+// place, its transcript, redaction and text let go of ([demotedCount]); nil
+// where the reading has begun no event stream.
+func (f *follower) Demote() sandbox.KeptCount {
+	s := &f.events
+	if !s.began {
+		return nil
+	}
+	countOnly(s.decoded.dec)
+	_ = s.decoded.dec.Entries(false)
+	k := &demotedCount{runner: f.runner, now: f.now, began: true,
+		id: s.id, dec: s.decoded.dec, lines: s.decoded.lines, size: s.size}
+	f.events, f.errs = liveStream{}, liveStream{}
+	return k
+}
+
+// decoderCount is what dec has counted.
+func decoderCount(dec Decoder) sandbox.RequestCount {
+	return sandbox.RequestCount{Requests: dec.Requests(), InFlight: dec.InFlight(), Undecided: dec.Undecided()}
 }
 
 // hear makes the transcript the account shown once it has had an entry, and
@@ -173,7 +226,7 @@ type liveStream struct {
 	// sets are the node's stage buffers each read redacts through
 	// ([liveStream.redacting]).
 	newRed func(io.Writer) liveRedaction
-	sets   *redact.StageBuffers
+	sets   stageSets
 
 	// began is whether a version of the stream is being read: id is the
 	// file it is, as its last open found it, and versions how many the
@@ -188,6 +241,14 @@ type liveStream struct {
 	unended   int
 	// ended is whether it was read to its end once the job was done.
 	ended bool
+	// counting is whether the read under way is a turn cap's count's, mark
+	// the size its last such read opened the stream at (-1 for a version
+	// begun since, all of which is a backlog), and firstFrom and firstLeft
+	// where the read under way's first-line batches may begin and how many
+	// it has left ([firstBatches]).
+	counting        bool
+	mark, firstFrom int64
+	firstLeft       int
 
 	// text is a stream shown as written; an event stream's is its
 	// transcript's ([transcriptLines.watch]).
@@ -200,6 +261,7 @@ type liveStream struct {
 
 // begin starts reading the version of the stream id names, from its first byte.
 func (s *liveStream) begin(id sandbox.FileIdentity) {
+	s.mark = -1
 	if s.began {
 		s.versions++
 	}
@@ -239,6 +301,13 @@ func (s *liveStream) read(ctx context.Context, box sandbox.Sandbox, path string,
 	}
 	defer func() { _ = body.Close() }()
 	s.size = size
+	if s.counting {
+		s.firstFrom, s.firstLeft = s.mark, firstBatches
+		if s.firstFrom < 0 {
+			s.firstFrom = size
+		}
+		s.mark = size
+	}
 	src := io.LimitReader(body, size-s.pos)
 	var whole bool
 	if s.events != nil {
@@ -428,7 +497,12 @@ func (s *liveStream) redacting(ctx context.Context, f func()) error {
 		f()
 		return nil
 	}
-	set, err := s.sets.Take(ctx)
+	take := s.sets.Take
+	if s.firstLeft > 0 && s.pos >= s.firstFrom {
+		take = s.sets.TakeFirst
+		s.firstLeft--
+	}
+	set, err := take(ctx)
 	if err != nil {
 		return fmt.Errorf("executor: reading the %s: %w", s.account, err)
 	}

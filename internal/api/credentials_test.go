@@ -203,7 +203,7 @@ func (n *socketNode) tabOn(t *testing.T, login string, absolute time.Time, path 
 	n.rows.mu.Lock()
 	n.rows.rows[person] = session.Identity{
 		Applied: cookieApplied, Generation: 1,
-		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: at},
+		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: fleettime.New(func() time.Time { return at }, nil).Proved()},
 		Person: session.PersonRow{Found: true, Epoch: 1, Stage: iam.StageActive,
 			Login: login, Grants: []iam.Grant{iam.GrantWorklet}},
 	}

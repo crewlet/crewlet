@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -29,7 +30,7 @@ func instructionsTool(t *testing.T, fleet *coordmem.Fleet) tools.Callable {
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Instructions: builtin.InstructionsDeps{Store: fleet, Actor: builtin.PrincipalActor,
 			Now: func() time.Time { return boardNow }},
-		Authorize: builtin.Decide(seatLeads),
+		Authorize: builtin.Decide(seatLeads, fleettime.New(nil, nil)),
 	}) {
 		if tool.Name() == builtin.SaveInstructionsTool {
 			return tool

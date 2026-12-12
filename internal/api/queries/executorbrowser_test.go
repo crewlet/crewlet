@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -126,7 +127,7 @@ func TestOnlyThePeopleWhoLeadASeatReadItsBrowsersState(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			reader := &recordingBrowsers{outcome: screen.OutcomeReady}
-			got, err := browserState(c.caller, queries.Sources{ExecutorBrowser: reader, Sandbox: c.runs,
+			got, err := browserState(c.caller, queries.Sources{FleetTime: fleettime.New(nil, nil), ExecutorBrowser: reader, Sandbox: c.runs,
 				Chart: c.chart})
 			var refusal *queries.Refusal
 			switch {
@@ -165,7 +166,7 @@ func TestOnlyThePeopleWhoLeadASeatReadItsBrowsersState(t *testing.T) {
 func TestACallerThisNodeCouldNotTellIsUndecidedNeverRefused(t *testing.T) {
 	t.Parallel()
 	caller := iam.WithUnresolved(t.Context(), errors.New("the identity estate did not answer"))
-	s := queries.Sources{ExecutorBrowser: &recordingBrowsers{outcome: screen.OutcomeReady},
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), ExecutorBrowser: &recordingBrowsers{outcome: screen.OutcomeReady},
 		Sandbox: fixedRuns{browserRun()}, Chart: leadsChart{lead: "ana", report: "swe"}}
 	if _, err := browserState(caller, s); !errors.Is(err, queries.ErrUnavailable) {
 		t.Errorf("the question was answered %v, want unavailable", err)
@@ -186,7 +187,7 @@ func TestABrowserQuestionNamesItsJobByTurnAndLaunch(t *testing.T) {
 	t.Parallel()
 	runs := &countedRuns{fixedRuns: fixedRuns{browserRun()}}
 	reader := &recordingBrowsers{outcome: screen.OutcomeReady}
-	s := queries.Sources{ExecutorBrowser: reader, Sandbox: runs, Chart: flatChart{}}
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), ExecutorBrowser: reader, Sandbox: runs, Chart: flatChart{}}
 	for _, params := range []map[string]any{
 		{"turn_id": "t1"}, {"launch_id": browserLaunch.String()},
 		{"turn_id": " ", "launch_id": browserLaunch.String()},
@@ -255,7 +256,7 @@ func TestARunNoRecordNamesIsNotRunningAndAsksNoHolder(t *testing.T) {
 		"an administrator":   everyGrant(t),
 		"a person who leads": asSeat(t, "ana"),
 	} {
-		got, err := browserState(caller, queries.Sources{ExecutorBrowser: reader, Sandbox: fixedRuns{},
+		got, err := browserState(caller, queries.Sources{FleetTime: fleettime.New(nil, nil), ExecutorBrowser: reader, Sandbox: fixedRuns{},
 			Chart: leadsChart{lead: "ana", report: "swe"}})
 		status, ok := got.(screen.Status)
 		if err != nil || !ok || status.Outcome != screen.OutcomeNotRunning || status.RecordStatus != "" ||
@@ -290,7 +291,7 @@ func TestTheReaderIsHandedTheRecordTheDecisionRead(t *testing.T) {
 	} {
 		runs := &countedRuns{fixedRuns: fixedRuns{run}}
 		reader := &recordingBrowsers{outcome: screen.OutcomeReady}
-		if _, err := browserState(caller, queries.Sources{ExecutorBrowser: reader, Sandbox: runs,
+		if _, err := browserState(caller, queries.Sources{FleetTime: fleettime.New(nil, nil), ExecutorBrowser: reader, Sandbox: runs,
 			Chart: leadsChart{lead: "ana", report: "swe"}}); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

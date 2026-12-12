@@ -42,7 +42,7 @@ func CodeToolDeps(e *Engine) builtin.CodeDeps {
 	// and the search is the engine's own scatter ([Engine.CodeSearch]), so a
 	// seat's tool and a person's route search on the same terms.
 	deps := builtin.CodeDeps{Code: seam, Writer: seam, Holder: seam, CloneURL: e.cloneURL,
-		Requesters: turnRequesters{engine: e}, Chart: ChartAuthorityOf(e), Searcher: e,
+		Requesters: turnRequesters{engine: e}, Chart: ChartAuthorityOf(e), Clock: e.FleetTime(), Searcher: e,
 		Placement: codePlacement{router: e.router, limits: e.codeLimits},
 		// Mentions read the chart current at the write ([LiveMentions]), for
 		// the ceiling's reason.

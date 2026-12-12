@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -52,7 +53,7 @@ func TestASignInIsAProofAStepUpSurfaceAccepts(t *testing.T) {
 	if rec := r.signInCookie(t, "jane.doe", password, appCode(t, clock)); rec.Code != http.StatusOK {
 		t.Fatalf("sign-in answered %d", rec.Code)
 	}
-	if len(r.estate.starts) != 1 || !r.estate.starts[0].ProvedAt.Equal(clock) {
+	if len(r.estate.starts) != 1 || !r.estate.starts[0].ProvedAt.Shown().Equal(clock) {
 		t.Errorf("the session opened as %+v, want it proved at the sign-in's %s",
 			r.estate.starts, clock)
 	}
@@ -67,7 +68,7 @@ func TestASignInIsAProofAStepUpSurfaceAccepts(t *testing.T) {
 			Login: "jane.doe", Kind: iam.KindPerson, Stage: iam.StageActive,
 		}
 		if !proved.IsZero() {
-			p.ReauthAt = proved.Add(time.Hour)
+			p.ReauthAt = fleettime.New(func() time.Time { return proved }, nil).LapseIn(time.Hour)
 		}
 		req := httptest.NewRequest(http.MethodPost, "/auth/totp", nil)
 		req = req.WithContext(iam.WithPrincipal(req.Context(), p))
@@ -107,7 +108,7 @@ func TestChangingHowYouProveWhoYouAreAsksTheStepUpWindow(t *testing.T) {
 		p := iam.Principal{
 			ID:    uuid.MustParse(r.estate.person.ID),
 			Login: "jane.doe", Kind: iam.KindPerson, Stage: iam.StageActive,
-			ReauthAt: proved.Add(time.Hour),
+			ReauthAt: fleettime.New(func() time.Time { return proved }, nil).LapseIn(time.Hour),
 		}
 		req := httptest.NewRequest(http.MethodPost, path, nil)
 		req = req.WithContext(iam.WithPrincipal(req.Context(), p))

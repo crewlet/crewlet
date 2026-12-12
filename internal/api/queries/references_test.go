@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/named"
 )
@@ -21,7 +22,7 @@ import (
 func referenceSources(t *testing.T) (*queries.Registry, *[]string) {
 	t.Helper()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil)})
 	var asked []string
 	answer := func(what string, body func(p queries.Params) (any, error)) queries.Answer {
 		return func(ctx context.Context, p queries.Params) (any, error) {

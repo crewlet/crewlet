@@ -28,6 +28,7 @@ import { LiveSocket, Store, type OrgProjection } from "~/protocol/index.ts";
 import { blobAnswer, inkedLine, type StubBlob } from "~/test/codeScreens.tsx";
 import { NearBy } from "~/test/nearBy.ts";
 import { withDerived } from "~/test/org.ts";
+import { settled } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { CommitPage } from "./CommitPage.tsx";
 import { ComparePage } from "./ComparePage.tsx";
@@ -1476,7 +1477,7 @@ test("the lines draw plain while the blobs are read", async () => {
   await load("go");
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
-  stubEngine({
+  const { asked } = stubEngine({
     patch: [NOTES_PATCH],
     files: [[goFile()]],
     blobs: {
@@ -1487,7 +1488,7 @@ test("the lines draw plain while the blobs are read", async () => {
   mount(<CommitPage repo="web" sha={SHA} />, COMMIT_FILE("app.go"));
 
   expect(await screen.findByText("func Later() {}")).toBeTruthy();
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settled(() => asked.length);
   expect(document.querySelector('.crewlet-diff-view [class^="code-syn-"]')).toBeNull();
   release();
   await waitFor(() =>
@@ -1496,8 +1497,11 @@ test("the lines draw plain while the blobs are read", async () => {
 });
 
 // A SIDE A FILE IS ABSENT FROM HAS NO BLOB, and a binary or lineless file is
-// read for none. Mutations: an absent side read by the other side's id, and
-// the lineless check dropped, each fail.
+// read for none. Decided with the grammar in hand: a blob is read only for a
+// path whose grammar has arrived, so with its chunk still on the way a read
+// would be asked after the case had looked. Mutations: an absent side read
+// by the other side's id, and every file's sides read whether it draws lines
+// or not, each fail.
 test.each([
   [
     "an added file reads only its newer blob",
@@ -1519,6 +1523,7 @@ test.each([
     [],
   ],
 ] as const)("%s", async (_, file, patch, read) => {
+  await load("go");
   const text = "package app\nfunc N() {}\n";
   const { asked } = stubEngine({
     patch: [patch.join("\n")],
@@ -1534,7 +1539,7 @@ test.each([
         ? "A binary file: git draws no lines of it."
         : "Renamed from old.go, its lines unchanged.";
     expect(await screen.findByText(said)).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settled(() => asked.length);
   }
   expect(reads(asked, "code_blob").map((u) => u.searchParams.get("ref"))).toEqual(read);
 });

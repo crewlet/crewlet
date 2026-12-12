@@ -639,12 +639,28 @@ describe("cost", () => {
     );
   });
 
-  test.each([
-    ["10,000 rooms", "#e2e ".repeat(10_000)],
-    ["2,000 names past a room's longest", `#${"a".repeat(80)} `.repeat(2_000)],
+  // A RUN OF ROOMS, and of `#name`s longer than any room's, by growth like
+  // every case here, never by the wall clock, which a loaded machine moves.
+  // Both take 8,000 characters, where each regression reads about three times
+  // the bound or more: settling each token against every one chosen read rooms
+  // at 500 to 625 in sixteen runs of seventeen (and 328 under a load of 43 on
+  // twelve cores), and lower-casing the rest of the run at each `#` read rooms
+  // at 691 to 924 and names at 592 to 676. At 4,000 the settling read rooms at
+  // 348 to 410, under twice the bound (the least `test/growth.ts` asks of a
+  // base) in four runs of eleven, and lower-casing read names at 435 to 446.
+  // The linear pass reads 28 to 35 for names and 24 to 61 for rooms, whose
+  // tokens, one every five characters, outgrow V8's young generation over the
+  // larger run and so cost more a character.
+  test.each<[string, (n: number) => string]>([
+    ["rooms", (n) => "#e2e ".repeat(n / 5)],
+    ["names past a room's longest", (n) => `#${"a".repeat(80)} `.repeat(n / 82)],
   ])("%s read in linear time", (_, text) => {
-    const start = performance.now();
-    inlineTokens(text, new Set(["a"]), NO_SCOPE, new Set(["e2e", "a".repeat(64)]));
-    expect(performance.now() - start).toBeLessThan(250);
+    const rooms = new Set(["e2e", "a".repeat(64)]);
+    holdsLinear(
+      growth((size) => {
+        const run = text(size);
+        return () => inlineTokens(run, OWNERS, NO_SCOPE, rooms);
+      }, 8_000),
+    );
   });
 });

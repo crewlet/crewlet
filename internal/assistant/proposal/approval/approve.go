@@ -174,7 +174,7 @@ func (a *Approver) Approve(ctx context.Context, ap Approval) (wire.ProposalAnswe
 	// a refusal leaves the proposal waiting and the dashboard's step-up
 	// dialog replays the same approval. Bound to the person, never to the
 	// session: confirming rotates the session, and the proposal is theirs.
-	if (p.StepUp || a.d.StepUp(p.Act)) && !d.person.Proved(iam.RecencyStepUp, now) {
+	if (p.StepUp || a.d.StepUp(p.Act)) && !d.person.Proved(iam.RecencyStepUp, a.d.Clock) {
 		return wire.ProposalAnswer{}, ErrStepUp
 	}
 	switch carries, carriesErr := a.d.Turns.Carries(ctx, d.person.ID, p.Conversation, p.Turn); {
@@ -424,7 +424,7 @@ func (a *Approver) retry(ctx context.Context, d decider, p assistantdomain.Propo
 	if err := proposal.Verify(p, digest); err != nil {
 		return wire.ProposalAnswer{}, err
 	}
-	if (p.StepUp || a.d.StepUp(p.Act)) && !d.person.Proved(iam.RecencyStepUp, a.d.Now()) {
+	if (p.StepUp || a.d.StepUp(p.Act)) && !d.person.Proved(iam.RecencyStepUp, a.d.Clock) {
 		return wire.ProposalAnswer{}, ErrStepUp
 	}
 	if p.State != wire.ProposalUnknown {

@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -27,7 +28,7 @@ func operatorTool(t *testing.T, f *fakeArtifacts, data *fakeData, name string) t
 	chart := artifactChart{}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Artifacts: artifactDeps(f, chart, requesters{}), ArtifactData: artifactDataDeps(data),
-		Authorize: builtin.Decide(chart)}) {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}) {
 		if tool.Name() == name {
 			return tool
 		}

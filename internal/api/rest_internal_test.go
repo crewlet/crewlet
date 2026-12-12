@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
@@ -84,7 +85,7 @@ func TestAMirrorRefusesAPrincipalWhoseStageMayNotAct(t *testing.T) {
 // empty value: the case is about who a mirror answers, not what it carries.
 func mirrorService(t *testing.T) *stream.Service {
 	t.Helper()
-	svc, err := stream.NewService(livestate.New(), stream.Options{
+	svc, err := stream.NewService(livestate.New(), stream.Options{Fleet: fleettime.New(nil, nil),
 		Health:    func() stream.Health { return Health{Status: StatusOK} },
 		Posture:   func(stream.Health) stream.FramePosture { return stream.FrameLive },
 		Seats:     func() tokens.Seats { return tokens.Seats{} },

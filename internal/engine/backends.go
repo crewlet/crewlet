@@ -1008,6 +1008,7 @@ func coordinationStoresOf(b *config.Bootstrap) coordinationStores {
 		fleet: kv.FleetConfig{
 			MaxRateWindow:     coord.MaxRateWindow,
 			MaxClaimTTL:       coord.MaxClaimTTL,
+			MaxSpendClaimTTL:  coord.MaxSpendClaimTTL,
 			LedgerRetention:   coord.LedgerRetention,
 			FireRetention:     coord.FireRetention,
 			FollowRetention:   coord.FollowRetention,

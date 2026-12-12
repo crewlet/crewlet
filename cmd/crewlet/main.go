@@ -1729,6 +1729,8 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		// The directory, so a write taking away a held human seat is refused
 		// naming the holder. Every estate node runs the identity domain.
 		Holders: configapi.DirectoryHolders(e.IAM(), e.FleetTime()),
+		// The fleet's time a write's step-up proof is judged on.
+		Clock: e.FleetTime(),
 		// Who alone may change a managed document (ADR-0030): Tier A's writer
 		// list, the one field of Tier A this surface reads.
 		CompanyWriters: boot.API.Auth.CompanyWriters,
@@ -1744,6 +1746,9 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		// The agent seat limit set through the operate grant, which a
 		// written document is held to.
 		AgentSeatLimit: e.AgentSeatLimit,
+		// What whatever runs the engine withholds, which no write takes up
+		// (ADR-0209).
+		Withheld: engine.WithheldFeatures(e),
 		// The engine's name for this node, never boot.Node.ID, which is empty
 		// when named through CREWLET_NODE_ID; /health and the fleet answer
 		// name it the same way.
@@ -1856,7 +1861,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			"engine.New opens it beside the identity estate on every node holding the estate")
 	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
-		Fleet: e.Backends().Fleet, Cipher: cipher,
+		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
 		ActiveKeyID: boot.Secrets.ActiveKeyID,
 		// The identity estate's half of a rotation and the access log's
 		// commands, and the assistant's and executor sessions', which a
@@ -1975,7 +1980,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// opened it, so another would 401 a healthy run's box.
 		Bridge: e.Bridge(),
 		// The engine's trail, which the guard counts a refused bearer through.
-		AuthEvents:   e.AuthEvents(),
+		AuthEvents: e.AuthEvents(),
+		// The fleet's time every route is decided on and a credential
+		// presented here proves itself on (ADR-0203).
+		FleetTime:    e.FleetTime(),
 		QueueBackend: e.Backends().Queue.Backend(),
 		// A question with no source comes back unknown, not empty: "no event
 		// log on this node" differs from "the company has done nothing".
@@ -2044,6 +2052,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Insights: e.Backends().Fleet,
 			// The company's limits record, whose notices every member reads.
 			OperatorLimits: e.Backends().Fleet,
+			// What whatever runs the engine withholds, refused where each is
+			// read (ADR-0209).
+			Withheld: engine.WithheldFeatures(e),
 			// What the Advisor's model pass runs on (ADR-0164).
 			AdvisorModel: engine.AdvisorModels(e),
 			// The company's one knowledge backend, behind the seam a seat's

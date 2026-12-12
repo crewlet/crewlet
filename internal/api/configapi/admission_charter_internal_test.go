@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -25,7 +26,7 @@ func TestACharterWriteThroughTheAssistantIsTheAdministratorsOwn(t *testing.T) {
 	t.Parallel()
 	keyboard := iam.Principal{ID: uuid.New(), Login: "ana.admin", Kind: iam.KindPerson,
 		Seat: "ana", Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	through := func(scope iam.AssistScope) iam.Principal {
 		p := keyboard
 		p.Via, p.AssistScope = iam.AssistName(uuid.Must(uuid.NewV7())), scope
@@ -59,7 +60,7 @@ func TestACharterWriteThroughTheAssistantIsTheAdministratorsOwn(t *testing.T) {
 		{"the charter, at the keyboard", keyboard, &charter, true, true},
 		{"a renaming draft, at the keyboard", keyboard, &renamed, true, true},
 	} {
-		err := admit(t.Context(), c.p, prior, c.next, false, c.asCharter)
+		err := admit(t.Context(), fleettime.New(nil, nil), c.p, prior, c.next, false, c.asCharter)
 		var refused *AdmissionError
 		switch {
 		case c.admitted && err != nil:

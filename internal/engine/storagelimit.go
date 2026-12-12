@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 )
@@ -46,6 +47,9 @@ type storageRecords interface {
 type storageRoom struct {
 	records storageRecords
 	now     func() time.Time
+	// clock is the fleet's time the ledger's holds lapse on, the engine's
+	// FleetTime() (artifactupload.Reserved).
+	clock fleettime.Clock
 
 	mu sync.Mutex
 
@@ -64,10 +68,10 @@ type storageRoom struct {
 	taking int64
 
 	// reserved is the upload ledger's live holds at reservedRev, counted
-	// until reservedUntil, when the last of them lapses.
-	reservedRev   uint64
-	reserved      int64
-	reservedUntil time.Time
+	// while reservedHeld reports the last of them still holds.
+	reservedRev  uint64
+	reserved     int64
+	reservedHeld func() bool
 }
 
 // tookBytes is one put: when it ended and how many bytes it stored.
@@ -98,7 +102,7 @@ func (r *storageRoom) Hold(ctx context.Context) (objstore.Hold, error) {
 	if err != nil {
 		return nil, err
 	}
-	reserved, until, err := artifactupload.Reserved(raw, r.now())
+	reserved, held, err := artifactupload.Reserved(raw, r.clock)
 	if err != nil {
 		return nil, err
 	}
@@ -106,15 +110,15 @@ func (r *storageRoom) Hold(ctx context.Context) (objstore.Hold, error) {
 	defer r.mu.Unlock()
 	r.limited = true
 	r.counted(count)
-	r.reserve(rev, reserved, until)
+	r.reserve(rev, reserved, held)
 	return &storageHold{room: r, limit: *limits.MaxStorageBytes, backups: limits.StorageCountsBackups}, nil
 }
 
 // Reserved keeps the newest ledger this node read or wrote.
-func (r *storageRoom) Reserved(revision uint64, bytes int64, until time.Time) {
+func (r *storageRoom) Reserved(revision uint64, bytes int64, held func() bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.reserve(revision, bytes, until)
+	r.reserve(revision, bytes, held)
 }
 
 // Named counts bytes a record named out of a reservation, as a put's.
@@ -144,11 +148,11 @@ func (r *storageRoom) counted(c coord.StorageCount) {
 
 // reserve takes a ledger read or written at revision unless a later one is
 // held. Under mu.
-func (r *storageRoom) reserve(revision uint64, bytes int64, until time.Time) {
+func (r *storageRoom) reserve(revision uint64, bytes int64, held func() bool) {
 	if revision < r.reservedRev {
 		return
 	}
-	r.reservedRev, r.reserved, r.reservedUntil = revision, bytes, until
+	r.reservedRev, r.reserved, r.reservedHeld = revision, bytes, held
 }
 
 // add counts n stored bytes until a count names them, where a limit holds.
@@ -168,7 +172,7 @@ func (r *storageRoom) used(backups bool) int64 {
 	if backups {
 		n += r.count.BackupBytes
 	}
-	if r.now().Before(r.reservedUntil) {
+	if r.reservedHeld != nil && r.reservedHeld() {
 		n += r.reserved
 	}
 	return n

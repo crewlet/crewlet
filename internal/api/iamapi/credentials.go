@@ -327,7 +327,7 @@ func (s *Service) DeleteCredential(w http.ResponseWriter, r *http.Request) {
 			return authz.Object{Kind: authz.KindPerson, Owner: person}
 		},
 	}
-	proved := guard(r, proof)
+	proved := s.guard(r, proof)
 	mayProve := !proved.Unknown() && proved.Allowed
 	if named, found := credentialByID(held, id); found && !mayProve &&
 		named.RevokedAt.IsZero() && named.Method != iamdomain.MethodToken {

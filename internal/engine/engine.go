@@ -20,6 +20,8 @@ import (
 	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -305,6 +307,10 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		return nil, fmt.Errorf("engine: RunnerInput.Reply names item %q for %q and no "+
 			"PickupAnswer reads it: build it with Engine.pickupAnswerFor", in.Reply.Item, handle)
 	}
+	if in.Fleet.IsZero() {
+		return nil, fmt.Errorf("engine: RunnerInput.Fleet is unset for %q: the seat's builtins are "+
+			"decided on the fleet's time; pass the engine's FleetTime()", handle)
+	}
 	te := c.Config.TurnEngine
 	del := te.Delegation
 	return runner.New(runner.Config{
@@ -319,7 +325,7 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		// be refused: builtins the authority table refuses before any object
 		// is named (health tools without a health grant), and code writes
 		// where its code tier writes no repository ([Company.withheldFrom]).
-		Withheld: c.withheldFrom(ctx, handle, reg),
+		Withheld: c.withheldFrom(ctx, handle, reg, in.Fleet),
 		Models:   c.Models,
 		// The process's, threaded per turn: the session directory is not
 		// configuration.
@@ -419,6 +425,10 @@ type RunnerInput struct {
 	// which one a turn runs against is the node's answer at turn start.
 	Skills *skills.Registry
 
+	// Fleet is the fleet's time the seat's builtins are decided on before the
+	// turn ([Company.withheldFrom]). REQUIRED: the engine's FleetTime().
+	Fleet fleettime.Clock
+
 	// Context is the turn's prefetched prompt blocks, judged against THIS
 	// turn's trigger and frozen before the runner is built. A thin trigger
 	// gets no re-fetch: the executor asks with search_knowledge instead.
@@ -493,24 +503,28 @@ type RunnerInput struct {
 // TurnSettings is the loop's pinned configuration for this epoch.
 //
 // deadline is the instant THIS turn's wall-clock cap ends ([wallClockDeadline]
-// on the turn's own start, carried across its parks), zero where the trigger
-// carries none: it comes off the fire, not the epoch.
-func (c *Company) TurnSettings(deadline time.Time) turn.Settings {
+// at the turn's own start, carried across its parks), zero where the trigger
+// carries none: it comes off the fire, not the epoch. clock is the fleet's time
+// it is judged on, the engine's FleetTime.
+func (c *Company) TurnSettings(deadline fleettime.Deadline, clock fleettime.Clock) turn.Settings {
 	te := c.Config.TurnEngine
 	return turn.Settings{
 		MaxIterations:        te.MaxIterations,
 		DelegationDepthLimit: te.DelegationDepthLimit,
 		SkipNames:            toolname.Discovery(),
 		Deadline:             deadline,
+		Fleet:                clock,
 	}
 }
 
-// wallClockDeadline is the instant a turn begun at started stops starting
-// rounds, for a fire's wall-clock cap of capSeconds — zero, no deadline, for
+// wallClockDeadline is the instant a turn begun now on clock stops starting
+// rounds, for a fire's wall-clock cap of capSeconds: stamped at the fleet's
+// latest, its measure held to iam.WindowClockErr, so no node ends the turn
+// early and one ends it at most 40 s late (ADR-0203). Zero, no deadline, for
 // the zero cap every other trigger carries. See [turn.Settings.Deadline].
-func wallClockDeadline(started time.Time, capSeconds int) time.Time {
+func wallClockDeadline(clock fleettime.Clock, capSeconds int) fleettime.Deadline {
 	if capSeconds <= 0 {
-		return time.Time{}
+		return fleettime.Deadline{}
 	}
-	return started.Add(time.Duration(capSeconds) * time.Second).UTC()
+	return clock.WithinAtMost(iam.WindowClockErr).DeadlineIn(time.Duration(capSeconds) * time.Second)
 }

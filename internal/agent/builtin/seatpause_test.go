@@ -16,6 +16,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -128,7 +129,7 @@ func newPauseRig(t *testing.T, store builtin.SeatPauseStore, caller iam.Principa
 			Actor: builtin.PrincipalActor,
 			Now:   func() time.Time { return time.Date(2026, 9, 25, 9, 0, 0, 0, time.UTC) },
 		},
-		Authorize: builtin.Decide(seatLeads),
+		Authorize: builtin.Decide(seatLeads, fleettime.New(nil, nil)),
 	}) {
 		rig.tools[tool.Name()] = tool
 	}

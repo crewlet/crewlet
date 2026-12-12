@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
@@ -92,6 +93,7 @@ func hostFleetServing(t *testing.T, held, waiting int) (store sandbox.PendingSto
 		n.reads.budget = flatBudget(2 * time.Second)
 		n.reads.slots = newBoxReadSlots(held, waiting)
 		if n.coordinator, err = sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+			Fleet:   sandboxtest.Fleet(nil),
 			Pushes:  noPushes{},
 			Answers: testAnswers(),
 			Queue:   q, Pending: store, Manager: manager, Resume: nilResumer{},
@@ -135,11 +137,12 @@ func TestABoxReadWaitsAsLongAsItsKindTakes(t *testing.T) {
 		t.Fatal(err)
 	}
 	uncapped := sandbox.PendingRun{TurnID: "t0"}
-	capped := sandbox.PendingRun{TurnID: "t0", Deadline: time.Now().Add(time.Hour).UTC()}
+	capped := sandbox.PendingRun{TurnID: "t0", Deadline: wallDeadline(time.Hour)}
 	for _, run := range []sandbox.PendingRun{uncapped, capped} {
 		for _, read := range sandbox.BoxReads {
 			if got, want := fresh.budget(run, read), sandbox.BoxReadBudget(run, read, runnerThreadTraits()[run.Harness]); got != want {
-				t.Errorf("a node's %s ask of a run capped at %v waits %v, want %v", read, run.Deadline, got, want)
+				t.Errorf("a node's %s ask of a run capped at %v waits %v, want %v", read, run.Deadline.Shown(), got,
+					want)
 			}
 		}
 	}

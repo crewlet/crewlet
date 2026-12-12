@@ -3,8 +3,8 @@ package authz
 import (
 	"context"
 	"slices"
-	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -64,7 +64,7 @@ type Ceiling struct {
 // ceiling cannot drift. A refusal is [ReasonCeiling] naming no grant of the
 // caller's; an undecidable requester is UNKNOWN.
 func DecideWithin(ctx context.Context, p iam.Principal, c Ceiling, a Action, o Object,
-	chart Chart, now time.Time) Decision {
+	chart Chart, clock fleettime.Clock) Decision {
 
 	// THE CEILING IS THE TURN'S and passes to every turn it hands on: a
 	// colleague the agent asks, the answer, and what the agent writes on the
@@ -72,7 +72,7 @@ func DecideWithin(ctx context.Context, p iam.Principal, c Ceiling, a Action, o O
 	// the same requester (ADR-0109, internal/agent/builtin's workingForOf). A
 	// vendor's surface carries none: its webhook wake has no engine field. It
 	// bounds what a turn does for its requester, not what an agent may tell them.
-	d := DecideWithinApps(ctx, p, c, a, o, chart, now)
+	d := DecideWithinApps(ctx, p, c, a, o, chart, clock)
 	if d.Unknown() || !d.Allowed || c.Kind == CeilingNone {
 		return d
 	}
@@ -88,7 +88,7 @@ func DecideWithin(ctx context.Context, p iam.Principal, c Ceiling, a Action, o O
 	if c.Kind == CeilingStranger {
 		return Decision{Reason: ReasonCeiling, Ceiling: CeilingStranger}
 	}
-	req := Decide(ctx, c.Principal, a, o, chart, now)
+	req := Decide(ctx, c.Principal, a, o, chart, clock)
 	switch {
 	case req.Unknown():
 		return Decision{Reason: ReasonCeiling, Ceiling: CeilingRequester, Err: req.Err}
@@ -112,9 +112,9 @@ func DecideWithin(ctx context.Context, p iam.Principal, c Ceiling, a Action, o O
 // unfilled ceiling use no app: [ReasonCeiling], with [Decision.RequesterReason]
 // and the apps that would admit them in [Decision.RequesterGrants].
 func DecideWithinApps(ctx context.Context, p iam.Principal, c Ceiling, a Action, o Object,
-	chart Chart, now time.Time) Decision {
+	chart Chart, clock fleettime.Clock) Decision {
 
-	d := Decide(ctx, p, a, o, chart, now)
+	d := Decide(ctx, p, a, o, chart, clock)
 	if d.Unknown() || !d.Allowed {
 		return d
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -54,19 +55,16 @@ const completeDeadline = 2 * time.Minute
 // one-hour life for the one-time code).
 const manifestTTL = coord.SetupOnceRetention
 
-// stateClaimAge is how long a state's spent claim is held: the claims
-// bucket's whole age, so it outlives every state still honoured past
-// [manifestTTL] by the two nodes' clock errors ([stateClockErr]). A state that
-// outlived its claim would open again after nothing held anybody off, a
-// bearer credential that works as often as it is presented.
-const stateClaimAge = coord.MaxClaimTTL
-
-// stateClockErr is the most a measure may err by and still correct a state's
-// clock. A state is honoured until the minter's latest plus [manifestTTL],
-// and its spent claim, stamped and judged at the earliest, until the
-// spender's earliest plus [stateClaimAge]; the claim outlives the state while
-// 2(w_mint + w_spend) stays within stateClaimAge - manifestTTL (ADR-0203).
-const stateClockErr = (stateClaimAge - manifestTTL) / 4
+// stateClaimAge is how long a state's spent claim is held. A state is
+// honoured until the minter's latest plus [manifestTTL], on clocks corrected
+// within iam.WindowClockErr, and its claim is judged on the spends bucket's
+// clock, which a failover may move twice objstore.AssumedClockSkew ahead
+// (ADR-0201, ADR-0210): so it outlives the state by 2(w_mint + w_spend) and
+// that jump. A state that outlived its claim would open again, a bearer
+// credential that works as often as it is presented. A node with no measure
+// judges on its raw clock, ADR-0203's accepted case. Held within
+// coord.MaxSpendClaimTTL, which the bucket refuses past, by a test.
+const stateClaimAge = manifestTTL + 4*iam.WindowClockErr + 2*objstore.AssumedClockSkew
 
 // stateAAD binds a sealed state to this flow, so no other envelope the
 // keyring seals — a login flight, a stored secret — opens as one.
@@ -167,18 +165,15 @@ type AppFlow struct {
 // StateClaims is what spends a callback state, so no state is ever accepted
 // twice.
 //
-// The fleet's [coord.Claims] satisfies it, and reading it here INVERTS that
-// type's polarity on purpose. Webhook dedupe fails OPEN; this is an
-// authorization check, so it fails CLOSED: a store that cannot answer is not
-// evidence that a state is unspent, and refusing costs one more click.
-//
-// It is the delivery registry at this flow's own TTL: a claim lapses at the
-// deadline its record carries, not the bucket's, and a TTL past
-// [coord.MaxClaimTTL] is an error this flow refuses on.
+// The fleet's [coord.SpendClaims] satisfies it, and fails CLOSED here: this
+// is an authorization check, so a store that cannot answer is not evidence
+// that a state is unspent, and refusing costs one more click. A claim lapses
+// at the TTL its record carries, and a TTL past [coord.MaxSpendClaimTTL] is
+// an error this flow refuses on.
 type StateClaims interface {
-	// Claim records key and reports whether THIS caller was first. It
-	// lapses ttl after now, judged against the now the next caller passes.
-	Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error)
+	// ClaimSpend records key and reports whether THIS caller was first. It
+	// lapses ttl after the store took it, on the spends bucket's clock.
+	ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error)
 }
 
 // newAppFlow builds the completer the webhook mux serves. See
@@ -192,16 +187,16 @@ func newAppFlow(s *Service, cipher secrets.Cipher, spent StateClaims) *AppFlow {
 // this service began.
 func (s *Service) AppFlow() *AppFlow { return s.appFlow }
 
-// clock is the fleet's time a state is minted, judged and spent on, its
-// measure capped at [stateClockErr] so the spent claim outlives the state.
-func (f *AppFlow) clock() fleettime.Clock { return f.service.fleet.WithinAtMost(stateClockErr) }
+// clock is the fleet's time a state is minted and judged on, its measure
+// capped at iam.WindowClockErr so the spent claim outlives the state.
+func (f *AppFlow) clock() fleettime.Clock { return f.service.fleet.WithinAtMost(iam.WindowClockErr) }
 
 // spend records a state as used, and reports whether it already was.
 //
 // KEYED ON THE DIGEST, never the token: the state IS the credential on this
 // route, and the registry is read by every node. The claim is held for
-// [stateClaimAge], past the last instant any node still opens the state
-// ([stateClockErr]), so no replay works while the token would still open.
+// [stateClaimAge], past the last instant any node still opens the state, so
+// no replay works while the token would still open.
 //
 // USED IS ITS OWN ANSWER, not folded in with a forged or expired link: the
 // commonest second presentation is the person's own refresh or Back from
@@ -210,10 +205,7 @@ func (f *AppFlow) clock() fleettime.Clock { return f.service.fleet.WithinAtMost(
 func (f *AppFlow) spend(ctx context.Context, state string) (used bool, err error) {
 	digest := sha256.Sum256([]byte(state))
 	key := "github-app-state:" + hex.EncodeToString(digest[:])
-	// JUDGED AT THE EARLIEST, the spent claim stamped there too: the bound
-	// on [stateClockErr] is worked for exactly that. The registry takes an
-	// instant, so it is the one a Proved stamps at, shown.
-	first, err := f.spent.Claim(ctx, key, stateClaimAge, f.clock().Proved().Shown())
+	first, err := f.spent.ClaimSpend(ctx, key, stateClaimAge)
 	if err != nil {
 		// CLOSED. See [StateClaims]: a registry that could not answer has
 		// not told us this state is unspent.

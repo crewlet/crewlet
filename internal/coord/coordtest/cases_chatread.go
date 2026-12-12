@@ -334,38 +334,46 @@ var chatReadCases = []fleetCase{
 		}
 	}},
 
-	{"a record is forgotten only once its absence is as old as the bound", func(h *fleetHarness) {
-		at := h.now()
+	// THE GRACE RUNS ON THE CHAT READS BUCKET'S CLOCK (ADR-0210), from the
+	// stamp of the revision that set the mark: no sweeper's clock enters it.
+	// A jump moves only the judging clock on coord/kv, so each follows the
+	// mark it ages.
+	//
+	// Mutation: judge the mark against a caller's instant, or forget at
+	// grace minus a minute, and this is red.
+	{"a record is forgotten only once marked for the grace on its bucket's clock", func(h *fleetHarness) {
 		h.advanceChatRead("founder", ChatID("eng"), 7)
 		if got := h.chatReaders(); !slices.Equal(got, []coord.ChatReader{{Handle: "founder"}}) {
 			h.t.Fatalf("ChatReaders answered %v, want the person who just read a "+
 				"room with no absence — without this listing the reconcile "+
 				"cannot find the records of people who left", got)
 		}
-		// NEVER FOUND MISSING: no bound forgets it. A reconcile that
-		// forgot a reader whose seat it had not seen leave would empty the
-		// bucket of everybody it lists.
-		h.forgetChatRead("founder", at.Add(time.Hour), false)
+		// NEVER FOUND MISSING: not even no grace forgets it. A reconcile
+		// that forgot a reader whose seat it had not seen leave would empty
+		// the bucket of everybody it lists.
+		h.forgetChatRead("founder", 0, false)
 
-		if exists, err := h.f.SetChatReadAbsence(h.ctx, "founder", at); err != nil || !exists {
-			h.t.Fatalf("SetChatReadAbsence = (%v, %v), want a stamp on the record just written", exists, err)
+		if exists := h.markChatRead("founder", true); !exists {
+			h.t.Fatal("SetChatReadAbsence found no record just written")
 		}
-		got := h.chatReaders()
-		if len(got) != 1 || !got[0].AbsentSince.Equal(at) {
-			h.t.Fatalf("ChatReaders answered %v, want founder absent since %v", got, at)
+		mark := h.chatReadMark("founder")
+		if !mark.Absent || mark.Since.IsZero() {
+			h.t.Fatalf("ChatReaders lists %+v, want founder absent since the bucket's stamp", mark)
 		}
-		if got[0].AbsentSince.Location() != time.UTC {
-			h.t.Errorf("the absence stamp is in %v, want UTC", got[0].AbsentSince.Location())
+		if read := h.chatRead("founder"); !read.Absent || !read.Since.Equal(mark.Since) {
+			h.t.Fatalf("the record reads mark %+v, want the listing's %+v", read.Absence, mark)
 		}
-		// STAMPED LATER THAN THE BOUND: inside the grace, so kept.
-		h.forgetChatRead("founder", at.Add(-time.Second), false)
+		// A MINUTE SHORT OF THE GRACE: kept, untouched.
+		h.jump(time.Hour - time.Minute)
+		h.forgetChatRead("founder", time.Hour, false)
 		if state := h.chatRead("founder"); state.Cursors[ChatID("eng")] != 7 {
 			h.t.Fatalf("a record inside its grace was touched: %+v", state)
 		}
-		// AT THE BOUND: forgotten, once.
-		h.forgetChatRead("founder", at, true)
-		h.forgetChatRead("founder", at, false)
-		if state := h.chatRead("founder"); len(state.Cursors) != 0 || !state.AbsentSince.IsZero() {
+		// AT THE GRACE: forgotten, once.
+		h.jump(time.Minute)
+		h.forgetChatRead("founder", time.Hour, true)
+		h.forgetChatRead("founder", time.Hour, false)
+		if state := h.chatRead("founder"); len(state.Cursors) != 0 || state.Absent {
 			h.t.Fatalf("a forgotten record still reads as %+v", state)
 		}
 		if got := h.chatReaders(); len(got) != 0 {
@@ -374,61 +382,52 @@ var chatReadCases = []fleetCase{
 	}},
 
 	{"an absence keeps its first sighting, and a return clears it", func(h *fleetHarness) {
-		at := h.now()
 		h.advanceChatRead("founder", ChatID("eng"), 7)
-		for _, since := range []time.Time{at, at.Add(time.Hour)} {
-			if _, err := h.f.SetChatReadAbsence(h.ctx, "founder", since); err != nil {
-				h.t.Fatalf("SetChatReadAbsence(%v): %v", since, err)
-			}
-		}
+		h.markChatRead("founder", true)
+		first := h.chatReadMark("founder")
+		h.jump(time.Hour)
+		h.markChatRead("founder", true)
 		// THE FIRST SIGHTING STANDS. A sweep restamping every tick would
 		// restart the grace every tick, and forget nobody.
-		if got := h.chatReaders(); len(got) != 1 || !got[0].AbsentSince.Equal(at) {
-			h.t.Fatalf("after a second sighting the stamp is %v, want the first, %v", got, at)
+		if got := h.chatReadMark("founder"); !got.Since.Equal(first.Since) {
+			h.t.Fatalf("after a second sighting the mark is %+v, want the first, %+v", got, first)
 		}
-		if _, err := h.f.SetChatReadAbsence(h.ctx, "founder", time.Time{}); err != nil {
-			h.t.Fatalf("clearing the absence: %v", err)
+		h.markChatRead("founder", false)
+		if got := h.chatReadMark("founder"); got.Absent || !got.Since.IsZero() {
+			h.t.Fatalf("a cleared absence lists as %+v", got)
 		}
-		if got := h.chatReaders(); len(got) != 1 || !got[0].AbsentSince.IsZero() {
-			h.t.Fatalf("a cleared absence lists as %v", got)
-		}
-		// AND A CLEARED STAMP CANNOT BE FORGOTTEN ON, which is the race a
+		// AND A CLEARED MARK CANNOT BE FORGOTTEN ON, which is the race a
 		// peer sweep finding the seat back is in with one forgetting it.
-		h.forgetChatRead("founder", at.Add(2*time.Hour), false)
+		h.jump(time.Hour)
+		h.forgetChatRead("founder", time.Hour, false)
 		if state := h.chatRead("founder"); state.Cursors[ChatID("eng")] != 7 {
 			h.t.Fatalf("a seat found back in the company lost its record: %+v", state)
 		}
 	}},
 
-	{"an absence is stamped only on a record that exists", func(h *fleetHarness) {
-		exists, err := h.f.SetChatReadAbsence(h.ctx, "nobody", h.now())
-		if err != nil {
-			h.t.Fatalf("SetChatReadAbsence on a person with no record: %v", err)
-		}
-		if exists {
+	{"an absence is marked only on a record that exists", func(h *fleetHarness) {
+		if h.markChatRead("nobody", true) {
 			h.t.Fatal("SetChatReadAbsence reported a record for a person who never read a room")
 		}
 		if got := h.chatReaders(); len(got) != 0 {
-			h.t.Fatalf("stamping an absence created a record: %v", got)
+			h.t.Fatalf("marking an absence created a record: %v", got)
 		}
 	}},
 
-	{"a flush neither sets nor clears an absence", func(h *fleetHarness) {
-		at := h.now()
+	{"a flush neither sets nor clears an absence, and carries its stamp", func(h *fleetHarness) {
 		h.advanceChatRead("founder", ChatID("eng"), 7)
-		if _, err := h.f.SetChatReadAbsence(h.ctx, "founder", at); err != nil {
-			h.t.Fatalf("SetChatReadAbsence: %v", err)
-		}
+		h.markChatRead("founder", true)
+		mark := h.chatReadMark("founder")
 		// A FLUSH FROM A NODE STILL ON AN OLDER REVISION is evidence about
 		// that node, not about the company the fleet is pointed at; the
-		// reconcile reads the fleet's, and only it moves the stamp.
+		// reconcile reads the fleet's, and only it moves the mark.
+		h.jump(time.Hour)
 		flushed := h.advanceChatRead("founder", ChatID("eng"), 9)
-		if !flushed.AbsentSince.Equal(at) {
-			h.t.Fatalf("a flush answered absence %v, want the stamp it found, %v",
-				flushed.AbsentSince, at)
+		if !flushed.Absent || !flushed.Since.Equal(mark.Since) {
+			h.t.Fatalf("a flush answered absence %+v, want the mark it found, %+v", flushed.Absence, mark)
 		}
-		if got := h.chatReaders(); len(got) != 1 || !got[0].AbsentSince.Equal(at) {
-			h.t.Fatalf("after a flush the listing reads %v, want founder absent since %v", got, at)
+		if got := h.chatReadMark("founder"); !got.Absent || !got.Since.Equal(mark.Since) {
+			h.t.Fatalf("after a flush the listing reads %+v, want %+v carried", got, mark)
 		}
 	}},
 
@@ -520,12 +519,9 @@ var chatReadCases = []fleetCase{
 			h.t.Fatalf("a later flush answered revision %d after %d — the order a "+
 				"screen keeps the newest by ran backwards", second.Revision, first.Revision)
 		}
-		// A STAMP MOVES THE RECORD TOO, so a state read after it is newer
+		// A MARK MOVES THE RECORD TOO, so a state read after it is newer
 		// than every flush before it.
-		at := h.now()
-		if _, err := h.f.SetChatReadAbsence(h.ctx, "founder", at); err != nil {
-			h.t.Fatalf("SetChatReadAbsence: %v", err)
-		}
+		h.markChatRead("founder", true)
 		stamped := h.chatRead("founder")
 		if stamped.Revision <= second.Revision {
 			h.t.Fatalf("the record reads at revision %d after an absence stamp, "+
@@ -534,7 +530,8 @@ var chatReadCases = []fleetCase{
 		// AND A RECORD FORGOTTEN AND WRITTEN AGAIN MOVES PAST THE OLD ONE:
 		// a screen still holding the old record's newest state must not keep
 		// it over the new record's first.
-		h.forgetChatRead("founder", at, true)
+		h.jump(time.Hour)
+		h.forgetChatRead("founder", time.Hour, true)
 		if got := h.chatRead("founder"); got.Revision != 0 {
 			h.t.Fatalf("a forgotten record reads at revision %d, want zero", got.Revision)
 		}
@@ -577,10 +574,10 @@ var chatReadCases = []fleetCase{
 		if _, err := h.f.ChatRead(h.ctx, ""); err == nil {
 			h.t.Fatal("a read with no handle was answered")
 		}
-		if _, err := h.f.SetChatReadAbsence(h.ctx, "", h.now()); err == nil {
-			h.t.Fatal("an absence with no handle was stamped")
+		if _, err := h.f.SetChatReadAbsence(h.ctx, "", true); err == nil {
+			h.t.Fatal("an absence with no handle was marked")
 		}
-		if _, err := h.f.ForgetChatRead(h.ctx, "", h.now()); err == nil {
+		if _, err := h.f.ForgetChatRead(h.ctx, "", time.Hour); err == nil {
 			h.t.Fatal("a forget with no handle was answered")
 		}
 	}},
@@ -651,21 +648,20 @@ var chatReadWatchCases = []fleetCase{
 				"revision %d", describeChatRead(u), flushed.Revision)
 		}
 
-		// A STAMP MOVES THE RECORD, and is delivered as its new state.
-		at := h.now()
-		if _, err := h.f.SetChatReadAbsence(h.ctx, "founder", at); err != nil {
-			h.t.Fatalf("SetChatReadAbsence: %v", err)
-		}
+		// A MARK MOVES THE RECORD, and is delivered as its new state, its
+		// stamp resolved as a read resolves it.
+		h.markChatRead("founder", true)
 		u = h.nextChatReadUpdate(updates)
-		if u.Handle != "founder" || u.State == nil || !u.State.AbsentSince.Equal(at) ||
+		if u.Handle != "founder" || u.State == nil || !u.State.Absent || u.State.Since.IsZero() ||
 			u.State.Cursors[ChatID("eng")] != 7 || u.State.Revision <= before.Revision {
-			h.t.Fatalf("update after an absence stamp = %s, want founder's record "+
-				"absent since %v, past revision %d", describeChatRead(u), at, before.Revision)
+			h.t.Fatalf("update after an absence mark = %s, want founder's record "+
+				"absent since the bucket's stamp, past revision %d", describeChatRead(u), before.Revision)
 		}
 
 		// A FORGET IS DELIVERED, as a seat with no record: a consumer that
 		// missed it would keep pushing a state the store no longer holds.
-		h.forgetChatRead("founder", at, true)
+		h.jump(time.Hour)
+		h.forgetChatRead("founder", time.Hour, true)
 		u = h.nextChatReadUpdate(updates)
 		if u.Handle != "founder" || u.State != nil || u.Current {
 			h.t.Fatalf("update after a forget = %s, want founder with no record",
@@ -784,15 +780,35 @@ func (h *fleetHarness) chatReaders() []coord.ChatReader {
 	return readers
 }
 
-func (h *fleetHarness) forgetChatRead(handle string, absentBy time.Time, want bool) {
+func (h *fleetHarness) forgetChatRead(handle string, grace time.Duration, want bool) {
 	h.t.Helper()
-	forgot, err := h.f.ForgetChatRead(h.ctx, handle, absentBy)
+	forgot, err := h.f.ForgetChatRead(h.ctx, handle, grace)
 	if err != nil {
-		h.t.Fatalf("ForgetChatRead(%s, %v): %v", handle, absentBy, err)
+		h.t.Fatalf("ForgetChatRead(%s, %v): %v", handle, grace, err)
 	}
 	if forgot != want {
-		h.t.Fatalf("ForgetChatRead(%s, %v) = %v, want %v", handle, absentBy, forgot, want)
+		h.t.Fatalf("ForgetChatRead(%s, %v) = %v, want %v", handle, grace, forgot, want)
 	}
+}
+
+func (h *fleetHarness) markChatRead(handle string, absent bool) bool {
+	h.t.Helper()
+	exists, err := h.f.SetChatReadAbsence(h.ctx, handle, absent)
+	if err != nil {
+		h.t.Fatalf("SetChatReadAbsence(%s, %v): %v", handle, absent, err)
+	}
+	return exists
+}
+
+// chatReadMark is handle's listed absence mark, failing unless one reader is
+// listed.
+func (h *fleetHarness) chatReadMark(handle string) coord.Absence[coord.InChatReads] {
+	h.t.Helper()
+	got := h.chatReaders()
+	if len(got) != 1 || got[0].Handle != handle {
+		h.t.Fatalf("ChatReaders answered %v, want %s alone", got, handle)
+	}
+	return got[0].Absence
 }
 
 // itoa is strconv.Itoa without the import, so this file's only dependencies

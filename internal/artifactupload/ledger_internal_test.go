@@ -14,9 +14,13 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 )
+
+// deadlineAt is a hold's lapse at t, as a ledger another node wrote holds it.
+func deadlineAt(t time.Time) fleettime.Deadline { return fleettime.StoredDeadline(t) }
 
 // bareObjects is an object store with nothing in it and no storage limit, for
 // a service whose bytes the test never moves.
@@ -70,7 +74,7 @@ func TestALedgerChangeReadsABoundedNumberOfRecords(t *testing.T) {
 	ctx := t.Context()
 	res := &lossyLedger{Fleet: memory.NewFleet(), lose: 2}
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil)}
 	l := ledger{V: ledgerVersion}
 	for range 20 {
 		r := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposePublish, Created: now,
@@ -79,7 +83,7 @@ func TestALedgerChangeReadsABoundedNumberOfRecords(t *testing.T) {
 			t.Fatalf("premise: write an abandoned upload's record = %d, %v", wrote, err)
 		}
 		l.Holds = append(l.Holds, hold{Upload: r.ID, Principal: r.Principal, Bytes: 1,
-			Until: now.Add(time.Hour), Expires: r.Expires})
+			Until: deadlineAt(now.Add(time.Hour)), Expires: r.Expires})
 	}
 	raw, err := json.Marshal(l)
 	if err != nil {
@@ -89,7 +93,7 @@ func TestALedgerChangeReadsABoundedNumberOfRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.reads = 0
-	if err := s.changeLedger(ctx, func(*ledger, time.Time) error { return nil }); err != nil {
+	if err := s.changeLedger(ctx, func(*ledger, fleettime.Clock) error { return nil }); err != nil {
 		t.Fatalf("change the ledger: %v", err)
 	}
 	if res.reads != earlyReads {
@@ -116,7 +120,7 @@ func abandonedBehind(t *testing.T, s *Service, fleet *memory.Fleet, claims int, 
 			t.Fatalf("premise: write an upload's record = %d, %v", wrote, err)
 		}
 		l.Holds = append(l.Holds, hold{Upload: r.ID, Principal: r.Principal, Bytes: held,
-			Until: now.Add(time.Hour), Expires: r.Expires})
+			Until: deadlineAt(now.Add(time.Hour)), Expires: r.Expires})
 	}
 	raw, err := json.Marshal(l)
 	if err != nil {
@@ -158,16 +162,16 @@ func TestAnAbandonedUploadIsReleasedBehindHoldsThatCannotBe(t *testing.T) {
 	errFull := errors.New("the budget is full")
 	for _, c := range []struct {
 		name   string
-		change func(*ledger, time.Time) error
+		change func(*ledger, fleettime.Clock) error
 	}{
-		{"changes that write", func(*ledger, time.Time) error { return nil }},
-		{"changes that refuse", func(*ledger, time.Time) error { return errFull }},
+		{"changes that write", func(*ledger, fleettime.Clock) error { return nil }},
+		{"changes that refuse", func(*ledger, fleettime.Clock) error { return errFull }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			fleet := memory.NewFleet()
 			now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-			s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }}
+			s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil)}
 			open := abandonedBehind(t, s, fleet, earlyReads, 1)
 			for change := 1; change <= 2; change++ {
 				if err := s.changeLedger(t.Context(), c.change); err != nil && !errors.Is(err, errFull) {
@@ -199,7 +203,7 @@ func TestARefusedReservationKeepsTheReleaseItMade(t *testing.T) {
 	fleet := memory.NewFleet()
 	s, open := nearlyFull(t, fleet)
 	err := s.reserve(t.Context(), hold{Upload: uuid.NewString(), Principal: "ada.lovelace", Bytes: 20,
-		Until: s.now().Add(time.Hour), Expires: s.now().Add(time.Hour)}, 0)
+		Until: deadlineAt(s.now().Add(time.Hour)), Expires: s.now().Add(time.Hour)}, 0)
 	var outstanding *UploadsOutstanding
 	if !errors.As(err, &outstanding) {
 		t.Fatalf("an intent past the pending bytes beside 85 held answered %v, want it refused", err)
@@ -214,12 +218,12 @@ func TestARefusedReservationKeepsTheReleaseItMade(t *testing.T) {
 func nearlyFull(t *testing.T, fleet *memory.Fleet) (*Service, string) {
 	t.Helper()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now },
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil),
 		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
 	open := abandonedBehind(t, s, fleet, 0, 10)
 	l := storedLedger(t, fleet)
 	l.Holds = append(l.Holds, hold{Upload: uuid.NewString(), Principal: "ada.lovelace", Bytes: 85,
-		Until: now.Add(time.Hour), Expires: now.Add(time.Hour)})
+		Until: deadlineAt(now.Add(time.Hour)), Expires: now.Add(time.Hour)})
 	raw, err := json.Marshal(l)
 	if err != nil {
 		t.Fatal(err)
@@ -262,7 +266,7 @@ func TestARefusedReservationIsAnsweredHoweverItsReleasesWriteEnds(t *testing.T) 
 		s, _ := nearlyFull(t, fleet)
 		s.res = unwritable{Fleet: fleet, lose: lose}
 		err := s.reserve(t.Context(), hold{Upload: uuid.NewString(), Principal: "ada.lovelace", Bytes: 20,
-			Until: s.now().Add(time.Hour), Expires: s.now().Add(time.Hour)}, 0)
+			Until: deadlineAt(s.now().Add(time.Hour)), Expires: s.now().Add(time.Hour)}, 0)
 		var outstanding *UploadsOutstanding
 		if !errors.As(err, &outstanding) {
 			t.Errorf("an intent past its budget whose release's write fails (lost every round: %v) answered %v, "+
@@ -298,19 +302,19 @@ func TestAReleaseLeavesAHoldARetriedIntentTookUp(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	retry := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now.Add(time.Second) },
+	retry := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now.Add(time.Second) }, fleet: fleettime.New(func() time.Time { return now.Add(time.Second) }, nil),
 		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
 	res := &interleaved{Fleet: fleet}
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil)}
 	abandoned := abandonedBehind(t, s, fleet, 0, 10)
 	res.between = func() {
 		later := now.Add(time.Second)
 		if err := retry.reserve(t.Context(), hold{Upload: abandoned, Principal: "ada.lovelace", Bytes: 10,
-			Until: later.Add(time.Hour), Expires: later.Add(10 * time.Minute)}, 0); err != nil {
+			Until: deadlineAt(later.Add(time.Hour)), Expires: later.Add(10 * time.Minute)}, 0); err != nil {
 			t.Errorf("the retried intent's reservation: %v", err)
 		}
 	}
-	if err := s.changeLedger(t.Context(), func(*ledger, time.Time) error { return nil }); err != nil {
+	if err := s.changeLedger(t.Context(), func(*ledger, fleettime.Clock) error { return nil }); err != nil {
 		t.Fatalf("change the ledger: %v", err)
 	}
 	after := storedLedger(t, fleet)
@@ -332,13 +336,13 @@ func TestARetriedIntentTakesUpTheHoldItsFirstAttemptLeft(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now },
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil),
 		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
 	upload := uuid.NewString()
-	first := hold{Upload: upload, Principal: "ada.lovelace", Bytes: 10, Until: now.Add(time.Hour),
+	first := hold{Upload: upload, Principal: "ada.lovelace", Bytes: 10, Until: deadlineAt(now.Add(time.Hour)),
 		Expires: now.Add(5 * time.Minute)}
 	retried := first
-	retried.Until, retried.Expires = now.Add(2*time.Hour), now.Add(30*time.Minute)
+	retried.Until, retried.Expires = deadlineAt(now.Add(2*time.Hour)), now.Add(30*time.Minute)
 	var attempts []uint32
 	for _, h := range []hold{first, retried} {
 		if err := s.reserve(t.Context(), h, 0); err != nil {
@@ -371,17 +375,17 @@ func TestATakenUpHoldIsNeverWeakened(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now },
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil),
 		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
 	r := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposePublish, Created: now,
 		Expires: now.Add(5 * time.Minute), State: stateOpen}
 	if wrote, err := s.writeRecord(t.Context(), r, 0); err != nil || wrote == 0 {
 		t.Fatalf("premise: write the first attempt's record = %d, %v", wrote, err)
 	}
-	first := hold{Upload: r.ID, Principal: r.Principal, Bytes: 10, Until: now.Add(2 * time.Hour),
+	first := hold{Upload: r.ID, Principal: r.Principal, Bytes: 10, Until: deadlineAt(now.Add(2 * time.Hour)),
 		Expires: r.Expires, Direct: true}
 	retry := first
-	retry.Direct, retry.Until, retry.Expires = false, now.Add(time.Hour), now.Add(10*time.Minute)
+	retry.Direct, retry.Until, retry.Expires = false, deadlineAt(now.Add(time.Hour)), now.Add(10*time.Minute)
 	for _, h := range []hold{first, retry} {
 		if err := s.reserve(t.Context(), h, 0); err != nil {
 			t.Fatalf("reserve %+v: %v", h, err)
@@ -395,7 +399,8 @@ func TestATakenUpHoldIsNeverWeakened(t *testing.T) {
 	}
 	later := now.Add(time.Hour)
 	s.now = func() time.Time { return later }
-	if err := s.changeLedger(t.Context(), func(*ledger, time.Time) error { return nil }); err != nil {
+	s.fleet = fleettime.New(s.now, nil)
+	if err := s.changeLedger(t.Context(), func(*ledger, fleettime.Clock) error { return nil }); err != nil {
 		t.Fatalf("change the ledger past the window: %v", err)
 	}
 	held := storedLedger(t, fleet)
@@ -418,16 +423,16 @@ func TestAReleaseDropsAHoldAnotherNodeOnlyRechecked(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	other := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }}
+	other := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil)}
 	res := &interleaved{Fleet: fleet}
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil)}
 	abandoned := abandonedBehind(t, s, fleet, 0, 10)
 	res.between = func() {
-		if err := other.changeLedger(t.Context(), func(*ledger, time.Time) error { return nil }); err != nil {
+		if err := other.changeLedger(t.Context(), func(*ledger, fleettime.Clock) error { return nil }); err != nil {
 			t.Errorf("another node's change: %v", err)
 		}
 	}
-	if err := s.changeLedger(t.Context(), func(*ledger, time.Time) error { return nil }); err != nil {
+	if err := s.changeLedger(t.Context(), func(*ledger, fleettime.Clock) error { return nil }); err != nil {
 		t.Fatalf("change the ledger: %v", err)
 	}
 	if after := storedLedger(t, fleet); after.holdOf(abandoned) >= 0 {
@@ -449,12 +454,12 @@ func TestAReleaseDropsWhatAnotherReleaseLeftOfItsHold(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	other := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }}
+	other := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil)}
 	res := &interleaved{Fleet: fleet}
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil)}
 	abandoned := abandonedBehind(t, s, fleet, 0, 10)
 	res.between = func() {
-		if err := other.changeLedger(t.Context(), func(l *ledger, _ time.Time) error {
+		if err := other.changeLedger(t.Context(), func(l *ledger, _ fleettime.Clock) error {
 			if i := l.holdOf(abandoned); i >= 0 {
 				l.Holds[i].Bytes = 4
 			}
@@ -463,7 +468,7 @@ func TestAReleaseDropsWhatAnotherReleaseLeftOfItsHold(t *testing.T) {
 			t.Errorf("the other caller's release: %v", err)
 		}
 	}
-	if err := s.changeLedger(t.Context(), func(*ledger, time.Time) error { return nil }); err != nil {
+	if err := s.changeLedger(t.Context(), func(*ledger, fleettime.Clock) error { return nil }); err != nil {
 		t.Fatalf("change the ledger: %v", err)
 	}
 	if after := storedLedger(t, fleet); after.holdOf(abandoned) >= 0 {
@@ -487,11 +492,11 @@ func TestAHoldMadeForAReleasedUploadIsNeverTakenForTheReleasedOne(t *testing.T) 
 	t.Run("made by the same change", func(t *testing.T) {
 		t.Parallel()
 		fleet := memory.NewFleet()
-		s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }}
+		s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil)}
 		abandoned := abandonedBehind(t, s, fleet, 0, 10)
-		if err := s.changeLedger(t.Context(), func(l *ledger, now time.Time) error {
+		if err := s.changeLedger(t.Context(), func(l *ledger, at fleettime.Clock) error {
 			l.Holds = append(l.Holds, hold{Upload: abandoned, Principal: "ada.lovelace", Bytes: 10,
-				Until: now.Add(time.Hour), Expires: now.Add(10 * time.Minute)})
+				Until: at.DeadlineIn(time.Hour), Expires: now.Add(10 * time.Minute)})
 			return nil
 		}); err != nil {
 			t.Fatalf("change the ledger: %v", err)
@@ -504,22 +509,22 @@ func TestAHoldMadeForAReleasedUploadIsNeverTakenForTheReleasedOne(t *testing.T) 
 	t.Run("written by another node", func(t *testing.T) {
 		t.Parallel()
 		fleet := memory.NewFleet()
-		other := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now.Add(time.Second) }}
+		other := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now.Add(time.Second) }, fleet: fleettime.New(func() time.Time { return now.Add(time.Second) }, nil)}
 		res := &interleaved{Fleet: fleet}
-		s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }}
+		s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil)}
 		abandoned := abandonedBehind(t, s, fleet, 0, 10)
 		res.between = func() {
-			if err := other.changeLedger(t.Context(), func(l *ledger, now time.Time) error {
+			if err := other.changeLedger(t.Context(), func(l *ledger, at fleettime.Clock) error {
 				if i := l.holdOf(abandoned); i >= 0 {
 					l.Holds[i] = hold{Upload: abandoned, Principal: "ada.lovelace", Bytes: 10,
-						Until: now.Add(2 * time.Hour), Expires: now.Add(10 * time.Minute)}
+						Until: at.DeadlineIn(2 * time.Hour), Expires: now.Add(time.Second + 10*time.Minute)}
 				}
 				return nil
 			}); err != nil {
 				t.Errorf("the other node's change: %v", err)
 			}
 		}
-		if err := s.changeLedger(t.Context(), func(*ledger, time.Time) error { return nil }); err != nil {
+		if err := s.changeLedger(t.Context(), func(*ledger, fleettime.Clock) error { return nil }); err != nil {
 			t.Fatalf("change the ledger: %v", err)
 		}
 		if after := storedLedger(t, fleet); after.holdOf(abandoned) < 0 {
@@ -556,9 +561,9 @@ func TestAnUploadWhoseWindowGoesUnreadIsNeverReleasedEarly(t *testing.T) {
 			t.Parallel()
 			fleet := memory.NewFleet()
 			now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-			s := &Service{objects: bareObjects(t), leases: c.leases, res: fleet, now: func() time.Time { return now }}
+			s := &Service{objects: bareObjects(t), leases: c.leases, res: fleet, now: func() time.Time { return now }, fleet: fleettime.New(func() time.Time { return now }, nil)}
 			open := abandonedBehind(t, s, fleet, 0, 10)
-			if err := s.changeLedger(t.Context(), func(*ledger, time.Time) error { return nil }); err != nil {
+			if err := s.changeLedger(t.Context(), func(*ledger, fleettime.Clock) error { return nil }); err != nil {
 				t.Fatal(err)
 			}
 			r, _, err := s.readRecord(t.Context(), open)
@@ -572,5 +577,64 @@ func TestAnUploadWhoseWindowGoesUnreadIsNeverReleasedEarly(t *testing.T) {
 					released, r != nil, held, c.released)
 			}
 		})
+	}
+}
+
+// A HOLD ANOTHER NODE MINTED STILL HOLDS UNTIL IT PASSES ON THE FLEET'S TIME,
+// and its refusal waits the most time left: on a node whose measure reads the
+// fleet's time a second short of the hold's end to within two seconds, the
+// hold still fills the principal's budget, so a second upload is refused,
+// told to wait three seconds, the time left at the earliest.
+//
+// Mutation: judge the hold at the latest, as a lapse is, and it has passed
+// and the upload is admitted; count the wait to the latest, and it is none.
+func TestAHoldStandsUntilItPassesOnTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	fleet := memory.NewFleet()
+	end := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet,
+		now: func() time.Time { return end }, fleet: holdClock(fleettime.New(func() time.Time { return end },
+			func() (time.Duration, time.Duration, bool) { return time.Second, 2 * time.Second, true })),
+		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
+	raw, err := json.Marshal(ledger{V: ledgerVersion, Holds: []hold{{Upload: uuid.NewString(),
+		Principal: "ada.lovelace", Bytes: 100, Until: deadlineAt(end), Expires: end, Attempt: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrote, err := fleet.SwapUploadLedger(t.Context(), raw, 0); err != nil || wrote == 0 {
+		t.Fatalf("premise: write the ledger: %d, %v", wrote, err)
+	}
+	err = s.reserve(t.Context(), hold{Upload: uuid.NewString(), Principal: "ada.lovelace", Bytes: 1,
+		Until: s.holdIn(time.Hour), Expires: end.Add(time.Hour)}, 0)
+	var pending *UploadsOutstanding
+	if !errors.As(err, &pending) || pending.RetryAfter != 3*time.Second {
+		t.Fatalf("an upload beside a hold with 3 s left at the earliest answered %v, want refused for 3 s", err)
+	}
+}
+
+// A HOLD KEEPS ITS BYTES ACROSS THE RETYPE: a ledger an earlier build wrote
+// reads and writes back byte for byte, its lapse a fleet-time deadline.
+//
+// Mutation: tag the lapse `omitzero`, or give it an encoding of its own, and
+// the bytes differ.
+func TestAHoldsLedgerKeepsItsBytes(t *testing.T) {
+	t.Parallel()
+	const golden = `{"v":1,"holds":[{"upload":"u-1","principal":"ada.lovelace","bytes":10,` +
+		`"until":"2026-11-22T10:00:00.123456789Z","expires":"2026-11-22T09:15:00Z","attempt":7},` +
+		`{"upload":"u-2","principal":"bob","bytes":3,"until":"2026-11-23T00:00:00Z",` +
+		`"expires":"2026-11-22T09:30:00Z","direct":true,"attempt":4294967295}]}`
+	l, err := decodeLedger([]byte(golden))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := deadlineAt(time.Date(2026, 11, 22, 10, 0, 0, 123456789, time.UTC)); !l.Holds[0].Until.Equal(want) {
+		t.Errorf("the first hold lapses at %v, want %v", l.Holds[0].Until.Shown(), want.Shown())
+	}
+	again, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(again) != golden {
+		t.Errorf("the ledger wrote back\n%s\nwant\n%s", again, golden)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
@@ -131,6 +132,7 @@ func newUploadRig(tb testing.TB, backend objstore.Backend) *uploadRig {
 		Leases: coordmemory.New(), FinalizeTTL: 45 * time.Second, Holder: "spike:1",
 		Writes: noWrites{}, Reads: createReads{},
 		Limits: spikeLimits, Hosts: lint.DefaultAllowlist(), Runtimes: runtimes, Kits: kits,
+		Clock: fleettime.New(nil, nil),
 	})
 	if err != nil {
 		tb.Fatalf("build the upload service: %v", err)

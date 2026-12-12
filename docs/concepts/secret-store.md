@@ -201,7 +201,8 @@ A deployment has one keyring, and everything authenticated across a fleet derive
   - each message the engine hands such an executor as a wake about its work, onto the same row (`seat.wake.item`).
 - **Signs** the three per-run tokens a sandbox carries: its telemetry's, its tool bridge's and a coding box's git credential. Also signs, in their own domains:
   - what carried each session of an executor on, kept beside the run's record for the job whose brief told it (`seat.run.lead`), an answer's words among it, which a later brief to a session that may lack that brief tells again;
-  - every box read one node asks of the node whose host a `direct` or `container` box is on (`sandbox.box_read`).
+  - every box read one node asks of the node whose host a `direct` or `container` box is on (`sandbox.box_read`);
+  - an invitation's request to the sign-in issuer, under a P-256 key each entry derives and the node publishes for the issuer, so a node with an issuer holds at most four entries ([An invitation is handed to the issuer signed](identity-and-access.md#an-invitation-is-handed-to-the-issuer-signed)).
 - **Signs every record on every state log**: the tracker's, the knowledge base's, and any domain a later build registers.
 - **Keys an embedded fleet's broker**: a route, a leaf link and the operator's nats tool are admitted only on a credential derived from one of its keys ([The fleet's broker admits only its own nodes](../guides/deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
 
@@ -241,7 +242,8 @@ The rotation is a runbook with no window in it:
    - a coding box's git credential lives `host.RunTokenTTL`, seven days (dropped sooner, every running box's pushes and fetches are refused, so the drop waits at least that long after step 3);
    - the tool bridge's has no expiry of its own and lives as long as its run, ended only by the run's end (a scheduled turn's run ends at the collection after its `timeout_seconds`): an executor launched before step 3 and still working, or parked on a person's answer, holds one, and dropped sooner its every tool call and note is refused;
    - the OTLP receiver's, four hours from its job's start, once its box is provisioned (`sandbox.OtelTokenTTL`);
-   - an artifact view ticket's, at most an hour and ten minutes.
+   - an artifact view ticket's, at most an hour and ten minutes;
+   - an invitation's request to the sign-in issuer, five minutes, its key published until the drop.
 
    Wait out whichever is longest in your configuration, and every executor run launched before step 3. After the drop, a token, record or cookie signed under the key is refused. Records still in a log become unappliable on a node replaying from the floor (reported as retained records, not data loss; adding the key back applies them), and a person's value a rekey did not move renders as *sealed* until the key is back.
 

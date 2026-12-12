@@ -1380,6 +1380,7 @@ func TestTheCounterRecordNamesEachSlotByItsLabel(t *testing.T) {
 // inside one.
 func openFleet(t *testing.T, nc *nats.Conn) *FleetStore {
 	t.Helper()
+	prefix := fmt.Sprintf("f%d", bucketSeq.Add(1))
 	store, err := OpenFleet(context.Background(), jsOf(nc), FleetConfig{
 		Reach:         InProcess,
 		MaxRateWindow: time.Minute, MaxClaimTTL: time.Minute,
@@ -1388,12 +1389,12 @@ func openFleet(t *testing.T, nc *nats.Conn) *FleetStore {
 		StatusFreshness:  time.Minute,
 		CustodyRetention: time.Minute,
 		BudgetRetention:  time.Minute,
-		BucketPrefix:     fmt.Sprintf("f%d", bucketSeq.Add(1)),
+		BucketPrefix:     prefix,
 	})
 	if err != nil {
 		t.Fatalf("OpenFleet: %v", err)
 	}
-	return store
+	return jumpable(store, prefix)
 }
 
 // hangUpAfterWriting is the budgets bucket with one fault: the moment key is

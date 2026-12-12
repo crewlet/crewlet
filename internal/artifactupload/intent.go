@@ -151,7 +151,7 @@ func (s *Service) intend(ctx context.Context, c artifactsdomain.Call, id artifac
 		Upload: upload, Principal: principal, Bytes: total, Expires: r.Expires, Direct: direct,
 		// THE LAST BYTE CAN LAND a transfer's pace after the window closes:
 		// a put begun at the last moment is given its own time.
-		Until: holdUntil(r.Expires.Add(objstore.PaceFor(largest))),
+		Until: s.holdIn(term + objstore.PaceFor(largest)),
 	}
 	if err := s.reserve(ctx, h, usage.Bytes); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 		giveBack()

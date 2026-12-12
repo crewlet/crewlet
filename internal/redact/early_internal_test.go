@@ -543,7 +543,7 @@ func TestAnEarlyWindowsFootprintHoldsEveryClaimItsAnswersRead(t *testing.T) {
 		return c
 	}
 	answers := func(tokens [][2]int, spans [][2]int, queries [][2]int) ([][2]int, []bool) {
-		c := &claims{text: text, read: true, tokens: slices.Clone(tokens)}
+		c := &claims[int]{text: text, read: true, tokens: slices.Clone(tokens)}
 		c.build()
 		var got []bool
 		for _, q := range queries {
@@ -554,7 +554,7 @@ func TestAnEarlyWindowsFootprintHoldsEveryClaimItsAnswersRead(t *testing.T) {
 	for it := range 20000 {
 		tokens := draw(1 + r.IntN(6))
 		spans, queries := draw(1+r.IntN(3)), draw(r.IntN(3))
-		c := &claims{text: text, read: true, tokens: slices.Clone(tokens)}
+		c := &claims[int]{text: text, read: true, tokens: slices.Clone(tokens)}
 		c.build()
 		foot := [2]int{size + 1, -1}
 		c.footprint = &foot
@@ -609,12 +609,12 @@ func TestALateChangeToWhatAnEarlyWindowReadIsAMiss(t *testing.T) {
 			src.token([2]int{140 << 10, -1})
 		}, 100 << 10},
 		{"an end set inside the window on a claim it read open", func(k *keyStage, src *claimSource) {
-			src.tokens = [][2]int{{140 << 10, -1}}
+			src.token([2]int{140 << 10, -1})
 			k.arrived = 2 * h
 			src.endToken(145 << 10)
 		}, 100 << 10},
 		{"an end set on the footprint's last byte, on a claim it read open from before it", func(k *keyStage, src *claimSource) {
-			src.tokens = [][2]int{{140 << 10, -1}}
+			src.token([2]int{140 << 10, -1})
 			k.arrived = 2 * h
 			src.endToken(160<<10 - 1)
 		}, 100 << 10},
@@ -655,17 +655,17 @@ func TestALateChangeToWhatAnEarlyWindowReadIsAMiss(t *testing.T) {
 			src.token([2]int{155 << 10, 156 << 10})
 		}, -1},
 		{"an end set past the footprint, on a claim it read open from before it", func(k *keyStage, src *claimSource) {
-			src.tokens = [][2]int{{140 << 10, -1}}
+			src.token([2]int{140 << 10, -1})
 			k.arrived = 2 * h
 			src.endToken(165 << 10)
 		}, -1},
 		{"an end set at the footprint's end, on a claim it read open from inside it", func(k *keyStage, src *claimSource) {
-			src.tokens = [][2]int{{155 << 10, -1}}
+			src.token([2]int{155 << 10, -1})
 			k.arrived = 2 * h
 			src.endToken(160 << 10)
 		}, -1},
 		{"an end set past the window", func(k *keyStage, src *claimSource) {
-			src.tokens = [][2]int{{140 << 10, -1}}
+			src.token([2]int{140 << 10, -1})
 			k.arrived = 4 * h
 			src.endToken(301 << 10)
 		}, -1},
@@ -677,13 +677,18 @@ func TestALateChangeToWhatAnEarlyWindowReadIsAMiss(t *testing.T) {
 	for _, c := range cases {
 		k, src := stage()
 		c.change(k, src)
+		at := -1
+		var m *decidedEarly
+		if errors.As(k.missed, &m) {
+			at = m.at
+		}
 		switch {
 		case c.at < 0 && k.missed != nil:
-			t.Errorf("%s: refused at %d", c.name, k.missed.at)
+			t.Errorf("%s: refused at %d (%v)", c.name, at, k.missed)
 		case c.at >= 0 && k.missed == nil:
 			t.Errorf("%s: no miss", c.name)
-		case c.at >= 0 && k.missed.at != c.at:
-			t.Errorf("%s: the miss names %d, not %d", c.name, k.missed.at, c.at)
+		case c.at >= 0 && at != c.at:
+			t.Errorf("%s: the miss names %d, not %d", c.name, at, c.at)
 		}
 	}
 }

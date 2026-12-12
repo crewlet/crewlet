@@ -35,7 +35,7 @@ func TestAReadingLateAtEveryLookGoesOnALineARead(t *testing.T) {
 		if reads > len(entries)+1 {
 			t.Fatalf("after %d late reads the reading stands at byte %d of %d", reads, f.events.pos, size)
 		}
-		if err := f.Advance(t.Context(), b); err != nil {
+		if err := f.Advance(t.Context(), b, false); err != nil {
 			t.Fatalf("Advance: %v", err)
 		}
 		if held := len(f.events.decoded.lines.held); held != 0 {
@@ -58,14 +58,14 @@ func TestAReadingHoldsNoMoreThanItsRedactionHasNotSettled(t *testing.T) {
 	entries := runEntries(20000)
 	runner, b, p := claudeRun(t, entries[:1])
 	f := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)).(*follower)
-	if err := f.Advance(t.Context(), b); err != nil {
+	if err := f.Advance(t.Context(), b, false); err != nil {
 		t.Fatalf("Advance: %v", err)
 	}
 	tr := f.events.decoded.transcript()
 	tr.stream = &settledStream{w: &tr.out, written: tr.out.written}
 	b.AppendInPlace(p.Stream(), []byte(strings.Join(entries[1:], "\n")+"\n"))
 	for range 4 {
-		if err := f.Advance(t.Context(), b); err != nil {
+		if err := f.Advance(t.Context(), b, false); err != nil {
 			t.Fatalf("Advance: %v", err)
 		}
 	}
@@ -92,14 +92,14 @@ func TestAReadingHoldsNoMoreThanTwiceItsViewOfWhatIsNotFinal(t *testing.T) {
 	read := func(stream func(*transcriptLines) liveRedaction) *transcriptLines {
 		runner, b, p := claudeRun(t, entries[:1])
 		f := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)).(*follower)
-		if err := f.Advance(t.Context(), b); err != nil {
+		if err := f.Advance(t.Context(), b, false); err != nil {
 			t.Fatalf("Advance: %v", err)
 		}
 		tr := f.events.decoded.transcript()
 		tr.stream = stream(tr)
 		b.AppendInPlace(p.Stream(), []byte(strings.Join(entries[1:], "\n")+"\n"))
 		for range 4 {
-			if err := f.Advance(t.Context(), b); err != nil {
+			if err := f.Advance(t.Context(), b, false); err != nil {
 				t.Fatalf("Advance: %v", err)
 			}
 		}
@@ -150,7 +150,7 @@ func TestAReadingLetsGoOfItsErrorStreamOnceItsTranscriptSpeaks(t *testing.T) {
 		if heard == "read" {
 			_, err = f.Read(t.Context(), b)
 		} else {
-			err = f.Advance(t.Context(), b)
+			err = f.Advance(t.Context(), b, false)
 		}
 		if err != nil {
 			t.Fatalf("%s: %v", heard, err)
@@ -201,7 +201,7 @@ func TestAReadingKeptBetweenReadsHoldsNoReadOfTheBox(t *testing.T) {
 		return read
 	}
 	f := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1)).(*follower)
-	if err := f.Advance(t.Context(), b); err != nil {
+	if err := f.Advance(t.Context(), b, false); err != nil {
 		t.Fatalf("Advance: %v", err)
 	}
 	if len(reads) == 0 {

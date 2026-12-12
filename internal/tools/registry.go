@@ -116,6 +116,7 @@ const (
 	RefusalNotesSpent         = mcp.RefusalNotesSpent
 	RefusalNotRunning         = mcp.RefusalNotRunning
 	RefusalBudgetExhausted    = mcp.RefusalBudgetExhausted
+	RefusalCompanyHeld        = mcp.RefusalCompanyHeld
 	RefusalStoreFull          = mcp.RefusalStoreFull
 	RefusalUnavailable        = mcp.RefusalUnavailable
 	RefusalInternalError      = mcp.RefusalInternalError

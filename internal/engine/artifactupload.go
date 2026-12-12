@@ -85,6 +85,7 @@ func (e *Engine) buildArtifactUploads() (*artifactupload.Service, error) {
 		Leases:      holdLeases{Backend: e.backends.Coord, engine: e},
 		FinalizeTTL: min(e.leaseTTL, coord.MaxDutyTTL), Holder: e.incarnation,
 		Limits: e.artifactLimits, Vendor: cache, Hosts: hosts, Runtimes: runtimes, Kits: kits,
+		Clock: e.FleetTime(),
 	}
 	// A DIRECT PUT ONLY WHERE THE BACKEND PROVED IT: the s3 backend's boot
 	// probe decided it once, and the broker's own bucket never offers one.

@@ -388,6 +388,17 @@ func serviceInstruments() []Instrument {
 				"sizes them for: give it more memory.",
 		},
 		{
+			Name: ExecutorReadingsCountsOverBudget, Kind: KindCounter, Unit: UnitCount,
+			Attributes: nil,
+			Shows: "Times the counts of this node's capped runs alone came to " +
+				"hold more than the budget of its readings of its runs " +
+				"(`sandbox_reading_counts_over_budget`): a count is never let " +
+				"go while its run works, so the node then holds more than it " +
+				"sized. Above zero is a node whose runs' caps are large for its " +
+				"memory: give it more, or lower the caps " +
+				"(`reading_counts_over_budget`).",
+		},
+		{
 			Name: ExecutorNextTurnBox, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"outcome", "reason"},
 			Shows: "Launches of a conversation's next turn continuing its last " +

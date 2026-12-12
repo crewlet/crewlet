@@ -39,13 +39,14 @@ func passwordRig(t *testing.T) (*signInRig, http.Handler) {
 // holderRig is [passwordRig] over a person who holds an authenticator app and
 // a set of recovery codes beside the password, on a surface clock the case
 // moves — so a session proved before the move and one proved after it are told
-// apart.
+// apart. The signer reads it too: a proof is stamped on its fleet clock.
 func holderRig(t *testing.T) (*signInRig, http.Handler, *movingClock) {
 	t.Helper()
 	moving := &movingClock{at: clock}
 	r := newSignInRigWith(t, func(o *authapi.Options) {
 		o.Sessions = o.Writer.(*estate)
 		o.Now = moving.now
+		o.Signer = signerOn(t, moving.now)
 	})
 	return r, guarded(t, r), moving
 }
@@ -468,9 +469,9 @@ func TestAPasswordChangeAsksTheSecondFactorItsPersonHolds(t *testing.T) {
 			r.estate.mu.Lock()
 			last := r.estate.starts[len(r.estate.starts)-1]
 			r.estate.mu.Unlock()
-			if !last.ProvedAt.Equal(at) {
+			if !last.ProvedAt.Shown().Equal(at) {
 				t.Errorf("the replacement was proved at %s, want now (%s), not "+
-					"when the session it replaced was (%s)", last.ProvedAt, at, clock)
+					"when the session it replaced was (%s)", last.ProvedAt.Shown(), at, clock)
 			}
 			// AND THE CODE IS SPENT, as a step-up spends it.
 			var stepAfter int64

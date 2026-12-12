@@ -165,7 +165,7 @@ func operatorSurface(t *testing.T, work builtin.WorkDeps) *operator.Server {
 		Halves: func() (operator.Halves, bool) {
 			return operator.Halves{Work: work}, true
 		},
-		Authorize: builtin.Decide(authz.NoChart{}),
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 		Audit:     queuememory.New(),
 	}))
 	if err != nil {

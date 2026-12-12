@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -73,6 +74,7 @@ func (w *syncWorld) seat() *config.RoleCloudflare { return w.company.Roles[0].In
 func (w *syncWorld) syncWith(asks map[string]seataccess.Ask, disconnect bool) seataccess.SyncReport {
 	w.t.Helper()
 	report, err := seataccess.Sync(w.t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return w.clock }, nil),
 		Vendor: w.vendor, Ledger: w.ledger, Sink: w.sink, Pass: "test", By: "test",
 		Asks: asks, Disconnect: disconnect, Now: func() time.Time { return w.clock },
 		Open: seataccess.OpenInput{

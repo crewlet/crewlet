@@ -10,9 +10,9 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -384,19 +384,20 @@ func grantLines(want, have []seataccess.Grant) []string {
 		if len(g.Scope) > 0 {
 			line += " on " + strings.Join(g.Scope, ", ")
 		}
-		lapse, permanent, target := time.Time{}, false, ""
+		var lapse *fleettime.Lapse
+		permanent, target := false, ""
 		for _, w := range want {
 			if seataccess.GrantKey(w) != seataccess.GrantKey(g) {
 				continue
 			}
-			if w.ExpiresAt.IsZero() {
+			if w.ExpiresAt == nil {
 				permanent = true
-			} else if w.ExpiresAt.After(lapse) {
+			} else if lapse == nil || w.ExpiresAt.After(*lapse) {
 				lapse, target = w.ExpiresAt, w.Target
 			}
 		}
-		if !permanent && !lapse.IsZero() {
-			line += " until " + lapse.UTC().Format("2006-01-02 15:04 UTC")
+		if !permanent && lapse != nil {
+			line += " until " + lapse.Shown().UTC().Format("2006-01-02 15:04 UTC")
 		}
 		if !permanent && target != "" {
 			line += ", for one change to " + target

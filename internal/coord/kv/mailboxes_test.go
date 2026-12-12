@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -77,7 +76,7 @@ func TestTheMailboxRegistryIsListedInOneCertifiedWalk(t *testing.T) {
 	stop := churnFor(t, []string{"ceo", "eng", "pm"}, func(handle string) error {
 		cell := records[handle]
 		next := cell.rec
-		next.AbsentSince = time.Now().UTC()
+		next.Absent = next.Version%2 == 0
 		stored, ok, err := writer.UpdateMailbox(ctx, next)
 		if err == nil && !ok {
 			err = errors.New("lost a race nobody else was in")

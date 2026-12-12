@@ -992,6 +992,9 @@ func iamRefusal(status int, header http.Header, answer map[string]any, raw []byt
 	if hint := str(answer["hint"]); hint != "" {
 		said += "\n" + hint
 	}
+	if plan := answerWords(answer).planLine(); plan != "" {
+		said += "\n" + plan
+	}
 	said += iamRemedy(code, answer)
 	if op := str(answer["op_id"]); op != "" {
 		switch unvouched, _ := answer["unvouched"].(bool); {

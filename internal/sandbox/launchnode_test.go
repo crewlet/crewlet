@@ -77,8 +77,10 @@ func (r *hostRig) launchIn(turnID string, cell Placement, node string) PendingRu
 func (r *hostRig) waiter(node string, roster NodeRoster) *Waiter {
 	r.t.Helper()
 	opts := WaiterOptions{
+		Fleet: fleetOf(func() time.Time { return r.now }),
 		Queue: r.queue, Pending: r.pending, Manager: r.managers, Node: node,
-		Now: func() time.Time { return r.now },
+		Now:      func() time.Time { return r.now },
+		Readings: nodeReadings(r.t, r.managers),
 	}
 	if roster != nil {
 		opts.Roster, opts.ClaimDuty, opts.DutyTTL = roster, holding, time.Minute
@@ -183,7 +185,8 @@ func TestAPauseIsReapedOnlyOnItsBoxsHost(t *testing.T) {
 func TestAWaiterTakesTheRosterAndTheLaunchNodeWatchTogether(t *testing.T) {
 	t.Parallel()
 	rig := newHostRig(t)
-	base := WaiterOptions{Queue: rig.queue, Pending: rig.pending, Manager: rig.managers}
+	base := WaiterOptions{Fleet: fleetOf(nil), Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+		Readings: nodeReadings(t, rig.managers)}
 	for name, refused := range map[string]func(*WaiterOptions){
 		"a roster with no claim": func(o *WaiterOptions) { o.Roster = &roster{} },
 		"a claim with no roster": func(o *WaiterOptions) { o.ClaimDuty, o.DutyTTL = holding, time.Minute },
@@ -352,7 +355,8 @@ func TestAnAbsenceIsTimedWithinOneStintOfTheLaunchNodeWatch(t *testing.T) {
 			fleet.set("node-a", false)
 			watch := &watchStint{holds: true}
 			w, err := NewWaiter(WaiterOptions{
-				Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+				Fleet: fleetOf(func() time.Time { return rig.now }),
+				Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 				Node: "node-b", Roster: fleet, ClaimDuty: watch.claim, DutyTTL: time.Minute,
 				Now: func() time.Time { return rig.now },
 			})
@@ -431,7 +435,8 @@ func TestANodeWithoutTheLaunchNodeWatchStillDrivesItsOwnBoxes(t *testing.T) {
 			fleet.set("node-a", false)
 			fleet.set("node-b", true)
 			w, err := NewWaiter(WaiterOptions{
-				Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
+				Fleet: fleetOf(func() time.Time { return rig.now }),
+				Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 				Node: "node-b", Roster: fleet, ClaimDuty: tc.claim, DutyTTL: time.Minute,
 				Now: func() time.Time { return rig.now },
 			})
@@ -500,7 +505,8 @@ func TestAVerdictEndsWithTheClaimThatAuthorisedIt(t *testing.T) {
 		const interval, ttl = 20 * time.Millisecond, 200 * time.Millisecond
 		held := &heldRoster{ended: make(chan heldEnd, 1)}
 		w, err := NewWaiter(WaiterOptions{
-			Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Node: "node-b",
+			Fleet: fleetOf(func() time.Time { return rig.now }),
+			Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers), Node: "node-b",
 			Roster: held, ClaimDuty: holding, DutyTTL: ttl, Interval: interval,
 			Now: func() time.Time { return rig.now },
 		})
@@ -684,7 +690,8 @@ func TestANudgesScheduleStaysInsideOnePollInterval(t *testing.T) {
 func (r *hostRig) startedWaiter(node string) *Waiter {
 	r.t.Helper()
 	w, err := NewWaiter(WaiterOptions{
-		Queue: r.queue, Pending: r.pending, Manager: r.managers,
+		Fleet: fleetOf(func() time.Time { return r.now }),
+		Queue: r.queue, Pending: r.pending, Manager: r.managers, Readings: nodeReadings(r.t, r.managers),
 		Node: node, Interval: time.Hour,
 		Now: func() time.Time { return r.now },
 	})

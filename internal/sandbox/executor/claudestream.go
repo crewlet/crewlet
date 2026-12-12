@@ -251,7 +251,7 @@ type claudeEvents struct {
 	// calls is each pending call by its id, so its result, in this read or a
 	// later one, names it ([activityline]). A call is forgotten when its result
 	// arrives, so the map holds only calls in flight; seq numbers the run's calls.
-	calls map[string]claudeCall
+	calls peakMap[string, claudeCall]
 	seq   int
 
 	// requests is each assistant message id the stream named: one model
@@ -425,10 +425,7 @@ func (d *claudeEvents) Line(line []byte) {
 					d.transcript.add(l)
 				}
 				if block.ID != "" {
-					if d.calls == nil {
-						d.calls = map[string]claudeCall{}
-					}
-					d.calls[block.ID] = claudeCall{seq: d.seq, at: claudeStamp(ev.Timestamp)}
+					d.calls.put(block.ID, claudeCall{seq: d.seq, at: claudeStamp(ev.Timestamp)})
 				}
 			}
 			return nil
@@ -438,8 +435,7 @@ func (d *claudeEvents) Line(line []byte) {
 			if block.Type != "tool_result" {
 				return nil
 			}
-			call := d.calls[block.ToolUseID]
-			delete(d.calls, block.ToolUseID)
+			call, _ := d.calls.take(block.ToolUseID)
 			took := call.took(claudeStamp(ev.Timestamp))
 			if block.IsError {
 				d.transcript.add(activityline.Failed(call.seq, claudeResultText(block.Content), took))

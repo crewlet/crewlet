@@ -481,6 +481,7 @@ func TestARelaunchOnAnotherNodeAfterASiblingEndedContinuesTheFrozenBase(t *testi
 		// The seat moves to node B under a newer lease, same record and log.
 		resumer := &resumeSpy{}
 		nodeB, err := NewCoordinator(CoordinatorOptions{
+			Fleet:   fleetOf(nil),
 			Answers: rigAnswers(), Queue: rig.queue, Pending: rig.pending, Manager: rig.manager, Pushes: rig.pushes,
 			Resume: resumer, Audience: &audienceSpy{},
 			Lease: leased(Fence{Owner: "node-b:1", Epoch: 2}), Node: "node-b",

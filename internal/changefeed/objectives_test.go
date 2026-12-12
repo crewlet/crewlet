@@ -76,8 +76,7 @@ func TestEveryPublishedWakeIsTimedFromItsRecordsStoredInstant(t *testing.T) {
 	settle(t, func() bool { return tr.translations() == 2 }, "the quiet change was never read")
 	tr.set(true, nil)
 
-	if won, _ := cl.Claim(t.Context(), changefeed.ClaimKey("work", "u3"), time.Minute,
-		time.Now()); !won {
+	if won, _ := cl.Claim(t.Context(), changefeed.ClaimKey("work", "u3"), time.Minute); !won {
 		t.Fatal("the fixture could not hold u3's claim")
 	}
 	docs.deliver(changefeed.Record{ID: "u3", Key: "item/u3", StoredAt: at(3), Payload: []byte(`{}`)})

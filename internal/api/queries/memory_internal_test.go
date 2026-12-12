@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -64,7 +65,7 @@ func acmeSources(t *testing.T) (Sources, string) {
 		t.Fatal(err)
 	}
 	ceo, _ := roster.AgentIDFor(roster.AgentSeatByHandle("ceo"))
-	return Sources{Company: func() (*config.Company, *org.Organization) { return cfg, roster }}, ceo.String()
+	return Sources{FleetTime: fleettime.New(nil, nil), Company: func() (*config.Company, *org.Organization) { return cfg, roster }}, ceo.String()
 }
 
 // THE ADVISOR READS RUNS THAT ENDED FOR MEMORY OR ON THEIR ROUND CAP off a payload-less listing,

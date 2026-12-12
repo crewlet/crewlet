@@ -16,6 +16,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/presence"
@@ -117,6 +119,11 @@ const (
 	CodeUnreadableFleetRevision = "unreadable_fleet_revision"
 	CodeUnsealedFleetRevision   = "unsealed_fleet_revision"
 	CodeUnknownSealRevision     = "unknown_seal_revision"
+
+	// CodeFeatureWithheld is a question about a feature whatever runs the
+	// engine withholds from the company (ADR-0209): the REST routes' `409
+	// feature_withheld`, its feature and plan page on the frame ([Withheld]).
+	CodeFeatureWithheld = "feature_withheld"
 )
 
 // The failures a query surface reports precisely; everything else is a
@@ -530,7 +537,7 @@ func serveSocket(ctx context.Context, conn *websocket.Conn,
 	chat.join(client, chatViewerOf(who.current()))
 	defer chat.leave(client)
 	seats := &watching{hub: svc.Hub(), client: client, chart: svc.chart,
-		holders: svc.holders, now: svc.now}
+		holders: svc.holders, fleet: svc.fleet, now: svc.now}
 	// THE SOCKET'S ROOM FRAMES, in the order it sent them, on a goroutine of
 	// their own: a join reads the artifact and its datastore, and the read
 	// loop must not wait on that to answer a ping. One goroutine rather than
@@ -870,11 +877,15 @@ type watching struct {
 	chart   authz.Chart
 	holders iam.Holders
 
-	// now is the service's clock ([Options.Now]), which every decision
-	// here is taken at: the guard that resolved this socket's caller reads
-	// the same one, and a watch decided on a private wall-clock reading
-	// would judge a recency window by a different clock from the guard
-	// that proved it.
+	// fleet is the service's fleet clock ([Options.Fleet]), which every
+	// decision here is taken on: the guard that resolved this socket's
+	// caller proved it on the same one, and a watch decided on a private
+	// wall-clock reading would judge a recency window by a different clock
+	// from the one that stamped it.
+	fleet fleettime.Clock
+
+	// now is the service's clock ([Options.Now]), which a room's presence
+	// is paced on.
 	now func() time.Time
 }
 
@@ -970,7 +981,7 @@ func (w *watching) mayLook(principal iam.Principal) iam.MayLook {
 	return func(ctx context.Context, login string) error {
 		d := authz.Decide(ctx, principal, authz.ActionInbox, authz.Object{
 			Kind: authz.KindPerson, Owner: login, Unresolved: true,
-		}, w.chart, w.now())
+		}, w.chart, w.fleet)
 		switch {
 		case d.Allowed, errors.Is(d.Err, authz.ErrUnresolved):
 			return nil
@@ -1048,7 +1059,7 @@ func (w *watching) decide(ctx context.Context, principal iam.Principal,
 	seat string) *watchAnswer {
 
 	d := authz.Decide(ctx, principal, authz.ActionInbox,
-		authz.Object{Kind: authz.KindPerson, Owner: seat}, w.chart, w.now())
+		authz.Object{Kind: authz.KindPerson, Owner: seat}, w.chart, w.fleet)
 	switch {
 	case d.Unknown():
 		log.InfoContext(ctx, "stream_watch_undecidable", "login", principal.Login,
@@ -1106,11 +1117,16 @@ func runQuery(ctx context.Context, client *Client, query Query, req request) {
 	}
 	var refused *RefusedError
 	var revision *RevisionError
+	var withheld *coord.FeatureWithheldError
 	switch {
 	case err == nil:
 		client.Reply(Envelope{Kind: KindResult, ID: req.ID, What: req.What, Data: data})
 	case errors.Is(err, ErrUnknownQuery):
 		client.Reply(queryError(req, CodeUnknownQuery))
+	case errors.As(err, &withheld):
+		env := queryError(req, CodeFeatureWithheld)
+		env.Withheld = &Withheld{Feature: string(withheld.Feature), PlanPage: withheld.PlanPage}
+		client.Reply(env)
 	case errors.As(err, &refused):
 		// THE MAPPING'S CODE AND FIELDS, carried whole from [RefusedFor]. A
 		// bare [ErrUnauthorized] names no decision, so it is answered by the

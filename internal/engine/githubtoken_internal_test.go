@@ -655,6 +655,7 @@ func TestTheWaiterKeepsARunsTokenFileCurrent(t *testing.T) {
 		t.Fatalf("sandboxRuntimeOn: %v", err)
 	}
 	e.useSandbox(rt.pending, rt.coordinator)
+	withRunReadings(t, e)
 	t.Cleanup(e.stopSandbox)
 
 	// ONE RUNNING JOB IN EACH CELL ON THIS NODE AND ONE ANOTHER NODE LAUNCHED,

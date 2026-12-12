@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
@@ -316,7 +317,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		steps := map[seataccess.Lane][]seataccess.Step{}
 		if planned {
 			if steps, err = seataccess.Plan(vendor, seatInput(q.Company, seat.SeatRef, next, rec, held,
-				offers)); err != nil {
+				offers, a.engine.FleetTime())); err != nil {
 				return answer, plan, err
 			}
 		}
@@ -380,7 +381,8 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 	steps := map[seataccess.Lane][]seataccess.Step{}
 	if planned {
 		var err error
-		if steps, err = seataccess.Plan(vendor, seatInput(q.Company, ref, want, rec, held, offers)); err != nil {
+		if steps, err = seataccess.Plan(vendor, seatInput(q.Company, ref, want, rec, held, offers,
+			a.engine.FleetTime())); err != nil {
 			return sa, err
 		}
 	}
@@ -432,13 +434,14 @@ func handedIn(sa *seataccess.SeatAnswer, role *config.Role, kind integration.Kin
 // not by id.
 func seatInput(c *config.Company, ref seataccess.SeatRef, want map[seataccess.Lane]seataccess.Desired,
 	rec seataccess.Record, held bool,
-	offers map[seataccess.Lane]seataccess.Options) seataccess.SeatInput {
+	offers map[seataccess.Lane]seataccess.Options, fleet fleettime.Clock) seataccess.SeatInput {
 
-	// A PLAN READS ONLY LIVE GRANTS, as the sync does ([seataccess.DesiredAt]).
-	now := time.Now().UTC()
+	// A PLAN READS ONLY LIVE GRANTS on the fleet's time, as the sync does
+	// ([seataccess.DesiredAt]), every lane at one reading.
+	fleet = fleet.Pinned()
 	live := make(map[seataccess.Lane]seataccess.Desired, len(want))
 	for lane, d := range want {
-		d.Grants = seataccess.LiveGrants(d.Grants, now)
+		d.Grants = seataccess.LiveGrants(d.Grants, fleet)
 		live[lane] = d
 	}
 	in := seataccess.SeatInput{Seat: ref, Want: live, Have: map[seataccess.Lane]seataccess.Observed{},

@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/origin"
@@ -87,7 +88,7 @@ type turnTelemetry struct {
 
 	// deadline is when the turn's wall-clock cap ends ([turnctx.Turn.Deadline]),
 	// fixed at dispatch and read off the park on a resume; zero for no cap.
-	deadline time.Time
+	deadline fleettime.Deadline
 
 	// interactions is who spoke to this seat and what they said, one per
 	// constituent of the partition, read off the trigger or the park. It rides
@@ -284,8 +285,10 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 		startedAt: time.Now().UTC(),
 	}
 	// THE TURN'S DEADLINE, fixed here, as the turn begins: every segment and
-	// every run of the turn is held to this one instant.
-	t.deadline = wallClockDeadline(t.startedAt, req.TimeoutSeconds)
+	// every run of the turn is held to this one instant, on the fleet's time
+	// since any node may judge it. startedAt stays this node's raw start, for
+	// the turn's records, which no other node judges.
+	t.deadline = wallClockDeadline(e.FleetTime(), req.TimeoutSeconds)
 	t.role, t.agentID = seatIdentity(company, req.Handle)
 	// OFF THE ASK: a coalesced conversation's interactions come from the
 	// merged digest's own constituent list, which is the same set the

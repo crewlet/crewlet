@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -63,7 +64,7 @@ func TestAWeeksReportIsReadAsItWasWritten(t *testing.T) {
 			Top: []advisor.ReportFinding{{ID: "f-1", Class: advisor.ClassRoundCap, Severity: advisor.SeverityCosts}}}),
 		row("2030-W01", monday.AddDate(0, 0, -7), advisor.Report{}),
 	}}
-	s := Sources{Advisor: l}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Advisor: l}
 	got, err := s.advisorReports(t.Context(), FromMap(map[string]any{"limit": "1"}))
 	if err != nil {
 		t.Fatal(err)

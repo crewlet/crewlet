@@ -101,7 +101,7 @@ func (d ArtifactDeps) visibleFolders(ctx context.Context, c artifactCaller, view
 		}
 		if view.requester != nil {
 			seen, err := authz.Visible(ctx, c.ceiling.Principal,
-				artifactsdomain.FolderObject(item.Folder, d.manageOthers()), d.Chart, d.now())
+				artifactsdomain.FolderObject(item.Folder, d.manageOthers()), d.Chart, d.Clock)
 			if err != nil {
 				return nil, err
 			}
@@ -303,7 +303,7 @@ func (d ArtifactDeps) decideFiling(ctx context.Context, c artifactCaller, tool s
 	f artifactsdomain.Folder, p string) (artifacts.Role, *tools.Result) {
 
 	dec := authz.DecideWithin(ctx, c.principal, c.ceiling, authz.ActionArtifactFolderFile,
-		artifactsdomain.FolderObject(f, d.manageOthers()), d.Chart, d.now())
+		artifactsdomain.FolderObject(f, d.manageOthers()), d.Chart, d.Clock)
 	switch {
 	case dec.Unknown():
 		r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, dec.Err),
@@ -425,7 +425,7 @@ func (t *createArtifactFolder) CallForTurn(ctx context.Context, turn *turnctx.Tu
 	// ceiling spares the agent's own new work, [authz.DecideWithin]); the
 	// parent's contributor role is the second decision.
 	dec := authz.DecideWithin(ctx, c.principal, c.ceiling, authz.ActionArtifactFolderCreate,
-		authz.Object{Kind: authz.KindArtifactFolder, Owner: owner}, t.deps.Chart, t.deps.now())
+		authz.Object{Kind: authz.KindArtifactFolder, Owner: owner}, t.deps.Chart, t.deps.Clock)
 	if dec.Unknown() || !dec.Allowed {
 		return authorityRefusal(t.Name(), DecisionError(authz.ActionArtifactFolderCreate, dec)), nil
 	}

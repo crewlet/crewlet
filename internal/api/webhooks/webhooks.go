@@ -526,7 +526,7 @@ func (r *Receiver) claim(ctx context.Context, d delivery) bool {
 	}
 	// THE CLAIM CARRIES ITS OWN DEADLINE, [coord.ClaimTTL], under the
 	// bucket's ceiling: see [coord.Claims].
-	won, err := r.claims.Claim(ctx, claimKey(d), coord.ClaimTTL, r.now())
+	won, err := r.claims.Claim(ctx, claimKey(d), coord.ClaimTTL)
 	if err != nil {
 		log.WarnContext(ctx, "delivery_dedupe_unavailable", "source", d.source, "error", err,
 			"detail", "handling the delivery, which may duplicate one a peer took")

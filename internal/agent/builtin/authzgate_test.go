@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -122,7 +123,7 @@ func TestNoSeatOnlyVerbIsOfferedToAPerson(t *testing.T) {
 // answer_knowledge's row and this goes red.
 func TestNoSeatedVerbIsOfferedToACredentialActingAsItself(t *testing.T) {
 	t.Parallel()
-	authorize := builtin.Decide(chartLeads)
+	authorize := builtin.Decide(chartLeads, fleettime.New(nil, nil))
 	unbound := iam.WithPrincipal(context.Background(), iam.Principal{
 		ID:   uuid.MustParse("018f3a9c-0000-7000-8000-00000000fee3"),
 		Kind: iam.KindMachine, Login: "ci:release", Stage: iam.StageActive,
@@ -267,7 +268,7 @@ func operatorDeps(t *testing.T) builtin.OperatorDeps {
 		Instructions: builtin.InstructionsDeps{Store: coordmem.NewFleet(), Actor: builtin.PrincipalActor},
 		// The code tools, over the seat registry's seams, read as the
 		// request's principal.
-		Code: builtin.CodeDeps{Code: full.Code.Code, Writer: full.Code.Writer, Holder: full.Code.Holder,
+		Code: builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: full.Code.Code, Writer: full.Code.Writer, Holder: full.Code.Holder,
 			Searcher: full.Code.Searcher, Requesters: full.Code.Requesters, Chart: full.Code.Chart,
 			Actor: builtin.PrincipalActor},
 		// Who read a unit repository: an operator-only verb, so left
@@ -275,9 +276,9 @@ func operatorDeps(t *testing.T) builtin.OperatorDeps {
 		Readers: builtin.ReadersDeps{Readers: &readersFake{}},
 		// The health tools, over the seat registry's seams (requester
 		// ceilings and code_status's code half included).
-		Health: builtin.HealthDeps{Leases: full.Health.Leases, Requesters: full.Health.Requesters,
+		Health: builtin.HealthDeps{Clock: fleettime.New(nil, nil), Leases: full.Health.Leases, Requesters: full.Health.Requesters,
 			Chart: full.Health.Chart, Status: full.Health.Status,
-			Code: builtin.CodeDeps{Code: full.Code.Code, Requesters: full.Code.Requesters,
+			Code: builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: full.Code.Code, Requesters: full.Code.Requesters,
 				Chart: full.Code.Chart, Actor: builtin.PrincipalActor}},
 		// The chat with its read-state store, which only this surface is
 		// given: left nil, no walk sees mark_chat_read.
@@ -299,6 +300,6 @@ func operatorDeps(t *testing.T) builtin.OperatorDeps {
 			Actor: builtin.PrincipalActor},
 		ScheduleRuns: builtin.ScheduleRunDeps{Runner: stillRunner{}, Org: orgOf,
 			Actor: builtin.PrincipalActor},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}
 }

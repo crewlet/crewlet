@@ -146,6 +146,8 @@ function serving(answers: Partial<Record<QueryName, unknown>> = {}) {
   const query = vi.fn(async (what: string) => {
     const answer = answers[what as QueryName];
     if (answer instanceof Error) throw answer;
+    // THE NOTICES EVERY TAB READS, withholding nothing unless a case says.
+    if (what === "operator_notices") return answer ?? { notices: [], withheld: [] };
     return answer ?? {};
   });
   vi.mocked(useClient).mockReturnValue({ socket: { query } } as never);
@@ -685,6 +687,66 @@ test("the export folds into the phone's More menu", async () => {
   expect(exportButton.closest(".page-action-folds")).not.toBeNull();
 });
 
+// THE AUDIT LOG WITHHELD FROM THE COMPANY'S PLAN (ADR-0209) reads none of its
+// sources and says so, linking to the plan page with what was asked: the
+// trail is refused, and the rest alone would be a partial log under its name.
+//
+// Mutation: draw the screen whatever the notices say, and its sources are asked.
+test("an audit log withheld reads no source and links to the plan page", async () => {
+  const query = serving({
+    operator_notices: {
+      notices: [],
+      withheld: [
+        { feature: "audit_log", plan_page: "https://console.example.com/plan?want=audit_log" },
+      ],
+    },
+  });
+  mount();
+  await waitFor(() =>
+    expect(screen.getByText("The audit log isn’t part of this company’s plan")).toBeTruthy(),
+  );
+  expect(screen.getByRole("link", { name: /See the plan/ }).getAttribute("href")).toBe(
+    "https://console.example.com/plan?want=audit_log",
+  );
+  const asked = (query.mock.calls as unknown as [string][]).map(([what]) => what);
+  expect(asked.filter((what) => what !== "operator_notices")).toEqual([]);
+});
+
+// THE EXPORT WITHHELD is pressed as ever and answered with the notice and its
+// plan link; nothing is downloaded, and every row stays on the screen.
+//
+// Mutation: keep the download button whatever the notices say, and the press
+// downloads where it should be refused.
+test("an export withheld answers the press with the notice, and downloads nothing", async () => {
+  const download = vi.spyOn(URL, "createObjectURL");
+  const query = serving({
+    events: { events: [runtimeEvent()], next: null, exhausted: true },
+    operator_notices: {
+      notices: [],
+      withheld: [
+        {
+          feature: "audit_export",
+          plan_page: "https://console.example.com/plan?want=audit_export",
+        },
+      ],
+    },
+  });
+  mount();
+  await waitFor(() => expect(screen.getByText("Refused (conflict).")).toBeTruthy());
+  await settledScreen(query);
+  expect(screen.queryByText(/Exporting the audit log isn’t part/)).toBeNull();
+  act(() => screen.getByRole("button", { name: /Export CSV/ }).click());
+  expect(
+    screen.getByText("Exporting the audit log isn’t part of this company’s plan"),
+  ).toBeTruthy();
+  expect(screen.getByRole("link", { name: /See the plan/ }).getAttribute("href")).toBe(
+    "https://console.example.com/plan?want=audit_export",
+  );
+  expect(download).not.toHaveBeenCalled();
+  expect(screen.getByText("Refused (conflict).")).toBeTruthy();
+  download.mockRestore();
+});
+
 test("a call says the part of the product it was made in", () => {
   expect(runtimeWhere({ type: "operator_acted", tags: { tool: "mark_chat_read" } })).toBe(
     "chatlet",
@@ -1109,6 +1171,7 @@ test("a source refused after it answered takes its rows off the grid", async () 
   const query = serving();
   let asked = 0;
   query.mockImplementation(async (what: string) => {
+    if (what === "operator_notices") return { notices: [], withheld: [] };
     if (what !== "config_audit") return {};
     if (asked++ > 0) {
       throw new QueryError("unauthorized", { reason: "no_grant", grants: ["admin"] });

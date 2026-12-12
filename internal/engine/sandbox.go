@@ -1340,7 +1340,7 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// THE TURN'S OWN DEADLINE, off the park: the cap bounds the turn a fire
 	// started, so the round this segment collects always runs and no round
 	// after it starts once that instant has passed ([turn.Settings.Deadline]).
-	res, err := turn.Run(ctx, r, company.TurnSettings(tel.deadline),
+	res, err := turn.Run(ctx, r, company.TurnSettings(tel.deadline, e.FleetTime()),
 		resumeInputFor(in, resumedReply))
 	// A SEGMENT THAT ENDED THE TURN — finished, or stopped by a person — is
 	// remembered here as ended, so a note that reaches this node after the
@@ -1574,6 +1574,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 	return RunnerInput{
 		Task:    resumeTask(in),
 		Compact: e.compactorFor(company),
+		Fleet:   e.FleetTime(),
 		// THE RUNNER NEEDS IT TOO, not just the loop. This field reaches
 		// runner.Config.Reply, which is what submit_work's own citation
 		// check reads — so a resumed turn with this unset accepted
@@ -2838,6 +2839,9 @@ func (e *Engine) sandboxRuntimeOn(pending sandbox.PendingStore, manager *sandbox
 func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandbox.Manager) sandbox.CoordinatorOptions {
 	opts := sandbox.CoordinatorOptions{
 		Queue: e.backends.Queue, Pending: pending, Manager: manager,
+		// The fleet's time a run's cap, a held call's lapse and a seat's
+		// saves are judged on, read at each judgement.
+		Fleet:       e.FleetTime,
 		FailureKind: runner.ErrorKind,
 		// A resume this node or its infrastructure failed is handed back
 		// uncounted toward the give-up that ends a run, by the answer the
@@ -3162,7 +3166,7 @@ func (e *Engine) startSandboxWaiter(ctx context.Context) error {
 // by nothing else.
 func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration) sandbox.WaiterOptions {
 	return sandbox.WaiterOptions{
-		Queue: e.backends.Queue, Pending: rt.pending,
+		Queue: e.backends.Queue, Pending: rt.pending, Fleet: e.FleetTime,
 		// THE COORDINATOR'S CURRENT MANAGER, asked on every tick: an apply
 		// swaps it, and the poll outlives every revision.
 		Manager:  rt.coordinator.Manager,
@@ -3335,6 +3339,10 @@ const (
 	// pauses yet. Moved by the pause watch: a resume, or its first complete
 	// answer.
 	waitPause sandbox.Condition = "pause"
+
+	// waitHold: whatever runs the company holds it. Moved by the watch that
+	// sees the hold lifted (companyhold.go).
+	waitHold sandbox.Condition = "hold"
 
 	// waitTurnEngine — the company configures no model. Moved by the apply
 	// that brings one.
@@ -3672,6 +3680,13 @@ func (e *Engine) mayResumeAnswer(_ context.Context, handle string) (sandbox.Refu
 			Reason: "this node has not yet read whether the seat is paused"}, true
 	case c.Paused:
 		return sandbox.Refusal{Condition: waitPause, Reason: "a person paused this seat"}, true
+	case c.Held:
+		hold, _ := e.companyHeld()
+		reason := "the company is on hold"
+		if hold != nil {
+			reason = holdReason(hold)
+		}
+		return sandbox.Refusal{Condition: waitHold, Reason: reason}, true
 	case !c.TurnEngineReady:
 		return sandbox.Refusal{Condition: waitTurnEngine, Reason: "no turn engine"}, true
 	case !c.AdmitsTriggers:
@@ -4115,6 +4130,7 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	// and reports lifted.
 	e.forgetPauseHold(seat.ID)
 	e.forgetModelHold(seat.ID)
+	e.forgetCompanyHold(seat.ID)
 	// AND WHAT IT READ OF THE SEAT'S HELD CONVERSATIONS: the next holder reads its own.
 	e.conversations.forget(seat.ID)
 	// AND THE TOOL SESSIONS OF ITS EXECUTOR RUNS, which the seat's next

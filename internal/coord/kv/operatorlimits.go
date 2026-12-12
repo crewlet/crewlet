@@ -47,3 +47,11 @@ func (f *FleetStore) SetOperatorLimits(
 	}
 	return operatorLimitsClass.update(ctx, f, operatorLimitsEntry(), l, l.Version)
 }
+
+// WatchOperatorLimits streams the record, the marker, then every write.
+func (f *FleetStore) WatchOperatorLimits(ctx context.Context) (<-chan coord.OperatorLimitsUpdate, error) {
+	return watchEntries(ctx, f, operatorLimitsClass,
+		func(v *coord.OperatorLimits, _ string, current bool) coord.OperatorLimitsUpdate {
+			return coord.OperatorLimitsUpdate{Limits: v, Current: current}
+		})
+}

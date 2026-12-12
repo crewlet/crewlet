@@ -40,6 +40,7 @@ import (
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	seatpkg "github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -282,6 +283,7 @@ func launchRigRestoring(t *testing.T, c *Company, bridge *mcpbridge.Bridge,
 	// The engine's own resumer, as buildSandboxRuntime hands it over: the
 	// coordinator refuses to be built without one.
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Answers:  testAnswers(),
 		Leads:    testLeads(),
 		Pushes:   noPushes{},
@@ -671,6 +673,7 @@ func TestASeatThatMovesWhileItsExecutorLaunchesIsHandedOn(t *testing.T) {
 			// THIS NODE WRITES UNDER ITS SEAT LEASE, as a fleet node does, and
 			// the seat's next holder recovers it over the same run store.
 			coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+				Fleet:   sandboxtest.Fleet(nil),
 				Answers: testAnswers(), Audience: noAudience{}, Queue: e.backends.Queue,
 				Pending: pending, Manager: manager, Resume: &resumer{engine: e}, Node: "node-a",
 				Pushes: noPushes{},
@@ -682,6 +685,7 @@ func TestASeatThatMovesWhileItsExecutorLaunchesIsHandedOn(t *testing.T) {
 				t.Fatalf("NewCoordinator: %v", err)
 			}
 			successor, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+				Fleet:   sandboxtest.Fleet(nil),
 				Answers: testAnswers(), Audience: noAudience{}, Queue: e.backends.Queue,
 				Pending: pending, Manager: manager, Resume: &resumer{engine: e}, Node: "node-b",
 				Pushes: noPushes{},
@@ -1028,8 +1032,8 @@ func TestALaunchPlacesItsBoxByItsEpochsCatalogue(t *testing.T) {
 // end a run that does. Every turn but a scheduled fire carries none.
 func TestALaunchCarriesItsTurnsDeadline(t *testing.T) {
 	t.Parallel()
-	for name, deadline := range map[string]time.Time{
-		"a scheduled fire's cap": time.Date(2026, 9, 1, 9, 30, 0, 0, time.UTC),
+	for name, deadline := range map[string]fleettime.Deadline{
+		"a scheduled fire's cap": fleettime.StoredDeadline(time.Date(2026, 9, 1, 9, 30, 0, 0, time.UTC)),
 		"no cap":                 {},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1045,7 +1049,7 @@ func TestALaunchCarriesItsTurnsDeadline(t *testing.T) {
 			}
 			row, _, _ := e.sandbox.Load().pending.Get(t.Context(), "t1")
 			if !row.Deadline.Equal(deadline) {
-				t.Errorf("the run carries deadline %v, want its turn's %v", row.Deadline, deadline)
+				t.Errorf("the run carries deadline %v, want its turn's %v", row.Deadline.Shown(), deadline.Shown())
 			}
 		})
 	}

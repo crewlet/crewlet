@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -34,6 +35,7 @@ func syncOutside(t *testing.T, company *config.Company) string {
 		t.Fatal(err)
 	}
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{Vendor: v,
+		Fleet:  fleettime.New(nil, nil),
 		Open:   seataccess.OpenInput{Config: company, Org: roster},
 		Ledger: seataccesstest.NewLedger(), Sink: seataccesstest.NewSink(), Pass: "pass-1"})
 	if err != nil {

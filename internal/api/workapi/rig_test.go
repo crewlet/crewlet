@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/org"
@@ -99,7 +100,7 @@ func colleague(seat string) iam.Principal {
 // permission rather than refused for the proof's age.
 func admin(seat string) iam.Principal {
 	p := person(seat, iam.GrantAdmin)
-	p.ReauthAt = time.Now().Add(time.Hour)
+	p.ReauthAt = fleettime.New(nil, nil).LapseIn(time.Hour)
 	return p
 }
 
@@ -553,7 +554,7 @@ func newRigWith(t *testing.T, c authz.Chart, dir directory) *rig {
 // on every request, and the operator dispatch over the same halves and chart.
 func (r *rig) options(c authz.Chart) workapi.Options {
 	halves := serving(r.halves())
-	return workapi.Options{Halves: halves, Chart: c,
+	return workapi.Options{Clock: fleettime.New(nil, nil), Halves: halves, Chart: c,
 		Operator: r.operator(c, halves), Audit: r.audit}
 }
 
@@ -576,7 +577,7 @@ func (r *rig) operator(c authz.Chart, halves func() (workapi.Halves, bool)) *ope
 			h, up := halves()
 			return operator.Halves{Work: h.Work, Pages: h.Pages}, up
 		},
-		Authorize: builtin.Decide(c),
+		Authorize: builtin.Decide(c, fleettime.New(nil, nil)),
 		Audit:     r.audit,
 		Runs: builtin.RunDeps{Desk: sandbox.AnswerDesk{
 			Pending: sandbox.NewCoordStore(fleet), Queue: queue}},

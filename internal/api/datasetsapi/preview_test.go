@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -59,7 +60,7 @@ func previewOf(t *testing.T, s *Service, who *iam.Principal, path string) (*http
 
 func previewService(t *testing.T, q *answeringQuestions) *Service {
 	t.Helper()
-	s, err := New(Options{Boards: nopBoards{}, Chart: authz.NoChart{}, Questions: q, Data: nopData{}})
+	s, err := New(Options{Clock: fleettime.New(nil, nil), Boards: nopBoards{}, Chart: authz.NoChart{}, Questions: q, Data: nopData{}})
 	if err != nil {
 		t.Fatal(err)
 	}

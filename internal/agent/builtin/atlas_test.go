@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas/derive"
 	"github.com/crewlet/crewlet/internal/atlas/gather"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -36,7 +37,7 @@ func atlasTool(t *testing.T, host builtin.CodeReader,
 	deps := codeDeps(host)
 	deps.Actor = builtin.PrincipalActor
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
-		Code: deps, Authorize: builtin.Decide(chartLeads), Atlas: builtin.AtlasDeps{Settings: running},
+		Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)), Atlas: builtin.AtlasDeps{Settings: running},
 	}) {
 		if tool.Name() == builtin.AtlasSearchTool {
 			return tool.(tools.SeatCallable)

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
@@ -220,7 +221,7 @@ func TestDeletingAModelsValuesAsksSecretsWrite(t *testing.T) {
 	s := modelSecretsSurface(t)
 	assistant := iam.Principal{ID: uuid.New(), Login: "ana.admin", Kind: iam.KindPerson,
 		Seat: "ana", Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 		Via:      iam.AssistName(uuid.Must(uuid.NewV7())), AssistScope: iam.AssistScopeExec}
 	s.caller = &assistant
 	before, _, err := s.active(t.Context())

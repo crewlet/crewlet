@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
@@ -202,7 +203,7 @@ func TestAnImportIsAnAdministratorsAndItsFlagIsStrict(t *testing.T) {
 	}
 	member := iam.Principal{ID: uuid.New(), Login: "sam.member", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Seat: "designer", Grants: []iam.Grant{iam.GrantWorklet, iam.GrantDoclet},
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	res = doAs(t, s, member, http.MethodPut, "/config?import=true", "{not json",
 		map[string]string{"X-Summary": "an import"})
 	if res.Code != http.StatusForbidden || decode(t, res)["error"] != string(httpjson.CodeUnauthorized) {

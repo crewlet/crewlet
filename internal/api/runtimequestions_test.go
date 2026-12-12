@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -52,7 +53,7 @@ func TestAnExecutorsLiveOutputIsAnsweredWhereTheNodesRuntimeReadsIt(t *testing.T
 		{"a runtime that reads none", &fakeRuntime{state: api.RuntimeState{Posture: "serve"},
 			readsNone: true}, false},
 	} {
-		app := newApp(t, api.Options{Runtime: c.runtime, Sources: queries.Sources{Sandbox: noExecutors{}}})
+		app := newApp(t, api.Options{Runtime: c.runtime, Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: noExecutors{}}})
 		for _, q := range questions {
 			for _, route := range q.routes {
 				status, body := get(t, app, route)

@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -858,16 +859,16 @@ func (r *countingRoom) Hold(ctx context.Context) (objstore.Hold, error) {
 		if err != nil {
 			return nil, err
 		}
-		n, until, err := artifactupload.Reserved(raw, r.now())
+		n, held, err := artifactupload.Reserved(raw, fleettime.New(r.now, nil))
 		if err != nil {
 			return nil, err
 		}
-		r.Reserved(rev, n, until)
+		r.Reserved(rev, n, held)
 	}
 	return &countingHold{room: r}, nil
 }
 
-func (r *countingRoom) Reserved(rev uint64, bytes int64, _ time.Time) {
+func (r *countingRoom) Reserved(rev uint64, bytes int64, _ func() bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if rev >= r.rev {
@@ -914,4 +915,15 @@ func (h *countingHold) Release() {
 	defer r.mu.Unlock()
 	r.taking -= h.n
 	h.n = 0
+}
+
+// A PIPELINE WITH NO FLEET CLOCK IS REFUSED: its holds would lapse on no
+// clock, or on this node's own, which a node ahead reads as passed early.
+func TestAPipelineWithNoFleetClockIsRefused(t *testing.T) {
+	t.Parallel()
+	deps := newHarness(t, options{}).deps
+	deps.Clock = fleettime.Clock{}
+	if svc, err := artifactupload.New(deps); err == nil || svc != nil || !strings.Contains(err.Error(), "Clock") {
+		t.Fatalf("New with no clock built a service %t, %v; want a refusal naming Deps.Clock", svc != nil, err)
+	}
 }

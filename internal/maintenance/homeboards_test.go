@@ -18,7 +18,8 @@ import (
 const boardGrace = maintenance.HomeBoardForgetGrace
 
 // homeState is a company's Home boards and chat read state, a roster and a
-// worker sweeping both personal records' jobs, on a clock the test moves.
+// worker sweeping both personal records' jobs, the worker and the store on
+// one clock the test moves.
 type homeState struct {
 	t      *testing.T
 	fleet  *coordmem.Fleet
@@ -30,6 +31,7 @@ type homeState struct {
 func newHomeState(t *testing.T) *homeState {
 	t.Helper()
 	hs := &homeState{t: t, fleet: coordmem.NewFleet(), roster: &roster{}, clock: &clock{at: base}}
+	hs.fleet.Clock = hs.clock.now
 	hs.w = newWorker(t, maintenance.Options{
 		Now: hs.clock.now,
 		Jobs: slices.Concat(maintenance.HomeBoardJobs(hs.fleet, hs.roster.humanSeats),
@@ -55,6 +57,11 @@ func (hs *homeState) tick(at time.Time) (int64, error) {
 	return swept["home_board"], err
 }
 
+// markedAt is a board's mark as the register stamped it at at.
+func markedAt(at time.Time) coord.Absence[coord.InPositions] {
+	return coord.Absence[coord.InPositions]{Absent: true, Since: coord.StoredOn[coord.InPositions](at)}
+}
+
 func (hs *homeState) owners() []coord.HomeBoardOwner {
 	hs.t.Helper()
 	owners, err := hs.fleet.HomeBoardOwners(context.Background())
@@ -77,7 +84,7 @@ func TestASeatThatLeftLosesItsHomeBoardAGraceAfterItsAbsenceIsSeen(t *testing.T)
 	if forgot, err := hs.tick(base); err != nil || forgot != 0 {
 		t.Fatalf("first sweep = (%d, %v), want nothing forgotten", forgot, err)
 	}
-	want := []coord.HomeBoardOwner{{Handle: "ceo"}, {Handle: "former", AbsentSince: base}}
+	want := []coord.HomeBoardOwner{{Handle: "ceo"}, {Handle: "former", Absence: markedAt(base)}}
 	if got := hs.owners(); !slices.Equal(got, want) {
 		t.Fatalf("after the first sighting the owners are %v, want %v", got, want)
 	}
@@ -107,7 +114,7 @@ func TestASeatBackInTheCompanyInsideTheGraceKeepsItsHomeBoard(t *testing.T) {
 		t.Fatalf("tick: %v", err)
 	}
 	if got := hs.owners(); !slices.Equal(got, []coord.HomeBoardOwner{{Handle: "founder"}}) {
-		t.Fatalf("a seat back in the company reads %v, want its stamp cleared", got)
+		t.Fatalf("a seat back in the company reads %v, want its mark cleared", got)
 	}
 	hs.roster.set("ceo")
 	again := base.Add(2 * time.Hour)
@@ -144,13 +151,13 @@ func TestEachPersonalRecordIsJudgedByItsOwnJob(t *testing.T) {
 	}
 }
 
-// UNKNOWN IS NEVER ABSENT: an unreadable roster stamps and forgets no board,
+// UNKNOWN IS NEVER ABSENT: an unreadable roster marks and forgets no board,
 // and a company nothing has activated is judged by nobody, without a fault.
 func TestAnUnknownChartJudgesNoHomeBoard(t *testing.T) {
 	t.Parallel()
 	hs := newHomeState(t)
 	hs.save("former")
-	if _, err := hs.fleet.SetHomeBoardAbsence(context.Background(), "former", base); err != nil {
+	if _, err := hs.fleet.SetHomeBoardAbsence(context.Background(), "former", true); err != nil {
 		t.Fatalf("SetHomeBoardAbsence: %v", err)
 	}
 	long := base.Add(10 * boardGrace)
@@ -162,14 +169,15 @@ func TestAnUnknownChartJudgesNoHomeBoard(t *testing.T) {
 	if forgot, err := hs.tick(long); err != nil || forgot != 0 {
 		t.Fatalf("a company with no activation swept (%d, %v), want nothing and no fault", forgot, err)
 	}
-	if got := hs.owners(); !slices.Equal(got, []coord.HomeBoardOwner{{Handle: "former", AbsentSince: base}}) {
+	if got := hs.owners(); !slices.Equal(got, []coord.HomeBoardOwner{{Handle: "former", Absence: markedAt(base)}}) {
 		t.Fatalf("owners after sweeps of an unknown chart = %v, want them untouched", got)
 	}
 }
 
-// THE JOB IS ONE FLEET JOB AT THE MAILBOX'S GRACE, and a node missing either
-// half contributes nothing rather than a job that fails every tick.
-func TestTheHomeBoardJobIsOneFleetJobAtTheMailboxGrace(t *testing.T) {
+// THE JOB IS ONE FLEET JOB CARRYING THE MAILBOX'S GRACE, judged by the store
+// on the register's clock, and a node missing either half contributes nothing
+// rather than a job that fails every tick.
+func TestTheHomeBoardJobIsOneFleetJobCarryingTheMailboxGrace(t *testing.T) {
 	t.Parallel()
 	fleet := coordmem.NewFleet()
 	if jobs := maintenance.HomeBoardJobs(nil, (&roster{}).humanSeats); len(jobs) != 0 {
@@ -180,8 +188,8 @@ func TestTheHomeBoardJobIsOneFleetJobAtTheMailboxGrace(t *testing.T) {
 	}
 	jobs := maintenance.HomeBoardJobs(fleet, (&roster{}).humanSeats)
 	if len(jobs) != 1 || jobs[0].Name != "home_board" || jobs[0].Scope != maintenance.Fleet ||
-		jobs[0].Horizon == nil || jobs[0].Horizon() != boardGrace {
-		t.Fatalf("jobs = %+v, want one home_board fleet job at %v", jobs, boardGrace)
+		jobs[0].Horizon != nil {
+		t.Fatalf("jobs = %+v, want one home_board fleet job carrying its own horizon", jobs)
 	}
 	if boardGrace != maintenance.MailboxRetirementGrace {
 		t.Fatalf("the board's grace is %v and the mailbox's %v; a restored seat would get "+

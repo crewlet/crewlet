@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -508,7 +509,8 @@ func (f *Fleet) Node(t testing.TB) *approval.Approver {
 			}
 			return ""
 		},
-		Now: f.Now,
+		Now:   f.Now,
+		Clock: fleettime.New(f.Now, nil),
 	})
 	if err != nil {
 		t.Fatalf("approval.New: %v", err)
@@ -519,7 +521,12 @@ func (f *Fleet) Node(t testing.TB) *approval.Approver {
 // Person is a person signed in through a browser session, proved until reauth.
 func Person(reauth time.Time) iam.Principal {
 	return iam.Principal{ID: uuid.New(), Kind: iam.KindPerson, Stage: iam.StageActive,
-		Login: "ada", Seat: "ada", Via: "session:" + uuid.NewString(), ReauthAt: reauth}
+		Login: "ada", Seat: "ada", Via: "session:" + uuid.NewString(), ReauthAt: LapseAt(reauth)}
+}
+
+// LapseAt is a step-up ceiling at the instant at, judged as every lapse is.
+func LapseAt(at time.Time) fleettime.Lapse {
+	return fleettime.New(func() time.Time { return at }, nil).LapseIn(0)
 }
 
 // As is ctx resolved to p.

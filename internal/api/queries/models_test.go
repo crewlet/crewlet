@@ -578,7 +578,7 @@ func (fakeCatalogue) Provider(_ context.Context, provider string) (modelcatalog.
 // THE VENDOR'S PAGE, and OpenCode its provider's models in its own grammar.
 func TestAModelStepIsOfferedTheCataloguesModels(t *testing.T) {
 	t.Parallel()
-	s := queries.Sources{Catalogue: fakeCatalogue{}}
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Catalogue: fakeCatalogue{}}
 	got := answer(t, s, "llm_models", map[string]any{"harness": "claude-code"}).(queries.ModelsAnswer)
 	if got.Provider != "anthropic" || got.Source != "models.dev" || len(got.Models) != 1 ||
 		got.DocsURL == "" || !slices.ContainsFunc(got.Aliases, func(a queries.ModelAliasRow) bool {
@@ -741,7 +741,7 @@ func TestTheModelsAnswerCarriesNoMoney(t *testing.T) {
 	queries.Register(r, s)
 	admin := iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.New(), Login: "ops",
 		Kind: iam.KindPerson, Stage: iam.StageActive, Grants: iam.AllGrants,
-		ReauthAt: time.Now().Add(time.Hour)})
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)})
 	data, err := r.Answer(admin, "llm_entries", nil)
 	if err != nil {
 		t.Fatal(err)

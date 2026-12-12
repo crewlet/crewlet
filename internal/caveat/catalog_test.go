@@ -118,6 +118,7 @@ var refusalSamples = map[string]caveat.Refusal{
 	"ScheduleSeatsPaused":            caveat.ScheduleSeatsPaused([]string{"qa-dev"}),
 	"ScheduleSeatsPaused (several)":  caveat.ScheduleSeatsPaused([]string{"qa-dev", "qa-lead"}),
 	"ScheduleSeatsNotReady":          caveat.ScheduleSeatsNotReady([]string{"qa-dev"}),
+	"CompanyHeld":                    caveat.CompanyHeld(),
 	"LabelsNotDeclared": caveat.LabelsNotDeclared("ENG", []string{"regresion"},
 		[]string{"Performance", "Regression"}, []string{"Regression"}),
 	"LabelsNotDeclared (several, none declared)": caveat.LabelsNotDeclared("ENG",

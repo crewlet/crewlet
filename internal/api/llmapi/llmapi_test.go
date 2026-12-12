@@ -377,7 +377,7 @@ func (g *recordingGuard) decide(r *http.Request, p authz.Policy) authz.Decision 
 	if denied {
 		return authz.Decision{Allowed: false}
 	}
-	return authz.ContextGuard(authz.NoChart{})(r, p)
+	return authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil))(r, p)
 }
 
 func (g *recordingGuard) wasAsked(action authz.Action) bool {
@@ -390,7 +390,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	return newRigAs(t, iam.Principal{ID: uuid.NewSHA1(auth.TokenNamespace, []byte("ops")),
 		Login: iam.TokenLogin("ops"), Kind: iam.KindMachine, Stage: iam.StageActive,
-		Grants: iam.AllGrants, ReauthAt: time.Now().Add(time.Hour)})
+		Grants: iam.AllGrants, ReauthAt: fleetAt(0).LapseIn(time.Hour)})
 }
 
 // newRigAs is [newRig] served as caller.
@@ -946,7 +946,7 @@ func TestADraftIsCheckedOnlyByWhoMayWriteIt(t *testing.T) {
 	t.Parallel()
 	person := func(proved time.Duration) iam.Principal {
 		return iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
-			Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: time.Now().Add(-proved).Add(time.Hour)}
+			Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleetAt(0).LapseIn(time.Hour - proved)}
 	}
 	assistant := person(time.Minute)
 	assistant.Via, assistant.AssistScope = iam.AssistName(uuid.New()), iam.AssistScopeExec
@@ -1128,7 +1128,7 @@ func TestACreateNeverSealsOverAValueStoredDuringItsTest(t *testing.T) {
 func TestACallTheGuardRefusesIsAudited(t *testing.T) {
 	t.Parallel()
 	member := iam.Principal{ID: uuid.New(), Login: "sam.member", Kind: iam.KindPerson,
-		Stage: iam.StageActive, ReauthAt: time.Now().Add(time.Hour)}
+		Stage: iam.StageActive, ReauthAt: fleetAt(0).LapseIn(time.Hour)}
 	r := newRigAs(t, member)
 	if code, body := r.do(t, http.MethodPut, "/llm/providers/sonnet/credential", sonnetKey, nil); code != http.StatusForbidden {
 		t.Fatalf("a member's credential write = %d %v", code, body)
@@ -1139,7 +1139,7 @@ func TestACallTheGuardRefusesIsAudited(t *testing.T) {
 	}
 
 	stale := iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
-		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: time.Now().Add(-time.Hour)}
+		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleetAt(0).LapseIn(-time.Hour)}
 	r = newRigAs(t, stale)
 	if code, _ := r.do(t, http.MethodDelete, "/llm/device-sign-ins/"+uuid.NewString(), "", nil); code != http.StatusForbidden {
 		t.Fatalf("a stale proof's cancel = %d", code)
@@ -1261,7 +1261,7 @@ func TestACreatesKeyIsItsPrincipalsAndExpires(t *testing.T) {
 
 	other := newRigOver(t, iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("other"),
 		Kind: iam.KindMachine, Stage: iam.StageActive, Grants: iam.AllGrants,
-		ReauthAt: time.Now().Add(time.Hour)}, r.secrets)
+		ReauthAt: fleetAt(0).LapseIn(time.Hour)}, r.secrets)
 	if code, body := createAs(t, other, gatewayCreate, key); code != http.StatusPreconditionFailed {
 		t.Errorf("another principal under the same key = %d %v, want 412", code, body)
 	}

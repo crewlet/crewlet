@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -120,7 +121,7 @@ roles:
 			t.Fatal(err)
 		}
 	}
-	offer := builtinOffer(reg.Snapshot())
+	offer := builtinOffer(reg.Snapshot(), fleettime.New(nil, nil))
 	if err := reg.Register(offeredTool{builtin.CodeStatusTool}, tools.OriginBuiltin); err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,8 @@ import (
 // The engine builds these with [Sources] from the declared tables and never
 // by hand: a source written for one table is a second answer to which tables
 // name objects, and the day it and the declarations disagree is the day the
-// backup carries a file's bytes that the collector has deleted.
+// backup carries a file's bytes that the collector has deleted. The one source
+// that is no table's is [Records], over coordination records (ADR-0206).
 type Source interface {
 	// Name is the domain, for a log line.
 	Name() string
@@ -280,6 +281,63 @@ func (s *tableSource) walks(tables []objstore.ReferenceTable, pass objstore.Pass
 	}
 	return out
 }
+
+// Records is a source over the coordination records that name objects
+// (ADR-0206): a short-lived job's output, such as a company export's parts,
+// that no replicated table names. named lists every key the records name now,
+// and raises when the store cannot be read, never answering an empty list.
+//
+// KEPT FROM THE COLLECTOR AND NOTHING ELSE: never audited, carried by a
+// backup, counted against the storage limit or copied by a store move, since a
+// job's output is the company's to ask for again. ADR-0027's rule holds as for
+// a row: a record names only a key minted within [objstore.RecordWithin] of its
+// write, so no record can come to name a key the collector judges.
+func Records(name string, named func(ctx context.Context) ([]objstore.Key, error)) Source {
+	return recordSource{name: name, named: named}
+}
+
+type recordSource struct {
+	name  string
+	named func(ctx context.Context) ([]objstore.Key, error)
+}
+
+func (s recordSource) Name() string { return s.name }
+
+// Barrier is no position: the records are the store's current values, so a
+// read after the pass began is at least as new as the pass.
+func (s recordSource) Barrier(context.Context) (statelog.Position, error) {
+	return statelog.Position{}, nil
+}
+
+// Referenced is which of among the records name now, read whole or not at all.
+func (s recordSource) Referenced(ctx context.Context, among []objstore.Key,
+	_ statelog.Position) (map[objstore.Key]struct{}, bool, error) {
+
+	out := map[objstore.Key]struct{}{}
+	if len(among) == 0 {
+		return out, true, nil
+	}
+	keys, err := s.named(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	asked := make(map[objstore.Key]struct{}, len(among))
+	for _, k := range among {
+		asked[k] = struct{}{}
+	}
+	for _, k := range keys {
+		if _, ok := asked[k]; ok {
+			out[k] = struct{}{}
+		}
+	}
+	return out, true, nil
+}
+
+func (recordSource) Required(statelog.Position) []objstore.Walk { return nil }
+
+func (recordSource) Moved(statelog.Position) []objstore.Walk { return nil }
+
+func (recordSource) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
 
 // view is what one pass read the references at: a floor per source.
 type view []statelog.Position

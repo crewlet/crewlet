@@ -1037,7 +1037,7 @@ func (h *ChatHub) pushRead(u coord.ChatReadUpdate) {
 		return
 	}
 	state := *u.State
-	state.AbsentSince = time.Time{}
+	state.Absence = coord.Absence[coord.InChatReads]{}
 	fanOut(targets, Push(KindChatCursorMoved,
 		coord.PersonChatRead{Handle: u.Handle, ChatReadState: state}, h.now()))
 }

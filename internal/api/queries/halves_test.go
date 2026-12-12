@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -179,22 +180,22 @@ func TestTheFeedKeepsOnlyTheKindsWhoseHalfIsKept(t *testing.T) {
 		want    []string
 		wantErr error
 	}{
-		{"both halves kept", queries.Sources{Work: keptWork{work()}, Pages: wiki(),
+		{"both halves kept", queries.Sources{FleetTime: fleettime.New(nil, nil), Work: keptWork{work()}, Pages: wiki(),
 			Usage: usage.Reader{Estate: db.Replicated()}}, "", []string{"work", "schedule", "page"}, nil},
-		{"the company runs Jira", queries.Sources{Work: absentWork{err: errNotOurs},
+		{"the company runs Jira", queries.Sources{FleetTime: fleettime.New(nil, nil), Work: absentWork{err: errNotOurs},
 			Pages: wiki(), Usage: usage.Reader{Estate: db.Replicated()}}, "", []string{"schedule", "page"}, nil},
-		{"the company runs Confluence", queries.Sources{Work: keptWork{work()},
+		{"the company runs Confluence", queries.Sources{FleetTime: fleettime.New(nil, nil), Work: keptWork{work()},
 			Pages: absentPages{err: errNotOurs}, Usage: usage.Reader{Estate: db.Replicated()}}, "",
 			[]string{"work", "schedule"}, nil},
-		{"neither half is the engine's", queries.Sources{Work: absentWork{err: errNotOurs},
+		{"neither half is the engine's", queries.Sources{FleetTime: fleettime.New(nil, nil), Work: absentWork{err: errNotOurs},
 			Pages: absentPages{err: errNotOurs}, Usage: usage.Reader{Estate: db.Replicated()}}, "",
 			[]string{"schedule"}, nil},
-		{"a tracker kind named on Jira", queries.Sources{Work: absentWork{err: errNotOurs},
+		{"a tracker kind named on Jira", queries.Sources{FleetTime: fleettime.New(nil, nil), Work: absentWork{err: errNotOurs},
 			Pages: wiki(), Usage: usage.Reader{Estate: db.Replicated()}}, "completed,schedule", nil, queries.ErrBadParams},
-		{"the page kind named on Confluence", queries.Sources{Work: keptWork{work()},
+		{"the page kind named on Confluence", queries.Sources{FleetTime: fleettime.New(nil, nil), Work: keptWork{work()},
 			Pages: absentPages{err: errNotOurs}, Usage: usage.Reader{Estate: db.Replicated()}}, "page", nil,
 			queries.ErrBadParams},
-		{"a half this node cannot place yet", queries.Sources{Work: absentWork{err: errNotUpYet},
+		{"a half this node cannot place yet", queries.Sources{FleetTime: fleettime.New(nil, nil), Work: absentWork{err: errNotUpYet},
 			Pages: wiki(), Usage: usage.Reader{Estate: db.Replicated()}}, "", nil, queries.ErrUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -24,7 +24,8 @@ import (
 const MaxAssistantInstructionsBytes = 8 << 10
 
 // MaxAssistantInstructionsRecordBytes bounds the record as stored: the
-// instructions and 256 for its two instants and field names.
+// instructions and 256 for its two instants, its absence mark and their
+// field names.
 const MaxAssistantInstructionsRecordBytes = MaxAssistantInstructionsBytes + 256
 
 // ErrInvalidAssistantInstructions marks instructions refused for their shape
@@ -65,19 +66,9 @@ type SeatInstructions struct {
 	// UpdatedAt is when they were last saved: diagnostic, nothing branches on it.
 	UpdatedAt time.Time `json:"updated_at,omitzero"`
 
-	// AbsentSince is [HomeBoard.AbsentSince]'s stamp for this record.
-	AbsentSince time.Time `json:"absent_since,omitzero"`
+	// Absence is [HomeBoard.Absence] for this record.
+	Absence[InPositions]
 }
-
-// WithAbsence is [HomeBoard.WithAbsence] for instructions.
-func (s SeatInstructions) WithAbsence(since time.Time) (SeatInstructions, bool) {
-	stamp, changed := stampAbsence(s.AbsentSince, since)
-	s.AbsentSince = stamp
-	return s, changed
-}
-
-// AbsentBy is [HomeBoard.AbsentBy] for instructions.
-func (s SeatInstructions) AbsentBy(cutoff time.Time) bool { return absentBy(s.AbsentSince, cutoff) }
 
 // AssistantInstructions is every person's own Ask Crewlet instructions, one
 // record per human seat, with [HomeBoards]' contract method for method.
@@ -92,10 +83,10 @@ type AssistantInstructions interface {
 		revision uint64) (uint64, bool, error)
 
 	// SetSeatInstructionsAbsence is [HomeBoards.SetHomeBoardAbsence].
-	SetSeatInstructionsAbsence(ctx context.Context, handle string, since time.Time) (bool, error)
+	SetSeatInstructionsAbsence(ctx context.Context, handle string, absent bool) (bool, error)
 
 	// ForgetSeatInstructions is [HomeBoards.ForgetHomeBoard].
-	ForgetSeatInstructions(ctx context.Context, handle string, absentBy time.Time) (bool, error)
+	ForgetSeatInstructions(ctx context.Context, handle string, grace time.Duration) (bool, error)
 
 	// SeatInstructionsOwners is [HomeBoards.HomeBoardOwners].
 	SeatInstructionsOwners(ctx context.Context) ([]SeatInstructionsOwner, error)
@@ -104,8 +95,8 @@ type AssistantInstructions interface {
 // SeatInstructionsOwner is one seat holding instructions, as the reconcile
 // lists them.
 type SeatInstructionsOwner struct {
-	Handle      string
-	AbsentSince time.Time
+	Handle  string
+	Absence Absence[InPositions]
 }
 
 // AssistantInstructionsClass is the key class instructions are filed under in

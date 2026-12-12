@@ -67,6 +67,19 @@ func buildWith(t *testing.T, b config.Bootstrap,
 	replace func(*authapi.Options)) *authapi.Service {
 
 	t.Helper()
+	svc, err := tryBuild(t, b, replace)
+	if err != nil {
+		t.Fatalf("authapi.New: %v", err)
+	}
+	return svc
+}
+
+// tryBuild is [buildWith] answering what [authapi.New] refused, for a case
+// whose subject is the refusal.
+func tryBuild(t *testing.T, b config.Bootstrap,
+	replace func(*authapi.Options)) (*authapi.Service, error) {
+
+	t.Helper()
 	signer := fixtureSigner(t)
 	throttle := credential.NewThrottle(credential.ThrottleDeps{
 		Now: func() time.Time { return clock },
@@ -106,7 +119,7 @@ func buildWith(t *testing.T, b config.Bootstrap,
 	}
 	svc, err := authapi.New(opts)
 	if err != nil {
-		t.Fatalf("authapi.New: %v", err)
+		return nil, err
 	}
 	// THE WORK A SURFACE RUNS AFTER ITS ANSWERS ENDS WITH THE CASE, as it
 	// ends with the listener on a node: cut at once, since a case that
@@ -116,7 +129,7 @@ func buildWith(t *testing.T, b config.Bootstrap,
 		cancel()
 		svc.Stop(cut)
 	})
-	return svc
+	return svc, nil
 }
 
 // fixtureSigner is the signer every surface here is built with, so a case can
@@ -180,6 +193,11 @@ func (stubDirectory) ResetByID(context.Context, string) (iamdomain.ResetRow, err
 
 func (stubDirectory) Person(_ context.Context, id string) (iamdomain.PersonRow, error) {
 	return iamdomain.PersonRow{}, fmt.Errorf("%w: %s", iamdomain.ErrNotFound, id)
+}
+
+// Requester answers that nobody holds the seat.
+func (stubDirectory) Requester(context.Context, string) (iamdomain.Requester, bool, error) {
+	return iamdomain.Requester{}, false, nil
 }
 
 type stubWriter struct{}

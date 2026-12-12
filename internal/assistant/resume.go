@@ -127,6 +127,18 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 			s.unadmit(person.ID)
 		}
 	}()
+	// A HELD COMPANY'S DECISION WAITS for the lift on this node, its grant
+	// kept, within the turn's own expiry (hold.go); one not read yet refuses.
+	var held *Held
+	if err = s.refuseHeld(); errors.As(err, &held) {
+		if s.resumeOnLift(ctx, r, expiryOf(transcript, row)) {
+			started = true
+			return wire.TurnAccepted{TurnID: r.Turn}, nil
+		}
+		return wire.TurnAccepted{}, &Unavailable{Cause: errDraining}
+	} else if err != nil {
+		return wire.TurnAccepted{}, err
+	}
 	meter, err := s.budget.Meter(ctx, person)
 	if err != nil {
 		return wire.TurnAccepted{}, fmt.Errorf("assistant: the turn's budget meter: %w", err)

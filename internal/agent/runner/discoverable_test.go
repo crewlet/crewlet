@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -39,7 +40,7 @@ func TestTheExecutorsPromptListsNothingItHolds(t *testing.T) {
 			shipped := tools.NewRegistry()
 			if _, err := builtin.Register(shipped, builtin.Deps{
 				Knowledge: anySearcher{},
-				Authorize: builtin.Decide(authz.NoChart{}),
+				Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 			}); err != nil {
 				t.Fatalf("builtin.Register: %v", err)
 			}

@@ -20,6 +20,7 @@ import type { ReactNode } from "react";
 import { ChatThread, LayerHost, ListDetail, ToastProvider } from "@crewlethq/ui";
 
 import { sidewaysScrollers } from "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import { eventually } from "~/test/settle.ts";
 
 import { ChatDetailPlacement, ChatSidePanel, DETAIL_PANE_CLASS } from "./PanePanel.tsx";
@@ -82,7 +83,7 @@ async function mount(node: ReactNode, width: number, height: number): Promise<HT
   );
   await eventually(() => expect(host!.querySelector(`.${DETAIL_PANE_CLASS}`)).not.toBeNull());
   await document.fonts.ready;
-  await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+  await laidOut();
   return host;
 }
 
@@ -124,7 +125,7 @@ describe.each([
     expect(Math.abs(box(pane).height - box(column).height)).toBeLessThanOrEqual(1);
     const log = scroller(pane);
     log.scrollTop = log.scrollHeight;
-    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    await laidOut();
     const replies = at.querySelectorAll('[data-testid="reply"]');
     const last = box(replies[replies.length - 1]!);
     const reply = box(at.querySelector('[data-testid="reply-box"]')!);

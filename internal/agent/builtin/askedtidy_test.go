@@ -7,11 +7,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -92,7 +92,7 @@ func askedSurface(t *testing.T, reader *askedTracker) map[string]tools.Callable 
 		Work: builtin.WorkDeps{
 			Reader: reader, Writer: trk.as, Actor: builtin.PrincipalActor,
 		},
-		Authorize: builtin.Decide(chartRefuses),
+		Authorize: builtin.Decide(chartRefuses, fleettime.New(nil, nil)),
 	}) {
 		out[tool.Name()] = tool
 	}
@@ -370,7 +370,7 @@ func tidyRig(t *testing.T, chart authz.Chart) (map[string]tools.Callable, *trash
 			Reader: trk, Writer: trk.as, Actor: builtin.PrincipalActor,
 			TrashWriter: func(builtin.Actor) builtin.TrashWriter { return spy },
 		},
-		Authorize: builtin.Decide(chart),
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil)),
 	}) {
 		out[tool.Name()] = tool
 	}
@@ -506,7 +506,7 @@ func TestAPageCreatorRenamesTrashesAndRestoresIt(t *testing.T) {
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{
 		Pages:     builtin.PageDeps{Reader: kb, Writer: kb},
-		Authorize: builtin.Decide(chartRefuses),
+		Authorize: builtin.Decide(chartRefuses, fleettime.New(nil, nil)),
 	}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -535,7 +535,7 @@ func TestAPageCreatorRenamesTrashesAndRestoresIt(t *testing.T) {
 			"the creator without Doclet": {boundTo("ana", iam.GrantWorklet), false},
 		} {
 			d := authz.Decide(t.Context(), c.caller, action, builtin.PageObject(page),
-				chartRefuses, time.Now())
+				chartRefuses, fleettime.New(nil, nil))
 			if d.Allowed != c.want {
 				t.Errorf("%s on %s = %v (%s), want %v", name, action, d.Allowed,
 					d.Reason, c.want)

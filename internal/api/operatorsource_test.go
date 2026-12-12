@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 )
 
@@ -35,7 +36,7 @@ func TestTheOperatorSurfaceReadsItsSourcePerRequest(t *testing.T) {
 		Halves: func() (operator.Halves, bool) {
 			return operator.Halves{}, started.Load()
 		},
-		Authorize: builtin.Decide(authz.NoChart{}),
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 		Audit:     queuememory.New(),
 	}))
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/store"
@@ -28,7 +29,7 @@ func TestHealthSaysTheSeedIsCompleteOnceALateSeedLands(t *testing.T) {
 	t.Parallel()
 	a := newApp(t, api.Options{
 		State:   livestate.New(),
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 	})
 	history := &releasedHistory{release: make(chan struct{})}
 	seeding := observe.StartSeeding(t.Context(), observe.HistorySeed(history,

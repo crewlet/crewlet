@@ -4,14 +4,15 @@ import (
 	"context"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/redeliver"
 )
 
 // DeliveryMemory is the fleet's long memory of the deliveries it took
 // ([coord.Deliveries]).
 type DeliveryMemory interface {
-	RememberDelivery(ctx context.Context, key string, at time.Time) error
-	DeliveryTaken(ctx context.Context, key string) (time.Time, bool, error)
+	RememberDelivery(ctx context.Context, key string) error
+	DeliveryTaken(ctx context.Context, key string) (coord.Stored[coord.InDeliveries], bool, error)
 }
 
 // appNoteEvery is how often one process remembers a per-seat app's
@@ -52,7 +53,8 @@ func (r *Receiver) remember(ctx context.Context, d delivery) {
 }
 
 // noteApp remembers a per-seat app's delivery at most every [appNoteEvery]
-// per process: what tells an app's events from an app gone quiet.
+// per process, on this process's clock, which nothing but its own throttle
+// reads: what tells an app's events from an app gone quiet.
 func (r *Receiver) noteApp(ctx context.Context, d delivery) {
 	if r.memory == nil || d.handle == "" || d.source != "slack" {
 		return
@@ -69,7 +71,7 @@ func (r *Receiver) noteApp(ctx context.Context, d delivery) {
 		return
 	}
 	if err := r.memory.RememberDelivery(context.WithoutCancel(ctx),
-		redeliver.AppKey(d.source, d.handle), now); err != nil {
+		redeliver.AppKey(d.source, d.handle)); err != nil {
 		r.appNotedMu.Lock()
 		delete(r.appNoted, d.handle)
 		r.appNotedMu.Unlock()
@@ -79,7 +81,7 @@ func (r *Receiver) noteApp(ctx context.Context, d delivery) {
 
 // write is one memory write, owed whatever the client does next.
 func (r *Receiver) write(ctx context.Context, d delivery, key string) {
-	if err := r.memory.RememberDelivery(context.WithoutCancel(ctx), key, r.now()); err != nil {
+	if err := r.memory.RememberDelivery(context.WithoutCancel(ctx), key); err != nil {
 		log.WarnContext(ctx, "webhook_delivery_unremembered", "source", d.source, "key", d.key,
 			"error", err, "detail", "a redelivery of it would be taken as new")
 	}

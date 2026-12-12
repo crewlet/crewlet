@@ -201,6 +201,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{BoxMemoryHeld: 2, BoxMemoryHeldSeat: "swe", BoxMemoryHeldFor: 25 * time.Minute},
 			"2 launch(es) wait for this node's box line, swe's for 25m",
 		},
+		"capped runs' counts past the readings' budget": {
+			statelog.KindReadingCountsOver,
+			statelog.Reading{ReadingCounts: 3, ReadingCountsHeld: 180 << 20, ReadingBudget: 100 << 20},
+			"the counts of 3 capped run(s) hold 180.0 MiB, past the 100.0 MiB budget",
+		},
 		"a pool every reader queues on": {
 			statelog.KindPoolStarved,
 			statelog.Reading{PoolWaitP95: 200 * time.Millisecond},
@@ -1944,11 +1949,12 @@ func TestARaiseInsideTheRelapseWindowKeepsItsRunsStart(t *testing.T) {
 }
 
 // THE BOX ALARMS ARE DECIDED AT THEIR LINE: a run that fits the line exactly
-// and a launch waiting exactly the threshold raise nothing, a byte or a
-// nanosecond past them does.
+// and a launch waiting exactly the threshold raise nothing, nor counts holding
+// exactly the readings' budget or a node keeping none; a byte or a nanosecond
+// past them does.
 //
-// Mutations, each red: fire at the line rather than past it, or at the
-// threshold.
+// Mutations, each red: fire at the line rather than past it, at the
+// threshold, or at the budget.
 func TestTheBoxAlarmsAreDecidedAtTheirLine(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -1964,6 +1970,11 @@ func TestTheBoxAlarmsAreDecidedAtTheirLine(t *testing.T) {
 			BoxMemoryHeldFor: statelog.BoxMemoryHeldAlarm}, false},
 		{statelog.KindBoxMemoryHeld, statelog.Reading{BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe",
 			BoxMemoryHeldFor: statelog.BoxMemoryHeldAlarm + time.Nanosecond}, true},
+		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 100,
+			ReadingBudget: 100}, false},
+		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 101,
+			ReadingBudget: 100}, true},
+		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 101}, false},
 	} {
 		raised := slices.Contains(kindsOf(statelog.EvaluateLocal(c.reading)), c.kind)
 		if raised != c.fires {

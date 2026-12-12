@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -57,7 +58,13 @@ func (e *Engine) buildRunReadings(ctx context.Context) {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	e.sandboxFeeds = sandbox.NewLiveFeeds(context.WithoutCancel(ctx), sandbox.LiveFeedsOptions{
+	e.sandboxFeeds = e.newRunReadings(ctx)
+}
+
+// newRunReadings is this node's readings of its runs, on its manager, stage
+// buffers, reading budget and meter, outliving ctx's cancellation.
+func (e *Engine) newRunReadings(ctx context.Context) *sandbox.LiveFeeds {
+	return sandbox.NewLiveFeeds(context.WithoutCancel(ctx), sandbox.LiveFeedsOptions{
 		Manager: e.sandboxManager, Sets: e.liveStageSets, Budget: e.readingBudget,
 		PollInterval: e.sandboxPollInterval, Meter: readingMeter{metrics: e.metrics},
 	})
@@ -70,6 +77,24 @@ type readingMeter struct {
 }
 
 func (m readingMeter) ReadingDropped() { m.metrics.Add(metrics.ExecutorReadingsDropped, 1, nil) }
+
+func (m readingMeter) CountsOverBudget() {
+	m.metrics.Add(metrics.ExecutorReadingsCountsOverBudget, 1, nil)
+}
+
+// readingCounts fills out with the capped runs' counts this node keeps apart
+// from their readings and the budget (`reading_counts_over_budget`); nothing
+// where it keeps none.
+func (e *Engine) readingCounts(out *statelog.Reading) {
+	if e.sandboxFeeds == nil {
+		return
+	}
+	n, held, budget := e.sandboxFeeds.CountsHeld()
+	if n == 0 {
+		return
+	}
+	out.ReadingCounts, out.ReadingCountsHeld, out.ReadingBudget = n, held, budget
+}
 
 // readingBudget is the most bytes the readings of its runs hold at once
 // (nodebudget.Lines.ReadingBudget); before its lines are sized, the floor

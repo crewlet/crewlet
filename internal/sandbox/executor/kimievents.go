@@ -149,7 +149,7 @@ type kimiEvents struct {
 	steps map[string]int
 
 	// calls is each running call's place in the transcript.
-	calls map[string]int
+	calls peakMap[string, int]
 	seq   int
 
 	// window is the least context window a `context` frame stated.
@@ -320,15 +320,12 @@ func (d *kimiEvents) item(turn string, it kimiItem) {
 
 // started notes a call's start and adds its line.
 func (d *kimiEvents) started(it kimiItem) {
-	if _, seen := d.calls[it.ItemID]; seen {
+	if _, seen := d.calls.get(it.ItemID); seen {
 		return
 	}
 	d.seq++
-	if d.calls == nil {
-		d.calls = map[string]int{}
-	}
-	if len(d.calls) < maxPendingCalls {
-		d.calls[it.ItemID] = d.seq
+	if d.calls.len() < maxPendingCalls {
+		d.calls.put(it.ItemID, d.seq)
 	}
 	for _, l := range activityline.Call(d.seq, firstNonBlank(it.Name, "tool"), kimiSubject(it.Input)) {
 		d.transcript.add(l)
@@ -337,12 +334,12 @@ func (d *kimiEvents) started(it kimiItem) {
 
 // completed adds a call's end, its start's line first where none was read.
 func (d *kimiEvents) completed(it kimiItem) {
-	seq, ok := d.calls[it.ItemID]
+	seq, ok := d.calls.get(it.ItemID)
 	if !ok {
 		d.started(it)
 		seq = d.seq
 	}
-	delete(d.calls, it.ItemID)
+	d.calls.take(it.ItemID)
 	if it.Outcome != "failed" {
 		d.transcript.add(activityline.OK(seq, activityline.Took{}))
 		return

@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
 
@@ -99,7 +100,7 @@ func buildService(t *testing.T, opts stream.Options) *stream.Service {
 // has to surface.
 func TestNewServiceRefusesEveryMissingFunctionByName(t *testing.T) {
 	t.Parallel()
-	_, err := stream.NewService(livestate.New(), stream.Options{})
+	_, err := stream.NewService(livestate.New(), stream.Options{Fleet: fleettime.New(nil, nil)})
 	if err == nil {
 		t.Fatal("a service with no surface functions was built")
 	}
@@ -142,7 +143,7 @@ func TestIngestPushesTheResultOfApplyingAnEvent(t *testing.T) {
 	// A dashboard renders what arrives here; it does not re-derive it from
 	// the raw event stream. Every tab used to keep its own copy of the
 	// projection, and each drifted its own way.
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	s.Ingest(envelope("agent_phase_started", map[string]any{
 		"agent_id": "a-lead", "role": "Lead", "turn_id": "tn-1",
 	}))
@@ -191,7 +192,7 @@ func TestPlacementIsReadAndWhatItMovedIsPushed(t *testing.T) {
 		placed = map[string]bool{"a-lead": true}
 		fail   error
 	)
-	s, c := newService(t, stream.Options{
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil),
 		Placement: func() (map[string]bool, error) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -238,7 +239,7 @@ func TestPlacementIsReadAndWhatItMovedIsPushed(t *testing.T) {
 // screen at the moment the panel shows it.
 func TestAReconcilePushesTheSeatsItMoved(t *testing.T) {
 	t.Parallel()
-	s, c := newService(t, stream.Options{
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil),
 		Placement: func() (map[string]bool, error) { return map[string]bool{"a-coder": true}, nil },
 	})
 	s.RefreshPlacement()
@@ -274,7 +275,7 @@ func TestTheEventArrivesBeforeItsConsequences(t *testing.T) {
 	t.Parallel()
 	// A derived push arriving before the event that caused it would
 	// briefly show a consequence with no cause in the feed beside it.
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	s.Ingest(envelope("agent_phase_started", map[string]any{"agent_id": "a-lead", "role": "Lead", "task_id": "t-1"}))
 
 	kinds := kindsOf(c)
@@ -291,7 +292,7 @@ func TestAStreamOnlyEventPushesNoFeedRow(t *testing.T) {
 	// A progress round updates the live call and must never enter the
 	// activity feed — the event store drops it, so a feed carrying it
 	// would be one no reload could reproduce.
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	s.Ingest(livestate.Envelope{
 		ID: "e1", Type: "agent_turn_progress", Timestamp: "2026-06-14T12:00:00Z",
 		Payload: map[string]any{
@@ -312,7 +313,7 @@ func TestAStreamOnlyEventPushesNoFeedRow(t *testing.T) {
 func TestAnEventThatMovesNothingPushesNothing(t *testing.T) {
 	t.Parallel()
 	// Anything not named by the change did not move and is not re-sent.
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	s.Ingest(livestate.Envelope{
 		ID: "e1", Type: "agent_turn_progress", Timestamp: "2026-06-14T12:00:00Z",
 		// No agent id: the round names no seat and is dropped.
@@ -325,7 +326,7 @@ func TestAnEventThatMovesNothingPushesNothing(t *testing.T) {
 
 func TestSandboxAndBudgetPushTheirOwnKinds(t *testing.T) {
 	t.Parallel()
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 
 	s.Ingest(envelope("executor_launched", map[string]any{
 		"turn_id": "tn-1", "role": "Coder",
@@ -352,7 +353,7 @@ func TestSandboxAndBudgetPushTheirOwnKinds(t *testing.T) {
 // interval whether or not anything changed would redraw every panel for nothing.
 func TestAReconcilePushesTheSandboxSetOnlyWhenItMoved(t *testing.T) {
 	t.Parallel()
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	record := livestate.ExecutorRecord{Entry: livestate.ExecutorEntry{
 		TurnID: "tn-1", Role: "Coder", Status: livestate.ExecutorRunning,
 	}}
@@ -373,7 +374,7 @@ func TestSpendIsFoldedOnTheTickAndNotOnThePublishPath(t *testing.T) {
 	// node is the engine's own goroutine, mid-turn, between a model's
 	// answer and its tools — so a busy company would pay one aggregation
 	// per phase instead of one every tick.
-	s, c := newService(t, stream.Options{HealthInterval: 10 * time.Millisecond})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil), HealthInterval: 10 * time.Millisecond})
 	s.Ingest(envelope("agent_phase_completed", map[string]any{
 		"agent_id": "a-lead", "role": "Lead", "phase": "plan", "model": "m-1",
 		"input_tokens": 6, "output_tokens": 4, "total_tokens": 10,
@@ -431,7 +432,7 @@ func TestARecordAgeingOutPushesTheRollupOnTheTick(t *testing.T) {
 	t.Parallel()
 	var now atomic.Int64
 	now.Store(clock.UnixNano())
-	s, c := newService(t, stream.Options{
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil),
 		Now:            func() time.Time { return time.Unix(0, now.Load()).UTC() },
 		HealthInterval: 10 * time.Millisecond,
 	})
@@ -490,7 +491,7 @@ func TestASnapshotIsBuiltFromMemoryAlone(t *testing.T) {
 	// agent history from the store on every reconnect would take a
 	// thirty-day scan per tab, and would lose any call mid-flight while it
 	// did.
-	s, _ := newService(t, stream.Options{})
+	s, _ := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	s.Ingest(envelope("agent_phase_started", map[string]any{"agent_id": "a-lead", "role": "Lead", "task_id": "t-1"}))
 
 	snap := s.Snapshot(reader)
@@ -517,7 +518,7 @@ func TestTheHealthTickIsSharedAndKeepsTicking(t *testing.T) {
 	// waiting out the production five seconds measures nothing more, and
 	// that the default IS the production value is
 	// TestAnUnsetIntervalTicksAtTheProductionCadence's.
-	s := buildService(t, stream.Options{
+	s := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil),
 		Health:         func() stream.Health { return health{Status: "ok", InFlight: 3} },
 		HealthInterval: 20 * time.Millisecond,
 	})
@@ -551,7 +552,7 @@ func TestTheSnapshotCarriesTheEnginesOwnHealth(t *testing.T) {
 	// The snapshot and the tick answer from the same function, so a tab
 	// that connects mid-drain sees the drain at once rather than on the
 	// next tick.
-	s, _ := newService(t, stream.Options{
+	s, _ := newService(t, stream.Options{Fleet: fleettime.New(nil, nil),
 		Health: func() stream.Health {
 			return health{Status: "shutting_down", InFlight: 2, ShuttingDown: true}
 		},
@@ -568,7 +569,7 @@ func TestStartingTheTickTwiceStartsOneTimer(t *testing.T) {
 	// tab's health traffic and leave one of them running past Stop, since
 	// only the later one is the one Stop knows about.
 	const interval = 20 * time.Millisecond
-	s := buildService(t, stream.Options{HealthInterval: interval})
+	s := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil), HealthInterval: interval})
 	c := stream.NewClient(reader)
 	s.Hub().Register(c)
 
@@ -593,7 +594,7 @@ func TestStartingTheTickTwiceStartsOneTimer(t *testing.T) {
 
 func TestStoppingEndsTheTickAndTheClients(t *testing.T) {
 	t.Parallel()
-	s := buildService(t, stream.Options{})
+	s := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	c := stream.NewClient(reader)
 	s.Hub().Register(c)
 	s.StartHealthTicks(t.Context())
@@ -621,7 +622,7 @@ func TestStoppingEndsTheTickAndTheClients(t *testing.T) {
 
 func TestACancelledContextEndsTheTick(t *testing.T) {
 	t.Parallel()
-	s := buildService(t, stream.Options{})
+	s := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	ctx, cancel := context.WithCancel(context.Background())
 	s.StartHealthTicks(ctx)
 	cancel()
@@ -647,7 +648,7 @@ func TestACancelledContextEndsTheTick(t *testing.T) {
 // a frame the dashboard drops.
 func TestAPublishedCompanyReSendsEveryCompanyDerivedPush(t *testing.T) {
 	t.Parallel()
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	s.CompanyPublished()
 	var got []stream.Kind
 	for range 4 {
@@ -675,7 +676,7 @@ func TestAPublishedCompanyReSendsEveryCompanyDerivedPush(t *testing.T) {
 // screen for a change to one.
 func TestACatalogueChangeReSendsTheCatalogueAlone(t *testing.T) {
 	t.Parallel()
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	s.ToolsChanged()
 	select {
 	case frame := <-c.Out():

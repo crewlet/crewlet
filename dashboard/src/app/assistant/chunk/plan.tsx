@@ -117,17 +117,23 @@ import {
   holdOf,
   isOneShot,
   leftAuto,
+  moveBack,
+  movingOn,
   nextSend,
   noteAnswered,
   noteBusy,
+  noteBack,
   noteChecked,
   noteFailed,
+  noteMove,
+  noteOut,
   notePresses,
   noteReread,
   noteSaved,
   noteStopped,
   noteWatching,
   onRunner,
+  outOn,
   mayRun,
   onRevision,
   PREPARE_AGAIN,
@@ -151,7 +157,6 @@ import {
   startsAnswer,
   stoppedOf,
   runnerVersion,
-  runsAfterCheck,
   takeRun,
   takingRun,
   tookRun,
@@ -173,6 +178,7 @@ import {
   type LeasedAct,
   handBacks,
   handedBack,
+  handedBackSince,
   leaseRound,
   startedOver,
   turnedAway,
@@ -312,6 +318,14 @@ const ASKED_HOW =
 const stillAnswering = (press: string): string =>
   `An answer was still running in this conversation, so this step did not start. Press ${press} once it ends.`;
 
+/** The person's press that starts `act` on its step: a change's own, else Try again. */
+const pressOf = (act: OneShot): string =>
+  act.kind === "prepare"
+    ? ASSISTANT_PLAN_LABEL_PREPARE
+    : act.kind === "fill"
+      ? ASSISTANT_PLAN_LABEL_DO_IT
+      : ASSISTANT_PLAN_LABEL_RETRY;
+
 /**
  * What a step says that the runner took in another tab or window of the
  * person's, naming `press`, the press the step offers there: Continue, or
@@ -439,6 +453,21 @@ function pathOf(kind: string, field: string): string | undefined {
 /** Each step's press count on `plan` ([sawPresses]). */
 function pressesOf(plan: AssistantPlanCard): Map<string, number> {
   return new Map(plan.steps.map((s) => [s.id, s.presses ?? 0]));
+}
+
+/** The presses `plan` counts on step `id`. */
+function pressesOn(plan: AssistantPlanCard, id: string): number {
+  return plan.steps.find((s) => s.id === id)?.presses ?? 0;
+}
+
+/**
+ * The step a choice of Let Ask Crewlet do it pressed, as the engine's
+ * plan.Choose presses its plan.Current: the first step still to do.
+ */
+function pressedByChoice(plan: AssistantPlanCard): AssistantPlanStep | undefined {
+  return plan.steps.find(
+    (s) => s.state === "next" || s.state === "failed" || s.state === "checking",
+  );
 }
 
 /** What the latest revision did to a step, as the kit's mark. */
@@ -604,7 +633,7 @@ export function Plan({
     }
     shown.current = { version, sent: at, plan: next, phase: phaseOf(next) };
     setPlan(next);
-    sawDrawn(next.plan_id, at);
+    sawDrawn(next, at);
   }, []);
 
   // A RUNNING PLAN'S PROGRESS IS DRAWN ONE PHASE AT A TIME: an answer that
@@ -916,20 +945,28 @@ export function Plan({
    */
   async function reopen(step: string) {
     const at = plan.steps.findIndex((s) => s.id === step);
-    await move("reopen", step, () =>
+    await move("reopen", step, (next) =>
       arm(plan.plan_id, {
         own: [step],
         later: plan.steps.slice(at + 1).map((s) => s.id),
+        at: next.version ?? 0,
       }),
     );
   }
 
   /**
    * Make move `m` on `step`; `answered` runs once the engine took it, before
-   * it is drawn. True where the engine took it.
+   * it is drawn. The engine's answer where it took it, else null. The move is
+   * out, its press drawn working in every card of the plan, until it comes
+   * back ([noteMove]).
    */
-  async function move(m: Move, step = "", answered?: () => void): Promise<boolean> {
+  async function move(
+    m: Move,
+    step = "",
+    answered?: (next: AssistantPlanCard) => void,
+  ): Promise<AssistantPlanCard | null> {
     const at = send();
+    noteMove(plan.plan_id, m, step);
     const pressed = press();
     setRefused("");
     if (m === "check") setLocal({ step, state: "checking" });
@@ -947,10 +984,12 @@ export function Plan({
         { id: cardId, opKey: newActOpID() },
       );
       if (m === "stop" || m === "reopen") endRuns(m === "stop" ? "plan_stopped" : "step_reopened");
-      notePresses(plan.plan_id, pressesOf(next));
-      answered?.();
+      // ONLY A RESUME IS A PRESS the engine counts: every other count on the
+      // answer is followed as any read's is ([sawPresses]).
+      if (m === "resume") notePresses(plan.plan_id, step, pressesOn(next, step));
+      answered?.(next);
       take(next, at);
-      return true;
+      return next;
     } catch (err) {
       if (alive.current) {
         // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]): `message` said a
@@ -960,8 +999,9 @@ export function Plan({
         // THE ANSWER THE PRESS DROPPED is read again ([readAfterPress]).
         void readAfterPress(pressed.dropped);
       }
-      return false;
+      return null;
     } finally {
+      moveBack(plan.plan_id, m, step);
       if (alive.current && m === "check") setLocal(null);
       pressed.end();
     }
@@ -987,7 +1027,10 @@ export function Plan({
         { ...versioned, step: "", mode: next, revision: plan.revision },
         { id: cardId, opKey: newActOpID() },
       );
-      notePresses(plan.plan_id, pressesOf(chosen));
+      // LET ASK CREWLET DO IT PRESSES the step still to do, and answers every
+      // press its answer counts there ([notePresses]).
+      const went = next === "auto" ? pressedByChoice(chosen) : undefined;
+      if (went) notePresses(plan.plan_id, went.id, went.presses ?? 0);
       if (next === "guide") endRuns("plan_guided");
       // LET ASK CREWLET DO IT, RECORDED, is the person's press for the step
       // under way, on the plan as it stands.
@@ -1027,7 +1070,8 @@ export function Plan({
   const askAbout = (step: AssistantPlanStep, act: AssistantPlanStepRequest["act"]) =>
     on.askForPlan?.({ card_id: cardId, step: step.id, act }) ?? Promise.resolve(null);
 
-  function doIt(step: AssistantPlanStep) {
+  /** Fill `step`'s setup field beside the panel and ask Ask Crewlet to fill it: settles once asked. */
+  async function doIt(step: AssistantPlanStep): Promise<void> {
     if (setup === null || !step.field || !step.value) return;
     setLocal({ step: step.id, state: "in_progress" });
     beginFill(setup, step.field);
@@ -1055,10 +1099,10 @@ export function Plan({
       }
     };
     fill();
-    void askAbout(step, "fill").then((refused) => {
-      if (refused && alive.current) setRefused(refused.sentence);
-    });
+    const asked = askAbout(step, "fill");
     if (phone) window.setTimeout(() => !panelOpen.current && control.toggle(), FILL_SHOWN_MS);
+    const refused = await asked;
+    if (refused && alive.current) setRefused(refused.sentence);
   }
 
   /** Offer the file a browser step downloaded for `step` to the page `step` opens. */
@@ -1169,10 +1213,12 @@ export function Plan({
    * Check `step` before its browser run (ADR-0186): a step the check reads
    * done, or on its way at the vendor, asks the person nothing, and one it
    * leaves to do starts its run as the runner's next act, held by every gate
-   * an act is. A check the engine ran within its gap is read off the plan.
-   * The rule is the engine's: a check that could not read the step (it reads
-   * `unchecked`) lets the run start, which decides on the page, while one the
-   * engine refuses (the plan moved on or stopped, or the engine could not be
+   * an act is, until a plan drawn later holds no check of the step, which a
+   * reopen cleared ([noteChecked]). A check the engine ran within its gap is
+   * read off the plan. The rule is the engine's: a check that could not read
+   * the step (it reads `unchecked`, or a reopen cleared the gap's reading)
+   * lets the run start, which decides on the page, while one the engine
+   * refuses (the plan moved on or stopped, or the engine could not be
    * reached) starts nothing and spends the press, as a run on that plan would
    * be refused too: the step waits on Try again, unless the plan has moved it
    * on from the check since the check `began` ([noteFailed]).
@@ -1205,15 +1251,16 @@ export function Plan({
       }
       if (!answer) refused = refusalWords(err);
     }
-    if (!alive.current) return;
-    setLocal((was) => (was?.step === step.id ? null : was));
+    // THE CHECK IS BACK, its act out no longer ([noteOut]), and answers
+    // every press its answer counts, the run it lets start still to take
+    // ([notePresses]). WHAT IT READ IS THE PLAN'S, its card drawn or not, so a
+    // card that draws the step next goes on from it ([noteChecked]), or says
+    // why it was refused ([noteFailed]).
+    if (answer) notePresses(plan.plan_id, step.id, pressesOn(answer, step.id), true);
+    noteBack(plan.plan_id, step.id, began);
+    if (alive.current) setLocal((was) => (was?.step === step.id ? null : was));
     if (answer) void take(answer, at, true);
-    const now = answer?.steps.find((s) => s.id === step.id);
-    noteChecked(
-      plan.plan_id,
-      step.id,
-      !answer?.stopped && now !== undefined && runsAfterCheck(now),
-    );
+    noteChecked(plan.plan_id, step.id, began, answer);
     if (refused !== null) noteFailed(plan.plan_id, step.id, leaseRound(act), began, refused);
   }
 
@@ -1242,17 +1289,26 @@ export function Plan({
     noteBusy(plan.plan_id, step.id, null);
   }
 
-  /** Do the runner's one-shot action on `step`, begun at `began` in the send order. */
+  /**
+   * Do the runner's one-shot action on `step`, begun at `began` in the send
+   * order. ITS ACT IS OUT UNTIL IT IS UNDER WAY ([noteOut]): the app's
+   * question and a key's save say what they do at once, and the check before
+   * a run, or a question to Ask Crewlet, is out until it is answered, or
+   * handed back for an answer still running ([handBack]).
+   */
   function runAct(step: AssistantPlanStep, act: OneShot, began: number) {
+    const back = () => noteBack(plan.plan_id, step.id, began);
     switch (act.kind) {
       case "browser":
         inBrowser(step, act, began);
+        back();
         return;
       case "check":
         void checkFirst(step, act, began);
         return;
       case "save_key":
         void saveKey(step, act, began);
+        back();
         return;
       // THE RUNNER'S OWN QUESTIONS leave the composer as it is, and move no
       // page: the person's Do it fills the form beside the panel. One the
@@ -1262,12 +1318,12 @@ export function Plan({
       case "prepare":
       case "fill":
       case "ask":
-        void askAbout(step, act.kind === "ask" ? (act.about ?? "ask") : act.kind).then(
-          (refused) => {
-            if (refused?.code === "assistant_turn_running") void handBack(step, act, began);
-            else if (refused) refuseAct(step, act, refused.sentence, began);
-          },
-        );
+        void askAbout(step, act.kind === "ask" ? (act.about ?? "ask") : act.kind)
+          .then((refused) => {
+            if (refused?.code === "assistant_turn_running") return handBack(step, act, began);
+            if (refused) refuseAct(step, act, refused.sentence, began);
+          })
+          .finally(back);
         return;
     }
   }
@@ -1287,73 +1343,98 @@ export function Plan({
    * Claim `act` on `step` (planLease.ts), then take it. Refused, another view
    * of the person's took it or the plan moved under it, and the plan is read
    * again to say so; taken by a card no longer drawn, it is handed back
-   * unstarted. The claim's answer is not drawn: it says only what this view
-   * did, and the act's own run is drawn as it goes. The act begins with the
-   * claim, which takes its place in the send order.
+   * unstarted, for whichever card draws the step next to take ([release]).
+   * The claim's answer is not drawn: it says only what this view did, and the
+   * act's own run is drawn as it goes, so a first run it claims is taken as a
+   * press's is ([takeRun]), never turned back to its check by a gap running
+   * out meanwhile. The act begins with the claim, which takes its place in
+   * the send order, and is out until it is under way ([runAct]).
    */
   async function leased(step: AssistantPlanStep, act: OneShot) {
     const began = send();
+    if (isFirstRun(act)) takeRun(plan.plan_id, step.id, began);
+    noteOut(plan.plan_id, step.id, began);
     if (await claimed(step, act, began)) runAct(step, act, began);
+    else noteBack(plan.plan_id, step.id, began);
   }
 
   /**
    * Claim `act` on `step`, begun at `began` in the send order ([leased]):
-   * true where this view took it and is still drawn.
+   * true where this view took it and is still drawn, or where the act began
+   * at the press itself (`atPress`: the app's question, asked before the
+   * claim), which goes on as the app answers whatever card draws the step.
    */
-  async function claimed(step: AssistantPlanStep, act: OneShot, began: number): Promise<boolean> {
+  async function claimed(
+    step: AssistantPlanStep,
+    act: OneShot,
+    began: number,
+    atPress = false,
+  ): Promise<boolean> {
     // THE CHECK BEFORE A RUN TAKES NO CLAIM (planLease.ts): the run it lets start does.
     if (!isLeased(act)) return alive.current;
-    // A RUN A PRESS HERE TOOK is the plan's to say once a read sent after
-    // that press's claim came back, answered or refused, is drawn; a claim
-    // handed back for a card no longer drawn leaves the press holding none.
-    // Only the press begun at `began` holds it ([tookRun]).
+    // A RUN THIS VIEW TOOK, at a press or by itself, is the plan's to say
+    // once a read sent after its claim came back, answered or refused, is
+    // drawn; a claim handed back for a card no longer drawn leaves it holding
+    // none. Only the take begun at `began` holds it ([tookRun]).
     const back = (held: boolean) => {
       if (isFirstRun(act)) tookRun(plan.plan_id, step.id, began, held ? send() : null);
     };
+    // A CARD NO LONGER DRAWN hands back what it took, unstarted, as though it
+    // never ran ([release]), except an act already under way at the press:
+    // its claim holds the round, so the app's answer, a decline included, is
+    // the step's in any card drawn.
+    const goes = () => alive.current || atPress;
     try {
-      await call(
+      const answer = await call(
         LEASE_ROUTE.claim,
         { ...versioned, step: step.id, ...claimOf(act) },
         { id: cardId, opKey: newActOpID() },
       );
+      // THE CLAIM ANSWERS EVERY PRESS IT COUNTS: each was made before it, and
+      // the act a hand-back leaves to take again still answers it ([notePresses]).
+      notePresses(plan.plan_id, step.id, pressesOn(answer, step.id), !goes());
     } catch (err) {
       back(true);
-      if (!alive.current) return false;
       // TAKEN ELSEWHERE, OR A PLAN THAT MOVED, only where the engine's 409
       // says so ([RestError.unanswered]), and the read says which. Any other
       // answer is said as a move's refusal is ([refusalText]), never
-      // `message`, and where the step draws it ([refuseAct]).
+      // `message`, and where the step draws it ([refuseAct]): a runner's
+      // act's in whichever card draws the step, this one closed or not.
       if (!(err instanceof RestError && err.status === 409 && !err.unanswered)) {
         refuseAct(step, act, refusalText(err), began);
       }
-      void reload();
+      if (alive.current) void reload();
       return false;
     }
-    back(alive.current);
-    if (alive.current) return true;
+    back(goes());
+    if (goes()) return true;
     void release(step, act);
     return false;
   }
 
   /**
-   * Hand `act`'s claim on `step` back unstarted: the plan as the engine
-   * recorded the release, to draw, or null where it did not take it back.
+   * Hand `act`'s claim on `step` back unstarted: once the engine took it
+   * back, the act is as though it never ran, and the runner takes it again as
+   * a new try ([handedBack]) wherever a card draws the step, so a press its
+   * claim's answer counted is answered by that try. False where the engine
+   * did not take it back.
    */
-  async function release(
-    step: AssistantPlanStep,
-    act: LeasedAct,
-  ): Promise<{ next: AssistantPlanCard; at: number } | null> {
+  async function release(step: AssistantPlanStep, act: LeasedAct): Promise<boolean> {
     const at = send();
-    try {
-      const next = await call(
-        LEASE_ROUTE.release,
-        { ...versioned, step: step.id, ...claimOf(act) },
-        { id: cardId, opKey: newActOpID() },
-      );
-      return { next, at };
-    } catch {
-      return null;
-    }
+    const next = await call(
+      LEASE_ROUTE.release,
+      { ...versioned, step: step.id, ...claimOf(act) },
+      { id: cardId, opKey: newActOpID() },
+    ).catch(() => null);
+    if (next === null) return false;
+    handedBack(plan.plan_id, step.id, next.version ?? 0);
+    unclaim(plan.plan_id, step.id, leaseRound(act));
+    // THE NEW TRY SEES NO CLAIM drawn before the release, this view's own,
+    // which read as taken would hold it back: the release is drawn where this
+    // card still is, and a card drawn since reads that claim as gone
+    // ([handedBackSince]).
+    take(next, at);
+    return true;
   }
 
   /**
@@ -1364,26 +1445,14 @@ export function Plan({
    * the act's refusal from where it `began` in the send order ([refuseAct]).
    */
   async function handBack(step: AssistantPlanStep, act: OneShot, began: number) {
-    const back =
-      isLeased(act) && turnedAway(plan.plan_id, step.id, holdsMessages())
-        ? await release(step, act)
-        : null;
-    if (back === null) {
-      // NAMING THE PRESS THAT STARTS IT: a change's own, else Try again.
-      const press =
-        act.kind === "prepare"
-          ? ASSISTANT_PLAN_LABEL_PREPARE
-          : act.kind === "fill"
-            ? ASSISTANT_PLAN_LABEL_DO_IT
-            : ASSISTANT_PLAN_LABEL_RETRY;
-      refuseAct(step, act, stillAnswering(press), began);
+    if (
+      isLeased(act) &&
+      turnedAway(plan.plan_id, step.id, holdsMessages()) &&
+      (await release(step, act))
+    ) {
       return;
     }
-    handedBack(plan.plan_id, step.id);
-    unclaim(plan.plan_id, step.id, leaseRound(act));
-    // THE RELEASE IS DRAWN with the new try: a claim drawn before it is this
-    // view's own, handed back, and read as taken it would hold the try back.
-    take(back.next, back.at);
+    refuseAct(step, act, stillAnswering(pressOf(act)), began);
   }
 
   /**
@@ -1441,58 +1510,105 @@ export function Plan({
   }
 
   /**
-   * The person's own Prepare or Do it on `step`: a step held for their press
-   * is told it was pressed first, so its change may be prepared.
+   * The person's own press on change step `step` for its `act` (Prepare or
+   * Do it, [pressOf]), which `then` asks of Ask Crewlet: a step held for
+   * their press is told it was pressed first, so its change may be asked
+   * for ([afterLift]). The press is out, drawn waiting, until the engine
+   * refused it or its claim, or its question was answered, and the step
+   * takes no press meanwhile ([noteOut]).
    */
-  function pressChange(step: AssistantPlanStep, then: () => void) {
-    afterLift(step, then);
+  function pressChange(step: AssistantPlanStep, act: OneShot, then: () => Promise<void>) {
+    const began = send();
+    noteOut(plan.plan_id, step.id, began, pressOf(act));
+    void afterLift(step, act, began, then).finally(() => noteBack(plan.plan_id, step.id, began));
   }
 
   /**
-   * The person's Continue or Try again on a step the runner works: a step
-   * held for their press is told it was pressed, and acted on once the engine
-   * took it, since the engine starts no held step either. The act begins at
-   * the press, ahead of the plan drawn where it is not the step's act there.
+   * The person's `press` (Continue or Try again) on a step the runner works:
+   * a step held for their press is told it was pressed, and acted on once the
+   * engine took it, since the engine starts no held step either. The act
+   * begins at the press, ahead of the plan drawn where it is not the step's
+   * act there, and the press is out, drawn waiting, until the engine refused
+   * it or its claim, or its act is under way ([noteOut], [runAct]).
    */
-  function resume(step: AssistantPlanStep, act: OneShot) {
+  function resume(step: AssistantPlanStep, act: OneShot, press: string) {
     const began = send();
+    noteOut(plan.plan_id, step.id, began, press);
     const held = waits(step) || sawMarkOn(plan.plan_id, step.id);
-    // THE PRESS CLEARS THE STEP'S HOLD AND ITS CLAIM on the plan, held or
-    // not, so this view may claim its act once more; a press on the step's
-    // first run takes it, the step's act until the press's own claim is read
-    // ([takeRun]), and a card no longer drawn claims nothing.
-    const run = isFirstRun(act);
-    const takes = run ? () => takeRun(plan.plan_id, step.id, began) : undefined;
-    const taken = move("resume", step.id, takes).then(async (took) => {
-      if (took && !alive.current && run) tookRun(plan.plan_id, step.id, began, null);
-      if (!took || !alive.current) return false;
-      arm(plan.plan_id, { own: [step.id] });
-      startedOver(plan.plan_id, step.id);
-      return (
-        claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act)) &&
-        (await claimed(step, act, began))
-      );
-    });
     // A BROWSER STEP ASKS THE APP AT THE PRESS ITSELF ([inBrowser]), unless
     // the step is held: the engine starts no held step, so the app is asked
     // once the engine took the press.
-    if (act.kind === "browser" && !held) inBrowser(step, act, began, taken);
-    else void taken.then((ok) => ok && runAct(step, act, began));
+    const atPress = act.kind === "browser" && !held;
+    // THE PRESS CLEARS THE STEP'S HOLD AND ITS CLAIM on the plan, held or
+    // not, so this view may claim its act once more; a press on the step's
+    // first run takes it, the step's act until the press's own claim is read
+    // ([takeRun]). A card no longer drawn claims nothing, but for the app's
+    // question it already asked, which goes on as the app answers ([claimed]):
+    // its press still asks for the step, which the card that draws it next
+    // works. Nor does a press a hold drawn since spent claim ([arm]).
+    const run = isFirstRun(act);
+    const takes = run ? () => takeRun(plan.plan_id, step.id, began) : undefined;
+    const taken = move("resume", step.id, takes).then(async (took) => {
+      if (!took) return false;
+      // ASKED FROM THE PRESS, so what its own act answers is its own, and
+      // where the engine took it, so a hold since spends it ([arm]).
+      arm(plan.plan_id, { own: [step.id], at: took.version ?? 0 }, began);
+      startedOver(plan.plan_id, step.id);
+      if (
+        (alive.current || atPress) &&
+        claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act), began)
+      ) {
+        return claimed(step, act, began, atPress);
+      }
+      // NO CLAIM FOLLOWS, so the run the press took holds none: the step's
+      // act is the plan's to say at once, its check where a reopen cleared it.
+      if (run) tookRun(plan.plan_id, step.id, began, null);
+      return false;
+    });
+    // THE PRESS IS BACK where the engine refused it or its claim, or as its
+    // act is under way ([runAct]), so no frame offers it in between: with its
+    // claim where the app's question, asked at the press, says what it does.
+    const back = (ok: boolean): boolean => {
+      noteBack(plan.plan_id, step.id, began);
+      return ok;
+    };
+    if (atPress) inBrowser(step, act, began, taken.then(back));
+    else void taken.then((ok) => (ok ? runAct(step, act, began) : back(ok)));
   }
 
   /**
-   * Do `then` for a press on `step`: at once, or, where the step is held for
-   * the press (the engine's mark, one this view saw, or a revision after the
-   * person's choice), once the engine took the press as lifting the hold.
+   * Do `then`, the person's `act` on `step` begun at `began` in the send
+   * order: at once, or, where the step is held for the press (the engine's
+   * mark, one this view saw, or a revision after the person's choice), once
+   * the engine took the press as lifting the hold. WHERE THE PLAN RUNS BY
+   * ITSELF, THAT PRESS ASKS FOR THE STEP'S ACT as a Continue does ([resume]):
+   * a card still drawn takes it, claimed for this tab ([claimed]), so no view
+   * asks it again for the press; a card no longer drawn leaves it to the card
+   * that draws the step next; and a press a hold drawn since spent asks
+   * nothing ([arm]). Walked through, nothing works the plan by itself.
    */
-  function afterLift(step: AssistantPlanStep, then: () => void) {
-    if (!waits(step) && !sawMarkOn(plan.plan_id, step.id)) {
-      then();
+  async function afterLift(
+    step: AssistantPlanStep,
+    act: OneShot,
+    began: number,
+    then: () => Promise<void>,
+  ): Promise<void> {
+    if (!waits(step) && !sawMarkOn(plan.plan_id, step.id)) return then();
+    const took = await move("resume", step.id);
+    if (!took) return;
+    if (took.mode !== "auto") {
+      if (alive.current) await then();
       return;
     }
-    void move("resume", step.id).then((took) => {
-      if (took && alive.current) then();
-    });
+    arm(plan.plan_id, { own: [step.id], at: took.version ?? 0 }, began);
+    startedOver(plan.plan_id, step.id);
+    if (
+      alive.current &&
+      claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act), began) &&
+      (await claimed(step, act, began))
+    ) {
+      await then();
+    }
   }
 
   /** Approve a goal step's change with its screen open, ringing what it changed once applied. */
@@ -1578,8 +1694,8 @@ export function Plan({
       saved: savedHere(plan.plan_id, s.id),
       watchedOut: watchedOut(plan.plan_id, watchKey(s), Date.now()),
       // A CHECK ALREADY LET ITS RUN START where the plan holds the run's claim,
-      // whichever view's check it was, or a press here asked for that run
-      // and no read since its claim says where it stands ([takeRun]).
+      // whichever view's check it was, or this view took that run, at a press
+      // or by itself, and no read since its claim says where it stands ([takeRun]).
       checkedNow:
         checkedWithinGap(s, Date.now()) ||
         checkedHere(plan.plan_id, s.id) ||
@@ -1659,19 +1775,23 @@ export function Plan({
     .filter((s) => s.state === "done")
     .map((s) => s.id)
     .join("\u0000");
-  const markedIds = plan.steps
-    .filter((s) => s.awaits_press)
-    .map((s) => s.id)
-    .join("\u0000");
+  // EACH STEP HELD FOR A PRESS, by its press count, at the version drawn: a
+  // hold newer than a press that asked for the step spends it ([sawMarked]).
+  const holds = plan.steps.filter((s) => s.awaits_press).map((s) => [s.id, s.presses ?? 0]);
+  const marks = holds.length === 0 ? "" : JSON.stringify([plan.version ?? 0, holds]);
   // A PRESS MADE ELSEWHERE (asked in the chat, or in another view) is
   // followed from its step's count rising ([sawPresses]).
   const pressCounts = JSON.stringify([...pressesOf(plan)]);
   useEffect(() => {
     onRevision(plan.plan_id, plan.revision);
     sawDone(plan.plan_id, doneIds === "" ? [] : doneIds.split("\u0000"));
-    sawMarked(plan.plan_id, markedIds === "" ? [] : markedIds.split("\u0000"));
+    const [at, steps] = (marks === "" ? [0, []] : JSON.parse(marks)) as [
+      number,
+      [string, number][],
+    ];
+    sawMarked(plan.plan_id, new Map(steps), at);
     sawPresses(plan.plan_id, new Map(JSON.parse(pressCounts) as [string, number][]));
-  }, [plan.plan_id, plan.revision, doneIds, markedIds, pressCounts]);
+  }, [plan.plan_id, plan.revision, doneIds, marks, pressCounts]);
   const upload = current ? uploadOf(plan, current, setup) : null;
   const held = useWaiting(upload);
   const holding = useHoldsMessages();
@@ -1699,10 +1819,12 @@ export function Plan({
   }, [plan.plan_id, acting, readOnce]);
   // A ONE-SHOT ACTION RUNS ONCE, as its step becomes current after the
   // person's press, and again only at a press for that step; never while its
-  // run or its change is under way.
+  // run or its change is under way, nor while an act on it is not yet under
+  // way, whoever began it ([noteOut]).
   const idle =
     current !== undefined &&
     pressing === 0 &&
+    outOn(plan.plan_id, current.id) === undefined &&
     !running(current) &&
     lineOf(current) === undefined &&
     stateOf(current) !== "in_progress";
@@ -1736,8 +1858,13 @@ export function Plan({
   useEffect(() => {
     if (actKey === null || !current || !oneShot) return;
     const round = leaseRound(oneShot);
-    // TAKEN ALREADY, by this view or another: it runs again only at a press.
-    if (claimedOn(current, oneShot)) {
+    // TAKEN ALREADY, by this view or another: it runs again only at a press,
+    // but for a claim this view handed back since the plan drawn, which a
+    // card no longer drawn sent and no card drew ([handedBackSince]).
+    if (
+      claimedOn(current, oneShot) &&
+      !handedBackSince(plan.plan_id, current.id, plan.version ?? 0)
+    ) {
       claim(plan.plan_id, current.id, waits(current), round, needsPress(oneShot));
       return;
     }
@@ -2008,6 +2135,13 @@ export function Plan({
   }, [phase, flush]);
 
   /**
+   * Whether step `s` is being checked: by this card, or by the person's
+   * check out in any card of the plan, which takes no second ([noteMove]).
+   */
+  const checkingOn = (s: AssistantPlanStep): boolean =>
+    (local?.step === s.id && local.state === "checking") || movingOn(plan.plan_id, "check", s.id);
+
+  /**
    * Whether another tab or window of the person's took the act of `s`, the
    * step under way, in its round: a press here is what picks it up. Read off
    * the claim the plan drawn carries, never off this view's runner, which
@@ -2047,11 +2181,18 @@ export function Plan({
         ? ({ kind: "browser", again: oneShot.after } as const)
         : oneShot;
     const elsewhere = tookElsewhere(s);
+    const label =
+      refused || undone || again !== oneShot
+        ? ASSISTANT_PLAN_LABEL_RETRY
+        : ASSISTANT_PLAN_LABEL_CONTINUE;
+    // ONE PRESS AT A TIME: one whose act is not yet under way is drawn
+    // waiting, and takes no second press ([noteOut]).
+    const waiting = outOn(plan.plan_id, s.id)?.press;
     return {
       act,
       // A RUN'S SETTLING IS SAID IN ITS BLOCK, which says how it ended.
       busy: busyOf(plan.plan_id, s.id),
-      checking: local?.step === s.id && local.state === "checking",
+      checking: checkingOn(s),
       wayOut: confirmed.step === s.id && watchedLong(confirmed.looks),
       failed: passage([own, stoppedHere(s), ...readsSaidOf(s)]),
       refused,
@@ -2064,37 +2205,35 @@ export function Plan({
       // A PRESS PICKS THE STEP UP where nothing is about to: a step held for
       // it, a key's save no press in this page view armed, a step another
       // view claimed, after a refusal, or a round that already ran it.
-      resume:
-        oneShot &&
-        again &&
-        idle &&
-        (elsewhere ||
-          refused ||
-          !mayRun(plan.plan_id, s.id, waits(s), leaseRound(oneShot), needsPress(oneShot)))
-          ? {
-              label:
-                refused || undone || again !== oneShot
-                  ? ASSISTANT_PLAN_LABEL_RETRY
-                  : ASSISTANT_PLAN_LABEL_CONTINUE,
-              press: () => resume(s, again),
-            }
+      resume: waiting
+        ? { label: waiting, press: null }
+        : oneShot &&
+            again &&
+            idle &&
+            (elsewhere ||
+              refused ||
+              !mayRun(plan.plan_id, s.id, waits(s), leaseRound(oneShot), needsPress(oneShot)))
+          ? { label, press: () => resume(s, again, label) }
           : undefined,
     };
   };
 
   /**
    * The Continue on change step `s` whose Prepare or Do it another tab or
-   * window of the person's took ([tookElsewhere]), as on a runner's step;
-   * undefined otherwise. A change draws no runner ([runnerOf]), so its own
-   * step says so, with Continue in place of its own press.
+   * window of the person's took ([tookElsewhere]), as on a runner's step, its
+   * press null while that press is out, drawn waiting in place of the step's
+   * own ([noteOut]); undefined otherwise. A change draws no runner
+   * ([runnerOf]), so its own step says so, with Continue in place of its own press.
    */
-  const elsewhereOf = (s: AssistantPlanStep): (() => void) | undefined =>
-    s.id === current?.id &&
-    (oneShot?.kind === "prepare" || oneShot?.kind === "fill") &&
-    idle &&
-    tookElsewhere(s)
-      ? () => resume(s, oneShot)
+  const elsewhereOf = (s: AssistantPlanStep): { press: (() => void) | null } | undefined => {
+    if (s.id !== current?.id || (oneShot?.kind !== "prepare" && oneShot?.kind !== "fill")) {
+      return undefined;
+    }
+    if (outOn(plan.plan_id, s.id)?.press === ASSISTANT_PLAN_LABEL_CONTINUE) return { press: null };
+    return idle && tookElsewhere(s)
+      ? { press: () => resume(s, oneShot, ASSISTANT_PLAN_LABEL_CONTINUE) }
       : undefined;
+  };
 
   return (
     <Card
@@ -2204,7 +2343,10 @@ export function Plan({
                 <StepBody
                   step={s}
                   state={stateOf(s)}
-                  busy={local?.step === s.id && local.state === "checking"}
+                  busy={checkingOn(s)}
+                  starting={outOn(plan.plan_id, s.id) !== undefined}
+                  skipping={movingOn(plan.plan_id, "skip", s.id)}
+                  doingAgain={movingOn(plan.plan_id, "reopen", s.id)}
                   goal={setup === null}
                   current={s.id === current?.id}
                   tainted={tainted(plan, s.id)}
@@ -2218,7 +2360,7 @@ export function Plan({
                   watchEnded={stoppedHere(s) !== undefined}
                   elsewhere={elsewhereOf(s)}
                   act={{
-                    do: () => pressChange(s, () => doIt(s)),
+                    do: () => pressChange(s, { kind: "fill" }, () => doIt(s)),
                     show: () => showField(s),
                     open: (link) => {
                       offer(s);
@@ -2229,13 +2371,10 @@ export function Plan({
                     watch: watcher.lookNow,
                     skip: () => void move("skip", s.id),
                     prepare: () =>
-                      pressChange(
-                        s,
-                        () =>
-                          void askAbout(s, "prepare").then((refused) => {
-                            if (refused && alive.current) setRefused(refused.sentence);
-                          }),
-                      ),
+                      pressChange(s, { kind: "prepare" }, async () => {
+                        const refused = await askAbout(s, "prepare");
+                        if (refused && alive.current) setRefused(refused.sentence);
+                      }),
                     approve: (proposal) => approve(proposal, s),
                     reopen: () => again(s),
                   }}
@@ -2275,7 +2414,12 @@ export function Plan({
               ? "You approve each change and sign in yourself."
               : "One approval per step. Nothing runs without you."}
           </Text>
-          <Button size="small" variant="ghost" onClick={() => void move("stop")}>
+          <Button
+            size="small"
+            variant="ghost"
+            loading={movingOn(plan.plan_id, "stop", "")}
+            onClick={() => void move("stop")}
+          >
             Stop plan
           </Button>
         </div>
@@ -2528,7 +2672,7 @@ interface StepRunner {
   act: RunnerAct;
   /** What it does on the step now ("Saving the key to ..."). */
   busy: string | undefined;
-  /** One of its checks of the step is out. */
+  /** A check of the step is out, its own or the person's, which takes no second. */
   checking: boolean;
   /** Its checks of a key it saved have backed off to a minute: the identity's Open is offered. */
   wayOut: boolean;
@@ -2550,8 +2694,11 @@ interface StepRunner {
   held: boolean;
   /** Why a revision after the person's choice holds it ([changedAfter]), undefined otherwise. */
   changed: string | undefined;
-  /** The person's press that picks the step up (Continue, Try again), where one is needed. */
-  resume: { label: string; press: () => void } | undefined;
+  /**
+   * The person's press that picks the step up (Continue, Try again), where
+   * one is needed: `press` null while it is out, drawn waiting ([noteOut]).
+   */
+  resume: { label: string; press: (() => void) | null } | undefined;
   /** Another tab or window of the person's took the step's act. */
   elsewhere: boolean;
 }
@@ -2612,6 +2759,9 @@ function StepBody({
   step,
   state,
   busy,
+  starting,
+  skipping,
+  doingAgain,
   goal,
   current,
   tainted,
@@ -2630,6 +2780,15 @@ function StepBody({
   state: AssistantPlanStepState;
   /** The step's check is running now, at the person's press. */
   busy: boolean;
+  /**
+   * An act on the step is not yet under way, whoever began it: its own
+   * Prepare or Do it is drawn waiting and takes no press ([noteOut]).
+   */
+  starting: boolean;
+  /** The person's Skip of the step is out, drawn waiting ([noteMove]). */
+  skipping: boolean;
+  /** The person's Do it again on the step is out, drawn waiting ([noteMove]). */
+  doingAgain: boolean;
   /** A goal plan's step, rather than a setup's. */
   goal: boolean;
   /** The step under way. */
@@ -2656,8 +2815,11 @@ function StepBody({
   watchSaid: string | undefined;
   /** Its watch by its check ended at a refusal ([noteStopped]): Check now looks again. */
   watchEnded: boolean;
-  /** A change another tab or window of the person's took: the Continue that starts it here. */
-  elsewhere: (() => void) | undefined;
+  /**
+   * A change another tab or window of the person's took: the Continue that
+   * starts it here, `press` null while it is out, drawn waiting ([noteOut]).
+   */
+  elsewhere: { press: (() => void) | null } | undefined;
   act: StepActs;
 }): ReactNode {
   // EACH MODE DRAWS ITS OWN ACTIONS, and none before the person chooses.
@@ -2677,7 +2839,7 @@ function StepBody({
     // current, and nothing it did at the vendor or in Crewlet is undone.
     const again = step.state === "done" && step.reopenable && act.reopen && (
       <Actions>
-        <Button size="small" variant="ghost" onClick={act.reopen}>
+        <Button size="small" variant="ghost" loading={doingAgain} onClick={act.reopen}>
           {ASSISTANT_PLAN_LABEL_REOPEN}
         </Button>
       </Actions>
@@ -2737,7 +2899,13 @@ function StepBody({
     <Caption tone="secondary">{unconfirmedLine(step.run!)}</Caption>
   );
   const skip = state === "optional" && (
-    <Button size="small" variant="ghost" disabledReason={inert} onClick={act.skip}>
+    <Button
+      size="small"
+      variant="ghost"
+      loading={skipping}
+      disabledReason={inert}
+      onClick={act.skip}
+    >
       Skip
     </Button>
   );
@@ -2762,12 +2930,18 @@ function StepBody({
   switch (step.kind) {
     case "change": {
       // TAKEN IN ANOTHER TAB OR WINDOW, the step says so, and Continue starts
-      // it here in place of its own Prepare or Do it, as on a runner's step.
-      const taken = elsewhere && (
+      // it here in place of its own Prepare or Do it, as on a runner's step,
+      // drawn waiting, with nothing said of the other tab, while it is out.
+      const taken = elsewhere?.press && (
         <Caption tone="secondary">{takenElsewhere(ASSISTANT_PLAN_LABEL_CONTINUE)}</Caption>
       );
       const here = elsewhere && (
-        <Button size="small" variant="primary" onClick={elsewhere}>
+        <Button
+          size="small"
+          variant="primary"
+          loading={elsewhere.press === null}
+          onClick={elsewhere.press ?? undefined}
+        >
           {ASSISTANT_PLAN_LABEL_CONTINUE}
         </Button>
       );
@@ -2784,7 +2958,7 @@ function StepBody({
                   <Button
                     size="small"
                     variant="primary"
-                    loading={state === "in_progress"}
+                    loading={state === "in_progress" || starting}
                     onClick={act.do}
                   >
                     {ASSISTANT_PLAN_LABEL_DO_IT}
@@ -2801,7 +2975,7 @@ function StepBody({
       const decide =
         prepared === undefined || PREPARE_AGAIN.has(prepared) ? (
           here || (
-            <Button size="small" variant="primary" onClick={act.prepare}>
+            <Button size="small" variant="primary" loading={starting} onClick={act.prepare}>
               {ASSISTANT_PLAN_LABEL_PREPARE}
             </Button>
           )
@@ -2970,7 +3144,8 @@ function RunnerStep({
       <Button
         size="small"
         variant={runner.resume.label === ASSISTANT_PLAN_LABEL_CONTINUE ? "primary" : "secondary"}
-        onClick={runner.resume.press}
+        loading={runner.resume.press === null}
+        onClick={runner.resume.press ?? undefined}
       >
         {runner.resume.label}
       </Button>
@@ -3054,14 +3229,14 @@ function RunnerStep({
       )}
       {act.kind === "wait" && act.way === "done" && (
         <ActionRow>
-          <Button size="small" variant="ghost" onClick={acts.check}>
+          <Button size="small" variant="ghost" loading={runner.checking} onClick={acts.check}>
             {ASSISTANT_PLAN_LABEL_DONE}
           </Button>
         </ActionRow>
       )}
       {runner.busy && <Caption tone="secondary">{runner.busy}</Caption>}
       {/* TAKEN IN ANOTHER TAB OR WINDOW, it names the press below, whichever it is. */}
-      {runner.elsewhere && runner.resume && !runner.refused && (
+      {runner.elsewhere && runner.resume?.press && !runner.refused && (
         <Caption tone="secondary">{takenElsewhere(runner.resume.label)}</Caption>
       )}
       {runner.failed && (
