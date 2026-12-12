@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/pickup"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -164,7 +165,8 @@ func handOut(e *Engine, f *pickupFleet, now time.Time) pickup.Outcome {
 	f.at = now
 	f.mu.Unlock()
 	p := &pickup.Picker{Holder: idleSeat{}, Ready: freshReady{e.native.Load().trackerReader},
-		Ledger: f, Claims: f, Publisher: f, Now: func() time.Time { return now }, Cooldown: 10 * time.Minute}
+		Ledger: f, Claims: f, Publisher: f, Now: func() time.Time { return now },
+		Fleet: fleettime.New(func() time.Time { return now }, nil), Cooldown: 10 * time.Minute}
 	org := e.Company().Org
 	id, _ := org.AgentIDFor(org.AgentSeatByHandle("ceo"))
 	seat := pickup.Seat{ID: id, Handle: "ceo", Role: "CEO"}

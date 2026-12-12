@@ -57,7 +57,7 @@ func (s Sources) workFlow(ctx context.Context, p Params) (any, error) {
 		Bucket:  bucket, Points: points,
 		Level: fresh.Level, MaxLag: fresh.MaxLag, MaxLagSeq: fresh.MaxLagSeq,
 		Floors: fresh.Floors,
-	}, s.clock(), s.zone())
+	}, s.trackerNow(), s.zone())
 }
 
 // ---- company_feed ---------------------------------------------------------
@@ -725,7 +725,7 @@ func (s Sources) decisions(ctx context.Context, p Params) (any, error) {
 			Handle: handle,
 			Level:  fresh.Level, MaxLag: fresh.MaxLag, MaxLagSeq: fresh.MaxLagSeq,
 			Floors: fresh.Floors,
-		}, s.clock(), s.zone())
+		}, s.trackerNow(), s.zone())
 		if err != nil {
 			return nil, err
 		}
@@ -854,7 +854,9 @@ func (s Sources) answeredDecisions(ctx context.Context, p Params) (any, error) {
 		return nil, err
 	}
 	answer := map[string]any{"handle": handle, "items": []any{}}
-	since := s.clock().Add(-worklet.AnsweredWindow).UTC()
+	// ONE READING dates both halves: the asks it reads and the runs' window.
+	now := s.trackerNow()
+	since := now.Add(-worklet.AnsweredWindow)
 	var (
 		asks      []worklet.AnsweredAsk
 		truncated bool
@@ -872,7 +874,7 @@ func (s Sources) answeredDecisions(ctx context.Context, p Params) (any, error) {
 			Handle: handle,
 			Level:  fresh.Level, MaxLag: fresh.MaxLag, MaxLagSeq: fresh.MaxLagSeq,
 			Floors: fresh.Floors,
-		}, s.clock(), s.zone())
+		}, now, s.zone())
 		if readErr != nil {
 			return nil, readErr
 		}

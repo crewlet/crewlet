@@ -197,7 +197,10 @@
 // most [ArmLimit], or holds ([HoldPhase]), a claim like the rest of the state.
 // [ArmLimit], [MaxHoldWordsBytes], each sentence's bound, and [ClosingWords]
 // decide both sides, as the screen's bounds do: config.json is rendered from
-// them.
+// them. A person hands the browser back with their word on what they did
+// ([HandBackResult]) and a note of at most [MaxNoteChars] characters
+// ([NoteOf]), which only the engine's words for the end carry to the box,
+// fenced as theirs: the box reads no hand-back of its own.
 //
 // Each answer carries too the commands the hub queued for the box ([Command]),
 // numbered from 1 a hub, and a cursor, which the relay's next poll names as

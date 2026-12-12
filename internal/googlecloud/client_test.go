@@ -117,7 +117,7 @@ func TestASeatTokenNeedsTheProvisionersGrantOnTheAccount(t *testing.T) {
 	if _, _, err := w.c.Connection().SeatToken(t.Context(), sa.UniqueID, cloudPlatform, time.Hour); googleauth.Status(err) != http.StatusForbidden {
 		t.Fatalf("a mint before the grant: %v, want 403", err)
 	}
-	if err := w.c.EditAccountPolicy(t.Context(), sa.Email, func(p *googlecloud.Policy) bool {
+	if _, err := w.c.EditAccountPolicy(t.Context(), sa.Email, func(p *googlecloud.Policy) bool {
 		return googlecloud.Grant(p, "serviceAccount:"+provisioner, []string{"roles/iam.serviceAccountTokenCreator"})
 	}); err != nil {
 		t.Fatal(err)
@@ -144,8 +144,8 @@ func TestAProjectWriteKeepsVersionThreeAndEveryOtherBinding(t *testing.T) {
 	seat := "serviceAccount:crewlet-sre-1a2b@" + identity + ".iam.gserviceaccount.com"
 	list := googlecloud.Lists(projectWeb)[0]
 	edit := func(p *googlecloud.Policy) bool { return googlecloud.Grant(p, seat, list) }
-	if err := w.c.EditProjectPolicy(t.Context(), projectWeb, edit); err != nil {
-		t.Fatal(err)
+	if wrote, err := w.c.EditProjectPolicy(t.Context(), projectWeb, edit); err != nil || !wrote {
+		t.Fatalf("the edit after a conflict: wrote %t, %v; want it written", wrote, err)
 	}
 	after := w.f.policy(projectWeb)
 	for _, b := range before.Bindings {
@@ -164,8 +164,8 @@ func TestAProjectWriteKeepsVersionThreeAndEveryOtherBinding(t *testing.T) {
 		}
 	}
 	writes := len(w.f.wrote())
-	if err := w.c.EditProjectPolicy(t.Context(), projectWeb, edit); err != nil || len(w.f.wrote()) != writes {
-		t.Errorf("an edit that changes nothing wrote: %v", err)
+	if wrote, err := w.c.EditProjectPolicy(t.Context(), projectWeb, edit); err != nil || wrote || len(w.f.wrote()) != writes {
+		t.Errorf("an edit that changes nothing wrote: reported %t, %v", wrote, err)
 	}
 }
 

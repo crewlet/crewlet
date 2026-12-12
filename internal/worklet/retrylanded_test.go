@@ -11,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -236,7 +237,8 @@ func (r *roundTrip) writerOver(t *testing.T, appender statelog.Appender) *workle
 	writer, err := worklet.NewWriter(worklet.WriterDeps{
 		Publisher: publisher, DB: r.db.Reader(), NodeID: r.nodeID, Claims: memory.New(),
 		Actor: "ana", ActorKind: worklet.AuthorHuman,
-		Now: func() time.Time { return r.at },
+		Now:   func() time.Time { return r.at },
+		Fleet: fleettime.New(func() time.Time { return r.at }, nil),
 	})
 	if err != nil {
 		t.Fatalf("build the writer: %v", err)

@@ -101,6 +101,32 @@
   - `internal/assistant.TestAServiceOnNoFleetClockIsRefused`
   - `internal/assistantdomain.TestTheBackstopNominatesExactlyTheTurnsLapsedCloses`
   - `internal/assistantdomain.TestAProposalsExpiryKeepsItsRecordAndRowBytes`
+  - `internal/fleettime.TestTheLaterOfTwoDeadlinesPassesLast`
+  - `internal/seataccess.TestASettlingIsNeverClearedEarlyOnAnotherNode`
+  - `internal/seataccess.TestASettlingIsConvertedOnceAtReceipt`
+  - `internal/seataccess.TestALaneKeepsTheSettlingThatEndsLast`
+  - `internal/seataccess.TestASettlingEncodesAsItsTimeDid`
+  - `internal/seataccess.TestASyncWithNoFleetClockIsRefused`
+  - `internal/googlecloud.TestEachSpanIsNeverEarlierThanTheRawTermItReplaced`
+  - `internal/googlecloud.TestAnObserveWithNoFleetClockIsRefused`
+  - `internal/watch.TestAWatchsEndIsNeverEarlyOnAnotherNode`
+  - `internal/watch.TestAWatchsEndIsRoundedUpToItsRow`
+  - `internal/watch.TestAWatchsNextRunIsNeverEarlyOnTheNextHolder`
+  - `internal/watch.TestADutyWithNoFleetClockIsRefused`
+  - `internal/agent/builtin.TestAWatchsEndIsConvertedAtReceipt`
+  - `internal/worklet.TestAWatchsEndEncodesAsItsTimeDid`
+  - `internal/worklet.TestAWatchEndFinerThanItsRowIsRefused`
+  - `internal/worklet.TestATrackerReadIsNeverEarlyOnASkewedAsker`
+  - `internal/worklet.TestTheFlowDutyIsNeverEarlyOnANodeAhead`
+  - `internal/worklet.TestABackfilledFlowIsTheRecordedFlow`
+  - `internal/pickup.TestAPassReadsReadyWorkAtTheFleetsEarliestEdgeOnce`
+  - `internal/agent/builtin.TestTheWorkToolsAskAtTheFleetsEarliestEdge`
+  - `internal/agent/prefetch.TestATurnsOpenAsksAreReadAtTheFleetsEarliestEdgeOnce`
+  - `internal/api/queries.TestTheWorkAnswersAskAtTheFleetsEarliestEdge`
+  - `internal/seataccess.TestAStepThatFailsAfterItsWriteKeepsItsSettling`
+  - `internal/googlecloud.TestAGrantWrittenByAStepThatThenFailedStillSettles`
+  - `internal/googlecloud.TestAWriteWhoseAnswerWasLostStillSettles`
+  - `internal/googlecloud.TestAnAccountMadeByAStepThatThenFailedStillSettles`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -218,6 +244,38 @@ polarity, applied in `proposal`'s one helper at its mint and every judge
 the up to a second its truncation takes, 41 s. A held call's `HeldAt` stays
 on its node's raw clock, so its lapse is checked against it as a shape alone:
 within `objstore.AssumedClockSkew` and twice the cap of a day after it.
+
+**An instant from outside the engine is converted at receipt**: the node that
+receives it measures what is left of it on one reading of its own clock and
+mints a deadline that far out on that reading, held to `iam.WindowClockErr`.
+It travels as that deadline wherever the record carrying it has no store
+stamp of the write being judged (one that has carries the duration,
+ADR-0210). It is never early relative to the receiving node's reading at
+receipt, and at most 40 s late; the receiver's own skew against whoever
+stated the instant is inherent to reading it, as checking it against now
+already is. A seat access lane's settling (`seataccess.Settling`) is one: the
+syncing node converts its vendor's guess on the pass's reading
+(`syncer.settlingOf`) from every step that wrote or may have, failed or
+not, the lane keeps the one that ends last (`fleettime.Deadline.Later`), and every judge (`seataccess.ToolOf`, the sync,
+Google Cloud's read-back bound and `googlecloud.GrantSettled`, each a span
+past the settling built with `Deadline.Plus`) reads `seataccess.SettleClock`.
+A watch's end is another: the registering node converts the `until` an agent
+names on the reading it validated it against (`watch.Registration.End`,
+rounded up to the microsecond its row keeps), and the duty's holder judges it
+on `watch.Clock`. A watch's next run is minted the same way by the holder that
+ran it (`watch.Run.Next`) and judged by whichever node holds the duty next.
+
+**A tracker read is asked at the fleet's earliest edge** (`worklet.TrackerNow`,
+held to `iam.WindowClockErr` and read once per pass): every judgment it makes
+is "has X passed" (an item's start, its due date through the company's day,
+the stuck and quiet windows, the due grace), so a node ahead never judges one
+early, and an "as of" it dates reads at most 2·`iam.WindowClockErr` behind.
+The instant crosses the estate as the operation's own `now`, so there is no
+wire change, and in a mixed fleet an older asker still sends its raw clock.
+What the read judges against stays as written: `updated_at` and
+`status_entered_at` are their writer's or the log's instants. A backfill of an
+item's past flow is judged at the historical instant it rebuilds, never at a
+fleet bound.
 
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the

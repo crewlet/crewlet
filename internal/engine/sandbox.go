@@ -1001,7 +1001,7 @@ func runRecordOf(run sandbox.PendingRun, account runAccount) runner.RunRecord {
 	holds, dropped := run.RoundBrowserHolds()
 	for _, h := range holds {
 		record.BrowserHolds = append(record.BrowserHolds, turn.BrowserHold{Seat: h.Seat, From: h.From, To: h.To,
-			EndedBy: h.EndedBy})
+			EndedBy: h.EndedBy, Result: h.Result})
 	}
 	record.BrowserHoldsDropped = dropped
 	return record

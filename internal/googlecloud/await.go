@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
@@ -54,12 +55,15 @@ const (
 // and Google documents a grant as typically applied in 2 and up to 7 minutes.
 const GrantSettle = 10 * time.Minute
 
-// settleWindow is how long a seat's tool waits after each kind of write, and
-// nothing for a reason this build does not know. A new account and any other
-// change read back within the read-back bound; a grant is waited out for
-// [GrantSettle], since the token waits on it. A switch rather than a table,
-// which Gitlet's push hook would build at init (cmd/crewlet's
-// hookinit_test.go).
+// settleWindow is how long a seat's tool waits after each kind of write, by
+// which of two documented Google behaviours it waits on, and nothing for a
+// reason this build does not know. A new account becomes visible within the
+// read-back bound: Google's "Create service accounts" page says to wait 60
+// seconds or more. A grant takes effect within [GrantSettle]: its "Access
+// change propagation" page says typically 2 minutes, potentially 7 or longer.
+// Any other change reads back within the bound. A token waits on its grant,
+// never on a creation alone. A switch rather than a table, which Gitlet's
+// push hook would build at init (cmd/crewlet's hookinit_test.go).
 func settleWindow(reason string) time.Duration {
 	switch reason {
 	case ReasonGranting:
@@ -70,19 +74,26 @@ func settleWindow(reason string) time.Duration {
 	return 0
 }
 
-// settleFor is what a seat's tool waits on after a write for reason at at.
-func settleFor(reason string, at time.Time) *seataccess.Settling {
-	return &seataccess.Settling{Reason: reason, Until: at.Add(settleWindow(reason))}
+// settleFor is what a seat's tool waits on after a write for reason at at,
+// on this node's clock as the write was read: the sync converts it at
+// receipt ([seataccess.StepSettling]).
+func settleFor(reason string, at time.Time) *seataccess.StepSettling {
+	return &seataccess.StepSettling{Reason: reason, Until: at.Add(settleWindow(reason))}
 }
 
-// writtenAt is when the write a recorded settling waits on was made. A
-// reason this build does not know is taken as written at its end, the later
-// mark, so a newer peer's write is never judged drift early.
-func writtenAt(s *seataccess.Settling) time.Time {
+// settledBy is span past the write a recorded settling marks, never sooner
+// than the settling itself; the zero Deadline, passed, where none is.
+//
+// NEVER EARLIER THAN span PAST ANY WRITE IT HOLDS: a settling keeps the
+// latest-ending of its lane's writes, each ending its window past its write,
+// so its end less its own window, plus span, is no earlier than span past any
+// other write whose window is no longer than span. A reason this build does
+// not know counts as no window, the later mark.
+func settledBy(s *seataccess.Settling, span time.Duration) fleettime.Deadline {
 	if s == nil {
-		return time.Time{}
+		return fleettime.Deadline{}
 	}
-	return s.Until.Add(-settleWindow(s.Reason))
+	return s.Until.Plus(max(span-settleWindow(s.Reason), 0))
 }
 
 // reason is what a seat waits on while this read settles.

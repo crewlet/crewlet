@@ -19,6 +19,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
@@ -230,13 +231,22 @@ func (s *surface) answerAt(t *testing.T, as iam.Principal, method, turn, query s
 	body any) (int, http.Header, map[string]any) {
 
 	t.Helper()
+	return s.answerIn(t.Context(), t, as, method, turn, query, body)
+}
+
+// answerIn is [surface.answerAt] sent under ctx, which a case can end while
+// the route still serves it.
+func (s *surface) answerIn(ctx context.Context, t *testing.T, as iam.Principal, method, turn, query string,
+	body any) (int, http.Header, map[string]any) {
+
+	t.Helper()
 	raw, contentType := []byte(nil), "application/json"
 	if b, ok := body.(sent); ok {
 		raw, contentType = b.body, b.contentType
 	} else if body != nil {
 		raw, _ = json.Marshal(body)
 	}
-	r := httptest.NewRequestWithContext(t.Context(), method, "/executors/"+turn+"/browser/control"+query,
+	r := httptest.NewRequestWithContext(ctx, method, "/executors/"+turn+"/browser/control"+query,
 		bytes.NewReader(raw))
 	r.Header.Set("Content-Type", contentType)
 	var h http.Handler = s.mux
@@ -245,7 +255,7 @@ func (s *surface) answerAt(t *testing.T, as iam.Principal, method, turn, query s
 		r.Header.Set("X-Crewlet-Reader", as.ID.String())
 		h = s.guard.Middleware(s.mux)
 	} else {
-		r = r.WithContext(iam.WithPrincipal(r.Context(), as))
+		r = r.WithContext(iam.WithPrincipal(ctx, as))
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
@@ -313,11 +323,11 @@ func (a *audit) gestured() []*types.ExecutorBrowserControlled {
 // `token_refused`, an agent seat as a seat, and the assistant, under an
 // approved request's grant too, in the person's own words (ADR-0052); the
 // handler refuses a Tier A token bound to a person and a session exchanged
-// from one `403 forbidden`, saying why. A person's own session takes it, and
-// the store holds that take alone.
+// from one `403 forbidden`, saying why, a hand-back as a take. A person's own
+// session takes it, and the store holds that take alone.
 //
 // Mutation: skip iam.SignedInPerson, and the bound token and its session take
-// the browser.
+// the browser, and their hand-back is asked of the store.
 func TestOnlyAPersonSignedInThroughTheirOwnBrowserTakesABrowser(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t, &watches{})
@@ -358,6 +368,12 @@ func TestOnlyAPersonSignedInThroughTheirOwnBrowserTakesABrowser(t *testing.T) {
 	}
 	if _, found := s.tenure(t, launch); found {
 		t.Fatal("a refused caller's take reached the store")
+	}
+	for _, as := range []iam.Principal{bound, exchanged} {
+		if status, _, body := s.handBack(t, as, turn, launch, uuid.New(), 1, browser.HandBackDone,
+			""); status != http.StatusForbidden || body["error"] != "forbidden" {
+			t.Errorf("a hand-back through %s answered %d %v, want 403 forbidden", as.Via, status, body)
+		}
 	}
 	take := uuid.New()
 	if status, body := s.take(t, ana, turn, launch, take); status != http.StatusAccepted {
@@ -428,13 +444,16 @@ func TestControlIsDecidedOnTheRunsSealedAnchor(t *testing.T) {
 	}
 }
 
-// EVERY RENEWAL DECIDES THE VERB AGAIN, AND A REFUSAL REVOKES. A renewal is
-// decided on the run's seat as a take is, so a person whose lead the company
-// took away is refused at their next renewal: 403, and their tenure ended
-// `revoked`, which a renewal after it is told.
+// EVERY RENEWAL AND HAND-BACK DECIDES THE VERB AGAIN, AND A REFUSAL REVOKES. A
+// renewal and a hand-back are decided on the run's seat as a take is, so a
+// person whose lead the company took away is refused at their next one: 403,
+// and their tenure ended `revoked`, which a renewal after it is told; a
+// refused hand-back asks the seat's holder nothing, so their note reaches
+// nobody.
 //
-// Mutation: keep the decision with the seat, and the renewal holds the browser.
-func TestEveryRenewalDecidesTheVerbAgainAndARefusalRevokes(t *testing.T) {
+// Mutation: keep the decision with the seat, and the renewal holds the
+// browser and the hand-back hands it back.
+func TestEveryRenewalAndHandBackDecidesTheVerbAgainAndARefusalRevokes(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t, &watches{})
 	turn, launch := s.run("swe")
@@ -456,6 +475,16 @@ func TestEveryRenewalDecidesTheVerbAgainAndARefusalRevokes(t *testing.T) {
 	status, body := s.renew(t, ana, turn, launch, take, 1)
 	if status != http.StatusConflict || body["error"] != "control_not_held" || body["ended_by"] != "revoked" {
 		t.Errorf("a renewal of the revoked tenure answered %d %v, want control_not_held, revoked", status, body)
+	}
+	turn, launch, take, epoch := s.taken(t)
+	s.chart.lead("ana", "ops")
+	if status, _, body := s.handBack(t, ana, turn, launch, take, epoch, browser.HandBackDone,
+		"Done."); status != http.StatusForbidden || len(s.holder.questions()) != 0 {
+		t.Errorf("a hand-back by a person who no longer leads the seat answered %d %v and asked the holder %d "+
+			"times, want 403 and nobody asked", status, body, len(s.holder.questions()))
+	}
+	if c, _ := s.tenure(t, launch); c.Current == nil || c.Current.EndedBy != coord.ControlRevoked {
+		t.Errorf("the refused hand-back left %+v, want the tenure revoked", c.Current)
 	}
 }
 
@@ -635,20 +664,25 @@ func TestAReleaseEndsOnlyTheCallersOwnTake(t *testing.T) {
 	}
 }
 
-// EVERY CONTROL GESTURE IS AUDITED ONCE. A take that began a tenure is
-// `taken`, a retry keeping it the same row; a release is `released`, asked
+// EVERY CONTROL GESTURE IS AUDITED ONCE, AND NEVER WITH ITS WORDS. A take that
+// began a tenure is `taken`, a retry the same row; a release `released`, asked
 // again the same row, naming the tenure's run whatever path it came by; a
-// renewal refused is `revoked`. Each names the person, the anchor's seat, the
-// run as `run_turn_id`, its job and the tenure.
+// renewal refused `revoked`; a hand-back `handed_back`, by the hand-back alone
+// (a renewal reading its end first records nothing), asked again the same
+// row, saying what the person said they did and that they left a note, never
+// the note. Each names the person, the anchor's seat, the run as
+// `run_turn_id`, its job and the tenure.
 //
 // Mutations, each red: mint each record's id afresh; record a release that
-// ended nothing; name the release's path's run.
-func TestEveryControlGestureIsAuditedOnce(t *testing.T) {
+// ended nothing; name the release's path's run; put the note in the record;
+// record `handed_back` from any gesture that reads it.
+func TestEveryControlGestureIsAuditedOnceAndNeverWithItsWords(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t, &watches{})
 	turn, launch := s.run("swe")
 	other, _ := s.run("swe")
-	take, again := uuid.New(), uuid.New()
+	take, again, last := uuid.New(), uuid.New(), uuid.New()
+	const note = "The invoice is approved; the password is in the vault."
 	s.take(t, ana, turn, launch, take)
 	s.take(t, ana, turn, launch, take)
 	s.renew(t, ana, turn, launch, take, 1)
@@ -658,22 +692,39 @@ func TestEveryControlGestureIsAuditedOnce(t *testing.T) {
 	s.take(t, ana, turn, launch, again)
 	s.chart.lead("ana", "ops")
 	s.renew(t, ana, turn, launch, again, 2)
+	s.chart.lead("ana", "swe")
+	s.take(t, ana, turn, launch, last)
+	// HER OTHER TAB'S RENEWAL reads the hand-back's end before its own answer
+	// comes back.
+	s.holder.answering(func(ctx context.Context, h *holder, in control.Input) control.InputHeard {
+		heard := carriesOut(ctx, h, in)
+		s.renew(t, ana, turn, launch, last, 3) //nolint:contextcheck // her other tab's request, never this hand-back's
+		return heard
+	})
+	s.handBack(t, ana, turn, launch, last, 3, browser.HandBackDone, note)
+	s.handBack(t, ana, turn, launch, last, 3, browser.HandBackDone, note)
 	run, _, _ := s.runs.Get(t.Context(), turn.String())
 	want := []struct {
 		phase types.ControlPhase
 		epoch int64
 	}{{types.ControlPhaseTaken, 1}, {types.ControlPhaseReleased, 1}, {types.ControlPhaseTaken, 2},
-		{types.ControlPhaseRevoked, 2}}
+		{types.ControlPhaseRevoked, 2}, {types.ControlPhaseTaken, 3}, {types.ControlPhaseHandedBack, 3}}
 	got := s.audit.gestured()
 	if len(got) != len(want) {
 		t.Fatalf("the gestures were audited as %d records, want %d: %+v", len(got), len(want), got)
 	}
 	for i, g := range got {
+		handed := g.Phase == types.ControlPhaseHandedBack
 		if g.Phase != want[i].phase || g.Epoch != want[i].epoch || g.ActorName != "ana" || g.ActorKind == "" ||
 			!strings.HasPrefix(g.OperatorID, "session:") || g.Agent != run.AgentID || g.AgentHandle != "swe" ||
-			g.RunTurnID != turn.String() || g.LaunchID != launch.String() {
+			g.RunTurnID != turn.String() || g.LaunchID != launch.String() ||
+			handed != (g.Result == browser.HandBackDone && g.Noted) {
 			t.Errorf("record %d is %+v, want %s at epoch %d by ana of swe's run", i, g, want[i].phase,
 				want[i].epoch)
+		}
+		if encoded, _ := json.Marshal(g); bytes.Contains(encoded, []byte("vault")) ||
+			strings.Contains(g.SummaryFor(g.ActorName), "vault") {
+			t.Errorf("record %d carries the note's words: %s", i, encoded)
 		}
 	}
 }
@@ -922,8 +973,9 @@ func TestAnUndecidedVerbIs503AndRevokesNothing(t *testing.T) {
 // not declared JSON, past its bound, of another shape, naming no job or take
 // or a negative epoch; a path's run that is no UUID in its canonical
 // spelling; a release naming its tenure other than by its three parameters,
-// each once; and a caller who leads nobody. None reads a run's record or
-// reaches the store.
+// each once; a hand-back naming no tenure or a result this build does not
+// know; and a caller who leads nobody. None reads a run's record or reaches
+// the store or the seat's holder.
 //
 // Mutations, each red: drop any one check.
 func TestAGestureTheRouteCannotReadIsRefusedBeforeAnythingIsAsked(t *testing.T) {
@@ -932,6 +984,7 @@ func TestAGestureTheRouteCannotReadIsRefusedBeforeAnythingIsAsked(t *testing.T) 
 	turn, launch := s.run("swe")
 	id, take := turn.String(), uuid.NewString()
 	ok := `{"launch_id":"` + launch.String() + `","take":"` + take + `"}`
+	handBack := `{"launch_id":"` + launch.String() + `","take":"` + take + `","epoch":1,"result":"done"}`
 	release := "?launch_id=" + launch.String() + "&epoch=1&take=" + take
 	for _, c := range []struct {
 		name, method, turn, query string
@@ -962,6 +1015,21 @@ func TestAGestureTheRouteCannotReadIsRefusedBeforeAnythingIsAsked(t *testing.T) 
 			"bad_params"},
 		{"a release at epoch 0", http.MethodDelete, id, strings.Replace(release, "epoch=1", "epoch=0", 1), nil,
 			http.StatusBadRequest, "bad_params"},
+		{"a hand-back not declared JSON", http.MethodPost, id, "/hand-back", sent{"text/plain",
+			[]byte(handBack)}, http.StatusUnsupportedMediaType, "unsupported_media_type"},
+		{"a hand-back past its bound", http.MethodPost, id, "/hand-back", sent{"application/json",
+			[]byte(handBack[:len(handBack)-1] + `,"pad":"` + strings.Repeat("x", browserapi.MaxHandBackBodyBytes) +
+				`"}`)},
+			http.StatusRequestEntityTooLarge, "body_too_large"},
+		{"a hand-back of another key", http.MethodPost, id, "/hand-back", sent{"application/json",
+			[]byte(handBack[:len(handBack)-1] + `,"outcome":"done"}`)}, http.StatusBadRequest, "invalid_body"},
+		{"a hand-back naming no epoch", http.MethodPost, id, "/hand-back", map[string]any{"launch_id": launch,
+			"take": take, "result": "done"}, http.StatusBadRequest, "invalid_body"},
+		{"a hand-back naming no take", http.MethodPost, id, "/hand-back", map[string]any{"launch_id": launch,
+			"epoch": 1, "result": "done"}, http.StatusBadRequest, "invalid_body"},
+		{"a hand-back saying neither done nor couldnt", http.MethodPost, id, "/hand-back",
+			map[string]any{"launch_id": launch, "take": take, "epoch": 1, "result": "half"}, http.StatusBadRequest,
+			"invalid_body"},
 	} {
 		reads := s.runs.reads.Load()
 		status, _, body := s.answerAt(t, ana, c.method, c.turn, c.query, c.body)
@@ -977,7 +1045,7 @@ func TestAGestureTheRouteCannotReadIsRefusedBeforeAnythingIsAsked(t *testing.T) 
 		t.Errorf("a take by a person who leads nobody answered %d and read %d records, want 403 and none",
 			status, s.runs.reads.Load()-reads)
 	}
-	if _, found := s.tenure(t, launch); found || len(s.audit.gestured()) != 0 {
-		t.Error("a gesture the route could not read reached the store or the audit")
+	if _, found := s.tenure(t, launch); found || len(s.audit.gestured()) != 0 || len(s.holder.questions()) != 0 {
+		t.Error("a gesture the route could not read reached the store, the audit or the seat's holder")
 	}
 }

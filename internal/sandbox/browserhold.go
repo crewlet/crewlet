@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -39,8 +40,10 @@ type BrowserHolds struct {
 // BrowserHold is one person's hold of a job's browser as the run's record
 // keeps it: the job and the tenure's epoch, which name it; the holder's seat
 // handle, a name somebody chose, declared so as the views and the trace
-// declare it; from when and to when, the store's instants; and how it ended
-// (coord's closed list). To and EndedBy are zero while the hold is open.
+// declare it; from when and to when, the store's instants; how it ended
+// (coord's closed list); and, on a hand-back the node holding the seat ended
+// itself, what the person said they did, never their note, which is theirs
+// to the agent alone. To, EndedBy and Result are zero while the hold is open.
 type BrowserHold struct {
 	Launch  string                  `json:"launch"`
 	Epoch   int64                   `json:"epoch"`
@@ -48,6 +51,7 @@ type BrowserHold struct {
 	From    time.Time               `json:"from"`
 	To      time.Time               `json:"to,omitzero"`
 	EndedBy coord.BrowserControlEnd `json:"ended_by,omitempty"`
+	Result  browser.HandBackResult  `json:"result,omitempty"`
 	// Extra is every key of the hold this build does not know (wirekeys.go).
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -57,7 +61,8 @@ func (h BrowserHold) Ended() bool { return h.EndedBy != "" }
 
 // check refuses a hold its writer got wrong, naming the field: a launch that
 // is no job's id, an epoch no tenure has, a holder that is no seat handle, no
-// start, or an end with no instant or an instant with no end.
+// start, an end with no instant or an instant with no end, or a result that is
+// no hand-back's.
 func (h BrowserHold) check() error {
 	if id, err := uuid.Parse(h.Launch); err != nil || id == uuid.Nil || id.String() != h.Launch {
 		return fmt.Errorf("its Launch %q is no job's id", h.Launch)
@@ -71,6 +76,9 @@ func (h BrowserHold) check() error {
 		return errors.New("its From is zero: a hold starts at its tenure's take")
 	case h.To.IsZero() != (h.EndedBy == ""):
 		return errors.New("its To and EndedBy are set together, at its end, or neither")
+	case h.Result != "" && (!h.Result.Valid() || h.EndedBy != coord.ControlHandedBack):
+		return fmt.Errorf("its Result %q is a known result of a hold ended %s, or none", h.Result,
+			coord.ControlHandedBack)
 	}
 	return nil
 }
@@ -79,13 +87,21 @@ func (h BrowserHold) check() error {
 // round, oldest first, and how many older ones were dropped: none where the
 // record holds another round's, which an older build's relaunch carried. A
 // hold this build would refuse to write is left out, so no name reaches the
-// review that is not a seat handle, whichever build wrote the record.
+// review that is not a seat handle, whichever build wrote the record; a result
+// a later build wrote, which this one does not know, is read as none, the
+// hold kept.
 func (r PendingRun) RoundBrowserHolds() ([]BrowserHold, int) {
-	if h := r.BrowserHolds; h != nil && h.Round == r.Round {
-		return slices.DeleteFunc(slices.Clone(h.Holds), func(held BrowserHold) bool { return held.check() != nil }),
-			h.Dropped
+	h := r.BrowserHolds
+	if h == nil || h.Round != r.Round {
+		return nil, 0
 	}
-	return nil, 0
+	holds := slices.Clone(h.Holds)
+	for i := range holds {
+		if !holds[i].Result.Valid() {
+			holds[i].Result = ""
+		}
+	}
+	return slices.DeleteFunc(holds, func(held BrowserHold) bool { return held.check() != nil }), h.Dropped
 }
 
 // recordedHold puts h on run's round's holds, answering whether that is a
@@ -112,7 +128,7 @@ func recordedHold(run *PendingRun, h BrowserHold) (write, holds bool) {
 	case at >= 0:
 		next := *round
 		next.Holds = slices.Clone(round.Holds)
-		next.Holds[at].To, next.Holds[at].EndedBy = h.To.UTC(), h.EndedBy
+		next.Holds[at].To, next.Holds[at].EndedBy, next.Holds[at].Result = h.To.UTC(), h.EndedBy, h.Result
 		run.BrowserHolds = &next
 		return true, true
 	case run.LaunchID != h.Launch:

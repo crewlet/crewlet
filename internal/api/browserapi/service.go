@@ -65,7 +65,7 @@ type Holds interface {
 }
 
 // Options are what the stream and the control are served with. Every field is
-// required but Now, and the control's four, which come together or not at
+// required but Now, and the control's five, which come together or not at
 // all.
 type Options struct {
 	// Watches judges and starts a person's stream on this node.
@@ -98,13 +98,15 @@ type Options struct {
 	Audit operator.AuditPublisher
 	// Controls takes and ends a person's control of a seat's browser and
 	// opens the seat a run's record names, Runs reads that record, Views the
-	// holder's view a take reads, and Company is the running org a seat is
-	// named in. Nil Controls mounts no control route and offers no take: a
-	// node whose store offers no control class takes none; the other three
-	// are then unread.
+	// holder's view a take reads, Inputs asks the seat's holder to carry out
+	// a hand-back, and Company is the running org a seat is named in. Nil
+	// Controls mounts no control route and offers no take: a node whose
+	// store offers no control class takes none; the other four are then
+	// unread.
 	Controls Controls
 	Runs     Runs
 	Views    Views
+	Inputs   Inputs
 	Company  func() *org.Organization
 	// Now is the clock the pace and a watch's duration are measured on; the
 	// wall clock in UTC where nil.
@@ -122,13 +124,13 @@ type Service struct {
 
 // errOptions is a surface built without what it is served with.
 var errOptions = errors.New("browserapi: Watches, Decide, Recheck, Holds, Credentials, Chart, Clock, " +
-	"CrossSite and Audit are all required, and Runs, Views and Company with Controls")
+	"CrossSite and Audit are all required, and Runs, Views, Inputs and Company with Controls")
 
 // New builds the stream's surface.
 func New(o Options) (*Service, error) {
 	if o.Watches == nil || o.Decide == nil || o.Recheck == nil || o.Holds == nil || o.Credentials == nil ||
 		o.Chart == nil || o.Clock.IsZero() || o.CrossSite == nil || o.Audit == nil ||
-		o.Controls != nil && (o.Runs == nil || o.Views == nil || o.Company == nil) {
+		o.Controls != nil && (o.Runs == nil || o.Views == nil || o.Inputs == nil || o.Company == nil) {
 		return nil, errOptions
 	}
 	if o.Now == nil {
@@ -140,7 +142,8 @@ func New(o Options) (*Service, error) {
 // Routes mounts the stream on the watch verb and, given Controls, the control
 // on its own, the caller admitted on their own record: the router refuses an
 // agent seat and the assistant, and the control's a token, before the
-// handler, which decides the verb again on the run's seat.
+// handler, which decides the verb again on the run's seat. A hand-back is
+// declared destroying: it ends the tenure for good.
 func (s *Service) Routes(mux authz.Mux) error {
 	router := authz.NewRouter(mux, authz.ContextGuard(s.o.Chart, s.o.Clock), s.o.Clock)
 	err := router.Handle(framesRoute, authz.Policy{Action: authz.ActionBrowserWatch, Object: authz.CallersOwnRecord},
@@ -151,7 +154,10 @@ func (s *Service) Routes(mux authz.Mux) error {
 	if err := router.Handle(controlRoute, controlPolicy, http.HandlerFunc(s.serveControl)); err != nil {
 		return err
 	}
-	return router.Handle(releaseRoute, controlPolicy, http.HandlerFunc(s.serveRelease))
+	if err := router.Handle(releaseRoute, controlPolicy, http.HandlerFunc(s.serveRelease)); err != nil {
+		return err
+	}
+	return router.Handle(handBackRoute, controlPolicy.Destroying(), http.HandlerFunc(s.serveHandBack))
 }
 
 // End ends every stream this surface serves, and every one begun after it,

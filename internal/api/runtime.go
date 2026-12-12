@@ -367,6 +367,13 @@ type NodeRuntime interface {
 	// route. Read here for ExecutorTails' reason.
 	BrowserControls() browserapi.Controls
 
+	// BrowserInputs asks the node holding a seat to carry out a person's
+	// hand-back of its browser (`POST …/browser/control/hand-back`), nil on
+	// a node with no broker or no coordination store, which reads no seat's
+	// holder and so serves no watch to take a browser from. Read here for
+	// ExecutorTails' reason.
+	BrowserInputs() browserapi.Inputs
+
 	// MCPValues is the secret store a server's value is sealed in, under
 	// the engine's keyring.
 	MCPValues() mcpapi.ValueStore

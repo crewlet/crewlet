@@ -14,18 +14,27 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// browserHub is the browser screen of job, which s is opened for: the hub its
-// box's relay posts to (internal/browser/screen), on the node's one set of
-// limits ([Engine.screenLimits]) and broadcasting through its one publisher
-// ([Engine.screenPublisher]). Nil for a job with no browser. A launch's waits
-// for its ensure ([sandbox.JobBrowserAsked]), told through the opening once
-// ensure answered ready at or above the floor; a job opened again from a
-// record whose browser relays its screen serves at once
+// browserOpening is a job's browser as the bridge holds it, the session's
+// Browser: its hub, which serves the relay's verbs, and the job's control the
+// hub asks, nil where the node follows no control, which the input server
+// reaches through the bridge's verdict as the view server reaches the hub.
+type browserOpening struct {
+	*screen.Hub
+	control *control.Job
+}
+
+// browserHub is the browser of job, which s is opened for: the hub its box's
+// relay posts to (internal/browser/screen), on the node's one set of limits
+// ([Engine.screenLimits]) and broadcasting through its one publisher
+// ([Engine.screenPublisher]), with the job's control. Nil for a job with no
+// browser. A launch's waits for its ensure ([sandbox.JobBrowserAsked]), told
+// through the opening once ensure answered ready at or above the floor; a job
+// opened again from a record whose browser relays its screen serves at once
 // ([sandbox.JobBrowserReady]). Where the node follows its seats' browsers'
 // control ([Engine.browserControls]), the hub asks the job's control, fenced
 // under the session's token, and closes it; closed here if no hub takes it.
 // The one place a job's hub is built.
-func (e *Engine) browserHub(s *mcpbridge.Session, job sandbox.OpenedJob) (*screen.Hub, error) {
+func (e *Engine) browserHub(s *mcpbridge.Session, job sandbox.OpenedJob) (*browserOpening, error) {
 	if job.Browser == "" {
 		return nil, nil
 	}
@@ -47,10 +56,13 @@ func (e *Engine) browserHub(s *mcpbridge.Session, job sandbox.OpenedJob) (*scree
 		opts.Control = held
 	}
 	hub, err := screen.NewHub(opts)
-	if err != nil && held != nil {
-		held.Close(false)
+	if err != nil {
+		if held != nil {
+			held.Close(false)
+		}
+		return nil, err
 	}
-	return hub, err
+	return &browserOpening{Hub: hub, control: held}, nil
 }
 
 // A seat's browser, watched from any node (internal/browser/screen): this node
@@ -58,29 +70,44 @@ func (e *Engine) browserHub(s *mcpbridge.Session, job sandbox.OpenedJob) (*scree
 // own view subject, from the hubs of its bridge's openings.
 
 // heldScreens is the bridge's openings as the view server finds a job's hub
-// ([screen.Openings]): the bridge's own verdict on the job's opening, and its
-// screen as the hub [Engine.browserHub] built, the one setter of a session's
+// ([screen.Openings]): the bridge's own verdict on the job's opening, and the
+// hub of the browser [Engine.browserHub] built, the one setter of a session's
 // screen ([Engine.openBridge]).
 type heldScreens struct{ bridge *mcpbridge.Bridge }
 
 func (h heldScreens) Opening(seat uuid.UUID, turn, launch string) (*screen.Hub, httprelay.Verdict) {
 	b, verdict := h.bridge.ScreenOf(seat, turn, launch)
-	hub, _ := b.(*screen.Hub)
-	return hub, verdict
+	if o, _ := b.(*browserOpening); o != nil {
+		return o.Hub, verdict
+	}
+	return nil, verdict
 }
 
-// armBrowserScreens builds this node's reader of its seats' browsers' state
-// and its followers of the browsers its people watch, for a person here
-// whichever node holds the seat, and makes the node the answerer of the
-// watches and reads of the browsers of the seats it holds, as the incarnation
-// their leases name, following who controls them where its store offers the
-// control class. Armed with the node's other answerers, after the boot's
-// registrations and before its host claims a seat, so no seat's browser is
-// asked about before this node answers for it. A node with no broker asks and
-// answers nobody; one with no coordination store reads no seat's holder, one
-// with no fleet record follows no run, one with no bridge holds no hub, and
-// one whose store offers no control class serves its hubs no control; each
-// hold of a seat's browser that ends is traced in its turn (browserHolds).
+// heldControls is the bridge's openings as the input server finds a job's
+// control ([control.Openings]): the same verdict, and the control of the
+// browser [Engine.browserHub] built.
+type heldControls struct{ bridge *mcpbridge.Bridge }
+
+func (h heldControls) Opening(seat uuid.UUID, turn, launch string) (*control.Job, httprelay.Verdict) {
+	b, verdict := h.bridge.ScreenOf(seat, turn, launch)
+	if o, _ := b.(*browserOpening); o != nil {
+		return o.control, verdict
+	}
+	return nil, verdict
+}
+
+// armBrowserScreens builds this node's reader of its seats' browsers' state,
+// its followers of the browsers its people watch and its asker of their
+// hand-backs, whichever node holds the seat, and makes the node the answerer
+// of the browsers of the seats it holds, as the incarnation their leases name:
+// their watches and reads and, where its store offers the control class, who
+// controls them and a person's hand-back. Armed with the node's other
+// answerers, after the boot's registrations and before its host claims a
+// seat, so no seat's browser is asked about before this node answers for it.
+// With no broker it asks and answers nobody; with no coordination store it
+// reads no seat's holder, with no fleet record follows no run, with no bridge
+// holds no hub, and with no control class serves its hubs no control; each
+// hold that ends is traced in its turn (browserHolds).
 func (e *Engine) armBrowserScreens(ctx context.Context) error {
 	if e.backends == nil || e.backends.Queue == nil {
 		return nil
@@ -93,6 +120,12 @@ func (e *Engine) armBrowserScreens(ctx context.Context) error {
 			return err
 		}
 		e.browserReader = reader
+		inputs, err := control.NewInputs(control.InputsOptions{Node: e.id, Broker: e.backends.Queue,
+			Leases: e.backends.Coord, Wires: e.inputWires})
+		if err != nil {
+			return err
+		}
+		e.browserInputs = inputs
 		if e.backends.Fleet != nil {
 			fleet.Records = sandbox.NewCoordStore(e.backends.Fleet)
 			followers, err := screen.NewFollowers(ctx, fleet)
@@ -123,13 +156,27 @@ func (e *Engine) armBrowserScreens(ctx context.Context) error {
 		return err
 	}
 	e.stopViewServe = stop
+	// ONLY A NODE FOLLOWING CONTROL ANSWERS A HAND-BACK: one that follows none
+	// serves its hubs no control, and the node serving the person, hearing no
+	// answer, ends the tenure itself.
+	if e.browserControls == nil {
+		return nil
+	}
+	stop, err = control.ServeInputs(ctx, control.InputServerOptions{Node: e.id, Owner: e.incarnation,
+		Broker: e.backends.Queue, Wires: e.inputWires, Openings: heldControls{bridge: e.bridge},
+		Held: idsHeld(e.metrics)})
+	if err != nil {
+		return err
+	}
+	e.stopInputServe = stop
 	return nil
 }
 
 // stopBrowserScreens drains this node's followers, every stream ending
 // draining and each job unwatched while the holders still answer, this node's
 // own among them, then withdraws the node as the answerer of its seats'
-// browsers, before the seats are released and their hubs close.
+// browsers and of a person's hand-back of one, before the seats are released
+// and their hubs close.
 func (e *Engine) stopBrowserScreens(ctx context.Context) {
 	if e.browserFollowers != nil {
 		e.browserFollowers.Close(context.WithoutCancel(ctx))
@@ -139,6 +186,12 @@ func (e *Engine) stopBrowserScreens(ctx context.Context) {
 			log.WarnContext(ctx, "executor_browser_view_answerer_not_withdrawn", "error", err)
 		}
 		e.stopViewServe = nil
+	}
+	if e.stopInputServe != nil {
+		if err := e.stopInputServe(context.WithoutCancel(ctx)); err != nil {
+			log.WarnContext(ctx, "executor_browser_input_answerer_not_withdrawn", "error", err)
+		}
+		e.stopInputServe = nil
 	}
 }
 
@@ -160,6 +213,11 @@ func (e *Engine) BrowserReader() *screen.Reader { return e.browserReader }
 // one follower a watched job. Nil on a node with no broker, coordination store
 // or fleet record.
 func (e *Engine) BrowserFollowers() *screen.Followers { return e.browserFollowers }
+
+// BrowserInputs asks the node holding a seat to carry out a person's hand-back
+// of its browser, whichever node that is. Nil on a node with no broker or no
+// coordination store.
+func (e *Engine) BrowserInputs() *control.Inputs { return e.browserInputs }
 
 // BrowserControlClass is the coordination store's control of its seats'
 // browsers, which a person's take, renewal and end are written to on this

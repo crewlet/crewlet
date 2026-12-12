@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
@@ -149,14 +150,14 @@ func TestAReviewerIsToldOfARepliedQuestionsRefusal(t *testing.T) {
 // SOMEBODY DID. A take holds the agent off once it reaches the box, a call
 // already running let finish: the reviewer is told who had control and when,
 // in UTC, after the log, that only such a call is its browser tools' doing,
-// how each hold ended, a lapse as Crewlet no longer hearing from them, an open
-// hold as lasting until the job ended and the dropped holds counted. A round
-// nobody held renders no section, and every review's header is the same.
+// how each hold ended (a lapse as Crewlet no longer hearing from them, a
+// hand-back with the person's word on what they did where the record keeps
+// it), an open hold as lasting until the job ended, and the dropped holds
+// counted. A round nobody held renders none, and every header is the same.
 //
-// Mutations, each red: drop the section, or say it in the header; leave the
-// dropped holds unsaid; read an open hold as ended; tell a lapse as anything
-// but Crewlet no longer hearing from the person; hold the agent off from the
-// take, its running call included.
+// Mutations, each red: drop the section or say it in the header; leave the
+// dropped holds unsaid; read an open hold as ended; word a lapse otherwise;
+// hold the agent off from the take; leave a hand-back's result unsaid.
 func TestTheReviewNamesThePeopleWhoUsedTheAgentsBrowserOnlyWhenSomebodyDid(t *testing.T) {
 	t.Parallel()
 	at := func(h, m int) time.Time { return time.Date(2026, 12, 5, h, m, 0, 0, time.UTC) }
@@ -166,6 +167,9 @@ func TestTheReviewNamesThePeopleWhoUsedTheAgentsBrowserOnlyWhenSomebodyDid(t *te
 			{Seat: "jane", From: at(14, 5), To: at(14, 9), EndedBy: coord.ControlReleased},
 			{Seat: "kim", From: at(14, 20), To: at(14, 26), EndedBy: coord.ControlIdle},
 			{Seat: "mo", From: at(14, 40), To: at(14, 47), EndedBy: coord.ControlLapsed},
+			{Seat: "ana", From: at(15, 0), To: at(15, 1), EndedBy: coord.ControlHandedBack,
+				Result: browser.HandBackCouldnt},
+			{Seat: "kai", From: at(15, 10), To: at(15, 12), EndedBy: coord.ControlHandedBack},
 			{Seat: "lee", From: time.Date(2026, 12, 5, 16, 2, 0, 0, time.FixedZone("CET", 3600))},
 		}, 2),
 	}
@@ -179,6 +183,9 @@ func TestTheReviewNamesThePeopleWhoUsedTheAgentsBrowserOnlyWhenSomebodyDid(t *te
 		"- jane had control from 14:05 to 14:09 UTC, and let it go.",
 		"- kim had control from 14:20 to 14:26 UTC, until it went without their input past the hold's idle limit.",
 		"- mo had control from 14:40 to 14:47 UTC, until Crewlet stopped hearing from them.",
+		"- ana had control from 15:00 to 15:01 UTC, and handed it back, saying they could not do what they "+
+			"took it for.",
+		"- kai had control from 15:10 to 15:12 UTC, and handed it back.",
 		"- lee had control from 15:02 UTC until the job ended.",
 		"- (and 2 earlier holds)")
 	order(t, p, "\n## What the agent did\n", "\n## People who used the agent's browser\n")

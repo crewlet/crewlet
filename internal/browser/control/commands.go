@@ -9,11 +9,11 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// queue is a job's commands for its box (the package doc's "The commands"):
-// numbered from 1, each waiting until a poll's after passes it, at most
-// coord.MaxBrowserControlEnds of them ended, the newest kept and none
+// commandQueue is a job's commands for its box (the package doc's "The
+// commands"): numbered from 1, each waiting until a poll's after passes it, at
+// most coord.MaxBrowserControlEnds of them ended, the newest kept and none
 // refused. Its job's mu guards it.
-type queue struct {
+type commandQueue struct {
 	// seq is the newest number a command took, 0 before the first.
 	seq     int64
 	waiting []browser.Command
@@ -22,7 +22,7 @@ type queue struct {
 // ended queues the engine's words for how epoch ended, dropping the oldest
 // ended waiting past coord.MaxBrowserControlEnds: the box keeps no more
 // untold either.
-func (q *queue) ended(epoch int64, words string) {
+func (q *commandQueue) ended(epoch int64, words string) {
 	q.seq++
 	q.waiting = append(q.waiting, browser.Command{Seq: q.seq, Kind: browser.CommandEnded, Epoch: epoch, Words: words})
 	ended := 0
@@ -38,7 +38,7 @@ func (q *queue) ended(epoch int64, words string) {
 }
 
 // pass drops every command up to after, which the relay took.
-func (q *queue) pass(after int64) {
+func (q *commandQueue) pass(after int64) {
 	q.waiting = slices.DeleteFunc(q.waiting, func(c browser.Command) bool { return c.Seq <= after })
 }
 
@@ -49,7 +49,7 @@ func (q *queue) pass(after int64) {
 // fields, the hold null, the cursor 0 and the commands none, so what the hold
 // and the cursor add past those counts against it too. The commands are a
 // list of their own, never the queue's, and never nil.
-func (q *queue) fit(room int, hold *browser.Hold) (int64, []browser.Command) {
+func (q *commandQueue) fit(room int, hold *browser.Hold) (int64, []browser.Command) {
 	used := 0
 	if hold != nil {
 		used = encodedLen(hold) - len("null")

@@ -432,6 +432,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 		Sessions:   kept.deps(),
 		ToolSkills: sweepToolSkills{}, Knowledge: sweepSearcher{words: words},
 		Work: builtin.WorkDeps{
+			Fleet:  fleettime.New(nil, nil),
 			Reader: trk, Writer: trk.as, Search: trk, Inbox: trk,
 			ProjectWriter: func(builtin.Actor) builtin.ProjectWriter { return trk },
 			Merges:        trk.merges, Moves: trk.moves, Dependencies: trk.depends,

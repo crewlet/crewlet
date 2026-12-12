@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -152,6 +153,13 @@ type WorkDeps struct {
 	// Watches resolves the watch side for one actor (watch.go); nil omits
 	// watch_work_item.
 	Watches func(actor Actor) WorkWatcher
+
+	// Fleet is the fleet's time every tracker read is asked at
+	// ([worklet.TrackerNow]) and a watch's end is converted to as it is
+	// registered (watch.Registration.End). Required: the engine's
+	// FleetTime(); a read without it is refused naming this field, and
+	// watch_work_item is omitted.
+	Fleet fleettime.Clock
 
 	// Search ranks work items by text (worksearch.go says why it is its own
 	// verb). A value: one corpus for everybody.
@@ -588,6 +596,20 @@ func unconfigured(name string) tools.Result {
 	return refusedBy(tools.RefusalUnavailable, waitless(), name+" is unavailable: this "+
 		"company does not run Worklet. Use the tracker tools your company has "+
 		"configured.")
+}
+
+// errNoFleet is a tracker read asked where [WorkDeps.Fleet] is unset.
+var errNoFleet = errors.New("this node's work tools have no fleet clock; set WorkDeps.Fleet " +
+	"to the engine's FleetTime()")
+
+// trackerNow is the instant a tracker read is asked at ([worklet.TrackerNow]),
+// read once per call, or tool's refusal naming [WorkDeps.Fleet] where unset.
+func (d WorkDeps) trackerNow(tool string) (time.Time, *tools.Result) {
+	if d.Fleet.IsZero() {
+		refused := refusedBy(tools.RefusalUnavailable, errNoFleet, tool+" is unavailable: "+errNoFleet.Error()+".")
+		return time.Time{}, &refused
+	}
+	return worklet.TrackerNow(d.Fleet), nil
 }
 
 // resolveRef turns what a model typed (a key or an id) into the task ID every

@@ -74,13 +74,15 @@ crewlet.config.revision_applied
 crewlet.rooms.{artifact|chat}.{id}
 crewlet.rooms.ask
 
-# A seat's browser, watched (ADR-0182): one subject per node, on which a
-# person's node asks the node holding the seat to watch or read a job's
-# browser, SIGNED, and one per job, on which that node broadcasts the newest
-# frame and state while a watch lives, SEALED. Ephemeral and outside every
-# log's wildcard, as the rooms are; a message the fleet did not sign or seal
-# shows nothing
+# A seat's browser, watched (ADR-0182) and handed back (ADR-0191): two
+# subjects per node, on which a person's node asks the node holding the seat,
+# SIGNED, to watch or read a job's browser, or to carry out their input to it,
+# a hand-back; and one per job, on which that node broadcasts the newest frame
+# and state while a watch lives, SEALED. Ephemeral and outside every log's
+# wildcard, as the rooms are; a message the fleet did not sign or seal shows
+# nothing
 crewlet.browser.view.{node}
+crewlet.browser.input.{node}
 crewlet.browser.live.{launch-id}
 
 # A seat's memory, ONE SUBJECT PER ROW, on a stream that retains one message
@@ -518,10 +520,12 @@ executor_browser_watched   # a person's watch of a seat's browser, as it
                            # launch_id, ended_by and duration_ms; never
                            # anything the box showed. STORED, NOT FED
 executor_browser_controlled # a person took a seat's browser (taken), let
-                           # it go (released) or lost it at a renewal
-                           # (revoked): agent_id, agent_handle,
-                           # run_turn_id, launch_id and the hold's epoch;
-                           # never anything done in the browser
+                           # it go (released), lost it at a renewal or a
+                           # hand-back (revoked) or handed it back
+                           # (handed_back, with result and noted):
+                           # agent_id, agent_handle, run_turn_id,
+                           # launch_id and the hold's epoch; never
+                           # anything done in the browser, nor the note
 seat_paused                # a person, or the engine for a failure a
                            # retry cannot cure, paused a seat (paused_by,
                            # paused_by_kind and operator_id from
@@ -744,11 +748,14 @@ agent_turn_browser_held    # a person's hold of this turn's browser, once it
                            # agent's model connection held the browser), and
                            # the box's report where it came (box_report):
                            # model_refused, cut, origins, tabs_opened,
-                           # tabs_closed, tabs_more and hubs. Published by
-                           # the node holding the seat once the report came
-                           # or one poll's hold after the end, at once where
-                           # the run ended under it, under an id derived from
-                           # the turn, launch and epoch
+                           # tabs_closed, tabs_more and hubs; and where the
+                           # node holding the seat ended it as the person
+                           # handed it back, their result (done or couldnt)
+                           # and note, which is on no other record.
+                           # Published by the node holding the seat once the
+                           # report came or one poll's hold after the end, at
+                           # once where the run ended under it, under an id
+                           # derived from the turn, launch and epoch
 agent_turn_joined          # what became of a wake the engine handed this
                            # turn's running executor as a message about its
                            # work: `delivered` where a step of the run read

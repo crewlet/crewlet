@@ -141,9 +141,10 @@ const (
 	ModeBrowse = "browse"
 	// ModeTaken is [ModeBrowse] whose browser a person takes: it opens a
 	// page, makes a browser call at a release, asks at the next; the run
-	// carrying it on makes two calls, holds and submits, every call the one
-	// its case names ([NextCall]) or a list of its tabs, and its answer
-	// filed for the case, an error or not ([TakenCalls], taken.go).
+	// carrying it on makes two calls, a third at a release and submits at the
+	// next, every call the one its case names ([NextCall]) or a list of its
+	// tabs, and its answer filed for the case, an error or not ([TakenCalls],
+	// taken.go).
 	ModeTaken = "taken"
 	// ModeCutAsk is a run cut off after it asked
 	// ([codingCutAsk]): it makes [CutCalls] calls over the seat's

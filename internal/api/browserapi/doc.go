@@ -2,7 +2,8 @@
 // frames stream, `GET /executors/{turn_id}/browser/frames?launch_id=`, which
 // shows one job's browser, as its box reports it, to a person who leads the
 // seat or administers the company; and its control, `PUT` and `DELETE
-// /executors/{turn_id}/browser/control`, which puts it in their hands.
+// /executors/{turn_id}/browser/control`, which puts it in their hands, and
+// `POST …/control/hand-back`, which hands it back to the agent.
 //
 // # A REST read, not the socket
 //
@@ -146,33 +147,73 @@
 // store did not answer. What the person did in the browser is the hold's
 // trace and the run's record's (internal/browser/control).
 //
+// # Handing it back
+//
+// A `POST …/control/hand-back` of `{launch_id, take, epoch, result, note}`
+// ends the caller's tenure saying whether they did what they took the browser
+// for (browser.HandBackResult), with a note to the agent of at most
+// browser.MaxNoteChars characters once every control character but the line
+// feed is stripped, as it then is. Declared destroying, it is held as a
+// renewal is ([Service.ownTenure]): the caller's own live tenure of the path's
+// run, the verb decided again on the run's sealed seat, a refusal ending it
+// `revoked`. THE NODE HOLDING THE SEAT ENDS IT, asked on a signed channel
+// ([Inputs], control.Inputs), so the note reaches the agent only where the
+// job's own compare-and-set ended the tenure: 200 `delivered`. Where nobody
+// holding the seat is heard carrying it out (none answered, as an older
+// build's holder does not, none holds it, it moved again, it holds no open
+// job, or its store did not answer its write, which keeps nothing), this node
+// ends the tenure `handed_back` itself and the note is `undelivered`, or
+// `unknown` where that write finds it handed back already, an answer perhaps
+// lost; a write of its own the store does not answer is read back, and is 503
+// only where the tenure is not found ended. A hand-back with no note is
+// `none` on every 200 ([NoteDeliveries]). A holder that cannot carry it out
+// yet, or whose build cannot read the request, is 503 at the holder's pace,
+// ending nothing. FROM THE ASK ON, A HAND-BACK IS SEEN THROUGH APART FROM ITS
+// REQUEST, so a caller leaving changes nothing it does: once the holder
+// answers, or this node's own end does, this node records `handed_back`
+// where the store holds the caller's tenure so ended, saying what they said
+// they did and whether they left a note, never the note: its words are the
+// hold's trace's alone.
+//
 // # A read after a gesture
 //
 // A node's reads of a launch share one ask of its holder for ten seconds
 // (screen.Reader), a take's own read of the holder's view among them, so a read
 // just after a take or a release would show the browser as it was before. So a
 // gesture that stored a change, a take the store answered taken or an end it
-// answered ended (a release, a renewal's revocation, a take let go), tells the
-// node's views last before it is answered, after every record it publishes
-// (Views.Forget): the node's next read of the launch asks afresh, and an ask
-// out from before answers only the reads that joined it. Told any sooner, a
-// read made meanwhile, another person's or another tab's, could ask before the
-// holder's hub heard of the write and answer the reads after the gesture with
-// the control from before. The hub hears of it once its watch of the store
-// hears the write and its read of the lease lands (internal/browser/control),
-// within milliseconds while both work; a take's 202, a release's 204 and a
-// revocation's refusal come only after the gesture's record, and the person's
-// next read a round trip after its answer, so it shows the change. Where the
-// hub has not read the lease when a read's ask reaches it, its watch begun
-// again, its read failing or slower than the gesture, that read is answered
-// the control from before, shared for ten seconds, the stream showing the
-// change once the hub reads it. Everything else keeps the sharing: a change
-// stored on another node, by the holder itself (`idle`, `job_ended`) or by a
-// gesture whose store answer was lost, and the box's hold, reach a read within
-// ten seconds and a stream at once. A read names no change it must show: the
-// holder answers from memory, never waiting on the store, and a free browser
-// names no epoch to judge one by. A change costs the holder at most one ask
-// more, as it costs the store a write.
+// answered ended (a release, a renewal's or a hand-back's revocation, a take
+// let go, a hand-back), tells the node's views last before it is answered,
+// after every record it publishes (Views.Forget): the node's next read of the
+// launch asks afresh, and an ask out from before answers only the reads that
+// joined it. Told any sooner, a read made meanwhile, another person's or
+// another tab's, could ask before the holder's hub heard of the write and
+// answer the reads after the gesture with the control from before. The hub
+// hears of it once its watch of the store hears the write and its read of the
+// lease lands (internal/browser/control), within milliseconds while both work;
+// a take's 202, a release's 204, a hand-back's 200 and a revocation's refusal
+// come only after the gesture's record, and the person's next read a round trip
+// after its answer, so it shows the change. Where the hub has not read the
+// lease when a read's ask reaches it, its watch begun again, its read failing
+// or slower than the gesture, that read is answered the control from before,
+// shared for ten seconds, the stream showing the change once the hub reads it.
+// Everything else keeps the sharing: a change a gesture on another node
+// stored, one the holder made on its own (`idle`, `job_ended`) or one whose
+// answer was lost, and the box's hold, reach a read within ten seconds and a
+// stream at once. A read names no change it must show: the holder answers from
+// memory, never waiting on the store, and a free browser names no epoch to
+// judge one by. A change costs the holder at most one ask more, as it costs
+// the store a write.
+//
+// A hand-back stores its end through the seat's holder, whose compare-and-set
+// answered true (`delivered`, or `none` with no note), or, nobody heard
+// carrying it out, through this node's own end answered ended (`undelivered`,
+// or `none`): either tells the views after its `handed_back` record, whether or
+// not its caller still waits for the answer, so the person's next read shows
+// the browser free, offered to them again (`may_control`) wherever their take
+// would be admitted. One that finds the tenure handed back already (`unknown`,
+// or `none` with no note: the holder's answer, or that of this node's own end,
+// lost), ended otherwise (409) or not ended (503, 500) was answered no change
+// of its own, and tells nothing.
 //
 // # The drain
 //

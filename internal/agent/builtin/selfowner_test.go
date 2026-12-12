@@ -78,6 +78,7 @@ func TestAViewStripIsTheCallersOwn(t *testing.T) {
 			var listed bool
 			for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 				Work: builtin.WorkDeps{
+					Fleet:  fleettime.New(nil, nil),
 					Reader: trk, Writer: trk.as, Actor: builtin.PrincipalActor,
 				},
 				Authorize: builtin.Decide(chartRefuses, fleettime.New(nil, nil)),
@@ -163,6 +164,7 @@ func TestAPersonalVerbIsDecidedOnTheRecordItWrites(t *testing.T) {
 			trk := newFakeTracker()
 			for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 				Work: builtin.WorkDeps{
+					Fleet:  fleettime.New(nil, nil),
 					Reader: trk, Writer: trk.as,
 					PersonWriter: func(builtin.Actor) builtin.PersonWriter { return spy },
 					Actor:        builtin.PrincipalActor,

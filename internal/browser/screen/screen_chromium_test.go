@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -581,15 +582,18 @@ func TestTheBoxsScreenReachesAPersonsStreamAcrossTheFleet(t *testing.T) {
 
 // crossHolding is a box of one pin whose model is on a held page, its job's
 // hub asking a control of the job's lease on the memory twin (S4's class),
-// the real bridge's routes over the hub, and the job's real relay.
+// the real bridge's routes over the hub, and the job's real relay; the job's
+// control as its holder carries out a hand-back, and its session's fence.
 type crossHolding struct {
-	page   *boxhelpertest.HeldPage
-	model  *boxhelpertest.MCP
-	hub    *heardHub
-	leases *coordmemory.Backend
-	book   *tracedHolds
-	launch uuid.UUID
-	seen   int
+	page     *boxhelpertest.HeldPage
+	model    *boxhelpertest.MCP
+	hub      *heardHub
+	job      *control.Job
+	boundary provenance.Boundary
+	leases   *coordmemory.Backend
+	book     *tracedHolds
+	launch   uuid.UUID
+	seen     int
 }
 
 // tracedHolds is a node's hold book as a case reads it: every hold its
@@ -618,8 +622,8 @@ func (b *tracedHolds) Published(_ context.Context, h control.Held) error {
 // engine's, once the relay has polled the hub.
 func crossHold(t *testing.T, env boxhelpertest.Env, o boxhelpertest.Options) *crossHolding {
 	t.Helper()
-	c := &crossHolding{page: boxhelpertest.NewHeldPage(t), leases: coordmemory.New(), launch: uuid.MustParse(crossJob),
-		book: &tracedHolds{came: make(chan struct{}, 1)}}
+	c := &crossHolding{page: boxhelpertest.NewHeldPage(t), boundary: provenance.NewBoundary(),
+		leases: coordmemory.New(), launch: uuid.MustParse(crossJob), book: &tracedHolds{came: make(chan struct{}, 1)}}
 	box := boxhelpertest.Start(t, env, o)
 	if got := box.Ensure(t); got.Verdict != browser.EnsureReady {
 		t.Fatalf("ensure answered %+v", got)
@@ -634,13 +638,13 @@ func crossHold(t *testing.T, env boxhelpertest.Env, o boxhelpertest.Options) *cr
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { controls.Close(context.WithoutCancel(t.Context())) })
-	ctl, err := controls.Open(control.JobOptions{Launch: c.launch, Turn: "run-1", Seat: "dev",
-		Boundary: provenance.NewBoundary()})
+	c.job, err = controls.Open(control.JobOptions{Launch: c.launch, Turn: "run-1", Seat: "dev",
+		Boundary: c.boundary})
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw, err := screen.NewHub(screen.HubOptions{Launch: c.launch, Turn: "run-1", Seat: "dev", Serving: true,
-		Limits: screen.NewLimits(nil), Publisher: quietPublisher(t), Control: ctl})
+		Limits: screen.NewLimits(nil), Publisher: quietPublisher(t), Control: c.job})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -688,27 +692,27 @@ func (c *crossHolding) boxSays(t *testing.T, what string, epoch int64, phase bro
 	})
 }
 
-// traced is the newest hold the job's control traced, waiting within
-// crossWithin for one.
-func (c *crossHolding) traced(t *testing.T, what string) control.Held {
+// traced is the hold of epoch the job's control traced, waiting within
+// crossWithin for it.
+func (c *crossHolding) traced(t *testing.T, what string, epoch int64) control.Held {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), crossWithin)
 	defer cancel()
 	for {
 		c.book.mu.Lock()
-		n := len(c.book.held)
+		i := slices.IndexFunc(c.book.held, func(h control.Held) bool { return h.Tenure.Epoch == epoch })
 		var h control.Held
-		if n > 0 {
-			h = c.book.held[n-1]
+		if i >= 0 {
+			h = c.book.held[i]
 		}
 		c.book.mu.Unlock()
-		if n > 0 {
+		if i >= 0 {
 			return h
 		}
 		select {
 		case <-c.book.came:
 		case <-ctx.Done():
-			t.Fatalf("no hold was traced %s within %s", what, crossWithin)
+			t.Fatalf("no hold of epoch %d was traced %s within %s", epoch, what, crossWithin)
 		}
 	}
 }
@@ -723,18 +727,18 @@ func (c *crossHolding) stated(t *testing.T) browser.Hold {
 	return *answer.Hold
 }
 
-// A TAKEN BROWSER HOLDS THE AGENT OFF AND TELLS IT ONCE ACROSS THE WIRE: the
-// real supervisor and relay, the real bridge over a hub asking the job's
-// control of the lease on the memory twin. A take while the model's call
-// awaits its page arms the box until that call returns, its answer whole, then
-// holds; a call while held gets the hub's refusal byte for byte; the lease
-// ended, the next call is refused once with the hub's words for that end and
-// the closing words, byte for byte, the one after runs, and the hold's trace
-// carries the box's report. With the arming bound shortened, a call that never
-// returns gets the hub's cut, which the trace says. Both pins, each its Node.
+// A TAKEN BROWSER HOLDS THE AGENT OFF AND TELLS IT ONCE ACROSS THE WIRE, on the
+// real supervisor, relay and bridge, the hub asking the job's control of its
+// lease on the memory twin: a take while the model's call awaits its page holds
+// once that call returns whole; a call while held gets the hub's refusal; the
+// lease ended, or handed back with a note through the job's control, the next
+// call is refused once with the hub's words for that end, the note fenced as
+// the person's, and the closing words, byte for byte, the one after runs, and
+// the trace carries the box's report, the result and the note. With the arming
+// bound shortened, a stuck call gets the hub's cut. Both pins, each its Node.
 //
-// Mutations, each red: hand no hold, or no ended, on; refuse nothing while
-// held; cut no call at the arming bound; skip deny-once; post no report.
+// Mutations, each red: no hold, or no ended; nothing refused while held; no cut
+// at the bound; no deny-once; no report; no note, or one fenced as a page's.
 func TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		c := crossHold(t, env, boxhelpertest.Options{})
@@ -770,12 +774,42 @@ func TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire(t *testing.T) 
 		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || r.IsError {
 			t.Errorf("the call after it was answered %+v %q, want it run", r.Error, r.Text())
 		}
-		held := c.traced(t, "once the lease ended")
+		held := c.traced(t, "once the lease ended", epoch)
 		if r := held.Report; held.Tenure.Epoch != epoch || held.Tenure.EndedBy != coord.ControlReleased ||
 			held.Tenure.Holder.Seat != "jane" || !held.HeldOff || held.ArmedAt.IsZero() || r == nil ||
 			r.ModelRefused != 1 || r.Cut || r.Hubs != 1 || len(r.Origins) != 0 {
 			t.Errorf("the hold was traced as %+v with the report %+v, want epoch %d released by jane, armed, the "+
 				"agent held off, and the box's report of one call refused by one hub, nothing cut", held, r, epoch)
+		}
+
+		// THE HAND-BACK, of a second take, with a note.
+		owner, epoch = c.take(t)
+		c.boxSays(t, "the box holding the second take", epoch, browser.HoldHeld)
+		const note = "Signed in and approved the invoice.\nThe export is in Downloads."
+		if got, why := c.job.HandBack(t.Context(), owner, epoch, control.HandBack{Result: browser.HandBackDone,
+			Note: note}); got != control.InputDelivered {
+			t.Fatalf("the hand-back was answered %s (%s), want it delivered", got, why)
+		}
+		c.boxSays(t, "the box letting go once the hand-back ended the lease", 0, "")
+		words = c.hub.ended(t, epoch)
+		fenced := provenance.LabelForHosted("dev", provenance.SourceBrowserHandBack,
+			[]provenance.Author{{Kind: iam.ActorHuman, Seat: "jane"}}, true).Fence(c.boundary, note)
+		if !strings.HasPrefix(words, "jane had control of your browser from ") || !strings.HasSuffix(words,
+			", and handed it back, saying they did what they took it for. Their note:\n"+fenced) {
+			t.Errorf("the hub worded the hand-back %q, want jane's, saying she did what she took it for, then "+
+				"her note fenced as her words", words)
+		}
+		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || !r.IsError ||
+			r.Text() != words+"\n\n"+browser.ClosingWords {
+			t.Errorf("the first call once the hand-back ended the lease was answered %+v %q, want an error of "+
+				"the hub's words for the hand-back, then the closing words", r.Error, r.Text())
+		}
+		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || r.IsError {
+			t.Errorf("the call after it was answered %+v %q, want it run", r.Error, r.Text())
+		}
+		if handed := c.traced(t, "once the hand-back ended the lease", epoch); handed.Tenure.EndedBy !=
+			coord.ControlHandedBack || handed.Result != browser.HandBackDone || handed.Note != note {
+			t.Errorf("the hand-back was traced as %+v, want it handed back, done, with the note", handed)
 		}
 
 		short := crossHold(t, env, boxhelpertest.Options{Config: map[string]any{
@@ -792,7 +826,7 @@ func TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire(t *testing.T) 
 			coord.ControlReleased); err != nil || !ended {
 			t.Fatalf("release the short control on the twin: %v, %v", ended, err)
 		}
-		if r := short.traced(t, "once the cut hold ended").Report; r == nil || !r.Cut || r.ModelRefused != 0 {
+		if r := short.traced(t, "once the cut hold ended", epoch).Report; r == nil || !r.Cut || r.ModelRefused != 0 {
 			t.Errorf("the cut hold's trace carries the report %+v, want the box's, saying the call was cut", r)
 		}
 	})

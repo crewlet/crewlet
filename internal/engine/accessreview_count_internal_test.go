@@ -67,7 +67,7 @@ func TestOpenWorkCountsEachItemOncePastThePage(t *testing.T) {
 	tracker = append(tracker, trackedTask{key: "ENG-Z", assignee: "sre", group: worklet.GroupNotStarted,
 		blocked: true}, trackedTask{key: "OPS-1", assignee: "pm", group: worklet.GroupActive})
 	runs := []accessreview.Run{{Turn: "t-1", Task: "ENG-C"}, {Turn: "t-2", Task: "OPS-9"}, {Turn: "t-3"}}
-	w, err := openWorkOf(t.Context(), tracker, time.UTC, "sre", runs)
+	w, err := openWorkOf(t.Context(), tracker, time.Now(), time.UTC, "sre", runs)
 	if err != nil {
 		t.Fatalf("openWorkOf: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestOpenWorkCountsEachItemOncePastThePage(t *testing.T) {
 		t.Errorf("the work lists %d asks (+%d), %d items (+%d) and %d runs (+%d)",
 			len(w.Asks), w.MoreAsks, len(w.Items), w.MoreItems, len(w.Runs), w.MoreRuns)
 	}
-	if w, err := openWorkOf(t.Context(), nil, time.UTC, "sre", runs); err != nil || w.Open != 3 {
+	if w, err := openWorkOf(t.Context(), nil, time.Now(), time.UTC, "sre", runs); err != nil || w.Open != 3 {
 		t.Errorf("with no tracker the runs count %d (%v), want 3", w.Open, err)
 	}
 }

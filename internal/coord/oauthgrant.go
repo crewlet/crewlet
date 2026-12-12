@@ -142,7 +142,11 @@ type OAuthGrant struct {
 	By         string        `json:"by"`
 	ByKind     iam.ActorKind `json:"by_kind"`
 	OperatorID string        `json:"operator_id,omitempty"`
-	At         time.Time     `json:"at"`
+	// Shown only (the grant notice's redirect order, the Testing-mode hint):
+	// the signing node's clock, so two sign-ins within ADR-0203's skew bound
+	// may order either way.
+	//fleettime:local
+	At time.Time `json:"at"`
 
 	// Expiry is when the grant runs out where its authorization server said
 	// (its refresh token's own life), nil where it did not: a grant renewed

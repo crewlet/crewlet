@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -91,5 +94,49 @@ func TestAWorkSurfaceWithNoClockCutsOnUTC(t *testing.T) {
 				t.Errorf("my_work cut its day on %v, want UTC", trk.myWorkZone)
 			}
 		})
+	}
+}
+
+// THE WORK TOOLS ASK AT THE FLEET'S EARLIEST EDGE (ADR-0203): on a node an
+// hour ahead of the fleet, list_work_items cuts today where the fleet's time
+// says, never at the node's own reading an hour on, so at 23:30 in Los Angeles
+// nothing due today reads overdue. With no fleet clock the tool is refused,
+// never asked on the node's own clock.
+//
+// Mutation: ask at the tool's own clock, or answer with no fleet clock, and
+// this fails.
+func TestTheWorkToolsAskAtTheFleetsEarliestEdge(t *testing.T) {
+	t.Parallel()
+	losAngeles, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fleet := time.Date(2026, time.September, 24, 6, 30, 0, 0, time.UTC)
+	own := func() time.Time { return fleet.Add(time.Hour) }
+	trk := newFakeTracker()
+	deps := builtin.WorkDeps{Reader: trk, Writer: trk.as, Now: own,
+		Zone: func() *time.Location { return losAngeles },
+		Fleet: fleettime.New(own, func() (time.Duration, time.Duration, bool) {
+			return time.Hour, 5 * time.Second, true
+		})}
+	if res := callWork(t, workRegistry(t, deps), worklet.ListWorkItemsTool, map[string]any{"due": "overdue"}); res.Failed {
+		t.Fatalf("list_work_items: %s", res.Output)
+	}
+	// Midnight on the 23rd in Los Angeles: the fleet's day, not the node's 24th.
+	if want := time.Date(2026, time.September, 23, 7, 0, 0, 0, time.UTC); !trk.query.DayStart.Equal(want) {
+		t.Errorf("a node an hour ahead cut today at %v, want the fleet's midnight %v",
+			trk.query.DayStart, want)
+	}
+
+	deps.Fleet = fleettime.Clock{}
+	reg := tools.NewRegistry()
+	if _, err := builtin.Register(reg, builtin.Deps{Work: deps,
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil))}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if res := callWork(t, reg, worklet.ListWorkItemsTool, nil); !res.Failed ||
+		tools.RefusalOf(res) != tools.RefusalUnavailable {
+		t.Errorf("list_work_items with no fleet clock answered %q, want it refused as unavailable",
+			res.Output)
 	}
 }

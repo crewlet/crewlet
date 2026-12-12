@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -31,11 +32,12 @@ type Watches interface {
 }
 
 // Run is a watch's instants, which only the coordination store keeps: a run
-// that finds nothing new writes nothing to the log.
+// that finds nothing new writes nothing to the log. Next is fleet time, minted
+// by the duty's holder and judged by whichever node holds it next.
 type Run struct {
-	Last    time.Time `json:"last"`
-	Next    time.Time `json:"next"`
-	Backoff int       `json:"backoff"`
+	Last    time.Time          `json:"last"`
+	Next    fleettime.Deadline `json:"next"`
+	Backoff int                `json:"backoff"`
 }
 
 // Schedule is the coordination store's current value per watch.
@@ -63,7 +65,10 @@ type Duty struct {
 	Check    Evaluator
 	Limited  RateLimited
 	Now      func() time.Time
-	Rand     *rand.Rand
+	// Fleet is the fleet's time a watch's end and next run are judged on
+	// ([Clock]): the duty moves between nodes. Required.
+	Fleet fleettime.Clock
+	Rand  *rand.Rand
 }
 
 // Tally is what one tick did.
@@ -74,6 +79,10 @@ type Tally struct {
 // Tick is one pass over the running watches.
 func (d *Duty) Tick(ctx context.Context) (Tally, error) {
 	var t Tally
+	if d.Fleet.IsZero() {
+		return t, errors.New("watch: a duty judges a watch's end on the fleet's time; " +
+			"set Duty.Fleet to the engine's FleetTime()")
+	}
 	var errs []error
 	after := ""
 	for {
@@ -93,10 +102,12 @@ func (d *Duty) Tick(ctx context.Context) (Tally, error) {
 	}
 }
 
-// one runs w if its run has come, and ends it where it should end.
+// one runs w if its run has come, and ends it where it should end: on one
+// reading of this node's clock and the fleet's time, the node's read first.
 func (d *Duty) one(ctx context.Context, w worklet.Watch, t *Tally) error {
 	now := d.Now().UTC()
-	if !now.Before(w.Until) {
+	fleet := Clock(d.Fleet).Pinned()
+	if w.Until.Passed(fleet) {
 		t.Ended++
 		return d.end(ctx, w, worklet.WatchExpired, w.Last)
 	}
@@ -112,7 +123,7 @@ func (d *Duty) one(ctx context.Context, w worklet.Watch, t *Tally) error {
 	if err != nil {
 		return err
 	}
-	if held && now.Before(run.Next) {
+	if held && !run.Next.Passed(fleet) {
 		return nil
 	}
 	t.Run++
@@ -129,7 +140,7 @@ func (d *Duty) one(ctx context.Context, w worklet.Watch, t *Tally) error {
 	case runErr != nil:
 		backoff = max(run.Backoff, 1)
 	}
-	if err := d.Schedule.SetRun(ctx, w.ID, Run{Last: now, Next: Next(now, every, backoff, d.Rand),
+	if err := d.Schedule.SetRun(ctx, w.ID, Run{Last: now, Next: fleet.DeadlineIn(Next(every, backoff, d.Rand)),
 		Backoff: backoff}); err != nil {
 		return err
 	}

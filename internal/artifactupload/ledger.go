@@ -73,7 +73,7 @@ type hold struct {
 // change's recheck moves it ([earlyRecheck]).
 func (h hold) remains(o hold) bool {
 	return h.Upload == o.Upload && h.Principal == o.Principal && h.Direct == o.Direct &&
-		h.Attempt == o.Attempt && h.Bytes <= o.Bytes && later(h.Until, o.Until).Equal(o.Until)
+		h.Attempt == o.Attempt && h.Bytes <= o.Bytes && h.Until.Later(o.Until).Equal(o.Until)
 }
 
 // newAttempt draws an attempt other than old.
@@ -131,15 +131,6 @@ func sooner(first, d fleettime.Deadline) fleettime.Deadline {
 	return first.Sooner(d)
 }
 
-// later is whichever of a and b passes last: a hold taken up or grown never
-// lapses sooner than it did.
-func later(a, b fleettime.Deadline) fleettime.Deadline {
-	if a.Sooner(b).Equal(a) {
-		return b
-	}
-	return a
-}
-
 // reserved is what the live holds reserve on fleet, and when the last of
 // them lapses.
 func (l *ledger) reserved(fleet fleettime.Clock) (int64, fleettime.Deadline) {
@@ -148,7 +139,7 @@ func (l *ledger) reserved(fleet fleettime.Clock) (int64, fleettime.Deadline) {
 	for _, h := range l.Holds {
 		if h.live(fleet) {
 			n += h.Bytes
-			until = later(until, h.Until)
+			until = until.Later(h.Until)
 		}
 	}
 	return n, until
@@ -437,7 +428,7 @@ func (s *Service) reserve(ctx context.Context, h hold, named int64) error {
 				}
 			}
 			l.Holds[i] = hold{Upload: old.Upload, Principal: old.Principal, Bytes: max(h.Bytes, old.Bytes),
-				Until: later(h.Until, old.Until), Expires: maxTime(h.Expires, old.Expires),
+				Until: h.Until.Later(old.Until), Expires: maxTime(h.Expires, old.Expires),
 				Direct: old.Direct || h.Direct, Attempt: newAttempt(old.Attempt)}
 			return nil
 		}
@@ -495,7 +486,7 @@ func (s *Service) grow(ctx context.Context, upload, principal string, bytes int6
 			return nil
 		}
 		l.Holds[i].Bytes += bytes
-		l.Holds[i].Until = later(l.Holds[i].Until, until)
+		l.Holds[i].Until = l.Holds[i].Until.Later(until)
 		return nil
 	})
 }

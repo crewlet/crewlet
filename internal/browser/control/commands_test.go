@@ -264,7 +264,7 @@ func TestAnAnswerCarriesEveryWaitingCommandThatFitsItsRoom(t *testing.T) {
 		a.Hold, a.Cursor, a.Commands = hold, cursor, carried
 		return a
 	}
-	var q queue
+	var q commandQueue
 	for epoch := int64(1); epoch <= 4; epoch++ {
 		q.ended(epoch, words)
 	}
