@@ -457,7 +457,7 @@ func (r rule) apply(text string) string {
 		if v.run.form != runNone {
 			writeRun(r, &b, text, start, end, v.run)
 		} else {
-			r.write(&b, text[start:end])
+			r.write(&b, text[start:end], v.layer)
 		}
 		done = end
 		if r.value != nil {
@@ -465,7 +465,7 @@ func (r rule) apply(text string) string {
 		}
 		if also := v.also; also[1] > also[0] {
 			b.WriteString(text[done:also[0]])
-			r.write(&b, text[also[0]:also[1]])
+			r.write(&b, text[also[0]:also[1]], v.alsoLayer)
 			done, end = also[1], also[1]
 			prior = append(prior, also)
 		}
@@ -477,7 +477,8 @@ func (r rule) apply(text string) string {
 
 // write writes what the rule makes of replaced, one thing it replaces: its
 // marker — or, for a rule with a value, a marker for each PIECE of the value
-// between the escaped line breaks in it, the breaks written as they stand.
+// between the escaped line breaks in it at layer, the layer the value was read
+// at, the breaks written as they stand ([writeValue]).
 //
 // A value runs on through an escaped break: `export PASSWORD=Xk9\nQ2#vL8`
 // holds one password, `"pwd=hunter2\nnext"` a password and the next line, and
@@ -485,15 +486,17 @@ func (r rule) apply(text string) string {
 // second pass read a key across them; ended at the break, a password's rest
 // would be published. In pieces, nothing is published and every line stays,
 // at the cost of redacting the word after a break that is a line's.
-func (r rule) write(b *strings.Builder, replaced string) { writeRule(r, b, replaced) }
+func (r rule) write(b *strings.Builder, replaced string, layer int) {
+	writeRule(r, b, replaced, layer)
+}
 
 // writeRule is [rule.write] of a replaced stretch of either kind ([textual]).
-func writeRule[T textual](r rule, b io.StringWriter, replaced T) {
+func writeRule[T textual](r rule, b io.StringWriter, replaced T, layer int) {
 	if r.value == nil {
 		_, _ = b.WriteString(r.with)
 		return
 	}
-	writeValue(b, r.with, replaced)
+	writeValue(b, r.with, replaced, layer)
 }
 
 // writeRun writes the value text holds from from to to, written over several
@@ -509,11 +512,13 @@ func writeRun[T textual](r rule, b io.StringWriter, text T, from, to int, run li
 	})
 }
 
-// writeValue writes replaced, a value, as a rule with a value writes it: with
-// for each piece of it between its escaped line breaks, the breaks as they
-// stand ([rule.write]).
-func writeValue[T textual](b io.StringWriter, with string, replaced T) {
-	w := valueWriter{with: with}
+// writeValue writes replaced, a value read at layer, as a rule with a value
+// writes it: with for each piece of it between its escaped line breaks of
+// that layer ([escapeLayer]), the breaks as they stand ([rule.write]). A break
+// of another layer is the value's text, and at layer 0, where the read knows
+// none, the value is one piece.
+func writeValue[T textual](b io.StringWriter, with string, replaced T, layer int) {
+	w := valueWriter{with: with, layer: layer}
 	writeStretch(&w, b, "", replaced)
 	w.close(b)
 }
@@ -523,11 +528,13 @@ func writeValue[T textual](b io.StringWriter, with string, replaced T) {
 // end is not read yet, where the whole text writes it at once. writeValue is
 // one handed the whole value, so the two are one implementation.
 type valueWriter struct {
-	with string
+	with  string
+	layer int
 	// marked is whether the piece being written has its marker already, and
 	// pending the end of the stretch handed last that the next can make an
-	// escaped break of: a `\`, or the `\r` a break can open with, and the
-	// `\` after it.
+	// escaped break of at the layer: a run of backslashes, or the `\r` a
+	// break can open with and the backslashes after it, each run as few
+	// backslashes as decide it ([layerRun]).
 	marked  bool
 	pending string
 }
@@ -541,58 +548,94 @@ func (w *valueWriter) write(b io.StringWriter, s string) { writeStretch(w, b, ""
 func writeStretch[T textual](w *valueWriter, b io.StringWriter, head string, s T) {
 	head = w.pending + head
 	w.pending = ""
-	// The stretch is head then s; from is where what is still to write
-	// begins in it, an escaped break being two or four bytes that may
-	// begin in head.
 	n := len(head) + len(s)
+	if w.layer == 0 {
+		w.piece(b, n > 0)
+		return
+	}
 	at := func(i int) byte {
 		if i < len(head) {
 			return head[i]
 		}
 		return s[i-len(head)]
 	}
-	from := 0
+	// runBack is where the run of backslashes ending before i begins, no
+	// earlier than from.
+	runBack := func(i, from int) int {
+		for i > from && at(i-1) == '\\' {
+			i--
+		}
+		return i
+	}
+	spelled := 1 << (w.layer - 1)
+	from, scan := 0, 0
 	for {
-		i := -1
-		for k := from; k < len(head) && k+1 < n; k++ {
-			if at(k) == '\\' && at(k+1) == 'n' {
-				i = k
+		// Every break ends in a backslash and an `n`, its last.
+		k := -1
+		for i := scan; i < len(head) && i+1 < n; i++ {
+			if at(i) == '\\' && at(i+1) == 'n' {
+				k = i
 				break
 			}
 		}
-		if i < 0 {
-			lo := max(from, len(head)) - len(head)
-			if k := tIndex(s[lo:], `\n`); k >= 0 {
-				i = len(head) + lo + k
+		if lo := max(scan, len(head)) - len(head); k < 0 && lo < len(s) {
+			if i := tIndex(s[lo:], `\n`); i >= 0 {
+				k = len(head) + lo + i
 			}
 		}
-		if i < 0 {
+		if k < 0 {
 			break
 		}
-		next := i + 2
-		if i-2 >= from && at(i-2) == '\\' && at(i-1) == 'r' {
-			i -= 2
+		q := runBack(k+1, from)
+		scan = k + 2
+		if escapeLayer(k+1-q) != w.layer {
+			continue
+		}
+		i := k + 1 - spelled
+		if k+1-q == spelled && q-1 > from && at(q-1) == 'r' {
+			if r := runBack(q-1, from); escapeLayer(q-1-r) == w.layer {
+				i = q - 1 - spelled
+			}
 		}
 		w.piece(b, i > from)
-		if next-i == 4 {
-			_, _ = b.WriteString(`\r\n`)
-		} else {
-			_, _ = b.WriteString(`\n`)
-		}
+		writeSpan(b, head, s, i, k+2)
 		w.marked = false
-		from = next
+		from = k + 2
 	}
-	keep := 0
-	switch {
-	case n-from >= 3 && at(n-3) == '\\' && at(n-2) == 'r' && at(n-1) == '\\':
-		keep = 3
-	case n-from >= 2 && at(n-2) == '\\' && at(n-1) == 'r':
-		keep = 2
-	case n-from >= 1 && at(n-1) == '\\':
-		keep = 1
+	// The end a later stretch can make a break of: a run of backslashes,
+	// after a `\r` of this layer's where it is no longer than a break's.
+	keep, t := n, runBack(n, from)
+	if t < n || n > from && at(n-1) == 'r' {
+		keep = t
+		if r := t - 1; r > from && at(r) == 'r' && n-t <= spelled {
+			if q := runBack(r, from); escapeLayer(r-q) == w.layer {
+				keep = r - spelled
+				w.pending = strings.Repeat(`\`, spelled) + "r"
+			}
+		}
 	}
-	w.piece(b, n-from > keep)
-	w.pending = [...]string{"", `\`, `\r`, `\r\`}[keep]
+	w.piece(b, keep > from)
+	w.pending += strings.Repeat(`\`, layerRun(n-t, w.layer))
+}
+
+// layerRun is as few backslashes as decide what a run of n of them is at
+// layer, followed by more or not: as many modulo twice a break's, and past
+// the break's own where n is.
+func layerRun(n, layer int) int {
+	if m := 2 << max(layer-1, 0); n >= m {
+		return m + n%m
+	}
+	return n
+}
+
+// writeSpan writes the bytes from i to j of head and then s.
+func writeSpan[T textual](b io.StringWriter, head string, s T, i, j int) {
+	if i < len(head) {
+		_, _ = b.WriteString(head[i:min(j, len(head))])
+	}
+	if j > len(head) {
+		_, _ = b.WriteString(tString(s[max(i, len(head))-len(head) : j-len(head)]))
+	}
 }
 
 // close writes what is left of the value.
@@ -1627,7 +1670,52 @@ func readValue[T textual](whole T, start, end int, prior [][2]int, seen *textRea
 		// the key's raw line, where no hold stands ([valueHolds]).
 		v = unionReading(v, o)
 	}
+	if v.to > v.from && tIndex(whole[v.from:v.to], `\n`) >= 0 || v.also[1] > v.also[0] && tIndex(whole[v.also[0]:v.also[1]], `\n`) >= 0 {
+		layer := keyLayer(whole, start, prior)
+		v.layer, v.alsoLayer = layer, layer
+	}
 	return v
+}
+
+// keyLayer is the layer of escaped break the lines of the string a key at
+// start stands in are written apart at, which its value is written apart at
+// ([writeValue]): the layer of the nearest quote before the key on its piece
+// ([quoteLayer]), else of the escaped break the piece follows
+// ([escapeLayer]), looking back no further than [MaxReach]. A key outside
+// any string, after a real line break, is read at layer 1, as a string's,
+// since the text cannot say which its escaped breaks are ([rule.write]).
+func keyLayer[T textual](text T, start int, prior [][2]int) int {
+	for i := start - 1; i >= max(0, start-MaxReach); i-- {
+		switch {
+		case text[i] == '\n':
+			return 1
+		case text[i] == '"' && !inSpan(prior, i):
+			k := 0
+			for k < i && text[i-1-k] == '\\' {
+				k++
+			}
+			return quoteLayer(k)
+		case text[i] == 'n' && i > 0 && text[i-1] == '\\':
+			k := 1
+			for k < i && text[i-1-k] == '\\' {
+				k++
+			}
+			return escapeLayer(k)
+		}
+	}
+	return 1
+}
+
+// quoteLayer is the layer of the string a quote after a run of k backslashes
+// opens or closes: one past the layers [escapeStep] finds it escaped at, so
+// `"` is a string's at layer 1, `\"` its string's at layer 2.
+func quoteLayer(k int) int {
+	layer := 1
+	for escapes := true; ; layer++ {
+		if k, escapes = escapeStep(k); !escapes {
+			return layer
+		}
+	}
 }
 
 // readValuePlain is [readValue] of the text as it is written: the reading of
@@ -2150,6 +2238,10 @@ type aValue struct {
 	also       [2]int
 	alsoSeams  [3]int
 	firstQuote bool
+	// layer and alsoLayer are the layer of escaped break the rule writes
+	// each range apart at, the key's string's ([keyLayer]), or 0 where the
+	// value holds no break and is one piece ([writeValue]).
+	layer, alsoLayer int
 	// runs are the stretches of a key's last run the read went past to a
 	// value below ([valueRead.withRuns]), in order and apart, or none: the
 	// keys write a block over each ([claims.keyRuns]).
@@ -3146,7 +3238,8 @@ func keyPrefix[T textual](text T, lo, start int, prior [][2]int) (T, int) {
 	for ; i < len(prior) && prior[i][0] < start; i++ {
 		from, to := max(prior[i][0], lo), min(prior[i][1], start)
 		b.WriteString(tString(text[at:from]))
-		writeValue(&b, passwordMarker, text[from:to])
+		// No break lies between lo and start ([segmentStart]): one piece.
+		writeValue(&b, passwordMarker, text[from:to], 0)
 		at = to
 	}
 	b.WriteString(tString(text[at:start]))

@@ -229,8 +229,9 @@ func staged(text string) string {
 //
 // Mutation: trust a value whose end the window read back over backslashes only
 // ([ruleStage.trusted]), write a value's backslashes before an escaped break
-// ([ruleStage.carryValue]), let the keys' stage read a block before the claims
-// are decided ([keyStage.step]), or read a token's held dots as its body
+// ([ruleStage.carryValue]) or at another layer than its key's string's, let
+// the keys' stage read a block before the claims are decided
+// ([keyStage.step]), or read a token's held dots as its body
 // ([ruleStage.carryToken]), and texts here part.
 func TestALongTextIsRedactedByItsStagesAsWhole(t *testing.T) {
 	t.Parallel()
@@ -259,10 +260,11 @@ func TestALongTextIsRedactedByItsStagesAsWhole(t *testing.T) {
 	b64 := strings.Repeat("Ab3+", 3*stageStep/4)
 	filler := strings.Repeat("the build passed\n", 2*stageStep/17)
 	for name, run := range map[string]string{
-		"backslashes a break reads on across": "pwd=x" + strings.Repeat(`\`, 3*stageReach/2) + `\n` + strings.Repeat("!", MaxReach) + "abc ",
-		"backslashes a break ends it before":  "password: " + strings.Repeat("x", 2*stageStep) + strings.Repeat(`\`, stageStep) + `\n" `,
-		"a Google token's dots":               "ya29." + strings.Repeat("a", 30) + strings.Repeat(".", 3*stageReach/2) + "a ",
-		"a value a reach below its key":       "Password:\n" + strings.Repeat(" ", MaxReach-100) + b64 + "\n",
+		"backslashes a break reads on across":     "pwd=x" + strings.Repeat(`\`, 3*stageReach/2) + `\n` + strings.Repeat("!", MaxReach) + "abc ",
+		"a string's backslashes a break reads on": `\"pwd=x` + strings.Repeat(`\`, 3*stageReach/2+2) + "n" + strings.Repeat("!", MaxReach) + "abc ",
+		"backslashes a break ends it before":      "password: " + strings.Repeat("x", 2*stageStep) + strings.Repeat(`\`, stageStep) + `\n" `,
+		"a Google token's dots":                   "ya29." + strings.Repeat("a", 30) + strings.Repeat(".", 3*stageReach/2) + "a ",
+		"a value a reach below its key":           "Password:\n" + strings.Repeat(" ", MaxReach-100) + b64 + "\n",
 	} {
 		for at := stageAdvance - stageReach; at < stageAdvance+stageReach; at += stageReach / 3 {
 			check(fmt.Sprintf("%s %d bytes in", name, at), filler[:at]+run+filler)
@@ -410,31 +412,75 @@ func ruleSample(t *testing.T, rule rule) string {
 }
 
 // A VALUE WRITTEN A STRETCH AT A TIME IS WRITTEN AS IT IS WHOLE ([valueWriter]):
-// a marker for each piece between its escaped breaks, the breaks as they
-// stand, however the value is cut: a cut between the `\` and the `n` of a
-// break, inside the `\r` before one, or between two backslashes.
+// a marker for each piece between its escaped breaks of the layer it was read
+// at, the breaks as they stand, however the value is cut: inside a break's
+// spelling at any layer, inside the `\r` before one, or between two
+// backslashes.
 //
-// Mutation: hold back no `\r` at a stretch's end, and a `\r\n` cut after its
-// `\r` writes the `\r` as a piece of its own.
+// Mutation: hold back no `\r` at a stretch's end, or a run of backslashes cut
+// short of its layer, and a cut value is written otherwise.
 func TestAValueWrittenAStretchAtATimeIsWrittenAsWhole(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{
-		`abc`, `a\nb`, `a\r\nb`, `\nab\n`, `\r\n\r\n`, `a\\nb`, `a\\\nb`, `\\\\`, `ab\r`, `ab\r\`, `\r\nx\r`, `x\\r\nb`,
-	} {
-		var whole strings.Builder
-		writeValue(&whole, passwordMarker, value)
-		for cut := 0; cut <= len(value); cut++ {
-			for cut2 := cut; cut2 <= len(value); cut2++ {
-				var b strings.Builder
-				w := valueWriter{with: passwordMarker}
-				w.write(&b, value[:cut])
-				w.write(&b, value[cut:cut2])
-				w.write(&b, value[cut2:])
-				w.close(&b)
-				if b.String() != whole.String() {
-					t.Errorf("%q cut at %d and %d: written %q, whole %q", value, cut, cut2, b.String(), whole.String())
+	for layer := range 4 {
+		for _, value := range []string{
+			`abc`, `a\nb`, `a\r\nb`, `\nab\n`, `\r\n\r\n`, `a\\nb`, `a\\\nb`, `\\\\`, `ab\r`, `ab\r\`, `\r\nx\r`, `x\\r\nb`,
+			`a\\r\\nb`, `a\\\\nb`, `a\\\\r\\\\nb`, `a\r\\nb`, `a\\r\nb`, `ab\\r\\`, strings.Repeat(`\`, 13) + "n" + strings.Repeat(`\`, 9),
+		} {
+			var whole strings.Builder
+			writeValue(&whole, passwordMarker, value, layer)
+			for cut := 0; cut <= len(value); cut++ {
+				for cut2 := cut; cut2 <= len(value); cut2++ {
+					var b strings.Builder
+					w := valueWriter{with: passwordMarker, layer: layer}
+					w.write(&b, value[:cut])
+					w.write(&b, value[cut:cut2])
+					w.write(&b, value[cut2:])
+					w.close(&b)
+					if b.String() != whole.String() {
+						t.Errorf("%q at layer %d cut at %d and %d: written %q, whole %q", value, layer, cut, cut2, b.String(), whole.String())
+					}
 				}
 			}
+		}
+	}
+}
+
+// A VALUE IS WRITTEN APART AT THE BREAKS OF THE LAYER IT WAS READ AT
+// ([writeValue]): a break of that layer is written as it stands, its whole
+// spelling outside the markers, and a break of another layer is the value's
+// text, under one; at layer 0, which a read that knows none hands, the value
+// is one piece.
+//
+// Mutation: write it apart at a break's last backslash and `n` whatever the
+// run before them, or at any layer, and a row writes a backslash or a break
+// otherwise.
+func TestAValueIsWrittenApartAtItsOwnLayersBreaks(t *testing.T) {
+	t.Parallel()
+	m := passwordMarker
+	for _, c := range []struct {
+		value string
+		layer int
+		want  string
+	}{
+		{`ab\ncd`, 1, m + `\n` + m},
+		{`ab\ncd`, 2, m},
+		{`ab\ncd`, 0, m},
+		{`ab\\ncd`, 1, m},
+		{`ab\\ncd`, 2, m + `\\n` + m},
+		{`ab\\\ncd`, 1, m + `\n` + m},
+		{`ab\\\\ncd`, 3, m + `\\\\n` + m},
+		{`ab\\\\ncd`, 2, m},
+		{`ab\r\ncd\n`, 1, m + `\r\n` + m + `\n`},
+		{`ab\\r\\ncd\\n`, 2, m + `\\r\\n` + m + `\\n`},
+		{`ab\r\\ncd`, 1, m},
+		{`ab\r\\ncd`, 2, m + `\\n` + m},
+		{`\\nab`, 2, `\\n` + m},
+		{`ab\\\\\\ncd`, 2, m + `\\n` + m},
+	} {
+		var b strings.Builder
+		writeValue(&b, m, c.value, c.layer)
+		if got := b.String(); got != c.want {
+			t.Errorf("%q at layer %d: written %q, want %q", c.value, c.layer, got, c.want)
 		}
 	}
 }

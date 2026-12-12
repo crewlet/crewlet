@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -1600,6 +1601,9 @@ type event struct {
 	// and stop where the line that ends it begins ([aValue]).
 	run  lineRun
 	stop int
+	// layer and alsoLayer are the layers v and also are written apart at
+	// ([aValue]).
+	layer, alsoLayer int
 }
 
 // seamsAt is ev's value's seams in the text as written, each or 0
@@ -1632,7 +1636,7 @@ func (s *ruleStage) decide(text []byte, at int, prior [][2]int, seen *textReads)
 	}
 	key, v, found := decideReadIn(s.r, text, at, prior, seen)
 	return event{key: key, v: [2]int{v.from, v.to}, seams: v.seams(), also: v.also, runs: v.runs, ran: v.ran,
-		run: v.run, stop: v.stop}, found
+		run: v.run, stop: v.stop, layer: v.layer, alsoLayer: v.alsoLayer}, found
 }
 
 // scan decides the window from at, limit being where the decisions it can
@@ -1682,6 +1686,11 @@ func (s *ruleStage) scan(text []byte, lo, at, limit int, eof bool) int {
 		case ev.also[1] > ev.also[0]:
 			return s.commit(text, lo, done, min(ev.key[0], limit))
 		case ev.key[0]+stageReach <= limit && (ev.v[1] <= ev.v[0] || ev.v[0]+stageReach <= limit):
+			if ev.layer == 0 {
+				// A break may lie past the window, where the whole text's
+				// read finds it ([keyLayer]).
+				ev.layer = keyLayer(text, ev.key[0], prior)
+			}
 			if next, ok := s.open(text, lo, done, ev, limit); ok {
 				return next
 			}
@@ -1809,14 +1818,14 @@ func (s *ruleStage) apply(text []byte, lo, done int, ev event, prior *[][2]int) 
 	if ev.run.form != runNone {
 		s.writeRun(text, lo, ev)
 	} else {
-		s.replace(lo+ev.v[0], lo+ev.v[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[ev.v[0]:ev.v[1]]) }, true)
+		s.replace(lo+ev.v[0], lo+ev.v[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[ev.v[0]:ev.v[1]], ev.layer) }, true)
 	}
 	if s.r.value != nil {
 		*prior = priorWith(*prior, ev.v)
 	}
 	if a := ev.also; a[1] > a[0] {
 		s.pass(text, lo, ev.v[1], a[0])
-		s.replace(lo+a[0], lo+a[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[a[0]:a[1]]) }, true)
+		s.replace(lo+a[0], lo+a[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[a[0]:a[1]], ev.alsoLayer) }, true)
 		*prior = priorWith(*prior, a)
 		return a[1], a[1]
 	}
@@ -1989,7 +1998,7 @@ func (s *ruleStage) open(text []byte, lo, at int, ev event, limit int) (int, boo
 			held++
 		}
 	}
-	s.run = openRun{on: true, start: lo + start, key: [2]int{lo + ev.key[0], lo + ev.key[1]}, held: held, w: valueWriter{with: s.r.with}}
+	s.run = openRun{on: true, start: lo + start, key: [2]int{lo + ev.key[0], lo + ev.key[1]}, held: held, w: valueWriter{with: s.r.with, layer: ev.layer}}
 	switch s.mode {
 	case reads:
 		s.src.valued([3]int{s.raw.at(lo + ev.key[0]), s.raw.at(lo + ev.key[1]), -1}, s.raw.at(lo+start), s.seamsAt(lo, ev), [2]int{}, s.runsAt(lo, ev))
@@ -2153,13 +2162,13 @@ func (s *ruleStage) repeat(c byte, n int) {
 }
 
 // writeValue writes the next stretch of a value: the backslashes held before
-// it, as few as decide its pieces, and rest.
+// it, as few as decide its pieces ([layerRun]), and rest.
 func (s *ruleStage) writeValue(held int, rest []byte) {
 	if s.mode != replaces {
 		return
 	}
 	n := s.outLen
-	writeStretch(&s.run.w, stageOut{s}, `\\`[:min(held, 2)], rest)
+	writeStretch(&s.run.w, stageOut{s}, strings.Repeat(`\`, layerRun(held, s.run.w.layer)), rest)
 	s.outPos += s.outLen - n
 }
 
