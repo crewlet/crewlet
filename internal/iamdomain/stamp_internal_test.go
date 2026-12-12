@@ -98,7 +98,7 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 		{"an invalidation", OpInvalidate, InvalidationSubject(), RootScope(), "",
 			nil},
 		{"a sweep", OpSweep, SweepSubject(bucket), BucketScope(bucket), "",
-			Sweep{V: DocumentVersion, Bucket: bucket, Expired: now()}},
+			Sweep{V: DocumentVersion, Bucket: bucket, Expired: now(), Closed: now()}},
 		{"an eviction", OpEviction, EvictionSubject("node-z"), RootScope(), "",
 			Eviction{V: GateRecordVersion, By: "suite"}},
 	}

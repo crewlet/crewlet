@@ -168,7 +168,7 @@ func TestOneSweepRecordSharesItsBudgetAcrossEveryTable(t *testing.T) {
 
 	rows := rig.apply(sweepRecord(t, iamdomain.Sweep{
 		V: iamdomain.DocumentVersion, Bucket: bucket,
-		Changes: 1 << 40, Sessions: 1 << 40, Expired: brokerAt,
+		Changes: 1 << 40, Sessions: 1 << 40, Expired: brokerAt, Closed: brokerAt,
 	}), brokerAt)
 	if rows > iamdomain.MaxSweepRows {
 		t.Fatalf("one sweep record deleted %d rows across its statements and the "+

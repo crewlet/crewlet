@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -177,12 +178,13 @@ func TestABucketIsSweptOnlyOnceItIsASlackPastItsHorizon(t *testing.T) {
 
 // A PUBLISHER AN HOUR OFF THE LOG RESOLVES THE SAME POSITIONS (ADR-0210): the
 // horizons are judged on the log's clock, which stamped every row's
-// broker_at, so the publisher's own clock moves no row across a horizon.
-// Half an hour past the session horizon on the log's clock, a publisher an
-// hour behind still finds the rows; half an hour short of it, one an hour
-// ahead finds none.
+// broker_at, so the publisher's own clock moves no row across a horizon, nor
+// the bound on what the broker stamped. Half an hour past the session horizon
+// on the log's clock, a publisher an hour behind still finds the rows; half an
+// hour short of it, one an hour ahead finds none.
 //
-// Mutation: resolve the horizons on the writer's Now again, and this is red.
+// Mutation: resolve the horizons, or Closed, on the writer's Now or its fleet's
+// time again, and this is red.
 func TestAPublisherAnHourOffTheLogResolvesTheSamePositions(t *testing.T) {
 	t.Parallel()
 	rig := newWriteRig(t)
@@ -226,6 +228,10 @@ func TestAPublisherAnHourOffTheLogResolvesTheSamePositions(t *testing.T) {
 			t.Errorf("%s: resolved sessions below %d and changes below %d, want the in-step %d and %d",
 				c.name, off.Sessions, off.Changes, inStep.Sessions, inStep.Changes)
 		}
+		if !off.Closed.Equal(inStep.Closed) {
+			t.Errorf("%s: bounded what the broker stamped at %s, want the in-step %s",
+				c.name, off.Closed, inStep.Closed)
+		}
 	}
 }
 
@@ -264,6 +270,162 @@ func TestAZeroHorizonIsRefused(t *testing.T) {
 	}
 }
 
+// AN INSTANT THE BROKER STAMPED IS JUDGED ON THE LOG'S CLOCK, WHATEVER THE
+// NODE'S OR THE FLEET'S CLOCK READS (ADR-0210): a session's end and an
+// invitation's redemption are the stream leader's instants, so the publisher
+// bounds them on that leader's clock. A second past the row grace and the slack
+// on the log's clock they go though the publisher reads an hour behind; a
+// second short they stay though it reads an hour ahead.
+//
+// Mutation: bound Closed on the writer's Now or its fleet's time, and both
+// cases are red.
+func TestAnInstantTheBrokerStampedIsJudgedOnTheLogsClockWhateverTheNodeReads(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		past time.Duration
+		skew time.Duration
+		gone bool
+	}{
+		{"a second past, the publisher an hour behind", time.Second, -time.Hour, true},
+		{"a second short, the publisher an hour ahead", -time.Second, time.Hour, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newWriteRig(t)
+			person := uuid.Must(uuid.NewV7()).String()
+			wall := time.Now().UTC()
+			if err := rig.enrol(iamdomain.Creation{
+				PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
+				Name: "Sarah Chen", Email: "sarah.chen@example.com",
+				Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
+				// Open past every sweep here, for TestTwoNodesWithSkewedClocksDeleteIdenticalRows' reason.
+				LinkExpiresAt: fleettime.StoredDeadline(wall.Add(365 * 24 * time.Hour)),
+				OpID:          "enrol-sarah", Reason: "the joiner",
+			}); err != nil {
+				t.Fatalf("enrol: %v", err)
+			}
+			lineage := rig.openSession(person, wall.Add(365*24*time.Hour))
+			rig.closeSession(person, lineage, "logout")
+			ended := brokerStamp(t, rig.db, `SELECT ended_at FROM iam_sessions WHERE lineage = '`+lineage+`'`)
+			plantRedeemed(t, rig.db, "invite-sarah", ended, iamdomain.BucketOf(person))
+
+			log := ended.Add(iamdomain.SessionRowGrace + iamdomain.SweepSlack + c.past)
+			if err := rig.during(func() error {
+				_, err := rig.sweeper(log.Add(c.skew)).Sweep(t.Context(), logAt(log), defaultHorizons)
+				return err
+			}); err != nil {
+				t.Fatalf("Sweep: %v", err)
+			}
+			sessions := countRows(t, rig.db, `SELECT COUNT(*) FROM iam_sessions`)
+			invites := countRows(t, rig.db, `SELECT COUNT(*) FROM iam_invites`)
+			if gone := sessions == 0 && invites == 0; gone != c.gone ||
+				(sessions == 0) != (invites == 0) {
+				t.Errorf("the sweep left %d ended sessions and %d redeemed invitations, "+
+					"want both gone: %v", sessions, invites, c.gone)
+			}
+		})
+	}
+}
+
+// A FLEET DEADLINE IS JUDGED ON THE FLEET'S TIME, WHATEVER THE LOG'S CLOCK
+// READS: a session's absolute deadline and an invitation's expiry are stamped
+// at the fleet's latest by whichever node issued them, so the log's leader, an
+// hour off the fleet, moves neither across the row grace.
+//
+// Mutation: bound Expired on the log's clock, and both cases are red.
+func TestAFleetDeadlineIsJudgedOnFleetTimeWhateverTheLogsClockReads(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		past time.Duration
+		skew time.Duration
+		gone bool
+	}{
+		{"a second past, the log an hour behind", time.Second, -time.Hour, true},
+		{"a second short, the log an hour ahead", -time.Second, time.Hour, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newWriteRig(t)
+			person := uuid.Must(uuid.NewV7()).String()
+			wall := time.Now().UTC().Truncate(time.Millisecond)
+			deadline := wall.Add(time.Hour)
+			if err := rig.enrol(iamdomain.Creation{
+				PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
+				Name: "Sarah Chen", Email: "sarah.chen@example.com",
+				Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
+				// Open past every sweep here, for TestTwoNodesWithSkewedClocksDeleteIdenticalRows' reason.
+				LinkExpiresAt: fleettime.StoredDeadline(wall.Add(365 * 24 * time.Hour)),
+				OpID:          "enrol-sarah", Reason: "the joiner",
+			}); err != nil {
+				t.Fatalf("enrol: %v", err)
+			}
+			rig.openSession(person, deadline)
+			plantExpiring(t, rig.db, "invite-sarah", deadline, iamdomain.BucketOf(person))
+
+			fleet := deadline.Add(iamdomain.SessionRowGrace + iamdomain.SweepSlack + c.past)
+			if err := rig.during(func() error {
+				_, err := rig.sweeper(fleet).Sweep(t.Context(), logAt(fleet.Add(c.skew)), defaultHorizons)
+				return err
+			}); err != nil {
+				t.Fatalf("Sweep: %v", err)
+			}
+			sessions := countRows(t, rig.db, `SELECT COUNT(*) FROM iam_sessions`)
+			invites := countRows(t, rig.db, `SELECT COUNT(*) FROM iam_invites`)
+			if gone := sessions == 0 && invites == 0; gone != c.gone ||
+				(sessions == 0) != (invites == 0) {
+				t.Errorf("the sweep left %d lapsed sessions and %d lapsed invitations, "+
+					"want both gone: %v", sessions, invites, c.gone)
+			}
+		})
+	}
+}
+
+// THE LOG'S CLOCK IS READ ONCE PER TICK: every bucket's record carries the one
+// reading the plan made, so sixty-four records never hold sixty-four instants
+// of a clock that moves between them.
+//
+// Mutation: read the log's clock again for each bucket's record, and this is
+// red.
+func TestTheLogsClockIsReadOncePerTick(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := uuid.Must(uuid.NewV7()).String()
+	wall := time.Now().UTC()
+	if err := rig.enrol(iamdomain.Creation{
+		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
+		Name: "Sarah Chen", Email: "sarah.chen@example.com",
+		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
+		// Open past every sweep here, for TestTwoNodesWithSkewedClocksDeleteIdenticalRows' reason.
+		LinkExpiresAt: fleettime.StoredDeadline(wall.Add(365 * 24 * time.Hour)),
+		OpID:          "enrol-sarah", Reason: "the joiner",
+	}); err != nil {
+		t.Fatalf("enrol: %v", err)
+	}
+	lineage := rig.openSession(person, wall.Add(365*24*time.Hour))
+	rig.closeSession(person, lineage, "logout")
+
+	at := wall.Add(defaultHorizons.Sessions + 2*iamdomain.SweepSlack)
+	log := &readsOf{at: at}
+	var report iamdomain.SweepReport
+	if err := rig.during(func() error {
+		var err error
+		report, err = rig.sweeper(at).Sweep(t.Context(), log, defaultHorizons)
+		return err
+	}); err != nil {
+		t.Fatalf("Sweep: %v", err)
+	}
+	if len(report.Published) == 0 {
+		t.Fatalf("the tick published nothing (plan %+v), so it cannot show how "+
+			"often a record reads the clock", report.Plan)
+	}
+	if n := log.reads.Load(); n != 1 {
+		t.Errorf("one tick publishing %d records read the log's clock %d times, want once",
+			len(report.Published), n)
+	}
+}
+
 // --- helpers ---------------------------------------------------------------- //
 
 // sweeper is this rig's writer acting as the node, with its clock at `now` and
@@ -286,6 +448,62 @@ func sweepOn(ctx context.Context, w *iamdomain.Writer, h iamdomain.Horizons) (ia
 type logAt time.Time
 
 func (l logAt) Clock(context.Context) (time.Time, error) { return time.Time(l), nil }
+
+// readsOf is an identity log whose clock reads at and counts its readings.
+type readsOf struct {
+	at    time.Time
+	reads atomic.Int32
+}
+
+func (l *readsOf) Clock(context.Context) (time.Time, error) {
+	l.reads.Add(1)
+	return l.at, nil
+}
+
+// brokerStamp reads the one millisecond instant query answers: a column the
+// applier stamped from the broker.
+func brokerStamp(t *testing.T, db store.ReplicatedHandle, query string) time.Time {
+	t.Helper()
+	var ms int64
+	if err := db.Read(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), query).Scan(&ms)
+	}); err != nil {
+		t.Fatalf("read %q: %v", query, err)
+	}
+	if ms <= 0 {
+		t.Fatalf("%q holds no instant", query)
+	}
+	return time.UnixMilli(ms).UTC()
+}
+
+// plantRedeemed writes an invitation the broker stamped redeemed at `at`.
+func plantRedeemed(t *testing.T, db store.ReplicatedHandle, id string, at time.Time, b iamdomain.Bucket) {
+	t.Helper()
+	plantInvite(t, db, id, at.UnixMilli(), 0, b)
+}
+
+// plantExpiring writes an open invitation whose fleet deadline is `deadline`.
+func plantExpiring(t *testing.T, db store.ReplicatedHandle, id string, deadline time.Time, b iamdomain.Bucket) {
+	t.Helper()
+	plantInvite(t, db, id, 0, deadline.UnixMilli(), b)
+}
+
+func plantInvite(t *testing.T, db store.ReplicatedHandle, id string, redeemed, expires int64,
+	b iamdomain.Bucket) {
+
+	t.Helper()
+	if err := db.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `
+			INSERT INTO iam_invites
+				(id, email_blind, redeemed_at, expires_at, bucket, created_at,
+				 version, document)
+			VALUES (?, ?, ?, ?, ?, 1, 1, x'')`, id, "blind-"+id, redeemed,
+			expires, int64(b))
+		return err
+	}); err != nil {
+		t.Fatalf("plant invitation %s: %v", id, err)
+	}
+}
 
 // openSession opens one session for a person and applies it.
 func (r *writeRig) openSession(person string, expires time.Time) string {

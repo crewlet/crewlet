@@ -604,12 +604,17 @@ type Sweep struct {
 	Changes  uint64 `json:"changes,omitempty"`
 	Sessions uint64 `json:"sessions,omitempty"`
 
-	// Expired is the instant over sessions, invitations and credentials
-	// (ended, expired, redeemed or revoked) are collected against, already
-	// net of [SessionRowGrace], so the applier compares and never subtracts.
-	// The publisher read it once: every node compares this carried value
-	// with the broker instants its rows hold, whatever its own clock says.
+	// Expired and Closed are the two instants rows that are over are
+	// collected against, each already net of [SessionRowGrace], so the
+	// applier compares and never subtracts. Expired judges a deadline the
+	// fleet's time stamped (a session's absolute expiry, an invitation's, a
+	// credential's) and a credential's revocation, and was read on the
+	// fleet's time; Closed judges an instant this log's applier stamped from
+	// the broker (a session's end, an invitation's redemption) and was read on
+	// the log's clock, as the horizons are (ADR-0210). The publisher read each
+	// once, and a zero one collects nothing of its kind.
 	Expired time.Time `json:"expired,omitzero"`
+	Closed  time.Time `json:"closed,omitzero"`
 
 	Extra map[string]json.RawMessage `json:"-"`
 }

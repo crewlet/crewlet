@@ -192,6 +192,7 @@ func sweepPass(ctx context.Context, writer *iamdomain.Writer, logClock iamdomain
 			"buckets", len(report.Published), "unknown", len(report.Unknown),
 			"changes_below", report.Plan.Changes,
 			"sessions_below", report.Plan.Sessions,
-			"expired_before", report.Plan.Expired)
+			"expired_before", report.Plan.Expired,
+			"closed_before", report.Plan.Closed)
 	}
 }

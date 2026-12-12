@@ -14,12 +14,14 @@ import (
 
 // THE PUBLISHER HALF OF THE SWEEP (sweep.go is the half every data node runs),
 // run by ONE node under the fleet-singleton duty. It is the only place on the
-// retention path that reads a clock, once per tick, to turn a horizon into a
-// POSITION: the newest trail row of a class older than the horizon, through
-// `iam_history_class_idx`, on the LOG's clock ([LogClock]), which stamped
-// every row's broker_at (ADR-0210). Only positions travel, so every node
-// deletes the same rows, and every bucket's record of a tick carries the same
-// values rather than sixty-four reads of a moving clock.
+// retention path that reads a clock, each once per tick. The LOG's clock
+// ([LogClock]), which stamped every row's broker_at and every instant the
+// applier stores, turns a horizon into a POSITION (the newest trail row of a
+// class older than it, through `iam_history_class_idx`) and bounds what the
+// broker stamped; the fleet's time bounds the deadlines it stamped (ADR-0210).
+// Only positions and instants travel, so every node deletes the same rows, and
+// every bucket's record of a tick carries the same values rather than
+// sixty-four reads of a moving clock.
 //
 // A bucket is DUE only when something in it is [SweepSlack] past its horizon,
 // and its record deletes everything past it: one record per bucket per day at
@@ -81,7 +83,7 @@ type LogClock interface {
 	Clock(ctx context.Context) (time.Time, error)
 }
 
-// SweepPlan is one tick's resolution: the three values every due bucket's
+// SweepPlan is one tick's resolution: the four values every due bucket's
 // record carries, and which buckets are due.
 type SweepPlan struct {
 	// At is the instant this plan read the log's clock (the tick), which every
@@ -97,12 +99,20 @@ type SweepPlan struct {
 	Sessions uint64
 
 	// Expired is the instant before which a session, an invitation or a
-	// credential that is over is collected: [SessionRowGrace] before the
-	// fleet's [fleettime.Clock.DeadlinesPassedBy], read once, here. A
-	// session's absolute deadline is a fleettime.Deadline another node
-	// stamped, so its row is never collected before it has passed; every
-	// other row read against the same bound is collected later, never early.
+	// credential whose fleet deadline passed, or a credential that was
+	// revoked, is collected: [SessionRowGrace] before the fleet's
+	// [fleettime.Clock.DeadlinesPassedBy], read once, here. Each deadline is a
+	// fleettime.Deadline another node stamped at the fleet's latest, so its
+	// row is never collected before it has passed.
 	Expired time.Time
+
+	// Closed is the instant before which a session that ended or an
+	// invitation that was redeemed is collected:
+	// [SessionRowGrace] before the log's clock, the reading [Writer.PlanSweep]
+	// resolves the horizons on, since the log's applier stamped each of those
+	// instants from the broker. No node's clock, the publisher's included,
+	// moves it.
+	Closed time.Time
 
 	// Due are the buckets holding something at least [SweepSlack] past its
 	// horizon, in bucket order. A node that is behind resolves lower positions
@@ -124,8 +134,9 @@ type SweepReport struct {
 	Unknown []Bucket
 }
 
-// PlanSweep resolves one tick's horizons against this node's rows on the
-// log's clock, its expiry bound on the writer's [Writer.Fleet].
+// PlanSweep resolves one tick's horizons and its bound on what the broker
+// stamped against this node's rows on the log's clock, its bound on fleet
+// deadlines on the writer's [Writer.Fleet].
 //
 // ONE READ TRANSACTION, so the positions, the instant and the due set describe
 // one state rather than three.
@@ -142,7 +153,8 @@ func (w *Writer) PlanSweep(ctx context.Context, log LogClock, horizons Horizons)
 	}
 	now := read.UTC().Truncate(time.Millisecond)
 	passed := w.Fleet.DeadlinesPassedBy().UTC().Truncate(time.Millisecond)
-	plan := SweepPlan{At: now, Expired: passed.Add(-SessionRowGrace)}
+	plan := SweepPlan{At: now, Expired: passed.Add(-SessionRowGrace),
+		Closed: now.Add(-SessionRowGrace)}
 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
 		var err error
 		if plan.Changes, err = trailBound(ctx, tx, ClassChange,
@@ -165,9 +177,11 @@ func (w *Writer) PlanSweep(ctx context.Context, log LogClock, horizons Horizons)
 		if err != nil {
 			return err
 		}
-		dueOver := millis(plan.Expired.Add(-SweepSlack))
+		dueExpired := millis(plan.Expired.Add(-SweepSlack))
+		dueClosed := millis(plan.Closed.Add(-SweepSlack))
 		for b := range Bucket(Buckets) {
-			due, err := bucketDue(ctx, tx, b, dueChanges, dueSessions, dueOver)
+			due, err := bucketDue(ctx, tx, b, dueChanges, dueSessions,
+				dueExpired, dueClosed)
 			if err != nil {
 				return err
 			}
@@ -238,7 +252,7 @@ const (
 // invitations' probes are named constants because the plan gate reads every
 // statement over the invitations.
 func bucketDue(ctx context.Context, tx *sql.Tx, b Bucket, changes, sessions uint64,
-	over int64) (bool, error) {
+	expired, closed int64) (bool, error) {
 
 	bucket := int64(b)
 	probes := []struct {
@@ -251,30 +265,30 @@ func bucketDue(ctx context.Context, tx *sql.Tx, b Bucket, changes, sessions uint
 			[]any{bucket, string(ClassChange), int64(changes)}},
 		{"the session trail", sessions == 0, dueTrailStatement,
 			[]any{bucket, string(ClassSession), int64(sessions)}},
-		{"ended sessions", over <= 0, `
+		{"ended sessions", closed <= 0, `
 			SELECT 1 FROM iam_sessions
 			WHERE bucket = ? AND ended_at > 0 AND ended_at < ? LIMIT 1`,
-			[]any{bucket, over}},
-		{"expired sessions", over <= 0, `
+			[]any{bucket, closed}},
+		{"expired sessions", expired <= 0, `
 			SELECT 1 FROM iam_sessions
 			WHERE bucket = ? AND ended_at = 0
 			  AND absolute_expires_at > 0 AND absolute_expires_at < ? LIMIT 1`,
-			[]any{bucket, over}},
+			[]any{bucket, expired}},
 		// An invitation with no expiry included, as the apply collects it.
-		{"invitations", over <= 0, dueOpenInvitationsStatement,
-			[]any{bucket, over}},
+		{"invitations", expired <= 0, dueOpenInvitationsStatement,
+			[]any{bucket, expired}},
 		// AND WHAT WAS SPENT, which a sweep collects too, so a bucket holding
 		// only a spent invitation or a revoked token is due.
-		{"redeemed invitations", over <= 0, dueSpentInvitationsStatement,
-			[]any{bucket, over}},
-		{"revoked credentials", over <= 0, `
+		{"redeemed invitations", closed <= 0, dueSpentInvitationsStatement,
+			[]any{bucket, closed}},
+		{"revoked credentials", expired <= 0, `
 			SELECT 1 FROM iam_credentials
 			WHERE bucket = ? AND revoked_at > 0 AND revoked_at < ? LIMIT 1`,
-			[]any{bucket, over}},
-		{"expired credentials", over <= 0, `
+			[]any{bucket, expired}},
+		{"expired credentials", expired <= 0, `
 			SELECT 1 FROM iam_credentials
 			WHERE bucket = ? AND expires_at > 0 AND expires_at < ? LIMIT 1`,
-			[]any{bucket, over}},
+			[]any{bucket, expired}},
 	}
 	for _, probe := range probes {
 		if probe.skip {
@@ -341,7 +355,8 @@ func (w *Writer) sweepBucket(ctx context.Context, plan SweepPlan, b Bucket) (
 
 	mutation, err := EncodeSweep(Sweep{
 		V: DocumentVersion, Bucket: b,
-		Changes: plan.Changes, Sessions: plan.Sessions, Expired: plan.Expired,
+		Changes: plan.Changes, Sessions: plan.Sessions,
+		Expired: plan.Expired, Closed: plan.Closed,
 	})
 	if err != nil {
 		return statelog.Result{}, err
@@ -355,7 +370,8 @@ func (w *Writer) sweepBucket(ctx context.Context, plan SweepPlan, b Bucket) (
 		"crewlet.iam.sweep", b.String(),
 		strconv.FormatUint(plan.Changes, 10),
 		strconv.FormatUint(plan.Sessions, 10),
-		strconv.FormatInt(plan.Expired.UnixMilli(), 10))
+		strconv.FormatInt(plan.Expired.UnixMilli(), 10),
+		strconv.FormatInt(plan.Closed.UnixMilli(), 10))
 	return w.publish(ctx, w.request(ctx, &rec, opID, statelog.PatternArbitrated, nil))
 }
 
