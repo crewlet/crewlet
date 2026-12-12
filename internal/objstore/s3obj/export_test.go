@@ -211,20 +211,21 @@ const (
 	PartsInFlight    = partsInFlight
 	SpareParts       = spareParts
 	FirstPartsAtOnce = firstPartsAtOnce
-	ServedSpareParts = servedSpareParts
 )
 
 // EngineConns and ServedConns are [engineConns] and [servedConns], and
-// PartHeldBytes and ConnectionHeldBytes what [BufferBytes] counts a part and a
-// connection at, for the case that holds each transport to its cap and the
-// figure to both; EngineBufferBytes is [engineBufferBytes], what the node's
-// puts may hold.
+// PartHeldBytes, ConnectionHeldBytes and ServedGetHeldBytes what
+// [BufferBytes] counts a part, a connection and a served request at, for the case that holds each transport to its cap and the
+// figure to both; EngineBufferBytes and ServedBufferBytes are
+// [engineBufferBytes] and [servedBufferBytes], what each reach may hold.
 const (
 	EngineConns         = engineConns
 	ServedConns         = servedConns
 	PartHeldBytes       = PartBytes + requestHeldBytes
 	ConnectionHeldBytes = connectionHeldBytes
+	ServedGetHeldBytes  = servedGetHeldBytes
 	EngineBufferBytes   = engineBufferBytes
+	ServedBufferBytes   = servedBufferBytes
 )
 
 // Lend is a body of data as a put lends it to one attempt ([lent]), and what
@@ -307,12 +308,9 @@ var PartBudget = partBudget
 const CallBudget = callBudget
 
 // SparesHeld is how many of the node's spare part buffers b's uploads and
-// reads hold now, served reads' included — none, once every upload has ended
-// and every read is closed, whatever became of them.
-func SparesHeld(b *Backend) int { return b.engine.spares.held() + b.served.spares.held() }
-
-// ServedSparesHeld is how many of them b's served reads hold now.
-func ServedSparesHeld(b *Backend) int { return b.served.spares.held() }
+// reads hold now — none, once every upload has ended and every read is
+// closed, whatever became of them.
+func SparesHeld(b *Backend) int { return b.spares.held() }
 
 // TakeSpares takes every spare part buffer of the engine's allowance that is
 // free, as uploads and reads already under way would hold them, and answers
@@ -320,7 +318,7 @@ func ServedSparesHeld(b *Backend) int { return b.served.spares.held() }
 func TakeSpares(b *Backend) (giveBack func()) {
 	var taken []*[]byte
 	for {
-		buf, ok := b.engine.spares.take()
+		buf, ok := b.spares.take()
 		if !ok {
 			break
 		}
@@ -328,7 +326,7 @@ func TakeSpares(b *Backend) (giveBack func()) {
 	}
 	return func() {
 		for _, buf := range taken {
-			b.engine.spares.give(buf)
+			b.spares.give(buf)
 		}
 	}
 }

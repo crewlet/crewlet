@@ -374,7 +374,7 @@ func TestAMissingObjectIsNotFoundAtOpen(t *testing.T) {
 	}
 }
 
-// watching is a backend recording the deadline its reads were asked under,
+// watching is a backend recording the context its last read was asked under,
 // whether its stream was closed, and — when block is set — a stream that
 // hands over nothing until its context ends; and with openAfter set, a read
 // that begins no stream until that long has passed or its context ends — as a
@@ -385,14 +385,21 @@ type watching struct {
 	block     bool
 	openAfter time.Duration
 
-	mu       sync.Mutex
-	deadline time.Time
-	closed   atomic.Bool
+	mu     sync.Mutex
+	ctx    context.Context
+	closed atomic.Bool
+}
+
+// asked is the context the backend's last read was asked under.
+func (b *watching) asked() context.Context {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.ctx
 }
 
 func (b *watching) Get(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
 	b.mu.Lock()
-	b.deadline, _ = ctx.Deadline()
+	b.ctx = ctx
 	b.mu.Unlock()
 	if b.openAfter > 0 {
 		select {
@@ -429,37 +436,47 @@ func (w *watchedStream) Close() error {
 
 // A READ IS BOUNDED BY ITS OWN BUDGET when its caller carries no deadline —
 // every backend refuses one without — and by the caller's when that is
-// sooner.
+// sooner: the backend's context ends as a deadline does at the first of the
+// two. In a bubble, so the end is exact.
 func TestAReadIsBoundedByItsBudget(t *testing.T) {
 	t.Parallel()
-	backend := &watching{Backend: memobj.New()}
-	s := newStore(t, backend)
-	o := put(t, s, patterned(3*objstore.MiB, 1))
-	before := time.Now()
-	if _, err := readAll(t, s, o); err != nil {
-		t.Fatal(err)
-	}
-	budget := objstore.ReadBudget(o.Size)
-	if backend.deadline.Before(before.Add(budget)) || backend.deadline.After(time.Now().Add(budget)) {
-		t.Fatalf("the backend read under %v, want %v from the read", backend.deadline, budget)
-	}
-	soon, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	want, _ := soon.Deadline()
-	r, err := s.Open(soon, o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = r.Close()
-	if !backend.deadline.Equal(want) {
-		t.Fatalf("the backend read under %v, want the caller's sooner %v", backend.deadline, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		backend := &watching{Backend: memobj.New()}
+		s := newStore(t, backend)
+		objstore.SetStall(s, time.Hour)
+		o := put(t, s, patterned(3*objstore.MiB, 1))
+		for _, c := range []struct {
+			name   string
+			caller time.Duration
+			want   time.Duration
+		}{
+			{"its own budget", 0, objstore.ReadBudget(o.Size)},
+			{"the caller's sooner deadline", time.Second, time.Second},
+		} {
+			ctx, cancel := t.Context(), context.CancelFunc(func() {})
+			if c.caller > 0 {
+				ctx, cancel = context.WithTimeout(ctx, c.caller)
+			}
+			defer cancel()
+			began := time.Now()
+			r, err := s.Open(ctx, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			asked := backend.asked()
+			<-asked.Done()
+			_ = r.Close()
+			if took := time.Since(began); took != c.want || !errors.Is(asked.Err(), context.DeadlineExceeded) {
+				t.Fatalf("the backend's read ended %v in (%v); want %v at %s", took, asked.Err(), c.want, c.name)
+			}
+		}
+	})
 }
 
 // A READ HELD OPEN ACROSS OTHERS IS BUDGETED FOR ALL THEY SPAN: OpenSpanning
 // budgets the read for the span bytes its caller streams while it holds the
 // object open (ReadBudget), and never for fewer than the object's own. In a
-// bubble, so the deadline is exact.
+// bubble, so the end is exact.
 //
 // Mutation: budget the read for the object's size alone, or for the smaller
 // of the two, and a deadline differs.
@@ -476,13 +493,15 @@ func TestAReadHeldOpenAcrossOthersIsBudgetedForItsSpan(t *testing.T) {
 			{span: 7 * objstore.MiB, want: objstore.ReadBudget(7 * objstore.MiB)},
 			{span: 0, want: objstore.ReadBudget(o.Size)},
 		} {
+			began := time.Now()
 			r, err := s.OpenSpanning(t.Context(), o, c.span)
 			if err != nil {
 				t.Fatal(err)
 			}
+			<-backend.asked().Done()
 			_ = r.Close()
-			if want := time.Now().Add(c.want); !backend.deadline.Equal(want) {
-				t.Errorf("a read spanning %d bytes ran under %v, want %v", c.span, backend.deadline, want)
+			if took := time.Since(began); took != c.want {
+				t.Errorf("a read spanning %d bytes ended %v in, want %v", c.span, took, c.want)
 			}
 		}
 	})

@@ -87,11 +87,24 @@
 // A read whose bytes go to an outside client goes through [Store.OpenServed]
 // and a backend's [Served] get, which the serving surfaces' interfaces name:
 // a client paces it, and nothing the engine's own work waits for, neither a
-// connection nor a buffer, is held at that pace. On s3 at most 32 downloads
-// stream from the bucket per node; more wait their turn in arrival order. A
-// turn waited for is no stall ([WaitingTurn]): the watchdogs count the stall
-// from the turn's end. The read's own deadline ([ReadBudget]) still runs from
-// its open, so a download queued past it fails as late, not as stalled.
+// connection nor a buffer, is held at that pace. On s3 it is ONE STREAMING
+// REQUEST holding one connection and no buffer; at most 32 stream from the
+// bucket per node, and more wait their turn in arrival order.
+//
+// A TURN WAITED FOR IS NEITHER A STALL NOR SPENT BUDGET ([WaitingTurn]): every
+// budget ([WithBudget], each read's [ReadBudget] and each s3 request's) and
+// every stall watchdog counts from the moment the request has its connection.
+// A queue is the backend's order, never the backend stopping; judged from the
+// open, a download was ended a minute into its wait, an accidental cap on the
+// queue. Shedding load, if it is ever wanted, is an explicit admission limit
+// that refuses at once, never a deadline that happens to run out in a queue.
+//
+// THE HOOK RIDES THE CONTEXT, NOT [Backend]: the wait happens inside the HTTP
+// transport, which sees only the request and its context, and one request
+// belongs to a nest of budgets (an s3 request's inside a Store read's), each
+// of which must not count it. The context is what carries a request's place
+// in that nest down to the transport; a method on the backend would have to
+// map each transport request back to its read.
 //
 // # What checking every byte costs, measured
 //

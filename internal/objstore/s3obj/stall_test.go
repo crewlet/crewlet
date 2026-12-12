@@ -691,16 +691,18 @@ func TestEachReachCarriesItsOwnCap(t *testing.T) {
 		t.Fatalf("the transports are capped at %d and %d connections; want the engine's %d and served reads' %d",
 			engine.MaxConnsPerHost, served.MaxConnsPerHost, s3obj.EngineConns, s3obj.ServedConns)
 	}
-	parts := (s3obj.FirstPartsAtOnce + s3obj.SpareParts + s3obj.ServedSpareParts) * s3obj.PartHeldBytes
+	parts := (s3obj.FirstPartsAtOnce + s3obj.SpareParts) * s3obj.PartHeldBytes
 	conns := (engine.MaxConnsPerHost + served.MaxConnsPerHost) * s3obj.ConnectionHeldBytes
-	if s3obj.BufferBytes != parts+conns {
-		t.Fatalf("BufferBytes is %d: its parts' %d and %d connections' %d", s3obj.BufferBytes, parts,
-			engine.MaxConnsPerHost+served.MaxConnsPerHost, conns)
+	streams := served.MaxConnsPerHost * s3obj.ServedGetHeldBytes
+	if s3obj.BufferBytes != parts+conns+streams {
+		t.Fatalf("BufferBytes is %d: the engine's parts' %d, %d connections' %d and %d served requests' %d",
+			s3obj.BufferBytes, parts, engine.MaxConnsPerHost+served.MaxConnsPerHost, conns,
+			served.MaxConnsPerHost, streams)
 	}
 }
 
-// A SERVED READ GOES THE SERVED WAY AND NOTHING ELSE DOES: a download, a
-// range of one part and a wide read alike, sends every attempt through the
+// A SERVED READ GOES THE SERVED WAY AND NOTHING ELSE DOES: a download and a
+// range of one alike send every attempt through the
 // served reach's transport, and the engine's own read sends none, so the
 // connections a slow client holds are never the ones the engine waits for.
 func TestAServedReadGoesTheServedWay(t *testing.T) {
@@ -744,6 +746,43 @@ func TestAServedReadGoesTheServedWay(t *testing.T) {
 	_ = r.Close()
 	if served.Load() != before {
 		t.Fatalf("the engine's own read sent %d attempts the served way; want none", served.Load()-before)
+	}
+}
+
+// A SERVED READ IS ONE STREAM HOLDING NO SPARE, however long: its client
+// paces it, so a spare it took would be held at that pace, and a range asked
+// ahead would hold a second connection.
+//
+// Mutation, red: read a served read as the engine's wide read.
+func TestAServedReadIsOneStreamHoldingNoSpare(t *testing.T) {
+	t.Parallel()
+	b := open(t, s3fake.Start(t, "files"), "")
+	body := bytes.Repeat([]byte("streamed "), 4*part/9+1)
+	if err := b.Put(t.Context(), "streamed", bytes.NewReader(body), objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	served := s3obj.CountServed(b)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	r, err := b.GetServed(ctx, "streamed", 0, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	head := make([]byte, part/2)
+	if _, err := io.ReadFull(r, head); err != nil {
+		t.Fatal(err)
+	}
+	if held := s3obj.SparesHeld(b); held != 0 {
+		t.Errorf("a served read half a part in holds %d spares; want none", held)
+	}
+	rest, err := io.ReadAll(r)
+	if err != nil || !bytes.Equal(append(head, rest...), body) {
+		t.Fatalf("the served read of %d bytes read %d, %v", len(body), len(head)+len(rest), err)
+	}
+	if n := served.Load(); n != 1 {
+		t.Fatalf("a served read of %d parts sent %d requests the served way; want one stream",
+			len(body)/part+1, n)
 	}
 }
 

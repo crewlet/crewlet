@@ -194,7 +194,8 @@ func (m *metered) Read(p []byte) (int, error) {
 //
 // EVERY READ IS BOUNDED TWICE: the whole under [ReadBudget] (or ctx's sooner
 // deadline), each backend wait ([Store.begin], each Read) under [Stall], so a
-// dead connection ends the read in a minute, not at a budget of hours.
+// dead connection ends the read in a minute, not at a budget of hours. Neither
+// counts a wait for a turn at the backend ([WaitingTurn]).
 // A missing object is [ErrNotFound] here, before the first byte.
 func (s *Store) Open(ctx context.Context, o Object) (io.ReadCloser, error) {
 	return s.OpenSpanning(ctx, o, o.Size)
@@ -230,8 +231,7 @@ func (s *Store) open(ctx context.Context, o Object, span int64, get getter) (io.
 	if err := o.Validate(); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, ReadBudget(max(span, o.Size)))
-	ctx, t := withTurns(ctx)
+	ctx, cancel, t := withBudget(ctx, ReadBudget(max(span, o.Size)))
 	body, err := s.begin(ctx, cancel, t, o, 0, -1, get)
 	if err != nil {
 		cancel()
@@ -437,8 +437,7 @@ func (s *Store) ReadAt(ctx context.Context, o Object, off, n int64) ([]byte, err
 	if end == o.Size {
 		ask++
 	}
-	ctx, cancel := context.WithTimeout(ctx, ReadBudget(off+ask))
-	ctx, t := withTurns(ctx)
+	ctx, cancel, t := withBudget(ctx, ReadBudget(off+ask))
 	body, err := s.begin(ctx, cancel, t, o, off, ask, s.backend.Get)
 	if err != nil {
 		cancel()

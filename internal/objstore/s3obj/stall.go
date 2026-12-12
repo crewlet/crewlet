@@ -362,7 +362,7 @@ func (w *watch) tick() {
 // endLocked ends the watch. Where the attempt's OWN CONTEXT ended it in flight
 // — its deadline or its caller, before the watch had — how long it had then
 // moved nothing is left in its request's record ([request.quiet]), measured
-// at the deadline itself where it has one, since the transport's error or a
+// at the deadline or the budget's end itself where it has one, since the transport's error or a
 // sample may notice the deadline a little after it came. An attempt that
 // ended any other way leaves nothing: one answered moved, and one the watch
 // ended is the stall.
@@ -383,6 +383,9 @@ func (w *watch) endLocked() {
 		end := w.now()
 		if deadline, ok := w.parent.Deadline(); ok && deadline.Before(end) {
 			end = deadline
+		}
+		if spent, ok := objstore.SpentAt(w.parent); ok && spent.Before(end) {
+			end = spent
 		}
 		w.record.endedInFlight(max(end.Sub(w.last), 0))
 	}

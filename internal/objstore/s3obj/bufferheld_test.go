@@ -1,9 +1,13 @@
 package s3obj_test
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"regexp"
@@ -17,36 +21,68 @@ import (
 	"testing"
 	"time"
 
+	apipaced "github.com/crewlet/crewlet/internal/api/paced"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 )
 
 // THE NODE'S PUTS HOLD AT MOST THE ENGINE'S BUFFERS, its reach's part of
-// s3obj.BufferBytes, the figure its memory lines count, however many run at
-// once: large uploads past the spares, unknown-length puts ending inside their
-// first part, small puts past a part's worth and one-byte puts by the hundred,
-// at the production part size. Only the puts' bytes are weighed: the child's
-// heap after a forced collection, its load already made, is taken off every
-// cycle's, and the bucket is this process's.
+// s3obj.BufferBytes, however many run at once: large uploads past the spares,
+// unknown-length puts ending inside their first part, small puts past a part's
+// worth and one-byte puts by the hundred, at the production part size. Only
+// the puts' bytes are weighed: the child's heap after a forced collection, its
+// load already made, is taken off every cycle's, and the bucket is this
+// process's.
 //
 // Mutations, each red: take a first buffer without the budget; give its share
 // back before the buffer is dropped; allocate a whole part for a small put of a
 // known size; allocate a spare's buffer while one is kept; give a first back as
 // a spare; leave the spares out of the figure.
-func TestTheNodesPutsHoldAtMostItsBuffers(t *testing.T) {
-	high, miss, most := bufferHeld(t)
-	t.Logf("the puts held %d KiB, %d KiB more unseen at most, of %d KiB (%d parts at once)", high>>10,
-		miss>>10, int64(s3obj.EngineBufferBytes)>>10, most)
+func TestTheNodesPutsHoldAtMostTheEnginesBuffers(t *testing.T) {
+	heldWithin(t, heldLoads{puts: true}, s3obj.EngineBufferBytes)
+}
+
+// THE NODE'S TRANSFERS HOLD AT MOST ITS BUFFERS, s3obj.BufferBytes: the puts
+// above beside a slow client's download on every served connection, so
+// neither reach's work holds what the other's figure counts. A served read
+// read ahead stays inside it, on the engine's spares: the next case and
+// TestAServedReadIsOneStreamHoldingNoSpare are its reds.
+func TestTheNodesTransfersHoldAtMostItsBuffers(t *testing.T) {
+	heldWithin(t, heldLoads{puts: true, served: true}, s3obj.BufferBytes)
+}
+
+// heldWithin runs load and holds what it held to figure.
+func heldWithin(t *testing.T, load heldLoads, figure int64) {
+	high, miss, most := bufferHeld(t, load, figure)
+	t.Logf("the transfers held %d KiB, %d KiB more unseen at most, of %d KiB (%d parts at once)", high>>10,
+		miss>>10, figure>>10, most)
 	if most <= s3obj.PartsInFlight {
 		t.Fatalf("the puts had %d parts at the bucket at once: the case ran nothing at once", most)
 	}
 	// WHAT A GC STEP HIDES IS LOGGED, NOT ADDED: a figure exactly right would
 	// fail by it, and every mutation above adds a part or more, far past it.
 	// A put waiting its turn holds its place in the queue, its caller's.
-	if most := int64(s3obj.EngineBufferBytes + heldPuts*heldWaitingBytes); high > most {
-		t.Errorf("the puts held %d bytes, past the %d the engine's reach counts and their places in the queue, %d",
-			high, int64(s3obj.EngineBufferBytes), most)
+	if most := figure + heldPuts*heldWaitingBytes; high > most {
+		t.Errorf("the transfers held %d bytes, past the %d counted for them and the puts' places in the "+
+			"queue, %d", high, figure, most)
+	}
+}
+
+// A SERVED DOWNLOAD HOLDS AT MOST ITS SHARE OF THE SERVED FIGURE, a
+// connection and its streaming request, when every served connection carries
+// one to a client reading slowly: what the serving API holds for it included
+// (its head, its piece of paced.Send and its response's), as the engine
+// serves a project file.
+//
+// Mutation, red: read a served read ahead.
+func TestTheNodesServedDownloadsHoldAtMostTheirShare(t *testing.T) {
+	high, miss, _ := bufferHeld(t, heldLoads{served: true}, s3obj.ServedBufferBytes)
+	t.Logf("%d downloads held %d KiB, %d KiB more unseen at most, of %d KiB: %d bytes a download",
+		heldServed, high>>10, miss>>10, int64(s3obj.ServedBufferBytes)>>10, high/heldServed)
+	if high > s3obj.ServedBufferBytes {
+		t.Errorf("%d downloads held %d bytes, past the %d the served reach counts", heldServed, high,
+			int64(s3obj.ServedBufferBytes))
 	}
 }
 
@@ -74,6 +110,20 @@ const (
 	heldBucketLatency = 2 * time.Second
 )
 
+// The served load: heldServed downloads of one object of heldServedBytes,
+// served as the API serves a project file (a head of heldServedHead read
+// before the answer starts, then sent at the API's pace), each to a client reading a
+// heldServedChunk every heldServedPace until it has read heldServedRead, then
+// holding its connection unread until the case ends.
+const (
+	heldServed      = s3obj.ServedConns
+	heldServedBytes = 64 << 20
+	heldServedHead  = 32 << 10
+	heldServedChunk = 16 << 10
+	heldServedPace  = 100 * time.Millisecond
+	heldServedRead  = 2 << 20
+)
+
 // The child's switches, its mark on stdout, its GC percent (the finest a step
 // of growth between two marks can be) and its own hang detector, well past a
 // run under -race on a two-core slot.
@@ -90,13 +140,17 @@ const (
 // heldTraceLive is a GC trace line's cycle and live heap after its mark, in MiB.
 var heldTraceLive = regexp.MustCompile(`^gc (\d+) @.*, \d+->\d+->(\d+) MB, `)
 
-// bufferHeld runs the case again in a child of this binary, which runs the
-// load there ([heldLoad]) against a stand-in bucket kept here, and answers the
-// most it held past its heap before, what one GC step can hide, and the most
-// parts the bucket had at once.
-func bufferHeld(t *testing.T) (high, miss, most int64) {
+// heldLoads is which of the loads a case runs: the puts, the served
+// downloads, or both at once.
+type heldLoads struct{ puts, served bool }
+
+// bufferHeld runs the case again in a child of this binary, which runs load
+// there ([heldLoad]) against a stand-in bucket kept here, and answers the most
+// it held past its heap before, what one GC step can hide on figure, and the
+// most parts the bucket had at once.
+func bufferHeld(t *testing.T, load heldLoads, figure int64) (high, miss, most int64) {
 	if os.Getenv(heldChild) != "" {
-		heldLoad(t)
+		heldLoad(t, load)
 		t.SkipNow()
 	}
 	t.Parallel()
@@ -135,7 +189,7 @@ func bufferHeld(t *testing.T) (high, miss, most int64) {
 	before, high := heldHigh(t, stdout.String(), stderr.String())
 	// THE MISS: between two marks the heap grows by at most heldGOGC percent
 	// of what the last one found, at most the heap before and the figure on it.
-	return high, (before + s3obj.EngineBufferBytes) * heldGOGC / 100, srv.MostPartsAtOnce()
+	return high, (before + figure) * heldGOGC / 100, srv.MostPartsAtOnce()
 }
 
 // heldHigh reads the child's marks off its stdout and each GC cycle's live
@@ -202,7 +256,7 @@ func heldHigh(t *testing.T, stdout, stderr string) (before, high int64) {
 // heldLoad runs the load in the child against the bucket the parent keeps,
 // marking on stdout, apart from the GC trace on stderr, the live heap before
 // it and the GC cycles it began and ended after.
-func heldLoad(t *testing.T) {
+func heldLoad(t *testing.T, load heldLoads) {
 	for _, want := range []string{"gcstoptheworld=1", "gctrace=1"} {
 		if !strings.Contains(os.Getenv("GODEBUG"), want) {
 			t.Fatalf("the child measures only under GODEBUG naming %s, which its env does not", want)
@@ -221,6 +275,10 @@ func heldLoad(t *testing.T) {
 	// THE LOAD'S OWN BYTES ARE MADE BEFORE THE MARK: its names, its bodies,
 	// its goroutines, waiting to start, and the room the cycles are read
 	// into, so what is measured is the puts'.
+	served := heldServedLoad{end: func() {}}
+	if load.served {
+		served = heldServing(t, b)
+	}
 	var puts []func() error
 	for i := range heldLarge {
 		name, body := fmt.Sprintf("large-%d", i), io.LimitReader(&heldBody{}, heldLargeParts*s3obj.PartBytes)
@@ -237,6 +295,10 @@ func heldLoad(t *testing.T) {
 		}
 		puts = append(puts, func() error { return b.Put(t.Context(), name, body, objstore.PutMeta{}) })
 	}
+	if !load.puts {
+		puts = nil
+	}
+	puts = append(puts, served.download...)
 	errs := make(chan error, len(puts))
 	start := make(chan struct{})
 	var wg sync.WaitGroup
@@ -263,6 +325,7 @@ func heldLoad(t *testing.T) {
 	close(start)
 	wg.Wait()
 	fmt.Printf("%s %d\n", heldMark, heldCycles())
+	served.end()
 	stop.Store(true)
 	mu.Lock()
 	defer mu.Unlock()
@@ -275,6 +338,82 @@ func heldLoad(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// heldServedLoad is the served load: a download for each served connection,
+// the object it reads already put, and what ends them once the marks are
+// taken.
+type heldServedLoad struct {
+	download []func() error
+	end      func()
+}
+
+// heldServing puts the object the downloads read and serves it as the API
+// serves a project file (workapi's download: its head, then paced.Send), over
+// a server of the child's own, answering a
+// download a client reading slowly takes of it for each served connection:
+// each returns once its client has read heldServedRead, still holding its
+// connection, which end closes.
+func heldServing(t *testing.T, b *s3obj.Backend) heldServedLoad {
+	st, err := objstore.NewStore(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := st.Put(t.Context(), io.LimitReader(&heldBody{}, heldServedBytes), heldServedBytes,
+		objstore.PutMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := st.OpenServed(r.Context(), o)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		defer body.Close()
+		head := make([]byte, heldServedHead)
+		if _, err := io.ReadFull(body, head); err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(heldServedBytes))
+		w.WriteHeader(http.StatusOK)
+		_ = apipaced.Send(w, io.MultiReader(bytes.NewReader(head), body), time.Now)
+	}))
+	addr := srv.Listener.Addr().String()
+	conns := make([]net.Conn, heldServed)
+	bufs := make([][]byte, heldServed)
+	load := heldServedLoad{end: func() {
+		for _, c := range conns {
+			if c != nil {
+				_ = c.Close()
+			}
+		}
+		srv.Close()
+	}}
+	for i := range heldServed {
+		bufs[i] = make([]byte, heldServedChunk)
+		load.download = append(load.download, func() error {
+			c, err := net.Dial("tcp", addr)
+			if err != nil {
+				return err
+			}
+			conns[i] = c
+			if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: served\r\n\r\n"); err != nil {
+				return err
+			}
+			for read := 0; read < heldServedRead; {
+				time.Sleep(heldServedPace) //fixedwait:simulated a client on a slow link reading its download
+				n, err := c.Read(bufs[i])
+				if err != nil {
+					return fmt.Errorf("download %d after %d bytes: %w", i, read, err)
+				}
+				read += n
+			}
+			return nil
+		})
+	}
+	return load
 }
 
 // heldBody is a body that says nothing of its length: random bytes made as

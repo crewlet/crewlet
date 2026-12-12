@@ -1206,14 +1206,16 @@ keeps the budget as a line of its own, 284 MiB with the limit's tenth.
 the budget is an engine constant, not a setting.
 
 Every node also keeps its [object store](../concepts/object-store.md)'s
-transfer buffers in the runtime's line. On `s3` that is 198.7 MiB: for the
+transfer buffers in the runtime's line. On `s3` that is 171.9 MiB: for the
 engine's own work, eight first parts of uploads, which uploads take in the
 order they arrive (a smaller file takes its own size), and twelve parts an
-upload or a read borrows only while one is free; for downloads served to
-clients, four more parts; each 8 MiB with what its request holds, and 42 KiB
-for each of the 52 and 32 connections the two may hold. On `nats` it is about
+upload or a read borrows only while one is free, each 8 MiB with what its
+request holds, and 42 KiB for each of its 52 connections; for downloads served
+to clients, which stream one request each and hold no part, 42 KiB for each of
+their 32 connections and 184 KiB for what each download holds as its client
+reads it, the API's own buffers included. On `nats` it is about
 4 MiB: sixteen 128 KiB messages being filled and sixteen awaiting the broker.
-With the heap's room and the limit's tenth they are 331 MiB and 7 MiB of the
+With the heap's room and the limit's tenth they are 287 MiB and 7 MiB of the
 line. Both are engine constants, not settings. A node moving from `nats` to
 `s3` needs that room once it restarts on the bucket, where one short of its
 floors with it is refused, and `crewlet objects migrate` refuses a pass on such
