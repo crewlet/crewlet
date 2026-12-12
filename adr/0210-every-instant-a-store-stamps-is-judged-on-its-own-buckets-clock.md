@@ -53,6 +53,10 @@
   - `internal/engine.TestAWaitIsCountedFromTheRowsStampNeverEarly`
   - `internal/engine.TestAWindowThatOnlyRunsDownIsNotRewrittenEachPass`
   - `internal/api/queries.TestAModelsWindowIsJudgedOnTheStatusBucketsClock`
+  - `internal/engine.TestARestartEndsWhatBeganBeforeTheAskOnEveryNodesOwnClock`
+  - `internal/engine.TestARestartAskIsAppliedOnce`
+  - `internal/engine.TestARestartHeardOnAnUnreadClockRestartsAtTheHearing`
+  - `internal/engine.TestARestartTriesAFailedSeatChildNowAndStartsItsScheduleAgain`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -73,9 +77,10 @@ seat had waited when the row was built, and a reader judges both from the
 row's stamp on the node status bucket's clock: built before the stamp, the
 window ends late by at most the write and the wait counts short, never early
 while one leader stamps and judges.
-A person's retry of a model is an ask, which each node applies once, clearing
-what it opened before the instant it heard the record less the record's age on
-the register's clock. A reading judged only where it was gathered (the model
+A person's retry of a model, or restart of an MCP server, is an ask, which each
+node applies once, clearing what it opened, or restarting what it started,
+before the instant it heard the record less the record's age on the register's
+clock; the asker's own instant is shown, never judged. A reading judged only where it was gathered (the model
 alarms', the Models page's) restates what is left as an instant on the
 gathering node's clock, read after the bucket's.
 

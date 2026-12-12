@@ -15,7 +15,8 @@ import (
 func (h *fleetHarness) restart(server string, seat uuid.UUID, at time.Time, by string) coord.MCPRestart {
 	h.t.Helper()
 	r, err := h.f.PutMCPRestart(h.ctx, coord.MCPRestart{
-		Server: server, Seat: seat, At: at, By: by, ByKind: iam.ActorHuman, OperatorID: sessionOf(by),
+		Server: server, Seat: seat, At: at, Ask: uuid.New(), By: by, ByKind: iam.ActorHuman,
+		OperatorID: sessionOf(by),
 	})
 	if err != nil {
 		h.t.Fatalf("PutMCPRestart(%s, %s): %v", server, seat, err)
@@ -26,37 +27,58 @@ func (h *fleetHarness) restart(server string, seat uuid.UUID, at time.Time, by s
 var restartSeat = uuid.MustParse("00000000-0000-7000-8000-00000000000a")
 
 var mcpRestartCases = []fleetCase{{
-	// THE LATER STAMP WINS, whichever write lands last: every node restarts
-	// what began before the stamp, so a later request restarts a superset of
-	// what an earlier one does, and an earlier one landing second must not
-	// take that back. A server's record and one seat's are two records.
-	name: "an MCP restart keeps the later stamp, per server and per seat",
+	// THE LATEST WRITE STANDS, in the register's order, whatever its asker's
+	// clock said: every node restarts what began before an ask, carried onto
+	// its own clock by the record's age, so a later ask restarts a superset of
+	// an earlier one's. A server's record and one seat's are two records.
+	name: "the latest MCP restart stands, its ask and its stamp with it, per server and per seat",
 	fn: func(h *fleetHarness) {
-		later := h.restart("tracker", uuid.Nil, h.now().Add(time.Minute), "jane-doe")
-		if later.Version == 0 || later.Server != "tracker" || later.Seat != uuid.Nil ||
-			later.ByKind != iam.ActorHuman || later.OperatorID != sessionOf("jane-doe") ||
-			!later.At.Equal(h.now().Add(time.Minute)) {
-			h.t.Fatalf("stored %+v, want jane's restart of every instance, with a version", later)
+		first := h.restart("tracker", uuid.Nil, h.now().Add(time.Minute), "jane-doe")
+		if first.Version == 0 || first.Server != "tracker" || first.Seat != uuid.Nil || first.Ask == uuid.Nil ||
+			first.ByKind != iam.ActorHuman || first.OperatorID != sessionOf("jane-doe") ||
+			!first.At.Equal(h.now().Add(time.Minute)) || !first.StoredAt.IsZero() {
+			h.t.Fatalf("stored %+v, want jane's restart of every instance with a version and its ask, "+
+				"and no stamp on a write's answer", first)
 		}
-		if kept := h.restart("tracker", uuid.Nil, h.now(), "omar-ali"); kept.By != "jane-doe" ||
-			kept.Version != later.Version {
-			h.t.Fatalf("an earlier request landing second returned %+v, want jane's later one kept", kept)
+		later := h.restart("tracker", uuid.Nil, h.now(), "omar-ali")
+		if later.By != "omar-ali" || later.Version == first.Version || later.Ask == first.Ask {
+			h.t.Fatalf("a request asked earlier by its clock but written second returned %+v, "+
+				"want omar's stored over jane's", later)
 		}
 		seat := h.restart("tracker", restartSeat, h.now(), "omar-ali")
 		if seat.Seat != restartSeat || seat.By != "omar-ali" || seat.Version == later.Version {
 			h.t.Fatalf("one seat's restart = %+v, want a record of its own", seat)
 		}
+		h.jump(time.Hour)
+		now, err := coord.ReadStoreNow[coord.InPositions](h.ctx, h.f)
+		if err != nil {
+			h.t.Fatalf("ReadStoreNow: %v", err)
+		}
 		entry := coord.MCPRestartEntry("tracker", restartSeat)
 		read, found, err := h.f.MCPRestart(h.ctx, entry)
-		if err != nil || !found || read.Version != seat.Version || read.Seat != restartSeat {
+		if err != nil || !found || read.Version != seat.Version || read.Seat != restartSeat || read.Ask != seat.Ask {
 			h.t.Fatalf("MCPRestart(%s) = %+v (found %v, %v), want omar's", entry, read, found, err)
 		}
-		if read, found, _ := h.f.MCPRestart(h.ctx, "tracker"); !found || read.By != "jane-doe" {
-			h.t.Fatalf("the server's own record = %+v (found %v), want jane's", read, found)
+		server, found, _ := h.f.MCPRestart(h.ctx, "tracker")
+		if !found || server.Ask != later.Ask {
+			h.t.Fatalf("the server's own record = %+v (found %v), want omar's", server, found)
+		}
+		listed, err := h.f.ListMCPRestarts(h.ctx)
+		if err != nil || len(listed) != 2 {
+			h.t.Fatalf("ListMCPRestarts = %+v, %v; want the server's and the seat's", listed, err)
+		}
+		// THE REGISTER'S STAMP, on its own clock: an hour of that clock
+		// later, each record has stood the hour.
+		for what, r := range map[string]coord.MCPRestart{"read": read, "server's": server,
+			"first listed": listed[0], "second listed": listed[1]} {
+			if !r.StoredAt.StoodFor(now, time.Hour) {
+				h.t.Errorf("the %s record's stamp %v has not stood an hour by the register's clock %v",
+					what, r.StoredAt, now)
+			}
 		}
 		// Removal is at the version read, so a remove that read an older
 		// record cannot take a newer one away.
-		if gone, err := h.f.DeleteMCPRestart(h.ctx, entry, later.Version); err != nil || gone {
+		if gone, err := h.f.DeleteMCPRestart(h.ctx, entry, first.Version); err != nil || gone {
 			h.t.Fatalf("a remove at another record's version = (%v, %v), want a lost race", gone, err)
 		}
 		if gone, err := h.f.DeleteMCPRestart(h.ctx, entry, 0); err != nil || gone {
@@ -71,14 +93,16 @@ var mcpRestartCases = []fleetCase{{
 		h.restart("tracker", restartSeat, h.now(), "jane-doe")
 	},
 }, {
-	name: "an MCP restart names its server, instant and author",
+	name: "an MCP restart names its server, instant, ask and author",
 	fn: func(h *fleetHarness) {
+		ask := uuid.New()
 		for _, bad := range []coord.MCPRestart{
-			{At: h.now(), By: "jane-doe", ByKind: iam.ActorHuman},
-			{Server: "a@b", At: h.now(), By: "jane-doe", ByKind: iam.ActorHuman},
-			{Server: "tracker", By: "jane-doe", ByKind: iam.ActorHuman},
-			{Server: "tracker", At: h.now(), ByKind: iam.ActorHuman},
-			{Server: "tracker", At: h.now(), By: "jane-doe"},
+			{At: h.now(), Ask: ask, By: "jane-doe", ByKind: iam.ActorHuman},
+			{Server: "a@b", At: h.now(), Ask: ask, By: "jane-doe", ByKind: iam.ActorHuman},
+			{Server: "tracker", Ask: ask, By: "jane-doe", ByKind: iam.ActorHuman},
+			{Server: "tracker", At: h.now(), By: "jane-doe", ByKind: iam.ActorHuman},
+			{Server: "tracker", At: h.now(), Ask: ask, ByKind: iam.ActorHuman},
+			{Server: "tracker", At: h.now(), Ask: ask, By: "jane-doe"},
 		} {
 			if _, err := h.f.PutMCPRestart(h.ctx, bad); err == nil {
 				h.t.Errorf("PutMCPRestart(%+v) was accepted", bad)
@@ -118,8 +142,9 @@ var mcpRestartCases = []fleetCase{{
 		stored := h.restart("tracker", uuid.Nil, h.now(), "omar-ali")
 		u := next(h, updates, "restart")
 		if u.Entry != "tracker" || u.Restart == nil || u.Restart.Version != stored.Version ||
-			u.Restart.Server != "tracker" || u.Restart.Seat != uuid.Nil {
-			h.t.Fatalf("update after a restart = %+v, want tracker's as stored", u)
+			u.Restart.Server != "tracker" || u.Restart.Seat != uuid.Nil || u.Restart.Ask != stored.Ask ||
+			u.Restart.StoredAt.IsZero() {
+			h.t.Fatalf("update after a restart = %+v, want tracker's as stored, its ask and its stamp", u)
 		}
 		if gone, err := h.f.DeleteMCPRestart(h.ctx, "tracker", stored.Version); err != nil || !gone {
 			h.t.Fatalf("DeleteMCPRestart = (%v, %v)", gone, err)

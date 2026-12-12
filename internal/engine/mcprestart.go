@@ -20,15 +20,15 @@ import (
 // "RESTART" ON AN MCP SERVER'S PAGE, FLEET-WIDE. Each node runs its own
 // instances, so a restart asked of one node is a [coord.MCPRestart] record per
 // server or restarted seat, watched by every node like the model retries
-// (modelretry.go). On a record stamped after the last it applied for that
-// entry, a node restarts every instance it runs whose state began BEFORE the
-// stamp ([mcp.Bridge.RestartBefore]): a serving session ends and its supervisor
-// starts anew; a down instance is tried now, its schedule restarted, not up to
-// five minutes later; a seat's child whose first start failed (no bridge keeps
-// it) gets a pass now. Only a node that proves it holds a record's seat acts on
-// it (mcpsupervise.go). A record heard late, twice or after a node restart
-// restarts what it would have on time and nothing started since; the apply
-// removing its server or seat deletes it ([Engine.clearRemovedMCPRestarts]).
+// (modelretry.go). On an ask it has not applied, a node restarts every instance
+// it runs whose state began BEFORE the ask ([Engine.applyMCPRestart] dates it):
+// a serving session ends and its supervisor starts anew; a down instance is
+// tried now, its schedule restarted; a seat's child whose first start failed
+// (no bridge keeps it) gets a pass now. Only a node that proves it holds a
+// record's seat acts on it (mcpsupervise.go). A record heard late or after a
+// node restart restarts what it would have on time and nothing started since;
+// the apply removing its server or seat deletes it
+// ([Engine.clearRemovedMCPRestarts]).
 
 // The refusals of a restart request, each naming what the person can change.
 var (
@@ -54,18 +54,18 @@ type MCPRestartResult struct {
 	// instance ("" for every instance).
 	Server string
 	Seat   string
-	// At is the request's stamp: every node restarts what began before it,
-	// so an instance whose state began after it has restarted.
+	// At is when the request was asked for, by this node's clock: shown,
+	// never judged; every node dates the ask by the record's age.
 	At time.Time
 	// Node is the node that took the request.
 	Node string
 }
 
 // mcpRestarts is this node's watched copy of the restart records: the last
-// stamp it applied per entry, and the watch's lifetime.
+// ask it applied per entry, and the watch's lifetime.
 type mcpRestarts struct {
 	mu      sync.Mutex
-	applied map[string]time.Time
+	applied map[string]uuid.UUID
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -105,36 +105,58 @@ func (e *Engine) stopMCPRestarts() {
 }
 
 // applyMCPRestart restarts what a restart record asks this node to restart,
-// once per stamp.
+// once per ask.
+//
+// THE ASK IS DATED ON THIS NODE'S CLOCK, never by the asker's At: the instant
+// it heard the record, read right after the register's clock, less the
+// record's age on that clock (ADR-0210). It is compared only with when this
+// node's own instances began, so the cutoff errs toward the ask by at most the
+// read's round trip, and a node that hears late keeps what it started since.
+// An unread clock takes the age as none: the cutoff is the hearing, which also
+// restarts what began since the ask, the way the person asked; the watch would
+// not deliver the record twice for a later try.
 func (e *Engine) applyMCPRestart(ctx context.Context, r coord.MCPRestart) {
 	entry := r.Entry()
 	e.restarts.mu.Lock()
-	if last, seen := e.restarts.applied[entry]; seen && !r.At.After(last) {
+	if last, seen := e.restarts.applied[entry]; seen && last == r.Ask {
 		e.restarts.mu.Unlock()
 		return
 	}
 	if e.restarts.applied == nil {
-		e.restarts.applied = map[string]time.Time{}
+		e.restarts.applied = map[string]uuid.UUID{}
 	}
-	e.restarts.applied[entry] = r.At
+	e.restarts.applied[entry] = r.Ask
 	e.restarts.mu.Unlock()
 
-	cause := "restarted at the request of " + r.By
-	var done []mcp.RestartOutcome
-	if r.Seat == uuid.Nil {
-		if e.mcp != nil {
-			done = append(done, e.mcp.RestartBefore(r.Server, r.At, cause))
-		}
-		for _, s := range e.heldSeatChildren() {
-			done = append(done, e.restartSeatChild(s, r, cause))
-		}
-	} else {
+	var held *seatChildren
+	if r.Seat != uuid.Nil {
 		// THE SEAT'S HOLDER ALONE acts on it (the block atop this file).
-		s := e.seatChildrenOf(r.Seat)
-		if s == nil || !s.held() {
+		if held = e.seatChildrenOf(r.Seat); held == nil || !held.held() {
 			return
 		}
-		done = append(done, e.restartSeatChild(s, r, cause))
+	}
+	var age time.Duration
+	storeNow, err := coord.ReadStoreNow[coord.InPositions](ctx, e.backends.Fleet)
+	heard := e.now()
+	if err != nil {
+		log.WarnContext(ctx, "mcp_restart_age_unread", "server", r.Server, "error", err, "age_unread", true,
+			"detail", "the register's clock could not be read, so the restart ends what this node "+
+				"started before it heard it, what began since the ask included")
+	} else {
+		age = r.StoredAt.Age(storeNow)
+	}
+	asked := heard.Add(-age)
+	cause := "restarted at the request of " + r.By
+	var done []mcp.RestartOutcome
+	if held == nil {
+		if e.mcp != nil {
+			done = append(done, e.mcp.RestartBefore(r.Server, asked, cause))
+		}
+		for _, s := range e.heldSeatChildren() {
+			done = append(done, e.restartSeatChild(s, r.Server, asked, cause))
+		}
+	} else {
+		done = append(done, e.restartSeatChild(held, r.Server, asked, cause))
 	}
 	restarted := slices.ContainsFunc(done, func(o mcp.RestartOutcome) bool {
 		return o == mcp.RestartedNow || o == mcp.RetriedNow
@@ -142,7 +164,8 @@ func (e *Engine) applyMCPRestart(ctx context.Context, r coord.MCPRestart) {
 	if !restarted {
 		return
 	}
-	attrs := []any{"server", r.Server, "at", r.At.UTC().Format(time.RFC3339), "by", r.By,
+	attrs := []any{"server", r.Server, "ask", r.Ask.String(), "asked", asked.UTC().Format(time.RFC3339),
+		"age", age.String(), "by", r.By,
 		"by_kind", string(r.ByKind), "restarted", count(done, mcp.RestartedNow),
 		"retried", count(done, mcp.RetriedNow),
 		"detail", "a person asked for this server to be restarted: every instance this node " +
@@ -192,19 +215,19 @@ func (e *Engine) seatChildrenOf(seat uuid.UUID) *seatChildren {
 	return e.seatMCP[role.Handle()]
 }
 
-// restartSeatChild restarts one seat's child of the server r names, if its
-// state began before r's stamp: on the seat's bridge where the bridge keeps
-// it, and otherwise (a first start that failed, which the seat's runner
-// retries) with a pass now that starts a new retry series.
-func (e *Engine) restartSeatChild(s *seatChildren, r coord.MCPRestart, cause string) mcp.RestartOutcome {
+// restartSeatChild restarts one seat's child of server, if its state began
+// before asked: on the seat's bridge where the bridge keeps it, and otherwise
+// (a first start that failed, which the seat's runner retries) with a pass now
+// that starts a new retry series.
+func (e *Engine) restartSeatChild(s *seatChildren, server string, asked time.Time, cause string) mcp.RestartOutcome {
 	for _, instance := range s.bridge.Servers() {
-		if mcp.ServerName(instance) == r.Server {
-			return s.bridge.RestartBefore(instance, r.At, cause)
+		if mcp.ServerName(instance) == server {
+			return s.bridge.RestartBefore(instance, asked, cause)
 		}
 	}
 	e.mcpMu.Lock()
 	failedBefore := slices.ContainsFunc(e.mcpSeats[s.handle], func(o mcpOutcome) bool {
-		return o.server == r.Server && o.err != nil && o.since.Before(r.At)
+		return o.server == server && o.err != nil && o.since.Before(asked)
 	})
 	e.mcpMu.Unlock()
 	if !failedBefore {
@@ -261,7 +284,8 @@ func (e *Engine) RestartMCPServer(ctx context.Context, name, seat string, by iam
 		return MCPRestartResult{}, errors.New("engine: this node has no coordination store to tell the fleet")
 	}
 	stored, err := e.backends.Fleet.PutMCPRestart(ctx, coord.MCPRestart{
-		Server: name, Seat: target, At: e.now(), By: by.Name, ByKind: by.Kind, OperatorID: by.OperatorID,
+		Server: name, Seat: target, At: e.now(), Ask: uuid.New(), By: by.Name, ByKind: by.Kind,
+		OperatorID: by.OperatorID,
 	})
 	if err != nil {
 		return MCPRestartResult{}, err
