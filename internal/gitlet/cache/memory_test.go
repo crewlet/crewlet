@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
+	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/sourcetree"
@@ -1459,6 +1460,7 @@ func seatsBesideGitlet(t *testing.T) []string {
 	// Each size of CoreMemory a core, with seats and without, and the
 	// smallest a node without seats is refused at.
 	shapes := []shape{{1, 1 << 30, false}}
+	var onS3 []string
 	for _, cores := range []int{1, 2, 4, 8} {
 		for _, seats := range []bool{false, true} {
 			shapes = append(shapes, shape{cores, int64(cores) * gitproc.CoreMemory, seats})
@@ -1507,8 +1509,25 @@ func seatsBesideGitlet(t *testing.T) []string {
 			t.Errorf("a node of %d cores and %d MiB (seats %v) defaults to %d read slots, not the %d its "+
 				"row is sized at", cores, memory>>20, seats, got, cores)
 		}
+		// THE TABLE IS nats'S: s3's larger buffers can leave a row fewer
+		// transfers, or a lower most, which the page's s3 table lists.
+		if background >= cache.MaintenanceFloor() {
+			s3keeps := keepsOf(t, nodeWorkOn(seats, s3obj.BufferBytes), cores)
+			got, most := lanesOf(t, cores, memory, s3keeps), cache.TransfersHeld(memory, s3keeps(memory))
+			if got != transfers || fmt.Sprint(most) != ceiling {
+				onS3 = append(onS3, fmt.Sprintf("| %s, %s core%s | %s | %d | %d |", amount(t, memory),
+					word(t, cores), plural, yes, got, most))
+			}
+		}
+	}
+	s3 := "every row's lanes are the same."
+	if len(onS3) > 0 {
+		s3 = "these rows' lanes differ: | Node | Seats | Transfers | Most `gitlet.max_transfers` | " +
+			"|---|---|---|---| " + strings.Join(onS3, " ")
 	}
 	return append(want,
+		fmt.Sprintf("The table is sized on the default object store, `nats`. On `s3`, whose buffers are "+
+			"larger, %s", s3),
 		fmt.Sprintf("so every Gitlet node keeps the transcript reads' pool, with seats or without; on a node of "+
 			"%s of memory a core in all, that costs it %s without seats and %s with them",
 			amount(t, gitproc.CoreMemory), transfersCost(t, readsCost(t, false)), transfersCost(t, readsCost(t, true))),
@@ -1639,8 +1658,12 @@ func runtimeShare(seats bool, memory int64) int64 {
 
 // nodeWork is the executor's work a Gitlet node runs, as runtimeShare sizes it,
 // on the default object store's buffers (the engine's objectBuffers).
-func nodeWork(seats bool) executor.NodeWork {
-	w := executor.NodeWork{PersonReads: true, ObjectBuffers: natsobj.BufferBytes}
+func nodeWork(seats bool) executor.NodeWork { return nodeWorkOn(seats, natsobj.BufferBytes) }
+
+// nodeWorkOn is [nodeWork] on an object store holding buffers bytes (the
+// engine's objectBuffers of its backend).
+func nodeWorkOn(seats bool, buffers int64) executor.NodeWork {
+	w := executor.NodeWork{PersonReads: true, ObjectBuffers: buffers}
 	if seats {
 		w.Boxes, w.Turns, w.PeerReads = true, enginenode.DefaultMaxConcurrent, queue.ConcurrentAnswers
 	}

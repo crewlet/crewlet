@@ -2243,6 +2243,19 @@ and 1 GiB without seats, 218 MiB short:
 at the default `node.max_concurrent`, a node running seats beside Gitlet needs
 4 GiB of memory or more in all, or Gitlet on a node of its own.
 
+The table is sized on the default object store, `nats`. On `s3`, whose buffers
+are larger, these rows' lanes differ:
+
+| Node | Seats | Transfers | Most `gitlet.max_transfers` |
+|---|---|---|---|
+| 2 GiB, one core | no | 2 | 3 |
+| 4 GiB, two cores | no | 5 | 11 |
+| 4 GiB, two cores | yes | 1 | 1 |
+| 8 GiB, four cores | no | 12 | 27 |
+| 8 GiB, four cores | yes | 8 | 17 |
+| 16 GiB, eight cores | no | 26 | 59 |
+| 16 GiB, eight cores | yes | 22 | 49 |
+
 The budget does not bound the clones themselves, which take the node's git
 transfer slots, four a core and no more than one for each 512 MiB of the memory the
 executor's pools leave, each kept 224 MiB, whatever the repository. Serving repositories of millions of objects to
