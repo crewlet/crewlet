@@ -1332,6 +1332,90 @@ func TestASendClaimIsAgedOnTheStoresClock(t *testing.T) {
 	}
 }
 
+// readCounting counts the record reads a reporter makes, so a test sees an
+// occurrence held off without asking the store.
+type readCounting struct {
+	*memory.Fleet
+	reads atomic.Int64
+}
+
+func (s *readCounting) IssueReport(ctx context.Context, fingerprint string) (coord.IssueReport, bool, error) {
+	s.reads.Add(1)
+	return s.Fleet.IssueReport(ctx, fingerprint)
+}
+
+// AN OUTCOME'S HOLD IS COUNTED ON THE REGISTER'S CLOCK, from the instant it
+// took the outcome, never from the claimer's stamp against the reader's clock
+// (ADR-0210): a node an hour ahead never files a report again early, nor asks
+// the store again before the hold could let it; one an hour behind sends once
+// the hold has stood on the register's clock, its node held off no longer.
+func TestAnOutcomesHoldIsCountedOnTheStoresClock(t *testing.T) {
+	t.Parallel()
+	skew := objstore.AssumedClockSkew
+	holds := map[coord.IssueReportStatus]time.Duration{
+		coord.IssueReportFiled: ResendWindow, coord.IssueReportDuplicate: ResendWindow,
+		coord.IssueReportHeld: ResendWindow, coord.IssueReportFailed: failedRetryAfter,
+	}
+	cases := map[string]struct {
+		// stamped is the claiming node's clock less the register's; reader
+		// the sending node's; short what the hold lacks on the register's
+		// clock at the first occurrence; then the clocks move on by short.
+		stamped, reader, short time.Duration
+		again, resent          bool
+	}{
+		"a reader an hour ahead holds off without asking the store": {
+			reader: skew, short: time.Second},
+		"a claimer an hour behind decides nothing by its stamp": {
+			stamped: -skew, short: time.Second},
+		"a reader an hour behind sends once the hold has stood on the register's time": {
+			reader: -skew, resent: true},
+		"a reader an hour behind is held off no longer than the register's hold": {
+			reader: -skew, short: time.Minute, again: true, resent: true},
+	}
+	for status, hold := range holds {
+		for name, c := range cases {
+			t.Run(string(status)+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				store := newClock()
+				fleet := newFleet(store)
+				taken := store.Now()
+				if _, _, err := fleet.ClaimIssueReport(context.Background(), coord.IssueReport{
+					Fingerprint: string(panicFingerprint), Class: string(ClassEnginePanicked),
+					Status: status, FirstSent: taken, ClaimedAt: taken.Add(c.stamped),
+				}, func(coord.IssueReport) bool { return true }); err != nil {
+					t.Fatal(err)
+				}
+				reader := &clock{now: taken.Add(c.reader + hold - c.short)}
+				store.Advance(hold - c.short)
+				counted := &readCounting{Fleet: fleet}
+				r := newRigOn(t, fleet, newFakeRelay(t), reader, func(cfg *Config) { cfg.Store = counted })
+				r.panicOnce("seat")
+				r.idle()
+				if c.again {
+					if got := len(r.relay.received()); got != 0 {
+						t.Fatalf("%d sent a minute before the hold stood, want 0", got)
+					}
+					store.Advance(c.short)
+					reader.Advance(c.short)
+				}
+				r.panicOnce("seat")
+				r.idle()
+				want := 0
+				if c.resent {
+					waitFor(t, "the resend", func() bool { return len(r.relay.received()) >= 1 })
+					r.idle()
+					want = 1
+				} else if got := counted.reads.Load(); got != 1 {
+					t.Errorf("%d record reads, want 1: the second occurrence asked the store again", got)
+				}
+				if got := len(r.relay.received()); got != want {
+					t.Errorf("%d sent, want %d", got, want)
+				}
+			})
+		}
+	}
+}
+
 // THE RECORDS ARE BOUNDED: a company past the cap keeps what it has.
 func TestRecordsStopAtTheirBound(t *testing.T) {
 	t.Parallel()
