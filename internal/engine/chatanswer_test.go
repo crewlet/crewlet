@@ -126,6 +126,7 @@ func newChatAnswerRig(t *testing.T) *chatAnswerRig {
 	}
 	rig.resumer = &askedResumer{}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Answers:  fleetAnswers(),
 		Audience: noAudience{}, Queue: q, Pending: rig.store, Manager: manager,
 		Resume: rig.resumer, Hold: inboxHold{q: q}, After: (&handCranked{}).after,

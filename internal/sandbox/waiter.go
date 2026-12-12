@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -144,6 +145,11 @@ type WaiterOptions struct {
 	// waiting half an hour.
 	Now func() time.Time
 
+	// Fleet is the fleet's time a run's turn cap is judged on
+	// ([PendingRun.Deadline]), read at each judgement: the engine's
+	// FleetTime. Required.
+	Fleet func() fleettime.Clock
+
 	// Refresh is handed every running box this poll reaches, after its
 	// keepalive, to bring up to date what the box holds that expires while
 	// the job runs ([RefreshFunc]). Nil refreshes nothing.
@@ -256,12 +262,14 @@ type Waiter struct {
 	claimDuty DutyFunc
 	dutyTTL   time.Duration
 	now       func() time.Time
+	fleet     func() fleettime.Clock
 	refresh   RefreshFunc
-	record    func(ctx context.Context, run PendingRun, value string, expires time.Time) error
-	save      SaveFunc
-	boxes     BoxPasser
-	readings  RunReadings
-	kept      KeptHost
+
+	record   func(ctx context.Context, run PendingRun, value string, expires time.Time) error
+	save     SaveFunc
+	boxes    BoxPasser
+	readings RunReadings
+	kept     KeptHost
 
 	// pollBound is [pollBound], held on the value so a test can watch a box
 	// at its bound without waiting a minute for it.
@@ -340,6 +348,10 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		return nil, errors.New("sandbox: a waiter needs a queue, a pending store, a manager and the node's " +
 			"readings of its runs (WaiterOptions.Readings), which its turn caps are counted off")
 	}
+	if opts.Fleet == nil {
+		return nil, errors.New("sandbox: a waiter needs the fleet's time (WaiterOptions.Fleet, the " +
+			"engine's FleetTime): a run's wall-clock cap is judged on it")
+	}
 	switch {
 	case (opts.Roster == nil) != (opts.ClaimDuty == nil):
 		return nil, errors.New("sandbox: a waiter judges launch nodes gone with both the fleet's roster " +
@@ -359,6 +371,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		claimDuty: opts.ClaimDuty,
 		dutyTTL:   opts.DutyTTL,
 		now:       opts.Now,
+		fleet:     opts.Fleet,
 		refresh:   opts.Refresh,
 		record:    opts.Record,
 		save:      opts.Save,
@@ -1041,7 +1054,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_poll_failed",
 			"turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error", err.Error())
-		if run.PastDeadline(w.now()) {
+		if run.PastDeadline(w.fleet()) {
 			// PAST THE TURN'S CAP A POLL THAT CANNOT SAY IS NOT A
 			// REASON TO KEEP THE JOB OUT: the box answered, so its
 			// collection can read it, and that ends the job as the
@@ -1049,7 +1062,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 			// poll kept failing was kept alive with no bound at all.
 			log.InfoContext(ctx, "sandbox_run_past_deadline",
 				"turn_id", run.TurnID, "agent", run.AgentHandle, "sandbox_id", run.SandboxID,
-				"deadline", run.Deadline.Format(time.RFC3339),
+				"deadline", run.Deadline.Shown().Format(time.RFC3339),
 				"detail", "the turn's wall-clock cap has passed and its job could not be "+
 					"polled; the run is ended and its turn resumed with what it did")
 			return pollDone
@@ -1073,7 +1086,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		// collection claims it, which ends the job.
 		return pollDone
 	}
-	if run.PastDeadline(w.now()) {
+	if run.PastDeadline(w.fleet()) {
 		// THE TURN'S CAP HAS PASSED, and the run is ended as if it had
 		// finished: its completion goes out, and the collection ENDS ITS JOB
 		// as a stop's read does, reads what it did up to then and says why —
@@ -1081,7 +1094,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		// all the same, so the collection finds a box to read.
 		log.InfoContext(ctx, "sandbox_run_past_deadline",
 			"turn_id", run.TurnID, "agent", run.AgentHandle, "sandbox_id", run.SandboxID,
-			"deadline", run.Deadline.Format(time.RFC3339),
+			"deadline", run.Deadline.Shown().Format(time.RFC3339),
 			"detail", "the turn's wall-clock cap has passed with its run still working; "+
 				"the run is ended and its turn resumed with what it did")
 		return pollDone

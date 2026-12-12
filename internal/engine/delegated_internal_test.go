@@ -332,11 +332,11 @@ func TestAGrowthActLapsesADayAfterItWasHeld(t *testing.T) {
 		answered = append(answered, run.TurnID)
 		return nil
 	}
-	sweepLapsed(t.Context(), store, answer, heldAt.Add(sandbox.HeldLapse-time.Second))
+	sweepLapsed(t.Context(), store, answer, sandboxtest.Fleet(func() time.Time { return heldAt.Add(sandbox.HeldLapse - time.Second) })())
 	if len(answered) != 0 {
 		t.Fatalf("answered %v before the lapse", answered)
 	}
-	sweepLapsed(t.Context(), store, answer, heldAt.Add(sandbox.HeldLapse))
+	sweepLapsed(t.Context(), store, answer, sandboxtest.Fleet(func() time.Time { return heldAt.Add(sandbox.HeldLapse) })())
 	if len(answered) != 1 || answered[0] != "t-spend" {
 		t.Fatalf("answered %v at the lapse, want the growth act alone", answered)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -36,7 +37,7 @@ func newJoinFixture(t *testing.T) *joinFixture {
 		Servers: &fakeServers{cfg: cfg}, Requesters: healthRequesters(), Chart: chart}}); err != nil {
 		t.Fatal(err)
 	}
-	f.hold = builtin.NewCallHold(f.desk, callSeal(t), nil, nil)
+	f.hold = builtin.NewCallHold(f.desk, callSeal(t), nil, nil, sandboxtest.Fleet(nil))
 	f.turn = func(handle, run string) *turnctx.Turn {
 		turn := sshTurn(o, handle, "", nil)
 		turn.RunID = run

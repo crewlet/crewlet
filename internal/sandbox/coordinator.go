@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -764,6 +765,11 @@ type CoordinatorOptions struct {
 
 	// Now is the clock, injectable for tests.
 	Now func() time.Time
+
+	// Fleet is the fleet's time a run's turn cap ([PendingRun.Deadline]), a
+	// held call's lapse ([HeldCall.LapsesAt]) and a seat's save allowance are
+	// judged on, read at each judgement: the engine's FleetTime. Required.
+	Fleet func() fleettime.Clock
 }
 
 // Coordinator is the engine's hands on its executors' detached runs.
@@ -871,6 +877,8 @@ type Coordinator struct {
 	endWait time.Duration
 	endPoll time.Duration
 	now     func() time.Time
+	// fleet is [CoordinatorOptions.Fleet].
+	fleet func() fleettime.Clock
 
 	// collections is [CoordinatorOptions.Collections] as a semaphore, nil for
 	// none, and collectionsWaiting how many reads wait for one
@@ -1120,6 +1128,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		{"Pushes", opts.Pushes == nil},
 		{"Audience", opts.Audience == nil},
 		{"Answers", opts.Answers == nil},
+		{"Fleet", opts.Fleet == nil},
 	} {
 		if field.absent {
 			missing = append(missing, "CoordinatorOptions."+field.name)
@@ -1128,8 +1137,9 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("sandbox: a coordinator needs %s: a detached run is "+
 			"published, recorded, reconnected to, resumed, put to its "+
-			"answerers and told what it pushed through them, and its answers "+
-			"sealed and opened",
+			"answerers and told what it pushed through them, its answers "+
+			"sealed and opened, and its turn's cap judged on the fleet's time "+
+			"(the engine's FleetTime)",
 			strings.Join(missing, ", "))
 	}
 	switch {
@@ -1207,6 +1217,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		beginBudget:  beginRecordBudget,
 		captureTick:  captureWaitTick,
 		now:          opts.Now,
+		fleet:        opts.Fleet,
 		runs:         map[string]seatRuns{},
 		reserved:     map[string]int{},
 		heldRuns:     map[string]heldRun{},
@@ -2181,7 +2192,7 @@ func parkedEngineSpend(run PendingRun) EngineSpend {
 // marked the moment the box answered ([PendingRun.BoxAnswered]). See the
 // package doc, "Collecting a box".
 func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, Result, bool, error) {
-	if c.ended != nil && (run.PastDeadline(c.now()) || run.Launch.EndedAtTurnCap) {
+	if c.ended != nil && (run.PastDeadline(c.fleet()) || run.Launch.EndedAtTurnCap) {
 		c.ended(run.TurnID)
 	}
 	// THE BOX IS READ WHERE IT IS ([Coordinator.boxResult]); the rest is this
@@ -2201,7 +2212,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	case ended && run.Launch.EndedAtTurnCap:
 		result = endedAtTurnCap(result, run.Launch.TurnCap, run.Question)
 	case ended:
-		result = endedAtDeadline(result, run.Deadline, run.Question)
+		result = endedAtDeadline(result, run.Deadline.Shown(), run.Question)
 	}
 	c.warnNotesUnasked(ctx, run, result)
 	// WHAT IT PUSHED, read here, where the result is used: the push record is
@@ -2290,7 +2301,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// A JOB ITS TURN CAP'S WATCH ENDED ([LaunchRecord.EndedAtTurnCap]) is ended so
 	// too, recorded before it was announced.
 	recorded := run.Launch.EndedAtDeadline || run.Launch.EndedAtTurnCap
-	capped := read == BoxReadCollect && (recorded || run.PastDeadline(c.now()))
+	capped := read == BoxReadCollect && (recorded || run.PastDeadline(c.fleet()))
 	ended, over := capped && recorded, true
 	sawWorking := func() {
 		if !ended {
@@ -3271,13 +3282,13 @@ func (c *Coordinator) AnswerByTurn(ctx context.Context, given types.ExecutorAnsw
 			answered(run, types.AnswerUnoffered)
 			return AnswerNotMine, nil
 		}
-		if run.HeldCall != nil && run.HeldCall.Lapsed(c.now()) && given.Choice != HeldDeny {
+		if run.HeldCall != nil && run.HeldCall.Lapsed(c.fleet()) && given.Choice != HeldDeny {
 			// A LAPSED CALL TAKES DENY ALONE, the engine's own or a person's:
 			// an allow arriving between the lapse and the sweep would make a
 			// call on figures a day old (ADR-0171).
 			log.WarnContext(ctx, "sandbox_answer_lapsed",
 				"turn_id", given.TurnID, "approval", given.Approval, "choice", given.Choice,
-				"answered_by", given.AnsweredBy, "lapsed_at", run.HeldCall.LapsesAt)
+				"answered_by", given.AnsweredBy, "lapsed_at", run.HeldCall.LapsesAt.Shown())
 			answered(run, types.AnswerNotAwaiting)
 			return AnswerNotMine, nil
 		}
@@ -3758,7 +3769,7 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 		// every poll for twenty-seven hours with the seat's next three fires queued
 		// behind it. An answer's resume is bounded by its own series
 		// ([MaxAnswerAttempts]).
-		if !resumedFromWait(run) && run.PastDeadline(c.now()) {
+		if !resumedFromWait(run) && run.PastDeadline(c.fleet()) {
 			c.endAtDeadline(ctx, run, err.Error(), outcome.DeliveredRefs, outcome.DeliveredRefsElided)
 			return AnswerConsumed, nil
 		}
@@ -4138,8 +4149,16 @@ func (c *Coordinator) unclaimHeld(ctx context.Context, run PendingRun, refusal R
 	if refusal.Until.IsZero() {
 		refusal.Until = c.now().Add(answerWaitBackstop)
 	}
-	if !run.Deadline.IsZero() && run.Deadline.Before(refusal.Until) {
-		refusal.Until = run.Deadline
+	// THE DEADLINE SHOWN AGAINST A RAW HOLD (pending.go's HeldUntil): the hold
+	// lifts on its judge's own clock, so up to that clock's lead on the fleet's
+	// (objstore.AssumedClockSkew at most) plus 2·iam.WindowClockErr before
+	// PastDeadline holds, or up to its lag after. Sound because the hold only
+	// times when the completion is asked again: the run is ended only by
+	// PastDeadline, on fleet time, so an early lift costs a refused resume and a
+	// late one holds the run past its cap by up to that lag.
+
+	if deadline := run.Deadline.Shown(); !run.Deadline.IsZero() && deadline.Before(refusal.Until) {
+		refusal.Until = deadline
 	}
 	log.InfoContext(ctx, "sandbox_resume_held",
 		"turn_id", run.TurnID, "agent", run.AgentHandle, "condition", string(refusal.Condition),

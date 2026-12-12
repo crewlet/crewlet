@@ -59,7 +59,7 @@ func (c *Coordinator) pastDeadline(ctx context.Context, ev types.ExecutorFinishe
 		log.WarnContext(ctx, "sandbox_deadline_unread", "turn_id", ev.TurnID, "error", err.Error())
 		return false
 	}
-	return found && run.LaunchID == ev.LaunchID && run.PastDeadline(c.now())
+	return found && run.LaunchID == ev.LaunchID && run.PastDeadline(c.fleet())
 }
 
 // completeAtDeadline ends the run of a completion its node would not resume now
@@ -123,13 +123,14 @@ func (c *Coordinator) endAtDeadline(ctx context.Context, run PendingRun, why str
 ) {
 	log.ErrorContext(ctx, "sandbox_run_ended_at_deadline",
 		"turn_id", run.TurnID, "agent", run.AgentHandle, "launch_id", run.LaunchID,
-		"deadline", run.Deadline.UTC().Format(time.RFC3339),
-		"past_s", c.now().Sub(run.Deadline).Seconds(), "cause", why,
+		"deadline", run.Deadline.Shown().UTC().Format(time.RFC3339),
+		"past_s", c.now().Sub(run.Deadline.Shown()).Seconds(), "cause", why,
 		"delivered", delivered, "delivered_elided", elided,
 		"detail", "the turn's wall-clock cap passed while the turn that reviews its executor's "+
 			"job could not run; the run is ended and its seat freed rather than held until "+
 			"the cause clears")
-	c.settleFailed(ctx, run, types.ExecutorFailureDeadline, deadlineDetail(run.Deadline, delivered, elided))
+	c.settleFailed(ctx, run, types.ExecutorFailureDeadline, deadlineDetail(run.Deadline.Shown(), delivered,
+		elided))
 }
 
 // deadlineDetail is the sentence a run ended at its turn's deadline reaches the

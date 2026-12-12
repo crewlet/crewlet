@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -281,7 +282,7 @@ func TestAnOperateCallIsHeldInEveryCase(t *testing.T) {
 		turn := sshTurn(o, "sre", requester, nil)
 		turn.WorkItem = &types.WorkItem{Backend: types.WorkWorklet, ID: "id-9", Key: "ENG-9"}
 		exec := tools.NewSurface("execute", reg.Snapshot(), []string{builtin.SSHOperateTool}).
-			WithHolder(builtin.NewCallHold(desk, seal, nil, nil)).ForTurn(turn)
+			WithHolder(builtin.NewCallHold(desk, seal, nil, nil, sandboxtest.Fleet(nil))).ForTurn(turn)
 		res, err := exec.Execute(turnctx.WithJob(asSeat("sre"), "launch-1"),
 			llm.ToolCall{Name: builtin.SSHOperateTool, Arguments: args})
 		if err != nil {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // stampSpy is a run's store that keeps every capture stamped on a row, so a case
@@ -505,8 +506,8 @@ func TestAReadThatMayEndItsJobIsGivenTheEndOnTopOfTheTake(t *testing.T) {
 	endRecorded := time.Duration(float64(endBudget+discardGrace+coord.MaxValueCrossing) / BoxReadAnswerShare)
 	// A CAP STILL AHEAD on the asker's clock, and one already passed: the
 	// host reads the deadline against its own.
-	ahead := PendingRun{TurnID: "t1", Deadline: time.Now().Add(time.Hour).UTC()}
-	passed := PendingRun{TurnID: "t1", Deadline: time.Now().Add(-time.Hour).UTC()}
+	ahead := PendingRun{TurnID: "t1", Deadline: fleettime.StoredDeadline(time.Now().Add(time.Hour))}
+	passed := PendingRun{TurnID: "t1", Deadline: fleettime.StoredDeadline(time.Now().Add(-time.Hour))}
 	for name, ask := range map[string]struct {
 		run  PendingRun
 		read BoxRead

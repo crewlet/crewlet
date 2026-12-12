@@ -719,6 +719,7 @@ func TestANegativeBoundOnANodesCollectionsIsRefused(t *testing.T) {
 		{3, 3, false},
 	} {
 		c, err := NewCoordinator(CoordinatorOptions{
+			Fleet:  fleetOf(nil),
 			Pushes: &pushSpy{}, Answers: rigAnswers(), Lease: leased(rigLease), Audience: &audienceSpy{},
 			Queue: rig.queue, Pending: rig.pending, Manager: rig.manager, Resume: rig.resumer,
 			Collections: tc.collections,

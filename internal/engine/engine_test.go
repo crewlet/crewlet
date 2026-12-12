@@ -149,7 +149,7 @@ func TestTurnSettingsComeFromTheEpochNotALiveCell(t *testing.T) {
 	// An in-flight turn holds the epoch it started under, so a mid-turn
 	// config swap is unrepresentable.
 	c := company(t, companyDoc+"\nturn_engine:\n  max_iterations: 7\n  delegation_depth_limit: 2\n")
-	got := c.TurnSettings(time.Time{})
+	got := c.TurnSettings(fleettime.Deadline{}, fleettime.New(nil, nil))
 	if got.MaxIterations != 7 || got.DelegationDepthLimit != 2 {
 		t.Errorf("settings = %+v", got)
 	}
@@ -158,11 +158,15 @@ func TestTurnSettingsComeFromTheEpochNotALiveCell(t *testing.T) {
 	}
 	// The wall-clock deadline comes off the TURN, not the epoch.
 	if !got.Deadline.IsZero() {
-		t.Errorf("an uncapped turn produced a deadline of %s", got.Deadline)
+		t.Errorf("an uncapped turn produced a deadline of %s", got.Deadline.Shown())
 	}
-	deadline := time.Date(2026, 9, 1, 9, 3, 0, 0, time.UTC)
-	if capped := c.TurnSettings(deadline); !capped.Deadline.Equal(deadline) {
-		t.Errorf("Deadline = %s, want the turn's %s", capped.Deadline, deadline)
+	deadline := fleettime.StoredDeadline(time.Date(2026, 9, 1, 9, 3, 0, 0, time.UTC))
+	capped := c.TurnSettings(deadline, fleettime.New(nil, nil))
+	if !capped.Deadline.Equal(deadline) {
+		t.Errorf("Deadline = %s, want the turn's %s", capped.Deadline.Shown(), deadline.Shown())
+	}
+	if capped.Fleet.IsZero() {
+		t.Error("a capped turn's settings carry no fleet's time to judge its cap on")
 	}
 }
 

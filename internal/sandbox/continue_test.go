@@ -231,6 +231,7 @@ func TestAJobContinuedInItsKeptBoxStartsOnRefreshedFiles(t *testing.T) {
 	}
 	launcherFor := func(rig *coordRig, got *[]handed) *Coordinator {
 		c, err := NewCoordinator(CoordinatorOptions{
+			Fleet:   fleetOf(func() time.Time { return rig.now }),
 			Answers: rigAnswers(), Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,
 			Resume: &resumeSpy{}, Audience: &audienceSpy{}, Lease: leased(rigLease), Pushes: &pushSpy{},
 			// The rig's clock, which dated the kept box ([KeptBoxMaxAge]).
