@@ -6,12 +6,11 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // measured is how closely a skewed node in these cases knows the fleet's time:
-// inside iam.WindowClockErr, so its measure is used.
+// inside fleettime.WindowClockErr, so its measure is used.
 const measured = 5 * time.Second
 
 // skewedAt is a node whose own clock reads fleet+skew and which has measured
@@ -68,10 +67,10 @@ func TestATrackerReadIsNeverEarlyOnASkewedAsker(t *testing.T) {
 	// A MEASURE LOOSER THAN THE CAP IS NO MEASURE: the node judges on its own
 	// reading, as every fleet-time judgment does (ADR-0203).
 	loose := fleettime.New(func() time.Time { return fleet },
-		func() (time.Duration, time.Duration, bool) { return 0, iam.WindowClockErr + time.Second, true })
+		func() (time.Duration, time.Duration, bool) { return 0, fleettime.WindowClockErr + time.Second, true })
 	if got := worklet.TrackerNow(loose); !got.Equal(fleet) {
 		t.Errorf("a node measured to %v asks at %v, want its own reading %v",
-			iam.WindowClockErr+time.Second, got, fleet)
+			fleettime.WindowClockErr+time.Second, got, fleet)
 	}
 }
 

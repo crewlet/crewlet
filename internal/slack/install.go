@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -36,14 +35,14 @@ const InstallTTL = 15 * time.Minute
 
 // claimAge is how long a link's nonce claims are held. A state is honoured
 // until the minter's latest plus [InstallTTL], read on each node's clock
-// corrected within iam.WindowClockErr, and the claims are judged on the spends
+// corrected within fleettime.WindowClockErr, and the claims are judged on the spends
 // bucket's clock, which a failover may move twice objstore.AssumedClockSkew
 // ahead (ADR-0201, ADR-0210): so the issued claim outlives the state by
 // 2(w_mint + w_spend) and that jump, and every landing a node honours finds it.
 // The spent claim, taken later, lapses later: a replay finds the spend or, past
 // both, no issue. A node with no measure judges on its raw clock, ADR-0203's
 // accepted case. Held within coord.MaxSpendClaimTTL, by a test.
-const claimAge = InstallTTL + 4*iam.WindowClockErr + 2*objstore.AssumedClockSkew
+const claimAge = InstallTTL + 4*fleettime.WindowClockErr + 2*objstore.AssumedClockSkew
 
 // installDomain separates install states from every other token the keyring
 // signs, so a per-run token never opens as an install state.
@@ -112,7 +111,7 @@ func NewInstalls(opts InstallOptions) (*Installs, error) {
 	case opts.Clock.IsZero():
 		return nil, errors.New("slack: InstallOptions.Clock is unset; pass the engine's FleetTime()")
 	}
-	opts.Clock = opts.Clock.WithinAtMost(iam.WindowClockErr)
+	opts.Clock = opts.Clock.WithinAtMost(fleettime.WindowClockErr)
 	if opts.Admin == nil {
 		opts.Admin = NewAdmin(nil)
 	}

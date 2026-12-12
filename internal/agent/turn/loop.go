@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -385,9 +384,9 @@ func (s Settings) pastCap(checked bool, started fleettime.Started, ran int) *Bre
 }
 
 // capClock is one reading of the fleet's time the wall-clock cap is judged
-// on, its measure held to iam.WindowClockErr: never early, at most 40 s late.
+// on, its measure held to fleettime.WindowClockErr: never early, at most 40 s late.
 func (s Settings) capClock() fleettime.Clock {
-	return s.Fleet.WithinAtMost(iam.WindowClockErr).Pinned()
+	return s.Fleet.WithinAtMost(fleettime.WindowClockErr).Pinned()
 }
 
 func (s Settings) iterations() int {

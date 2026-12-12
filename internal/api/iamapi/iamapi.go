@@ -310,7 +310,7 @@ type Options struct {
 	// Fleet is the fleet's time every window this surface mints or judges is
 	// on: a session's liveness, and a reset link's, a first password link's,
 	// an invitation's and a token's expiry (ADR-0203), held to
-	// [iam.WindowClockErr]. Required: the engine's FleetTime().
+	// [fleettime.WindowClockErr]. Required: the engine's FleetTime().
 	Fleet fleettime.Clock
 
 	// Withheld refuses a use of a feature whatever runs the engine
@@ -386,7 +386,7 @@ func New(opts Options) (*Service, error) {
 		audit:   opts.Audit,
 		mail:    opts.Mail,
 		now:     opts.Now,
-		fleet:   opts.Fleet.WithinAtMost(iam.WindowClockErr), withheld: opts.Withheld,
+		fleet:   opts.Fleet.WithinAtMost(fleettime.WindowClockErr), withheld: opts.Withheld,
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }

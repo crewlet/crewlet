@@ -680,7 +680,7 @@ func TestAnAnsweredBrowserCallNeverHoldsItsTurn(t *testing.T) {
 
 // THE BACKSTOP NOMINATES EXACTLY THE TURNS PROPOSAL.LAPSED CLOSES, for every
 // scope and state at every instant, on ONE pinned reading of a clock
-// unmeasured, measured within iam.WindowClockErr, or measured between it and
+// unmeasured, measured within fleettime.WindowClockErr, or measured between it and
 // objstore.AssumedClockSkew (which the cap reads as the raw clock), and ONE
 // reading of the assistant log's clock, or none (ADR-0210): the SQL is
 // Lapsed's rule, so a turn the rule would close is never left parked
@@ -711,7 +711,7 @@ func TestTheBackstopNominatesExactlyTheTurnsLapsedCloses(t *testing.T) {
 		}
 	}
 	first := all[0].p.CreatedAt
-	for _, within := range []time.Duration{0, iam.WindowClockErr, 3 * iam.WindowClockErr} {
+	for _, within := range []time.Duration{0, fleettime.WindowClockErr, 3 * fleettime.WindowClockErr} {
 		for _, after := range []time.Duration{time.Second, 44 * time.Second, 50 * time.Second,
 			3 * time.Minute, 4 * time.Minute, 15*time.Minute - within, 15 * time.Minute,
 			16 * time.Minute, time.Hour} {

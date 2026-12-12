@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactserve/ticket"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -396,7 +395,7 @@ func TestATicketAnotherNodeMintedIsNeverExpiredEarly(t *testing.T) {
 
 // A MEASURE WIDER THAN THE CAP COUNTS AS NONE: every ticket ends with the
 // credential its frame is bound to, so a serving node 25 minutes ahead,
-// measured exactly but to within a nanosecond more than [iam.WindowClockErr],
+// measured exactly but to within a nanosecond more than [fleettime.WindowClockErr],
 // reads a ticket with 20 minutes left as expired on its raw clock; at the cap
 // the measure corrects it.
 //
@@ -416,7 +415,7 @@ func TestATicketIsJudgedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
 	for _, tc := range []struct {
 		within time.Duration
 		want   ticket.Verdict
-	}{{iam.WindowClockErr, ticket.Valid}, {iam.WindowClockErr + time.Nanosecond, ticket.Expired}} {
+	}{{fleettime.WindowClockErr, ticket.Valid}, {fleettime.WindowClockErr + time.Nanosecond, ticket.Expired}} {
 		server, err := ticket.New(m, fleettime.New(func() time.Time { return fleet.Add(ahead) },
 			func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true }))
 		if err != nil {

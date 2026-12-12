@@ -4151,7 +4151,7 @@ func (c *Coordinator) unclaimHeld(ctx context.Context, run PendingRun, refusal R
 	}
 	// THE DEADLINE SHOWN AGAINST A RAW HOLD (pending.go's HeldUntil): the hold
 	// lifts on its judge's own clock, so up to that clock's lead on the fleet's
-	// (objstore.AssumedClockSkew at most) plus 2·iam.WindowClockErr before
+	// (objstore.AssumedClockSkew at most) plus 2·fleettime.WindowClockErr before
 	// PastDeadline holds, or up to its lag after. Sound because the hold only
 	// times when the completion is asked again: the run is ended only by
 	// PastDeadline, on fleet time, so an early lift costs a refused resume and a

@@ -8,7 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -295,7 +295,7 @@ func caseWrote(t *testing.T, err error) {
 // A HEALTHY MEASURE CORRECTS THE IDENTITY WINDOWS: puts acknowledged in half
 // a second, as a replicated put across regions is, and a store clock slewing
 // at NTP's 500 ppm limit leave fleet time's error well within
-// [iam.WindowClockErr], so the cap takes no healthy measure from them.
+// [fleettime.WindowClockErr], so the cap takes no healthy measure from them.
 //
 // Mutation: tighten the cap below such a measure, and this is red.
 func TestAHealthyMeasureIsWithinTheIdentityWindowsCap(t *testing.T) {
@@ -309,9 +309,9 @@ func TestAHealthyMeasureIsWithinTheIdentityWindowsCap(t *testing.T) {
 		store += slew
 	}
 	_, within, ok := cc.c.Offset()
-	if !ok || within > iam.WindowClockErr {
+	if !ok || within > fleettime.WindowClockErr {
 		t.Fatalf("a healthy fleet measures within %v (measured %v), want at most the cap %v",
-			within, ok, iam.WindowClockErr)
+			within, ok, fleettime.WindowClockErr)
 	}
-	t.Logf("a healthy cross-region measure errs by %v, the cap %v", within, iam.WindowClockErr)
+	t.Logf("a healthy cross-region measure errs by %v, the cap %v", within, fleettime.WindowClockErr)
 }

@@ -2750,7 +2750,7 @@ func TestTheIdentityTrailIsRefusedWhileTheAuditLogIsWithheld(t *testing.T) {
 
 // AN INVITATION IS STAMPED ON THE CAPPED CLOCK: a surface on a node two hours
 // ahead, measured exactly but to within a nanosecond more than
-// [iam.WindowClockErr], stamps the expiry on its raw clock; at the cap, at the
+// [fleettime.WindowClockErr], stamps the expiry on its raw clock; at the cap, at the
 // fleet's latest.
 //
 // Mutation: build the surface on the clock as handed, and this is red.
@@ -2759,13 +2759,13 @@ func TestAnInvitationIsStampedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
 	const ahead = 2 * time.Hour
 	for _, tc := range []struct {
 		within, from time.Duration
-	}{{iam.WindowClockErr, iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, ahead}} {
+	}{{fleettime.WindowClockErr, fleettime.WindowClockErr}, {fleettime.WindowClockErr + time.Nanosecond, ahead}} {
 		fleet := fleettime.New(func() time.Time { return at.Add(ahead) },
 			func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })
 		r := newRig(t, func(o *iamapi.Options) { o.Fleet = fleet })
 		// The step-up this needs, proved on this node's own capped clock.
 		admin := administrator()
-		admin.ReauthAt = fleet.WithinAtMost(iam.WindowClockErr).Proved().Lapse(time.Hour)
+		admin.ReauthAt = fleet.WithinAtMost(fleettime.WindowClockErr).Proved().Lapse(time.Hour)
 		got := r.as(admin, http.MethodPost, "/iam/invitations",
 			map[string]any{"email": "sarah@example.com", "seat": "platform-lead",
 				"grants": iam.Apps})

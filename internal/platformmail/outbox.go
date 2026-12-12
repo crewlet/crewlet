@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -123,7 +122,7 @@ func New(o Options) (*Outbox, error) {
 	}
 	// CAPPED AS THE INVITATION'S OWN DEADLINE IS MINTED (iamapi), so one
 	// measure is never trusted two ways.
-	return &Outbox{store: o.Store, clock: o.Clock.WithinAtMost(iam.WindowClockErr), cipher: o.Cipher,
+	return &Outbox{store: o.Store, clock: o.Clock.WithinAtMost(fleettime.WindowClockErr), cipher: o.Cipher,
 		hook: o.Hook, sweep: o.Sweep, metrics: o.Metrics, now: o.Now, wake: make(chan struct{}, 1),
 		fresh: map[string]struct{}{}}, nil
 }

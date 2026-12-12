@@ -57,14 +57,14 @@ const manifestTTL = coord.SetupOnceRetention
 
 // stateClaimAge is how long a state's spent claim is held. A state is
 // honoured until the minter's latest plus [manifestTTL], on clocks corrected
-// within iam.WindowClockErr, and its claim is judged on the spends bucket's
+// within fleettime.WindowClockErr, and its claim is judged on the spends bucket's
 // clock, which a failover may move twice objstore.AssumedClockSkew ahead
 // (ADR-0201, ADR-0210): so it outlives the state by 2(w_mint + w_spend) and
 // that jump. A state that outlived its claim would open again, a bearer
 // credential that works as often as it is presented. A node with no measure
 // judges on its raw clock, ADR-0203's accepted case. Held within
 // coord.MaxSpendClaimTTL, which the bucket refuses past, by a test.
-const stateClaimAge = manifestTTL + 4*iam.WindowClockErr + 2*objstore.AssumedClockSkew
+const stateClaimAge = manifestTTL + 4*fleettime.WindowClockErr + 2*objstore.AssumedClockSkew
 
 // stateAAD binds a sealed state to this flow, so no other envelope the
 // keyring seals — a login flight, a stored secret — opens as one.
@@ -188,8 +188,10 @@ func newAppFlow(s *Service, cipher secrets.Cipher, spent StateClaims) *AppFlow {
 func (s *Service) AppFlow() *AppFlow { return s.appFlow }
 
 // clock is the fleet's time a state is minted and judged on, its measure
-// capped at iam.WindowClockErr so the spent claim outlives the state.
-func (f *AppFlow) clock() fleettime.Clock { return f.service.fleet.WithinAtMost(iam.WindowClockErr) }
+// capped at fleettime.WindowClockErr so the spent claim outlives the state.
+func (f *AppFlow) clock() fleettime.Clock {
+	return f.service.fleet.WithinAtMost(fleettime.WindowClockErr)
+}
 
 // spend records a state as used, and reports whether it already was.
 //
