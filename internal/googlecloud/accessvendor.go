@@ -464,10 +464,11 @@ func (w *writes) result() seataccess.StepResult {
 
 // Apply takes one step at Google, chosen by its op and its place in the op.
 //
-// A STEP THAT WROTE SAYS WHAT THE SEAT WAITS ON ([seataccess.StepResult.Settling]):
+// A STEP THAT WROTE SAYS WHAT THE SEAT WAITS ON ([seataccess.StepResult.Settling]),
+// failed or not, since Google applies a write whatever came after it:
 // Google is still creating a new account, still applying a grant, which its
-// token waits on, or still applying any other change. The sync ends OK all
-// the same, since nobody owes a step.
+// token waits on, or still applying any other change. A settling alone never
+// fails the sync, since nobody owes a step.
 func (s *accessSession) Apply(ctx context.Context, in seataccess.ApplyInput) (seataccess.StepResult, error) {
 	switch in.Step.Op {
 	case seataccess.OpCreate:
@@ -587,7 +588,7 @@ func (s *accessSession) grantLevel(ctx context.Context, in seataccess.ApplyInput
 		}
 		var w writes
 		if err := s.delegate(ctx, sa, &w); err != nil {
-			return seataccess.StepResult{}, err
+			return w.result(), err
 		}
 		err := s.converge(ctx, sa.Email, in.Want, known(in), &w)
 		return w.result(), err
@@ -787,11 +788,11 @@ func (s *accessSession) enable(ctx context.Context, in seataccess.ApplyInput) (s
 			}
 			w.note(false, s.client.clock().Now())
 			if err := s.awaitDisabled(ctx, sa.UniqueID, false); err != nil {
-				return seataccess.StepResult{}, err
+				return w.result(), err
 			}
 		}
 		if err := s.delegate(ctx, sa, &w); err != nil {
-			return seataccess.StepResult{}, err
+			return w.result(), err
 		}
 		err := s.converge(ctx, sa.Email, in.Want, known(in), &w)
 		return w.result(), err
@@ -810,7 +811,7 @@ func (s *accessSession) disable(ctx context.Context, in seataccess.ApplyInput) (
 			w.note(false, s.client.clock().Now())
 		}
 		if err := s.awaitDisabled(ctx, sa.UniqueID, true); err != nil {
-			return seataccess.StepResult{}, err
+			return w.result(), err
 		}
 		res := w.result()
 		res.Disabled = true

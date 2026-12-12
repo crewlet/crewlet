@@ -178,6 +178,30 @@ func TestALaneTurnedOffRecordsItsSettling(t *testing.T) {
 	}
 }
 
+// A STEP THAT FAILS AFTER ITS WRITE KEEPS ITS SETTLING: the vendor applies
+// what it wrote whatever came after, so the lane waits on it as on a step
+// that succeeded, and the sync still fails.
+//
+// Mutation: take a step's settling only when it succeeded, and the lane
+// records none.
+func TestAStepThatFailsAfterItsWriteKeepsItsSettling(t *testing.T) {
+	t.Parallel()
+	h := newHarness()
+	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{
+		seataccess.OpCreate: {Reason: "granting", Until: at.Add(10 * time.Minute)}}
+	h.v.Refuse = map[seataccess.Op]*seataccess.Refusal{
+		seataccess.OpCreate: {Said: "the vendor's read-back did not show the grant"}}
+	h.syncOn(t, settlingCompany("a"), node{}, at)
+	lane := h.record(t).Lanes[dd]
+	if lane.Sync == nil || lane.Sync.Outcome != seataccess.OutcomeFailed {
+		t.Fatalf("the lane's sync is %+v, want it failed: the case's own premise", lane.Sync)
+	}
+	granted := seataccess.SettleClock(node{}.clock(at)).DeadlineIn(10 * time.Minute)
+	if lane.Settling == nil || lane.Settling.Reason != "granting" || !lane.Settling.Until.Equal(granted) {
+		t.Fatalf("the failed step's lane recorded %+v, want its write's settling", lane.Settling)
+	}
+}
+
 // A SETTLING ENCODES BYTE FOR BYTE AS ITS TIME DID: the ledger's records keep
 // their bytes across the retype to a fleet deadline.
 func TestASettlingEncodesAsItsTimeDid(t *testing.T) {

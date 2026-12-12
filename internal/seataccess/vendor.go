@@ -295,7 +295,9 @@ type StepResult struct {
 
 	// Settling is set by a step whose grant the vendor has written and is
 	// still applying, so the seat cannot use it yet. The sync records it on
-	// the lane and ends OK: nobody owes a step, so it is never a [Waiting].
+	// the lane, from a step that then failed too, since the vendor applies
+	// the write whatever came after it. It is never a [Waiting]: nobody owes
+	// a step.
 	Settling *StepSettling
 }
 

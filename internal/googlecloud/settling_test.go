@@ -123,6 +123,48 @@ func TestANewAccountIsGoogleStillCreatingIt(t *testing.T) {
 	}
 }
 
+// A GRANT WRITTEN BY A STEP THAT THEN FAILED STILL SETTLES: a level step on
+// an account its token grant is missing from writes that grant first, and
+// Google applies it whatever the read-back after it showed, so the step
+// answers its wait beside its failure, and a refused token in that window is
+// Google still granting ([googlecloud.GrantSettled]).
+//
+// Mutation: answer a delegate's failure with no result, and the grant's wait
+// is lost.
+func TestAGrantWrittenByAStepThatThenFailedStillSettles(t *testing.T) {
+	t.Parallel()
+	w := newSyncWorld(t, "", projectWeb)
+	session, err := w.vendor.Open(t.Context(), w.open())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := seataccess.Desired{Enabled: true, Level: config.GoogleCloudLevelViewer, Scope: []string{projectWeb}}
+	made, err := session.Apply(t.Context(), seataccess.ApplyInput{
+		Seat: seataccess.SeatRef{Handle: "sre"}, Lane: lane,
+		Step: seataccess.Step{Op: seataccess.OpCreate, Index: 0, Verb: seataccess.VerbCreate}, Want: want,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// EVERY READ-BACK OF THE GRANT IS STALE past the bound, so the step fails
+	// after its write.
+	w.f.edit(func(f *fakeGoogle) { f.lag = 1 << 20 })
+	written := w.clock.now()
+	res, err := session.Apply(t.Context(), seataccess.ApplyInput{
+		Seat: seataccess.SeatRef{Handle: "sre"}, Lane: lane,
+		Step: seataccess.Step{Op: seataccess.OpLevel, Index: 0, Verb: seataccess.VerbGrant}, Want: want,
+		Record: &seataccess.Record{Account: &seataccess.Account{ID: made.AccountID, Name: made.Account}},
+	})
+	if err == nil {
+		t.Fatal("the grant step read its grant back, want it to fail: the case's own premise")
+	}
+	if s := res.Settling; s == nil || s.Reason != googlecloud.ReasonGranting ||
+		!s.Until.Equal(written.Add(googlecloud.GrantSettle)) {
+		t.Fatalf("the failed grant step answers %+v, want Google applying its grant until %v", s,
+			written.Add(googlecloud.GrantSettle))
+	}
+}
+
 // THE RECORDED SETTLING IS THE MARK OF THE LAST WRITE: after a quiet pass has
 // replaced the sync that wrote, a stale read inside the bound is still read
 // again rather than judged drift.

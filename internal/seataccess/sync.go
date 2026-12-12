@@ -704,6 +704,8 @@ func (s *syncer) take(
 		if err == nil {
 			err = s.absorb(ctx, rec, step, res, &eff)
 		}
+		// A WRITE THE STEP MADE SETTLES whether or not the step then failed.
+		settling = settling.later(s.settlingOf(res.Settling))
 		if err != nil {
 			result.Steps = append(result.Steps, StepOutcome{Step: step})
 			result.Outcome = OutcomeFailed
@@ -711,7 +713,6 @@ func (s *syncer) take(
 			break
 		}
 		prior = append(prior, res)
-		settling = settling.later(s.settlingOf(res.Settling))
 		done := StepOutcome{Step: step, Done: true}
 		if res.Did != "" {
 			done.Text = res.Did

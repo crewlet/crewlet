@@ -123,6 +123,8 @@
   - `internal/agent/builtin.TestTheWorkToolsAskAtTheFleetsEarliestEdge`
   - `internal/agent/prefetch.TestATurnsOpenAsksAreReadAtTheFleetsEarliestEdgeOnce`
   - `internal/api/queries.TestTheWorkAnswersAskAtTheFleetsEarliestEdge`
+  - `internal/seataccess.TestAStepThatFailsAfterItsWriteKeepsItsSettling`
+  - `internal/googlecloud.TestAGrantWrittenByAStepThatThenFailedStillSettles`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -251,7 +253,8 @@ receipt, and at most 40 s late; the receiver's own skew against whoever
 stated the instant is inherent to reading it, as checking it against now
 already is. A seat access lane's settling (`seataccess.Settling`) is one: the
 syncing node converts its vendor's guess on the pass's reading
-(`syncer.settlingOf`), the lane keeps the one that ends last
+(`syncer.settlingOf`) from every step that wrote, failed or not, the lane
+keeps the one that ends last
 (`fleettime.Deadline.Later`), and every judge (`seataccess.ToolOf`, the sync,
 Google Cloud's read-back bound and `googlecloud.GrantSettled`, each a span
 past the settling built with `Deadline.Plus`) reads `seataccess.SettleClock`.
