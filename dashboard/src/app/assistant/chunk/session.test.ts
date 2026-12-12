@@ -1076,6 +1076,48 @@ test("a refused question is said in the engine's words wherever a fixed one coul
   ).toBe("Can't answer right now. Try again in a moment, or ask another node.");
 });
 
+// A QUESTION MAY HAVE LANDED unless a refusal of the engine's said nothing was
+// done: no answer came back, one the engine did not write, or the engine said
+// it cannot tell. A read is then the question's to draw. Mutations: read it
+// off the code alone, or off whether the engine wrote the answer, and this
+// fails.
+test.each([
+  {
+    said: "a refusal of the engine's",
+    status: 429,
+    body: { error: "assistant_busy" },
+    marked: true,
+    unknown: false,
+  },
+  {
+    said: "a condition the engine names",
+    status: 503,
+    body: { error: "unavailable" },
+    marked: true,
+    unknown: false,
+  },
+  { said: "no answer", status: 0, body: {}, marked: false, unknown: true },
+  {
+    said: "a gateway's answer",
+    status: 502,
+    body: { error: "unavailable" },
+    marked: false,
+    unknown: true,
+  },
+  {
+    said: "the engine unable to tell",
+    status: 503,
+    body: { error: "unavailable", outcome: "unknown", op_id: "op-1" },
+    marked: true,
+    unknown: true,
+  },
+])(
+  "a question answered with $said may have landed: $unknown",
+  ({ status, body, marked, unknown }) => {
+    expect(sendRefusalOf(new RestError(status, body, 2, marked)).unknown).toBe(unknown);
+  },
+);
+
 // WHAT CAME BACK UNDER THE ENGINE'S MARK AND COULD NOT BE READ reached it: a
 // conversation it could not open is said in the reader's own sentence, never
 // as Crewlet unreached, and one without the mark still as unreached.
@@ -1116,6 +1158,7 @@ test("a gateway's answer to a question names no wait, code or conversation gone"
     hint: null,
     retryAfterSeconds: null,
     remedy: null,
+    unknown: true,
   });
   expect(sendRefusalOf(new RestError(429, { error: "assistant_busy" }, 30, true))).toMatchObject({
     code: "assistant_busy",

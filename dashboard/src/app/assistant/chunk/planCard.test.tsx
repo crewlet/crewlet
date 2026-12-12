@@ -198,6 +198,7 @@ const refusal = (sentence: string, code = "assistant_busy"): SendRefusal => ({
   hint: null,
   retryAfterSeconds: null,
   remedy: null,
+  unknown: false,
 });
 
 /** The id another tab of the person's names itself by in a claim. */
@@ -4956,6 +4957,7 @@ test("a browser send refused before its turn began settles, and its step offers 
         hint: null,
         retryAfterSeconds: null,
         remedy: null,
+        unknown: false,
       },
     } as TurnView;
     drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [refused]);

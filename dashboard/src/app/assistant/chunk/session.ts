@@ -414,6 +414,7 @@ export function sendRefusalOf(err: RestError): SendRefusal {
       hint: null,
       retryAfterSeconds: null,
       remedy: null,
+      unknown: true,
     };
   }
   // THE WAIT THE ENGINE NAMED, on a 429 (the person's question limit) or a
@@ -426,6 +427,8 @@ export function sendRefusalOf(err: RestError): SendRefusal {
     hint: err.code === "assistant_model_not_ready" && err.hint !== "" ? err.hint : null,
     retryAfterSeconds: typeof retry === "number" && retry > 0 ? Math.ceil(retry) : null,
     remedy: err.code === "budget_exhausted" ? err.remedy : null,
+    // A WRITE THE ENGINE CANNOT ACCOUNT FOR is no refusal: it may have landed.
+    unknown: err.body.outcome === "unknown",
   };
 }
 
@@ -1002,6 +1005,9 @@ async function post(
             hint: null,
             retryAfterSeconds: null,
             remedy: null,
+            // A FAULT OF THIS TAB'S OWN, which nothing here places before the
+            // question left or after it landed.
+            unknown: true,
           };
     dispatch({ type: "refused", key, refusal });
     // A MODEL THE ENGINE KNOWS IS NOT READY: the drawer's notice is drawn now,

@@ -36,6 +36,7 @@ import {
   openTurn,
   reduce,
   type ConversationView,
+  type SendRefusal,
   type TurnEvent,
   type TurnPhase,
 } from "./turn.ts";
@@ -143,6 +144,7 @@ describe("one row per move of the state machine", () => {
         hint: null,
         retryAfterSeconds: 30,
         remedy: null,
+        unknown: false,
       },
     });
     expect(phase(view)).toBe("refused");
@@ -162,6 +164,7 @@ describe("one row per move of the state machine", () => {
         hint: null,
         retryAfterSeconds: null,
         remedy: null,
+        unknown: false,
       },
     });
     expect(phase(view)).toBe("refused");
@@ -709,14 +712,16 @@ describe("a conversation read again", () => {
     hint: null,
     retryAfterSeconds: 30,
     remedy: null,
+    unknown: false,
   };
 
-  // THIS TAB'S QUESTIONS THE ENGINE NEVER TOOK are in no read: those ending
-  // the conversation, on their way or turned away, stay at its end after
-  // what the read holds, a refusal's words with them; one the engine took is
-  // the read's to hold, one the thread went on past goes, as a reload drops
-  // it, and a transcript of another conversation keeps none. Mutation: draw
-  // the read's turns alone, or keep every question never taken, and this fails.
+  // THIS TAB'S QUESTIONS THE ENGINE HAS NOT TAKEN are in no read: those ending
+  // the conversation, on their way or turned away by the engine, stay at its
+  // end after what the read holds, a refusal's words with them; one the
+  // engine took is the read's to hold, one the thread went on past goes, as a
+  // reload drops it, and a transcript of another conversation keeps none.
+  // Mutation: draw the read's turns alone, or keep every question never
+  // taken, and this fails.
   test("keeps this tab's questions the engine never took at its end, and a transcript of another keeps none", () => {
     const OTHER = "99999999-9999-4999-8999-999999999999";
     const TAKEN = "88888888-8888-4888-8888-888888888888";
@@ -738,6 +743,58 @@ describe("a conversation read again", () => {
     const taken = reduce(again, { type: "accepted", key: "k3", turnId: TAKEN, afterSeq: 0 });
     expect(reduce(taken, read(CONV, TURN)).turns.map((t) => t.key)).toEqual([TURN]);
     expect(reduce(refused, read(OTHER, TURN)).turns.map((t) => t.key)).toEqual([TURN]);
+  });
+
+  // A QUESTION WHOSE OUTCOME IS UNKNOWN may have landed: its answer was lost,
+  // or the engine said it cannot tell. The read holds it or not, and the
+  // thread may have gone on past every question before it. Kept after what
+  // the read holds, a question the engine took was drawn twice, once as not
+  // sent, while it ended the thread. One asked after it is kept. Mutations:
+  // keep every question with no turn, only drop the unknown one, or tell an
+  // unknown outcome by the code alone, and this fails.
+  test.each([
+    {
+      outcome: "an answer lost",
+      code: "",
+      sentence: "The question could not be sent. Check your connection and try again.",
+      retryAfterSeconds: null,
+    },
+    {
+      outcome: "the engine unable to tell",
+      code: "unavailable",
+      sentence: "Can't answer right now. Try again in a moment, or ask another node.",
+      retryAfterSeconds: 2,
+    },
+  ])("leaves a question to the read, and every question before it, for $outcome", (said) => {
+    const TAKEN = "88888888-8888-4888-8888-888888888888";
+    const unknown: SendRefusal = {
+      code: said.code,
+      sentence: said.sentence,
+      hint: null,
+      retryAfterSeconds: said.retryAfterSeconds,
+      remedy: null,
+      unknown: true,
+    };
+    const asked = (view: ConversationView, key: string, refusal?: SendRefusal) => {
+      const sending = reduce(view, { ...SENT[0]!, key } as TurnEvent);
+      return refusal ? reduce(sending, { type: "refused", key, refusal }) : sending;
+    };
+    const drawn = (view: ConversationView) => view.turns.map((t) => [t.key, t.phase]);
+    const shown = after(read(CONV, TURN));
+    const unanswered = asked(shown, "k2", unknown);
+    expect(drawn(reduce(unanswered, read(CONV, TURN, TAKEN)))).toEqual([
+      [TURN, "completed"],
+      [TAKEN, "completed"],
+    ]);
+    const gonePast = asked(asked(shown, "k1", busy), "k2", unknown);
+    expect(drawn(reduce(gonePast, read(CONV, TURN)))).toEqual([[TURN, "completed"]]);
+    const later = asked(asked(unanswered, "k3", busy), "k4");
+    expect(drawn(reduce(later, read(CONV, TURN, TAKEN)))).toEqual([
+      [TURN, "completed"],
+      [TAKEN, "completed"],
+      ["k3", "refused"],
+      ["k4", "sending"],
+    ]);
   });
 
   // A READ THE ENGINE ANSWERED AFTER TAKING THIS TAB'S QUESTION, before the
