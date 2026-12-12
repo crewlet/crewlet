@@ -16,11 +16,12 @@ import (
 // The whole company has to agree on it: it is pressed through one node, shown
 // to every administrator, and read by a rotation's promote, refused unless every
 // server's latest test with the staged authority passed. So it is one record per
-// server and authority in the coordination store, CURRENT VALUE ONLY: a later
-// test replaces it, and removing the server deletes its records. A record holds
-// at most [maxSSHTestSteps] steps, each sentence cut to [MaxSSHTestDetailBytes]
-// by the writer ([SSHTest.Validate] refuses one it did not); nothing else a
-// server printed is kept.
+// server and authority in the coordination store, CURRENT VALUE ONLY: the last
+// test written replaces it, in the register's order and never by a node's
+// clock, and removing the server deletes its records. A record holds at most
+// [maxSSHTestSteps] steps, each sentence cut to [MaxSSHTestDetailBytes] by the
+// writer ([SSHTest.Validate] refuses one it did not); nothing else a server
+// printed is kept.
 
 // SSHTest is one server's latest test with one authority.
 type SSHTest struct {
@@ -32,8 +33,9 @@ type SSHTest struct {
 	// about the host once they change.
 	HostDigest string `json:"host_digest,omitempty"`
 
-	// At is when the test was pressed; By, ByKind and OperatorID who
-	// pressed it, as [ModelRetry] records them.
+	// At is when the test was pressed, on the pressing node's clock: shown,
+	// never compared ([SSHTest.WrittenAfter] orders tests). By, ByKind and
+	// OperatorID are who pressed it, as [ModelRetry] records them.
 	At         time.Time     `json:"at"`
 	By         string        `json:"by"`
 	ByKind     iam.ActorKind `json:"by_kind"`
@@ -45,9 +47,16 @@ type SSHTest struct {
 	// Steps are the steps taken, in order.
 	Steps []SSHTestStep `json:"steps"`
 
-	// Version is the store's version of the record as it was read. Opaque.
+	// Version is the store's version of the record as it was read. It orders
+	// writes within the positions bucket ([SSHTest.WrittenAfter]): compare
+	// only versions of one bucket.
 	Version uint64 `json:"-"`
 }
+
+// WrittenAfter reports whether s was written after o: by their versions, the
+// positions bucket's own order, never by the clocks that pressed them. Both
+// must have been read from the one bucket.
+func (s SSHTest) WrittenAfter(o SSHTest) bool { return s.Version > o.Version }
 
 // SSHTestStep is one step's id, verdict and sentence.
 type SSHTestStep struct {
@@ -151,8 +160,9 @@ type SSHTests interface {
 	// ListSSHTests returns every latest test, ordered by host, then authority.
 	ListSSHTests(ctx context.Context) ([]SSHTest, error)
 
-	// PutSSHTest records a test, keeping whichever of it and the stored one is
-	// LATER, and returns the record held after the call.
+	// PutSSHTest records a test over whatever the entry holds, and returns it
+	// as stored. A test is recorded as it ends, so the last to finish stands,
+	// in the register's order, whatever its [SSHTest.At].
 	PutSSHTest(ctx context.Context, s SSHTest) (SSHTest, error)
 
 	// DeleteSSHTest removes a test at a version, reporting whether that

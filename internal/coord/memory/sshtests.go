@@ -47,7 +47,8 @@ func (f *Fleet) ListSSHTests(context.Context) ([]coord.SSHTest, error) {
 	return f.sshTests.sortedLocked(), nil
 }
 
-// PutSSHTest records a test, keeping the later stamp.
+// PutSSHTest records a test over whatever the entry holds, versioned by the
+// fleet's one counter, so versions order writes as the register's do.
 func (f *Fleet) PutSSHTest(_ context.Context, s coord.SSHTest) (coord.SSHTest, error) {
 	if err := s.Validate(); err != nil {
 		return coord.SSHTest{}, err
@@ -58,9 +59,6 @@ func (f *Fleet) PutSSHTest(_ context.Context, s coord.SSHTest) (coord.SSHTest, e
 	entry := coord.SSHTestEntry(s.Host, s.Authority)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if held, ok := f.sshTests.records[entry]; ok && !s.At.After(held.At) {
-		return held, nil
-	}
 	return f.sshTests.storeLocked(f, entry, s), nil
 }
 
