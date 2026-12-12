@@ -593,7 +593,7 @@ func TestTheItemQueryStandsTheDueDateOnTheCompanyClock(t *testing.T) {
 	}
 	now := time.Date(2031, time.April, 17, 6, 30, 0, 0, time.UTC)
 	w := &stubWork{}
-	src := queries.Sources{FleetTime: fleettime.New(nil, nil),
+	src := queries.Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil),
 		Work:    w,
 		Now:     func() time.Time { return now },
 		Company: companySource(t, &config.Company{Timezone: "America/Los_Angeles"}),

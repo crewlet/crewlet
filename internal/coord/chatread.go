@@ -131,6 +131,8 @@ type ChatReadState struct {
 	// DNDUntil is when do-not-disturb ends; the zero instant means off. An
 	// instant, not a bool, so it ends by itself rather than stranding a
 	// person silenced by a toggle they forgot.
+	//
+	//fleettime:local do-not-disturb shapes only what its person sees (fleettime's package doc).
 	DNDUntil time.Time `json:"dnd_until,omitzero"`
 
 	// UpdatedAt is diagnostic: nothing branches on it, but it answers

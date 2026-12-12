@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -558,6 +559,11 @@ type Sources struct {
 	// Asks reads the seat's open asks to a person who triggered the turn.
 	// Nil on a company whose tracker is not Worklet's, which renders none.
 	Asks Asks
+
+	// Fleet is the fleet's time the asks are read at ([worklet.TrackerNow]).
+	// Required beside Asks: the engine's FleetTime(); without it the block is
+	// left out and the reason logged.
+	Fleet fleettime.Clock
 
 	// Systems is the company's atlas as a turn may read it, for the
 	// entries its ask names; nil omits the block.

@@ -341,6 +341,9 @@ func (e *Engine) MCPInstances(ctx context.Context, server string, nodes []string
 	}
 	for _, node := range nodes {
 		if node == self {
+			// This node's own instances, dated by its own clock and never
+			// stored or judged elsewhere (fleettime's package doc):
+			//fleettime:local
 			built := e.now()
 			instances, count := e.localMCPInstances(ctx, server, built)
 			for _, in := range instances {
@@ -385,6 +388,9 @@ func (e *Engine) askMCPInstances(ctx context.Context, server string, peers []str
 	}
 	out := make(map[string]mcpPeerAnswer, len(peers))
 	err = e.backends.Queue.AskEach(askCtx, topics.ObserveMCPInstances, raw, func(body []byte) bool {
+		// The asking node's receipt, which dates every peer's spans on this
+		// node's clock and is never stored (fleettime's package doc):
+		//fleettime:local
 		heard := e.now()
 		var head struct {
 			Version int    `json:"v"`
@@ -495,6 +501,10 @@ func (e *Engine) answerMCPInstances(ctx context.Context, raw []byte) ([]byte, er
 	if err := json.Unmarshal(raw, &req); err != nil || req.Server == "" {
 		return nil, errMCPInstancesNotAsked
 	}
+	// e.now() is the instant the answered spans are measured from, on this
+	// answering node; the asker dates them on its own receipt (fleettime's
+	// package doc):
+	//fleettime:local
 	instances, count := e.localMCPInstances(ctx, req.Server, e.now())
 	return json.Marshal(mcpInstancesReply{Version: mcpInstancesWire, ID: req.ID, Node: self,
 		Instances: instances, Count: count})

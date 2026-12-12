@@ -40,6 +40,7 @@ func TestASeatNeverReordersSomebodyElsesQueue(t *testing.T) {
 			reg := tools.NewRegistry()
 			for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 				Work: builtin.WorkDeps{
+					Fleet:        fleettime.New(nil, nil),
 					Reader:       newFakeTracker(),
 					Writer:       newFakeTracker().as,
 					PersonWriter: func(builtin.Actor) builtin.PersonWriter { return person },
@@ -121,6 +122,7 @@ func operatorRegistry(t *testing.T, trk *fakeTracker, person builtin.PersonWrite
 	reg := tools.NewRegistry()
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Work: builtin.WorkDeps{
+			Fleet:        fleettime.New(nil, nil),
 			Reader:       trk,
 			Writer:       trk.as,
 			PersonWriter: func(builtin.Actor) builtin.PersonWriter { return person },
@@ -331,6 +333,7 @@ func personSurface(t *testing.T, trk *fakeTracker, person *personSpy,
 	reg := tools.NewRegistry()
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Work: builtin.WorkDeps{
+			Fleet:  fleettime.New(nil, nil),
 			Reader: trk,
 			Writer: trk.as,
 			Inbox:  trk,

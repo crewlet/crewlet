@@ -30,14 +30,16 @@ func (e *Engine) dropStaleWakes(ctx context.Context, handle string, evs []*event
 	if e.router == nil {
 		return evs
 	}
-	return staleWakes(ctx, e.router.Work(), handle, evs)
+	return staleWakes(ctx, e.router.Work(), worklet.TrackerNow(e.FleetTime()), handle, evs)
 }
 
-// staleWakes is [Engine.dropStaleWakes] over tasks.
-func staleWakes(ctx context.Context, tasks taskReader, handle string, evs []*events.Event) []*events.Event {
+// staleWakes is [Engine.dropStaleWakes] over tasks, each item's flow read at
+// now ([worklet.TrackerNow]).
+func staleWakes(ctx context.Context, tasks taskReader, now time.Time, handle string,
+	evs []*events.Event) []*events.Event {
 	out := evs[:0:0]
 	for _, ev := range evs {
-		item, reason, why := staleWake(ctx, tasks, handle, ev)
+		item, reason, why := staleWake(ctx, tasks, now, handle, ev)
 		if why == "" {
 			out = append(out, ev)
 			continue
@@ -53,7 +55,7 @@ func staleWakes(ctx context.Context, tasks taskReader, handle string, evs []*eve
 // wake that is no state notice about held work or the item's flow, or one a
 // read could not settle. Every read is floored at the wake's own change, so a
 // node behind it never reads a fresh assignment as removed.
-func staleWake(ctx context.Context, tasks taskReader, handle string,
+func staleWake(ctx context.Context, tasks taskReader, now time.Time, handle string,
 	ev *events.Event) (item string, reason worklet.Reason, why string) {
 
 	n, ok := events.DataAs[*types.ExternalNotification](ev)
@@ -75,7 +77,7 @@ func staleWake(ctx context.Context, tasks taskReader, handle string,
 	var want worklet.DetailWants
 	if flow {
 		// THE ITEM'S FLOW NOW, which only a read at an instant answers.
-		want.Clock = &worklet.DayClock{Now: time.Now(), Zone: time.UTC}
+		want.Clock = &worklet.DayClock{Now: now, Zone: time.UTC}
 	}
 	detail, err := tasks.Task(ctx, item, want, fresh)
 	switch why = taskEnded(detail, err); {

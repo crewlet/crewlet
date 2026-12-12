@@ -284,12 +284,17 @@ func (t *listWorkItems) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 	// The SEAT and its own project are the viewer, from the immutable turn
 	// context, so `preset=my_queue` is this seat's; a model naming its viewer
 	// could read as anybody.
+	// ONE READING resolves the filter's dates and judges the rows.
+	now, refused := t.deps.trackerNow(ListWorkItemsTool)
+	if refused != nil {
+		return *refused, nil
+	}
 	q, err := t.deps.Reader.ExpandedQuery(ctx, params, worklet.Viewer{
 		// A person bound to a seat writes AS that seat ([PrincipalActor]), so
 		// my_queue is theirs, not the credential's.
 		Handle: actor.Handle, Project: t.deps.defaultProject(actor),
 	},
-		t.deps.now(), t.deps.zone())
+		now, t.deps.zone())
 	if err != nil {
 		return failed(fmt.Sprintf("That filter is not one Worklet accepts: %s.",
 			worklet.Sentence(err))), nil
@@ -311,7 +316,7 @@ func (t *listWorkItems) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 	// a saved `view` may carry and which would grow every row in a model's
 	// context.
 	q.RowFields, q.Around = nil, ""
-	answer, err := t.deps.Reader.Tasks(ctx, q, t.deps.now())
+	answer, err := t.deps.Reader.Tasks(ctx, q, now)
 	switch {
 	case errors.Is(err, worklet.ErrTooBroad):
 		// Not [readFailure]'s "try again": the QUERY is at fault and repeats
@@ -531,9 +536,9 @@ func (t *getWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 		return *refused, nil
 	}
 	if !holder {
-		if _, refused := t.deps.askedOn(ctx, authz.ActionWorkRead, id, actor.Handle,
-			nil); refused != nil {
-			return *refused, nil
+		if _, denied := t.deps.askedOn(ctx, authz.ActionWorkRead, id, actor.Handle,
+			nil); denied != nil {
+			return *denied, nil
 		}
 	}
 	// The chart, so the answer carries the team's NAME beside its key. Passed
@@ -542,7 +547,11 @@ func (t *getWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 	want.Units = t.deps.Units
 	// The company's clock, which the item's flow is cut on: without one the
 	// detail carries no flow.
-	want.Clock = &worklet.DayClock{Now: t.deps.now(), Zone: t.deps.zone()}
+	now, refused := t.deps.trackerNow(GetWorkItemTool)
+	if refused != nil {
+		return *refused, nil
+	}
+	want.Clock = &worklet.DayClock{Now: now, Zone: t.deps.zone()}
 	detail, err := t.deps.Reader.Task(ctx, id, want, seatRead)
 	switch {
 	case errors.Is(err, worklet.ErrNoTask):

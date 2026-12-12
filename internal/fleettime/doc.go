@@ -18,6 +18,32 @@
 // several times reads once: [Clock.Pinned] fixes a Clock at one reading, so a
 // later check never finds stale what an earlier one admitted.
 //
+// # Converting at receipt
+//
+// An instant from outside the engine (a vendor's guess at when a grant
+// applies, an end an agent picks) enters on ONE node, which measures what is
+// left of it on one reading of its own clock, d = t − now, and mints
+// [Clock.DeadlineIn](d) on that same reading, held to iam.WindowClockErr. It
+// travels as that Deadline wherever the record carrying it has no store stamp
+// of the write being judged (ADR-0203; one with such a stamp carries d and is
+// judged on the store's clock, ADR-0210). So it is never early relative to the
+// receiving node's reading at receipt, and at most 4·WindowClockErr late. The
+// receiver's own skew against whoever stated t is inherent to reading an
+// outside instant, as checking it against now already is. An instant that
+// only shapes what a person sees is not converted ([Local instants]).
+//
+// # Local instants
+//
+// An instant that only shapes what a person sees (a snooze, a do-not-disturb
+// end, the end an operator announces on a notice), or one a node reads and
+// judges itself without storing it or handing it on, holds no other node to a
+// promise, so it stays a time.Time, judged on whatever clock its read takes,
+// this node's own included. Its field or reading says so with a
+// `//fleettime:local` comment, its reason on the same line or the one above.
+// That is a convention today;
+// the rule is that every instant a record field holds is one of the stamps
+// below, a field the store's clock stamps (ADR-0210), or so marked.
+//
 // # Four promises, four types
 //
 // Which edge stamps and which judges is a promise to one side, and getting it
@@ -85,7 +111,7 @@
 //
 // No Sub or Add, and no Before or After but on a start or between two
 // lapses: two stamps compare only through a method naming both types
-// ([Deadline.Sooner], [Lapse.Sooner], [Lapse.After], [Started.Deadline],
+// ([Deadline.Sooner], [Deadline.Later], [Lapse.Sooner], [Lapse.After], [Started.Deadline],
 // [Proved.Lapse], [Started.After], [Started.Before]), which reads no clock,
 // and a stamp judges only against a [Clock]. A raw time.Time edge is not
 // exported either: a caller that needs one is a judge this package does not

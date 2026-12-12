@@ -24,7 +24,7 @@ func TestTheNativeWritesDeliverToTheirOwnFeedSource(t *testing.T) {
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{
 		Work: builtin.WorkDeps{Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves,
-			Watches: newFakeWatcher().as},
+			Watches: newFakeWatcher().as, Fleet: watchFleet()},
 		Pages: builtin.PageDeps{Reader: kb, Writer: kb},
 	}); err != nil {
 		t.Fatalf("Register: %v", err)
