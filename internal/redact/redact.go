@@ -53,10 +53,10 @@
 // Every rule decides what it replaces by text no further than [MaxReach] from
 // where it decides, and the few bytes its format spells around that, 85 at
 // most, so whatever holds that much of a text around a place redacts that
-// place as the whole text does. A value over several lines is read a line at
-// a time and ends MaxReach past its key line's start ([runBound]). At the
-// bound a read decides as though the text ended there, or began there for a
-// read back, and what that publishes is text no credential's format writes:
+// place as the whole text does. A value over several lines ends MaxReach past
+// its key line's start ([runBound]). At the bound a read decides as though the
+// text ended there, or began there for a read back, and what that publishes is
+// text no credential's format writes:
 //
 //   - an armour line whose label runs past 64 bytes, which is no armour, so a
 //     token or a password's value written up to it runs on through it;
@@ -274,9 +274,9 @@
 // every line shares puts it, past spacing ([readValue], [escapedSpacing]).
 // Markup the line opens with that the key's does not (`|`, `-`, `>`) is
 // replaced with the value ([ownMarkup]); a JSON string escaped in layers is
-// read decoded too ([decodedReading]). THE RULE LEANS TO HIDE: replaced markup
-// costs formatting, markup taken for a value shows it. What neither finds is
-// published:
+// read decoded too ([decodedReading]), and a run reads its layers by
+// [escapeStep]. THE RULE LEANS TO HIDE: replaced markup costs formatting,
+// markup taken for a value shows it. What neither finds is published:
 //
 //   - a value under a quoted key whose name is more than a name — letters,
 //     digits, `_`, `-` and `.` — such as `{"Admin Password": "x"}`
@@ -1789,7 +1789,7 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 		// it, its first word read as the rule's `\S+` read it.
 		var markupEnd int
 		markupEnd, r.opening = pastMarkup(text, start, sep-1, end, prior)
-		r.from = pastSpacing(text, markupEnd, len(text), len(text) < len(whole))
+		r.from = pastSpacing(text, markupEnd, len(text), len(text) < len(whole), false)
 		if q := quotedMarker(text, r.from); q > r.from {
 			// A quote and then a marker: a pass took the value, as a
 			// marker where the value begins says ([valueRead.lines]).
@@ -1896,7 +1896,7 @@ func ownMarkup[T textual](text T, from, end int, cut bool, keyBefore func(w int)
 			}
 			return i
 		}
-		i = pastSpacing(text, w, end, cut)
+		i = pastSpacing(text, w, end, cut, false)
 		if i < end && (valueSpace(text[i]) || tHasPrefix(text[i:], `\n`)) {
 			// The line ends in markup alone, the value: read no further, so
 			// a key's read costs its own line, whatever follows.
@@ -2444,7 +2444,7 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 			lineCut := lineEnd == len(r.text) && len(r.text) < len(r.whole)
 			if suffixed {
 				ended, ok := r.ending(trimmed, lineEnd, next, spelled)
-				if !ok && spelled && r.reached(lineEnd, next, spelled) && gutterOnly(content, r.gutterEnd(content, crossed), lineCut) {
+				if !ok && spelled && r.reached(lineEnd, next, spelled) && gutterOnly(content, r.gutterEnd(content, crossed), lineCut, false) {
 					// A piece the gutter alone spells, its real line cut by
 					// the bound: the piece after it says where the value
 					// begins, as a second pass, a marker there pushing the
@@ -2467,8 +2467,8 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 				content = ended
 			}
 			gutterEnd, g, k := r.gutterIn(content, crossed)
-			rest := content[pastSpacing(content, gutterEnd, len(content), lineCut):]
-			blank := gutterOnly(content, gutterEnd, lineCut)
+			rest := content[pastSpacing(content, gutterEnd, len(content), lineCut, false):]
+			blank := gutterOnly(content, gutterEnd, lineCut, false)
 			if !suffixed && !blank && g >= 0 && otherSource(r.gutters[k], content) {
 				// A line of another source names no value ([runAnotherSource]).
 				return r.decided(r.end, r.end, pos, false)
@@ -2624,10 +2624,10 @@ func realLineEnd[T textual](s T, pos, total int) (int, int) {
 
 // gutterOnly reports whether content, a line or a piece of one trimmed, holds
 // nothing past n, where the gutter it shares with the key's line ends
-// ([gutterLen]), but spacing ([pastSpacing], cut as there): it is a blank line
-// of the wrapping, and the read goes on past it.
-func gutterOnly[T textual](content T, n int, cut bool) bool {
-	return len(tTrimSpace(content[pastSpacing(content, n, len(content), cut):])) == 0
+// ([gutterLen]), but spacing ([pastSpacing], cut and layered as there): it is
+// a blank line of the wrapping, and the read goes on past it.
+func gutterOnly[T textual](content T, n int, cut, layered bool) bool {
+	return len(tTrimSpace(content[pastSpacing(content, n, len(content), cut, layered):])) == 0
 }
 
 // unquoted is suffix without the quote it opens with, where a redirect or a
@@ -2850,7 +2850,7 @@ func (r *valueRead[T]) runAt(v *aValue, pos, lineEnd, next, bound int, crossed b
 	gutterEnd, g, k := r.gutterIn(content, crossed)
 	prefix, head := r.keyPrefix(k)
 	keyLead := leadingSpace(r.text[r.los[k]:r.start])
-	if len(trimLine(content[gutterEnd:])) == 0 && runGutterOnly(content, prefix, head, keyLead, lead) {
+	if gutterOnly(content, gutterEnd, false, true) && runGutterOnly(content, prefix, head, keyLead, lead) {
 		// A line the gutter would be all of only in the read's eyes is
 		// the value's first line.
 		return runBlank, 0
@@ -3430,7 +3430,10 @@ func valueSpace(c byte) bool {
 // ([pastSpacing]): read as a word, its letter made `\t` the value and the
 // value after it was published. Glued to a word, it is that word's, so a value
 // that opens with one is hidden whole and a path (`C:\Names`) is read as it is.
-const escapedSpacing = `\\(?:[0abefnrtv]` +
+const escapedSpacing = `\\` + spacingEscape
+
+// spacingEscape is what an [escapedSpacing] spells after its backslash.
+const spacingEscape = `(?:[0abefnrtv]` +
 	`|x` + spacingCode +
 	`|u00` + spacingCode +
 	`|U000000` + spacingCode +
@@ -3444,21 +3447,47 @@ var spacingWordPattern = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^(?i:(?:` + escapedSpacing + `)+)$`)
 })
 
+// escapedBlankLen is how long the spacing an escape spells at s[i] is, written
+// at any layer: a run of backslashes ([escapeLayer]) and an
+// [escapedSpacing]'s escape, no escaped break ([layeredAt]); or 0.
+func escapedBlankLen[T textual](s T, i int) int {
+	l := 0
+	for i+l < len(s) && s[i+l] == '\\' {
+		l++
+	}
+	if escapeLayer(l) == 0 || i+l == len(s) || layeredAt(s, i, escapedBreaks[:]) > 0 {
+		return 0
+	}
+	if loc := reFindIndex(spacingEscapePattern(), s[i+l:min(len(s), i+l+maxSpacingEscape)]); loc != nil {
+		return l + loc[1]
+	}
+	return 0
+}
+
+// spacingEscapePattern is a [spacingEscape] that begins a text, in either case.
+var spacingEscapePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?i:` + spacingEscape + `)`)
+})
+
+// maxSpacingEscape is how long the longest [spacingEscape] is: `U0000001b`.
+const maxSpacingEscape = len("U0000001b")
+
 // pastSpacing is where a value is read from, from i before end: past the
 // bytes a value's word ends at ([valueSpace]) but a line break, and the words
 // of [escapedSpacing] alone there, a word ending as [wordEnd] ends one. Read
 // past spaces and tabs alone, a line below that opened with a CR read its
 // value from it, where the value's word ends, and hid nothing. Where text goes
 // on past end unread (cut), a word that reaches end may be glued to what
-// follows it, and is read as a word.
-func pastSpacing[T textual](text T, i, end int, cut bool) int {
+// follows it, and is read as a word. Layered, a word is read at any layer
+// ([escapedBlankLen]).
+func pastSpacing[T textual](text T, i, end int, cut, layered bool) int {
 	for i < end {
 		switch {
 		case text[i] != '\n' && valueSpace(text[i]):
 			i++
 		case text[i] == '\\':
 			w := wordEnd(text[:end], i)
-			if w == i || w == end && cut || !reMatch(spacingWordPattern(), text[i:w]) {
+			if w == i || w == end && cut || !spacingWord(text[i:w], layered) {
 				return i
 			}
 			i = w
@@ -3467,6 +3496,22 @@ func pastSpacing[T textual](text T, i, end int, cut bool) int {
 		}
 	}
 	return i
+}
+
+// spacingWord reports whether word is [escapedSpacing]'s alone, layered at any
+// layer ([escapedBlankLen]).
+func spacingWord[T textual](word T, layered bool) bool {
+	if !layered {
+		return reMatch(spacingWordPattern(), word)
+	}
+	for i := 0; i < len(word); {
+		n := escapedBlankLen(word, i)
+		if n == 0 {
+			return false
+		}
+		i += n
+	}
+	return true
 }
 
 // lineEndUnnamed is where the line holding from ends, and whether a password's

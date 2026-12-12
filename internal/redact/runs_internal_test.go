@@ -1032,3 +1032,45 @@ func TestALineTheKeysStringsOpeningAloneSpellsIsBlank(t *testing.T) {
 		streamAgrees(t, r, fmt.Sprintf("%q", text), text, got, true)
 	}
 }
+
+// A LINE OF THE GUTTER AND AN ESCAPED SPACING IS BLANK AT EVERY DEPTH A RUN
+// READS: the gutter alone, or `\t` or `\u0009` after it, written as it is and
+// logged once and twice (`\\t`, `\\\\t`), is a blank line of the wrapping, and
+// the value below it is hidden. A value on its key's line is read a layer
+// down alone ([decodedReading]), so `\\t` written as it is is a word there.
+//
+// Mutation: read a run's spacing or a gutter's at one depth alone, a value's
+// on its key's line at any depth, or an escape deeper than a run's breaks as
+// a blank, and a row shows a line or hides the wrong word.
+func TestAnEscapedSpacingLineIsBlankAtEveryDepthARunReads(t *testing.T) {
+	t.Parallel()
+	k := runKey{"password", passwordMarker}
+	for _, lv := range runLevels {
+		for _, g := range runGutters {
+			if lv.name != "as written" && g.name == "a line number and a tab" {
+				// Logged, the tab is an escape the gutter's shape reads
+				// as punctuation and a letter.
+				continue
+			}
+			for _, sp := range []string{"", `\t`, `\u0009`} {
+				plain, plainWant := runCase(g, 12, k, runShapes[0], []string{sp})
+				text, want := lv.write(plain), lv.write(plainWant)
+				if got := Secrets(text); got != want {
+					t.Errorf("%s, %s under %s: %s", lv.name, sp, g.name, parted(got, want))
+				}
+			}
+		}
+	}
+	if got, want := Secrets(`password: \\t x`+"\n"), `password: `+passwordMarker+` x`+"\n"; got != want {
+		t.Errorf("a value on its key's line: %s", parted(got, want))
+	}
+	// One layer deeper than the run's own breaks, `\\t` is a backslash and a
+	// letter of the line's content, no blank ([blankLen]).
+	deeper := `{"m":"password:\n  \\tabc1\n  \\tdef2\nnext: x"}` + "\n"
+	if got, want := Secrets(deeper), `{"m":"password:\n  `+passwordMarker+`\n  `+passwordMarker+`\nnext: x"}`+"\n"; got != want {
+		t.Errorf("a deeper escape: %s", parted(got, want))
+	}
+	if got := Secrets(`password: | \\t x` + "\n"); !strings.HasSuffix(got, " x\n") {
+		t.Errorf("a value past its line's markup: %q hides the word after `\\\\t`", got)
+	}
+}

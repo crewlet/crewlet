@@ -83,25 +83,26 @@ func runToken[T textual](s T, i int, quote uint32) (shape byte, next int, marker
 }
 
 // blankLen is how long the blank at s[i] is: a space or a tab, or, in a run
-// whose quote is b, a tab its string escapes, b backslashes and a `t`
-// ([runQuote]); 0 where none begins.
+// whose quote is b, spacing its string escapes, b backslashes and an
+// [escapedSpacing]'s escape ([runQuote], [escapedBlankLen]); 0 where none
+// begins.
 func blankLen[T textual](s T, i int, b uint32) int {
 	switch {
 	case i >= len(s):
 		return 0
 	case isSpace(s[i]):
 		return 1
-	case b == 0 || s[i] != '\\':
+	case b == 0:
 		return 0
 	}
 	l := 0
 	for i+l < len(s) && s[i+l] == '\\' {
 		l++
 	}
-	if i+l < len(s) && s[i+l] == 't' && uint32(l) == b {
-		return l + 1
+	if uint32(l) != b {
+		return 0
 	}
-	return 0
+	return escapedBlankLen(s, i)
 }
 
 // runBlanks is where the blanks in s from i end ([blankLen]).
@@ -197,16 +198,18 @@ func sharedGutter[T textual](content, part T, quote uint32) (count uint32, hash 
 	return count, hash, pEnd
 }
 
-// runGutterOnly is whether a trimmed line after lineLead spaces holds nothing
-// past the gutter it shares with a key's prefix, read as [runState] reads it.
+// runGutterOnly is whether a trimmed line after lineLead spaces is a blank
+// line of the wrapping under a key's prefix ([gutterOnly], layered), read as
+// [runState] reads it: past the key's head as well where the line stands no
+// deeper than the key.
 func runGutterOnly[T textual](content, prefix T, head, lead, lineLead int) bool {
 	if head > 0 && lineLead <= lead {
-		if n, _ := gutterLen(content, prefix); len(trimLine(content[n:])) == 0 {
+		if n, _ := gutterLen(content, prefix); gutterOnly(content, n, false, true) {
 			return true
 		}
 	}
 	n, _ := gutterLen(content, prefix[:len(prefix)-head])
-	return len(trimLine(content[n:])) == 0
+	return gutterOnly(content, n, false, true)
 }
 
 // keyHead is how far the word a key read from start stands in begins before
@@ -315,28 +318,59 @@ func lineDone[T textual](rest T, i int) bool {
 // lineEndAt reports whether s's line ends at i: at s's end or a break.
 func lineEndAt[T textual](s T, i int) bool { return i >= len(s) || breakAt(s, i) }
 
-// breakAt reports whether a line break begins at s[i]: a real one, or an
-// escaped `\n` or `\r\n` after any backslashes, a string's escaped more than
-// once ([breakWithin]).
+// breakAt reports whether a line break begins at s[i]: a real one, or one of
+// [escapedBreaks] written at any depth ([layeredAt]). A run reads the text as
+// written, a string escaped in layers included, where the read of a value on
+// one line reads a logged string a layer down ([decodedReading]).
 func breakAt[T textual](s T, i int) bool {
-	if s[i] == '\n' {
-		return true
-	}
-	j := i
-	for j < len(s) && s[j] == '\\' {
-		j++
-	}
-	if j == i || j == len(s) {
-		return false
-	}
-	if s[j] == 'r' {
-		k := j + 1
-		for k < len(s) && s[k] == '\\' {
-			k++
+	return s[i] == '\n' || layeredAt(s, i, escapedBreaks[:]) > 0
+}
+
+// layeredAt is how long the first of spellings that begins at s[i] is, as a
+// string escaped in layers writes it: each backslash in it a run of them,
+// every run escaping the byte after it at one layer ([escapeLayer]); or 0.
+func layeredAt[T textual](s T, i int, spellings []string) int {
+next:
+	for _, b := range spellings {
+		j, layer := i, 0
+		for k := range len(b) {
+			if b[k] != '\\' {
+				if j >= len(s) || s[j] != b[k] {
+					continue next
+				}
+				j++
+				continue
+			}
+			r := j
+			for r < len(s) && s[r] == '\\' {
+				r++
+			}
+			l := escapeLayer(r - j)
+			if l == 0 || layer != 0 && l != layer {
+				continue next
+			}
+			j, layer = r, l
 		}
-		return k > j+1 && k < len(s) && s[k] == 'n'
+		return j - i
 	}
-	return s[j] == 'n'
+	return 0
+}
+
+// escapeStep undoes one layer of a string's escaping on a run of n
+// backslashes: n/2 are left, and the byte after the run is escaped where n is
+// odd. A string escaped in layers is read by repeating it ([escapeLayer]).
+func escapeStep(n int) (left int, escapes bool) { return n / 2, n%2 == 1 }
+
+// escapeLayer is the layer at which a run of n backslashes escapes the byte
+// after it, [escapeStep] repeated from the outermost, or 0 where none does.
+func escapeLayer(n int) int {
+	for layer := 1; n > 0; layer++ {
+		var escapes bool
+		if n, escapes = escapeStep(n); escapes {
+			return layer
+		}
+	}
+	return 0
 }
 
 // skipSpaces is where the spaces, tabs and carriage returns in s from i end.
@@ -719,14 +753,14 @@ func runBound[T textual](text T, start int) int {
 // the backslashes of the escaped break before p, a string's, which a string
 // escaped n times writes 2^(n-1) of, or 0 after a real break.
 func runQuote[T textual](text T, p int) uint32 {
-	if p < 2 || text[p-1] != 'n' || text[p-2] != '\\' {
-		return 0
-	}
-	b := uint32(0)
-	for i := p - 2; i >= 0 && text[i] == '\\'; i-- {
+	b := 0
+	for p-2-b >= 0 && text[p-2-b] == '\\' {
 		b++
 	}
-	return b
+	if b == 0 || layeredAt(text, p-1-b, escapedBreaks[:]) != b+1 {
+		return 0
+	}
+	return uint32(b)
 }
 
 // stringCloses reports whether a quote after l backslashes closes the string
