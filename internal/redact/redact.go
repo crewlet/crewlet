@@ -272,13 +272,11 @@
 //
 // # What a password's rule still publishes
 //
-// A password's value is read on its key's line, or on a later one where the
-// wrapping every line shares puts it ([readValue]). Markup the line opens with
-// that the key's line does not (`|`, `-`, `>`) is read past to the value and
-// replaced with it ([ownMarkup]); a word of escapes that spell whitespace or a
-// control character alone (`\t`, `\u000d`) is read as the spacing it spells
-// ([escapedSpacing]); a JSON string escaped in layers is read decoded too
-// ([decodedReading]). THE RULE LEANS TO HIDE: replaced markup
+// A password's value is read on its key's line, or below where the wrapping
+// every line shares puts it, past spacing ([readValue], [escapedSpacing]).
+// Markup the line opens with that the key's does not (`|`, `-`, `>`) is
+// replaced with the value ([ownMarkup]); a JSON string escaped in layers is
+// read decoded too ([decodedReading]). THE RULE LEANS TO HIDE: replaced markup
 // costs formatting, markup taken for a value shows it. What neither finds is
 // published:
 //
@@ -1435,11 +1433,11 @@ func passwordKeyEnd[T textual](text T, i int) int {
 // passwordTrailEnd is where [passwordTrail] read from j ends.
 func passwordTrailEnd[T textual](text T, j int) int {
 	for j < len(text) {
-		switch {
+		switch n := escapedBreakAt(text, j); {
 		case reSpace(text[j]):
 			j++
-		case escapedBreakAt(text, j) > 0:
-			j += escapedBreakAt(text, j)
+		case n > 0:
+			j += n
 		default:
 			return j
 		}
