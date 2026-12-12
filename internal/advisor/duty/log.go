@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -112,10 +113,24 @@ func (l advisorLog) Dismissed(ctx context.Context) ([]advisor.Stored, error) {
 // of: five pages of the newest, more than a quarter of daily passes lists.
 const maxDismissedPages = 5
 
-// LastDone is when a run last concluded about each scope and group.
-func (l advisorLog) LastDone(ctx context.Context) (map[string]time.Time, error) {
-	return l.reads.LastRunOfClasses(ctx, fresh)
+// LastDone is when a run last concluded about each scope and group, read back
+// as the fleet's time each run's record was stamped on.
+func (l advisorLog) LastDone(ctx context.Context) (map[string]fleettime.Started, error) {
+	ended, err := l.reads.LastRunOfClasses(ctx, fresh)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]fleettime.Started, len(ended))
+	for scope, at := range ended {
+		out[scope] = storedStart(at)
+	}
+	return out, nil
 }
+
+// storedStart is a run's instant as its record stores it.
+//
+//fleettime:decode
+func storedStart(at time.Time) fleettime.Started { return fleettime.StoredStarted(at) }
 
 // Requested is every Run no run has answered yet.
 func (l advisorLog) Requested(ctx context.Context) ([]Request, error) {

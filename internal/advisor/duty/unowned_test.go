@@ -50,8 +50,8 @@ func TestAnOrphanedSlotRunIsRecordedInterruptedOnTheNextTick(t *testing.T) {
 		d.WaitDeep()
 		got := recordOf(l, "orphan")
 		if got == nil || got.Status != duty.RunInterrupted || got.Kind != advisordomain.RunKindDeep ||
-			got.Trigger != duty.TriggerSchedule || !got.StartedAt.Equal(began) ||
-			!got.EndedAt.Equal(began.Add(7*time.Minute)) {
+			got.Trigger != duty.TriggerSchedule || !got.StartedAt.Shown().Equal(began) ||
+			!got.EndedAt.Shown().Equal(began.Add(7*time.Minute)) {
 			t.Fatalf("assigned %v: the orphan's record = %+v, want it interrupted from its first line to its last",
 				assigned, got)
 		}
@@ -87,7 +87,7 @@ func TestAnOrphanOfTheCurrentSlotIsResumedUnderItsOwnId(t *testing.T) {
 		t.Fatalf("the deep run ran %d times, handed %q; want once, from the orphan's checkpoint", deep.runs, deep.resumed)
 	}
 	got := recordOf(l, "orphan")
-	if got == nil || got.Status != duty.RunDone || !got.StartedAt.Equal(slot) || len(l.runs) != 1 {
+	if got == nil || got.Status != duty.RunDone || !got.StartedAt.Shown().Equal(slot) || len(l.runs) != 1 {
 		t.Errorf("runs = %+v, want the orphan recorded once as done, begun at its first line", l.runs)
 	}
 	step(t, d)

@@ -140,8 +140,8 @@ func TestARunWhoseHolderStoppedIsClosedOnTheNextTick(t *testing.T) {
 		!run.StartedAt.Equal(writerClock.Add(-48*time.Hour)) || !run.EndedAt.Equal(writerClock.Add(-48*time.Hour+time.Minute)) {
 		t.Fatalf("the orphan = %+v, found %v (%v), want it recorded interrupted over its lines", run, found, err)
 	}
-	if err := log.RecordRun(t.Context(), duty.Run{ID: orphan, Trigger: duty.TriggerSchedule, StartedAt: writerClock,
-		EndedAt: writerClock, Status: duty.RunDone, Kind: advisordomain.RunKindDeep}); err != nil {
+	if err := log.RecordRun(t.Context(), duty.Run{ID: orphan, Trigger: duty.TriggerSchedule,
+		StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock), Status: duty.RunDone, Kind: advisordomain.RunKindDeep}); err != nil {
 		t.Errorf("a second record of a recorded run answered %v, want it taken as written", err)
 	}
 }

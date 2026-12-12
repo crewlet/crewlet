@@ -896,7 +896,7 @@ func (r RunRecord) validate() ([]classLine, error) {
 		return nil, invalid("trigger %q is not one of %s", r.Trigger, words.Or(Triggers))
 	case !r.Status.Valid():
 		return nil, invalid("status %q is not one of %s", r.Status, words.Or(RunStatuses))
-	case r.StartedAt.IsZero() || r.EndedAt.Before(r.StartedAt):
+	case r.StartedAt.IsZero() || r.StartedAt.After(r.EndedAt):
 		return nil, invalid("a run names when it started and when it ended, no earlier (started_at, ended_at)")
 	case r.Trigger == TriggerPerson && r.By == "":
 		return nil, invalid("a run a person started names them (by)")

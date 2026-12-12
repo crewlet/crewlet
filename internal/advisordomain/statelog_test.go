@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
@@ -149,8 +150,8 @@ func suitePayload(kind advisordomain.ObjectKind, id string) (
 		return findingOn(id), advisordomain.OpOpen, sentinel(), openingOf(id)
 	case advisordomain.KindRun:
 		return advisordomain.RunSubject(id), advisordomain.OpRecord, sentinel(), advisordomain.RunRecord{
-			Run: id, Trigger: advisordomain.TriggerSchedule, StartedAt: suiteStamped,
-			EndedAt: suiteStamped.Add(time.Minute), Status: advisordomain.RunDone,
+			Run: id, Trigger: advisordomain.TriggerSchedule, StartedAt: fleettime.StoredStarted(suiteStamped),
+			EndedAt: fleettime.StoredStarted(suiteStamped.Add(time.Minute)), Status: advisordomain.RunDone,
 			Classes: json.RawMessage(`[{"class":"suite.class","status":"done","observed":1}]`)}
 	case advisordomain.KindReport:
 		return advisordomain.ReportSubject(id), advisordomain.OpWrite, sentinel(), advisordomain.Report{
@@ -282,8 +283,8 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 				State: advisordomain.StateDismissed, Reason: reason, Hold: hold})
 	case "RunStatus interrupted":
 		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-run-interrupted", advisordomain.OpRecord,
-			sentinel(), advisordomain.RunRecord{Run: run, Trigger: advisordomain.TriggerSchedule, StartedAt: suiteStamped,
-				EndedAt: suiteStamped, Status: advisordomain.RunInterrupted, Classes: []byte(`[]`)})
+			sentinel(), advisordomain.RunRecord{Run: run, Trigger: advisordomain.TriggerSchedule, StartedAt: fleettime.StoredStarted(suiteStamped),
+				EndedAt: fleettime.StoredStarted(suiteStamped), Status: advisordomain.RunInterrupted, Classes: []byte(`[]`)})
 	}
 	return nil, fmt.Errorf("no suite record carries %s", field.Name)
 }

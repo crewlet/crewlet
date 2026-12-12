@@ -240,6 +240,7 @@ func (v findingView) confirmed(row advisordomain.FindingRow, f advisor.Finding) 
 	if done := v.lastDone[advisor.ScopeOf(f)]; done.After(at) {
 		at = done
 	}
+	//fleettime:local a label a person reads; expiry is the duty's, on the fleet's time
 	if advisor.Stale(advisor.GroupOf(f), at, v.now) {
 		return at, ConfirmedStale
 	}

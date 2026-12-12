@@ -67,7 +67,7 @@ func TestAFindingAppliesOnceOnEveryNode(t *testing.T) {
 		Event: advisordomain.EventSnoozed, State: advisordomain.StateOpen, SnoozedUntil: writerClock.Add(7 * 24 * time.Hour)})
 	if _, err := a.writer.RecordRun(t.Context(), engineCall(), advisordomain.RunRecord{
 		Run: "0b6e3c52-7d1a-4f8e-9c2b-5a4d3e2f1a0b", Trigger: advisordomain.TriggerSchedule,
-		StartedAt: writerClock, EndedAt: writerClock.Add(time.Minute), Status: advisordomain.RunDone,
+		StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock.Add(time.Minute)), Status: advisordomain.RunDone,
 		Classes: json.RawMessage(`[{"class":"seats.idle_with_queue","status":"done","observed":1}]`),
 	}); err != nil {
 		t.Fatalf("record a run: %v", err)
@@ -316,7 +316,7 @@ func TestARunIsRequestedAndRecordedOnce(t *testing.T) {
 		t.Fatalf("the pending requests are %+v (%v), want ada's", pending, err)
 	}
 	record := advisordomain.RunRecord{Run: run, Trigger: advisordomain.TriggerPerson, By: "ada",
-		StartedAt: writerClock, EndedAt: writerClock.Add(time.Minute), Status: advisordomain.RunDone,
+		StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock.Add(time.Minute)), Status: advisordomain.RunDone,
 		Classes: json.RawMessage(`[{"class":"seats.idle_with_queue","status":"done"},` +
 			`{"class":"capacity.add_seat","status":"unread"}]`)}
 	if _, err := n.writer.RecordRun(t.Context(), engineCall(), record); err != nil {
@@ -335,7 +335,7 @@ func TestARunIsRequestedAndRecordedOnce(t *testing.T) {
 		t.Errorf("the latest run is %+v (%v, %v), want the requested run, done", latest, found, err)
 	}
 	last, err := r.LastRunOfClasses(t.Context(), stale)
-	if err != nil || len(last) != 1 || !last["seats.idle_with_queue"].Equal(record.EndedAt) {
+	if err != nil || len(last) != 1 || !last["seats.idle_with_queue"].Equal(record.EndedAt.Shown()) {
 		t.Errorf("the classes' last runs are %v (%v), want only the class that ran to done", last, err)
 	}
 }
@@ -582,7 +582,7 @@ func TestARunSaysWhatItDoes(t *testing.T) {
 		t.Errorf("kinds = %v, want the deep press deep and the other the rules", kinds)
 	}
 	if _, err := n.writer.RecordRun(t.Context(), engineCall(), advisordomain.RunRecord{Run: deep,
-		Trigger: advisordomain.TriggerPerson, By: "ada", StartedAt: writerClock, EndedAt: writerClock.Add(time.Minute),
+		Trigger: advisordomain.TriggerPerson, By: "ada", StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock.Add(time.Minute)),
 		Status: advisordomain.RunDone, Classes: json.RawMessage(`[]`)}); err != nil {
 		t.Fatalf("record: %v", err)
 	}
@@ -611,7 +611,7 @@ func TestADeepRunsProgressIsReadWhileItRuns(t *testing.T) {
 		t.Fatalf("live = %s %+v (%v, %v), want the run's two lines", live, lines, found, err)
 	}
 	if _, err := n.writer.RecordRun(t.Context(), engineCall(), advisordomain.RunRecord{Run: run,
-		Trigger: advisordomain.TriggerSchedule, StartedAt: writerClock, EndedAt: writerClock.Add(time.Hour),
+		Trigger: advisordomain.TriggerSchedule, StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock.Add(time.Hour)),
 		Status: advisordomain.RunDone, Classes: json.RawMessage(`[]`), RunKind: advisordomain.RunKindDeep}); err != nil {
 		t.Fatalf("record: %v", err)
 	}
@@ -650,7 +650,7 @@ func TestARunWhoseHolderStoppedIsUnownedUntilARecordClosesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := n.writer.RecordRun(t.Context(), engineCall(), advisordomain.RunRecord{Run: orphan,
-		Trigger: advisordomain.TriggerSchedule, StartedAt: writerClock, EndedAt: writerClock.Add(time.Minute),
+		Trigger: advisordomain.TriggerSchedule, StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock.Add(time.Minute)),
 		Status: advisordomain.RunInterrupted, Classes: json.RawMessage(`[]`), RunKind: advisordomain.RunKindDeep}); err != nil {
 		t.Fatalf("record it interrupted: %v", err)
 	}

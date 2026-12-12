@@ -448,7 +448,7 @@ func applyRecord(ctx context.Context, tx *sql.Tx, c applyContext, run string, r 
 			kind = CASE WHEN excluded.kind != '' THEN excluded.kind ELSE advisor_runs.kind END,
 			position = excluded.position
 		WHERE advisor_runs.status = ''`,
-		run, string(r.Trigger), r.By, store.EncodeTime(r.StartedAt), store.EncodeTime(r.EndedAt),
+		run, string(r.Trigger), r.By, store.EncodeTime(r.StartedAt.Shown()), store.EncodeTime(r.EndedAt.Shown()),
 		string(r.Status), string(r.Classes), model, string(r.RunKind), c.packed)
 	if err != nil {
 		return 0, fmt.Errorf("advisordomain: record run %s at %s: %w", run, c.position, err)
@@ -457,7 +457,7 @@ func applyRecord(ctx context.Context, tx *sql.Tx, c applyContext, run string, r 
 	if written == 0 {
 		return 0, nil
 	}
-	ended := store.EncodeTime(r.EndedAt)
+	ended := store.EncodeTime(r.EndedAt.Shown())
 	for _, l := range lines {
 		if l.Status != ClassDone {
 			continue

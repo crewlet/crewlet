@@ -192,9 +192,12 @@ type RunRecord struct {
 	// By is the person who pressed Run, empty for another trigger.
 	By string `json:"by,omitempty"`
 
-	StartedAt time.Time `json:"started_at"`
-	EndedAt   time.Time `json:"ended_at"`
-	Status    RunStatus `json:"status"`
+	// StartedAt and EndedAt are the run's start and end on the fleet's time,
+	// at the latest each can be: a group's last run is never aged early by
+	// the node that holds the duty next (ADR-0203).
+	StartedAt fleettime.Started `json:"started_at"`
+	EndedAt   fleettime.Started `json:"ended_at"`
+	Status    RunStatus         `json:"status"`
 
 	// Classes is `[{class,status,observed,opened,resolved,revised}]`, each
 	// status one of [ClassStatuses].

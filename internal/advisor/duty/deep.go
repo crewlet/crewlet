@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // THE DEEP RUN ON THE DUTY (ADR-0166): an investigation on the Advisor's model,
@@ -75,8 +76,9 @@ type deepState struct {
 	// taken yet, by its id: the tick records it again rather than run it
 	// again from the start.
 	unrecorded map[string]Run
-	// last is when this holder last started a deep run at a slot.
-	last time.Time
+	// last is when this holder last started a deep run at a slot, on the
+	// fleet's time.
+	last fleettime.Started
 	// claimedAt is when this holder's last successful claim began, zero
 	// where it holds no lease: what [Duty.holds] proves ownership by.
 	claimedAt time.Time
@@ -150,15 +152,15 @@ func (d *Duty) deepSlot(now time.Time) time.Time {
 
 // deepDue reports whether a deep run is due at a slot: the model is
 // assigned, and no deep run concluded since the latest slot.
-func (d *Duty) deepDue(now time.Time, last map[string]time.Time) bool {
+func (d *Duty) deepDue(last cadence) bool {
 	if d.Deep == nil || !d.Deep.Assigned() {
 		return false
 	}
-	slot := d.deepSlot(now)
+	slot := d.deepSlot(last.at())
 	d.deep.mu.Lock()
 	started := d.deep.last
 	d.deep.mu.Unlock()
-	return last[DeepScope].Before(slot) && started.Before(slot)
+	return last.before(DeepScope, slot) && (started.IsZero() || started.Older(last.fleet, last.at().Sub(slot)))
 }
 
 // DeepScope is the scope a deep run that concluded is recorded under, so the
@@ -173,13 +175,14 @@ const DeepScope = "deep"
 func (d *Duty) startDeep(ctx context.Context, now time.Time, trigger Trigger, by string, ids []string, prior *Run) {
 	runCtx, cancel := context.WithCancel(ctx)
 	f := &flight{cancel: cancel, done: make(chan struct{})}
+	started := advisor.FleetReading(d.Fleet).Started()
 	d.deep.mu.Lock()
-	d.deep.flying, d.deep.last = f, now
+	d.deep.flying, d.deep.last = f, started
 	d.deep.mu.Unlock()
 	go func() {
 		defer close(f.done)
 		defer cancel()
-		run := d.runDeep(runCtx, now, trigger, by, ids[0])
+		run := d.runDeep(runCtx, now, started, trigger, by, ids[0])
 		if prior != nil {
 			run = joined(*prior, run)
 		}
@@ -224,7 +227,7 @@ const InterruptedSaid = "The engine stopped during this run, so it did not finis
 // closeUnowned closes every run whose holder stopped mid-run (package doc, "A
 // run whose holder stopped"), and reports whether it took one over, which then
 // runs beside the tick.
-func (d *Duty) closeUnowned(ctx context.Context, now time.Time, last map[string]time.Time) (bool, error) {
+func (d *Duty) closeUnowned(ctx context.Context, now time.Time, last cadence) (bool, error) {
 	unowned, err := d.Log.Unowned(ctx)
 	if err != nil {
 		return false, fmt.Errorf("read the runs nobody holds: %w", err)
@@ -237,8 +240,8 @@ func (d *Duty) closeUnowned(ctx context.Context, now time.Time, last map[string]
 	d.deep.mu.Unlock()
 	// THE NEWEST BEGUN WITHIN THE SLOT goes on where a deep run is still
 	// due, from its checkpoint, rather than a second run starting afresh.
-	slot, resume := d.deepSlot(now), -1
-	if d.Deep != nil && d.Deep.Assigned() && last[DeepScope].Before(slot) {
+	slot, resume := d.deepSlot(last.at()), -1
+	if d.Deep != nil && d.Deep.Assigned() && last.before(DeepScope, slot) {
 		for i, u := range unowned {
 			if !u.First.Before(slot) && (resume < 0 || u.Last.After(unowned[resume].Last)) {
 				resume = i
@@ -250,8 +253,8 @@ func (d *Duty) closeUnowned(ctx context.Context, now time.Time, last map[string]
 		if i == resume {
 			continue
 		}
-		errs = append(errs, d.conclude(ctx, Run{ID: u.Run, Trigger: TriggerSchedule, StartedAt: u.First,
-			EndedAt: u.Last, Status: RunInterrupted, Kind: advisordomain.RunKindDeep,
+		errs = append(errs, d.conclude(ctx, Run{ID: u.Run, Trigger: TriggerSchedule, StartedAt: storedStart(u.First),
+			EndedAt: storedStart(u.Last), Status: RunInterrupted, Kind: advisordomain.RunKindDeep,
 			Model: map[string]any{"status": string(advisor.PassFailed), "reason": InterruptedSaid}}))
 	}
 	if resume < 0 {
@@ -259,18 +262,15 @@ func (d *Duty) closeUnowned(ctx context.Context, now time.Time, last map[string]
 	}
 	u := unowned[resume]
 	log.InfoContext(ctx, "advisor_deep_run_taken_over", "run", u.Run)
-	d.startDeep(ctx, now, TriggerSchedule, "", []string{u.Run}, &Run{StartedAt: u.First, Status: RunDone})
+	d.startDeep(ctx, now, TriggerSchedule, "", []string{u.Run}, &Run{StartedAt: storedStart(u.First), Status: RunDone})
 	return true, errors.Join(errs...)
 }
 
 // runDeep is one deep run, reconciled with the log where it concluded.
-func (d *Duty) runDeep(ctx context.Context, now time.Time, trigger Trigger, by, id string) (run Run) {
-	run = Run{ID: id, Trigger: trigger, By: by, StartedAt: now, Status: RunDone, Kind: advisordomain.RunKindDeep}
-	defer func() {
-		if run.EndedAt = d.Now().UTC(); run.EndedAt.Before(run.StartedAt) {
-			run.EndedAt = run.StartedAt
-		}
-	}()
+func (d *Duty) runDeep(ctx context.Context, now time.Time, started fleettime.Started, trigger Trigger,
+	by, id string) (run Run) {
+	run = Run{ID: id, Trigger: trigger, By: by, StartedAt: started, Status: RunDone, Kind: advisordomain.RunKindDeep}
+	defer func() { run.EndedAt = d.ended(run.StartedAt) }()
 	dismissed, err := d.Log.Dismissed(ctx)
 	var live []advisor.Stored
 	if err == nil {
@@ -380,7 +380,7 @@ func (d *Duty) pressed(ctx context.Context, now time.Time, requests []Request) e
 	if len(requests) == 0 {
 		return nil
 	}
-	last, err := d.Log.LastDone(ctx)
+	last, err := d.cadence(ctx)
 	if err != nil {
 		return fmt.Errorf("read when each group last ran: %w", err)
 	}
@@ -393,14 +393,14 @@ func (d *Duty) pressed(ctx context.Context, now time.Time, requests []Request) e
 	switch {
 	case d.Deep == nil || !d.Deep.Assigned():
 		skipped, why = DeepNoModel, "The Advisor has no model assigned (advisor.model), so the deep investigation could not run."
-	case now.Sub(last[DeepScope]) < DeepFreshFor:
+	case !last.due(DeepScope, DeepFreshFor):
 		skipped, why = DeepKept, fmt.Sprintf("The deep investigation from %s ago is kept: another runs on a press "+
-			"%s after it, and every night.", hoursAgo(now.Sub(last[DeepScope])), hoursAgo(DeepFreshFor))
+			"%s after it, and every night.", hoursAgo(last.last[DeepScope].Age(last.fleet)), hoursAgo(DeepFreshFor))
 	}
 	// THE CHECKS FIRST, their findings recorded as they are found; the daily
 	// model pass with them only where no investigation follows and it is due.
 	model := skipped != "" && d.Model != nil && d.Model.Assigned() &&
-		last[string(advisor.GroupModel)].Before(d.slot(now))
+		last.before(string(advisor.GroupModel), d.slot(last.at()))
 	rules := d.run(ctx, now, true, model, TriggerPerson, first.By, first.Run)
 	rules.Kind = advisordomain.RunKindDeep
 	if skipped == "" {
@@ -410,7 +410,7 @@ func (d *Duty) pressed(ctx context.Context, now time.Time, requests []Request) e
 		d.startDeep(ctx, now, TriggerPerson, first.By, ids, &rules)
 		return d.Log.Expire(ctx, now)
 	}
-	rules.Model = withSkipped(rules.Model, skipped, why, last[DeepScope])
+	rules.Model = withSkipped(rules.Model, skipped, why, last.last[DeepScope].Shown())
 	var errs []error
 	for _, r := range requests {
 		rules.ID, rules.By = r.Run, r.By

@@ -190,8 +190,9 @@ type Reading struct {
 	// Held reports whether the company still has the subject; nil holds every one.
 	Held func(Subject) bool
 	// LastDone is when a run last concluded about each scope ([ScopeOf]), for
-	// the findings this run says nothing about.
-	LastDone map[string]time.Time
+	// the findings this run says nothing about, aged on Fleet: a finding no
+	// run confirms is never expired early by a holder whose clock runs ahead.
+	LastDone map[string]fleettime.Started
 	// Partial is a reading cut short by its bound that listed what it had:
 	// what it observed opens or refreshes, and what it did not observe stays
 	// as it is rather than closing. Cuts is the same for the findings each
@@ -315,7 +316,7 @@ func Reconcile(stored []Stored, observed []Observation, r Reading) []Transition 
 		case seen[key]:
 		case r.holdsOpen(f) && r.Concludes(f):
 		case !r.Concludes(f):
-			if last, ok := r.LastDone[ScopeOf(f)]; ok && r.At.Sub(last) > StaleAfter*GroupOf(f).Interval()+ExpireAfter {
+			if r.LastDone[ScopeOf(f)].Older(r.Fleet, StaleAfter*GroupOf(f).Interval()+ExpireAfter) {
 				out = append(out, Transition{Step: StepClose, Stored: s, State: StateExpired, Reason: ReasonNotConfirmed})
 			}
 		case !held(f.Subject):

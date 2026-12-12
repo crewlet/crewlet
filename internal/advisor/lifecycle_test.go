@@ -264,11 +264,41 @@ func TestAFindingIsStaleAfterThreeMissedRunsAndExpiresAfterSevenDays(t *testing.
 	}
 	s := storedAs(t, observed(roundCap("dev", 3)), advisor.StateOpen)
 	scope := advisor.ScopeOf(s.Observation.Finding)
-	r := advisor.Reading{At: at, Groups: []advisor.Group{advisor.GroupSetup}}
-	r.LastDone = map[string]time.Time{scope: at.Add(-3*time.Hour - advisor.ExpireAfter + time.Minute)}
+	r := evidenceRun()
+	r.Groups = []advisor.Group{advisor.GroupSetup}
+	r.LastDone = map[string]fleettime.Started{scope: fleettime.StoredStarted(at.Add(-3*time.Hour - advisor.ExpireAfter + time.Minute))}
 	wantSteps(t, advisor.Reconcile([]advisor.Stored{s}, nil, r))
-	r.LastDone[scope] = at.Add(-3*time.Hour - advisor.ExpireAfter - time.Minute)
+	r.LastDone[scope] = fleettime.StoredStarted(at.Add(-3*time.Hour - advisor.ExpireAfter - time.Minute))
 	wantSteps(t, advisor.Reconcile([]advisor.Stored{s}, nil, r), "close:expired:not_confirmed")
+}
+
+// A FINDING NO RUN CONFIRMS EXPIRES NEVER EARLY WHEN THE LEASE MOVES: its
+// group's last run ended on a node an hour behind the fleet, stamped on the
+// fleet's time, and the holder judging it runs an hour ahead; the finding
+// stays until its group's last run is past three missed runs and the grace on
+// the fleet's time, and expires a second after.
+//
+// Mutation: age the last run on the holder's own clock, and it expires an
+// hour early.
+func TestAnUnconfirmedFindingExpiresNeverEarlyWhenTheLeaseMoves(t *testing.T) {
+	t.Parallel()
+	s := storedAs(t, observed(roundCap("dev", 3)), advisor.StateOpen)
+	scope := advisor.ScopeOf(s.Observation.Finding)
+	measured := func(skew time.Duration, trueNow time.Time) fleettime.Clock {
+		return fleettime.New(func() time.Time { return trueNow.Add(skew) },
+			func() (time.Duration, time.Duration, bool) { return skew, 0, true })
+	}
+	ended := measured(-time.Hour, at).Started()
+	expires := 3*time.Hour + advisor.ExpireAfter
+	for _, c := range []struct {
+		after time.Duration
+		want  []string
+	}{{expires, nil}, {expires + time.Second, []string{"close:expired:not_confirmed"}}} {
+		judged := at.Add(c.after)
+		r := advisor.Reading{At: judged.Add(time.Hour), Fleet: advisor.FleetReading(measured(time.Hour, judged)),
+			Groups: []advisor.Group{advisor.GroupSetup}, LastDone: map[string]fleettime.Started{scope: ended}}
+		wantSteps(t, advisor.Reconcile([]advisor.Stored{s}, nil, r), c.want...)
+	}
 }
 
 // EVERY FACT A DETECTOR STATES HAS WORDS, so a person reads a label and a unit

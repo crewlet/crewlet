@@ -45,7 +45,7 @@ func TestTheRetentionTakesOnlyWhatIsPastIt(t *testing.T) {
 		e.apply(record(t, failed.Key, advisordomain.OpMove, "failed-"+string(rune('a'+i)), m), day)
 	}
 	run := advisordomain.RunRecord{Run: "4c7d2e91-3b5a-4f60-8e1d-9a2b7c6d5e4f", Trigger: advisordomain.TriggerSchedule,
-		StartedAt: t0, EndedAt: t0.Add(time.Minute), Status: advisordomain.RunDone, Classes: json.RawMessage(`[]`)}
+		StartedAt: fleettime.StoredStarted(t0), EndedAt: fleettime.StoredStarted(t0.Add(time.Minute)), Status: advisordomain.RunDone, Classes: json.RawMessage(`[]`)}
 	e.apply(recordBy(t, advisordomain.RunSubject(run.Run), advisordomain.OpRecord, "run", run, engine), t0)
 	report := advisordomain.Report{Week: advisordomain.Week(t0), From: t0.Add(-7 * 24 * time.Hour), To: t0,
 		Body: json.RawMessage(`{}`)}

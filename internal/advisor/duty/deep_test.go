@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // fakeDeep is a deep run that waits until released, or until its context ends.
@@ -205,7 +206,7 @@ func TestOnePressIsOneRunOfTheChecksAndTheInvestigation(t *testing.T) {
 	close(deep.release)
 	d.WaitDeep()
 	if len(l.runs) != 1 || l.runs[0].ID != "pressed" || l.runs[0].Kind != advisordomain.RunKindDeep ||
-		!l.runs[0].StartedAt.Equal(start) || deep.runs != 1 {
+		!l.runs[0].StartedAt.Shown().Equal(start) || deep.runs != 1 {
 		t.Fatalf("runs = %+v, want the press recorded once, begun with its checks", l.runs)
 	}
 	scopes := map[string]bool{}
@@ -218,7 +219,7 @@ func TestOnePressIsOneRunOfTheChecksAndTheInvestigation(t *testing.T) {
 	}
 
 	// A PRESS WITHIN THE WINDOW keeps that investigation.
-	l.runs[0].StartedAt = start
+	l.runs[0].StartedAt = fleettime.StoredStarted(start)
 	c.now = start.Add(2 * time.Hour)
 	l.requested = []duty.Request{{Run: "again", By: "owner"}}
 	step(t, d)

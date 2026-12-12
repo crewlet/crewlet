@@ -46,8 +46,8 @@ func (l *fakeLog) Dismissed(context.Context) ([]advisor.Stored, error) { return 
 func (l *fakeLog) Requested(context.Context) ([]duty.Request, error)   { return l.requested, nil }
 func (l *fakeLog) Expire(context.Context, time.Time) error             { l.expired++; return nil }
 
-func (l *fakeLog) LastDone(context.Context) (map[string]time.Time, error) {
-	out := map[string]time.Time{}
+func (l *fakeLog) LastDone(context.Context) (map[string]fleettime.Started, error) {
+	out := map[string]fleettime.Started{}
 	for _, r := range l.runs {
 		for _, s := range r.Scopes {
 			if s.Status == duty.ScopeDone {
