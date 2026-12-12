@@ -115,6 +115,31 @@ var mcpListingCases = []fleetCase{{
 		}
 	},
 }, {
+	// LISTINGS ARE ORDERED BY WRITE, NEVER BY A NODE'S STAMP: each write
+	// takes a version past every write before it in the bucket, whatever
+	// server or node it names, and every read keeps it, so a server's
+	// identity is read off the listing written last.
+	name: "a listing written later carries a later version, whatever its node or stamp",
+	fn: func(h *fleetHarness) {
+		nodes := h.nodes(2)
+		ahead := h.listing("github", "node-a", 3, "get_issue")
+		ahead.At = h.now().Add(time.Hour)
+		first := h.putListing(nodes[0], ahead)
+		second := h.putListing(nodes[1], h.listing("github", "node-b", 7, "get_issue"))
+		third := h.putListing(nodes[0], h.listing("docs", "node-a", 3, "search"))
+		again := h.putListing(nodes[0], h.listing("github", "node-a", 3, "get_issue", "create_issue"))
+		if !second.WrittenAfter(first) || !third.WrittenAfter(second) || !again.WrittenAfter(third) {
+			h.t.Fatalf("versions %d, %d, %d, %d: want each write past the one before it",
+				first.Version, second.Version, third.Version, again.Version)
+		}
+		for _, l := range h.listings() {
+			if want := map[string]uint64{"node-a": again.Version, "node-b": second.Version}[l.Node]; l.Server == "github" &&
+				l.Version != want {
+				h.t.Errorf("%s's listing read at version %d, written at %d", l.Node, l.Version, want)
+			}
+		}
+	},
+}, {
 	// A LISTING NAMES EVERY TOOL, BOUNDED BY THE BYTES IT IS STORED AS: a
 	// server lists as many tools as it likes with descriptions as long as
 	// it likes, and whatever the writer hands over, the record holds every
