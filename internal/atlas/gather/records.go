@@ -499,8 +499,9 @@ func standingAlarms(alarms []statelog.Alarm) []derive.Alarm {
 	return out
 }
 
-// currentTests is each server's newest test against its settings as they are
-// now: a test of an address or a key since changed says nothing about it.
+// currentTests is each server's test written last, of every authority's,
+// against its settings as they are now: a test of an address or a key since
+// changed says nothing about it.
 func currentTests(tests []coord.SSHTest, s derive.Settings) []derive.ServerTest {
 	newest := map[string]coord.SSHTest{}
 	for _, t := range tests {
@@ -508,7 +509,7 @@ func currentTests(tests []coord.SSHTest, s derive.Settings) []derive.ServerTest 
 		if !ok || t.HostDigest != ssh.HostDigest(host) {
 			continue
 		}
-		if prior, ok := newest[t.Host]; !ok || t.At.After(prior.At) {
+		if prior, ok := newest[t.Host]; !ok || t.WrittenAfter(prior) {
 			newest[t.Host] = t
 		}
 	}

@@ -195,6 +195,10 @@ type surface struct {
 	// access is the engine's per-seat access the Agents tab's routes answer
 	// from, a fake a case scripts.
 	access *fakeAccess
+
+	// skew is how far [newSurfaceWithSSH]'s clock reads ahead: a case sets it
+	// to press through a node whose clock is off.
+	skew atomic.Int64
 }
 
 func newSurface(t *testing.T) *surface {
