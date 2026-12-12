@@ -209,7 +209,7 @@ token is a backstop the attempt's row gates, so it is taken twice
 (`host.CheckTokenAllowance`): honest only because the row's ending is itself
 clock-safe.
 
-**The identity windows are capped at `iam.WindowClockErr` (10 s)**: a
+**The identity windows are capped at `fleettime.WindowClockErr` (10 s)**: a
 credential's (a reset or first password link, a machine token), an
 invitation's, a session's absolute and idle ends, and every end carried from
 them (an assistant grant, a live view's timer, an artifact frame's ticket).
@@ -231,7 +231,7 @@ step-up's cap and polarity: never late, ended at most 40 s early, where an
 hour a side would end a one-hour grant as it is minted. The cap is applied in
 the grant's one mint (`config.SeatGrantLapseIn`, and `config.SeatGrantedAt`
 beside it) and its judges (`SeatGrant.Live`, `SeatGrant.Left`), each held to
-`iam.WindowClockErr`. A turn's cap, a held call's lapse and a save's count take
+`fleettime.WindowClockErr`. A turn's cap, a held call's lapse and a save's count take
 it too, each minted and judged on a clock held to it (the turn cap's
 `engine.wallClockDeadline` and `turn.Settings`, `sandbox.PendingRun.PastDeadline`,
 `sandbox.HeldLapseIn` and `HeldCall.Lapsed`, the save ledger's mint and
@@ -247,7 +247,7 @@ within `objstore.AssumedClockSkew` and twice the cap of a day after it.
 
 **An instant from outside the engine is converted at receipt**: the node that
 receives it measures what is left of it on one reading of its own clock and
-mints a deadline that far out on that reading, held to `iam.WindowClockErr`.
+mints a deadline that far out on that reading, held to `fleettime.WindowClockErr`.
 It travels as that deadline wherever the record carrying it has no store
 stamp of the write being judged (one that has carries the duration,
 ADR-0210). It is never early relative to the receiving node's reading at
@@ -266,10 +266,10 @@ on `watch.Clock`. A watch's next run is minted the same way by the holder that
 ran it (`watch.Run.Next`) and judged by whichever node holds the duty next.
 
 **A tracker read is asked at the fleet's earliest edge** (`worklet.TrackerNow`,
-held to `iam.WindowClockErr` and read once per pass): every judgment it makes
+held to `fleettime.WindowClockErr` and read once per pass): every judgment it makes
 is "has X passed" (an item's start, its due date through the company's day,
 the stuck and quiet windows, the due grace), so a node ahead never judges one
-early, and an "as of" it dates reads at most 2·`iam.WindowClockErr` behind.
+early, and an "as of" it dates reads at most 2·`fleettime.WindowClockErr` behind.
 The instant crosses the estate as the operation's own `now`, so there is no
 wire change, and in a mixed fleet an older asker still sends its raw clock.
 What the read judges against stays as written: `updated_at` and

@@ -848,7 +848,7 @@ func TestAGrantReachesNoGitTransport(t *testing.T) {
 }
 
 // A GRANT IS CUT ON THE CAPPED CLOCK: an assistant arm two hours ahead,
-// measured exactly but to within a nanosecond more than [iam.WindowClockErr],
+// measured exactly but to within a nanosecond more than [fleettime.WindowClockErr],
 // stamps a grant's expiry on its raw clock; at the cap, at the fleet's latest.
 //
 // Mutation: build the arm on the clock as handed, and this is red.
@@ -857,7 +857,7 @@ func TestAGrantIsCutOnTheRawClockPastTheMeasuresCap(t *testing.T) {
 	const ahead = 2 * time.Hour
 	for _, tc := range []struct {
 		within, from time.Duration
-	}{{iam.WindowClockErr, iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, ahead}} {
+	}{{fleettime.WindowClockErr, fleettime.WindowClockErr}, {fleettime.WindowClockErr + time.Nanosecond, ahead}} {
 		rig := newAssistRigAhead(t, ahead, tc.within, 0)
 		want := rig.at.Add(tc.from + auth.AssistReadLifetime)
 		if g := rig.mustDerive(readRequest()); !g.Expires().Equal(want) {

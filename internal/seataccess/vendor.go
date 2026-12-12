@@ -9,7 +9,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provision"
@@ -315,7 +314,7 @@ type StepSettling struct {
 // vendor is still applying the grant"). Past Until it clears itself.
 //
 // UNTIL IS FLEET TIME (ADR-0203): the syncing node converts its vendor's
-// guess at receipt, on the pass's one reading held to [iam.WindowClockErr]
+// guess at receipt, on the pass's one reading held to [fleettime.WindowClockErr]
 // ([StepSettling]), so every node that judges it reads it passed never
 // earlier than that reading put it, and at most 4·WindowClockErr later.
 type Settling struct {
@@ -323,9 +322,9 @@ type Settling struct {
 	Until  fleettime.Deadline `json:"until"`
 }
 
-// SettleClock is c held to [iam.WindowClockErr], the clock a [Settling] is
+// SettleClock is c held to [fleettime.WindowClockErr], the clock a [Settling] is
 // minted and judged on.
-func SettleClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(iam.WindowClockErr) }
+func SettleClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(fleettime.WindowClockErr) }
 
 // active reports whether s still holds the lane's tool on fleet.
 func (s *Settling) active(fleet fleettime.Clock) bool {

@@ -59,6 +59,8 @@ let probeDelayMs = 0;
 let snapshotAnswer: () => Promise<Response> = async () => new Response("{}", { status: 503 });
 /** What `GET /auth/session` answers: by default a session. */
 let sessionStatus = 200;
+/** The headers `GET /auth/session` answers with beside the engine's mark. */
+let sessionHeaders: Record<string, string> = {};
 /** Whether the engine wrote the session read's and the re-ask's answers, or a proxy did. */
 let engineAnswers = true;
 
@@ -73,6 +75,7 @@ beforeEach(() => {
   probeDelayMs = 0;
   snapshotAnswer = async () => new Response("{}", { status: 503 });
   sessionStatus = 200;
+  sessionHeaders = {};
   engineAnswers = true;
   Object.defineProperty(globalThis, "WebSocket", { writable: true, value: ScriptedWebSocket });
   vi.stubGlobal(
@@ -86,13 +89,14 @@ beforeEach(() => {
           JSON.stringify(
             sessionStatus === 200
               ? { person: "p-1", login: "jane.doe", grants: [], status: "signed_in" }
-              : { error: "invalid_token" },
+              : { error: sessionStatus === 503 ? "identity_unavailable" : "invalid_token" },
           ),
           {
             status: sessionStatus,
             headers: {
               "Content-Type": "application/json",
               ...(engineAnswers ? ENGINE_HEADERS : {}),
+              ...sessionHeaders,
             },
           },
         );
@@ -753,6 +757,28 @@ describe("a tab that has recorded nobody", () => {
       expect(fetches.filter((u) => u.endsWith("/auth/session")).length).toBeGreaterThan(1);
       sessionStatus = 200;
       await vi.advanceTimersByTimeAsync(60_000);
+      expect(ScriptedWebSocket.dials).toHaveLength(1);
+      expect(new URL(dial(0).url).searchParams.get(READER_PARAM)).toBe("p-1");
+    } finally {
+      tab.uninstall();
+    }
+  });
+
+  // A READ THE ENGINE REFUSED NAMING A WAIT is asked again when it said, in
+  // place of the backoff's next step, as a refused dial is: on the backoff it
+  // was asked again inside the wait, into the same refusal. Mutation: ask
+  // again on the backoff whatever the engine named, and this fails.
+  test("asks again when the engine said, on a read it refused naming a wait", async () => {
+    const tab = unrecorded();
+    try {
+      sessionStatus = 503;
+      sessionHeaders = { "Retry-After": "5" };
+      tab.socket.start();
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(fetches.filter((u) => u.endsWith("/auth/session"))).toHaveLength(1);
+      sessionStatus = 200;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetches.filter((u) => u.endsWith("/auth/session"))).toHaveLength(2);
       expect(ScriptedWebSocket.dials).toHaveLength(1);
       expect(new URL(dial(0).url).searchParams.get(READER_PARAM)).toBe("p-1");
     } finally {

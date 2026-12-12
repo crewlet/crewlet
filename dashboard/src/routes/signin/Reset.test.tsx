@@ -16,6 +16,7 @@ import { RESET_SECRET_HEADER } from "~/contract/identity.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, needSession, Store, sessionRestored } from "~/protocol/index.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -34,7 +35,12 @@ interface Sent {
 }
 
 /** One route's answer; `gateway` for one something in front of the engine wrote, without its mark. */
-type Answer = { status: number; body: unknown; gateway?: boolean };
+type Answer = {
+  status: number;
+  body: unknown;
+  gateway?: boolean;
+  headers?: Record<string, string>;
+};
 
 /**
  * A message that OPENS a card's description: the card's own title and
@@ -45,8 +51,12 @@ function opening(text: string): RegExp {
   return new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
 }
 
-function engine(routes: Record<string, Answer>): Sent[] {
+/** The engine answering each route, a list's answers in turn and its last for good. */
+function engine(routes: Record<string, Answer | Answer[]>): Sent[] {
   const sent: Sent[] = [];
+  const queues = new Map(
+    Object.entries(routes).map(([k, v]) => [k, Array.isArray(v) ? [...v] : [v]] as const),
+  );
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -58,14 +68,15 @@ function engine(routes: Record<string, Answer>): Sent[] {
         headers: (init?.headers ?? {}) as Record<string, string>,
         body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       });
-      const answer = routes[`${method} ${url.pathname}`];
+      const queue = queues.get(`${method} ${url.pathname}`);
+      const answer = queue && (queue.length > 1 ? queue.shift()! : queue[0]!);
       if (!answer) return engineJson({ error: "no_route" }, 404);
       return answer.gateway
         ? new Response(JSON.stringify(answer.body), {
             status: answer.status,
             headers: { "Content-Type": "application/json" },
           })
-        : engineJson(answer.body, answer.status);
+        : engineJson(answer.body, answer.status, answer.headers);
     }),
   );
   return sent;
@@ -122,10 +133,18 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   sessionRestored();
   location.hash = "#/";
 });
+
+/** The engine's refusal of a read, naming two seconds to wait. */
+const CATCHING_UP: Answer = {
+  status: 503,
+  body: { error: "unavailable", detail: "catching up" },
+  headers: { "Retry-After": "2" },
+};
 
 describe("opening the link", () => {
   test("files the password under its login, asking with the secret beside the id", async () => {
@@ -151,6 +170,22 @@ describe("opening the link", () => {
     needSession("sign_in");
     await screen.findByLabelText("New password");
     expect(location.hash).toBe(`#/reset/${ID}.${SECRET}`);
+  });
+
+  // A VIEW THE ENGINE REFUSED NAMING A WAIT is read again once that ends
+  // ([readThroughWaits]), the page still opening meanwhile, never the refusal
+  // said in its place. Mutation: read the view once, and the page says it.
+  test("a view the engine refused naming a wait is read again after it", async () => {
+    const sent = engine({ [`GET ${PATH}`]: [CATCHING_UP, VIEW] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await mount();
+    await afterMicrotasks();
+    expect(screen.queryByLabelText("New password")).toBeNull();
+    expect(screen.queryByText(/catching up/i)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await afterMicrotasks();
+    expect(screen.getByLabelText("New password")).toBeDefined();
+    expect(sent.filter((s) => s.url.includes("/auth/reset/"))).toHaveLength(2);
   });
 
   test("a link cut short says so, and asks the engine nothing", async () => {

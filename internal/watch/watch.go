@@ -41,7 +41,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -149,14 +148,14 @@ func (r Registration) Validate(now time.Time, running Running) error {
 	return errors.Join(faults...)
 }
 
-// Clock is c held to [iam.WindowClockErr]: the clock a watch's end and its
+// Clock is c held to [fleettime.WindowClockErr]: the clock a watch's end and its
 // next run are minted and judged on.
-func Clock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(iam.WindowClockErr) }
+func Clock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(fleettime.WindowClockErr) }
 
 // End is r's until converted at receipt (ADR-0203): what is left of it on
 // now, the reading [Registration.Validate] held it to, minted on fleet, read
 // right after now on this node. Never earlier than until relative to that
-// reading, and at most 4·iam.WindowClockErr later. It is rounded UP to the
+// reading, and at most 4·fleettime.WindowClockErr later. It is rounded UP to the
 // microsecond the tracker's row keeps (store.EncodeTime), so the row and the
 // record carry one end and neither is shortened.
 func (r Registration) End(now time.Time, fleet fleettime.Clock) fleettime.Deadline {

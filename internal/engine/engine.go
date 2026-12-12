@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -533,12 +532,12 @@ func (c *Company) TurnSettings(deadline fleettime.Deadline, clock fleettime.Cloc
 
 // wallClockDeadline is the instant a turn begun now on clock stops starting
 // rounds, for a fire's wall-clock cap of capSeconds: stamped at the fleet's
-// latest, its measure held to iam.WindowClockErr, so no node ends the turn
+// latest, its measure held to fleettime.WindowClockErr, so no node ends the turn
 // early and one ends it at most 40 s late (ADR-0203). Zero, no deadline, for
 // the zero cap every other trigger carries. See [turn.Settings.Deadline].
 func wallClockDeadline(clock fleettime.Clock, capSeconds int) fleettime.Deadline {
 	if capSeconds <= 0 {
 		return fleettime.Deadline{}
 	}
-	return clock.WithinAtMost(iam.WindowClockErr).DeadlineIn(time.Duration(capSeconds) * time.Second)
+	return clock.WithinAtMost(fleettime.WindowClockErr).DeadlineIn(time.Duration(capSeconds) * time.Second)
 }

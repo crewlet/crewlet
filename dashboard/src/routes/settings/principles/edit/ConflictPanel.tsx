@@ -15,13 +15,8 @@
 
 import { Button, ConflictNote } from "@crewlethq/ui";
 import { DiffView } from "~/components/DiffView.tsx";
-import {
-  PART_TITLES,
-  partName,
-  trimLikeEngine,
-  type CharterPart,
-  type PartValue,
-} from "./charter.ts";
+import { trimLikeEngine } from "~/lib/trim.ts";
+import { PART_TITLES, partName, type CharterPart, type PartValue } from "./charter.ts";
 
 export function ConflictPanel({
   part,

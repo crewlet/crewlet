@@ -8,7 +8,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
@@ -17,13 +16,13 @@ import (
 func fleetAt(t time.Time) fleettime.Clock { return fleettime.New(func() time.Time { return t }, nil) }
 
 // node is one node of a fleet: its clock runs skew from the fleet's, and its
-// measure of that is off by err, known within iam.WindowClockErr.
+// measure of that is off by err, known within fleettime.WindowClockErr.
 type node struct{ skew, err time.Duration }
 
 // clock is n's fleet time when the fleet's true time is at.
 func (n node) clock(at time.Time) fleettime.Clock {
 	return fleettime.New(func() time.Time { return at.Add(n.skew) },
-		func() (time.Duration, time.Duration, bool) { return n.skew + n.err, iam.WindowClockErr, true })
+		func() (time.Duration, time.Duration, bool) { return n.skew + n.err, fleettime.WindowClockErr, true })
 }
 
 // nodes are an hour ahead, an hour behind and true, each measure off by its
@@ -31,7 +30,7 @@ func (n node) clock(at time.Time) fleettime.Clock {
 func nodes() []node {
 	var out []node
 	for _, skew := range []time.Duration{time.Hour, -time.Hour, 0} {
-		for _, err := range []time.Duration{-iam.WindowClockErr, iam.WindowClockErr} {
+		for _, err := range []time.Duration{-fleettime.WindowClockErr, fleettime.WindowClockErr} {
 			out = append(out, node{skew: skew, err: err})
 		}
 	}
@@ -63,7 +62,7 @@ func settlingCompany(level string) *config.Company {
 // CAPS: the syncing node converts its vendor's guess at receipt, whichever of
 // two nodes an hour apart syncs and judges, so the lane's tool waits through
 // the vendor's whole window after the write and reads live within
-// 4·iam.WindowClockErr of its end.
+// 4·fleettime.WindowClockErr of its end.
 //
 // Mutation: judge ToolOf on the judging node's raw clock, or mint the
 // settling from the vendor's raw instant, and an hour's skew clears it early.
@@ -72,7 +71,7 @@ func TestASettlingIsNeverClearedEarlyOnAnotherNode(t *testing.T) {
 	const why, window = "the vendor is still applying the grant", 10 * time.Minute
 	c := settlingCompany("a")
 	want, _ := seataccess.DesiredOf(&c.Roles[0], dd)
-	late := 4 * iam.WindowClockErr
+	late := 4 * fleettime.WindowClockErr
 	for _, stamp := range nodes() {
 		h := newHarness()
 		h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{

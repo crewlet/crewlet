@@ -15,6 +15,7 @@
  * | 404 `no_active_revision`, a company in the org   | this node has not caught up (never create mode) |
  * | the engine's 401 or 403                          | a request to sign in, worded by whether anybody is |
  * | any other 404, the engine's (`no_route`) or not  | this process does not serve the configuration |
+ * | the engine's 503 naming a wait                   | loading, or what it showed, until the read made once the wait is out answers |
  * | any other answer of the engine's (a 503, a 500)  | the engine could not serve the configuration, saying why |
  * | nothing (status 0)                               | the engine could not be reached |
  * | any other answer not the engine's, a page too    | the engine could not be reached, and who answered |
@@ -155,7 +156,7 @@ import { AfterSaveStrip, shortRevision } from "./AfterSaveStrip.tsx";
 import { CreateCompany, managedModelSentence, NextSteps } from "./CreateCompany.tsx";
 import { clearSavedRevision, recordSavedRevision, useSavedRevision } from "./savedRevision.ts";
 import { configTransport } from "~/protocol/configWrite.ts";
-import { browserClock, randomKeys, sessionDraftStorage } from "./runtime.ts";
+import { browserClock, randomKeys, sessionDraftStorage, throughWaits } from "./runtime.ts";
 import { useSave, type Landed, type SaveEvents } from "./useSave.ts";
 import { useCheck } from "./useCheck.ts";
 import { useDraftKeeping } from "./useDraftKeeping.ts";
@@ -415,13 +416,13 @@ export function postureOf(answer: HttpAnswer, org: OrgKnowledge, signedIn: boole
     if (!org.known) return { kind: "loading" };
     return org.name ? { kind: "behind" } : { kind: "create" };
   }
-  // A 503 `unavailable` says why in `reason` (the fleet's pointer could not
-  // be read), not `detail`: without it the screen printed the bare code.
+  // ANY OTHER ANSWER OF THE ENGINE'S, in its words. One naming a wait never
+  // comes here: its read is made again once the wait is out ([load]), as the
+  // fleet's pointer the coordination store could not read always names one.
   return {
     kind: "failed",
     detail:
       text(body.detail) ||
-      text(body.reason) ||
       text(body.message) ||
       `The engine answered with status ${answer.status}.`,
   };
@@ -872,6 +873,10 @@ function BuilderScreen({
         : scopedTransport(transport, state.scope, () => companyName.current),
     [transport, state.scope],
   );
+  // The same, for a request no press asked for: one the engine refused naming
+  // a wait is made again once the wait is out, on the builder's clock.
+  const readWaiting = useMemo(() => throughWaits(readTransport, clock), [readTransport, clock]);
+  const draftWaiting = useMemo(() => throughWaits(draftTransport, clock), [draftTransport, clock]);
 
   const [read, setRead] = useState<{
     answer: HttpAnswer;
@@ -892,7 +897,10 @@ function BuilderScreen({
       const controller = new AbortController();
       reading.current = { seq, controller };
       if (force) forceLoad.current = true;
-      readTransport.current(controller.signal).then(
+      // A READ THE ENGINE REFUSED NAMING A WAIT is made again once it is out
+      // on the builder's clock, what is drawn standing meanwhile, as a
+      // screen's own read is.
+      readWaiting.current(controller.signal).then(
         (answer) => {
           if (reading.current?.seq !== seq) return;
           reading.current = null;
@@ -903,7 +911,7 @@ function BuilderScreen({
         },
       );
     },
-    [readTransport, scope, refusedRead],
+    [readWaiting, scope, refusedRead],
   );
 
   // Nothing is read before it is known WHAT to read: a lead's first read of
@@ -1074,7 +1082,7 @@ function BuilderScreen({
     onConflict: () => {},
     onRefused: () => {},
   });
-  const save = useSave({ stateRef, transport: draftTransport, keys, events: saveEvents });
+  const save = useSave({ stateRef, transport: draftTransport, clock, keys, events: saveEvents });
 
   // A SAVE A PREVIOUS VISIT NEVER HEARD BACK FROM is settled before its kept
   // log is offered: it may have landed, and the log replayed onto its own
@@ -1431,7 +1439,7 @@ function BuilderScreen({
       setUpdateNote({ busy: true, message: null });
       try {
         const ready = await readyToUpdate(
-          draftTransport,
+          stand ? draftWaiting : draftTransport,
           { baseRevision: base, conflictRevisionId },
           controller.signal,
           stateRef.current.scope,
@@ -1463,7 +1471,7 @@ function BuilderScreen({
         // Aborted: the Builder went away, or a newer attempt replaced this one.
       }
     },
-    [draftTransport],
+    [draftTransport, draftWaiting],
   );
 
   const conflict = status === "conflict" ? conflictOf(state) : null;
@@ -1479,7 +1487,8 @@ function BuilderScreen({
   // once) it would pause editing behind a banner offering to update nothing.
   // A kept draft still waiting for its decision is left alone: it was offered
   // against this base, and moving the base under the offer would refuse its
-  // Keep.
+  // Keep. No press asks for this update, so it waits out a wait the engine
+  // names, the banner standing meanwhile ([throughWaits]).
   //
   // THROUGH THE UPDATE, NEVER A PLAIN READ. A plain read replaces the draft
   // whole, so an open editor with a typed, unapplied form was drawn as gone

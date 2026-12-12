@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, test } from "vitest";
+import { trimLikeEngine } from "~/lib/trim.ts";
 import {
   CHARTER_LIMITS,
   charterOf,
@@ -15,7 +16,6 @@ import {
   problemsOf,
   samePart,
   summaryOf,
-  trimLikeEngine,
   warningsOf,
 } from "./charter.ts";
 

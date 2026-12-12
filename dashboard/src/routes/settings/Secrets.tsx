@@ -55,14 +55,15 @@ import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import { SecretDialog } from "./SecretDialog.tsx";
 import { RemoveSecretDialog } from "./RemoveSecretDialog.tsx";
+import { readReferenceIndex } from "./secretReferences.ts";
 import { fmtDateTime, plural, tsKey } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { throughOf } from "~/lib/attribution.ts";
 import { AuthorCell, Credential } from "~/components/Credential.tsx";
 import { authorityWords, refusalText } from "~/lib/refusal.ts";
-import { isAbort, rest, RestError } from "~/protocol/index.ts";
+import { rest, RestError } from "~/protocol/index.ts";
 import { restErrorCode, useRest } from "~/lib/useRest.ts";
-import type { ConfigReference, LogRefusal, QueryRefusal, SecretRow } from "~/protocol/index.ts";
+import type { LogRefusal, QueryRefusal, SecretRow } from "~/protocol/index.ts";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import { PageActions } from "~/app/frame/PageActions.tsx";
 
@@ -145,9 +146,20 @@ function useCredentials(enabled = true): Credentials {
   const answer = useRest(enabled ? "/secrets+/config/references" : null, async (signal) => {
     const [list, index] = await Promise.all([
       rest.get("/secrets", signal) as Promise<{ secrets?: SecretRow[] } | null>,
-      readReferences(signal),
+      readReferenceIndex(signal),
     ]);
-    return { rows: list?.secrets ?? [], ...index };
+    return {
+      rows: list?.secrets ?? [],
+      // THE INDEX IS THREE-VALUED ([readReferenceIndex]), and collapsing it to
+      // two is the one mistake this screen must not make: `references` null is
+      // a question not answered, never "nothing", and the removal confirmation
+      // branches on exactly that. So its refusal is part of the pair's answer
+      // rather than failing it: a list that answered is still the list, and
+      // only the check beside each row becomes "unknown".
+      ...("refused" in index
+        ? { references: null, unknown: refusal(index.refused) }
+        : { references: index.references, unknown: null }),
+    };
   });
 
   // Grouped by name, because one credential routinely has several readers: a
@@ -178,41 +190,6 @@ function useCredentials(enabled = true): Credentials {
     readersOf,
     reload: useCallback(() => reload(), [reload]),
   };
-}
-
-/**
- * The reference index, THREE-VALUED — and collapsing it to two is the one
- * mistake this screen must not make. `references` null means the question
- * was not answered, never that the answer was "nothing", and the removal
- * confirmation branches on exactly that. So its refusal is caught HERE rather
- * than failing the pair: a list that answered is still the list, and only the
- * check beside each row becomes "unknown".
- */
-async function readReferences(
-  signal: AbortSignal,
-): Promise<{ references: ConfigReference[] | null; unknown: string | null }> {
-  try {
-    const body = (await rest.get("/config/references", signal)) as {
-      references?: ConfigReference[];
-    } | null;
-    return { references: body?.references ?? [], unknown: null };
-  } catch (err) {
-    // The pair's own abort is the loader's to recognise, not an answer.
-    if (isAbort(err)) throw err;
-    // A 404 IS AN ANSWER. A deployment before its first config import has
-    // no active document, so nothing can be pointing at anything, and
-    // treating that as a failed check would put a warning in front of
-    // every removal on a new install.
-    // THAT ONE 404 ALONE, `no_active_revision` as the engine writes it: one
-    // something in front of it wrote says nothing of a document
-    // ([RestError.unanswered]), nor does the engine's `no_route` for a node
-    // that does not serve the index, and read as none either told a removal
-    // that nothing pointed at the secret.
-    if (err instanceof RestError && !err.unanswered && err.code === "no_active_revision") {
-      return { references: [], unknown: null };
-    }
-    return { references: null, unknown: refusal(err) };
-  }
 }
 
 /**

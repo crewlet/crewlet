@@ -867,7 +867,7 @@ func (s *syncer) forget(ctx context.Context, rec *Record, fields []string) error
 
 // settlingOf is a step's settling converted at receipt (ADR-0203): what is
 // left of its vendor's guess on the pass's reading of this node's clock,
-// minted on the pass's pinned fleet reading, held to [iam.WindowClockErr].
+// minted on the pass's pinned fleet reading, held to [fleettime.WindowClockErr].
 // Nil for none.
 func (s *syncer) settlingOf(st *StepSettling) *Settling {
 	if st == nil {

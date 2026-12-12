@@ -4,7 +4,8 @@
  * saved, and never offered to a reader who may not write the document.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { Router } from "~/app/router.tsx";
@@ -12,10 +13,11 @@ import { SessionReading } from "~/lib/frameSession.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
-import { settled } from "~/test/settle.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
+import { afterMicrotasks, settled } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import type { GrowthSpend } from "~/contract/growth.ts";
-import { SpendCaps } from "./SpendCaps.tsx";
+import { SpendCaps, SpendCapsSection } from "./SpendCaps.tsx";
 
 const save = vi.hoisted(() => vi.fn());
 const read = vi.hoisted(() => vi.fn());
@@ -41,21 +43,26 @@ const ACCOUNTS = [
   { id: "987-654-3210", name: "Nimbus Japan", currency: "JPY" },
 ];
 
-async function mount(spend: GrowthSpend = SPEND, accounts = ACCOUNTS, onSaved = () => {}) {
+/** `node` inside the frame a growth tab draws in, read by an admin. */
+function framed(node: ReactNode) {
   const store = new Store();
   const socket = new LiveSocket(store);
   (socket as unknown as { query: (what: string) => Promise<unknown> }).query = () =>
     Promise.resolve(ADMIN_VIEWER);
-  const view = render(
+  return render(
     <ClientContext.Provider value={{ store, socket }}>
       <SessionReading>
         <ViewerProvider>
-          <Router>
-            <SpendCaps kind="google_ads" spend={spend} accounts={accounts} onSaved={onSaved} />
-          </Router>
+          <Router>{node}</Router>
         </ViewerProvider>
       </SessionReading>
     </ClientContext.Provider>,
+  );
+}
+
+async function mount(spend: GrowthSpend = SPEND, accounts = ACCOUNTS, onSaved = () => {}) {
+  const view = framed(
+    <SpendCaps kind="google_ads" spend={spend} accounts={accounts} onSaved={onSaved} />,
   );
   await settled();
   return view;
@@ -73,7 +80,49 @@ beforeEach(() => {
   save.mockResolvedValue({ kind: "saved", revisionId: "r", epoch: 2, warnings: [], derived: null });
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+// THE SECTION'S READ IS THE TAB'S OWN, made as it opens: one the engine
+// refused naming a wait is made again once that ends ([readConfig]), never
+// said as settings that could not be read. Mutation: read the document once,
+// as a press does, and the section says its caps could not be read.
+test("the section reads the document again after the wait the engine named", async () => {
+  const actual = await vi.importActual<typeof import("~/protocol/configWrite.ts")>(
+    "~/protocol/configWrite.ts",
+  );
+  read.mockImplementation(actual.getConfig);
+  let refuse = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      if (new URL(String(input), location.href).pathname !== "/config") {
+        return new Promise<Response>(() => {});
+      }
+      if (!refuse) {
+        return Promise.resolve(
+          engineJson({ integrations: { google_ads: { enabled: true, spend: SPEND } } }, 200, {
+            ETag: '"rev"',
+          }),
+        );
+      }
+      refuse = false;
+      return Promise.resolve(
+        engineJson({ error: "unavailable", detail: "catching up" }, 503, { "Retry-After": "2" }),
+      );
+    }),
+  );
+  vi.useFakeTimers();
+  framed(<SpendCapsSection kind="google_ads" accounts={ACCOUNTS} />);
+  await afterMicrotasks();
+  expect(screen.getByText("Reading the caps.")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await afterMicrotasks();
+  expect(screen.getByText("€50.00")).toBeTruthy();
+});
 
 test("each account's caps are drawn in its own currency, and an account without caps is said", async () => {
   await mount();

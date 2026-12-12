@@ -8,12 +8,11 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // THE TWIN'S NOMINATION IS PROPOSAL.LAPSED, for every scope and state at
 // every instant, on one reading of a clock unmeasured, measured within
-// iam.WindowClockErr, or measured past it, and on one reading of the
+// fleettime.WindowClockErr, or measured past it, and on one reading of the
 // assistant log's clock or none: a proposal holds its parked turn
 // exactly when Lapsed says it can still move it. A twin that held a turn on a
 // settled proposal (an earlier browser read already applied, its expiry
@@ -38,7 +37,7 @@ func TestTheTwinHoldsATurnExactlyWhileLapsedSaysItWaits(t *testing.T) {
 			}
 		}
 	}
-	for _, within := range []time.Duration{0, iam.WindowClockErr, 3 * iam.WindowClockErr} {
+	for _, within := range []time.Duration{0, fleettime.WindowClockErr, 3 * fleettime.WindowClockErr} {
 		for _, p := range shapes {
 			for _, after := range []time.Duration{time.Second, 44 * time.Second, 46 * time.Second,
 				3 * time.Minute, 4 * time.Minute, 15*time.Minute - 2*within, 15 * time.Minute,

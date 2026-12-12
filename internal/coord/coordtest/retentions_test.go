@@ -6,7 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -76,7 +76,7 @@ func TestTheRetentionsOutlastWhatTheyCover(t *testing.T) {
 	// a node still opens the state: its life, two clock errors at each end,
 	// and the jump the bucket's own clock may take across a failover
 	// (ADR-0201, ADR-0210). Shorter, a replay opens after its record lapsed.
-	if outlives := coord.SetupOnceRetention + 4*iam.WindowClockErr +
+	if outlives := coord.SetupOnceRetention + 4*fleettime.WindowClockErr +
 		2*objstore.AssumedClockSkew; coord.MaxSpendClaimTTL < outlives {
 		t.Errorf("coord.MaxSpendClaimTTL %v is shorter than a setup state's life and "+
 			"its clocks' room (%v), so a spent state can open again after its record "+

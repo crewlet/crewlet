@@ -13,7 +13,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/watch"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -24,7 +23,7 @@ var now = time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 func fleetAt(t time.Time) fleettime.Clock { return fleettime.New(func() time.Time { return t }, nil) }
 
 // node is one node of a fleet: its clock runs skew from the fleet's, and its
-// measure of that is off by err, known within iam.WindowClockErr.
+// measure of that is off by err, known within fleettime.WindowClockErr.
 type node struct{ skew, err time.Duration }
 
 // at is n's own clock when the fleet's true time is t.
@@ -33,7 +32,7 @@ func (n node) at(t time.Time) time.Time { return t.Add(n.skew) }
 // clock is n's fleet time when the fleet's true time is t.
 func (n node) clock(t time.Time) fleettime.Clock {
 	return fleettime.New(func() time.Time { return n.at(t) },
-		func() (time.Duration, time.Duration, bool) { return n.skew + n.err, iam.WindowClockErr, true })
+		func() (time.Duration, time.Duration, bool) { return n.skew + n.err, fleettime.WindowClockErr, true })
 }
 
 // nodes are an hour ahead, an hour behind and true, each measure off by its
@@ -41,7 +40,7 @@ func (n node) clock(t time.Time) fleettime.Clock {
 func nodes() []node {
 	var out []node
 	for _, skew := range []time.Duration{time.Hour, -time.Hour, 0} {
-		for _, err := range []time.Duration{-iam.WindowClockErr, iam.WindowClockErr} {
+		for _, err := range []time.Duration{-fleettime.WindowClockErr, fleettime.WindowClockErr} {
 			out = append(out, node{skew: skew, err: err})
 		}
 	}
@@ -383,7 +382,7 @@ func TestAReadingThatHasNotSettledIsNoChange(t *testing.T) {
 // converts the until it was asked for on its own reading (Registration.End),
 // and a duty holder on any node, an hour either way and its measure off by
 // its whole bound, keeps it running a nanosecond before that instant and ends
-// it once 4·iam.WindowClockErr past. Mutation: mint the end on the node's own
+// it once 4·fleettime.WindowClockErr past. Mutation: mint the end on the node's own
 // clock, or judge it with time.Now, and a node ahead ends it early.
 func TestAWatchsEndIsNeverEarlyOnAnotherNode(t *testing.T) {
 	t.Parallel()
@@ -398,7 +397,7 @@ func TestAWatchsEndIsNeverEarlyOnAnotherNode(t *testing.T) {
 				expired bool
 			}{
 				{now.Add(asked - time.Nanosecond), false},
-				{now.Add(asked + 4*iam.WindowClockErr + time.Microsecond), true},
+				{now.Add(asked + 4*fleettime.WindowClockErr + time.Microsecond), true},
 			} {
 				clock := judge.at(tc.at)
 				tr := &fakeTracker{watches: []worklet.Watch{running(worklet.WakeOnChange)}, busy: true}
@@ -447,7 +446,7 @@ func TestAWatchsNextRunIsNeverEarlyOnTheNextHolder(t *testing.T) {
 				runs  int
 			}{
 				{every - time.Nanosecond, 1},
-				{every + 4*iam.WindowClockErr, 2},
+				{every + 4*fleettime.WindowClockErr, 2},
 			} {
 				tr := &fakeTracker{watches: []worklet.Watch{running(worklet.WakeOnPass)}, busy: true}
 				ev := &scripted{results: []check.Result{result(check.OutcomeFailed, "a")}}

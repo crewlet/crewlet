@@ -12,12 +12,11 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // capErr is the most a node's measure may err by and still correct a
 // proposal's clock.
-const capErr = iam.WindowClockErr
+const capErr = fleettime.WindowClockErr
 
 // nodeAt is a node's clock when the fleet's true time is fleet: its own clock
 // runs skew from the fleet's, and its measure of that is off by err, known
@@ -61,7 +60,7 @@ func expiredOn(t *testing.T, p assistantdomain.Proposal, judge fleettime.Clock, 
 }
 
 // A PROPOSAL IS NEVER APPROVED, NOR SHOWN PROPOSED, PAST ITS LAPSE on a node
-// behind, and expires at most 4·iam.WindowClockErr and the second it is held
+// behind, and expires at most 4·fleettime.WindowClockErr and the second it is held
 // to early on a node ahead: both edges pinned with each measure off by the
 // whole cap. The judge's own raw clock runs three minutes behind, so a judge
 // that read it rather than the fleet's time goes red. Mutation: judge on the
@@ -99,7 +98,7 @@ func TestAProposalExpiresNeverLateAndAtMostFourCapsEarly(t *testing.T) {
 	}
 }
 
-// A MEASURE ERRING PAST iam.WindowClockErr NEVER STRETCHES A PROPOSAL'S
+// A MEASURE ERRING PAST fleettime.WindowClockErr NEVER STRETCHES A PROPOSAL'S
 // WINDOW: within the cap and objstore.AssumedClockSkew, the mint and the judge
 // both read their own clocks (here true), so the proposal waits its whole TTL
 // rather than up to four such errors less. Mutation: mint, judge or bound

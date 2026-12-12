@@ -27,7 +27,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import { codeRest, useCodeQuery, type CodeParams } from "./useCodeQuery.ts";
-import type { CodeCheckRow } from "~/protocol/index.ts";
+import { questionWaitMs, readThroughWaits, type CodeCheckRow } from "~/protocol/index.ts";
 
 /** What [useLatestChecks] answers: every row, once whole, and the first page's refusal. */
 export interface LatestChecks {
@@ -68,13 +68,17 @@ export function useLatestChecks(params: CodeParams, pollMs?: number): LatestChec
       let cursor = answer.next ?? "";
       try {
         while (cursor) {
-          const page = await codeRest.query("code_checks", { ...question, cursor }, abort.signal);
+          const asked = cursor;
+          const read = (signal: AbortSignal) =>
+            codeRest.query("code_checks", { ...question, cursor: asked }, signal);
+          const page = await readThroughWaits(read, abort.signal, questionWaitMs);
           rows.push(...(page.checks ?? []));
           cursor = page.next ?? "";
         }
       } catch {
-        // A LATER PAGE REFUSED leaves the last whole answer standing, as a
-        // failed poll does: the next poll asks again.
+        // A LATER PAGE REFUSED naming no wait — one naming a wait is read
+        // again once it is out ([questionWaitMs]) — leaves the last whole
+        // answer standing, as a failed poll does: the next answer asks again.
         return;
       }
       if (!abort.signal.aborted) setHeld({ key, rows });

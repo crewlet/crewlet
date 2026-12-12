@@ -30,7 +30,7 @@ import type { McpDependants, McpMemberServerStatus } from "~/contract/mcp.ts";
 import { listed, plural } from "~/lib/format.ts";
 import { removedSecretsWords, someFailed } from "~/lib/removedSecrets.ts";
 import { useLifetimeSignal } from "~/lib/useLifetimeSignal.ts";
-import { getEntity } from "~/protocol/configWrite.ts";
+import { readEntity } from "~/protocol/configWrite.ts";
 import { removeServer } from "../api.ts";
 import type { McpData } from "../data.ts";
 import { writeRefusalWords } from "../words.ts";
@@ -119,7 +119,7 @@ export function RemoveDialog({
     // THE DRY RUN SAYS WHAT THE WRITE WOULD MEET, before anybody presses Remove.
     const controller = new AbortController();
     void (async () => {
-      const read = await getEntity("mcp-servers", server.name, controller.signal);
+      const read = await readEntity("mcp-servers", server.name, controller.signal);
       if (read.kind !== "entity") {
         setLoad({ kind: "failed", message: writeRefusalWords(read, server.name, "check") });
         return;

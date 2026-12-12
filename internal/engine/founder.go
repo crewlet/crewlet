@@ -46,7 +46,7 @@ func (e *Engine) seedFounder(ctx context.Context, c *Company, run *followRun) {
 // withdrawing every first-person invitation. Its two writes note a refusal for
 // now in run ([pendingInvitations]); a seam, so a refusal is tested against a
 // real directory. The invitation's expiry is minted and judged on fleet, the
-// engine's FleetTime() held to [iam.WindowClockErr]; now dates only the seed's
+// engine's FleetTime() held to [fleettime.WindowClockErr]; now dates only the seed's
 // id ([Engine.founderIDFresh]).
 func (e *Engine) issueFounderSeed(ctx context.Context, c *Company, seed config.FounderSeed,
 	invites invitationWriter, now func() time.Time, fleet fleettime.Clock, run *followRun) {
@@ -54,7 +54,7 @@ func (e *Engine) issueFounderSeed(ctx context.Context, c *Company, seed config.F
 	if c == nil {
 		return
 	}
-	fleet = fleet.WithinAtMost(iam.WindowClockErr)
+	fleet = fleet.WithinAtMost(fleettime.WindowClockErr)
 	writer := pendingInvitations{invites: invites, run: run}
 	e.withdrawFounderSeeds(ctx, writer, fleet, seed.InvitationID)
 	if seed.IsZero() {

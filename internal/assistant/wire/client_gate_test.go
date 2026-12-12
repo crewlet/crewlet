@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // closedSets is every closed set the dashboard declares, by the TypeScript
@@ -113,6 +114,7 @@ func TestTheDashboardBoundsTheAssistantAtTheEnginesLimits(t *testing.T) {
 	for name, want := range map[string]string{
 		"ASSISTANT_PROTOCOL_VERSION":            strconv.Itoa(wire.ProtocolVersion),
 		"ASSISTANT_INPUT_MAX_RUNES":             strconv.Itoa(wire.InputMaxRunes),
+		"ASSISTANT_REDACTION_MARKER":            redact.Marker,
 		"ASSISTANT_BROWSER_MAX_SITES":           strconv.Itoa(wire.BrowserMaxSites),
 		"ASSISTANT_BROWSER_OUTLINE_MAX_BYTES":   strconv.Itoa(wire.BrowserOutlineMaxBytes),
 		"ASSISTANT_BROWSER_MAX_TABS":            strconv.Itoa(wire.BrowserMaxTabs),

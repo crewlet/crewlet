@@ -46,6 +46,8 @@ import { usePaged } from "~/lib/usePaged.ts";
 import { contentHeld } from "~/lib/repoWrites.ts";
 import {
   QueryError,
+  questionWaitMs,
+  readThroughWaits,
   type CodeCommitMark,
   type CodeRefListing,
   type CodeTip,
@@ -731,8 +733,11 @@ function useTips(
       if (key in held || asking.current.has(key)) continue;
       const abort = new AbortController();
       asking.current.set(key, abort);
-      codeRest
-        .query("code_tips", { name: repo, oids, base: base ?? "" }, abort.signal)
+      // A PAGE THE ENGINE NAMED A WAIT FOR is read again once it is out, its
+      // bars still missing meanwhile; any other failure is said ([questionWaitMs]).
+      const read = (signal: AbortSignal) =>
+        codeRest.query("code_tips", { name: repo, oids, base: base ?? "" }, signal);
+      readThroughWaits(read, abort.signal, questionWaitMs)
         .then(
           (a): CodeTip[] | { failed: string } => a.tips?.tips ?? [],
           (err: unknown) => ({ failed: sentenceOf(err) }),

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -30,19 +29,19 @@ func TestATurnsCapIsStampedOnTheFleetsTimeNeverEarly(t *testing.T) {
 	t.Parallel()
 	const capSeconds = 1800
 	for _, skew := range []time.Duration{40 * time.Minute, -3 * time.Minute, 0} {
-		for _, within := range []time.Duration{iam.WindowClockErr, 500 * time.Millisecond} {
+		for _, within := range []time.Duration{fleettime.WindowClockErr, 500 * time.Millisecond} {
 			for _, err := range []time.Duration{-within, 0, within} {
 				deadline := wallClockDeadline(nodeAt(turnBegan, skew, err, within), capSeconds)
 				run := sandbox.PendingRun{TurnID: "t1", Deadline: deadline}
 				for _, judge := range []time.Duration{40 * time.Minute, -3 * time.Minute} {
 					ends := turnBegan.Add(capSeconds * time.Second)
-					if run.PastDeadline(nodeAt(ends.Add(-time.Nanosecond), judge, -iam.WindowClockErr,
-						iam.WindowClockErr)) {
+					if run.PastDeadline(nodeAt(ends.Add(-time.Nanosecond), judge, -fleettime.WindowClockErr,
+						fleettime.WindowClockErr)) {
 						t.Errorf("a cap minted %v off the fleet (measure %v within %v) ended early on a node %v off",
 							skew, err, within, judge)
 					}
-					if !run.PastDeadline(nodeAt(ends.Add(4*iam.WindowClockErr), judge, iam.WindowClockErr,
-						iam.WindowClockErr)) {
+					if !run.PastDeadline(nodeAt(ends.Add(4*fleettime.WindowClockErr), judge, fleettime.WindowClockErr,
+						fleettime.WindowClockErr)) {
 						t.Errorf("a cap minted %v off the fleet (measure %v within %v) ran past four caps on a "+
 							"node %v off", skew, err, within, judge)
 					}
@@ -56,14 +55,14 @@ func TestATurnsCapIsStampedOnTheFleetsTimeNeverEarly(t *testing.T) {
 // CLOCK: counted up to objstore.AssumedClockSkew, a turn would run past its
 // cap by up to four hours.
 //
-// Mutation: drop iam.WindowClockErr from wallClockDeadline's mint, and the
+// Mutation: drop fleettime.WindowClockErr from wallClockDeadline's mint, and the
 // cap is stamped thirty seconds and the offset later.
 func TestATurnsCapIsStampedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
 	t.Parallel()
 	wide := nodeAt(turnBegan, -3*time.Minute, 0, 30*time.Second)
 	raw := turnBegan.Add(-3 * time.Minute).Add(time.Hour)
 	if got := wallClockDeadline(wide, 3600).Shown(); !got.Equal(raw) {
-		t.Errorf("a cap minted on a measure erring past iam.WindowClockErr is stamped %v, want the node's own "+
+		t.Errorf("a cap minted on a measure erring past fleettime.WindowClockErr is stamped %v, want the node's own "+
 			"clock's %v", got, raw)
 	}
 }

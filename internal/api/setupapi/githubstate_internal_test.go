@@ -263,11 +263,11 @@ func TestAStateAnotherNodeMintedIsNeverRefusedEarly(t *testing.T) {
 
 // erringAt is a node's fleet time when the fleet's true time is *at: its
 // clock runs skew from the fleet's, and its measure errs by err within
-// iam.WindowClockErr, the most a state's clock counts.
+// fleettime.WindowClockErr, the most a state's clock counts.
 func erringAt(at *time.Time, skew, err time.Duration) (func() time.Time, fleettime.Clock) {
 	now := func() time.Time { return at.Add(skew) }
 	return now, fleettime.New(now, func() (time.Duration, time.Duration, bool) {
-		return skew - err, iam.WindowClockErr, true
+		return skew - err, fleettime.WindowClockErr, true
 	})
 }
 
@@ -287,8 +287,8 @@ func TestASpentStateStaysUsedWhileAnyNodeStillOpensIt(t *testing.T) {
 	claims := coordmemory.NewFleet()
 	truth := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
 	claims.Clock = func() time.Time { return truth }
-	aheadNow, aheadFleet := erringAt(&truth, 90*time.Second, iam.WindowClockErr)
-	behindNow, behindFleet := erringAt(&truth, -4*time.Minute, -iam.WindowClockErr)
+	aheadNow, aheadFleet := erringAt(&truth, 90*time.Second, fleettime.WindowClockErr)
+	behindNow, behindFleet := erringAt(&truth, -4*time.Minute, -fleettime.WindowClockErr)
 	minter := newAppFlow(&Service{clock: aheadNow, fleet: aheadFleet}, cipher, claims)
 	replay := newAppFlow(&Service{clock: behindNow, fleet: behindFleet}, cipher, claims)
 
@@ -299,7 +299,7 @@ func TestASpentStateStaysUsedWhileAnyNodeStillOpensIt(t *testing.T) {
 	if used, err := minter.spend(ctx, state); err != nil || used {
 		t.Fatalf("the first spend answered used=%v, %v; want unused", used, err)
 	}
-	truth = truth.Add(manifestTTL + 4*iam.WindowClockErr - time.Second)
+	truth = truth.Add(manifestTTL + 4*fleettime.WindowClockErr - time.Second)
 	claims.JumpStoreClock(2 * objstore.AssumedClockSkew)
 	if _, err := replay.openState(state); err != nil {
 		t.Fatalf("the node erring behind refused the state (%v); the replay this "+
@@ -312,12 +312,12 @@ func TestASpentStateStaysUsedWhileAnyNodeStillOpensIt(t *testing.T) {
 	if !used {
 		t.Errorf("a state spent at its mint was reopened %v later on a node erring "+
 			"%v behind, the spends bucket's clock %v ahead, while that node still "+
-			"opens it: a replay", manifestTTL+4*iam.WindowClockErr-time.Second,
-			iam.WindowClockErr, 2*objstore.AssumedClockSkew)
+			"opens it: a replay", manifestTTL+4*fleettime.WindowClockErr-time.Second,
+			fleettime.WindowClockErr, 2*objstore.AssumedClockSkew)
 	}
 }
 
-// A STATE'S CLOCK COUNTS NO MEASURE ERRING PAST iam.WindowClockErr: the spent
+// A STATE'S CLOCK COUNTS NO MEASURE ERRING PAST fleettime.WindowClockErr: the spent
 // claim outlives the state only within that bound, so a node whose measure
 // errs by more stamps the state on its own clock, as an unmeasured node does.
 //
@@ -329,7 +329,7 @@ func TestAStatesClockCountsNoMeasureErringPastItsCap(t *testing.T) {
 	skew := 2 * time.Minute
 	now := func() time.Time { return truth.Add(skew) }
 	fleet := fleettime.New(now, func() (time.Duration, time.Duration, bool) {
-		return skew, iam.WindowClockErr + time.Second, true
+		return skew, fleettime.WindowClockErr + time.Second, true
 	})
 	flow := flowOn(cipher, now, fleet)
 	state, err := flow.mintState("sre-lead", began)

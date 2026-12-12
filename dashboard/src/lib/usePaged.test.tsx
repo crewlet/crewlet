@@ -12,11 +12,16 @@
 
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useLayoutEffect, useState } from "react";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
-import { settled } from "~/test/settle.ts";
+import { QueryError } from "~/protocol/index.ts";
+import { afterMicrotasks, settled } from "~/test/settle.ts";
 import { usePaged } from "./usePaged.ts";
 import type { QueryResult } from "./useQuery.ts";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 /** How many entries one page holds. */
 const PAGE = 5;
@@ -566,6 +571,83 @@ test("a page that fails keeps the pages held, and next asks it again", async () 
   expect(page).toHaveBeenLastCalledWith("6", null, expect.any(AbortSignal));
   expect(ids(result.current.items)).toEqual(down(15, 1).map((n) => `e-${n}`));
   expect(result.current.pageError).toBeNull();
+});
+
+/** The engine refusing a page for now, naming `seconds` to wait, as a node still deciding does. */
+const refusedFor = (seconds: number) =>
+  new QueryError("unavailable", { code: null, detail: null, retryAfter: seconds });
+
+/** Moves a faked clock on by `ms`, and lets what it starts land. */
+async function after(ms: number) {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+  await afterMicrotasks();
+}
+
+// A PAGE NO PRESS ASKED FOR, refused for now, is read again once the wait is
+// out, still paging meanwhile: a screen that follows the pages has nobody to
+// press again. The same refusal at a press is said at once, beside it.
+// Mutation: follow at a press's rule, or wait at a press, and this fails.
+test("a followed page refused naming a wait is read again once it is out; a pressed one is said", async () => {
+  const { result, page } = await pagedBack(down(20, 1));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  page.mockImplementationOnce(async () => {
+    throw refusedFor(2);
+  });
+  act(() => result.current.follow());
+  await settled(() => page.mock.calls.length);
+  expect(result.current).toMatchObject({ paging: true, pageError: null });
+  await after(1_999);
+  expect(page).toHaveBeenCalledTimes(2);
+  await after(1);
+  expect(page).toHaveBeenCalledTimes(3);
+  expect(ids(result.current.items)).toEqual(down(20, 6).map((n) => `e-${n}`));
+  expect(result.current).toMatchObject({ paging: false, pageError: null });
+
+  page.mockImplementationOnce(async () => {
+    throw refusedFor(2);
+  });
+  act(() => result.current.next());
+  await settled(() => page.mock.calls.length);
+  expect(result.current).toMatchObject({ paging: false, pageError: "unavailable" });
+  await after(30_000);
+  expect(page).toHaveBeenCalledTimes(4);
+});
+
+// A GAP REFUSED FOR NOW is read again once the wait is out, the list drawn
+// whole as it was meanwhile; dropping the held pages for a wait the engine
+// named lost the reader's place for nothing. Mutation: read the gap once.
+test("a gap refused naming a wait is read again once it is out, the list kept as it was", async () => {
+  const { result, arrive, page } = await pagedBack(down(12, 1));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  page.mockImplementationOnce(async () => {
+    throw refusedFor(2);
+  });
+  arrive(down(13, 1));
+  await settled(() => page.mock.calls.length);
+  expect(page).toHaveBeenCalledTimes(2);
+  expect(ids(result.current.items)).toEqual(down(12, 3).map((n) => `e-${n}`));
+  expect(result.current.pageError).toBeNull();
+  await after(1_999);
+  expect(page).toHaveBeenCalledTimes(2);
+  await after(1);
+  expect(page).toHaveBeenCalledTimes(3);
+  expect(ids(result.current.items)).toEqual(down(13, 3).map((n) => `e-${n}`));
+  expect(result.current.pageError).toBeNull();
+});
+
+// A READING LEFT DURING THE WAIT reads nothing more. Mutation: wait on a timer
+// the leaving does not end, and this fails.
+test("a followed page whose pager was left during the engine's wait is not read again", async () => {
+  const { result, page, unmount } = await pagedBack(down(20, 1));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  page.mockImplementationOnce(async () => {
+    throw refusedFor(2);
+  });
+  act(() => result.current.follow());
+  await settled(() => page.mock.calls.length);
+  unmount();
+  await after(30_000);
+  expect(page).toHaveBeenCalledTimes(2);
 });
 
 // A LATER PAGE REFUSED AS `bad_params` STARTS THE LIST AGAIN. The page is the

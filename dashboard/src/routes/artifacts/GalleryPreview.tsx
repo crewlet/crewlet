@@ -93,7 +93,8 @@ import { renderSlide } from "~/lib/slides.tsx";
 import { mintFrame, readBoard, readDataset, readOutline } from "~/lib/artifacts/api.ts";
 import { NO_BRAND_ASSETS } from "~/lib/brand/useBrand.ts";
 import { BrandSampleOf } from "~/routes/brand/BrandPreview.tsx";
-import { boardSpan, datasetStatus } from "~/lib/artifacts/dashboard.ts";
+import { boardSpan, datasetStatus, datasetWaitMs } from "~/lib/artifacts/dashboard.ts";
+import { readThroughWaits } from "~/protocol/rest.ts";
 import { sheetColumns, sheetRows } from "~/lib/artifacts/sheet.ts";
 import type { ArtifactPeople } from "~/lib/artifacts/people.ts";
 import { useClient } from "~/lib/store-hooks.ts";
@@ -402,8 +403,9 @@ function DashboardPreview({ item }: { item: ArtifactListItem }) {
     new Map(),
   );
   // EACH DATASET OF THE ROW, read once as the reader with the board's
-  // filters at their defaults. A failed read is drawn as the widget's own
-  // failure, as the board draws it.
+  // filters at their defaults, and again after a wait the engine named for
+  // it, as the board reads one ([datasetWaitMs]). A failed read is drawn as
+  // the widget's own failure, as the board draws it.
   useEffect(() => {
     if (!answer) return undefined;
     const params: Record<string, string> = {};
@@ -411,7 +413,9 @@ function DashboardPreview({ item }: { item: ArtifactListItem }) {
     const wanted = [...new Set(row.flatMap((w) => (w.dataset ? [w.dataset] : [])))];
     const controller = new AbortController();
     for (const dataset of wanted) {
-      readDataset(item.id, item.head_number, dataset, params, controller.signal).then(
+      const read = (signal: AbortSignal) =>
+        readDataset(item.id, item.head_number, dataset, params, signal);
+      readThroughWaits(read, controller.signal, datasetWaitMs).then(
         (got) => setFigures((was) => new Map(was).set(dataset, got)),
         () => {
           if (!controller.signal.aborted) setFigures((was) => new Map(was).set(dataset, null));
