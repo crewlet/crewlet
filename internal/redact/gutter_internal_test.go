@@ -674,6 +674,99 @@ func TestAStringsLinesAreReadAsTheLinesTheyStandFor(t *testing.T) {
 	}
 }
 
+// EVERY READING OF A STRING'S FIRST PIECE IS HIDDEN: where the line's own
+// reading, the one from the string's quote and the one from the line's start
+// each name a later piece of their own, apart from the others, readValuePlain's
+// two ranges hold all three, and Secrets shows none of them, as a stream does,
+// whole or cut at each escaped break, writing what Secrets writes.
+//
+// Mutation: leave a reading apart from both ranges out ([joinReading]), and
+// the value the line's start reads is shown.
+func TestEveryReadingOfAStringsFirstPieceIsHidden(t *testing.T) {
+	t.Parallel()
+	v := gutterValue
+	password := rules()[len(rules())-1]
+	for _, text := range []string{
+		`10:00:01 "password:\n10:00:01 "\n10:00:02 "\n10:00:01 "` + v + `"`,
+		`log "password:\nlog "\nlog  "\nlog "` + v + `"`,
+		`7 "password:\n7 "\n8 "\n7 "` + v + `"`,
+	} {
+		start, end, found := findReadIn(password, text, 0, nil)
+		if !found {
+			t.Fatalf("no key in %q", text)
+		}
+		got := readValuePlain(text, start, end, nil, nil)
+		var reads [][2]int
+		for pick := range 3 {
+			o := readValueAs(text, start, end, nil, pick, nil)
+			r := [2]int{o.from, o.to}
+			if r[1] <= r[0] {
+				t.Fatalf("%q: reading %d names nothing", text, pick)
+			}
+			for _, q := range reads {
+				if r[0] < q[1] && q[0] < r[1] {
+					t.Fatalf("%q: the readings no longer name three pieces apart: %v then %v", text, reads, r)
+				}
+			}
+			reads = append(reads, r)
+			if !(got.from <= r[0] && r[1] <= got.to) && !(got.also[0] <= r[0] && r[1] <= got.also[1]) {
+				t.Errorf("%q: reading %d names %q, outside [%d,%d) and %v", text, pick, text[r[0]:r[1]], got.from,
+					got.to, got.also)
+			}
+		}
+		var cuts []int
+		for i := 0; ; {
+			j := strings.Index(text[i:], `\n`)
+			if j < 0 {
+				break
+			}
+			i += j + 2
+			cuts = append(cuts, i)
+		}
+		once := Secrets(text)
+		if strings.Contains(once, v) {
+			t.Errorf("%q: Secrets shows the value: %q", text, once)
+		}
+		for _, c := range [][]int{nil, cuts} {
+			if got := streamed(text, c); got != once {
+				t.Errorf("%q cut at %v: a stream writes what Secrets does not:\n got %q\nwant %q", text, c, got, once)
+			}
+		}
+	}
+}
+
+// A READING APART FROM BOTH OF A VALUE'S RANGES JOINS THE NEARER: an aValue
+// holds two ranges, so a third reading's is put in one of them, never left
+// out: the first where it names none, the second where it has no second, and
+// else the nearer by the bytes between, the first on a tie, so the second
+// where the reading overlaps it.
+//
+// Mutation: leave out any case of [joinReading], or break the tie toward the
+// second, and a row here goes red.
+func TestAReadingApartFromBothRangesJoinsTheNearer(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name             string
+		from, to         int
+		also, o          [2]int
+		wantFrom, wantTo int
+		wantAlso         [2]int
+	}{
+		{"no first range", 0, 0, [2]int{}, [2]int{10, 14}, 10, 14, [2]int{}},
+		{"no second range", 10, 14, [2]int{}, [2]int{20, 24}, 10, 14, [2]int{20, 24}},
+		{"overlaps the second", 10, 14, [2]int{20, 24}, [2]int{22, 30}, 10, 14, [2]int{20, 30}},
+		{"apart, nearer the first", 10, 14, [2]int{40, 44}, [2]int{20, 24}, 10, 24, [2]int{40, 44}},
+		{"apart, nearer the second", 10, 14, [2]int{20, 24}, [2]int{30, 34}, 10, 14, [2]int{20, 34}},
+		{"apart, as near both", 10, 14, [2]int{30, 34}, [2]int{20, 24}, 10, 24, [2]int{30, 34}},
+	} {
+		got := joinReading(aValue{from: c.from, to: c.to, also: c.also, ran: true}, c.o)
+		if got.from != c.wantFrom || got.to != c.wantTo || got.also != c.wantAlso {
+			t.Errorf("%s: [%d,%d) also %v, want [%d,%d) also %v", c.name, got.from, got.to, got.also, c.wantFrom,
+				c.wantTo, c.wantAlso)
+		}
+	}
+}
+
 // A VALUE ON THE NEXT LINE OF A STRING THE KEY OPENS IS READ PAST THE STRING'S
 // WRAPPING: a key on a string's first piece after its quote, under no markup
 // closing it, and the value on the string's next piece behind the same gutter,

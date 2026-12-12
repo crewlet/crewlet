@@ -1497,9 +1497,10 @@ func readValue[T textual](whole T, start, end int, prior [][2]int, seen *textRea
 // from the string's quote and from the line's start as well. A reading on a
 // later piece that the first overlaps joins it; one that does not is
 // [aValue]'s also, the second range, held to [MaxReach] past the key and not
-// to its line, since a reading can join two later pieces. Read one way alone,
-// a value the other way names was published, and a second pass read the line
-// the first wrote otherwise.
+// to its line, since a reading can join two later pieces; a third apart from
+// both joins the nearer of the two ([joinReading]). Read one way alone, a
+// value the other way names was published, and a second pass read the line the
+// first wrote otherwise.
 func readValuePlain[T textual](whole T, start, end int, prior [][2]int, lines *lineStarts) aValue {
 	v := readValueAs(whole, start, end, prior, 0, lines)
 	if !v.firstQuote {
@@ -1529,14 +1530,7 @@ func readValuePlain[T textual](whole T, start, end int, prior [][2]int, lines *l
 		if o.to <= o.from {
 			continue
 		}
-		switch {
-		case v.to <= v.from:
-			v.from, v.to, v.ran = o.from, o.to, false
-		case v.also[1] <= v.also[0]:
-			v.also = [2]int{o.from, o.to}
-		case o.from < v.also[1] && v.also[0] < o.to:
-			v.also = [2]int{min(v.also[0], o.from), max(v.also[1], o.to)}
-		}
+		v = joinReading(v, [2]int{o.from, o.to})
 	}
 	if v.also[1] > v.also[0] && v.also[0] < v.to && v.from < v.also[1] {
 		v.from, v.to, v.also = min(v.from, v.also[0]), max(v.to, v.also[1]), [2]int{}
@@ -1547,6 +1541,34 @@ func readValuePlain[T textual](whole T, start, end int, prior [][2]int, lines *l
 	}
 	v.runs = mergeSpans(v.runs)
 	return v
+}
+
+// joinReading is v with o, the range a reading of a later piece names, apart
+// from v's first range, put in v's two ([readValuePlain]): as the first where
+// v names none, as the second where v has no second, and else joined to the
+// nearer of the two by the bytes between, the first on a tie, so the second
+// where o overlaps it. A third range has no place in an aValue, and dropped,
+// it was a value shown: the join hides only the bytes between two ranges
+// already hidden, both past the key, and ends no further than they do.
+// [unionReading] joins a third so.
+func joinReading(v aValue, o [2]int) aValue {
+	switch {
+	case v.to <= v.from:
+		v.from, v.to, v.ran = o[0], o[1], false
+	case v.also[1] <= v.also[0]:
+		v.also = o
+	case spanGap([2]int{v.from, v.to}, o) <= spanGap(v.also, o):
+		v.from, v.to = min(v.from, o[0]), max(v.to, o[1])
+	default:
+		v.also = [2]int{min(v.also[0], o[0]), max(v.also[1], o[1])}
+	}
+	return v
+}
+
+// spanGap is how many bytes lie between two ranges, below zero where they
+// overlap.
+func spanGap(a, b [2]int) int {
+	return max(a[0], b[0]) - min(a[1], b[1])
 }
 
 // quotedMarker is where a marker begins in text at i past a quote, escaped or
