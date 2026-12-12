@@ -561,7 +561,6 @@ var allowed = []Entry{
 	{File: "internal/engine/reanchor_internal_test.go", Func: "TestHaltingOneApplierLeavesTheOthersRunning", NegativeWindow: 1, Piece: 17},
 	{File: "internal/engine/rebase_internal_test.go", Func: "TestADispatchPastTheHorizonMintsAtItsAttempt", ClockStep: 1, ElapsedBound: 2, Piece: 17},
 	{File: "internal/engine/rebase_internal_test.go", Func: "TestAResumePastTheHorizonMintsAtItsAttemptOrItsHalfsRebase", ElapsedBound: 2, Piece: 17},
-	{File: "internal/engine/reconcile_test.go", Func: "TestAnActivationNudgeWakesTheLoop", PositiveDeadline: 1, ElapsedBound: 1, Piece: 20},
 	{File: "internal/engine/reconcile_test.go", Func: "TestTheLoopStopsWithItsContext", ExemptWait: 1, Piece: 20},
 	{File: "internal/engine/reconcile_test.go", Func: "TestTwoTicksOnOneEngineServeInPointerOrder", NegativeWindow: 1, Piece: 20},
 	{File: "internal/engine/reconcile_test.go", Func: "waitForApplied", ExemptWait: 1, Piece: 20},
