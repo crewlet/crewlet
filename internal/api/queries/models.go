@@ -176,6 +176,11 @@ type ModelEntry struct {
 	// ([config.Company.HelperModelProblem]), so a model picker never states
 	// its own.
 	HelperProblem *string `json:"helper_problem"`
+
+	// answeredAge and failedAge are how long ago LastSuccess and LastFailure
+	// were, on the node status bucket's clock: what is judged, where their
+	// instants, the writers' clocks, are shown only.
+	answeredAge, failedAge time.Duration
 }
 
 // ModelSignIn is how an entry signs in, the admin's reading.
@@ -230,18 +235,28 @@ type ModelLimit struct {
 	// ([llm.LimitReading.At]).
 	State string `json:"state"`
 	// Used is the fraction used, null where the vendor did not say or the
-	// window has turned over since.
+	// window has turned over since. ResetsAt is the vendor's reset as the
+	// reporting node heard it: shown only, never judged.
 	Used     *float64   `json:"used"`
 	ResetsAt *time.Time `json:"resets_at"`
 	// Until is when the entry is tried again, where it sits this window out.
 	Until *time.Time `json:"until"`
-	// Seen is when a call last heard it, and Stale whether that is past
+	// Seen is when a call last heard it, on the reporting node's clock:
+	// shown only, never judged. Stale is whether the reading's age is past
 	// [llm.LimitStaleAfter].
 	Seen  time.Time `json:"seen"`
 	Stale bool      `json:"stale"`
+
+	// age and left are the reading's age and what is left of its window
+	// (leftKnown false where nobody said), as judged on the node status
+	// bucket's clock: what the Fleets view restates ([entrySignals]).
+	age, left time.Duration
+	leftKnown bool
 }
 
-// ModelLastFailure is the latest failure across live nodes.
+// ModelLastFailure is the latest failure across live nodes, by age on the
+// node status bucket's clock; At is its writer's clock, shown only, never
+// judged.
 type ModelLastFailure struct {
 	Kind string    `json:"kind"`
 	At   time.Time `json:"at"`
@@ -658,7 +673,11 @@ func (s Sources) modelEntry(company *config.Company, organization *org.Organizat
 					nodes = e.SittingOut.Nodes
 				}
 				most = left
-				e.SittingOut = &ModelSittingOut{Until: now.Add(left), Window: out.Window,
+				// Restated on this node's clock for this answer alone
+				// (fleettime's package doc):
+				//fleettime:local
+				until := now.Add(left)
+				e.SittingOut = &ModelSittingOut{Until: until, Window: out.Window,
 					Said: out.Said, Since: out.Since, Nodes: nodes}
 				if !out.ResetsAt.IsZero() {
 					resets := out.ResetsAt
@@ -667,12 +686,15 @@ func (s Sources) modelEntry(company *config.Company, organization *org.Organizat
 			}
 			e.SittingOut.Nodes = append(e.SittingOut.Nodes, r.node)
 		}
-		if !m.LastAnswer.IsZero() && (e.LastSuccess == nil || m.LastAnswer.After(*e.LastSuccess)) {
+		// THE YOUNGEST BY AGE ON THE BUCKET'S CLOCK, never the latest by
+		// whose clock runs ahead ([coord.ModelStatus.AnswerAge]).
+		if age, answered := m.AnswerAge(statusNow); answered && (e.LastSuccess == nil || age < e.answeredAge) {
 			at := m.LastAnswer
-			e.LastSuccess = &at
+			e.LastSuccess, e.answeredAge = &at, age
 		}
-		if f := m.LastFailure; f != nil && (e.LastFailure == nil || f.At.After(e.LastFailure.At)) {
-			e.LastFailure = &ModelLastFailure{Kind: f.Kind, At: f.At, Said: f.Said, Node: r.node}
+		if age, failed := m.FailureAge(statusNow); failed && (e.LastFailure == nil || age < e.failedAge) {
+			f := m.LastFailure
+			e.LastFailure, e.failedAge = &ModelLastFailure{Kind: f.Kind, At: f.At, Said: f.Said, Node: r.node}, age
 		}
 		for _, parked := range m.Parked {
 			if e.Waiting == nil {
@@ -690,31 +712,39 @@ func (s Sources) modelEntry(company *config.Company, organization *org.Organizat
 	if e.Waiting != nil {
 		slices.Sort(e.Waiting.Seats)
 	}
-	e.Limits = modelLimits(key, entry.Model, reports, e.SittingOut, now)
+	e.Limits = modelLimits(key, entry.Model, reports, e.SittingOut, statusNow)
 	e.Health = modelHealth(e, now)
 	return e
 }
 
 // modelLimits is the one reading of an entry's limit windows: each window's
-// newest report across nodes, with the window it sits out marked reached.
-func modelLimits(key, model string, reports []nodeModels, sitting *ModelSittingOut, now time.Time) []ModelLimit {
-	newest := map[string]coord.ModelLimit{}
+// newest report across nodes, the youngest by age on the node status bucket's
+// clock at statusNow, with the window it sits out marked reached.
+func modelLimits(key, model string, reports []nodeModels, sitting *ModelSittingOut,
+	statusNow coord.StoreNow[coord.InNodeStatus]) []ModelLimit {
+
+	newest := map[string]ModelLimit{}
 	for _, r := range reports {
-		for _, l := range r.models[key].Limits {
+		m := r.models[key]
+		for _, l := range m.Limits {
 			if !llm.LimitWindow(l.Window).Valid() || !llm.LimitState(l.State).Valid() {
 				continue
 			}
 			k := l.Window + "/" + l.Model
-			if held, ok := newest[k]; !ok || l.Seen.After(held.Seen) {
-				newest[k] = l
+			age := m.LimitAge(l, statusNow)
+			if held, ok := newest[k]; !ok || age < held.age {
+				left, known := m.LimitLeft(l, statusNow)
+				newest[k] = limitOf(l, age, left, known)
 			}
 		}
 	}
 	out := make([]ModelLimit, 0, len(newest)+1)
 	for _, l := range newest {
-		out = append(out, limitOf(l, now))
+		out = append(out, l)
 	}
 	if sitting != nil {
+		// The sit-out's end as this answer restated it (fleettime's package doc):
+		//fleettime:local
 		until := sitting.Until
 		i := slices.IndexFunc(out, func(l ModelLimit) bool { return sitsOut(l, sitting.Window, model) })
 		if i < 0 {
@@ -733,11 +763,14 @@ func modelLimits(key, model string, reports []nodeModels, sitting *ModelSittingO
 	return out
 }
 
-// limitOf is one window's newest report as read at now ([llm.LimitReading.At]).
-func limitOf(l coord.ModelLimit, now time.Time) ModelLimit {
-	read := llm.LimitReading{State: llm.LimitState(l.State), Used: l.Used, ResetsAt: l.ResetsAt}.At(now)
+// limitOf is one window's newest report, age old with left of it to run
+// (known false where nobody said), as judged on the node status bucket's
+// clock ([llm.LimitReading.AtLeft]): stale and turned over late by at most
+// the report's write, never early, whatever the writer's clock read.
+func limitOf(l coord.ModelLimit, age, left time.Duration, known bool) ModelLimit {
+	read := llm.LimitReading{State: llm.LimitState(l.State), Used: l.Used}.AtLeft(left, known)
 	out := ModelLimit{Window: l.Window, Hours: l.Hours, Model: l.Model, State: string(read.State),
-		Used: read.Used, Seen: l.Seen, Stale: now.Sub(l.Seen) > llm.LimitStaleAfter}
+		Used: read.Used, Seen: l.Seen, Stale: age > llm.LimitStaleAfter, age: age, left: left, leftKnown: known}
 	if !l.ResetsAt.IsZero() {
 		resets := l.ResetsAt
 		out.ResetsAt = &resets
@@ -758,10 +791,11 @@ func sitsOut(l ModelLimit, window, model string) bool {
 	return l.Model != "" && strings.Contains(strings.ToLower(model), strings.ToLower(l.Model))
 }
 
-// modelHealth is [ModelHealth]'s one reading of an entry.
+// modelHealth is [ModelHealth]'s one reading of an entry: its refusal
+// ordered against its answer by age ([coord.SignInRefused]).
 func modelHealth(e ModelEntry, now time.Time) ModelHealth {
 	refused := e.LastFailure != nil && e.LastFailure.Kind == "auth" &&
-		(e.LastSuccess == nil || e.LastFailure.At.After(*e.LastSuccess))
+		coord.SignInRefused(e.failedAge, e.answeredAge, e.LastSuccess != nil)
 	expires := e.SignIn.ExpiresAt
 	switch {
 	case e.SittingOut != nil:
