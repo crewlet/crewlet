@@ -212,16 +212,16 @@ func heldBy(c *screen.StatusControl, epoch int64) bool {
 
 // A READ AFTER A GESTURE ITS NODE STORED IS ANSWERED BY AN ASK MADE AFTER IT.
 // A node's reads of a job share one ask of its holder for ten seconds, a
-// take's own read among them. Node B's hub reads the store's control before
-// ana's next read, as a working watch has it; ana takes and lets go of the
-// browser on node A and reads it there as executor_browser does: after her
-// take it is hers, a read beside asking nothing more; after her release it is
-// free; and a read begun after a release never waits on an ask out before it.
+// take's own read among them. Ana takes and lets go of the browser on node A
+// and reads it there as executor_browser does, node B's hub hearing each
+// write first: after her take it is hers, a read beside asking nothing more;
+// after her release it is free to each read begun after, whatever ask was out.
 //
 // Mutations, each red: tell the reader nothing of a take, or of a release, and
 // the read after it shows the browser as it was; forget only an ask that has
-// ended, and the read after the release waits on the one out; ask afresh for
-// every read, and the read beside asks again.
+// ended, and the read after the release waits on the one out; have that one
+// take the shared read back as it ends, and a later read shows her tenure;
+// ask afresh for every read, and the read beside asks again.
 func TestAReadAfterAGestureItsNodeStoredIsAnsweredByAnAskAfterIt(t *testing.T) {
 	t.Parallel()
 	t.Run("a take", func(t *testing.T) {
@@ -301,6 +301,10 @@ func TestAReadAfterAGestureItsNodeStoredIsAnsweredByAnAskAfterIt(t *testing.T) {
 			if got := <-before; got.err != nil || !heldBy(got.st.Control, 1) {
 				t.Errorf("the read that joined the ask before her release shows %+v, %v; want that ask's "+
 					"answer, her tenure at epoch 1", got.st.Control, got.err)
+			}
+			if got := <-read(); got.err != nil || got.st.Control == nil || got.st.Control.Phase != control.PhaseFree {
+				t.Errorf("a read after the ask out across her release ended shows %+v, %v; want the browser free",
+					got.st.Control, got.err)
 			}
 		})
 	})

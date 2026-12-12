@@ -572,18 +572,18 @@ func TestAnAskOutlivesTheReaderThatStartedIt(t *testing.T) {
 	})
 }
 
-// A CHANGE A GESTURE HERE STORED ENDS THE SHARED READ OF ITS LAUNCH. Once
-// the node is told of it ([Reader.Forget]), well inside [readReuse], its next
-// read of the launch asks the holder afresh and shows the change, and the
-// reads after share that ask: one ask more a change. A read waiting on an ask
-// out when the node was told keeps that ask's answer, while a read begun after
-// waits on none of it; another launch's shared read stays shared.
+// A CHANGE A GESTURE HERE STORED ENDS THE SHARED READ OF ITS LAUNCH. Told of
+// it ([Reader.Forget]) well inside [readReuse], the node asks the holder
+// afresh for its next read of the launch, which shows the change, and the
+// reads after share that ask. An ask out when it was told answers only the
+// reads already waiting on it; another launch's read stays shared.
 //
 // Mutations, each red: forget nothing, and the read after the change shows
 // the browser free; forget only a read whose ask has ended, and the read after
-// the change waits on the ask still out; forget every launch, and another
-// launch's read asks again; ask afresh for every read after a change, and the
-// read beside it asks again.
+// the change waits on the ask still out; have that ask take the shared read
+// back as it ends, and a later read shows the change undone; forget every
+// launch, and another launch's read asks again; ask afresh for every read
+// after a change, and the read beside it asks again.
 func TestAChangeAGestureHereStoredEndsTheSharedReadOfItsLaunch(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -672,7 +672,8 @@ func TestAChangeAGestureHereStoredEndsTheSharedReadOfItsLaunch(t *testing.T) {
 		}
 		letGo()
 		shows("the read waiting on the ask out before the second change", <-before, control.PhaseTaking, 1)
-		asked("the ask out across the second change and the one after it", 5)
+		shows("a read after the ask out across the second change ended", <-read(job), control.PhaseTaking, 2)
+		asked("the ask out across the second change, the one after it and a read sharing that", 5)
 	})
 }
 
