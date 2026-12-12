@@ -536,9 +536,9 @@ func (t *getWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 		return *refused, nil
 	}
 	if !holder {
-		if _, refused := t.deps.askedOn(ctx, authz.ActionWorkRead, id, actor.Handle,
-			nil); refused != nil {
-			return *refused, nil
+		if _, denied := t.deps.askedOn(ctx, authz.ActionWorkRead, id, actor.Handle,
+			nil); denied != nil {
+			return *denied, nil
 		}
 	}
 	// The chart, so the answer carries the team's NAME beside its key. Passed
