@@ -35,39 +35,13 @@ func (f *FleetStore) ListMCPChecks(ctx context.Context) ([]coord.MCPCheck, error
 	return mcpCheckClass.list(ctx, f)
 }
 
-// PutMCPCheck records a check, keeping the later stamp: a read, then a create
-// or an update at the version read, retried on a lost race at most
-// [fleetCASAttempts] times (its contenders, the nodes checking the server, are
-// bounded by the fleet's size).
+// PutMCPCheck records a check over whatever the server holds: the last test
+// recorded stands, in the register's order (internal/coord's mcpcheck.go).
 func (f *FleetStore) PutMCPCheck(ctx context.Context, c coord.MCPCheck) (coord.MCPCheck, error) {
 	if err := c.Validate(); err != nil {
 		return coord.MCPCheck{}, err
 	}
-	var stored coord.MCPCheck
-	settled, err := casRetry(ctx, &f.positionTrips, "record the MCP check of "+c.Server, func() (bool, error) {
-		held, found, err := mcpCheckClass.read(ctx, f, c.Server)
-		if err != nil {
-			return false, err
-		}
-		if found && !c.At.After(held.At) {
-			stored = held
-			return true, nil
-		}
-		var wrote bool
-		if found {
-			stored, wrote, err = mcpCheckClass.update(ctx, f, c.Server, c, held.Version)
-		} else {
-			stored, wrote, err = mcpCheckClass.create(ctx, f, c.Server, c)
-		}
-		return wrote, err
-	})
-	switch {
-	case err != nil:
-		return coord.MCPCheck{}, err
-	case !settled:
-		return coord.MCPCheck{}, contended("PutMCPCheck", c.Server)
-	}
-	return stored, nil
+	return mcpCheckClass.put(ctx, f, c.Server, c)
 }
 
 // DeleteMCPCheck removes a server's check at a version.

@@ -41,28 +41,39 @@ func checkedNode(node string) coord.MCPCheckNode {
 var checkSeat = uuid.MustParse("00000000-0000-7000-8000-00000000000b")
 
 var mcpCheckCases = []fleetCase{{
-	// THE CURRENT VALUE ONLY, AND THE LATER TEST WINS: a later test is how
-	// the server is now, and an earlier one landing second must not show an
-	// older answer on the server's page.
-	name: "an MCP check keeps the later test per server, whole",
+	// THE CURRENT VALUE ONLY, AND THE LAST TEST RECORDED STANDS: a test is
+	// recorded as it ends, so the last write is the last test to finish,
+	// whatever its asker's clock stamped it. An earlier stamp written second
+	// is how the server is now, and a page keeping the first would show a
+	// stale answer behind every test from a node whose clock is behind.
+	name: "the latest MCP check stands, per server, whole",
 	fn: func(h *fleetHarness) {
-		later := h.check("tracker", h.now().Add(time.Minute), "jane-doe", checkedNode("node-a"), checkedNode("node-b"))
-		if later.Version == 0 || later.Server != "tracker" || len(later.Nodes) != 2 ||
-			later.Nodes[1].Node != "node-b" || later.Nodes[0].Steps[1].Took != 90*time.Millisecond ||
-			later.Nodes[0].Server.Version != "1.2.0" || !later.At.Equal(h.now().Add(time.Minute)) {
-			h.t.Fatalf("stored %+v, want jane's two nodes whole, with a version", later)
+		first := h.check("tracker", h.now().Add(time.Minute), "jane-doe", checkedNode("node-a"), checkedNode("node-b"))
+		if first.Version == 0 || first.Server != "tracker" || len(first.Nodes) != 2 ||
+			first.Nodes[1].Node != "node-b" || first.Nodes[0].Steps[1].Took != 90*time.Millisecond ||
+			first.Nodes[0].Server.Version != "1.2.0" || !first.At.Equal(h.now().Add(time.Minute)) {
+			h.t.Fatalf("stored %+v, want jane's two nodes whole, with a version", first)
 		}
-		if kept := h.check("tracker", h.now(), "omar-ali", checkedNode("node-a")); kept.By != "jane-doe" ||
-			kept.Version != later.Version {
-			h.t.Fatalf("an earlier test landing second returned %+v, want jane's later one kept", kept)
-		}
-		seat, err := h.f.PutMCPCheck(h.ctx, coord.MCPCheck{Server: "tracker", Seat: checkSeat,
-			At: h.now().Add(2 * time.Minute), By: "omar-ali", ByKind: iam.ActorHuman,
-			Nodes: []coord.MCPCheckNode{checkedNode("node-b")}})
-		if err != nil || seat.Seat != checkSeat || seat.Version == later.Version {
-			h.t.Fatalf("a later check for one seat = %+v, %v; want it to replace the server's", seat, err)
+		second := h.check("tracker", h.now(), "omar-ali", checkedNode("node-a"))
+		if second.By != "omar-ali" || second.Version == 0 || second.Version == first.Version ||
+			!second.At.Equal(h.now()) {
+			h.t.Fatalf("an earlier stamp written second returned %+v, want omar's test stored over jane's", second)
 		}
 		read, found, err := h.f.MCPCheck(h.ctx, "tracker")
+		if err != nil || !found || read.Version != second.Version || read.By != "omar-ali" || len(read.Nodes) != 1 {
+			h.t.Fatalf("MCPCheck(tracker) = %+v (found %v, %v), want omar's test, written last", read, found, err)
+		}
+		all, err := h.f.ListMCPChecks(h.ctx)
+		if err != nil || len(all) != 1 || all[0].Version != second.Version || all[0].By != "omar-ali" {
+			h.t.Fatalf("ListMCPChecks = %+v, %v; want omar's test alone", all, err)
+		}
+		seat, err := h.f.PutMCPCheck(h.ctx, coord.MCPCheck{Server: "tracker", Seat: checkSeat,
+			At: h.now().Add(-time.Hour), By: "omar-ali", ByKind: iam.ActorHuman,
+			Nodes: []coord.MCPCheckNode{checkedNode("node-b")}})
+		if err != nil || seat.Seat != checkSeat || seat.Version == second.Version {
+			h.t.Fatalf("a check for one seat written last = %+v, %v; want it to replace the server's", seat, err)
+		}
+		read, found, err = h.f.MCPCheck(h.ctx, "tracker")
 		if err != nil || !found || read.Version != seat.Version || read.Seat != checkSeat || read.OK {
 			h.t.Fatalf("MCPCheck(tracker) = %+v (found %v, %v), want omar's seat check", read, found, err)
 		}
@@ -71,7 +82,7 @@ var mcpCheckCases = []fleetCase{{
 		}
 		// Removal is at the version read, so a sweep that read an older
 		// record cannot take a newer one away.
-		if gone, err := h.f.DeleteMCPCheck(h.ctx, "tracker", later.Version); err != nil || gone {
+		if gone, err := h.f.DeleteMCPCheck(h.ctx, "tracker", second.Version); err != nil || gone {
 			h.t.Fatalf("a remove at another record's version = (%v, %v), want a lost race", gone, err)
 		}
 		if gone, err := h.f.DeleteMCPCheck(h.ctx, "tracker", 0); err != nil || gone {
