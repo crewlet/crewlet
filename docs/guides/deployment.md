@@ -401,7 +401,10 @@ ends its reads. A harness login's
 [install record](../concepts/llm-backends.md#the-newest-login-wins) orders two
 logins across nodes: stamped only on a measured clock, at the latest edge, it
 replaces another login only when it stands more than twice the window clock
-error (20 seconds) after it. The reasoning is
+error (20 seconds) after it. The [Advisor](advisor.md#when-it-runs) checks an
+applied fix's effect the same way, so no server finds it ineffective early,
+and ages each group's last run on the fleet's time, so a takeover by a server
+whose clock runs ahead runs no check early and expires no finding early. The reasoning is
 [ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md).
 
 **Unmeasured, each side reads its own clock**, as before fleet time: the first
@@ -409,7 +412,7 @@ beats after a node boots, while it cannot reach the register, or while its
 measure errs by more than an hour (a Slack install link: by more than 3
 minutes 45 seconds; a session, an assistant grant, a machine token, a password
 link, an invitation, an artifact's ticket, an upload's reservation, a scheduled
-turn's cap and a save's count: by more than 10 seconds, so each is honoured at most 40 seconds late,
+turn's cap, a save's count and the Advisor's effect checks and cadence: by more than 10 seconds, so each is honoured at most 40 seconds late,
 where a healthy measure errs by about a second; a step-up proof, an agent's
 grant, a held act's lapse and an Ask Crewlet proposal likewise, so each ends at most 40 seconds early
 (a proposal one second more, its expiry held to the second),

@@ -34,7 +34,7 @@ A finding that **blocks** the company and is yours to fix also waits in every ad
 
 ## When it runs
 
-One server of the fleet runs the Advisor, holding a lease renewed every minute; another takes over within three minutes of it stopping. Each minute it asks what is due:
+One server of the fleet runs the Advisor, holding a lease renewed every minute; another takes over within three minutes of it stopping. Each minute it asks what is due, on the [fleet's time](deployment.md#signed-on-one-node-judged-on-another), so a server whose clock runs ahead runs nothing early when it takes over:
 
 - **Its rules**, every hour, and at once when the setup they read changes: a new revision of the company, a seat paused or resumed, an integration's reconcile. One run reads the company document, the integrations' last reconcile, the seats' pauses, the atlas and the last 7 days of work, and runs every rule over them.
 - **Its model**, once a day at 06:00 on the company clock, where `advisor.model` names one ([Found by the Advisor's model](#found-by-the-advisors-model)).
@@ -50,8 +50,8 @@ Every run re-derives every finding of the classes it ran, so the list says what 
 - **Refreshed**: only numbers moved; updated in place, with when.
 - **Resolved**: a run no longer finds it, so it closes; one you applied a fix for closes as fixed by it.
 - **Retired**: its subject is gone (a seat or schedule the company no longer has).
-- **Stale**: a source its class reads could not be read for three runs in a row (a run says nothing about a finding whose source it could not read). Shown as not re-checked since then; expires a week later.
-- **Snoozed** for 7 days, back if a run still finds it; **dismissed** as will not fix (quiet 90 days), already known (30 days) or wrong (for good, and the model is told). A dismissed finding returns early only if it becomes more costly. **End the snooze** lifts a snooze at once. **Reopen** lifts a dismissal: the finding stays closed and a run is asked for at once, so a condition that still stands returns as a new finding within a minute.
+- **Stale**: a source its class reads could not be read for three runs in a row (a run says nothing about a finding whose source it could not read). Shown as not re-checked since then; expires a week later on the fleet's time, never early.
+- **Snoozed** for 7 days, back if a run still finds it; **dismissed** as will not fix (quiet 90 days), already known (30 days) or wrong (for good, and the model is told), counted from when the Advisor's log took the dismissal, on that log's clock. A dismissed finding returns early only if it becomes more costly. **End the snooze** lifts a snooze at once. **Reopen** lifts a dismissal: the finding stays closed and a run is asked for at once, so a condition that still stands returns as a new finding within a minute.
 
 A condition returning after closing is a new finding saying how many times it was seen before. Closed findings are kept 90 days, runs 30 days, reports 26 weeks.
 
@@ -235,7 +235,7 @@ A finding may sit while the company changes under it, so **Apply re-checks it fi
 
 A change that still holds is sent from your own session, exactly as previewed: `PUT /config/{entity}/{id}` with the entity as it would become, under `If-Match` of the entity as the re-check read it, after its dry run. If anything changed the entity between re-check and send, the write is refused for its `If-Match` rather than overwriting it, and the page re-checks again; an answer older than ten minutes is re-checked before it is sent. The change is recorded as a revision by you, like any change you make. A company whose document is managed elsewhere (Tier A's `api.auth.company_writers`) is told so, and the finding stays open: make the change in its source.
 
-Once it is sent, the page reports it (`POST /advisor/findings/{id}/applied`). The engine checks that the configuration now holds the change and marks the finding **applied**. Its class's next runs then check the change's effect: a condition they no longer find closes as fixed by it; one still found when its horizon passes (an hour for a setting, a week for a pattern of the week's work) reopens as **ineffective**, and that change is never offered for it again: the next option is, or Ask Crewlet is asked what else would clear it.
+Once it is sent, the page reports it (`POST /advisor/findings/{id}/applied`). The engine checks that the configuration now holds the change and marks the finding **applied**. Its class's next runs then check the change's effect: a condition they no longer find closes as fixed by it; one still found when its horizon passes on the fleet's time (an hour for a setting, a week for a pattern of the week's work; never early, at most 40 seconds late) reopens as **ineffective**, and that change is never offered for it again: the next option is, or Ask Crewlet is asked what else would clear it.
 
 A fix that is not a change (opening a page or a setting, a step outside the engine, an atlas tool call, a draft with Ask Crewlet) is re-checked the same way before you act on it, and the engine sends nothing.
 

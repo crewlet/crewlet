@@ -127,6 +127,11 @@
   - `internal/googlecloud.TestAGrantWrittenByAStepThatThenFailedStillSettles`
   - `internal/googlecloud.TestAWriteWhoseAnswerWasLostStillSettles`
   - `internal/googlecloud.TestAnAccountMadeByAStepThatThenFailedStillSettles`
+  - `internal/advisor.TestAnAppliedFixIsIneffectiveOnlyOnceItsHorizonPassedOnFleetTime`
+  - `internal/advisor.TestAnUnconfirmedFindingExpiresNeverEarlyWhenTheLeaseMoves`
+  - `internal/advisor/duty.TestEveryPassJudgesTheEffectCheckOnTheFleetsTime`
+  - `internal/advisor/duty.TestNoGroupRunsEarlyWhenTheLeaseMovesToANodeAnHourAhead`
+  - `internal/api.TestAnAppliedMoveMintsItsEffectCheckOnTheFleetsTime`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -202,7 +207,13 @@ so no node drops it before the collector could have taken its bytes; its
 `expires`, the window's end on the intent's own clock, only times when a change
 asks the store's window lease, which decides: a node ahead by the raw clocks'
 whole difference, twice `objstore.AssumedClockSkew`, asks early and is
-answered open), and an OpenID Connect flight
+answered open), an Advisor finding's effect check (its `EffectDueAt` a
+`Deadline` minted where a fix is applied, `advisor.EffectDueOn`, and judged by
+every pass on its one pinned reading, `advisor.FleetReading`, so no holder
+finds a fix ineffective early), the Advisor's cadence and a finding no run
+confirms (each run's end a `Started`, aged by the duty's step and every pass
+on that pinned reading, so a lease that moves to a node ahead runs no group
+early and expires no finding early), and an OpenID Connect flight
 (aged at the earliest, its start refused as not yet
 stamped only past the latest plus `oidc.Skew`, each side's bound capped at a
 quarter of that skew). A check box's
@@ -245,7 +256,10 @@ polarity, applied in `proposal`'s one helper at its mint and every judge
 (`Expired`, `ExpiredBy`, `ExpiresIn`): never late, and at most 40 s early and
 the up to a second its truncation takes, 41 s. A held call's `HeldAt` stays
 on its node's raw clock, so its lapse is checked against it as a shape alone:
-within `objstore.AssumedClockSkew` and twice the cap of a day after it.
+within `objstore.AssumedClockSkew` and twice the cap of a day after it. The
+Advisor's effect check and cadence take it too, minted and judged on clocks
+held to it (`advisor.EffectDueOn`, `advisor.FleetReading`): never early, at
+most 40 s late.
 
 **An instant from outside the engine is converted at receipt**: the node that
 receives it measures what is left of it on one reading of its own clock and
