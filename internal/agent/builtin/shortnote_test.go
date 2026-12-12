@@ -16,11 +16,13 @@ import (
 // a short note with no deadline, so the tool gives it one from the band the
 // persist decider uses (learning.CoerceTTLDays): the default with no ttl_days,
 // clamped above the cap, the default for zero or less. A long note carries none,
-// and a kind the tool does not name is refused, never kept as the other kind.
-// Against the real diary, whose refusal a fake would not make.
+// and a kind the tool does not name, or ttl_days on a note not short (the old
+// guides' call), is refused, never kept as the other kind. Against the real
+// diary, whose refusal a fake would not make.
 //
 // Mutation: drop the deadline, and every short case is refused and goes red;
-// read an unknown kind as long, and its case does.
+// read an unknown kind as long, or ignore ttl_days on a long note, and its
+// case does.
 func TestAShortNoteTheToolWritesIsKeptWithADeadlineInTheBand(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "n.db"), store.Options{})
@@ -42,9 +44,11 @@ func TestAShortNoteTheToolWritesIsKeptWithADeadlineInTheBand(t *testing.T) {
 		{"past the cap", map[string]any{"kind": "short", "ttl_days": float64(400)}, learning.ShortTTLMaxDays * day, false},
 		{"zero", map[string]any{"kind": "short", "ttl_days": float64(0)}, learning.ShortTTLDefaultDays * day, false},
 		{"negative", map[string]any{"kind": "short", "ttl_days": float64(-3)}, learning.ShortTTLDefaultDays * day, false},
-		{"a long note", map[string]any{"kind": "long", "ttl_days": float64(7)}, 0, false},
-		{"no kind", map[string]any{}, 0, false},
+		{"a long note", map[string]any{"kind": "long"}, 0, false},
+		{"no kind, no ttl_days", map[string]any{}, 0, false},
 		{"the diary's own name", map[string]any{"kind": "diary_short"}, 0, true},
+		{"a long note given ttl_days", map[string]any{"kind": "long", "ttl_days": float64(7)}, 0, true},
+		{"no kind, ttl_days 30", map[string]any{"ttl_days": float64(30)}, 0, true},
 	} {
 		c.args["content"] = "Fact kept for " + c.name + "."
 		if c.refused {

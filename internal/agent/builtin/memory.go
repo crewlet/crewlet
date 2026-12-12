@@ -591,7 +591,7 @@ func (t *reflectAndPersist) Parameters() map[string]any {
 			"ttl_days": map[string]any{
 				"type": "integer",
 				"description": fmt.Sprintf("For a `short` note, how many days it lasts: "+
-					"1 to %d, %d when not given. A `long` note has no expiry and ignores it.",
+					"1 to %d, %d when not given. Refused on a `long` note, which has no expiry.",
 					learning.ShortTTLMaxDays, learning.ShortTTLDefaultDays),
 			},
 			"about": map[string]any{
@@ -644,6 +644,12 @@ func (t *reflectAndPersist) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		// every later prompt, a long one kept as short expires.
 		return failed(fmt.Sprintf("%s takes `kind` as %q or %q, not %q.",
 			ReflectAndPersistTool, noteLong, noteShort, named)), nil
+	}
+	if ttl, given := args["ttl_days"]; given && ttl != nil && kind != learning.DiaryShort {
+		// NOR A LONG NOTE FOR A SHORT ONE: `ttl_days` with no kind is what
+		// a seat that meant a short note writes, and a long note never expires.
+		return failed(fmt.Sprintf("%s: ttl_days is for a short note: pass kind %q "+
+			"with it, or drop it for a long one.", ReflectAndPersistTool, noteShort)), nil
 	}
 	about := learning.About(strings.TrimSpace(argString(args, "about")))
 	if about == "" {

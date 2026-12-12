@@ -11,7 +11,7 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 | Tool | Description |
 |------|-------------|
 | `lookup_colleague` | Resolve a colleague identifier (handle, role name, a human's contact ID) to one seat, case-insensitively, with partial and fuzzy fallbacks; an ambiguous query returns the candidates so the LLM picks. A person the identity directory withholds shows no accounts, and their ids name nobody |
-| `reflect_and_persist` | Save a durable fact to the agent's private diary (`kind`: `long` or `short`, which lasts `ttl_days`, 1 to 180 and 30 when not given; `about`: `company` (default), `preference`, `capability` or `platform`; any other is refused) |
+| `reflect_and_persist` | Save a durable fact to the agent's private diary (`kind`: `long` or `short`, which lasts `ttl_days`, 1 to 180 and 30 when not given, and `ttl_days` without `short` is refused; `about`: `company` (default), `preference`, `capability` or `platform`; any other is refused) |
 | `refresh_memory` | Re-run the personal-memory filter mid-turn with richer context |
 | `query_episodes` | Recall the agent's own past turns: by meaning, by conversation, or most recent first |
 | `list_sessions` | List the agent's own [executor sessions](../concepts/code-sandbox.md#a-seat-reads-its-own), latest begun first, or search them by the words of what each turn was asked, its conversation and how it ended. Registered where the company keeps executor sessions, on a node with an object store |
