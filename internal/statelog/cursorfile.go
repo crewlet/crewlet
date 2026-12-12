@@ -105,6 +105,24 @@ func CursorFor(ctx context.Context, db ReadEstate, stream string) (Position, tim
 	return cp.At, cp.KeyedTo, found, err
 }
 
+// KeyedToIn is the creation instant of the stream this node's checkpoint on
+// stream is keyed to, read inside a caller's transaction so it names the
+// stream the rows that transaction reads came from; zero where this node has
+// never committed on it. A domain read hands it on beside its positions,
+// which order nothing against positions on another stream.
+func KeyedToIn(ctx context.Context, tx *sql.Tx, stream string) (time.Time, error) {
+	var created int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT stream_created_at FROM statelog_cursor WHERE stream = ?`, stream).Scan(&created)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return time.Time{}, nil
+	case err != nil:
+		return time.Time{}, fmt.Errorf("statelog: read %s's stream identity: %w", stream, err)
+	}
+	return store.DecodeTime(created), nil
+}
+
 // ReadEstate is the replicated estate as a caller that only reads it holds it:
 // the runtime's [store.ReplicatedReader], resolved on every call, or a copy's
 // [store.DB] a caller opened for the length of one read. A caller holding the
