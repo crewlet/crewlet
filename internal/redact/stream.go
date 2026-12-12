@@ -1855,20 +1855,13 @@ func (s *ruleStage) pass(text []byte, lo, a, b int) {
 // at or before start, and closed whether end is where it ends, rather than
 // where it is read to so far.
 func (s *ruleStage) replace(start, end, match int, write func(io.StringWriter), closed bool) {
-	if s.src != nil {
-		rawEnd := -1
-		if closed {
-			rawEnd = s.rawEnd(end)
-		}
-		s.src.token([2]int{s.raw.at(start), rawEnd})
-	}
-	s.mark(start, end, match, write, closed)
+	s.mark(start, end, match, write, closed, true)
 }
 
-// mark is [ruleStage.replace] claiming nothing: what a value written over
-// several lines writes of each line, claimed once as a whole
-// ([ruleStage.writeRun]).
-func (s *ruleStage) mark(start, end, match int, write func(io.StringWriter), closed bool) {
+// mark is [ruleStage.replace], claiming what it replaces where claim is: a
+// value written over several lines writes a marker a line, and is claimed
+// once as a whole ([ruleStage.writeRun]).
+func (s *ruleStage) mark(start, end, match int, write func(io.StringWriter), closed, claim bool) {
 	n := s.outLen
 	write(stageOut{s})
 	if s.raw != nil {
@@ -1877,6 +1870,9 @@ func (s *ruleStage) mark(start, end, match int, write func(io.StringWriter), clo
 			rawEnd = s.rawEnd(end)
 		}
 		raw := s.raw.at(start)
+		if claim && s.src != nil {
+			s.src.token([2]int{raw, rawEnd})
+		}
 		written := s.outLen - n
 		s.hand(edit{s.outPos, s.outPos + written, raw, rawEnd, min(s.raw.at(match), raw)})
 		s.outPos += written
@@ -1939,7 +1935,7 @@ func (s *ruleStage) markLine(start, end, match int, closed bool) {
 	if s.mode != replaces {
 		return
 	}
-	s.mark(start, end, match, func(b io.StringWriter) { _, _ = b.WriteString(s.r.with) }, closed)
+	s.mark(start, end, match, func(b io.StringWriter) { _, _ = b.WriteString(s.r.with) }, closed, false)
 }
 
 // rawEnd is where end, the end of a stretch of the stage's input, ends in the

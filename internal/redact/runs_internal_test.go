@@ -908,3 +908,78 @@ func TestARunIsDecidedInsideTheWindowThatOpensIt(t *testing.T) {
 		}
 	}
 }
+
+// A LINE WITH NO BLANK, `-` OR BACKSLASH OPENS NO RUN: read whole, it is
+// neither indented past its key nor an item, whatever the key's column or
+// the gutter it shares, so a read below a key stops at it without reading a
+// run there ([valueRead.runBelow]), deciding what that reading would.
+//
+// Mutation: open a plain value's run on a line no deeper than its key
+// ([runLine]), and these lines open one.
+func TestALineWithNoBlankItemOrBackslashOpensNoRun(t *testing.T) {
+	t.Parallel()
+	lines := []string{"abc", "pwd=", "x:y", "#c", "a\r", "|", "INFO", "10→x", `"q"`, `"`, "a/b", "[1]x"}
+	for _, line := range lines {
+		text := line + "\n  def\n"
+		for _, form := range []runForm{runPlain, runBlock} {
+			for _, quote := range []uint32{0, 1} {
+				states := map[string]lineRun{
+					"at the key's column":   {quote: quote},
+					"under a shared gutter": runState(line[:min(2, len(line))], 0, 0, 0, line, quote),
+				}
+				for name, st := range states {
+					if _, ok := openLines(form, st, text, 0); ok {
+						t.Errorf("%q, form %d, quote %d, %s: opens a run", line, form, quote, name)
+					}
+				}
+			}
+		}
+	}
+	// What the reasoning leans on, so the cases above can fail: an indent or
+	// an item opens one.
+	for _, line := range []string{"  abc", "- abc"} {
+		if _, ok := openLines(runPlain, lineRun{}, line+"\n", 0); !ok {
+			t.Errorf("%q opens no run", line)
+		}
+	}
+}
+
+// A WRAPPER'S GUTTER ENDS IN ITS STRING'S QUOTE: a read below a key takes
+// a line with no quote under a key whose line [valueRead.gutter] reads
+// nothing before for a line that opens no run ([valueRead.runBelow]),
+// which holds only while no line without a quote can open with the
+// wrapper's gutter ([valueRead.gutterIn]). The table pins what the gutter
+// of each key's line is, crossed or not.
+//
+// Mutation: leave the opening quote out of the wrapper.
+func TestAWrappersGutterEndsInItsStringsQuote(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		text string
+		bare [2]bool // uncrossed, crossed
+	}{
+		{"password:\nabc\n", [2]bool{true, true}},
+		{"  password:\nabc\n", [2]bool{true, true}},
+		{"# password:\n#\n", [2]bool{false, false}},
+		{"log | password:\nabc\n", [2]bool{false, false}},
+		{`{"m":"x\npassword:\nabc"}` + "\n", [2]bool{true, false}},
+		{`{"m":"x\n  password:\nabc"}` + "\n", [2]bool{true, false}},
+		{`{"m":"x\nuser password:\nabc"}` + "\n", [2]bool{false, false}},
+		{`say "password:\nabc"` + "\n", [2]bool{true, false}},
+		{`x = "a" + "password:\nabc"` + "\n", [2]bool{true, false}},
+	} {
+		i, e := keyedIndexEnd(passwordRule(), c.text)
+		if i < 0 {
+			t.Fatalf("%q: no key", c.text)
+		}
+		for n, crossed := range []bool{false, true} {
+			r := &valueRead[string]{text: c.text, whole: c.text, start: i, end: e, from: e}
+			if gutter := r.gutter(crossed); (len(gutter) == 0) != c.bare[n] {
+				t.Errorf("%q, crossed %v: gutter %q, want bare %v", c.text, crossed, gutter, c.bare[n])
+			}
+			if w := r.wrapper; len(w) != 0 && w[len(w)-1] != '"' {
+				t.Errorf("%q: wrapper %q ends in no quote", c.text, w)
+			}
+		}
+	}
+}

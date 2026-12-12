@@ -240,8 +240,7 @@ func gutterPart[T textual](prefix T) T {
 // of another source than its key's, whose line held prefix before the key
 // ([runAnotherSource]), its `- ` items no part of the gutter ([gutterPart]).
 func otherSource[T textual](prefix, content T) bool {
-	part := gutterPart(prefix)
-	return runAnotherSource(part, content, shapesPart(content, part))
+	return len(prefix) != 0 && runAnotherSource(gutterPart(prefix), content)
 }
 
 // shapesPart is where in prefix content stops being shaped like it, read as
@@ -389,7 +388,7 @@ func hashValue[T textual](rest T) int {
 
 // runAnotherSource reports whether content, a value's first line trimmed,
 // opens as a line of ANOTHER SOURCE than the key's, whose line held prefix
-// before the key and is shaped like it up to at ([shapesPart]): it spells the
+// before the key, shaped like it as far as [shapesPart] reads: it spells the
 // gutter's skeleton, its punctuation and blank runs at the same places, a
 // run of letters and digits standing for any, up to the gutter's last
 // punctuation, which the shapes part before on a literal byte. Such a
@@ -397,7 +396,7 @@ func hashValue[T textual](rest T) int {
 // `web-1 | password:`. A gutter with no punctuation has no skeleton, so prose
 // (`Enter the password:` and the value below) is read as before, and a pod's
 // ordinal is a digit, read alike.
-func runAnotherSource[T textual](prefix, content T, at int) bool {
+func runAnotherSource[T textual](prefix, content T) bool {
 	last := -1
 	for g := 0; g < len(prefix); {
 		c, gi, m, stop := runToken(prefix, g, 0)
@@ -409,7 +408,7 @@ func runAnotherSource[T textual](prefix, content T, at int) bool {
 		}
 		g = gi
 	}
-	if last < 0 || at >= last {
+	if last < 0 || shapesPart(content, prefix) >= last {
 		return false
 	}
 	for i, g := 0, 0; g < last; {
@@ -524,6 +523,9 @@ func keyedKeyIn[T textual](s T) bool {
 // where a value read below its key would begin, which a key there names
 // instead ([valueRead.lines]).
 func keyedKeyBefore[T textual](s T, by int) bool {
+	if by <= 0 {
+		return false
+	}
 	for _, r := range rules() {
 		switch {
 		case r.value == nil:
@@ -557,6 +559,13 @@ func runLine[T textual](r lineRun, text T, at int) (runFate, int) {
 	if done {
 		return fate, i
 	}
+	return runLineFrom(r, text, i, frame, end)
+}
+
+// runLineFrom is [runLine] past the frame [runFrame] read and left undecided:
+// the content beginning at i, the gutter ending at frame, the line's read at
+// end.
+func runLineFrom[T textual](r lineRun, text T, i, frame, end int) (runFate, int) {
 	if e, closed := runContentEnd(r, text, i, end); closed && e == i {
 		// The string closes where the line's content would begin.
 		return runEnds, i
@@ -596,7 +605,8 @@ func runFrame[T textual](r lineRun, text T, at int) (fate runFate, i, frame, end
 	if end < 0 {
 		end = limit
 	}
-	if !cut && len(trimLine(text[runBlanks(text[:end], at, r.quote):end])) == 0 {
+	i, frame = runBlanks(text[:end], at, r.quote), at
+	if !cut && len(trimLine(text[i:end])) == 0 {
 		return runBlank, end, end, end, true
 	}
 	for d := tIndex(text[at:end], "-----"); d >= 0; {
@@ -612,9 +622,7 @@ func runFrame[T textual](r lineRun, text T, at int) (fate runFate, i, frame, end
 	if tContains(text[at:end], keyMarker) {
 		return runEnds, at, at, end, true
 	}
-	i = at
 	if r.count > 0 {
-		i = runBlanks(text[:end], i, r.quote)
 		h, k := uint64(fnvOffset), uint32(0)
 		for k < r.count && i < end {
 			c, n, m, stop := runToken(text[:end], i, r.quote)
@@ -629,9 +637,12 @@ func runFrame[T textual](r lineRun, text T, at int) (fate runFate, i, frame, end
 		case k < r.count, h != r.hash:
 			return runEnds, i, i, end, true
 		}
+		frame = i
+		i = runBlanks(text[:end], i, r.quote)
+	} else if !cut {
+		// No gutter, and the line read whole: the first check decided it.
+		return 0, i, frame, end, false
 	}
-	frame = i
-	i = runBlanks(text[:end], i, r.quote)
 	switch {
 	case i == end && cut:
 		return runContinues, i, frame, end, true
@@ -648,12 +659,14 @@ func runFrame[T textual](r lineRun, text T, at int) (fate runFate, i, frame, end
 // an item no further left than the key.
 func openLines[T textual](form runForm, st lineRun, text T, p int) (lineRun, bool) {
 	st.form = form
-	if form == runPlain {
-		if _, i, frame, end, done := runFrame(st, text, p); !done && runItem(text[i:end]) && i-frame >= int(st.k) {
-			st.form = runSeq
-		}
+	fate, i, frame, end, done := runFrame(st, text, p)
+	if done {
+		return st, fate == runContinues
 	}
-	fate, _ := runLine(st, text, p)
+	if form == runPlain && runItem(text[i:end]) && i-frame >= int(st.k) {
+		st.form = runSeq
+	}
+	fate, _ = runLineFrom(st, text, i, frame, end)
 	return st, fate == runContinues
 }
 
