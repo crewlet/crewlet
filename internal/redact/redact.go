@@ -1736,7 +1736,7 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 	// yet open a run ([valueRead.runBelow], [hashValue]).
 	noRun := 0
 	defer func() {
-		v.firstQuote = r.inPiece && len(r.wrapper) != 0 && !r.later
+		v.firstQuote = len(r.wrapper) != 0 && !r.later
 		v.decided = max(v.decided, noRun)
 		if r.form == runBlock && v.to > v.from {
 			// Cut after the key's line, a block's header names no value.
@@ -2190,11 +2190,8 @@ type valueRead[T textual] struct {
 	wrapper T
 	pick    int
 	// later is whether the wrapper is the string's first piece's, the key
-	// being on a later piece of it ([valueRead.gutter]); inPiece whether the
-	// read has read a line of the key's own piece of its string, which a
-	// read ahead for a run that opens none leaves as it was
-	// ([valueRead.runBelow]).
-	later, inPiece bool
+	// being on a later piece of it ([valueRead.gutter]).
+	later bool
 	// gutterAt is where on the key's line the gutter of the line the read
 	// is at ends, and endingAt where on the line the value was read on what
 	// it ends in begins ([aValue]), each or 0. opening is where the markup
@@ -2702,9 +2699,7 @@ func (r *valueRead[T]) runBelow(sep int, v *aValue) (ok bool, at int) {
 		// on past. The gutter read stays read: the read on reads it again.
 		flat, plain := flatLine(r.whole[pos:lineEnd])
 		if plain {
-			piece := r.inPiece
-			bare := len(r.gutter(crossed)) == 0
-			if r.inPiece = piece; bare {
+			if len(r.gutter(crossed)) == 0 {
 				return false, pos
 			}
 		}
@@ -2746,7 +2741,6 @@ func (r *valueRead[T]) runAt(v *aValue, pos, lineEnd, next, bound int, flat, cro
 	// The read goes on as for a value on one line where no run opens,
 	// with what it reads first unread: the gutters read are kept, as
 	// read the same way again.
-	piece := r.inPiece
 	content := trimDebris(line[lead:])
 	gutterEnd, g, k := r.gutterIn(content, crossed)
 	prefix, head := r.keyPrefix(k)
@@ -2754,11 +2748,9 @@ func (r *valueRead[T]) runAt(v *aValue, pos, lineEnd, next, bound int, flat, cro
 	if len(trimLine(content[gutterEnd:])) == 0 && gutterOnly(content, prefix, head, keyLead, lead) {
 		// A line the gutter would be all of only in the read's eyes is
 		// the value's first line.
-		r.inPiece = piece
 		return runBlank, 0
 	}
 	if flat {
-		r.inPiece = piece
 		return runEnds, pos
 	}
 	ok := !r.none[k] && !otherSource(prefix[:len(prefix)-head], content)
@@ -2768,13 +2760,11 @@ func (r *valueRead[T]) runAt(v *aValue, pos, lineEnd, next, bound int, flat, cro
 		st, ok = openLines(r.form, st, r.whole, pos)
 	}
 	if !ok {
-		r.inPiece = piece
 		return runEnds, pos
 	}
 	_, from := runLine(st, r.whole, pos)
 	if from >= bound {
 		// Its content begins past the bound, as a line below it would.
-		r.inPiece = piece
 		return runEnds, min(len(r.whole), bound)
 	}
 	if marksAValue(st, r.whole, from, lineEnd, passwordMarker) {
@@ -2935,7 +2925,6 @@ func leadingMarkers[T textual](content T) int {
 // begins past [MaxReach] has none ([gutterFrom]).
 func (r *valueRead[T]) gutter(crossed bool) T {
 	k := gutterIndex(crossed)
-	r.inPiece = r.inPiece || !crossed
 	if !r.read[k] {
 		lo := segmentStart(r.text, r.start)
 		found := lo == 0 || r.text[lo-1] == '\n' || lo >= 2 && tEqual(r.text[lo-2:lo], `\n`)
