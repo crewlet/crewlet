@@ -2,14 +2,15 @@
  * A conversation read as it opens, as another tab moves it or as this tab's
  * question may have landed: a read the engine refused naming a wait, or one
  * for a question it named a wait on, is made once the wait is out, quietly,
- * and no sooner; a newer read, leaving it or its deletion drops it, and
- * nothing of this tab's own question does, a read keeping that question and
- * its stream until an answer is drawn, an earlier turn's receipt after it,
- * and one that may have landed that none of its turns holds. One found gone
- * is followed no more. A refusal naming none is said in the engine's words
- * until a read answers. One moved while its opening's read was out is read
- * again once drawn. A decision answered after its conversation was left or
- * deleted, or refused after it was left, follows nothing.
+ * and no sooner; leaving it or its deletion drops either, and a newer read
+ * the first alone. Nothing of this tab's own question drops a read, which
+ * keeps that question and its stream until an answer is drawn, an earlier
+ * turn's receipt after it, and one that may have landed that none of its
+ * turns holds. One found gone is followed no more. A refusal naming none is
+ * said in the engine's words until a read answers. One moved while its
+ * opening's read was out is read again once drawn. A decision answered after
+ * its conversation was left or deleted, or refused after it was left,
+ * follows nothing.
  */
 
 import { cleanup, renderHook } from "@testing-library/react";
@@ -154,6 +155,13 @@ const readCount = () => call.mock.calls.filter(([route]) => route === GET).lengt
 function anotherTabMoved(turn: string = MOVED): void {
   const tab = new BroadcastChannel("crewlet-assistant-conversations");
   tab.postMessage({ kind: "moved", conversation: CONVERSATION, turn });
+  tab.close();
+}
+
+/** Another tab of this browser telling that it renamed the conversation, a move naming no turn. */
+function anotherTabRenamed(): void {
+  const tab = new BroadcastChannel("crewlet-assistant-conversations");
+  tab.postMessage({ kind: "moved", conversation: CONVERSATION });
   tab.close();
 }
 
@@ -454,31 +462,90 @@ test("a question the engine could not account for is read for once the wait it n
   ]);
 });
 
-// THAT WAIT IS THE CONVERSATION'S READ DUE, as a refused read's is: leaving
-// the conversation before it is out reads nothing, and a newer read (another
-// tab's move) drops it, once that read answers nothing is read again.
-// Mutations: wait on a timer of the question's own, or read as the wait is
-// dropped, and the conversation is read once more all the same.
+// THAT WAIT IS THE QUESTION'S OWN, apart from the conversation's read due: a
+// read made inside it (another tab's rename, read at once or after a wait of
+// its own) may answer before the question lands, so it settles nothing in
+// place of the read made once the wait is out, which draws the question once
+// where the engine took it. Mutation: wait on the read due, which a newer
+// read drops, and the question stays drawn as not sent while it is answered.
 test.each([
-  { order: "the conversation left", meanwhile: async () => newConversation(), reads: 1 },
   {
-    order: "a newer read answering",
+    order: "a rename read at once, without it",
     meanwhile: async () => {
-      anotherTabMoved();
-      (await read(2)).answer(running(QUESTION, FIRST, MOVED));
-      await afterMicrotasks();
+      (await read(2)).answer(transcript(FIRST));
+      return 500;
     },
-    reads: 2,
+    between: [
+      [FIRST, "completed"],
+      ["", "refused"],
+    ],
+  },
+  {
+    order: "a rename read after a wait of its own, without it",
+    meanwhile: async () => {
+      await refuse(2, unavailable(1));
+      await vi.advanceTimersByTimeAsync(1_000);
+      (await read(3)).answer(transcript(FIRST));
+      return 1_500;
+    },
+    between: [
+      [FIRST, "completed"],
+      ["", "refused"],
+    ],
+  },
+  {
+    order: "a rename read at once, holding it",
+    meanwhile: async () => {
+      (await read(2)).answer(running(QUESTION, FIRST));
+      return 500;
+    },
+    between: [
+      [FIRST, "completed"],
+      [QUESTION, "working"],
+    ],
   },
 ])(
-  "a question's wait is its conversation's read due: with $order before it is out, nothing is read when it is",
-  async ({ meanwhile, reads }) => {
+  "a read made inside a question's wait settles nothing in its place, with $order: it is read for once the wait is out",
+  async ({ meanwhile, between }) => {
+    await shown();
+    posts.answers.push(unaccounted());
+    await send(ASKED, null);
+    await vi.advanceTimersByTimeAsync(500);
+    anotherTabRenamed();
+    const at = await meanwhile();
+    await afterMicrotasks();
+    const drawn = () => conversation().turns.map((t) => [t.id, t.phase]);
+    expect(drawn()).toEqual(between);
+    const before = readCount();
+    await vi.advanceTimersByTimeAsync(1_999 - at);
+    expect(readCount()).toBe(before);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(readCount()).toBe(before + 1);
+    (await read(before + 1)).answer(running(QUESTION, FIRST));
+    await afterMicrotasks();
+    expect(drawn()).toEqual([
+      [FIRST, "completed"],
+      [QUESTION, "working"],
+    ]);
+  },
+);
+
+// AND IT GOES WITH ITS CONVERSATION: leaving it or its deletion before the
+// wait is out reads nothing. Mutation: keep a question's wait past either,
+// and the conversation is read again all the same.
+test.each([
+  { order: "the conversation left", meanwhile: async () => newConversation() },
+  { order: "the conversation deleted", meanwhile: async () => anotherTabDeleted() },
+])(
+  "a question's wait goes with its conversation: with $order before it is out, nothing is read when it is",
+  async ({ meanwhile }) => {
     await shown();
     posts.answers.push(unaccounted());
     await send(ASKED, null);
     await meanwhile();
+    await afterMicrotasks();
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(readCount()).toBe(reads);
+    expect(readCount()).toBe(1);
   },
 );
 

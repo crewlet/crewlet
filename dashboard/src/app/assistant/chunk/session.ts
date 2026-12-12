@@ -160,21 +160,30 @@ let ownQuestion: { turn: string; at: number } | null = null;
 let movedWhileOpening = 0;
 
 /**
- * The wait the engine last named before the conversation is read again (on a
- * read of it, or on a question that may have landed), and who waits on it
- * ([readAgainAt]): a reread's, or an opening's. ITS [generation]'S ALONE:
- * whatever begins the next drops it ([supersede]), as does a newer move,
- * which reads at once ([reread]). Neither the panel closing nor the tab
+ * The wait the engine named for the conversation's last read, and who waits
+ * on it ([readAgainAt]): a reread's, or an opening's. ITS [generation]'S
+ * ALONE: whatever begins the next drops it ([supersede]), as does a newer
+ * move, which reads at once ([reread]). Neither the panel closing nor the tab
  * hidden stops it, as neither stops the conversation's stream.
  */
 let due: { timer: ReturnType<typeof setTimeout>; out: (ran: boolean) => void } | null = null;
 
-/** Begin the conversation's next [generation], dropping what its reads stood at and the read [due]. */
+/**
+ * The reads due once the wait the engine named on a question that may have
+ * landed is out ([readForQuestion]). Apart from the read [due], which a newer
+ * read drops: one made inside the wait may come before the question lands,
+ * so it stands in for none of these. ITS [generation]'S ALONE, as [due] is.
+ */
+const landing = new Set<ReturnType<typeof setTimeout>>();
+
+/** Begin the conversation's next [generation], dropping what its reads stood at and every read due. */
 function supersede(): number {
   generation += 1;
   ownQuestion = null;
   movedWhileOpening = 0;
   dropDue();
+  for (const timer of landing) clearTimeout(timer);
+  landing.clear();
   return generation;
 }
 
@@ -188,9 +197,8 @@ function dropDue(): void {
 }
 
 /**
- * Wait out `ms`, a wait the engine named before the conversation is read
- * again, as the read [due]: true once it is out, false where something
- * dropped it first.
+ * Wait out `ms`, a wait the engine named for a read of the conversation, as
+ * the read [due]: true once it is out, false where something dropped it first.
  */
 function readAgainAt(ms: number): Promise<boolean> {
   dropDue();
@@ -305,10 +313,11 @@ function behind(turn: string | undefined): boolean {
 
 /**
  * Read shown conversation `id` again from the engine, now: another tab moved
- * it, the engine refused a question for an answer this tab does not show, or
- * ([rereadAfter]) a question's outcome is unknown or a wait the engine named
- * is out. ONLY THE NEWEST READ SENT IS WEIGHED, as the REST loader's newer
- * read is, and a wait named for an earlier one goes. ITS ANSWER IS DRAWN, the
+ * it, the engine refused a question for an answer this tab does not show,
+ * the wait it named for the last read is out ([rereadFailed]), or a question
+ * may have landed ([readForQuestion]). ONLY THE NEWEST READ SENT IS WEIGHED,
+ * as the REST loader's newer read is, and a wait named for an earlier read
+ * goes, never one named on a question. ITS ANSWER IS DRAWN, the
  * running turn followed from it in place of the conversation's stream, which
  * goes on until then, as an earlier turn's receipt read beside it goes on
  * after ([asides]); an answer sent before this tab's own question was taken
@@ -346,23 +355,26 @@ async function reread(id: string): Promise<void> {
 }
 
 /**
- * Read shown conversation `id` again once `wait` is out, a wait the engine
- * named on a refused read of it or on a question that may have landed, as the
- * read [due]; at once where it named none ([reread]).
+ * Read shown conversation `id` for a question whose outcome is unknown
+ * ([SendRefusal.unknown]): once `wait`, the wait the engine named on it, is
+ * out, whatever was read meanwhile ([landing]), and at once where it named
+ * none ([reread]).
  */
-function rereadAfter(id: string, wait: number | null): void {
+function readForQuestion(id: string, wait: number | null): void {
   if (wait === null) {
     void reread(id);
     return;
   }
-  void readAgainAt(wait).then((ran) => {
-    if (ran) void reread(id);
-  });
+  const timer = setTimeout(() => {
+    landing.delete(timer);
+    void reread(id);
+  }, wait);
+  landing.add(timer);
 }
 
 /**
  * A read of shown conversation `id` that `err` failed. WHERE THE ENGINE
- * NAMED A WAIT it is read again once that is out ([rereadAfter]), quietly, as
+ * NAMED A WAIT it is read again once that is out ([readAgainAt]), quietly, as
  * the loader's hinted retry is (`lib/useRest.ts`): what is drawn, and what
  * was said of an earlier failure, stand meanwhile. Any other failure is said
  * under the conversation in the engine's words ([openFailure]) until a read
@@ -372,7 +384,9 @@ function rereadAfter(id: string, wait: number | null): void {
 function rereadFailed(id: string, err: unknown): void {
   const wait = engineWaitMs(err);
   if (wait !== null) {
-    rereadAfter(id, wait);
+    void readAgainAt(wait).then((ran) => {
+      if (ran) void reread(id);
+    });
     return;
   }
   readLanded(id);
@@ -1036,7 +1050,7 @@ async function post(
     // ([SendRefusal.unknown]): the engine may be answering it, and no other
     // read need ever come. Made once the wait the engine named on it is out,
     // when asking again settles it, and at once where it named none.
-    if (refusal.unknown && id !== null && view.id === id) rereadAfter(id, engineWaitMs(err));
+    if (refusal.unknown && id !== null && view.id === id) readForQuestion(id, engineWaitMs(err));
     return refusal;
   } finally {
     if (browser && !bound) void endScope(browser.request.scope_id);
