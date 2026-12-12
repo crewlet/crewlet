@@ -59,6 +59,68 @@ func (w *syncWorld) wantSettled(label string) {
 	}
 }
 
+// googleStillGranting is the token issuer's judgment of a mint Google refused
+// now: Google still applying a grant, which waits on nobody, rather than the
+// refusal it says ([googlecloud.GrantSettled], engine/googlecloudtoken.go).
+func (w *syncWorld) googleStillGranting() bool {
+	return !googlecloud.GrantSettled(w.record()).Passed(seataccess.SettleClock(w.fleet()))
+}
+
+// A GRANT IS GOOGLE STILL GRANTING FOR GRANTSETTLE PAST ITS WRITE, AND NO
+// LONGER: a token refused until then waits on nobody, across a quiet pass just
+// inside the window, and is the refusal it says from then on.
+//
+// Mutation: shorten the grant's window, and the quiet pass clears the wait
+// before Google's documented propagation has run.
+func TestAGrantIsGoogleStillGrantingForGrantSettleAndNoLonger(t *testing.T) {
+	t.Parallel()
+	w := newSyncWorld(t, "", projectWeb)
+	granted := w.clock.now()
+	noFindings(t, "turning on", w.sync())
+	if s := w.record().Lanes[lane].Settling; s == nil || s.Reason != googlecloud.ReasonGranting ||
+		!w.clock.now().Equal(granted) {
+		t.Fatalf("turning on recorded %+v by %v, want the grant's wait from %v: the case's own premise",
+			s, w.clock.now(), granted)
+	}
+	w.clock.at(granted.Add(googlecloud.GrantSettle - 30*time.Second))
+	noFindings(t, "a quiet pass just inside the window", w.sync())
+	if !w.googleStillGranting() {
+		t.Fatal("a refusal 30 s before the grant's window ends reads as plain, want Google still granting")
+	}
+	w.clock.at(granted.Add(googlecloud.GrantSettle))
+	if w.googleStillGranting() {
+		t.Fatal("a refusal once the grant's window ended reads as Google still granting, want it plain")
+	}
+}
+
+// AN ACCOUNT MADE WITH NO GRANT WRITTEN WAITS ONLY ITS CREATING WINDOW: with
+// no Token Creator grant the provisioner cannot mint the seat's token at all,
+// so once a pass past the read-back bound has cleared the creation's wait, a
+// refusal is the refusal it says, not Google still granting.
+//
+// Mutation: hold the creation's wait for GrantSettle, and that refusal still
+// reads as Google granting.
+func TestAnAccountMadeWithNoGrantWaitsOnlyItsCreatingWindow(t *testing.T) {
+	t.Parallel()
+	w := newSyncWorld(t, "", projectWeb)
+	email := googleauth.AccountEmail(googlecloud.AccountID(testCompany, "sre"), identity)
+	w.f.edit(func(f *fakeGoogle) {
+		f.refuse["POST /v1/projects/"+identity+"/serviceAccounts/"+email+":setIamPolicy"] = http.StatusForbidden
+	})
+	made := w.clock.now()
+	w.sync()
+	if s := w.record().Lanes[lane].Settling; s == nil || s.Reason != googlecloud.ReasonCreating {
+		t.Fatalf("a creation whose grant was refused recorded %+v, want only the creation's wait: the case's "+
+			"own premise", s)
+	}
+	w.clock.at(made.Add(googlecloud.ObserveBudget + time.Second))
+	w.sync()
+	if w.googleStillGranting() {
+		t.Fatalf("past the creation's window with no grant written, a refusal reads as Google still granting "+
+			"(the lane holds %+v), want it plain", w.record().Lanes[lane].Settling)
+	}
+}
+
 // THE TOOL WAITS WHILE GOOGLE APPLIES CREWLET'S WRITE, AND THE SYNC DOES NOT:
 // a seat turned on ends OK with no finding, and its tool reads waiting on the
 // grant for up to ten minutes, which its first token waits on; dropping a

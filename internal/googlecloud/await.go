@@ -55,12 +55,15 @@ const (
 // and Google documents a grant as typically applied in 2 and up to 7 minutes.
 const GrantSettle = 10 * time.Minute
 
-// settleWindow is how long a seat's tool waits after each kind of write, and
-// nothing for a reason this build does not know. A new account and any other
-// change read back within the read-back bound; a grant is waited out for
-// [GrantSettle], since the token waits on it. A switch rather than a table,
-// which Gitlet's push hook would build at init (cmd/crewlet's
-// hookinit_test.go).
+// settleWindow is how long a seat's tool waits after each kind of write, by
+// which of two documented Google behaviours it waits on, and nothing for a
+// reason this build does not know. A new account becomes visible within the
+// read-back bound: Google's "Create service accounts" page says to wait 60
+// seconds or more. A grant takes effect within [GrantSettle]: its "Access
+// change propagation" page says typically 2 minutes, potentially 7 or longer.
+// Any other change reads back within the bound. A token waits on its grant,
+// never on a creation alone. A switch rather than a table, which Gitlet's
+// push hook would build at init (cmd/crewlet's hookinit_test.go).
 func settleWindow(reason string) time.Duration {
 	switch reason {
 	case ReasonGranting:
