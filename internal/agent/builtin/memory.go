@@ -584,9 +584,15 @@ func (t *reflectAndPersist) Parameters() map[string]any {
 			},
 			"kind": map[string]any{
 				"type": "string",
-				"enum": []any{string(learning.DiaryLong), string(learning.DiaryShort)},
+				"enum": []any{noteLong, noteShort},
 				"description": "`long` for something durable, `short` for " +
 					"something that expires. Defaults to long.",
+			},
+			"ttl_days": map[string]any{
+				"type": "integer",
+				"description": fmt.Sprintf("For a `short` note, how many days it lasts: "+
+					"1 to %d, %d when not given. A `long` note has no expiry and ignores it.",
+					learning.ShortTTLMaxDays, learning.ShortTTLDefaultDays),
 			},
 			"about": map[string]any{
 				"type": "string",
@@ -627,9 +633,17 @@ func (t *reflectAndPersist) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			len(content), diaryNoteMax)), nil
 	}
 
-	kind := learning.DiaryKind(strings.TrimSpace(argString(args, "kind")))
-	if kind != learning.DiaryShort {
+	var kind learning.DiaryKind
+	switch named := strings.TrimSpace(argString(args, "kind")); named {
+	case "", noteLong:
 		kind = learning.DiaryLong
+	case noteShort:
+		kind = learning.DiaryShort
+	default:
+		// NEVER KEPT AS THE OTHER KIND: a short note kept as long sits in
+		// every later prompt, a long one kept as short expires.
+		return failed(fmt.Sprintf("%s takes `kind` as %q or %q, not %q.",
+			ReflectAndPersistTool, noteLong, noteShort, named)), nil
 	}
 	about := learning.About(strings.TrimSpace(argString(args, "about")))
 	if about == "" {
@@ -639,18 +653,35 @@ func (t *reflectAndPersist) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return failed(fmt.Sprintf("%s takes `about` as one of %s, not %q.",
 			ReflectAndPersistTool, words.Or(learning.Abouts), about)), nil
 	}
+	now := time.Now().UTC()
 	entry := learning.DiaryEntry{
 		ID: uuid.NewString(), AgentID: agentID, Kind: kind, Content: content, About: about,
 		// Attributed to the tool, so an operator can tell what the agent
 		// chose to keep from what the reflection worker decided for it.
 		Source: "tool:" + ReflectAndPersistTool,
-		TurnID: turn.RunID, CreatedAt: time.Now().UTC(),
+		TurnID: turn.RunID, CreatedAt: now,
+	}
+	kept := "Kept. You will see it in later turns."
+	if kind == learning.DiaryShort {
+		// THE DECIDER'S BAND, so a short note lasts as long whichever writer
+		// kept it; the diary refuses a short note with no deadline.
+		days := learning.CoerceTTLDays(args["ttl_days"])
+		entry.TTLUntil = now.Add(time.Duration(days) * 24 * time.Hour)
+		kept = fmt.Sprintf("Kept until %s. You will see it in later turns until then.",
+			entry.TTLUntil.Format(time.DateOnly))
 	}
 	if err := t.diary.Write(ctx, entry); err != nil {
 		return nodeFailure(ctx, ReflectAndPersistTool, err, "Could not keep that note", ""), nil
 	}
-	return tools.Result{Output: "Kept. You will see it in later turns."}, nil
+	return tools.Result{Output: kept}, nil
 }
+
+// The kinds a seat names a note by, as the tool's enum: the words its
+// description and docs use, not the diary's stored names.
+const (
+	noteLong  = "long"
+	noteShort = "short"
+)
 
 // aboutValues is every class a note may be about, as the tool's enum.
 func aboutValues() []any {
