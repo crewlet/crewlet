@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -109,14 +110,14 @@ const (
 	// MaxSpendClaimTTL is the longest TTL a [SpendClaims] claim may ask for,
 	// and so the spends bucket's age: a setup state's life, plus the most the
 	// minting and the spending node may each err judging either end of it
-	// (iam.WindowClockErr apiece, 4w), plus the most the bucket's own clock
+	// (fleettime.WindowClockErr apiece, 4w), plus the most the bucket's own clock
 	// may jump across a failover (twice objstore.AssumedClockSkew, ADR-0201).
 	// A spent marker must outlive every instant any node still honours its
 	// state whoever leads the bucket, since a replay it lets through is a
 	// second install; one kept two hours longer costs an unread record.
 	// Its own bucket, not [MaxClaimTTL] raised: callers size claims by that
 	// constant, and an adopted claims bucket would refuse the longer ones.
-	MaxSpendClaimTTL = SetupOnceRetention + 4*iam.WindowClockErr + 2*objstore.AssumedClockSkew
+	MaxSpendClaimTTL = SetupOnceRetention + 4*fleettime.WindowClockErr + 2*objstore.AssumedClockSkew
 
 	// LedgerRetention is how long a turn completion is remembered. It has
 	// to outlast both the queue's redelivery horizon and the scheduler's

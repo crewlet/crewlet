@@ -2120,9 +2120,9 @@ func (r PendingRun) PastDeadline(c fleettime.Clock) bool {
 
 // windowClock is c as every window this package keeps on the fleet's time is
 // minted and judged on (a turn's cap, a held call's lapse, a save's count):
-// its measure counted only within iam.WindowClockErr, the one cap of every
+// its measure counted only within fleettime.WindowClockErr, the one cap of every
 // window's clock, so each errs its safe way by at most 40 s (ADR-0203).
-func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(iam.WindowClockErr) }
+func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(fleettime.WindowClockErr) }
 
 // PendingStore is the persistence surface for detached runs.
 //

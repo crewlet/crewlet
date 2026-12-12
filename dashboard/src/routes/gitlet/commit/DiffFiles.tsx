@@ -125,7 +125,7 @@ export function DiffFiles({
     more: paged.more,
     paging: paged.paging,
     pageError: paged.pageError,
-    next: paged.next,
+    follow: paged.follow,
     onArrive,
   });
   const line = lineOf(lineParam);

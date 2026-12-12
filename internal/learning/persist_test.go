@@ -2,6 +2,7 @@ package learning_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -146,7 +148,7 @@ func (d *fakeDiary) Write(_ context.Context, e learning.DiaryEntry) error {
 	return nil
 }
 
-func (d *fakeDiary) Recent(_ context.Context, _ string, _ time.Time, limit int) ([]learning.DiaryEntry, error) {
+func (d *fakeDiary) Recent(_ context.Context, _ string, _ fleettime.Clock, limit int) ([]learning.DiaryEntry, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.askedFor = limit
@@ -164,12 +166,22 @@ func (d *fakeDiary) written() []learning.DiaryEntry {
 
 var pdClock = time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 
+// pdFleet is the fleet's time as the decider's node reads it at pdClock: an
+// hour ahead, measured within a second, so its edges are pdEarliest and
+// pdLatest and a stamp minted on either is told apart from the raw clock.
+var (
+	pdFleet = fleettime.New(func() time.Time { return pdClock },
+		func() (time.Duration, time.Duration, bool) { return time.Hour, time.Second, true })
+	pdEarliest = pdClock.Add(-time.Hour - time.Second)
+	pdLatest   = pdClock.Add(-time.Hour + time.Second)
+)
+
 // decider builds a decider over a scripted model and a diary, with the clock
 // and the row id pinned so a written row is comparable.
 func decider(t *testing.T, p llm.Provider, d learning.DiaryStore, opts ...func(*learning.PersistOptions)) *learning.PersistDecider {
 	t.Helper()
 	o := learning.PersistOptions{
-		Now:   func() time.Time { return pdClock },
+		Clock: pdFleet,
 		NewID: func() string { return "row-1" },
 	}
 	for _, fn := range opts {
@@ -190,9 +202,13 @@ func pdTurn() learning.Turn {
 			Agent: "agent-uuid", AgentHandle: "dev", RoleName: "Dev", TurnID: "t1",
 			TaskSummary: "Help with reporting", PlanSummary: "Summarise",
 			ToolSequence: []string{"search"}, ReviewOutcome: "done",
+			ToldThrough: &pdTold,
 		},
 	}
 }
+
+// pdTold is where the decided turn was told through.
+var pdTold = types.ToldPosition{Stream: "access", Packed: 42, KeyedTo: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 
 func mustDecide(t *testing.T, d *learning.PersistDecider, turn learning.Turn) learning.Decision {
 	t.Helper()
@@ -215,10 +231,10 @@ func TestALongFactLandsAtAgentScopeWithNoDeadline(t *testing.T) {
 		t.Fatalf("decision = %+v, want a persisted LONG", dec)
 	}
 	if !dec.Entry.TTLUntil.IsZero() {
-		t.Errorf("a LONG carries a deadline (%s); it must never expire", dec.Entry.TTLUntil)
+		t.Errorf("a LONG carries a deadline (%s); it must never expire", dec.Entry.TTLUntil.Shown())
 	}
 
-	rows, err := store.Recent(context.Background(), "agent-uuid", pdClock, 10)
+	rows, err := store.Recent(context.Background(), "agent-uuid", pdFleet, 10)
 	if err != nil {
 		t.Fatalf("Recent: %v", err)
 	}
@@ -242,6 +258,44 @@ func TestALongFactLandsAtAgentScopeWithNoDeadline(t *testing.T) {
 	if got.Metadata["review_outcome"] != "done" || got.Metadata["agent_handle"] != "dev" {
 		t.Errorf("metadata = %v", got.Metadata)
 	}
+	// STAMPED AT THE WRITER'S LATEST EDGE, which no other node ages early,
+	// and carrying where its turn was told through, which orders it against
+	// the seat's access changes.
+	if !got.CreatedAt.Equal(startedAt(pdLatest)) {
+		t.Errorf("created at %v, want the fleet's latest edge %v", got.CreatedAt.Shown(), pdLatest)
+	}
+	if got.ToldThrough != pdTold {
+		t.Errorf("told through %+v, want the turn's %+v", got.ToldThrough, pdTold)
+	}
+}
+
+// A NOTE FROM A COMPLETION AN OLDER BUILD PUBLISHED IS ORDERED AGAINST
+// NOTHING: its turn_completed carries no told_through, so the note has no place
+// on the access log, and no access change holds it back. A note given a place
+// it was never told through would be held, or kept, on a guess.
+//
+// Mutation: read a missing told_through as a position, and this goes red.
+func TestANoteFromAnOlderBuildsCompletionIsOrderedAgainstNothing(t *testing.T) {
+	t.Parallel()
+	older := pdTurn()
+	older.Event.ToldThrough = nil
+	raw, err := json.Marshal(older.Event)
+	if err != nil || strings.Contains(string(raw), "told_through") {
+		t.Fatalf("the premise: an older build's completion is %s (%v)", raw, err)
+	}
+	older.Event = types.TurnCompleted{}
+	if err := json.Unmarshal(raw, &older.Event); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	d := decider(t, says(`{"kind": "LONG", "content": "The seat may deploy to staging.", "about": "capability"}`),
+		diary(t))
+	dec := mustDecide(t, d, older)
+	if !dec.Persisted() || dec.Entry.ToldThrough.Ordered() {
+		t.Fatalf("the note is %+v, want one kept with no place on the log", dec.Entry)
+	}
+	if dec.Entry.HeldBack(learning.Currency{AccessChanged: pdTold}) {
+		t.Error("a note with no place on the log is held back by an access change")
+	}
 }
 
 // The requirement this test exists for: a SHORT whose expiry the model did
@@ -264,9 +318,10 @@ func TestAShortWithNoProposedExpiryKeepsItsTierAndTakesTheDefaultBand(t *testing
 		t.Errorf("kind = %q, want %q — a missing expiry must not promote it",
 			dec.Entry.Kind, learning.DiaryShort)
 	}
-	want := pdClock.Add(30 * 24 * time.Hour)
-	if !dec.Entry.TTLUntil.Equal(want) {
-		t.Errorf("deadline = %s, want the default band %s", dec.Entry.TTLUntil, want)
+	// AT THE WRITER'S EARLIEST EDGE, so no node keeps it past its time.
+	want := pdEarliest.Add(30 * 24 * time.Hour)
+	if !dec.Entry.TTLUntil.Equal(lapseAt(want)) {
+		t.Errorf("deadline = %s, want the default band %s", dec.Entry.TTLUntil.Shown(), want)
 	}
 
 	// Counterfactual: the same store refuses a short row with no deadline,
@@ -304,9 +359,9 @@ func TestAProposedExpiryIsClampedToTheSupportedBand(t *testing.T) {
 			t.Parallel()
 			store := &fakeDiary{}
 			dec := mustDecide(t, decider(t, says(tc.json), store), pdTurn())
-			want := pdClock.Add(time.Duration(tc.days) * 24 * time.Hour)
-			if !dec.Entry.TTLUntil.Equal(want) {
-				t.Errorf("deadline = %s, want %s (%d days)", dec.Entry.TTLUntil, want, tc.days)
+			want := pdEarliest.Add(time.Duration(tc.days) * 24 * time.Hour)
+			if !dec.Entry.TTLUntil.Equal(lapseAt(want)) {
+				t.Errorf("deadline = %s, want %s (%d days)", dec.Entry.TTLUntil.Shown(), want, tc.days)
 			}
 		})
 	}
@@ -514,7 +569,7 @@ func TestAnUnreachableModelWritesNothing(t *testing.T) {
 		t.Parallel()
 		store := &fakeDiary{}
 		d, err := learning.NewPersistDecider(
-			&stubModels{err: errors.New("no auxiliary chain")}, store, learning.PersistOptions{})
+			&stubModels{err: errors.New("no auxiliary chain")}, store, learning.PersistOptions{Clock: pdFleet})
 		if err != nil {
 			t.Fatalf("NewPersistDecider: %v", err)
 		}
@@ -533,6 +588,10 @@ func TestADecidersDependenciesAreRefusedWhenMissing(t *testing.T) {
 	if _, err := learning.NewPersistDecider(nil, &fakeDiary{}, learning.PersistOptions{}); err == nil {
 		t.Error("a decider with no model registry was accepted")
 	}
+	if _, err := learning.NewPersistDecider(&stubModels{}, &fakeDiary{}, learning.PersistOptions{}); err == nil ||
+		!strings.Contains(err.Error(), "PersistOptions.Clock") {
+		t.Errorf("a decider with no fleet clock: %v, want it refused naming PersistOptions.Clock", err)
+	}
 	if _, err := learning.NewPersistDecider(&stubModels{}, nil, learning.PersistOptions{}); err == nil {
 		t.Error("a decider with no diary was accepted; it would classify and then drop every row")
 	}
@@ -545,7 +604,7 @@ func TestTheDedupBlockRendersWhatTheSeatAlreadyKnows(t *testing.T) {
 	expiry := pdClock.Add(72 * time.Hour)
 	store := &fakeDiary{recent: []learning.DiaryEntry{
 		{ID: "a", Content: "Sam prefers terse replies", Kind: learning.DiaryLong},
-		{ID: "b", Content: "Sarah is OOO", Kind: learning.DiaryShort, TTLUntil: expiry},
+		{ID: "b", Content: "Sarah is OOO", Kind: learning.DiaryShort, TTLUntil: lapseAt(expiry)},
 		{ID: "c", Content: "   "},
 		{ID: "d", Content: strings.Repeat("x", 400), Kind: learning.DiaryLong},
 	}}
@@ -743,7 +802,7 @@ func TestTheAuxCallCarriesADeadline(t *testing.T) {
 func TestTheDeciderAsksForTheAuxiliaryModel(t *testing.T) {
 	t.Parallel()
 	m := &stubModels{p: says(`{"kind":"NOOP"}`)}
-	d, err := learning.NewPersistDecider(m, &fakeDiary{}, learning.PersistOptions{})
+	d, err := learning.NewPersistDecider(m, &fakeDiary{}, learning.PersistOptions{Clock: pdFleet})
 	if err != nil {
 		t.Fatalf("NewPersistDecider: %v", err)
 	}
@@ -821,7 +880,7 @@ func TestAPersistedRowIsAnnouncedWithWhereToReadItBack(t *testing.T) {
 	if ev.Classification != types.PersistShort {
 		t.Errorf("classification = %q", ev.Classification)
 	}
-	want := pdClock.Add(10 * 24 * time.Hour).Format(time.RFC3339)
+	want := pdEarliest.Add(10 * 24 * time.Hour).Format(time.RFC3339)
 	if ev.TTLUntil != want {
 		t.Errorf("ttl_until = %q, want %q", ev.TTLUntil, want)
 	}

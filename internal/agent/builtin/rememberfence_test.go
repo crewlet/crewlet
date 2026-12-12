@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -47,16 +48,16 @@ func TestWhatASeatRemembersReachesItDefused(t *testing.T) {
 	t.Run("refresh_memory", func(t *testing.T) {
 		t.Parallel()
 		d := &diaryStore{}
-		write := registered(t, builtin.Deps{Diary: d}, builtin.ReflectAndPersistTool)
+		write := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
 		callFor(t, write, turn, map[string]any{"content": strings.ReplaceAll(text, "\n", " ")})
-		read := registered(t, builtin.Deps{Diary: d}, builtin.RefreshMemoryTool)
+		read := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.RefreshMemoryTool)
 		defused(t, builtin.RefreshMemoryTool, callFor(t, read, turn, nil))
 	})
 
 	t.Run("refresh_memory on a hint", func(t *testing.T) {
 		t.Parallel()
 		recall := &fakeRecall{notes: []learning.DiaryEntry{{Kind: "convention", Content: text}}}
-		tool := registered(t, builtin.Deps{Diary: &countingDiary{}, Recall: recall},
+		tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: &countingDiary{}, Recall: recall},
 			builtin.RefreshMemoryTool)
 		defused(t, builtin.RefreshMemoryTool, callFor(t, tool, turn,
 			map[string]any{"context_hint": "the deploy"}))

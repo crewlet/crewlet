@@ -32,8 +32,7 @@
 // where the alias does not exist.
 import { ACT_ERRORS } from "../contract/errors.ts";
 import { CAVEAT_ACTIONS } from "../contract/caveats.ts";
-import { RestError } from "./rest.ts";
-import { retryAfterMs } from "./retry.ts";
+import { engineWaitMs, RestError } from "./rest.ts";
 import type { Remedy } from "./remedy.ts";
 
 /** A refusal code this build has a sentence for. */
@@ -237,9 +236,9 @@ export function writeFailed(err: RestError): WriteFailed {
   // THE ENGINE SAYS WHETHER WAITING CHANGES IT: a `503` it wrote carries a
   // `Retry-After` where it does and none where it does not (a full log, a
   // record this node cannot decode), read through the one interpreter of
-  // that hint, so a press offered "Try again" is one the engine said could
-  // land.
-  const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+  // that hint ([engineWaitMs]), so a press offered "Try again" is one the
+  // engine said could land.
+  const wait = engineWaitMs(err);
   const retryable = wait !== null;
   const detail = code !== "" && WORDED_FOR_A_PERSON.has(code) ? err.detail : "";
   return {

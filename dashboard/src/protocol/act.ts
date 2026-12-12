@@ -50,8 +50,7 @@
 import { ACTIONS } from "../contract/actions.ts";
 import { session, type SessionDomain, type SessionFloors } from "./session.ts";
 import { layoutOpID } from "./gate.ts";
-import { isAbort, pathSegment, rest, RestError } from "./rest.ts";
-import { retryAfterMs } from "./retry.ts";
+import { engineWaitMs, isAbort, pathSegment, rest, RestError } from "./rest.ts";
 import {
   CONNECTION_DROPPED,
   writeFailed,
@@ -324,7 +323,7 @@ function refusalOf(
   const failed = writeFailed(err);
   if (failed.kind === "unknown") {
     // THE ENGINE'S WAIT, where its 503 named one; none for no answer at all.
-    const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+    const wait = engineWaitMs(err);
     return {
       kind: "unknown",
       tool,

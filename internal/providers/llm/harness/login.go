@@ -55,7 +55,7 @@ var ErrNoLoginCommand = errors.New("harness: this harness has no such login comm
 //
 // A login that leaves NO login is a failure, even where the harness exited 0: see
 // [Provider.loginLeftNothing].
-func (p *Provider) BrokerLogin(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
+func (p *Provider) BrokerLogin(ctx context.Context, stamp Stamper, in io.Reader, out, errOut io.Writer) error {
 	if len(p.profile.LoginArgs) == 0 {
 		// NOT "it authenticates on first use", which this said once: a seat
 		// never creates a login (see [Workspace.syncCredentialsOut]), and a
@@ -73,7 +73,7 @@ func (p *Provider) BrokerLogin(ctx context.Context, in io.Reader, out, errOut io
 			"or give the entry a key",
 			ErrNoLoginCommand, p.harness, p.key)
 	}
-	holds, err := p.runInCredentialHome(ctx, syncLogin, p.profile.LoginArgs, in, out, errOut)
+	holds, err := p.runInCredentialHome(ctx, syncLogin, stamp, p.profile.LoginArgs, in, out, errOut)
 	if err != nil {
 		return err
 	}
@@ -118,7 +118,7 @@ func (p *Provider) loginLeftNothing() error {
 // output is captured in memory and the token reaches no disk; on darwin, which
 // has no file in memory, it passes through an unlinked file in the
 // workspace's captures directory, whose blocks keep it until they are reused.
-func (p *Provider) CaptureToken(ctx context.Context, in io.Reader, errOut io.Writer) (string, error) {
+func (p *Provider) CaptureToken(ctx context.Context, stamp Stamper, in io.Reader, errOut io.Writer) (string, error) {
 	if len(p.profile.CaptureTokenArgs) == 0 {
 		// The login route this harness has ([Provider.loginRemedy]): Gemini CLI,
 		// Qwen Code and Grok declare no login subcommand, so "run `crewlet
@@ -144,7 +144,7 @@ func (p *Provider) CaptureToken(ctx context.Context, in io.Reader, errOut io.Wri
 	}
 	command := string(p.profile.Binary) + " " + strings.Join(p.profile.CaptureTokenArgs, " ")
 	var printed string
-	if _, err := p.inCredentialHome(ctx, syncLogin, errOut,
+	if _, err := p.inCredentialHome(ctx, syncLogin, stamp, errOut,
 		func(ctx context.Context, home string, env []string) error {
 			// IN THE FOREGROUND, the operator's terminal on its stdin: it
 			// reads the operator's keys, so it cannot be in a group of its
@@ -225,7 +225,9 @@ func lastPrintedLine(raw string) string {
 // The password goes on STDIN or in a declared environment variable, never on
 // argv: argv is visible in `ps` to every user on the host and lands in the
 // operator's shell history.
-func (p *Provider) CredentialLogin(ctx context.Context, username, password string, out, errOut io.Writer) error {
+func (p *Provider) CredentialLogin(
+	ctx context.Context, stamp Stamper, username, password string, out, errOut io.Writer,
+) error {
 	login := p.profile.StdinLogin
 	if login == nil {
 		return p.noCredentialLogin()
@@ -242,7 +244,7 @@ func (p *Provider) CredentialLogin(ctx context.Context, username, password strin
 		extra[login.PasswordEnv] = password
 		stdin = ""
 	}
-	holds, err := p.runInCredentialHome(ctx, syncLogin, args, strings.NewReader(stdin), out, errOut, extra)
+	holds, err := p.runInCredentialHome(ctx, syncLogin, stamp, args, strings.NewReader(stdin), out, errOut, extra)
 	if err != nil {
 		return err
 	}
@@ -312,7 +314,7 @@ func (p *Provider) Logout(ctx context.Context, out, errOut io.Writer) error {
 	}
 	var vendorErr error
 	if len(p.profile.LogoutArgs) > 0 {
-		_, vendorErr = p.runInCredentialHome(ctx, syncRefresh, p.profile.LogoutArgs, nil, out, errOut)
+		_, vendorErr = p.runInCredentialHome(ctx, syncRefresh, nil, p.profile.LogoutArgs, nil, out, errOut)
 	}
 	unlock, err := p.ws.lockShared(ctx)
 	if err != nil {
@@ -396,7 +398,7 @@ func (p *Provider) Status(ctx context.Context, out, errOut io.Writer) error {
 	if len(args) == 0 {
 		args = p.profile.StatusArgs
 	}
-	_, err := p.runInCredentialHome(ctx, syncRefresh, args, nil, out, errOut)
+	_, err := p.runInCredentialHome(ctx, syncRefresh, nil, args, nil, out, errOut)
 	return err
 }
 
@@ -412,7 +414,7 @@ func (p *Provider) Status(ctx context.Context, out, errOut io.Writer) error {
 // read before any is written; one the home lacks leaves the shared login. Written
 // under the shared lock, it ends a logout ([Workspace.clearLoggedOut]) and moves
 // the epoch on ([Workspace.bumpLoginEpoch]) so a pending login never overwrites it.
-func (p *Provider) AdoptHostLogin(ctx context.Context, home string) ([]string, error) {
+func (p *Provider) AdoptHostLogin(ctx context.Context, stamp Stamper, home string) ([]string, error) {
 	if home == "" {
 		var err error
 		home, err = os.UserHomeDir()
@@ -454,6 +456,13 @@ func (p *Provider) AdoptHostLogin(ctx context.Context, home string) ([]string, e
 		return nil, fmt.Errorf("harness: no %q login found under %q — log in with the "+
 			"vendor's harness first, or name a different home with --home", p.harness, home)
 	}
+	// A NEW INSTALL RECORD ([LoginInstall]), since it is a login installed now,
+	// newer than any bundle exported before it: stamped BEFORE THE LOCK, since
+	// a stamp may wait for the fleet's clock and every seat's carry takes it.
+	install, err := newLoginInstall(ctx, stamp)
+	if err != nil {
+		return nil, err
+	}
 	unlock, err := p.ws.lockShared(ctx)
 	if err != nil {
 		return nil, err
@@ -469,12 +478,7 @@ func (p *Provider) AdoptHostLogin(ctx context.Context, home string) ([]string, e
 	// the files it does not — a file of the login it replaces left beside it
 	// would make a login of two sign-ins — put in place in one step a seat
 	// starting its generation now reads before or after, never part way,
-	// with a new install record ([LoginInstall]), since it is a login
-	// installed now, and newer than any bundle exported before it.
-	install, err := newLoginInstall(time.Now())
-	if err != nil {
-		return nil, err
-	}
+	// with its install record.
 	if err := p.ws.installLoginLocked(ctx, p.key, login, install); err != nil {
 		return nil, err
 	}
@@ -670,13 +674,13 @@ func packBundle(m bundleManifest, files []bundleFile) (string, error) {
 // Validated as an execution surface: the profile's file names, regular files, no
 // paths, each once, size capped. It must NAME THIS HARNESS ([ErrForeignBundle]):
 // codex and pi both keep an `auth.json`. NEWEST WINS by install record
-// ([LoginInstall.Newer]): a DIFFERENT login installed LATER replaces (a refresh keeps
-// its record, so a stale token never does); no record counts as zero, restoring only
-// into an empty directory. An unreadable bundle replaces nothing and is reported only
+// ([LoginInstall.Newer]): a DIFFERENT login installed SURELY LATER on the fleet's time
+// replaces (a refresh keeps its record, so a stale token never does); no record counts
+// as zero, restoring only into an empty directory. An unreadable bundle replaces nothing and is reported only
 // to an empty directory. Its own record is written; the epoch ([Workspace.bumpLoginEpoch])
 // moves only if it REPLACES a login. It DECLINES AFTER A LOGOUT ([ErrLoggedOut]).
 func (p *Provider) RestoreBundle(ctx context.Context, blob string) error {
-	if err := p.restoreBundle(ctx, blob, false); err != nil && !errors.Is(err, ErrLoginPresent) {
+	if err := p.restoreBundle(ctx, blob, false, nil); err != nil && !errors.Is(err, ErrLoginPresent) {
 		return err
 	}
 	return nil
@@ -856,14 +860,15 @@ func (p *Provider) retireBundle() string {
 // when a login landed between. As an operator's write it moves the epoch on
 // ([Workspace.bumpLoginEpoch]) so a pending login is never carried out over it, and
 // it is never declined after a logout, which it ends ([Workspace.clearLoggedOut]).
-func (p *Provider) ImportBundle(ctx context.Context, blob string) error {
-	return p.restoreBundle(ctx, blob, true)
+func (p *Provider) ImportBundle(ctx context.Context, stamp Stamper, blob string) error {
+	return p.restoreBundle(ctx, blob, true, stamp)
 }
 
 // restoreBundle is [Provider.RestoreBundle] and [Provider.ImportBundle], which
 // differ only in whether the restore is the operator's own write of the login
-// of record.
-func (p *Provider) restoreBundle(ctx context.Context, blob string, operator bool) error {
+// of record. Only an import is handed a stamp, for a bundle with no record; a
+// restore copies the bundle's record and never mints one.
+func (p *Provider) restoreBundle(ctx context.Context, blob string, operator bool, stamp Stamper) error {
 	if operator {
 		// The operator's form answers a login already in place before it
 		// reads the bundle: it never replaces one (see ImportBundle).
@@ -892,6 +897,17 @@ func (p *Provider) restoreBundle(ctx context.Context, blob string, operator bool
 		}
 		return err
 	}
+	install := bundled
+	if operator && install.IsZero() {
+		// AN OPERATOR'S IMPORT OF A BUNDLE WITH NO RECORD is still a login
+		// installed now, by somebody who chose it: left with no record, it
+		// counted as older than any recorded bundle, and the next boot's
+		// restore of a configured one undid the import. Stamped before the
+		// lock, as [Provider.AdoptHostLogin] stamps.
+		if install, err = newLoginInstall(ctx, stamp); err != nil {
+			return err
+		}
+	}
 
 	// DECIDED UNDER THE SHARED LOGIN'S LOCK, with the writes: a login that
 	// landed while the bundle was being validated is read here with the
@@ -913,16 +929,6 @@ func (p *Provider) restoreBundle(ctx context.Context, blob string, operator bool
 	}
 	if err = p.declineAfterLogout(operator); err != nil {
 		return err
-	}
-	install := bundled
-	if operator && install.IsZero() {
-		// AN OPERATOR'S IMPORT OF A BUNDLE WITH NO RECORD is still a login
-		// installed now, by somebody who chose it: left with no record, it
-		// counted as older than any recorded bundle, and the next boot's
-		// restore of a configured one undid the import.
-		if install, err = newLoginInstall(time.Now()); err != nil {
-			return err
-		}
 	}
 	if operator || replacing {
 		// An operator's own login of record, or a restore that writes over a
@@ -1168,10 +1174,10 @@ func (p *Provider) declineAfterLogout(operator bool) error {
 // and stderr are the operator's terminal, handed down as *os.File with no pipe
 // (childoutput_gate_test.go names this exception); [Provider.CaptureToken] captures.
 func (p *Provider) runInCredentialHome(
-	ctx context.Context, mode syncMode, args []string,
+	ctx context.Context, mode syncMode, stamp Stamper, args []string,
 	in io.Reader, out, errOut io.Writer, extra ...map[string]string,
 ) (bool, error) {
-	return p.inCredentialHome(ctx, mode, errOut, func(ctx context.Context, home string, env []string) error {
+	return p.inCredentialHome(ctx, mode, stamp, errOut, func(ctx context.Context, home string, env []string) error {
 		cmd := exec.CommandContext(ctx, string(p.profile.Binary), args...) //nolint:gosec // args come from a validated profile
 		cmd.Dir = home
 		cmd.Env = env
@@ -1208,9 +1214,20 @@ type credentialCommand func(ctx context.Context, home string, env []string) erro
 // the same for a command attached to the operator's terminal and for one whose
 // output the engine reads, so it is written once.
 func (p *Provider) inCredentialHome(
-	ctx context.Context, mode syncMode, errOut io.Writer, command credentialCommand,
+	ctx context.Context, mode syncMode, stamp Stamper, errOut io.Writer, command credentialCommand,
 	extra ...map[string]string,
 ) (bool, error) {
+	// A LOGIN'S INSTALL RECORD IS STAMPED BEFORE ITS GENERATION OPENS, and so
+	// before the sign-in it records: a stamp may wait for the fleet's clock,
+	// which no lock is held over, and an open login generation always carries
+	// the record its carry installs ([generation.Installed]).
+	var installed LoginInstall
+	if mode == syncLogin {
+		var err error
+		if installed, err = newLoginInstall(ctx, stamp); err != nil {
+			return false, err
+		}
+	}
 	home := p.ws.loginHome()
 	cache := p.ws.loginCache()
 	record := filepath.Join(p.ws.Root(), loginGenerationFile)
@@ -1287,6 +1304,7 @@ func (p *Provider) inCredentialHome(
 	default:
 		return false, err
 	}
+	gen.Installed = installed
 	if err := writeGeneration(record, gen); err != nil {
 		return false, err
 	}

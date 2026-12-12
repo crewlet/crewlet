@@ -434,7 +434,7 @@ func TestALoginIsMadeInTheLoginHomeAndRemovedByLogout(t *testing.T) {
 	t.Parallel()
 	p := storeProvider(t, map[string]string{"FAKE_LOGIN_KEY": "k-login"}, nil)
 	var out, errOut bytes.Buffer
-	if err := p.BrokerLogin(t.Context(), nil, &out, &errOut); err != nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &out, &errOut); err != nil {
 		t.Fatalf("BrokerLogin: %v (%s)", err, errOut.String())
 	}
 	if got := readDocument(t, p); !strings.Contains(got, "k-login") {
@@ -497,7 +497,7 @@ func TestALoginReplacesASharedLoginTheHarnessRefusesToImport(t *testing.T) {
 	}
 
 	var errOut bytes.Buffer
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &errOut); err != nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &errOut); err != nil {
 		t.Fatalf("BrokerLogin over a refused document: %v (%s)", err, errOut.String())
 	}
 	if got := readDocument(t, p); !strings.Contains(got, "k-login") || strings.Contains(got, "k-old") {
@@ -554,7 +554,7 @@ func TestAHostLoginIsExportedFromTheHumansHome(t *testing.T) {
 	if got := p.HostLogin(t.Context(), home); len(got) != 1 {
 		t.Errorf("HostLogin = %v, want the one login the home holds", got)
 	}
-	taken, err := p.AdoptHostLogin(t.Context(), home)
+	taken, err := p.AdoptHostLogin(t.Context(), ownTime, home)
 	if err != nil {
 		t.Fatalf("AdoptHostLogin: %v", err)
 	}

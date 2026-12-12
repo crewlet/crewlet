@@ -74,11 +74,12 @@ export const auth = {
       })
     ).body as SignedIn,
 
-  /** Render an invitation without spending it. */
-  viewInvite: async (id: string, secret: string): Promise<InvitationView> =>
+  /** Render an invitation without spending it; `signal` ends the read. */
+  viewInvite: async (id: string, secret: string, signal?: AbortSignal): Promise<InvitationView> =>
     (
       await rest.request("GET", `/auth/invite/${pathSegment(id)}`, {
         headers: { [INVITE_SECRET_HEADER]: secret },
+        signal,
       })
     ).body as InvitationView,
 
@@ -88,11 +89,12 @@ export const auth = {
     body: { secret: string; login: string; name: string; password: string },
   ): Promise<SignedIn> => (await rest.post(`/auth/invite/${pathSegment(id)}`, body)) as SignedIn,
 
-  /** Say whose password a reset link sets, without spending it. */
-  viewReset: async (id: string, secret: string): Promise<ResetView> =>
+  /** Say whose password a reset link sets, without spending it; `signal` ends the read. */
+  viewReset: async (id: string, secret: string, signal?: AbortSignal): Promise<ResetView> =>
     (
       await rest.request("GET", `/auth/reset/${pathSegment(id)}`, {
         headers: { [RESET_SECRET_HEADER]: secret },
+        signal,
       })
     ).body as ResetView,
 

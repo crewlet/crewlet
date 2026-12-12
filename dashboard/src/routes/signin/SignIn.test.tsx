@@ -670,6 +670,35 @@ describe("a browser that is already signed in", () => {
   });
 });
 
+// A SESSION READ THE ENGINE REFUSED NAMING A WAIT is read again once that
+// ends ([readThroughWaits]): a node behind on the identity log asked to be
+// asked again, and the page then says whose session the browser holds.
+// Mutation: read it once, and the page never says it.
+test("a session read the engine refused naming a wait is read again after it", async () => {
+  const sent = engine({
+    "GET /health": CLAIMED,
+    "GET /auth/session": [
+      {
+        status: 503,
+        body: { error: "unavailable", message: "Try again shortly." },
+        headers: { "Retry-After": "2" },
+      },
+      {
+        status: 200,
+        body: { person: "p-1", login: "jane.doe", kind: "person", grants: [], status: "signed_in" },
+      },
+    ],
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await mount();
+  await answered();
+  expect(screen.queryByRole("button", { name: "Continue as jane.doe" })).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await answered();
+  expect(screen.getByRole("button", { name: "Continue as jane.doe" })).toBeDefined();
+  expect(sent.filter((s) => s.path === "/auth/session")).toHaveLength(2);
+});
+
 // A SESSION ALSO ENDS WITH NOBODY SIGNING OUT — an idle deadline, a
 // revocation, a sign-out in another tab — and the tab is then ROUTED here with
 // everything its last reader saw still in it: the store's company state, and

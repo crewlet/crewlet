@@ -2,13 +2,15 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -150,6 +152,69 @@ func TestAnEmptyHistoryReportsUnmeasured(t *testing.T) {
 	if _, _, ok := nilClock.Offset(); ok {
 		t.Error("no clock at all reports itself measured")
 	}
+}
+
+// A STAMP WAITS FOR THE BEAT THAT MEASURES THIS NODE'S CLOCK: a fresh node is
+// unmeasured until its second beat, and a stamp asked before it is made on
+// that beat's measure, never this node's own clock. A stamp asked once the
+// beat restarts waits for its second beat again, or ends with its context.
+//
+// Mutation: never close the signal in record, and a wait is never woken.
+func TestAStampWaitsForTheBeatThatMeasuresThisNodesClock(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		cc := newClockCase()
+		// The bubble's clock, which nothing here moves: the case's own `now`
+		// is the beat's, written as the stamp reads.
+		clock := cc.c.clock(time.Now)
+		ahead := 2 * time.Hour
+		peer := func() clockRow { return dataRow("data-1", cc.now.Add(-ahead-time.Second), 0, time.Millisecond) }
+		type minted struct {
+			at  fleettime.Happened
+			err error
+		}
+		out := make(chan minted, 1)
+		go func() {
+			at, err := clock.Happened(t.Context())
+			out <- minted{at, err}
+		}()
+		synctest.Wait()
+		cc.beat(-ahead, time.Millisecond, peer())
+		synctest.Wait()
+		select {
+		case m := <-out:
+			t.Fatalf("stamped %v, %v after one beat, which measures nothing", m.at.Shown(), m.err)
+		default:
+		}
+		cc.beat(-ahead, time.Millisecond, peer())
+		_, within, ok := cc.c.Offset()
+		if !ok {
+			t.Fatal("two beats beside a data row left fleet time unmeasured: this case measures nothing")
+		}
+		m := <-out
+		if want := time.Now().Add(-ahead + within); m.err != nil || !m.at.Shown().Equal(want) {
+			t.Fatalf("stamped %v, %v; want the measure's latest edge %v", m.at.Shown(), m.err, want)
+		}
+
+		cc.c.forget()
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() {
+			at, err := clock.Happened(ctx)
+			out <- minted{at, err}
+		}()
+		synctest.Wait()
+		cc.beat(-ahead, time.Millisecond, peer())
+		synctest.Wait()
+		select {
+		case m := <-out:
+			t.Fatalf("stamped %v, %v on one beat after the clock was forgotten", m.at.Shown(), m.err)
+		default:
+		}
+		cancel()
+		if m := <-out; !errors.Is(m.err, context.Canceled) {
+			t.Fatalf("a stamp whose context ended returned %v, want its context's error", m.err)
+		}
+	})
 }
 
 // FLEET TIME IS THIS NODE'S CLOCK LESS ITS OFFSET: a node 2h ahead of the data
@@ -295,7 +360,7 @@ func caseWrote(t *testing.T, err error) {
 // A HEALTHY MEASURE CORRECTS THE IDENTITY WINDOWS: puts acknowledged in half
 // a second, as a replicated put across regions is, and a store clock slewing
 // at NTP's 500 ppm limit leave fleet time's error well within
-// [iam.WindowClockErr], so the cap takes no healthy measure from them.
+// [fleettime.WindowClockErr], so the cap takes no healthy measure from them.
 //
 // Mutation: tighten the cap below such a measure, and this is red.
 func TestAHealthyMeasureIsWithinTheIdentityWindowsCap(t *testing.T) {
@@ -309,9 +374,9 @@ func TestAHealthyMeasureIsWithinTheIdentityWindowsCap(t *testing.T) {
 		store += slew
 	}
 	_, within, ok := cc.c.Offset()
-	if !ok || within > iam.WindowClockErr {
+	if !ok || within > fleettime.WindowClockErr {
 		t.Fatalf("a healthy fleet measures within %v (measured %v), want at most the cap %v",
-			within, ok, iam.WindowClockErr)
+			within, ok, fleettime.WindowClockErr)
 	}
-	t.Logf("a healthy cross-region measure errs by %v, the cap %v", within, iam.WindowClockErr)
+	t.Logf("a healthy cross-region measure errs by %v, the cap %v", within, fleettime.WindowClockErr)
 }

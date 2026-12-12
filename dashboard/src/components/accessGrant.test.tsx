@@ -12,7 +12,9 @@ import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { AnswerAsk } from "./writes.tsx";
 import { useConnection, useOrg } from "~/lib/store-hooks.ts";
 import { useViewer, type ViewerState } from "~/lib/viewer.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import { withDerived } from "~/test/org.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
 
 vi.mock("~/lib/store-hooks.ts", () => ({
   useConnection: vi.fn(),
@@ -42,12 +44,12 @@ vi.mock("~/lib/useQuery.ts", async (original) => ({
   ...(await original<typeof import("~/lib/useQuery.ts")>()),
   useQuery: query,
 }));
-const getEntity = vi.hoisted(() => vi.fn());
+const readEntity = vi.hoisted(() => vi.fn());
 const dryRunEntity = vi.hoisted(() => vi.fn());
 const putEntity = vi.hoisted(() => vi.fn());
 vi.mock("~/protocol/configWrite.ts", async (original) => ({
   ...(await original<typeof import("~/protocol/configWrite.ts")>()),
-  getEntity,
+  readEntity,
   dryRunEntity,
   putEntity,
 }));
@@ -89,7 +91,7 @@ beforeEach(() => {
   query.mockReturnValue({
     data: { seat: "ada", access: "grant-health", revision: "r1", fix: FIX },
   });
-  getEntity.mockResolvedValue({ kind: "entity", entity: { name: "Ada" }, etag: '"roles-1"' });
+  readEntity.mockResolvedValue({ kind: "entity", entity: { name: "Ada" }, etag: '"roles-1"' });
   dryRunEntity.mockResolvedValue({
     kind: "valid",
     baseRevisionId: "r1",
@@ -120,6 +122,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -163,6 +166,48 @@ test("choosing the grant previews the change and answers nothing yet", async () 
   expect(query).toHaveBeenCalledWith("advisor_access", { seat: "ada", access: "grant-health" });
   expect(sent).toHaveLength(0);
   expect(putEntity).not.toHaveBeenCalled();
+});
+
+// THE PREVIEW'S READ IS THE DIALOG'S OWN, made as it opens: one the engine
+// refused naming a wait is made again once that ends ([readEntity]), and the
+// change is checked on what it answered. Mutation: read the entity once, as a
+// press does, and the preview says the change can't be made.
+test("the preview reads the entity again after the wait the engine named", async () => {
+  const actual = await vi.importActual<typeof import("~/protocol/configWrite.ts")>(
+    "~/protocol/configWrite.ts",
+  );
+  readEntity.mockImplementation(actual.readEntity);
+  let refuse = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      if (new URL(String(input), location.href).pathname !== "/config/roles/ada") {
+        return new Promise<Response>(() => {});
+      }
+      if (!refuse) {
+        return Promise.resolve(engineJson({ name: "Ada" }, 200, { ETag: '"roles-3"' }));
+      }
+      refuse = false;
+      return Promise.resolve(
+        engineJson({ error: "unavailable", detail: "catching up" }, 503, { "Retry-After": "2" }),
+      );
+    }),
+  );
+  vi.useFakeTimers();
+  mount();
+  fireEvent.click(screen.getByRole("button", { name: /Allow Ada to watch/ }));
+  await afterMicrotasks();
+  expect(dryRunEntity).not.toHaveBeenCalled();
+  expect(screen.queryByText("This change can't be made as it is")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await afterMicrotasks();
+  expect(dryRunEntity).toHaveBeenCalledWith(
+    "roles",
+    "ada",
+    { name: "Ada" },
+    '"roles-3"',
+    expect.anything(),
+  );
 });
 
 test("apply saves the grant, and only then answers the question with it", async () => {
@@ -222,7 +267,7 @@ test("a GitHub grant sets its one permission on the entity as read, and keeps th
     github: { enabled: true, permissions: { contents: "write" } },
     cloudflare: { enabled: true, level: "operate" },
   };
-  getEntity.mockResolvedValue({
+  readEntity.mockResolvedValue({
     kind: "entity",
     entity: { name: "Ada", integrations },
     etag: '"roles-2"',

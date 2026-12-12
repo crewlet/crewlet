@@ -27,10 +27,17 @@
  * drawing the last person's company for as long as it stays open. Two, not
  * one: a tick passes over a tab the engine answered less than an interval
  * ago, and that answer may have come just before the sign-in.
+ *
+ * A READ THE ENGINE REFUSED NAMING A WAIT (a `503` it wrote, as while the
+ * node cannot read its sessions) renewed nothing, though it counts as an
+ * answer ([lastAnsweredAt]): it is made again once that wait is out, as often
+ * as the engine names one, while the keepalive runs and the socket is open,
+ * as every read no press made waits out the engine's wait (`rest.ts`'s
+ * [engineWaitMs]). Any other failure waits for the next tick.
  */
 
 import { auth } from "./auth.ts";
-import { lastAnsweredAt } from "./rest.ts";
+import { engineWaitMs, lastAnsweredAt } from "./rest.ts";
 
 /**
  * How often an open tab makes sure the engine has heard from it, in ms:
@@ -47,6 +54,8 @@ export interface Connected {
 
 export class SessionKeepAlive {
   private timer: ReturnType<typeof setInterval> | 0 = 0;
+  /** The read made again once the wait the engine named for the last one is out. */
+  private again: ReturnType<typeof setTimeout> | 0 = 0;
 
   constructor(private readonly socket: Connected) {}
 
@@ -58,15 +67,33 @@ export class SessionKeepAlive {
   stop(): void {
     clearInterval(this.timer);
     this.timer = 0;
+    clearTimeout(this.again);
+    this.again = 0;
   }
 
   /** One interval: a read, unless the socket is down or a request already answered. */
   tick(now: number = Date.now()): void {
     if (!this.socket.connected) return;
     if (now - lastAnsweredAt() < SESSION_KEEPALIVE_MS) return;
-    // A refusal is noted by `rest.ts` (the engine's 401 needs a sign-in, a
-    // `reader_changed` hands the tab over); a failure that never reached the
-    // engine changes nothing, and the next tick asks again.
-    auth.keepAlive().catch(() => undefined);
+    this.read();
+  }
+
+  /**
+   * The session read. A refusal is noted by `rest.ts` (the engine's 401 needs
+   * a sign-in, a `reader_changed` hands the tab over); one naming a wait is
+   * read again once it is out while the keepalive runs (see the module's
+   * note), and nothing else asks before the next tick.
+   */
+  private read(): void {
+    clearTimeout(this.again);
+    this.again = 0;
+    auth.keepAlive().catch((err: unknown) => {
+      const wait = engineWaitMs(err);
+      if (wait === null || this.timer === 0) return;
+      this.again = setTimeout(() => {
+        this.again = 0;
+        if (this.socket.connected) this.read();
+      }, wait);
+    });
   }
 }

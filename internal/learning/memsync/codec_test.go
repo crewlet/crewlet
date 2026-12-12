@@ -37,9 +37,11 @@ func seedMemory(t *testing.T, db *store.DB) {
 		}
 	}
 	exec(`INSERT INTO agent_diary (id, agent_id, kind, content, source, turn_id,
-		metadata, retrieval_count, embedding, embedding_model, created_at)
+		metadata, retrieval_count, embedding, embedding_model, created_at,
+		told_stream, told_through, told_keyed_to)
 		VALUES (?, ?, 'diary_long', 'the release train is thursdays', 'reflect',
-		't1', '{}', 3, ?, 'fixture-model', ?)`, "d1", seat.AgentID, embedding, at)
+		't1', '{}', 3, ?, 'fixture-model', ?, 'access', 42, 1767225600000000)`,
+		"d1", seat.AgentID, embedding, at)
 	exec(`INSERT INTO episodes (id, agent_handle, agent_role, turn_id, started_at,
 		ended_at, plan_summary, task_summary, tool_sequence, review_outcome,
 		duration_ms, embedding, embedding_model, kind)

@@ -60,6 +60,8 @@ func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 		// the memory and knowledge filters too.
 		SummarizeEpisodes: company.Config.Learning.Reflect.SummarizeEpisodes.Or(true),
 	}
+	// THE FLEET'S TIME, which a short note's lapse and an ask are judged at.
+	src.Fleet = e.FleetTime()
 	if db := e.backends.Store; db != nil {
 		src.Diary = learning.NewDiary(db)
 		src.Episodes = learning.NewEpisodes(db)
@@ -69,7 +71,7 @@ func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 	// THE SEAT'S OWN OPEN ASKS, on Worklet's tracker alone: a vendor tracker
 	// holds no asks this engine can read.
 	if e.router != nil && company.Config.TrackerBackendFor() == config.TrackerWorklet {
-		src.Asks, src.Fleet = ownAsks{work: e.router.Work()}, e.FleetTime()
+		src.Asks = ownAsks{work: e.router.Work()}
 	}
 	// Left unset rather than a nil *Registry, which would satisfy the
 	// interface and then be dereferenced; unset renders raw platform ids.
@@ -83,9 +85,9 @@ func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 	src.Embed = e.embedText
 	// THE ATLAS, for the entries a turn's ask names, as its seat reads it.
 	src.Systems = atlasSystems{engine: e}
-	// WHAT A SEAT'S NOTES ARE HELD TO: this build, and when the seat was last
-	// told its access, read for a memory refresh as a turn's start reads it.
-	src.Build, src.AccessTold = version.String(), e.accessToldAt
+	// WHAT A SEAT'S NOTES ARE HELD TO: this build, and where the seat's
+	// access last changed, read for a memory refresh as a turn's start reads it.
+	src.Build, src.AccessChanged = version.String(), e.accessChanged
 	return src
 }
 
@@ -167,10 +169,10 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 		// the trigger labelled them. The telemetry's own, read once, so the
 		// judgements and the turn's record agree on who wrote it.
 		Ask: ask,
-		// THE ACCESS CHANGES THE SEAT WAS TOLD, which mark its notes written
-		// before them, and when it was last told its access, which holds a
-		// capability note written before it back (capability.go).
-		Told: told.memory, AccessChangedAt: told.accessAt,
+		// THE ACCESS CHANGES THE SEAT WAS TOLD, which mark its notes told
+		// through a position before them, and where its access last changed,
+		// which holds such a capability note back (capability.go).
+		Told: told.memory, AccessChanged: told.accessChanged,
 		// OFF THE ASK, for a coalesced conversation the merged digest: the
 		// merge decides its senders and recon flag, and re-deriving them
 		// from the constituents would be a second answer free to disagree.

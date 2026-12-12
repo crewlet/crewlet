@@ -24,17 +24,23 @@ let asked: number;
 let named: string | null;
 /** Whether the engine wrote the first read's refusal, or a gateway did. */
 let marked: boolean;
+/** The first read's refusal: the read budget's 429, or a 503 of a node not answering yet. */
+let refusal: 429 | 503;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   asked = 0;
   marked = true;
+  refusal = 429;
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => {
       asked++;
       if (asked === 1) {
         const headers: Record<string, string> = named === null ? {} : { "Retry-After": named };
+        if (refusal === 503) {
+          return engineJson({ error: "unavailable", message: "Not yet." }, 503, headers);
+        }
         return marked
           ? engineJson({ error: "read_budget", detail: "slow down" }, 429, headers)
           : new Response(JSON.stringify({ error: "read_budget" }), { status: 429, headers });
@@ -102,4 +108,33 @@ test("a gateway's 429 naming the read budget is a read that did not load, not a 
   expect(asked).toBe(1);
   expect(result.current.states.get(DATASET.key)?.failure).not.toBeNull();
   unmount();
+});
+
+// A READ ITS 503 NAMED A WAIT FOR is asked again once the wait is out, as a
+// board's dataset is, and not before; read once, the figure said its rows
+// could not be read while the engine had said when they could. A 503 naming
+// none is said at once. Mutation: wait out the read budget's refusal alone.
+test("a read the engine refused naming a wait is asked again once it is out, and one naming none is said", async () => {
+  refusal = 503;
+  named = "2";
+  const first = renderHook(() => usePreviews([DATASET]));
+  await settled(() => asked);
+  expect(first.result.current.states.get(DATASET.key)?.failure ?? null).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
+  expect(asked).toBe(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await settled(() => asked);
+  expect(asked).toBe(2);
+  expect(first.result.current.states.get(DATASET.key)?.answer?.status).toBe("ready");
+  first.unmount();
+
+  asked = 0;
+  named = "0";
+  const second = renderHook(() => usePreviews([DATASET]));
+  await settled(() => asked);
+  await act(() => vi.advanceTimersByTimeAsync(RETRY_AFTER_MAX_MS));
+  await settled(() => asked);
+  expect(asked).toBe(1);
+  expect(second.result.current.states.get(DATASET.key)?.failure).not.toBeNull();
+  second.unmount();
 });

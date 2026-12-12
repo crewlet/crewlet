@@ -425,6 +425,39 @@ test.each([
   expect(screen.queryByText(/upstream connect error/)).toBeNull();
 });
 
+// A WAIT THE ENGINE NAMED IS THE PAIR'S TO WAIT OUT: the loader reads the pair
+// again once it ends, and the check is never said to have failed for a node
+// that only asked to be asked again. Mutation: catch that refusal as the
+// index's answer and "Couldn’t check" is drawn and nothing asks again.
+test("a reference check the engine refused naming a wait is read again after it", async () => {
+  vi.useFakeTimers();
+  let refuse = true;
+  const spy = stubFetch((path) => {
+    if (path === "/secrets") return ok(body);
+    if (path !== "/config/references") return ok({});
+    if (!refuse) return ok(references);
+    refuse = false;
+    return engineJson({ error: "unavailable", detail: "catching up" }, 503, { "Retry-After": "3" });
+  });
+  const asked = () =>
+    spy.mock.calls.filter(([url]) => String(url).endsWith("/config/references")).length;
+  try {
+    render(<Secrets />);
+    await afterMicrotasks();
+    expect(asked()).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(3_000 - 1));
+    expect(asked()).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    await afterMicrotasks();
+    expect(asked()).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+  await openRemove("GITHUB_TOKEN");
+  expect(screen.getByRole("group", { name: "2 fields use it" })).toBeDefined();
+  expect(screen.queryByText("Couldn’t check whether anything uses it.")).toBeNull();
+});
+
 // A DEPLOYMENT BEFORE ITS FIRST IMPORT has no active document, so nothing can
 // be pointing at anything. That is an answer, not a failed check, and
 // treating it as one would put a warning in front of every removal on a new

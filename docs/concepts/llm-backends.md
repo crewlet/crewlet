@@ -2366,14 +2366,32 @@ restored bundle. `crewlet llm logout` removes it with the login. A refresh a sea
 or a box carries back is the same login and leaves the record alone. The
 record is no credential path: no seat's home, box or harness is ever handed it.
 
+`at` is on the **fleet's time**, at the latest edge of the clock's measure, so two
+nodes' records order however far apart their clocks are:
+
+- the device sign-in stamps it on its node's fleet clock, waiting for the node's
+  clock to be measured (a node starting measures at its second 10-second beat);
+- a `crewlet llm` command stamps it through the running node beside it
+  ([`GET /fleet/time`](../reference/api-endpoints.md#the-fleets-time)): the node `-api`
+  names, else this node's engine while it runs, with `CREWLET_API_TOKEN` set. A
+  node that cannot stamp fails the command; it never falls back to the host's
+  clock. With no Tier A, or with the node stopped and the whole fleet (a single
+  node, as on the quickstart's first login), it stamps this host's own clock; a
+  stopped node of a larger fleet is refused, naming `-api`;
+- a sign-in is stamped as it starts, before its browser flow, so the record
+  precedes the login by the length of the flow;
+- a restored bundle keeps the record it carries.
+
 A bundle carries its login's record in its manifest, and the restore compares the
 two:
 
 - a directory holding **no login** takes the bundle, whatever it carries;
 - a directory holding a login takes the bundle only when the bundle's record names
-  a **different** login installed **later**. A login with no record (one a bundle
-  without a record restored) counts as installed at the beginning of time, so any
-  recorded bundle replaces it;
+  a **different** login installed **surely later**: more than 20 seconds (twice the
+  window clock error, one measure's error on each side) after the held login's.
+  Two installs closer than that keep the login the node holds. A login with no
+  record (one a bundle without a record restored) counts as installed at the
+  beginning of time, so any recorded bundle replaces it;
 - a bundle **with no record** replaces nothing, so it restores only into a
   directory holding no login;
 - the [logout's record](#1-broker-the-vendors-own-login-any-harness) outranks every
@@ -2387,9 +2405,7 @@ a new one, so every node restoring one bundle holds one record for it, and a
 second restore writes nothing. A restore that replaces a login replaces all of
 it, keeping only the old files that are no login, and moves the operator epoch as
 `-from-host` does, so a sign-in running on that node meanwhile is not read as a
-refresh of it ([Token refresh across seats](#token-refresh-across-seats)). The
-instants are each node's wall clock, so nodes whose clocks disagree by more than
-the time between two logins can order them wrongly.
+refresh of it ([Token refresh across seats](#token-refresh-across-seats)).
 
 `crewlet llm import` never replaces a login, newer or not: it refuses one the
 target already holds, as below. It writes the bundle's record, and a new one for a

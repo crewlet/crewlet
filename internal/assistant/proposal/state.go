@@ -9,21 +9,20 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // TTL is how long a proposal waits on its person: fifteen minutes, long
 // enough to read a change and check it against the screen it is about, short
 // enough that the object it previewed has rarely moved (ADR-0051). Its expiry
 // is a [fleettime.Lapse] on [windowClock]: never honoured late by any node,
-// and at most 4·iam.WindowClockErr and the second it is held to early.
+// and at most 4·fleettime.WindowClockErr and the second it is held to early.
 const TTL = 15 * time.Minute
 
-// windowClock is c held to iam.WindowClockErr, the cap every window ADR-0203
+// windowClock is c held to fleettime.WindowClockErr, the cap every window ADR-0203
 // lists keeps: the ONE place this package caps a clock, so the mint and every
 // judge of an expiry read the fleet's time alike, and no caller hands a judge
 // an uncapped clock.
-func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(iam.WindowClockErr) }
+func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(fleettime.WindowClockErr) }
 
 // BrowserClaimWindow is how long a browser call waits for the tab holding its
 // scope to claim it: thirty seconds, room for a drawer whose stream dropped
@@ -112,7 +111,7 @@ func BrowserCutoffs(log LogReading) assistantdomain.BrowserCutoffs {
 // settlement before it reads as unknown: two minutes of the assistant log's
 // time since its last move ([LogReading]). It outwaits the exec grant carrying
 // the write, which lives sixty seconds of FLEET time (auth.AssistExecLifetime,
-// a fleettime.Deadline judged held to iam.WindowClockErr): never ended early,
+// a fleettime.Deadline judged held to fleettime.WindowClockErr): never ended early,
 // at most 4·10 s late, so 100 s at most, inside 120. Elapsed log time is exact
 // while one leader stamps and judges; across a leader failover it is off by
 // the two leaders' disagreement, at most 2·objstore.AssumedClockSkew

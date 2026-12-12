@@ -17,6 +17,7 @@ import { rest } from "./rest.ts";
 import { READER_HEADER } from "../contract/identity.ts";
 import { currentSessionNeed, sessionRestored, setTabReader } from "./signin.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
 
 /** Every path the engine was asked, in order. */
 let asked: string[] = [];
@@ -196,5 +197,89 @@ test("a keepalive names the tab's reader, and a refusal for it hands the tab ove
     expect(moved).toBe(1);
   } finally {
     uninstall();
+  }
+});
+
+/**
+ * The engine answering the session read: refused once with its `503`, naming
+ * `retryAfter` (seconds) or no wait where it is null, then answered.
+ */
+function refusedOnce(retryAfter: string | null): void {
+  let refused = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      asked.push(new URL(String(input), "http://engine.test").pathname);
+      if (refused) {
+        return new Response(JSON.stringify({ login: "jane.doe" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      refused = true;
+      const wait: Record<string, string> = retryAfter === null ? {} : { "Retry-After": retryAfter };
+      return new Response(JSON.stringify({ error: "identity_unavailable" }), {
+        status: 503,
+        headers: { "Content-Type": "application/json", ...wait, ...ENGINE_HEADERS },
+      });
+    }),
+  );
+}
+
+/** Moves the faked clock by `ms`, then lets every read it started land. */
+async function advance(ms: number): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms);
+  await afterMicrotasks();
+}
+
+// A READ THE ENGINE REFUSED NAMING A WAIT RENEWED NOTHING, though it counts as
+// an answer, so the next tick passes over the tab: it is made again once the
+// wait is out, and no sooner. Mutation: drop that refusal as any failure is
+// dropped, and the session goes a whole interval more unrenewed.
+test("a keepalive the engine refused naming a wait is read again once the wait is out", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const keep = new SessionKeepAlive({ connected: true });
+  try {
+    refusedOnce("2");
+    keep.start();
+    keep.tick(later());
+    await afterMicrotasks();
+    expect(asked).toEqual(["/auth/session"]);
+    await advance(1_999);
+    expect(asked).toEqual(["/auth/session"]);
+    await advance(1);
+    expect(asked).toEqual(["/auth/session", "/auth/session"]);
+    await advance(30_000);
+    expect(asked).toHaveLength(2);
+  } finally {
+    keep.stop();
+    vi.useRealTimers();
+  }
+});
+
+// NOTHING ELSE IS ASKED BEFORE THE NEXT TICK: a refusal naming no wait is one
+// no wait repairs, and a keepalive stopped, with its read out or during the
+// engine's wait, makes no read after it. Mutations: read again after any
+// failure, or arm or keep the read due past stop, and the case for it fails.
+test.each([
+  { what: "refused naming no wait", retryAfter: null, stop: "never" },
+  { what: "stopped with its read out", retryAfter: "2", stop: "before" },
+  { what: "stopped during the engine's wait", retryAfter: "2", stop: "after" },
+])("a keepalive $what asks nothing more before the next tick", async ({ retryAfter, stop }) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const keep = new SessionKeepAlive({ connected: true });
+  try {
+    refusedOnce(retryAfter);
+    keep.start();
+    keep.tick(later());
+    if (stop === "before") keep.stop();
+    await afterMicrotasks();
+    expect(asked).toEqual(["/auth/session"]);
+    if (stop === "after") keep.stop();
+    await advance(30_000);
+    expect(asked).toEqual(["/auth/session"]);
+  } finally {
+    keep.stop();
+    vi.useRealTimers();
   }
 });

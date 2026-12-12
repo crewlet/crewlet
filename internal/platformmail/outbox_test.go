@@ -416,7 +416,7 @@ func TestNodesAnHourApartJudgeEveryMailOnTheRegistersClock(t *testing.T) {
 }
 
 // linkWithin is the error a queueing node's measure of the fleet's time may
-// carry, inside the outbox's cap (iam.WindowClockErr).
+// carry, inside the outbox's cap (fleettime.WindowClockErr).
 const linkWithin = 5 * time.Second
 
 // queueInvitationOn queues an invitation whose link passes an hour after the

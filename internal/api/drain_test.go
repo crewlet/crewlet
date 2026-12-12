@@ -533,7 +533,7 @@ func TestADrainingNodeStillServesItsProbesAndItsReads(t *testing.T) {
 	// the drain: the dashboard, the REST reads (the code reads and the
 	// wake feeds' dead letters among them) and the query surface.
 	for _, path := range []string{"/agents", "/org", "/dashboard", "/query/viewer", "/gitlet/repos",
-		"/feeds/dead-letters"} {
+		"/feeds/dead-letters", "/fleet/time"} {
 		if rec := send(t, a, http.MethodGet, path); rec.Code != http.StatusOK {
 			t.Errorf("GET %s answered %d during a drain, want 200", path, rec.Code)
 		}

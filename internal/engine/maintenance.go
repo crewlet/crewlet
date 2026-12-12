@@ -70,7 +70,7 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// so an operator reading the job list sees that company_config,
 		// the one table of configuration rows, is swept.
 		jobs = append(jobs, maintenance.ConfigJobs(db)...)
-		jobs = append(jobs, maintenance.LearningJobs(learning.NewDiary(db))...)
+		jobs = append(jobs, maintenance.LearningJobs(learning.NewDiary(db), e.FleetTime())...)
 		jobs = append(jobs, maintenance.CounterpartyJobs(learning.NewCounterparties(db))...)
 		jobs = append(jobs, maintenance.ScheduleJobs(sqlledger.New(db.SQL()))...)
 	}

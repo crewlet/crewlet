@@ -332,7 +332,7 @@ export function Files({
     more: pagedFiles.more,
     paging: pagedFiles.paging,
     pageError: pagedFiles.pageError,
-    next: pagedFiles.next,
+    follow: pagedFiles.follow,
     onArrive,
   });
   const linkOf = useCallback(

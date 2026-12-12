@@ -58,7 +58,7 @@ func (p *Provider) ReadPlan(ctx context.Context) ([]llm.LimitReading, error) {
 	ctx, cancel := context.WithTimeout(ctx, planReadBudget)
 	defer cancel()
 	var res *rawResult
-	_, err = p.inCredentialHome(ctx, syncRefresh, io.Discard,
+	_, err = p.inCredentialHome(ctx, syncRefresh, nil, io.Discard,
 		func(ctx context.Context, home string, env []string) error {
 			r, runErr := run(ctx, invocation{
 				binary: p.profile.Binary, args: read.Args,
