@@ -3224,9 +3224,9 @@ func flatLine[T textual](line T) bool {
 // value. A later piece begins inside its string, so its wrapping is what the
 // string's first piece has up to this opening, start being that piece's end.
 // Where the first escaped break after start is a layer down ([escapeLayer]),
-// a quote of that layer is the opening where one stands, the key's own aside
-// ([quoteLayer]), or a key first in a string logged twice took the inner quote
-// into its gutter.
+// a quote of that layer is the opening where one stands ([quoteLayer]), or a
+// key first in a string logged twice took the inner quote into its gutter.
+// The key's own quote opens none ([keysOwnQuote]).
 func stringOpening[T textual](text T, lo, start int, prior [][2]int) int {
 	layer := breakLayerAfter(text, start)
 	open := lo
@@ -3238,7 +3238,10 @@ func stringOpening[T textual](text T, lo, start int, prior [][2]int) int {
 		for i-k > lo && text[i-1-k] == '\\' {
 			k++
 		}
-		if quoteLayer(k) == layer && !keysOwnQuote(text, i-k, i+1, start) {
+		if keysOwnQuote(text, i-k, i+1, start) {
+			continue
+		}
+		if quoteLayer(k) == layer {
 			return i + 1
 		}
 		if k == 0 && open == lo {

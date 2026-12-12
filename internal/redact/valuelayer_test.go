@@ -79,8 +79,9 @@ func writesAlike(t *testing.T, r *rand.Rand, name, text, want string) {
 // key stands in and whatever layer its lines break at.
 //
 // Mutation: read the key's own quote as the gutter's, or as the opening of
-// the string it stands in, and a row shows the block under it; or let the
-// decoded reading widen the run, and a row writes a gutter's bytes twice.
+// the string it stands in at any layer or none, and a row shows the block
+// under it; or let the decoded reading widen the run, and a row writes a
+// gutter's bytes twice.
 func TestAQuotedKeysOwnQuoteIsNoGutter(t *testing.T) {
 	t.Parallel()
 	m := "[REDACTED:password]"
@@ -91,6 +92,9 @@ func TestAQuotedKeysOwnQuoteIsNoGutter(t *testing.T) {
 		{"a logged string", `{"log": "\"password\": |\n  abc1\n  def2\n"}` + "\n", `{"log": "\"password\": |\n  ` + m + `\n  ` + m + `\n"}` + "\n"},
 		{"under a timestamp", `"12:00:01 \"password\": |\n12:00:01   abc1\n12:00:01   def2\n"` + "\n", `"12:00:01 \"password\": |\n12:00:01   ` + m + `\n12:00:01   ` + m + `\n"` + "\n"},
 		{"breaks a layer down", `{"log": "12:00:01 \"password\": |\\n12:00:01     abc1\\n12:00:01 "}` + "\n", `{"log": "12:00:01 \"password\": |\\n12:00:01     ` + m + `\\n12:00:01 "}` + "\n"},
+		{"a key quoted as written under a timestamp", `12:00:01 "password": |\n12:00:01   abc1\n12:00:01   def2\n12:00:01 ` + "\n", `12:00:01 "password": |\n12:00:01   ` + m + `\n12:00:01   ` + m + `\n12:00:01 ` + "\n"},
+		{"that line logged", `{"log": "12:00:01 \"password\": |\\n12:00:01   abc1\\n12:00:01   def2\\n12:00:01 "}` + "\n", `{"log": "12:00:01 \"password\": |\\n12:00:01   ` + m + `\\n12:00:01   ` + m + `\\n12:00:01 "}` + "\n"},
+		{"a bare quote under breaks a layer down", `{"log": "12:00:01 "password": |\\n12:00:01   abc1\\n12:00:01   def2\\n12:00:01 "}` + "\n", `{"log": "12:00:01 "password": |\\n12:00:01   ` + m + `\\n12:00:01   ` + m + `\\n12:00:01 "}` + "\n"},
 		{"a key quoted as written", "\"password\": |\n  abc1\n  def2\n", "\"password\": |\n  " + m + "\n  " + m + "\n"},
 	} {
 		writesAlike(t, r, c.name, c.text, c.want)
