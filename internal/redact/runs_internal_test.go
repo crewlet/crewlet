@@ -1238,3 +1238,65 @@ func TestARunOfBackslashesEscapesAtTheLayerItsDecodingReaches(t *testing.T) {
 		}
 	}
 }
+
+// A STREAM PAST THE TEXT IT REDACTS WHOLE WRITES A VALUE AS SECRETS DOES: a
+// text longer than [wholeBytes] is decided by each stage in its window, and
+// the stage writes a run's lines each, gutters kept ([ruleStage.writeRun]),
+// and a value on one line apart at its string's breaks ([writeRule]). The
+// values stand past a filler that puts the key at two offsets in a window.
+//
+// Mutation: have the stage write a run as one range, or a value at no
+// layer, and a row's stream writes a gutter or an escaped break as the value.
+func TestAStreamPastWholeTextWritesAValueAsSecretsDoes(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(2546, 9))
+	fill := strings.Repeat("ok\n", wholeBytes/3)
+	for _, text := range []string{
+		"12:00:01 password: |\n12:00:01   abc1\n12:00:01   def2\n12:00:01 next: x\n",
+		`{"m": "{\"log\": \"password:\n    abc1\nnext: x\"}"}` + "\n",
+	} {
+		for _, lead := range []string{fill, fill[:len(fill)-stageAdvance/2]} {
+			all := lead + text + fill
+			want := Secrets(all)
+			if strings.Contains(want, "abc1") {
+				t.Errorf("%q: Secrets shows the value: %q", text, want[len(lead):len(want)-len(fill)])
+				continue
+			}
+			streamAgrees(t, r, fmt.Sprintf("%q after %d bytes", text, len(lead)), all, want, false)
+		}
+	}
+}
+
+// A LINE IS FLAT ONLY TO A BREAK OF THE FIRST LAYER: the refusal that ends a
+// read below a key ([flatLineAt]) ends a line at a real break or a `\n`, and
+// leaves any other backslash's line, a deeper layer's break or an escaped
+// spacing, to the reader below, which reads it whole. A line of a carriage
+// return alone is blank.
+//
+// Mutation: end the line at any backslash, or call a line of no byte flat,
+// and a row reads otherwise.
+func TestALineIsFlatOnlyToABreakOfTheFirstLayer(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		text string
+		flat bool
+	}{
+		{"abc1\nnext", true},
+		{`abc1\nnext`, true},
+		{"abc1\r\nnext", true},
+		{"abc1", true},
+		{`abc1\tdef2\nnext`, false},
+		{`abc1\r\nnext`, false},
+		{`abc1\\nnext`, false},
+		{`abc1\\tdef2\\nnext`, false},
+		{"\nabc1", false},
+		{"\r\nabc1", false},
+		{"abc1 def2\n", false},
+		{"-abc1\n", false},
+		{`"abc1` + "\n", false},
+	} {
+		if got := flatLineAt(c.text, 0); got != c.flat {
+			t.Errorf("%q: flat %v, want %v", c.text, got, c.flat)
+		}
+	}
+}
