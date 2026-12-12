@@ -2117,7 +2117,7 @@ func (s *ruleStage) writeValue(held int, rest []byte) {
 // ([passwordTrail]), and claims it once it ends.
 func (s *ruleStage) carryTrail(text []byte, lo, at int, eof bool) int {
 	i := at + passwordTrailAt().FindIndex(text[at:])[1]
-	if !eof && (i == len(text) || text[i] == '\\' && i+1 == len(text)) {
+	if !eof && (i == len(text) || escapedBreakPending(text[i:])) {
 		return i
 	}
 	s.run = openRun{}
@@ -2344,8 +2344,11 @@ func classBytes(re *syntax.Regexp) [256]bool {
 }
 
 // passwordTrail is what a password's key's pattern ends in: the whitespace and
-// escaped breaks after its separator ([passwordRule]).
-const passwordTrail = `(?:\s|\\[nr])*`
+// escaped breaks after its separator ([passwordRule]), the breaks spelled as
+// the value's lines are split at ([escapedBreaks]) and in no other case. Read
+// apart from that list, the trail took a lone `\r` and a `\N` the lines never
+// split at, so a value below began at an escape the read took for its word.
+var passwordTrail = `(?:\s|(?-i:` + escapedBreakPattern() + `))*`
 
 // passwordTrailAt is [passwordTrail] held to begin where it is tried, read as
 // the key's pattern reads it, in any case; built at first use, as the rules
