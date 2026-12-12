@@ -40,6 +40,7 @@ import (
 // known size; allocate a spare's buffer while one is kept; give a first back as
 // a spare; leave the spares out of the figure.
 func TestTheNodesPutsHoldAtMostTheEnginesBuffers(t *testing.T) {
+	t.Parallel()
 	heldWithin(t, heldLoads{puts: true}, s3obj.EngineBufferBytes)
 }
 
@@ -49,6 +50,7 @@ func TestTheNodesPutsHoldAtMostTheEnginesBuffers(t *testing.T) {
 // read ahead stays inside it, on the engine's spares: the next case and
 // TestAServedReadIsOneStreamHoldingNoSpare are its reds.
 func TestTheNodesTransfersHoldAtMostItsBuffers(t *testing.T) {
+	t.Parallel()
 	heldWithin(t, heldLoads{puts: true, served: true}, s3obj.BufferBytes)
 }
 
@@ -69,21 +71,44 @@ func heldWithin(t *testing.T, load heldLoads, figure int64) {
 	}
 }
 
-// A SERVED DOWNLOAD HOLDS AT MOST ITS SHARE OF THE SERVED FIGURE, a
-// connection and its streaming request, when every served connection carries
-// one to a client reading slowly: what the serving API holds for it included
-// (its head, its piece of paced.Send and its response's), as the engine
-// serves a project file.
+// THE SERVED DOWNLOADS HOLD AT MOST THE SERVED FIGURE, a connection and its
+// streaming request each, and a compressor for each of the node's
+// objstore.StreamedGzips, when every served connection carries one to a client
+// reading slowly: what the serving site holds for it included (its head, its
+// pieces, its compressor and its response's). Served all plain, and as the
+// artifact origin streams a file it gzips, plain past the slots: the gzipped
+// load holds at most the figure, and past the plain one at most the figure's
+// gzip share, which the plain slots' half again over their own would hide.
 //
-// Mutation, red: read a served read ahead.
+// Mutations, each red: read a served read ahead; take no gzip slot; raise the
+// node's gzip slots past the figure's; leave the gzip share out of the figure.
 func TestTheNodesServedDownloadsHoldAtMostTheirShare(t *testing.T) {
-	high, miss, _ := bufferHeld(t, heldLoads{served: true}, s3obj.ServedBufferBytes)
-	t.Logf("%d downloads held %d KiB, %d KiB more unseen at most, of %d KiB: %d bytes a download",
-		heldServed, high>>10, miss>>10, int64(s3obj.ServedBufferBytes)>>10, high/heldServed)
-	if high > s3obj.ServedBufferBytes {
-		t.Errorf("%d downloads held %d bytes, past the %d the served reach counts", heldServed, high,
-			int64(s3obj.ServedBufferBytes))
+	t.Parallel()
+	gzips := int64(s3obj.ServedBufferBytes - s3obj.ServedPlainBytes)
+	var plain, gzipped int64
+	t.Run("plain", func(t *testing.T) { plain = servedWithin(t, heldLoads{plain: true}, s3obj.ServedPlainBytes) })
+	t.Run("gzipped", func(t *testing.T) { gzipped = servedWithin(t, heldLoads{}, s3obj.ServedBufferBytes) })
+	if os.Getenv(heldChild) != "" || plain == 0 || gzipped == 0 {
+		return
 	}
+	t.Logf("the gzipped downloads held %d KiB past the plain ones, of the %d KiB counted for the gzip slots",
+		(gzipped-plain)>>10, gzips>>10)
+	if gzipped-plain > gzips {
+		t.Errorf("the gzipped downloads held %d bytes past the plain ones, past the %d counted for the "+
+			"node's %d gzip slots", gzipped-plain, gzips, objstore.StreamedGzips)
+	}
+}
+
+// servedWithin runs the served load and holds what it held to figure.
+func servedWithin(t *testing.T, load heldLoads, figure int64) int64 {
+	load.served = true
+	high, miss, _ := bufferHeld(t, load, figure)
+	t.Logf("%d downloads held %d KiB, %d KiB more unseen at most, of %d KiB: %d bytes a download",
+		heldServed, high>>10, miss>>10, figure>>10, high/heldServed)
+	if high > figure {
+		t.Errorf("%d downloads held %d bytes, past the %d counted for them", heldServed, high, figure)
+	}
+	return high
 }
 
 // The case's load: heldLarge uploads of heldLargeParts parts whose bodies say
@@ -111,10 +136,13 @@ const (
 )
 
 // The served load: heldServed downloads of one object of heldServedBytes,
-// served as the API serves a project file (a head of heldServedHead read
-// before the answer starts, then sent at the API's pace), each to a client reading a
+// served as the artifact origin streams a file it gzips (a head of
+// heldServedHead read before the answer starts, then paced.SendGzip in one of
+// the node's gzip slots, paced.Send past them), each to a client reading a
 // heldServedChunk every heldServedPace until it has read heldServedRead, then
-// holding its connection unread until the case ends.
+// holding its connection unread until the case ends. The object's bytes are
+// random, so the compressed stream is as large as the file and the
+// compressor's output waits whole.
 const (
 	heldServed      = s3obj.ServedConns
 	heldServedBytes = 64 << 20
@@ -141,8 +169,8 @@ const (
 var heldTraceLive = regexp.MustCompile(`^gc (\d+) @.*, \d+->\d+->(\d+) MB, `)
 
 // heldLoads is which of the loads a case runs: the puts, the served
-// downloads, or both at once.
-type heldLoads struct{ puts, served bool }
+// downloads, or both at once, the downloads all plain where plain is set.
+type heldLoads struct{ puts, served, plain bool }
 
 // bufferHeld runs the case again in a child of this binary, which runs load
 // there ([heldLoad]) against a stand-in bucket kept here, and answers the most
@@ -153,7 +181,6 @@ func bufferHeld(t *testing.T, load heldLoads, figure int64) (high, miss, most in
 		heldLoad(t, load)
 		t.SkipNow()
 	}
-	t.Parallel()
 	// OVER TLS, as a node reaches its bucket: a connection's TLS state is
 	// part of what a request holds.
 	srv := s3fake.StartTLS(t, "files")
@@ -277,7 +304,7 @@ func heldLoad(t *testing.T, load heldLoads) {
 	// into, so what is measured is the puts'.
 	served := heldServedLoad{end: func() {}}
 	if load.served {
-		served = heldServing(t, b)
+		served = heldServing(t, b, load.plain)
 	}
 	var puts []func() error
 	for i := range heldLarge {
@@ -348,13 +375,14 @@ type heldServedLoad struct {
 	end      func()
 }
 
-// heldServing puts the object the downloads read and serves it as the API
-// serves a project file (workapi's download: its head, then paced.Send), over
-// a server of the child's own, answering a
+// heldServing puts the object the downloads read and serves it as the
+// artifact origin streams a file it gzips (its head, then paced.SendGzip in a
+// slot, paced.Send past them, or paced.Send alone where plain is set), over a
+// server of the child's own, answering a
 // download a client reading slowly takes of it for each served connection:
 // each returns once its client has read heldServedRead, still holding its
 // connection, which end closes.
-func heldServing(t *testing.T, b *s3obj.Backend) heldServedLoad {
+func heldServing(t *testing.T, b *s3obj.Backend, plain bool) heldServedLoad {
 	st, err := objstore.NewStore(b)
 	if err != nil {
 		t.Fatal(err)
@@ -376,9 +404,16 @@ func heldServing(t *testing.T, b *s3obj.Backend) heldServedLoad {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		w.Header().Set("Content-Length", strconv.Itoa(heldServedBytes))
+		send := apipaced.Send
+		if release, ok := st.TakeGzip(); ok && !plain {
+			defer release()
+			send = apipaced.SendGzip
+			w.Header().Set("Content-Encoding", "gzip")
+		} else {
+			w.Header().Set("Content-Length", strconv.Itoa(heldServedBytes))
+		}
 		w.WriteHeader(http.StatusOK)
-		_ = apipaced.Send(w, io.MultiReader(bytes.NewReader(head), body), time.Now)
+		_ = send(w, io.MultiReader(bytes.NewReader(head), body), time.Now)
 	}))
 	addr := srv.Listener.Addr().String()
 	conns := make([]net.Conn, heldServed)

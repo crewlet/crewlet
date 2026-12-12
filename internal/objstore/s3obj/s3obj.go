@@ -468,7 +468,7 @@ const servedConns = 32
 //
 // 184 KiB, half again the most measured, rounded up to the KiB: 122.5 KiB a
 // download, the most of 32 served to clients reading 160 KiB/s held in ten
-// runs of each build (154,019 bytes), less its connection's 27.9 KiB.
+// runs of each build (154,037 bytes), less its connection's 27.9 KiB.
 const servedGetHeldBytes = 184 << 10
 
 // connectionHeldBytes is what a warm connection to the bucket holds: its TLS
@@ -501,8 +501,11 @@ const engineBufferBytes = (firstPartsAtOnce+spareParts)*(PartBytes+requestHeldBy
 	engineConns*connectionHeldBytes
 
 // servedBufferBytes is the most the served reads' reach holds: its
-// [servedConns] connections, each with the streaming request it carries.
-const servedBufferBytes = servedConns * (connectionHeldBytes + servedGetHeldBytes)
+// [servedConns] connections, each with the streaming request it carries, and
+// the compressors of the downloads gzipped as they stream
+// ([objstore.StreamedGzips]).
+const servedBufferBytes = servedConns*(connectionHeldBytes+servedGetHeldBytes) +
+	objstore.StreamedGzips*objstore.GzipHeldBytes
 
 // callBudget bounds a request that carries no object's bytes: a head, a
 // delete, a batch deletion — whose body is at most a thousand keys, a hundred

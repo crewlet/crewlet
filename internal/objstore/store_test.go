@@ -800,3 +800,32 @@ func TestADeleteIsIdempotent(t *testing.T) {
 		t.Fatalf("Stat after Delete = %v, want ErrNotFound", err)
 	}
 }
+
+// A NODE HOLDS AT MOST StreamedGzips SLOTS for downloads gzipped as they
+// stream: one past them is refused at once, never waited for, and a slot's
+// release frees it once, however often it is called.
+func TestTheNodeGzipsAtMostItsSlots(t *testing.T) {
+	store, err := objstore.NewStore(memobj.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held []func()
+	for range objstore.StreamedGzips {
+		release, ok := store.TakeGzip()
+		if !ok {
+			t.Fatalf("slot %d of %d was refused", len(held)+1, objstore.StreamedGzips)
+		}
+		held = append(held, release)
+	}
+	if _, ok := store.TakeGzip(); ok {
+		t.Fatalf("a slot past the %d was given", objstore.StreamedGzips)
+	}
+	held[0]()
+	held[0]()
+	if _, ok := store.TakeGzip(); !ok {
+		t.Fatal("a released slot was not free again")
+	}
+	if _, ok := store.TakeGzip(); ok {
+		t.Fatal("a slot released twice was freed twice")
+	}
+}

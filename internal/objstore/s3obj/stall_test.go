@@ -694,10 +694,11 @@ func TestEachReachCarriesItsOwnCap(t *testing.T) {
 	parts := (s3obj.FirstPartsAtOnce + s3obj.SpareParts) * s3obj.PartHeldBytes
 	conns := (engine.MaxConnsPerHost + served.MaxConnsPerHost) * s3obj.ConnectionHeldBytes
 	streams := served.MaxConnsPerHost * s3obj.ServedGetHeldBytes
-	if s3obj.BufferBytes != parts+conns+streams {
-		t.Fatalf("BufferBytes is %d: the engine's parts' %d, %d connections' %d and %d served requests' %d",
-			s3obj.BufferBytes, parts, engine.MaxConnsPerHost+served.MaxConnsPerHost, conns,
-			served.MaxConnsPerHost, streams)
+	gzips := objstore.StreamedGzips * objstore.GzipHeldBytes
+	if s3obj.BufferBytes != parts+conns+streams+gzips {
+		t.Fatalf("BufferBytes is %d: the engine's parts' %d, %d connections' %d, %d served requests' %d "+
+			"and %d compressors' %d", s3obj.BufferBytes, parts, engine.MaxConnsPerHost+served.MaxConnsPerHost,
+			conns, served.MaxConnsPerHost, streams, objstore.StreamedGzips, gzips)
 	}
 }
 

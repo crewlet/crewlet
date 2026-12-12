@@ -217,7 +217,8 @@ const (
 // PartHeldBytes, ConnectionHeldBytes and ServedGetHeldBytes what
 // [BufferBytes] counts a part, a connection and a served request at, for the case that holds each transport to its cap and the
 // figure to both; EngineBufferBytes and ServedBufferBytes are
-// [engineBufferBytes] and [servedBufferBytes], what each reach may hold.
+// [engineBufferBytes] and [servedBufferBytes], what each reach may hold, and
+// ServedPlainBytes what the served reach counts for downloads sent plain.
 const (
 	EngineConns         = engineConns
 	ServedConns         = servedConns
@@ -226,6 +227,7 @@ const (
 	ServedGetHeldBytes  = servedGetHeldBytes
 	EngineBufferBytes   = engineBufferBytes
 	ServedBufferBytes   = servedBufferBytes
+	ServedPlainBytes    = servedConns * (connectionHeldBytes + servedGetHeldBytes)
 )
 
 // Lend is a body of data as a put lends it to one attempt ([lent]), and what

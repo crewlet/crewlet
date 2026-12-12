@@ -496,11 +496,17 @@ type reply struct {
 
 func (r *rig) do(req request) *reply {
 	r.t.Helper()
+	return r.doIn(r.t.Context(), req)
+}
+
+// doIn is [rig.do] under ctx.
+func (r *rig) doIn(ctx context.Context, req request) *reply {
+	r.t.Helper()
 	method := req.method
 	if method == "" {
 		method = http.MethodGet
 	}
-	hr := httptest.NewRequestWithContext(r.t.Context(), method, req.url, nil)
+	hr := httptest.NewRequestWithContext(ctx, method, req.url, nil)
 	if req.dest != "" {
 		hr.Header.Set("Sec-Fetch-Dest", req.dest)
 	}
@@ -525,6 +531,9 @@ func (r *rig) whileHeld(ctx context.Context, req request, act func(fail chan<- e
 	held, fail := r.holding.hold()
 	hr := httptest.NewRequestWithContext(ctx, http.MethodGet, req.url, nil)
 	hr.Header.Set("Sec-Fetch-Dest", req.dest)
+	for k, v := range req.headers {
+		hr.Header.Set(k, v)
+	}
 	w := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {

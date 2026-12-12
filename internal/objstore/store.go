@@ -10,6 +10,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/semaphore"
 )
 
 // ErrTooLarge is an object past the limit its caller set.
@@ -30,6 +32,9 @@ type Store struct {
 	// room holds every put to the storage limit, nil where none is set
 	// ([Store.LimitRoom], [Store.Unlimited]).
 	room Room
+
+	// gzips is the node's [StreamedGzips] ([Store.TakeGzip]).
+	gzips *semaphore.Weighted
 }
 
 // NewStore builds the store over backend, minting keys on the wall clock.
@@ -42,7 +47,7 @@ func NewStoreAt(backend Backend, now func() time.Time) (*Store, error) {
 	if backend == nil || now == nil {
 		return nil, errors.New("objstore: a store needs a backend and a clock")
 	}
-	return &Store{backend: backend, now: now, stall: Stall}, nil
+	return &Store{backend: backend, now: now, stall: Stall, gzips: semaphore.NewWeighted(StreamedGzips)}, nil
 }
 
 // Backend is the store's backend, for the collector and the backup.
@@ -221,6 +226,38 @@ func (s *Store) OpenServed(ctx context.Context, o Object) (io.ReadCloser, error)
 		get = served.GetServed
 	}
 	return s.open(ctx, o, o.Size, get)
+}
+
+// StreamedGzips is how many served downloads the node gzips as they stream at
+// once ([Store.TakeGzip]); one past them is sent uncompressed.
+//
+// TWO, a JUDGMENT. Streamed gzip is rare: only a compressible file over the
+// size kept compressed (4 MiB, internal/artifactserve) asked for whole, never
+// a range. Each holds a compressor, [GzipHeldBytes] more than a plain
+// download, counted for every slot in each backend's BufferBytes. Past the
+// cap a download costs bytes sent, about three times a text file's gzip,
+// never its correctness. What would move it: the origin's
+// artifacts_serve_gzip_busy lines showing downloads sent plain often, on nodes
+// with memory to spare.
+const StreamedGzips = 2
+
+// GzipHeldBytes is what a download gzipped as it streams holds past a plain
+// one: the compressor (level 6) and its output waiting for the client.
+//
+// 1,893 KiB, half again the most measured, rounded up to the KiB: 1,446,234
+// bytes a gzipped download against a plain one's 154,037, each the most of 32
+// served to clients reading 160 KiB/s in ten runs of each build.
+const GzipHeldBytes = 1893 << 10
+
+// TakeGzip is a slot of the node's [StreamedGzips] for a served download
+// about to be gzipped as it streams, released once, when the download ends;
+// ok is false, and no slot taken, while every slot is held. IT NEVER WAITS:
+// a download past the cap is sent uncompressed, at once.
+func (s *Store) TakeGzip() (release func(), ok bool) {
+	if !s.gzips.TryAcquire(1) {
+		return nil, false
+	}
+	return sync.OnceFunc(func() { s.gzips.Release(1) }), true
 }
 
 // getter is one of a backend's reads: [Backend.Get] or [Served.GetServed].

@@ -462,6 +462,19 @@ func (h *Handler) serveFile(w http.ResponseWriter, r *http.Request, c artifacts.
 		// goes has no stable offsets.
 		gz = false
 	}
+	if gz {
+		// ONE OF THE NODE'S FEW COMPRESSORS, or the identity bytes at once
+		// (objstore.StreamedGzips): past the cap a download costs bytes, never
+		// a wait.
+		release, ok := h.objects.TakeGzip()
+		if ok {
+			defer release()
+		} else {
+			gz = false
+			log.InfoContext(r.Context(), "artifacts_serve_gzip_busy", "artifact", c.Artifact.String(),
+				"key", obj.Key.String())
+		}
+	}
 	etag := identity
 	if gz {
 		etag = pagepolicy.GzipTag(identity)
