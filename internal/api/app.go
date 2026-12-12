@@ -1537,6 +1537,9 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	a.mountFeedDeadLetters(mount)
 	// An administrator's answer to a queued insight record. See insights.go.
 	a.mountInsights(mount)
+	// An instant on the fleet's time, for the CLI to stamp a login it
+	// installs beside a running node. See fleettime.go.
+	mount("GET /fleet/time", "", a.serveFleetTime)
 }
 
 // deploymentPolicy is the verb one deployment route is decided under: a read
