@@ -991,11 +991,26 @@ func New(opts Options) (*App, error) {
 	// engine built followers: decided as `executor_browser` is, by the same
 	// decision over the same record, and held to its credential as the
 	// socket is (internal/api/browserapi).
+	// TAKEN by a person who may steer the seat, where the engine's store
+	// offers the control class: decided on the run's record and the holder's
+	// view, which a node with followers always reads, so browserapi.New
+	// refuses a control missing either rather than mounting none.
 	if watches := opts.Runtime.BrowserWatches(); watches != nil {
-		a.browser, err = browserapi.New(browserapi.Options{Watches: watches, Decide: sources.MayWatchBrowser,
+		o := browserapi.Options{Watches: watches, Decide: sources.MayWatchBrowser,
 			Recheck: sources.WatchDecision, Holds: a.stream, Credentials: a.guard,
 			Guard: authz.ContextGuard(sources.Chart, opts.FleetTime), Clock: opts.FleetTime, CrossSite: a.csrf,
-			Audit: opts.Audit, Now: now})
+			Audit: opts.Audit, Now: now}
+		if controls := opts.Runtime.BrowserControls(); controls != nil {
+			o.Controls, o.Runs, o.Views = controls, sources.Sandbox, opts.Runtime.BrowserViews()
+			o.Company = func() *org.Organization {
+				if sources.Company == nil {
+					return nil
+				}
+				_, company := sources.Company()
+				return company
+			}
+		}
+		a.browser, err = browserapi.New(o)
 		if err != nil {
 			return nil, fmt.Errorf("api: %w", err)
 		}

@@ -61,7 +61,8 @@
  * nothing anywhere. The runtime audit is that record (`operator_acted`, and
  * `own_record_marked` for a call that kept the caller's own bookkeeping,
  * `backup_requested`, `model_acted`, `mcp_server_acted`, the Dashboard Assistant's `assistant_turn_completed`
- * and `assistant_conversation_read`, and `executor_browser_watched` for a watch of an agent's browser, each
+ * and `assistant_conversation_read`, `executor_browser_watched` for a watch of an agent's browser, and
+ * `executor_browser_controlled` for a take of one and its end, each
  * with the envelope source `operator`), and it is read
  * here as `Runtime`: every call, whatever became of it, under the author and
  * kind the engine recorded (`actor`, and the `actor_kind` and `operator_id`
@@ -277,6 +278,7 @@ export function runtimeWhere(row: Pick<FeedRow, "type" | "tags">): Where {
     case "assistant_turn_completed":
       return "assistant";
     case "executor_browser_watched":
+    case "executor_browser_controlled":
       return "live";
   }
   const tool = row.tags?.tool ?? "";
@@ -385,6 +387,15 @@ const RUNTIME_ROW: Record<
   // nothing the box showed is in either.
   executor_browser_watched: (row, seatNamed) => ({
     kind: "browser watch",
+    subject: seatNamed(row),
+    path: ["live", "executors"],
+    noSubject: "No agent recorded",
+  }),
+  // A TAKE OF AN AGENT'S BROWSER NAMES THE AGENT, as a watch does; its take,
+  // release and revocation read apart by their detail, and nothing done in
+  // the browser is in any of them.
+  executor_browser_controlled: (row, seatNamed) => ({
+    kind: "browser control",
     subject: seatNamed(row),
     path: ["live", "executors"],
     noSubject: "No agent recorded",

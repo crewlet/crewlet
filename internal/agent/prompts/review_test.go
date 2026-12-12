@@ -3,6 +3,9 @@ package prompts
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 func TestReviewPromptDescribesTheDecisionEnum(t *testing.T) {
@@ -139,6 +142,52 @@ func TestAReviewerIsToldOfARepliedQuestionsRefusal(t *testing.T) {
 	none := BuildReview(engineer(), ReviewInput{RefusedReplies: RefusedReplies(nil)}).Text
 	if strings.Contains(none, "\n## Replies the agent did not get\n") {
 		t.Errorf("a round with no refused reply rendered the section:\n%s", none)
+	}
+}
+
+// THE REVIEW NAMES THE PEOPLE WHO USED THE AGENT'S BROWSER, ONLY WHEN
+// SOMEBODY DID. A take holds the agent off once it reaches the box, a call
+// already running let finish: the reviewer is told who had control and when,
+// in UTC, after the log, that only such a call is its browser tools' doing,
+// how each hold ended, a lapse as Crewlet no longer hearing from them, an open
+// hold as lasting until the job ended and the dropped holds counted. A round
+// nobody held renders no section, and every review's header is the same.
+//
+// Mutations, each red: drop the section, or say it in the header; leave the
+// dropped holds unsaid; read an open hold as ended; tell a lapse as anything
+// but Crewlet no longer hearing from the person; hold the agent off from the
+// take, its running call included.
+func TestTheReviewNamesThePeopleWhoUsedTheAgentsBrowserOnlyWhenSomebodyDid(t *testing.T) {
+	t.Parallel()
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 5, h, m, 0, 0, time.UTC) }
+	held := ReviewInput{
+		ToolLog: "- browser_navigate(...) → success",
+		BrowserHolds: BrowserHolds([]BrowserHold{
+			{Seat: "jane", From: at(14, 5), To: at(14, 9), EndedBy: coord.ControlReleased},
+			{Seat: "kim", From: at(14, 20), To: at(14, 26), EndedBy: coord.ControlIdle},
+			{Seat: "mo", From: at(14, 40), To: at(14, 47), EndedBy: coord.ControlLapsed},
+			{Seat: "lee", From: time.Date(2026, 12, 5, 16, 2, 0, 0, time.FixedZone("CET", 3600))},
+		}, 2),
+	}
+	p := BuildReview(engineer(), held).Text
+	contains(t, p, "\n## People who used the agent's browser\n",
+		"A person took control of the agent's browser at these times. From when a take reached the agent's "+
+			"box until it ended, the agent could start no browser call, and one it had started before was let "+
+			"finish, or stopped. Apart from such a call, the agent's browser tools did nothing in the browser "+
+			"then: neither credit nor blame its browser calls for what happened there, and judge its own "+
+			"account of its browser with that in mind.",
+		"- jane had control from 14:05 to 14:09 UTC, and let it go.",
+		"- kim had control from 14:20 to 14:26 UTC, until it went without their input past the hold's idle limit.",
+		"- mo had control from 14:40 to 14:47 UTC, until Crewlet stopped hearing from them.",
+		"- lee had control from 15:02 UTC until the job ended.",
+		"- (and 2 earlier holds)")
+	order(t, p, "\n## What the agent did\n", "\n## People who used the agent's browser\n")
+	if reviewHeader(held) != reviewHeader(ReviewInput{ToolLog: held.ToolLog}) {
+		t.Error("the review's header changed with the round's holds: every review pays for it")
+	}
+	none := BuildReview(engineer(), ReviewInput{BrowserHolds: BrowserHolds(nil, 0)}).Text
+	if strings.Contains(none, "browser") {
+		t.Errorf("a round nobody held the browser of rendered a word of it:\n%s", none)
 	}
 }
 

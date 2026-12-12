@@ -13,22 +13,23 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// A SEAT'S BROWSER IS NEVER READ THROUGH THE ASSISTANT (ADR-0052).
+// A SEAT'S BROWSER IS NEVER READ OR TAKEN THROUGH THE ASSISTANT (ADR-0052).
 //
 // An agent's browser is shown as its box reports it, unredacted, so a page can
-// carry a credential in clear: watching it, and reading its state, is a
-// person's own gesture. Over the routes this app binds for the assistant, its
-// state and its stream are kept out of the generic tools' table, and a read
-// naming either is refused in the person's words, naming no verb; so is
-// `executor_browser` on the question route, before any request is built. The
-// run's live output, the seat's trail, stays.
-//
-// Mutation: leave the questions' verbs out of App.AssistantRoutes' named reads
-// (Decides), and the browser's state is offered to the assistant.
+// carry a credential in clear: watching it, reading its state and taking it
+// are a person's own gestures. Over the routes this app binds for the
+// assistant, its state, stream and control are kept out of the generic tools'
+// table, and a read naming either is refused in the person's words, naming no
+// verb; so is `executor_browser` on the question route, before any request is
+// built. The run's live output, the seat's trail, stays. Mutations: leave the
+// questions' verbs out of App.AssistantRoutes' named reads (Decides), or the
+// control's verb out of authz's assistantNever, and the assistant is offered
+// them.
 func TestTheBrowserIsNeverReadThroughTheAssistant(t *testing.T) {
 	t.Parallel()
 	app := newApp(t, api.Options{Runtime: &fakeRuntime{state: api.RuntimeState{Posture: "serve"},
-		tails: launchingTails{}}, Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: noExecutors{}}})
+		tails: launchingTails{}, controls: anyControls()},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: noExecutors{}}})
 	table, err := catalog.NewRouteTable(app.AssistantRoutes())
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +43,15 @@ func TestTheBrowserIsNeverReadThroughTheAssistant(t *testing.T) {
 		}
 		if verb, kept := table.Kept(route); !kept || verb != authz.ActionBrowserWatch {
 			t.Errorf("Kept(%s) = %q, %v; want %s", route, verb, kept, authz.ActionBrowserWatch)
+		}
+	}
+	for _, route := range []string{"PUT /executors/{turn_id}/browser/control",
+		"DELETE /executors/{turn_id}/browser/control"} {
+		if _, offered := table.Lookup(route); offered {
+			t.Errorf("%s is offered to the assistant", route)
+		}
+		if verb, kept := table.Kept(route); !kept || verb != authz.ActionBrowserControl {
+			t.Errorf("Kept(%s) = %q, %v; want %s", route, verb, kept, authz.ActionBrowserControl)
 		}
 	}
 	if verb, kept := table.KeptQuestion("executor_browser"); !kept || verb != authz.ActionBrowserWatch {

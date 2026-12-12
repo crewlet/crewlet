@@ -386,9 +386,11 @@ func TestAJobsControlOpenedForARefusedHubIsClosed(t *testing.T) {
 }
 
 // untracedHolds is a node's hold book that keeps nothing, for a case that
-// traces no hold.
+// records and traces no hold.
 type untracedHolds struct{}
 
+func (untracedHolds) Opened(context.Context, control.Held) error    { return nil }
+func (untracedHolds) Ended(context.Context, control.Held) error     { return nil }
 func (untracedHolds) Published(context.Context, control.Held) error { return nil }
 
 // readCounted is a coordination store whose reads of a browser's control are

@@ -900,7 +900,7 @@ a screen, and every workspace and section the code declares is below.
 | `#/settings/tokens` | **API tokens**, this node's Tier A token labels, each joined to the directory row its login names and the seat that row binds (`/iam/node-tokens`), and, where the company document is managed, the tokens that alone may write it *(needs Admin access)*. Never a value. A person's own tokens are on their Account | |
 | `#/settings/sign-in` | **Sign-in policy**, how the company's people sign in, each changed in place: whether two-step verification is required, the shortest password, how long a session lives (from sign-in and unused) and how long a step-up lasts, beside the limits the answering node's operator holds them within *(needs Admin access)* | |
 | `#/settings/delegated-decisions` | **Settings › Delegated decisions** ([Delegated decisions](../guides/delegated-decisions.md)): whether delegation is on, each rule as the engine numbers it (the kinds it delegates, its delegates, the people it escalates to, the paths a merge or deploy rule always puts to people and its spot-check rate), the limits the engine holds every delegate to, then the digest (what delegates decided on one company day, the last whole one unless `day=` names another), the spot-checks and the flagged denials of the week before, one toolbar narrowing all three and each list's foot saying how many of its rows it shows and whether the log held more (`delegated_decisions`) *(an administrator's and the people a rule escalates to; the engine refuses anybody else, so the row names no grant)*. The switch, **Add a rule** and each rule's change and removal write the `delegated_decisions` block (`PATCH /config`), an administrator's; the rule sheet offers the company's GitHub repositories, branches and check names (`delegated_repositories`, `delegated_branches`, `delegated_checks`) | `day=` (a company day, `2026-11-09`) · `q=` · `verdict=allow\|escalate\|deny` · `by=agent\|person\|engine` |
-| `#/settings/audit` | **Audit log**: every write a person or a token made, every call they made at runtime and every watch of an agent's browser, the identity estate's own trail, every artifact's history (an administrator's read of somebody's private artifact said in words), and every configuration revision labelled with the kind of writer it recorded (`agent`, `human`, `operator` or `system`) *(needs Admin access)*. Where the company's plan [withholds the audit log](../guides/operate.md#withholding-features), the notice with the plan link alone, and where it withholds the export, the export's press answers with that notice. No detail route | `window=` · `actor=` · `kind=worklet\|doclet\|config\|credentials\|runtime\|identity\|artifacts` |
+| `#/settings/audit` | **Audit log**: every write a person or a token made, every call they made at runtime and every watch and take of an agent's browser, the identity estate's own trail, every artifact's history (an administrator's read of somebody's private artifact said in words), and every configuration revision labelled with the kind of writer it recorded (`agent`, `human`, `operator` or `system`) *(needs Admin access)*. Where the company's plan [withholds the audit log](../guides/operate.md#withholding-features), the notice with the plan link alone, and where it withholds the export, the export's press answers with that notice. No detail route | `window=` · `actor=` · `kind=worklet\|doclet\|config\|credentials\|runtime\|identity\|artifacts` |
 | `#/settings/nodes` · `#/settings/nodes/{node}` | **Nodes**, leases (each seat's holder and **since** when), duties, config rollout, and the fleet broker's members as the nodes advertise them and as its metadata group counts them *(needs Admin access)* | |
 | `#/settings/config` · `#/settings/config/revisions` · `#/settings/config/revisions/{id}` | **Configuration** *(needs Admin access)*: `revisions` lands on the History lens; one revision's page draws no lenses. The Active lens's **Edit** (the document as YAML, a file importable over it, checked with `PUT /config?dry_run=true` before it is saved) and **Reload** (`POST /config/reload`), and a revision's **Revert to this revision** on its page and its peek (`POST /config/revisions/{id}/revert`, shown the diff it applies), each asked first and carrying the summary the person writes | `lens=active\|entities\|audit\|diff` |
 | `#/settings/gitlet` | **Settings › Gitlet**, Gitlet as an administrator runs it: the code log's row of the retention report (its ceiling, what it holds and the trim's terms, drawn as Backups & retention draws it), Gitlet's alarms firing on every node from the fleet's node rows, the longest-standing first, the configuration's scratch policy and identity domain, each unset field beside the default it reads as, and every protected repository's rules, a page at a time from the engine's listing of the protected repositories (`code_repos` with `protected`) — what each lets a push do and what its merge gate asks, the gate read from the repository's detail (asked for by name, `gates`) once, as its fold is first opened, who last set each rule and when (the same detail's `rule_sources`: a seat, a person or a credential, or the company document), and which surface sets its rules *(needs Admin access; not offered where the company hosts no code)*. Read-only | |
@@ -5068,21 +5068,23 @@ running node whatever became of it, meaning each operator tool call that is not 
 proven read (through the act route, an assistant over `/operator/mcp` or the
 human write surface, whose chat erase, prune and horizon are rows named by their
 verbs: `chat.erase`, `chat.prune`, `chat.channel.retention`), every backup, and
-every watch of an agent's browser, as it started and as it ended.
+every watch of an agent's browser, as it started and as it ended, and every take
+of one, its release and its revocation.
 **Chatlet is not a source of its own**: the other four are change records and a
 transcript is content (a private room's is not an administrator's to read),
 while what a person *did* in chat is already here, every chat write being a call
 this source records.
 - A runtime row names the tool (or "backup" and its directory, or "browser
-  watch" and the agent whose browser was watched), who made the call
+  watch" or "browser control" and the agent whose browser was watched or
+  taken), who made the call
   as the engine recorded it (`actor` and `actor_kind`: the seat a bound person
   acted as, or a credential's own login) with the credential it came through
   (`operator_id`) beside it, and the node that served it in its detail's title.
   Arguments are never recorded and the cell says so.
 - **Where is where the call was made**: the tool's app in the act contract
   (Chatlet, Gitlet, Worklet, Atlas) or the screen a gesture belongs to (Models,
-  MCP & tools, Backups, Ask Crewlet, and Live for a browser watch, whose agent
-  links to Live's executors), else "Other tool calls"; the filter offers each.
+  MCP & tools, Backups, Ask Crewlet, and Live for a browser watch or take, whose
+  agent links to Live's executors), else "Other tool calls"; the filter offers each.
 - **Detail is the outcome** ("Applied.", "Refused (conflict)."): the engine's
   summary less the author and tool the other cells say.
 - **The credential is said in words** ("Personal access token", "Signed-in

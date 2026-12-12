@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -21,15 +23,15 @@ import (
 // THE NODE'S RUNTIME ANSWERS THE ENGINE'S EXECUTOR READERS. Both composition
 // roots, `crewlet run` and the end-to-end suite's copy, build the API over the
 // runtime NewEngineRuntime makes, and api.New registers executor_tail and
-// executor_browser, and mounts the frames route, only where that runtime
-// answers their reader or followers: over a real data node's engine they are
-// the engine's own, a launch no record names is answered not_running, the
-// launch echoed, and a watch of it is refused not_running.
-//
-// Mutations: answer nil from engineRuntime.ExecutorTails, ExecutorBrowsers or
-// BrowserWatches, or leave the engine's browser reader or followers unbuilt,
-// and a node registers or mounts none of them; the API's own cases read a
-// stand-in runtime and stay green.
+// executor_browser, and mounts the frames and control routes, only where that
+// runtime answers their reader, followers or controls: over a real data
+// node's engine they are the engine's own, a take telling the very reader
+// executor_browser asks, a launch no record names is answered not_running, the
+// launch echoed, a watch of it is refused not_running, its control holds no
+// record, and a record naming no seat opens none. Mutations, each red: answer
+// nil from ExecutorTails, ExecutorBrowsers, BrowserViews, BrowserWatches or
+// BrowserControls, another reader from BrowserViews, or leave the engine's
+// reader or followers unbuilt; the API's own cases, on a stand-in, stay green.
 func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
 	t.Parallel()
 	e := nodeEngine(t, "")
@@ -59,6 +61,10 @@ func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
 		t.Fatalf("a data node's runtime answers browser reader %v over the engine's %v: the node registers "+
 			"no executor_browser", browsers, e.BrowserReader())
 	}
+	if views := runtime.BrowserViews(); views == nil || views != browserapi.Views(e.BrowserReader()) {
+		t.Fatalf("a data node's runtime answers a take views %v over the engine's reader %v: a take tells no "+
+			"read executor_browser answers", views, e.BrowserReader())
+	}
 	status, err := browsers.View(t.Context(), screen.ViewQuery{TurnID: "turn-nobody-ran", LaunchID: launch})
 	if err != nil || status.Outcome != screen.OutcomeNotRunning || status.LaunchID != launch {
 		t.Errorf("the runtime's browser reader answered a launch no record names %+v, %v; want not_running",
@@ -75,6 +81,18 @@ func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
 	if !errors.As(err, &unwatchable) || unwatchable.Outcome != screen.OutcomeNotRunning {
 		t.Errorf("the runtime's followers admitted a watch of a launch no record names with %v; want it "+
 			"refused not_running", err)
+	}
+	controls := runtime.BrowserControls()
+	if controls == nil || e.BrowserControlClass() == nil {
+		t.Fatalf("a data node's runtime answers controls %v over the engine's %v: the node mounts no control "+
+			"route", controls, e.BrowserControlClass())
+	}
+	if _, found, err := controls.BrowserControl(t.Context(), launch); err != nil || found {
+		t.Errorf("the runtime's controls read a launch nobody took as found %v, %v", found, err)
+	}
+	if seat := controls.RunSeat(sandbox.PendingRun{TurnID: "turn-nobody-ran"}); !errors.Is(seat.Unverified,
+		steer.ErrSeatUnnamed) {
+		t.Errorf("the runtime opened a record naming no seat as %+v, want it unnamed", seat)
 	}
 }
 

@@ -32,9 +32,9 @@ const (
 // newest answer named, and only what is newer than it took. A seat's holder
 // keeps the id of each watch, unwatch or read it admits until the request's
 // deadline plus this (signedask's guard), about a hundred bytes an id, so a
-// viewer node's pace bounds what it holds: its followers ask a launch's holder
-// at most once a second ([renewFloor]), 7,200 ids, and its reads at most once
-// each ten seconds ([readReuse]), 720 more, about 0.8 MB in all.
+// viewer node's pace bounds them: its followers ask a launch's holder at most
+// once a second ([renewFloor]), 7,200 ids, its reads once each ten seconds
+// ([readReuse]), 720 more, about 0.8 MB in all, and once a change it stored.
 const ClockAllowance = 2 * objstore.AssumedClockSkew
 
 // Wires are a node's halves of the browser's channels, built once from the

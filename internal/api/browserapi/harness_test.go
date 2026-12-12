@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tokens"
@@ -173,10 +174,12 @@ func token(p iam.Principal) iam.Principal {
 }
 
 // chart is a company where ana leads swe and bo leads ops, until a case
-// publishes another (lead).
+// publishes another (lead); while unread is set, it answers whether a person
+// leads a seat with that error, as a chart that could not be read.
 type chart struct {
-	mu    sync.Mutex
-	leads map[string]string
+	mu     sync.Mutex
+	leads  map[string]string
+	unread error
 }
 
 func newChart() *chart { return &chart{leads: map[string]string{"ana": "swe", "bo": "ops"}} }
@@ -191,7 +194,7 @@ func (c *chart) lead(actor, subject string) {
 func (c *chart) Leads(_ context.Context, actor, subject string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.leads[actor] == subject, nil
+	return c.leads[actor] == subject, c.unread
 }
 func (*chart) LeadsProject(context.Context, string, string) (bool, error)   { return false, nil }
 func (*chart) LeadsUnit(context.Context, string, string) (bool, error)      { return false, nil }
@@ -243,19 +246,28 @@ func (r *runs) BridgeLog(context.Context, sandbox.PendingRun) (sandbox.BridgeLog
 	return sandbox.BridgeLog{}, nil
 }
 
-// audit keeps every record published, refusing each while refuse is set; a
-// publish made while it is held waits for its release ([audit.hold]).
+// audit keeps every record published, each watch's and each gesture's of a
+// person's control apart, refusing each while refuse is set; a publish made
+// while it is held waits for its release ([audit.hold]), and the next
+// gesture's record waits on what a case has happen meanwhile
+// ([audit.whileRecording]).
 type audit struct {
-	mu      sync.Mutex
-	refuse  error
-	held    chan struct{}
-	records []*types.ExecutorBrowserWatched
+	mu        sync.Mutex
+	refuse    error
+	held      chan struct{}
+	meanwhile func()
+	records   []*types.ExecutorBrowserWatched
+	gestures  []*events.Event
 }
 
 func (a *audit) Publish(_ context.Context, _ string, ev *events.Event) error {
 	a.mu.Lock()
-	held := a.held
+	held, meanwhile := a.held, func() {}
+	if _, gesture := ev.Data.(*types.ExecutorBrowserControlled); gesture && a.meanwhile != nil {
+		meanwhile, a.meanwhile = a.meanwhile, nil
+	}
 	a.mu.Unlock()
+	meanwhile()
 	if held != nil {
 		<-held
 	}
@@ -263,6 +275,10 @@ func (a *audit) Publish(_ context.Context, _ string, ev *events.Event) error {
 	defer a.mu.Unlock()
 	if a.refuse != nil {
 		return a.refuse
+	}
+	if _, ok := ev.Data.(*types.ExecutorBrowserControlled); ok {
+		a.gestures = append(a.gestures, ev)
+		return nil
 	}
 	a.records = append(a.records, ev.Data.(*types.ExecutorBrowserWatched))
 	return nil
@@ -281,6 +297,23 @@ func (a *audit) hold() (release func(refuse error)) {
 		a.mu.Unlock()
 		close(held)
 	}
+}
+
+// whileRecording has do happen while the next gesture's record is published,
+// before it is, on the gesture's own goroutine: the test's, for a gesture the
+// surface makes.
+func (a *audit) whileRecording(do func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.meanwhile = do
+}
+
+// published is how many gesture records have been published, one published
+// again counted again.
+func (a *audit) published() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.gestures)
 }
 
 func (a *audit) taken() []*types.ExecutorBrowserWatched {
@@ -407,6 +440,8 @@ type surface struct {
 	runs     *runs
 	audit    *audit
 	watches  browserapi.Watches
+	controls *controls
+	views    *views
 }
 
 // newRuns are the fleet's records of runs.
@@ -425,8 +460,15 @@ func newSurface(t *testing.T, w browserapi.Watches, records ...sandbox.PendingRu
 }
 
 // newSurfaceOver serves the stream over the run records r, starting each
-// watch with w.
+// watch with w, its control reading the holder's view from the case's views.
 func newSurfaceOver(t *testing.T, w browserapi.Watches, r *runs) *surface {
+	t.Helper()
+	return newSurfaceViewing(t, w, r, nil)
+}
+
+// newSurfaceViewing is [newSurfaceOver] whose control reads the holder's view
+// through read, or from the case's views where read is nil.
+func newSurfaceViewing(t *testing.T, w browserapi.Watches, r *runs, read browserapi.Views) *surface {
 	t.Helper()
 	b := config.DefaultBootstrap()
 	b.API.ExternalURL = "http://127.0.0.1:8000"
@@ -449,12 +491,17 @@ func newSurfaceOver(t *testing.T, w browserapi.Watches, r *runs) *surface {
 		t.Fatal(err)
 	}
 	t.Cleanup(held.Stop)
+	c, a := newControls(), &audit{}
 	s := &surface{mux: http.NewServeMux(), guard: guard, held: held, sessions: sessions, chart: company, runs: r,
-		audit: &audit{}, watches: w}
+		audit: a, watches: w, controls: c, views: &views{store: c, audit: a, by: map[uuid.UUID]screen.Status{}}}
+	if read == nil {
+		read = s.views
+	}
 	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: s.runs, Chart: company}
 	s.svc, err = browserapi.New(browserapi.Options{Clock: fleettime.New(nil, nil), Watches: w, Decide: sources.MayWatchBrowser,
 		Recheck: sources.WatchDecision, Holds: held, Credentials: guard,
-		Guard: authz.ContextGuard(company, fleettime.New(nil, nil)), CrossSite: auth.NewCSRF(&b), Audit: s.audit})
+		Guard: authz.ContextGuard(company, fleettime.New(nil, nil)), CrossSite: auth.NewCSRF(&b), Audit: s.audit,
+		Controls: s.controls, Runs: s.runs, Views: read, Company: func() *org.Organization { return nil }})
 	if err != nil {
 		t.Fatal(err)
 	}

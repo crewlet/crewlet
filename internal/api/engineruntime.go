@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -264,6 +265,15 @@ func (r engineRuntime) ExecutorBrowsers() queries.ExecutorBrowsers {
 	return nil
 }
 
+// BrowserViews is the engine's reader of its seats' browsers as a take reads
+// and tells it, nil where it built none, for IssueReports' reason.
+func (r engineRuntime) BrowserViews() browserapi.Views {
+	if reader := r.engine.BrowserReader(); reader != nil {
+		return reader
+	}
+	return nil
+}
+
 // BrowserWatches is the engine's followers of its seats' browsers, nil where
 // it built none, for IssueReports' reason.
 func (r engineRuntime) BrowserWatches() browserapi.Watches {
@@ -272,6 +282,25 @@ func (r engineRuntime) BrowserWatches() browserapi.Watches {
 	}
 	return nil
 }
+
+// BrowserControls is the engine's store's control class and its opener of a
+// run's sealed seat, nil where the store offers no class, for IssueReports'
+// reason.
+func (r engineRuntime) BrowserControls() browserapi.Controls {
+	if class := r.engine.BrowserControlClass(); class != nil {
+		return engineControls{BrowserControls: class, engine: r.engine}
+	}
+	return nil
+}
+
+// engineControls is a store's control class beside the engine's opener of a
+// run's sealed seat ([engine.Engine.RunSeat]).
+type engineControls struct {
+	coord.BrowserControls
+	engine *engine.Engine
+}
+
+func (c engineControls) RunSeat(run sandbox.PendingRun) builtin.RunSeat { return c.engine.RunSeat(run) }
 
 // GrowthCards is the engine's growth products, which word each held act's card.
 func (r engineRuntime) GrowthCards() mcpapi.GrowthCards { return r.engine.GrowthCards() }

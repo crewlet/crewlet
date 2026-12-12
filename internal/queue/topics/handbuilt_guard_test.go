@@ -245,6 +245,9 @@ var anotherVocabulary = map[driftKey]string{
 	{"control", "browser.control"}: "the component internal/browser/control's logger names its " +
 		"lines with (logging.Get), as browser.screen names the screen's, which a reader of a " +
 		"node's log filters on and this engine never publishes",
+	{"authz", "executors.browser.control"}: "the verb a person's take of a seat's browser is " +
+		"decided by (authz.ActionBrowserControl), which a role names and the audit log records, " +
+		"and this engine never publishes",
 }
 
 type hit struct {

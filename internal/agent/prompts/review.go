@@ -3,7 +3,9 @@ package prompts
 import (
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/words"
@@ -101,6 +103,10 @@ type ReviewInput struct {
 	// Produced is the executor's final prose — its run's closing reply.
 	Produced string
 
+	// BrowserHolds is the people who held the agent's browser in the round,
+	// rendered by [BrowserHolds]. Empty renders no section.
+	BrowserHolds string
+
 	// RefusedReplies is the replies to the round's questions that the engine
 	// refused as too large to hand the agent, rendered by [RefusedReplies].
 	// Empty renders no section.
@@ -178,6 +184,9 @@ func BuildReview(seat Seat, in ReviewInput) Prompt {
 		b.Heading("blocked_by", "\n## What blocked it (the agent's account)", in.Evidence)
 	}
 	b.Heading("tool_log", "\n## What the agent did", orNone(in.ToolLog))
+	if in.BrowserHolds != "" {
+		b.Heading("browser_holds", "\n## People who used the agent's browser", in.BrowserHolds)
+	}
 	if in.RefusedReplies != "" {
 		b.Heading("refused_replies", "\n## Replies the agent did not get", in.RefusedReplies)
 	}
@@ -209,6 +218,73 @@ func DeliveredRefs(refs []string, elided int) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// BrowserHold is a person's hold of the agent's browser in the round, as the
+// run's record keeps it: their seat's handle, from when and to when, and how
+// it ended, To and EndedBy zero where no end was recorded.
+type BrowserHold struct {
+	Seat     string `untrusted:"name"`
+	From, To time.Time
+	EndedBy  coord.BrowserControlEnd
+}
+
+// BrowserHolds renders the people who held the agent's browser in the round
+// for the reviewer, oldest first, and how many earlier holds the record
+// dropped, or "" when nobody held it. A take holds the agent's browser tools
+// off once it reaches the agent's box, a call already running let finish
+// first, so what happened in the browser then is none of their doing: judged
+// as theirs, it is credit or blame for calls the agent never made. Only
+// theirs: the agent's shell still reaches the browser, the hold being a
+// claim, not a boundary (docs/concepts/code-sandbox.md). Each hold's span is
+// its tenure's, from the take, so the reviewer is told when the agent was
+// held off. A hold with no end on the record ended with the job at the latest.
+func BrowserHolds(holds []BrowserHold, earlier int) string {
+	if len(holds) == 0 && earlier <= 0 {
+		return ""
+	}
+	lines := []string{"A person took control of the agent's browser at these times. From when a take " +
+		"reached the agent's box until it ended, the agent could start no browser call, and one it had " +
+		"started before was let finish, or stopped. Apart from such a call, the agent's browser tools did " +
+		"nothing in the browser then: neither credit nor blame its browser calls for what happened there, " +
+		"and judge its own account of its browser with that in mind.", ""}
+	for _, h := range holds {
+		if h.EndedBy == "" {
+			lines = append(lines, fmt.Sprintf("- %s had control from %s UTC until the job ended.", h.Seat,
+				reviewClock(h.From)))
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("- %s had control from %s to %s UTC%s.", h.Seat, reviewClock(h.From),
+			reviewClock(h.To), heldUntil(h.EndedBy)))
+	}
+	if earlier > 0 {
+		lines = append(lines, "- (and "+words.Count(earlier, "earlier hold", "earlier holds")+")")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// heldUntil is how a hold ended, as the reviewer is told it; an end a later
+// build names goes unsaid.
+func heldUntil(by coord.BrowserControlEnd) string {
+	switch by {
+	case coord.ControlReleased:
+		return ", and let it go"
+	case coord.ControlHandedBack:
+		return ", and handed it back"
+	case coord.ControlLapsed:
+		return ", until Crewlet stopped hearing from them"
+	case coord.ControlIdle:
+		return ", until it went without their input past the hold's idle limit"
+	case coord.ControlJobEnded:
+		return ", until the job ended"
+	case coord.ControlRevoked:
+		return ", until they lost the right to control it"
+	}
+	return ""
+}
+
+// reviewClock is an instant as the review shows it: hours and minutes, UTC,
+// the zone every reader of a run shares.
+func reviewClock(t time.Time) string { return t.UTC().Format("15:04") }
 
 // RefusedReply is a reply to a question the round's agent asked that the engine
 // refused as too large to hand it: how many messages it was, what it came to as

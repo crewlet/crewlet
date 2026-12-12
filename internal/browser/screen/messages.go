@@ -82,6 +82,12 @@ func sameView(a, b View) bool {
 	return slices.Equal(a.Tabs, b.Tabs) && slices.Equal(a.Watchers, b.Watchers)
 }
 
+// samePage reports whether a and b show a person the same page: the same tabs
+// and dialogs, numbered under the same boot and rev.
+func samePage(a, b View) bool {
+	return a.Boot == b.Boot && a.Rev == b.Rev && slices.Equal(a.Tabs, b.Tabs) && slices.Equal(a.Dialogs, b.Dialogs)
+}
+
 // frame is a frame a hub keeps, as it crosses the fleet: its metadata and its
 // JPEG, which encoding/json carries as base64.
 type frame struct {

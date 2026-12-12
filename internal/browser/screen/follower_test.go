@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httprelay"
@@ -2080,6 +2081,184 @@ func TestAJobLostWithABoxNothingReadsAgainEndsItsWatchAtItsClaim(t *testing.T) {
 			renewedOpen(t, v, s, "a renewal of that claim", "")
 		})
 	})
+}
+
+// A STREAM'S VIEW TELLS WHAT THE STATE READ TELLS: once the hub showed kim
+// holding the browser, kim's stream tells under every outcome who controls it,
+// and the rest of the hub's account of the box, as the state read tells kim:
+// none of it under an outcome the record decides, a park's among them, nor
+// under a holder silent or serving no screen, even one that follows the hub's
+// own helper_silent; a stream the record ends shows nothing more; the page is
+// the one the box last reported, one the hub broadcasts after a park included,
+// its file chooser, a hold's, shown beside the hub's account alone.
+//
+// Mutations, each red: tell the hub's view taken before under every outcome;
+// take the chooser from the page; count two views the same that differ only
+// in whether the hub's account is told, or only in their page.
+func TestAStreamsViewTellsWhatTheStateReadTells(t *testing.T) {
+	t.Parallel()
+	kim := uuid.New()
+	// THE HUB'S VIEW before each change: the box's page and the hub's whole
+	// account of the box, kim holding the browser.
+	hubView := func(outcome ViewOutcome) *View {
+		since := time.Date(2026, 12, 9, 22, 42, 12, 0, time.UTC)
+		return &View{Outcome: outcome, Running: browser.RunStateRunning, Boot: bootOf(1), Rev: 11,
+			Tabs:        []browser.Tab{{ID: "t1", Title: "The ledger", URL: "https://example.com/ledger", Front: true}},
+			Dialogs:     []browser.Dialog{{ID: "d1", Tab: "t1", Type: browser.DialogAlert, Message: "Saved"}},
+			FileChooser: &browser.FileChooser{Tab: "t1"},
+			Checkin:     &Checkin{Connected: true, Supervisor: browser.SupervisorAnswering, Since: since},
+			RelaySeen:   since, Watchers: []Watcher{{Person: kim, Name: "kim"}}, ControlServed: true,
+			Control: &control.View{Phase: control.PhaseHeld, Epoch: 2, Owner: kim, Holder: "lead", Since: since}}
+	}
+	record := func(status string, b *types.ExecutorBrowser, shape func(*sandbox.PendingRun)) func() sandbox.PendingRun {
+		return func() sandbox.PendingRun {
+			run := runOf(status, b)
+			shape(&run)
+			return run
+		}
+	}
+	as := func(*sandbox.PendingRun) {}
+	parked := record(sandbox.StatusAwaiting, readyBrowser(158),
+		func(r *sandbox.PendingRun) { r.SandboxID, r.UpdatedAt = "box-1", time.Now().UTC() })
+	withheld := &types.ExecutorBrowser{State: browser.EnsureWithheld, Reason: browser.ReasonChromiumMissing,
+		Cause: browser.CauseNotOnPath}
+	// THE BOX'S NEXT PAGE, as its hub broadcasts it: the tab's title changed.
+	nextPage := hubView(OutcomeReady)
+	nextPage.Rev, nextPage.Tabs = 12, []browser.Tab{{ID: "t1", Title: "The ledger, saved",
+		URL: "https://example.com/ledger", Front: true}}
+	cases := []struct {
+		name string
+		// from is the holder's answer the stream is first shown, nil for the
+		// hub's ready; record and answer are the run's record and the holder's
+		// answer from then on, nil to keep the running record and that answer;
+		// next is a view the hub broadcasts once the stream shows the change;
+		// hubs is whether the hub's own word tells the outcome.
+		from, answer func(viewRequest) *viewReply
+		record       func() sandbox.PendingRun
+		next         *View
+		want         ViewOutcome
+		ends, hubs   bool
+	}{
+		{name: "a run parked on its question", record: parked, want: OutcomeBoxPaused},
+		{name: "the box's next page, heard after the park", record: parked, next: nextPage, want: OutcomeBoxPaused},
+		{name: "a run its collection claimed", record: record(sandbox.StatusResumed, readyBrowser(158),
+			func(r *sandbox.PendingRun) { r.SandboxID = "box-1" }), want: OutcomeBoxPaused},
+		{name: "a claim handed back after its pause", record: record(sandbox.StatusRunning, readyBrowser(158),
+			func(r *sandbox.PendingRun) { r.SandboxID, r.PausedAt = "box-1", time.Now().UTC() }), want: OutcomeBoxPaused},
+		{name: "a launch still starting", record: record(sandbox.StatusLaunching, readyBrowser(158), as),
+			want: OutcomeLaunching},
+		{name: "the next launch", record: record(sandbox.StatusRunning, readyBrowser(158),
+			func(r *sandbox.PendingRun) { r.LaunchID = otherJob }), want: OutcomeNotRunning, ends: true},
+		{name: "no browser", record: record(sandbox.StatusRunning, nil, as), want: OutcomeNoBrowser, ends: true},
+		{name: "a browser withheld", record: record(sandbox.StatusRunning, withheld, as), want: OutcomeWithheld,
+			ends: true},
+		{name: "a browser below the floor", record: record(sandbox.StatusRunning,
+			readyBrowser(browser.MinChromiumMajor-1), as), want: OutcomeLiveViewUnavailable, ends: true},
+		{name: "a silent holder", answer: func(viewRequest) *viewReply { return nil }, want: OutcomeOwnerSilent},
+		{name: "a holder serving no screen", answer: says(answerNoScreen, nil), want: OutcomeHelperSilent},
+		{name: "a holder serving no screen after its hub's silence", from: says(answerHelperSilent,
+			hubView(OutcomeHelperSilent)), answer: says(answerNoScreen, nil), want: OutcomeHelperSilent},
+		{name: "a hub whose relay went silent", answer: says(answerHelperSilent, hubView(OutcomeHelperSilent)),
+			want: OutcomeHelperSilent, hubs: true},
+		{name: "a hub hearing its relay", want: OutcomeReady, hubs: true},
+	}
+	covered := map[ViewOutcome]bool{}
+	for _, c := range cases {
+		covered[c.want] = true
+	}
+	for _, o := range ViewOutcomes {
+		if !covered[o] {
+			t.Errorf("no case holds a stream's view under %s to the state read's", o)
+		}
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				broker := memory.NewBroker()
+				leases := &seatLease{owner: viewOwner}
+				first := says(answerReady, hubView(OutcomeReady))
+				if c.from != nil {
+					first = c.from
+				}
+				holder := serveHolder(t, broker, viewOwner, first)
+				records := &recordsOf{run: running(), found: true}
+				v := newViewer(t, broker, leases, records)
+				s := v.watch(t, kim, "kim")
+				shown, err := v.drain(t, s)
+				last := lastView(shown)
+				if err != nil || last == nil || last.Control == nil || !last.Control.You {
+					t.Fatalf("the running job's stream shows %+v (%v), want kim holding the browser", last, err)
+				}
+				if c.record != nil {
+					records.set(c.record(), true, nil)
+				}
+				if c.answer != nil {
+					holder.answering(c.answer)
+				}
+				// A RENEWAL'S LONGEST WAIT, with its ask of a silent holder.
+				time.Sleep(renewEvery + renewEvery/5 + askBudget)
+				shown, err = v.drain(t, s)
+				page := hubView(OutcomeReady)
+				if c.next != nil && err == nil {
+					// THE HUB'S NEXT VIEW, numbered past its reply's, heard once the
+					// stream shows the change, so that its page alone is new.
+					if before := lastView(shown); before == nil || before.Outcome != c.want {
+						t.Fatalf("the stream shows %+v before the hub's next view, want %s", before, c.want)
+					}
+					page = c.next
+					out := newLiveOut(t, broker)
+					out.send(t, out.raw(t, liveMessage{Hub: "hub-1", N: 2, Kind: liveView, View: page}))
+					more, merr := v.drain(t, s)
+					shown, err = append(shown, more...), merr
+				}
+				run, found, _ := records.read()
+				read, rerr := newReader(t, broker, leases).View(t.Context(), ViewQuery{Run: run, Found: found,
+					TurnID: run.TurnID, LaunchID: uuid.MustParse(job), Viewer: kim})
+				if rerr != nil || read.Outcome != c.want {
+					t.Fatalf("the state read tells %s (%v), want %s", read.Outcome, rerr, c.want)
+				}
+				if c.ends {
+					var ended *Ended
+					if !errors.As(err, &ended) || ended.Unwatchable == nil || ended.Unwatchable.Outcome != c.want ||
+						len(shown) > 0 {
+						t.Errorf("the stream ended %v, showing %d records more, want it ended %s, showing nothing",
+							err, len(shown), c.want)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("the stream ended %v, want it open", err)
+				}
+				if newer := lastView(shown); newer != nil {
+					last = newer
+				}
+				got, gerr := json.Marshal(last.Status)
+				want, werr := json.Marshal(read)
+				if gerr != nil || werr != nil {
+					t.Fatal(errors.Join(gerr, werr))
+				}
+				if string(got) != string(want) || last.ControlServed != read.ControlServed {
+					t.Errorf("the stream tells %s (control served %v), and the state read %s (%v): want one answer",
+						got, last.ControlServed, want, read.ControlServed)
+				}
+				if (read.Control != nil) != c.hubs {
+					t.Errorf("the state read tells control %+v, the hub's own word telling the outcome %v: want "+
+						"kim's hold told beside it alone", read.Control, c.hubs)
+				}
+				if !slices.Equal(last.Tabs, page.Tabs) || !slices.Equal(last.Dialogs, page.Dialogs) ||
+					last.Boot != page.Boot || last.Rev != page.Rev {
+					t.Errorf("the stream shows tabs %+v, dialogs %+v, boot %q and rev %d, want the page as the box "+
+						"last reported it", last.Tabs, last.Dialogs, last.Boot, last.Rev)
+				}
+				if chooser := last.FileChooser; (chooser != nil) != c.hubs ||
+					(chooser != nil && *chooser != *page.FileChooser) {
+					t.Errorf("the stream shows file chooser %+v, the hub's account told %v: want the box's %+v "+
+						"beside it alone", chooser, c.hubs, *page.FileChooser)
+				}
+			})
+		})
+	}
 }
 
 // A RECORD'S END CARRIES THE REFUSAL A WATCH MEETS NOW: a stream opened on a

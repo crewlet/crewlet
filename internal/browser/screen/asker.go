@@ -84,23 +84,25 @@ type ask struct {
 // heard is what asking a seat's holder on the view channel came to.
 type heard holderask.Heard[viewReply]
 
-// shown is the outcome a person is shown of what asking came to, where the
-// run's record left it to the holder, and the node a silent holder is on: the
-// hub's own (ready or helper_silent); helper_silent for a holder serving no
-// screen for a job the record says runs, which is the box's relay not
-// reaching it yet; and owner_silent for silence, a seat moving or held by
-// nobody, another build's answer, and a holder too busy to answer.
-func (h heard) shown() (ViewOutcome, string) {
+// word is the holder's word on what asking came to, where the run's record
+// left the outcome to it ([tell]): the hub's own (ready or helper_silent);
+// helper_silent for a holder serving no screen for a job the record says runs,
+// which is the box's relay not reaching it yet; and owner_silent, naming the
+// node asked, for silence, a seat moving or held by nobody, another build's
+// answer, and a holder too busy to answer.
+func (h heard) word() word {
 	if !h.Answered {
-		return OutcomeOwnerSilent, h.Node
+		return word{outcome: OutcomeOwnerSilent, node: h.Node}
 	}
 	switch h.Reply.Answer {
 	case answerReady:
-		return OutcomeReady, ""
-	case answerHelperSilent, answerNoScreen, answerNotRunning:
-		return OutcomeHelperSilent, ""
+		return word{outcome: OutcomeReady, own: true}
+	case answerHelperSilent:
+		return word{outcome: OutcomeHelperSilent, own: true}
+	case answerNoScreen, answerNotRunning:
+		return word{outcome: OutcomeHelperSilent}
 	}
-	return OutcomeOwnerSilent, h.Node
+	return word{outcome: OutcomeOwnerSilent, node: h.Node}
 }
 
 // servesNoScreen reports whether the holder said it holds the seat and serves
