@@ -138,7 +138,7 @@ export interface SendRefusal {
    * (`outcome: unknown`), or this tab failed where nothing places the failure
    * before the question left. The conversation is read again for it, after
    * any wait the engine named (`session.ts`), and a read holding its turn
-   * drops it ([unsentTail]).
+   * drops it ([unsentTail]) and the words it gave back to the box ([takenBy]).
    */
   unknown: boolean;
 }
@@ -651,10 +651,12 @@ type ReadTurn = AssistantTranscript["turns"][number];
  * asked ([TurnView.askedAfter]) that holds it as the engine records it
  * ([recorded]) and no question asked before it claimed, so of two asked in the
  * same words one turn stands for one. Nothing in a read names a question's
- * request, so a turn asked elsewhere in the same words stands for it too.
+ * request, so a turn asked elsewhere in the same words stands for it too, but
+ * never the turn the engine gave another question of `turns` as it took it
+ * (asked again from the box, say): that turn is the other question's.
  */
 function takenIn(turns: readonly TurnView[], read: AssistantTranscript): Set<string> {
-  const claimed = new Set<string>();
+  const claimed = new Set(turns.filter((t) => t.id !== "" && t.key !== t.id).map((t) => t.id));
   const taken = new Set<string>();
   for (const question of turns) {
     if (question.id !== "" || question.refusal?.unknown !== true) continue;
@@ -667,6 +669,22 @@ function takenIn(turns: readonly TurnView[], read: AssistantTranscript): Set<str
     taken.add(question.key);
   }
   return taken;
+}
+
+/**
+ * The questions whose outcome is unknown that `read` shows the engine took
+ * ([takenIn]): those `view` draws, judged as its transcript drops them
+ * ([unsentTail]), then of `others`, asked in the read's conversation, those it
+ * draws no longer.
+ */
+export function takenBy(
+  view: ConversationView,
+  read: AssistantTranscript,
+  others: readonly TurnView[],
+): ReadonlySet<string> {
+  const drawn = view.id === read.conversation.id ? view.turns : [];
+  const keys = new Set(drawn.map((t) => t.key));
+  return takenIn([...drawn, ...others.filter((t) => !keys.has(t.key))], read);
 }
 
 /**

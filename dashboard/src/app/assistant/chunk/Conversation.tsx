@@ -154,11 +154,13 @@ import {
   stop,
   stopTurn,
   takeHandedBack,
+  takeReached,
   undoAction,
   useConversation,
   useHandedBack,
   useOpenedCards,
   useQueued,
+  useReached,
 } from "./session.ts";
 import { AskComposer, useDraftBox, type DraftBox } from "./AskComposer.tsx";
 import { ATTACH_ACCEPT, ATTACH_HINT, useAttachments } from "./attachments.ts";
@@ -166,7 +168,7 @@ import { prepareAgainQuestion } from "./blocks.tsx";
 import { Home } from "./Home.tsx";
 import { QueuedBubble, QUEUED_WORDS } from "./Queued.tsx";
 import { Thread } from "./Thread.tsx";
-import { bouncedOf, locksTheBox, waitLeft } from "./bounce.ts";
+import { bouncedOf, locksTheBox, reachedWords, waitLeft } from "./bounce.ts";
 import {
   NOT_SENT,
   openTurn,
@@ -387,15 +389,32 @@ export function AskProvider({
   const bounced = bouncedOf(view.turns);
   // The decision is the session's; this only draws again once made.
   const [, decided] = useState(0);
+  const conversationId = view.id;
   useEffect(() => {
     if (!bounced || restoreOf(bounced.key) !== undefined) return;
     const held = draft.read();
-    if (held === "") draft.write(bounced.question);
-    recordRestore(bounced.key, { box: draft, inBox: held === "" || held === bounced.question });
+    const put = held === "" ? bounced.question : null;
+    if (put !== null) draft.write(put);
+    recordRestore(
+      bounced,
+      conversationId,
+      { box: draft, inBox: held === "" || held === bounced.question },
+      put,
+    );
     decided((n) => n + 1);
-  }, [bounced, draft]);
+  }, [bounced, conversationId, draft]);
   const restored = bounced ? restoreOf(bounced.key) : undefined;
   const inBox = bounced && restored?.box === draft && restored.inBox ? bounced.key : null;
+
+  // ONE THAT REACHED CREWLET AFTER ALL, as a read shows, takes its words back
+  // out of the box unless the reader changed it since (`session.ts`): said
+  // once, as its notice was, and whether they left this box.
+  const reached = useReached();
+  useEffect(() => {
+    if (reached === null) return;
+    const note = takeReached();
+    if (note !== null) announce(reachedWords(note.emptied === draft));
+  }, [reached, draft]);
 
   // A WAITING MESSAGE THE STORE COULD NOT KEEP (its conversation was never
   // created) comes back to the box, after anything typed since, and says why.

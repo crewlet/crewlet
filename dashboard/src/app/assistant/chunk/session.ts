@@ -111,11 +111,13 @@ import {
   openTurn,
   reduce,
   stoppable,
+  takenBy,
   type ConversationView,
   type DecisionRefusal,
   type SendRefusal,
   type StopCause,
   type TurnEvent,
+  type TurnView,
 } from "./turn.ts";
 
 let view: ConversationView = EMPTY;
@@ -181,6 +183,7 @@ function supersede(): number {
   generation += 1;
   ownQuestion = null;
   movedWhileOpening = 0;
+  reachedNote = null;
   dropDue();
   for (const timer of landing) clearTimeout(timer);
   landing.clear();
@@ -1531,6 +1534,7 @@ export async function openConversation(id: string): Promise<void> {
 /** A transcript read from the engine, drawn as the conversation, its running turn followed. */
 function shown(transcript: AssistantTranscript): void {
   readLanded(transcript.conversation.id);
+  reachedIn(transcript);
   dispatch({ type: "transcript", transcript });
   planCards(transcript.cards);
   // A TURN THAT ENDED WHILE THIS TAB WAS NOT FOLLOWING IT ends its scopes too.
@@ -1857,14 +1861,104 @@ export interface Restore {
  */
 const restores = new Map<string, Restore>();
 
+/**
+ * Words put back in a box for a question whose outcome is unknown
+ * ([SendRefusal.unknown]), by turn key, until a read of its conversation
+ * shows the engine took it ([reached]): the box outlives the thread that drew
+ * the question, so a read after the conversation was left and opened again,
+ * or after a later question drew the thread on past it, judges it too.
+ */
+const givenBack = new Map<string, GivenBack>();
+
+/** A question's words put back in a box ([givenBack]). */
+interface GivenBack {
+  /** The conversation it was asked in. */
+  conversation: string;
+  /** The question, as drawn when it was refused. */
+  question: TurnView;
+  box: DraftBox;
+  /** The words, or null once the box changed after they went in: what it holds is the person's. */
+  words: string | null;
+  /** Stop hearing the box. */
+  off: () => void;
+}
+
 /** What was decided about a refused turn's question, or undefined before a place decided. */
 export function restoreOf(turnKey: string): Restore | undefined {
   return restores.get(turnKey);
 }
 
-/** Record what the place drawing a refused turn decided about its question. */
-export function recordRestore(turnKey: string, restore: Restore): void {
-  restores.set(turnKey, restore);
+/**
+ * Record what the place drawing `question`, refused in `conversation`,
+ * decided about its box: `put` the words it put there, or null for none.
+ */
+export function recordRestore(
+  question: TurnView,
+  conversation: string | null,
+  restore: Restore,
+  put: string | null,
+): void {
+  restores.set(question.key, restore);
+  if (question.refusal?.unknown !== true || conversation === null) return;
+  const given: GivenBack = { conversation, question, box: restore.box, words: put, off: () => {} };
+  if (put !== null) {
+    given.off = restore.box.subscribe(() => {
+      given.words = null;
+      given.off();
+    });
+  }
+  givenBack.set(question.key, given);
+}
+
+/**
+ * Questions of this tab's that reached the engine after all, not yet said by
+ * the place drawing the conversation ([useReached]): the box their words
+ * left, or null where they left none. The conversation's own ([supersede]).
+ */
+let reachedNote: { emptied: DraftBox | null } | null = null;
+
+/** Judge, before `read` is drawn, the questions given back that it shows the engine took. */
+function reachedIn(read: AssistantTranscript): void {
+  const id = read.conversation.id;
+  const given = [...givenBack.values()].filter((g) => g.conversation === id);
+  const others = given.map((g) => g.question);
+  const drawn = new Set(view.id === id ? view.turns.map((t) => t.key) : []);
+  for (const key of takenBy(view, read, others)) reached(key, drawn.has(key));
+}
+
+/**
+ * Question `key`, its words given back, that a read shows the engine took
+ * ([takenBy]): kept, Send would ask it again. The words leave a box holding
+ * them as they went in, never one the person changed since, and it is said
+ * where the person sees something change: the box, or the question's notice
+ * going, as it does where the thread drew it until this read (`drawn`).
+ */
+function reached(key: string, drawn: boolean): void {
+  const given = givenBack.get(key);
+  if (given === undefined) return;
+  givenBack.delete(key);
+  given.off();
+  const emptied = given.words !== null;
+  if (emptied) given.box.write("");
+  if (drawn || emptied) {
+    reachedNote = { emptied: emptied ? given.box : (reachedNote?.emptied ?? null) };
+  }
+}
+
+/** Questions that reached the engine after all, not yet said, or null. */
+export function useReached(): { emptied: DraftBox | null } | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => reachedNote,
+    () => null,
+  );
+}
+
+/** Take the questions that reached the engine after all, once: the place that says so owns them. */
+export function takeReached(): { emptied: DraftBox | null } | null {
+  const taken = reachedNote;
+  reachedNote = null;
+  return taken;
 }
 
 /** Test seam: a fresh store, as a fresh page has. */
@@ -1875,6 +1969,8 @@ export function resetSessionForTest(): void {
   movedElsewhere = 0;
   creating = null;
   restores.clear();
+  for (const given of givenBack.values()) given.off();
+  givenBack.clear();
   queues.clear();
   handedBack = null;
   asked.clear();

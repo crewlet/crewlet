@@ -14,7 +14,10 @@
  * EVERY REFUSED QUESTION GOES BACK. A refusal is an answer to the request,
  * before any turn started, so nothing of the question was kept anywhere; what
  * the person wrote is theirs to send again once the reason passes, whatever
- * the reason was.
+ * the reason was. One whose outcome is unknown ([SendRefusal.unknown]) goes
+ * back too, as the engine may never have taken it; once a read shows it did,
+ * the words leave the box unless the person changed it since, which then
+ * holds their own (`session.ts`), and [reachedWords] says so.
  *
  * ONLY THE PERSON'S OWN QUESTION LIMIT HOLDS THE BOX SHUT ([locksTheBox]). Its
  * wait is the one thing that clears it. A spent budget clears as soon as
@@ -27,9 +30,9 @@ import { fmtWait } from "~/lib/format.ts";
 import type { SendRefusal, TurnView } from "./turn.ts";
 
 /**
- * The turn whose question was turned away unsent and is the latest: the one
- * the box holds again. A plan's own question was never the person's words,
- * and goes back nowhere.
+ * The turn whose question is drawn as not sent, turned away or its outcome
+ * unknown, where it is the latest: the one the box holds again. A plan's own
+ * question was never the person's words, and goes back nowhere.
  */
 export function bouncedOf(turns: readonly TurnView[]): TurnView | null {
   const last = turns.at(-1);
@@ -83,4 +86,15 @@ export function refusalLines(turn: TurnView, inBox: boolean, now: number): strin
   }
   if (inBox) lines.push("Your question is back in the box below.");
   return lines.length > 0 ? lines.join(" ") : "Nothing changed.";
+}
+
+/**
+ * What is said once a question drawn as not sent turns out to have reached
+ * Crewlet after all: that it did, and, where `emptied`, that its words left
+ * the box below, where the notice had said they were.
+ */
+export function reachedWords(emptied: boolean): string {
+  return emptied
+    ? "Your question reached Crewlet after all, so it is no longer in the box below."
+    : "Your question reached Crewlet after all.";
 }

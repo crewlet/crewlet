@@ -10,7 +10,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { AppAnnouncer } from "~/app/announcer.tsx";
+import { ANNOUNCER_LABEL, AppAnnouncer } from "~/app/announcer.tsx";
 import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -43,7 +43,13 @@ import {
   type AttachClosed,
 } from "../availability.ts";
 import { Drawer } from "./Drawer.tsx";
-import { conversation, openConversation, reconnect, resetSessionForTest } from "./session.ts";
+import {
+  conversation,
+  newConversation,
+  openConversation,
+  reconnect,
+  resetSessionForTest,
+} from "./session.ts";
 
 /*
  * THE THREAD, COUNTED. A keystroke must render the composer alone: the case
@@ -1748,24 +1754,32 @@ function lostIn(title: string, taken: boolean, elsewhere = false) {
 }
 
 /**
- * The engine, every question's answer lost once `lose` is called (a dropped
- * connection), `LOST_IN` read as `reads` answers the nth read of it.
+ * The engine, the answers to the first `lostAnswers` questions lost once
+ * `lose` is called (a dropped connection) and any later one taken as `TAKEN`,
+ * `LOST_IN` read as `reads` answers the nth read of it, once that answer
+ * settles.
  */
-function engineLosingAnswers(reads: (n: number) => unknown) {
+function engineLosingAnswers(reads: (n: number) => unknown, lostAnswers = Infinity) {
   let lose!: () => void;
   const lost = new Promise<void>((r) => (lose = r));
   let n = 0;
+  let asked = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit) => {
       const path = new URL(url).pathname;
       if (path.endsWith("/turns")) {
+        asked += 1;
+        if (asked > lostAnswers) {
+          const stream_url = `/assistant/conversations/${LOST_IN}/stream?turn=${TAKEN}`;
+          return json({ turn_id: TAKEN, stream_url, after_seq: 0 }, 202);
+        }
         await lost;
         throw new TypeError("Failed to fetch");
       }
       if (path === `/assistant/conversations/${LOST_IN}` && (init.method ?? "GET") === "GET") {
         n += 1;
-        return json(reads(n));
+        return json(await reads(n));
       }
       if (path.endsWith("/stream")) {
         return new Response(new ReadableStream({ start() {} }), { status: 200, headers: SSE });
@@ -1840,6 +1854,153 @@ test.each([
     expect(document.body.textContent).toContain("Your question is back in the box below.");
   },
 );
+
+/** A read the engine answers once `answer` is called, with what it is called with. */
+function heldRead() {
+  let answer!: (transcript: unknown) => void;
+  const answered = new Promise<unknown>((r) => (answer = r));
+  return { answered, answer };
+}
+
+/** The box of the panel drawn now. */
+const boxNow = () => screen.getByRole("textbox", { name: "Ask Crewlet" }) as HTMLTextAreaElement;
+
+/** What the app's one polite region said last. */
+const announced = () => screen.getByRole("status", { name: ANNOUNCER_LABEL }).textContent;
+
+/** The engine losing the answer to "Ship it?", the read made for it held until answered. */
+async function lostWithReadHeld(panel: { closedAtLoss: boolean }) {
+  const read = heldRead();
+  const engineNow = engineLosingAnswers((n) => (n > 1 ? read.answered : lostIn("Release", false)));
+  let drawn = mount();
+  await act(async () => {
+    await openConversation(LOST_IN);
+  });
+  await askHere("Ship it?");
+  if (panel.closedAtLoss) drawn.unmount();
+  await act(async () => engineNow.lose());
+  await eventually(() => expect(engineNow.reads()).toBe(2));
+  if (panel.closedAtLoss) drawn = mount();
+  await waitFor(() => expect(boxNow().value).toBe("Ship it?"));
+  expect(document.body.textContent).toContain("Your question is back in the box below.");
+  return { read, drawn };
+}
+
+// WORDS GIVEN BACK FOR A QUESTION THE ENGINE TOOK leave the box once a read
+// shows it took it, and the person is told: kept, Send asks it a second time.
+// The read made for its lost answer draws it as the engine's turn with the
+// panel open throughout; closed as the answer was lost and opened while that
+// read was out, which gives the words back as it opens; or closed after they
+// went back and opened after the read. Mutation: leave the box as it is where
+// a read shows the question taken, and it still holds the words.
+test.each([
+  { panel: "open throughout", closedAtLoss: false, closedForRead: false },
+  {
+    panel: "closed as its answer was lost, opened while the read made for it was out",
+    closedAtLoss: true,
+    closedForRead: false,
+  },
+  {
+    panel: "closed after its words went back, opened after the read",
+    closedAtLoss: false,
+    closedForRead: true,
+  },
+])(
+  "words given back for a question the engine took leave the box once a read shows it took it, the panel $panel",
+  async ({ closedAtLoss, closedForRead }) => {
+    const { read, drawn } = await lostWithReadHeld({ closedAtLoss });
+    if (closedForRead) drawn.unmount();
+    await act(async () => read.answer(lostIn("Release", true)));
+    await eventually(() =>
+      expect(conversation().turns.map((t) => t.id)).toEqual([ANSWERED, TAKEN]),
+    );
+    if (closedForRead) mount();
+    await waitFor(() => expect(boxNow().value).toBe(""));
+    expect(screen.getAllByRole("article", { name: "You said" })).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("back in the box");
+    await waitFor(() =>
+      expect(announced()).toBe(
+        "Your question reached Crewlet after all, so it is no longer in the box below.",
+      ),
+    );
+  },
+);
+
+// THE PERSON'S OWN DRAFT IS NEVER TOUCHED: a box they changed after the words
+// went back holds what they made of it, which stays as they left it once a
+// read shows the question taken, and they are told it reached Crewlet, so
+// they need not ask it again. Mutations: give the words up whatever the box
+// holds, and the draft is gone; say nothing where it stays, and nobody is told.
+test("a box the person changed after the words went back stays as they left it once a read shows the question taken", async () => {
+  const { read } = await lostWithReadHeld({ closedAtLoss: false });
+  fireEvent.change(boxNow(), { target: { value: "Ship it? Use the new build." } });
+  await act(async () => read.answer(lostIn("Release", true)));
+  await eventually(() => expect(conversation().turns.map((t) => t.id)).toEqual([ANSWERED, TAKEN]));
+  expect(boxNow().value).toBe("Ship it? Use the new build.");
+  await waitFor(() => expect(announced()).toBe("Your question reached Crewlet after all."));
+});
+
+// ONE THE ENGINE NEVER TOOK keeps its words in the box through the read made
+// for it, said as not sent, a turn asked on another device in it or not, and
+// nothing says it reached Crewlet. Mutation: give the words up on any read
+// made for the question, and the box is empty.
+test("words given back for a question the engine never took stay in the box through the read made for it", async () => {
+  const { read } = await lostWithReadHeld({ closedAtLoss: false });
+  await act(async () => read.answer(lostIn("Release notes", false, true)));
+  await eventually(() => expect(conversation().title).toBe("Release notes"));
+  expect(boxNow().value).toBe("Ship it?");
+  expect(document.body.textContent).toContain("Your question is back in the box below.");
+  expect(announced()).not.toContain("reached Crewlet");
+});
+
+// THE WORDS OUTLIVE THE THREAD THAT DREW THEM NOT SENT: the conversation left
+// with them in the box, which keeps them, and opened again, the read that
+// opens it shows the question taken, and they leave the box as they would
+// have with the thread drawn. Mutation: judge only the questions the thread
+// draws, and the box still holds them.
+test("words given back leave the box once the conversation, left and opened again, shows the question taken", async () => {
+  const { read } = await lostWithReadHeld({ closedAtLoss: false });
+  act(() => newConversation());
+  await act(async () => read.answer(lostIn("Release", true)));
+  expect(boxNow().value).toBe("Ship it?");
+  await act(async () => {
+    await openConversation(LOST_IN);
+  });
+  expect(conversation().turns.map((t) => t.id)).toEqual([ANSWERED, TAKEN]);
+  await waitFor(() => expect(boxNow().value).toBe(""));
+  await waitFor(() =>
+    expect(announced()).toBe(
+      "Your question reached Crewlet after all, so it is no longer in the box below.",
+    ),
+  );
+});
+
+// A QUESTION ASKED AGAIN FROM THE BOX owns the turn the engine gave it as it
+// took it: the earlier one in the same words, its answer lost, is never said
+// to have reached Crewlet by that turn. Mutation: let the earlier one claim
+// the turn the engine gave the question asked again, and it is said to have.
+test("a question asked again from the box owns its turn, the one whose answer was lost not said to have reached Crewlet", async () => {
+  const read = heldRead();
+  const engineNow = engineLosingAnswers(
+    (n) => (n > 1 ? read.answered : lostIn("Release", false)),
+    1,
+  );
+  mount();
+  await act(async () => {
+    await openConversation(LOST_IN);
+  });
+  await askHere("Ship it?");
+  await act(async () => engineNow.lose());
+  await eventually(() => expect(engineNow.reads()).toBe(2));
+  await waitFor(() => expect(boxNow().value).toBe("Ship it?"));
+  await act(async () => {
+    fireEvent.keyDown(boxNow(), { key: "Enter" });
+  });
+  await eventually(() => expect(conversation().turns.at(-1)?.id).toBe(TAKEN));
+  await act(async () => read.answer(lostIn("Release", true)));
+  await eventually(() => expect(conversation().turns.map((t) => t.id)).toEqual([ANSWERED, TAKEN]));
+  expect(announced()).not.toContain("reached Crewlet");
+});
 
 // ASK CREWLET'S MODEL IS CHOSEN IN SETTINGS › MODELS ALONE: the panel offers no
 // picker and names no model; with none, a reader who may choose it is sent
