@@ -187,6 +187,41 @@ func TestARefusalAndAnAnswerOnTwoNodesAreOrderedByAgeOnBothPages(t *testing.T) {
 	}
 }
 
+// A REFUSAL STANDS OVER A FAILURE OF ANOTHER KIND AFTER IT, on the Models page
+// and the Fleets view as in the model alarms: a harness one node could not
+// start a minute ago says nothing of the sign-in another node had refused five
+// minutes ago, after its last answer ten minutes ago. The page still shows the
+// newest failure, whatever its kind.
+//
+// Mutation: judge the refusal by the newest failure of any kind, and this is
+// red.
+func TestARefusalStandsOverALaterFailureOfAnotherKindOnBothPages(t *testing.T) {
+	t.Parallel()
+	backend := coordmemory.New()
+	stamped := pinned
+	clockedFleet(backend, &stamped)
+	presentNodeAsWritten(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
+		{Key: "spare", SignIn: "token", Resolves: true, LastAnswer: pinned.Add(-10 * time.Minute),
+			AnsweredAgo: 10 * time.Minute, LastFailure: &coord.ModelFailure{Kind: "auth",
+				At: pinned.Add(-5 * time.Minute), Ago: 5 * time.Minute, Said: "Invalid token"}},
+	}})
+	presentNodeAsWritten(t, backend, "node-b", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
+		{Key: "spare", SignIn: "token", Resolves: true, LastFailure: &coord.ModelFailure{Kind: "fatal",
+			At: pinned.Add(-time.Minute), Ago: time.Minute, Said: "the harness could not be started"}},
+	}})
+	entry, member := bothPages(t, backend, "spare", pinned)
+	if entry.Health != queries.HealthRejected {
+		t.Errorf("the page reads %s, want %s: the refusal is younger than the answer", entry.Health,
+			queries.HealthRejected)
+	}
+	if member.State != "signedout" || member.Why != "Its sign-in was refused" {
+		t.Errorf("the fleet reads %s %q, want the refused sign-in", member.State, member.Why)
+	}
+	if f := entry.LastFailure; f == nil || f.Kind != "fatal" || f.Node != "node-b" {
+		t.Errorf("the page shows failure %+v, want node-b's newer harness failure", f)
+	}
+}
+
 // A SEAT JOB'S NEWEST HOME ACROSS NODES IS THE YOUNGEST BY AGE, and the member
 // it names last served that long before the reader's now: a home taken two
 // minutes before its row on a writer an hour behind beats one taken ten

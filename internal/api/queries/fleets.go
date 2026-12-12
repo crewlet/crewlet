@@ -362,8 +362,8 @@ func jobOfPhase(ph string) string {
 }
 
 // entrySignals is what the merged reading of an entry says of its sign-in:
-// the newest window reports, the latest sit-out across live nodes, and the
-// newest answer and failure, which is a refusal where it is auth.
+// the newest window reports, the latest sit-out across live nodes, the newest
+// answer and the newest refusal, whatever else failed since.
 //
 // RESTATED ON now FROM WHAT THE MODELS PAGE JUDGED: each reading's age and
 // time left, the answer's and the refusal's ages, all on the node status
@@ -392,9 +392,9 @@ func entrySignals(e ModelEntry, kind fleet.Kind, now time.Time) fleet.Signals {
 		answered := now.Add(-e.answeredAge)
 		s.Answered = answered
 	}
-	if f := e.LastFailure; f != nil && f.Kind == llm.KindAuth.String() {
+	if e.refuses {
 		//fleettime:local restated for this answer alone, as above.
-		refused := now.Add(-e.failedAge)
+		refused := now.Add(-e.refusedAge)
 		s.Refused = refused
 	}
 	// THE MODELS PAGE'S VERDICT: nothing signs it in, or its credential expired.

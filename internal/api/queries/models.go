@@ -38,7 +38,7 @@ const (
 	// HealthNoSignIn is the reading: nothing signs it in on the answering node: no route,
 	// or a credential that does not resolve.
 	HealthNoSignIn ModelHealth = "no_sign_in"
-	// HealthRejected is the reading: the vendor refused its sign-in more recently than it
+	// HealthRejected is the reading: the vendor refused its sign-in no longer ago than it
 	// last answered, or its credential's computed expiry has passed.
 	HealthRejected ModelHealth = "rejected"
 	// HealthExpiring is the reading: its credential expires within
@@ -179,8 +179,11 @@ type ModelEntry struct {
 
 	// answeredAge and failedAge are how long ago LastSuccess and LastFailure
 	// were, on the node status bucket's clock: what is judged, where their
-	// instants, the writers' clocks, are shown only.
-	answeredAge, failedAge time.Duration
+	// instants, the writers' clocks, are shown only. refusedAge is the
+	// youngest auth failure's (refuses false for none), which a refusal is
+	// judged by whatever failed after it, as the model alarms judge it.
+	answeredAge, failedAge, refusedAge time.Duration
+	refuses                            bool
 }
 
 // ModelSignIn is how an entry signs in, the admin's reading.
@@ -696,6 +699,10 @@ func (s Sources) modelEntry(company *config.Company, organization *org.Organizat
 			f := m.LastFailure
 			e.LastFailure, e.failedAge = &ModelLastFailure{Kind: f.Kind, At: f.At, Said: f.Said, Node: r.node}, age
 		}
+		if age, failed := m.FailureAge(statusNow); failed && m.LastFailure.Kind == llm.KindAuth.String() &&
+			(!e.refuses || age < e.refusedAge) {
+			e.refusedAge, e.refuses = age, true
+		}
 		for _, parked := range m.Parked {
 			if e.Waiting == nil {
 				e.Waiting = &ModelWaiting{Seats: []string{}, Since: parked.Since}
@@ -791,11 +798,11 @@ func sitsOut(l ModelLimit, window, model string) bool {
 	return l.Model != "" && strings.Contains(strings.ToLower(model), strings.ToLower(l.Model))
 }
 
-// modelHealth is [ModelHealth]'s one reading of an entry: its refusal
-// ordered against its answer by age ([coord.SignInRefused]).
+// modelHealth is [ModelHealth]'s one reading of an entry: its youngest
+// refusal ordered against its youngest answer by age ([coord.SignInRefused]),
+// whatever else failed since, as the model alarms read it.
 func modelHealth(e ModelEntry, now time.Time) ModelHealth {
-	refused := e.LastFailure != nil && e.LastFailure.Kind == "auth" &&
-		coord.SignInRefused(e.failedAge, e.answeredAge, e.LastSuccess != nil)
+	refused := e.refuses && coord.SignInRefused(e.refusedAge, e.answeredAge, e.LastSuccess != nil)
 	expires := e.SignIn.ExpiresAt
 	switch {
 	case e.SittingOut != nil:

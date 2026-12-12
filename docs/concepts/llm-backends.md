@@ -3091,13 +3091,14 @@ node runs on every call, and the dashboard asks again when the node applies one.
 there, whether it sits out a vendor's limit and until when, last answer and last failure, seats
 parked on it, its sign-in's limit windows as its calls last heard them and, for a harness login,
 that login's state on disk. The page joins them. A model is `sitting_out` while any live node sits
-it out, `no_sign_in` when nothing signs it in on the node answering, `rejected` after a refusal
-no older than its last answer or past its credential's expiry, `expiring` within seven days of that
-expiry, `untested` before anything said whether it works, and `ready` otherwise. A live node with no
-[status record](coordination.md#its-status-record) counted is shown as one that did not say. Each
-model's **Limits** draw one bar per window from the newest report across nodes: a warning from 80%
-used, the window it sits out as reached until it is tried again, a reading older than half an hour
-as stale, and a window past its reset as turned over; a model whose harness reports none says "None reported". The list draws each window on one
+it out, `no_sign_in` when nothing signs it in on the node answering, `rejected` after a sign-in
+refusal no older than its last answer, whatever else failed since, or past its credential's expiry,
+`expiring` within seven days of that expiry, `untested` before anything said whether it works, and
+`ready` otherwise. A live node with no [status record](coordination.md#its-status-record) counted
+is shown as one that did not say. Each model's **Limits** draw one bar per window from the newest
+report across nodes: a warning from 80% used, the window it sits out as reached until it is tried
+again, a reading older than half an hour as stale, and a window past its reset as turned over; a
+model whose harness reports none says "None reported". The list draws each window on one
 line; hovering or focusing it lists every window's use and exact reset (also each bar's accessible
 name). The model's page writes the reset under each bar. Members read every condition; only an admin
 reads the credential's name, hint, who stored it and when, the account a login names and the
