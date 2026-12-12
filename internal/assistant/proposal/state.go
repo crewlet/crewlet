@@ -32,8 +32,35 @@ func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(iam.
 // instead (ADR-0186). Past it a claim is refused and the call lapses.
 const BrowserClaimWindow = 30 * time.Second
 
-// ClaimBy is when a browser call's claim window closes.
-func ClaimBy(p assistantdomain.Proposal) time.Time { return p.CreatedAt.Add(BrowserClaimWindow) }
+// LogReading is the assistant log's clock as one judgment read it: its stream
+// leader's, the clock the log's applier stamped every proposal's CreatedAt and
+// DecidedAt on. The windows that age those stamps ([BrowserClaimWindow], the
+// report windows, [BrowserLapseGrace], [UnknownAfter]) are elapsed time on it,
+// never on the reading node's clock (ADR-0210). THE ZERO VALUE IS UNREAD, and
+// on it no window has passed: a judgment waits for a clock that reads rather
+// than fire early on another.
+type LogReading struct{ at time.Time }
+
+// LogAt is a successful read of the assistant log's clock, at. The caller
+// keeps the read's error and logs or answers it; a failed read is the zero
+// [LogReading].
+func LogAt(at time.Time) LogReading { return LogReading{at: at.UTC()} }
+
+// Read reports whether the log's clock answered this reading.
+func (r LogReading) Read() bool { return !r.at.IsZero() }
+
+// passed reports whether window has elapsed since stamp on the log's clock:
+// never on an unread reading.
+func (r LogReading) passed(stamp time.Time, window time.Duration) bool {
+	return r.Read() && !r.at.Before(stamp.Add(window))
+}
+
+// ClaimOpen reports whether a browser call may still be claimed on log: until
+// [BrowserClaimWindow] has elapsed since it was made. Open on an unread
+// reading, which a claim refuses rather than takes ([LogReading.Read]).
+func ClaimOpen(p assistantdomain.Proposal, log LogReading) bool {
+	return !log.passed(p.CreatedAt, BrowserClaimWindow)
+}
 
 // The report windows of a claimed browser call: how long the tab holding its
 // scope may take to report. A read or a step may wait on the desktop app's own
@@ -44,17 +71,17 @@ const (
 	BrowserHandoffWindow = 15 * time.Minute
 )
 
-// ReportBy is when a claimed browser call's report window closes, counted from
-// its claim.
-func ReportBy(p assistantdomain.Proposal) time.Time {
+// reportWindow is a claimed browser call's report window and the stamp it is
+// counted from: its claim.
+func reportWindow(p assistantdomain.Proposal) (time.Time, time.Duration) {
 	claimed := p.DecidedAt
 	if claimed.IsZero() {
 		claimed = p.CreatedAt
 	}
 	if p.Path == wire.BrowserActionPath+string(wire.BrowserHandoff) {
-		return claimed.Add(BrowserHandoffWindow)
+		return claimed, BrowserHandoffWindow
 	}
-	return claimed.Add(BrowserStepWindow)
+	return claimed, BrowserStepWindow
 }
 
 // BrowserLapseGrace is how long past its claim or report window a browser
@@ -65,24 +92,31 @@ func ReportBy(p assistantdomain.Proposal) time.Time {
 // is resumed with what happened rather than closed expired.
 const BrowserLapseGrace = 15 * time.Second
 
-// BrowserCutoffs are the instants at now past which a browser call no longer
-// holds its turn: [Lapsed]'s claim and report windows, each with its grace,
-// as the expiry backstop's nomination reads them.
-func BrowserCutoffs(now time.Time) assistantdomain.BrowserCutoffs {
-	grace := now.Add(-BrowserLapseGrace)
-	return assistantdomain.BrowserCutoffs{
-		Unclaimed:   grace.Add(-BrowserClaimWindow),
-		Step:        grace.Add(-BrowserStepWindow),
-		Handoff:     grace.Add(-BrowserHandoffWindow),
-		HandoffPath: wire.BrowserActionPath + string(wire.BrowserHandoff),
+// BrowserCutoffs are the stamps at or before which a browser call no longer
+// holds its turn on log: [Lapsed]'s claim and report windows, each with its
+// grace, as the expiry backstop's nomination reads them. Unread, they are the
+// zero instants, which no stamp is at or before, so nothing is nominated.
+func BrowserCutoffs(log LogReading) assistantdomain.BrowserCutoffs {
+	cut := assistantdomain.BrowserCutoffs{HandoffPath: wire.BrowserActionPath + string(wire.BrowserHandoff)}
+	if !log.Read() {
+		return cut
 	}
+	grace := log.at.Add(-BrowserLapseGrace)
+	cut.Unclaimed = grace.Add(-BrowserClaimWindow)
+	cut.Step = grace.Add(-BrowserStepWindow)
+	cut.Handoff = grace.Add(-BrowserHandoffWindow)
+	return cut
 }
 
 // UnknownAfter is how long an approved or executing proposal may go without a
-// settlement before it reads as unknown: two minutes, twice the exec grant's
-// sixty-second lifetime, so a write still in flight on its grant is never
-// called unknown while it can still land, and a node that died mid-write is
-// offered a Retry within a minute of the grant that carried it ending.
+// settlement before it reads as unknown: two minutes of the assistant log's
+// time since its last move ([LogReading]). It outwaits the exec grant carrying
+// the write, which lives sixty seconds of FLEET time (auth.AssistExecLifetime,
+// a fleettime.Deadline judged held to iam.WindowClockErr): never ended early,
+// at most 4·10 s late, so 100 s at most, inside 120. Elapsed log time is exact
+// while one leader stamps and judges; across a leader failover it is off by
+// the two leaders' disagreement, at most 2·objstore.AssumedClockSkew
+// (ADR-0201), which can read a write unknown, and offer its Retry, early.
 const UnknownAfter = 2 * time.Minute
 
 // Event is what moves a proposal.
@@ -229,14 +263,14 @@ func Within(p assistantdomain.Proposal, c fleettime.Clock) bool { return !Expire
 // nobody records the instant they become true decided here: a proposed
 // proposal past its expiry on c ([Expired]) is expired, and an approved or
 // executing SERVER write with no settlement [UnknownAfter] after its last move
-// at now is unknown. A page action is never unknown: nothing durable was
-// sent, so an approved one nobody claimed is still the page's to apply, and
-// its turn ends with its own expiry.
+// on log is unknown, never on an unread log. A page action is never unknown:
+// nothing durable was sent, so an approved one nobody claimed is still the
+// page's to apply, and its turn ends with its own expiry.
 //
 // THE ONE READING every surface renders a proposal card by, so a reload, a
 // stream attach and an approval all agree on what a card offers. One decision
-// passes one [fleettime.Clock.Pinned] reading.
-func StateNow(p assistantdomain.Proposal, c fleettime.Clock, now time.Time) wire.ProposalState {
+// passes one [fleettime.Clock.Pinned] reading and one [LogReading].
+func StateNow(p assistantdomain.Proposal, c fleettime.Clock, log LogReading) wire.ProposalState {
 	switch p.State {
 	case wire.ProposalProposed:
 		if Expired(p.ExpiresAt, c) {
@@ -250,7 +284,7 @@ func StateNow(p assistantdomain.Proposal, c fleettime.Clock, now time.Time) wire
 		if since.IsZero() {
 			since = p.CreatedAt
 		}
-		if !now.Before(since.Add(UnknownAfter)) {
+		if log.passed(since, UnknownAfter) {
 			return wire.ProposalUnknown
 		}
 	}
@@ -259,26 +293,27 @@ func StateNow(p assistantdomain.Proposal, c fleettime.Clock, now time.Time) wire
 
 // Lapsed reports whether a parked turn waits on nothing any more: none of its
 // proposals (ps, the turn's own) can still move it. Each one is settled
-// ([StateNow] on c and now), is a page action approved or applying past its
+// ([StateNow] on c and log), is a page action approved or applying past its
 // expiry on c, which the page never reported, or is a browser call no tab
-// claimed within [BrowserClaimWindow] or reported within its report window
-// ([ReportBy]), each with its grace, at now. A server write in doubt
-// (unknown) is NOT lapsed: the person's Retry still settles it, and the turn
-// waits for that.
+// claimed within [BrowserClaimWindow] or reported within its report window,
+// each with its grace, on log; on an unread log no browser call has lapsed. A
+// server write in doubt (unknown) is NOT lapsed: the person's Retry still
+// settles it, and the turn waits for that.
 //
 // THE ONE RULE every place that ends a parked turn as expired reads: a Start
 // in its conversation, a reload, an expired decision and the reaper's
 // backstop.
-func Lapsed(ps []assistantdomain.Proposal, c fleettime.Clock, now time.Time) bool {
+func Lapsed(ps []assistantdomain.Proposal, c fleettime.Clock, log LogReading) bool {
 	for _, p := range ps {
-		switch state := StateNow(p, c, now); {
+		claimed, report := reportWindow(p)
+		switch state := StateNow(p, c, log); {
 		case state.Settled():
 		case p.Scope == wire.ScopePage && Expired(p.ExpiresAt, c) &&
 			(state == wire.ProposalApproved || state == wire.ProposalApplying):
 		case p.Scope == wire.ScopeBrowser && state == wire.ProposalApproved &&
-			!now.Before(ClaimBy(p).Add(BrowserLapseGrace)):
+			log.passed(p.CreatedAt, BrowserClaimWindow+BrowserLapseGrace):
 		case p.Scope == wire.ScopeBrowser && state == wire.ProposalApplying &&
-			!now.Before(ReportBy(p).Add(BrowserLapseGrace)):
+			log.passed(claimed, report+BrowserLapseGrace):
 		default:
 			return false
 		}

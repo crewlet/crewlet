@@ -26,8 +26,11 @@ import (
 // conversation of theirs. Suites wrap it in assistanttest.Rig; an evaluation
 // case runs on it directly.
 type Rig struct {
-	Svc          *assistant.Service
-	Clock        *Clock
+	Svc   *assistant.Service
+	Clock *Clock
+	// Log is the assistant log's clock the service reads: Clock's own,
+	// which stamped every proposal Store keeps, until it is made to fail.
+	Log          *LogClock
 	Store        *Store
 	Model        *Model
 	Dispatcher   *Dispatcher
@@ -116,7 +119,7 @@ func Assemble(o RigOptions) (*Rig, error) {
 	if node == "" {
 		node = "node-a"
 	}
-	r := &Rig{Clock: clock, Store: store, Model: NewModel(o.Rounds...),
+	r := &Rig{Clock: clock, Log: &LogClock{now: clock.Now}, Store: store, Model: NewModel(o.Rounds...),
 		Audit: &Audit{}, Person: Person("grace", "grace", iam.GrantWorklet),
 		Conversation: ID("conversation/one"),
 	}
@@ -156,7 +159,7 @@ func Assemble(o RigOptions) (*Rig, error) {
 		Models: models, Budget: o.Budget, Catalogue: offered,
 		Transcripts: r.Store, Records: r.Store, Dispatcher: dispatcher, Revoker: revoker,
 		Audit: r.Audit, Metrics: Metrics{}, Now: clock.Now, Clock: fleettime.New(clock.Now, nil),
-		Hold: o.Hold,
+		LogClock: r.Log, Hold: o.Hold,
 	})
 	if err != nil {
 		_ = sessions.Close()

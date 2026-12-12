@@ -13,7 +13,8 @@ import (
 
 // THE TWIN'S NOMINATION IS PROPOSAL.LAPSED, for every scope and state at
 // every instant, on one reading of a clock unmeasured, measured within
-// iam.WindowClockErr, or measured past it: a proposal holds its parked turn
+// iam.WindowClockErr, or measured past it, and on one reading of the
+// assistant log's clock or none: a proposal holds its parked turn
 // exactly when Lapsed says it can still move it. A twin that held a turn on a
 // settled proposal (an earlier browser read already applied, its expiry
 // fifteen minutes out) would let an eval pass that the backstop fails.
@@ -44,10 +45,13 @@ func TestTheTwinHoldsATurnExactlyWhileLapsedSaysItWaits(t *testing.T) {
 				16 * time.Minute, time.Hour} {
 				now := made.Add(after)
 				fleet := aheadBy(now, within).Pinned()
-				got := holds(p, proposal.ExpiredBy(fleet), proposal.BrowserCutoffs(now))
-				if want := !proposal.Lapsed([]assistantdomain.Proposal{p}, fleet, now); got != want {
-					t.Errorf("a %s %s proposal on %s, %s after it was made, measured within %s: "+
-						"holds %v, Lapsed says %v", p.Scope, p.State, p.Path, after, within, got, want)
+				for _, onLog := range []proposal.LogReading{proposal.LogAt(now), {}} {
+					got := holds(p, proposal.ExpiredBy(fleet), proposal.BrowserCutoffs(onLog))
+					if want := !proposal.Lapsed([]assistantdomain.Proposal{p}, fleet, onLog); got != want {
+						t.Errorf("a %s %s proposal on %s, %s after it was made, measured within %s, "+
+							"log read %v: holds %v, Lapsed says %v", p.Scope, p.State, p.Path, after,
+							within, onLog.Read(), got, want)
+					}
 				}
 			}
 		}

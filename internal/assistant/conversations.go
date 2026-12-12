@@ -112,7 +112,8 @@ func (s *Service) Transcript(ctx context.Context, p iam.Principal, id uuid.UUID)
 	}
 	// A TURN PARKED ON PROPOSALS THAT ALL EXPIRED reads as expired, never
 	// as still waiting: it is closed here and the transcript read again.
-	current, err := s.lapseOpen(ctx, p.ID, t)
+	onLog := s.logReading(ctx)
+	current, err := s.lapseOpen(ctx, p.ID, t, onLog)
 	if err != nil {
 		return wire.Transcript{}, err
 	}
@@ -121,15 +122,18 @@ func (s *Service) Transcript(ctx context.Context, p iam.Principal, id uuid.UUID)
 			return wire.Transcript{}, s.readFailure(err)
 		}
 	}
-	return s.render(t, p), nil
+	return s.render(t, p, onLog), nil
 }
 
 // render is a conversation as reader is shown it: its messages, steps and
 // cards, the turn still open and every compliance read of it, with every
 // message and card built from an app the reader no longer holds replaced by a
-// notice and every proposal card at its state now. The owner's reload and an administrator's
-// compliance read are rendered by this one rule.
-func (s *Service) render(t assistantdomain.Transcript, reader iam.Principal) wire.Transcript {
+// notice and every proposal card at its state now, on the request's onLog.
+// The owner's reload and an administrator's compliance read are rendered by
+// this one rule.
+func (s *Service) render(t assistantdomain.Transcript, reader iam.Principal,
+	onLog proposal.LogReading) wire.Transcript {
+
 	id := t.Conversation.ID
 	out := wire.Transcript{Conversation: t.Conversation.Summary(), Messages: []wire.Message{},
 		Steps: []wire.StepEvent{}, Cards: []wire.CardEvent{}, AuditReads: []wire.AuditRead{}}
@@ -141,9 +145,9 @@ func (s *Service) render(t assistantdomain.Transcript, reader iam.Principal) wir
 	for _, pr := range t.Proposals {
 		proposals[pr.ID] = pr
 	}
-	fleet, now := s.clock.Pinned(), s.now()
+	fleet := s.clock.Pinned()
 	for _, c := range t.Cards {
-		out.Cards = append(out.Cards, shown(c, reader, proposals, fleet, now))
+		out.Cards = append(out.Cards, shown(c, reader, proposals, fleet, onLog))
 	}
 	for _, a := range t.AuditReads {
 		out.AuditReads = append(out.AuditReads, a.Wire())
@@ -176,11 +180,12 @@ func (s *Service) render(t assistantdomain.Transcript, reader iam.Principal) wir
 
 // shown is a stored card as reader is shown it now: a notice in its place
 // when they no longer hold every app it was built from ([cards.Visible]), and a
-// proposal card at its proposal's state on fleet and now ([proposal.StateNow]),
+// proposal card at its proposal's state on fleet and onLog ([proposal.StateNow]),
 // so one past its approval wait reads expired whether or not its expiry is
 // recorded.
 func shown(c assistantdomain.Card, reader iam.Principal,
-	proposals map[uuid.UUID]assistantdomain.Proposal, fleet fleettime.Clock, now time.Time) wire.CardEvent {
+	proposals map[uuid.UUID]assistantdomain.Proposal, fleet fleettime.Clock,
+	onLog proposal.LogReading) wire.CardEvent {
 
 	ev := c.Event()
 	visible, ok := cards.Visible(c.Apps, ev.Card, reader)
@@ -191,7 +196,7 @@ func shown(c assistantdomain.Card, reader iam.Principal,
 	if ev.Card.Type == wire.CardProposal && ev.Card.Proposal != nil {
 		if pr, ok := proposals[ev.Card.Proposal.ProposalID]; ok {
 			pc := *ev.Card.Proposal
-			pc.State, pc.Receipt, pc.Failure = proposal.StateNow(pr, fleet, now), pr.Receipt, pr.Failure
+			pc.State, pc.Receipt, pc.Failure = proposal.StateNow(pr, fleet, onLog), pr.Receipt, pr.Failure
 			ev.Card.Proposal = &pc
 		}
 	}
