@@ -1604,7 +1604,7 @@ func sameLine[T textual](text T, a, b int) bool {
 func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, lines *lineStarts) (v aValue) {
 	text := whole[:min(len(whole), start+MaxReach)]
 	end = min(end, len(text))
-	sep := start + tIndexAny(text[start:end], ":=") + 1
+	sep := separatorEnd(text, start, end)
 	r := valueRead[T]{text: text, whole: whole, start: start, end: end, from: end, prior: prior, pick: pick,
 		held: lines != nil}
 	if r.held {
@@ -3480,7 +3480,7 @@ func valueHolds(text string, read *int) []valueHold {
 		}
 		v := readValue(text, start, end, prior, &seen)
 		if strings.IndexByte(text[start:v.decided], '\n') >= 0 {
-			holds = append(holds, valueHold{start: start, decided: v.decided, unread: v.unread})
+			holds = append(holds, valueHold{start: start, sepEnd: separatorEnd(text, start, end), decided: v.decided, unread: v.unread})
 		}
 		from = beyond(text, start)
 		if v.to > v.from {
@@ -3527,12 +3527,19 @@ func isTokenMarker(m string) bool {
 	return false
 }
 
-// valueHold is a password key [valueHolds] reports: where it begins, where the
-// line that decided its value begins, and whether a text cut before that line
-// reads the same value ([aValue]).
+// valueHold is a password key [valueHolds] reports: where it begins and where
+// its separator ends ([separatorEnd], 0 where none was read), where the line
+// that decided its value begins, and whether a text cut past the separator and
+// before that line reads the same value ([aValue]).
 type valueHold struct {
-	start, decided int
-	unread         bool
+	start, sepEnd, decided int
+	unread                 bool
+}
+
+// separatorEnd is where the separator of the password key text matches from
+// start to end ends: past the match's first `:` or `=`.
+func separatorEnd[T textual](text T, start, end int) int {
+	return start + tIndexAny(text[start:end], ":=") + 1
 }
 
 // passwordInput is text as the password's rule reads it in [Secrets]: its keys'
@@ -6655,18 +6662,18 @@ func inBase64(c byte) bool {
 	return c == '+' || c == '/' || c == '='
 }
 
-// Settled is how much of text, a text still being written a complete line at
-// a time, can be redacted and shown now: the length of its longest prefix
-// ending on a line break whose redaction nothing written after it can change.
-// THE PROMISE IS EXACT: redacting the text in pieces cut at each point it
-// returns is redacting it whole, however the rest arrives. A line is held back
-// by a key's block still OPEN ([keyBlocks]); by lines an END NOT WRITTEN YET
-// could read back over ([backHold]), so a mixed-case name waits as a key's
-// line; by a key whose block runs across the point; and by a password key
-// whose value, as the rule ([valueHolds]) or the claims read it (unalike after
-// `-----END RSA PRIVATE KEY-----|passwd:`), a later line decides, within
-// [MaxReach]. Nothing past the last line break settles. READ IN ANY PIECES,
-// IT ANSWERS WHAT IT ANSWERS WHOLE ([settling]), and never falls.
+// Settled is how much of text, a text still being written a complete line at a
+// time, can be redacted and shown now: the length of its longest prefix ending
+// on a line break whose redaction nothing written after it can change. THE
+// PROMISE IS EXACT: redacting the text in pieces cut at each point it returns
+// is redacting it whole, however the rest arrives. A line is held back by a
+// key's block still OPEN ([keyBlocks]); by lines an END NOT WRITTEN YET could
+// read back over ([backHold]), so a mixed-case name waits as a key's line; by a
+// key whose block runs across the point; and by a password key whose separator,
+// or whose value as the rule ([valueHolds]) or the claims read it (unalike
+// after `-----END RSA PRIVATE KEY-----|passwd:`), a later line decides, within
+// [MaxReach]. Nothing past the last line break settles. READ IN ANY PIECES, IT
+// ANSWERS WHAT IT ANSWERS WHOLE ([settling]), and never falls.
 func Settled(text string) int {
 	s := settling[string]{text: text}
 	return s.next()
@@ -6786,7 +6793,7 @@ func holding(text string) (h heldLines, read int) {
 	input := passwordInput(reading(h.whole), written)
 	h.holds = valueHolds(input.text, &read)
 	for k, v := range h.holds {
-		h.holds[k].start, h.holds[k].decided = input.at(v.start), input.at(v.decided)
+		h.holds[k].start, h.holds[k].sepEnd, h.holds[k].decided = input.at(v.start), input.at(v.sepEnd), input.at(v.decided)
 	}
 	if k := pendingInToken(h.whole, input); k >= 0 {
 		h.holds = append(h.holds, valueHold{start: k, decided: len(h.whole)})
@@ -6799,7 +6806,7 @@ func holding(text string) (h heldLines, read int) {
 	if c != nil && c.read {
 		raw := passwordInput(reading(h.whole), nil)
 		for _, v := range valueHolds(raw.text, &read) {
-			v.start, v.decided = raw.at(v.start), raw.at(v.decided)
+			v.start, v.sepEnd, v.decided = raw.at(v.start), raw.at(v.sepEnd), raw.at(v.decided)
 			h.holds = append(h.holds, v)
 			h.claims = append(h.claims, v)
 		}
@@ -6842,6 +6849,17 @@ func (h heldLines) settled() int {
 	rw := h.sweep(bars, end, end, nil)
 	for _, v := range h.holds {
 		bars = append(bars, bar{lo: v.start, hi: v.decided, unread: v.unread})
+		if !v.unread {
+			continue
+		}
+		if k := lineStart(h.whole, v.sepEnd); k > v.start {
+			// An unread hold's value reads the same at any cut past its
+			// key's separator, never at one before it, which leaves no
+			// key: past `pwd\n` alone, `:` and the value below it are no
+			// key's ([valueHold]). Every line start before the separator's
+			// end is at or before its line's.
+			bars = append(bars, bar{lo: v.start, hi: k})
+		}
 	}
 	slices.SortFunc(bars, byHi)
 	return h.sweep(bars, end, rw, h.claimPairs())
