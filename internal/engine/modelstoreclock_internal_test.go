@@ -397,3 +397,51 @@ func TestAWindowThatOnlyRunsDownIsNotRewrittenEachPass(t *testing.T) {
 	left("a reconcile on", 90*time.Minute-5*time.Second-coord.ReconcileInterval,
 		time.Hour+5*time.Second+coord.ReconcileInterval)
 }
+
+// A REFUSAL IS ORDERED AGAINST AN ANSWER BY AGE ON THE STATUS BUCKET'S CLOCK,
+// for the "sign-in refused" alarm as for the Models page and the Fleets view
+// (coord.SignInRefused): an answer on a writer an hour ahead of the store,
+// older than a refusal on a writer on time, leaves the alarm up, and one on a
+// writer an hour behind, younger than the refusal, takes it down, whatever
+// the two writers' instants say. Two events of one age read refused. The
+// order can flip only for events closer than the two rows' writes plus a
+// millisecond of rounding, which no clock enters.
+//
+// Mutation: order the two by their instants, or read a tie as answered, and
+// this is red.
+func TestARefusalIsOrderedAgainstAnAnswerByAgeOnTheStatusBucketsClock(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name      string
+		skew, ago time.Duration
+		refused   bool
+	}{
+		{"an older answer on a writer an hour ahead", time.Hour, 10 * time.Minute, true},
+		{"a younger answer on a writer an hour behind", -time.Hour, 2 * time.Minute, false},
+		{"an answer of the refusal's age", time.Hour, 5 * time.Minute, true},
+	} {
+		stamped := askedAt
+		fleet := coordmemory.NewFleet()
+		fleet.Clock = func() time.Time { return stamped }
+		reader, writer := askedAt.Add(-c.skew), askedAt.Add(c.skew)
+		e := statusReader(t, fleet, &reader, coord.ModelStatus{Key: "plan", SignIn: "token", Resolves: true,
+			LastAnswer: writer.Add(-c.ago), AnsweredAgo: c.ago})
+		epoch := liveNode(t, e.backends.Coord, "node-c")
+		if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: "node-c", Epoch: epoch,
+			At: askedAt, Models: []coord.ModelStatus{{Key: "plan", SignIn: "token", Resolves: true,
+				LastFailure: &coord.ModelFailure{Kind: "auth", At: askedAt.Add(-5 * time.Minute),
+					Ago: 5 * time.Minute, Said: "401"}}}}); err != nil {
+			t.Fatalf("node-c's record: %v", err)
+		}
+		stamped, reader = askedAt.Add(time.Minute), reader.Add(time.Minute)
+		var r statelog.Reading
+		e.entriesReading(t.Context(), reader, &r)
+		m := conditionOf(t, r.Models, "plan")
+		if got := !m.RefusedAt.IsZero(); got != c.refused {
+			t.Errorf("%s: the sign-in reads refused %v, want %v", c.name, got, c.refused)
+		}
+		if c.refused && !m.RefusedAt.Equal(askedAt.Add(-5*time.Minute)) {
+			t.Errorf("%s: the alarm names the refusal at %v, want its writer's instant shown", c.name, m.RefusedAt)
+		}
+	}
+}
