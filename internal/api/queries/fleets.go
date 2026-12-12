@@ -147,10 +147,13 @@ var fleetJobs = []struct {
 // home the node holding the seat published, every prediction taking its pick
 // as the engine would, so they account for each other.
 func (s Sources) llmFleets(ctx context.Context, _ Params) (any, error) {
-	reports, err := s.modelReports(ctx)
+	reports, statusNow, err := s.modelReports(ctx)
 	if err != nil {
 		return nil, err
 	}
+	// NOW FOLLOWS THE BUCKET'S CLOCK, which the windows it restates are
+	// judged at ([Sources.modelEntry]).
+	now := s.clock()
 	out := FleetsAnswer{Reading: ReadingMember, Fleets: []FleetView{}, Assignments: []FleetAssignment{}}
 	if readsConfig(ctx) {
 		out.Reading = ReadingAdmin
@@ -159,7 +162,6 @@ func (s Sources) llmFleets(ctx context.Context, _ Params) (any, error) {
 	if company == nil {
 		return out, nil
 	}
-	now := s.clock()
 	homes, served := newestHomes(reports)
 	var executors []livestate.ExecutorEntry
 	if s.State != nil {
@@ -189,7 +191,7 @@ func (s Sources) llmFleets(ctx context.Context, _ Params) (any, error) {
 	}
 	for _, key := range company.Providers.ProviderOrder() {
 		entry := company.Providers.LLM[key]
-		e := s.modelEntry(company, organization, key, &entry, local[key], reports, ModelUsage{}, now)
+		e := s.modelEntry(company, organization, key, &entry, local[key], reports, statusNow, ModelUsage{}, now)
 		signals := entrySignals(e, entry.FleetKind())
 		// NOTHING SAID IS NOT SIGNED OUT: an entry no node reports yet keeps
 		// its chance to serve once and report.
