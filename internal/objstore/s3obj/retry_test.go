@@ -859,10 +859,12 @@ func TestTheSessionRequestIsNeverHeldByTheGate(t *testing.T) {
 // holds to what the verbs send), and of names it does not, an attempt is let
 // past a gate whose one place is held only for CreateSession — known by the
 // operation the SDK names in its context, so no other request a directory
-// bucket's URL shares slips through beside it.
+// bucket's URL shares slips through beside it. On a stopped clock: the
+// subtests run once a parallel slot is free, which on a loaded runner can be
+// past the quiet minute that lifts the cut and lets every attempt out.
 func TestOnlyTheSessionRequestPassesTheGate(t *testing.T) {
 	t.Parallel()
-	b := openRetrying(t, s3fake.Start(t, "files"), "", s3obj.Clock{})
+	b := openRetrying(t, s3fake.Start(t, "files"), "", newStoppedClock().Clock())
 	cut, err := s3obj.Enter(t.Context(), b)
 	if err != nil {
 		t.Fatal(err)
