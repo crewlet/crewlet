@@ -35,10 +35,12 @@
 // # Local instants
 //
 // An instant that only shapes what a person sees (a snooze, a do-not-disturb
-// end, the end an operator announces on a notice) holds no node to a promise,
-// so it stays a time.Time, judged on whatever clock its read takes, this
-// node's own included. Its field says so with a `//fleettime:local` comment,
-// its reason on the same line or the one above. That is a convention today;
+// end, the end an operator announces on a notice), or one a node reads and
+// judges itself without storing it or handing it on, holds no other node to a
+// promise, so it stays a time.Time, judged on whatever clock its read takes,
+// this node's own included. Its field or reading says so with a
+// `//fleettime:local` comment, its reason on the same line or the one above.
+// That is a convention today;
 // the rule is that every instant a record field holds is one of the stamps
 // below, a field the store's clock stamps (ADR-0210), or so marked.
 //
