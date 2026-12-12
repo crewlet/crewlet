@@ -1685,31 +1685,42 @@ func readValue[T textual](whole T, start, end int, prior [][2]int, seen *textRea
 
 // keyLayer is the layer of escaped break the lines of the string a key at
 // start stands in are written apart at, which its value is written apart at
-// ([writeValue]): the layer of the nearest quote before the key on its piece
-// ([quoteLayer]), else of the escaped break the piece follows
+// ([writeValue]): of the quote on the key's piece that opens that string as
+// [stringOpening] reads it, one of its breaks' layer where one stands, else
+// the nearest ([quoteLayer]); else of the escaped break the piece follows
 // ([escapeLayer]), looking back no further than [MaxReach]. A key outside
 // any string, after a real line break or none, is at 0: the text does not say
 // what its escaped breaks are ([rule.write]).
 func keyLayer[T textual](text T, start int, prior [][2]int) int {
+	want, nearest := breakLayerAfter(text, start), 0
 	for i := start - 1; i >= max(0, start-MaxReach); i-- {
 		switch {
 		case text[i] == '\n':
-			return 0
+			return nearest
 		case text[i] == '"' && !inSpan(prior, i):
 			k := 0
 			for k < i && text[i-1-k] == '\\' {
 				k++
 			}
-			return quoteLayer(k)
+			l := quoteLayer(k)
+			if l == want {
+				return l
+			}
+			if nearest == 0 {
+				nearest = l
+			}
 		case text[i] == 'n' && i > 0 && text[i-1] == '\\':
 			k := 1
 			for k < i && text[i-1-k] == '\\' {
 				k++
 			}
+			if nearest > 0 {
+				return nearest
+			}
 			return escapeLayer(k)
 		}
 	}
-	return 0
+	return nearest
 }
 
 // quoteLayer is the layer of the string a quote after a run of k backslashes
@@ -3217,17 +3228,7 @@ func flatLine[T textual](line T) bool {
 // ([quoteLayer]), or a key first in a string logged twice took the inner quote
 // into its gutter.
 func stringOpening[T textual](text T, lo, start int, prior [][2]int) int {
-	layer := 1
-	for i := start; i+1 < min(len(text), start+MaxReach) && text[i] != '\n'; i++ {
-		if text[i] == '\\' && text[i+1] == 'n' {
-			k := 1
-			for i-k >= start && text[i-k] == '\\' {
-				k++
-			}
-			layer = max(escapeLayer(k), 1)
-			break
-		}
-	}
+	layer := breakLayerAfter(text, start)
 	open := lo
 	for i := start - 1; i >= lo; i-- {
 		if text[i] != '"' || inSpan(prior, i) {
@@ -3245,6 +3246,22 @@ func stringOpening[T textual](text T, lo, start int, prior [][2]int) int {
 		}
 	}
 	return open
+}
+
+// breakLayerAfter is the layer of the first escaped break after start on its
+// real line ([escapeLayer]), within [MaxReach], or 1 where none stands: the
+// layer a key's string is read at ([stringOpening], [keyLayer]).
+func breakLayerAfter[T textual](text T, start int) int {
+	for i := start; i+1 < min(len(text), start+MaxReach) && text[i] != '\n'; i++ {
+		if text[i] == '\\' && text[i+1] == 'n' {
+			k := 1
+			for i-k >= start && text[i-k] == '\\' {
+				k++
+			}
+			return max(escapeLayer(k), 1)
+		}
+	}
+	return 1
 }
 
 // keysOwnQuote reports whether the quote text[q:e] opens the key at start's

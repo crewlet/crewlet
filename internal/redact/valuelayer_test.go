@@ -9,17 +9,17 @@ import (
 )
 
 // A VALUE IS WRITTEN APART AT ITS STRING'S BREAKS ALONE: a marker for each
-// piece between the escaped breaks of the layer of the nearer of the quote and
-// the break before the key ([redact.Secrets]), each break's spelling outside
-// the markers; a deeper break is the value's text, and a key in no string has
-// its value written whole. The whole text, a stream torn at every byte or at
-// random, a live view and a second pass all write the same.
+// piece between the escaped breaks of the layer of the string's opening quote,
+// one of its breaks' layer before a deeper one, else the break before the key
+// ([redact.Secrets]), each break's spelling outside the markers; a deeper
+// break is the value's text, and a key in no string has its value written
+// whole. Whole, torn at every byte or at random, live, and twice alike.
 //
 // Mutation: write a value apart at the last backslash and `n` of any break,
-// at one layer whatever the key's string or at layer 1 in no string, or open a
-// string only at a quote of its breaks' layer ([stringOpening]), and a row
-// writes a backslash under a marker, a deeper break as a line's, or a run's
-// line as the key's.
+// at one layer whatever the key's string or at layer 1 in no string, open a
+// string only at a quote of its breaks' layer, or take the nearest quote's
+// layer, and a row writes a backslash under a marker, a break as the wrong
+// layer's, or a run's line as the key's.
 func TestAValueIsWrittenApartAtItsStringsBreaksAlone(t *testing.T) {
 	t.Parallel()
 	m := "[REDACTED:password]"
@@ -29,6 +29,8 @@ func TestAValueIsWrittenApartAtItsStringsBreaksAlone(t *testing.T) {
 		{"logged twice", `{"log":"{\"log\":\"password: abc1\\nuser: bob\\n\"}"}` + "\n", `{"log":"{\"log\":\"password: ` + m + `\\n` + m + ` bob\\n\"}"}` + "\n"},
 		{"logged three times", `{"log":"{\"log\":\"{\\\"log\\\":\\\"password: abc1\\\\nuser: bob\\\\n\\\"}\"}"}` + "\n", `{"log":"{\"log\":\"{\\\"log\\\":\\\"password: ` + m + `\\\\n` + m + ` bob\\\\n\\\"}\"}"}` + "\n"},
 		{"a break that ends the value, logged twice", `{"log":"{\"log\":\"password: abc1\\n\"}"}` + "\n", `{"log":"{\"log\":\"password: ` + m + `\\n\"}"}` + "\n"},
+		{"a deeper quote between the key and its string's", `{"log": "x \"password:\n\"    abc1\n\"next: x y"}` + "\n", `{"log": "x \"password:\n\"    ` + m + `\n` + m + ` x y"}` + "\n"},
+		{"a key's own quote before it", `{"log": "\"password\": abc1\ndef2 x"}` + "\n", `{"log": "\"password\": ` + m + `\n` + m + ` x"}` + "\n"},
 		{"a carriage return's break, logged twice", `{"log":"{\"log\":\"password: abc1\\r\\nuser: bob\\r\\n\"}"}` + "\n", `{"log":"{\"log\":\"password: ` + m + `\\r\\n` + m + ` bob\\r\\n\"}"}` + "\n"},
 		{"a deeper break in the value", `{"log":"x\npassword: abc1\\ndef2\nuser: bob\n"}` + "\n", `{"log":"x\npassword: ` + m + `\n` + m + ` bob\n"}` + "\n"},
 		{"a deeper break in the value, logged twice", `{"log":"{\"log\":\"x\\npassword: abc1\\\\ndef2\\nuser: bob\\n\"}"}` + "\n", `{"log":"{\"log\":\"x\\npassword: ` + m + `\\n` + m + ` bob\\n\"}"}` + "\n"},
