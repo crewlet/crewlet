@@ -354,7 +354,9 @@ and absolute deadlines, wherever its row's standing is read, and the timer that 
 open on it), an assistant grant cut to them, a
 [machine token](../concepts/identity-and-access.md#machine-tokens-a-persons-own-and-a-service-accounts)'s
 expiry, a password reset link and a first password link, an invitation (in every read that asks whether it
-is still open, so it holds its seat as long), an artifact's ticket and preview, an MCP server's
+is still open, so it holds its seat as long), an artifact's ticket and preview (and how long a
+browser keeps a file it opened, and the [ready report](../reference/service-objectives.md#the-ready-report)
+about its frame), an MCP server's
 OAuth sign-in (its state and its record), a seat's
 [Slack install link](../integrations/slack.md#per-agent-access-from-the-agents-tab) (its state and the claims on
 its nonce), a model's [device sign-in](../concepts/llm-backends.md#codex-signs-in-by-device-code) and
@@ -364,7 +366,9 @@ minutes, and its start, refused only when it stands more than 60 seconds past th
 turn's [wall-clock cap](../concepts/scheduling.md#hard-wall-clock-timeout) (wherever a segment, the poll or a
 collection judges it), and how long a seat's
 [save of a running session](../concepts/code-sandbox.md#a-running-jobs-session-saved-as-it-works) counts
-against its allowance. The signing node stamps the deadline at the latest the fleet's
+against its allowance, and how long an artifact upload's
+[reservation](../concepts/artifacts.md#uploads-and-quotas) holds its bytes (wherever the ledger, the
+storage limit or a refusal's `Retry-After` reads it). The signing node stamps the deadline at the latest the fleet's
 time can be (its clock less its offset, plus the most the measure can err
 by) and the judging node reads it at the earliest, so two clocks' errors make
 a deadline late by at most twice the sum of the two bounds and never early,
@@ -390,8 +394,8 @@ ends its reads. The reasoning is
 beats after a node boots, while it cannot reach the register, or while its
 measure errs by more than an hour (a Slack install link: by more than 3
 minutes 45 seconds; a session, an assistant grant, a machine token, a password
-link, an invitation, an artifact's ticket, a scheduled turn's cap and a save's
-count: by more than 10 seconds, so each is honoured at most 40 seconds late,
+link, an invitation, an artifact's ticket, an upload's reservation, a scheduled
+turn's cap and a save's count: by more than 10 seconds, so each is honoured at most 40 seconds late,
 where a healthy measure errs by about a second; a step-up proof, an agent's
 grant and a held act's lapse likewise, so each ends at most 40 seconds early,
 where an hour a side could end a short window at once). Then a deadline is

@@ -71,5 +71,7 @@
 // the dashboard reports how long each frame took from its ticket to the page's
 // bridge hello. [Beacon] admits those reports: one per frame, bound to a frame
 // this fleet minted for the reporting credential, never longer than the frame
-// has existed, and at most a sustained one a second per credential.
+// has existed, and at most a sustained one a second per credential. The
+// frame's ticket is judged on the fleet's time it was minted on (ADR-0203):
+// a node ahead of the minter never refuses as ended a ticket it opens.
 package objectives

@@ -211,7 +211,7 @@ func TestTheArtifactsRoutesAndQuestionsShareOneMux(t *testing.T) {
 	t.Parallel()
 	estate := apiArtifacts{}
 	gate := artifactsGate(estate)
-	ready, err := objectives.NewBeacon(objectives.NewMeter(nil, nil), nil)
+	ready, err := objectives.NewBeacon(objectives.NewMeter(nil, nil), nil, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

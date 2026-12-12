@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // staleReads is the reservations answering the first read of one upload's
@@ -56,7 +57,8 @@ func TestAClaimAsksTheWindowInTheRoundThatTakesTheUpload(t *testing.T) {
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 	upload := uuid.NewString()
 	res := &staleReads{Fleet: memory.NewFleet(), upload: upload, stale: 1}
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now },
+		fleet: fleettime.New(func() time.Time { return now }, nil)}
 	// NO WINDOW LEASE: the store closed the window.
 	if _, err := s.writeRecord(t.Context(), &record{ID: upload, Principal: "ada", Purpose: purposePublish,
 		Created: now, Expires: now.Add(time.Hour), State: stateOpen}, 0); err != nil {

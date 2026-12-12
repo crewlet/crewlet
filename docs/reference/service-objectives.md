@@ -75,7 +75,7 @@ A report is admitted only if:
 
 - it names a live frame this deployment minted for the reporting credential, verified as the artifact origin verifies the frame's ticket, so no caller reports a frame somebody else opened;
 - the frame has not reported before; the node remembers reported frames until their ticket ends (at most 65 536; past that a report waits for the earliest to end rather than be remembered loosely and counted twice);
-- it is no longer than the frame has existed;
+- it is no longer than the frame can have existed: its ticket's lifetime less the time the ticket has left on the [fleet's time](../guides/deployment.md#signed-on-one-node-judged-on-another), plus 40 seconds for the errors of the minting and the judging node's clocks;
 - its credential sends at most a sustained one per second, after a burst of thirty (a dashboard reopening every frame after a reconnect).
 
 Each node's memory is its own: a frame reported to two nodes is counted once on each, which the per-credential limit bounds. Each admitted report is recorded into `crewlet.artifacts.ready.duration` by its outcome and counted as one `artifact_ready` event.

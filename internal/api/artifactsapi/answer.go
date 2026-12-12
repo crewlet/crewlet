@@ -240,10 +240,11 @@ func writeFailed(w http.ResponseWriter, r *http.Request, key, verb string, err e
 		if pending.Uploads {
 			detail["unit"] = "uploads"
 		}
-		detail["until"] = pending.Until.UTC()
+		detail["until"] = pending.Until.Shown().UTC()
 		// WHEN THE EARLIEST HOLD LAPSES ON ITS OWN is when a retry can
-		// land without anything else finishing.
-		httpjson.ThrottledWith(w, httpjson.CodeUploadsOutstanding, time.Until(pending.Until), detail)
+		// land without anything else finishing: the most time left on the
+		// fleet's time it is judged on, rounded up, so no retry lands first.
+		httpjson.ThrottledWith(w, httpjson.CodeUploadsOutstanding, pending.RetryAfter, detail)
 	case errors.As(err, &content):
 		detail["path"] = content.Path
 		failClient(httpjson.CodeContentRefused)

@@ -59,8 +59,8 @@
 // An instant crosses the type boundary only at a door a reader can find:
 //
 //   - Shown, on each type: the instant for display, a log line, or an encoding
-//     (a signed string's Unix seconds, a row's column, a header's max-age).
-//     What it answers is never judged against a clock.
+//     (a signed string's Unix seconds, a row's column). What it answers is
+//     never judged against a clock.
 //   - StoredDeadline and StoredStarted: a stamp a decoder read back from its
 //     own column, string or token. The enclosing function carries a
 //     `//fleettime:decode` marker, so a rebuilt stamp is never minted anywhere
@@ -72,7 +72,8 @@
 //   - Started.Age: the least time since a start, a duration read at the
 //     earliest edge, for a record or a window its holder keeps.
 //   - Deadline.Until: the least time left before a deadline, read at the
-//     earliest edge, for a local timer or a context that must not end first.
+//     earliest edge, for a local timer or a context that must not end first,
+//     or a header's max-age that must not outlive this node's Passed.
 //   - Lapse.Until: the most time left before a lapse, read at the latest
 //     edge, for a local timer that must fire no later than it passes.
 //   - Clock.DeadlinesPassedBy and Clock.LapsesPassedBy: a query's bound for a
