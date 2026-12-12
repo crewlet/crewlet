@@ -610,6 +610,14 @@ func keyedKeyIn[T textual](s T) bool {
 	return false
 }
 
+// keyedLine reports whether the line from pos, its content from from to
+// lineTo, before its break and read whole ([contentEnd]), names keys of its
+// own where a value read below a key would run to to: a map's line
+// ([mapLine]), or a keyed rule's key before to ([keyedKeyBefore]).
+func keyedLine[T textual](text T, pos, from, lineTo, to int) bool {
+	return mapLine(text[from:lineTo]) || keyedKeyBefore(text[pos:lineTo], to-pos)
+}
+
 // keyedKeyBefore reports whether a keyed rule's key begins in s before by:
 // where a value read below its key would begin, which a key there names
 // instead ([valueRead.lines]).

@@ -2616,8 +2616,7 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 			if suffixed && to >= at+len(content) {
 				to, ran = at+len(content), false
 			}
-			// A line's keys are read before its break, whole ([contentEnd]).
-			if lineTo := contentEnd(r.text, from, lineEnd); key >= 0 && pos+key < to || !suffixed && !blank && (mapLine(r.text[from:lineTo]) || keyedKeyBefore(r.text[pos:lineTo], to-pos)) {
+			if key >= 0 && pos+key < to || !suffixed && !blank && keyedLine(r.text, pos, from, contentEnd(r.text, from, lineEnd), to) {
 				// The key on the line is where the value would be: in
 				// the gutter, which the key's own line can have spelled
 				// the same way, or in the first word after it. So is any
