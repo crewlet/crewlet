@@ -480,12 +480,11 @@ func (r rule) apply(text string) string {
 // between the escaped line breaks in it at layer, the layer the value was read
 // at, the breaks written as they stand ([writeValue]).
 //
-// A value runs on through an escaped break: `export PASSWORD=Xk9\nQ2#vL8`
-// holds one password, `"pwd=hunter2\nnext"` a password and the next line, and
-// the text cannot say which. Replaced whole, two lines would become one and a
-// second pass read a key across them; ended at the break, a password's rest
-// would be published. In pieces, nothing is published and every line stays,
-// at the cost of redacting the word after a break that is a line's.
+// A value runs on through an escaped break: in a string, the break is a line's
+// and each piece is replaced apart, every line staying. Outside one
+// (`export PASSWORD=Xk9\nQ2#vL8`) the text does not say whether `\n` is a
+// break or the password's, so the value is one piece: a word read across the
+// break hides to the next spacing (`password: abc1\nuser: bob` hides `user:`).
 func (r rule) write(b *strings.Builder, replaced string, layer int) {
 	writeRule(r, b, replaced, layer)
 }
@@ -1682,13 +1681,13 @@ func readValue[T textual](whole T, start, end int, prior [][2]int, seen *textRea
 // ([writeValue]): the layer of the nearest quote before the key on its piece
 // ([quoteLayer]), else of the escaped break the piece follows
 // ([escapeLayer]), looking back no further than [MaxReach]. A key outside
-// any string, after a real line break, is read at layer 1, as a string's,
-// since the text cannot say which its escaped breaks are ([rule.write]).
+// any string, after a real line break or none, is at 0: the text does not say
+// what its escaped breaks are ([rule.write]).
 func keyLayer[T textual](text T, start int, prior [][2]int) int {
 	for i := start - 1; i >= max(0, start-MaxReach); i-- {
 		switch {
 		case text[i] == '\n':
-			return 1
+			return 0
 		case text[i] == '"' && !inSpan(prior, i):
 			k := 0
 			for k < i && text[i-1-k] == '\\' {
@@ -1703,7 +1702,7 @@ func keyLayer[T textual](text T, start int, prior [][2]int) int {
 			return escapeLayer(k)
 		}
 	}
-	return 1
+	return 0
 }
 
 // quoteLayer is the layer of the string a quote after a run of k backslashes
@@ -2240,7 +2239,8 @@ type aValue struct {
 	firstQuote bool
 	// layer and alsoLayer are the layer of escaped break the rule writes
 	// each range apart at, the key's string's ([keyLayer]), or 0 where the
-	// value holds no break and is one piece ([writeValue]).
+	// value holds no break, or the key stands in no string: one piece
+	// ([writeValue]).
 	layer, alsoLayer int
 	// runs are the stretches of a key's last run the read went past to a
 	// value below ([valueRead.withRuns]), in order and apart, or none: the

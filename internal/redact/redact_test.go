@@ -392,8 +392,8 @@ func TestTwoPrivateKeysDoNotSwallowWhatIsBetweenThem(t *testing.T) {
 // ends where no password goes on: at an armour line's armour, a marker, and an
 // escaped line break that only punctuation follows to the next space (the
 // string's closing quote). An escaped break followed by a letter or digit stays
-// in the value, redacted on either side, so a password holding a backslash and
-// an `n` or `r` is not published past them. A token's match stops at an armour.
+// in the value, redacted on either side in a string and with it outside one, so
+// a password holding a backslash and an `n` or `r` is not published past them. A token's match stops at an armour.
 // Each is stable under a second pass.
 //
 // Mutation: replace the whole match, end at every escaped break or at none,
@@ -408,8 +408,9 @@ func TestAPasswordsValueIsAllItsRuleReplaces(t *testing.T) {
 		"after an escaped break":  {`{"k": "password:\n  hunter2 x"}`, `{"k": "password:\n  ` + m + `"}`},
 		"after an escaped CRLF":   {`"pwd=\r\nhunter2 x"`, `"pwd=\r\n` + m + ` x"`},
 		"across an escaped break": {`"pwd=hunter2\nnext" x`, `"pwd=` + m + `\n` + m + ` x`},
-		"across an escaped CRLF":  {`pwd=Xk9\r\nQ2#vL8 x`, `pwd=` + m + `\r\n` + m + ` x`},
-		"holding a backslash-n":   {`export DB_PASSWORD=Xk9\nQ2#vL8pZ`, `export DB_PASSWORD=` + m + `\n` + m},
+		"across an escaped CRLF":  {`"pwd=Xk9\r\nQ2#vL8" x`, `"pwd=` + m + `\r\n` + m + ` x`},
+		"holding a backslash-n":   {`export DB_PASSWORD=Xk9\nQ2#vL8pZ`, `export DB_PASSWORD=` + m},
+		"holding a backslash-r-n": {`pwd=Xk9\r\nQ2#vL8 x`, `pwd=` + m + ` x`},
 		"holding a backslash-r":   {`mysql -u root --password=r00t\rT0ps3cret -e x`, `mysql -u root --password=` + m + ` -e x`},
 		"in a string escaped twice, its break straight after the key": {
 			`{"v": "pwd=\\nabc"}`, `{"v": "pwd=\\n` + m,
@@ -753,7 +754,7 @@ func TestAPasswordsValueIsReadWhereItsWrappingPutsIt(t *testing.T) {
 			"\"{\\\"k\\\": \\\"password:\\\\n" + m + "\\\\n\\\"}\"\n",
 		},
 		"a value on a later line with an escaped break in it, run on across it as on the key's line": {
-			"Password:\nXk9\\nQ2#vL8\n", "Password:\n" + m + "\\n" + m + "\n",
+			"Password:\nXk9\\nQ2#vL8\n", "Password:\n" + m + "\n",
 		},
 		"under a key beside another's value, its quote the value's": {
 			"    change_password(old_password=\"hunter2\", new_password=\n                    \"hunter3x9\")\n",
@@ -852,10 +853,10 @@ func TestAPasswordsValueIsReadNoFurtherThanAValueIs(t *testing.T) {
 		},
 		"punctuation before another key on its line": {"password: \" pwd: x\n\"y\"\n", "password: " + m + " pwd: " + m + "\n\"y\"\n"},
 		"an escaped break in a value, a key with its own value after it": {
-			"export PASSWORD=Xk9\\nQ2#vL8 pwd=abc\n", "export PASSWORD=" + m + "\\n" + m + " pwd=" + m + "\n",
+			"export PASSWORD=Xk9\\nQ2#vL8 pwd=abc\n", "export PASSWORD=" + m + " pwd=" + m + "\n",
 		},
 		"an escaped break in a value, a key with punctuation after it": {
-			"pwd=ab\\ncd pwd=\" next\n", "pwd=" + m + "\\n" + m + " pwd=" + m + " next\n",
+			"pwd=ab\\ncd pwd=\" next\n", "pwd=" + m + " pwd=" + m + " next\n",
 		},
 		"an escaped break in a value, a key straight after it": {
 			"\"pwd=hunter2\\npassword: x\"\n", "\"pwd=" + m + "\\npassword: " + m + "\n",
