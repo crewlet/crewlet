@@ -577,6 +577,11 @@ type TurnCompleted struct {
 	// never zero — the usage reader then sums the turn from its records
 	// (internal/store's usage day).
 	Turn *TurnTally `json:"turn,omitempty"`
+	// ToldThrough is where on the access log the turn was told through: its
+	// own told record, else what it read at dispatch. Absent where unknown (an
+	// older build, a told write that never landed), which orders a note the
+	// turn's reflection keeps against no access change.
+	ToldThrough *ToldPosition `json:"told_through,omitempty"`
 }
 
 // TurnPark is a turn's park as busy time counts it (ADR-0207): from Since,
