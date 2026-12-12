@@ -335,3 +335,139 @@ func TestReadWrappedRefusesWhatIsNotAKeyring(t *testing.T) {
 		}
 	}
 }
+
+// handoffSource is source with a handoff file in a directory of its own, and
+// a service account token file that does not exist: a start that takes the
+// handed-over token must not need it.
+func handoffSource(t *testing.T, v *vaultkeyringtest.Vault) (login, start vaultkeyring.Source) {
+	t.Helper()
+	login = source(t, v)
+	login.HandoffFile = filepath.Join(t.TempDir(), "token")
+	start = login
+	start.TokenFile = filepath.Join(t.TempDir(), "absent")
+	return login, start
+}
+
+// A token handed over is taken by one start, which logs in nowhere itself and
+// leaves no token behind; the next start finds none and says it needs a
+// fresh login, asking Vault nothing.
+func TestAHandedOverTokenOpensOneStartAndIsGoneAfterIt(t *testing.T) {
+	t.Parallel()
+	v := vaultkeyringtest.New(t)
+	key := bytes.Repeat([]byte{4}, 32)
+	wrapped := map[string]string{"key-1": v.Wrap(t, key)}
+	login, start := handoffSource(t, v)
+
+	lease, err := vaultkeyring.Handoff(t.Context(), login)
+	if err != nil || lease != 300*time.Second {
+		t.Fatalf("handoff: %v, lease %s; want the role's 5-minute token", err, lease)
+	}
+	info, err := os.Stat(login.HandoffFile)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the handed-over token is %v (%v), want a file only its owner reads", info, err)
+	}
+	if leftovers, _ := filepath.Glob(filepath.Join(filepath.Dir(login.HandoffFile), ".handoff-*")); len(leftovers) != 0 {
+		t.Errorf("the handoff left %v beside the token", leftovers)
+	}
+
+	plain, err := vaultkeyring.Unwrap(t.Context(), start, wrapped)
+	if err != nil || plain["key-1"] != base64.StdEncoding.EncodeToString(key) {
+		t.Fatalf("a start with the handed-over token: %v, %q", err, plain["key-1"])
+	}
+	if _, err := os.Stat(login.HandoffFile); !os.IsNotExist(err) {
+		t.Errorf("the token outlasts the start that took it: %v", err)
+	}
+	logins, decrypts, unhandled := v.Calls()
+	if logins != 1 || decrypts != 1 || len(unhandled) != 0 {
+		t.Errorf("Vault saw %d logins, %d decrypts and %v; want the handoff's login and one decrypt", logins, decrypts, unhandled)
+	}
+
+	_, err = vaultkeyring.Unwrap(t.Context(), start, wrapped)
+	if !errors.Is(err, vaultkeyring.ErrHandoffSpent) || !errors.Is(err, vaultkeyring.ErrUnwrap) {
+		t.Fatalf("a second start answered %v, want ErrHandoffSpent", err)
+	}
+	if again, decryptsAgain, _ := v.Calls(); again != 1 || decryptsAgain != 1 {
+		t.Errorf("a start with no token asked Vault (%d logins, %d decrypts in all)", again, decryptsAgain)
+	}
+}
+
+// A start that fails part way has still removed the token: nothing running
+// beside a half-started engine can log in with it.
+func TestAFailedStartLeavesNoHandedOverToken(t *testing.T) {
+	t.Parallel()
+	v := vaultkeyringtest.New(t)
+	v.Echo = true
+	login, start := handoffSource(t, v)
+	if _, err := vaultkeyring.Handoff(t.Context(), login); err != nil {
+		t.Fatalf("handoff: %v", err)
+	}
+	wrapped := map[string]string{"key-1": "vault:v1:bm90LXdyYXBwZWQtYnktdGhpcy1rZXk="}
+	_, err := vaultkeyring.Unwrap(t.Context(), start, wrapped)
+	if err == nil || errors.Is(err, vaultkeyring.ErrHandoffSpent) {
+		t.Fatalf("an entry Vault cannot open answered %v, want the decrypt's failure", err)
+	}
+	carriesNone(t, err, secretsOf(v, wrapped))
+	if _, err := os.Stat(login.HandoffFile); !os.IsNotExist(err) {
+		t.Errorf("the token outlasts the failed start: %v", err)
+	}
+}
+
+// Only a short, non-renewable token is handed over: one that outlives the
+// projected token it replaces, or can be kept alive, is refused and written
+// nowhere, naming the role and what to set.
+func TestOnlyAShortBatchTokenIsHandedOver(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name      string
+		lease     int
+		renewable bool
+		want      string
+	}{
+		{"an hour's token", 3600, false, "token_ttl"},
+		{"a token with no lease", 0, false, "token_ttl"},
+		{"a renewable token", 300, true, "token_type batch"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			v := vaultkeyringtest.New(t)
+			v.LeaseSeconds, v.Renewable = c.lease, c.renewable
+			login, _ := handoffSource(t, v)
+			_, err := vaultkeyring.Handoff(t.Context(), login)
+			if !errors.Is(err, vaultkeyring.ErrHandoff) || !strings.Contains(err.Error(), c.want) ||
+				!strings.Contains(err.Error(), v.Role) {
+				t.Fatalf("handoff answered %v, want ErrHandoff naming the role and %q", err, c.want)
+			}
+			carriesNone(t, err, secretsOf(v, nil))
+			if _, err := os.Stat(login.HandoffFile); !os.IsNotExist(err) {
+				t.Errorf("a refused token was handed over: %v", err)
+			}
+		})
+	}
+	t.Run("ten minutes, the most", func(t *testing.T) {
+		t.Parallel()
+		v := vaultkeyringtest.New(t)
+		v.LeaseSeconds = int(vaultkeyring.MaxHandoffLease / time.Second)
+		login, _ := handoffSource(t, v)
+		if _, err := vaultkeyring.Handoff(t.Context(), login); err != nil {
+			t.Fatalf("a token of the longest lease allowed: %v", err)
+		}
+	})
+}
+
+// A refused login hands nothing over and repeats neither the service account
+// token nor anything Vault echoes of it.
+func TestARefusedHandoffLoginCarriesNoToken(t *testing.T) {
+	t.Parallel()
+	v := vaultkeyringtest.New(t)
+	v.Echo = true
+	login, _ := handoffSource(t, v)
+	login.Role = "company-b-engine"
+	_, err := vaultkeyring.Handoff(t.Context(), login)
+	if !errors.Is(err, vaultkeyring.ErrHandoff) || !strings.Contains(err.Error(), "company-b-engine") {
+		t.Fatalf("a refused login answered %v, want ErrHandoff naming the role", err)
+	}
+	carriesNone(t, err, secretsOf(v, nil))
+	if _, err := os.Stat(login.HandoffFile); !os.IsNotExist(err) {
+		t.Errorf("a refused login handed something over: %v", err)
+	}
+}

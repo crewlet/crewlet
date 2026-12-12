@@ -34,14 +34,20 @@
 // the token elsewhere), and plain http only to a literal loopback address or
 // `localhost` ([PlainHTTPAllowed]), since the answers carry keys.
 //
+// # A token handed over at start
+//
+// With a handoff file, another process logs in ([Handoff], an init container
+// alone holding the service account token) and leaves a short-lived token
+// there, which [Unwrap] takes and removes before asking Vault anything.
+//
+// So once the engine has started, nothing it can read logs in to Vault. A
+// second start finds no token ([ErrHandoffSpent]) and needs a fresh login.
+//
 // # What the engine's user can read
 //
-// For the pod's life the token file and the wrapped entries stay readable by
-// the user the engine runs as, so anything running as that user can log in as
-// the engine's role and decrypt them. That is no regression: a keyring held in
-// the file is readable by the same user in the clear. A token handed over once
-// at start and then removed (an init container's short-lived token) would
-// close it, and is not built.
+// Without a handoff, the token file stays readable by the engine's user for
+// the pod's life, so anything running as that user can decrypt the entries:
+// no regression, as a keyring held in the file is readable in the clear.
 //
 // # Why a leaf
 //
@@ -58,6 +64,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net"
 	"net/http"
@@ -87,6 +94,9 @@ type Source struct {
 	TransitMount string
 	// TransitKey is the transit key every entry is wrapped under.
 	TransitKey string
+	// HandoffFile, set, is where a Vault token is handed over for one start
+	// ([Handoff]): [Unwrap] takes it from there and does not log in.
+	HandoffFile string
 }
 
 // requestTimeout bounds each call to Vault. A login may make Vault fetch the
@@ -104,6 +114,19 @@ const (
 
 // ErrUnwrap is every failure to open a wrapped keyring.
 var ErrUnwrap = errors.New("the keyring could not be unwrapped from Vault")
+
+// ErrHandoffSpent is a start that finds no handed-over token: one is handed
+// over per login and taken by the first start, so a restarted engine needs a
+// fresh login, which under Kubernetes means its pod's init containers again.
+var ErrHandoffSpent = errors.New("no Vault token was handed over for this start")
+
+// ErrHandoff is every failure to log in and hand a token over.
+var ErrHandoff = errors.New("no Vault token could be handed over")
+
+// MaxHandoffLease is the longest a handed-over token may live: no longer than
+// the projected service account token it stands in for, so the handoff never
+// leaves a credential behind that outlives the one it replaces.
+const MaxHandoffLease = 10 * time.Minute
 
 // PlainHTTPAllowed reports whether a Vault address on host may be plain http:
 // a literal loopback address or `localhost`, never a name that resolves
@@ -155,41 +178,37 @@ func ReadWrapped(dir string) (map[string]string, error) {
 	return wrapped, nil
 }
 
-// Unwrap logs in to Vault and decrypts each wrapped entry, returning each
-// entry's plaintext (base64, as Vault returns it) by key id. The token is
-// dropped when it returns.
+// Unwrap logs in to Vault, or takes the token handed over in src.HandoffFile,
+// and decrypts each wrapped entry, returning each one's plaintext (base64, as
+// Vault returns it) by key id. The token is dropped when it returns.
 func Unwrap(ctx context.Context, src Source, wrapped map[string]string) (map[string]string, error) {
-	raw, err := readLimited(src.TokenFile, maxTokenBytes)
-	if err != nil {
-		return nil, fmt.Errorf("%w: reading the service account token: %w", ErrUnwrap, err)
+	// A handed-over token is taken first, so it is gone however the rest goes.
+	var handed, jwt string
+	var err error
+	if src.HandoffFile != "" {
+		handed, err = takeHandoff(src.HandoffFile)
+	} else {
+		jwt, err = serviceAccountToken(src.TokenFile, ErrUnwrap)
 	}
-	jwt := strings.TrimSpace(string(raw))
-	if jwt == "" {
-		return nil, fmt.Errorf("%w: the service account token file %s is empty", ErrUnwrap, src.TokenFile)
-	}
-	c, err := newClient(src)
 	if err != nil {
 		return nil, err
 	}
-	secrets := []string{jwt}
+	c, err := newClient(src)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnwrap, err)
+	}
+	c.secrets = []string{handed, jwt}
 	for _, ciphertext := range wrapped {
-		secrets = append(secrets, ciphertext)
+		c.secrets = append(c.secrets, ciphertext)
 	}
-	c.secrets = secrets
-
-	var login struct {
-		Auth struct {
-			ClientToken string `json:"client_token"`
-		} `json:"auth"`
-	}
-	if err := c.post(ctx, "auth/"+src.AuthMount+"/login", "", map[string]string{"role": src.Role, "jwt": jwt}, &login); err != nil {
-		return nil, fmt.Errorf("%w: logging in at auth/%s as role %q: %w", ErrUnwrap, src.AuthMount, src.Role, err)
-	}
-	token := login.Auth.ClientToken
+	token := handed
 	if token == "" {
-		return nil, fmt.Errorf("%w: logging in at auth/%s as role %q: Vault returned no token", ErrUnwrap, src.AuthMount, src.Role)
+		auth, err := c.login(ctx, src, jwt)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrUnwrap, err)
+		}
+		token = auth.ClientToken
 	}
-	c.secrets = append(c.secrets, token)
 
 	plain := make(map[string]string, len(wrapped))
 	decrypt := src.TransitMount + "/decrypt/" + src.TransitKey
@@ -212,6 +231,117 @@ func Unwrap(ctx context.Context, src Source, wrapped map[string]string) (map[str
 	return plain, nil
 }
 
+// Handoff logs in as src.Role with src.TokenFile and writes the Vault token to
+// src.HandoffFile, mode 0600, for the engine's next start ([Unwrap]). It
+// refuses a renewable token or one living past [MaxHandoffLease].
+func Handoff(ctx context.Context, src Source) (time.Duration, error) {
+	if src.HandoffFile == "" {
+		return 0, fmt.Errorf("%w: no handoff file is configured", ErrHandoff)
+	}
+	jwt, err := serviceAccountToken(src.TokenFile, ErrHandoff)
+	if err != nil {
+		return 0, err
+	}
+	c, err := newClient(src)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrHandoff, err)
+	}
+	c.secrets = []string{jwt}
+	auth, err := c.login(ctx, src, jwt)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrHandoff, err)
+	}
+	lease := time.Duration(auth.LeaseDuration) * time.Second
+	at := fmt.Sprintf("auth/%s as role %q", src.AuthMount, src.Role)
+	switch {
+	case auth.Renewable:
+		return 0, fmt.Errorf("%w: logging in at %s gave a renewable token, which whoever holds it can keep alive: "+
+			"have the role issue batch tokens (token_type batch)", ErrHandoff, at)
+	case lease <= 0 || lease > MaxHandoffLease:
+		return 0, fmt.Errorf("%w: logging in at %s gave a token living %s, and a handed-over token lives at most %s: "+
+			"set the role's token_ttl to %s or less", ErrHandoff, at, lease, MaxHandoffLease, MaxHandoffLease)
+	}
+	if err := writeHandoff(src.HandoffFile, auth.ClientToken); err != nil {
+		return 0, fmt.Errorf("%w: writing %s: %w", ErrHandoff, src.HandoffFile, err)
+	}
+	return lease, nil
+}
+
+// loginAuth is the part of Vault's login answer a start reads.
+type loginAuth struct {
+	ClientToken   string `json:"client_token"`
+	LeaseDuration int64  `json:"lease_duration"`
+	Renewable     bool   `json:"renewable"`
+}
+
+// login logs in at auth/<mount>/login as src.Role and adds the token to what
+// c's errors never carry.
+func (c *client) login(ctx context.Context, src Source, jwt string) (loginAuth, error) {
+	var answer struct {
+		Auth loginAuth `json:"auth"`
+	}
+	if err := c.post(ctx, "auth/"+src.AuthMount+"/login", "", map[string]string{"role": src.Role, "jwt": jwt}, &answer); err != nil {
+		return loginAuth{}, fmt.Errorf("logging in at auth/%s as role %q: %w", src.AuthMount, src.Role, err)
+	}
+	if answer.Auth.ClientToken == "" {
+		return loginAuth{}, fmt.Errorf("logging in at auth/%s as role %q: Vault returned no token", src.AuthMount, src.Role)
+	}
+	c.secrets = append(c.secrets, answer.Auth.ClientToken)
+	return answer.Auth, nil
+}
+
+// serviceAccountToken reads the token a login presents, failing as kind.
+func serviceAccountToken(path string, kind error) (string, error) {
+	raw, err := readLimited(path, maxTokenBytes)
+	if err != nil {
+		return "", fmt.Errorf("%w: reading the service account token: %w", kind, err)
+	}
+	jwt := strings.TrimSpace(string(raw))
+	if jwt == "" {
+		return "", fmt.Errorf("%w: the service account token file %s is empty", kind, path)
+	}
+	return jwt, nil
+}
+
+// takeHandoff reads the handed-over token and removes it before Vault is
+// asked anything, so a start that fails part way leaves no token behind.
+func takeHandoff(path string) (string, error) {
+	raw, err := readLimited(path, maxTokenBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%w: %w: %s holds none; a token is handed over once per login (crewlet secrets "+
+			"vault-login), so this start needs a fresh one", ErrUnwrap, ErrHandoffSpent, path)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: reading the handed-over token: %w", ErrUnwrap, err)
+	}
+	if err := os.Remove(path); err != nil {
+		return "", fmt.Errorf("%w: removing the handed-over token, which must not outlast the start: %w", ErrUnwrap, err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return "", fmt.Errorf("%w: the handed-over token file %s is empty", ErrUnwrap, path)
+	}
+	return token, nil
+}
+
+// writeHandoff puts token at path in one rename, so a start never reads half
+// a token, with mode 0600.
+func writeHandoff(path, token string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".handoff-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.WriteString(token); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
 // client is one start's conversation with Vault. secrets are the values its
 // errors must never carry.
 type client struct {
@@ -223,22 +353,22 @@ type client struct {
 func newClient(src Source) (*client, error) {
 	base, err := url.Parse(strings.TrimRight(src.Address, "/"))
 	if err != nil || base.Host == "" {
-		return nil, fmt.Errorf("%w: the address %q is not a URL", ErrUnwrap, src.Address)
+		return nil, fmt.Errorf("the address %q is not a URL", src.Address)
 	}
 	// Checked again here, not only where the address is configured: the
 	// answers carry keys, so no caller reaches Vault over plain http elsewhere.
 	if base.Scheme != "https" && (base.Scheme != "http" || !PlainHTTPAllowed(base.Hostname())) {
-		return nil, fmt.Errorf("%w: the address %q is not https, or plain http on a loopback address", ErrUnwrap, src.Address)
+		return nil, fmt.Errorf("the address %q is not https, or plain http on a loopback address", src.Address)
 	}
 	var pool *x509.CertPool
 	if src.CAFile != "" {
 		pem, err := readLimited(src.CAFile, maxResponseBytes)
 		if err != nil {
-			return nil, fmt.Errorf("%w: reading the CA bundle: %w", ErrUnwrap, err)
+			return nil, fmt.Errorf("reading the CA bundle: %w", err)
 		}
 		pool = x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("%w: the CA bundle %s holds no PEM certificate", ErrUnwrap, src.CAFile)
+			return nil, fmt.Errorf("the CA bundle %s holds no PEM certificate", src.CAFile)
 		}
 	}
 	dialer := &net.Dialer{Timeout: requestTimeout, KeepAlive: requestTimeout}

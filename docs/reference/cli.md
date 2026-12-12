@@ -68,6 +68,7 @@ subcommand below is served by it.
 | `crewlet secrets unset <NAME>` | Remove a stored secret. `admin` through a node |
 | `crewlet secrets get <NAME> -reveal` | Print one stored value to stdout: break-glass, audited, CLI-only. `admin` through a node and a person present; a machine token is refused whatever it carries, so the token read is a Tier A one |
 | `crewlet secrets rekey [-dry-run]` | Re-encrypt stored secrets under the active keyring key. `admin` through a node |
+| `crewlet secrets vault-login` | Log in to Vault as `secrets.vault.role` with `token_file` and hand the token to the engine's next start in `secrets.vault.handoff_file`, as an init container does ([Keeping the keyring in Vault](../concepts/secret-store.md#keeping-the-keyring-in-vault)) |
 | `crewlet search eval [-store PATH]` | Measure the two-stage semantic search against the exact scan on the vectors a store file holds. Ground truth is the exact scan's own top-K, so no judgement is authored; exits non-zero below the floor for that corpus size |
 | `crewlet assistant eval -suite DIR` | Run a directory of evaluation cases through Ask Crewlet's orchestrator and catalogue in process: each case's scripted rounds by default (deterministic, no model called), or a candidate `providers.llm` entry with `-model KEY` to measure a model before switching to it. Exits non-zero when any case fails |
 | `crewlet llm list` | Every `providers.llm` entry the company declares: harness, model, how signed in |
@@ -902,6 +903,14 @@ Re-encrypts every stored secret not already sealed under `secrets.active_key_id`
 Each envelope names its sealing key, so mixed-key states decrypt correctly throughout. `-dry-run` lists what would re-encrypt without decrypting anything, reading the key id off each envelope, and counts the engine's key and, through a running node, the identity estate's values, Ask Crewlet's and the executor sessions' still under another key beside your names.
 
 The store is shared, so run this **once for the fleet**, not per node. A run through a node's API sends the key id it expects (`-config`'s `secrets.active_key_id`, which `-dry-run` also judges against, which is why a rekey needs the Tier A file even through `-api`) and is **refused with a 409** if that node seals under a different `active_key_id`: a silent success would report a rotation the fleet did not make. It aborts rather than half-completing if any record cannot be opened with the keyring in hand, because retiring the old key on a partial pass makes a secret unreadable for ever. It never undoes a write that lands while it runs: each record is re-sealed only at the version it read, so a record rotated meanwhile is judged again on what it holds now, and a deleted record stays deleted. A person whose re-seal nobody could confirm fails the run with what did move; running again moves only what is still under an old key.
+
+### `crewlet secrets vault-login`
+
+```
+crewlet secrets vault-login [-config PATH]
+```
+
+For a keyring kept in Vault with `secrets.vault.handoff_file` set: logs in at `auth/<auth_mount>/login` as `role` with the token in `token_file`, and writes the Vault token to `handoff_file` (mode `0600`, in one rename) for the engine's next start to take and remove. It prints the role, the file and the token's lease, never the token, reaches no store, and refuses a renewable token or one living longer than 10 minutes. Run it where `token_file` is readable and the engine is not, such as a Kubernetes init container. See [Keeping the keyring in Vault](../concepts/secret-store.md#keeping-the-keyring-in-vault).
 
 ---
 
