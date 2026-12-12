@@ -108,8 +108,8 @@ func (d *advisorDesk) Refresh(_ context.Context, c advisordomain.Call, key strin
 
 func (d *advisorDesk) Move(_ context.Context, c advisordomain.Call, key string, m advisordomain.Move,
 	ifMatch uint64) (statelog.Result, error) {
-	return d.wrote(fmt.Sprintf("move:%s:%s:%s:%s:%s:%s:%d", key, m.Event, m.State, m.Reason,
-		m.Hold.Until.Format(time.RFC3339), m.Hold.Severity, ifMatch), c)
+	return d.wrote(fmt.Sprintf("move:%s:%s:%s:%s:%s:%t:%s:%d", key, m.Event, m.State, m.Reason,
+		m.Hold.For, m.Hold.ForGood, m.Hold.Severity, ifMatch), c)
 }
 
 func (d *advisorDesk) Explain(_ context.Context, c advisordomain.Call, key string,
@@ -282,7 +282,7 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 		OpID: statelog.NewOpID(time.Now(), "advisor")}
 	if _, err := w.Move(ctx, ana, o.Key, advisordomain.Move{Episode: o.Episode, Event: advisordomain.EventClosed,
 		State: advisordomain.StateDismissed, Reason: advisordomain.ReasonDismissedWontFix,
-		Hold: &advisordomain.Hold{Until: until, Severity: advisordomain.SeverityCosts}}, 5); err != nil {
+		Hold: &advisordomain.Hold{For: 90 * 24 * time.Hour, Severity: advisordomain.SeverityCosts}}, 5); err != nil {
 		t.Errorf("move: %v", err)
 	}
 	if _, err := w.ClearAlarm(ctx, engineCall, "data-1", "pool_starved", "replicated",
@@ -293,7 +293,7 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	want := []string{
 		"open:seats.idle_with_queue:seat:sre:" + advisorRow.ID + ":costs:540:4:" + string(advisorRow.Body) +
 			"|engine|system|" + engineCall.OpID,
-		"move:seats.idle_with_queue:seat:sre:closed:dismissed:dismissed_wont_fix:2027-02-16T09:00:00Z:costs:5" +
+		"move:seats.idle_with_queue:seat:sre:closed:dismissed:dismissed_wont_fix:2160h0m0s:false:costs:5" +
 			"|ana|human|" + ana.OpID,
 		"clear:data-1:pool_starved:replicated:2027-02-16T09:00:00Z|engine|system|" + engineCall.OpID,
 	}

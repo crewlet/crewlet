@@ -59,6 +59,16 @@ type applyContext struct {
 // at is the broker instant as it is stored.
 func (c applyContext) at() int64 { return store.EncodeTime(c.brokerAt) }
 
+// holdUntil is h's lapse as `hold_until` stores it: 0 for good, else the span
+// from this record's broker instant, so every node sets it on the log's clock
+// and the writer's Open and the expiry judge it there (ADR-0210).
+func (c applyContext) holdUntil(h Hold) int64 {
+	if h.ForGood {
+		return 0
+	}
+	return store.EncodeTime(c.brokerAt.Add(h.For))
+}
+
 // Apply writes one record's rows, dispatched on the subject kind.
 func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 	opts statelog.ApplyOptions) (int, error) {
@@ -309,7 +319,7 @@ func applyMove(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, m Mo
 			UPDATE advisor_keys SET current_episode = NULL, hold_until = ?, hold_reason = ?,
 				hold_severity = ?, hold_episode = ?
 			WHERE key_id = ?`,
-			encodeOptional(m.Hold.Until), m.Hold.Reason, string(m.Hold.Severity), m.Episode, keyID)
+			c.holdUntil(*m.Hold), m.Hold.Reason, string(m.Hold.Severity), m.Episode, keyID)
 	case m.Event == EventClosed:
 		res, err = tx.ExecContext(ctx, `UPDATE advisor_keys SET current_episode = NULL WHERE key_id = ?`,
 			keyID)

@@ -114,12 +114,16 @@ type Move struct {
 	Moved json.RawMessage `json:"moved,omitempty"`
 }
 
-// Hold keeps a key from opening again until Until (zero: for good), unless the
-// new episode's severity ranks above Severity.
+// Hold keeps a key from opening again for For from the dismissal's own stamp on
+// the log's clock, or for good where ForGood is set, unless the new episode's
+// severity ranks above Severity. It carries a span, never an instant: the
+// applier sets its lapse on the stamp, so no writer's clock enters it
+// (ADR-0210).
 type Hold struct {
-	Until    time.Time `json:"until,omitzero"`
-	Reason   string    `json:"reason"`
-	Severity Severity  `json:"severity"`
+	For      time.Duration `json:"for,omitzero"`
+	ForGood  bool          `json:"for_good,omitzero"`
+	Reason   string        `json:"reason"`
+	Severity Severity      `json:"severity"`
 }
 
 // Explanation is the model's words for one verdict (op `explain`), written only

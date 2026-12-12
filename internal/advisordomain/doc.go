@@ -47,8 +47,11 @@
 //
 //   - `open` only where the key has no non-closed episode ([ErrExists]), and
 //     its hold has lapsed or the new severity ranks above the hold's
-//     (`blocks` > `costs` > `note`; else [ErrHeld]). The hold's lapse is a
-//     clock reading, so it is the writer's alone: the applier reads no clock.
+//     (`blocks` > `costs` > `note`; else [ErrHeld]). A dismissal carries its
+//     hold as a span ([Hold]), which the applier sets from the record's own
+//     broker instant; the writer judges the lapse on the advisor log's clock
+//     ([LogClock]), and one it could not read lapses nothing. Only the
+//     writer reads a clock.
 //   - `revise`, `refresh` and `explain` on a non-closed episode.
 //   - `move`: open to applied; applied to open (`ineffective`, which adds the
 //     fix's digest to the key's ineffective list); open or applied to closed

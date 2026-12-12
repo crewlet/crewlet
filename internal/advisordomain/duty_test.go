@@ -96,7 +96,7 @@ func TestADismissalReopenedReturnsOnTheNextRun(t *testing.T) {
 		t.Fatalf("live %+v (%v), want the finding open", live, err)
 	}
 	first := live[0]
-	n.move(personCall("ada"), first.Key, dismissal(first.ID, first.Severity, time.Time{}))
+	n.move(personCall("ada"), first.Key, dismissal(first.ID, first.Severity, 0))
 	if _, err := n.writer.Release(t.Context(), personCall("ada"), first.Key, n.key(first.Key).Version); err != nil {
 		t.Fatalf("release: %v", err)
 	}

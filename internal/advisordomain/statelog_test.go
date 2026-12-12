@@ -3,6 +3,7 @@ package advisordomain_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -216,7 +217,7 @@ func rawRecordBy(subject advisordomain.Subject, writer, opID string, op advisord
 // suiteWrite is one write through the domain's own production writer: an
 // episode opened on a key nobody recorded, which needs nothing before it.
 func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.ReplicatedReader) error {
-	w, err := advisordomain.NewWriter(advisordomain.WriterDeps{Publisher: pub, DB: db})
+	w, err := advisordomain.NewWriter(advisordomain.WriterDeps{Publisher: pub, DB: db, LogClock: unreadLog{}})
 	if err != nil {
 		return err
 	}
@@ -227,6 +228,14 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 		OpID: statelog.NewOpID(time.Now(), "suite"),
 	}, o, advisordomain.IfNoRecord)
 	return err
+}
+
+// unreadLog is a log clock no read reaches: the suite's write opens a key that
+// holds no hold, which reads no clock.
+type unreadLog struct{}
+
+func (unreadLog) Clock(context.Context) (time.Time, error) {
+	return time.Time{}, errors.New("the suite's log clock is not read")
 }
 
 // carryingSuiteField is a valid record carrying the named versioned field
@@ -260,6 +269,17 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-run-checkpoint", advisordomain.OpProgress,
 			sentinel(), advisordomain.RunProgress{Run: run, At: suiteStamped,
 				Checkpoint: []byte(`{"agenda":[{"id":"A1","verdict":"confirmed"}],"reads":[]}`)})
+	case "Hold.For", "Hold.ForGood":
+		opID, reason := "op-hold-for", advisordomain.ReasonDismissedWontFix
+		hold := &advisordomain.Hold{For: time.Hour, Reason: "wont_fix", Severity: advisordomain.SeverityCosts}
+		if field.Name == "Hold.ForGood" {
+			opID, reason = "op-hold-for-good", advisordomain.ReasonDismissedWrong
+			hold = &advisordomain.Hold{ForGood: true, Reason: "wrong", Severity: advisordomain.SeverityCosts}
+		}
+		episode := uuid.NewSHA1(uuid.NameSpaceOID, []byte("episode/"+field.Name)).String()
+		return rawRecord(findingOn(run), "suite-node", opID, advisordomain.OpMove, sentinel(),
+			advisordomain.Move{Episode: episode, Event: advisordomain.EventClosed,
+				State: advisordomain.StateDismissed, Reason: reason, Hold: hold})
 	case "RunStatus interrupted":
 		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-run-interrupted", advisordomain.OpRecord,
 			sentinel(), advisordomain.RunRecord{Run: run, Trigger: advisordomain.TriggerSchedule, StartedAt: suiteStamped,

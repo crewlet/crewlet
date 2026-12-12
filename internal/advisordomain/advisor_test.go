@@ -46,11 +46,11 @@ func closing(episode string) advisordomain.Move {
 }
 
 // dismissal is a person's dismissal of episode, holding its key at severity
-// until until (zero: for good).
-func dismissal(episode string, severity advisordomain.Severity, until time.Time) advisordomain.Move {
+// for span from the dismissal's stamp (zero: for good).
+func dismissal(episode string, severity advisordomain.Severity, span time.Duration) advisordomain.Move {
 	return advisordomain.Move{Episode: episode, Event: advisordomain.EventClosed,
 		State: advisordomain.StateDismissed, Reason: advisordomain.ReasonDismissedWontFix,
-		Hold: &advisordomain.Hold{Until: until, Reason: "wont_fix", Severity: severity}}
+		Hold: &advisordomain.Hold{For: span, ForGood: span == 0, Reason: "wont_fix", Severity: severity}}
 }
 
 // A FINDING APPLIES ONCE ON EVERY NODE: two data nodes on one log hold
@@ -156,7 +156,7 @@ func TestADismissalHoldsItsKeyUntilItLapsesOrSeverityRises(t *testing.T) {
 	n := newWriteNode(t, openAdvisorLog(t), "data-1")
 	first := opening(idleKey, advisordomain.SeverityCosts, writerClock)
 	n.open(first)
-	n.move(personCall("ada"), idleKey, dismissal(first.Episode, advisordomain.SeverityCosts, writerClock.Add(time.Hour)))
+	n.move(personCall("ada"), idleKey, dismissal(first.Episode, advisordomain.SeverityCosts, time.Hour))
 	for _, severity := range []advisordomain.Severity{advisordomain.SeverityNote, advisordomain.SeverityCosts} {
 		o := opening(idleKey, severity, writerClock.Add(time.Minute))
 		if _, err := n.writer.Open(t.Context(), engineCall(), o, advisordomain.NoIfMatch); !errors.Is(err, advisordomain.ErrHeld) {
@@ -166,7 +166,7 @@ func TestADismissalHoldsItsKeyUntilItLapsesOrSeverityRises(t *testing.T) {
 	graver := opening(idleKey, advisordomain.SeverityBlocks, writerClock.Add(time.Minute))
 	n.open(graver)
 	n.move(engineCall(), idleKey, closing(graver.Episode))
-	n.advance(2 * time.Hour)
+	n.logClock.set(n.key(idleKey).HoldUntil)
 	n.open(opening(idleKey, advisordomain.SeverityCosts, writerClock.Add(2*time.Hour)))
 
 	other := opening(starvedKey, advisordomain.SeverityCosts, writerClock)
@@ -174,7 +174,7 @@ func TestADismissalHoldsItsKeyUntilItLapsesOrSeverityRises(t *testing.T) {
 	if _, err := n.writer.Release(t.Context(), personCall("ada"), starvedKey, advisordomain.NoIfMatch); !errors.Is(err, advisordomain.ErrIllegalMove) {
 		t.Errorf("a release of a key with no hold: %v, want ErrIllegalMove", err)
 	}
-	n.move(personCall("ada"), starvedKey, dismissal(other.Episode, advisordomain.SeverityCosts, time.Time{}))
+	n.move(personCall("ada"), starvedKey, dismissal(other.Episode, advisordomain.SeverityCosts, 0))
 	if k := n.key(starvedKey); !k.HoldForGood || k.HoldEpisode != other.Episode {
 		t.Fatalf("the key reads %+v, want a hold for good set by the dismissal", k)
 	}
@@ -382,7 +382,7 @@ func TestAWeeksTallyCountsWhatHappenedInIt(t *testing.T) {
 	}
 	n.move(personCall("ada"), idleKey, advisordomain.Move{Episode: ids[0], Event: advisordomain.EventApplied,
 		State: advisordomain.StateApplied, FixDigest: sha("fix 1"), EffectDueAt: writerClock.Add(time.Hour)})
-	n.move(personCall("ada"), starvedKey, dismissal(ids[1], advisordomain.SeverityCosts, time.Time{}))
+	n.move(personCall("ada"), starvedKey, dismissal(ids[1], advisordomain.SeverityCosts, 0))
 	n.move(engineCall(), poolKey, closing(ids[2]))
 	to := time.Now().Add(time.Minute)
 	r := n.reader()

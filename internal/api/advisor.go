@@ -256,10 +256,7 @@ func (a *App) decide(ctx context.Context, call advisordomain.Call, row advisordo
 		move.Event, move.State = advisordomain.EventUnsnoozed, state
 	case DecisionDismiss:
 		span, forGood := advisor.HoldFor(reason)
-		hold := &advisordomain.Hold{Reason: string(reason), Severity: row.Severity}
-		if !forGood {
-			hold.Until = now.Add(span)
-		}
+		hold := &advisordomain.Hold{For: span, ForGood: forGood, Reason: string(reason), Severity: row.Severity}
 		move.Event, move.State, move.Reason, move.Hold = advisordomain.EventClosed, advisordomain.StateDismissed,
 			advisordomain.CloseReason(reason), hold
 	}

@@ -33,7 +33,7 @@ func TestTheRetentionTakesOnlyWhatIsPastIt(t *testing.T) {
 	}
 	e.apply(record(t, resolved.Key, advisordomain.OpMove, "close-resolved", closing(resolved.Episode)), day)
 	e.apply(record(t, held.Key, advisordomain.OpMove, "dismiss-held",
-		dismissal(held.Episode, advisordomain.SeverityCosts, time.Time{})), day)
+		dismissal(held.Episode, advisordomain.SeverityCosts, 0)), day)
 	fix := failed.FixDigest
 	for i, m := range []advisordomain.Move{
 		{Episode: failed.Episode, Event: advisordomain.EventApplied, State: advisordomain.StateApplied,

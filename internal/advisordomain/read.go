@@ -451,9 +451,9 @@ type KeyRow struct {
 	Episodes   int
 	Current    string
 
-	// HoldUntil is when the hold lapses, zero for none or for one that holds
-	// for good (HoldForGood); HoldEpisode is the episode whose dismissal set
-	// it.
+	// HoldUntil is when the hold lapses on the advisor log's clock, zero for
+	// none or for one that holds for good (HoldForGood); HoldEpisode is the
+	// episode whose dismissal set it.
 	HoldUntil               time.Time
 	HoldForGood             bool
 	HoldReason, HoldEpisode string
