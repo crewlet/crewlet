@@ -58,6 +58,16 @@ var testScreenWires = sync.OnceValue(func() *screen.Wires {
 	return wires
 })
 
+// testInputWires are the wires a person's hand-back crosses between such
+// engines on, under the same keyring.
+var testInputWires = sync.OnceValue(func() *control.Wires {
+	wires, err := control.NewWires(recordseal.OneKey("screens", "the engine cases' fleet key material"))
+	if err != nil {
+		panic(err)
+	}
+	return wires
+})
+
 // screenPublisherOn is a publisher broadcasting on q, as New builds a node's,
 // closed as t ends.
 func screenPublisherOn(t *testing.T, q screen.Broadcaster) *screen.Publisher {
@@ -280,13 +290,15 @@ func TestAHubWhoseOpeningIsRefusedIsClosed(t *testing.T) {
 
 // A NODE FOLLOWS ITS SEATS' BROWSERS' CONTROL ONLY WHERE ITS STORE OFFERS THE
 // CLASS: armed over a store that offers it, a browser job's hub states the
-// person's take its job's control read; over one that does not, as a wrapper
-// offering the coordination store alone, the node follows nothing and the
-// job's hub answers at once with no hold, a live take included, never holding
-// a poll for a read no control would make.
+// person's take its job's control read, and the node answers a hand-back;
+// over one that does not, as a wrapper offering the coordination store alone,
+// the node follows nothing and answers no hand-back, and the job's hub answers
+// at once with no hold, a live take included, never holding a poll for a read
+// no control would make.
 //
 // Mutations, each red: build the hub no control where the store offers the
-// class; follow nothing anywhere; refuse a job's hub where nothing is followed.
+// class; follow nothing anywhere; refuse a job's hub where nothing is
+// followed; serve hand-backs where nothing is followed.
 func TestANodeFollowsItsSeatsBrowsersControlOnlyWhereItsStoreOffersTheClass(t *testing.T) {
 	t.Parallel()
 	for name, offers := range map[string]bool{"a store offering the class": true, "a store offering none": false} {
@@ -304,7 +316,7 @@ func TestANodeFollowsItsSeatsBrowsersControlOnlyWhereItsStoreOffersTheClass(t *t
 			t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
 			e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"),
 				BaseURL: "https://engine.example.com"}), screenLimits: screen.NewLimits(nil),
-				screenPublisher: screenPublisherOn(t, q), screenWires: testScreenWires(),
+				screenPublisher: screenPublisherOn(t, q), screenWires: testScreenWires(), inputWires: testInputWires(),
 				answerBudget: queue.NewAnswerBudget(nil), id: "node-a", incarnation: "node-a:" + uuid.NewString(),
 				backends: &Backends{Queue: q, Coord: store}}
 			_ = e.bridge.Handler()
@@ -315,8 +327,9 @@ func TestANodeFollowsItsSeatsBrowsersControlOnlyWhereItsStoreOffersTheClass(t *t
 				e.stopBrowserScreens(context.WithoutCancel(t.Context()))
 				e.stopBrowserControls(context.WithoutCancel(t.Context()))
 			})
-			if (e.browserControls != nil) != offers {
-				t.Fatalf("over %s the node follows its seats' browsers' control: %v", name, e.browserControls != nil)
+			if (e.browserControls != nil) != offers || (e.stopInputServe != nil) != offers {
+				t.Fatalf("over %s the node follows its seats' browsers' control: %v, and answers a hand-back: %v",
+					name, e.browserControls != nil, e.stopInputServe != nil)
 			}
 			epoch := takeScreenJobsBrowser(t, leases)
 			session := screenSession(&org.Role{Name: "Engineer", DeclaredHandle: "swe"})
@@ -584,7 +597,7 @@ func TestAViewerOnAnotherNodeIsShownTheScreenOfAJobThisNodeHolds(t *testing.T) {
 	seat := uuid.MustParse(row.AgentID)
 	leases := coordmemory.New()
 	e.backends.Coord, e.id, e.incarnation = leases, "node-b", "node-b:"+uuid.NewString()
-	e.screenWires, e.answerBudget = testScreenWires(), queue.NewAnswerBudget(nil)
+	e.screenWires, e.inputWires, e.answerBudget = testScreenWires(), testInputWires(), queue.NewAnswerBudget(nil)
 	// THE NODE'S QUEUE, started as a node's is before New arms its answerers:
 	// the rig leaves it unstarted, and a view server serves on a live queue.
 	if err := e.backends.Queue.Start(t.Context()); err != nil {
@@ -636,10 +649,11 @@ func TestAViewerOnAnotherNodeIsShownTheScreenOfAJobThisNodeHolds(t *testing.T) {
 		return r.Frame != nil && r.Frame.Seq == 1
 	})
 	browserOf, _ := e.bridge.ScreenOf(seat, "t1", job.launch)
-	hub, _ := browserOf.(*screen.Hub)
-	if hub == nil {
+	opened, _ := browserOf.(*browserOpening)
+	if opened == nil || opened.Hub == nil {
 		t.Fatal("the job's opening holds no hub")
 	}
+	hub := opened.Hub
 	answer, err := hub.Answer(browser.PollQuery{})
 	if err != nil || !answer.Watch.On {
 		t.Fatalf("the hub answers %+v (%v), want it watched", answer, err)

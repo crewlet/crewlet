@@ -74,13 +74,15 @@ crewlet.config.revision_applied
 crewlet.rooms.{artifact|chat}.{id}
 crewlet.rooms.ask
 
-# A seat's browser, watched (ADR-0182): one subject per node, on which a
-# person's node asks the node holding the seat to watch or read a job's
-# browser, SIGNED, and one per job, on which that node broadcasts the newest
-# frame and state while a watch lives, SEALED. Ephemeral and outside every
-# log's wildcard, as the rooms are; a message the fleet did not sign or seal
-# shows nothing
+# A seat's browser, watched (ADR-0182) and handed back (ADR-0191): two
+# subjects per node, on which a person's node asks the node holding the seat,
+# SIGNED, to watch or read a job's browser, or to carry out their input to it,
+# a hand-back; and one per job, on which that node broadcasts the newest frame
+# and state while a watch lives, SEALED. Ephemeral and outside every log's
+# wildcard, as the rooms are; a message the fleet did not sign or seal shows
+# nothing
 crewlet.browser.view.{node}
+crewlet.browser.input.{node}
 crewlet.browser.live.{launch-id}
 
 # A seat's memory, ONE SUBJECT PER ROW, on a stream that retains one message

@@ -181,12 +181,15 @@ func (j *Job) tallyLocked() {
 	}
 }
 
-// heldLocked is t's trace as the job knows it, t a tenure it read live. Under
-// mu.
+// heldLocked is t's trace as the job knows it, t a tenure it read live, with
+// what its person said where the job's own hand-back ended it. Under mu.
 func (j *Job) heldLocked(t coord.BrowserControlTenure) Held {
 	h := Held{Turn: j.turn, Seat: j.seat, Launch: j.launch, Tenure: t, HeldOff: j.tallied == t.Epoch && j.heldOff}
 	if j.heldEpoch == t.Epoch {
 		h.ArmedAt = j.heldSince.UTC()
+	}
+	if b := j.handedOf(t); b != nil {
+		h.Result, h.Note = b.result, b.note
 	}
 	return h
 }

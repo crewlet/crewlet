@@ -240,7 +240,7 @@ func TestANodesHoldBookNamesEachTraceByItsRunsRecord(t *testing.T) {
 	}
 	e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"),
 		BaseURL: "https://engine.example.com"}), screenLimits: screen.NewLimits(nil),
-		screenPublisher: screenPublisherOn(t, q), screenWires: testScreenWires(),
+		screenPublisher: screenPublisherOn(t, q), screenWires: testScreenWires(), inputWires: testInputWires(),
 		answerBudget: queue.NewAnswerBudget(nil), id: "node-a", incarnation: "node-a:" + uuid.NewString(),
 		backends: &Backends{Queue: q, Coord: leases, Fleet: fleet}}
 	_ = e.bridge.Handler()

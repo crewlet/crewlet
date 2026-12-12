@@ -2,7 +2,8 @@
 // signed channels (internal/signedask): the one loop every such ask goes
 // through, generic over the channel's request and reply, so each channel's
 // package asks without importing another's and the loop is written once
-// (ADR-0008). internal/browser/screen's view channel is its one instance.
+// (ADR-0008). internal/browser/screen's view channel and
+// internal/browser/control's input channel are its instances.
 //
 // # The holder the seat's lease names
 //

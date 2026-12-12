@@ -621,11 +621,11 @@ func serviceInstruments() []Instrument {
 				"`channel` (`estate`, `code.search`, `mcp.check`, `live.relay`, " +
 				"`seat.steer`, `mcpbridge.open`, `mcpbridge.frame`, " +
 				"`assistant.replay`, `assistant.stop`, `fleet.broker`, " +
-				"`browser.view`, `sandbox.box_read`). Each costs about 20 bytes " +
-				"until its window ends, and there is no cap, so the count is the " +
-				"channel's request rate times its window: a climb with flat " +
-				"traffic is ids held past their window, and a channel's count " +
-				"rising with its traffic is the memory it needs.",
+				"`browser.view`, `browser.input`, `sandbox.box_read`). Each costs " +
+				"about 20 bytes until its window ends, and there is no cap, so " +
+				"the count is the channel's request rate times its window: a " +
+				"climb with flat traffic is ids held past their window, and a " +
+				"channel's count rising with its traffic is the memory it needs.",
 		},
 		{
 			Name: EstateDuplicateBoots, Kind: KindCounter, Unit: UnitCount,

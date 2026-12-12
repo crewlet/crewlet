@@ -5,8 +5,10 @@
 // poll's answer carries of the hold and its commands, and hands what the box
 // says of it. The hub keeps the relay's verbs, the poll and the view, and
 // decides nothing about a person's control; a job reads nothing of the hub but
-// what it is handed, and calls it back only through the wake it is given. The
-// lease class is coord's and the wire internal/browser's. ADR-0191 records the
+// what it is handed, and calls it back only through the wake it is given. A
+// person's hand-back reaches a job's control from the node serving them on a
+// signed channel of the package's own ([ServeInputs], [Inputs]). The lease
+// class is coord's and the wire internal/browser's. ADR-0191 records the
 // decision.
 //
 // # One class watch a node
@@ -150,4 +152,34 @@
 // gives their note after it in one fence under the session's token, labelled
 // by the hosted rule: a person's words on a surface the engine hosts, read at
 // colleague trust and naming them.
+//
+// # A hand-back is asked of the seat's holder
+//
+// A person hands a seat's browser back through the node serving them, which
+// asks the node holding the seat on the input channel ([InputChannel]): signed
+// with the fleet's keys and read whole, a member this build does not declare
+// answered undeclared, and leaving out every member its kind does not use, so
+// an older holder reads a newer node's request of a kind it knows. Only the
+// incarnation the seat's lease names answers, another answering moved, which
+// the asker follows to each incarnation the lease names next, all within
+// [browser.InputBudget]; that one carries it out only through the control of
+// the job its bridge's opening holds, giving the store its share of the
+// asker's wait. Each id is taken once, and a replay is a compare-and-set at
+// its epoch for its owner, ending at most the tenure that owner asked to hand
+// back.
+//
+// A job hands back only the tenure its last read found live as the request's
+// owner's: never on a read past its word, nor while another hand-back of it is
+// being written, and an epoch newer than its reads is answered unavailable and
+// read. It writes the end handed_back before anything is queued, and only
+// where that write answered true keeps what the person said: their result and
+// note told with the end in the move that drops the hold, the result on the
+// run's record and both on the trace, the note on no other record. A read
+// landing while the write is out is left to the one asked once it answers, so
+// the end is told once; a write that answered false or failed keeps neither,
+// the end told as a read finds it, one that failed answered unsettled, since
+// it may have landed; and a read finding live an epoch the job handed back is
+// older than that write, and not believed. The asking node answers its person
+// by what the holder said, and where no holder is heard carrying it out, an
+// unsettled one among them, ends the tenure itself, the note reaching nobody.
 package control
