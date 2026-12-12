@@ -74,10 +74,12 @@ func (a *Approver) Report(ctx context.Context, r Report) (wire.ActionAnswer, err
 }
 
 // browserReport is a tab's claim on, report of, or lapse of a browser call
-// (ADR-0186). THE CLAIM WINDOW IS THE SERVER'S: a claim inside it is the
-// arbitrated move to applying; past it no tab may claim, and the first tab to
-// say nobody here can run it, or to claim too late, settles the call failed
-// and resumes the turn so its model guides the person instead.
+// (ADR-0186). THE CLAIM WINDOW IS THE SERVER'S, on the assistant log's clock
+// ([proposal.ClaimOpen]): a claim inside it is the arbitrated move to
+// applying; past it no tab may claim, and the first tab to say nobody here can
+// run it, or to claim too late, settles the call failed and resumes the turn
+// so its model guides the person instead. A clock that cannot be read decides
+// neither: [ErrLogUnread], and the tab sends its report again.
 func (a *Approver) browserReport(ctx context.Context, d decider, p assistantdomain.Proposal,
 	report wire.ActionReport) (wire.ActionAnswer, error) {
 
@@ -86,7 +88,14 @@ func (a *Approver) browserReport(ctx context.Context, d decider, p assistantdoma
 			return wire.ActionAnswer{}, fmt.Errorf("%w: %w", ErrInvalidReport, err)
 		}
 	}
-	open := a.d.Now().Before(proposal.ClaimBy(p))
+	open := true
+	if report.State == wire.ActionApplying || report.State == wire.ActionUnanswered {
+		onLog, err := a.logReading(ctx)
+		if err != nil {
+			return wire.ActionAnswer{}, fmt.Errorf("%w: %w", ErrLogUnread, err)
+		}
+		open = proposal.ClaimOpen(p, onLog)
+	}
 	switch report.State {
 	case wire.ActionApplying:
 		if !open {

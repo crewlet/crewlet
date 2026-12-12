@@ -25,7 +25,7 @@ func (a *Approver) Decline(ctx context.Context, ap Approval) (wire.ProposalAnswe
 	if err != nil {
 		return wire.ProposalAnswer{}, err
 	}
-	switch state := proposal.StateNow(p, a.d.Clock.Pinned(), a.d.Now()); {
+	switch state := proposal.StateNow(p, a.d.Clock.Pinned(), a.requestLog(ctx, "proposal", p.ID)); {
 	case state == wire.ProposalExpired && p.State == wire.ProposalProposed:
 		a.expire(ctx, d, p)
 		return wire.ProposalAnswer{}, ErrExpired
@@ -80,11 +80,14 @@ func (a *Approver) DeclineTurn(ctx context.Context, s Stop) error {
 		return err
 	}
 	var errs []error
-	fleet, now := a.d.Clock.Pinned(), a.d.Now()
+	fleet, onLog := a.d.Clock.Pinned(), proposal.LogReading{}
+	if len(proposals) > 0 {
+		onLog = a.requestLog(ctx, "turn", s.Turn)
+	}
 	for _, p := range proposals {
 		// A BROWSER CALL NO TAB HAS CLAIMED is the turn's own approval, so the
 		// Stop takes it back before a tab can run it (ADR-0186).
-		from := proposal.StateNow(p, fleet, now)
+		from := proposal.StateNow(p, fleet, onLog)
 		if from != wire.ProposalProposed && (p.Scope != wire.ScopeBrowser || from != wire.ProposalApproved) {
 			continue
 		}

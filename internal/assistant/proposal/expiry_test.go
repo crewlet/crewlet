@@ -45,12 +45,12 @@ func minted(t *testing.T, c fleettime.Clock) assistantdomain.Proposal {
 func expiredOn(t *testing.T, p assistantdomain.Proposal, judge fleettime.Clock, now time.Time) bool {
 	t.Helper()
 	judge = judge.Pinned()
-	expired := proposal.StateNow(p, judge, now) == wire.ProposalExpired
+	expired := proposal.StateNow(p, judge, proposal.LogAt(now)) == wire.ProposalExpired
 	byBound := !p.ExpiresAt.Shown().After(proposal.ExpiredBy(judge)) //fixedwait:stated instants fixed clocks set
 	switch {
 	case proposal.Within(p, judge) == expired:
 		t.Errorf("StateNow says expired %v and Within says within %v", expired, !expired)
-	case proposal.Lapsed([]assistantdomain.Proposal{p}, judge, now) != expired:
+	case proposal.Lapsed([]assistantdomain.Proposal{p}, judge, proposal.LogAt(now)) != expired:
 		t.Errorf("StateNow says expired %v and Lapsed disagrees", expired)
 	case (proposal.ExpiresIn(p.ExpiresAt, judge) == 0) != expired:
 		t.Errorf("StateNow says expired %v and %s is left to wait", expired, proposal.ExpiresIn(p.ExpiresAt, judge))

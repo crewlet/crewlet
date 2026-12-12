@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -126,7 +127,7 @@ func (c *core) openAssistant(e *Engine, sl *stateLog) error {
 	if err != nil {
 		return fmt.Errorf("engine: assistant writer: %w", err)
 	}
-	c.assistantReader, c.assistantWriter = reader, writer
+	c.assistantReader, c.assistantWriter, c.assistantLog = reader, writer, running.log
 	return nil
 }
 
@@ -135,6 +136,15 @@ func (c *core) openAssistant(e *Engine, sl *stateLog) error {
 func (e *Engine) AssistantReader() *assistantdomain.Reader {
 	if c := e.core.Load(); c != nil {
 		return c.assistantReader
+	}
+	return nil
+}
+
+// AssistantLogClock is this node's reader of the assistant log's clock, or nil
+// on an engine with no core runtime.
+func AssistantLogClock(e *Engine) assistant.LogClock {
+	if c := e.core.Load(); c != nil {
+		return c.assistantLog
 	}
 	return nil
 }

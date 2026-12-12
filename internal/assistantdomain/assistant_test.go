@@ -670,7 +670,7 @@ func TestAnAnsweredBrowserCallNeverHoldsItsTurn(t *testing.T) {
 	n.park(c, turn)
 	// A MINUTE IN: both calls are fourteen minutes inside their expiry.
 	now := act.CreatedAt.Add(time.Minute)
-	due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(now), 10)
+	due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(proposal.LogAt(now)), 10)
 	want := assistantdomain.TurnRef{Owner: c.Owner, Conversation: conversation, Turn: turn}
 	if err != nil || len(due) != 1 || due[0] != want {
 		t.Fatalf("an applied read beside an unclaimed step past its window: the backstop "+
@@ -681,11 +681,13 @@ func TestAnAnsweredBrowserCallNeverHoldsItsTurn(t *testing.T) {
 // THE BACKSTOP NOMINATES EXACTLY THE TURNS PROPOSAL.LAPSED CLOSES, for every
 // scope and state at every instant, on ONE pinned reading of a clock
 // unmeasured, measured within iam.WindowClockErr, or measured between it and
-// objstore.AssumedClockSkew (which the cap reads as the raw clock): the SQL is
+// objstore.AssumedClockSkew (which the cap reads as the raw clock), and ONE
+// reading of the assistant log's clock, or none (ADR-0210): the SQL is
 // Lapsed's rule, so a turn the rule would close is never left parked
 // unnominated, and a turn it would keep is never nominated on every pass.
-// Mutation: drop any clause of the SQL, or the cap from proposal.ExpiredBy or
-// from Lapsed's expiry alone, and a row goes red.
+// Mutation: drop any clause of the SQL, the cap from proposal.ExpiredBy or
+// from Lapsed's expiry alone, or let an unread log pass a browser window in
+// either, and a row goes red.
 func TestTheBackstopNominatesExactlyTheTurnsLapsedCloses(t *testing.T) {
 	t.Parallel()
 	n := newHarness(t)
@@ -715,20 +717,23 @@ func TestTheBackstopNominatesExactlyTheTurnsLapsedCloses(t *testing.T) {
 			16 * time.Minute, time.Hour} {
 			now := first.Add(after)
 			fleet := measuredAhead(now, within).Pinned()
-			due, err := n.reader.ParkedPast(t.Context(), proposal.ExpiredBy(fleet), proposal.BrowserCutoffs(now),
-				len(all)+1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			nominated := map[uuid.UUID]bool{}
-			for _, ref := range due {
-				nominated[ref.Turn] = true
-			}
-			for _, k := range all {
-				want := proposal.Lapsed([]assistantdomain.Proposal{k.p}, fleet, now)
-				if nominated[k.turn] != want {
-					t.Errorf("a %s %s proposal on %s, %s in, measured within %s: nominated %v, "+
-						"Lapsed says %v", k.p.Scope, k.p.State, k.p.Path, after, within, nominated[k.turn], want)
+			for _, onLog := range []proposal.LogReading{proposal.LogAt(now), {}} {
+				due, err := n.reader.ParkedPast(t.Context(), proposal.ExpiredBy(fleet),
+					proposal.BrowserCutoffs(onLog), len(all)+1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				nominated := map[uuid.UUID]bool{}
+				for _, ref := range due {
+					nominated[ref.Turn] = true
+				}
+				for _, k := range all {
+					want := proposal.Lapsed([]assistantdomain.Proposal{k.p}, fleet, onLog)
+					if nominated[k.turn] != want {
+						t.Errorf("a %s %s proposal on %s, %s in, measured within %s, log read %v: "+
+							"nominated %v, Lapsed says %v", k.p.Scope, k.p.State, k.p.Path, after, within,
+							onLog.Read(), nominated[k.turn], want)
+					}
 				}
 			}
 		}
