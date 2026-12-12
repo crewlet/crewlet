@@ -2,7 +2,7 @@ package fleettime
 
 import "time"
 
-// EACH STAMP'S FIELD HAS ITS OWN NAME so the four struct types differ in
+// EACH STAMP'S FIELD HAS ITS OWN NAME so the five struct types differ in
 // their underlying type too: with one field name, Deadline(lapse) would be a
 // legal conversion and the polarity a type keeps would be one cast away.
 
@@ -262,6 +262,39 @@ func (p Proved) MarshalJSON() ([]byte, error) { return p.proved.MarshalJSON() }
 
 // UnmarshalJSON is time.Time's, in UTC.
 func (p *Proved) UnmarshalJSON(b []byte) error { return unmarshal(b, &p.proved) }
+
+// Happened is when something happened, for any node to order against
+// another's: stamped at the latest edge on a clock held to [WindowClockErr]
+// ([Clock.Happened]), so it happened within [at − 2·WindowClockErr, at]. The
+// zero Happened orders against nothing.
+type Happened struct{ at time.Time }
+
+// SurelyAfter reports whether h happened after o whatever either stamp's
+// error: h's earliest possible instant is past o's latest. A zero either side
+// is never after, nor before.
+func (h Happened) SurelyAfter(o Happened) bool {
+	return !h.at.IsZero() && !o.at.IsZero() && h.at.Add(-2*WindowClockErr).After(o.at)
+}
+
+// IsZero reports the zero Happened, as its time's IsZero does.
+func (h Happened) IsZero() bool { return h.at.IsZero() }
+
+// Equal reports whether h and other are one instant.
+func (h Happened) Equal(other Happened) bool { return h.at.Equal(other.at) }
+
+// Shown is h's instant for display, a log line, an encoding or a sort; never
+// judged.
+func (h Happened) Shown() time.Time { return h.at }
+
+// MarshalJSON is time.Time's.
+func (h Happened) MarshalJSON() ([]byte, error) { return h.at.MarshalJSON() }
+
+// UnmarshalJSON is time.Time's, in UTC.
+func (h *Happened) UnmarshalJSON(b []byte) error { return unmarshal(b, &h.at) }
+
+// StoredHappened is an instant a decoder read back from its own encoding. Its
+// caller carries the `//fleettime:decode` marker.
+func StoredHappened(t time.Time) Happened { return Happened{at: t.UTC()} }
 
 // unmarshal decodes b as time.Time does into at, in UTC; JSON null leaves it
 // as it was, as time.Time's own does.

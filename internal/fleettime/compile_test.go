@@ -100,6 +100,20 @@ func TestTheCompilerRefusesAStampWherePolarityWouldBreak(t *testing.T) {
 			_ = dl`, "as fleettime.Deadline value"},
 		{"a lapse sooner than a deadline", `
 			_ = c.LapseIn(time.Minute).Sooner(c.DeadlineIn(time.Hour))`, "cannot use"},
+		{"control: two happenings ordered past their error", `
+			a, _ := c.Happened(nil)
+			b, _ := c.Happened(nil)
+			_ = a.SurelyAfter(b) || a.Equal(b)`, ""},
+		{"a happening ordered by After", `
+			a, _ := c.Happened(nil)
+			b, _ := c.Happened(nil)
+			_ = a.After(b)`, "has no field or method After"},
+		{"a happening ordered against a start", `
+			a, _ := c.Happened(nil)
+			_ = a.SurelyAfter(c.Started())`, "cannot use"},
+		{"a happening converted to a start", `
+			a, _ := c.Happened(nil)
+			_ = fleettime.Started(a)`, "cannot convert"},
 		{"a raw edge read off a clock", `
 			_ = c.latest()`, "c.latest undefined"},
 	} {

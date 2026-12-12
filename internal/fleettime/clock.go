@@ -1,6 +1,8 @@
 package fleettime
 
 import (
+	"context"
+	"errors"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -12,6 +14,10 @@ type Clock struct {
 	now    func() time.Time
 	offset func() (d, within time.Duration, ok bool)
 	most   time.Duration
+	// next is the measure's signal ([Clock.WithMeasured]); pinned marks a
+	// [Clock.Pinned] reading, which no later measure moves.
+	next   func() <-chan struct{}
+	pinned bool
 	made   bool
 }
 
@@ -35,6 +41,16 @@ func (c Clock) IsZero() bool { return !c.made }
 // replay guard whose record lives a fixed age, say.
 func (c Clock) WithinAtMost(most time.Duration) Clock {
 	c.most = most
+	return c
+}
+
+// WithMeasured is c told when its source measures next: next answers a
+// channel its source closes at the next measure it takes (a beat's reading,
+// measured or not) or when it stops measuring, and a fresh one after, so
+// [Clock.Happened] waits for a measure rather than minting without one. A
+// Clock with an offset and no next refuses to mint a [Happened].
+func (c Clock) WithMeasured(next func() <-chan struct{}) Clock {
+	c.next = next
 	return c
 }
 
@@ -74,12 +90,64 @@ func (c Clock) LapsesPassedBy() time.Time { return c.latest() }
 func (c Clock) Pinned() Clock {
 	c.mustBeMade()
 	now := c.now().UTC()
-	pinned := Clock{now: func() time.Time { return now }, most: c.most, made: true}
+	pinned := Clock{now: func() time.Time { return now }, most: c.most, next: c.next, pinned: true, made: true}
 	if c.offset != nil {
 		d, within, ok := c.offset()
 		pinned.offset = func() (time.Duration, time.Duration, bool) { return d, within, ok }
 	}
 	return pinned
+}
+
+// ErrUnmeasured is a [Happened] a pinned Clock cannot mint: its one reading
+// holds no measure within the cap a Happened is held to.
+var ErrUnmeasured = errors.New("fleettime: this node's fleet time is not measured within " +
+	WindowClockErr.String() + ", so no instant can be stamped for another node to order")
+
+// errNoMeasure is a Happened minted on an offset no measure signals: the
+// Clock was built without [Clock.WithMeasured], a wiring fault.
+var errNoMeasure = errors.New("fleettime: a Happened was minted on a measured clock built " +
+	"without WithMeasured, so it cannot wait for a measure")
+
+// Happened is now, for any node to order against another's ([Happened]),
+// stamped at the latest edge on ONE reading whose measure errs by at most
+// [WindowClockErr] (or the tighter cap [Clock.WithinAtMost] set). It waits
+// for such a measure, until ctx ends (its error), and never mints without
+// one: a clock with no offset at all, a process that is no node, mints on
+// its own clock at once; a pinned one answers [ErrUnmeasured] rather than
+// wait.
+func (c Clock) Happened(ctx context.Context) (Happened, error) {
+	c.mustBeMade()
+	if c.offset == nil {
+		return Happened{at: c.now().UTC()}, nil
+	}
+	most := WindowClockErr
+	if c.most > 0 {
+		most = min(most, c.most)
+	}
+	if c.next == nil && !c.pinned {
+		return Happened{}, errNoMeasure
+	}
+	for {
+		// The signal taken BEFORE the read, so a measure landing between
+		// the two still wakes the wait.
+		var next <-chan struct{}
+		if !c.pinned {
+			next = c.next()
+		}
+		now := c.now().UTC()
+		d, within, ok := c.offset()
+		if ok && within >= 0 && within <= most {
+			return Happened{at: now.Add(-d).Add(within)}, nil
+		}
+		if c.pinned {
+			return Happened{}, ErrUnmeasured
+		}
+		select {
+		case <-next:
+		case <-ctx.Done():
+			return Happened{}, ctx.Err()
+		}
+	}
 }
 
 // latest is the latest the fleet's time can be now.
