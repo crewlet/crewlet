@@ -15,6 +15,8 @@ import (
 // stageReach is how far a stage reads past a place to decide there, and how
 // far back: [MaxReach], and the bytes a format spells around what it bounds
 // (85 at most), a line break's few and an armour's, with room to spare.
+// At least MaxReach, so a run is decided in the window that opens it
+// (TestARunIsDecidedInsideTheWindowThatOpensIt).
 const stageReach = MaxReach + 512
 
 // stageAdvance is how far a stage moves on at each step, and stageStep how much
@@ -1594,6 +1596,10 @@ type event struct {
 	// decision, never again, since a read of a value that ends at an
 	// escaped break reads the key on the next line too.
 	ran bool
+	// run is the value's [lineRun] where it is written over several lines,
+	// and stop where the line that ends it begins ([aValue]).
+	run  lineRun
+	stop int
 }
 
 // seamsAt is ev's value's seams in the text as written, each or 0
@@ -1625,7 +1631,8 @@ func (s *ruleStage) decide(text []byte, at int, prior [][2]int, seen *textReads)
 		return event{key: [2]int{start, end}, v: [2]int{end, end}}, found
 	}
 	key, v, found := decideReadIn(s.r, text, at, prior, seen)
-	return event{key: key, v: [2]int{v.from, v.to}, seams: v.seams(), also: v.also, runs: v.runs, ran: v.ran}, found
+	return event{key: key, v: [2]int{v.from, v.to}, seams: v.seams(), also: v.also, runs: v.runs, ran: v.ran,
+		run: v.run, stop: v.stop}, found
 }
 
 // scan decides the window from at, limit being where the decisions it can
@@ -1749,6 +1756,9 @@ func (s *ruleStage) trusted(text []byte, ev event) bool {
 	}
 	decided := max(ev.v[1], ev.also[1])
 	switch {
+	case ev.run.form != runNone:
+		// A run is decided where the line that ends it is ([runLine]).
+		decided = max(decided, ev.stop)
 	case s.r.value != nil && s.r.valueIn == nil:
 		// A password's value [valueEnd] ends is decided where it stops
 		// it, past the backslashes before an escaped break, which it
@@ -1796,7 +1806,11 @@ func (s *ruleStage) apply(text []byte, lo, done int, ev event, prior *[][2]int) 
 		return done, beyond(text, ev.key[0])
 	}
 	s.pass(text, lo, done, ev.v[0])
-	s.replace(lo+ev.v[0], lo+ev.v[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[ev.v[0]:ev.v[1]]) }, true)
+	if ev.run.form != runNone {
+		s.writeRun(text, lo, ev)
+	} else {
+		s.replace(lo+ev.v[0], lo+ev.v[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[ev.v[0]:ev.v[1]]) }, true)
+	}
 	if s.r.value != nil {
 		*prior = priorWith(*prior, ev.v)
 	}
@@ -1841,6 +1855,20 @@ func (s *ruleStage) pass(text []byte, lo, a, b int) {
 // at or before start, and closed whether end is where it ends, rather than
 // where it is read to so far.
 func (s *ruleStage) replace(start, end, match int, write func(io.StringWriter), closed bool) {
+	if s.src != nil {
+		rawEnd := -1
+		if closed {
+			rawEnd = s.rawEnd(end)
+		}
+		s.src.token([2]int{s.raw.at(start), rawEnd})
+	}
+	s.mark(start, end, match, write, closed)
+}
+
+// mark is [ruleStage.replace] claiming nothing: what a value written over
+// several lines writes of each line, claimed once as a whole
+// ([ruleStage.writeRun]).
+func (s *ruleStage) mark(start, end, match int, write func(io.StringWriter), closed bool) {
 	n := s.outLen
 	write(stageOut{s})
 	if s.raw != nil {
@@ -1849,9 +1877,6 @@ func (s *ruleStage) replace(start, end, match int, write func(io.StringWriter), 
 			rawEnd = s.rawEnd(end)
 		}
 		raw := s.raw.at(start)
-		if s.src != nil {
-			s.src.token([2]int{raw, rawEnd})
-		}
 		written := s.outLen - n
 		s.hand(edit{s.outPos, s.outPos + written, raw, rawEnd, min(s.raw.at(match), raw)})
 		s.outPos += written
@@ -1891,6 +1916,32 @@ func (s *ruleStage) closeRun(end int) {
 	s.to.closeEdit(rawEnd)
 }
 
+// writeRun writes the value ev names, written over several lines and read
+// whole in the window: a marker for each line's content, its frame and break
+// as written ([emitRun]), claimed once as one token.
+func (s *ruleStage) writeRun(text []byte, lo int, ev event) {
+	if s.src != nil {
+		s.src.token([2]int{s.raw.at(lo + ev.v[0]), s.rawEnd(lo + ev.v[1])})
+	}
+	emitRun(ev.run, text, ev.v[0], ev.v[1], func(a, c int, marker bool) {
+		if marker {
+			s.markLine(lo+a, lo+c, lo+ev.key[0], true)
+		} else {
+			s.pass(text, lo, a, c)
+		}
+	})
+}
+
+// markLine writes the rule's marker for the content of a line of a value
+// written over several lines, from start to end, closed whether end is where
+// it ends ([ruleStage.mark]).
+func (s *ruleStage) markLine(start, end, match int, closed bool) {
+	if s.mode != replaces {
+		return
+	}
+	s.mark(start, end, match, func(b io.StringWriter) { _, _ = b.WriteString(s.r.with) }, closed)
+}
+
 // rawEnd is where end, the end of a stretch of the stage's input, ends in the
 // text as written: a claims stage's as it always read it, and a piece
 // stream's stage's past a marker it ends inside ([rawMap.through]).
@@ -1921,6 +1972,9 @@ func (s *ruleStage) open(text []byte, lo, at int, ev event, limit int) (int, boo
 		return ev.key[1], true
 	case s.r.value == nil && s.r.run == nil, ev.v[1] <= ev.v[0]:
 		return 0, false
+	case ev.run.form != runNone:
+		// Never: a run is decided inside the window that opens it.
+		panic(fmt.Sprintf("redact: a run read on past the window that opened it at %d (TestARunIsDecidedInsideTheWindowThatOpensIt)", lo+ev.key[0]))
 	}
 	start := ev.v[0]
 	held := 0

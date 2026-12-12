@@ -405,7 +405,7 @@ func TestAPasswordsValueIsAllItsRuleReplaces(t *testing.T) {
 	for name, c := range map[string]struct{ text, want string }{
 		"on its line":             {"password: hunter2 rest", "password: " + m + " rest"},
 		"on the next line":        {"login\npassword:\n  hunter2\nnext\n", "login\npassword:\n  " + m + "\nnext\n"},
-		"after an escaped break":  {`{"k": "password:\n  hunter2 x"}`, `{"k": "password:\n  ` + m + ` x"}`},
+		"after an escaped break":  {`{"k": "password:\n  hunter2 x"}`, `{"k": "password:\n  ` + m + `"}`},
 		"after an escaped CRLF":   {`"pwd=\r\nhunter2 x"`, `"pwd=\r\n` + m + ` x"`},
 		"across an escaped break": {`"pwd=hunter2\nnext" x`, `"pwd=` + m + `\n` + m + ` x`},
 		"across an escaped CRLF":  {`pwd=Xk9\r\nQ2#vL8 x`, `pwd=` + m + `\r\n` + m + ` x`},
@@ -770,8 +770,8 @@ func TestAPasswordsValueIsReadWhereItsWrappingPutsIt(t *testing.T) {
 			"prompt: Password:\\n- Confirm password:\nhunter2 ok\n", "prompt: Password:\\n" + m + " Confirm password:\n" + m + " ok\n",
 		},
 		"under a key beside a quote that is its own value": {"Pwd:\" pwd=\n\"\n", "Pwd:" + m + " pwd=\n" + m + "\n"},
-		"a key whose line opens with the value a key above it named": {
-			"Password:\n{\"log\": \"password:\\n\"}\nnext\n", "Password:\n" + m + " \"password:\\n" + m + "\nnext\n",
+		"a map's line under a key, holding a key of its own": {
+			"Password:\n{\"log\": \"password:\\n\"}\nnext\n", "Password:\n{\"log\": \"password:\\n" + m + "\nnext\n",
 		},
 		"under timestamps, after a key's END on its line": {
 			"2026-10-06T09:00:00.120Z -----BEGIN RSA PRIVATE KEY-----\n2026-10-06T09:00:00.121Z " + keyLine +
@@ -806,8 +806,9 @@ func TestAPasswordsValueIsReadWhereItsWrappingPutsIt(t *testing.T) {
 // shape alone; a line ends as the key's did only by the same suffix.
 // Still published: a gutter holding an escaped break of its own, a blank line
 // that lost the space after its gutter, a value shaped like the word the key's
-// line opens with, a YAML block scalar's first word, and punctuation alone
-// after an escaped break inside a value (`pwd=abc\n!!`).
+// line opens with, and punctuation alone after an escaped break inside a
+// value (`pwd=abc\n!!`). A value written over several lines, a block's, is
+// read a line at a time (TestEveryLineOfAValueWrittenOverSeveralLinesIsHidden).
 func TestAPasswordsValueIsReadNoFurtherThanAValueIs(t *testing.T) {
 	t.Parallel()
 	m := redact.Marker + "password]"
@@ -907,7 +908,7 @@ func TestAPasswordsValueIsReadNoFurtherThanAValueIs(t *testing.T) {
 		"still published: the wrapping's blank line holding a key in its gutter": {
 			"pwd=x password:\npwd=x\nhunter2x9\n", "pwd=" + m + " password:\npwd=" + m + "\nhunter2x9\n",
 		},
-		"still published: a YAML block scalar": {"password: |\n  hunter2x9\n", "password: " + m + "\n  hunter2x9\n"},
+		"a YAML block scalar": {"password: |\n  hunter2x9\n", "password: |\n  " + m + "\n"},
 		"still published: under an echo's suffix, a value beside a key of its own": {
 			"echo \"Password:\" >> f\necho \"hunter2 password: x\" >> f\n",
 			"echo \"Password:" + m + " >> f\necho \"hunter2 password: " + m + " >> f\n",

@@ -1504,7 +1504,7 @@ func TestAPasswordsKeyUnderAKeyWithNoEndIsNoLineOfIt(t *testing.T) {
 		},
 		"the same in capitals, its value indented": {
 			begin + "PASSWORD=\n  hunter2-x y\n",
-			m + "\nPASSWORD=\n  " + redact.Marker + "password] y\n",
+			m + "\nPASSWORD=\n  " + redact.Marker + "password]\n",
 		},
 		"a token where its last line would be": {
 			begin + "AKIAABCDEFGHIJKLMNOP\nnext line\n",
@@ -2163,7 +2163,9 @@ func TestAPasswordKeyIsHeldUntilItsValueIsWritten(t *testing.T) {
 		"an echo's quote no line repeats": {
 			[]string{"echo \"Password:\" >> key.pem", "chmod 600 key.pem"}, []int{1, 0},
 		},
-		"a key of its own on the next line": {[]string{"password:", "  password:", "  - x"}, []int{1, 1, 0}},
+		// The second key's value is a sequence, which runs on until a line
+		// ends it ([redact.Settled]).
+		"a key of its own on the next line": {[]string{"password:", "  password:", "  - x"}, []int{1, 1, 2}},
 		"a run of keys, each decided by the next": {
 			[]string{`password:"`, `password:"`, `password:"`}, []int{1, 1, 1},
 		},
