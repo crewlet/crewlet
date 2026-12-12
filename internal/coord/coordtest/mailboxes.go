@@ -36,8 +36,8 @@ func withVersion(rec coord.MailboxRecord, version uint64) coord.MailboxRecord {
 	return rec
 }
 
-func withAbsent(rec coord.MailboxRecord, at time.Time) coord.MailboxRecord {
-	rec.AbsentSince = at
+func withAbsent(rec coord.MailboxRecord) coord.MailboxRecord {
+	rec.Absent = true
 	return rec
 }
 
@@ -97,7 +97,7 @@ var mailboxCases = []fleetCase{{
 		if !found {
 			h.t.Fatal("a registered mailbox is invisible, so a removed seat's mailbox is never retired")
 		}
-		if read.Handle != "swe" || !read.Present() || read.Retiring() {
+		if read.Handle != "swe" || !read.Present() || read.Retiring {
 			h.t.Errorf("record = %+v, want a present seat named swe", read)
 		}
 		if read.Version != stored.Version {
@@ -111,8 +111,7 @@ var mailboxCases = []fleetCase{{
 	name: "a second registration does not overwrite a record",
 	fn: func(h *fleetHarness) {
 		stored, _ := h.createMailbox(seat("swe"))
-		stored.AbsentSince = h.now()
-		stored.RetiringSince = h.now().Add(time.Minute)
+		stored.Absent, stored.Retiring = true, true
 		if _, ok := h.updateMailbox(stored); !ok {
 			h.t.Fatal("an update at the version the create returned was refused")
 		}
@@ -120,7 +119,7 @@ var mailboxCases = []fleetCase{{
 			h.t.Error("a second create reported itself as new")
 		}
 		read, _ := h.mailbox("swe")
-		if !read.Retiring() {
+		if !read.Retiring {
 			h.t.Errorf("record = %+v: a create wiped a retirement in flight", read)
 		}
 	},
@@ -133,7 +132,7 @@ var mailboxCases = []fleetCase{{
 		first, _ := h.createMailbox(seat("swe"))
 
 		marked := first
-		marked.AbsentSince = h.now()
+		marked.Absent = true
 		second, ok := h.updateMailbox(marked)
 		if !ok {
 			h.t.Fatal("an update at the version just read was refused")
@@ -143,12 +142,12 @@ var mailboxCases = []fleetCase{{
 		}
 		// The sweep that read the first version and is about to act on it.
 		stale := first
-		stale.RetiringSince = h.now()
+		stale.Retiring = true
 		if _, ok := h.updateMailbox(stale); ok {
 			h.t.Error("two writers both won one version: a sweep overwrote a newer record")
 		}
 		cleared := second
-		cleared.AbsentSince = time.Time{}
+		cleared.Absent = false
 		if _, ok := h.updateMailbox(cleared); !ok {
 			h.t.Error("an update at the version the previous write returned was refused")
 		}
@@ -259,25 +258,66 @@ var mailboxCases = []fleetCase{{
 		}
 	},
 }, {
-	// The stamps are what the sweep measures a grace period against, so a
-	// backend that shifted a zone or dropped precision would retire early or
-	// late depending on which backend answered.
-	name: "the stamps round-trip in UTC, and a zero stamp stays zero",
+	// THE STAMPS ARE THE REGISTRY'S (ADR-0210): what the sweep measures a
+	// grace period against is the instant the registry took each mark, on
+	// the mailboxes bucket's clock, carried unchanged by every later write.
+	//
+	// Mutation: resolve a mark's stamp to each revision's own rather than
+	// the one carried (drop the copy-forward), or read the clock of another
+	// bucket, and this is red.
+	name: "a mark's stamp is the registry's, carried forward and judged on its clock",
 	fn: func(h *fleetHarness) {
-		zone := time.FixedZone("UTC+5", 5*60*60)
-		absent := h.now().Add(123456789 * time.Nanosecond).In(zone)
-		stored, _ := h.createMailbox(withAbsent(seat("swe"), absent))
-		read, _ := h.mailbox("swe")
-		for name, rec := range map[string]coord.MailboxRecord{"create": stored, "read": read} {
-			if !rec.AbsentSince.Equal(absent) {
-				h.t.Errorf("%s: AbsentSince = %v, want %v", name, rec.AbsentSince, absent)
-			}
-			if rec.AbsentSince.Location() != time.UTC {
-				h.t.Errorf("%s: AbsentSince is in %v, want UTC", name, rec.AbsentSince.Location())
-			}
-			if !rec.RetiringSince.IsZero() {
-				h.t.Errorf("%s: an unset RetiringSince came back as %v", name, rec.RetiringSince)
-			}
+		stored, _ := h.createMailbox(withAbsent(seat("swe")))
+		if !stored.AbsentSince.IsZero() {
+			h.t.Errorf("a create answered with a stamp %v; only a read is told one", stored.AbsentSince)
+		}
+		absent, _ := h.mailbox("swe")
+		if absent.AbsentSince.IsZero() || !absent.RetiringSince.IsZero() {
+			h.t.Fatalf("a record marked absent reads %+v, want its absence stamped and no retirement", absent)
+		}
+		h.jump(time.Hour)
+		marked := absent
+		marked.Retiring = true
+		if _, ok := h.updateMailbox(marked); !ok {
+			h.t.Fatal("marking the retirement lost")
+		}
+		retiring, _ := h.mailbox("swe")
+		if !retiring.AbsentSince.Equal(absent.AbsentSince) || retiring.RetiringSince.IsZero() ||
+			retiring.RetiringSince.Before(absent.AbsentSince) {
+			h.t.Errorf("after the retirement's mark: %+v; want absence %v carried and a later retirement stamp",
+				retiring, absent.AbsentSince)
+		}
+		now, err := coord.ReadStoreNow[coord.InMailboxes](h.ctx, h.f)
+		if err != nil {
+			h.t.Fatalf("read the mailboxes bucket's clock: %v", err)
+		}
+		if !retiring.AbsentSince.StoodFor(now, time.Hour) || retiring.AbsentSince.StoodFor(now, 2*time.Hour) {
+			h.t.Errorf("an absence stamped an hour of the bucket's clock ago stood %s short of 1h on it",
+				retiring.AbsentSince.Until(now, time.Hour))
+		}
+		// A LATER WRITE KEEPING BOTH MARKS carries both stamps unchanged.
+		h.jump(time.Minute)
+		if _, ok := h.updateMailbox(retiring); !ok {
+			h.t.Fatal("a write keeping the marks lost")
+		}
+		kept, _ := h.mailbox("swe")
+		if !kept.AbsentSince.Equal(retiring.AbsentSince) || !kept.RetiringSince.Equal(retiring.RetiringSince) {
+			h.t.Errorf("a later write moved the marks' stamps to %v and %v, want %v and %v carried",
+				kept.AbsentSince, kept.RetiringSince, retiring.AbsentSince, retiring.RetiringSince)
+		}
+		back := kept
+		back.Absent, back.AbsentSince, back.Retiring, back.RetiringSince = false, coord.Stored[coord.InMailboxes]{},
+			false, coord.Stored[coord.InMailboxes]{}
+		if _, ok := h.updateMailbox(back); !ok {
+			h.t.Fatal("clearing the marks lost")
+		}
+		if read, _ := h.mailbox("swe"); !read.Present() || !read.AbsentSince.IsZero() || !read.RetiringSince.IsZero() {
+			h.t.Errorf("a cleared record reads %+v, want present with no stamps", read)
+		}
+		stray := seat("pm")
+		stray.AbsentSince = absent.AbsentSince
+		if _, created, err := h.f.CreateMailbox(h.ctx, stray); err == nil || created {
+			h.t.Errorf("a stamp without its mark = (%v, %v), want it refused", created, err)
 		}
 	},
 }, {

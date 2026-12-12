@@ -12,30 +12,38 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/slack"
 )
 
-// claims is an in-memory first-claim-wins registry, a claim held until the
-// instant it was stamped at plus its ttl, judged at the instant asked at, as
-// the fleet's coord.Claims holds one.
+// claims is an in-memory first-claim-wins registry, a claim held its ttl from
+// the instant it was stamped at, on the registry's own clock, as the fleet's
+// coord.SpendClaims holds one.
 type claims struct {
 	mu   sync.Mutex
 	held map[string]time.Time
 	err  error
+
+	// now is the registry's clock.
+	now func() time.Time
 }
 
-func newClaims() *claims { return &claims{held: map[string]time.Time{}} }
+func newClaims(now func() time.Time) *claims {
+	return &claims{held: map[string]time.Time{}, now: now}
+}
 
-func (c *claims) Claim(_ context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (c *claims) ClaimSpend(_ context.Context, key string, ttl time.Duration) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
 		return false, c.err
 	}
+	now := c.now()
 	if until, ok := c.held[key]; ok && until.After(now) { //fixedwait:stated instants a case sets, no wall clock between them
 		return false, nil
 	}
@@ -43,7 +51,7 @@ func (c *claims) Claim(_ context.Context, key string, ttl time.Duration, now tim
 	return true, nil
 }
 
-func (c *claims) Release(_ context.Context, key string) error {
+func (c *claims) ReleaseSpend(_ context.Context, key string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.held, key)
@@ -58,6 +66,8 @@ type installRig struct {
 	sealed config.MapSource
 	sink   *sink
 	now    time.Time
+	// store is the claim registry's clock, the spends bucket's leader's.
+	store time.Time
 	// offset is the rig's fleet-time measure, nil for none.
 	offset   func() (d, within time.Duration, ok bool)
 	installs *slack.Installs
@@ -66,10 +76,12 @@ type installRig struct {
 func newInstallRig(t *testing.T) *installRig {
 	t.Helper()
 	r := &installRig{
-		ws: newWorkspace(t), claims: newClaims(), sink: newSink(),
+		ws: newWorkspace(t), sink: newSink(),
 		now:    time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC),
 		sealed: config.MapSource{"SLACK_CLIENT_ID_SWE": "1.2", "SLACK_CLIENT_SECRET_SWE": "cs"},
 	}
+	r.store = r.now
+	r.claims = newClaims(func() time.Time { return r.store })
 	r.installs = r.build(t, r.claims)
 	return r
 }
@@ -297,34 +309,66 @@ func TestAwaitsInstall(t *testing.T) {
 	}
 }
 
-// A SPENT LINK STAYS SPENT WHILE ANY NODE HONOURS ITS STATE: the state is
-// minted at the fleet's latest on one node and its nonce spent at the earliest
-// on another, each measure erring by the most an install's clock may, and the
-// spent claim is held for the claims' whole age, so a replay at the last
-// instant a third such node still honours the state finds it spent
-// (ADR-0203).
+// A LINK IS COMPLETED AT THE LAST INSTANT ANY NODE HONOURS IT: minted at the
+// fleet's latest on one node and landed at the earliest on another, each
+// measure erring by the most an install's clock may, with the spends bucket's
+// clock jumped twice the assumed skew ahead across a failover, the link's
+// issued claim still stands, so the landing is taken (ADR-0203, ADR-0210).
 //
-// Mutation: hold the claims for InstallTTL, and the replay is completed again.
+// Mutation: hold the claims for coord.MaxClaimTTL, or for InstallTTL, and the
+// landing is refused as a link this fleet never issued.
+func TestALinkIsCompletedAtTheLastInstantAnyNodeHonoursIt(t *testing.T) {
+	t.Parallel()
+	r := newInstallRig(t)
+	r.ws.replies["oauth.v2.access"] = `{"ok":true,"access_token":"xoxb-new","bot_user_id":"U0SWE","app_id":"A0SWE","team":{"id":"T0"}}`
+	fleet := r.now
+	const ahead, within = 10 * time.Minute, iam.WindowClockErr
+	r.offset = func() (time.Duration, time.Duration, bool) { return ahead, within, true }
+	minter, lander := r.build(t, r.claims), r.build(t, r.claims)
+	r.installs = minter
+	r.now = fleet.Add(ahead)
+	state := r.link(t)
+	r.now = fleet.Add(ahead + within + slack.InstallTTL + within - time.Second)
+	r.store = fleet.Add(within + slack.InstallTTL + within - time.Second + 2*objstore.AssumedClockSkew)
+	if _, err := lander.Complete(t.Context(), state, "code-1"); err != nil {
+		t.Fatalf("a landing at the last instant a node honours the link was refused: %v", err)
+	}
+	if n := r.ws.called("oauth.v2.access"); n != 1 {
+		t.Errorf("the landing made %d exchanges, want 1", n)
+	}
+}
+
+// A SPENT LINK STAYS SPENT WHILE ANY NODE HONOURS ITS STATE: the state is
+// minted at the fleet's latest on one node and spent at the earliest on
+// another, each measure erring by the most an install's clock may, and the
+// spends bucket's clock jumps twice the assumed skew ahead across a failover
+// after the spend, so a replay at the last instant a third such node still
+// honours the state finds it spent (ADR-0203, ADR-0210).
+//
+// Mutation: complete a link whose spent claim was already taken, and the
+// replay is completed again.
 func TestASpentLinkStaysSpentWhileAnyNodeHonoursItsState(t *testing.T) {
 	t.Parallel()
 	r := newInstallRig(t)
 	r.ws.replies["oauth.v2.access"] = `{"ok":true,"access_token":"xoxb-new","bot_user_id":"U0SWE","app_id":"A0SWE","team":{"id":"T0"}}`
 	fleet := r.now
 	// Each node's clock is ahead of the fleet's by 10 minutes, measured
-	// within 3m45s: a quarter of the claims' age less the link's life.
-	const ahead, within = 10 * time.Minute, 3*time.Minute + 45*time.Second
+	// within the most an install's clock is corrected within.
+	const ahead, within = 10 * time.Minute, iam.WindowClockErr
 	r.offset = func() (time.Duration, time.Duration, bool) { return ahead, within, true }
 	minter, spender, replayer := r.build(t, r.claims), r.build(t, r.claims), r.build(t, r.claims)
 	r.installs = minter
 	r.now = fleet.Add(ahead)
 	state := r.link(t)
 	r.now = fleet.Add(ahead + time.Minute)
+	r.store = fleet.Add(time.Minute)
 	if _, err := spender.Complete(t.Context(), state, "code-1"); err != nil {
 		t.Fatalf("complete: %v", err)
 	}
 	// The minter's latest plus the link's life, by the replayer's earliest:
 	// the last second its signature is honoured.
 	r.now = fleet.Add(ahead + within + slack.InstallTTL + within - time.Second)
+	r.store = fleet.Add(within + slack.InstallTTL + within - time.Second + 2*objstore.AssumedClockSkew)
 	_, err := replayer.Complete(t.Context(), state, "code-1")
 	if got := refusal(t, err); got.Status != http.StatusBadRequest {
 		t.Errorf("a replay while the state is honoured answered %d", got.Status)

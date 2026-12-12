@@ -29,13 +29,13 @@ func TestTheTwinRefusesAChatReadRecordPastItsBound(t *testing.T) {
 	if !errors.Is(err, coord.ErrValueTooLarge) {
 		t.Errorf("a flush onto a record past its bound = %v, want coord.ErrValueTooLarge", err)
 	}
-	exists, err := f.SetChatReadAbsence(t.Context(), "founder", time.Now().UTC())
+	exists, err := f.SetChatReadAbsence(t.Context(), "founder", true)
 	if !errors.Is(err, coord.ErrValueTooLarge) || exists {
 		t.Errorf("an absence stamp on a record past its bound = %v, %v; want coord.ErrValueTooLarge", exists, err)
 	}
 	if got := f.chatReads["founder"]; got.Revision != past.Revision || len(got.Cursors) != 0 ||
-		!got.AbsentSince.IsZero() {
-		t.Errorf("the refused writes changed the record: revision %d, %d cursors, absent since %v",
-			got.Revision, len(got.Cursors), got.AbsentSince)
+		got.Absent {
+		t.Errorf("the refused writes changed the record: revision %d, %d cursors, absence %+v",
+			got.Revision, len(got.Cursors), got.Absence)
 	}
 }

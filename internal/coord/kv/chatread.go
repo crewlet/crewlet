@@ -38,16 +38,18 @@ func chatReadHandle(key string) (string, bool) {
 	return segments[1], true
 }
 
-// decodeChatRead reads a stored record back at the revision it was read at.
-func decodeChatRead(handle string, raw []byte, revision uint64) (coord.ChatReadState, error) {
+// decodeChatRead reads a stored record back as the entry it was read from: at
+// its revision, a mark that revision set resolved to its stamp.
+func decodeChatRead(handle string, entry jetstream.KeyValueEntry) (coord.ChatReadState, error) {
 	var state coord.ChatReadState
-	if err := json.Unmarshal(raw, &state); err != nil {
+	if err := json.Unmarshal(entry.Value(), &state); err != nil {
 		return coord.ChatReadState{}, fmt.Errorf(
 			"coord/kv: decode the chat read state for %s: %w", handle, err)
 	}
 	// The entry's own revision: a stream sequence, never reused, so it
 	// outlives a purge ([coord.ChatReadState.Revision]).
-	state.Revision = revision
+	state.Revision = entry.Revision()
+	state.Absence = state.Absence.Resolved(stampOf[coord.InChatReads](entry))
 	return state, nil
 }
 
@@ -76,7 +78,7 @@ func (f *FleetStore) chatReadAt(ctx context.Context, handle string) (coord.ChatR
 		return coord.ChatReadState{}, 0, unavailable(
 			fmt.Sprintf("read the chat read state for %s", handle), err)
 	}
-	state, err := decodeChatRead(handle, entry.Value(), entry.Revision())
+	state, err := decodeChatRead(handle, entry)
 	if err != nil {
 		return coord.ChatReadState{}, 0, err
 	}
@@ -103,19 +105,21 @@ func (f *FleetStore) AdvanceChatRead(ctx context.Context, handle string,
 	return state, err
 }
 
-// SetChatReadAbsence stamps or clears when a record's seat was first found
-// missing from the company the fleet is pointed at, reporting whether the
-// seat has a record.
+// SetChatReadAbsence marks or clears a record's seat missing from the company
+// the fleet is pointed at, reporting whether the seat has a record.
 //
-// Through the flush's loop, so the two cannot lose each other: the stamp is a
-// field of the record, which [coord.MergeChatRead] carries through untouched.
-func (f *FleetStore) SetChatReadAbsence(ctx context.Context, handle string, since time.Time) (bool, error) {
+// Through the flush's loop, so the two cannot lose each other: the mark is a
+// field of the record, which [coord.MergeChatRead] carries through untouched,
+// its stamp resolved by the read before it.
+func (f *FleetStore) SetChatReadAbsence(ctx context.Context, handle string, absent bool) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/kv: stamp a person's chat absence needs a handle")
 	}
 	_, exists, err := f.mutateChatRead(ctx, "stamp the absence on", handle, false,
 		func(stored coord.ChatReadState) (coord.ChatReadState, bool, error) {
-			next, changed := stored.WithAbsence(since)
+			next := stored
+			var changed bool
+			next.Absence, changed = stored.Absence.Marked(absent)
 			return next, changed, nil
 		})
 	return exists, err
@@ -227,8 +231,8 @@ func (f *FleetStore) putChatReadAt(ctx context.Context, what, key string, raw []
 	}
 }
 
-// ForgetChatRead removes a person's record if it has been stamped absent at
-// or before absentBy, reporting whether it did.
+// ForgetChatRead removes a person's record if it has been marked absent for
+// grace or more on the chat reads bucket's clock, reporting whether it did.
 //
 // A purge, like every removal in a bucket no clock ages (markers.go): older
 // revisions go with it, and the marker left is the maintenance duty's to sweep.
@@ -236,7 +240,7 @@ func (f *FleetStore) putChatReadAt(ctx context.Context, what, key string, raw []
 // a peer's sweep just found back, or a flush landing in between, refuses the
 // purge and the next round ([casRetry]) judges the record as it now stands. A
 // purge the leader never decided ([settled]) may have happened, and is marked so.
-func (f *FleetStore) ForgetChatRead(ctx context.Context, handle string, absentBy time.Time) (bool, error) {
+func (f *FleetStore) ForgetChatRead(ctx context.Context, handle string, grace time.Duration) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/kv: forget a person's chat state needs a handle")
 	}
@@ -244,10 +248,15 @@ func (f *FleetStore) ForgetChatRead(ctx context.Context, handle string, absentBy
 	var removed bool
 	settled, err := casRetry(ctx, &f.chatReadTrips, "forget the chat read state for "+handle, func() (bool, error) {
 		stored, revision, err := f.chatReadAt(ctx, handle)
+		if err != nil || revision == 0 {
+			removed = false
+			return err == nil, err
+		}
+		now, err := coord.ReadStoreNow[coord.InChatReads](ctx, f)
 		if err != nil {
 			return false, err
 		}
-		if revision == 0 || !stored.AbsentBy(absentBy) {
+		if !stored.Absence.StoodFor(now, grace) {
 			removed = false
 			return true, nil
 		}
@@ -298,7 +307,7 @@ func (f *FleetStore) purgeChatReadAt(ctx context.Context, key string, revision u
 }
 
 // ChatReaders lists every seat holding read state, each with its absence
-// stamp, in one pass under the class's subject filter.
+// mark, in one pass under the class's subject filter.
 //
 // A record it cannot decode is raised: the reconcile decides from this list,
 // and a reader dropped from it is never judged and so never forgotten.
@@ -314,13 +323,11 @@ func (f *FleetStore) ChatReaders(ctx context.Context) ([]coord.ChatReader, error
 				// nobody named.
 				return nil
 			}
-			stored, err := decodeChatRead(handle, entry.Value(), entry.Revision())
+			stored, err := decodeChatRead(handle, entry)
 			if err != nil {
 				return err
 			}
-			readers = append(readers, coord.ChatReader{
-				Handle: handle, AbsentSince: stored.AbsentSince,
-			})
+			readers = append(readers, coord.ChatReader{Handle: handle, Absence: stored.Absence})
 			return nil
 		})
 	if err != nil {
@@ -354,7 +361,7 @@ func (f *FleetStore) WatchChatReads(ctx context.Context) (<-chan coord.ChatReadU
 				if removed(kve) {
 					return u, nil
 				}
-				state, err := decodeChatRead(handle, kve.Value(), kve.Revision())
+				state, err := decodeChatRead(handle, kve)
 				if err != nil {
 					return coord.ChatReadUpdate{}, err
 				}

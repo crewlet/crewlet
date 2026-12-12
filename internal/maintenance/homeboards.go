@@ -27,8 +27,8 @@ var homeBoards = seatRecordKind{
 // job calls; [coord.HomeBoards] satisfies it.
 type HomeBoardRecords interface {
 	HomeBoardOwners(ctx context.Context) ([]coord.HomeBoardOwner, error)
-	SetHomeBoardAbsence(ctx context.Context, handle string, since time.Time) (bool, error)
-	ForgetHomeBoard(ctx context.Context, handle string, absentBy time.Time) (bool, error)
+	SetHomeBoardAbsence(ctx context.Context, handle string, absent bool) (bool, error)
+	ForgetHomeBoard(ctx context.Context, handle string, grace time.Duration) (bool, error)
 }
 
 // HomeBoardJobs is the Home boards' reconcile, for [Options.Jobs]
@@ -50,15 +50,15 @@ func (h homeBoardSeats) holders(ctx context.Context) ([]seatHolder, error) {
 	}
 	out := make([]seatHolder, 0, len(owners))
 	for _, o := range owners {
-		out = append(out, seatHolder{handle: o.Handle, absentSince: o.AbsentSince})
+		out = append(out, seatHolder{handle: o.Handle, absent: o.Absence.Absent, since: o.Absence.Since.Shown()})
 	}
 	return out, nil
 }
 
-func (h homeBoardSeats) setAbsence(ctx context.Context, handle string, since time.Time) (bool, error) {
-	return h.records.SetHomeBoardAbsence(ctx, handle, since)
+func (h homeBoardSeats) setAbsence(ctx context.Context, handle string, absent bool) (bool, error) {
+	return h.records.SetHomeBoardAbsence(ctx, handle, absent)
 }
 
-func (h homeBoardSeats) forget(ctx context.Context, handle string, absentBy time.Time) (bool, error) {
-	return h.records.ForgetHomeBoard(ctx, handle, absentBy)
+func (h homeBoardSeats) forget(ctx context.Context, handle string, grace time.Duration) (bool, error) {
+	return h.records.ForgetHomeBoard(ctx, handle, grace)
 }

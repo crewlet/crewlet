@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -34,10 +35,10 @@ import (
 //
 // Each is a bucket's age, not a per-call TTL, because that is all a KV backend
 // can enforce (internal/coord/kv's package doc), so it is fixed at creation and
-// a longer ask is refused, never clamped. The exception is the claim TTL,
-// [ClaimTTL]: a deadline in the claim's own record, bounded by the claims
-// bucket's age, [MaxClaimTTL]. [SetupOnceRetention] is no bucket's: it sizes a
-// setup state's life, under that age.
+// a longer ask is refused, never clamped. A claim's TTL ([ClaimTTL]) is in its
+// own record, bounded by its bucket's age, [MaxClaimTTL] or for a spend claim
+// [MaxSpendClaimTTL]. [SetupOnceRetention] is no bucket's: it sizes a setup
+// state's life, under that age.
 //
 // Each is sized from the cadence of the subsystem that reads it. A backend
 // takes them as configuration, never a default: a bucket created with the
@@ -84,7 +85,7 @@ const (
 	ClaimTTL = 5 * time.Minute
 
 	// MaxClaimTTL is the longest TTL a [Claims] claim may ask for, and so the
-	// claims bucket's age; shorter claims lapse at their own deadline. A longer
+	// claims bucket's age; shorter claims lapse at their own TTL. A longer
 	// ask is refused with [ErrTTLTooLong], not clamped, because a clamped
 	// dedupe window lets through the duplicate it was sized to stop.
 	//
@@ -96,16 +97,26 @@ const (
 	MaxClaimTTL = 30 * time.Minute
 
 	// SetupOnceRetention is how long a setup-callback state stays valid:
-	// internal/api/setupapi's manifestTTL IS this constant. It only sizes the
-	// state's life. Its spent [Claims] claim is held for [MaxClaimTTL], so the
-	// record that stops a second presentation outlives every node's reading of
-	// the state by the room between the two (setupapi's stateClockErr).
+	// internal/api/setupapi's manifestTTL IS this constant, and a Slack
+	// install link lives as long. It only sizes the state's life; its spent
+	// claim is a [SpendClaims] one, held for [MaxSpendClaimTTL].
 	//
 	// Fifteen minutes spans the task (a GitHub round trip and two clicks); the
 	// vendor bounds it above: GitHub expires a manifest conversion's one-time
-	// code at an hour. Held under [MaxClaimTTL] by coordtest's retention
-	// guard, because that room is the clock error a state is judged within.
+	// code at an hour.
 	SetupOnceRetention = 15 * time.Minute
+
+	// MaxSpendClaimTTL is the longest TTL a [SpendClaims] claim may ask for,
+	// and so the spends bucket's age: a setup state's life, plus the most the
+	// minting and the spending node may each err judging either end of it
+	// (iam.WindowClockErr apiece, 4w), plus the most the bucket's own clock
+	// may jump across a failover (twice objstore.AssumedClockSkew, ADR-0201).
+	// A spent marker must outlive every instant any node still honours its
+	// state whoever leads the bucket, since a replay it lets through is a
+	// second install; one kept two hours longer costs an unread record.
+	// Its own bucket, not [MaxClaimTTL] raised: callers size claims by that
+	// constant, and an adopted claims bucket would refuse the longer ones.
+	MaxSpendClaimTTL = SetupOnceRetention + 4*iam.WindowClockErr + 2*objstore.AssumedClockSkew
 
 	// LedgerRetention is how long a turn completion is remembered. It has
 	// to outlast both the queue's redelivery horizon and the scheduler's
@@ -273,12 +284,12 @@ type Counter interface {
 // deduplication, the change feed's wake dedupe, a seat's work-pickup cooldown
 // and a setup flow's one-shot callback state.
 //
-// A claim lapses at the deadline its record carries (its writer's `now` plus
-// `ttl`), judged against the next caller's `now`, so no node compares its clock
-// to the store's reaping. A per-key store TTL cannot do it: a KV's is
-// create-only and an update clears it (internal/coord/kv's package doc). The
-// bucket's age is the ceiling, [MaxClaimTTL]; a longer ask is an error. `now`
-// is never a deadline: reaping removes only records already past theirs.
+// A claim lapses `ttl` after the instant the store took it, judged on the
+// store's own clock (ADR-0210), so no caller's clock decides it. A per-key
+// store TTL cannot do it: a KV's is create-only and an update clears it
+// (internal/coord/kv's package doc). The bucket's age is the ceiling,
+// [MaxClaimTTL]; a longer ask is an error, and reaping removes only records
+// already past their TTL.
 // Polarity belongs to the caller: webhook dedupe fails open; a setup flow's
 // callback state is an authorization check and fails closed.
 type Claims interface {
@@ -288,16 +299,32 @@ type Claims interface {
 	// delivery, since a push suppressed by a store blink is a wake nobody
 	// notices, while a duplicate is a turn the completion ledger collapses.
 	//
-	// The claim lapses at now+ttl, judged against the next caller's `now`. A
+	// The claim lapses ttl after the store took it, on the store's clock. A
 	// ttl beyond [MaxClaimTTL], or a backend's shorter ceiling, is an error
 	// wrapping [ErrTTLTooLong], never a clamp. An empty key is an error, not
 	// (false, nil): naming nothing loses no race, and "somebody else took it"
 	// would drop the delivery.
-	Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error)
+	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
 
 	// Release drops a claim, so a deliberate replay of the same delivery
 	// is not suppressed by the first attempt's own record.
 	Release(ctx context.Context, key string) error
+}
+
+// SpendClaims records that a one-time setup state was issued and spent: a
+// GitHub App manifest's state, a Slack install link's nonce. A [Claims] claim
+// in a bucket of its own, aged [MaxSpendClaimTTL], so a spent marker outlives
+// its state on any bucket leader. FAILS CLOSED, unlike [Claims]: a caller
+// that cannot learn whether a state was spent refuses it.
+type SpendClaims interface {
+	// ClaimSpend records key and reports whether THIS caller was first; it
+	// lapses ttl after the store took it, on the spends bucket's clock. A ttl
+	// beyond [MaxSpendClaimTTL] wraps [ErrTTLTooLong]; an empty key is an
+	// error.
+	ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error)
+
+	// ReleaseSpend drops a spend claim this caller made and must not keep.
+	ReleaseSpend(ctx context.Context, key string) error
 }
 
 // Ledger is the fleet's record of work already done, behind the
@@ -1587,13 +1614,19 @@ type MailboxRecord struct {
 	// written label never goes stale.
 	Handle string
 
-	// AbsentSince is when a sweep first found the seat missing from the
-	// active revision. Zero while the seat is in it.
-	AbsentSince time.Time
+	// Absent marks the seat missing from the active revision, as a sweep
+	// first found it. AbsentSince is the instant the registry took the mark
+	// (ADR-0210): written zero beside it, read as that revision's stamp, and
+	// carried forward by every write after. Both zero while the seat is in it.
+	Absent      bool
+	AbsentSince Stored[InMailboxes]
 
-	// RetiringSince is when a sweep began deleting the mailbox. Zero unless
-	// a retirement is in flight or was abandoned part way.
-	RetiringSince time.Time
+	// Retiring marks a retirement begun, in flight or abandoned part way.
+	// RetiringSince is the instant the registry took the mark, as AbsentSince
+	// is; a sweep that marks again writes it zero, so each attempt's mark is
+	// its own.
+	Retiring      bool
+	RetiringSince Stored[InMailboxes]
 
 	// Version is the store's version of the record as it was read. OPAQUE,
 	// like [Record.Version]: pass back exactly what a read or a write handed
@@ -1603,12 +1636,7 @@ type MailboxRecord struct {
 
 // Present reports whether the record describes a seat in the active revision
 // with no retirement begun.
-func (r MailboxRecord) Present() bool {
-	return r.AbsentSince.IsZero() && r.RetiringSince.IsZero()
-}
-
-// Retiring reports whether a sweep has begun deleting the mailbox.
-func (r MailboxRecord) Retiring() bool { return !r.RetiringSince.IsZero() }
+func (r MailboxRecord) Present() bool { return !r.Absent && !r.Retiring }
 
 // Mailboxes is the fleet's registry of seat mailboxes, behind the retirement of
 // a removed seat's mailbox.
@@ -1630,13 +1658,14 @@ type Mailboxes interface {
 	// answer a sweep in the same order.
 	Mailboxes(ctx context.Context) ([]MailboxRecord, error)
 
-	// CreateMailbox writes a new record and returns it as stored, with the
-	// version its next write must carry. A seat that already has a record
+	// CreateMailbox writes a new record and returns it as written, with the
+	// version its next write must carry: a write's answer is told no stamp
+	// of the registry's, which only a read resolves. A seat that already has a record
 	// is left alone and reports false: the existing record may be mid-way
 	// through a retirement, and only a conditional update may change it.
 	CreateMailbox(ctx context.Context, rec MailboxRecord) (MailboxRecord, bool, error)
 
-	// UpdateMailbox writes rec at rec.Version and returns it as stored,
+	// UpdateMailbox writes rec at rec.Version and returns it as written,
 	// reporting false when that version no longer holds, including when the
 	// record is gone.
 	UpdateMailbox(ctx context.Context, rec MailboxRecord) (MailboxRecord, bool, error)
@@ -1688,6 +1717,7 @@ type ActivationBodies interface {
 type Fleet interface {
 	Counter
 	Claims
+	SpendClaims
 	Ledger
 	SeenMarks
 	Budgets
@@ -1753,6 +1783,7 @@ type Fleet interface {
 	UploadReservations
 	SaveAllowances
 	Deliveries
+	StoreClocks
 }
 
 // ErrObjectBackendMoved is a move of the fleet's object backend from a store

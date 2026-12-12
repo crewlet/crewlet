@@ -974,7 +974,7 @@ func TestAReplayWhoseWakeAPeerHasClaimedLeavesTheEntryForThatPeer(t *testing.T) 
 
 	// THE PEER HAS CLAIMED THE WAKE, and is publishing it.
 	key := changefeed.ClaimKey(newProbe().Source().Name, "u1")
-	if won, err := f.claims.Claim(t.Context(), key, changefeed.ClaimTTL, newClock().now()); !won || err != nil {
+	if won, err := f.claims.Claim(t.Context(), key, changefeed.ClaimTTL); !won || err != nil {
 		t.Fatalf("the peer's claim: won %v, %v", won, err)
 	}
 	n := f.join(t, true)

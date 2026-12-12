@@ -626,7 +626,8 @@ func TestAPersonsReadStateIsWrittenAsStated(t *testing.T) {
 	absent := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	cursors := fakeCursors{flushed: &flushed, state: coord.ChatReadState{
 		Cursors: map[string]int64{chatRoomID: 9007199254740993},
-		Muted:   []string{chatRoomID, coordtest.ChatID("room-noisy")}, AbsentSince: absent, Revision: 41,
+		Muted:   []string{chatRoomID, coordtest.ChatID("room-noisy")}, Revision: 41,
+		Absence: coord.Absence[coord.InChatReads]{Absent: true, Since: coord.StoredOn[coord.InChatReads](absent)},
 	}}
 	tool := operatorChat(t, newFakeChat(), cursors, nil)[chatlet.MarkChatReadTool]
 	// THE WIRE'S OWN NUMBER, as the act transport decodes it: 2^53 + 1,

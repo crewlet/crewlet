@@ -61,9 +61,9 @@ type IssueReport struct {
 	// clock: what the seven days are counted from.
 	ClaimedAt time.Time `json:"claimed_at"`
 	// StoredAt is the instant the store took the record's newest write, on
-	// the store's clock ([StoodFor]): a `sending` record's claim, which a
+	// the register's clock ([Stored]): a `sending` record's claim, which a
 	// stuck send's lease is counted from. Filled by every read, never written.
-	StoredAt time.Time `json:"-"`
+	StoredAt Stored[InPositions] `json:"-"`
 	// Issue is the address the relay answered, "" where it answered none.
 	Issue string `json:"issue,omitempty"`
 	// Payload is the exact report sent, bytes as they went out.

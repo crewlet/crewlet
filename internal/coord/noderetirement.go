@@ -36,7 +36,7 @@ type NodeRetirement struct {
 	// StoredAt is the instant the store took it, by the store's clock, the
 	// clock every node's positions row is stored by ([NodePositions.StoredAt]).
 	// Filled by every read, never written.
-	StoredAt time.Time `json:"-"`
+	StoredAt Stored[InPositions] `json:"-"`
 }
 
 // Validate reports why a retirement cannot be written.
@@ -57,7 +57,9 @@ func (r NodeRetirement) Validate() error {
 // Stands reports whether the retirement still holds against the node's row,
 // stored at rowStored (zero for no row): void once the node wrote it after
 // the retirement was stored, since a node writing is a node running.
-func (r NodeRetirement) Stands(rowStored time.Time) bool { return !rowStored.After(r.StoredAt) }
+func (r NodeRetirement) Stands(rowStored Stored[InPositions]) bool {
+	return !r.StoredAt.Before(rowStored)
+}
 
 // RetirementClass is the key class a retirement is filed under in the
 // positions register.

@@ -961,7 +961,7 @@ func (t *markChatRead) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	// THE PERSON'S STATE AND NOTHING OF THE RECONCILE'S: the absence stamp
 	// on the record is the sweep's machinery, not something a person set.
-	state.AbsentSince = time.Time{}
+	state.Absence = coord.Absence[coord.InChatReads]{}
 	return jsonResult(markChatReadAnswer{
 		Read:    coord.PersonChatRead{Handle: actor.Name(), ChatReadState: state},
 		Outcome: statelog.OutcomeApplied,
