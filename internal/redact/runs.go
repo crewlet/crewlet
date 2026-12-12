@@ -283,14 +283,13 @@ func shapesPart[T textual](content, prefix T) int {
 	return g
 }
 
-// blockHeader reports whether rest, the text after a key's `:` separator, is a
-// block scalar's header alone on the rest of its line: node properties (a tag
+// blockHeader reports whether rest, the text after a key's `:` separator, its
+// spaces ending at i, is a block scalar's header alone on the rest of its line: node properties (a tag
 // `!x`, an anchor `&a`, in either order), `|` or `>`, a chomping `-` or `+`
 // and an indentation digit in either order, and spaces and a comment after
 // it. Read up to where the header parts from that, never to the line's end,
 // so a line of many keys costs what its bytes do (TestALineOfManyPasswordKeysIsLinear).
-func blockHeader[T textual](rest T) bool {
-	i := skipSpaces(rest, 0)
+func blockHeader[T textual](rest T, i int) bool {
 	var tag, anchor bool
 	for i < len(rest) && (rest[i] == '!' && !tag || rest[i] == '&' && !anchor) {
 		tag, anchor = tag || rest[i] == '!', anchor || rest[i] == '&'
@@ -429,33 +428,34 @@ func skipSpaces[T textual](s T, i int) int {
 }
 
 // keyLineForm is the form the line of a key beginning at start in text opens,
-// its separator ending at sep, colon whether that is a bare `:`: a block where
+// its separator ending at sep and the spaces after it at sep+lead, colon
+// whether that is a bare `:`: a block where
 // the line's rest is a header after a `:` (never after `=`, `:=` or `=>`), and
 // a plain value or a sequence, which its first line decides ([openLines]),
 // where it is spaces or a comment alone, or a `#` value YAML reads as a
 // comment ([hashValue]). A table's row (`| Password: |`) opens none: the `|`
 // closing it is a header only by the lines below ([tableRowClose]).
-func keyLineForm[T textual](text T, start, sep int, colon bool) runForm {
+func keyLineForm[T textual](text T, start, sep, lead int, colon bool) runForm {
 	rest := text[sep:]
 	switch {
-	case colon && blockHeader(rest):
-		if tableRowClose(text, start, sep) {
+	case colon && blockHeader(rest, lead):
+		if tableRowClose(text, start, sep, lead) {
 			return runNone
 		}
 		return runBlock
-	case lineDone(rest, 0) || hashValue(rest) > 0:
+	case lineDone(rest, lead) || hashValue(rest, lead) > 0:
 		return runPlain
 	}
 	return runNone
 }
 
 // tableRowClose reports whether the `|` alone after the separator ending at
-// sep closes a table's row the key at start stands in, its line opening with
+// sep, past the spaces that end at sep+lead, closes a table's row the key at start stands in, its line opening with
 // a `|` after any quote: a row's close, or a block's header where the lines
 // below are a block's and no row's ([valueRead.tableRow]).
-func tableRowClose[T textual](text T, start, sep int) bool {
+func tableRowClose[T textual](text T, start, sep, lead int) bool {
 	rest := text[sep:]
-	if i := skipSpaces(rest, 0); i == len(rest) || rest[i] != '|' || !lineDone(rest, i+1) {
+	if lead == len(rest) || rest[lead] != '|' || !lineDone(rest, lead+1) {
 		return false
 	}
 	opening := text[segmentStart(text, start):start]
@@ -465,13 +465,12 @@ func tableRowClose[T textual](text T, start, sep int) bool {
 	return tHasPrefix(tTrimLeft(opening, " \t"), "|")
 }
 
-// hashValue is where in rest, a key's line after its separator, a value
-// begins that a space and a `#` open (`pwd: #abc1`), or 0: YAML reads it as a
+// hashValue is where in rest, a key's line after its separator, its spaces
+// ending at i, a value begins that a space and a `#` open (`pwd: #abc1`), or 0: YAML reads it as a
 // comment and the rule as a value, so it is hidden, and a run the line below
 // opens takes it as its first line's content ([valueRead.runFrom]).
-func hashValue[T textual](rest T) int {
-	i := skipSpaces(rest, 0)
-	if i == 0 || lineEndAt(rest, i) || rest[i] != '#' || lineDone(rest, 0) {
+func hashValue[T textual](rest T, i int) int {
+	if i == 0 || lineEndAt(rest, i) || rest[i] != '#' || lineDone(rest, i) {
 		return 0
 	}
 	return i

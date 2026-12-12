@@ -1303,7 +1303,7 @@ func awsLines[T textual](text T, start, end int, prior [][2]int) aValue {
 	}
 	op := start + tIndexAny(text[start:end], ":=")
 	colon := op >= start && text[op] == ':' && (op+1 == len(text) || text[op+1] != '=')
-	form := keyLineForm(text, start, end, colon)
+	form := keyLineForm(text, start, end, skipSpaces(text[end:], 0), colon)
 	if form == runNone {
 		return none
 	}
@@ -1880,8 +1880,9 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 		colon := text[sep-1] == ':' && (sep == len(text) || text[sep] != '=')
 		// A `#` value opens a plain value's form, so a line that opens
 		// none holds none ([keyLineForm]).
-		if r.form = keyLineForm(text, start, sep, colon); r.form != runNone {
-			if i := hashValue(text[sep:]); i > 0 {
+		lead := skipSpaces(text[sep:], 0)
+		if r.form = keyLineForm(text, start, sep, lead, colon); r.form != runNone {
+			if i := hashValue(text[sep:], lead); i > 0 {
 				r.hash = sep + i
 			}
 			var ok bool
@@ -1891,7 +1892,7 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 			if r.form != runBlock && r.hash == 0 {
 				noRun = 0
 			}
-		} else if colon && tableRowClose(text, start, sep) {
+		} else if colon && tableRowClose(text, start, sep, lead) {
 			r.form, r.tableRow = runBlock, true
 			var ok bool
 			if ok, noRun = r.runBelow(sep, &v); ok && v.run.form != runNone {
