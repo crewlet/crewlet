@@ -74,12 +74,16 @@ func loginStamp(s *companyStore, stderr io.Writer) (harness.Stamper, error) {
 			"off its scratch store. Pass -api naming a running node, with %s set, to stamp "+
 			"the login on the fleet's time", s.command, apiTokenEnv)
 	}
-	running, err := engineRunning(boot)
-	if err != nil {
-		return nil, err
-	}
-	if running {
-		return nodeStamp(s.environ, boot, "", stderr)
+	if locked := probeNodeStore(boot); locked != nil {
+		run := storeRun{command: s.command}
+		return throughTheRunningNode(s.bootstrapPath, run, locked, func() (harness.Stamper, error) {
+			c, err := newFleetTimeClient(s.environ, boot, "", stderr)
+			if err != nil {
+				return nil, err
+			}
+			c.locked, c.bootstrapPath, c.command = locked, s.bootstrapPath, s.command
+			return c, nil
+		})
 	}
 	if boot.BrokerKind() != placement.BrokerMember || boot.Stream.Cluster.Name != "" {
 		return nil, fmt.Errorf("%s: %s's engine is stopped, and it is one node of a fleet, "+
@@ -90,21 +94,15 @@ func loginStamp(s *companyStore, stderr io.Writer) (harness.Stamper, error) {
 	return fleettime.New(nil, nil), nil
 }
 
-// engineRunning is whether boot's engine holds its node database
-// ([store.Probe]). A database whose directory does not exist was never opened,
-// which a node's first login (before its first start) meets.
-func engineRunning(boot *config.Bootstrap) (bool, error) {
+// probeNodeStore asks boot's node database's lock ([store.Probe]): nil where
+// nothing holds it, [store.ErrLocked] naming the holder where the engine (or
+// another command) does. A database whose directory does not exist was never
+// opened, which a node's first login (before its first start) meets.
+func probeNodeStore(boot *config.Bootstrap) error {
 	if _, err := os.Stat(filepath.Dir(boot.Store.Path)); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return nil
 	}
-	switch err := store.Probe(boot.Store.Path); {
-	case err == nil:
-		return false, nil
-	case errors.Is(err, store.ErrLocked):
-		return true, nil
-	default:
-		return false, err
-	}
+	return store.Probe(boot.Store.Path)
 }
 
 // nodeStamp is [newFleetTimeClient] as a [harness.Stamper], nil where it fails.
@@ -122,6 +120,13 @@ func nodeStamp(environ config.Source, boot *config.Bootstrap, override string,
 type fleetTimeClient struct {
 	node   *nodeClient
 	stderr io.Writer
+
+	// locked is the node database's refusal where the stamp goes through
+	// the node because the engine holds that database, which a failed stamp
+	// names beside its own failure (as [companyStore.readFailure] does), with
+	// the Tier A file and the command; nil where -api named the node.
+	locked                 error
+	bootstrapPath, command string
 }
 
 // newFleetTimeClient is a stamp through the node at override, or boot's own
@@ -146,6 +151,20 @@ func newFleetTimeClient(environ config.Source, boot *config.Bootstrap, override 
 // Happened asks the node for an instant on the fleet's time, asking again
 // once where the node answers that its clock is not measured yet.
 func (c *fleetTimeClient) Happened(ctx context.Context) (fleettime.Happened, error) {
+	h, err := c.ask(ctx)
+	if err != nil && c.locked != nil {
+		// BOTH FACTS: the holder may be another crewlet command rather than
+		// the engine, and then the node's "connection refused" alone hides why.
+		return fleettime.Happened{}, fmt.Errorf("%w\n\n%s's database is held by the "+
+			"process named above. While that is its engine, %s stamps the login on "+
+			"the fleet's time through its API, and it cannot: %w%s", c.locked,
+			c.bootstrapPath, c.command, err, heldByACommand)
+	}
+	return h, err
+}
+
+// ask is [fleetTimeClient.Happened] before a failure names the lock.
+func (c *fleetTimeClient) ask(ctx context.Context) (fleettime.Happened, error) {
 	for try := 1; ; try++ {
 		var answer api.FleetTimeAnswer
 		err := c.node.get(ctx, "/fleet/time", &answer)

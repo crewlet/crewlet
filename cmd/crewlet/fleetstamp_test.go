@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,9 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // A LOGIN IS STAMPED ON THIS HOST'S CLOCK ONLY WHERE NO FLEET RUNS: no Tier A
@@ -123,4 +126,47 @@ func TestANodeThatCannotStampIsAskedAgainOnceThenFails(t *testing.T) {
 			t.Errorf("the retry was not said: %q", said.String())
 		}
 	})
+}
+
+// A LOCKED NODE THAT CANNOT STAMP SAYS BOTH WHY: the lock's holder, which may
+// be another crewlet command rather than the engine, and why its API cannot
+// be used, whether the client could not be built (no token) or the node did
+// not answer. The lock alone reads as no way forward; the API's complaint
+// alone as though nothing held the store.
+//
+// Mutation: answer the probe's lock with the fleet-time client alone, outside
+// throughTheRunningNode or without the lock on the client, and this is red.
+func TestALockedNodeThatCannotStampSaysBothWhy(t *testing.T) {
+	t.Parallel()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	cfg := bootstrapForURL(t, gone.URL)
+	holdTheStore(t, storePathOf(t, cfg), store.EstateNode)
+
+	for _, tc := range []struct {
+		name    string
+		environ config.Source
+		want    string
+	}{
+		{"no token", noEnviron, apiTokenEnv},
+		{"a node that does not answer", tokenEnviron(cliFixtureToken), gone.URL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stamp := routedStamp{store: llmStoreAt(t, tc.environ, "login", "-config", cfg),
+				stderr: io.Discard}
+			h, err := stamp.Happened(t.Context())
+			if err == nil {
+				t.Fatalf("a locked node with no usable API stamped %v", h.Shown())
+			}
+			if !errors.Is(err, store.ErrLocked) {
+				t.Errorf("the lock was lost from the refusal: %v", err)
+			}
+			for _, want := range []string{"is held by pid ", "another crewlet command", cfg, tc.want} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal omits %q: %v", want, err)
+				}
+			}
+		})
+	}
 }
