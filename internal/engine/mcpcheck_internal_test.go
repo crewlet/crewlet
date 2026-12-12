@@ -319,6 +319,31 @@ func TestAnMCPCheckOfEveryNodeAtItsWidestIsRecordedWithinItsBound(t *testing.T) 
 	}
 }
 
+// THE LAST TEST TO FINISH IS SHOWN, WHATEVER ITS NODE'S CLOCK: two nodes
+// test one server, the second's clock an hour behind the first's, and the
+// server's latest test is the second, recorded last. A store keeping the
+// later stamp would show the first's answer behind every test the slow node
+// makes.
+//
+// Mutation: restore the memory fleet's keep-later check, and the first stays.
+func TestTheLastMCPTestToFinishIsShownWhateverItsNodesClock(t *testing.T) {
+	t.Parallel()
+	fleet := coordmem.NewFleet()
+	ahead := &Engine{backends: &Backends{Fleet: fleet}}
+	behind := &Engine{backends: &Backends{Fleet: fleet}}
+	asked := time.Now()
+	ahead.recordMCPCheck(t.Context(), MCPCheckResult{Server: "tracker", At: asked, OK: true,
+		Nodes: []MCPCheckedNode{{Node: "node-a", Answered: true}}}, uuid.Nil, checkingJane)
+	behind.recordMCPCheck(t.Context(), MCPCheckResult{Server: "tracker", At: asked.Add(-time.Hour),
+		Nodes: []MCPCheckedNode{{Node: "node-b", Answered: true}}}, uuid.Nil, checkingJane)
+
+	shown, found, err := fleet.MCPCheck(t.Context(), "tracker")
+	if err != nil || !found || shown.OK || len(shown.Nodes) != 1 || shown.Nodes[0].Node != "node-b" {
+		t.Fatalf("the server's latest test is %+v (found %v, %v), want node-b's failing one, recorded last",
+			shown, found, err)
+	}
+}
+
 // ONE TEST OF AN ENTRY RUNS AT A TIME ON A NODE: a test asked while one of the
 // same server is still running is answered at once that one is, starting
 // nothing beside it, and once the first has answered the next runs.
