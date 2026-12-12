@@ -33,11 +33,24 @@ const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 let mode: DictationMode = "ready";
 const records: DictationRecord[] = [];
+/**
+ * How each dictation still preparing is told its model is ready. The suite
+ * says when, once it has asserted what the page shows meanwhile: a timer
+ * here would race the page, and a loaded machine slows the page past it.
+ */
+const preparing = new Set<() => void>();
 
-/** The suite's commands: set the next dictation's mode, read what was sent. */
+/**
+ * The suite's commands: set the next dictation's mode, ready the ones
+ * preparing, read what was sent.
+ */
 export const dictationCommands = {
   dictationMode: (_ctx: unknown, next: DictationMode) => {
     mode = next;
+  },
+  dictationReady: () => {
+    for (const ready of preparing) ready();
+    preparing.clear();
   },
   dictationRecords: () => records.map((r) => ({ ...r })),
 };
@@ -96,11 +109,11 @@ function serve(req: IncomingMessage, socket: Duplex): void {
       }
       if (session === "preparing") {
         say({ type: "preparing", progress: 0.25 });
-        setTimeout(() => say({ type: "preparing", progress: 0.75 }), 300);
-        setTimeout(() => {
+        say({ type: "preparing", progress: 0.75 });
+        preparing.add(() => {
           ready = true;
           say({ type: "ready" });
-        }, 900);
+        });
         return;
       }
       ready = true;

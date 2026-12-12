@@ -14,6 +14,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { DataGrid, LayerHost } from "@crewlethq/ui";
 import "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import { Router } from "~/app/router.tsx";
 import { indexOrg } from "~/lib/seats.ts";
 import { peopleColumns, type DirectoryRow } from "./Access.tsx";
@@ -79,7 +80,7 @@ async function mount(width: number) {
   );
   await document.fonts.ready;
   // THE FIT RUNS AFTER EACH COMMIT, one column at a time: let it settle.
-  for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+  await laidOut();
 }
 
 const heads = () =>

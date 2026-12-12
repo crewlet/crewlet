@@ -14,6 +14,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { MAX_IN_FLIGHT_QUERIES } from "~/contract/wire.ts";
 import { SERVED } from "~/test/chatAccess.ts";
+import { settled } from "~/test/settle.ts";
 
 import { mountInFrame } from "./frameKit.tsx";
 import { MessageUnfurls, unfurlSource } from "./MessageLinks.tsx";
@@ -54,7 +55,7 @@ test("a screenful of previews asks one wave at a time, and the next as each answ
   );
   const asked = () => socket.query.mock.calls.filter(([what]) => what === "chat_unfurls").length;
   await waitFor(() => expect(asked()).toBe(MAX_IN_FLIGHT_QUERIES));
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(asked);
   expect(asked()).toBe(MAX_IN_FLIGHT_QUERIES);
 
   await act(async () => pending.shift()!());

@@ -18,6 +18,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { usePageCoverage } from "~/app/Shell.tsx";
 import { GENERATION_STRIDE } from "~/contract/positions.ts";
 import { mountChat } from "~/test/chat.tsx";
+import { settled } from "~/test/settle.ts";
 import { LoneRoom } from "./testkit.tsx";
 
 import { ReadCursors } from "./cursor.ts";
@@ -146,7 +147,7 @@ test.each(VIEWS)("$view publishes its own answer's coverage, not the rail's", as
 test("a search publishes none, as the work search does, not even the rail's", async () => {
   // A RANKING OVER THIS NODE'S OWN INDEX has no read level to state, and the
   // rail the screen also holds describes a list the reader is not looking at.
-  mountScreen({
+  const { socket } = mountScreen({
     hash: "#/chatlet/search?q=launch",
     answers: {
       chat_channels: rail,
@@ -154,7 +155,7 @@ test("a search publishes none, as the work search does, not even the rail's", as
     },
   });
   await screen.findByText(/No messages match/);
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => socket.query.mock.calls.length);
   expect(published()).toEqual([]);
 });
 

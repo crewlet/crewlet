@@ -101,7 +101,9 @@ export const UNDECIDED_WAIT_MS = 2_000;
 /**
  * Runs out an unconfirmed press's re-ask waits, each the engine's
  * [UNDECIDED_WAIT_MS], on a `shouldAdvanceTime` faked clock until `sent` (the
- * stub's request count) reaches `want`.
+ * stub's request count) reaches `want`. Past twice the re-asks' waits it gives
+ * up in its own words, rather than move the clock until the case's bound fails
+ * it in the runner's.
  */
 export async function runOutConfirmWaits(sent: () => number, want: number): Promise<void> {
   const step = UNDECIDED_WAIT_MS;
