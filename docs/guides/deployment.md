@@ -395,7 +395,11 @@ or shows it waiting, past its expiry. A check's
 [running attempt](../concepts/gitlet.md#who-runs-a-check) is stamped and aged the same
 way, so a home whose clock runs ahead never ends a live check; a check box's
 own token is taken two hours past its expiry, since the attempt's row is what
-ends its reads. The reasoning is
+ends its reads. A harness login's
+[install record](../concepts/llm-backends.md#the-newest-login-wins) orders two
+logins across nodes: stamped only on a measured clock, at the latest edge, it
+replaces another login only when it stands more than twice the window clock
+error (20 seconds) after it. The reasoning is
 [ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md).
 
 **Unmeasured, each side reads its own clock**, as before fleet time: the first

@@ -63,7 +63,7 @@ func TestAdoptingAHostLoginCopiesRatherThanMoves(t *testing.T) {
 	home := t.TempDir()
 	writeHostLogin(t, home, `{"token":"personal"}`)
 
-	taken, err := p.AdoptHostLogin(t.Context(), home)
+	taken, err := p.AdoptHostLogin(t.Context(), ownTime, home)
 	if err != nil {
 		t.Fatalf("AdoptHostLogin: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestAdoptingWithNoHostLoginSaysWhereItLooked(t *testing.T) {
 	t.Parallel()
 	p := loginProvider(t)
 	home := t.TempDir()
-	_, err := p.AdoptHostLogin(t.Context(), home)
+	_, err := p.AdoptHostLogin(t.Context(), ownTime, home)
 	if err == nil {
 		t.Fatal("adopting a login that does not exist succeeded")
 	}
@@ -104,7 +104,7 @@ func TestACredentialBundleRoundTrips(t *testing.T) {
 	source := loginProvider(t)
 	home := t.TempDir()
 	writeHostLogin(t, home, `{"token":"exported","refresh":"r1"}`)
-	if _, err := source.AdoptHostLogin(t.Context(), home); err != nil {
+	if _, err := source.AdoptHostLogin(t.Context(), ownTime, home); err != nil {
 		t.Fatalf("AdoptHostLogin: %v", err)
 	}
 
@@ -257,7 +257,10 @@ func TestABundleRestoresOnlyIntoTheHarnessItNames(t *testing.T) {
 				}
 				target := build(t, dir, to)
 				for op, restore := range map[string]func(context.Context, string) error{
-					"a restore": target.RestoreBundle, "an import": target.ImportBundle,
+					"a restore": target.RestoreBundle,
+					"an import": func(ctx context.Context, blob string) error {
+						return target.ImportBundle(ctx, ownTime, blob)
+					},
 				} {
 					err := restore(t.Context(), blob)
 					if !errors.Is(err, ErrForeignBundle) {
@@ -356,7 +359,7 @@ func TestABundleThatDoesNotSayWhoseItIsIsRefused(t *testing.T) {
 			t.Parallel()
 			for op, restore := range map[string]func(*Provider, string) error{
 				"a restore": func(p *Provider, blob string) error { return p.RestoreBundle(t.Context(), blob) },
-				"an import": func(p *Provider, blob string) error { return p.ImportBundle(t.Context(), blob) },
+				"an import": func(p *Provider, blob string) error { return p.ImportBundle(t.Context(), ownTime, blob) },
 			} {
 				p := loginProvider(t)
 				err := restore(p, rawBundle(t, tc.entries...))
@@ -418,7 +421,7 @@ func TestABundleDoesNotOverwriteALiveLogin(t *testing.T) {
 	p := loginProvider(t)
 	home := t.TempDir()
 	writeHostLogin(t, home, `{"token":"current"}`)
-	if _, err := p.AdoptHostLogin(t.Context(), home); err != nil {
+	if _, err := p.AdoptHostLogin(t.Context(), ownTime, home); err != nil {
 		t.Fatalf("AdoptHostLogin: %v", err)
 	}
 	if err := p.RestoreBundle(t.Context(), bundleOf(t, p.harness, "creds.json", `{"token":"stale"}`)); err != nil {
@@ -433,7 +436,7 @@ func TestABundleDoesNotOverwriteALiveLogin(t *testing.T) {
 	}
 	// The operator's form of the same restore SAYS it restored nothing,
 	// rather than leaving `crewlet llm import` to print "Restored".
-	if err := p.ImportBundle(t.Context(), bundleOf(t, p.harness, "creds.json", `{"token":"stale"}`)); !errors.Is(err, ErrLoginPresent) {
+	if err := p.ImportBundle(t.Context(), ownTime, bundleOf(t, p.harness, "creds.json", `{"token":"stale"}`)); !errors.Is(err, ErrLoginPresent) {
 		t.Errorf("ImportBundle over a live login = %v, want ErrLoginPresent", err)
 	}
 }
@@ -459,7 +462,7 @@ func TestLogoutRemovesTheCredentialEvenIfTheVendorCommandFails(t *testing.T) {
 	p := loginProvider(t)
 	home := t.TempDir()
 	writeHostLogin(t, home, `{"token":"x"}`)
-	if _, err := p.AdoptHostLogin(t.Context(), home); err != nil {
+	if _, err := p.AdoptHostLogin(t.Context(), ownTime, home); err != nil {
 		t.Fatalf("AdoptHostLogin: %v", err)
 	}
 	// A logout command that cannot possibly succeed.
@@ -480,7 +483,7 @@ func TestLogoutRemovesTheCredentialEvenIfTheVendorCommandFails(t *testing.T) {
 func TestAHarnessWithNoCredentialLoginExplainsItself(t *testing.T) {
 	t.Parallel()
 	p := loginProvider(t)
-	err := p.CredentialLogin(t.Context(), "ops@example.com", "hunter2",
+	err := p.CredentialLogin(t.Context(), ownTime, "ops@example.com", "hunter2",
 		&bytes.Buffer{}, &bytes.Buffer{})
 	if !errors.Is(err, ErrNoLoginCommand) {
 		t.Fatalf("err = %v, want ErrNoLoginCommand", err)
@@ -547,7 +550,7 @@ func TestACredentialLoginRefusalNamesOnlyRoutesThatRun(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := tc.provider(t).CredentialLogin(t.Context(), "ops@example.com", "hunter2",
+			err := tc.provider(t).CredentialLogin(t.Context(), ownTime, "ops@example.com", "hunter2",
 				&bytes.Buffer{}, &bytes.Buffer{})
 			if !errors.Is(err, ErrNoLoginCommand) {
 				t.Fatalf("err = %v, want ErrNoLoginCommand", err)
@@ -604,7 +607,7 @@ func TestATokenMintRefusalNamesTheLoginTheHarnessHas(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := tc.provider(t).CaptureToken(t.Context(), nil, &bytes.Buffer{})
+			_, err := tc.provider(t).CaptureToken(t.Context(), ownTime, nil, &bytes.Buffer{})
 			if !errors.Is(err, ErrNoLoginCommand) {
 				t.Fatalf("err = %v, want ErrNoLoginCommand", err)
 			}
@@ -699,7 +702,7 @@ func TestACredentialLoginRefusalFollowsTheEntrysAuthMode(t *testing.T) {
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
-			err = p.CredentialLogin(t.Context(), "ops@example.com", "hunter2", &bytes.Buffer{}, &bytes.Buffer{})
+			err = p.CredentialLogin(t.Context(), ownTime, "ops@example.com", "hunter2", &bytes.Buffer{}, &bytes.Buffer{})
 			if !errors.Is(err, ErrNoLoginCommand) {
 				t.Fatalf("err = %v, want ErrNoLoginCommand", err)
 			}
@@ -730,7 +733,7 @@ func TestBrokeringALoginForAHarnessThatKeepsNoneNamesItsKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	err = p.BrokerLogin(t.Context(), strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
+	err = p.BrokerLogin(t.Context(), ownTime, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
 	if !errors.Is(err, ErrNoLoginCommand) {
 		t.Fatalf("err = %v, want ErrNoLoginCommand", err)
 	}
@@ -898,7 +901,7 @@ func TestCapturingATokenStillShowsTheOperatorTheVendorsPrompts(t *testing.T) {
 		map[string]any{"capture_token_args": []any{"-test.run=TestFakeHarness"},
 			"token_env": "FAKE_TOKEN"})
 	var seen bytes.Buffer
-	token, err := p.CaptureToken(t.Context(), nil, &seen)
+	token, err := p.CaptureToken(t.Context(), ownTime, nil, &seen)
 	if err != nil {
 		t.Fatalf("CaptureToken: %v", err)
 	}
@@ -1215,7 +1218,7 @@ func TestAHeadlessTokenDoesNotEndALogout(t *testing.T) {
 	p.profile.Binary = "sh"
 
 	p.profile.CaptureTokenArgs = []string{"-c", "echo sk-ant-oat01-PRINTED"}
-	if token, err := p.CaptureToken(t.Context(), nil, &bytes.Buffer{}); err != nil || token != "sk-ant-oat01-PRINTED" {
+	if token, err := p.CaptureToken(t.Context(), ownTime, nil, &bytes.Buffer{}); err != nil || token != "sk-ant-oat01-PRINTED" {
 		t.Fatalf("CaptureToken = %q, %v", token, err)
 	}
 	if err := p.RestoreConfiguredBundle(t.Context()); !errors.Is(err, ErrLoggedOut) {
@@ -1227,7 +1230,7 @@ func TestAHeadlessTokenDoesNotEndALogout(t *testing.T) {
 
 	p.profile.CaptureTokenArgs = []string{"-c",
 		`mkdir -p .fake && printf '{"token":"captured"}' > .fake/creds.json && echo sk-ant-oat01-FILED`}
-	if token, err := p.CaptureToken(t.Context(), nil, &bytes.Buffer{}); err != nil || token != "sk-ant-oat01-FILED" {
+	if token, err := p.CaptureToken(t.Context(), ownTime, nil, &bytes.Buffer{}); err != nil || token != "sk-ant-oat01-FILED" {
 		t.Fatalf("CaptureToken = %q, %v", token, err)
 	}
 	if got, err := os.ReadFile(filepath.Join(p.Workspace().CredentialsDir(), "creds.json")); err != nil ||
@@ -1358,16 +1361,16 @@ func TestALoginOfRecordEndsALogout(t *testing.T) {
 	t.Parallel()
 	for name, login := range map[string]func(t *testing.T, p *Provider) error{
 		"login": func(t *testing.T, p *Provider) error {
-			return p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{})
+			return p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{})
 		},
 		"from host": func(t *testing.T, p *Provider) error {
 			home := t.TempDir()
 			writeHostLogin(t, home, `{"token":"k-host"}`)
-			_, err := p.AdoptHostLogin(t.Context(), home)
+			_, err := p.AdoptHostLogin(t.Context(), ownTime, home)
 			return err
 		},
 		"import": func(t *testing.T, p *Provider) error {
-			return p.ImportBundle(t.Context(), bundleOf(t, p.harness, "creds.json", `{"token":"k-imported"}`))
+			return p.ImportBundle(t.Context(), ownTime, bundleOf(t, p.harness, "creds.json", `{"token":"k-imported"}`))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

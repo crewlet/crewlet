@@ -74,18 +74,18 @@ type DiaryStore interface {
 const PersistSource = "persist_decider"
 
 const (
-	// shortTTLDefaultDays is what a SHORT tier gets when the model
+	// ShortTTLDefaultDays is what a SHORT tier gets when its writer
 	// proposes no usable duration. A month outlives the operational
 	// context the tier is for — a sprint, an incident, someone's leave —
 	// without pinning a fact into the prompt for a quarter.
-	shortTTLDefaultDays = 30
+	ShortTTLDefaultDays = 30
 
-	// shortTTLMaxDays caps what the model may propose. Beyond half a year
+	// ShortTTLMaxDays caps what a writer may propose. Beyond half a year
 	// a fact is not "short-lived with a known expiry", it is a LONG the
 	// model mislabelled, and an uncapped proposal turns one
 	// misclassification into a row that sits in the prompt effectively
 	// for ever.
-	shortTTLMaxDays = 180
+	ShortTTLMaxDays = 180
 
 	// dedupPoolLimit bounds the memories rendered into the prompt for
 	// dedup. The signal saturates well before this: what the classifier
@@ -349,7 +349,7 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 		// "Sarah is OOO until Friday" — into a fact the seat repeats for
 		// ever, and the diary refuses a short row with no deadline
 		// precisely so that mistake cannot be made quietly.
-		ttl := now.Add(time.Duration(coerceTTLDays(parsed["ttl_days"])) * 24 * time.Hour)
+		ttl := now.Add(time.Duration(CoerceTTLDays(parsed["ttl_days"])) * 24 * time.Hour)
 		entry, err := d.write(ctx, t, content, about, DiaryShort, ttl, now)
 		return Decision{Tier: types.PersistShort, Entry: entry}, err
 	}
@@ -417,7 +417,7 @@ func (d *PersistDecider) write(
 //
 // A const, so it is byte-stable: prompt caching keys on the prefix. It states
 // only what the code does not do: the SHORT tier's default and cap are
-// [coerceTTLDays]'s. One example per tier, since the DOC/LONG boundary is what
+// [CoerceTTLDays]'s. One example per tier, since the DOC/LONG boundary is what
 // an example settles; the attribution example is written as [Subject.Label]
 // renders a person, the form a stored fact is later matched against.
 //
@@ -549,14 +549,16 @@ func renderExistingMemories(b provenance.Boundary, memories []DiaryEntry) string
 	return out.String()
 }
 
-// coerceTTLDays clamps the model's proposed duration into the supported band.
+// CoerceTTLDays clamps a proposed duration into the supported band: the one
+// band of a SHORT note, whichever writer keeps it (this decider, or a seat's
+// own reflect_and_persist).
 //
 // A JSON number arrives as a float64 and a model that answers "45" arrives as
 // a string; both are honoured, because rejecting the string form would demote
 // a correctly-classified SHORT to the default month for a formatting choice.
 // Anything else — null, a word, a negative — takes the default: the tier was
 // chosen, only its duration was not.
-func coerceTTLDays(v any) int {
+func CoerceTTLDays(v any) int {
 	var days int
 	switch n := v.(type) {
 	case float64:
@@ -566,22 +568,22 @@ func coerceTTLDays(v any) int {
 	case json.Number:
 		parsed, err := n.Int64()
 		if err != nil {
-			return shortTTLDefaultDays
+			return ShortTTLDefaultDays
 		}
 		days = int(parsed)
 	case string:
 		parsed, err := strconv.Atoi(strings.TrimSpace(n))
 		if err != nil {
-			return shortTTLDefaultDays
+			return ShortTTLDefaultDays
 		}
 		days = parsed
 	default:
-		return shortTTLDefaultDays
+		return ShortTTLDefaultDays
 	}
 	if days < 1 {
-		return shortTTLDefaultDays
+		return ShortTTLDefaultDays
 	}
-	return min(days, shortTTLMaxDays)
+	return min(days, ShortTTLMaxDays)
 }
 
 // extractJSONObject reads a model's object out of a response.

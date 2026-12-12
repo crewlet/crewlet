@@ -197,7 +197,7 @@ func TestAnOperatorsLoginMidCallSurvivesTheSeatsRelease(t *testing.T) {
 			t.Fatalf("Acquire: %v", err)
 		}
 		var errOut bytes.Buffer
-		if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &errOut); err != nil {
+		if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &errOut); err != nil {
 			t.Fatalf("BrokerLogin: %v (%s)", err, errOut.String())
 		}
 		seat.exported = []byte(`[{"id":"cred_1","key":"k-refreshed"}]` + "\n")
@@ -217,7 +217,7 @@ func TestAnOperatorsLoginMidCallSurvivesTheSeatsRelease(t *testing.T) {
 			t.Fatalf("Acquire: %v", err)
 		}
 		var errOut bytes.Buffer
-		if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &errOut); err != nil {
+		if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &errOut); err != nil {
 			t.Fatalf("BrokerLogin: %v (%s)", err, errOut.String())
 		}
 		refreshFile(t, co, `{"token":"refreshed"}`)
@@ -279,7 +279,7 @@ func TestALoginThatChangedNothingNeverRevertsARefresh(t *testing.T) {
 			"FAKE_MIDRUN_VERB":   "store-list",
 			"FAKE_MIDRUN_WRITES": midrun(t, map[string]string{p.ws.documentPath(): refreshed}),
 		})
-		if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 			t.Fatalf("BrokerLogin: %v", err)
 		}
 		if got := readDocument(t, p); got != refreshed {
@@ -303,7 +303,7 @@ func TestALoginThatChangedNothingNeverRevertsARefresh(t *testing.T) {
 				filepath.Join(p.ws.CredentialsDir(), "creds.json"): refreshed,
 			}),
 		})
-		if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 			t.Fatalf("BrokerLogin: %v", err)
 		}
 		if got := readCreds(t, p); got != refreshed {
@@ -320,7 +320,7 @@ func TestALoginThatStoredNothingFails(t *testing.T) {
 	t.Parallel()
 	run := "-test.run=TestFakeHarness"
 	broker := func(ctx context.Context, p *Provider) error {
-		return p.BrokerLogin(ctx, nil, &bytes.Buffer{}, &bytes.Buffer{})
+		return p.BrokerLogin(ctx, ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{})
 	}
 	for name, c := range map[string]struct {
 		p     *Provider
@@ -341,7 +341,7 @@ func TestALoginThatStoredNothingFails(t *testing.T) {
 				},
 			}),
 			func(ctx context.Context, p *Provider) error {
-				return p.CredentialLogin(ctx, "ops@example.com", "example-password",
+				return p.CredentialLogin(ctx, ownTime, "ops@example.com", "example-password",
 					&bytes.Buffer{}, &bytes.Buffer{})
 			},
 		},
@@ -371,7 +371,7 @@ func TestALoginThatStoredNothingFails(t *testing.T) {
 func TestLoginThenLogoutThenStatusLeavesNoLogin(t *testing.T) {
 	t.Parallel()
 	p := fileProvider(t, map[string]string{"FAKE_LOGIN_KEY": "k-login"})
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("BrokerLogin: %v", err)
 	}
 	if !hasLogin(t, p.ws) {
@@ -394,7 +394,7 @@ func TestLoginThenLogoutThenStatusLeavesNoLogin(t *testing.T) {
 func TestTheLoginHomeKeepsNoCopyOfTheLogin(t *testing.T) {
 	t.Parallel()
 	p := fileProvider(t, map[string]string{"FAKE_LOGIN_KEY": "k-login"})
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("BrokerLogin: %v", err)
 	}
 	copyLeft := filepath.Join(p.ws.loginHome(), ".fake", "creds.json")
@@ -566,7 +566,7 @@ func TestALoginWhoseExportFailedIsCarriedOutByTheNextCommand(t *testing.T) {
 	p := storeProvider(t, map[string]string{
 		"FAKE_LOGIN_KEY": "k-login", "FAKE_STORE_EXPORT_FAIL_ONCE": marker,
 	}, nil)
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
 		t.Fatal("a login whose export failed was reported as written")
 	}
 	if got := readDocument(t, p); got != "" {
@@ -589,7 +589,7 @@ func TestALogoutDiscardsALoginNoCommandCarriedOut(t *testing.T) {
 	p := storeProvider(t, map[string]string{
 		"FAKE_LOGIN_KEY": "k-login", "FAKE_STORE_EXPORT_FAIL_ONCE": marker,
 	}, nil)
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
 		t.Fatal("a login whose export failed was reported as written")
 	}
 	if err := p.Logout(t.Context(), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
