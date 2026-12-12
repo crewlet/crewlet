@@ -305,5 +305,5 @@
 // reader whose context has ended starts none: however many people read a
 // launch from one node, and whatever they do, the node asks its holder at most
 // once every ten seconds, 720 ids over [ClockAllowance], and once more a
-// change it stored.
+// change a gesture there stored.
 package screen

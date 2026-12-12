@@ -150,11 +150,15 @@ const (
 	// ControlPhaseRevoked is a tenure a renewal ended because the person may
 	// no longer control the browser.
 	ControlPhaseRevoked ControlPhase = "revoked"
+	// ControlPhaseHandedBack is a tenure its owner handed back to the agent,
+	// saying whether they did what they took it for, whichever node wrote the
+	// end.
+	ControlPhaseHandedBack ControlPhase = "handed_back"
 )
 
 // ControlPhases is every phase this build records.
 func ControlPhases() []ControlPhase {
-	return []ControlPhase{ControlPhaseTaken, ControlPhaseReleased, ControlPhaseRevoked}
+	return []ControlPhase{ControlPhaseTaken, ControlPhaseReleased, ControlPhaseRevoked, ControlPhaseHandedBack}
 }
 
 // Valid reports whether this build records the phase.
@@ -163,10 +167,11 @@ func (p ControlPhase) Valid() bool { return slices.Contains(ControlPhases(), p) 
 // ExecutorBrowserControlled is one gesture of a person's control of a seat's
 // browser, recorded by the node serving it (internal/api/browserapi): who,
 // through which credential, whose browser, which run's job and the tenure's
-// epoch. Published with [OperatorSource] on its envelope. NOTHING THE BOX
-// SHOWED AND NO INPUT: what the person did in the browser is the hold's trace
-// ([AgentTurnBrowserHeld]). The run is `run_turn_id`, for
-// [ExecutorBrowserWatched]'s reason.
+// epoch, and on a hand-back what they said they did and whether they left a
+// note. Published with [OperatorSource] on its envelope. NOTHING THE BOX
+// SHOWED, NO INPUT AND NO NOTE: what the person did in the browser is the
+// hold's trace ([AgentTurnBrowserHeld]), which alone keeps their note. The run
+// is `run_turn_id`, for [ExecutorBrowserWatched]'s reason.
 type ExecutorBrowserControlled struct {
 	// ActorName, ActorKind and OperatorID are the person in the three halves
 	// of [OperatorActed.ActorName].
@@ -183,6 +188,11 @@ type ExecutorBrowserControlled struct {
 	RunTurnID   string `json:"run_turn_id"`
 	LaunchID    string `json:"launch_id"`
 	Epoch       int64  `json:"epoch"`
+
+	// Result is what the person said they did, and Noted whether they left
+	// the agent a note, on [ControlPhaseHandedBack] alone: never the note.
+	Result browser.HandBackResult `json:"result,omitempty"`
+	Noted  bool                   `json:"noted,omitempty"` //wiregate:absent-is-false only a hand-back that left a note is marked
 }
 
 // EventType is the "executor_browser_controlled" wire type.
@@ -194,9 +204,10 @@ func (e ExecutorBrowserControlled) Actor() string { return e.ActorName }
 // AgentID is the seat whose browser it is.
 func (e ExecutorBrowserControlled) AgentID() string { return e.Agent }
 
-// SummaryFor says whose browser the person took or let go of: a phase this
-// build does not know, a newer peer's, as no more than that they controlled
-// it.
+// SummaryFor says whose browser the person took, let go of or handed back,
+// and on a hand-back what they said they did and whether they left a note,
+// never its words: a phase this build does not know, a newer peer's, as no
+// more than that they controlled it.
 func (e ExecutorBrowserControlled) SummaryFor(actor string) string {
 	switch e.Phase {
 	case ControlPhaseTaken:
@@ -205,6 +216,15 @@ func (e ExecutorBrowserControlled) SummaryFor(actor string) string {
 		return lead(actor, "let go of "+e.AgentHandle+"'s browser")
 	case ControlPhaseRevoked:
 		return lead(actor, "lost control of "+e.AgentHandle+"'s browser: they may no longer control it")
+	case ControlPhaseHandedBack:
+		said := "handed " + e.AgentHandle + "'s browser back"
+		if e.Noted {
+			said += " with a note"
+		}
+		if did := e.Result.Said(); did != "" {
+			said += ", saying they " + did
+		}
+		return lead(actor, said)
 	}
 	return lead(actor, "controlled "+e.AgentHandle+"'s browser")
 }

@@ -39,25 +39,38 @@ func TestAWatchsEndsAreOneClosedSet(t *testing.T) {
 }
 
 // EVERY GESTURE OF A PERSON'S CONTROL IS SAID IN ITS RECORD'S SUMMARY, the
-// Audit row's line: a take, a release and a revocation each in words of its
-// own, naming the seat, and a phase this build does not know, a later
-// build's, as no more than that they controlled it.
+// Audit row's line: a take, a release, a revocation and a hand-back each in
+// words of its own, naming the seat, the hand-back saying what the person
+// said they did and whether they left a note, and a phase or a result this
+// build does not know, a later build's, as no more than what it does know.
 //
-// Mutations, each red: word a release as a take; drop a phase's words.
+// Mutations, each red: word a release as a take; drop a phase's words; say a
+// hand-back's note was left where it was not.
 func TestEveryGestureOfAPersonsControlIsSaid(t *testing.T) {
 	t.Parallel()
-	for phase, want := range map[ControlPhase]string{
-		ControlPhaseTaken:    "jane took control of swe's browser",
-		ControlPhaseReleased: "jane let go of swe's browser",
-		ControlPhaseRevoked:  "jane lost control of swe's browser: they may no longer control it",
-		"withdrawn":          "jane controlled swe's browser",
+	for _, c := range []struct {
+		record ExecutorBrowserControlled
+		want   string
+	}{
+		{ExecutorBrowserControlled{Phase: ControlPhaseTaken}, "jane took control of swe's browser"},
+		{ExecutorBrowserControlled{Phase: ControlPhaseReleased}, "jane let go of swe's browser"},
+		{ExecutorBrowserControlled{Phase: ControlPhaseRevoked},
+			"jane lost control of swe's browser: they may no longer control it"},
+		{ExecutorBrowserControlled{Phase: ControlPhaseHandedBack, Result: browser.HandBackDone, Noted: true},
+			"jane handed swe's browser back with a note, saying they did what they took it for"},
+		{ExecutorBrowserControlled{Phase: ControlPhaseHandedBack, Result: browser.HandBackCouldnt},
+			"jane handed swe's browser back, saying they could not do what they took it for"},
+		{ExecutorBrowserControlled{Phase: ControlPhaseHandedBack, Result: "half"},
+			"jane handed swe's browser back"},
+		{ExecutorBrowserControlled{Phase: "withdrawn"}, "jane controlled swe's browser"},
 	} {
-		if got := (ExecutorBrowserControlled{Phase: phase, AgentHandle: "swe"}).SummaryFor("jane"); got != want {
-			t.Errorf("a %s record reads %q, want %q", phase, got, want)
+		c.record.AgentHandle = "swe"
+		if got := c.record.SummaryFor("jane"); got != c.want {
+			t.Errorf("a %s record reads %q, want %q", c.record.Phase, got, c.want)
 		}
 	}
-	if len(ControlPhases()) != 3 {
-		t.Errorf("this build records %d phases, and the summary words 3", len(ControlPhases()))
+	if len(ControlPhases()) != 4 {
+		t.Errorf("this build records %d phases, and the summary words 4", len(ControlPhases()))
 	}
 }
 

@@ -26,7 +26,7 @@
   - `internal/browser/screen.TestAHubWhoseBoxPlaysNoHoldOffersNoControl`
   - `internal/api/browserapi.TestOnlyAPersonSignedInThroughTheirOwnBrowserTakesABrowser`
   - `internal/api/browserapi.TestControlIsDecidedOnTheRunsSealedAnchor`
-  - `internal/api/browserapi.TestEveryRenewalDecidesTheVerbAgainAndARefusalRevokes`
+  - `internal/api/browserapi.TestEveryRenewalAndHandBackDecidesTheVerbAgainAndARefusalRevokes`
   - `internal/authz.TestControllingABrowserIsDecidedForExactlyWhoMaySteerTheSeat`
   - `internal/browser/control.TestAHoldIsOnTheRecordFromItsTakeUntilItsEnd`
   - `internal/browser/control.TestAnEndNoJobReadLiveIsOnTheRecordOnceTheNextJobReadsIt`

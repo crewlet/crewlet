@@ -1169,7 +1169,8 @@ type Engine struct {
 	// one's state here, browserFollowers feed their streams of one, and
 	// browserControls follows who controls each, nil where the store offers
 	// no control class; inputWires sign a person's hand-back of one, which
-	// stopInputServe withdraws the node as the answerer of (browserscreen.go).
+	// browserInputs asks a seat's holder for, and stopInputServe withdraws
+	// the node as the answerer of (browserscreen.go).
 	screenWires      *screen.Wires
 	screenPublisher  *screen.Publisher
 	stopViewServe    queue.Unsubscribe
@@ -1177,6 +1178,7 @@ type Engine struct {
 	browserFollowers *screen.Followers
 	browserControls  *control.Controls
 	inputWires       *control.Wires
+	browserInputs    *control.Inputs
 	stopInputServe   queue.Unsubscribe
 
 	// runSteers is this node's half of the notes a turn's executor holds on

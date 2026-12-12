@@ -46,7 +46,7 @@ func TestTheBrowserIsNeverReadThroughTheAssistant(t *testing.T) {
 		}
 	}
 	for _, route := range []string{"PUT /executors/{turn_id}/browser/control",
-		"DELETE /executors/{turn_id}/browser/control"} {
+		"DELETE /executors/{turn_id}/browser/control", "POST /executors/{turn_id}/browser/control/hand-back"} {
 		if _, offered := table.Lookup(route); offered {
 			t.Errorf("%s is offered to the assistant", route)
 		}
