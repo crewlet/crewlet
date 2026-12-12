@@ -248,7 +248,7 @@ func TestEveryDecisionRefusesInTheEnvelope(t *testing.T) {
 		run: func(t *testing.T, s *surface) (int, map[string]any) {
 			ada := approvaltest.Person(fresh.Add(time.Hour))
 			p := s.fleet.Propose(t, ada, nil)
-			s.fleet.Set(p.ExpiresAt)
+			s.fleet.Set(p.ExpiresAt.Shown())
 			return s.send(t, ada, http.MethodPost, approvePath(p), decide(p.Digest), nil)
 		},
 		status: http.StatusGone, code: "proposal_expired",

@@ -478,7 +478,7 @@ func (s *surface) twinOf(ctx context.Context, drafted assistantdomain.NewProposa
 	if err != nil {
 		return err
 	}
-	now := s.t.svc.now()
+	fleet, now := s.t.svc.clock.Pinned(), s.t.svc.now()
 	for _, p := range slices.Backward(t.Proposals) {
 		if p.Scope != wire.ScopeServer || p.Tool != drafted.Tool || p.Path != drafted.Path ||
 			p.RequestDigest != drafted.RequestDigest || p.ID == drafted.Proposal {
@@ -488,14 +488,14 @@ func (s *surface) twinOf(ctx context.Context, drafted assistantdomain.NewProposa
 		if c := p.Card.Proposal; c != nil && c.Title != "" {
 			title = "“" + oneLine(c.Title) + "”"
 		}
-		switch proposal.StateNow(p, now) {
+		switch proposal.StateNow(p, fleet, now) {
 		case wire.ProposalProposed, wire.ProposalApproved, wire.ProposalExecuting, wire.ProposalApplying,
 			wire.ProposalUnknown:
 			return fmt.Errorf("%w: the same change is already proposed in this conversation as %s, "+
 				"and it waits on the person's decision on its card; point them to it rather than "+
 				"proposing it again", catalog.ErrInvalidArguments, title)
 		case wire.ProposalApplied:
-			if creates && proposal.Within(p, now) {
+			if creates && proposal.Within(p, fleet) {
 				return fmt.Errorf("%w: the person approved %s earlier in this conversation, and "+
 					"it was applied", proposal.ErrNoChange, title)
 			}
@@ -627,7 +627,7 @@ func (t *turn) draft(tool catalog.Tool, scope wire.ProposalScope, preview propos
 	return proposal.New(proposal.Draft{Owner: t.person.ID, Conversation: t.conversation,
 		Turn: t.id, Tool: tool.Name, Act: act, Scope: scope, Preview: preview,
 		ChangesVisibility: tool.ChangesVisibility, PageRevision: pageRevision,
-		Taint: t.taint(), Now: t.svc.now()})
+		Taint: t.taint(), Clock: t.svc.clock})
 }
 
 // navigate builds an open in app link, asking whether the person may open it

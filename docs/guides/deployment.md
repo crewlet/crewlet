@@ -383,7 +383,9 @@ goes the same way: its `expires_at` is minted at the earliest and judged at
 the latest, so a grant is honoured at most until that instant on the fleet's
 clock (never late), and leaves the credential a minute before it. So does a spend, public or admin
 act held for an administrator, whose ask
-[lapses after a day](../integrations/meta-ads.md): no node lets an allow through past it. A check's
+[lapses after a day](../integrations/meta-ads.md): no node lets an allow through past it, and so does
+an Ask Crewlet [proposal](../concepts/assistant.md#approving-a-change)'s 15 minutes: no node approves it,
+or shows it waiting, past its expiry. A check's
 [running attempt](../concepts/gitlet.md#who-runs-a-check) is stamped and aged the same
 way, so a home whose clock runs ahead never ends a live check; a check box's
 own token is taken two hours past its expiry, since the attempt's row is what
@@ -397,7 +399,8 @@ minutes 45 seconds; a session, an assistant grant, a machine token, a password
 link, an invitation, an artifact's ticket, an upload's reservation, a scheduled
 turn's cap and a save's count: by more than 10 seconds, so each is honoured at most 40 seconds late,
 where a healthy measure errs by about a second; a step-up proof, an agent's
-grant and a held act's lapse likewise, so each ends at most 40 seconds early,
+grant, a held act's lapse and an Ask Crewlet proposal likewise, so each ends at most 40 seconds early
+(a proposal one second more, its expiry held to the second),
 where an hour a side could end a short window at once). Then a deadline is
 honoured late, or refused early, by the difference between the two raw clocks,
 and a signing node ahead of the fleet stamps a later expiry than it should.

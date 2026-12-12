@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -39,10 +40,10 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// Deps is what a [Service] is built from. Every field but Remote, Rate and Now is
-// REQUIRED, and a nil is refused by name: the assistant runs beside an
-// engine that holds all of them, so a missing one is a wiring mistake a
-// narrower assistant would hide.
+// Deps is what a [Service] is built from. Every field whose doc gives no
+// meaning to its zero value is REQUIRED, and an unset one is refused by name:
+// the assistant runs beside an engine that holds all of them, so a missing one
+// is a wiring mistake a narrower assistant would hide.
 type Deps struct {
 	// Node is this node's id, recorded on every turn it runs.
 	Node string
@@ -99,6 +100,10 @@ type Deps struct {
 	// asked on (ADR-0187).
 	OwnURLs []string
 
+	// Clock is the fleet's time a proposal's expiry is minted and judged on
+	// (internal/assistant/proposal, ADR-0203): the engine's FleetTime().
+	Clock fleettime.Clock
+
 	// Now is injectable so a test pins every instant.
 	Now func() time.Time
 }
@@ -127,6 +132,7 @@ type Service struct {
 	instructions Instructions
 	sessions     *toolsession.Host
 	hold         Hold
+	clock        fleettime.Clock
 	now          func() time.Time
 	log          *slog.Logger
 
@@ -174,7 +180,7 @@ func New(d Deps) (*Service, error) {
 		"Transcripts": d.Transcripts == nil, "Records": d.Records == nil,
 		"Dispatcher": d.Dispatcher == nil, "Revoker": d.Revoker == nil,
 		"Audit": d.Audit == nil, "Metrics": d.Metrics == nil,
-		"Sessions": d.Sessions == nil,
+		"Sessions": d.Sessions == nil, "Clock": d.Clock.IsZero(),
 	} {
 		if absent {
 			missing = append(missing, name)
@@ -204,7 +210,7 @@ func New(d Deps) (*Service, error) {
 		catalogue: d.Catalogue, transcripts: d.Transcripts,
 		records: d.Records, dispatcher: d.Dispatcher, revoker: d.Revoker, audit: d.Audit,
 		metrics: d.Metrics, remote: d.Remote, rate: d.Rate, files: d.Files,
-		instructions: d.Instructions, sessions: d.Sessions, hold: d.Hold, now: now,
+		instructions: d.Instructions, sessions: d.Sessions, hold: d.Hold, clock: d.Clock, now: now,
 		log: logging.Get("assistant"),
 		hub: live.NewHub(now, proposal.TTL, tap),
 		limiter: costlimit.New(costlimit.Rates{

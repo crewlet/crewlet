@@ -335,7 +335,7 @@ func TestAnExpiredProposalIsNeverApproved(t *testing.T) {
 	f := approvaltest.NewFleet()
 	ada := approvaltest.Person(approvaltest.Noon.Add(time.Hour))
 	p := f.Propose(t, ada, nil)
-	f.Set(p.ExpiresAt)
+	f.Set(p.ExpiresAt.Shown())
 	if _, err := f.Node(t).Approve(approvaltest.As(t.Context(), ada), approvaltest.Approve(p)); !errors.Is(err, approval.ErrExpired) {
 		t.Errorf("an expired proposal answered %v", err)
 	}

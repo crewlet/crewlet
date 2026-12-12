@@ -91,6 +91,7 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 		Instructions: engine.AssistantInstructions(e),
 		Sessions:     engine.AssistantToolSessions(e),
 		Checks:       engine.AssistantCheckReads(e),
+		Clock:        e.FleetTime(),
 		OwnURLs:      assistantOwnURLs(boot.API),
 	})
 	if err != nil {

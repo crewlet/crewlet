@@ -93,6 +93,14 @@
   - `internal/artifactupload.TestANodeAheadReleasesNoLiveUploadEarly`
   - `internal/engine.TestAReservationCountsOnANodeAheadUntilItsHoldPasses`
   - `internal/api/artifactsapi.TestAnOutstandingUploadsRetryAfterIsTheHoldsTimeLeftRoundedUp`
+  - `internal/fleettime.TestATruncatedLapseIsNeverLater`
+  - `internal/assistant/proposal.TestAProposalExpiresNeverLateAndAtMostFourCapsEarly`
+  - `internal/assistant/proposal.TestAMeasurePastTheCapNeverStretchesAProposalsWindow`
+  - `internal/assistant/proposal.TestADraftOnNoClockIsRefused`
+  - `internal/assistant/proposal.TestAProposalsDigestBindsTheSecondItShows`
+  - `internal/assistant.TestAServiceOnNoFleetClockIsRefused`
+  - `internal/assistantdomain.TestTheBackstopNominatesExactlyTheTurnsLapsedCloses`
+  - `internal/assistantdomain.TestAProposalsExpiryKeepsItsRecordAndRowBytes`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -128,16 +136,17 @@ whose window is a `Lapse` every node judges at its latest; each request is
 judged on ONE reading of the fleet's time its route pins,
 `fleettime.Clock.Pinned`, so a proof the route admitted is not refused a body
 read later), an assistant grant cut to its session's ends and its step-up
-ceiling, a machine token's
-expiry (stamped once, in the mint's decide, from a lifetime held to its
-ceiling as a duration: a ceiling stamped beside it would be a second reading,
-which can refuse the longest lifetime), a password reset link and a first password link, an invitation (its
-row and every SQL read of the open ones, bounded by `DeadlinesPassedBy`), an artifact's
-ticket and preview (a ticketed file's `max-age`, the whole seconds left on the
-clock `Open` judges on, cut down; and the ready beacon's judge of a frame's
-ticket: refused as ended only once it passes, and a report's time refused only
-past the lifetime less the time left plus both edges' widths, four caps), an MCP server's OAuth sign-in (the state and the
-coordination record), a seat's Slack install link (the state, and its nonce's
+ceiling, a machine token's expiry (stamped once, in the mint's decide, from a
+lifetime held to its ceiling as a duration: a ceiling stamped beside it would
+be a second reading, which can refuse the longest lifetime), a password reset
+link and a first password link, an invitation (its row and every SQL read of
+the open ones, bounded by `DeadlinesPassedBy`), an artifact's ticket and
+preview (a ticketed file's `max-age`, the whole seconds left on the clock
+`Open` judges on, cut down; and the ready beacon's judge of a frame's ticket:
+refused as ended only once it passes, and a report's time refused only past the
+lifetime less the time left plus both edges' widths, four caps), an MCP
+server's OAuth sign-in (the state and the coordination record), a seat's Slack
+install link (the state, and its nonce's
 claims, held for `coord.MaxClaimTTL` with each side's bound capped at a
 quarter of that less the link's life, so the spent claim outlives every
 honoured state), a check's running attempt (its `StartedAt` stamped at
@@ -151,7 +160,12 @@ cap (a `Deadline` minted where the turn begins, judged by its segments, the
 completion poll and the collection, which end it never early), a spend, public
 or admin act's held call (its `LapsesAt` a `Lapse`, minted where it is held and
 judged by the approval route, the coordinator and the lapse sweep, so no node
-honours it late), a seat's save of a running session (its entry's `Until` on
+honours it late), a Dashboard Assistant proposal's expiry (a `Lapse` minted by
+`proposal.New` at the earliest and truncated down to the second its digest
+binds, judged by `StateNow`, `Lapsed`, the hold's wait and the expiry
+backstop's SQL bound, `proposal.ExpiredBy`, which nominates on the one pinned
+reading `Lapsed` then decides on, so no node approves it, nor shows it
+waiting, past it), a seat's save of a running session (its entry's `Until` on
 the seat's save ledger a `Deadline`, so no node that charges the seat stops
 counting it early), an artifact upload's hold on the reservation ledger (its
 `until` a `Deadline`, minted where an intent or a publish reserves and judged by
@@ -198,7 +212,10 @@ it too, each minted and judged on a clock held to it (the turn cap's
 `live`): a turn's cap and a save end never early and at most 40 s late, a held
 call's lapse never late and at most 40 s early. An upload's hold takes it in
 its mint and every judge (`artifactupload`'s `holdClock`, beside `Reserved`),
-never early and at most 40 s late. A held call's `HeldAt` stays
+never early and at most 40 s late. A proposal's expiry takes the held call's
+polarity, applied in `proposal`'s one helper at its mint and every judge
+(`Expired`, `ExpiredBy`, `ExpiresIn`): never late, and at most 40 s early and
+the up to a second its truncation takes, 41 s. A held call's `HeldAt` stays
 on its node's raw clock, so its lapse is checked against it as a shape alone:
 within `objstore.AssumedClockSkew` and twice the cap of a day after it.
 

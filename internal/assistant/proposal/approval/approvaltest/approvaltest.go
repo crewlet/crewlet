@@ -538,7 +538,8 @@ func (f *Fleet) Propose(t testing.TB, owner iam.Principal, mutate func(*proposal
 	t.Helper()
 	d := proposal.Draft{
 		Owner: owner.ID, Conversation: uuid.New(), Turn: uuid.New(),
-		Tool: "create_task", Act: "create_work_item", Scope: wire.ScopeServer, Now: f.Now(),
+		Tool: "create_task", Act: "create_work_item", Scope: wire.ScopeServer,
+		Clock: fleettime.New(f.Now, nil),
 		Preview: proposal.Preview{
 			Title: "Create task", ApproveLabel: "Approve and create",
 			Changes:        []wire.Change{proposal.Added("title", "Title", wire.Plain("Payroll review"), false)},
