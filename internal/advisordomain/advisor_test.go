@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -198,7 +199,7 @@ func TestOnlyTheLegalMovesLand(t *testing.T) {
 	n.open(o)
 	fix := sha("fix 1")
 	applied := advisordomain.Move{Episode: o.Episode, Event: advisordomain.EventApplied,
-		State: advisordomain.StateApplied, FixDigest: fix, EffectDueAt: writerClock.Add(72 * time.Hour)}
+		State: advisordomain.StateApplied, FixDigest: fix, EffectDueAt: fleettime.StoredDeadline(writerClock.Add(72 * time.Hour))}
 	ineffective := advisordomain.Move{Episode: o.Episode, Event: advisordomain.EventIneffective,
 		State: advisordomain.StateOpen, FixDigest: fix}
 	snooze := advisordomain.Move{Episode: o.Episode, Event: advisordomain.EventSnoozed,
@@ -381,7 +382,7 @@ func TestAWeeksTallyCountsWhatHappenedInIt(t *testing.T) {
 		ids = append(ids, o.Episode)
 	}
 	n.move(personCall("ada"), idleKey, advisordomain.Move{Episode: ids[0], Event: advisordomain.EventApplied,
-		State: advisordomain.StateApplied, FixDigest: sha("fix 1"), EffectDueAt: writerClock.Add(time.Hour)})
+		State: advisordomain.StateApplied, FixDigest: sha("fix 1"), EffectDueAt: fleettime.StoredDeadline(writerClock.Add(time.Hour))})
 	n.move(personCall("ada"), starvedKey, dismissal(ids[1], advisordomain.SeverityCosts, 0))
 	n.move(engineCall(), poolKey, closing(ids[2]))
 	to := time.Now().Add(time.Minute)

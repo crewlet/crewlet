@@ -239,6 +239,7 @@ func (a *App) decide(ctx context.Context, call advisordomain.Call, row advisordo
 	move := advisordomain.Move{Episode: row.ID}
 	switch decision {
 	case DecisionSnooze:
+		//fleettime:local a snooze only shapes what a person is shown
 		move.Event, move.State, move.SnoozedUntil = advisordomain.EventSnoozed, state, now.Add(advisor.SnoozeFor)
 	case DecisionUseful:
 		move.Event, move.State = advisordomain.EventUseful, state

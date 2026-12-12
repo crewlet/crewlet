@@ -456,6 +456,7 @@ func (s Sources) advisorNotices(ctx context.Context, _ Params) (any, error) {
 func noticeable(rows []advisordomain.FindingRow, now time.Time) ([]notice.Listed, error) {
 	var out []notice.Listed
 	for _, r := range rows {
+		//fleettime:local a snooze only shapes what a person is told
 		if advisor.State(r.State) != advisor.StateOpen || r.SnoozedUntil.After(now) {
 			continue
 		}

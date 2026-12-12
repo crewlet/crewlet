@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // observing is a duty's reading of a company that observes what it holds.
@@ -47,7 +48,8 @@ func TestTheDutysRecordsAreOnesTheLogKeeps(t *testing.T) {
 	d := &duty.Duty{Log: duty.LogOf(n.reader(), n.writer, n.now),
 		Read: observing{observed: []advisor.Observation{advisor.Observe(company, window, "r1"),
 			advisor.Observe(seat, window, "r1")}},
-		NewID: uuid.NewString, Now: n.now, Zone: func() *time.Location { return time.UTC }}
+		NewID: uuid.NewString, Now: n.now, Zone: func() *time.Location { return time.UTC },
+		Fleet: fleettime.New(n.now, nil)}
 	if err := d.Step(t.Context()); err != nil {
 		t.Fatalf("the tick failed: %v", err)
 	}
@@ -87,7 +89,8 @@ func TestADismissalReopenedReturnsOnTheNextRun(t *testing.T) {
 		Item: "8 of 20 turns", Fix: advisor.Fix{Kind: advisor.FixNone, Options: []advisor.Option{}}}
 	d := &duty.Duty{Log: duty.LogOf(n.reader(), n.writer, n.now),
 		Read:  observing{observed: []advisor.Observation{advisor.Observe(f, window, "r1")}},
-		NewID: uuid.NewString, Now: n.now, Zone: func() *time.Location { return time.UTC }}
+		NewID: uuid.NewString, Now: n.now, Zone: func() *time.Location { return time.UTC },
+		Fleet: fleettime.New(n.now, nil)}
 	if err := d.Step(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +131,7 @@ func TestARunWhoseHolderStoppedIsClosedOnTheNextTick(t *testing.T) {
 	}
 	log := duty.LogOf(n.reader(), n.writer, n.now)
 	d := &duty.Duty{Log: log, Read: observing{}, NewID: uuid.NewString, Now: n.now,
-		Zone: func() *time.Location { return time.UTC }}
+		Zone: func() *time.Location { return time.UTC }, Fleet: fleettime.New(n.now, nil)}
 	if err := d.Step(t.Context()); err != nil {
 		t.Fatalf("the tick failed: %v", err)
 	}

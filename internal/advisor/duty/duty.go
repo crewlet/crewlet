@@ -55,6 +55,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
@@ -299,6 +300,9 @@ type Duty struct {
 	NewID func() string
 	Now   func() time.Time
 	Zone  func() *time.Location
+	// Fleet is the fleet's time, which an applied fix's effect check is
+	// judged on (the engine's FleetTime).
+	Fleet fleettime.Clock
 
 	signature string
 	// reported is the week whose report this holder saw written.
@@ -492,7 +496,7 @@ func (d *Duty) run(ctx context.Context, now time.Time, rules, model bool, trigge
 			run.EndedAt = run.StartedAt
 		}
 	}()
-	reading := advisor.Reading{At: now}
+	reading := advisor.Reading{At: now, Fleet: advisor.FleetReading(d.Fleet)}
 	var observed []advisor.Observation
 	if rules {
 		observeCtx, cancel := deadline(ctx, ObserveFor, "the rule pass's reading")

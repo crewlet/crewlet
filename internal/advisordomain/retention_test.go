@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -37,7 +38,7 @@ func TestTheRetentionTakesOnlyWhatIsPastIt(t *testing.T) {
 	fix := failed.FixDigest
 	for i, m := range []advisordomain.Move{
 		{Episode: failed.Episode, Event: advisordomain.EventApplied, State: advisordomain.StateApplied,
-			FixDigest: fix, EffectDueAt: day},
+			FixDigest: fix, EffectDueAt: fleettime.StoredDeadline(day)},
 		{Episode: failed.Episode, Event: advisordomain.EventIneffective, State: advisordomain.StateOpen, FixDigest: fix},
 		closing(failed.Episode),
 	} {
@@ -128,7 +129,7 @@ func TestARecordTheRowsNoLongerAdmitWritesNothing(t *testing.T) {
 		payload any
 	}{
 		{advisordomain.OpMove, advisordomain.Move{Episode: o.Episode, Event: advisordomain.EventApplied,
-			State: advisordomain.StateApplied, FixDigest: o.FixDigest, EffectDueAt: t0}},
+			State: advisordomain.StateApplied, FixDigest: o.FixDigest, EffectDueAt: fleettime.StoredDeadline(t0)}},
 		{advisordomain.OpRevise, advisordomain.Revision{Episode: o.Episode, Revision: 2,
 			Severity: advisordomain.SeverityBlocks, VerdictDigest: sha("verdict 2"), FixDigest: o.FixDigest,
 			Body: json.RawMessage(`{}`)}},

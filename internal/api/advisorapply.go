@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -124,6 +125,8 @@ type rechecker struct {
 	work    AdvisorWork
 	finding func(ctx context.Context, id string) (queries.AdvisorFinding, error)
 	now     func() time.Time
+	// fleet is the fleet's time an applied fix's effect check is minted on.
+	fleet fleettime.Clock
 }
 
 // errFindingMoved is a finding another writer moved between the read and the
@@ -248,7 +251,8 @@ func (rc rechecker) rederive(ctx context.Context, s advisor.Stored, now time.Tim
 	if err != nil {
 		return "", nil, advisor.Finding{}, err
 	}
-	reading := advisor.Reading{At: now, Groups: []advisor.Group{advisor.GroupSetup, advisor.GroupEvidence},
+	reading := advisor.Reading{At: now, Fleet: advisor.FleetReading(rc.fleet),
+		Groups: []advisor.Group{advisor.GroupSetup, advisor.GroupEvidence},
 		Unread: observed.Unread, Held: observed.Held, Cuts: observed.Partial}
 	outcome, step, err := advisor.Recheck(s, observed.Observations, reading)
 	if err != nil {
@@ -439,7 +443,7 @@ func (rc rechecker) applied(ctx context.Context, id, digest string, by iam.Actor
 	}
 	_, err = rc.log.Move(ctx, advisordomain.Call{By: by, OpID: statelog.NewOpID(now, "advisor_applied")}, row.Key,
 		advisordomain.Move{Episode: id, Event: advisordomain.EventApplied, State: advisordomain.StateApplied,
-			FixDigest: advisor.OptionDigest(option), EffectDueAt: now.Add(advisor.EffectHorizon(f))}, row.KeyVersion)
+			FixDigest: advisor.OptionDigest(option), EffectDueAt: advisor.EffectDueOn(rc.fleet, f)}, row.KeyVersion)
 	return movedOr(err)
 }
 
@@ -465,7 +469,7 @@ func (rc rechecker) moved(ctx context.Context, row advisordomain.FindingRow, s a
 	}
 	_, err := rc.log.Move(ctx, advisordomain.Call{By: by, OpID: statelog.NewOpID(now, "advisor_applied")}, row.Key,
 		advisordomain.Move{Episode: s.ID, Event: advisordomain.EventApplied, State: advisordomain.StateApplied,
-			FixDigest: advisor.ReassignDigest(*f.Fix.Reassign), EffectDueAt: now.Add(advisor.EffectHorizon(f))},
+			FixDigest: advisor.ReassignDigest(*f.Fix.Reassign), EffectDueAt: advisor.EffectDueOn(rc.fleet, f)},
 		row.KeyVersion)
 	return movedOr(err)
 }
@@ -475,7 +479,7 @@ const maxAdvisorApplyBytes = 1 << 10
 
 func (a *App) rechecker() rechecker {
 	return rechecker{log: a.advisor, read: a.advisorDuty.Read, config: a.advisorConfig, work: a.advisorWork,
-		finding: a.advisorFinding, now: time.Now}
+		finding: a.advisorFinding, now: time.Now, fleet: a.fleet}
 }
 
 // noRecheck answers on a node that cannot re-check: no advisor log, or no
@@ -593,7 +597,7 @@ func refuseNotOpen(w http.ResponseWriter, row advisordomain.FindingRow) {
 			fields["applied_at"] = row.AppliedAt.UTC()
 		}
 		if !row.EffectDueAt.IsZero() {
-			fields["effect_due_at"] = row.EffectDueAt.UTC()
+			fields["effect_due_at"] = row.EffectDueAt.Shown().UTC()
 		}
 	} else {
 		fields["outcome"], fields["detail"] = "closed", closedWords(row.State)

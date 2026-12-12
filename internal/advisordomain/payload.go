@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -102,10 +103,13 @@ type Move struct {
 	// FixDigest is the fix an `applied` or `ineffective` move is about.
 	FixDigest string `json:"fix_digest,omitempty"`
 
-	// EffectDueAt is when an `applied` episode's effect is checked, and
-	// SnoozedUntil when a `snoozed` one opens again.
-	EffectDueAt  time.Time `json:"effect_due_at,omitzero"`
-	SnoozedUntil time.Time `json:"snoozed_until,omitzero"`
+	// EffectDueAt is when an `applied` episode's effect is checked: on the
+	// fleet's time, so a fix is never found ineffective early on whichever
+	// node runs the check (ADR-0203).
+	EffectDueAt fleettime.Deadline `json:"effect_due_at,omitzero"`
+
+	// SnoozedUntil is when a `snoozed` episode is listed again.
+	SnoozedUntil time.Time `json:"snoozed_until,omitzero"` //fleettime:local it only shapes what a person is shown
 
 	// Hold holds the key quiet past a `dismissed` close.
 	Hold *Hold `json:"hold,omitempty"`

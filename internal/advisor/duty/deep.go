@@ -321,7 +321,8 @@ func (d *Duty) runDeep(ctx context.Context, now time.Time, trigger Trigger, by, 
 	if (!result.Concluded && !result.Partial) || ctx.Err() != nil || !d.holds(d.Now().UTC()) {
 		return run
 	}
-	reading := advisor.Reading{At: now, Groups: []advisor.Group{advisor.GroupModel}, Partial: !result.Concluded}
+	reading := advisor.Reading{At: now, Fleet: advisor.FleetReading(d.Fleet), Groups: []advisor.Group{advisor.GroupModel},
+		Partial: !result.Concluded}
 	if reading.LastDone, err = d.Log.LastDone(ctx); err != nil {
 		log.WarnContext(ctx, "advisor_findings_unread", "error", err.Error())
 		run.Status = RunFailed

@@ -286,7 +286,8 @@ func applyMove(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, m Mo
 	case EventApplied:
 		statement = `state = ?, applied_fix = ?, applied_at = ?, applied_by = ?, effect_due_at = ?,
 			snoozed_until = 0`
-		args = []any{string(StateApplied), m.FixDigest, c.at(), c.record.Actor, encodeOptional(m.EffectDueAt)}
+		args = []any{string(StateApplied), m.FixDigest, c.at(), c.record.Actor,
+			encodeOptional(m.EffectDueAt.Shown())}
 	case EventIneffective:
 		statement = `state = ?, ineffective_fix = ?, ineffective_at = ?, effect_due_at = 0`
 		args = []any{string(StateOpen), m.FixDigest, c.at()}

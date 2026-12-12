@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 var start = time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)
@@ -215,7 +216,7 @@ func (c *clock) Now() time.Time { return c.now }
 func newDuty(l *fakeLog, r *fakeReader, m *fakeModel, c *clock) *duty.Duty {
 	n := 0
 	d := &duty.Duty{Log: l, Read: r, Now: c.Now, Zone: func() *time.Location { return time.UTC },
-		NewID: func() string { n++; return "run-" + strconv.Itoa(n) }}
+		NewID: func() string { n++; return "run-" + strconv.Itoa(n) }, Fleet: fleettime.New(c.Now, nil)}
 	if m != nil {
 		d.Model = m
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -96,7 +97,8 @@ func storedAs(t *testing.T, o advisor.Observation, state advisor.State) advisor.
 }
 
 func evidenceRun() advisor.Reading {
-	return advisor.Reading{At: at, Groups: []advisor.Group{advisor.GroupEvidence}}
+	return advisor.Reading{At: at, Fleet: advisor.FleetReading(fleettime.New(func() time.Time { return at }, nil)),
+		Groups: []advisor.Group{advisor.GroupEvidence}}
 }
 
 func steps(ts []advisor.Transition) []string {
@@ -174,11 +176,69 @@ func TestOneOpenFindingPerClassAndSubject(t *testing.T) {
 func TestAnAppliedFixIsCheckedForItsEffect(t *testing.T) {
 	t.Parallel()
 	s := storedAs(t, observed(roundCap("dev", 3)), advisor.StateApplied)
-	s.EffectDueAt = at.Add(time.Hour)
+	s.EffectDueAt = fleettime.StoredDeadline(at.Add(time.Hour))
 	wantSteps(t, advisor.Reconcile([]advisor.Stored{s}, nil, evidenceRun()), "close:resolved:fixed_by_this")
 	wantSteps(t, advisor.Reconcile([]advisor.Stored{s}, []advisor.Observation{observed(roundCap("dev", 3))}, evidenceRun()))
-	s.EffectDueAt = at
+	s.EffectDueAt = fleettime.StoredDeadline(at)
 	wantSteps(t, advisor.Reconcile([]advisor.Stored{s}, []advisor.Observation{observed(roundCap("dev", 3))}, evidenceRun()), "ineffective")
+}
+
+// AN APPLIED FIX IS FOUND INEFFECTIVE NEVER EARLY ON THE FLEET'S TIME, and at
+// most 4·WindowClockErr late: its check minted on a node an hour off one way
+// and judged on one an hour off the other, each measure erring by the cap,
+// passes at its horizon where the errors favour it and 40 s past it where
+// they oppose it, never a second before; an applied fix with no check
+// recorded never passes.
+//
+// Mutations: judge on the run's own clock and a node an hour ahead finds it
+// ineffective two hours early; judge at the latest edge and it passes 20 s
+// early; trust a measure past the cap and it passes late; drop the guard on a
+// missing check and it passes at once.
+func TestAnAppliedFixIsIneffectiveOnlyOnceItsHorizonPassedOnFleetTime(t *testing.T) {
+	t.Parallel()
+	o := observed(roundCap("dev", 3))
+	horizon := advisor.EffectHorizon(o.Finding)
+	// node is a clock skew off the fleet's at trueNow, measured off by err.
+	node := func(trueNow time.Time, skew, err time.Duration) fleettime.Clock {
+		return fleettime.New(func() time.Time { return trueNow.Add(skew) },
+			func() (time.Duration, time.Duration, bool) { return skew + err, fleettime.WindowClockErr, true })
+	}
+	w := fleettime.WindowClockErr
+	for _, skew := range []time.Duration{time.Hour, -time.Hour} {
+		for _, c := range []struct {
+			label           string
+			mintErr, judged time.Duration
+			passes          time.Duration
+		}{{"errors that favour it", w, -w, horizon}, {"errors that oppose it", -w, w, horizon + 4*w}} {
+			s := storedAs(t, o, advisor.StateApplied)
+			s.EffectDueAt = advisor.EffectDueOn(node(at, skew, c.mintErr), o.Finding)
+			for _, after := range []time.Duration{c.passes - time.Second, c.passes} {
+				judged := at.Add(after)
+				r := advisor.Reading{At: judged.Add(-skew), Fleet: advisor.FleetReading(node(judged, -skew, c.judged)),
+					Groups: []advisor.Group{advisor.GroupEvidence}}
+				got := steps(advisor.Reconcile([]advisor.Stored{s}, []advisor.Observation{o}, r))
+				if want := after == c.passes; (len(got) == 1 && got[0] == "ineffective") != want {
+					t.Errorf("minted %v off with %s, judged %v after on the fleet's time: %v, want ineffective %t",
+						skew, c.label, after, got, want)
+				}
+			}
+		}
+	}
+	// A judge whose measure errs past the cap is not trusted with it: its own
+	// clock, true here, finds the check passed at once, not 30 s later.
+	s := storedAs(t, o, advisor.StateApplied)
+	s.EffectDueAt = advisor.EffectDueOn(node(at, 0, 0), o.Finding)
+	judged := at.Add(horizon + w)
+	loose := fleettime.New(func() time.Time { return judged },
+		func() (time.Duration, time.Duration, bool) { return 0, 3 * w, true })
+	r := advisor.Reading{At: judged, Fleet: advisor.FleetReading(loose), Groups: []advisor.Group{advisor.GroupEvidence}}
+	if got := steps(advisor.Reconcile([]advisor.Stored{s}, []advisor.Observation{o}, r)); len(got) != 1 {
+		t.Errorf("judged on a measure erring by %v, at its check: %v, want ineffective", 3*w, got)
+	}
+	unchecked := storedAs(t, o, advisor.StateApplied)
+	if got := steps(advisor.Reconcile([]advisor.Stored{unchecked}, []advisor.Observation{o}, evidenceRun())); len(got) != 0 {
+		t.Errorf("an applied fix with no check recorded took %v, want nothing", got)
+	}
 }
 
 // A FINDING ABOUT A SEAT THE COMPANY NO LONGER HAS IS RETIRED, not resolved.

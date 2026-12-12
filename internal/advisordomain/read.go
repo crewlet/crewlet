@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -66,8 +67,15 @@ type FindingRow struct {
 	ImpactMinutes, ImpactTokens  *int64
 	OpenedAt, RevisedAt, FactsAt time.Time
 
-	ClosedAt, SnoozedUntil, EffectDueAt, AppliedAt, IneffectiveAt, UsefulAt time.Time
-	AppliedFix, AppliedBy, IneffectiveFix, UsefulBy                         string
+	ClosedAt, AppliedAt, IneffectiveAt, UsefulAt    time.Time
+	AppliedFix, AppliedBy, IneffectiveFix, UsefulBy string
+
+	// SnoozedUntil is when a snoozed episode is listed again.
+	SnoozedUntil time.Time //fleettime:local it only shapes what a person is shown
+
+	// EffectDueAt is when an applied episode's effect is checked, on the
+	// fleet's time ([Move.EffectDueAt]).
+	EffectDueAt fleettime.Deadline
 
 	// SeenBefore is how many episodes of the key opened before this one.
 	SeenBefore int
@@ -114,12 +122,17 @@ func scanFinding(rows interface{ Scan(...any) error }) (FindingRow, error) {
 		f.ImpactTokens = &tokens.Int64
 	}
 	f.OpenedAt, f.RevisedAt, f.FactsAt = store.DecodeTime(opened), store.DecodeTime(revised), store.DecodeTime(facts)
-	f.ClosedAt, f.SnoozedUntil, f.EffectDueAt = decodeOptional(closed), decodeOptional(snoozed), decodeOptional(due)
+	f.ClosedAt, f.SnoozedUntil, f.EffectDueAt = decodeOptional(closed), decodeOptional(snoozed), deadlineAt(due)
 	f.AppliedAt, f.IneffectiveAt, f.UsefulAt = decodeOptional(applied), decodeOptional(ineffective),
 		decodeOptional(useful)
 	f.Body, f.KeyVersion = json.RawMessage(body), uint64(version)
 	return f, nil
 }
+
+// deadlineAt is a deadline column read back: zero for none.
+//
+//fleettime:decode
+func deadlineAt(v int64) fleettime.Deadline { return fleettime.StoredDeadline(decodeOptional(v)) }
 
 // scanFindings reads every row of a [findingColumns] query, and closes them.
 func scanFindings(rows *sql.Rows) ([]FindingRow, error) {
