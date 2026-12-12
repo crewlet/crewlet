@@ -46,9 +46,10 @@ func (c Clock) WithinAtMost(most time.Duration) Clock {
 
 // WithMeasured is c told when its source measures next: next answers a
 // channel its source closes at the next measure it takes (a beat's reading,
-// measured or not) or when it stops measuring, and a fresh one after, so
-// [Clock.Happened] waits for a measure rather than minting without one. A
-// Clock with an offset and no next refuses to mint a [Happened].
+// measured or not), and a fresh one after, so [Clock.Happened] waits for a
+// measure rather than minting without one. A source that stops measuring
+// closes nothing, which leaves a wait to its context. A Clock with an offset
+// and no next refuses to mint a [Happened].
 func (c Clock) WithMeasured(next func() <-chan struct{}) Clock {
 	c.next = next
 	return c
