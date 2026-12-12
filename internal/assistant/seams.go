@@ -96,6 +96,13 @@ type Transcripts interface {
 		limit int) ([]assistantdomain.TurnRef, error)
 }
 
+// LogClock reads the assistant log's clock now: its stream leader's, the clock
+// every proposal's CreatedAt and DecidedAt were stamped on. Consumer-defined;
+// the engine's domain log satisfies it.
+type LogClock interface {
+	Clock(ctx context.Context) (time.Time, error)
+}
+
 // Records is the write side of the assistant's own domain, one method per
 // record a turn writes. The engine adapts *assistantdomain.Writer to it: this
 // package imports no state log, so the operation id a record is published

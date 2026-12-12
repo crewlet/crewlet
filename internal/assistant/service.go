@@ -104,6 +104,11 @@ type Deps struct {
 	// (internal/assistant/proposal, ADR-0203): the engine's FleetTime().
 	Clock fleettime.Clock
 
+	// LogClock is the assistant log's clock, the one the windows that age
+	// what that log stamped are judged on (a browser call's claim and report,
+	// a write's unknown; proposal.LogReading): the engine's assistant log.
+	LogClock LogClock
+
 	// Now is injectable so a test pins every instant.
 	Now func() time.Time
 }
@@ -133,6 +138,7 @@ type Service struct {
 	sessions     *toolsession.Host
 	hold         Hold
 	clock        fleettime.Clock
+	logClock     LogClock
 	now          func() time.Time
 	log          *slog.Logger
 
@@ -180,7 +186,7 @@ func New(d Deps) (*Service, error) {
 		"Transcripts": d.Transcripts == nil, "Records": d.Records == nil,
 		"Dispatcher": d.Dispatcher == nil, "Revoker": d.Revoker == nil,
 		"Audit": d.Audit == nil, "Metrics": d.Metrics == nil,
-		"Sessions": d.Sessions == nil, "Clock": d.Clock.IsZero(),
+		"Sessions": d.Sessions == nil, "Clock": d.Clock.IsZero(), "LogClock": d.LogClock == nil,
 	} {
 		if absent {
 			missing = append(missing, name)
@@ -210,7 +216,7 @@ func New(d Deps) (*Service, error) {
 		catalogue: d.Catalogue, transcripts: d.Transcripts,
 		records: d.Records, dispatcher: d.Dispatcher, revoker: d.Revoker, audit: d.Audit,
 		metrics: d.Metrics, remote: d.Remote, rate: d.Rate, files: d.Files,
-		instructions: d.Instructions, sessions: d.Sessions, hold: d.Hold, clock: d.Clock, now: now,
+		instructions: d.Instructions, sessions: d.Sessions, hold: d.Hold, clock: d.Clock, logClock: d.LogClock, now: now,
 		log: logging.Get("assistant"),
 		hub: live.NewHub(now, proposal.TTL, tap),
 		limiter: costlimit.New(costlimit.Rates{
@@ -577,7 +583,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	// before this one opens (its proposals stay approvable until they
 	// expire). A turn that is running holds the conversation.
 	var past *assistantdomain.Turn
-	if current, lapseErr := s.lapseOpen(ctx, ts.Person.ID, history); lapseErr != nil {
+	if current, lapseErr := s.lapseOpen(ctx, ts.Person.ID, history, s.logReading(ctx)); lapseErr != nil {
 		return wire.TurnAccepted{}, lapseErr
 	} else if open := history.Conversation.OpenTurn; current && open != uuid.Nil {
 		row, parked := parkedIn(history, open)

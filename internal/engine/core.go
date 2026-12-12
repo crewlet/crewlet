@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/config"
@@ -85,6 +86,10 @@ type core struct {
 	// ([core.openAssistant]).
 	assistantReader *assistantdomain.Reader
 	assistantWriter *assistantdomain.Writer
+
+	// assistantLog is the assistant log's clock, which stamped every
+	// proposal's instants the assistant's windows are judged against.
+	assistantLog assistant.LogClock
 
 	// executorReader and executorWriter are the executor log's two sides,
 	// built on every data node for the same reason ([core.openExecutor]).

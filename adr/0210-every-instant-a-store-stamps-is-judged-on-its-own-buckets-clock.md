@@ -29,6 +29,18 @@
   - `internal/iamdomain.TestAnOlderBuildRetainsWhatTheLogsClockNowJudges`
   - `internal/iamdomain.TestTwoNodesStoreTheBrokersRevocationAndDeleteIdenticalRows`
   - `internal/queue/jetstream.TestTheLogsClockIsTheOneItsRecordsAreStampedOn`
+  - `internal/assistant/proposal.TestABrokerStampedWindowFiresAtItsEdgeOnTheLogsClockWhateverTheNodeReads`
+  - `internal/assistant/proposal.TestAnUnreadLogClockPassesNoWindowTheLogStamped`
+  - `internal/assistant/proposal/approval.TestAClaimWindowClosesAtItsEdgeOnTheLogsClockWhateverTheNodeReads`
+  - `internal/assistant/proposal/approval.TestAClaimOnAnUnreadLogClockIsRefusedRetryably`
+  - `internal/assistant/proposal/approval.TestAnUnreadLogClockOffersNoRetry`
+  - `internal/assistant/proposal/approval.TestAnApproverOnNoLogClockIsRefused`
+  - `internal/api/assistantapi.TestABrowserClaimOnAnUnreadLogIsARetryableUnavailable`
+  - `internal/assistant.TestTheReaperReadsTheLogsClockOncePerPass`
+  - `internal/assistant.TestAnUnreadLogClockLeavesOnlyFleetExpiriesToTheReaper`
+  - `internal/assistant.TestAServiceOnNoLogClockIsRefused`
+  - `internal/assistantdomain.TestTheBackstopNominatesExactlyTheTurnsLapsedCloses`
+  - `internal/assistant/evals.TestTheTwinHoldsATurnExactlyWhileLapsedSaysItWaits`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -68,9 +80,20 @@ does, so they are the identity log's record version 4
 (`iamdomain.LogClockVersion`), which an older build retains rather than
 applies another way.
 
+The assistant log's leader stamps a proposal's `CreatedAt` and `DecidedAt`,
+and the windows that age them are elapsed time on that log's clock
+(`proposal.LogReading`), read once per request or reaper pass: a browser
+call's claim and report windows with their grace, the expiry backstop's
+cutoffs, and a write's `UnknownAfter`. A proposal's own expiry stays on the
+fleet's time. Unread, none of those windows has passed: the backstop nominates
+by expiry alone, no write reads unknown, and a claim is refused as
+unavailable, never as late.
+
 ADR-0201 measures every node against the fleet and states the premise this
 rests on: exact while one leader stamps and judges, off by two members'
-disagreement across a failover.
+disagreement across a failover. For a window that ages a stamp, that
+disagreement, at most twice `objstore.AssumedClockSkew`, can fire it early:
+a write read unknown and offered a Retry while it can still land.
 
 ## Why not
 

@@ -478,7 +478,7 @@ func (s *surface) twinOf(ctx context.Context, drafted assistantdomain.NewProposa
 	if err != nil {
 		return err
 	}
-	fleet, now := s.t.svc.clock.Pinned(), s.t.svc.now()
+	fleet, onLog := s.t.svc.clock.Pinned(), s.t.svc.logReading(ctx)
 	for _, p := range slices.Backward(t.Proposals) {
 		if p.Scope != wire.ScopeServer || p.Tool != drafted.Tool || p.Path != drafted.Path ||
 			p.RequestDigest != drafted.RequestDigest || p.ID == drafted.Proposal {
@@ -488,7 +488,7 @@ func (s *surface) twinOf(ctx context.Context, drafted assistantdomain.NewProposa
 		if c := p.Card.Proposal; c != nil && c.Title != "" {
 			title = "“" + oneLine(c.Title) + "”"
 		}
-		switch proposal.StateNow(p, fleet, now) {
+		switch proposal.StateNow(p, fleet, onLog) {
 		case wire.ProposalProposed, wire.ProposalApproved, wire.ProposalExecuting, wire.ProposalApplying,
 			wire.ProposalUnknown:
 			return fmt.Errorf("%w: the same change is already proposed in this conversation as %s, "+

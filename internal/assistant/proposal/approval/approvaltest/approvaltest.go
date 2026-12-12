@@ -459,6 +459,10 @@ type Fleet struct {
 
 	mu    sync.Mutex
 	clock time.Time
+	// logErr is what a read of the assistant log's clock answers, nil for
+	// the clock itself; logReads counts the reads.
+	logErr   error
+	logReads int
 }
 
 // NewFleet is a fleet at [Noon].
@@ -485,10 +489,53 @@ func (f *Fleet) Set(at time.Time) {
 	f.clock = at
 }
 
-// Node is one node's approver over the fleet.
-func (f *Fleet) Node(t testing.TB) *approval.Approver {
+// Clock reads the assistant log's clock, as approval.LogClock: the fleet's
+// clock, which the store stamped every proposal's instants on, or the error
+// [Fleet.LogUnread] set.
+func (f *Fleet) Clock(context.Context) (time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.logReads++
+	if f.logErr != nil {
+		return time.Time{}, f.logErr
+	}
+	return f.clock, nil
+}
+
+// LogUnread makes every later read of the log's clock answer err; nil
+// restores it.
+func (f *Fleet) LogUnread(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.logErr = err
+}
+
+// LogReads is how many times the log's clock was read.
+func (f *Fleet) LogReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.logReads
+}
+
+// Node is one node's approver over the fleet, its own clock the log's.
+func (f *Fleet) Node(t testing.TB) *approval.Approver { return f.NodeOff(t, 0) }
+
+// NodeOff is one node's approver over the fleet whose own clock runs skew
+// from the log's, unmeasured, so its fleet time runs skew off too.
+func (f *Fleet) NodeOff(t testing.TB, skew time.Duration) *approval.Approver {
 	t.Helper()
-	a, err := approval.New(approval.Deps{
+	a, err := approval.New(f.Deps(skew))
+	if err != nil {
+		t.Fatalf("approval.New: %v", err)
+	}
+	return a
+}
+
+// Deps are a node's seams over the fleet, its own clock skew off the log's
+// ([Fleet.NodeOff]).
+func (f *Fleet) Deps(skew time.Duration) approval.Deps {
+	own := func() time.Time { return f.Now().Add(skew) }
+	return approval.Deps{
 		Store: f.Store, Grants: f.Grants, Dispatcher: f.API, Turns: f.Turns,
 		Revisions: func(_ context.Context, _ proposal.Read, r string) (string, error) {
 			if f.Revision == nil {
@@ -509,13 +556,9 @@ func (f *Fleet) Node(t testing.TB) *approval.Approver {
 			}
 			return ""
 		},
-		Now:   f.Now,
-		Clock: fleettime.New(f.Now, nil),
-	})
-	if err != nil {
-		t.Fatalf("approval.New: %v", err)
+		Clock:    fleettime.New(own, nil),
+		LogClock: f,
 	}
-	return a
 }
 
 // Person is a person signed in through a browser session, proved until reauth.
