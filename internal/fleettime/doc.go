@@ -23,7 +23,7 @@
 // An instant from outside the engine (a vendor's guess at when a grant
 // applies, an end an agent picks) enters on ONE node, which measures what is
 // left of it on one reading of its own clock, d = t − now, and mints
-// [Clock.DeadlineIn](d) on that same reading, held to iam.WindowClockErr. It
+// [Clock.DeadlineIn](d) on that same reading, held to [WindowClockErr]. It
 // travels as that Deadline wherever the record carrying it has no store stamp
 // of the write being judged (ADR-0203; one with such a stamp carries d and is
 // judged on the store's clock, ADR-0210). So it is never early relative to the

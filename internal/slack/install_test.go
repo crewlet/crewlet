@@ -12,7 +12,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provision"
@@ -322,7 +321,7 @@ func TestALinkIsCompletedAtTheLastInstantAnyNodeHonoursIt(t *testing.T) {
 	r := newInstallRig(t)
 	r.ws.replies["oauth.v2.access"] = `{"ok":true,"access_token":"xoxb-new","bot_user_id":"U0SWE","app_id":"A0SWE","team":{"id":"T0"}}`
 	fleet := r.now
-	const ahead, within = 10 * time.Minute, iam.WindowClockErr
+	const ahead, within = 10 * time.Minute, fleettime.WindowClockErr
 	r.offset = func() (time.Duration, time.Duration, bool) { return ahead, within, true }
 	minter, lander := r.build(t, r.claims), r.build(t, r.claims)
 	r.installs = minter
@@ -354,7 +353,7 @@ func TestASpentLinkStaysSpentWhileAnyNodeHonoursItsState(t *testing.T) {
 	fleet := r.now
 	// Each node's clock is ahead of the fleet's by 10 minutes, measured
 	// within the most an install's clock is corrected within.
-	const ahead, within = 10 * time.Minute, iam.WindowClockErr
+	const ahead, within = 10 * time.Minute, fleettime.WindowClockErr
 	r.offset = func() (time.Duration, time.Duration, bool) { return ahead, within, true }
 	minter, spender, replayer := r.build(t, r.claims), r.build(t, r.claims), r.build(t, r.claims)
 	r.installs = minter

@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // SeatGrant is one permission an agent seat holds at an integration beside
@@ -63,23 +62,23 @@ const MaxSeatGrants = 20
 const MaxSeatGrantReason = 1500
 
 // SeatGrantLapseIn is the expiry of a grant lasting d from now on c, held to
-// [iam.WindowClockErr]: the one mint of a grant's expiry.
+// [fleettime.WindowClockErr]: the one mint of a grant's expiry.
 func SeatGrantLapseIn(c fleettime.Clock, d time.Duration) *fleettime.Lapse {
-	l := c.WithinAtMost(iam.WindowClockErr).LapseIn(d)
+	l := c.WithinAtMost(fleettime.WindowClockErr).LapseIn(d)
 	return &l
 }
 
 // SeatGrantedAt is the instant a grant is recorded granted at on c, held to
-// [iam.WindowClockErr]: the edge [SeatGrantLapseIn] mints from, so a grant
+// [fleettime.WindowClockErr]: the edge [SeatGrantLapseIn] mints from, so a grant
 // minted for its whole bound on one reading measures exactly that against it.
 func SeatGrantedAt(c fleettime.Clock) time.Time {
-	return c.WithinAtMost(iam.WindowClockErr).Proved().Shown()
+	return c.WithinAtMost(fleettime.WindowClockErr).Proved().Shown()
 }
 
 // Live reports whether the grant holds on c: permanent, or not lapsed at the
 // latest the fleet's time can be, so no node honours it late.
 func (g SeatGrant) Live(c fleettime.Clock) bool {
-	return g.ExpiresAt == nil || !g.ExpiresAt.Passed(c.WithinAtMost(iam.WindowClockErr))
+	return g.ExpiresAt == nil || !g.ExpiresAt.Passed(c.WithinAtMost(fleettime.WindowClockErr))
 }
 
 // Left is the most time the grant still holds on c, read at the latest the
@@ -89,7 +88,7 @@ func (g SeatGrant) Left(c fleettime.Clock) (time.Duration, bool) {
 	if g.ExpiresAt == nil {
 		return 0, false
 	}
-	return g.ExpiresAt.Until(c.WithinAtMost(iam.WindowClockErr)), true
+	return g.ExpiresAt.Until(c.WithinAtMost(fleettime.WindowClockErr)), true
 }
 
 // seatGrantID and seatGrantRequest are the shapes the engine gives a grant's

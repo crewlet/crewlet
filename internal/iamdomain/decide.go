@@ -2280,9 +2280,9 @@ func openBound(fleet fleettime.Clock) int64 {
 }
 
 // windowClock is fleet as every identity window here is minted and judged on:
-// a measure erring past [iam.WindowClockErr] counts as none (ADR-0203).
+// a measure erring past [fleettime.WindowClockErr] counts as none (ADR-0203).
 func windowClock(fleet fleettime.Clock) fleettime.Clock {
-	return fleet.WithinAtMost(iam.WindowClockErr)
+	return fleet.WithinAtMost(fleettime.WindowClockErr)
 }
 
 // invitedStatements is the newest open invitation holding each value, each a

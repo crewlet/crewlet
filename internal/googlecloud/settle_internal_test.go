@@ -6,15 +6,14 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
 // skewed is a node whose clock runs skew from the fleet's, its measure off by
-// err within iam.WindowClockErr, read when the fleet's true time is at.
+// err within fleettime.WindowClockErr, read when the fleet's true time is at.
 func skewed(skew, err time.Duration, at time.Time) fleettime.Clock {
 	return fleettime.New(func() time.Time { return at.Add(skew) },
-		func() (time.Duration, time.Duration, bool) { return skew + err, iam.WindowClockErr, true })
+		func() (time.Duration, time.Duration, bool) { return skew + err, fleettime.WindowClockErr, true })
 }
 
 // written is a lane's settling for a write of reason at the fleet's true time
@@ -56,7 +55,7 @@ func TestEachSpanIsNeverEarlierThanTheRawTermItReplaced(t *testing.T) {
 		"a grant, then a quick change": {{ReasonGranting, t0}, {ReasonApplying, t0.Add(2 * time.Minute)}},
 		"a grant, then a long change":  {{ReasonGranting, t0}, {ReasonApplying, t0.Add(8 * time.Minute)}},
 	}
-	most := iam.WindowClockErr
+	most := fleettime.WindowClockErr
 	for name, writes := range cases {
 		for _, skew := range []time.Duration{time.Hour, -time.Hour} {
 			for _, err := range []time.Duration{-most, most} {
