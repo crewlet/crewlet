@@ -33,26 +33,10 @@ import {
   VISION_MAX_CHARS,
   type Charter,
 } from "~/contract/config.ts";
+import { trimLikeEngine } from "~/lib/trim.ts";
 import type { CharterPart } from "../PrincipleCard.tsx";
 
 export type { Charter, CharterPart };
-
-/**
- * The white space the engine trims (`strings.TrimSpace`, which is Go's
- * `unicode.IsSpace`), written as escapes. NOT `String.prototype.trim`: that
- * keeps U+0085 (NEL), which the engine trims, and trims U+FEFF (BOM), which
- * the engine keeps, so a value at its bound with either at an end would be
- * counted one way here and judged the other way there.
- */
-const LEADING_SPACE =
-  /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
-const TRAILING_SPACE =
-  /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/;
-
-/** `text` trimmed exactly as the engine trims it before it judges or stores it. */
-export function trimLikeEngine(text: string): string {
-  return text.replace(LEADING_SPACE, "").replace(TRAILING_SPACE, "");
-}
 
 /** Every part, in reading order. */
 export const CHARTER_PARTS: readonly CharterPart[] = ["mission", "vision", "policies"];

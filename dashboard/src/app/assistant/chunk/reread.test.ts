@@ -5,10 +5,10 @@
  * and no sooner; a newer read, leaving it or its deletion drops it, and
  * nothing of this tab's own question does, a read keeping that question and
  * its stream until an answer is drawn, an earlier turn's receipt after it,
- * and one that may have landed while no turn began since. One found gone is
- * followed no more. A refusal naming none is said in the engine's words until
- * a read answers. One moved while its opening's read was out is read again
- * once drawn. A decision answered after its conversation was left or
+ * and one that may have landed that none of its turns holds. One found gone
+ * is followed no more. A refusal naming none is said in the engine's words
+ * until a read answers. One moved while its opening's read was out is read
+ * again once drawn. A decision answered after its conversation was left or
  * deleted, or refused after it was left, follows nothing.
  */
 
@@ -86,13 +86,18 @@ const MOVED = "1b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e";
 const LATER = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a";
 /** The turn the person's own question starts. */
 const QUESTION = "2c3d4e5f-6a7b-4c8d-8e9f-0a1b2c3d4e5f";
+/** The words this tab asks its own question in, as the engine records them on its turn. */
+const ASKED = "Ship it?";
 /** Another conversation of the person's. */
 const OTHER = "4e5f6a7b-8c9d-4e0f-9a1b-2c3d4e5f6a7b";
 /** The turn a decision on a card resumes. */
 const RESUMED = "5f6a7b8c-9d0e-4f1a-8b2c-3d4e5f6a7b8c";
 const GET = "GET /assistant/conversations/{id}";
 
-/** The conversation as the engine answers it: one question per turn, none open. */
+/**
+ * The conversation as the engine answers it: one question per turn, none
+ * open, `QUESTION`'s asked in `ASKED`.
+ */
 function transcript(...turns: string[]) {
   return {
     conversation: { id: CONVERSATION, title: "Release" },
@@ -100,7 +105,7 @@ function transcript(...turns: string[]) {
       id: `m${i}`,
       turn_id: turn,
       role: "user",
-      text: `Question ${i}`,
+      text: turn === QUESTION ? ASKED : `Question ${i}`,
       created_at: "2026-12-07T09:00:00Z",
     })),
     steps: [],
@@ -253,7 +258,7 @@ test("this tab's own question taken inside the engine's wait leaves the move to 
   anotherTabMoved();
   await refuse(2, unavailable(2));
   posts.answers.push(QUESTION);
-  await send("And the release notes?", null);
+  await send(ASKED, null);
   expect(openTurnStream).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(1_999);
   expect(readCount()).toBe(2);
@@ -285,7 +290,7 @@ test.each([
     await refuse(2, unavailable(2));
     let land!: (answer: string | Error) => void;
     posts.answers.push(new Promise<string | Error>((resolve) => (land = resolve)));
-    const sent = send("And the release notes?", null);
+    const sent = send(ASKED, null);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(readCount()).toBe(3);
     (await read(3)).answer(transcript(FIRST, MOVED));
@@ -317,7 +322,7 @@ test("a read made again after the engine's wait leaves this tab's question follo
   anotherTabMoved();
   await read(2);
   posts.answers.push(QUESTION);
-  await send("And the release notes?", null);
+  await send(ASKED, null);
   await refuse(2, unavailable(2));
   await vi.advanceTimersByTimeAsync(2_000);
   expect(readCount()).toBe(3);
@@ -344,7 +349,7 @@ test("an answer read before this tab's question was taken that lacks it is not d
   anotherTabMoved();
   await read(2);
   posts.answers.push(QUESTION);
-  await send("And the release notes?", null);
+  await send(ASKED, null);
   (await read(2)).answer(transcript(FIRST, MOVED));
   await afterMicrotasks();
   expect(conversation().turns.map((t) => t.id)).toEqual([FIRST, QUESTION]);
@@ -367,7 +372,7 @@ test("a question whose turn a read drew before the engine's answer to it came is
   await read(2);
   let land!: (answer: string | Error) => void;
   posts.answers.push(new Promise<string | Error>((resolve) => (land = resolve)));
-  const sent = send("And the release notes?", null);
+  const sent = send(ASKED, null);
   (await read(2)).answer(running(QUESTION, FIRST, MOVED));
   await afterMicrotasks();
   expect(openTurnStream).toHaveBeenCalledTimes(1);
@@ -388,9 +393,9 @@ const lost = () => new RestError(0, {}, null, false);
 // A QUESTION WHOSE OUTCOME IS UNKNOWN may have landed: its answer was lost,
 // or this tab failed where nothing places the failure before the question
 // left. Nobody named a wait, so the conversation is read for it at once, and
-// a read holding a turn begun since it was asked draws it once, as the engine
-// holds it, and follows it. Mutations: read nothing at the loss, or read
-// either as the engine's refusal, and this fails.
+// a read holding a turn in its words draws it once, as the engine holds it,
+// and follows it. Mutations: read nothing at the loss, or read either as the
+// engine's refusal, and this fails.
 test.each([
   { outcome: "an answer lost", answer: lost },
   { outcome: "a fault of this tab's own", answer: () => new TypeError("the tab failed") },
@@ -399,7 +404,7 @@ test.each([
   async ({ answer }) => {
     await shown();
     posts.answers.push(answer());
-    await send("Ship it?", null);
+    await send(ASKED, null);
     expect(readCount()).toBe(2);
     (await read(2)).answer(running(QUESTION, FIRST));
     await afterMicrotasks();
@@ -436,7 +441,7 @@ const unaccounted = () =>
 test("a question the engine could not account for is read for once the wait it named is out, and drawn once where the engine took it", async () => {
   await shown();
   posts.answers.push(unaccounted());
-  await send("Ship it?", null);
+  await send(ASKED, null);
   await vi.advanceTimersByTimeAsync(1_999);
   expect(readCount()).toBe(1);
   await vi.advanceTimersByTimeAsync(1);
@@ -470,7 +475,7 @@ test.each([
   async ({ meanwhile, reads }) => {
     await shown();
     posts.answers.push(unaccounted());
-    await send("Ship it?", null);
+    await send(ASKED, null);
     await meanwhile();
     await vi.advanceTimersByTimeAsync(30_000);
     expect(readCount()).toBe(reads);
@@ -478,22 +483,78 @@ test.each([
 );
 
 // ONE THE ENGINE DID NOT TAKE stays, said as not sent, for the box to take its
-// words back (`bounce.ts`): the read made at once holds no turn begun since
-// it was asked. Dropped, it went before any panel was open to take them, and
-// they were lost. Mutation: leave every question whose outcome is unknown to
-// the read, and this fails.
-test("a question whose answer was lost that the engine did not take stays, said as not sent, after the read made at once", async () => {
-  await shown();
-  posts.answers.push(lost());
-  await send("Ship it?", null);
-  expect(readCount()).toBe(2);
-  (await read(2)).answer(transcript(FIRST));
-  await afterMicrotasks();
-  expect(conversation().turns.map((t) => [t.id, t.phase, t.refusal?.sentence ?? null])).toEqual([
-    [FIRST, "completed", null],
-    ["", "refused", "The question could not be sent. Check your connection and try again."],
-  ]);
-});
+// words back (`bounce.ts`), whatever this tab had not drawn as it asked: a
+// turn asked on another device, one another tab told of whose read was still
+// out, or its own earlier question that landed while its answer was lost.
+// The read made at once holds none in its words. Dropped, it went before any
+// panel was open to take them, and they were lost. Mutations: leave every
+// question whose outcome is unknown to the read, or drop it for any turn
+// after those drawn as it was asked, and this fails.
+test.each<{ undrawn: string; lose: () => Promise<string[]> }>([
+  {
+    undrawn: "nothing",
+    lose: async () => {
+      posts.answers.push(lost());
+      await send("Hold it?", null);
+      (await read(2)).answer(transcript(FIRST));
+      return [];
+    },
+  },
+  {
+    undrawn: "a turn asked on another device",
+    lose: async () => {
+      posts.answers.push(lost());
+      await send("Hold it?", null);
+      (await read(2)).answer(transcript(FIRST, LATER));
+      return [LATER];
+    },
+  },
+  {
+    undrawn: "a turn another tab told of, its read still out",
+    lose: async () => {
+      anotherTabMoved();
+      await read(2);
+      let land!: (answer: string | Error) => void;
+      posts.answers.push(new Promise<string | Error>((resolve) => (land = resolve)));
+      const sent = send("Hold it?", null);
+      (await read(2)).answer(transcript(FIRST, MOVED));
+      await afterMicrotasks();
+      land(lost());
+      await sent;
+      (await read(3)).answer(transcript(FIRST, MOVED));
+      return [MOVED];
+    },
+  },
+  {
+    undrawn: "this tab's own earlier question, taken",
+    lose: async () => {
+      posts.answers.push(lost(), lost());
+      await send(ASKED, null);
+      await send("Hold it?", null);
+      (await read(3)).answer(transcript(FIRST, QUESTION));
+      return [QUESTION];
+    },
+  },
+])(
+  "a question whose answer was lost that the engine did not take stays, said as not sent, beside $undrawn",
+  async ({ lose }) => {
+    await shown();
+    const drawn = await lose();
+    await afterMicrotasks();
+    expect(conversation().turns.map((t) => [t.id, t.phase, t.question])).toEqual([
+      [FIRST, "completed", "Question 0"],
+      ...drawn.map((turn, i) => [
+        turn,
+        "completed",
+        turn === QUESTION ? ASKED : `Question ${i + 1}`,
+      ]),
+      ["", "refused", "Hold it?"],
+    ]);
+    expect(conversation().turns.at(-1)?.refusal?.sentence).toBe(
+      "The question could not be sent. Check your connection and try again.",
+    );
+  },
+);
 
 // A READ DRAWN WHILE THIS TAB'S QUESTION WAS ON ITS WAY may hold its turn, and
 // nothing here can tell, as a transcript names no question's request: one
@@ -507,7 +568,7 @@ test("a question whose answer was lost after a read drew its turn is drawn once 
   await read(2);
   let land!: (answer: string | Error) => void;
   posts.answers.push(new Promise<string | Error>((resolve) => (land = resolve)));
-  const sent = send("And the release notes?", null);
+  const sent = send(ASKED, null);
   (await read(2)).answer(running(QUESTION, FIRST, MOVED));
   await afterMicrotasks();
   land(lost());
@@ -530,7 +591,7 @@ test("a question whose answer was lost after a read drew its turn is drawn once 
 test("a question whose answer was lost, asked again into its own answer, is drawn once by the read that follows", async () => {
   await shown();
   posts.answers.push(lost());
-  ask({ text: "Ship it?", page: null, attachments: [], browserPage: null });
+  ask({ text: ASKED, page: null, attachments: [], browserPage: null });
   await afterMicrotasks();
   expect(readCount()).toBe(2);
   posts.answers.push(
@@ -541,7 +602,7 @@ test("a question whose answer was lost, asked again into its own answer, is draw
       true,
     ),
   );
-  ask({ text: "Ship it?", page: null, attachments: [], browserPage: null });
+  ask({ text: ASKED, page: null, attachments: [], browserPage: null });
   (await read(3)).answer(running(QUESTION, FIRST));
   await afterMicrotasks();
   expect(conversation().turns.map((t) => [t.id, t.phase])).toEqual([

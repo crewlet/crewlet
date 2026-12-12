@@ -23,8 +23,11 @@ import {
   ASSISTANT_PLAN_ASK_QUESTIONS,
   type AssistantCardEvent,
   type AssistantEventKind,
+  type AssistantFileRef,
   type AssistantFrame,
   type AssistantProposalCard,
+  type AssistantTurnAsked,
+  type AssistantTurnBrowser,
 } from "~/contract/assistant.ts";
 import {
   createAssistantStreamParser,
@@ -676,36 +679,57 @@ describe("a reloaded transcript's compliance reads", () => {
 });
 
 describe("a conversation read again", () => {
+  /** A turn of a transcript: its id, asked in SENT's words, or what the engine recorded of it. */
+  type Held =
+    | string
+    | {
+        turn: string;
+        text: string;
+        attachments?: AssistantFileRef[];
+        browser?: AssistantTurnBrowser;
+        asked?: AssistantTurnAsked;
+      };
   /** The engine's transcript of conversation `id`, one question for each of `turns`, none open. */
-  const read = (id: string, ...turns: string[]): TurnEvent => ({
-    type: "transcript",
-    transcript: {
-      conversation: {
-        id,
-        title: "Spend",
-        title_set_by: "model",
-        last_turn_state: null,
-        open_turn_id: null,
-        last_turn_browsing: false,
-        last_turn_needs_input: false,
-        created_at: "2026-10-24T09:00:00Z",
-        updated_at: "2026-10-24T09:05:00Z",
-        last_activity_at: "2026-10-24T09:05:00Z",
+  const read = (id: string, ...turns: Held[]): TurnEvent => {
+    const held = turns.map((t) =>
+      typeof t === "string" ? { turn: t, text: "Who spent most?" } : t,
+    );
+    return {
+      type: "transcript",
+      transcript: {
+        conversation: {
+          id,
+          title: "Spend",
+          title_set_by: "model",
+          last_turn_state: null,
+          open_turn_id: null,
+          last_turn_browsing: false,
+          last_turn_needs_input: false,
+          created_at: "2026-10-24T09:00:00Z",
+          updated_at: "2026-10-24T09:05:00Z",
+          last_activity_at: "2026-10-24T09:05:00Z",
+        },
+        messages: held.map(({ turn, text, attachments }, i) => ({
+          id: `m${i}`,
+          turn_id: turn,
+          role: "user" as const,
+          text,
+          created_at: "2026-10-24T09:00:00Z",
+          ...(attachments ? { attachments } : {}),
+        })),
+        steps: [],
+        cards: [],
+        open_turn: null,
+        audit_reads: [],
+        turns: held.map(({ turn, browser, asked }) => ({
+          turn_id: turn,
+          state: "completed" as const,
+          ...(browser ? { browser } : {}),
+          ...(asked ? { asked } : {}),
+        })),
       },
-      messages: turns.map((turn, i) => ({
-        id: `m${i}`,
-        turn_id: turn,
-        role: "user" as const,
-        text: "Who spent most?",
-        created_at: "2026-10-24T09:00:00Z",
-      })),
-      steps: [],
-      cards: [],
-      open_turn: null,
-      audit_reads: [],
-      turns: turns.map((turn) => ({ turn_id: turn, state: "completed" as const })),
-    },
-  });
+    };
+  };
   const busy = {
     code: "assistant_busy",
     sentence: "Question limit reached.",
@@ -746,15 +770,15 @@ describe("a conversation read again", () => {
   });
 
   // A QUESTION WHOSE OUTCOME IS UNKNOWN may have landed: its answer was lost,
-  // or the engine said it cannot tell. Only a turn begun since it was asked
-  // can be it: a read holding one may hold it, and the thread may have gone
-  // on past every question before it, so kept after what the read holds, a
-  // question the engine took was drawn twice, once as not sent. A read holding
-  // none shows the engine did not take it, and keeps it with every question
-  // before it; the first question of a conversation may be any turn. One
-  // asked after it is kept. Mutations: keep every question with no turn, only
-  // drop the unknown one, tell an unknown outcome by the code alone, drop it
-  // whatever the read holds, or count a question as a turn, and this fails.
+  // or the engine said it cannot tell. A read holding a turn that holds it
+  // draws the thread as the engine holds it, without it or any question
+  // before it, which the thread may have gone on past: kept after what the
+  // read holds, a question the engine took was drawn twice, once as not sent.
+  // A read holding none shows the engine did not take it, and keeps it with
+  // every question before it; the first question of a conversation may be any
+  // turn. One asked after it is kept. Mutations: keep every question with no
+  // turn, only drop the unknown one, tell an unknown outcome by the code
+  // alone, drop it whatever the read holds, or count a question as a turn.
   test.each([
     {
       outcome: "an answer lost",
@@ -768,55 +792,52 @@ describe("a conversation read again", () => {
       sentence: "Can't answer right now. Try again in a moment, or ask another node.",
       retryAfterSeconds: 2,
     },
-  ])(
-    "leaves a question to a read holding a turn begun since it was asked, for $outcome",
-    (said) => {
-      const TAKEN = "88888888-8888-4888-8888-888888888888";
-      const unknown: SendRefusal = {
-        code: said.code,
-        sentence: said.sentence,
-        hint: null,
-        retryAfterSeconds: said.retryAfterSeconds,
-        remedy: null,
-        unknown: true,
-      };
-      const asked = (view: ConversationView, key: string, refusal?: SendRefusal) => {
-        const sending = reduce(view, { ...SENT[0]!, key } as TurnEvent);
-        return refusal ? reduce(sending, { type: "refused", key, refusal }) : sending;
-      };
-      const drawn = (view: ConversationView) => view.turns.map((t) => [t.key, t.phase]);
-      const shown = after(read(CONV, TURN));
-      const unanswered = asked(shown, "k2", unknown);
-      expect(drawn(reduce(unanswered, read(CONV, TURN, TAKEN)))).toEqual([
-        [TURN, "completed"],
-        [TAKEN, "completed"],
-      ]);
-      expect(drawn(reduce(unanswered, read(CONV, TURN)))).toEqual([
-        [TURN, "completed"],
-        ["k2", "refused"],
-      ]);
-      const gonePast = asked(asked(shown, "k1", busy), "k2", unknown);
-      expect(drawn(reduce(gonePast, read(CONV, TURN, TAKEN)))).toEqual([
-        [TURN, "completed"],
-        [TAKEN, "completed"],
-      ]);
-      expect(drawn(reduce(gonePast, read(CONV, TURN)))).toEqual([
-        [TURN, "completed"],
-        ["k1", "refused"],
-        ["k2", "refused"],
-      ]);
-      const later = asked(asked(unanswered, "k3", busy), "k4");
-      expect(drawn(reduce(later, read(CONV, TURN, TAKEN)))).toEqual([
-        [TURN, "completed"],
-        [TAKEN, "completed"],
-        ["k3", "refused"],
-        ["k4", "sending"],
-      ]);
-      const first = asked(after({ type: "created", id: CONV, title: "" }), "k5", unknown);
-      expect(drawn(reduce(first, read(CONV)))).toEqual([["k5", "refused"]]);
-      expect(drawn(reduce(first, read(CONV, TAKEN)))).toEqual([[TAKEN, "completed"]]);
-    },
-  );
+  ])("leaves a question to a read holding a turn that holds it, for $outcome", (said) => {
+    const TAKEN = "88888888-8888-4888-8888-888888888888";
+    const unknown: SendRefusal = {
+      code: said.code,
+      sentence: said.sentence,
+      hint: null,
+      retryAfterSeconds: said.retryAfterSeconds,
+      remedy: null,
+      unknown: true,
+    };
+    const asked = (view: ConversationView, key: string, refusal?: SendRefusal) => {
+      const sending = reduce(view, { ...SENT[0]!, key } as TurnEvent);
+      return refusal ? reduce(sending, { type: "refused", key, refusal }) : sending;
+    };
+    const drawn = (view: ConversationView) => view.turns.map((t) => [t.key, t.phase]);
+    const shown = after(read(CONV, TURN));
+    const unanswered = asked(shown, "k2", unknown);
+    expect(drawn(reduce(unanswered, read(CONV, TURN, TAKEN)))).toEqual([
+      [TURN, "completed"],
+      [TAKEN, "completed"],
+    ]);
+    expect(drawn(reduce(unanswered, read(CONV, TURN)))).toEqual([
+      [TURN, "completed"],
+      ["k2", "refused"],
+    ]);
+    const gonePast = asked(asked(shown, "k1", busy), "k2", unknown);
+    expect(drawn(reduce(gonePast, read(CONV, TURN, TAKEN)))).toEqual([
+      [TURN, "completed"],
+      [TAKEN, "completed"],
+    ]);
+    expect(drawn(reduce(gonePast, read(CONV, TURN)))).toEqual([
+      [TURN, "completed"],
+      ["k1", "refused"],
+      ["k2", "refused"],
+    ]);
+    const later = asked(asked(unanswered, "k3", busy), "k4");
+    expect(drawn(reduce(later, read(CONV, TURN, TAKEN)))).toEqual([
+      [TURN, "completed"],
+      [TAKEN, "completed"],
+      ["k3", "refused"],
+      ["k4", "sending"],
+    ]);
+    const first = asked(after({ type: "created", id: CONV, title: "" }), "k5", unknown);
+    expect(drawn(reduce(first, read(CONV)))).toEqual([["k5", "refused"]]);
+    expect(drawn(reduce(first, read(CONV, TAKEN)))).toEqual([[TAKEN, "completed"]]);
+  });
 
   // A QUESTION IS PLACED BY WHAT WAS DRAWN AS IT WAS ASKED: a read drawn while
   // it was on its way may hold its own turn, drawn before it, so the turn
@@ -841,6 +862,158 @@ describe("a conversation read again", () => {
       [TAKEN, "completed"],
     ]);
   });
+
+  // A TURN AFTER THOSE DRAWN AS A QUESTION WAS ASKED IS NOT IT FOR THAT: one
+  // asked on another device, or in another tab whose read was still out, may
+  // have begun before it. Only a turn holding the question as the engine
+  // records it is: the person's words, trimmed as the engine trims, a
+  // credential in them replaced by its marker, and their images, each once; a
+  // run in the desktop browser by the step it works; the plan's own question
+  // by its step and act. Dropped for any other, a question the engine never
+  // took lost its words. Mutations: drop it for any turn after those drawn,
+  // tell it by its words alone, trim as the browser does, read the marker as
+  // words or as nothing, or count an image twice.
+  const image = (file_id: string): AssistantFileRef => ({
+    file_id,
+    name: `${file_id}.png`,
+    media_type: "image/png",
+    size: 1,
+    download: `/assistant/files/${file_id}`,
+  });
+  const PREPARE = ASSISTANT_PLAN_ASK_QUESTIONS.prepare;
+  const RUN = "Do this plan step in my browser.";
+  const KEY = "Sign in with sk-ant-api03-EXAMPLE-NOT-A-REAL-KEY, then ship it";
+  /** What a question is sent with, or what a turn holds of it, past its words "Ship it?". */
+  interface Recorded {
+    text?: string;
+    attachments?: AssistantFileRef[];
+    browser?: AssistantTurnBrowser;
+    asked?: AssistantTurnAsked;
+  }
+  test.each<{ held: string; sent: Recorded; turn: Recorded; taken: boolean }>([
+    {
+      held: "a turn asked elsewhere in other words",
+      sent: {},
+      turn: { text: "Asked on the phone" },
+      taken: false,
+    },
+    { held: "its words, trimmed", sent: { text: "  Ship it?\n" }, turn: {}, taken: true },
+    {
+      held: "its words, trimmed as the engine trims: NEL is space, BOM is not",
+      sent: { text: "\ufeffShip it?\u0085" },
+      turn: { text: "\ufeffShip it?" },
+      taken: true,
+    },
+    {
+      held: "its words, a credential in them redacted",
+      sent: { text: KEY },
+      turn: { text: "Sign in with [REDACTED:api-key], then ship it" },
+      taken: true,
+    },
+    {
+      held: "other words around a credential redacted",
+      sent: { text: KEY },
+      turn: { text: "Sign in with [REDACTED:api-key], then hold it" },
+      taken: false,
+    },
+    {
+      held: "a credential redacted where its words have none",
+      sent: { text: "Sign in with , then ship it" },
+      turn: { text: "Sign in with [REDACTED:api-key], then ship it" },
+      taken: false,
+    },
+    {
+      held: "its words and images, each once",
+      sent: { attachments: [image("f1"), image("f1")] },
+      turn: { attachments: [image("f1")] },
+      taken: true,
+    },
+    {
+      held: "its words with other images",
+      sent: { attachments: [image("f1")] },
+      turn: { attachments: [image("f2")] },
+      taken: false,
+    },
+    {
+      held: "a run in the desktop browser of its step",
+      sent: { text: "", browser: { plan_id: "p1", step: "s1" } },
+      turn: { text: RUN, browser: { plan_id: "p1", step: "s1" } },
+      taken: true,
+    },
+    {
+      held: "a run in the desktop browser of another step",
+      sent: { text: "", browser: { plan_id: "p1", step: "s1" } },
+      turn: { text: RUN, browser: { plan_id: "p1", step: "s2" } },
+      taken: false,
+    },
+    {
+      held: "the plan's own question about its step",
+      sent: { text: PREPARE, asked: { plan_id: "p1", step: "s1", act: "prepare" } },
+      turn: { text: PREPARE, asked: { plan_id: "p1", step: "s1", act: "prepare" } },
+      taken: true,
+    },
+    {
+      held: "the plan's own question about another step, in the same words",
+      sent: { text: PREPARE, asked: { plan_id: "p1", step: "s1", act: "prepare" } },
+      turn: { text: PREPARE, asked: { plan_id: "p1", step: "s2", act: "prepare" } },
+      taken: false,
+    },
+    {
+      held: "the plan's own question, for the person's question in its words",
+      sent: { text: PREPARE },
+      turn: { text: PREPARE, asked: { plan_id: "p1", step: "s1", act: "prepare" } },
+      taken: false,
+    },
+  ])("tells a question's own turn by what the engine records of it: $held", (c) => {
+    const ELSEWHERE = "77777777-7777-4777-8777-777777777777";
+    const sent = reduce(after(read(CONV, TURN)), {
+      ...SENT[0]!,
+      key: "k2",
+      text: "Ship it?",
+      ...c.sent,
+    } as TurnEvent);
+    const lost = reduce(sent, {
+      type: "refused",
+      key: "k2",
+      refusal: { ...busy, code: "", retryAfterSeconds: null, unknown: true },
+    });
+    const again = reduce(lost, read(CONV, TURN, { turn: ELSEWHERE, text: "Ship it?", ...c.turn }));
+    expect(again.turns.map((t) => [t.key, t.phase])).toEqual([
+      [TURN, "completed"],
+      [ELSEWHERE, "completed"],
+      ...(c.taken ? [] : [["k2", "refused"]]),
+    ]);
+  });
+
+  // EACH TURN IS ONE QUESTION'S, claimed in the order they were asked: of two
+  // whose outcome is unknown, asked after the same turns, a read holding the
+  // first alone keeps the second, in other words or the same ones. Dropped
+  // with the first, a question the engine never took lost its words.
+  // Mutations: let a turn stand for two, or drop every question before the
+  // newest a turn after those drawn may be, and this fails.
+  test.each([
+    { words: "other words", second: "Second?", reads: ["First?"], kept: ["k3"] },
+    { words: "the same words", second: "First?", reads: ["First?"], kept: ["k3"] },
+    { words: "other words, both taken", second: "Second?", reads: ["First?", "Second?"], kept: [] },
+  ])(
+    "keeps a second question whose outcome is unknown that a read holds no turn for, in $words",
+    (c) => {
+      const unknown = { ...busy, code: "", retryAfterSeconds: null, unknown: true };
+      const ask = (view: ConversationView, key: string, text: string) =>
+        reduce(reduce(view, { ...SENT[0]!, key, text } as TurnEvent), {
+          type: "refused",
+          key,
+          refusal: unknown,
+        });
+      const lost = ask(ask(after(read(CONV, TURN)), "k2", "First?"), "k3", c.second);
+      const turns = c.reads.map((text, i) => ({
+        turn: `8888888${i}-8888-4888-8888-888888888888`,
+        text,
+      }));
+      const again = reduce(lost, read(CONV, TURN, ...turns));
+      expect(again.turns.map((t) => t.key)).toEqual([TURN, ...turns.map((t) => t.turn), ...c.kept]);
+    },
+  );
 
   // A READ THE ENGINE ANSWERED AFTER TAKING THIS TAB'S QUESTION, before the
   // answer to the question came, holds its turn: that is the question, and
@@ -1068,7 +1241,10 @@ describe("a reloaded transcript's plan questions", () => {
         ],
       },
     });
-    expect(view.turns.map((t) => t.fromPlan ?? false)).toEqual([true, false]);
+    expect(view.turns.map((t) => t.asked ?? null)).toEqual([
+      { plan_id: "p1", step: "invite", act: "missing" },
+      null,
+    ]);
   });
 });
 

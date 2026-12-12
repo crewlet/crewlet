@@ -49,6 +49,7 @@ import {
   ASSISTANT_PLAN_ASK_QUESTIONS,
   type AssistantBrowserRequest,
   type AssistantPlanStepRequest,
+  type AssistantTurnAsked,
   type AssistantTurnBrowser,
   type AssistantTurnMode,
   ASSISTANT_ATTACHMENTS_PER_TURN,
@@ -864,8 +865,10 @@ export async function uploadAttachment(
  * twice, since a conversation holds one running turn (409
  * `assistant_turn_running`). Answers the refusal of a question turned away
  * unsent, null for one sent. `planStep` is a plan's own question about one
- * of its steps, which the engine words. The person's own message goes
- * through [ask], which keeps it while an answer is at work.
+ * of its steps, which the engine words: its request, and the step as the
+ * engine records it, which tells its turn in a read ([TurnView.asked]). The
+ * person's own message goes through [ask], which keeps it while an answer is
+ * at work.
  */
 export async function send(
   text: string,
@@ -873,7 +876,7 @@ export async function send(
   attachments: readonly AssistantFileRef[] = [],
   mode: AssistantTurnMode = "ask",
   browser?: { request: AssistantBrowserRequest; step: AssistantTurnBrowser },
-  planStep?: AssistantPlanStepRequest,
+  planStep?: { request: AssistantPlanStepRequest; asked: AssistantTurnAsked },
 ): Promise<SendRefusal | null> {
   return post(text, page, attachments, mode, browser, planStep, null);
 }
@@ -888,7 +891,7 @@ async function post(
   attachments: readonly AssistantFileRef[],
   mode: AssistantTurnMode,
   browser: { request: AssistantBrowserRequest; step: AssistantTurnBrowser } | undefined,
-  planStep: AssistantPlanStepRequest | undefined,
+  planStep: { request: AssistantPlanStepRequest; asked: AssistantTurnAsked } | undefined,
   own: { bounced: boolean; browserPage: string | null } | null,
 ): Promise<SendRefusal | null> {
   const key = newActOpID();
@@ -901,13 +904,13 @@ async function post(
     type: "send",
     key,
     // A PLAN'S QUESTION is drawn in the words the engine records for it.
-    text: planStep ? ASSISTANT_PLAN_ASK_QUESTIONS[planStep.act] : text,
+    text: planStep ? ASSISTANT_PLAN_ASK_QUESTIONS[planStep.request.act] : text,
     page: page ? { title: page.title, screen: page.context.screen } : null,
     attachments: [...attachments],
     mode,
     at: new Date().toISOString(),
     ...(browser ? { browser: browser.step } : {}),
-    ...(planStep ? { fromPlan: true } : {}),
+    ...(planStep ? { asked: planStep.asked } : {}),
   });
   try {
     id = await ensureConversation();
@@ -921,7 +924,7 @@ async function post(
         // A PLAN STEP, IN THE DESKTOP BROWSER OR ASKED ABOUT, is asked by what
         // it names, never in words: the engine words the question (ADR-0186).
         input: { text: browser || planStep ? "" : text },
-        ...(planStep ? { plan_step: planStep } : {}),
+        ...(planStep ? { plan_step: planStep.request } : {}),
         // A QUESTION FROM THE DESKTOP APP says so: the engine changes its words
         // about the plan step's browser button, never the turn's tools.
         ...(browser

@@ -1,0 +1,1 @@
+import{f as e}from"./turns-BR6e83wD.js";import{s as t}from"./words-Do_15zem.js";import{t as n}from"./react-C1iE8mnY.js";var r=n();function i({kind:n,size:i=`sm`}){return(0,r.jsx)(e,{name:t[n].glyph,size:i})}export{i as t};

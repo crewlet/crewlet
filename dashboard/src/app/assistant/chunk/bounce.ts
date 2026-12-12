@@ -31,7 +31,7 @@ import type { SendRefusal, TurnView } from "./turn.ts";
  */
 export function bouncedOf(turns: readonly TurnView[]): TurnView | null {
   const last = turns.at(-1);
-  return last?.phase === "refused" && last.refusal !== null && !last.fromPlan ? last : null;
+  return last?.phase === "refused" && last.refusal !== null && !last.asked ? last : null;
 }
 
 /** Whether a refusal holds the box shut until its wait passes. */

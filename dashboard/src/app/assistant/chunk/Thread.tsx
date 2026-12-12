@@ -308,14 +308,14 @@ function Turn({
   };
   return (
     <>
-      {turn.fromPlan ? (
+      {turn.asked ? (
         <Text as="p" variant="caption" tone="secondary">
           {PLAN_ASKED_LINE}
         </Text>
       ) : null}
       <MessageBubble
-        from={turn.fromPlan ? "other" : "self"}
-        label={turn.fromPlan ? PLAN_ASKED_LINE : undefined}
+        from={turn.asked ? "other" : "self"}
+        label={turn.asked ? PLAN_ASKED_LINE : undefined}
         attachment={
           turn.page || turn.attachments.length > 0 ? (
             <Inline gap={1} wrap>
@@ -493,8 +493,8 @@ function TurnBoundary({
         <>
           {bubble ? (
             <MessageBubble
-              from={turn.fromPlan ? "other" : "self"}
-              label={turn.fromPlan ? PLAN_ASKED_LINE : undefined}
+              from={turn.asked ? "other" : "self"}
+              label={turn.asked ? PLAN_ASKED_LINE : undefined}
             >
               {turn.question}
             </MessageBubble>

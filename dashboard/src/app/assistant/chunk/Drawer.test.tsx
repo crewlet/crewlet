@@ -26,7 +26,11 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { FrameReadings } from "~/app/Shell.tsx";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { withDerived } from "~/test/org.ts";
-import { ASSISTANT_PROTOCOL_VERSION, type AssistantPlanStepRequest } from "~/contract/assistant.ts";
+import {
+  ASSISTANT_PROTOCOL_VERSION,
+  type AssistantPlanStepRequest,
+  type AssistantTurnAsked,
+} from "~/contract/assistant.ts";
 import { pageIdentityAt, resetPageContextForTest, setFramePage } from "../context.ts";
 import { assistantActivity } from "../status.ts";
 import { on as onBus } from "../bus.ts";
@@ -51,7 +55,10 @@ const threadRenders = vi.hoisted(() => ({
   throws: false,
   // THE HANDLERS THE THREAD WAS GIVEN, so a case can ask as a card would.
   on: null as null | {
-    askForPlan?: (request: AssistantPlanStepRequest) => Promise<{ sentence: string } | null>;
+    askForPlan?: (
+      request: AssistantPlanStepRequest,
+      asked: AssistantTurnAsked,
+    ) => Promise<{ sentence: string } | null>;
   },
 }));
 vi.mock("./Thread.tsx", async (importOriginal) => {
@@ -76,6 +83,12 @@ const TURN = "3db96f52-a891-5953-9735-0ae522cf6347";
 /** A plan's own question about its step "cap". */
 const CAP: AssistantPlanStepRequest = {
   card_id: "7f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
+  step: "cap",
+  act: "prepare",
+};
+/** `CAP` as the engine records it. */
+const CAP_ASKED: AssistantTurnAsked = {
+  plan_id: "0193a5c0-0000-7000-8000-00000000a002",
   step: "cap",
   act: "prepare",
 };
@@ -1692,9 +1705,14 @@ const LOST_IN = "403212ed-5a4a-586d-8af6-c62411a17c2f";
 const ANSWERED = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 /** The turn the engine began for the question whose answer was lost. */
 const TAKEN = "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d";
+/** A turn asked on another device, which no tab of this browser hears of. */
+const ELSEWHERE = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 
-/** `LOST_IN` as the engine reads it, titled `title`: `ANSWERED`, and `TAKEN` at work where it began. */
-function lostIn(title: string, taken: boolean) {
+/**
+ * `LOST_IN` as the engine reads it, titled `title`: `ANSWERED`, then `ELSEWHERE`
+ * where it was asked, then `TAKEN` at work where it began.
+ */
+function lostIn(title: string, taken: boolean, elsewhere = false) {
   const at = "2026-10-24T09:41:00Z";
   const ask = (turn: string, i: number, text: string) => ({
     id: `m${i}`,
@@ -1705,7 +1723,11 @@ function lostIn(title: string, taken: boolean) {
   });
   return {
     conversation: { id: LOST_IN, title, created_at: at, updated_at: at, last_activity_at: at },
-    messages: [ask(ANSWERED, 0, "What changed?"), ...(taken ? [ask(TAKEN, 1, "Ship it?")] : [])],
+    messages: [
+      ask(ANSWERED, 0, "What changed?"),
+      ...(elsewhere ? [ask(ELSEWHERE, 2, "Asked on the phone")] : []),
+      ...(taken ? [ask(TAKEN, 1, "Ship it?")] : []),
+    ],
     steps: [],
     cards: [],
     open_turn: taken
@@ -1719,6 +1741,7 @@ function lostIn(title: string, taken: boolean) {
     audit_reads: [],
     turns: [
       { turn_id: ANSWERED, state: "completed" },
+      ...(elsewhere ? [{ turn_id: ELSEWHERE, state: "completed" }] : []),
       ...(taken ? [{ turn_id: TAKEN, state: "running" }] : []),
     ],
   };
@@ -1785,28 +1808,38 @@ test("a question whose answer was lost after a read drew its turn is drawn once"
 });
 
 // ONE THE ENGINE DID NOT TAKE, its answer lost with the panel closed, is back
-// in the box when the panel opens again, said as not sent: the read made at
-// once holds no turn begun since it was asked, so the question stays for the
-// box to take its words back. Mutation: leave every question whose outcome is
-// unknown to the read, and its words are gone.
-test("a question the engine did not take, its answer lost with the panel closed, is back in the box when it opens again", async () => {
-  const engineNow = engineLosingAnswers((n) => lostIn(n > 1 ? "Release notes" : "Release", false));
-  const first = mount();
-  await act(async () => {
-    await openConversation(LOST_IN);
-  });
-  await askHere("Ship it?");
-  first.unmount();
-  await act(async () => engineNow.lose());
-  await eventually(() => expect(conversation().title).toBe("Release notes"));
-  mount();
-  const box = screen.getByRole("textbox", { name: "Ask Crewlet" }) as HTMLTextAreaElement;
-  await waitFor(() => expect(box.value).toBe("Ship it?"));
-  expect(document.body.textContent).toContain(
-    "The question could not be sent. Check your connection and try again.",
-  );
-  expect(document.body.textContent).toContain("Your question is back in the box below.");
-});
+// in the box when the panel opens again, said as not sent, a turn asked on
+// another device that this tab never drew or not: the read made at once holds
+// no turn in its words, so the question stays for the box to take its words
+// back. Mutations: leave every question whose outcome is unknown to the read,
+// or drop it for any turn after those drawn as it was asked, and its words
+// are gone.
+test.each([
+  { begun: "nothing begun elsewhere", elsewhere: false },
+  { begun: "a turn asked on another device, never drawn here", elsewhere: true },
+])(
+  "a question the engine did not take, its answer lost with the panel closed, is back in the box when it opens again, $begun",
+  async ({ elsewhere }) => {
+    const engineNow = engineLosingAnswers((n) =>
+      lostIn(n > 1 ? "Release notes" : "Release", false, elsewhere && n > 1),
+    );
+    const first = mount();
+    await act(async () => {
+      await openConversation(LOST_IN);
+    });
+    await askHere("Ship it?");
+    first.unmount();
+    await act(async () => engineNow.lose());
+    await eventually(() => expect(conversation().title).toBe("Release notes"));
+    mount();
+    const box = screen.getByRole("textbox", { name: "Ask Crewlet" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe("Ship it?"));
+    expect(document.body.textContent).toContain(
+      "The question could not be sent. Check your connection and try again.",
+    );
+    expect(document.body.textContent).toContain("Your question is back in the box below.");
+  },
+);
 
 // ASK CREWLET'S MODEL IS CHOSEN IN SETTINGS › MODELS ALONE: the panel offers no
 // picker and names no model; with none, a reader who may choose it is sent
@@ -1960,7 +1993,7 @@ test("a plan's own question leaves the person's draft, and one turned away stays
   // REFUSED WITH THE BOX EMPTY: back to the plan, never into the box.
   let refused: string | null = null;
   await act(async () => {
-    refused = (await threadRenders.on!.askForPlan!(CAP))?.sentence ?? null;
+    refused = (await threadRenders.on!.askForPlan!(CAP, CAP_ASKED))?.sentence ?? null;
   });
   expect(refused).toBe("Question limit reached.");
   await act(async () => {});
@@ -1969,7 +2002,7 @@ test("a plan's own question leaves the person's draft, and one turned away stays
   n = 0;
   fireEvent.change(box, { target: { value: "my own words" } });
   await act(async () => {
-    refused = (await threadRenders.on!.askForPlan!(CAP))?.sentence ?? null;
+    refused = (await threadRenders.on!.askForPlan!(CAP, CAP_ASKED))?.sentence ?? null;
   });
   expect(refused).toBeNull();
   const asked = sent.filter((r) => new URL(r.url).pathname.endsWith("/turns")).at(-1)!;

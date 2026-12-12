@@ -101,6 +101,14 @@ afterEach(() => {
 
 const users = "https://play.google.com/console/developers/users-and-permissions";
 
+/** A plan's own question about `step` of `card` for `act`: its request, and the step as the engine records it. */
+function asks(card: AssistantPlanCard, step: string, act: AssistantPlanStepRequest["act"]) {
+  return [
+    { card_id: "plan-1", step, act },
+    { plan_id: card.plan_id, step, act },
+  ] as const;
+}
+
 const plan: AssistantPlanCard = {
   plan_id: "0193a5c0-0000-7000-8000-00000000a001",
   source: "setup",
@@ -595,11 +603,7 @@ test("a change with no proposal is prepared by asking the assistant", async () =
   const using = handlers();
   draw(next, { using });
   fireEvent.click(await screen.findByRole("button", { name: "Prepare" }));
-  expect(using.askForPlan).toHaveBeenCalledWith({
-    card_id: "plan-1",
-    step: "cap",
-    act: "prepare",
-  });
+  expect(using.askForPlan).toHaveBeenCalledWith(...asks(goal, "cap", "prepare"));
   expect(using.ask).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
 });
@@ -3418,9 +3422,7 @@ test("a change step is prepared once after the choice, and keeps its own buttons
       using: { ...handlers(), ask, askForPlan, openHere, askInBrowser: vi.fn() } as typeof on,
     });
     await pressWay(AUTO_WAY);
-    await waitFor(() =>
-      expect(askForPlan).toHaveBeenCalledWith({ card_id: "plan-1", step: "cap", act: "prepare" }),
-    );
+    await waitFor(() => expect(askForPlan).toHaveBeenCalledWith(...asks(plan, "cap", "prepare")));
     expect(
       within(stepItem("Cap the release agent")).getByRole("button", { name: "Prepare" }),
     ).toBeTruthy();
@@ -7048,7 +7050,7 @@ const askedFor = () =>
   vi.fn(async (_: AssistantPlanStepRequest): Promise<SendRefusal | null> => null);
 
 /** What the runner asks of Ask Crewlet once ten minutes confirmed nothing. */
-const UNCONFIRMED = { card_id: "plan-1", step: "works", act: "unconfirmed" };
+const UNCONFIRMED = asks(plan, "works", "unconfirmed");
 
 // A WATCH A REFUSED CHECK ENDED STAYS ENDED UNTIL THE PERSON'S CHECK NOW,
 // whichever way the plan is worked: the tab hidden and shown again, and Ask
@@ -7172,7 +7174,7 @@ test.each([
       await act(async () => answer!());
       await wait(700);
       if (asked) {
-        expect(askForPlan).toHaveBeenCalledWith(UNCONFIRMED);
+        expect(askForPlan).toHaveBeenCalledWith(...UNCONFIRMED);
       } else {
         expect(stateOfStep("The reader works")).toBe("done");
         expect(askForPlan).not.toHaveBeenCalled();
@@ -7233,7 +7235,7 @@ test("a step done again is asked about ten minutes after its new watch's first l
     expect(askForPlan).toHaveBeenCalledOnce();
     await wait(600_000);
     expect(askForPlan).toHaveBeenCalledTimes(2);
-    expect(askForPlan).toHaveBeenLastCalledWith(UNCONFIRMED);
+    expect(askForPlan).toHaveBeenLastCalledWith(...UNCONFIRMED);
   } finally {
     vi.useRealTimers();
     removeDesktop();
@@ -7262,7 +7264,7 @@ test.each(["read", "check"] as const)(
       expect(askForPlan).not.toHaveBeenCalled();
       await wait(1);
       await wait(0);
-      expect(askForPlan).toHaveBeenCalledWith(UNCONFIRMED);
+      expect(askForPlan).toHaveBeenCalledWith(...UNCONFIRMED);
     } finally {
       vi.useRealTimers();
       removeDesktop();
@@ -7309,7 +7311,7 @@ test("a step held from its first look is asked about once its reads go on, never
     act(() => void window.dispatchEvent(new Event("focus")));
     await wait(0);
     expect(within(step()).queryByText(words)).toBeNull();
-    expect(askForPlan).toHaveBeenCalledWith(UNCONFIRMED);
+    expect(askForPlan).toHaveBeenCalledWith(...UNCONFIRMED);
   } finally {
     vi.useRealTimers();
     removeDesktop();
@@ -7352,11 +7354,7 @@ test("a step asked about whose reads are held keeps its own press, and says why"
     await wait(0);
     // TEN MINUTES WITH NOTHING CONFIRMING IT: the runner asks how to go on.
     await wait(660_000);
-    expect(askForPlan).toHaveBeenCalledWith({
-      card_id: "plan-1",
-      step: "works",
-      act: "unconfirmed",
-    });
+    expect(askForPlan).toHaveBeenCalledWith(...asks(plan, "works", "unconfirmed"));
     expect(within(step()).getByText(askedHow)).toBeTruthy();
     const pressed = buttons();
     expect(pressed).toEqual(["Check now", "Continue"]);
@@ -7485,11 +7483,7 @@ test("a step asked about whose check is refused keeps its own press, and says wh
     await wait(0);
     // TEN MINUTES WITH NOTHING CONFIRMING IT: the runner asks how to go on.
     await wait(660_000);
-    expect(askForPlan).toHaveBeenCalledWith({
-      card_id: "plan-1",
-      step: "works",
-      act: "unconfirmed",
-    });
+    expect(askForPlan).toHaveBeenCalledWith(...asks(plan, "works", "unconfirmed"));
     expect(within(step()).getByText(ASKED_HOW)).toBeTruthy();
     expect(buttons()).toEqual(["Check now", "Continue"]);
     // THE NEXT CHECK REFUSED WITH NO WAIT: the words, no checking line, and
@@ -7746,11 +7740,7 @@ test.each([
       await wait(0);
       await wait(660_000);
       expect(askForPlan).toHaveBeenCalledOnce();
-      expect(askForPlan).toHaveBeenCalledWith({
-        card_id: "plan-1",
-        step: "works",
-        act: "unconfirmed",
-      });
+      expect(askForPlan).toHaveBeenCalledWith(...asks(plan, "works", "unconfirmed"));
       expect(screen.getAllByText(said).map((s) => step().contains(s))).toEqual([true]);
       expect(within(step()).getByText(CHECKS_AGAIN)).toBeTruthy();
       expect(within(step()).queryByText(ASKED_HOW)).toBeNull();
@@ -7795,7 +7785,7 @@ test("a step in Crewlet whose question was refused says so on the step, never th
     installDesktop(["browser.begin"]);
     drawOpen(card, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
     await waitFor(() => expect(within(step()).queryByText(said)).not.toBeNull());
-    expect(askForPlan).toHaveBeenCalledWith({ card_id: "plan-1", step: "works", act: "ask" });
+    expect(askForPlan).toHaveBeenCalledWith(...asks(plan, "works", "ask"));
     expect(screen.getAllByText(said)).toHaveLength(1);
     expect(within(step()).queryByText(asking)).toBeNull();
     answer = null;
@@ -8234,9 +8224,7 @@ test("a setup change step is asked for by the plan's own question, and a refusal
       using: { ...handlers(), ask, openHere, askForPlan, askInBrowser: vi.fn() } as typeof on,
     });
     await pressWay(AUTO_WAY);
-    await waitFor(() =>
-      expect(askForPlan).toHaveBeenCalledWith({ card_id: "plan-1", step: "enabled", act: "fill" }),
-    );
+    await waitFor(() => expect(askForPlan).toHaveBeenCalledWith(...asks(plan, "enabled", "fill")));
     expect(ask).not.toHaveBeenCalled();
     expect(openHere).not.toHaveBeenCalled();
     expect(await screen.findByText("Ask Crewlet is busy with another question.")).toBeTruthy();
@@ -9152,13 +9140,7 @@ test("an agent's goal goes on past the setup to its own row, every step worked b
     drawOpen(now, true, { ...handlers(), askForPlan, askInBrowser } as typeof on);
     expect(screen.getByText("SRE is not turned on at Google Play yet.")).toBeTruthy();
     await pressWay(AUTO_WAY);
-    await waitFor(() =>
-      expect(askForPlan).toHaveBeenCalledWith({
-        card_id: "plan-1",
-        step: SEAT_ON,
-        act: "prepare",
-      }),
-    );
+    await waitFor(() => expect(askForPlan).toHaveBeenCalledWith(...asks(plan, SEAT_ON, "prepare")));
     noWord();
 
     now = seatPlan("proposed", "auto");
@@ -9264,11 +9246,7 @@ test("a refuted invite runs once more by itself, then the person is asked, and T
     now = refutedSeat(2, "auto");
     await turnEnds();
     await waitFor(() =>
-      expect(askForPlan).toHaveBeenCalledWith({
-        card_id: "plan-1",
-        step: SEAT_INVITE,
-        act: "missing",
-      }),
+      expect(askForPlan).toHaveBeenCalledWith(...asks(plan, SEAT_INVITE, "missing")),
     );
     await turnEnds();
     expect(askInBrowser).toHaveBeenCalledOnce();
@@ -9736,11 +9714,7 @@ test("a press asked in the chat runs the refuted step once, in one view", async 
   try {
     drawOpen(engine.now(), true, using);
     await waitFor(() =>
-      expect(askForPlan).toHaveBeenCalledWith({
-        card_id: "plan-1",
-        step: SEAT_INVITE,
-        act: "missing",
-      }),
+      expect(askForPlan).toHaveBeenCalledWith(...asks(plan, SEAT_INVITE, "missing")),
     );
     expect(askInBrowser).not.toHaveBeenCalled();
 
@@ -9912,7 +9886,7 @@ test("a plan's question turned away for an answer still running is asked again o
   expect(askForPlan).toHaveBeenCalledOnce();
   holdAnswer(false);
   await waitFor(() => expect(askForPlan).toHaveBeenCalledTimes(2));
-  expect(askForPlan).toHaveBeenLastCalledWith({ card_id: "plan-1", step: "cap", act: "prepare" });
+  expect(askForPlan).toHaveBeenLastCalledWith(...asks(plan, "cap", "prepare"));
   expect(engine.claims()).toHaveLength(2);
   expect(engine.releases()).toHaveLength(1);
 });
@@ -10461,9 +10435,7 @@ test("a plan of every kind of step finishes with no press but the person's conse
   };
   try {
     await pressWay(AUTO_WAY);
-    await waitFor(() =>
-      expect(askForPlan).toHaveBeenCalledWith({ card_id: "plan-1", step: "cap", act: "prepare" }),
-    );
+    await waitFor(() => expect(askForPlan).toHaveBeenCalledWith(...asks(plan, "cap", "prepare")));
 
     thread = [proposalEvent];
     await ends("proposed");

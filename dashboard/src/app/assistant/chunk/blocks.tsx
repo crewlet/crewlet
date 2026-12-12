@@ -69,6 +69,7 @@ import {
   type AssistantProposalCard,
   type AssistantStepEvent,
   type AssistantTableCard,
+  type AssistantTurnAsked,
   type AssistantTurnBrowser,
 } from "~/contract/assistant.ts";
 import { narrowCard } from "~/protocol/assistantWire.ts";
@@ -606,11 +607,15 @@ export interface CardHandlers extends ProposalHandlers {
     step: AssistantTurnBrowser,
   ) => Promise<SendRefusal | null>;
   /**
-   * Ask a plan's own question about one of its steps, in the engine's words:
-   * the composer's draft and attachments stay, and the answer is why the
-   * engine turned it away (null where it did not); absent where only `ask` is.
+   * Ask a plan's own question about one of its steps (`asked`, as the engine
+   * records it), in the engine's words: the composer's draft and attachments
+   * stay, and the answer is why the engine turned it away (null where it did
+   * not); absent where only `ask` is.
    */
-  askForPlan?: (request: AssistantPlanStepRequest) => Promise<SendRefusal | null>;
+  askForPlan?: (
+    request: AssistantPlanStepRequest,
+    asked: AssistantTurnAsked,
+  ) => Promise<SendRefusal | null>;
   /**
    * End a plan step's browser run its plan took back (Walk me through it, or
    * the plan stopped): the app's page there ends, and the run is drawn stopped.

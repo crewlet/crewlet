@@ -24,6 +24,11 @@ import type { Remedy } from "./remedies.ts";
 export const ASSISTANT_PROTOCOL_VERSION = 3;
 /** The longest question a turn takes, in characters (Unicode code points). */
 export const ASSISTANT_INPUT_MAX_RUNES = 4000;
+/**
+ * What the engine writes in place of each credential it redacts from words it
+ * records, a question's among them, followed by what the credential was and `]`.
+ */
+export const ASSISTANT_REDACTION_MARKER = "[REDACTED:";
 /** The most a turn's page context may encode to, in bytes. */
 export const ASSISTANT_PAGE_CONTEXT_MAX_BYTES = 24576;
 /** The most resources a page context names. */
@@ -1481,7 +1486,7 @@ interface AssistantTurnOutcome {
 }
 
 /** The plan step a turn's question asked about in the engine's words (`plan_step`). */
-interface AssistantTurnAsked {
+export interface AssistantTurnAsked {
   plan_id: string;
   step: string;
   act: AssistantPlanAsk;

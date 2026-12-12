@@ -41,6 +41,11 @@ const CONVERSATION = "403212ed-5a4a-586d-8af6-c62411a17c2f";
 /** The golden's turn, which parks on a change for the person to approve. */
 const FIRST_TURN = "3db96f52-a891-5953-9735-0ae522cf6347";
 const SECOND_TURN = "9a0c6f1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b";
+/** A plan's own question about its step "next": its request, and the step as the engine records it. */
+const PREPARE_NEXT = {
+  request: { card_id: "7f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f", step: "next", act: "prepare" },
+  asked: { plan_id: "0193a5c0-0000-7000-8000-00000000a001", step: "next", act: "prepare" },
+} as const;
 /** A turn another tab started, which this one learns of only by reading the conversation. */
 const ELSEWHERE_TURN = "5d1f7c2a-0b4e-4c3d-9a8b-7e6f5d4c3b2a";
 const GOLDEN = readFileSync(
@@ -404,16 +409,6 @@ const runningElsewhere = (open: boolean) => () => {
   };
 };
 
-/** The conversation as a read finds it with its first question alone, answered. */
-const answeredOnly = () => {
-  const read = runningElsewhere(false)();
-  return {
-    ...read,
-    messages: read.messages.filter((m) => m.turn_id === FIRST_TURN),
-    turns: read.turns.filter((t) => t.turn_id === FIRST_TURN),
-  };
-};
-
 const TURN_RUNNING = {
   error: "assistant_turn_running",
   message: "Ask Crewlet is still working on this conversation.",
@@ -473,21 +468,28 @@ test("an engine that keeps refusing with no answer in view is asked twice at mos
 
 // A GATEWAY'S ANSWER NAMING AN ANSWER RUNNING IS NO WORD OF THE ENGINE'S
 // ([RestError.unanswered]), and the question may have landed: it is never
-// kept to go again by itself, and stands as a question nobody answered where
-// the read made for it holds no turn begun since. Mutation: keep it on the
-// code alone, and it waits and is sent twice.
+// kept to go again by itself, and stands as a question nobody answered after
+// the turn another tab began, which the read made for it draws, holding no
+// turn in its words. Mutation: keep it on the code alone, and it waits and is
+// sent twice.
 test("a gateway's refusal naming an answer running keeps nothing to send again", async () => {
   const engineNow = engine({
     question: (n) => (n === 2 ? gatewayTurnRunning() : null),
-    transcript: answeredOnly,
+    transcript: runningElsewhere(false),
   });
   await answering();
   await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
   await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
 
   await ask(FOLLOW_UP);
-  await waitFor(() => expect(conversation().turns[1]?.phase).toBe("refused"));
-  expect(conversation().turns[1]?.refusal?.code).toBe("");
+  await waitFor(() =>
+    expect(conversation().turns.map((t) => [t.id, t.phase])).toEqual([
+      [FIRST_TURN, "completed"],
+      [ELSEWHERE_TURN, "completed"],
+      ["", "refused"],
+    ]),
+  );
+  expect(conversation().turns.at(-1)?.refusal?.code).toBe("");
   expect(
     screen.getByText("The question could not be sent. Check your connection and try again."),
   ).toBeDefined();
@@ -497,13 +499,14 @@ test("a gateway's refusal naming an answer running keeps nothing to send again",
 
 // A PLAN'S QUESTION A GATEWAY TURNED AWAY NAMING AN ANSWER RUNNING is no word
 // of the engine's either ([RestError.unanswered]), and may have landed: it
-// stays in the thread as a question nobody answered where the read made for
-// it holds no turn begun since, and hands the plan no code to ask it again
-// on. Mutation: withdraw it on the code alone, and it leaves the thread.
+// stays in the thread, the plan's, as a question nobody answered after the
+// turn another tab began, where the read made for it holds none about its
+// step, and hands the plan no code to ask it again on. Mutation: withdraw it
+// on the code alone, and it leaves the thread.
 test("a gateway's refusal naming an answer running leaves a plan's question in the thread", async () => {
   const engineNow = engine({
     question: (n) => (n === 2 ? gatewayTurnRunning() : null),
-    transcript: answeredOnly,
+    transcript: runningElsewhere(false),
   });
   await answering();
   await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
@@ -511,18 +514,21 @@ test("a gateway's refusal naming an answer running leaves a plan's question in t
 
   let refused: SendRefusal | null = null;
   await act(async () => {
-    refused = await send("", null, [], "ask", undefined, {
-      card_id: "7f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
-      step: "next",
-      act: "prepare",
-    });
+    refused = await send("", null, [], "ask", undefined, PREPARE_NEXT);
   });
   expect(refused).toMatchObject({
     code: "",
     sentence: "The question could not be sent. Check your connection and try again.",
   });
-  expect(conversation().turns[1]?.phase).toBe("refused");
-  expect(conversation().turns[1]?.refusal?.code).toBe("");
+  await waitFor(() =>
+    expect(conversation().turns.map((t) => [t.id, t.phase])).toEqual([
+      [FIRST_TURN, "completed"],
+      [ELSEWHERE_TURN, "completed"],
+      ["", "refused"],
+    ]),
+  );
+  expect(conversation().turns.at(-1)?.refusal?.code).toBe("");
+  expect(conversation().turns.at(-1)?.asked).toEqual(PREPARE_NEXT.asked);
   expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", ""]);
 });
 
@@ -936,14 +942,7 @@ test("a plan's question refused while an answer runs leaves the answer open and 
 
   let refused: string | null = null;
   await act(async () => {
-    refused =
-      (
-        await send("", null, [], "ask", undefined, {
-          card_id: "7f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
-          step: "next",
-          act: "prepare",
-        })
-      )?.sentence ?? null;
+    refused = (await send("", null, [], "ask", undefined, PREPARE_NEXT))?.sentence ?? null;
   });
   expect(refused).toMatch(/still running/);
   await act(async () => {});

@@ -105,6 +105,7 @@ import {
   ASSISTANT_TITLE_MAX_RUNES,
   type AssistantBrowserRequest,
   type AssistantPlanStepRequest,
+  type AssistantTurnAsked,
   type AssistantTurnBrowser,
   type AssistantFileRef,
 } from "~/contract/assistant.ts";
@@ -258,11 +259,15 @@ interface Ask {
     step: AssistantTurnBrowser,
   ) => Promise<SendRefusal | null>;
   /**
-   * Ask a plan's own question about one of its steps, in the engine's words,
-   * leaving the composer's draft and attachments as they are; answers why the
-   * engine turned it away, null where it did not.
+   * Ask a plan's own question about one of its steps (`asked`, as the engine
+   * records it), in the engine's words, leaving the composer's draft and
+   * attachments as they are; answers why the engine turned it away, null
+   * where it did not.
    */
-  askForPlan: (request: AssistantPlanStepRequest) => Promise<SendRefusal | null>;
+  askForPlan: (
+    request: AssistantPlanStepRequest,
+    asked: AssistantTurnAsked,
+  ) => Promise<SendRefusal | null>;
   brief: () => void;
   fill: (text: string) => void;
   removePage: () => void;
@@ -477,7 +482,8 @@ export function AskProvider({
   // they are typing and attaching stays in the composer, and one the engine
   // turns away goes back to the plan, never into the box.
   const askForPlan = useCallback(
-    (request: AssistantPlanStepRequest) => send("", attached, [], "ask", undefined, request),
+    (request: AssistantPlanStepRequest, asked: AssistantTurnAsked) =>
+      send("", attached, [], "ask", undefined, { request, asked }),
     [attached],
   );
   // A BRIEF IS OF THE PAGE AS IT IS NOW, attached whatever the chip says: it
@@ -768,7 +774,7 @@ export function AskThread({
               openHere: (target, cardId) => a.openHere(target, cardId),
               ask: (question) => a.ask(question),
               askInBrowser: (request, step) => a.askInBrowser(request, step),
-              askForPlan: (request) => a.askForPlan(request),
+              askForPlan: (request, asked) => a.askForPlan(request, asked),
               stopRun: (turnId, cause) => void stopTurn(turnId, cause),
               undo: undoAction,
             }}

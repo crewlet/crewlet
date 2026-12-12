@@ -1175,7 +1175,7 @@ test("a gateway's answer to a question names no wait, code or conversation gone"
     throw new RestError(404, { error: "not_found" });
   });
   // THE READ A QUESTION THAT MAY HAVE LANDED IS MADE FOR (`reread.test.ts`),
-  // holding no turn begun since it was asked.
+  // holding no turn in its words.
   call.mockImplementationOnce(async () => ({
     conversation: { id: "c1", title: "" },
     messages: [

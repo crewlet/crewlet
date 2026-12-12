@@ -1075,19 +1075,19 @@ const (
 	// is the four of them and room for the design system to re-cut them — and
 	// a FIFTH face, which every text-bearing screen would fetch, does not fit.
 	fontBudget = 90_000
-	// treeBudget is the whole of static/dashboard, raw, which every engine
-	// binary and image carries whether or not anybody opens the page. It began
-	// at 3 MiB over a 2.3 MB baseline and is set so a bundle that doubled the
-	// baseline is still refused; screens fetched only when opened (the rich
-	// editor, the brand and folder screens, the assistant's panel, Gitlet) and
-	// kit releases account for its growth, and the last measure was 7755.5 KiB,
-	// with a seat's browser watched beside a run's live output, Ask Crewlet's plans
-	// worked in the desktop app's browser to their goal, their acts claimed across
-	// tabs and moved from the chat, the browser page chip and tab calls, a message
-	// kept while an answer runs, a browser report nobody answered settled by the
-	// turn's next read and reads no press made asked again after the engine's wait,
-	// on kit 0.204.0. A raise names the measured size and its cause in its commit.
-	treeBudget = 5<<20 + 2636<<10
+	// treeBudget is the whole of static/dashboard, raw, which every engine binary and
+	// image carries whether or not anybody opens the page. It began at 3 MiB over a
+	// 2.3 MB baseline and is set so a bundle that doubled the baseline is still refused;
+	// screens fetched only when opened (the rich editor, the brand and folder screens,
+	// the assistant's panel, Gitlet) and kit releases account for its growth, and the
+	// last measure was 7757.2 KiB, with a seat's browser watched beside a run's live
+	// output, Ask Crewlet's plans worked in the desktop app's browser to their goal,
+	// their acts claimed across tabs and moved from the chat, the browser page chip and
+	// tab calls, a message kept while an answer runs, a browser report nobody answered
+	// settled by the turn's next read, reads no press made asked again after the
+	// engine's wait and a lost question's turn told by what the engine records, on kit
+	// 0.204.0. A raise names the measured size and its cause in its commit.
+	treeBudget = 5<<20 + 2638<<10
 )
 
 // TestTheDashboardFitsItsBudget holds the built dashboard to the four numbers

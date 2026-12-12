@@ -338,7 +338,11 @@ test("a turn whose snapshot was cut says so under its question, and a whole one 
 // question is. Mutation: draw the plan's question as the person's, and this
 // fails.
 test("a question the plan asked is drawn as the plan's, never as the person's", () => {
-  const { container, unmount } = draw({ ...turn, phase: "completed", fromPlan: true });
+  const { container, unmount } = draw({
+    ...turn,
+    phase: "completed",
+    asked: { plan_id: "p1", step: "invite", act: "missing" },
+  });
   expect(screen.getByText(PLAN_ASKED_LINE)).toBeTruthy();
   expect(container.querySelector(".crewlet-message--self")).toBeNull();
   expect(screen.queryByLabelText("You said")).toBeNull();
