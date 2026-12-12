@@ -354,7 +354,8 @@ and absolute deadlines, wherever its row's standing is read, and the timer that 
 open on it), an assistant grant cut to them, a
 [machine token](../concepts/identity-and-access.md#machine-tokens-a-persons-own-and-a-service-accounts)'s
 expiry, a password reset link and a first password link, an invitation (in every read that asks whether it
-is still open, so it holds its seat as long), an artifact's ticket and preview, an MCP server's
+is still open, so it holds its seat as long), an artifact's ticket and preview (and the
+[ready report](../reference/service-objectives.md#the-ready-report) about its frame), an MCP server's
 OAuth sign-in (its state and its record), a seat's
 [Slack install link](../integrations/slack.md#per-agent-access-from-the-agents-tab) (its state and the claims on
 its nonce), a model's [device sign-in](../concepts/llm-backends.md#codex-signs-in-by-device-code) and

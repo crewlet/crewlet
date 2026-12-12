@@ -40,7 +40,7 @@ func artifactsSurfaces(e *engine.Engine, boot *config.Bootstrap) (
 	gate := artifactsGate(e, boot, arts)
 	// THE READY REPORTS ARE COUNTED INTO THE ENGINE'S OWN METER, beside the
 	// events its recording sites count, so the burn alarm judges one ledger.
-	ready, err := objectives.NewBeacon(e.Objectives(), nil)
+	ready, err := objectives.NewBeacon(e.Objectives(), nil, e.FleetTime())
 	if err != nil {
 		return nil, nil, fmt.Errorf("api: the ready beacon: %w", err)
 	}

@@ -83,6 +83,9 @@
   - `internal/engine.TestATurnsCapIsStampedOnTheFleetsTimeNeverEarly`
   - `internal/engine.TestATurnsCapIsStampedOnTheRawClockPastTheMeasuresCap`
   - `internal/engine.TestAZeroCapMintsNoDeadline`
+  - `internal/objectives.TestTheBeaconNeedsAMeterAndAClock`
+  - `internal/objectives.TestAnHonestReportIsAdmittedWithBothEdgesAtTheCap`
+  - `internal/objectives.TestAReportWhoseTicketOpensIsNeverRefusedAsEndedOnANodeAhead`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -123,7 +126,9 @@ expiry (stamped once, in the mint's decide, from a lifetime held to its
 ceiling as a duration: a ceiling stamped beside it would be a second reading,
 which can refuse the longest lifetime), a password reset link and a first password link, an invitation (its
 row and every SQL read of the open ones, bounded by `DeadlinesPassedBy`), an artifact's
-ticket and preview, an MCP server's OAuth sign-in (the state and the
+ticket and preview (and the ready beacon's judge of a frame's ticket: refused
+as ended only once it passes, and a report's time refused only past the
+lifetime less the time left plus both edges' widths, four caps), an MCP server's OAuth sign-in (the state and the
 coordination record), a seat's Slack install link (the state, and its nonce's
 claims, held for `coord.MaxClaimTTL` with each side's bound capped at a
 quarter of that less the link's life, so the spent claim outlives every
@@ -163,7 +168,7 @@ taking seconds, or a round trip someone on the path inflated to stretch a
 credential's life, and reads the raw clock instead. The cap is applied where
 each window's clock enters: `iamdomain.NewWriter` and every row predicate and
 SQL bound, `credential`'s expiry check, `session.New`, `auth.NewTokens` and
-`auth.NewDelegations`, `iamapi.New`, `ticket.New`, the founder seed,
+`auth.NewDelegations`, `iamapi.New`, `ticket.New`, `objectives.NewBeacon`, the founder seed,
 `auth.New` (the guard's proofs) and `iam.Principal.Fresh`, which caps whatever
 clock it is handed: a route's pinned reading keeps its one instant, held to
 the cap only where freshness is judged. An agent seat's grant takes the
