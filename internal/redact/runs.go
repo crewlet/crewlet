@@ -673,9 +673,6 @@ func runFrame[T textual](r lineRun, text T, at int) (fate runFate, i, frame, end
 		}
 		frame = i
 		i = runBlanks(text[:end], i, r.quote)
-	} else if !cut {
-		// No gutter, and the line read whole: the first check decided it.
-		return 0, i, frame, end, false
 	}
 	switch {
 	case i == end && cut:
