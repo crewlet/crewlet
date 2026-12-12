@@ -51,8 +51,9 @@ func addStoreFlags(fs *flag.FlagSet) storeFlags {
 		bootstrap: fs.String("config", defaultBootstrapPath,
 			"Tier A config: this node's store and its secret keyring"),
 		api: nodeAPIFlag(fs,
-			"a running node to read the company's stored values through and "+
-				"record into; default is this node's engine at the api.host:port "+
+			"a running node to read the company's stored values through, record "+
+				"into, and stamp a login on the fleet's time with; default is this "+
+				"node's engine at the api.host:port "+
 				"in -config when it runs, and the fleet's store itself when it is "+
 				"stopped"),
 	}

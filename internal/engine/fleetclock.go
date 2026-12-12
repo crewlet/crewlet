@@ -91,6 +91,11 @@ type fleetClock struct {
 	// unbounded is how many beats in a row left fleet time unmeasured, the
 	// [skewMissesDropped]th of which logs why, once until a beat measures.
 	unbounded int
+	// measured is closed at the next beat's reading, measured or not, and
+	// made afresh by the next wait ([fleetClock.next]): what a mint waiting
+	// for a measure wakes on ([fleettime.Clock.WithMeasured]). forget leaves
+	// it: a wait it woke would find nothing measured, as it already has.
+	measured chan struct{}
 }
 
 // newFleetClock is a clock reading time.Now, whose monotonic reading the
@@ -130,7 +135,32 @@ func (e *Engine) FleetTime() fleettime.Clock { return e.fleetTime.clock(e.now) }
 
 // clock is c over now as the fleet's time: the engine's FleetTime, and the
 // tokens' that are built before the engine is, on the wall clock a run reads.
-func (c *fleetClock) clock(now func() time.Time) fleettime.Clock { return fleettime.New(now, c.Offset) }
+func (c *fleetClock) clock(now func() time.Time) fleettime.Clock {
+	return fleettime.New(now, c.Offset).WithMeasured(c.next)
+}
+
+// next is the channel closed at this clock's next reading: every beat wakes a
+// wait, which reads the measure afresh. A nil clock never measures, so its
+// wait is its caller's context.
+func (c *fleetClock) next() <-chan struct{} {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.measured == nil {
+		c.measured = make(chan struct{})
+	}
+	return c.measured
+}
+
+// woken wakes every wait for a measure. Called with mu held.
+func (c *fleetClock) woken() {
+	if c.measured != nil {
+		close(c.measured)
+		c.measured = nil
+	}
+}
 
 // stamp is the instant a row is stamped at, and the stamp-to-ack of this
 // node's previous write for the row to carry.
@@ -243,6 +273,7 @@ func (c *fleetClock) measureFleet(own clockRow, peers []clockRow, joins bool) (*
 // left unmeasured that many beats in a row is logged once, with why, until a
 // beat measures it. Called with mu held.
 func (c *fleetClock) record(r clockReading, why string) {
+	defer c.woken()
 	switch {
 	case r.skew != nil:
 		c.misses = 0

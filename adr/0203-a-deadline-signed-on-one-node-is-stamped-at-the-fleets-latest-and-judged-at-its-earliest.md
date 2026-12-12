@@ -142,13 +142,15 @@ token or record carries a new field (a run token stays `rt1`), and a rolling
 upgrade mixes builds freely.
 
 **The edge is the type's, never the caller's.** No raw edge leaves
-`internal/fleettime`; an instant leaves as one of four stamps, each minting
+`internal/fleettime`; an instant leaves as one of five stamps, each minting
 and judging on the edges its promise needs, none converting to another nor
 comparing with a raw time: a `Deadline` promises its holder at least `L`
 (never early), a `Lapse` its grantor at most `L` (never late), a `Started` an
-age for its holder (never aged early) and a `Proved` one for its grantor
-(never fresh late). A zero `Deadline` or `Lapse` has passed, a zero `Started`
-is never older and a zero `Proved` never fresh. A zero `Clock` panics, and
+age for its holder (never aged early), a `Proved` one for its grantor
+(never fresh late), and a `Happened` orders two events for anyone, one after
+the other only past both stamps' error (minted only on a measured clock). A
+zero `Deadline` or `Lapse` has passed, a zero `Started` is never older, a zero
+`Proved` never fresh and a zero `Happened` orders against nothing. A zero `Clock` panics, and
 every holder of one refuses it unset at construction, so no judge falls back
 to a node's own clock. A query reads a column of one polarity against the edge
 its type's `Passed` judges at (`Clock.DeadlinesPassedBy`,

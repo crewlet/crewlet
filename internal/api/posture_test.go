@@ -311,6 +311,10 @@ func TestThePostureMatrix(t *testing.T) {
 		// is the handler speaking after the authority layer let it through.
 		{"discarding a dead letter", "POST", "/feeds/dead-letters/7/discard?confirm=7", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, absent, forbd, absent, unath, forbd, forbd, absent, unath, forbd, stepUp}},
+		// AN INSTANT ON THE FLEET'S TIME is the deployment's: the CLI's stamp
+		// of a login, a read, so a stale proof is served.
+		{"an instant on the fleet's time", "GET", "/fleet/time", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
 
 		// --- the company's credentials: admin ------------------------ //
 		{"which credentials the company holds", "GET", "/secrets", "",

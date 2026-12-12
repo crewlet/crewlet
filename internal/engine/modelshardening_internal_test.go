@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
@@ -64,7 +65,7 @@ func TestAStartWhoseCodeCannotBeRecordedSaysSo(t *testing.T) {
 // finish is closed, whatever its context says: a harness slow to exit.
 type stubbornLogin struct{ finish chan struct{} }
 
-func (f *stubbornLogin) login(_ context.Context, _ *harness.Provider, out func(harness.DeviceCode)) error {
+func (f *stubbornLogin) login(_ context.Context, _ *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode)) error {
 	out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
 		Lifetime: 15 * time.Minute})
 	<-f.finish
@@ -136,7 +137,7 @@ func adoptLogin(ctx context.Context, t *testing.T, p *harness.Provider, file, co
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		return err
 	}
-	_, err := p.AdoptHostLogin(ctx, home)
+	_, err := p.AdoptHostLogin(ctx, fleettime.New(nil, nil), home)
 	return err
 }
 
@@ -159,7 +160,7 @@ func TestAnApprovalIsStoredReactivatedAndSaid(t *testing.T) {
 	writer := &slowWriter{delay: 300 * time.Millisecond}
 	e.UseConfigWriter(writer)
 	e.signIns.finalBudget = 50 * time.Millisecond
-	e.signIns.login = func(ctx context.Context, p *harness.Provider, out func(harness.DeviceCode)) error {
+	e.signIns.login = func(ctx context.Context, p *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode)) error {
 		out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
 			Lifetime: 15 * time.Minute})
 		<-approve
@@ -277,7 +278,7 @@ func TestACancelHonoursItsCaller(t *testing.T) {
 	login := &fakeDeviceLogin{finish: make(chan error)}
 	e := signInNode(t, fleet, leases, "node-1", login)
 	release := make(chan struct{})
-	e.signIns.login = func(ctx context.Context, _ *harness.Provider, out func(harness.DeviceCode)) error {
+	e.signIns.login = func(ctx context.Context, _ *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode)) error {
 		out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
 			Lifetime: 15 * time.Minute})
 		<-release

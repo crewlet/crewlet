@@ -44,12 +44,12 @@
 // the rule is that every instant a record field holds is one of the stamps
 // below, a field the store's clock stamps (ADR-0210), or so marked.
 //
-// # Four promises, four types
+// # Five promises, five types
 //
 // Which edge stamps and which judges is a promise to one side, and getting it
 // backwards is silent: the code compiles and a deadline ends early on a node
 // whose clock runs ahead. So the edges never leave this package; an instant
-// leaves only as one of four stamps, each minting and judging on the edges its
+// leaves only as one of five stamps, each minting and judging on the edges its
 // promise needs, and none converts to another or compares with a raw time:
 //
 //   - [Deadline] promises its HOLDER at least L, never early: stamped at the
@@ -69,6 +69,13 @@
 //   - [Proved] counts an age for its grantor, never late: stamped at the
 //     earliest ([Clock.Proved]), fresh only while the latest is within the
 //     window ([Proved.Fresh]).
+//   - [Happened] orders an event for anyone, never wrongly after: stamped at
+//     the latest on a measure held to [WindowClockErr] ([Clock.Happened]),
+//     after another only when its earliest possible instant is past the
+//     other's latest ([Happened.SurelyAfter]). Its mint WAITS for such a
+//     measure, which the source signals ([Clock.WithMeasured]), rather than
+//     stamp an unmeasured clock; a process with no fleet to measure against
+//     (New with no offset) stamps its own clock. A login's install record.
 //
 // # Zero values fail closed
 //
@@ -76,7 +83,8 @@
 // clock nobody built is a wiring fault, and reading it as the wall clock would
 // silently drop the fleet's correction. A zero [Deadline] and a zero [Lapse]
 // have PASSED; a zero [Started] is never [Started.Older] (a missing start ends
-// nothing early); a zero [Proved] is never [Proved.Fresh]. Each type's IsZero
+// nothing early); a zero [Proved] is never [Proved.Fresh]; a zero [Happened]
+// orders against nothing. Each type's IsZero
 // is its time's, so a field tagged `omitzero` is omitted exactly as a
 // time.Time was.
 //
@@ -87,10 +95,10 @@
 //   - Shown, on each type: the instant for display, a log line, or an encoding
 //     (a signed string's Unix seconds, a row's column). What it answers is
 //     never judged against a clock.
-//   - StoredDeadline, StoredLapse and StoredStarted: a stamp a decoder read
-//     back from its own column, string or token. The enclosing function
-//     carries a `//fleettime:decode` marker, so a rebuilt stamp is never
-//     minted anywhere but where its own encoding is read.
+//   - StoredDeadline, StoredLapse, StoredStarted and StoredHappened: a stamp
+//     a decoder read back from its own column, string or token. The
+//     enclosing function carries a `//fleettime:decode` marker, so a rebuilt
+//     stamp is never minted anywhere but where its own encoding is read.
 //   - JSON: each type marshals and unmarshals byte for byte as time.Time does,
 //     so a record or a wire body keeps its bytes across the retype. A Lapse
 //     does in YAML too, so a company document that holds one keeps its
@@ -111,9 +119,10 @@
 //
 // No Sub or Add, and no Before or After but on a start or between two
 // lapses: two stamps compare only through a method naming both types
-// ([Deadline.Sooner], [Deadline.Later], [Lapse.Sooner], [Lapse.After], [Started.Deadline],
-// [Proved.Lapse], [Started.After], [Started.Before]), which reads no clock,
-// and a stamp judges only against a [Clock]. A raw time.Time edge is not
+// ([Deadline.Sooner], [Deadline.Later], [Lapse.Sooner], [Lapse.After],
+// [Started.Deadline], [Proved.Lapse], [Started.After], [Started.Before],
+// [Happened.SurelyAfter]), which reads no clock, and a stamp judges only
+// against a [Clock]. A raw time.Time edge is not
 // exported either: a caller that needs one is a judge this package does not
 // yet name, and gets a method here rather than an escape.
 package fleettime

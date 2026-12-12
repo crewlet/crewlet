@@ -87,7 +87,7 @@ func TestEveryWriterOfTheSharedLoginWaitsForItsLock(t *testing.T) {
 		home := t.TempDir()
 		writeHostLogin(t, home, `{"token":"k-host"}`)
 		err := whileTheLockIsHeld(t, p.ws, func() error {
-			_, err := p.AdoptHostLogin(t.Context(), home)
+			_, err := p.AdoptHostLogin(t.Context(), ownTime, home)
 			return err
 		}, func() {
 			if got := loginOnDisk(t, p.ws); len(got) > 0 {
@@ -123,7 +123,7 @@ func TestEveryWriterOfTheSharedLoginWaitsForItsLock(t *testing.T) {
 		}
 	})
 	for name, restore := range map[string]func(*Provider, string) error{
-		"an import": func(p *Provider, blob string) error { return p.ImportBundle(t.Context(), blob) },
+		"an import": func(p *Provider, blob string) error { return p.ImportBundle(t.Context(), ownTime, blob) },
 		"a restore": func(p *Provider, blob string) error { return p.RestoreBundle(t.Context(), blob) },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -161,7 +161,7 @@ func TestABundleIsDecidedUnderTheLockItWritesUnder(t *testing.T) {
 		t.Parallel()
 		p := loginProvider(t)
 		blob := bundleOf(t, p.harness, "creds.json", `{"token":"k-bundled"}`)
-		err := whileTheLockIsHeld(t, p.ws, func() error { return p.ImportBundle(t.Context(), blob) }, func() {
+		err := whileTheLockIsHeld(t, p.ws, func() error { return p.ImportBundle(t.Context(), ownTime, blob) }, func() {
 			// Another holder's login, written under the lock it holds.
 			writeCreds(t, p, `{"token":"k-landed"}`)
 		})

@@ -297,6 +297,11 @@ func newRevealNode(t *testing.T, held map[string]string) *revealNode {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
+		// THE STAMP A LOGIN INSTALLED THROUGH THIS NODE IS GIVEN.
+		if r.URL.Path == "/fleet/time" {
+			_ = json.NewEncoder(w).Encode(map[string]time.Time{"happened": time.Now().UTC()})
+			return
+		}
 		if r.URL.Path == "/secrets" {
 			n.mu.Lock()
 			var rows []map[string]string
