@@ -70,7 +70,7 @@ const (
 
 	// wakeRowBytes is the turn's wake items' figure, moved out of the room a
 	// later build adds keys in: [MaxTurnWakes] items at their bound, a hundred
-	// KiB, which the 102,064 bytes TestTheWholeRowFitsItsBudget weighs them at
+	// KiB, which the 102,192 bytes TestTheWholeRowFitsItsBudget weighs them at
 	// leave a little over.
 	wakeRowBytes = 100 << 10
 

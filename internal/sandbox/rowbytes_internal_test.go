@@ -1247,6 +1247,13 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	if ExecuteStateBytes+RestBytes != RowBytes {
 		t.Error("the row's two shares do not add up to its budget")
 	}
+	withoutWakes := run
+	withoutWakes.Steer.Notes = slices.DeleteFunc(slices.Clone(run.Steer.Notes), func(n RunNote) bool {
+		return n.Wake != nil
+	})
+	if wakes := whole - encoded(t, withoutWakes); wakes == 0 || wakes > wakeRowBytes {
+		t.Errorf("the turn's wake items weigh %d, past their figure %d or none", wakes, wakeRowBytes)
+	}
 	withoutKeys := run
 	withoutKeys.WroteKeys = nil
 	if keys := whole - encoded(t, withoutKeys); keys > wroteRowBytes {
