@@ -1007,3 +1007,28 @@ func TestAnEmptyItemAndATabOpenARunAsABlankDoes(t *testing.T) {
 		streamAgrees(t, r, fmt.Sprintf("%q", c.text), c.text, c.want, true)
 	}
 }
+
+// A LINE THE KEY'S STRING'S OPENING ALONE SPELLS IS A BLANK LINE OF ITS
+// WRAPPING: under a key in a string written over escaped breaks, a line that
+// is `p="` alone, the key's line's opening, holds no value, and the run below
+// it is read on. A stream writes what the whole text does.
+//
+// Mutation: take a line with a quote and nothing past it for one that opens
+// no run ([flatLine]), and a row shows its value's last line.
+func TestALineTheKeysStringsOpeningAloneSpellsIsBlank(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(2546, 8))
+	for _, text := range []string{
+		`p="password:\np="\n  abc1\n  def2"` + "\n",
+		`{"m":"password:\n{"m":"\n  abc1\n  def2"}` + "\n",
+		`x="y\npassword:\nx="\n  abc1\n  def2"` + "\n",
+	} {
+		got := Secrets(text)
+		for _, line := range []string{"abc1", "def2"} {
+			if strings.Contains(got, line) {
+				t.Errorf("%q: shows %s: %q", text, line, got)
+			}
+		}
+		streamAgrees(t, r, fmt.Sprintf("%q", text), text, got, true)
+	}
+}
