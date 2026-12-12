@@ -49,11 +49,13 @@ import (
 const mcpInstanceReadBudget = eventfan.FleetReadBudget
 
 // mcpInstancesWire is the reply shape this build speaks, and
-// mcpInstancesAsk the request's: a node answers only a request in its own
-// version, and an asker reads only a reply in its own. Evolution is a new
-// version, since a field a peer did not send would read as a zero. The
-// request is unchanged since its first version, so an older node still
-// answers it, in a reply this build refuses by name rather than waits out.
+// mcpInstancesAsk the request's. Evolution is a new version, since a field a
+// peer did not send would read as a zero. Every version's request opens with
+// {v, id, nodes}, so a node named in a request it cannot read refuses it,
+// stamped with its own reply version, and an asker reads a refusal before the
+// version: a peer on another build is named so, never waited out. The request
+// is unchanged since its first version, so an older node still answers it, in
+// a reply this build refuses by name.
 const (
 	mcpInstancesWire = 2
 	mcpInstancesAsk  = 1
@@ -75,6 +77,9 @@ type mcpInstancesReply struct {
 	Node      string            `json:"node"`
 	Instances []mcpInstanceWire `json:"instances"`
 	Count     int               `json:"count"`
+	// Refused is why the node answered nothing: a request in a version it
+	// cannot read. Read before the version, which is the refuser's own.
+	Refused string `json:"refused,omitempty"`
 }
 
 // mcpInstanceWire is one instance as a node answers it: [coord.MCPInstance]
@@ -385,6 +390,7 @@ func (e *Engine) askMCPInstances(ctx context.Context, server string, peers []str
 			Version int    `json:"v"`
 			ID      string `json:"id"`
 			Node    string `json:"node"`
+			Refused string `json:"refused"`
 		}
 		if json.Unmarshal(body, &head) != nil || head.ID != id || !asked[head.Node] {
 			return true
@@ -392,15 +398,19 @@ func (e *Engine) askMCPInstances(ctx context.Context, server string, peers []str
 		if _, dup := out[head.Node]; dup {
 			return len(out) < len(peers)
 		}
-		var reply mcpInstancesReply
 		switch {
+		case head.Refused != "":
+			out[head.Node] = mcpPeerAnswer{refused: head.Refused}
 		case head.Version < mcpInstancesWire:
 			out[head.Node] = mcpPeerAnswer{refused: "runs an older build, whose answer this one cannot read"}
 		case head.Version > mcpInstancesWire:
 			out[head.Node] = mcpPeerAnswer{refused: "runs a newer build, whose answer this one cannot read"}
-		case json.Unmarshal(body, &reply) != nil:
-			return true
 		default:
+			var reply mcpInstancesReply
+			if decodeErr := json.Unmarshal(body, &reply); decodeErr != nil {
+				out[head.Node] = mcpPeerAnswer{refused: "its answer could not be read: " + decodeErr.Error()}
+				break
+			}
 			// ITS OWN INSTANCES ONLY: a reply naming instances of another
 			// server, or another node's, is not this read's answer.
 			answer := mcpPeerAnswer{instances: []coord.MCPInstance{}, count: reply.Count}
@@ -458,15 +468,31 @@ func (e *Engine) stopMCPInstances(ctx context.Context) {
 // nothing for it.
 var errMCPInstancesNotAsked = errors.New("engine: the MCP instance read names other nodes")
 
-// answerMCPInstances answers one read of this node's instances, or nothing
-// for a read that does not name this node or that this build cannot read.
+// answerMCPInstances answers one read of this node's instances, refuses one
+// that names this node in a version it cannot read, and answers nothing for
+// one that does not name it.
 func (e *Engine) answerMCPInstances(ctx context.Context, raw []byte) ([]byte, error) {
-	var req mcpInstancesRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
+	var head struct {
+		Version int      `json:"v"`
+		ID      string   `json:"id"`
+		Nodes   []string `json:"nodes"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
 		return nil, fmt.Errorf("engine: an MCP instance read this build cannot read: %w", err)
 	}
 	self := e.selfNode()
-	if req.Version != mcpInstancesAsk || req.Server == "" || !slices.Contains(req.Nodes, self) {
+	if !slices.Contains(head.Nodes, self) {
+		return nil, errMCPInstancesNotAsked
+	}
+	if head.Version != mcpInstancesAsk {
+		// A REPLY, NOT AN ERROR: an error sends nothing, and the asker
+		// would wait out its budget for a node that will never answer.
+		return json.Marshal(mcpInstancesReply{Version: mcpInstancesWire, ID: head.ID, Node: self,
+			Refused: fmt.Sprintf("this node reads MCP instance requests in v%d and was asked in v%d; "+
+				"it is running a different build", mcpInstancesAsk, head.Version)})
+	}
+	var req mcpInstancesRequest
+	if err := json.Unmarshal(raw, &req); err != nil || req.Server == "" {
 		return nil, errMCPInstancesNotAsked
 	}
 	instances, count := e.localMCPInstances(ctx, req.Server, e.now())

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -318,5 +319,82 @@ func TestAnOlderBuildsAnswerIsNamedNotRead(t *testing.T) {
 	}
 	if len(read.Instances) != 0 {
 		t.Errorf("instances = %+v, want none read from an older build's answer", read.Instances)
+	}
+}
+
+// A REQUEST THIS BUILD CANNOT READ IS REFUSED BY NAME, as a reply: an error
+// sends nothing, and the asker would wait out its budget for a node that will
+// never answer. The refusal names both versions and says the node runs a
+// different build; a request that does not name this node still gets nothing.
+func TestARequestThisBuildCannotReadIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	peer := &Engine{testNode: "node-b"}
+	raw := func(nodes ...string) []byte {
+		b, err := json.Marshal(map[string]any{"v": mcpInstancesAsk + 7, "id": "ask-1", "nodes": nodes,
+			"server": map[string]any{"name": "tracker"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	got, err := peer.answerMCPInstances(t.Context(), raw("node-b"))
+	if err != nil {
+		t.Fatalf("a request naming this node in another version answered nothing: %v", err)
+	}
+	var reply mcpInstancesReply
+	if err := json.Unmarshal(got, &reply); err != nil {
+		t.Fatalf("the refusal is not a reply: %v", err)
+	}
+	if reply.Version != mcpInstancesWire || reply.ID != "ask-1" || reply.Node != "node-b" ||
+		!strings.Contains(reply.Refused, fmt.Sprintf("v%d", mcpInstancesAsk)) ||
+		!strings.Contains(reply.Refused, fmt.Sprintf("v%d", mcpInstancesAsk+7)) ||
+		!strings.Contains(reply.Refused, "running a different build") {
+		t.Errorf("refusal = %+v, want this node's version, the request's id and node, and both versions named", reply)
+	}
+	if got, err := peer.answerMCPInstances(t.Context(), raw("node-c")); err == nil || got != nil {
+		t.Errorf("a request naming other nodes answered %s, want nothing", got)
+	}
+}
+
+// AN ASKER READS A REFUSAL BEFORE THE VERSION, since the version is the
+// refuser's own: a node on a newer build that refused the request is named
+// with its own reason, and an answer in this build's version that cannot be
+// decoded is named so, never waited out as silence.
+func TestAnAskerNamesARefusalAndAnUnreadableAnswer(t *testing.T) {
+	t.Parallel()
+	broker := memory.NewBroker()
+	asker := &Engine{testNode: "node-a", backends: &Backends{Queue: startedQueue(t, broker)}}
+	const refusal = "this node reads MCP instance requests in v4 and was asked in v1; it is running a different build"
+	answering := func(node string, body func(id string) map[string]any) queue.AnswerFunc {
+		return func(_ context.Context, raw []byte) ([]byte, error) {
+			var req struct {
+				ID    string   `json:"id"`
+				Nodes []string `json:"nodes"`
+			}
+			if err := json.Unmarshal(raw, &req); err != nil || !slices.Contains(req.Nodes, node) {
+				return nil, errors.New("not named")
+			}
+			return json.Marshal(body(req.ID))
+		}
+	}
+	serveInstances(t, startedQueue(t, broker), answering("node-b", func(id string) map[string]any {
+		return map[string]any{"v": mcpInstancesWire + 2, "id": id, "node": "node-b", "refused": refusal}
+	}))
+	serveInstances(t, startedQueue(t, broker), answering("node-c", func(id string) map[string]any {
+		return map[string]any{"v": mcpInstancesWire, "id": id, "node": "node-c", "instances": "not a list"}
+	}))
+
+	read, err := asker.MCPInstances(t.Context(), "tracker", []string{"node-a", "node-b", "node-c"})
+	if err != nil {
+		t.Fatalf("MCPInstances: %v", err)
+	}
+	if len(read.Nodes) != 3 {
+		t.Fatalf("nodes = %+v, want the asker and both peers", read.Nodes)
+	}
+	if b := read.Nodes[1]; b.Answered || b.Reason != refusal {
+		t.Errorf("the refusing node = %+v, want named with its own refusal", b)
+	}
+	if c := read.Nodes[2]; c.Answered || !strings.HasPrefix(c.Reason, "its answer could not be read") {
+		t.Errorf("the unreadable node = %+v, want named as one whose answer could not be read", c)
 	}
 }
