@@ -53,7 +53,9 @@ type Signals struct {
 	// SitOut is the window its calls are held by, nil for none.
 	SitOut *SitOut
 	// Refused is when its vendor last refused its sign-in and Answered when a
-	// call on it last answered, zero for never.
+	// call on it last answered, zero for never. A refusal no older than the
+	// answer stands: a tie reads refused, as the Models page and the model
+	// alarms order the two (coord.SignInRefused).
 	Refused, Answered time.Time
 	// NotSignedIn is a sign-in known bad without a call: nothing signs it in,
 	// its login is missing or expired, or its credential's lifetime passed.
@@ -77,7 +79,7 @@ func Read(s Signals, now time.Time) Member {
 	switch {
 	case s.SitOut != nil && s.SitOut.Until.After(now):
 		m.State, m.Until, m.Why = Limit, s.SitOut.Until, reachedWhy(s.Kind, s.SitOut.Window, fresh)
-	case !s.Refused.IsZero() && s.Refused.After(s.Answered):
+	case !s.Refused.IsZero() && !s.Refused.Before(s.Answered):
 		m.State, m.Why = SignedOut, "Its sign-in was refused"
 	case s.NotSignedIn:
 		m.State, m.Why = SignedOut, "It is not signed in"

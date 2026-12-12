@@ -91,6 +91,12 @@ func TestReadDerivesStateFromWhatTheSignInReported(t *testing.T) {
 			state: fleet.SignedOut, why: "It is not signed in",
 		},
 		{
+			name: "a refusal at the instant of the last answer is signed out",
+			in: fleet.Signals{Kind: fleet.KindPlan, Refused: t0.Add(-time.Minute),
+				Answered: t0.Add(-time.Minute)},
+			state: fleet.SignedOut, why: "Its sign-in was refused",
+		},
+		{
 			name: "an answer after the refusal signs it back in",
 			in: fleet.Signals{Kind: fleet.KindPlan, Refused: t0.Add(-time.Hour),
 				Answered: t0.Add(-time.Minute)},
