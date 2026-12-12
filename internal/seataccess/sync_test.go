@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -50,6 +51,7 @@ func newHarness() *harness {
 func (h *harness) sync(t *testing.T, c *config.Company, asks map[string]seataccess.Ask) seataccess.SyncReport {
 	t.Helper()
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return at }, nil),
 		Vendor: h.v, Open: seataccess.OpenInput{Config: c}, Ledger: h.ledger, Sink: h.sink,
 		Pass: "pass-1", By: "reconcile loop", Asks: asks, Now: func() time.Time { return at },
 		OnDrift: func(_ context.Context, d seataccess.DriftRestored) { h.drifts = append(h.drifts, d) },
@@ -179,6 +181,7 @@ func TestSyncRemovesOnlyWhenOff(t *testing.T) {
 	h := newHarness()
 	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
 	_, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: h.v, Open: seataccess.OpenInput{Config: company(&config.RoleDatadog{Enabled: yes(), Role: "a"})},
 		Ledger: h.ledger, Sink: h.sink, Asks: map[string]seataccess.Ask{"sre": {Remove: true}},
 	})
@@ -279,6 +282,7 @@ func TestADryRunReportsASharedSinkAndKeepsTheLastSync(t *testing.T) {
 	}}
 	dry := at.Add(10 * time.Minute)
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return dry }, nil),
 		Vendor: h.v, Open: seataccess.OpenInput{Config: c}, Ledger: h.ledger,
 		Now: func() time.Time { return dry },
 	})
@@ -315,6 +319,7 @@ func TestAWritingSyncRecordsTheVendorsNamesForTheGrant(t *testing.T) {
 		t.Fatalf("words = %+v, want the vendor's name for level c alone", words)
 	}
 	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{Vendor: h.v,
+		Fleet:  fleettime.New(func() time.Time { return at.Add(time.Minute) }, nil),
 		Open:   seataccess.OpenInput{Config: company(&config.RoleDatadog{Enabled: yes(), Role: "c"})},
 		Ledger: h.ledger, Now: func() time.Time { return at.Add(time.Minute) }}); err != nil {
 		t.Fatalf("Sync: %v", err)
@@ -368,6 +373,7 @@ func TestSyncHoldsWhatWouldRetireASharedCredentialUntilItIsReplaced(t *testing.T
 	syncWith := func(written seataccess.Written) {
 		t.Helper()
 		if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+			Fleet:  fleettime.New(func() time.Time { return at }, nil),
 			Vendor: h.v, Open: seataccess.OpenInput{Config: off}, Ledger: h.ledger, Sink: h.sink,
 			Now: func() time.Time { return at }, Written: written,
 		}); err != nil {
@@ -497,6 +503,7 @@ func TestSyncWithNoSinkIsADryRun(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
 	_, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: h.v, Open: seataccess.OpenInput{Config: company(&config.RoleDatadog{Enabled: yes(), Role: "a"})},
 		Ledger: h.ledger,
 	})
@@ -518,6 +525,7 @@ func TestEveryPassMovesTheCheckAndOnlyAWritingSyncMovesTheSync(t *testing.T) {
 	pass := func(write bool, now time.Time, vendor seataccess.Vendor) {
 		t.Helper()
 		in := seataccess.SyncInput{
+			Fleet:  fleettime.New(func() time.Time { return now }, nil),
 			Vendor: vendor, Open: seataccess.OpenInput{Config: c}, Ledger: h.ledger,
 			Pass: "pass", By: "reconcile loop", Now: func() time.Time { return now },
 		}
@@ -568,6 +576,7 @@ func TestSyncDisconnectTurnsEverySeatOff(t *testing.T) {
 	c := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
 	h.sync(t, c, nil)
 	_, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: h.v, Open: seataccess.OpenInput{Config: c}, Ledger: h.ledger, Sink: h.sink,
 		Disconnect: true, Asks: map[string]seataccess.Ask{"sre": {Remove: true}},
 	})
@@ -588,6 +597,7 @@ func TestSyncAnswersNotConfigured(t *testing.T) {
 	h := newHarness()
 	h.v.NotConfigured = true
 	_, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: h.v, Open: seataccess.OpenInput{Config: company(nil)}, Ledger: h.ledger, Sink: h.sink,
 	})
 	if !errors.Is(err, integration.ErrNotConfigured) {
@@ -623,6 +633,7 @@ func TestSyncReportsACompanyTheVendorRefusesAsOneFinding(t *testing.T) {
 
 	h.v.OpenErr = errors.New("dial tcp: connection refused")
 	_, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: h.v, Open: seataccess.OpenInput{Config: company(nil)}, Ledger: h.ledger, Sink: h.sink,
 	})
 	if err == nil || errors.Is(err, integration.ErrNotConfigured) {
@@ -677,6 +688,7 @@ func TestAnUnmigratedIntegrationGetsNoVendorCall(t *testing.T) {
 	h := newHarness()
 	h.v.Seed("sre", "a", nil, dd)
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: h.v, Open: seataccess.OpenInput{Config: company(nil)}, Ledger: h.ledger, Sink: h.sink,
 		Unmigrated: true,
 	})
@@ -720,6 +732,7 @@ func TestSyncRecordsACredentialOnlyWhenTheCredentialItselfIsSealed(t *testing.T)
 	c := &config.Company{Name: "Acme", Roles: []config.Role{{Name: "SRE", Handle: "sre",
 		Integrations: config.RoleIntegrations{Slack: &config.RoleSlack{Enabled: yes()}}}}}
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: h.v, Open: seataccess.OpenInput{Config: c}, Ledger: h.ledger, Sink: h.sink,
 	})
 	if err != nil {
@@ -786,6 +799,7 @@ func TestASeatTheVendorCouldNotReadFaultsAlone(t *testing.T) {
 	c.Roles = append(c.Roles, config.Role{Name: "Ops", Handle: "ops",
 		Integrations: config.RoleIntegrations{Datadog: &config.RoleDatadog{Enabled: yes(), Role: "a"}}})
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return at }, nil),
 		Vendor: faultingVendor{Vendor: h.v, fault: "ops"}, Open: seataccess.OpenInput{Config: c},
 		Ledger: h.ledger, Sink: h.sink, Pass: "pass-1", By: "reconcile loop",
 		Now: func() time.Time { return at },
@@ -835,6 +849,7 @@ func TestSyncNamesTheLaneOnlyWhereTheKindHasSeveral(t *testing.T) {
 		Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: yes(), ProjectRole: "a"}},
 	}}}
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return at }, nil),
 		Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: seataccesstest.NewLedger(),
 		Sink: seataccesstest.NewSink(), Pass: "pass-1", By: "reconcile loop", Now: func() time.Time { return at },
 	})
@@ -888,6 +903,7 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 
 	h.v.Settle = nil
 	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return until }, nil),
 		Vendor: h.v, Open: seataccess.OpenInput{Config: c}, Ledger: h.ledger, Sink: h.sink,
 		Pass: "pass-2", By: "reconcile loop", Now: func() time.Time { return until },
 	}); err != nil {
@@ -920,6 +936,7 @@ func TestASeatWhoseAccessOutgrowsItsLedgerRecordIsNotSynced(t *testing.T) {
 		Integrations: config.RoleIntegrations{GitLab: &config.RoleGitLab{Enabled: yes(), AccessLevel: 30,
 			Projects: projects}}}}}
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return at }, nil),
 		Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: ledger, Sink: seataccesstest.NewSink(),
 		Pass: "pass-1", By: "reconcile loop", Now: func() time.Time { return at },
 	})

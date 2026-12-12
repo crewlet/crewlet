@@ -20,7 +20,7 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { eventually } from "~/test/settle.ts";
+import { eventually, settled } from "~/test/settle.ts";
 import { ToastProvider } from "@crewlethq/ui";
 
 import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
@@ -127,7 +127,7 @@ test.each(READERS)("a room's Join is drawn for $who, held with why", async (read
   const join = await screen.findByRole("button", { name: /^join room$/i });
   await saysHeld(join, reader.reason);
   fireEvent.click(join);
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => presses.length);
   expect(presses).toHaveLength(0);
 });
 
@@ -195,7 +195,7 @@ test.each(READERS)("a room's every write is drawn for $who, held with why", asyn
 
   fireEvent.click(remove);
   fireEvent.click(within(row).getByRole("button", { name: /^eyes:/ }));
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => presses.length);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(presses).toHaveLength(0);
 });
@@ -234,7 +234,7 @@ test.each(SEATED)("a thread's reply is drawn for $who, held with why", async (re
   await heldWith(within(form).getByRole("button", { name: /^send$/i }), reader.reason);
   expect(box.disabled).toBe(false);
   fireEvent.keyDown(box, { key: "Enter" });
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => presses.length);
   expect(presses).toHaveLength(0);
 });
 
@@ -252,7 +252,7 @@ test("a reader who cannot react gets the tray's reactions held, the reason in ea
     await saysHeld(control, WRITE_REASONS.not_served);
   }
   fireEvent.click(quick[0]!);
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => presses.length);
   expect(presses).toHaveLength(0);
 });
 
@@ -288,7 +288,7 @@ test.each(MESSAGE_CHANGES)(
     await eventually(() => expect(holdOf(send)).toBeNull());
 
     fireEvent.click(control(row));
-    await new Promise((r) => setTimeout(r, 20));
+    await settled(() => presses.length);
     expect(presses).toHaveLength(0);
   },
 );
@@ -318,13 +318,9 @@ test.each(READERS)("the read cursor flushes nothing for $who", async (reader) =>
       </ClientContext.Provider>
     </ToastProvider>,
   );
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 20));
-  });
+  await settled(() => socket.query.mock.calls.length);
   cursors!.see("room-1", packPosition(served.position));
-  await act(async () => {
-    cursors!.flushNow();
-    await new Promise((r) => setTimeout(r, 20));
-  });
+  await act(async () => cursors!.flushNow());
+  await settled(() => presses.length);
   expect(presses).toHaveLength(0);
 });

@@ -2,7 +2,6 @@ package memory
 
 import (
 	"context"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -58,9 +57,9 @@ func (f *Fleet) ClaimInsightRecord(_ context.Context, want coord.InsightRecord,
 	if held, ok := f.insightRecords.records[entry]; ok && !open(held) {
 		return held, false, nil
 	}
-	want.StoredAt = f.storedNow()
+	want.StoredAt = stamp[coord.InPositions](f)
 	stored := f.insightRecords.storeLocked(f, entry, want)
-	stored.StoredAt = time.Time{} // a write's answer, as the KV's, is told no stored instant
+	stored.StoredAt = coord.Stored[coord.InPositions]{} // a write's answer, as the KV's, is told no stored instant
 	return stored, true, nil
 }
 

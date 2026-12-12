@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -52,7 +53,7 @@ func TestTheRelatedFilterIsOneAgentsNeverItsNamesakes(t *testing.T) {
 		}
 	}
 
-	r := registryOver(t, queries.Sources{State: livestate.New(), Events: fleetOf(log),
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), State: livestate.New(), Events: fleetOf(log),
 		Company: roster})
 	got := ask(t, r, "events", map[string]any{"agent": "ada"})
 	rows, _ := got["events"].([]store.EventRecord)

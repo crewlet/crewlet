@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/runanswer"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -30,7 +31,7 @@ func TestAHeldCallsArgumentsAreReadOnlyByWhoMayApproveIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := Sources{HeldCalls: sandbox.NewCallSeal(cipher)}
+	src := Sources{FleetTime: fleettime.New(nil, nil), HeldCalls: sandbox.NewCallSeal(cipher)}
 	held := sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-000000000001", LaunchID: "launch-1",
 		Server: "github", Tool: "gh_merge_pull_request", Raw: "merge_pull_request", HeldAt: time.Now().UTC()}
 	if held.Arguments, err = src.HeldCalls.SealArguments("t-held", held, map[string]any{"pull": float64(7)}); err != nil {
@@ -76,7 +77,7 @@ func TestTheInboxReadsWhatAHeldCallSends(t *testing.T) {
 		Digest: "sha256:abc", HeldAt: time.Now().UTC()}
 	run := sandbox.PendingRun{TurnID: "t-gate", LaunchID: "launch-2", AgentHandle: "backend-dev",
 		Status: sandbox.StatusAwaiting, HeldCall: &held}
-	row := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{Body: true}, Sources{}.opened(run, false), runanswer.Waiting{})
+	row := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{Body: true}, Sources{FleetTime: fleettime.New(nil, nil)}.opened(run, false), runanswer.Waiting{})
 	call, ok := row["held_call"].(map[string]any)
 	if !ok {
 		t.Fatalf("a parked run holding a call carries held_call %v", row["held_call"])
@@ -117,17 +118,17 @@ func TestAHeldOperateCallIsInItsApproversInbox(t *testing.T) {
 		Status: sandbox.StatusAwaiting, HeldCall: &held, ConversationKey: "chatlet:room-1:thread-9",
 		AudienceHandles: []string{"ops-lead", "founder"}}
 	for handle, want := range map[string]bool{"ops-lead": true, "founder": true, "pm": false, "": false} {
-		if got := putTo(run, handle, Sources{}.delegating); got != want {
+		if got := putTo(run, handle, Sources{FleetTime: fleettime.New(nil, nil)}.delegating); got != want {
 			t.Errorf("the decisions read puts the held call to %q: %v, want %v", handle, got, want)
 		}
 	}
-	row := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{Body: true}, Sources{}.opened(run, false), runanswer.Waiting{})
+	row := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{Body: true}, Sources{FleetTime: fleettime.New(nil, nil)}.opened(run, false), runanswer.Waiting{})
 	if row["answerable_in_chat"] != false {
 		t.Fatalf("a held call reads answerable in chat: %v", row["answerable_in_chat"])
 	}
 	unheld := run
 	unheld.HeldCall = nil
-	if row := serialiseRun(unheld, sandbox.BridgeLog{}, livestate.Reach{Body: true}, Sources{}.opened(unheld, false), runanswer.Waiting{}); row["answerable_in_chat"] != true {
+	if row := serialiseRun(unheld, sandbox.BridgeLog{}, livestate.Reach{Body: true}, Sources{FleetTime: fleettime.New(nil, nil)}.opened(unheld, false), runanswer.Waiting{}); row["answerable_in_chat"] != true {
 		t.Fatalf("the premise: a question on a conversation reads answerable in chat, got %v", row["answerable_in_chat"])
 	}
 }
@@ -150,7 +151,7 @@ func TestADelegatedCallIsPutToNobodyUntilEscalated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := Sources{Company: func() (*config.Company, *org.Organization) { return company, nil }}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Company: func() (*config.Company, *org.Organization) { return company, nil }}
 	held := sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000f1", LaunchID: "launch-5",
 		Server: "crewlet", Tool: "ssh_operate", Raw: "ssh_operate", Fixed: true,
 		Approvers: sandbox.HeldApproversSSH, Act: string(delegated.KindSSHOperate), HeldAt: time.Now().UTC(),

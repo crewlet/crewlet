@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/stream"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A SEED THAT LANDS WHILE A SOCKET IS OPEN IS SENT TO IT, as the snapshot the
@@ -21,7 +22,7 @@ import (
 // frame.
 func TestASeedThatLandsWhileASocketIsOpenIsSentToIt(t *testing.T) {
 	t.Parallel()
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	drain(c)
 
 	history := livestate.History{Events: []livestate.FeedRow{{
@@ -53,7 +54,7 @@ func TestASeedThatLandsWhileASocketIsOpenIsSentToIt(t *testing.T) {
 // socket draws the seat as working until its next event.
 func TestAPauseSeedPushesTheSeatsItPaused(t *testing.T) {
 	t.Parallel()
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	drain(c)
 
 	s.SeedPauses([]livestate.SeedPause{{AgentID: "a-coder", Paused: livestate.Paused{

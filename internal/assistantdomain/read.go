@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -279,7 +280,7 @@ type Proposal struct {
 	StepUp         bool
 	Card           wire.Card
 	State          wire.ProposalState
-	ExpiresAt      time.Time
+	ExpiresAt      fleettime.Lapse
 	CreatedAt      time.Time
 	// DecidedAt is the last move's instant, SettledAt the settlement's;
 	// each zero until it happens.
@@ -838,10 +839,14 @@ type BrowserCutoffs struct {
 	HandoffPath              string
 }
 
-// ParkedPast nominates parked turns none of whose proposals still holds them
-// at now, oldest first, at most limit: internal/assistant/proposal.Lapsed in
-// SQL, the browser windows as browser says. Lapsed decides each one again.
-func (r *Reader) ParkedPast(ctx context.Context, now time.Time, browser BrowserCutoffs, limit int) ([]TurnRef, error) {
+// ParkedPast nominates parked turns none of whose proposals still holds them,
+// oldest first, at most limit: internal/assistant/proposal.Lapsed in SQL, a
+// proposal expired when its expiry is at or before expiredBy (the fleet-time
+// bound proposal.ExpiredBy reads), the browser windows as browser says.
+// Lapsed decides each one again.
+func (r *Reader) ParkedPast(ctx context.Context, expiredBy time.Time, browser BrowserCutoffs,
+	limit int) ([]TurnRef, error) {
+
 	if limit <= 0 {
 		return nil, invalid("a parked listing names how many it wants")
 	}
@@ -851,7 +856,7 @@ func (r *Reader) ParkedPast(ctx context.Context, now time.Time, browser BrowserC
 			settled = append(settled, string(s))
 		}
 	}
-	at := store.EncodeTime(now)
+	at := store.EncodeTime(expiredBy)
 	args := slices.Concat([]any{string(wire.TurnWaitingForApproval)}, settled, []any{
 		string(wire.ProposalProposed), at,
 		string(wire.ScopePage), string(wire.ProposalApproved), string(wire.ProposalApplying), at,
@@ -1143,6 +1148,8 @@ const proposalColumns = `id, conversation_id, turn_id, owner_id, tool, act, scop
 	outcome, position, receipt_sealed, refusal_code`
 
 // scanProposal reads one proposal, every sealed value opened.
+//
+//fleettime:decode
 func (r *Reader) scanProposal(row rowScanner) (Proposal, error) {
 	var (
 		p                                           Proposal
@@ -1203,7 +1210,8 @@ func (r *Reader) scanProposal(row rowScanner) (Proposal, error) {
 		}
 	}
 	p.Scope, p.State, p.StepUp = wire.ProposalScope(scope), wire.ProposalState(state), stepUp != 0
-	p.ExpiresAt, p.CreatedAt = store.DecodeTime(expires), store.DecodeTime(created)
+	p.ExpiresAt = fleettime.StoredLapse(store.DecodeTime(expires))
+	p.CreatedAt = store.DecodeTime(created)
 	if decided > 0 {
 		p.DecidedAt = store.DecodeTime(decided)
 	}

@@ -3101,7 +3101,10 @@ subscription, for a self-hosted company; the wizard says so beside it.
 **Retry and clear.** A model sitting out can be probed now (one call on the answering node; if it
 answers, every node clears the sit-out) or cleared without a call, when the person knows the limit
 is over: every chain parked on it probes again at once, and one still limited parks again with the
-vendor's fresh word.
+vendor's fresh word. Each node clears the windows it opened before the ask, however late it hears
+it, and keeps the vendor's word after; whether a model sits out on another node, and until when,
+is judged on the coordination store's clock, never a node's own
+([ADR-0210](../../adr/0210-every-instant-a-store-stamps-is-judged-on-its-own-buckets-clock.md)).
 
 **Test** runs `crewlet llm doctor`'s checks on the answering node, line by line, with or without
 real completions; a test of an existing model is a real call on its sign-in, remembered as any call

@@ -13,10 +13,10 @@ import (
 
 // ---- model retries and device sign-ins ---------------------------------- //
 
-func (h *fleetHarness) retry(entry string, mode coord.ModelRetryMode, at time.Time, by string) coord.ModelRetry {
+func (h *fleetHarness) retry(entry string, mode coord.ModelRetryMode, by string) coord.ModelRetry {
 	h.t.Helper()
 	r, err := h.f.PutModelRetry(h.ctx, coord.ModelRetry{
-		Key: entry, Mode: mode, At: at, By: by, ByKind: iam.ActorHuman, OperatorID: sessionOf(by),
+		Key: entry, Mode: mode, Ask: uuid.New(), By: by, ByKind: iam.ActorHuman, OperatorID: sessionOf(by),
 	})
 	if err != nil {
 		h.t.Fatalf("PutModelRetry(%s): %v", entry, err)
@@ -49,56 +49,69 @@ func next[U any](h *fleetHarness, updates <-chan U, what string) U {
 }
 
 var modelRetryCases = []fleetCase{{
-	// THE LATER STAMP WINS, whichever write lands last: every node clears
-	// the windows reported before the stamp, so a later request clears a
-	// superset of what an earlier one does, and an earlier one landing
-	// second must not take that back.
-	name: "a model retry keeps the later stamp",
+	// THE LATEST WRITE STANDS, in the register's order: every node clears
+	// what it opened before an ask, carried onto its own clock by the
+	// record's age, so a later ask clears a superset of an earlier one's and
+	// keeping an earlier record would only clear less.
+	name: "the latest model retry stands, its ask and its stamp with it",
 	fn: func(h *fleetHarness) {
-		later := h.retry("default", coord.RetryClear, h.now().Add(time.Minute), "jane-doe")
-		if later.Version == 0 || later.Key != "default" || later.ByKind != iam.ActorHuman ||
-			later.OperatorID != sessionOf("jane-doe") || !later.At.Equal(h.now().Add(time.Minute)) {
-			h.t.Fatalf("stored %+v, want jane's retry with a version", later)
+		first := h.retry("default", coord.RetryClear, "jane-doe")
+		if first.Version == 0 || first.Key != "default" || first.Ask == uuid.Nil || first.ByKind != iam.ActorHuman ||
+			first.OperatorID != sessionOf("jane-doe") || !first.StoredAt.IsZero() {
+			h.t.Fatalf("stored %+v, want jane's retry with a version, its ask, and no stamp on a write's answer", first)
 		}
-		kept := h.retry("default", coord.RetryProbe, h.now(), "omar-ali")
-		if kept.By != "jane-doe" || kept.Version != later.Version {
-			h.t.Fatalf("an earlier request landing second returned %+v, want jane's later one kept", kept)
+		latest := h.retry("default", coord.RetryProbe, "omar-ali")
+		if latest.By != "omar-ali" || latest.Version == first.Version || latest.Ask == first.Ask {
+			h.t.Fatalf("a second request returned %+v, want omar's stored over jane's", latest)
 		}
-		newer := h.retry("default", coord.RetryProbe, h.now().Add(2*time.Minute), "omar-ali")
-		if newer.By != "omar-ali" || newer.Version == later.Version || newer.Mode != coord.RetryProbe {
-			h.t.Fatalf("a later request returned %+v, want omar's stored over jane's", newer)
+		h.jump(time.Hour)
+		now, err := coord.ReadStoreNow[coord.InPositions](h.ctx, h.f)
+		if err != nil {
+			h.t.Fatalf("ReadStoreNow: %v", err)
 		}
 		read, found, err := h.f.ModelRetry(h.ctx, "default")
-		if err != nil || !found || read.Version != newer.Version || read.By != "omar-ali" {
-			h.t.Fatalf("ModelRetry = %+v (found %v, %v), want omar's", read, found, err)
+		if err != nil || !found || read.Version != latest.Version || read.Ask != latest.Ask {
+			h.t.Fatalf("ModelRetry = %+v (found %v, %v), want omar's ask", read, found, err)
+		}
+		listed, err := h.f.ListModelRetries(h.ctx)
+		if err != nil || len(listed) != 1 || listed[0].Ask != latest.Ask {
+			h.t.Fatalf("ListModelRetries = %+v, %v; want omar's ask alone", listed, err)
+		}
+		// THE REGISTER'S STAMP, on its own clock: an hour of that clock
+		// later, the record has stood the hour.
+		for what, r := range map[string]coord.ModelRetry{"read": read, "listed": listed[0]} {
+			if !r.StoredAt.StoodFor(now, time.Hour) {
+				h.t.Errorf("the %s record's stamp %v has not stood an hour by the register's clock %v",
+					what, r.StoredAt, now)
+			}
 		}
 		// Removal is at the version read, so a remove that read jane's
 		// record cannot take omar's away.
-		if gone, err := h.f.DeleteModelRetry(h.ctx, "default", later.Version); err != nil || gone {
+		if gone, err := h.f.DeleteModelRetry(h.ctx, "default", first.Version); err != nil || gone {
 			h.t.Fatalf("a remove at a superseded version = (%v, %v), want a lost race", gone, err)
 		}
 		if gone, err := h.f.DeleteModelRetry(h.ctx, "default", 0); err != nil || gone {
 			h.t.Fatalf("a remove with no version = (%v, %v), want a lost race", gone, err)
 		}
-		if gone, err := h.f.DeleteModelRetry(h.ctx, "default", newer.Version); err != nil || !gone {
+		if gone, err := h.f.DeleteModelRetry(h.ctx, "default", latest.Version); err != nil || !gone {
 			h.t.Fatalf("a remove at the current version = (%v, %v)", gone, err)
 		}
 		if _, found, _ := h.f.ModelRetry(h.ctx, "default"); found {
 			h.t.Fatal("a removed retry still reads")
 		}
 		// And the entry can be retried again over the purge.
-		h.retry("default", coord.RetryClear, h.now(), "jane-doe")
+		h.retry("default", coord.RetryClear, "jane-doe")
 	},
 }, {
-	name: "a model retry names its entry, mode, instant and author",
+	name: "a model retry names its entry, mode, ask and author",
 	fn: func(h *fleetHarness) {
 		for _, bad := range []coord.ModelRetry{
-			{Mode: coord.RetryClear, At: h.now(), By: "jane-doe", ByKind: iam.ActorHuman},
-			{Key: "default", At: h.now(), By: "jane-doe", ByKind: iam.ActorHuman},
-			{Key: "default", Mode: "force", At: h.now(), By: "jane-doe", ByKind: iam.ActorHuman},
+			{Mode: coord.RetryClear, Ask: uuid.New(), By: "jane-doe", ByKind: iam.ActorHuman},
+			{Key: "default", Ask: uuid.New(), By: "jane-doe", ByKind: iam.ActorHuman},
+			{Key: "default", Mode: "force", Ask: uuid.New(), By: "jane-doe", ByKind: iam.ActorHuman},
 			{Key: "default", Mode: coord.RetryClear, By: "jane-doe", ByKind: iam.ActorHuman},
-			{Key: "default", Mode: coord.RetryClear, At: h.now(), ByKind: iam.ActorHuman},
-			{Key: "default", Mode: coord.RetryClear, At: h.now(), By: "jane-doe"},
+			{Key: "default", Mode: coord.RetryClear, Ask: uuid.New(), ByKind: iam.ActorHuman},
+			{Key: "default", Mode: coord.RetryClear, Ask: uuid.New(), By: "jane-doe"},
 		} {
 			if _, err := h.f.PutModelRetry(h.ctx, bad); err == nil {
 				h.t.Errorf("PutModelRetry(%+v) was accepted", bad)
@@ -113,8 +126,8 @@ var modelRetryCases = []fleetCase{{
 	// marker, then each change, a removal included.
 	name: "a model retry watch sees a retry and its removal, and lists by entry",
 	fn: func(h *fleetHarness) {
-		h.retry("sonnet", coord.RetryClear, h.now(), "jane-doe")
-		h.retry("aux", coord.RetryClear, h.now(), "jane-doe")
+		h.retry("sonnet", coord.RetryClear, "jane-doe")
+		h.retry("aux", coord.RetryClear, "jane-doe")
 		all, err := h.f.ListModelRetries(h.ctx)
 		if err != nil || len(all) != 2 || all[0].Key != "aux" || all[1].Key != "sonnet" {
 			h.t.Fatalf("ListModelRetries = %+v, %v; want aux then sonnet", all, err)
@@ -127,17 +140,18 @@ var modelRetryCases = []fleetCase{{
 			h.t.Fatalf("WatchModelRetries: %v", err)
 		}
 		for _, want := range []string{"aux", "sonnet"} {
-			if u := next(h, updates, "retry"); u.Key != want || u.Retry == nil || u.Current {
-				h.t.Fatalf("update = %+v, want %s's existing retry", u, want)
+			if u := next(h, updates, "retry"); u.Key != want || u.Retry == nil || u.Current || u.Retry.StoredAt.IsZero() {
+				h.t.Fatalf("update = %+v, want %s's existing retry with its stamp", u, want)
 			}
 		}
 		if u := next(h, updates, "retry"); !u.Current {
 			h.t.Fatalf("update = %+v, want the marker", u)
 		}
-		stored := h.retry("default", coord.RetryProbe, h.now(), "omar-ali")
+		stored := h.retry("default", coord.RetryProbe, "omar-ali")
 		u := next(h, updates, "retry")
-		if u.Key != "default" || u.Retry == nil || u.Retry.Version != stored.Version || u.Retry.Mode != coord.RetryProbe {
-			h.t.Fatalf("update after a retry = %+v, want default's as stored", u)
+		if u.Key != "default" || u.Retry == nil || u.Retry.Version != stored.Version || u.Retry.Mode != coord.RetryProbe ||
+			u.Retry.Ask != stored.Ask || u.Retry.StoredAt.IsZero() {
+			h.t.Fatalf("update after a retry = %+v, want default's as stored, its ask and stamp", u)
 		}
 		if gone, err := h.f.DeleteModelRetry(h.ctx, "default", stored.Version); err != nil || !gone {
 			h.t.Fatalf("DeleteModelRetry = (%v, %v)", gone, err)

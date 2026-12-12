@@ -72,7 +72,7 @@ func TestEveryDirectoryWriteAsksForAProof(t *testing.T) {
 	}
 	stale := iam.Principal{ID: alice, Login: "alice.admin",
 		Kind: iam.KindPerson, Stage: iam.StageActive, Grants: iam.AllGrants,
-		ReauthAt: time.Now().Add(-time.Hour)}
+		ReauthAt: reauthIn(-time.Hour)}
 	for _, pattern := range mux.patterns {
 		window, decided := want[pattern]
 		if !decided {
@@ -131,7 +131,7 @@ func TestAStaleProofMayNotChangeAnybodysGrants(t *testing.T) {
 		return got, r.writer.calls
 	}
 	older := administrator()
-	older.ReauthAt = time.Now().Add(-2 * time.Hour).Add(time.Hour)
+	older.ReauthAt = reauthIn(-time.Hour)
 	got, calls := edit(older)
 	if got.status != http.StatusForbidden ||
 		got.body["error"] != string(httpjson.CodeStepUpRequired) ||
@@ -163,7 +163,7 @@ func TestAStaleProofMayNotChangeAnybodysGrants(t *testing.T) {
 func TestEndingAColleaguesSessionsAsksTheAdministratorForAProof(t *testing.T) {
 	t.Parallel()
 	aged := func(p iam.Principal, age time.Duration) iam.Principal {
-		p.ReauthAt = time.Now().Add(-age).Add(time.Hour)
+		p.ReauthAt = reauthIn(time.Hour - age)
 		return p
 	}
 	end := func(p iam.Principal, whose string) (answered, []string) {

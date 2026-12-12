@@ -689,6 +689,17 @@ const (
 	// CodeNoBrowser is a run with no browser to show: none, withheld by its
 	// launch, or below the live view's floor; 409, its detail saying which.
 	CodeNoBrowser Code = "no_browser"
+	// CodeBrowserHeld is a take of a seat's browser another tenure holds,
+	// 409, its detail naming the holder's seat, since when, and whether it is
+	// the caller under another credential or take.
+	CodeBrowserHeld Code = "browser_held"
+	// CodeControlNotHeld is a renewal of a seat's browser the caller no
+	// longer controls, 409, its detail naming how the tenure ended.
+	CodeControlNotHeld Code = "control_not_held"
+	// CodeControlUnavailable is a take of a ready browser that cannot hold
+	// its agent off, 409: its detail's `why` is `holder` for a holder that
+	// serves no control, `box` for a box that plays no hold.
+	CodeControlUnavailable Code = "control_unavailable"
 	// CodeBudgetExhausted is a call that would spend tokens refused because
 	// a window of the company's budget has no room left; nothing was spent.
 	CodeBudgetExhausted Code = "budget_exhausted"
@@ -1369,8 +1380,11 @@ var codes = map[Code]string{
 	CodeNotesSpent: "The turn has taken as many notes as a turn takes, so " +
 		"nothing was sent, and sending it again changes nothing. Put the rest on " +
 		"the work item.",
-	CodeNotRunning: "It is not running any more, or not waiting for this.",
-	CodeNoBrowser:  "This run has no browser to show. The detail says why.",
+	CodeNotRunning:         "It is not running any more, or not waiting for this.",
+	CodeNoBrowser:          "This run has no browser to show. The detail says why.",
+	CodeBrowserHeld:        "Somebody else is controlling this browser.",
+	CodeControlNotHeld:     "You no longer control this browser.",
+	CodeControlUnavailable: "This browser cannot be taken: its box cannot hold the agent off it.",
 	CodeBudgetExhausted: "The token budget for this window is spent, so " +
 		"nothing was spent on this. Raise it, or wait for the window to turn " +
 		"over.",
@@ -1786,6 +1800,25 @@ func (c Code) Valid() bool {
 // [FailWithFields] logs it, where the next author of a route spelling its own
 // code finds out.
 func (c Code) Message() string { return codes[c] }
+
+// browserHeldMessage is what browser_held says of a holder who is the caller,
+// under another take: from another tab or session of theirs.
+func browserHeldMessage(d Detail) string {
+	if you, _ := d["you"].(bool); you {
+		return "You already control this browser, from another tab or session."
+	}
+	return ""
+}
+
+// controlUnavailableMessage is what control_unavailable says of a box that
+// can hold its agent off on a seat whose holder serves no control.
+func controlUnavailableMessage(d Detail) string {
+	if d["why"] == "holder" {
+		return "This browser cannot be taken while the node holding its agent serves no control: try again " +
+			"once its seat moves to one that does."
+	}
+	return ""
+}
 
 // Detail is the machine-readable half of a refusal: the facts about THIS refusal
 // a client branches on, beside the `error` code and the `message`.

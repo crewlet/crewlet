@@ -683,6 +683,57 @@ func TestAnAnchorUnderAnUnheldKeyNamesTheHeldKeysInTheLog(t *testing.T) {
 	}
 }
 
+// OPENING A RUN'S SEAT SAYS NOTHING UNTIL A GESTURE REPORTS IT: whether a
+// person may take a run's browser is asked at every read of its state, so an
+// anchor under a key this node does not hold, one in the clear and another
+// turn's are each opened in silence, and their line is said once, as a steer
+// says it, by the report a gesture refused on the anchor makes.
+//
+// Mutation: say the line as the anchor is opened, and the opening is heard.
+// Not parallel: it installs the process's log sink.
+func TestOpeningARunsSeatSaysNothingUntilAGestureReportsIt(t *testing.T) {
+	logs := captureSteerLogs(t)
+	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	runs, _ := steersOver(t, steerRing, store)
+	stranger, _ := steersOver(t, recordseal.OneKey("k-x", "another fleet's key material"), store)
+	said := func(line string) int {
+		n := 0
+		for l := range strings.SplitSeq(logs.String(), "\n") {
+			var rec map[string]any
+			if json.Unmarshal([]byte(l), &rec) == nil && rec["msg"] == line {
+				n++
+			}
+		}
+		return n
+	}
+	for _, c := range []struct {
+		name   string
+		anchor []byte
+		why    error
+		line   string
+	}{
+		{"an anchor under an unheld key", stranger.anchor("run-1", sweAgent, "swe"), steer.ErrSeatKeyUnknown,
+			"steer_seat_key_unknown"},
+		{"an anchor in the clear", []byte(`{"turn_id":"run-1","agent_id":"x","handle":"ceo"}`),
+			steer.ErrSeatUnverified, "steer_seat_unverified"},
+		{"another turn's anchor", runs.anchor("run-9", "x", "ceo"), steer.ErrSeatUnverified,
+			"steer_seat_unverified"},
+	} {
+		before := said(c.line)
+		seat, report := runs.openSeat(sandbox.PendingRun{TurnID: "run-1", Steer: sandbox.RunSteer{Seat: c.anchor}})
+		if seat.Agent != "" || !errors.Is(seat.Unverified, c.why) {
+			t.Errorf("%s opened as %+v, want no seat and why (%v)", c.name, seat, c.why)
+		}
+		if n := said(c.line) - before; n != 0 {
+			t.Errorf("%s was said %d times as it was opened, want none until a gesture reports it", c.name, n)
+		}
+		report()
+		if n := said(c.line) - before; n != 1 {
+			t.Errorf("%s was said %d times once reported, want once", c.name, n)
+		}
+	}
+}
+
 // A CLAUDE CODE TAKE FITS ITS BUDGET IN UTF-16 UNITS: the harness measures a hook's
 // context as JavaScript does, so notes of characters outside the Basic
 // Multilingual Plane count two units each — three full notes of emoji are 7,000

@@ -295,8 +295,8 @@ func TestBlankLinesBeforeAValuesFirstLineFixNothing(t *testing.T) {
 //
 // Mutation: take the key's column from the line's leading spaces, count a
 // `- ` as the gutter's, keep the blank run after a timestamp in the gutter, or
-// pass over a line as a gutter the run does not read ([gutterOnly]), and a row
-// runs into the sibling, opens nothing or shows a line.
+// pass over a line as a gutter the run does not read ([runGutterOnly]), and a
+// row runs into the sibling, opens nothing or shows a line.
 func TestAValuesLinesAreReadAgainstItsKeysColumn(t *testing.T) {
 	t.Parallel()
 	m := passwordMarker

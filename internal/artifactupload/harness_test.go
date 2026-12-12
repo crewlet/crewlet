@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload/vendor"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -343,7 +344,7 @@ func newHarness(t *testing.T, o options) *harness {
 			return h.limits
 		},
 		Hosts: lint.DefaultAllowlist(), Runtimes: runtimes, Kits: kits, Meter: h.meter, Objectives: h.judged,
-		Now: h.clock.Now,
+		Now: h.clock.Now, Clock: fleettime.New(h.clock.Now, nil),
 	}
 	if o.presign {
 		deps.Presign = store
@@ -394,7 +395,7 @@ func (h *harness) nodeAt(offset time.Duration) *artifactupload.Service {
 	deps := h.deps
 	deps.Holder = fmt.Sprintf("node-at-%v:1", offset)
 	deps.Now = func() time.Time { return h.clock.Now().Add(offset) }
-	deps.Monotonic = deps.Now
+	deps.Monotonic, deps.Clock = deps.Now, fleettime.New(deps.Now, nil)
 	svc, err := artifactupload.New(deps)
 	if err != nil {
 		h.t.Fatal(err)

@@ -31,7 +31,9 @@ func TestTheIdentityDomainIsACertifiedDomain(t *testing.T) {
 			Encode: encodeSuiteRecord,
 			// THE PRODUCTION TABLE, and a record carrying each field alone:
 			// an issuer link's record and an enrolment holding a link
-			// (version 2). A build reading version 1 retains each.
+			// (version 2), a sweep bounding what the log stamped and a
+			// revocation the applier stamps ([iamdomain.LogClockVersion]). A
+			// build reading the version below each retains it.
 			Fields:   iamdomain.VersionedFields(),
 			Carrying: carryingSuiteRecord,
 			Kinds:    suiteKinds(),
@@ -227,6 +229,20 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		enrolled := payload.(iamdomain.Enrolled)
 		enrolled.Holds.Issuer = "issuer-blind-" + id
 		payload = enrolled
+	case "Sweep.Closed":
+		op, person, payload, scope = suitePayload(iamdomain.KindSweep, id)
+		swept := payload.(iamdomain.Sweep)
+		swept.Closed = time.Unix(1_700_000_000, 0).UTC()
+		payload, subject = swept, iamdomain.SweepSubject(swept.Bucket)
+	case "Credential.RevokedAt":
+		op, person, payload, scope = suitePayload(iamdomain.KindPerson, id)
+		document := payload.(iamdomain.Person)
+		document.Credentials = []iamdomain.Credential{revokedSuiteToken()}
+		payload, subject = document, iamdomain.PersonSubject(id)
+	case "Credential.RevokedAt under person":
+		enrolled := payload.(iamdomain.Enrolled)
+		enrolled.Person.Credentials = []iamdomain.Credential{revokedSuiteToken()}
+		payload = enrolled
 	default:
 		return nil, fmt.Errorf("no carrying record for %s", field.Name)
 	}
@@ -242,6 +258,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		},
 		Mutation: body, Person: person, Actor: "suite", ActorKind: iam.KindMachine,
 	})
+}
+
+// revokedSuiteToken is a machine token its writer revoked.
+func revokedSuiteToken() iamdomain.Credential {
+	return iamdomain.Credential{V: iamdomain.DocumentVersion, ID: "suite-token",
+		Method: iamdomain.MethodToken, Verifier: "suite-hash",
+		RevokedAt: time.Unix(1_700_000_000, 0).UTC()}
 }
 
 // suitePerson is the person a session, a status change and a sweep are about.

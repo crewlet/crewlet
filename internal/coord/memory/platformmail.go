@@ -14,7 +14,6 @@ import (
 func newPlatformMail() entryRecords[coord.PlatformMail, coord.PlatformMail] {
 	return entryRecords[coord.PlatformMail, coord.PlatformMail]{
 		stamp: func(v coord.PlatformMail, version uint64) coord.PlatformMail {
-			v.QueuedAt, v.Deadline, v.NextAt = v.QueuedAt.UTC(), v.Deadline.UTC(), v.NextAt.UTC()
 			v.Version = version
 			return v
 		},
@@ -52,7 +51,7 @@ func (f *Fleet) ListPlatformMail(context.Context) ([]coord.PlatformMail, error) 
 // QueuePlatformMail writes m where its key holds no record, handing back the
 // one held otherwise.
 func (f *Fleet) QueuePlatformMail(_ context.Context, m coord.PlatformMail) (coord.PlatformMail, bool, error) {
-	if err := m.Validate(); err != nil {
+	if err := m.ValidateQueued(); err != nil {
 		return coord.PlatformMail{}, false, err
 	}
 	if err := holdRecord(coord.PlatformMailKey(m.Key), m, coord.SmallValueBytes); err != nil {
@@ -63,13 +62,22 @@ func (f *Fleet) QueuePlatformMail(_ context.Context, m coord.PlatformMail) (coor
 	if held, ok := f.platformMail.records[m.Key]; ok {
 		return held, false, nil
 	}
-	return f.platformMail.storeLocked(f, m.Key, m), true, nil
+	m.StoredAt = stamp[coord.InPositions](f)
+	m.QueuedAt = m.StoredAt
+	return writeAnswer(f.platformMail.storeLocked(f, m.Key, m), coord.Stored[coord.InPositions]{}), true, nil
+}
+
+// writeAnswer is a stored mail as a write answers it, as the KV does: no
+// stamp of the revision written, and the queued instant as it was written.
+func writeAnswer(m coord.PlatformMail, queued coord.Stored[coord.InPositions]) coord.PlatformMail {
+	m.StoredAt, m.QueuedAt = coord.Stored[coord.InPositions]{}, queued
+	return m
 }
 
 // UpdatePlatformMail writes m at m.Version; a moved or removed record is a
 // lost race.
 func (f *Fleet) UpdatePlatformMail(_ context.Context, m coord.PlatformMail) (coord.PlatformMail, bool, error) {
-	if err := m.Validate(); err != nil {
+	if err := m.ValidateUpdate(); err != nil {
 		return coord.PlatformMail{}, false, err
 	}
 	if err := holdRecord(coord.PlatformMailKey(m.Key), m, coord.SmallValueBytes); err != nil {
@@ -81,7 +89,8 @@ func (f *Fleet) UpdatePlatformMail(_ context.Context, m coord.PlatformMail) (coo
 	if !ok || m.Version == 0 || held.Version != m.Version {
 		return coord.PlatformMail{}, false, nil
 	}
-	return f.platformMail.storeLocked(f, m.Key, m), true, nil
+	m.StoredAt = stamp[coord.InPositions](f)
+	return writeAnswer(f.platformMail.storeLocked(f, m.Key, m), m.QueuedAt), true, nil
 }
 
 // DeletePlatformMail removes m where it still holds at m.Version.

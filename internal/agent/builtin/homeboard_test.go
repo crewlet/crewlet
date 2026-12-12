@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -43,7 +44,7 @@ var boardNow = time.Date(2026, 11, 20, 9, 30, 0, 0, time.UTC)
 func boardTool(t *testing.T, store builtin.HomeBoardStore, authorize builtin.Authorizer) tools.Callable {
 	t.Helper()
 	if authorize == nil {
-		authorize = builtin.Decide(seatLeads)
+		authorize = builtin.Decide(seatLeads, fleettime.New(nil, nil))
 	}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		HomeBoard: builtin.HomeBoardDeps{Boards: store, Actor: builtin.PrincipalActor,

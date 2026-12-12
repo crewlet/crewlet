@@ -50,12 +50,19 @@ func (s *Service) serveFrames(w http.ResponseWriter, r *http.Request) {
 		refuseDecision(ctx, w, err)
 		return
 	}
+	// A TAKE'S ADMISSION, which may_control is told from, is decided on the
+	// record the decision read, and again by the hold wherever it keeps the
+	// stream, never by Recheck, whose refusal would end a stream its reader
+	// may still watch.
+	mayTake := s.takeAdmitted(ctx, turnID, launch, run, found)
+	offer := &offered{admitted: mayTake}
 	held := s.o.Holds.Hold(ctx, s.o.Credentials, r, stream.HoldOptions{
-		Recheck: func(ctx context.Context) authz.Decision { return s.o.Recheck(ctx, run.AgentHandle) }})
+		Recheck: func(ctx context.Context) authz.Decision { return s.o.Recheck(ctx, run.AgentHandle) },
+		Kept:    func(ctx context.Context) { offer.set(s.takeAdmitted(ctx, turnID, launch, run, found)) }})
 	defer held.Release()
 	rec := watchRecord{by: auth.AttributionOf(ctx), session: uuid.Must(uuid.NewV7()), run: run, launch: launch}
 	admitted, err := s.o.Watches.Admit(screen.WatchSpec{Run: run, Found: found, LaunchID: launch,
-		Session: rec.session, Person: principal.ID, Name: rec.by.Name})
+		Session: rec.session, Person: principal.ID, Name: rec.by.Name, TakeAdmitted: mayTake})
 	var unwatchable *screen.Unwatchable
 	switch {
 	case errors.As(err, &unwatchable):
@@ -85,6 +92,7 @@ func (s *Service) serveFrames(w http.ResponseWriter, r *http.Request) {
 		unavailable(ctx, w, "executor_browser_watch_unavailable", err, turnID, launch)
 		return
 	}
+	offer.attach(st)
 	ended := types.WatchClosed
 	defer func() {
 		st.Close()

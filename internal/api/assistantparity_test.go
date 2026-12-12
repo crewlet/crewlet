@@ -384,7 +384,7 @@ func parityWorldOf(t *testing.T, source string) paritySources {
 		t.Fatalf("NewCipher: %v", err)
 	}
 	plane := coordmemory.NewFleet()
-	configs, err := configapi.New(configapi.Options{Store: db, Plane: plane,
+	configs, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil), Store: db, Plane: plane,
 		Cipher: cipher, Node: "core-1", Secrets: fleetsecrets.New(plane, cipher), Grants: noSignIns{}, Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 			return nil, nil
@@ -424,7 +424,7 @@ func parityWorldOf(t *testing.T, source string) paritySources {
 	}
 	state := livestate.New(livestate.WithClock(func() time.Time { return clock }))
 	estate := apiArtifacts{}
-	return paritySources{state: state, config: configs, plane: plane, Sources: queries.Sources{
+	return paritySources{state: state, config: configs, plane: plane, Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 		State: state, Events: eventfan.Solo("node-a", db.Events()), Usage: usage.Reader{Estate: db.Replicated()},
 		Company: companySource(t, company), Coord: coordmemory.New(), NodeStatuses: plane, Atlas: atlasDepsOf(company, nil),
 		Work: stubWorkReader{}, Pages: posturePages{}, WorkSearch: noWorkHits{},
@@ -587,7 +587,7 @@ func (a *assistApp) tokenSession(t *testing.T) *http.Cookie {
 	// THE SESSION'S OWN ROW, as `POST /auth/token` writes one; who it acts
 	// as is composed from the Tier A entry by the guard, never from a row.
 	a.rows[login] = session.Identity{Applied: cookieApplied, Generation: 1,
-		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: time.Now()},
+		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: fleettime.New(nil, nil).Proved()},
 		Person:  session.PersonRow{Found: true, Epoch: 1, Stage: iam.StageActive, Login: login}}
 	return &http.Cookie{Name: a.cookie.Name, Value: bearer}
 }

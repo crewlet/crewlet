@@ -53,6 +53,7 @@ func newRunsRig(t *testing.T) *runsRig {
 		t.Fatal(err)
 	}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Queue: queuemem.NewBroker().Client(), Pending: store, Manager: manager,
 		Resume: nilResumer{}, Audience: nobodyAudience{}, Node: "n1", Pushes: noPushes{},
 	})

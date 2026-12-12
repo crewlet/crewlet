@@ -361,7 +361,7 @@ func (h *Handler) decideRows(ctx context.Context, c artifacts.TicketClaims) (
 		Owner:        head.Owner,
 		Shares:       head.Shares,
 		OwnerIsAgent: head.OwnerKind == iam.ActorAgent,
-	}, h.chart, h.now())
+	}, h.chart, h.tickets.Clock())
 	switch {
 	case d.Unknown():
 		unanswered(ctx, "artifacts_serve_undecided", "artifact", c.Artifact.String(),

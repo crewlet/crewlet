@@ -703,7 +703,7 @@ func keptInPlace(t *testing.T, k *keyStage) func() {
 // test that calls it runs alone, before the package's parallel tests.
 func lowerClaimsCap(t *testing.T, n int) {
 	was := claimsCap
-	claimsCap = n
+	claimsCap = func() int { return n }
 	t.Cleanup(func() { claimsCap = was })
 }
 

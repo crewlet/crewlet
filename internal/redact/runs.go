@@ -197,9 +197,9 @@ func sharedGutter[T textual](content, part T, quote uint32) (count uint32, hash 
 	return count, hash, pEnd
 }
 
-// gutterOnly is whether a trimmed line after lineLead spaces holds nothing
+// runGutterOnly is whether a trimmed line after lineLead spaces holds nothing
 // past the gutter it shares with a key's prefix, read as [runState] reads it.
-func gutterOnly[T textual](content, prefix T, head, lead, lineLead int) bool {
+func runGutterOnly[T textual](content, prefix T, head, lead, lineLead int) bool {
 	if head > 0 && lineLead <= lead {
 		if n, _ := gutterLen(content, prefix); len(trimLine(content[n:])) == 0 {
 			return true

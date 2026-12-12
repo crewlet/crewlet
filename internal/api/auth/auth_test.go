@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -24,7 +25,7 @@ func guard(t *testing.T, mutate func(*config.APIAuth)) *auth.Guard {
 	if mutate != nil {
 		mutate(&b.API.Auth)
 	}
-	return auth.New(&b)
+	return auth.New(&b, fleettime.New(nil, nil))
 }
 
 func withTokens(tokens ...config.APIToken) func(*config.APIAuth) {
@@ -319,7 +320,7 @@ func TestNoBootstrapAtAllStillGuardsWrites(t *testing.T) {
 	// hole is a middleware mounted only when Tier A is present while the
 	// /config write surface is gated on a store being configured — two
 	// independent conditions deciding one security property.
-	g := auth.New(nil)
+	g := auth.New(nil, fleettime.New(nil, nil))
 	res, _ := serve(t, g, "POST", "/agents", "Bearer anything")
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Errorf("status = %d, want 401 with no Tier A at all", res.StatusCode)
@@ -445,7 +446,7 @@ func TestTheGuardReportsItsOwnPosture(t *testing.T) {
 	if g.Tokens() != 1 {
 		t.Errorf("posture = tokens %d, want 1", g.Tokens())
 	}
-	if auth.New(nil).Tokens() != 0 {
+	if auth.New(nil, fleettime.New(nil, nil)).Tokens() != 0 {
 		t.Error("a guard built from no Tier A reported credentials it does not hold")
 	}
 }
@@ -488,7 +489,7 @@ func TestAnEmptyConfiguredTokenIsNotABypass(t *testing.T) {
 	// a request presenting no credential at all.
 	b := config.DefaultBootstrap()
 	b.API.Auth.Tokens = []config.APIToken{{ID: "founder", Token: ""}}
-	g := auth.New(&b)
+	g := auth.New(&b, fleettime.New(nil, nil))
 
 	res, seen := serve(t, g, "POST", "/config/revisions", "")
 	if res.StatusCode != http.StatusUnauthorized {

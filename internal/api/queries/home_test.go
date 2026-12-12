@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/accessreview"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -273,7 +274,7 @@ func TestAnsweredDecisionsShowTheFollowUpOnlyToATrackerReader(t *testing.T) {
 func TestWorkFlowParams(t *testing.T) {
 	t.Parallel()
 	work := &stubWork{}
-	sources := queries.Sources{Work: work}
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work}
 	if _, err := askNative(t, sources, "work_flow", nil); err != nil {
 		t.Fatalf("work_flow: %v", err)
 	}
@@ -306,7 +307,7 @@ func TestTheCompanyFeedMergesItsSources(t *testing.T) {
 	pageStore := &stubPages{changes: []doclet.PageChange{
 		{ID: "h-1", PageID: "p", Kind: doclet.ChangeSaved, At: base.Add(-time.Hour), LogSeq: 4},
 	}}
-	sources := queries.Sources{Work: work, Pages: pageStore}
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work, Pages: pageStore}
 	got, err := askNative(t, sources, "company_feed", map[string]any{"limit": 2})
 	if err != nil {
 		t.Fatalf("company_feed: %v", err)
@@ -324,7 +325,7 @@ func TestTheCompanyFeedMergesItsSources(t *testing.T) {
 		t.Errorf("the pages were asked for %v, want created and saved", pageStore.activity.Kinds)
 	}
 
-	if _, err := askNative(t, queries.Sources{Work: work}, "company_feed",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work}, "company_feed",
 		map[string]any{"kinds": "page"}); !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("asking for pages where none are kept = %v, want bad params", err)
 	}
@@ -356,7 +357,7 @@ func TestTheCompanyFeedWaitsOnTheFloorOfEachLogItReads(t *testing.T) {
 	pageStore := &stubPages{changes: []doclet.PageChange{
 		{ID: "h-1", PageID: "p", Kind: doclet.ChangeSaved, At: base.Add(-time.Hour), LogSeq: 4},
 	}}
-	sources := queries.Sources{Work: work, Pages: pageStore}
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work, Pages: pageStore}
 	tracked := statelog.Position{Stream: "CREWLET_TRACKER_LOG", Generation: 1, Seq: 4711}
 	paged := statelog.Position{Stream: "CREWLET_PAGES_LOG", Generation: 1, Seq: 77}
 
@@ -443,7 +444,7 @@ func TestTheFeedFoldsASchedulesRunsAndLeavesItsSkippedTicksOut(t *testing.T) {
 		{Task: "a", Kind: worklet.FeedCompleted, At: base,
 			Cursor: worklet.FeedCursor{At: base, Seq: 9}.String()},
 	}, Complete: true}}
-	sources := queries.Sources{Work: work, Usage: usage.Reader{Estate: db.Replicated()}}
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work, Usage: usage.Reader{Estate: db.Replicated()}}
 	for _, kinds := range []string{"", "schedule"} {
 		got, err := askNative(t, sources, "company_feed", map[string]any{"kinds": kinds})
 		if err != nil {
@@ -517,7 +518,7 @@ func TestTheFeedShowsOnlyTheAppsTheCallerHolds(t *testing.T) {
 					At: base.Add(-time.Hour), LogSeq: 4},
 			}}
 			r := queries.NewRegistry()
-			queries.Register(r, queries.Sources{Work: work, Pages: pageStore,
+			queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work, Pages: pageStore,
 				Usage: usage.Reader{Estate: db.Replicated()}})
 			got, err := r.Answer(asGrants(t, "", c.holding...), "company_feed", c.params)
 			if err != nil {

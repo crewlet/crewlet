@@ -19,6 +19,14 @@ type HoldOptions struct {
 	// watch, since nothing was learned against the decision that admitted it.
 	// Nil decides nothing beside the credential.
 	Recheck func(ctx context.Context) authz.Decision
+	// Kept tells the request's surface its hold was decided again and kept, as
+	// the principal just decided (in ctx): after each decision that keeps the
+	// principal (at the opening, an identity move, or the credential's own end
+	// while the guard still serves it) and each published company that keeps
+	// its seat, once Recheck, where given, kept it too, allowed or unknown. It
+	// decides what the surface shows its reader, never whether it reads, so it
+	// ends nothing, and a panic in it is contained. Nil tells nothing.
+	Kept func(ctx context.Context)
 }
 
 // Held is one request held open past its answer, decided as a socket is until
@@ -38,9 +46,9 @@ type Held struct {
 // Hold decides a request held open past its answer as a socket is decided
 // (lifetime.go): its credential as the guard resolved r, decided again by what
 // ends it and at nothing else, and opts.Recheck where a socket decides its
-// watch again. It answers at once. The goroutine deciding it is the caller's:
-// it ends with ctx, and [Held.Release], which the caller defers as it holds,
-// waits for it.
+// watch again, telling opts.Kept wherever a decision keeps it. It answers at
+// once. The goroutine deciding it is the caller's: it ends with ctx, and
+// [Held.Release], which the caller defers as it holds, waits for it.
 //
 // A REQUEST ITS ROUTE DID NOT RESOLVE IS NEVER HELD: Hold answers it with a
 // hold already ended, as a decision would end it, signed out where it
@@ -103,29 +111,33 @@ func (s *Service) decideHeld(ctx context.Context, l *listener, cred credential,
 	opts HoldOptions) (e Ending) {
 
 	defer containPanic(ctx, "hold_decide", func() { e = undecided("") })
-	return holdDecided(ctx, l, cred, nil, recheckOf(opts.Recheck))
+	return holdDecided(ctx, l, cred, nil, recheckOf(opts))
 }
 
 // recheckOf is what a hold keeps after each decision that keeps its principal:
 // its own verb decided again, a refusal ending it refused and an unknown
-// keeping it ([HoldOptions.Recheck]).
-func recheckOf(recheck func(context.Context) authz.Decision) func(context.Context) (Ending, bool) {
-	if recheck == nil {
+// keeping it ([HoldOptions.Recheck]), and then, kept, its surface told
+// ([HoldOptions.Kept]).
+func recheckOf(opts HoldOptions) func(context.Context) (Ending, bool) {
+	if opts.Recheck == nil && opts.Kept == nil {
 		return nil
 	}
 	return func(ctx context.Context) (Ending, bool) {
-		d := recheck(ctx)
-		switch {
-		case d.Unknown():
-			log.InfoContext(ctx, "stream_hold_undecidable", "error", d.Err)
-			return Ending{}, true
-		case d.Allowed:
-			return Ending{}, true
+		if opts.Recheck != nil {
+			switch d := opts.Recheck(ctx); {
+			case d.Unknown():
+				log.InfoContext(ctx, "stream_hold_undecidable", "error", d.Err)
+			case !d.Allowed:
+				status, code, detail := authz.RefusalFields(d)
+				log.InfoContext(ctx, "stream_hold_refused", "code", string(code),
+					"reason", string(d.Reason))
+				return refused(status, code, detail), false
+			}
 		}
-		status, code, detail := authz.RefusalFields(d)
-		log.InfoContext(ctx, "stream_hold_refused", "code", string(code),
-			"reason", string(d.Reason))
-		return refused(status, code, detail), false
+		if opts.Kept != nil {
+			contained(ctx, "hold_kept", func() { opts.Kept(ctx) })
+		}
+		return Ending{}, true
 	}
 }
 

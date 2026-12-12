@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/insights"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -261,7 +262,7 @@ type Sources struct {
 
 	// Insights is the fleet's record of the operating insights the company
 	// shares (ADR-0119); nil leaves `diagnostics_insights` unregistered.
-	Insights coord.InsightRecords
+	Insights insights.RecordStore
 
 	// OperatorLimits is the company's limits record, whose open notices
 	// `operator_notices` answers; nil leaves it unregistered.
@@ -679,10 +680,10 @@ type Sources struct {
 	// ModelChecks is each model entry's latest check, as any node reads it.
 	// Nil leaves `llm_check` unregistered.
 	ModelChecks ModelChecks
-	// FleetTime is the fleet's time, which a device sign-in's lapse and a
-	// check's loss are judged on: another node wrote each (the engine's
-	// FleetTime). Required with either source; a zero Clock panics on its
-	// first judge.
+	// FleetTime is the fleet's time, which a device sign-in's lapse, a
+	// check's loss and a caller's step-up proof are judged on: another node
+	// wrote each (the engine's FleetTime). internal/api fills it from its
+	// required Options.FleetTime; a zero Clock panics on its first judge.
 	FleetTime fleettime.Clock
 
 	// Catalogue is the model catalogue a model step suggests from. Nil
@@ -1431,7 +1432,7 @@ func (s Sources) reach(ctx context.Context, handle string) livestate.Reach {
 	case handle != "":
 		r.Body = authz.Decide(ctx, principal, authz.ActionSeatTrailRead,
 			authz.Object{Kind: authz.KindPerson, Owner: handle}, s.Chart,
-			s.clock()).Allowed
+			s.FleetTime).Allowed
 	}
 	return r
 }

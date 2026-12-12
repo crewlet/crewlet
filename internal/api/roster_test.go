@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -67,7 +68,7 @@ func rosterAppWith(t *testing.T, runtime api.NodeRuntime, leases coord.Backend) 
 	}
 	return newApp(t, api.Options{
 		Runtime: runtime,
-		Sources: queries.Sources{Company: companySource(t, c), Coord: leases},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, c), Coord: leases},
 	})
 }
 
@@ -265,7 +266,7 @@ roles:
 	}
 	a := newApp(t, api.Options{
 		Runtime: &fakeRuntime{},
-		Sources: queries.Sources{Company: companySource(t, c), Coord: leases},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, c), Coord: leases},
 	})
 	byHandle := map[string]map[string]any{}
 	for _, row := range rows(t, a.Stream().Snapshot(everyRead)["agents"]) {

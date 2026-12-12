@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
@@ -175,7 +176,7 @@ func newSteerRigOn(t *testing.T, asker builtin.FleetAsker, runs builtin.RunSteer
 			}
 			return actor, err
 		}},
-		Authorize: builtin.Decide(chart),
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil)),
 	}) {
 		if tool.Name() == builtin.SteerTurnTool {
 			return steerRig{tool: tool, caller: builtin.OutsideAnyTurn(iam.WithPrincipal(t.Context(), caller)), cto: cto}

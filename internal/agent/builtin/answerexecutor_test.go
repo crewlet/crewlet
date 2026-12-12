@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -130,7 +131,7 @@ func newAnswerExecutorRig(t *testing.T, desk *deskFake, caller iam.Principal,
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Org:       func() *org.Organization { return o },
 		Runs:      builtin.RunDeps{Desk: desk, Actor: builtin.PrincipalActor},
-		Authorize: builtin.Decide(chart),
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil)),
 	}) {
 		if tool.Name() == builtin.AnswerExecutorTool {
 			return executorAnswerRig{tool: tool, caller: caller}

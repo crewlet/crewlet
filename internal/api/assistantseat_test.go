@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -212,7 +213,7 @@ func TestAnAgentSeatAsksTheStepUp(t *testing.T) {
 	fx, read := principlesApp(t)
 	_, req := prepareSeat(t, fx, read)
 	identity := fx.rows[fx.person]
-	identity.Session.ProvedAt = time.Now().Add(-24 * time.Hour)
+	identity.Session.ProvedAt = fleettime.New(func() time.Time { return time.Now().Add(-24 * time.Hour) }, nil).Proved()
 	fx.rows[fx.person] = identity
 	g, err := deriveOrNil(fx, approvedFor(req, authz.ActionOrgWrite))
 	if err == nil {

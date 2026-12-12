@@ -792,7 +792,7 @@ func waitingRun(run sandbox.PendingRun) accessreview.Run {
 // tracker's writer resolving a question as its author, and the answer desk a
 // run's withdrawal is delivered by.
 func (e *Engine) withdrawDeps() builtin.WithdrawDeps {
-	out := builtin.WithdrawDeps{Chart: ChartAuthorityOf(e)}
+	out := builtin.WithdrawDeps{Chart: ChartAuthorityOf(e), Clock: e.FleetTime()}
 	if halves, ok := e.trackerHalves(); ok {
 		out.Resolver = func(actor builtin.Actor) builtin.AskResolver { return halves.as(actor) }
 	}

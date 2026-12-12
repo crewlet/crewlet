@@ -73,7 +73,7 @@ func (f *aheadRegister) Positions(ctx context.Context) ([]coord.NodePositions, e
 	rows, err := f.wrappedFleet.Positions(ctx)
 	ahead := time.Duration(f.ahead.Load())
 	for i := range rows {
-		rows[i].StoredAt = rows[i].StoredAt.Add(ahead)
+		rows[i].StoredAt = coord.StoredOn[coord.InPositions](rows[i].StoredAt.Shown().Add(ahead))
 	}
 	return rows, err
 }
@@ -330,7 +330,7 @@ func TestClockSkewNamesTheClockThatMoved(t *testing.T) {
 	// clock (`clock` off true time) and stored by the member's (`member` off).
 	row := func(node string, clock, member, at time.Duration) coord.NodePositions {
 		return coord.NodePositions{NodeID: node,
-			At: base.Add(at + clock), StoredAt: base.Add(at + member)}
+			At: base.Add(at + clock), StoredAt: coord.StoredOn[coord.InPositions](base.Add(at + member))}
 	}
 	const drift = 90 * time.Minute
 	const thisNode, member = "this node's clock", "the clock of the broker member"

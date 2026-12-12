@@ -788,9 +788,9 @@ type signIn struct {
 	// the enrolment-only session it replaces: the code proves possession of a
 	// seed that session was handed, not who holds it, and dating it now would
 	// give the restricted cookie's holder a step-up window its password never
-	// earned. A POINTER, so "proved nothing datable" (zero time) and "proved
-	// here" (nil) stay two answers.
-	provedAt *time.Time
+	// earned. A POINTER, so "proved nothing datable" (the zero Proved) and
+	// "proved here" (nil) stay two answers.
+	provedAt *fleettime.Proved
 
 	// because is what the replaced session's close records as its reason,
 	// and empty for a step-up's own ("replaced after confirming it's them").
@@ -844,12 +844,13 @@ func (s *Service) secondFactorRequired() bool {
 
 // proofOf is the instant a sign-in proved who somebody is: the replaced
 // session's for an enrolment's replacement, and this one for everything this
-// surface verified itself — see [signIn.provedAt].
-func (s *Service) proofOf(how signIn) time.Time {
+// surface verified itself — see [signIn.provedAt]. Stamped at the fleet's
+// earliest ([fleettime.Clock.Proved]), so no node counts it fresh late.
+func (s *Service) proofOf(how signIn) fleettime.Proved {
 	if how.provedAt != nil {
 		return *how.provedAt
 	}
-	return s.now()
+	return s.signer.Clock().Proved()
 }
 
 // sessionOpID is the operation a session's START is published under: a step

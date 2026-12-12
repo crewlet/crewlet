@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -220,7 +221,7 @@ func relaunchedContinuation(t *testing.T, b bridgedRun, resume *runner.Resume) *
 	t.Helper()
 	recorder := &probingRecorder{basis: runner.SessionBasis{
 		Window: claudeWindowOf("claude-sonnet-4-5")}}
-	r, err := b.launcher.company.RunnerFor(t.Context(), b.handle, tools.NewRegistry(), RunnerInput{
+	r, err := b.launcher.company.RunnerFor(t.Context(), b.handle, tools.NewRegistry(), RunnerInput{Fleet: fleettime.New(nil, nil),
 		Task: "fix the failing test", Reply: turn.ToolReply(""), Launcher: recorder,
 		Sessions: testSessions(t), Resume: resume,
 		Turn: runner.Turn{RunID: b.launcher.turn.RunID, Context: b.launcher.turn},

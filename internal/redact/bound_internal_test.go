@@ -33,7 +33,7 @@ func TestAKeysStageHoldsAFullLeadAndDecidesItAtTheEnd(t *testing.T) {
 		if k.missed != nil || k.added != handed {
 			t.Fatalf("%s: the stage took %d of %d claims and stopped with %v", name, k.added, handed, k.missed)
 		}
-		if held, term := indexBytes(k), claimsIndexBytes(claimsCap); held > term {
+		if held, term := indexBytes(k), claimsIndexBytes(claimsCap()); held > term {
 			t.Errorf("%s: the index takes %d bytes, past its term of %d", name, held, term)
 		}
 		most := keysBytes + holdBytes()
@@ -165,11 +165,11 @@ func TestAStreamDecidesItsDensestClaimsWithinTheirBound(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: the stream answered %v", sh.name, err)
 		}
-		if term := claimsIndexBytes(claimsCap); most > term {
+		if term := claimsIndexBytes(claimsCap()); most > term {
 			t.Errorf("%s: the claims' index took %d bytes, past its term of %d", sh.name, most, term)
 		}
 		t.Logf("%s: the claims' index took %d KiB at most, of a term of %d KiB", sh.name, most>>10,
-			claimsIndexBytes(claimsCap)>>10)
+			claimsIndexBytes(claimsCap())>>10)
 	}
 }
 
@@ -199,7 +199,7 @@ func amongKeyHeads(n int, line func(i int) string) string {
 // ([chunkedQueue.dropTo]).
 func TestAParkedStreamKeepsNoMoreClaimsThanTheirTerm(t *testing.T) {
 	lowerClaimsCap(t, keysBytes*claimsPerByte)
-	term := claimsIndexBytes(claimsCap)
+	term := claimsIndexBytes(claimsCap())
 	text := []byte(strings.Repeat(":pwd=\n", term/3/6))
 	s := NewLiveStream(io.Discard)
 	for at := 0; at < len(text); at += 64 << 10 {

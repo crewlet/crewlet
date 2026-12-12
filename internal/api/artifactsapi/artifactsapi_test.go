@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	estaterouter "github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -525,7 +526,7 @@ func TestAPurgeIsAnAdministratorsWithAFreshProof(t *testing.T) {
 		t.Errorf("the owner purging: %d %s", w.Code, w.Body)
 	}
 	stale := person("ada", iam.GrantAdmin)
-	stale.ReauthAt = time.Now().Add(-time.Minute)
+	stale.ReauthAt = fleettime.New(nil, nil).LapseIn(-time.Minute)
 	if w := g.do(stale, "POST", at(page, "/purge"), ``, keyed()...); w.Code != http.StatusForbidden ||
 		errorOf(t, w) != "step_up_required" {
 		t.Errorf("a stale administrator purging: %d %s", w.Code, w.Body)
@@ -915,7 +916,8 @@ func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 		{&artifactupload.UploadMismatch{Path: "a.css"}, 422, "upload_mismatch"},
 		{fullStore("a.css"), 507, "store_full"},
 		{&artifactupload.UploadMissing{Paths: []string{"a.css"}}, 409, "upload_missing"},
-		{&artifactupload.UploadsOutstanding{Scope: "principal", Until: time.Now().Add(time.Minute)}, 429, "uploads_outstanding"},
+		{&artifactupload.UploadsOutstanding{Scope: "principal", Until: fleettime.New(nil, nil).DeadlineIn(time.Minute),
+			RetryAfter: time.Minute}, 429, "uploads_outstanding"},
 		{&artifactupload.ContentRefused{Path: "a.png"}, 422, "content_refused"},
 		{&edits.Refused{Index: 1, Path: "index.html"}, 422, "edit_refused"},
 		{&lint.Refusal{Findings: []lint.Finding{{Path: "index.html", Message: "no"}}}, 422, "policy_refused"},
@@ -950,6 +952,24 @@ func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 		if w.Code != c.status || errorOf(t, w) != c.code {
 			t.Errorf("%v: answered %d %s, want %d %s", c.err, w.Code, errorOf(t, w), c.status, c.code)
 		}
+	}
+}
+
+// AN OUTSTANDING UPLOAD'S RETRY-AFTER IS THE HOLD'S TIME LEFT, ROUNDED UP: the
+// pipeline measured the most time left before the earliest hold passes on the
+// fleet's time, and a client told a second less would retry into the same
+// refusal.
+//
+// Mutation: answer the wait from the hold's shown instant and this node's
+// clock, or round it down, and the header is not "2".
+func TestAnOutstandingUploadsRetryAfterIsTheHoldsTimeLeftRoundedUp(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true)
+	g.pipeline.err = &artifactupload.UploadsOutstanding{Scope: "principal", Limit: 64, Held: 64,
+		Until: fleettime.StoredDeadline(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)), RetryAfter: 1500 * time.Millisecond}
+	w := g.do(person("sam"), "POST", at(page, "/versions"), publishV3, append(keyed(), "If-Match", ifMatch2)...)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "2" {
+		t.Errorf("answered %d with Retry-After %q, want 429 and 2", w.Code, w.Header().Get("Retry-After"))
 	}
 }
 
@@ -1111,13 +1131,16 @@ func (r *recorder) Handle(pattern string, _ http.Handler) { r.patterns = append(
 // THE GATE REFUSES TO BE BUILT WITHOUT WHAT IT DECIDES BY.
 func TestTheSurfaceRefusesAGateMissingWhatItDecidesBy(t *testing.T) {
 	t.Parallel()
+	clk := fleettime.New(nil, nil)
 	for name, gate := range map[string]artifactsapi.Gate{
-		"heads":         {Chart: chart{}, Limits: limits, Marks: &marks{}, Roster: roster{}, ExternalBase: externalBase},
-		"chart":         {Heads: &estate{}, Limits: limits, Marks: &marks{}, Roster: roster{}, ExternalBase: externalBase},
-		"limits":        {Heads: &estate{}, Chart: chart{}, Marks: &marks{}, Roster: roster{}, ExternalBase: externalBase},
-		"marks":         {Heads: &estate{}, Chart: chart{}, Limits: limits, Roster: roster{}, ExternalBase: externalBase},
-		"roster":        {Heads: &estate{}, Chart: chart{}, Limits: limits, Marks: &marks{}, ExternalBase: externalBase},
-		"external base": {Heads: &estate{}, Chart: chart{}, Limits: limits, Marks: &marks{}, Roster: roster{}},
+		"heads":         {Clock: clk, Chart: chart{}, Limits: limits, Marks: &marks{}, Roster: roster{}, ExternalBase: externalBase},
+		"chart":         {Clock: clk, Heads: &estate{}, Limits: limits, Marks: &marks{}, Roster: roster{}, ExternalBase: externalBase},
+		"limits":        {Clock: clk, Heads: &estate{}, Chart: chart{}, Marks: &marks{}, Roster: roster{}, ExternalBase: externalBase},
+		"marks":         {Clock: clk, Heads: &estate{}, Chart: chart{}, Limits: limits, Roster: roster{}, ExternalBase: externalBase},
+		"roster":        {Clock: clk, Heads: &estate{}, Chart: chart{}, Limits: limits, Marks: &marks{}, ExternalBase: externalBase},
+		"external base": {Clock: clk, Heads: &estate{}, Chart: chart{}, Limits: limits, Marks: &marks{}, Roster: roster{}},
+		"clock": {Heads: &estate{}, Chart: chart{}, Limits: limits, Marks: &marks{}, Roster: roster{},
+			ExternalBase: externalBase},
 	} {
 		if _, err := artifactsapi.New(artifactsapi.Options{Gate: gate, Reads: &estate{}, Writes: &writes{},
 			Objects: &objects{}, Uploads: func() (artifactsapi.Pipeline, error) { return nil, nil }}); err == nil {

@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/org"
@@ -215,7 +216,7 @@ func (r *answerRig) tool(t *testing.T) tools.Callable {
 	company := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "Founder"}}}
 	authorize := r.authorize
 	if authorize == nil {
-		authorize = builtin.Decide(authz.NoChart{})
+		authorize = builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Knowledge: r.search,

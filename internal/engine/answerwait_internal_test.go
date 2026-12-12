@@ -114,6 +114,7 @@ func TestADeliveryThatReachesAHeldSeatTakesTheHoldTheQueueRefused(t *testing.T) 
 	rt := e.sandbox.Load()
 	hold := &refusedOnce{inner: seatHold{engine: e}}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Answers: e.answers, Queue: e.backends.Queue, Pending: rt.pending,
 		Manager: rt.coordinator.Manager(), Resume: &resumeSpy{}, Hold: hold,
@@ -343,6 +344,7 @@ func spyRuntime(t *testing.T, e *Engine) (*sandbox.Coordinator, *resumeSpy) {
 	}
 	resumer := &resumeSpy{}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Answers: e.answers, Queue: e.backends.Queue, Pending: rt.pending,
 		Manager: rt.coordinator.Manager(), Resume: resumer,
@@ -444,6 +446,7 @@ func TestAnInheritedAnswerResumesAsItsSeatIsEstablished(t *testing.T) {
 		return refusal, refused
 	}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Answers: e.answers, Queue: e.backends.Queue, Pending: store,
 		Manager: rt.coordinator.Manager(), Resume: resumer,

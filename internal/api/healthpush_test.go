@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -95,7 +96,7 @@ func TestTheHealthPushIsTheWholeEnvelope(t *testing.T) {
 	}})
 	a := newApp(t, api.Options{
 		State:          state,
-		Sources:        queries.Sources{Company: active(t)},
+		Sources:        queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 		HealthInterval: 20 * time.Millisecond,
 		Runtime: &fakeRuntime{state: api.RuntimeState{
 			InFlight: 2, Posture: "serve", AppliedEpoch: 41,
@@ -144,7 +145,7 @@ func TestAnAnonymousHealthReadCarriesCountsOnly(t *testing.T) {
 	t.Parallel()
 	nodes := 2
 	a := newApp(t, api.Options{
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 		Runtime: &fakeRuntime{state: api.RuntimeState{Posture: "serve"}, fleet: api.FleetState{
 			LiveNodes: &nodes,
 			Alarms:    []statelog.Kind{statelog.KindBackupAge},
@@ -269,7 +270,7 @@ func TestAWedgedPresenceReadDoesNotHangTheProbes(t *testing.T) {
 		fleet:         api.FleetState{Alarms: []statelog.Kind{statelog.KindBackupAge}},
 		presenceHangs: true,
 	}
-	a := newApp(t, api.Options{Sources: queries.Sources{Company: active(t)}, Runtime: runtime})
+	a := newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)}, Runtime: runtime})
 	srv := httptest.NewServer(a)
 	t.Cleanup(srv.Close)
 

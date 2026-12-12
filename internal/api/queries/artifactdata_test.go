@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -156,9 +157,9 @@ func dataRegistry(t *testing.T) (*queries.Registry, *dataReads) {
 func dataRegistryWithMarks(t *testing.T) (*queries.Registry, *dataReads, *dataMarks) {
 	t.Helper()
 	reads, marks := &dataReads{}, &dataMarks{}
-	gate := artifactsapi.Gate{Heads: dataHeads{}, Chart: authz.NoChart{}, Marks: marks,
+	gate := artifactsapi.Gate{Clock: fleettime.New(nil, nil), Heads: dataHeads{}, Chart: authz.NoChart{}, Marks: marks,
 		Limits: func() artifacts.Limits { return artifacts.Limits{DataBytes: 1 << 30, DataStoreBytes: 32 << 20} }}
-	return registryOver(t, queries.Sources{ArtifactData: &queries.ArtifactDataSource{Gate: gate, Reads: reads}}),
+	return registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), ArtifactData: &queries.ArtifactDataSource{Gate: gate, Reads: reads}}),
 		reads, marks
 }
 
@@ -169,7 +170,7 @@ func dataPerson(t *testing.T, seat string, grants ...iam.Grant) context.Context 
 	return iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.NewSHA1(uuid.Nil, []byte(seat)),
 		Login: seat + ".person", Kind: iam.KindPerson, Seat: seat,
 		Grants: append([]iam.Grant{iam.GrantArtifacts}, grants...),
-		Stage:  iam.StageActive, Via: iam.SessionName("lineage-" + seat), ReauthAt: time.Now().Add(time.Hour)})
+		Stage:  iam.StageActive, Via: iam.SessionName("lineage-" + seat), ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)})
 }
 
 // dataQuestions is every datastore question decided per artifact.

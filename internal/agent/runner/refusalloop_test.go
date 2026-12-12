@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/skills"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -55,7 +56,7 @@ func TestTheGP38LoopIsStoppedAndCounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := builtin.Register(reg, builtin.Deps{ToolSkills: registry,
-		Authorize: builtin.Decide(authz.NoChart{})}); err != nil {
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil))}); err != nil {
 		t.Fatal(err)
 	}
 	rec, err := metrics.New()

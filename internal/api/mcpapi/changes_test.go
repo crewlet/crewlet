@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcpreview"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -95,9 +96,9 @@ func (f *fakeReviews) PutMCPAccepted(_ context.Context, a coord.MCPAcceptedTool,
 // reviewSurface is the surface over reviews and docs.
 func reviewSurface(t *testing.T, reviews *fakeReviews, docs *fakeToolDocuments, audit *recordedAudit) *mcpapi.Service {
 	t.Helper()
-	opts := mcpapi.Options{Company: func() *config.Company { return nil },
+	opts := mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return nil },
 		Registry: &fakeRegistry{}, Detail: listedDetail(), Restarter: &fakeRestarter{}, Checker: &fakeChecker{},
-		Tools: docs, Values: valueStore(t), SignIns: &fakeSignIns{}, Audit: audit, Guard: authz.ContextGuard(authz.NoChart{})}
+		Tools: docs, Values: valueStore(t), SignIns: &fakeSignIns{}, Audit: audit, Guard: authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil))}
 	if reviews != nil {
 		opts.Reviews = reviews
 	}
@@ -285,10 +286,10 @@ func TestAlwaysAllowAcceptsTheDefinitionTheCallWasMadeUnder(t *testing.T) {
 	reviews, docs := trackerReview(), &fakeToolDocuments{}
 	run := waitingRun()
 	run.HeldCall.Raw, run.HeldCall.Digest = "close_issue", reviewDigest("v2")
-	opts := mcpapi.Options{Company: func() *config.Company { return nil },
+	opts := mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return nil },
 		Registry: &fakeRegistry{}, Detail: listedDetail(), Restarter: &fakeRestarter{}, Checker: &fakeChecker{},
 		Tools: docs, Values: valueStore(t), SignIns: &fakeSignIns{}, Audit: &recordedAudit{}, Approvals: &fakeApprovals{run: run},
-		Reviews: reviews, Guard: authz.ContextGuard(leadOf{lead: "cto", seat: "swe"})}
+		Reviews: reviews, Guard: authz.ContextGuard(leadOf{lead: "cto", seat: "swe"}, fleettime.New(nil, nil))}
 	svc, err := mcpapi.New(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -377,11 +378,11 @@ func alwaysAllow(t *testing.T, reviews *fakeReviews, raw, digest string) {
 	t.Helper()
 	run := waitingRun()
 	run.HeldCall.Raw, run.HeldCall.Tool, run.HeldCall.Digest = raw, "tr_"+raw, digest
-	svc, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return nil },
+	svc, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return nil },
 		Registry: &fakeRegistry{}, Detail: listedDetail(), Restarter: &fakeRestarter{}, Checker: &fakeChecker{},
 		Tools: &fakeToolDocuments{}, Values: valueStore(t), SignIns: &fakeSignIns{}, Audit: &recordedAudit{},
 		Approvals: &fakeApprovals{run: run}, Reviews: reviews,
-		Guard: authz.ContextGuard(leadOf{lead: "cto", seat: "swe"})})
+		Guard: authz.ContextGuard(leadOf{lead: "cto", seat: "swe"}, fleettime.New(nil, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

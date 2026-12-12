@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/workapi"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 )
 
@@ -21,7 +22,7 @@ type workStub struct{ reached int }
 func (s *workStub) Routes(mux authz.Mux) error {
 	router := authz.NewRouter(mux, func(*http.Request, authz.Policy) authz.Decision {
 		return authz.Decision{Allowed: true, Reason: authz.ReasonGrant}
-	})
+	}, fleettime.New(nil, nil))
 	return router.Handle("POST /worklet/items",
 		authz.Policy{Action: authz.ActionWorkCreate},
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -105,7 +106,7 @@ func TestTheRealWriteSurfaceMountsBesideTheReads(t *testing.T) {
 		},
 		PageStore: unreadPages{},
 	}
-	surface, err := workapi.New(workapi.Options{
+	surface, err := workapi.New(workapi.Options{Clock: fleettime.New(nil, nil),
 		Halves:   func() (workapi.Halves, bool) { return halves, true },
 		Chart:    authz.NoChart{},
 		Operator: operatorSurface(t, halves.Work),

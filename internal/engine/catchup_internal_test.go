@@ -23,6 +23,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
@@ -64,7 +65,7 @@ func TestTheWebhookEdgeStopsWhenToldAndADrainingNodeStartsNone(t *testing.T) {
 		e := &Engine{backends: &Backends{Fleet: fleet}}
 		e.StartWebhookEdge(t.Context(), neverReady)
 		synctest.Wait()
-		if rec, err := fleet.EdgeServing(t.Context()); err != nil || rec.ServedAt.IsZero() {
+		if rec, err := fleet.EdgeServing(t.Context()); err != nil || rec.StoredAt.IsZero() {
 			t.Fatalf("the serving edge did not beat: %+v, %v", rec, err)
 		}
 		e.stopWebhookEdge()
@@ -79,10 +80,20 @@ func TestTheWebhookEdgeStopsWhenToldAndADrainingNodeStartsNone(t *testing.T) {
 		d.shuttingDown.Store(true)
 		d.StartWebhookEdge(t.Context(), neverReady)
 		synctest.Wait()
-		if rec, _ := draining.EdgeServing(t.Context()); !rec.ServedAt.IsZero() {
-			t.Fatalf("a draining node reported its edge serving at %v", rec.ServedAt)
+		if rec, _ := draining.EdgeServing(t.Context()); !rec.StoredAt.IsZero() {
+			t.Fatalf("a draining node reported its edge serving at %v", rec.StoredAt)
 		}
 	})
+}
+
+// onDeliveryClock is a fleet whose delivery memory stamps on a clock the case
+// sets with the func it returns.
+func onDeliveryClock(at time.Time) (*coordmemory.Fleet, func(time.Time)) {
+	var registry atomic.Int64
+	registry.Store(at.UnixNano())
+	fleet := coordmemory.NewFleet()
+	fleet.Clock = func() time.Time { return time.Unix(0, registry.Load()).UTC() }
+	return fleet, func(at time.Time) { registry.Store(at.UnixNano()) }
 }
 
 // A SLACK APP QUIET SINCE THE EDGE CAME BACK IS REPORTED, as events Slack may
@@ -90,27 +101,30 @@ func TestTheWebhookEdgeStopsWhenToldAndADrainingNodeStartsNone(t *testing.T) {
 func TestASlackAppQuietSinceTheEdgeWasAwayIsReported(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	fleet := coordmemory.NewFleet()
+	away := time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC)
+	back := away.Add(2 * time.Hour)
+	fleet, set := onDeliveryClock(back)
 	company := &Company{}
 	e := &Engine{backends: &Backends{Fleet: fleet}}
 	e.epoch.current.Store(company)
 	e.hooks.built = company
 	e.hooks.material = webhooks.Secrets{Slack: map[string]string{"ceo": "s1", "sre": "s2"}}
 
-	away := time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC)
-	back := away.Add(2 * time.Hour)
-	if got := e.slackDeliveriesMissed(ctx, back); got != nil {
+	if got := e.slackDeliveriesMissed(ctx); got != nil {
 		t.Fatalf("with no absence recorded, reported %+v", got)
 	}
 	for _, at := range []time.Time{away, back} {
-		if err := redeliver.Beat(ctx, fleet, at); err != nil {
+		set(at)
+		if err := redeliver.Beat(ctx, fleet); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := fleet.RememberDelivery(ctx, redeliver.AppKey("slack", "sre"), back.Add(time.Minute)); err != nil {
+	set(back.Add(time.Minute))
+	if err := fleet.RememberDelivery(ctx, redeliver.AppKey("slack", "sre")); err != nil {
 		t.Fatal(err)
 	}
-	got := e.slackDeliveriesMissed(ctx, back.Add(time.Hour))
+	set(back.Add(time.Hour))
+	got := e.slackDeliveriesMissed(ctx)
 	if len(got) != 1 || got[0].Kind != integration.FindingDeliveriesMissed ||
 		!slices.Equal(got[0].Subjects, []string{"ceo"}) {
 		t.Fatalf("reported %+v, want one deliveries_missed naming ceo", got)
@@ -118,22 +132,25 @@ func TestASlackAppQuietSinceTheEdgeWasAwayIsReported(t *testing.T) {
 }
 
 // A HOOK SWITCHED BACK ON IS REPORTED BY THE PASS, whoever woke it, for as
-// long as GitLab keeps the failures that switched it off: a catch-up wakes
-// hooks outside any pass.
+// long as GitLab keeps the failures that switched it off, counted on the
+// delivery memory's clock: a catch-up wakes hooks outside any pass.
 func TestAHookAWakeSwitchedBackOnIsReportedForGitLabsWindow(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	e := &Engine{backends: &Backends{Fleet: coordmemory.NewFleet()}}
+	at := time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC)
+	fleet, set := onDeliveryClock(at)
+	e := &Engine{backends: &Backends{Fleet: fleet}}
 	woken := gitlab.HookRef{Group: 7, ID: 41}
 	quiet := gitlab.HookRef{Project: "acme/api", ID: 42}
-	at := time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC)
-	e.noteHookWoken(ctx, woken, at)
+	e.noteHookWoken(ctx, woken)
 
-	got := e.gitlabWokenFindings(ctx, []gitlab.HookRef{woken, quiet}, at.Add(time.Hour))
+	set(at.Add(time.Hour))
+	got := e.gitlabWokenFindings(ctx, []gitlab.HookRef{woken, quiet})
 	if len(got) != 1 || got[0].Kind != integration.FindingDeliveriesMissed || got[0].Subject != woken.String() {
 		t.Fatalf("reported %+v, want one deliveries_missed for %s", got, woken)
 	}
-	if late := e.gitlabWokenFindings(ctx, []gitlab.HookRef{woken}, at.Add(gitlab.EventHorizon)); late != nil {
+	set(at.Add(gitlab.EventHorizon))
+	if late := e.gitlabWokenFindings(ctx, []gitlab.HookRef{woken}); late != nil {
 		t.Fatalf("past GitLab's window, reported %+v", late)
 	}
 }
@@ -157,9 +174,9 @@ func TestTheCatchUpStartsOnceTheNodeIsReady(t *testing.T) {
 		defer e.stopWebhookEdge()
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if rec, _ := fleet.EdgeServing(t.Context()); rec.ServedAt.IsZero() || rounds.Load() != 0 {
+		if rec, _ := fleet.EdgeServing(t.Context()); rec.StoredAt.IsZero() || rounds.Load() != 0 {
 			t.Fatalf("before the node was ready the edge beat at %v and %d rounds ran, want a beat and none",
-				rec.ServedAt, rounds.Load())
+				rec.StoredAt, rounds.Load())
 		}
 		ready.Store(true)
 		time.Sleep(readyPoll)
@@ -217,19 +234,21 @@ func gitlabEvent(id int64, delivery string, at time.Time) gitlab.HookEvent {
 func TestAGitLabDeliveryResentBeforeTheMemoryBeganIsNotAskedAgain(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	fleet := coordmemory.NewFleet()
 	now := time.Now()
 	began := now.Add(-3 * 24 * time.Hour)
-	if err := redeliver.Beat(ctx, fleet, began); err != nil {
+	fleet := coordmemory.NewFleet()
+	fleet.Clock = func() time.Time { return began }
+	if err := redeliver.Beat(ctx, fleet); err != nil {
 		t.Fatal(err)
 	}
+	fleet.Clock = nil
 	f := &fakeGitLab{failed: []gitlab.HookEvent{
 		gitlabEvent(20, "after", now.Add(-time.Hour)),
 		gitlabEvent(10, "resent-by-a-person", now.Add(-4*24*time.Hour)),
 	}}
 	f.onSend = func(string) {
 		// The edge takes the resend, as the synchronous answer requires.
-		_ = fleet.RememberDelivery(ctx, redeliver.DeliveryKey("gitlab", "after"), now)
+		_ = fleet.RememberDelivery(ctx, redeliver.DeliveryKey("gitlab", "after"))
 	}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
@@ -238,13 +257,13 @@ func TestAGitLabDeliveryResentBeforeTheMemoryBeganIsNotAskedAgain(t *testing.T) 
 		t.Fatal(err)
 	}
 	rec, err := fleet.EdgeServing(ctx)
-	if err != nil || !rec.RememberedSince.Equal(began) {
+	if err != nil || !rec.RememberedSince.Equal(coord.StoredOn[coord.InDeliveries](began)) {
 		t.Fatalf("the first beat recorded the memory beginning at %v (%v), want %v", rec.RememberedSince, err, began)
 	}
 	hook := &gitlabHook{client: client, hook: gitlab.HookRef{Group: 7, ID: 1},
-		woken: func(context.Context, gitlab.HookRef, time.Time) {}}
+		woken: func(context.Context, gitlab.HookRef) {}}
 	c := redeliver.CatchUp{Memory: fleet, Claims: fleet, Edge: fleet}
-	outs := c.Drain(ctx, rec.RememberedSince, hook)
+	outs := c.Drain(ctx, rec.RememberedSince.Shown(), hook)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !slices.Equal(f.resent, []string{"20"}) || len(outs) != 1 || outs[0].Older != 1 || outs[0].Stopped != nil {

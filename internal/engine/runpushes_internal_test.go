@@ -7,7 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -314,14 +317,21 @@ func TestRunPushesRefusesWhatItCannotRead(t *testing.T) {
 }
 
 // THE RESUMED EXECUTOR'S RECORD CARRIES THE RUN'S WHOLE ACCOUNT: the box off
-// the run's row, the refs its report named and what its push record says it
-// pushed, each as the resume handed it over.
+// the run's row, the refs its report named, what its push record says it
+// pushed, and who held its browser in its round, each as the resume handed it
+// over; holds the row keeps of another round are none of this one's.
 //
-// Mutation: drop the push record from runRecordOf, or from accountOf — red.
+// Mutation: drop the push record from runRecordOf, or from accountOf; drop
+// the holds or their dropped count from runRecordOf; read them whatever round
+// they name — each red.
 func TestAResumedRecordCarriesTheRunsWholeAccount(t *testing.T) {
 	t.Parallel()
 	run := pushedRun()
-	run.Harness, run.SandboxID = "claude-code", "box-1"
+	run.Harness, run.SandboxID, run.Round = "claude-code", "box-1", runLaunch
+	from := time.Date(2026, 12, 5, 14, 5, 0, 0, time.UTC)
+	run.BrowserHolds = &sandbox.BrowserHolds{Round: runLaunch, Dropped: 2, Holds: []sandbox.BrowserHold{
+		{Launch: runLaunch, Epoch: 4, Seat: "jane", From: from, To: from.Add(time.Minute),
+			EndedBy: coord.ControlReleased}, {Launch: runLaunch, Epoch: 5, Seat: "kim", From: from.Add(time.Hour)}}}
 	pushed := []sandbox.PushedRef{{Repo: "web", Ref: "refs/heads/seats/swe/ENG-42", Old: gitlet.ZeroOID,
 		New: oidOf("3"), Pushes: 3}}
 	got := runRecordOf(run, accountOf(sandbox.ResumeRequest{
@@ -330,13 +340,22 @@ func TestAResumedRecordCarriesTheRunsWholeAccount(t *testing.T) {
 	}))
 	want := []types.PushedRefRecord{{Repo: "web", Ref: "refs/heads/seats/swe/ENG-42", Old: gitlet.ZeroOID,
 		New: oidOf("3"), Pushes: 3}}
+	holds := []turn.BrowserHold{{Seat: "jane", From: from, To: from.Add(time.Minute), EndedBy: coord.ControlReleased},
+		{Seat: "kim", From: from.Add(time.Hour)}}
 	if got.Harness != "claude-code" || got.SandboxID != "box-1" || got.LaunchID != runLaunch ||
 		!slices.Equal(got.DeliveredRefs, []string{"https://example.com/pr/9"}) || got.RefsElided != 1 ||
-		!slices.Equal(got.Pushed, want) || got.PushedElided != 2 || got.PushedUnread != "" {
+		!slices.Equal(got.Pushed, want) || got.PushedElided != 2 || got.PushedUnread != "" ||
+		!slices.Equal(got.BrowserHolds, holds) || got.BrowserHoldsDropped != 2 {
 		t.Errorf("the resumed record = %+v, want the run's box and its whole account", got)
 	}
 	unread := runRecordOf(run, accountOf(sandbox.ResumeRequest{Run: run, PushedUnread: "Gitlet is down"}))
 	if unread.PushedUnread != "Gitlet is down" || unread.Pushed != nil {
 		t.Errorf("an unread record = %+v, want the reason and no refs", unread)
+	}
+	run.Round = "0190d8f0-0000-7000-8000-0000000000f2"
+	if next := runRecordOf(run, accountOf(sandbox.ResumeRequest{Run: run})); next.BrowserHolds != nil ||
+		next.BrowserHoldsDropped != 0 {
+		t.Errorf("a new round's record carries %+v and %d dropped of the round before", next.BrowserHolds,
+			next.BrowserHoldsDropped)
 	}
 }

@@ -126,8 +126,25 @@ func openFleetVia(t testing.TB, client jetstream.JetStream, reach Reach, prefix 
 	if err != nil {
 		t.Fatalf("OpenFleet: %v", err)
 	}
+	return jumpable(store, prefix)
+}
+
+// jumpable hands store the clock jump every handle on its prefix shares
+// ([FleetStore.JumpStoreClock]).
+func jumpable(store *FleetStore, prefix string) *FleetStore {
+	jump, _ := storeJumps.LoadOrStore(prefix, new(atomic.Int64))
+	store.jumped = jump.(*atomic.Int64)
 	return store
 }
+
+// storeJumps is each store's jump by its prefix, shared by every handle on it
+// as its bucket's clock is.
+var storeJumps sync.Map
+
+// JumpStoreClock moves the clock every handle on f's store judges by forward
+// by d (coordtest.StoreClockJumper). The broker goes on stamping on its own
+// clock, so a stamp made after a jump reads d older than it is.
+func (f *FleetStore) JumpStoreClock(d time.Duration) { f.jumped.Add(int64(d)) }
 
 // AND AN EMPTY BUCKET IS NOT AN ERROR. The nil entry, the end of the initial
 // values, is the only successful end of a walk, so "there are no keys" stays

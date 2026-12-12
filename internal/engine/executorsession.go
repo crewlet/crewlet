@@ -415,7 +415,7 @@ func mediaReadersUnread(ctx, room context.Context, what string, err error) strin
 // amendment, "Mid-upgrade").
 func stampReaders(self string, read mediaReads) (map[string]int, []string) {
 	out := make(map[string]int, len(read.stamps)+len(read.held))
-	stored := make(map[string]time.Time, len(read.stamps))
+	stored := make(map[string]coord.Stored[coord.InPositions], len(read.stamps))
 	for _, r := range read.stamps {
 		out[r.NodeID], stored[r.NodeID] = r.CaptureStampVersion, r.StoredAt
 	}

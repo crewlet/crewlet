@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
@@ -104,6 +105,10 @@ type App struct {
 	// now is the clock, shared with the stream service so a hydration
 	// window and a health tick cannot disagree about what time it is.
 	now func() time.Time
+
+	// fleet is the fleet's time every route of this app is decided on
+	// ([Options.FleetTime]).
+	fleet fleettime.Clock
 
 	// queries is the read surface both transports answer from.
 	queries *queries.Registry
@@ -473,6 +478,12 @@ type Options struct {
 	// and the clock of the projection a nil [Options.State] builds.
 	Now func() time.Time
 
+	// FleetTime is the fleet's time a step-up proof is stamped and judged on
+	// (ADR-0203): every route's one reading ([authz.DecidedAt]), the guard's
+	// proof of a credential presented here, and the questions'
+	// ([queries.Sources.FleetTime]). REQUIRED: the engine's FleetTime().
+	FleetTime fleettime.Clock
+
 	// HealthInterval overrides the shared tick's cadence.
 	HealthInterval time.Duration
 
@@ -730,7 +741,7 @@ func New(opts Options) (*App, error) {
 	}
 
 	a := &App{
-		guard: auth.New(opts.Bootstrap).BindSeats(opts.SeatBindings).
+		guard: auth.New(opts.Bootstrap, opts.FleetTime).BindSeats(opts.SeatBindings).
 			WithSignIn(signInPolicyOf(opts.Bootstrap, companyOf(opts.Sources.Company))).
 			WithDevPrincipal(opts.DevPrincipal).WithSessions(opts.Sessions).
 			WithTokens(opts.Tokens).
@@ -742,6 +753,7 @@ func New(opts Options) (*App, error) {
 		nodeID:       opts.Sources.NodeID,
 		queueBackend: opts.QueueBackend,
 		now:          now,
+		fleet:        opts.FleetTime,
 		// DERIVED FROM THE SOURCE THAT ALREADY EXISTS, rather than a
 		// second field an embedder could set inconsistently with it:
 		// Sources.Company reads the CURRENT epoch, and "is there one" is
@@ -770,6 +782,8 @@ func New(opts Options) (*App, error) {
 		// company, and a directory captured at boot would keep linking a
 		// removed seat and miss every seat added since.
 		Seats: opts.Sources.Seats,
+		// The fleet's time a watch and an audience are decided on.
+		Fleet: opts.FleetTime,
 		// The three config-derived surfaces, read live for the same
 		// reason Seats is: an apply replaces the company. The roster is
 		// the CONFIGURATION alone: what each seat is doing comes from the
@@ -848,6 +862,7 @@ func New(opts Options) (*App, error) {
 	// answering one question from two implementations is how they end up
 	// disagreeing with nobody noticing.
 	sources := opts.Sources
+	sources.FleetTime = opts.FleetTime
 	if sources.State == nil {
 		sources.State = state
 	}
@@ -968,7 +983,7 @@ func New(opts Options) (*App, error) {
 		Reviews: reviewDesk(sources, opts.Runtime.MCPAccepted()), Audit: opts.Audit,
 		// OVER THE CHART, which an approval asks: whether the caller leads
 		// the seat whose run made the held call.
-		Guard: authz.ContextGuard(sources.Chart)})
+		Guard: authz.ContextGuard(sources.Chart, opts.FleetTime), Clock: opts.FleetTime})
 	if err != nil {
 		return nil, err
 	}
@@ -976,13 +991,31 @@ func New(opts Options) (*App, error) {
 	// engine built followers: decided as `executor_browser` is, by the same
 	// decision over the same record, and held to its credential as the
 	// socket is (internal/api/browserapi).
+	// TAKEN by a person who may steer the seat, where the engine's store
+	// offers the control class: decided on the run's record and the holder's
+	// view, which a node with followers always reads, so browserapi.New
+	// refuses a control missing either rather than mounting none. Whether the
+	// person asking may take it is offered on `executor_browser` too, its
+	// reader asked with the take's own admission (browserapi.Service.Offering).
 	if watches := opts.Runtime.BrowserWatches(); watches != nil {
-		a.browser, err = browserapi.New(browserapi.Options{Watches: watches, Decide: sources.MayWatchBrowser,
+		o := browserapi.Options{Watches: watches, Decide: sources.MayWatchBrowser,
 			Recheck: sources.WatchDecision, Holds: a.stream, Credentials: a.guard,
-			Guard: authz.ContextGuard(sources.Chart), CrossSite: a.csrf, Audit: opts.Audit, Now: now})
+			Chart: sources.Chart, Clock: opts.FleetTime, CrossSite: a.csrf, Audit: opts.Audit, Now: now}
+		if controls := opts.Runtime.BrowserControls(); controls != nil {
+			o.Controls, o.Runs, o.Views = controls, sources.Sandbox, opts.Runtime.BrowserViews()
+			o.Company = func() *org.Organization {
+				if sources.Company == nil {
+					return nil
+				}
+				_, company := sources.Company()
+				return company
+			}
+		}
+		a.browser, err = browserapi.New(o)
 		if err != nil {
 			return nil, fmt.Errorf("api: %w", err)
 		}
+		sources.ExecutorBrowser = a.browser.Offering(sources.ExecutorBrowser)
 	}
 	// Only the engine knows which parsers registered and what its ${VAR}s
 	// resolved to, so both are read off the runtime rather than taken from
@@ -1435,6 +1468,7 @@ func (o Options) missing() error {
 		{"Objects", o.Objects == nil},
 		{"Nodes", o.Nodes == nil},
 		{"AuthEvents", o.AuthEvents == nil},
+		{"FleetTime", o.FleetTime.IsZero()},
 		{"Audit", o.Audit == nil},
 	} {
 		if field.absent {
@@ -1465,7 +1499,7 @@ func (o Options) missing() error {
 // never one an operator stops checking. The METHOD picks the verb, the one
 // read/write line this surface already keys on.
 func (a *App) mountDeployment(mux authz.Mux) error {
-	router := authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}))
+	router := authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}, a.fleet), a.fleet)
 	var failures []error
 	a.deploymentRoutes(func(pattern string, does authz.Effect, h http.HandlerFunc) {
 		policy := deploymentPolicy(pattern)

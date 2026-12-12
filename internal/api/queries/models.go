@@ -420,13 +420,19 @@ type nodeModels struct {
 	models   map[string]coord.ModelStatus
 }
 
-// modelReports is every live node's model rows, ordered by node id. The lease
-// table and the status records are the answer, so an unreadable one is an
-// error rather than a fleet with no nodes.
-func (s Sources) modelReports(ctx context.Context) ([]nodeModels, error) {
+// modelReports is every live node's model rows, ordered by node id, and the
+// node status bucket's clock read after them, which their windows are judged
+// on ([coord.ModelStatus.SitOutLeft]). The lease table, the status records
+// and the clock are the answer, so an unreadable one is an error rather than
+// a fleet with no nodes or a window judged on another clock.
+func (s Sources) modelReports(ctx context.Context) ([]nodeModels, coord.StoreNow[coord.InNodeStatus], error) {
+	var statusNow coord.StoreNow[coord.InNodeStatus]
 	leases, records, err := s.liveStatuses(ctx, coord.NodeStatusRead{Models: true})
 	if err != nil {
-		return nil, err
+		return nil, statusNow, err
+	}
+	if statusNow, err = coord.ReadStoreNow[coord.InNodeStatus](ctx, s.NodeStatuses); err != nil {
+		return nil, statusNow, err
 	}
 	out := make([]nodeModels, 0, len(leases))
 	for _, lease := range leases {
@@ -441,7 +447,7 @@ func (s Sources) modelReports(ctx context.Context) ([]nodeModels, error) {
 		out = append(out, r)
 	}
 	slices.SortFunc(out, func(a, b nodeModels) int { return cmp.Compare(a.node, b.node) })
-	return out, nil
+	return out, statusNow, nil
 }
 
 // llmEntries answers what each configured model is doing, across the fleet.
@@ -457,7 +463,7 @@ func (s Sources) modelReports(ctx context.Context) ([]nodeModels, error) {
 // reads each model's condition with nothing that names a credential, an
 // account, a vendor's sentence or a cost.
 func (s Sources) llmEntries(ctx context.Context, _ Params) (any, error) {
-	reports, err := s.modelReports(ctx)
+	reports, statusNow, err := s.modelReports(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -481,7 +487,7 @@ func (s Sources) llmEntries(ctx context.Context, _ Params) (any, error) {
 		}
 		for _, key := range company.Providers.ProviderOrder() {
 			entry := company.Providers.LLM[key]
-			e := s.modelEntry(company, organization, key, &entry, local[key], reports,
+			e := s.modelEntry(company, organization, key, &entry, local[key], reports, statusNow,
 				usage[key], now)
 			if d, ok := devices[key]; ok {
 				view := DeviceOf(d)
@@ -567,10 +573,17 @@ func (s Sources) runningDevices(ctx context.Context) (map[string]coord.DeviceSig
 	return out, nil
 }
 
-// modelEntry is one entry's admin reading.
+// modelEntry is one entry's admin reading, its window judged at statusNow
+// and restated at now, read right after it.
+//
+// THE WINDOW WITH THE MOST LEFT ON THE BUCKET'S CLOCK, shown as ending at now
+// plus what is left: the writer's Until is its own clock's, so by it a node an
+// hour ahead would show its window an hour late, and the latest by Until is
+// the latest by whose clock runs ahead. now follows the clock's read, so the
+// shown end is late by at most that read, never early.
 func (s Sources) modelEntry(company *config.Company, organization *org.Organization, key string,
 	entry *config.LLMProvider, local LocalModel, reports []nodeModels,
-	usage ModelUsage, now time.Time) ModelEntry {
+	statusNow coord.StoreNow[coord.InNodeStatus], usage ModelUsage, now time.Time) ModelEntry {
 
 	e := ModelEntry{Key: key, Harness: string(cmp.Or(entry.Harness, config.Harness("claude-code"))),
 		Model: entry.Model, UsedBy: usedBy(company, key),
@@ -619,6 +632,7 @@ func (s Sources) modelEntry(company *config.Company, organization *org.Organizat
 				strconv.Itoa(int(local.TokenLifetime/(24*time.Hour))) + "d")
 		}
 	}
+	var most time.Duration
 	for _, r := range reports {
 		m, ok := r.models[key]
 		if !ok {
@@ -637,13 +651,14 @@ func (s Sources) modelEntry(company *config.Company, organization *org.Organizat
 			}
 			e.SignIn.HostLogins = append(e.SignIn.HostLogins, h)
 		}
-		if out := m.SittingOut; out != nil && out.Until.After(now) {
-			if e.SittingOut == nil || out.Until.After(e.SittingOut.Until) {
+		if out, left := m.SittingOut, m.SitOutLeft(statusNow); left > 0 {
+			if e.SittingOut == nil || left > most {
 				nodes := []string{}
 				if e.SittingOut != nil {
 					nodes = e.SittingOut.Nodes
 				}
-				e.SittingOut = &ModelSittingOut{Until: out.Until, Window: out.Window,
+				most = left
+				e.SittingOut = &ModelSittingOut{Until: now.Add(left), Window: out.Window,
 					Said: out.Said, Since: out.Since, Nodes: nodes}
 				if !out.ResetsAt.IsZero() {
 					resets := out.ResetsAt

@@ -347,11 +347,25 @@ type NodeRuntime interface {
 	// engine built no reader: read here for ExecutorTails' reason.
 	ExecutorBrowsers() queries.ExecutorBrowsers
 
+	// BrowserViews is that reader as a take reads the holder's view of a
+	// seat's browser, told of each change to its control a gesture on this
+	// node stored, so the node's next read asks the holder afresh: nil where
+	// the engine built no reader. Read here for ExecutorTails' reason.
+	BrowserViews() browserapi.Views
+
 	// BrowserWatches judges and starts a person's stream of a seat's browser
 	// on this node (`GET /executors/{turn_id}/browser/frames`), nil where
 	// the engine built no followers, which mounts no stream: read here for
 	// ExecutorTails' reason.
 	BrowserWatches() browserapi.Watches
+
+	// BrowserControls takes and ends a person's control of a seat's browser
+	// (`PUT` and `DELETE /executors/{turn_id}/browser/control`) in the
+	// coordination store's control class, and opens the seat a run's record
+	// names under its seal, which a take and every renewal are decided on:
+	// nil where the store offers no control class, which mounts no control
+	// route. Read here for ExecutorTails' reason.
+	BrowserControls() browserapi.Controls
 
 	// MCPValues is the secret store a server's value is sealed in, under
 	// the engine's keyring.

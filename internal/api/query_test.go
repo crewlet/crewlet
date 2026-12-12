@@ -27,6 +27,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -96,7 +97,7 @@ func seededApp(t *testing.T, mutate func(*api.Options)) *api.App {
 
 	opts := api.Options{
 		State: state,
-		Sources: queries.Sources{
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 			State: state, Events: eventfan.Solo("node-a", db.Events()),
 			Usage: usage.Reader{Estate: db.Replicated()}, Company: companySource(t, company),
 			Coord: leases,

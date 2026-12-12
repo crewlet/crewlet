@@ -96,7 +96,8 @@ func (f *FleetStore) NodeStatusRecords(ctx context.Context, read coord.NodeStatu
 				return nil
 			}
 			// COPIED: the entry's buffer belongs to the client.
-			rows = append(rows, coord.NodeStatusRow{Key: key, Value: bytes.Clone(kve.Value())})
+			rows = append(rows, coord.NodeStatusRow{Key: key, Value: bytes.Clone(kve.Value()),
+				Stored: stampOf[coord.InNodeStatus](kve)})
 			return nil
 		})
 	if err != nil {

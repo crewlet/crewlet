@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -25,7 +26,7 @@ import (
 // person is a signed-in person holding grants, proved an hour ago.
 func person(stage iam.Stage, grants ...iam.Grant) iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson, Stage: stage,
-		Grants: grants, ReauthAt: time.Now().Add(-time.Hour)}
+		Grants: grants, ReauthAt: fleettime.New(nil, nil).LapseIn(-time.Hour)}
 }
 
 // everyAppButAdmin is every grant there is but admin.
@@ -58,7 +59,7 @@ func TestTheReadingIsTheConfigurationReadersOrAMembers(t *testing.T) {
 			queries.ReadingMember},
 		{"nobody resolved", t.Context(), queries.ReadingMember},
 	} {
-		if got := queries.MCPReading(tc.ctx); got != tc.want {
+		if got := queries.MCPReading(tc.ctx, fleettime.New(nil, nil)); got != tc.want {
 			t.Errorf("%s reads %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -163,7 +164,7 @@ func TestAMembersReadingNamesNoLaunchLineHeaderVariableAccountOrCallDetail(t *te
 			ErrorClass: string(mcp.FailCredentialRejected), DownSince: down},
 	}})
 	surface, _ := configSurface(t, memberCompany)
-	s := queries.Sources{Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg), Config: surface,
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg), Config: surface,
 		Builtins: catalogueOffer,
 		MCPListings: fakeListings{listings: []coord.MCPListing{{Server: "github", Node: "node-a",
 			Epoch: epochs(t, backend)["node-a"], At: down, Instances: 1,
@@ -219,7 +220,7 @@ func TestAMembersReadingNamesNoLaunchLineHeaderVariableAccountOrCallDetail(t *te
 				t.Fatalf("MCPServer(%s): %v", server, err)
 			}
 			var shown any = detail
-			if queries.MCPReading(ctx) != queries.ReadingAdmin {
+			if queries.MCPReading(ctx, fleettime.New(nil, nil)) != queries.ReadingAdmin {
 				shown = queries.MemberMCPServer(detail)
 			}
 			raw, _ := json.Marshal(shown)

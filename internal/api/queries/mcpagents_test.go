@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -56,7 +57,7 @@ func agentsSources(t *testing.T, doc string, statuses map[string][]coord.MCPServ
 	for _, node := range []string{"node-a", "node-b"} {
 		presentNode(t, backend, node, &coord.NodeStatusRecord{MCP: statuses[node]})
 	}
-	return queries.Sources{
+	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Builtins:    catalogueOffer,
 		MCPListings: fakeListings{listings: listings(epochs(t, backend))},

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -65,7 +66,7 @@ var gitQuestions = []struct {
 func TestADiffsPatchesAreAskedByTheirParameter(t *testing.T) {
 	t.Parallel()
 	stub := &stubCode{floor: wrote}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_diff", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_diff", map[string]any{"name": "web",
 		"base": whole, "head": other, "patches": "true"}); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestADiffsPatchesAreAskedByTheirParameter(t *testing.T) {
 			all[k] = v
 		}
 		stub := &stubCode{floor: wrote}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_diff", all); !errors.Is(err,
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_diff", all); !errors.Is(err,
 			queries.ErrBadParams) || len(stub.read) != 0 {
 			t.Errorf("%s: answered %v having read %d times by object id, want bad_params before it", name, err,
 				len(stub.read))
@@ -127,7 +128,7 @@ func TestAnOidQuestionIsImmutable(t *testing.T) {
 				immutable bool
 			}{{whole, true}, {"main", false}, {abbrev, false}, {"HEAD", false}} {
 				stub := &stubCode{git: stamping}
-				answer, err := askNative(t, queries.Sources{Code: stub}, q.what, q.args(tc.spelled))
+				answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, q.what, q.args(tc.spelled))
 				if err != nil {
 					t.Fatalf("%s by %s: %v", q.what, tc.spelled, err)
 				}
@@ -171,7 +172,7 @@ func TestAnOidQuestionIsImmutable(t *testing.T) {
 	stub := &stubCode{git: stamping, preview: func(q gitlet.MergePreviewQuery) (gitlet.MergePreviewAnswer, error) {
 		return gitlet.MergePreviewAnswer{RepoID: q.RepoID, Base: q.Base, Head: q.Head, State: gitlet.MergeUnknown}, nil
 	}}
-	answer, err := askNative(t, queries.Sources{Code: stub}, "code_compare",
+	answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_compare",
 		map[string]any{"name": "web", "base": whole, "head": whole})
 	if _, immutable := answer.(queries.Immutable); err != nil || immutable {
 		t.Errorf("a comparison by whole ids whose merge is unknown answered %T (%v), want it bare", answer, err)
@@ -201,7 +202,7 @@ func TestARefQuestionResolvesItsRefsOnceAndReadsAtTheirMove(t *testing.T) {
 		}
 		return a, nil
 	}}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_diff", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_diff", map[string]any{"name": "web",
 		"base": "main", "head": "feature", "read_level": "session", "min_position": caller.String()}); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +219,7 @@ func TestARefQuestionResolvesItsRefsOnceAndReadsAtTheirMove(t *testing.T) {
 	}
 
 	headed := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: headed}, "code_tree", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: headed}, "code_tree", map[string]any{"name": "web",
 		"read_level": "session", "min_position": caller.String()}); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +235,7 @@ func TestARefQuestionResolvesItsRefsOnceAndReadsAtTheirMove(t *testing.T) {
 		return gitlet.RefAnswer{Repo: stubRepo("web").RepoRef, Refs: []gitlet.ResolvedRef{
 			{Name: q.Refs[0], Missing: fmt.Sprintf("repository web has no branch or tag %q", q.Refs[0])}}}, nil
 	}}
-	_, err := askNative(t, queries.Sources{Code: missing}, "code_log", map[string]any{"name": "web", "ref": "gone"})
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: missing}, "code_log", map[string]any{"name": "web", "ref": "gone"})
 	var absent *queries.NotFound
 	if !errors.As(err, &absent) || absent.Reason != queries.ReasonNoRef || !strings.Contains(absent.Detail, "gone") ||
 		len(missing.read) != 0 {
@@ -264,7 +265,7 @@ func TestAMergePreviewIsAskedOfTheHome(t *testing.T) {
 			return gitlet.MergePreviewAnswer{RepoID: q.RepoID, Base: q.Base, Head: q.Head, State: gitlet.MergeConflict,
 				Conflicts: []string{"go.mod"}, ConflictsOmitted: 2}, nil
 		}}
-	answer, err := askNative(t, queries.Sources{Code: stub}, "code_compare", map[string]any{"name": "web",
+	answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_compare", map[string]any{"name": "web",
 		"base": abbrev, "head": "2222222"})
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +288,7 @@ func TestAMergePreviewIsAskedOfTheHome(t *testing.T) {
 	down := &stubCode{preview: func(gitlet.MergePreviewQuery) (gitlet.MergePreviewAnswer, error) {
 		return gitlet.MergePreviewAnswer{}, &gitlet.ErrGitUnready{Reason: gitlet.UnreadyShare, Detail: "busy"}
 	}}
-	if _, err := askNative(t, queries.Sources{Code: down}, "code_compare", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: down}, "code_compare", map[string]any{"name": "web",
 		"base": whole, "head": other}); !errors.Is(err, queries.ErrUnavailable) {
 		t.Errorf("a comparison whose home could not preview answered %v, want unavailable", err)
 	}
@@ -324,7 +325,7 @@ func TestAnAncestralComparisonAsksNoPreview(t *testing.T) {
 					return gitlet.MergePreviewAnswer{RepoID: q.RepoID, Base: q.Base, Head: q.Head,
 						State: gitlet.MergeConflict, Conflicts: []string{"go.mod"}}, nil
 				}}
-			answer, err := askNative(t, queries.Sources{Code: stub}, "code_compare", map[string]any{"name": "web",
+			answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_compare", map[string]any{"name": "web",
 				"base": whole, "head": other})
 			if err != nil {
 				t.Fatal(err)
@@ -375,7 +376,7 @@ func TestACommitIsAnsweredWithItsPushAndItsChanges(t *testing.T) {
 				Subject: "Retry the upload"}}}, PushedBy: map[string]gitlet.PushedBy{whole: {PushID: "p7",
 				Position: moved}}}, nil
 		}}
-	answer, err := askNative(t, queries.Sources{Code: stub}, "code_commit", map[string]any{"name": "web",
+	answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_commit", map[string]any{"name": "web",
 		"sha": whole})
 	if err != nil {
 		t.Fatal(err)
@@ -396,7 +397,7 @@ func TestACommitIsAnsweredWithItsPushAndItsChanges(t *testing.T) {
 	}
 	for _, sha := range []string{abbrev, "main"} {
 		none := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: none}, "code_commit", map[string]any{"name": "web",
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: none}, "code_commit", map[string]any{"name": "web",
 			"sha": sha}); !errors.Is(err, queries.ErrBadParams) || len(none.asked) != 0 {
 			t.Errorf("a commit named %q answered %v having read %d, want bad_params before anything", sha, err,
 				len(none.asked))
@@ -405,7 +406,7 @@ func TestACommitIsAnsweredWithItsPushAndItsChanges(t *testing.T) {
 	tree := &stubCode{git: func(q gitlet.GitQuery) (gitlet.GitAnswer, error) {
 		return gitlet.GitAnswer{Kind: q.Kind, Log: &gitlet.LogAnswer{Commits: []gitlet.LogCommit{{OID: other}}}}, nil
 	}}
-	if _, err := askNative(t, queries.Sources{Code: tree}, "code_commit", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: tree}, "code_commit", map[string]any{"name": "web",
 		"sha": whole}); !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("an id whose history begins at another commit answered %v, want bad_params", err)
 	}
@@ -444,7 +445,7 @@ func TestAReadByObjectIDRefusesInThisSurfacesVocabulary(t *testing.T) {
 		}},
 	} {
 		stub := &stubCode{git: func(gitlet.GitQuery) (gitlet.GitAnswer, error) { return gitlet.GitAnswer{}, tc.err }}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_tree", map[string]any{"name": "web",
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_tree", map[string]any{"name": "web",
 			"ref": whole}); !tc.check(err) {
 			t.Errorf("%s: answered %v", tc.name, err)
 		}
@@ -458,7 +459,7 @@ func TestATipsQuestionNamesItsTips(t *testing.T) {
 	t.Parallel()
 	for _, oids := range []any{whole + "," + other, []any{whole, other}, " " + whole + " , " + other + ","} {
 		stub := &stubCode{git: stamping}
-		answer, err := askNative(t, queries.Sources{Code: stub}, "code_tips", map[string]any{"name": "web",
+		answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_tips", map[string]any{"name": "web",
 			"oids": oids})
 		if err != nil {
 			t.Fatalf("oids %q: %v", oids, err)
@@ -474,7 +475,7 @@ func TestATipsQuestionNamesItsTips(t *testing.T) {
 	}
 
 	stub := &stubCode{git: stamping}
-	answer, err := askNative(t, queries.Sources{Code: stub}, "code_tips", map[string]any{"name": "web",
+	answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_tips", map[string]any{"name": "web",
 		"oids": whole, "base": "HEAD"})
 	if _, immutable := answer.(queries.Immutable); err != nil || immutable {
 		t.Errorf("a base by ref answered %T (%v), want it bare", answer, err)
@@ -491,7 +492,7 @@ func TestATipsQuestionNamesItsTips(t *testing.T) {
 		if oids != nil {
 			args["oids"] = oids
 		}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_tips", args); !errors.Is(err,
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_tips", args); !errors.Is(err,
 			queries.ErrBadParams) || len(stub.read) != 0 {
 			t.Errorf("%s: answered %v having read %d, want bad_params and nothing read", name, err, len(stub.read))
 		}
@@ -504,7 +505,7 @@ func TestATipsQuestionNamesItsTips(t *testing.T) {
 func TestAHistoryNarrowedByWhoPushedIsNeverImmutable(t *testing.T) {
 	t.Parallel()
 	stub := &stubCode{git: stamping}
-	answer, err := askNative(t, queries.Sources{Code: stub}, "code_log", map[string]any{"name": "web",
+	answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_log", map[string]any{"name": "web",
 		"ref": whole, "pushed_by": " ceo ", "until": "2026-03-01T00:00:00.5Z"})
 	if err != nil {
 		t.Fatalf("code_log narrowed to a seat: %v", err)
@@ -526,7 +527,7 @@ func TestAHistoryNarrowedByWhoPushedIsNeverImmutable(t *testing.T) {
 		t.Errorf("the narrowed history is answered without what its read stamped: %s", encoded)
 	}
 	plain := &stubCode{git: stamping}
-	if answer, err := askNative(t, queries.Sources{Code: plain}, "code_log", map[string]any{"name": "web",
+	if answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: plain}, "code_log", map[string]any{"name": "web",
 		"ref": whole, "until": "2026-03-01T00:00:00Z"}); err != nil || len(plain.read) != 1 ||
 		!plain.read[0].Unstamped {
 		t.Errorf("a history by a whole id with until alone answered %T (%v), read %+v; want it unstamped",
@@ -540,7 +541,7 @@ func TestAHistoryNarrowedByWhoPushedIsNeverImmutable(t *testing.T) {
 		{"name": "web", "ref": whole, "pushed_by": "Not A Seat"},
 	} {
 		bad := &stubCode{git: stamping}
-		if _, err := askNative(t, queries.Sources{Code: bad}, "code_log", args); !errors.Is(err,
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: bad}, "code_log", args); !errors.Is(err,
 			queries.ErrBadParams) || len(bad.read) != 0 {
 			t.Errorf("code_log with %v answered %v after %d reads, want bad_params before any", args, err,
 				len(bad.read))
@@ -554,7 +555,7 @@ func TestAHistoryNarrowedByWhoPushedIsNeverImmutable(t *testing.T) {
 func TestAFindNamesItsQuery(t *testing.T) {
 	t.Parallel()
 	stub := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_find", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_find", map[string]any{"name": "web",
 		"ref": whole, "q": "cmd/ma", "limit": 7}); err != nil {
 		t.Fatal(err)
 	}
@@ -570,14 +571,14 @@ func TestAFindNamesItsQuery(t *testing.T) {
 		{"name": "web", "ref": "main", "q": "main", "limit": "many"},
 	} {
 		none := &stubCode{}
-		_, err := askNative(t, queries.Sources{Code: none}, "code_find", args)
+		_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: none}, "code_find", args)
 		if !errors.Is(err, queries.ErrBadParams) || len(none.asked)+len(none.resolved)+len(none.read) != 0 {
 			t.Errorf("a find of %v answered %v having read %d rows, %d resolves and %d reads, want bad_params "+
 				"before anything", args, err, len(none.asked), len(none.resolved), len(none.read))
 		}
 	}
 	past := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: past}, "code_find", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: past}, "code_find", map[string]any{"name": "web",
 		"ref": whole, "q": "main", "limit": gitlet.MaxFindLimit + 1}); !errors.Is(err, queries.ErrBadParams) ||
 		len(past.read) != 0 {
 		t.Errorf("a find of %d files answered %v having read %d, want bad_params", gitlet.MaxFindLimit+1, err,
@@ -609,7 +610,7 @@ func TestACutTreeCommitsPageIsNeverImmutable(t *testing.T) {
 			page := tc.page
 			return gitlet.GitAnswer{Kind: q.Kind, Rev: whole, Next: tc.next, TreeCommits: &page}, nil
 		}}
-		answer, err := askNative(t, queries.Sources{Code: stub}, "code_tree_commits",
+		answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_tree_commits",
 			map[string]any{"name": "web", "ref": whole})
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)

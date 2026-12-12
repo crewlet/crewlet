@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -174,7 +175,7 @@ func TestAPrinciplesChangeAsksAStepUp(t *testing.T) {
 		t.Error("the principles change's card does not say its approval asks a step-up")
 	}
 	identity := fx.rows[fx.person]
-	identity.Session.ProvedAt = time.Now().Add(-24 * time.Hour)
+	identity.Session.ProvedAt = fleettime.New(func() time.Time { return time.Now().Add(-24 * time.Hour) }, nil).Proved()
 	fx.rows[fx.person] = identity
 	g, err := deriveOrNil(fx, approvedFor(req, authz.ActionPrinciplesWrite))
 	if err == nil {

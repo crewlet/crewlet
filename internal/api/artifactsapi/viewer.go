@@ -151,10 +151,10 @@ func chartActor(p iam.Principal) string {
 func (g Gate) Visible(ctx context.Context, p iam.Principal, items []artifactsdomain.ListItem) (
 	[]artifactsdomain.ListItem, error) {
 
-	now := g.decidedAt(ctx)
+	at := g.decidedAt(ctx)
 	out := make([]artifactsdomain.ListItem, 0, len(items))
 	for _, item := range items {
-		shown, err := authz.Visible(ctx, p, g.object(item.Head), g.Chart, now)
+		shown, err := authz.Visible(ctx, p, g.object(item.Head), g.Chart, at)
 		if err != nil {
 			return nil, err
 		}

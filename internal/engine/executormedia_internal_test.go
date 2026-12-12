@@ -129,12 +129,12 @@ func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 			read := mediaFleet{rosterFleet: fleet}
 			for node, version := range tc.stamps {
 				read.stamps = append(read.stamps, coord.CaptureStampRecord{NodeID: node,
-					CaptureStampVersion: version, StoredAt: recorded})
+					CaptureStampVersion: version, StoredAt: coord.StoredOn[coord.InPositions](recorded)})
 			}
 			for at, nodes := range map[time.Time][]string{recorded.Add(time.Hour): tc.retired,
 				recorded.Add(-time.Hour): tc.retiredBefore} {
 				for _, node := range nodes {
-					read.retired = append(read.retired, coord.NodeRetirement{NodeID: node, StoredAt: at})
+					read.retired = append(read.retired, coord.NodeRetirement{NodeID: node, StoredAt: coord.StoredOn[coord.InPositions](at)})
 				}
 			}
 			e := mediaNode(t, fleet, leases)
@@ -567,7 +567,7 @@ func TestATakeKeepsTheKeptBoundOnlyOnceEveryStampReaderSaysIt(t *testing.T) {
 			read := mediaFleet{rosterFleet: fleet}
 			for node, version := range tc.stamps {
 				read.stamps = append(read.stamps, coord.CaptureStampRecord{NodeID: node, CaptureStampVersion: version,
-					StoredAt: time.Now().UTC()})
+					StoredAt: coord.StoredOn[coord.InPositions](time.Now())})
 			}
 			e := mediaNode(t, fleet, leases)
 			e.backends.Fleet = read

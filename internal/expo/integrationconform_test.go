@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/expo"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/integration/integrationtest"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -41,6 +42,7 @@ func (*expoWorld) Kind() integration.Kind { return integration.KindExpo }
 
 func (w *expoWorld) Reconcile(ctx context.Context) ([]integration.Finding, error) {
 	report, err := seataccess.Sync(ctx, seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: w.sync.vendor, Ledger: w.sync.ledger, Sink: w.sink, Pass: "test", By: "test",
 		Open: w.sync.open(),
 	})

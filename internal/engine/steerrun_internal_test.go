@@ -297,7 +297,7 @@ func TestANoteToARunningRunIsFiledOnItsRecord(t *testing.T) {
 	if _, ok := c.e.runSteers.open("run-1", row.Steer.Notes[0]); !ok {
 		t.Error("the note on the record does not open as this turn's")
 	}
-	if seat := c.e.runSteers.openSeat(row); seat.Agent != row.AgentID || seat.Handle != "swe" {
+	if seat, _ := c.e.runSteers.openSeat(row); seat.Agent != row.AgentID || seat.Handle != "swe" {
 		t.Errorf("the record's anchor opens as %+v, want the run's seat", seat)
 	}
 }

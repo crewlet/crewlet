@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -344,7 +345,7 @@ func TestEveryCodeToolHoldsTheSeatRefsItNamesBeforeItsRequest(t *testing.T) {
 	host, writer := withSeatBranch(newGitletHost(), "qa", gitlet.RefHoldRecordAfter+time.Hour), &codeWrites{}
 	deps := writeDeps(host, writer)
 	deps.Actor = builtin.PrincipalActor
-	read := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+	read := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 		builtin.CodeReadTool)
 	if got, err := read.CallForTurn(asBoundPerson(), nil, map[string]any{"repo": "site", "rev": seatBranchShort,
 		"path": "README.md"}); err != nil || got.Failed {
@@ -707,7 +708,7 @@ func TestATurnResolvesABranchItWritesOnce(t *testing.T) {
 	callWrite(everyGrant(), t, reg, turn, builtin.CodeCommitFilesTool, commit("main"))
 	deps := writeDeps(host, writer)
 	deps.Actor = builtin.PrincipalActor
-	operator := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+	operator := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 		builtin.CodeCommitFilesTool)
 	if got, err := operator.CallForTurn(asBoundPerson(), nil, commit(seatBranchShort)); err != nil || got.Failed {
 		t.Fatalf("an operator's write answered %v %q", err, got.Output)

@@ -974,7 +974,7 @@ func accountOf(req sandbox.ResumeRequest) runAccount {
 // (TestAResumedRecordCarriesTheRunsWholeAccount) rather than a reader of the
 // dashboard.
 func runRecordOf(run sandbox.PendingRun, account runAccount) runner.RunRecord {
-	return runner.RunRecord{
+	record := runner.RunRecord{
 		Harness:   run.Harness,
 		SandboxID: run.SandboxID,
 		// AND WHICH ENTRY RAN IT, as the launch recorded the member it
@@ -995,6 +995,16 @@ func runRecordOf(run sandbox.PendingRun, account runAccount) runner.RunRecord {
 		// round from its calls and finds none of them there (ADR-0114).
 		RefusedReplies: refusedRepliesOf(run.RoundRefusals),
 	}
+	// AND WHO HELD ITS BROWSER IN THE ROUND, which none of the run's calls
+	// show: while they held it, the agent's browser tools did nothing there
+	// apart from a call the agent had started before the take reached its box.
+	holds, dropped := run.RoundBrowserHolds()
+	for _, h := range holds {
+		record.BrowserHolds = append(record.BrowserHolds, turn.BrowserHold{Seat: h.Seat, From: h.From, To: h.To,
+			EndedBy: h.EndedBy})
+	}
+	record.BrowserHoldsDropped = dropped
+	return record
 }
 
 // refusedRepliesOf is the round's refused replies as the runner carries them to
@@ -1340,7 +1350,7 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// THE TURN'S OWN DEADLINE, off the park: the cap bounds the turn a fire
 	// started, so the round this segment collects always runs and no round
 	// after it starts once that instant has passed ([turn.Settings.Deadline]).
-	res, err := turn.Run(ctx, r, company.TurnSettings(tel.deadline),
+	res, err := turn.Run(ctx, r, company.TurnSettings(tel.deadline, e.FleetTime()),
 		resumeInputFor(in, resumedReply))
 	// A SEGMENT THAT ENDED THE TURN — finished, or stopped by a person — is
 	// remembered here as ended, so a note that reaches this node after the
@@ -1574,6 +1584,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 	return RunnerInput{
 		Task:    resumeTask(in),
 		Compact: e.compactorFor(company),
+		Fleet:   e.FleetTime(),
 		// THE RUNNER NEEDS IT TOO, not just the loop. This field reaches
 		// runner.Config.Reply, which is what submit_work's own citation
 		// check reads — so a resumed turn with this unset accepted
@@ -2838,6 +2849,9 @@ func (e *Engine) sandboxRuntimeOn(pending sandbox.PendingStore, manager *sandbox
 func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandbox.Manager) sandbox.CoordinatorOptions {
 	opts := sandbox.CoordinatorOptions{
 		Queue: e.backends.Queue, Pending: pending, Manager: manager,
+		// The fleet's time a run's cap, a held call's lapse and a seat's
+		// saves are judged on, read at each judgement.
+		Fleet:       e.FleetTime,
 		FailureKind: runner.ErrorKind,
 		// A resume this node or its infrastructure failed is handed back
 		// uncounted toward the give-up that ends a run, by the answer the
@@ -3162,7 +3176,7 @@ func (e *Engine) startSandboxWaiter(ctx context.Context) error {
 // by nothing else.
 func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration) sandbox.WaiterOptions {
 	return sandbox.WaiterOptions{
-		Queue: e.backends.Queue, Pending: rt.pending,
+		Queue: e.backends.Queue, Pending: rt.pending, Fleet: e.FleetTime,
 		// THE COORDINATOR'S CURRENT MANAGER, asked on every tick: an apply
 		// swaps it, and the poll outlives every revision.
 		Manager:  rt.coordinator.Manager,

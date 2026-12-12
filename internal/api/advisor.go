@@ -67,7 +67,7 @@ const maxAdvisorDecisionBytes = 1 << 10
 
 // mountAdvisor registers the Advisor's writes.
 func (a *App) mountAdvisor(mux authz.Mux) error {
-	router := authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}))
+	router := authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}, a.fleet), a.fleet)
 	policy := authz.Policy{Action: authz.ActionAdvisorRun}
 	return errors.Join(
 		router.Handle("POST /advisor/runs", policy.Rewriting(), http.HandlerFunc(a.serveAdvisorRun)),

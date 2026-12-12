@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -512,11 +513,11 @@ func viewedSurface(t *testing.T, host *viewedHost) http.Handler {
 	return guarded(newSurface(t, operator.Options{
 		Halves: fixed(operator.Halves{
 			Work: builtin.WorkDeps{Reader: stubWorkReader{}, Writer: stubWorkWriter},
-			Code: builtin.CodeDeps{Code: host, Requesters: noRequesters{}, Chart: authz.NoChart{}, Writer: host,
+			Code: builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: host, Requesters: noRequesters{}, Chart: authz.NoChart{}, Writer: host,
 				Holder: host},
 		}),
 		Org:       company,
-		Authorize: builtin.Decide(leadsNobody{}),
+		Authorize: builtin.Decide(leadsNobody{}, fleettime.New(nil, nil)),
 	}))
 }
 

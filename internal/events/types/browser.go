@@ -52,6 +52,7 @@ func (e WatchEnd) Valid() bool { return slices.Contains(WatchEnds(), e) }
 
 func init() {
 	events.Register[ExecutorBrowserWatched]()
+	events.Register[ExecutorBrowserControlled]()
 	events.Register[AgentTurnBrowserHeld]()
 }
 
@@ -134,6 +135,80 @@ var watchEndWords = map[WatchEnd]string{
 	WatchSuperseded: "a newer stream of theirs replaced it",
 }
 
+// ControlPhase is which gesture of a person's control of a seat's browser a
+// record is.
+type ControlPhase string
+
+// The gestures of a person's control a record names.
+const (
+	// ControlPhaseTaken is a take that began a tenure, one record however often
+	// the take is asked again: a retry keeps the tenure and its record.
+	ControlPhaseTaken ControlPhase = "taken"
+	// ControlPhaseReleased is a tenure let go by its owner's gesture: their
+	// release, or their take whose answer was lost, let go for them.
+	ControlPhaseReleased ControlPhase = "released"
+	// ControlPhaseRevoked is a tenure a renewal ended because the person may
+	// no longer control the browser.
+	ControlPhaseRevoked ControlPhase = "revoked"
+)
+
+// ControlPhases is every phase this build records.
+func ControlPhases() []ControlPhase {
+	return []ControlPhase{ControlPhaseTaken, ControlPhaseReleased, ControlPhaseRevoked}
+}
+
+// Valid reports whether this build records the phase.
+func (p ControlPhase) Valid() bool { return slices.Contains(ControlPhases(), p) }
+
+// ExecutorBrowserControlled is one gesture of a person's control of a seat's
+// browser, recorded by the node serving it (internal/api/browserapi): who,
+// through which credential, whose browser, which run's job and the tenure's
+// epoch. Published with [OperatorSource] on its envelope. NOTHING THE BOX
+// SHOWED AND NO INPUT: what the person did in the browser is the hold's trace
+// ([AgentTurnBrowserHeld]). The run is `run_turn_id`, for
+// [ExecutorBrowserWatched]'s reason.
+type ExecutorBrowserControlled struct {
+	// ActorName, ActorKind and OperatorID are the person in the three halves
+	// of [OperatorActed.ActorName].
+	ActorName  string `json:"actor"`
+	ActorKind  string `json:"actor_kind"`
+	OperatorID string `json:"operator_id"`
+
+	Phase ControlPhase `json:"phase"`
+
+	// Agent and AgentHandle are the seat whose browser it is, RunTurnID and
+	// LaunchID the run and its job, and Epoch the tenure.
+	Agent       string `json:"agent_id"`
+	AgentHandle string `json:"agent_handle"`
+	RunTurnID   string `json:"run_turn_id"`
+	LaunchID    string `json:"launch_id"`
+	Epoch       int64  `json:"epoch"`
+}
+
+// EventType is the "executor_browser_controlled" wire type.
+func (ExecutorBrowserControlled) EventType() string { return "executor_browser_controlled" }
+
+// Actor is the person who took or let go of the browser.
+func (e ExecutorBrowserControlled) Actor() string { return e.ActorName }
+
+// AgentID is the seat whose browser it is.
+func (e ExecutorBrowserControlled) AgentID() string { return e.Agent }
+
+// SummaryFor says whose browser the person took or let go of: a phase this
+// build does not know, a newer peer's, as no more than that they controlled
+// it.
+func (e ExecutorBrowserControlled) SummaryFor(actor string) string {
+	switch e.Phase {
+	case ControlPhaseTaken:
+		return lead(actor, "took control of "+e.AgentHandle+"'s browser")
+	case ControlPhaseReleased:
+		return lead(actor, "let go of "+e.AgentHandle+"'s browser")
+	case ControlPhaseRevoked:
+		return lead(actor, "lost control of "+e.AgentHandle+"'s browser: they may no longer control it")
+	}
+	return lead(actor, "controlled "+e.AgentHandle+"'s browser")
+}
+
 // AgentTurnBrowserHeld is one person's hold of a seat's browser in a turn,
 // traced once it ended by the node holding the seat (internal/browser/control):
 // whose turn and which job, who held it, by their seat's handle, from when to
@@ -205,7 +280,7 @@ func (e AgentTurnBrowserHeld) SummaryFor(actor string) string {
 var heldEndWords = map[coord.BrowserControlEnd]string{
 	coord.ControlReleased:   "they let it go",
 	coord.ControlHandedBack: "they handed it back",
-	coord.ControlLapsed:     "their panel stopped answering",
+	coord.ControlLapsed:     "Crewlet stopped hearing from them",
 	coord.ControlIdle:       "it sat idle past the limit",
 	coord.ControlJobEnded:   "the job ended under it",
 	coord.ControlRevoked:    "they lost the right to control it",

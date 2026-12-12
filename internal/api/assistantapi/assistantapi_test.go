@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -62,7 +63,7 @@ type site struct {
 func newSite(t *testing.T, o evals.RigOptions) *site {
 	t.Helper()
 	rig := assistanttest.NewRig(t, o)
-	surface, err := assistantapi.New(assistantapi.Options{Service: rig.Svc,
+	surface, err := assistantapi.New(assistantapi.Options{Clock: fleettime.New(nil, nil), Service: rig.Svc,
 		Grants: grants{now: rig.Clock.Now}, Tables: tabular.Tables{}, Chart: authz.NoChart{},
 		Now: rig.Clock.Now})
 	if err != nil {

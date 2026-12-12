@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/codeindex"
 	"github.com/crewlet/crewlet/internal/codesearch"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -39,7 +40,7 @@ func TestCodeSearchIsNotASessionQuery(t *testing.T) {
 		{"q": "needle", "min_position": floor},
 	} {
 		s := &stubCode{}
-		_, err := askNative(t, queries.Sources{Code: s}, "code_search", params)
+		_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: s}, "code_search", params)
 		if !errors.Is(err, queries.ErrBadParams) || !strings.Contains(err.Error(), "takes no floor") {
 			t.Errorf("code_search %v answered %v, want bad_params saying it takes no floor", params, err)
 		}
@@ -59,7 +60,7 @@ func TestCodeSearchIsNotASessionQuery(t *testing.T) {
 		if tc.level != "" {
 			params["read_level"] = tc.level
 		}
-		got, err := askNative(t, queries.Sources{Code: s}, "code_search", params)
+		got, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: s}, "code_search", params)
 		if err != nil {
 			t.Fatalf("code_search at %q: %v", tc.level, err)
 		}
@@ -107,7 +108,7 @@ func TestTheDashboardReadsWhatACodeSearchAnswers(t *testing.T) {
 				Truncated: true},
 		}, nil
 	}}
-	raw, err := askNative(t, queries.Sources{Code: s}, "code_search", map[string]any{"q": "module"})
+	raw, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: s}, "code_search", map[string]any{"q": "module"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func omittedWhenEmpty(typ reflect.Type) []string {
 func TestCodeSearchReadsOneGrammar(t *testing.T) {
 	t.Parallel()
 	s := &stubCode{}
-	_, err := askNative(t, queries.Sources{Code: s}, "code_search", map[string]any{
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: s}, "code_search", map[string]any{
 		"q":    "repo:web path:src/** ref:main retry budget",
 		"mode": "word", "ignore_case": "true", "repo": "api", "path": "src/**", "ref": "main", "limit": "20"})
 	if err != nil {
@@ -226,7 +227,7 @@ func TestCodeSearchReadsOneGrammar(t *testing.T) {
 		{"q": "repo:Not_A_Name needle"},
 	} {
 		s := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: s}, "code_search", params); !errors.Is(err,
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: s}, "code_search", params); !errors.Is(err,
 			queries.ErrBadParams) {
 			t.Errorf("code_search %v answered %v, want bad_params", params, err)
 		}
@@ -238,7 +239,7 @@ func TestCodeSearchReadsOneGrammar(t *testing.T) {
 	s = &stubCode{search: func(q codesearch.Query) (codesearch.Answer, error) {
 		return codesearch.Answer{}, &codesearch.RepoRefusal{Repo: "nope", Err: gitlet.ErrRepoNotFound}
 	}}
-	_, err = askNative(t, queries.Sources{Code: s}, "code_search", map[string]any{"q": "repo:web repo:nope needle"})
+	_, err = askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: s}, "code_search", map[string]any{"q": "repo:web repo:nope needle"})
 	var missing *queries.NotFound
 	if !errors.As(err, &missing) || missing.Reason != queries.ReasonNotDeclared ||
 		missing.Detail != queries.RepoNotDeclared("nope") {
@@ -264,7 +265,7 @@ func TestACodeSearchAsksForContextAndPerFile(t *testing.T) {
 		{map[string]any{"q": "needle"}, 0, 0},
 	} {
 		s := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: s}, "code_search", tc.params); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: s}, "code_search", tc.params); err != nil {
 			t.Fatal(err)
 		}
 		if len(s.searched) != 1 || s.searched[0].Context != tc.context || s.searched[0].PerFile != tc.perFile {
@@ -282,7 +283,7 @@ func TestACodeSearchAsksForContextAndPerFile(t *testing.T) {
 		{map[string]any{"q": "needle", "context": "1", "limit": "200"}, "limit", "limit"},
 	} {
 		s := &stubCode{}
-		_, err := askNative(t, queries.Sources{Code: s}, "code_search", tc.params)
+		_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: s}, "code_search", tc.params)
 		if !errors.Is(err, queries.ErrBadParams) || !strings.Contains(err.Error(), tc.field) ||
 			!strings.Contains(err.Error(), tc.says) {
 			t.Errorf("code_search %v answered %v, want bad_params naming %s and %q", tc.params, err, tc.field,

@@ -259,7 +259,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		switch {
 		case !run.Continues:
 			existing.Round, existing.AnsweredJob = run.LaunchID, ""
-			existing.RoundRefusals = nil
+			existing.RoundRefusals, existing.BrowserHolds = nil, nil
 		case existing.asked():
 			existing.AnsweredJob = existing.LaunchID
 			// A REFUSAL THE ROUND CARRIES ON FROM is kept for the round's

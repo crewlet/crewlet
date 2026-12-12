@@ -28,7 +28,7 @@ func SSHToolDeps(e *Engine) builtin.SSHDeps {
 		return builtin.SSHDeps{}
 	}
 	return builtin.SSHDeps{Servers: sshServers{engine: e}, Requesters: turnRequesters{engine: e},
-		Chart: ChartAuthorityOf(e)}
+		Chart: ChartAuthorityOf(e), Clock: e.FleetTime()}
 }
 
 // sshRun is this node's SSH runner, made once.

@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -20,13 +22,15 @@ import (
 // "Retry now" and "clear", fleet-wide. A sit-out is each node's own memory of a
 // vendor's limit ([harness.Plan]), so the request is a coordination record per
 // entry ([coord.ModelRetry]) every node watches, as seat pauses (seatpause.go).
-// On a record stamped later than the last it applied for that entry, a node
-// clears windows from reports dated BEFORE the stamp ([harness.Plan.Clear]; a
-// later report is the vendor's word after the ask, and stands) and fires every
-// provider-park probe whose chain names the entry ([Engine.rearmLimitProbesNaming]);
-// a still-limited chain re-parks. Order-free and idempotent: a record heard
-// late, twice or after a restart clears what it would have on time. The
-// record goes with its entry ([Engine.clearRemovedModelRetries]).
+// On an ask it has not applied, a node clears the windows it opened BEFORE the
+// ask ([harness.Plan.Clear]; a later report is the vendor's word after it, and
+// stands): the instant it heard the record less the record's age on the
+// register's clock, so no other node's clock enters (ADR-0210). It then fires
+// every provider-park probe whose chain names the entry
+// ([Engine.rearmLimitProbesNaming]); a still-limited chain re-parks. A record
+// heard late or after a restart clears what it would have on time, and one
+// heard twice nothing more. The record goes with its entry
+// ([Engine.clearRemovedModelRetries]).
 
 // ModelRetryProbeBudget bounds the one call "retry now" makes before writing
 // the record: past a harness's cold start and a one-word answer (3-10 s), and
@@ -61,11 +65,11 @@ type RetryResult struct {
 	Failed string
 }
 
-// modelRetries is this node's watched copy of the retry records: the last stamp
+// modelRetries is this node's watched copy of the retry records: the last ask
 // it applied per entry, and the watch's lifetime.
 type modelRetries struct {
 	mu      sync.Mutex
-	applied map[string]time.Time
+	applied map[string]uuid.UUID
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -140,27 +144,46 @@ func watchRecords[U any](ctx context.Context, name string,
 }
 
 // applyModelRetry clears what a retry record asks this node to clear, once per
-// stamp.
+// ask.
+//
+// THE ASK ON THIS NODE'S CLOCK: the instant read right after the register's
+// clock, less the record's age on it, so the cutoff errs toward the ask by at
+// most that read's round trip, and a node that hears late keeps what it opened
+// after the ask. An unread clock takes the age as none: the cutoff is then the
+// hearing, which also clears what opened since the ask, the way the person
+// asked, and the node's next call meets a real limit again; the watch would
+// not deliver the record twice for a later try.
 func (e *Engine) applyModelRetry(ctx context.Context, r coord.ModelRetry) {
 	e.retries.mu.Lock()
-	if last, seen := e.retries.applied[r.Key]; seen && !r.At.After(last) {
+	if last, seen := e.retries.applied[r.Key]; seen && last == r.Ask {
 		e.retries.mu.Unlock()
 		return
 	}
 	if e.retries.applied == nil {
-		e.retries.applied = map[string]time.Time{}
+		e.retries.applied = map[string]uuid.UUID{}
 	}
-	e.retries.applied[r.Key] = r.At
+	e.retries.applied[r.Key] = r.Ask
 	e.retries.mu.Unlock()
 
+	var age time.Duration
+	storeNow, err := coord.ReadStoreNow[coord.InPositions](ctx, e.backends.Fleet)
+	heard := e.now()
+	if err != nil {
+		log.WarnContext(ctx, "model_retry_age_unread", "provider", r.Key, "error", err, "age_unread", true,
+			"detail", "the register's clock could not be read, so the retry clears what this node "+
+				"opened before it heard it, those since the ask included")
+	} else {
+		age = r.StoredAt.Age(storeNow)
+	}
+	asked := heard.Add(-age)
 	cleared := false
 	if agent, ok := e.harnessEntry(r.Key); ok {
-		cleared = agent.Plan().Clear(r.At)
+		cleared = agent.Plan().Clear(asked)
 	}
 	armed := e.rearmLimitProbesNaming(ctx, r.Key)
 	log.InfoContext(ctx, "model_retry_applied", "provider", r.Key, "mode", string(r.Mode),
-		"at", r.At.UTC().Format(time.RFC3339), "by", r.By, "by_kind", string(r.ByKind),
-		"cleared", cleared, "probes_rearmed", armed,
+		"ask", r.Ask.String(), "asked", asked.UTC().Format(time.RFC3339), "age", age.String(),
+		"by", r.By, "by_kind", string(r.ByKind), "cleared", cleared, "probes_rearmed", armed,
 		"detail", "a person asked every node to stop sitting this model out: windows "+
 			"reported before the request are cleared here, and seats parked on it are "+
 			"tried again now")
@@ -201,7 +224,6 @@ func (e *Engine) RetryModel(ctx context.Context, key string, mode coord.ModelRet
 		return RetryResult{}, fmt.Errorf("%w: %q", ErrNoModel, key)
 	}
 	out := RetryResult{Mode: mode, Node: e.selfNode()}
-	at := e.now()
 	if mode == coord.RetryProbe {
 		sitting, err := e.fleetSitsOut(ctx, key)
 		if err != nil {
@@ -224,7 +246,7 @@ func (e *Engine) RetryModel(ctx context.Context, key string, mode coord.ModelRet
 		return RetryResult{}, errors.New("engine: this node has no coordination store to tell the fleet")
 	}
 	if _, err := e.backends.Fleet.PutModelRetry(ctx, coord.ModelRetry{
-		Key: key, Mode: mode, At: at, By: by.Name, ByKind: by.Kind, OperatorID: by.OperatorID,
+		Key: key, Mode: mode, Ask: uuid.New(), By: by.Name, ByKind: by.Kind, OperatorID: by.OperatorID,
 	}); err != nil {
 		return RetryResult{}, err
 	}
@@ -244,7 +266,8 @@ func (e *Engine) checkPlan(ctx context.Context, agent *harness.Provider, out *Re
 	for _, r := range readings {
 		if (r.Window == llm.LimitSession || r.Window == llm.LimitWeekly) &&
 			(r.State == llm.LimitReached || (r.Used != nil && *r.Used >= 1)) {
-			out.Still = sitOutFor(agent.Plan().State(e.now()), agent.ModelArgument())
+			now := e.now()
+			out.Still = sitOutFor(agent.Plan().State(now), agent.ModelArgument(), now)
 			return true
 		}
 	}
@@ -271,7 +294,7 @@ func (e *Engine) probeOnce(ctx context.Context, key string, agent *harness.Provi
 			for _, window := range sibling.Plan().State(now).SittingOut {
 				agent.Plan().Hold(window)
 			}
-			out.Still = sitOutFor(agent.Plan().State(now), agent.ModelArgument())
+			out.Still = sitOutFor(agent.Plan().State(now), agent.ModelArgument(), now)
 			return true, nil
 		}
 		out.Failed = err.Error()
@@ -322,22 +345,36 @@ func (e *Engine) probeEntry(ctx context.Context, key string, provider llm.Provid
 }
 
 // fleetSitsOut reports whether any live node's status record says the entry
-// sits out now. An unreadable lease table or record store is an error, never
-// "nobody does".
+// sits out now, judged on the node status bucket's clock
+// ([coord.ModelStatus.SitOutLeft]). An unreadable lease table, record store
+// or bucket clock is an error, never "nobody does".
 func (e *Engine) fleetSitsOut(ctx context.Context, key string) (bool, error) {
 	nodes, err := e.liveModelRows(ctx)
 	if err != nil {
 		return false, err
 	}
-	now := e.now()
+	now, err := e.statusClock(ctx)
+	if err != nil {
+		return false, err
+	}
 	for _, rows := range nodes {
 		for _, row := range rows {
-			if row.Key == key && row.SittingOut != nil && now.Before(row.SittingOut.Until) {
+			if row.Key == key && row.SitOutLeft(now) > 0 {
 				return true, nil
 			}
 		}
 	}
 	return false, nil
+}
+
+// statusClock is the node status bucket's clock now, read AFTER the rows it
+// judges ([coord.ReadStoreNow]). With no store to list them from, the rows are
+// this node's own, unstamped, and the zero clock gives each all it has left.
+func (e *Engine) statusClock(ctx context.Context) (coord.StoreNow[coord.InNodeStatus], error) {
+	if e.backends == nil || e.backends.Coord == nil || e.backends.Fleet == nil {
+		return coord.StoreNow[coord.InNodeStatus]{}, nil
+	}
+	return coord.ReadStoreNow[coord.InNodeStatus](ctx, e.backends.Fleet)
 }
 
 // liveModelRows is every live node's published model rows, by node id; a node

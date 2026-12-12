@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -61,7 +62,7 @@ func TestAFindingsHistoryNamesThePersonByName(t *testing.T) {
 			{At: now, Event: advisordomain.EventOpened, ByKind: iam.ActorSystem, ByName: "engine"},
 			{At: now, Event: advisordomain.EventSnoozed, ByKind: iam.ActorHuman, ByName: "jane-founder"},
 			{At: now, Event: advisordomain.EventUnsnoozed, ByKind: iam.ActorHuman, ByName: "left-the-company"}}}
-	s := Sources{Advisor: log, Now: func() time.Time { return now },
+	s := Sources{FleetTime: fleettime.New(nil, nil), Advisor: log, Now: func() time.Time { return now },
 		Company: func() (*config.Company, *org.Organization) { return cfg, roster }}
 	ctx := iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.New(), Login: "token:test", Kind: iam.KindMachine,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}})

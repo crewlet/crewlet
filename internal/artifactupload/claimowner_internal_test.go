@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -96,7 +97,8 @@ func TestARunWhoseClaimARetryTookWritesNothing(t *testing.T) {
 			ctx := t.Context()
 			now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 			s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(),
-				now: func() time.Time { return now }}
+				now:   func() time.Time { return now },
+				fleet: fleettime.New(func() time.Time { return now }, nil)}
 			body := []byte("notes")
 			stored := file{Path: "notes.txt", ContentType: "text/plain; charset=utf-8",
 				SHA256: objstore.HashOf(body), Size: int64(len(body)), Key: s.objects.Mint(),
@@ -159,7 +161,8 @@ func TestAnUnkeyedClaimKeepsTheEpochFloor(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC()
 	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(),
-		now: func() time.Time { return now }}
+		now:   func() time.Time { return now },
+		fleet: fleettime.New(func() time.Time { return now }, nil)}
 	id := artifacts.IDFor("an artifact")
 	given := claimant{Epoch: 7}
 	rec := &record{ID: uuid.NewString(), Principal: "ada", Purpose: purposePublish,

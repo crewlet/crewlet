@@ -19,9 +19,11 @@ import (
 )
 
 // untraced is a node's hold book that keeps nothing: no case here reads a
-// hold's trace, which the control package and the engine hold.
+// hold's record or trace, which the control package and the engine hold.
 type untraced struct{}
 
+func (untraced) Opened(context.Context, control.Held) error    { return nil }
+func (untraced) Ended(context.Context, control.Held) error     { return nil }
 func (untraced) Published(context.Context, control.Held) error { return nil }
 
 // signalledControl is a job's control that signals each wake it hands its

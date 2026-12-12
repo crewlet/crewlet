@@ -125,10 +125,9 @@ var markerCases = []fleetCase{{
 				h.t.Fatalf("AdvanceChatRead(%s): %v", handle, err)
 			}
 		}
-		if _, err := h.f.SetChatReadAbsence(h.ctx, "left", h.now()); err != nil {
-			h.t.Fatalf("SetChatReadAbsence: %v", err)
-		}
-		h.forgetChatRead("left", h.now(), true)
+		h.markChatRead("left", true)
+		// NO GRACE: a mark the bucket's clock has reached is forgotten.
+		h.forgetChatRead("left", 0, true)
 
 		h.sweepAll()
 		if n := h.sweepAll(); n != 0 {

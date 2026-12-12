@@ -10,6 +10,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { pinZoneForTest } from "~/lib/prefs.ts";
 import { InertWebSocket, LayoutClient } from "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import { SEAT_JOBS } from "~/lib/modelUses.ts";
 import type { FleetAssignment } from "~/protocol/fleets.ts";
 import {
@@ -115,7 +116,7 @@ async function mount(theme: "light" | "dark") {
   const toggle = host.querySelector<HTMLElement>('[aria-expanded="false"]');
   expect(toggle, "a seat with jobs opens").not.toBeNull();
   toggle!.click();
-  for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+  await laidOut();
 }
 
 /** Each consumer row's face box and row height, by its name. */

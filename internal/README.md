@@ -217,7 +217,7 @@
 | `api/secretsapi` | `/secrets`: the company's credentials, written through a running node because the coordination broker has no socket; admin-only, reveals are break-glass and logged, a write re-activates the revision that reads it. |
 | `api/stream` | The dashboard's `/ws/stream` socket: pushes decided per reader and room, its query channel, and how any held connection's credential is decided again. |
 | `api/dictation` | The `/ws/dictation` socket: a person's audio to the recognizer and its partials and finals back, admitted and kept decided as `/ws/stream` is, with its session limits. |
-| `api/browserapi` | A person's REST surface onto a seat's browser: the frames stream, decided by `executors.browser.watch` on the run's seat, held to its credential, served inert under a fixed type and audited as one watch session. Decisions are in the package doc. |
+| `api/browserapi` | A person's REST surface onto a seat's browser: its frames stream (held to its credential, served inert) and its control, each begun by a decision on the run's seat and audited, a renewal decided again. Decisions are in the package doc. |
 | `observe` | The observability edge: what becomes a durable event-store row, what reaches the live dashboard, and the custody that lets a node without `data` keep its events on the fleet's data nodes. |
 | `eventfan` | Answers the fleet's turn-level history (events, turns, traces, tool calls, outcomes) by asking every data node its own store at query time and merging exactly, with a coverage naming nodes that did not answer (ADR-0021) |
 | `tokens` | Rolls LLM spend into the one breakdown a dashboard renders (phase, model, provider, worker, seat, time), for the live window and for named windows read from the replicated `usage` domain. |

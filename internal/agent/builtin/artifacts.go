@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/artifacts"
@@ -14,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/compact"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -224,8 +224,10 @@ type ArtifactDeps struct {
 	// sees it.
 	Await func(ctx context.Context, at statelog.Position) error
 
-	// Now is the clock decisions are taken at; nil is the wall clock.
-	Now func() time.Time
+	// Clock is the fleet's time decisions are taken on (ADR-0203). REQUIRED
+	// beside Chart: the engine's FleetTime(); a zero one panics on the first
+	// decision, naming fleettime.New.
+	Clock fleettime.Clock
 
 	// KitVersion is the newest artifact kit release this build embeds, the
 	// one a page linked now is sure to be served at: what get_company_brand
@@ -261,13 +263,6 @@ type ArtifactDeps struct {
 func (d ArtifactDeps) serves() bool {
 	return d.Reader != nil && d.Writer != nil && d.Publisher != nil && d.Chart != nil &&
 		d.Requesters != nil && d.Limits != nil
-}
-
-func (d ArtifactDeps) now() time.Time {
-	if d.Now == nil {
-		return time.Now().UTC()
-	}
-	return d.Now()
 }
 
 func (d ArtifactDeps) manageOthers() bool { return d.ManageOthers != nil && d.ManageOthers() }
@@ -537,7 +532,7 @@ func (d ArtifactDeps) objectOf(h artifactsdomain.Head) authz.Object {
 func (d ArtifactDeps) decide(ctx context.Context, c artifactCaller, tool string,
 	action authz.Action, h artifactsdomain.Head, ref string) (authz.Decision, *tools.Result) {
 
-	dec := authz.DecideWithin(ctx, c.principal, c.ceiling, action, d.objectOf(h), d.Chart, d.now())
+	dec := authz.DecideWithin(ctx, c.principal, c.ceiling, action, d.objectOf(h), d.Chart, d.Clock)
 	switch {
 	case dec.Unknown():
 		r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, dec.Err),
@@ -642,7 +637,7 @@ func (d ArtifactDeps) discloses(ctx context.Context, c artifactCaller, h artifac
 	version int) bool {
 
 	dec := authz.DecideWithin(ctx, c.principal, c.ceiling, authz.ActionArtifactRead,
-		d.objectOf(h), d.Chart, d.now())
+		d.objectOf(h), d.Chart, d.Clock)
 	if dec.Unknown() || !dec.Allowed {
 		return false
 	}

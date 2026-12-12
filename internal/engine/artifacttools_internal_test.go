@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // THE BOX IS LISTED THROUGH THE BOX, quoted, and bounded: the listing command
@@ -397,6 +398,7 @@ func artifactBoxManager(t *testing.T) (*sandbox.FakeProvider, *sandbox.Manager) 
 func artifactBoxEngine(t *testing.T, node string, row sandbox.PendingRun, manager *sandbox.Manager) *Engine {
 	t.Helper()
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(),
 		Queue:   queuemem.NewBroker().Client(), Pending: oneRow{row: row}, Manager: manager,
 		Resume: nilResumer{}, Audience: nobodyAudience{}, Node: node, Pushes: noPushes{},

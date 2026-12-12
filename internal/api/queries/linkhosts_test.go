@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -61,7 +62,7 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 		Repos: []string{"SeatOwner/SEATREPOMARK", "orgmark/REPOMARK", "-bad/x", "BARENAME"},
 	}
 	env := map[string]string{"GHE_URL": "https://github.example.com/api/v3"}
-	body := asMap(t, answer(t, queries.Sources{
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Env:     func(name string) (string, bool) { v, ok := env[name]; return v, ok },
 	}, "link_hosts", nil))
@@ -148,7 +149,7 @@ func TestALinkHostIsOnlyAnAddressABrowserOpens(t *testing.T) {
 			// FROM NOTHING: the shared fixture configures apps of its own.
 			cfg.Integrations = config.Integrations{}
 			tc.set(&cfg.Integrations)
-			body := asMap(t, answer(t, queries.Sources{
+			body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 				Company: companySource(t, cfg),
 				Env:     func(string) (string, bool) { return "", false },
 			}, "link_hosts", nil))
@@ -190,7 +191,7 @@ func TestTheDashboardKnowsExactlyTheLinkHostKinds(t *testing.T) {
 func TestTheLinkHostsAreAnsweredOnlyToSomebody(t *testing.T) {
 	t.Parallel()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Company: companySource(t, company(t))})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company(t))})
 
 	_, anonymous := r.Answer(iam.WithAnonymous(t.Context()), "link_hosts", nil)
 	if !errors.Is(anonymous, queries.ErrUnauthenticated) {

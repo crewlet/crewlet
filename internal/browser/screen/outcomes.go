@@ -145,3 +145,46 @@ func keepsBox(run sandbox.PendingRun) bool {
 	}
 	return run.Status == sandbox.StatusResumed && run.HasBox()
 }
+
+// word is the seat's holder's word on its job's browser, where the run's
+// record leaves the outcome to it ([heard.word]): the outcome, the node of a
+// silent holder, and whether it is the hub's own, ready or helper_silent, the
+// one word its view is told beside.
+type word struct {
+	outcome ViewOutcome
+	node    string
+	own     bool
+}
+
+// told is what a person is told of a launch's browser before it is marked
+// for them ([told.statusFor]): the outcome; for not_running, the record's
+// status; the node of a silent holder; the record's browser; and the hub's
+// view whose account of the box is told, nil wherever the hub's own word does
+// not decide the outcome.
+type told struct {
+	outcome ViewOutcome
+	status  string
+	node    string
+	browser *Browser
+	hub     *View
+}
+
+// tell is the one teller, which the reader and the followers share: what the
+// record's verdict v and the holder's word w tell a person, hub being the
+// hub's newest view taken. The record's outcome stands where it decides one,
+// with nothing of the holder's, since nothing asks the holder then and a park
+// ends a person's hold; otherwise w's, its hub's account of the box (what the
+// browser is doing, the check-in, the relay last heard, who watches and who
+// controls it, and to a stream the file chooser a hold lists) told beside the
+// hub's own word alone, which a holder silent or serving no screen for the
+// job does not give.
+func tell(v verdict, w word, hub *View) told {
+	t := told{outcome: v.outcome, status: v.status, browser: v.browser}
+	if t.outcome == "" {
+		t.outcome, t.node = w.outcome, w.node
+		if w.own {
+			t.hub = hub
+		}
+	}
+	return t
+}

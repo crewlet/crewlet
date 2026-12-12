@@ -91,6 +91,11 @@ const (
 	// five minutes without input, so a browser held from a forgotten tab
 	// comes back to its agent.
 	IdleLimit = 5 * time.Minute
+	// IdleWarn is how long past the box first saying it holds the browser a
+	// person's client warns them that control ends at IdleLimit: a minute
+	// before, time to act or let go. The take's answer hands it to the
+	// caller, which counts it on its own clock.
+	IdleWarn = IdleLimit - time.Minute
 	// MaxHoldWordsBytes bounds each of a hold's sentences, in UTF-8 bytes:
 	// eight times the 512 the engine's longest stays under (a stopped call's,
 	// naming the holder twice, at a seat handle's width). A hold whose three
@@ -799,6 +804,16 @@ const (
 	NotRunWords = "This browser call was not run; make it again if you still need it."
 	// ClosingWords are both, in that order.
 	ClosingWords = SnapshotWords + " " + NotRunWords
+)
+
+// The words that close every refusal of a call while a person holds the
+// browser, which the brief a run with a browser is given repeats, so what it
+// is promised is what it is told: true of every hold, however it ends.
+const (
+	// OtherWorkWords tells the model what to do while a person holds it.
+	OtherWorkWords = "Do other work until they hand it back."
+	// GoOnWords tells it a person's control never ends its run.
+	GoOnWords = "Never end your run because a person has your browser."
 )
 
 // The words a box tells the model the tabs in that were opened and closed

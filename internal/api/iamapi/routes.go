@@ -38,7 +38,7 @@ const Prefix = "/iam/"
 // person changes their login, so a self check against a mutable name would
 // open somebody else's row the day they swapped.
 func (s *Service) Routes(mux authz.Mux) error {
-	router := authz.NewRouter(mux, guard)
+	router := authz.NewRouter(mux, s.guard, s.fleet)
 	var failures []error
 	mount := func(pattern string, p authz.Policy, h http.HandlerFunc) {
 		if err := router.Handle(pattern, p, h); err != nil {
@@ -171,16 +171,18 @@ func (s *Service) subjectOf(r *http.Request) string {
 }
 
 // guard is what [authz.Router] asks before a handler runs: the shared
-// [authz.ContextGuard], whose one clause worth getting right — a caller this
-// node could not resolve is UNKNOWN, never the zero principal — is written
-// once there rather than once per surface.
+// [authz.ContextGuard] on the fleet's time, whose one clause worth getting
+// right — a caller this node could not resolve is UNKNOWN, never the zero
+// principal — is written once there rather than once per surface.
 //
 // NO CHART SEAM. Not one rule this surface mounts asks the chart — the
 // directory class decides from the person's own id and admin, and the seat
-// listing admits everybody — so
-// handing one would be wiring a dependency nothing reads, and [authz.NoChart]
-// says exactly that where a nil would have looked like an omission.
-var guard = authz.ContextGuard(authz.NoChart{})
+// listing admits everybody — so handing one would be wiring a dependency
+// nothing reads, and [authz.NoChart] says exactly that where a nil would have
+// looked like an omission.
+func (s *Service) guard(r *http.Request, p authz.Policy) authz.Decision {
+	return authz.ContextGuard(authz.NoChart{}, s.fleet)(r, p)
+}
 
 // readBody decodes one request body at this surface's bound.
 func readBody[T any](w http.ResponseWriter, r *http.Request) (T, bool) {

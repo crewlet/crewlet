@@ -125,7 +125,7 @@ test("a newest page that still meets the held page asks nothing more", async () 
   // one the held page was asked under.
   const { result, arrive, page } = await pagedBack(down(12, 1));
   arrive(down(12, 1));
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => page.mock.calls.length);
   expect(page).toHaveBeenCalledTimes(1);
   expect(ids(result.current.items)).toEqual(down(12, 3).map((n) => `e-${n}`));
 });
@@ -160,7 +160,7 @@ test("a refresh asks only the pages its caller names", async () => {
   const { result, page } = await pagedBack(down(12, 1));
   const asked = page.mock.calls.length;
   act(() => result.current.refresh(() => false));
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => page.mock.calls.length);
   expect(page).toHaveBeenCalledTimes(asked);
 });
 
@@ -201,7 +201,7 @@ test("re-reads asked before their turn are one read of each page", async () => {
   act(() => result.current.refresh());
   act(() => release());
   await waitFor(() => expect(page).toHaveBeenCalledTimes(4));
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => page.mock.calls.length);
   expect(page.mock.calls.slice(2).map(([cursor]) => cursor)).toEqual(["8", "3"]);
 });
 
@@ -338,7 +338,7 @@ test("a join in flight when a re-read replaces the first held page still lands",
   await waitFor(() => expect(page).toHaveBeenCalledTimes(2));
   act(() => result.current.refresh());
   // EVERYTHING THE RE-READ CAN DO WITHOUT THE JOIN, done and drawn first.
-  await act(async () => new Promise((r) => setTimeout(r, 20)));
+  await settled(() => page.mock.calls.length);
   act(() => release());
   await waitFor(() => expect(ids(result.current.items)).toEqual(down(13, 3).map((n) => `e-${n}`)));
 });
@@ -481,7 +481,7 @@ test("a join that cuts the held pages short waits for the older page out, and cu
   // Everything older than 8 is erased and 13 and 14 arrive. The join waits
   // behind the page before 3, and the list is drawn as it was meanwhile.
   arrive(down(14, 8));
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => page.mock.calls.length);
   expect(ids(result.current.items)).toEqual(down(12, 3).map((n) => `e-${n}`));
   expect(page).toHaveBeenCalledTimes(2);
   // The page before 3 lands, answered before the erase, on the tail it was
@@ -502,11 +502,11 @@ test("a join that drops the held pages waits for the older page out, which goes 
   // Eleven arrive: more than the held pages' worth, so the join will drop
   // them — but not before the page that is out has landed.
   arrive(down(23, 1));
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => page.mock.calls.length);
   expect(ids(result.current.items)).toEqual(down(12, 3).map((n) => `e-${n}`));
   act(() => gate.release());
   await waitFor(() => expect(result.current.paging).toBe(false));
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => page.mock.calls.length);
   // Only the newest page is left, whole; the reader pages on from there.
   expect(ids(result.current.items)).toEqual(down(23, 19).map((n) => `e-${n}`));
   expect(result.current.more).toBe(true);
@@ -537,7 +537,7 @@ test("a question left and come back to starts again from its first page", async 
   a.now = down(14, 1);
   view.rerender({ params: { item: "a" }, first: answered(pageOf(b)) });
   view.rerender({ params: { item: "a" }, first: answered(pageOf(a.now)) });
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => page.mock.calls.length);
   expect(ids(view.result.current.items)).toEqual(down(14, 10).map((n) => `e-${n}`));
   expect(view.result.current.more).toBe(true);
   expect(page).toHaveBeenCalledTimes(asked);

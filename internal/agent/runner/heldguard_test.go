@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -139,7 +140,7 @@ func heldAttempt(t *testing.T, state execstate.State, bridged []runner.BridgedCa
 	// THE REAL LOADER, whose successful call is what a rebuilt guard reads a
 	// load off ([guardedRunner] says why a stub would prove nothing).
 	if _, err := builtin.Register(reg, builtin.Deps{ToolSkills: registry,
-		Authorize: builtin.Decide(authz.NoChart{})}); err != nil {
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil))}); err != nil {
 		t.Fatalf("builtin.Register: %v", err)
 	}
 	role := &org.Role{Name: "CTO", DeclaredHandle: "cto"}

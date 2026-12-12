@@ -10,7 +10,7 @@ import (
 
 // One record per server and authority, its latest Test connection, filed in
 // the positions register under a class of its own: see internal/coord's
-// sshtest.go. The MCP checks' verbs (mcpchecks.go), over the entry.
+// sshtest.go. The model retries' verbs (modelrecords.go), over the entry.
 
 var sshTestClass = entryClass[coord.SSHTest]{
 	name:   "the SSH tests",
@@ -36,8 +36,10 @@ func (f *FleetStore) ListSSHTests(ctx context.Context) ([]coord.SSHTest, error) 
 	return sshTestClass.list(ctx, f)
 }
 
-// PutSSHTest records a test, keeping the later stamp, as [FleetStore.PutMCPCheck]
-// does and bounded by the same [fleetCASAttempts].
+// PutSSHTest records a test, keeping the later stamp: a read, then a create or
+// an update at the version read, retried on a lost race at most
+// [fleetCASAttempts] times (its contenders, the nodes testing the server, are
+// bounded by the fleet's size).
 func (f *FleetStore) PutSSHTest(ctx context.Context, s coord.SSHTest) (coord.SSHTest, error) {
 	if err := s.Validate(); err != nil {
 		return coord.SSHTest{}, err

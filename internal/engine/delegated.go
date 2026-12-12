@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -228,7 +229,8 @@ func (s sshServers) MayApprove(ctx context.Context, seat string) (bool, error) {
 		return false, nil
 	}
 	d := authz.Decide(authz.WithCheck(ctx), p, authz.ActionSSHOperateApprove,
-		authz.Object{Kind: authz.KindPerson, Named: c.Config.SSHMayApprove()}, ChartAuthorityOf(s.engine), time.Now())
+		authz.Object{Kind: authz.KindPerson, Named: c.Config.SSHMayApprove()}, ChartAuthorityOf(s.engine),
+		s.engine.FleetTime())
 	if d.Err != nil {
 		return false, d.Err
 	}
@@ -654,14 +656,14 @@ func (s *delegatedSweep) pass(ctx context.Context) {
 			sshServers{engine: s.engine}, delegatedDesk{engine: s.engine}.RawArguments, s.seen, s.now(),
 			err != nil)
 	}
-	sweepLapsed(ctx, store, delegatedDesk{engine: s.engine}.answerAsEngine, s.now())
+	sweepLapsed(ctx, store, delegatedDesk{engine: s.engine}.answerAsEngine, s.engine.FleetTime())
 }
 
 // sweepLapsed answers Deny, as the engine, every growth act left unanswered
-// past its lapse ([sandbox.HeldCall.LapsesAt], ADR-0171): nothing runs, its
-// tool records the lapse, and the agent is told why.
+// past its lapse on clock ([sandbox.HeldCall.Lapsed], ADR-0171): nothing runs,
+// its tool records the lapse, and the agent is told why.
 func sweepLapsed(ctx context.Context, store sandbox.PendingStore,
-	answer func(context.Context, sandbox.PendingRun, string) error, now time.Time) {
+	answer func(context.Context, sandbox.PendingRun, string) error, clock fleettime.Clock) {
 	runs, err := store.ListActive(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "lapse_sweep_unread", "error", err.Error())
@@ -669,7 +671,7 @@ func sweepLapsed(ctx context.Context, store sandbox.PendingStore,
 	}
 	for _, run := range runs {
 		held := run.HeldCall
-		if held == nil || !held.Lapsed(now) || !run.HeldOpen() ||
+		if held == nil || !held.Lapsed(clock) || !run.HeldOpen() ||
 			!slices.Contains(sandbox.Awaiting, run.Status) {
 			continue
 		}
@@ -823,6 +825,6 @@ func (e *Engine) ApprovesAct(ctx context.Context, kind delegated.Kind) bool {
 		return false
 	}
 	d := authz.Decide(ctx, p, authz.ActionSSHOperateApprove,
-		authz.Object{Kind: authz.KindPerson, Named: c.Config.SSHMayApprove()}, ChartAuthorityOf(e), time.Now())
+		authz.Object{Kind: authz.KindPerson, Named: c.Config.SSHMayApprove()}, ChartAuthorityOf(e), e.FleetTime())
 	return d.Err == nil && d.Allowed
 }

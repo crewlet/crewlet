@@ -86,12 +86,21 @@ type Transcripts interface {
 	Parked(ctx context.Context, owner, turn uuid.UUID) ([]byte, error)
 	Card(ctx context.Context, owner, id uuid.UUID) (assistantdomain.Card, error)
 	// ParkedPast nominates parked turns, of any owner, none of whose
-	// proposals holds them at now (proposal.Lapsed's rule: a settled
-	// proposal never holds, a browser call only through its claim or report
-	// window, as browser says): the expiry backstop's one question across
-	// owners, which only nominates ([Service.ReapLapsed] decides).
-	ParkedPast(ctx context.Context, now time.Time, browser assistantdomain.BrowserCutoffs,
+	// proposals holds them (proposal.Lapsed's rule: a settled proposal never
+	// holds, a proposal past an expiry at or before expiredBy,
+	// proposal.ExpiredBy, no longer does, a browser call only through its
+	// claim or report window, as browser says): the expiry backstop's one
+	// question across owners, which only nominates ([Service.ReapLapsed]
+	// decides).
+	ParkedPast(ctx context.Context, expiredBy time.Time, browser assistantdomain.BrowserCutoffs,
 		limit int) ([]assistantdomain.TurnRef, error)
+}
+
+// LogClock reads the assistant log's clock now: its stream leader's, the clock
+// every proposal's CreatedAt and DecidedAt were stamped on. Consumer-defined;
+// the engine's domain log satisfies it.
+type LogClock interface {
+	Clock(ctx context.Context) (time.Time, error)
 }
 
 // Records is the write side of the assistant's own domain, one method per

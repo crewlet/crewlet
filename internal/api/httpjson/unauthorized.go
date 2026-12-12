@@ -27,9 +27,11 @@ import (
 // is told the right sentence without a change of its own. A function that
 // answers "" leaves the code's own sentence in place.
 var situated = map[Code]func(Detail) string{
-	CodeUnauthorized:    unauthorizedMessage,
-	CodeUploadConsumed:  uploadConsumedMessage,
-	CodeFeatureWithheld: featureWithheldMessage,
+	CodeUnauthorized:       unauthorizedMessage,
+	CodeUploadConsumed:     uploadConsumedMessage,
+	CodeFeatureWithheld:    featureWithheldMessage,
+	CodeBrowserHeld:        browserHeldMessage,
+	CodeControlUnavailable: controlUnavailableMessage,
 }
 
 // KeyPlanPage is the detail key a `feature_withheld` refusal carries the plan

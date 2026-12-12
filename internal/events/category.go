@@ -196,6 +196,10 @@ var categories = map[string]placement{
 	// A person's watch of a seat's browser, recorded as it starts and as it
 	// ends, NOT FED: see [unfed].
 	"executor_browser_watched": {"lifecycle", RateAuthenticated},
+	// A person taking a seat's browser, letting it go, or losing it at a
+	// renewal: FED, since each is a gesture a lead acts on, at the pace of a
+	// person's hand.
+	"executor_browser_controlled": {"lifecycle", RateAuthenticated},
 	// A person pausing and resuming a seat — the change itself, published
 	// once by the writer whose compare-and-set won. Beside the runtime
 	// audit rather than folded into it: operator_acted records that a call

@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 )
@@ -47,7 +48,7 @@ func (failingSeries) AgreeUsageTotals(context.Context, coord.UsageTotalsSeries) 
 // totalsWorld is an operate world whose usage totals a case states.
 func totalsWorld(t *testing.T, totals *stateTotals, series coord.UsageTotalsRecords) operateWorld {
 	t.Helper()
-	opts := api.Options{Sources: queries.Sources{Usage: totals}}
+	opts := api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Usage: totals}}
 	opts.Operate.Totals = series
 	return newOperateWorld(t, opts)
 }

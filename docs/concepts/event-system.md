@@ -517,6 +517,11 @@ executor_browser_watched   # a person's watch of a seat's browser, as it
                            # agent_handle, run_turn_id (never turn_id),
                            # launch_id, ended_by and duration_ms; never
                            # anything the box showed. STORED, NOT FED
+executor_browser_controlled # a person took a seat's browser (taken), let
+                           # it go (released) or lost it at a renewal
+                           # (revoked): agent_id, agent_handle,
+                           # run_turn_id, launch_id and the hold's epoch;
+                           # never anything done in the browser
 seat_paused                # a person, or the engine for a failure a
                            # retry cannot cure, paused a seat (paused_by,
                            # paused_by_kind and operator_id from

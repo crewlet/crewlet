@@ -2,7 +2,6 @@ package kv
 
 import (
 	"context"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -24,10 +23,10 @@ var issueReportClass = entryClass[coord.IssueReport]{
 		r.Fingerprint, r.Version = fingerprint, version
 		r.FirstSent, r.ClaimedAt = r.FirstSent.UTC(), r.ClaimedAt.UTC()
 		// A WRITE'S ANSWER HAS NO STORED INSTANT: only a read is told one.
-		r.StoredAt = time.Time{}
+		r.StoredAt = coord.Stored[coord.InPositions]{}
 		return r
 	},
-	took: func(r coord.IssueReport, at time.Time) coord.IssueReport {
+	took: func(r coord.IssueReport, at coord.Stored[coord.InPositions]) coord.IssueReport {
 		r.StoredAt = at
 		return r
 	},
@@ -45,8 +44,9 @@ func (f *FleetStore) ListIssueReports(ctx context.Context) ([]coord.IssueReport,
 
 // ClaimIssueReport writes want where the fingerprint holds no record or open
 // admits the one it holds: a read, then a create or an update at the version
-// read, retried on a lost race, as [FleetStore.PutMCPCheck] is. Its contenders
-// are the nodes that detected one defect, which the fleet's head count bounds.
+// read, retried on a lost race at most [fleetCASAttempts] times. Its
+// contenders are the nodes that detected one defect, which the fleet's head
+// count bounds.
 func (f *FleetStore) ClaimIssueReport(ctx context.Context, want coord.IssueReport,
 	open func(held coord.IssueReport) bool,
 ) (coord.IssueReport, bool, error) {

@@ -17,12 +17,19 @@ import (
 
 // BrowserControlTTL is how long a person's control of a run's browser lasts
 // from each take or renewal ([BrowserControls]): 30 seconds. Its caller renews
-// every third of it, so one lost renewal is survived, the next landing with a
-// third to spare, and a closed tab frees the browser within half a minute. Two
-// lost in a row are not: the third renewal reaches the store at the deadline
-// at best, and a renewal at or past it is refused as lapsed. The verbs take a
-// TTL so the contract suite can lapse a short one; every caller passes this.
+// every [BrowserControlRenewEvery], so one lost renewal is survived, the next
+// landing with a third to spare, and a closed tab frees the browser within
+// half a minute. Two lost in a row are not: the third renewal reaches the
+// store at the deadline at best, and a renewal at or past it is refused as
+// lapsed. The verbs take a TTL so the contract suite can lapse a short one;
+// every caller passes this.
 const BrowserControlTTL = 30 * time.Second
+
+// BrowserControlRenewEvery is how often a person's client renews their
+// control of a run's browser: a third of [BrowserControlTTL], 10 seconds, the
+// cadence its reason is written for. The take's answer hands it to the
+// caller, which counts it on its own clock.
+const BrowserControlRenewEvery = BrowserControlTTL / 3
 
 // MaxBrowserControlEnds is how many ended tenures a browser control's record
 // carries beside its newest: four, as many ends as a run's box keeps untold
@@ -110,7 +117,7 @@ func CheckBrowserControlEnd(by BrowserControlEnd) error {
 }
 
 // BrowserControlOwner is who holds a browser control: a person, through the
-// browser session they act in, under one take, a uuid their panel mints per
+// browser session they act in, under one take, a uuid their client mints per
 // take gesture. Every tab of one session sends one cookie, so an owner of the
 // person and the session alone would hand two tabs one epoch, and the box
 // would answer one tab's input from its record of the other's.

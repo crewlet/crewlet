@@ -15,7 +15,8 @@ Ask Crewlet answers questions and prepares changes for the person to approve, **
   - anything carrying a credential or secret in clear (revealing or writing a secret, entering an integration's credentials, a frame's view ticket, the SSH audit, whose commands' text can carry a credential typed into one, watching an agent's browser, whose page can show one);
   - approving its own proposals, or an agent's call (a tool call held for approval, an agent's command on a production server, a merge or a deploy an agent asked for, a growth integration's spend, public or admin act), which would be a model approving a model's request;
   - asking the knowledge base's own model (it searches the pages itself);
-  - reporting a check's result onto a commit: your CI does that with its own token ([External CI](gitlet.md#external-ci)), a report is recorded as your CI's, and Ask Crewlet runs no CI.
+  - reporting a check's result onto a commit: your CI does that with its own token ([External CI](gitlet.md#external-ci)), a report is recorded as your CI's, and Ask Crewlet runs no CI;
+  - taking an agent's browser from it, which the agent, its run's record and its reviewer are told a person held. That is the browser in the agent's box, not your own: in the desktop app, Ask Crewlet works in yours, as below.
 
   It adds a seat to the org chart but neither creates nor invites a person: the answer to either is a sign-in link, which stays with you, and the drawer says so
   ([ADR-0052](https://github.com/crewlet/crewlet/blob/main/adr/0052-every-authority-row-says-what-the-assistant-may-do-with-it.md)).

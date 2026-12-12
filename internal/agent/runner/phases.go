@@ -710,6 +710,13 @@ type RunRecord struct {
 	// run ([turn.Work.RefusedReplies], sandbox.PendingRun.RoundRefusals), carried
 	// to the round's reviewer.
 	RefusedReplies []turn.RefusedReply
+
+	// BrowserHolds are the people who held the run's browser in its round, and
+	// BrowserHoldsDropped how many earlier ones its record dropped
+	// ([turn.Work.BrowserHolds], sandbox.PendingRun.BrowserHolds), carried to
+	// the round's reviewer.
+	BrowserHolds        []turn.BrowserHold
+	BrowserHoldsDropped int
 }
 
 // Sandboxed reports whether the record names the run's harness or its box: whether
@@ -1017,7 +1024,11 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 		// AND WHAT THE RUN WAS NEVER GIVEN, for its reviewer: a reply refused as too
 		// large is in no call.
 		RefusedReplies: w.run.RefusedReplies,
-		Rescued:        !submitted,
+		// AND WHO HELD ITS BROWSER, while its browser tools did nothing there
+		// apart from a call started before the take reached its box.
+		BrowserHolds:        w.run.BrowserHolds,
+		BrowserHoldsDropped: w.run.BrowserHoldsDropped,
+		Rescued:             !submitted,
 	}, describe(w.surface)
 }
 
@@ -1064,6 +1075,7 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 		OpenQuestions:     w.OpenQuestions,
 		Produced:          reviewArtifact(w),
 		ToolLog:           reviewLog(w, r.cfg.SkipNames),
+		BrowserHolds:      browserHolds(w.BrowserHolds, w.BrowserHoldsDropped),
 		RefusedReplies:    refusedReplies(w.RefusedReplies),
 		Delivered:         prompts.DeliveredRefs(w.Refs, w.RefsElided),
 		EarlierIterations: r.priorWork(ctx, history),
@@ -2038,6 +2050,16 @@ func refusedReplies(replies []turn.RefusedReply) string {
 		out = append(out, prompts.RefusedReply{Messages: r.Messages, Bytes: r.Bytes, MaxBytes: r.MaxBytes})
 	}
 	return prompts.RefusedReplies(out)
+}
+
+// browserHolds is the people who held the round's browser as the review
+// prompt renders them ([prompts.BrowserHolds]).
+func browserHolds(holds []turn.BrowserHold, dropped int) string {
+	out := make([]prompts.BrowserHold, 0, len(holds))
+	for _, h := range holds {
+		out = append(out, prompts.BrowserHold{Seat: h.Seat, From: h.From, To: h.To, EndedBy: h.EndedBy})
+	}
+	return prompts.BrowserHolds(out, dropped)
 }
 
 // calls converts a surface's record into ledger calls.

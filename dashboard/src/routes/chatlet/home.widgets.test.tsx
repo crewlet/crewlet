@@ -12,7 +12,7 @@ import type { Store } from "~/protocol/index.ts";
 import type { ReactNode } from "react";
 import type { OrgServices } from "~/contract/services.ts";
 import { ADA, NATIVE_SERVICES, mountChat } from "~/test/chat.tsx";
-import { afterMicrotasks, settled } from "~/test/settle.ts";
+import { afterMicrotasks, eventually, settled } from "~/test/settle.ts";
 import { INCOMPLETE_NOTE } from "~/components/work.tsx";
 import { NOTHING_TO_LIST, WIDGET_PAGE } from "~/routes/home/board/kit.tsx";
 import { widgets } from "./home.widgets.tsx";
@@ -94,10 +94,9 @@ const posted = (store: Store, seq: number) =>
     } as never),
   );
 
-const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
-
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -204,7 +203,7 @@ describe("unread rooms, live", () => {
       answers: { chat_channels: RAIL },
     });
     await waitFor(() => expect(screen.getByText("general")).toBeTruthy());
-    await pause(50);
+    await settled(() => socket.query.mock.calls.length);
     const before = asks(socket, "chat_channels");
     expect(before).toBe(1);
     posted(store, 1);
@@ -217,17 +216,21 @@ describe("unread rooms, live", () => {
       answers: { chat_channels: RAIL },
     });
     await waitFor(() => expect(screen.getByText("general")).toBeTruthy());
-    await pause(50);
+    await settled(() => socket.query.mock.calls.length);
     // THE ANSWER'S OWN READ STATE SEEDS THE TAB'S, and that costs no second read.
     const before = asks(socket, "chat_channels");
     expect(before).toBe(1);
+    // PAST THE WHOLE WINDOW, on a clock moved by it, so a re-read the push
+    // armed for the window's trailing edge has been asked.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     act(() => store.applyChatRead({ handle: "ada", revision: 3, cursors: {} } as never));
-    await pause(LIVE_REFETCH_MS + 50);
+    await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS));
+    await settled(() => socket.query.mock.calls.length);
     expect(asks(socket, "chat_channels")).toBe(before);
     act(() =>
       store.applyChatRead({ handle: "ada", revision: 4, cursors: { "c-general": 9 } } as never),
     );
-    await waitFor(() => expect(asks(socket, "chat_channels")).toBe(before + 1));
+    await eventually(() => expect(asks(socket, "chat_channels")).toBe(before + 1));
   });
 });
 
@@ -266,7 +269,7 @@ describe("mentions", () => {
       answers: { chat_activity: FEED([]) },
     });
     await waitFor(() => expect(screen.getByText("Nobody has named you")).toBeTruthy());
-    await pause(50);
+    await settled(() => socket.query.mock.calls.length);
     const before = asks(socket, "chat_activity");
     expect(before).toBe(1);
     posted(store, 1);

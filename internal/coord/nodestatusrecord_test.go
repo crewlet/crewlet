@@ -365,14 +365,14 @@ func modelRecord() coord.NodeStatusRecord {
 		Models: []coord.ModelStatus{{
 			Key: "default", Plan: "3f9a1c0e22b1", SignIn: "token", Resolves: true,
 			SittingOut: &coord.ModelSitOut{
-				Until: at.Add(time.Hour), ResetsAt: at.Add(3 * time.Hour), Since: at,
+				Until: at.Add(time.Hour), ResetsAt: at.Add(3 * time.Hour), Since: at, Left: 59 * time.Minute,
 				Window: "session", Said: "You've hit your session limit · resets 4:30pm (America/Vancouver)",
 			},
 			LastAnswer: at.Add(-time.Minute),
 			Parked: []coord.ParkedSeat{
 				{Seat: uuid.MustParse("6f1c2a3b-4d5e-5f60-8172-839405a6b7c8"), Since: at.Add(time.Second)},
 			},
-			ParkedCount: 1, ParkedSince: at.Add(time.Second),
+			ParkedCount: 1, ParkedSince: at.Add(time.Second), ParkedFor: 30 * time.Second,
 			Limits: []coord.ModelLimit{
 				{Window: "session", Hours: 5, State: "reached", Used: ptr(1.02), ResetsAt: at.Add(3 * time.Hour), Seen: at},
 				{Window: "weekly", Hours: 168, State: "ok", Used: ptr(0.0), Seen: at, Read: true},

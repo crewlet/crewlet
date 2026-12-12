@@ -289,11 +289,15 @@ stylesheets where a built page does (`src/test/layout.tsx`): the app's sheet,
 the design system's rules among it, after every screen's own sheet, so a
 screen's rule that sizes or restyles a design-system box loses there as it does
 for a reader. Ask the design system for the state instead (a prop), or style an
-element of the screen's own.
+element of the screen's own. A case waits for the page it measures with
+`laidOut` (`src/test/laidOut.ts`), until two whole frames in a row change
+nothing in the document and nothing in it moves, never for a count of frames,
+which a page still reacting on a loaded machine outlasts.
 
 Run the dashboard's suites through `npm test` (or `npm test -- <file>` for one
 file, `npm run test:watch` for the watch loop), and its benchmarks (a `.bench.ts`
-beside the module it times) through `npm run bench`, never a bare `npx vitest`.
+beside the module it times) through `npm run bench`, which runs them under their
+own config (`vitest.bench.config.ts`), never a bare `npx vitest`.
 Vitest's forks pool writes every transformed module into a fresh system temp
 directory and never removes it (16 to 48 MB a run), and the Go suites keep their
 stores and broker streams there too (`t.TempDir()`, and `brokertest.TempDir` for a
@@ -521,7 +525,8 @@ prerequisite's own skip, an `allowed.go` entry for it, or a requirement
 variable of its own: each is a second copy of that rule. What the suite only
 uses where a machine has it (a container runtime, which no make target
 requires) keeps its `Environment` entry. So do two facts of the host that
-`internal/e2e`'s case watching a browser seat's job in a container box needs:
+`internal/e2e`'s cases watching and taking a browser seat's browser in a
+container box need:
 the runtime's default network's gateway is an address of the host, which a
 rootless runtime's or a virtual machine's is not, and the host's firewall lets
 a container on that network connect to it, which Ubuntu's ufw does not until

@@ -54,7 +54,7 @@ func (f *FleetStore) Positions(ctx context.Context) ([]coord.NodePositions, erro
 	// nothing, pinning the floor at zero forever. Hence
 	// [FleetStore.eachPositionKey], the filter's one copy.
 	err := f.eachPositionKey(ctx, coord.PositionClass, "the log positions",
-		func(key string, value []byte, stored time.Time) error {
+		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
 			var row coord.NodePositions
 			if err := json.Unmarshal(value, &row); err != nil {
 				return fmt.Errorf("coord: the positions row at %s does not "+
@@ -101,7 +101,7 @@ func (f *FleetStore) PutHold(ctx context.Context, h coord.TrimHold) error {
 func (f *FleetStore) Holds(ctx context.Context) ([]coord.TrimHold, error) {
 	var keys []string
 	if err := f.eachPositionKey(ctx, coord.HoldClass, "the trim holds",
-		func(key string, _ []byte, _ time.Time) error {
+		func(key string, _ []byte, _ coord.Stored[coord.InPositions]) error {
 			keys = append(keys, key)
 			return nil
 		}); err != nil {
@@ -255,7 +255,7 @@ func (f *FleetStore) PutBackupPoint(ctx context.Context, p coord.BackupPoint) er
 func (f *FleetStore) BackupPoints(ctx context.Context) ([]coord.BackupPoint, error) {
 	var out []coord.BackupPoint
 	err := f.eachPositionKey(ctx, coord.BackupPointClass, "the backup points",
-		func(key string, value []byte, _ time.Time) error {
+		func(key string, value []byte, _ coord.Stored[coord.InPositions]) error {
 			var point coord.BackupPoint
 			if err := json.Unmarshal(value, &point); err != nil {
 				return fmt.Errorf("coord: the backup point at %s does not "+
@@ -433,7 +433,7 @@ func (f *FleetStore) PutAdmission(ctx context.Context, a coord.Admission) error 
 func (f *FleetStore) Admissions(ctx context.Context) ([]coord.Admission, error) {
 	var out []coord.Admission
 	err := f.eachPositionKey(ctx, coord.AdmissionClass, "the admissions",
-		func(key string, value []byte, _ time.Time) error {
+		func(key string, value []byte, _ coord.Stored[coord.InPositions]) error {
 			var a coord.Admission
 			if err := json.Unmarshal(value, &a); err != nil {
 				return fmt.Errorf("coord: the admission at %s does not decode: a "+
@@ -504,7 +504,7 @@ func (f *FleetStore) MaintenanceAcks(ctx context.Context, stream string) (
 	var out []coord.MaintenanceAck
 	err := f.eachPositionPrefix(ctx, []string{coord.MaintenanceAckClass, stream},
 		"the maintenance acknowledgements",
-		func(key string, value []byte, _ time.Time) error {
+		func(key string, value []byte, _ coord.Stored[coord.InPositions]) error {
 			var ack coord.MaintenanceAck
 			if err := json.Unmarshal(value, &ack); err != nil {
 				return fmt.Errorf("coord: the maintenance acknowledgement at %s "+
@@ -549,7 +549,7 @@ func (f *FleetStore) RetireNode(ctx context.Context, r coord.NodeRetirement) err
 func (f *FleetStore) NodeRetirements(ctx context.Context) ([]coord.NodeRetirement, error) {
 	var out []coord.NodeRetirement
 	err := f.eachPositionKey(ctx, coord.RetirementClass, "the retired nodes",
-		func(key string, value []byte, stored time.Time) error {
+		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
 			var r coord.NodeRetirement
 			if err := json.Unmarshal(value, &r); err != nil {
 				return fmt.Errorf("coord: the retirement at %s does not decode: %w", key, err)
@@ -588,7 +588,7 @@ func (f *FleetStore) PutCaptureStamp(ctx context.Context, r coord.CaptureStampRe
 func (f *FleetStore) CaptureStamps(ctx context.Context) ([]coord.CaptureStampRecord, error) {
 	var out []coord.CaptureStampRecord
 	err := f.eachPositionKey(ctx, coord.CaptureStampClass, "the capture stamp records",
-		func(key string, value []byte, stored time.Time) error {
+		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
 			var r coord.CaptureStampRecord
 			if err := json.Unmarshal(value, &r); err != nil {
 				return fmt.Errorf("coord: the capture stamp record at %s does not decode: %w", key, err)
@@ -627,7 +627,7 @@ func (f *FleetStore) PutClock(ctx context.Context, c coord.NodeClock) error {
 func (f *FleetStore) Clocks(ctx context.Context) ([]coord.NodeClock, error) {
 	var out []coord.NodeClock
 	err := f.eachPositionKey(ctx, coord.ClockClass, "the clock rows",
-		func(key string, value []byte, stored time.Time) error {
+		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
 			var c coord.NodeClock
 			if err := json.Unmarshal(value, &c); err != nil {
 				return fmt.Errorf("coord: the clock row at %s does not decode: %w", key, err)
@@ -650,7 +650,7 @@ func (f *FleetStore) Clocks(ctx context.Context) ([]coord.NodeClock, error) {
 // carried by the pass's deliveries and certifying reads alike, as a lease's
 // claim reads the broker's time ([Store.claimedAt]); in UTC.
 func (f *FleetStore) eachPositionKey(ctx context.Context, class, what string,
-	fn func(key string, value []byte, stored time.Time) error) error {
+	fn func(key string, value []byte, stored coord.Stored[coord.InPositions]) error) error {
 
 	return f.eachPositionPrefix(ctx, []string{class}, what, fn)
 }
@@ -660,7 +660,7 @@ func (f *FleetStore) eachPositionKey(ctx context.Context, class, what string,
 // whole class, and one log's acknowledgements, filed under the class and then
 // the log ([coord.MaintenanceAckKey]).
 func (f *FleetStore) eachPositionPrefix(ctx context.Context, prefix []string, what string,
-	fn func(key string, value []byte, stored time.Time) error) error {
+	fn func(key string, value []byte, stored coord.Stored[coord.InPositions]) error) error {
 
 	// THE BROKER FILTERS: a key is coord.DocumentKey's segments joined by
 	// dots, a subject token path whose class segment escapes to itself, so
@@ -678,7 +678,7 @@ func (f *FleetStore) eachPositionPrefix(ctx context.Context, prefix []string, wh
 				!slices.Equal(segments[:len(prefix)], prefix) {
 				return nil
 			}
-			return fn(kve.Key(), kve.Value(), kve.Created().UTC())
+			return fn(kve.Key(), kve.Value(), stampOf[coord.InPositions](kve))
 		})
 }
 

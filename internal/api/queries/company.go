@@ -1018,7 +1018,7 @@ func (s Sources) memoryOverview(ctx context.Context, _ Params) (any, error) {
 			}
 			d := authz.Decide(ctx, principal, authz.ActionSeatTrailRead,
 				authz.Object{Kind: authz.KindPerson, ID: seat.Handle, Owner: seat.Handle},
-				s.Chart, s.clock())
+				s.Chart, s.FleetTime)
 			switch {
 			case d.Unknown():
 				return nil, fmt.Errorf("%w: this node cannot yet decide whose "+

@@ -115,8 +115,11 @@ func (r *run) stageProduced(ctx context.Context) error {
 		giveBack()
 		return fmt.Errorf("artifactupload: read the company's usage: %w", err)
 	}
-	until := holdUntil(now.Add(objstore.PaceFor(largest)))
-	if err := r.s.grow(ctx, r.stage.ID, r.principal, total, until, usage.Bytes); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
+	// THE HOLD LAPSES ON THE FLEET'S TIME; the record's next ask, at the same
+	// end on this node's clock, only times the ledger's early release.
+	last := objstore.PaceFor(largest)
+	until := now.Add(last + holdTail)
+	if err := r.s.grow(ctx, r.stage.ID, r.principal, total, r.s.holdIn(last), until, usage.Bytes); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 		giveBack()
 		return err
 	}

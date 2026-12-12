@@ -47,16 +47,16 @@ func (f *fleet) WorkedAt(_ context.Context, _ string, keys []string) map[string]
 	return out
 }
 
-func (f *fleet) Claim(_ context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (f *fleet) Claim(_ context.Context, key string, ttl time.Duration) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.down {
 		return false, errors.New("the coordination store did not answer")
 	}
-	if until, held := f.claims[key]; held && now.Before(until) {
+	if until, held := f.claims[key]; held && f.now.Before(until) {
 		return false, nil
 	}
-	f.claims[key] = now.Add(ttl)
+	f.claims[key] = f.now.Add(ttl)
 	return true, nil
 }
 

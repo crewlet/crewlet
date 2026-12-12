@@ -86,7 +86,10 @@ func (h heldLines) settledByLoop() int {
 			}
 		}
 		for _, v := range h.holds {
-			if v.start < settled && v.decided >= settled && (!v.unread || v.decided >= rewritable) {
+			// A cut before the key's separator ends leaves no key, so an
+			// unread hold reads the same past its separator alone.
+			split := v.start < settled && settled < v.sepEnd
+			if split || v.start < settled && v.decided >= settled && (!v.unread || v.decided >= rewritable) {
 				settled, moved = lineStart(whole, v.start), true
 			}
 		}

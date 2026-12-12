@@ -24,6 +24,16 @@
   - `internal/browser/boxhelper/control.TestTheFirstCallAfterAnUntoldEndIsRefusedOnceWithEveryEnd`
   - `internal/browser/control.TestTheViewSaysHeldOnlyForThisJobsLiveEpochWithItsRelayHeard`
   - `internal/browser/screen.TestAHubWhoseBoxPlaysNoHoldOffersNoControl`
+  - `internal/api/browserapi.TestOnlyAPersonSignedInThroughTheirOwnBrowserTakesABrowser`
+  - `internal/api/browserapi.TestControlIsDecidedOnTheRunsSealedAnchor`
+  - `internal/api/browserapi.TestEveryRenewalDecidesTheVerbAgainAndARefusalRevokes`
+  - `internal/authz.TestControllingABrowserIsDecidedForExactlyWhoMaySteerTheSeat`
+  - `internal/browser/control.TestAHoldIsOnTheRecordFromItsTakeUntilItsEnd`
+  - `internal/browser/control.TestAnEndNoJobReadLiveIsOnTheRecordOnceTheNextJobReadsIt`
+  - `internal/agent/runner.TestACollectedRoundCarriesItsBrowserHoldsToItsReview`
+  - `internal/e2e.TestAPersonTakesASeatsBrowserFromItsAgentInAContainer`
+  - `internal/api/browserapi.TestTheViewOffersControlExactlyWhereATakeIsAdmitted`
+  - `internal/browser/screen.TestAStreamOffersTheBrowserAsTheStateReadDoesThroughAPark`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -85,6 +95,40 @@ ends before the next holder first reads it, like one that begins and ends
 between two reads, is untraced, as it is untold. The report is the box's
 claim, and the trace's detail is `internal/browser/control`'s.
 
+**A person who may steer the seat takes its browser, decided again at
+every take and renewal on the run's sealed anchor.** The verb is
+`executors.browser.control`: the seat's leads and administrators, each in
+their own dashboard session, never a token, an agent seat or Ask Crewlet.
+Each take and each renewal decides it again, on the seat the run's record
+names under its seal, never the record's plain handle, and a renewal it
+refuses ends the hold. The routes' detail is `internal/api/browserapi`'s.
+
+**The browser's state and stream offer it exactly where a take would be
+admitted and find the browser ready to hold.** Each says whether the person
+reading may take the browser: the take's own admission, decided on the
+record the read was decided on, beside a state the take's own test of it
+lets through, ready with who controls it told, so never beside an outcome
+the record decides, a park's among them, a silent holder or a box that
+cannot hold the agent off. Whether somebody holds it now stays the store's
+to answer at the take, and the same answer shows who does. The read and a
+stream tell the offer through the one teller they share, so they cannot
+tell it apart, and a stream decides the admission again wherever its hold
+keeps the stream: the offer moves as a published company moves the take,
+and a move of its reader's sign-in that would move it ends the stream
+instead; withdrawn, it ends nothing, since its reader may still watch. Its
+detail is `internal/api/browserapi`'s.
+
+**Every hold is on the run's record, for its round's reviewer.** The node
+holding the seat writes each hold it reads live to the run's record as it
+first reads it, and completes it as it reads its end, so a collection,
+which reads the record before the job's opening closes, finds a hold live
+at the job's end. An end no job read live, as one that came while the seat
+moved, is completed by the seat's next job as it first reads the lease, so
+no reviewer reads an ended hold as lasting until its job ended. The
+round's reviewer is shown who held the browser, from when to when and how
+it ended, as no doing of the agent's browser tools apart from a call the
+agent had started before the take reached its box.
+
 ## Why the obvious alternatives are wrong
 
 **A deadline judged on its reader's clock.** The seat's holder would keep or
@@ -124,11 +168,29 @@ Refused once, it is made again, if the agent still needs it, on a fresh
 snapshot. Telling the end only to an agent that asks leaves one that never
 asks acting on that page blind.
 
+**An offer decided apart from the take, or by its admission alone.** A
+second copy of who may take drifts from the first, offering a take its
+admission refuses or hiding one it admits; decided as the watch is, it
+offers the browser to everyone who may watch it, a machine token and the
+plain handle's lead among them. The admission alone offers a browser its
+take then refuses, all through a park, so a panel drawing it offers a
+person a take that cannot succeed. Withheld while somebody holds the
+browser, it would guess the store's answer from the hub's account of the
+hold, which lags the store, rather than share a test the take makes, where
+`control` already says who holds it, the reader included. And a stream
+ended where the offer is withdrawn takes the screen from a reader who may
+still watch it.
+
+**A take decided once, or on the record's plain handle.** Decided once, a
+person who no longer leads the seat keeps its browser for as long as their
+client renews it. The plain handle is written in the clear, so a write could
+move whose browser a decision is about.
+
 ## What this does not decide
 
-Who may take a seat's browser and the routes a person takes, renews, lets go
-and hands it back on; the box's arming, lapse and refusals in detail, which
-its helper decides; the words of each end and how many wait, which the control
-package decides; the lease class itself, which is coord's; and how a box's
-screen reaches the seat's holder, which is
+The routes a person takes, renews, lets go and hands it back on, which are
+`internal/api/browserapi`'s; the box's arming, lapse and refusals in detail,
+which its helper decides; the words of each end and how many wait, which the
+control package decides; the lease class itself, which is coord's; and how a
+box's screen reaches the seat's holder, which is
 [ADR-0182](0182-a-seats-browser-screen-leaves-its-box-only-for-its-seats-holder.md)'s.

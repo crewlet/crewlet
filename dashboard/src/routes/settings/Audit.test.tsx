@@ -672,6 +672,49 @@ test("a watch of an agent's browser is a Live row naming the agent", async () =>
   expect(runtimeWhere({ type: "executor_browser_watched", tags: {} })).toBe("live");
 });
 
+// A TAKE OF AN AGENT'S BROWSER IS A LIVE ROW NAMING THE AGENT, as a watch is:
+// its take and its release told apart by their detail.
+//
+// Mutation: map the take to another Where in runtimeWhere, and the row is not
+// Live's.
+test("a take of an agent's browser is a Live row naming the agent", async () => {
+  vi.mocked(useAgents).mockReturnValue([{ agent_id: "id-ada", handle: "ada" }] as never);
+  const gesture = (id: string, summary: string) =>
+    runtimeEvent({
+      id,
+      type: "executor_browser_controlled",
+      failed: false,
+      summary,
+      tags: {
+        node: "node-a",
+        actor_kind: "human",
+        operator_id: "session:0192f00e",
+        agent_id: "id-ada",
+      },
+    });
+  serving({
+    events: {
+      events: [
+        gesture("ev-take", "jane took control of ada's browser"),
+        gesture("ev-release", "jane let go of ada's browser"),
+      ],
+      next: null,
+      exhausted: true,
+    },
+  });
+  mount();
+  await waitFor(() => expect(screen.getByText("Took control of ada's browser.")).toBeTruthy());
+  const released = screen
+    .getByText("Let go of ada's browser.")
+    .closest(".crewlet-data-grid__row") as HTMLElement;
+  expect(within(released).getByText("browser control")).toBeTruthy();
+  expect(within(released).getByText("Live")).toBeTruthy();
+  expect(within(released).getByRole("link", { name: "Ada Okonkwo" }).getAttribute("href")).toBe(
+    "#/live/executors",
+  );
+  expect(runtimeWhere({ type: "executor_browser_controlled", tags: {} })).toBe("live");
+});
+
 // A CALL MADE IN CHATLET OR GITLET SAYS SO, and the filter offers both: every
 // call was "Runtime", and the filter had no Chatlet or Gitlet to pick.
 // EXPORT FOLDS INTO "MORE" ON A PHONE: beside the window's five choices, the

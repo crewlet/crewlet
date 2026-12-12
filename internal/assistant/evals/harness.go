@@ -1,6 +1,7 @@
 package evals
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -20,6 +21,42 @@ func Person(name, seat string, apps ...iam.Grant) iam.Principal {
 	return iam.Principal{ID: ID("person/" + name), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Login: name, Seat: seat, Grants: apps,
 		Via: iam.SessionName(ID("session/" + name).String())}
+}
+
+// LogClock is the assistant log's clock as a rig's service reads it: the rig's
+// clock, which stamped every proposal its store keeps, or the error
+// [LogClock.Fail] set. It counts its reads.
+type LogClock struct {
+	now func() time.Time
+
+	mu    sync.Mutex
+	err   error
+	reads int
+}
+
+// Clock implements assistant.LogClock.
+func (l *LogClock) Clock(context.Context) (time.Time, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.reads++
+	if l.err != nil {
+		return time.Time{}, l.err
+	}
+	return l.now(), nil
+}
+
+// Fail makes every later read answer err; nil restores the clock.
+func (l *LogClock) Fail(err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.err = err
+}
+
+// Reads is how many times the clock was read.
+func (l *LogClock) Reads() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.reads
 }
 
 // Clock is a rig's clock: fixed at [Epoch] until it is moved.

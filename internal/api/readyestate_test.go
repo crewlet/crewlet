@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // TestReadyIs503WhileTheEstateCannotAnswerAtTheFloor.
@@ -24,7 +25,7 @@ func TestReadyIs503WhileTheEstateCannotAnswerAtTheFloor(t *testing.T) {
 	t.Parallel()
 	var established atomic.Bool
 	a := newApp(t, api.Options{
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 		Estate: func(context.Context) (bool, string) {
 			if established.Load() {
 				return true, ""
@@ -66,7 +67,7 @@ func TestReadyIs503WhileTheEstateCannotAnswerAtTheFloor(t *testing.T) {
 // "assume the worst" — such a node would never be ready at all.
 func TestANodeWithNoReplicatedEstateIsReady(t *testing.T) {
 	t.Parallel()
-	a := newApp(t, api.Options{Sources: queries.Sources{Company: active(t)}})
+	a := newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)}})
 	if status, body := get(t, a, "/ready"); status != http.StatusOK {
 		t.Errorf("/ready = %d %v with no estate seam, want 200", status, body)
 	}
@@ -81,7 +82,7 @@ func TestANodeWithNoReplicatedEstateIsReady(t *testing.T) {
 func TestTheEstateNeverOutranksADrain(t *testing.T) {
 	t.Parallel()
 	a := newApp(t, api.Options{
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 		Runtime: &fakeRuntime{state: api.RuntimeState{
 			Posture: "serve", ShuttingDown: true,
 		}},
@@ -101,7 +102,7 @@ func TestReadyIsTheVerdictTheProbeAnswers(t *testing.T) {
 	t.Parallel()
 	var established atomic.Bool
 	a := newApp(t, api.Options{
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 		Estate:  func(context.Context) (bool, string) { return established.Load(), "below_floor" },
 	})
 	if a.Ready(t.Context()) {

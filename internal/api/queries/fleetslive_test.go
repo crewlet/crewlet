@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // SERVING NOW IS THE WORK IN FLIGHT ALONE: a member serves the subjects whose
@@ -112,7 +113,7 @@ roles:
 	}
 	backend := coordmemory.New()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
-	got := llmFleetsOf(t, queries.Sources{Coord: backend, NodeStatuses: recordsOf(backend),
+	got := llmFleetsOf(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend),
 		Company: companySource(t, cfg), NodeID: "node-a", Models: fakeModels{}})
 	count := map[string]int{}
 	for _, a := range got.Assignments {

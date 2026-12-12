@@ -10,11 +10,11 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -51,7 +51,9 @@ type NewProposal struct {
 	// Card is the proposal card the person is shown.
 	Card wire.Card
 
-	ExpiresAt time.Time
+	// ExpiresAt is when the proposal stops waiting on its person, minted
+	// by internal/assistant/proposal.New.
+	ExpiresAt fleettime.Lapse
 }
 
 // validate refuses a proposal its record could not hold.
@@ -170,7 +172,7 @@ func (w *Writer) CreateProposal(ctx context.Context, c Call, p NewProposal) (sta
 					Path: p.Path, QuerySealed: query, BodySealed: body,
 					RequestDigest: p.RequestDigest, Digest: p.Digest, OpKey: p.OpKey,
 					SourceRevision: p.SourceRevision, StepUp: p.StepUp,
-					CardSealed: cardSealed, ExpiresAt: p.ExpiresAt.UTC(),
+					CardSealed: cardSealed, ExpiresAt: p.ExpiresAt,
 				}, at)
 		}))
 }

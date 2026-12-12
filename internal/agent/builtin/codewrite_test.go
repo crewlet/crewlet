@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -470,7 +471,7 @@ func TestTheCodeWritesAreInBothCatalogues(t *testing.T) {
 	deps.Actor = builtin.PrincipalActor
 	operator := map[string]bool{}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{Code: deps,
-		Authorize: builtin.Decide(chartLeads)}) {
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))}) {
 		operator[tool.Name()] = true
 	}
 	for _, name := range builtin.CodeWrites() {
@@ -537,7 +538,7 @@ func TestACodeWriteNamesItsTurn(t *testing.T) {
 	opHost, opWriter := newGitletHost(), &codeWrites{}
 	deps := writeDeps(opHost, opWriter)
 	deps.Actor = builtin.PrincipalActor
-	tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+	tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 		builtin.CodeCommitFilesTool)
 	if got, err := tool.CallForTurn(asBoundPerson(), nil, commitArgs("hello")); err != nil || got.Failed {
 		t.Fatalf("the person's commit answered %v %q", err, got.Output)
@@ -808,7 +809,7 @@ func TestARerunOfACodeWriteIsTheSamePush(t *testing.T) {
 	// tool, naming the repository by id.
 	deps := writeDeps(newGitletHost(), writer)
 	deps.Actor = builtin.PrincipalActor
-	tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+	tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 		builtin.CodeProtectBranchTool)
 	if got, err := tool.CallForTurn(asBoundPerson(), nil, map[string]any{"repo": "site",
 		"pattern": "refs/heads/main", "direct_push": "persons"}); err != nil || got.Failed {
@@ -1131,7 +1132,7 @@ func TestAnUnboundTokenWritesNothing(t *testing.T) {
 	deps := writeDeps(host, writer)
 	deps.Actor = builtin.PrincipalActor
 	for _, name := range builtin.CodeWrites() {
-		tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)}, name)
+		tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))}, name)
 		args, _ := holdingCall(name)
 		got, err := tool.CallForTurn(asUnboundToken(), nil, args)
 		if err != nil || !got.Failed || !strings.Contains(got.Output, gitlet.UnboundDetail) ||

@@ -45,7 +45,7 @@ type Ledger interface {
 // Claims is the fleet's claim store, three-valued: an error is neither won
 // nor lost.
 type Claims interface {
-	Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error)
+	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
 	Release(ctx context.Context, key string) error
 }
 
@@ -229,7 +229,7 @@ func (p *Picker) decide(ctx context.Context, seat Seat, people []worklet.PersonS
 				return false, SkipLaneWaiting, nil
 			}
 		}
-		return p.hold(ctx, seat.ID, c, now, &cooled)
+		return p.hold(ctx, seat.ID, c, &cooled)
 	})
 	out.Ready, out.Item = pick.ready, pick.item
 	switch {
@@ -418,25 +418,24 @@ func (p *Picker) recheckHeld(ctx context.Context, seat Seat, item worklet.ReadyI
 // hold takes one candidate's claims: the seat's cooldown, once a pass, when
 // it passed over a handed item; the item's; then its progress. A progress
 // claim held elsewhere answers neither taken nor stopped: the item is cooling.
-func (p *Picker) hold(ctx context.Context, seat uuid.UUID, c candidate, now time.Time,
-	cooled *bool) (bool, Skip, error) {
+func (p *Picker) hold(ctx context.Context, seat uuid.UUID, c candidate, cooled *bool) (bool, Skip, error) {
 
 	// A DECLINE IS SPACED, WORK IS NOT: the cooldown is taken only when the
 	// pickup passes over an item the seat was handed and left unchanged.
 	if c.passed && !*cooled {
-		if skip, err := p.claim(ctx, CooldownKey(seat), p.Cooldown, now, SkipCooldown); skip != "" {
+		if skip, err := p.claim(ctx, CooldownKey(seat), p.Cooldown, SkipCooldown); skip != "" {
 			return false, skip, err
 		}
 		*cooled = true
 	}
 	// HELD FOR THE FLEET'S LONGEST CLAIM, so a copy waiting in the inbox is
 	// not published again before its turn records it in the ledger.
-	if skip, err := p.claim(ctx, c.key.ClaimKey(), coord.MaxClaimTTL, now, SkipClaimed); skip != "" {
+	if skip, err := p.claim(ctx, c.key.ClaimKey(), coord.MaxClaimTTL, SkipClaimed); skip != "" {
 		return false, skip, err
 	}
 	// THE SEAT'S OWN PROGRESS HANDS A STARTED ITEM BACK once per cooldown,
 	// so a turn answering every pickup with a write cannot loop.
-	skip, err := p.claim(ctx, c.key.ProgressKey(), p.Cooldown, now, SkipCooldown)
+	skip, err := p.claim(ctx, c.key.ProgressKey(), p.Cooldown, SkipCooldown)
 	if skip == "" {
 		return true, "", nil
 	}
@@ -451,10 +450,8 @@ func (p *Picker) hold(ctx context.Context, seat uuid.UUID, c candidate, now time
 
 // claim takes one fleet claim, answering the skip that holds the seat back,
 // or nothing when the claim is this node's.
-func (p *Picker) claim(ctx context.Context, key string, ttl time.Duration, now time.Time,
-	lost Skip) (Skip, error) {
-
-	won, err := p.Claims.Claim(ctx, key, ttl, now)
+func (p *Picker) claim(ctx context.Context, key string, ttl time.Duration, lost Skip) (Skip, error) {
+	won, err := p.Claims.Claim(ctx, key, ttl)
 	switch {
 	case err != nil:
 		// NOT TAKEN: a pickup is never urgent, and the next pass asks again.

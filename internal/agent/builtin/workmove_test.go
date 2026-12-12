@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -67,7 +68,7 @@ func moverRegistry(t *testing.T, trk *fakeTracker,
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{
 		Work:      builtin.WorkDeps{Reader: trk, Writer: trk.as, Moves: moves},
-		Authorize: builtin.Decide(chart),
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil)),
 	}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -147,7 +148,7 @@ func TestAMoveIsTheItemsProjectLeads(t *testing.T) {
 		for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 			Work: builtin.WorkDeps{Reader: trk, Writer: trk.as, Moves: trk.moves,
 				Actor: operatorActor},
-			Authorize: builtin.Decide(chartRefuses),
+			Authorize: builtin.Decide(chartRefuses, fleettime.New(nil, nil)),
 		}) {
 			if err := reg.Register(tool, tools.OriginBuiltin); err != nil {
 				t.Fatalf("register %s: %v", tool.Name(), err)

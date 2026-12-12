@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -1589,8 +1590,9 @@ type PendingRun struct {
 	BoxHarnessEnd HarnessEnd `json:"-"`
 
 	// Deadline is when the launching turn stops being worked on: its wall-clock
-	// cap (a scheduled fire's) from when the turn began, UTC. Zero for any other
-	// trigger.
+	// cap (a scheduled fire's) from when the turn began, UTC, on the fleet's time:
+	// any node that collects or resumes the run judges it never early, at most
+	// 40 s late ([PendingRun.PastDeadline], ADR-0203). Zero for any other trigger.
 	//
 	// ON THE ROW because a detached run can outlast the cap by hours, the turn's
 	// own segments refuse rounds past it, and a run is no round of theirs. The
@@ -1599,7 +1601,7 @@ type PendingRun struct {
 	// session packed as its own exit packs it, [Coordinator.readBox]) and says
 	// why, so the turn resumes to judge what was done instead of being cut off
 	// unrecorded. Written by every launch of the turn.
-	Deadline time.Time `json:"deadline,omitzero"`
+	Deadline fleettime.Deadline `json:"deadline,omitzero"`
 
 	// LaunchNode is the node that launched the job the row's box was attached
 	// for: the node whose host the box is on.
@@ -1662,6 +1664,12 @@ type PendingRun struct {
 	// entry naming the job says the reply's delivery is spent where the ledger fails open
 	// ([PendingRun.carriedOnFromRefusal], [Coordinator.refusedReply]).
 	RoundRefusals []RoundRefusal `json:"round_refusals,omitempty"`
+
+	// BrowserHolds is the people who held the browser of the round's jobs, for
+	// the round's review, written by the node holding the seat as each hold
+	// opens and ends ([PendingStore.RecordBrowserHold]). Cleared by a new
+	// round; read through [PendingRun.RoundBrowserHolds].
+	BrowserHolds *BrowserHolds `json:"browser_holds,omitempty"`
 
 	// HeldFor and HeldUntil hold back the resume of a job whose seat's conditions refused
 	// it (today the token budget). The resume waits until HeldUntil (the refusal lifting
@@ -2103,11 +2111,18 @@ func (r PendingRun) HeldSince() (time.Time, bool) {
 	return r.UpdatedAt, true
 }
 
-// PastDeadline reports whether the run's turn has passed its wall-clock cap at
-// now ([PendingRun.Deadline]); never for a turn with none.
-func (r PendingRun) PastDeadline(now time.Time) bool {
-	return !r.Deadline.IsZero() && !now.Before(r.Deadline)
+// PastDeadline reports whether the run's turn has passed its wall-clock cap on
+// c ([PendingRun.Deadline]), judged at the fleet's earliest ([windowClock]);
+// never for a turn with none.
+func (r PendingRun) PastDeadline(c fleettime.Clock) bool {
+	return !r.Deadline.IsZero() && r.Deadline.Passed(windowClock(c))
 }
+
+// windowClock is c as every window this package keeps on the fleet's time is
+// minted and judged on (a turn's cap, a held call's lapse, a save's count):
+// its measure counted only within iam.WindowClockErr, the one cap of every
+// window's clock, so each errs its safe way by at most 40 s (ADR-0203).
+func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(iam.WindowClockErr) }
 
 // PendingStore is the persistence surface for detached runs.
 //
@@ -2525,6 +2540,16 @@ type PendingStore interface {
 	// [MaxCodeHolds]. Unfenced: a hold is a fact about what the turn named, true
 	// whoever holds the seat, and a turn whose lease moved writes nothing else here.
 	AddCodeHolds(ctx context.Context, turnID string, keys []string) (bool, error)
+
+	// RecordBrowserHold puts a person's hold of a job's browser on the round's
+	// [PendingRun.BrowserHolds], through the read-decide-write every flip takes:
+	// an entry of its launch and epoch is completed where hold ends it, and is
+	// otherwise as the row holds it, which writes nothing; a hold of a job the
+	// row no longer runs joins no round. True where the row then holds it,
+	// written now or before. FALSE AND NO ERROR where the row is gone or its
+	// ending is decided. An invalid hold is an error. Unfenced, as a code hold:
+	// a hold of the run's browser is true whoever holds the seat.
+	RecordBrowserHold(ctx context.Context, turnID string, hold BrowserHold) (bool, error)
 
 	// RaiseCodeFloor raises a run's [PendingRun.CodeFloor], only while the row holds
 	// launch: raise gets the floor as it stands (token, "" for none) and answers the

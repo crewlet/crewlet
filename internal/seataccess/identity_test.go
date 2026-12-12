@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -224,7 +225,8 @@ func identitySync(t *testing.T, v *identityVendor, ledger *seataccesstest.Ledger
 	c *config.Company, ask *seataccess.IdentityAsk) *seataccess.IdentityRecord {
 	t.Helper()
 	in := seataccess.SyncInput{Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: ledger,
-		Pass: "pass-1", By: "test", Now: func() time.Time { return at }}
+		Fleet: fleettime.New(func() time.Time { return at }, nil),
+		Pass:  "pass-1", By: "test", Now: func() time.Time { return at }}
 	if sink != nil {
 		in.Sink = sink
 	}
@@ -422,7 +424,8 @@ func TestADepartedSeatsIdentityIsGivenUpNotForgotten(t *testing.T) {
 	gone := growthCompany("own", true)
 	gone.Roles = nil
 	in := seataccess.SyncInput{Vendor: v, Open: seataccess.OpenInput{Config: gone}, Ledger: ledger, Sink: sink,
-		Pass: "pass-2", By: "test", Now: func() time.Time { return at }}
+		Fleet: fleettime.New(func() time.Time { return at }, nil),
+		Pass:  "pass-2", By: "test", Now: func() time.Time { return at }}
 	if _, err := seataccess.Sync(t.Context(), in); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}

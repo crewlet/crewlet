@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -48,8 +49,10 @@ type Draft struct {
 	// (D25), shown on the card.
 	Taint provenance.Source
 
-	// Now is the instant the proposal is made; it waits [TTL] from it.
-	Now time.Time
+	// Clock is the fleet's time the proposal is made on; it waits [TTL] from
+	// it, its expiry minted on [windowClock]. REQUIRED: the engine's
+	// FleetTime().
+	Clock fleettime.Clock
 }
 
 // ErrTooLarge reports a change too large to show on one card: nothing can be
@@ -82,8 +85,9 @@ func New(d Draft) (assistantdomain.NewProposal, error) {
 	case d.Scope == wire.ScopeServer && (page || browser):
 		return assistantdomain.NewProposal{}, fmt.Errorf("%w: a server write is sent, so "+
 			"its method is an HTTP verb", ErrInvalid)
-	case d.Now.IsZero():
-		return assistantdomain.NewProposal{}, fmt.Errorf("%w: a draft names its instant", ErrInvalid)
+	case d.Clock.IsZero():
+		return assistantdomain.NewProposal{}, fmt.Errorf("%w: Draft.Clock is unset: a proposal's "+
+			"expiry is minted on the fleet's time; pass the engine's FleetTime()", ErrInvalid)
 	case d.Scope == wire.ScopePage && d.PageRevision == "":
 		return assistantdomain.NewProposal{}, fmt.Errorf("%w: a page action is prepared "+
 			"against the open screen's revision, and the turn's page context names none",
@@ -115,8 +119,9 @@ func New(d Draft) (assistantdomain.NewProposal, error) {
 		Scope: d.Scope, Tool: d.Tool, Act: d.Act, RequestDigest: request,
 		SourceRevision: p.SourceRevision, StepUp: p.StepUp,
 		// AT THE SECOND, which is what the digest binds, so the instant
-		// the card shows is the instant that is hashed.
-		ExpiresAt: d.Now.Add(TTL).UTC().Truncate(time.Second),
+		// the card shows is the instant that is hashed; rounded down, so
+		// never honoured later than minted.
+		ExpiresAt: windowClock(d.Clock).LapseIn(TTL).Truncate(time.Second),
 	}
 	digest, err := Digest(fields)
 	if err != nil {
@@ -127,7 +132,7 @@ func New(d Draft) (assistantdomain.NewProposal, error) {
 		Changes: Rows(p.Changes), Summary: p.Summary, Note: p.Note, Risk: p.Risk,
 		Technical: p.Technical, Audience: p.Audience, Own: p.Own,
 		Taint:  d.Taint,
-		StepUp: p.StepUp, Digest: digest, ExpiresAt: fields.ExpiresAt,
+		StepUp: p.StepUp, Digest: digest, ExpiresAt: fields.ExpiresAt.Shown(),
 		State: wire.ProposalProposed, SourceRevision: p.SourceRevision,
 		ApproveLabel: p.ApproveLabel,
 	}}

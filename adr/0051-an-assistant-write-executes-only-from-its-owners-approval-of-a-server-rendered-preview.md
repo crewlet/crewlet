@@ -107,7 +107,9 @@ loop suspends with the call unanswered, and the parked turn holds no grant.
 - **The approval is the person's, from their own browser.** It is a request
   carrying their session cookie and a matching Origin, to a proposal they own
   (anybody else's is not found), still proposed and unexpired (fifteen
-  minutes). The assistant cannot make it: the guard refuses `/assistant/` to an
+  minutes, a fleet-time `Lapse`: never honoured late by any node, and at most
+  four `iam.WindowClockErr` and the second it is held to early, ADR-0203).
+  The assistant cannot make it: the guard refuses `/assistant/` to an
   assistant grant. An approver who no longer holds an app the proposing turn
   read through sends nothing: the proposal settles `failed`
   (`access_withdrawn`, the state machine's `withdrawn` event), and the parked

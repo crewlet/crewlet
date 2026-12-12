@@ -455,7 +455,7 @@ func (c *Coordinator) saveInHand(ctx, phase context.Context, job saveJob, out sa
 	// its turn's newest kept capture holds, which its keep carries rather
 	// than uploads; amended once the keep knows ([Coordinator.amendSave]).
 	charge := &saveCharge{seat: row.AgentHandle, budget: policy.SeatBudget,
-		entry: savedEntry{ID: uuid.New(), Until: c.now().UTC().Add(saveLedgerHold), Bytes: counted}}
+		entry: savedEntry{ID: uuid.New(), Until: windowClock(c.fleet()).DeadlineIn(saveLedgerHold), Bytes: counted}}
 	if row.Kept != nil {
 		charge.entry.Bytes = max(counted-row.Kept.mediaBytes(), saveMarginFloor)
 	}

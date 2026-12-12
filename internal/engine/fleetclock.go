@@ -26,7 +26,8 @@ import (
 
 // clockRow is one row as a measure reads it, a positions row's or a clock
 // row's: whose, its writer's stamp, the store's instant, and the stamp-to-ack
-// its writer carried.
+// its writer carried. The store's instant leaves its type here, through Shown:
+// the measure's subject is that clock against a node's (ADR-0201).
 type clockRow struct {
 	node       string
 	at, stored time.Time
@@ -35,7 +36,7 @@ type clockRow struct {
 
 // positionsClock is a positions row as a measure reads it.
 func positionsClock(row coord.NodePositions) clockRow {
-	return clockRow{node: row.NodeID, at: row.At, stored: row.StoredAt, ack: row.AckWithin}
+	return clockRow{node: row.NodeID, at: row.At, stored: row.StoredAt.Shown(), ack: row.AckWithin}
 }
 
 // clockWrite is one of this node's writes: its stamp as written (wall), its
@@ -367,7 +368,7 @@ func (e *Engine) clockBeat(ctx context.Context, fleet clockFleet) {
 	var own *clockRow
 	for _, c := range clocks {
 		if c.NodeID == self {
-			own = &clockRow{node: self, at: c.At, stored: c.StoredAt, ack: c.AckWithin}
+			own = &clockRow{node: self, at: c.At, stored: c.StoredAt.Shown(), ack: c.AckWithin}
 		}
 	}
 	peers := make([]clockRow, 0, len(rows))

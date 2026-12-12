@@ -47,7 +47,7 @@ func newStepUpRigWith(t *testing.T, row session.Row,
 	identity := session.Identity{
 		Applied: ^uint64(0) >> 1, Generation: 2,
 		Session: session.LineageRow{Found: true, Epoch: 3,
-			ProvedAt: clock.Add(-2 * time.Hour), EnrolmentOnly: restricted},
+			ProvedAt: fleettime.New(func() time.Time { return clock.Add(-2 * time.Hour) }, nil).Proved(), EnrolmentOnly: restricted},
 		Person: session.PersonRow{Found: true, Epoch: 3,
 			Stage: iam.StageActive, Login: "jane.doe"},
 	}
@@ -138,8 +138,8 @@ func TestAStepUpEndsTheSessionItReplaces(t *testing.T) {
 		t.Errorf("the replacement ends at %s, want the replaced session's %s",
 			opened.AbsoluteExpiresAt.Shown(), r.absolute)
 	}
-	if !opened.ProvedAt.Equal(clock) {
-		t.Errorf("the replacement was proved at %s, want now", opened.ProvedAt)
+	if !opened.ProvedAt.Shown().Equal(clock) {
+		t.Errorf("the replacement was proved at %s, want now", opened.ProvedAt.Shown())
 	}
 	emitted, _ := r.audit.snapshot()
 	var announced bool

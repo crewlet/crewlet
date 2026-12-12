@@ -14,8 +14,8 @@ import (
 // holder, their seat's handle, has held its browser since since: who, from
 // when, and that its run goes on. b is the job's session fence.
 func refusalWords(b provenance.Boundary, holder string, since time.Time) string {
-	return fmt.Sprintf("%s has had your browser since %s UTC. Do other work until they hand it back. "+
-		"Never end your run because a person has your browser.", holderName(b, holder), clockOf(since))
+	return fmt.Sprintf("%s has had your browser since %s UTC. ", holderName(b, holder), clockOf(since)) +
+		browser.OtherWorkWords + " " + browser.GoOnWords
 }
 
 // cutWords is what the model is told of a browser call it made before holder
@@ -37,10 +37,12 @@ func lostWords(b provenance.Boundary, holder string, since time.Time) string {
 }
 
 // endWords is what the model is told of a person's control that ended, t its
-// tenure: who had its browser, from when to when, both the store's instants,
-// and how it ended, an end this build does not know told without how. ""
-// for job_ended, whose job's model is gone, so nothing is told of it. The
-// idle bound is a fixed deadline, said to the nearest unit as the cut's is.
+// tenure: who had control of its browser, from when to when, both the store's
+// instants, and how it ended, an end this build does not know told without
+// how. Control, not the browser: a take let go before it reached the box
+// held the agent off nothing, and is told all the same. "" for job_ended,
+// whose job's model is gone. The idle bound is a fixed deadline, said to the
+// nearest unit as the cut's is.
 func endWords(b provenance.Boundary, t coord.BrowserControlTenure) string {
 	how := ""
 	switch t.EndedBy {
@@ -51,14 +53,14 @@ func endWords(b provenance.Boundary, t coord.BrowserControlTenure) string {
 	case coord.ControlHandedBack:
 		how = ", and handed it back"
 	case coord.ControlLapsed:
-		how = ", until their panel stopped answering"
+		how = ", until Crewlet stopped hearing from them"
 	case coord.ControlIdle:
 		how = fmt.Sprintf(", until %s passed without input", statelog.Spoken(browser.IdleLimit))
 	case coord.ControlRevoked:
 		how = ", until they lost the right to control it"
 	}
-	return fmt.Sprintf("%s had your browser from %s to %s UTC%s.", holderName(b, t.Holder.Seat), clockOf(t.TakenAt),
-		clockOf(t.EndedAt), how)
+	return fmt.Sprintf("%s had control of your browser from %s to %s UTC%s.", holderName(b, t.Holder.Seat),
+		clockOf(t.TakenAt), clockOf(t.EndedAt), how)
 }
 
 // holderName is holder as the words name them: neutralised under the job's

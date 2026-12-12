@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
@@ -412,7 +413,7 @@ func (noRequesters) Credential(_ context.Context, login string) (iam.Principal, 
 func writeTools(b *testing.B, seam estate.CodeSeam) map[string]tools.SeatCallable {
 	b.Helper()
 	out := map[string]tools.SeatCallable{}
-	for _, tool := range builtin.CodeTools(builtin.CodeDeps{Code: seam, Writer: timedWriter{CodeSeam: seam},
+	for _, tool := range builtin.CodeTools(builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: seam, Writer: timedWriter{CodeSeam: seam},
 		Holder: seam, Requesters: noRequesters{}, Chart: authz.NoChart{}}) {
 		switch tool.Name() {
 		case builtin.CodeCommitFilesTool, builtin.CodeRevertTool, builtin.CodeCreateBranchTool:

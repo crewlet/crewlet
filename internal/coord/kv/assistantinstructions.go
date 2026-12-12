@@ -49,6 +49,7 @@ func (f *FleetStore) seatInstructionsAt(ctx context.Context, handle string) (coo
 	if err != nil {
 		return coord.SeatInstructions{}, 0, err
 	}
+	s.Absence = s.Absence.Resolved(stampOf[coord.InPositions](entry))
 	return s, entry.Revision(), nil
 }
 
@@ -78,7 +79,7 @@ func (f *FleetStore) SaveSeatInstructions(ctx context.Context, handle string, do
 	case held != revision:
 		return 0, false, nil
 	}
-	next := coord.SeatInstructions{Instructions: doc, UpdatedAt: at.UTC(), AbsentSince: stored.AbsentSince}
+	next := coord.SeatInstructions{Instructions: doc, UpdatedAt: at.UTC(), Absence: stored.Absence}
 	raw, err := encodeSeatInstructions(handle, next)
 	if err != nil {
 		return 0, false, err
@@ -88,7 +89,7 @@ func (f *FleetStore) SaveSeatInstructions(ctx context.Context, handle string, do
 }
 
 // SetSeatInstructionsAbsence implements [coord.AssistantInstructions].
-func (f *FleetStore) SetSeatInstructionsAbsence(ctx context.Context, handle string, since time.Time) (bool, error) {
+func (f *FleetStore) SetSeatInstructionsAbsence(ctx context.Context, handle string, absent bool) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/kv: an absence on instructions is stamped per seat")
 	}
@@ -103,8 +104,9 @@ func (f *FleetStore) SetSeatInstructionsAbsence(ctx context.Context, handle stri
 		if !exists {
 			return true, nil
 		}
-		next, changed := stored.WithAbsence(since)
-		if !changed {
+		next := stored
+		var changed bool
+		if next.Absence, changed = stored.Absence.Marked(absent); !changed {
 			return true, nil
 		}
 		raw, err := encodeSeatInstructions(handle, next)
@@ -124,7 +126,7 @@ func (f *FleetStore) SetSeatInstructionsAbsence(ctx context.Context, handle stri
 }
 
 // ForgetSeatInstructions implements [coord.AssistantInstructions].
-func (f *FleetStore) ForgetSeatInstructions(ctx context.Context, handle string, absentBy time.Time) (bool, error) {
+func (f *FleetStore) ForgetSeatInstructions(ctx context.Context, handle string, grace time.Duration) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/kv: instructions are forgotten per seat")
 	}
@@ -132,10 +134,15 @@ func (f *FleetStore) ForgetSeatInstructions(ctx context.Context, handle string, 
 	var removed bool
 	settled, err := casRetry(ctx, &f.positionTrips, what, func() (bool, error) {
 		stored, revision, err := f.seatInstructionsAt(ctx, handle)
+		if err != nil || revision == 0 {
+			removed = false
+			return err == nil, err
+		}
+		now, err := coord.ReadStoreNow[coord.InPositions](ctx, f)
 		if err != nil {
 			return false, err
 		}
-		if revision == 0 || !stored.AbsentBy(absentBy) {
+		if !stored.Absence.StoodFor(now, grace) {
 			removed = false
 			return true, nil
 		}
@@ -171,7 +178,8 @@ func (f *FleetStore) SeatInstructionsOwners(ctx context.Context) ([]coord.SeatIn
 			if err != nil {
 				return err
 			}
-			owners = append(owners, coord.SeatInstructionsOwner{Handle: handle, AbsentSince: s.AbsentSince})
+			owners = append(owners, coord.SeatInstructionsOwner{Handle: handle,
+				Absence: s.Absence.Resolved(stampOf[coord.InPositions](entry))})
 			return nil
 		})
 	if err != nil {

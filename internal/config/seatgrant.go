@@ -2,11 +2,13 @@ package config
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // SeatGrant is one permission an agent seat holds at an integration beside
@@ -30,8 +32,9 @@ type SeatGrant struct {
 	// the company's connection.
 	Scope []string `yaml:"scope,omitempty" json:"scope,omitempty" desc:"What the permission applies to, such as Cloudflare zone names. Empty is its whole reach: every zone the company's agents reach for a zone permission, the account for an account one."`
 
-	// ExpiresAt is when the grant lapses; zero is permanent.
-	ExpiresAt time.Time `yaml:"expires_at,omitempty" json:"expires_at,omitzero" desc:"When the grant lapses, in UTC. Absent is permanent."`
+	// ExpiresAt is when the grant lapses, on the fleet's time; nil is
+	// permanent. A Lapse, so no node honours it past that instant.
+	ExpiresAt *fleettime.Lapse `yaml:"expires_at,omitempty" json:"expires_at,omitempty" desc:"When the grant lapses, in UTC. Absent is permanent."`
 
 	// GrantedBy is who saved it, as the engine names a person.
 	GrantedBy string `yaml:"granted_by" json:"granted_by,omitempty" js:"maxlen=200" desc:"Who granted it, as the engine recorded them."`
@@ -59,8 +62,35 @@ const MaxSeatGrants = 20
 // an agent's request is posted as.
 const MaxSeatGrantReason = 1500
 
-// Live reports whether the grant holds at now: permanent, or not yet lapsed.
-func (g SeatGrant) Live(now time.Time) bool { return g.ExpiresAt.IsZero() || now.Before(g.ExpiresAt) }
+// SeatGrantLapseIn is the expiry of a grant lasting d from now on c, held to
+// [iam.WindowClockErr]: the one mint of a grant's expiry.
+func SeatGrantLapseIn(c fleettime.Clock, d time.Duration) *fleettime.Lapse {
+	l := c.WithinAtMost(iam.WindowClockErr).LapseIn(d)
+	return &l
+}
+
+// SeatGrantedAt is the instant a grant is recorded granted at on c, held to
+// [iam.WindowClockErr]: the edge [SeatGrantLapseIn] mints from, so a grant
+// minted for its whole bound on one reading measures exactly that against it.
+func SeatGrantedAt(c fleettime.Clock) time.Time {
+	return c.WithinAtMost(iam.WindowClockErr).Proved().Shown()
+}
+
+// Live reports whether the grant holds on c: permanent, or not lapsed at the
+// latest the fleet's time can be, so no node honours it late.
+func (g SeatGrant) Live(c fleettime.Clock) bool {
+	return g.ExpiresAt == nil || !g.ExpiresAt.Passed(c.WithinAtMost(iam.WindowClockErr))
+}
+
+// Left is the most time the grant still holds on c, read at the latest the
+// fleet's time can be (zero once it has lapsed), and false for a permanent
+// grant, which never lapses.
+func (g SeatGrant) Left(c fleettime.Clock) (time.Duration, bool) {
+	if g.ExpiresAt == nil {
+		return 0, false
+	}
+	return g.ExpiresAt.Until(c.WithinAtMost(iam.WindowClockErr)), true
+}
 
 // seatGrantID and seatGrantRequest are the shapes the engine gives a grant's
 // id and a request's. Compiled at first use, as every pattern in this package.
@@ -116,7 +146,8 @@ func checkSeatGrants(p *problems, path Path, grants []SeatGrant) {
 		if g.GrantedAt.IsZero() {
 			p.add(at(here, "granted_at"), ErrMissing, "say when it was granted")
 		}
-		if !g.ExpiresAt.IsZero() && !g.GrantedAt.IsZero() && !g.ExpiresAt.After(g.GrantedAt) {
+		// Two stored instants, no clock: a shape check.
+		if g.ExpiresAt != nil && !g.GrantedAt.IsZero() && !g.ExpiresAt.Shown().After(g.GrantedAt) {
 			p.add(at(here, "expires_at"), ErrOutOfRange, "the grant lapses before it was granted")
 		}
 		if strings.TrimSpace(g.Reason) == "" {
@@ -132,9 +163,4 @@ func checkSeatGrants(p *problems, path Path, grants []SeatGrant) {
 				"the agent's request", g.Target)
 		}
 	}
-}
-
-// LiveSeatGrants is the grants that hold at now, in the order written.
-func LiveSeatGrants(grants []SeatGrant, now time.Time) []SeatGrant {
-	return slices.DeleteFunc(slices.Clone(grants), func(g SeatGrant) bool { return !g.Live(now) })
 }

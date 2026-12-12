@@ -1225,6 +1225,13 @@ func (s *refusingStore) AddCodeHolds(ctx context.Context, turnID string, keys []
 	return s.inner.AddCodeHolds(ctx, turnID, keys)
 }
 
+func (s *refusingStore) RecordBrowserHold(ctx context.Context, turnID string, hold BrowserHold) (bool, error) {
+	if s.called("RecordBrowserHold") {
+		return false, errRefusedCall
+	}
+	return s.inner.RecordBrowserHold(ctx, turnID, hold)
+}
+
 func (s *refusingStore) RaiseCodeFloor(ctx context.Context, turnID, launchID string,
 	raise func(current string) (string, bool),
 ) (bool, error) {

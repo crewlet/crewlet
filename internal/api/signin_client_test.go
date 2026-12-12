@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -76,7 +77,7 @@ func TestTheSignInPolicyIsTheCompanysWithinThisNodesLimits(t *testing.T) {
 				config.APIToken{ID: "reader", Token: orgReaderToken, Grants: []iam.Grant{iam.GrantWorklet}},
 			)
 			b.API.Auth.Limits = tc.limits
-			a := newApp(t, api.Options{Bootstrap: &b, Sources: queries.Sources{
+			a := newApp(t, api.Options{Bootstrap: &b, Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 				NodeID: "node-a", Company: companySource(t, company)}})
 
 			status, body := querySignIn(t, a, orgReaderToken)

@@ -16,13 +16,13 @@ import (
 // or restarted seat, watched by every node (internal/engine's mcprestart.go),
 // shaped as the model retry (modelretry.go).
 //
-// A STAMP, NOT A COMMAND: a node restarts the instances whose current state (a
-// session, or an outage) BEGAN BEFORE the record's instant, so a record heard
-// twice, late or after a restart does exactly what it would have on time, and
-// needs no expiry: the apply that removes the server deletes it. Only the
-// seat's holder acts on a seat's record, and a seat that moved runs a child
-// started after the stamp. A write keeps the LATER stamp, which restarts a
-// superset ([MCPRestarts.PutMCPRestart]).
+// AN ASK, NOT A COMMAND: each node applies each ask once, restarting what
+// began (a session, or an outage) before it heard the record less the
+// record's age on the register's clock (ADR-0210), so a record heard late or
+// after a restart does what it would have on time, and needs no expiry: the
+// apply removing the server deletes it. Only the seat's holder acts on a
+// seat's record; a seat that moved runs a child begun after the ask. The
+// latest write stands, a later ask restarting a superset on every node.
 
 // MCPRestart is one restart request, as the coordination store holds it.
 type MCPRestart struct {
@@ -34,9 +34,14 @@ type MCPRestart struct {
 	// node.
 	Seat uuid.UUID `json:"seat"`
 
-	// At is when it was asked for: every node restarts the instances whose
-	// state began before it.
+	// At is when the asking node's clock says it was asked for, shown to the
+	// person who asked and NEVER JUDGED: each node dates the ask by the
+	// record's age instead ([MCPRestart.StoredAt]).
 	At time.Time `json:"at"`
+
+	// Ask names the request: every node applies each ask once, and a
+	// redelivery of the one it applied last restarts nothing.
+	Ask uuid.UUID `json:"ask"`
 
 	// By, ByKind and OperatorID are who asked, as [ModelRetry] records them.
 	By         string        `json:"by"`
@@ -46,6 +51,11 @@ type MCPRestart struct {
 	// Version is the store's version of the record as it was read. Opaque,
 	// as [ModelRetry.Version] is. Not on the wire.
 	Version uint64 `json:"-"`
+
+	// StoredAt is when the register took the record, on its own clock,
+	// which a node reads the record's age against. Zero on a write's
+	// answer. Not on the wire.
+	StoredAt Stored[InPositions] `json:"-"`
 }
 
 // Validate reports why a restart cannot be written.
@@ -54,8 +64,10 @@ func (r MCPRestart) Validate() error {
 	case r.Server == "" || strings.Contains(r.Server, mcpRestartSeatMark):
 		return errors.New("coord: an MCP restart needs the configured name of the server it restarts")
 	case r.At.IsZero():
-		return errors.New("coord: an MCP restart needs the instant it was asked for: " +
-			"every node restarts what began before it")
+		return errors.New("coord: an MCP restart needs the instant it was asked for, " +
+			"which the person who asked is shown")
+	case r.Ask == uuid.Nil:
+		return errors.New("coord: an MCP restart needs its ask's id: every node applies each ask once")
 	case r.By == "":
 		return errors.New("coord: an MCP restart needs who asked for it")
 	case !r.ByKind.Valid():
@@ -153,9 +165,8 @@ type MCPRestarts interface {
 	// ListMCPRestarts returns every restart, ordered by entry.
 	ListMCPRestarts(ctx context.Context) ([]MCPRestart, error)
 
-	// PutMCPRestart records a restart, keeping whichever of it and the
-	// stored one is LATER, and returns the record the entry holds after the
-	// call. A write that loses to a later stamp changes nothing.
+	// PutMCPRestart records a restart over whatever the entry holds, and
+	// returns it as stored.
 	PutMCPRestart(ctx context.Context, r MCPRestart) (MCPRestart, error)
 
 	// DeleteMCPRestart removes a restart at a version, reporting whether

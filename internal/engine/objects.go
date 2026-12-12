@@ -76,7 +76,7 @@ func (e *Engine) startObjects() error {
 		return fmt.Errorf("engine: the object store: %w", err)
 	}
 	if e.backends.Fleet != nil {
-		store.LimitRoom(&storageRoom{records: e.backends.Fleet, now: time.Now})
+		store.LimitRoom(&storageRoom{records: e.backends.Fleet, now: time.Now, clock: e.FleetTime()})
 	}
 	e.objects = &objectStore{store: store}
 	return nil

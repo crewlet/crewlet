@@ -132,8 +132,8 @@ func TestTheFleetStoresOtherRacesOutlastMoreLossesThanSixteen(t *testing.T) {
 			}
 		},
 	}, {
-		// Stamped absent long ago, so the forget is a purge at the
-		// revision it judged.
+		// Marked absent and judged two days on (the store clock jumped), so
+		// the forget is a purge at the revision it judged.
 		name:   "a chat read forget",
 		bucket: func(f *FleetStore) *jetstream.KeyValue { return &f.chatReads },
 		key:    coord.ChatReadKey("leaver"),
@@ -143,12 +143,13 @@ func TestTheFleetStoresOtherRacesOutlastMoreLossesThanSixteen(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("AdvanceChatRead: %v", err)
 			}
-			if _, err := f.SetChatReadAbsence(t.Context(), "leaver", time.Now().Add(-48*time.Hour)); err != nil {
+			if _, err := f.SetChatReadAbsence(t.Context(), "leaver", true); err != nil {
 				t.Fatalf("SetChatReadAbsence: %v", err)
 			}
+			f.JumpStoreClock(48 * time.Hour)
 		},
 		run: func(t *testing.T, f *FleetStore) {
-			removed, err := f.ForgetChatRead(t.Context(), "leaver", time.Now().Add(-24*time.Hour))
+			removed, err := f.ForgetChatRead(t.Context(), "leaver", 24*time.Hour)
 			if err != nil || !removed {
 				t.Fatalf("ForgetChatRead = (%v, %v), want the record removed", removed, err)
 			}

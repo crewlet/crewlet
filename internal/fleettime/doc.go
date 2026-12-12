@@ -14,6 +14,10 @@
 // by two raw clocks' difference, confined to the first beats after a boot and
 // a register outage.
 //
+// A Clock reads afresh at every stamp and judgement. One decision asked
+// several times reads once: [Clock.Pinned] fixes a Clock at one reading, so a
+// later check never finds stale what an earlier one admitted.
+//
 // # Four promises, four types
 //
 // Which edge stamps and which judges is a promise to one side, and getting it
@@ -28,7 +32,9 @@
 //     or a ticket's expiry, a sign-in's state.
 //   - [Lapse] promises its GRANTOR at most L, never late: stamped at the
 //     earliest ([Clock.LapseIn]), passed once the latest reaches it
-//     ([Lapse.Passed]). What the grantor must stop honouring by a bound.
+//     ([Lapse.Passed]). What the grantor must stop honouring by a bound,
+//     such as a step-up proof's window ([Proved.Lapse]) or a seat grant's
+//     expiry.
 //   - [Started] counts an age for its holder, never early: stamped at the
 //     latest ([Clock.Started]), aged from the earliest ([Started.Older]), and
 //     refused as not yet stamped only past the latest ([Started.Ahead]). A
@@ -53,18 +59,23 @@
 // An instant crosses the type boundary only at a door a reader can find:
 //
 //   - Shown, on each type: the instant for display, a log line, or an encoding
-//     (a signed string's Unix seconds, a row's column, a header's max-age).
-//     What it answers is never judged against a clock.
-//   - StoredDeadline and StoredStarted: a stamp a decoder read back from its
-//     own column, string or token. The enclosing function carries a
-//     `//fleettime:decode` marker, so a rebuilt stamp is never minted anywhere
-//     but where its own encoding is read.
+//     (a signed string's Unix seconds, a row's column). What it answers is
+//     never judged against a clock.
+//   - StoredDeadline, StoredLapse and StoredStarted: a stamp a decoder read
+//     back from its own column, string or token. The enclosing function
+//     carries a `//fleettime:decode` marker, so a rebuilt stamp is never
+//     minted anywhere but where its own encoding is read.
 //   - JSON: each type marshals and unmarshals byte for byte as time.Time does,
-//     so a record or a wire body keeps its bytes across the retype.
+//     so a record or a wire body keeps its bytes across the retype. A Lapse
+//     does in YAML too, so a company document that holds one keeps its
+//     bytes as well.
 //   - Started.Age: the least time since a start, a duration read at the
 //     earliest edge, for a record or a window its holder keeps.
 //   - Deadline.Until: the least time left before a deadline, read at the
-//     earliest edge, for a local timer or a context that must not end first.
+//     earliest edge, for a local timer or a context that must not end first,
+//     or a header's max-age that must not outlive this node's Passed.
+//   - Lapse.Until: the most time left before a lapse, read at the latest
+//     edge, for a local timer that must fire no later than it passes.
 //   - Clock.DeadlinesPassedBy and Clock.LapsesPassedBy: a query's bound for a
 //     column of one polarity, which a store compares where Passed cannot run.
 //     Each is the edge its type's Passed judges at, so a row is selected
@@ -72,10 +83,11 @@
 //
 // # What is deliberately absent
 //
-// No Sub or Add, and no Before or After but on a start: two stamps compare
-// only through a method naming both types ([Deadline.Sooner],
-// [Started.Deadline], [Started.After], [Started.Before]), which reads no
-// clock, and a stamp judges only against a [Clock]. A raw time.Time edge is
-// not exported either: a caller that needs one is a judge this package does
-// not yet name, and gets a method here rather than an escape.
+// No Sub or Add, and no Before or After but on a start or between two
+// lapses: two stamps compare only through a method naming both types
+// ([Deadline.Sooner], [Lapse.Sooner], [Lapse.After], [Started.Deadline],
+// [Proved.Lapse], [Started.After], [Started.Before]), which reads no clock,
+// and a stamp judges only against a [Clock]. A raw time.Time edge is not
+// exported either: a caller that needs one is a judge this package does not
+// yet name, and gets a method here rather than an escape.
 package fleettime

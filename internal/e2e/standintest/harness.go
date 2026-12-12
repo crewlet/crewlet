@@ -78,8 +78,8 @@ const (
 	// ([Invocation]), outside because the box is reclaimed when the
 	// turn ends.
 	ArgvEnv = "FAKE_AGENT_ARGV"
-	// ReleaseEnv names a file a [ModeHeld] or [ModeBrowse]
-	// run waits for.
+	// ReleaseEnv names a file a [ModeHeld], [ModeBrowse] or
+	// [ModeTaken] run waits for.
 	ReleaseEnv = "FAKE_AGENT_RELEASE"
 	// CancelEnv, set, has a released [ModeHeld] run give its
 	// batch's hook call up as Claude Code does past the hook's timeout
@@ -139,6 +139,12 @@ const (
 	// seat's manager; the run carrying it on opens another page, holds again
 	// and submits (browse.go). It asks no model.
 	ModeBrowse = "browse"
+	// ModeTaken is [ModeBrowse] whose browser a person takes: it opens a
+	// page, makes a browser call at a release, asks at the next; the run
+	// carrying it on makes two calls, holds and submits, every call the one
+	// its case names ([NextCall]) or a list of its tabs, and its answer
+	// filed for the case, an error or not ([TakenCalls], taken.go).
+	ModeTaken = "taken"
 	// ModeCutAsk is a run cut off after it asked
 	// ([codingCutAsk]): it makes [CutCalls] calls over the seat's
 	// bridge and files only the first [CutKept] of them, each its call
@@ -435,8 +441,8 @@ func Run(endpoint string) int {
 		if err := thread.carryOn(); err != nil {
 			return fail("carrying the session's transcript on: %v", err)
 		}
-		if os.Getenv(ModeEnv) == ModeBrowse {
-			if err := browseCarryOn(context.Background(), parsed, hooks, thread, stream); err != nil {
+		if script, ok := browseScripts[os.Getenv(ModeEnv)]; ok {
+			if err := script.carryOn(context.Background(), parsed, hooks, thread, stream); err != nil {
 				return fail("%v", err)
 			}
 			return 0
@@ -490,11 +496,12 @@ func Run(endpoint string) int {
 		}
 		stream.result("success", "waiting on a person's approval", 1, ReplyUsage{})
 		return 0
-	case ModeBrowse:
+	case ModeBrowse, ModeTaken:
 		// A FRESH RUN CARRYING ON ONE THAT ASKED is told the question and the
 		// answer in its brief, and carries on as a resumed one does.
+		script := browseScripts[mode]
 		if strings.Contains(parsed.brief, Question) {
-			if err := browseCarryOn(context.Background(), parsed, hooks, thread, stream); err != nil {
+			if err := script.carryOn(context.Background(), parsed, hooks, thread, stream); err != nil {
 				return fail("%v", err)
 			}
 			return 0
@@ -503,7 +510,7 @@ func Run(endpoint string) int {
 			return fail("the run was to ask a person, and its standing instructions "+
 				"never say how (%s): %v", toolname.AskAndWait, err)
 		}
-		if err := browseAsk(context.Background(), parsed, hooks, thread, stream); err != nil {
+		if err := script.ask(context.Background(), parsed, hooks, thread, stream); err != nil {
 			return fail("%v", err)
 		}
 		stream.result("success", "blocked on a question", 1, ReplyUsage{})

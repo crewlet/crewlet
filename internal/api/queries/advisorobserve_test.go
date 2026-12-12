@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
@@ -23,7 +24,7 @@ func TestTheDutysReadingCarriesEachCutRecord(t *testing.T) {
 	cut := integration.State{Kind: integration.KindSlack, Findings: []integration.Finding{
 		{Kind: integration.FindingGrantPending, Subject: "pm"}}}
 	cut.FindingsRecord.Omitted = 2
-	s := queries.Sources{Config: surface, Reconciles: func(context.Context) []integration.State {
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface, Reconciles: func(context.Context) []integration.State {
 		return []integration.State{cut, {Kind: integration.KindDatadog}}
 	}}
 	o, err := s.ObserveAdvisor(t.Context(), time.Now().UTC())

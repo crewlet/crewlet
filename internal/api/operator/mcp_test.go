@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -44,7 +45,7 @@ import (
 func TestNewRefusesASurfaceMissingARequirement(t *testing.T) {
 	t.Parallel()
 	halves := fixed(operator.Halves{})
-	decide := builtin.Decide(authz.NoChart{})
+	decide := builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	audit := &auditLog{}
 	whole := operator.Options{Halves: halves, Authorize: decide, Audit: audit,
 		Runs: builtin.RunDeps{Desk: nowhere{}},

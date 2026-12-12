@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -267,7 +268,7 @@ func TestTheChangeToolsJoinTheOneList(t *testing.T) {
 		}
 	}
 	for _, name := range builtin.ChangeToolNames() {
-		if _, ok := codeRegistry(t, builtin.CodeDeps{}).Lookup(name); ok {
+		if _, ok := codeRegistry(t, builtin.CodeDeps{Clock: fleettime.New(nil, nil)}).Lookup(name); ok {
 			t.Errorf("a company hosting no code was given %s", name)
 		}
 		if _, ok := operatorCode(t, nil, nil)[name]; ok {

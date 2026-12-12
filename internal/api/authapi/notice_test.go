@@ -251,10 +251,10 @@ func (c *gatheringClaims) arrive() {
 	}
 }
 
-func (c *gatheringClaims) Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (c *gatheringClaims) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
 	c.arrive()
 	<-c.all
-	return c.Fleet.Claim(ctx, key, ttl, now)
+	return c.Fleet.Claim(ctx, key, ttl)
 }
 
 // A BURST OF THE ISSUER'S NOTICES IS TAKEN WHOLE. Notices in flight together
@@ -351,11 +351,11 @@ type failingClaims struct {
 	released []string
 }
 
-func (c *failingClaims) Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (c *failingClaims) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
 	if c.down {
 		return false, errors.New("the claims bucket is unreachable")
 	}
-	return c.Fleet.Claim(ctx, key, ttl, now)
+	return c.Fleet.Claim(ctx, key, ttl)
 }
 
 func (c *failingClaims) Release(ctx context.Context, key string) error {

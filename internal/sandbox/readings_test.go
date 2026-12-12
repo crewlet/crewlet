@@ -300,6 +300,7 @@ func TestAHostsCollectionGoesOnFromTheRunsReading(t *testing.T) {
 	rig := newCoordRig(t)
 	spy := &takerSpy{reading: rig.runner.Follow(RunHandle{}, redact.NewStageBuffers(1))}
 	host, err := NewCoordinator(CoordinatorOptions{
+		Fleet:   fleetOf(nil),
 		Answers: rigAnswers(), Queue: rig.queue, Pending: rig.pending, Manager: rig.manager, Pushes: rig.pushes,
 		Resume: &resumeSpy{}, Audience: &audienceSpy{}, Node: "node-a", Readings: spy,
 	})

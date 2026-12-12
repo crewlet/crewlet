@@ -181,10 +181,15 @@ var (
 	// counters' buckets: a window's count, or a counter's slot per period, a
 	// label period.At cuts, a count and an instant.
 	counterHolding = holding{rest: smallValue}
-	// claimHolding is the delivery claims', the delivery memory's, the
-	// scheduled fires', the operation-id rebases' and the event custody's
-	// buckets: a claim or a record of one to three instants, and custody's
-	// keeper, a node's id.
+	// claimHolding is the delivery claims', the spend claims', the delivery
+	// memory's, the scheduled fires', the operation-id rebases' and the event
+	// custody's buckets: a claim or a record of one to three instants, and
+	// custody's keeper, a node's id. A spend claim is a ttl under a key of at
+	// most 83 bytes escaped, two per Slack link and one per GitHub App state
+	// within coord.MaxSpendClaimTTL: about 256 bytes stored with its subject
+	// and headers, so a thousand setup links an hour hold under 1.2 MB, inside
+	// the gibibyte the coordination buckets grow in (internal/engine's
+	// objectsCoordinationFloor).
 	claimHolding = holding{rest: smallValue}
 	// ledgerHolding is the completion ledger's: a completion's detail
 	// ([coord.MaxLedgerDetailBytes]) and instant, or a seen-through mark

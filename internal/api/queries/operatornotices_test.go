@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A MEMBER IS SHOWN ONLY WHAT IS OPEN, the most severe first: a notice whose
@@ -36,7 +37,7 @@ func TestAMemberIsShownTheOpenOperatorNoticesMostSevereFirst(t *testing.T) {
 		}}); err != nil || !ok {
 		t.Fatalf("premise: SetOperatorLimits = (%v, %v)", ok, err)
 	}
-	got := answer(t, queries.Sources{OperatorLimits: fleet}, "operator_notices", nil).(queries.OperatorNotices)
+	got := answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), OperatorLimits: fleet}, "operator_notices", nil).(queries.OperatorNotices)
 	var ids []string
 	for _, n := range got.Notices {
 		ids = append(ids, n.ID)
@@ -53,12 +54,12 @@ func TestAMemberIsShownTheOpenOperatorNoticesMostSevereFirst(t *testing.T) {
 // Mutation: answer an empty list on a failed read, and this names it.
 func TestOperatorNoticesThatCannotBeReadAreUnavailable(t *testing.T) {
 	t.Parallel()
-	got := answer(t, queries.Sources{OperatorLimits: coordmemory.NewFleet()}, "operator_notices", nil)
+	got := answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), OperatorLimits: coordmemory.NewFleet()}, "operator_notices", nil)
 	if n := got.(queries.OperatorNotices).Notices; n == nil || len(n) != 0 {
 		t.Errorf("a company with no record is shown %#v, want an empty list", n)
 	}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{OperatorLimits: unreadLimits{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), OperatorLimits: unreadLimits{}})
 	if _, err := r.Answer(everyGrant(t), "operator_notices", nil); !errors.Is(err, queries.ErrUnavailable) {
 		t.Errorf("an unreadable record answered %v, want unavailable", err)
 	}

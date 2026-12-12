@@ -85,7 +85,7 @@ func TestOnlyAGitletHolderReachesTheCodeRoutes(t *testing.T) {
 			{"a person holding every other app", person("jane.doe", others...), false},
 			{"a token holding every other app", machine("ci:runner", others...), false},
 		} {
-			d := authz.Decide(t.Context(), c.p, a, authz.Object{}, authz.NoChart{}, decidedAt)
+			d := authz.Decide(t.Context(), c.p, a, authz.Object{}, authz.NoChart{}, decidedOn)
 			if d.Unknown() || d.Allowed != c.allowed {
 				t.Errorf("%s, %s: decided %+v, want allowed %v", a, c.name, d, c.allowed)
 				continue

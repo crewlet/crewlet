@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -17,7 +18,7 @@ import (
 func askSettings(t *testing.T, c *config.Company, grants ...iam.Grant) (queries.SettingsAnswer, error) {
 	t.Helper()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Company: companySource(t, c)})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, c)})
 	got, err := r.Answer(asGrants(t, "", grants...), "settings", nil)
 	if err != nil {
 		return queries.SettingsAnswer{}, err

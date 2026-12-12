@@ -130,15 +130,16 @@ func TestTheLargestViewTheHubHoldsIsAHeadTheReaderTakes(t *testing.T) {
 	}
 }
 
-// widestView is state as a stream shows it at its widest: its run named by a
-// uuid, as the engine names one, and no record status, which only
+// widestView is state in a view wider than any a stream shows: its run named
+// by a uuid, as the engine names one, and no record status, which only
 // not_running carries, and that ends a stream; a silent holder's node at the
-// widest id a node takes; a ready browser, with no reason or cause, at the
-// widest version ensure reads; 64 watchers each named in 64 controls, six
-// bytes each as plainjson writes them, and the most a hub counts past them;
-// a person taking control under the widest seat handle at the widest epoch,
-// the hub serving control; every instant to the nanosecond; and every flag
-// false, the longer word.
+// widest id a node takes, beside the hub's account of the box, which a stream
+// is told only beside the hub's own outcome, so never with a node; a ready
+// browser, with no reason or cause, at the widest version ensure reads; 64
+// watchers each named in 64 controls, six bytes each as plainjson writes
+// them, and the most a hub counts past them; a person taking control under
+// the widest seat handle at the widest epoch, the hub serving control; every
+// instant to the nanosecond; and every flag false, the longer word.
 func widestView(t *testing.T, state browser.State) *screen.StreamView {
 	t.Helper()
 	node, holder := strings.Repeat("n", 64), strings.Repeat("h", iam.MaxLogin)

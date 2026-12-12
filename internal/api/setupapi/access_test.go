@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -476,7 +477,7 @@ func TestARaiseToAnAdministrationRoleNeedsAPerson(t *testing.T) {
 	s.access.stepUp = true
 	body := `{"seats": {"cto": {"datadog": {"enabled": true, "level": "role-admin"}}}}`
 	token := iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("ci"), Kind: iam.KindMachine,
-		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: time.Now().Add(time.Hour),
+		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 		Via: iam.MachineTokenPrefix + "ci"}
 	res := s.doAs(t, token, http.MethodPut, "/setup/integrations/datadog/access", body, nil)
 	if res.Code != http.StatusForbidden {
@@ -484,7 +485,7 @@ func TestARaiseToAnAdministrationRoleNeedsAPerson(t *testing.T) {
 			res.Code, res.Body)
 	}
 	person := iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
-		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: time.Now().Add(time.Hour)}
+		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	res = s.doAs(t, person, http.MethodPut, "/setup/integrations/datadog/access", body, nil)
 	if res.Code != http.StatusOK {
 		t.Errorf("a person with a fresh proof = %d %s, want 200", res.Code, res.Body)
@@ -602,7 +603,7 @@ func desiredOf(r *config.Role, lane seataccess.Lane) seataccess.Desired {
 func TestARaiseIsAskedOfAPersonAndALoweringOfNobody(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
-	fresh := time.Now().Add(time.Hour)
+	fresh := fleettime.New(nil, nil).LapseIn(time.Hour)
 	token := iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("ci"), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fresh,
 		Via: iam.MachineTokenPrefix + "ci"}

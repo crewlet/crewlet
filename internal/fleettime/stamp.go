@@ -41,7 +41,8 @@ func (d Deadline) Sooner(other Deadline) Deadline {
 // Until is the least time left before d passes on c, read at the earliest
 // the fleet's time can be, never negative: zero once [Deadline.Passed]. A
 // DOOR (package doc): a duration leaves here for a local timer or a context
-// that must not end before d does. Zero for the zero Deadline.
+// that must not end before d does, or a header's max-age that must not
+// outlive [Deadline.Passed] on c. Zero for the zero Deadline.
 func (d Deadline) Until(c Clock) time.Duration {
 	if d.deadline.IsZero() {
 		return 0
@@ -79,6 +80,40 @@ func (l Lapse) Passed(c Clock) bool {
 	return l.lapse.IsZero() || !c.latest().Before(l.lapse)
 }
 
+// Sooner is whichever of l and other passes first, a zero one first of all:
+// the lapse that keeps both promises.
+func (l Lapse) Sooner(other Lapse) Lapse {
+	switch {
+	case l.lapse.IsZero(), other.lapse.IsZero():
+		return Lapse{}
+	case other.lapse.Before(l.lapse):
+		return other
+	}
+	return l
+}
+
+// After reports whether l passes later than other, by the two stamps alone
+// and no clock: which of two grants outlasts the other, or a lapse held to a
+// bound minted beside it. The zero Lapse has passed, so it is After none, and
+// every other Lapse is After it.
+func (l Lapse) After(other Lapse) bool { return l.lapse.After(other.lapse) }
+
+// Until is the most time left before l passes on c, counted to the latest the
+// fleet's time can be, the edge [Lapse.Passed] judges at, never negative: zero
+// exactly when Passed. A DOOR (package doc): a duration leaves here for a
+// local timer that must fire no later than l does. Zero for the zero Lapse.
+func (l Lapse) Until(c Clock) time.Duration {
+	if l.lapse.IsZero() {
+		return 0
+	}
+	return max(l.lapse.Sub(c.latest()), 0)
+}
+
+// Truncate is l rounded down to a multiple of d since the zero time, as its
+// time's Truncate rounds: never later, so it keeps a lapse's promise, for a
+// lapse an encoding holds only to the second. The zero Lapse stays zero.
+func (l Lapse) Truncate(d time.Duration) Lapse { return Lapse{lapse: l.lapse.Truncate(d)} }
+
 // IsZero reports the zero Lapse, as its time's IsZero does.
 func (l Lapse) IsZero() bool { return l.lapse.IsZero() }
 
@@ -93,6 +128,24 @@ func (l Lapse) MarshalJSON() ([]byte, error) { return l.lapse.MarshalJSON() }
 
 // UnmarshalJSON is time.Time's, in UTC.
 func (l *Lapse) UnmarshalJSON(b []byte) error { return unmarshal(b, &l.lapse) }
+
+// MarshalYAML is time.Time's, so a document a lapse sits in keeps its bytes.
+func (l Lapse) MarshalYAML() (any, error) { return l.lapse, nil }
+
+// UnmarshalYAML is time.Time's, in UTC. The YAML decoder's callback form, so
+// this package imports no YAML library; a null never reaches it.
+func (l *Lapse) UnmarshalYAML(decode func(any) error) error {
+	var t time.Time
+	if err := decode(&t); err != nil {
+		return err
+	}
+	l.lapse = t.UTC()
+	return nil
+}
+
+// StoredLapse is a lapse a decoder read back from its own encoding. Its caller
+// carries the `//fleettime:decode` marker.
+func StoredLapse(t time.Time) Lapse { return Lapse{lapse: t.UTC()} }
 
 // Started is the start of an age counted for its holder: never aged early by
 // any node. The zero Started is never older than anything.
@@ -171,6 +224,17 @@ type Proved struct{ proved time.Time }
 // latest the fleet's time can be. The zero Proved never is.
 func (p Proved) Fresh(c Clock, d time.Duration) bool {
 	return !p.proved.IsZero() && c.latest().Before(p.proved.Add(d))
+}
+
+// Lapse is d after p: the end of a window counted from a proof, which its
+// grantor stops honouring once the latest reaches it ([Lapse.Passed]), so
+// judged as [Proved.Fresh] judges p. The zero Proved's is the zero Lapse,
+// passed.
+func (p Proved) Lapse(d time.Duration) Lapse {
+	if p.proved.IsZero() {
+		return Lapse{}
+	}
+	return Lapse{lapse: p.proved.Add(d)}
 }
 
 // IsZero reports the zero Proved, as its time's IsZero does.

@@ -10,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -239,8 +240,9 @@ func (g *schemaGen) overrides() map[reflect.Type]map[string]any {
 	return map[reflect.Type]map[string]any{
 		// AN INSTANT IS ONE RFC 3339 TIMESTAMP, which is what the decoder
 		// reads into it: never the struct's unexported fields.
-		reflect.TypeOf(time.Time{}):  {"type": textTypes, "format": "date-time"},
-		reflect.TypeOf(org.Toggle{}): toggle,
+		reflect.TypeOf(time.Time{}):       {"type": textTypes, "format": "date-time"},
+		reflect.TypeOf(fleettime.Lapse{}): {"type": textTypes, "format": "date-time"},
+		reflect.TypeOf(org.Toggle{}):      toggle,
 		reflect.TypeOf(org.ProviderKeys(nil)): {
 			"anyOf":       []any{text, textList},
 			"description": "A provider key, or a fallback chain of them.",

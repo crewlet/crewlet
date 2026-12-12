@@ -188,14 +188,17 @@ var chatReadsValueCases = []fleetCase{
 		if err != nil {
 			h.t.Fatalf("flush the widest record: %v", err)
 		}
-		if exists, stampErr := h.f.SetChatReadAbsence(h.ctx, "founder", at); stampErr != nil || !exists {
-			h.t.Fatalf("stamp the widest record absent = %v, %v", exists, stampErr)
+		if exists, markErr := h.f.SetChatReadAbsence(h.ctx, "founder", true); markErr != nil || !exists {
+			h.t.Fatalf("mark the widest record absent = %v, %v", exists, markErr)
 		}
-		written, _ = written.WithAbsence(at)
 		read, err := h.f.ChatRead(h.ctx, "founder")
-		if err != nil {
-			h.t.Fatalf("read the widest record back: %v", err)
+		if err != nil || !read.Absent || read.Since.IsZero() {
+			h.t.Fatalf("read the widest record back: %+v, %v; want it marked at the bucket's stamp",
+				read.Absence, err)
 		}
+		// THE STAMP IS THE BUCKET'S, which no writer chooses; the rest is
+		// held byte for byte.
+		written.Absence = read.Absence
 		want, err := coord.EncodeChatRead("founder", written)
 		if err != nil {
 			h.t.Fatal(err)
