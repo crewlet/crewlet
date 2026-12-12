@@ -152,21 +152,24 @@ func TestALaneKeepsTheSettlingThatEndsLast(t *testing.T) {
 	}
 }
 
-// A LANE TURNED OFF KEEPS ITS SETTLING, for the write a vendor's read-back
+// A LANE TURNED OFF RECORDS ITS SETTLING, for the write a vendor's read-back
 // bound counts from, while its tool reads off.
 //
 // Mutation: drop the settling of a lane now off, and the record loses it.
-func TestALaneTurnedOffKeepsItsSettling(t *testing.T) {
+func TestALaneTurnedOffRecordsItsSettling(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
 	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{
 		seataccess.OpCreate: {Reason: "granting", Until: at.Add(10 * time.Minute)}}
 	h.syncOn(t, settlingCompany("a"), node{}, at)
 	off := company(&config.RoleDatadog{Enabled: no(), Role: "a"})
+	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{
+		seataccess.OpDisable: {Reason: "disabling", Until: at.Add(time.Minute).Add(20 * time.Minute)}}
 	h.syncOn(t, off, node{}, at.Add(time.Minute))
 	lane := h.record(t).Lanes[dd]
-	if lane.Settling == nil || lane.Settling.Reason != "granting" {
-		t.Fatalf("the lane turned off recorded %+v, want the grant still settling", lane.Settling)
+	disabled := seataccess.SettleClock(node{}.clock(at.Add(time.Minute))).DeadlineIn(20 * time.Minute)
+	if lane.Settling == nil || lane.Settling.Reason != "disabling" || !lane.Settling.Until.Equal(disabled) {
+		t.Fatalf("the lane turned off recorded %+v, want its disable's settling", lane.Settling)
 	}
 	want, _ := seataccess.DesiredOf(&off.Roles[0], dd)
 	if tool, _ := seataccess.ToolOf(off, "sre", dd, want, lane.Observed, lane.Settling,
