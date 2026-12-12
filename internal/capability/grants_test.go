@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/capability"
 	_ "github.com/crewlet/crewlet/internal/cloudflare" // registers the lane that takes grants
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -24,7 +25,7 @@ func TestASeatIsToldTheGrantsItsCredentialHolds(t *testing.T) {
 	lapse := time.Date(2026, 11, 15, 18, 0, 0, 0, time.UTC)
 	c := company()
 	c.Roles[0].Integrations.Cloudflare.Grants = []config.SeatGrant{
-		{ID: "gaaaaaaaaaa", Permission: "Origin Write", Scope: []string{"example.com"}, ExpiresAt: lapse,
+		{ID: "gaaaaaaaaaa", Permission: "Origin Write", Scope: []string{"example.com"}, ExpiresAt: config.SeatGrantLapseIn(fleettime.New(func() time.Time { return lapse }, nil), 0),
 			Target: "api.example.com"},
 		{ID: "gbbbbbbbbbb", Permission: "DNS Write"},
 	}

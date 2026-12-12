@@ -304,8 +304,9 @@ type Options struct {
 	Now func() time.Time
 
 	// FleetTime is the fleet's time, which a GitHub App creation's state is
-	// stamped and judged on: the callback may land on another node (the
-	// engine's FleetTime).
+	// stamped and judged on, as a seat's grants are minted and judged: the
+	// callback may land on another node, and every node honours a grant to
+	// the same instant (the engine's FleetTime).
 	FleetTime fleettime.Clock
 }
 

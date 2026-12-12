@@ -63,12 +63,12 @@ const DefaultRateLimitWait = time.Minute
 
 // Memory is what a catch-up asks of the delivery memory.
 type Memory interface {
-	DeliveryTaken(ctx context.Context, key string) (time.Time, bool, error)
+	DeliveryTaken(ctx context.Context, key string) (coord.Stored[coord.InDeliveries], bool, error)
 }
 
 // Claims is the fleet claim a credential is drained under ([coord.Claims]).
 type Claims interface {
-	Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error)
+	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
 	Release(ctx context.Context, key string) error
 }
 
@@ -131,7 +131,9 @@ func (c *CatchUp) round(ctx context.Context) {
 }
 
 // rememberedSince is when the memory began, or now while no node has
-// recorded it, so a round asks for nothing the memory never saw.
+// recorded it, so a round asks for nothing the memory never saw. It is an
+// instant asked of a vendor's log, whose clock no measure of the fleet's
+// covers, so the memory's stamp is shown as it is.
 func (c *CatchUp) rememberedSince(ctx context.Context) (time.Time, error) {
 	rec, err := c.Edge.EdgeServing(ctx)
 	switch {
@@ -140,7 +142,7 @@ func (c *CatchUp) rememberedSince(ctx context.Context) (time.Time, error) {
 	case rec.RememberedSince.IsZero():
 		return time.Now(), nil
 	}
-	return rec.RememberedSince, nil
+	return rec.RememberedSince.Shown(), nil
 }
 
 // byCredential groups targets by credential, in the order each first appears.
@@ -180,7 +182,7 @@ func (c *CatchUp) drain(ctx context.Context, since time.Time, hooks []Target) {
 		return
 	}
 	key := claimPrefix + credential
-	won, err := c.Claims.Claim(ctx, key, coord.MaxClaimTTL, time.Now())
+	won, err := c.Claims.Claim(ctx, key, coord.MaxClaimTTL)
 	switch {
 	case err != nil:
 		// FAILS CLOSED, unlike the edge's claim: a skipped drain costs a

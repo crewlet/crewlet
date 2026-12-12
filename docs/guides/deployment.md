@@ -250,20 +250,6 @@ hours of each other:
 - A held call answered by an administrator lapses a day after it was held, by
   the clock of the node deciding the answer: a policy's edge, moved by up to
   the two hours.
-- An [operating insight's](operating-insights.md) or an
-  [engine issue report's](engine-issue-reports.md#how-often) send whose node
-  stopped before it settled is given up, or taken over, once an hour and two
-  have passed since the coordination store took its claim, by the clock of the
-  node reading it. A node whose clock runs further ahead of the store's than
-  the two hours can read a send still under way as stopped: an insight is then
-  shown failed although it went, and a report may go twice.
-- A [joining node](retention.md#the-join-runbook) waits on every node whose
-  positions-register row names an artefact and was taken by the coordination
-  store within the last forty seconds and two hours, by the joining node's
-  clock, which nothing has measured yet at boot. A joiner whose clock runs
-  further ahead of the store's than the two hours can leave a draining donor
-  unnamed and drop its offer; a stopped node named this way costs the join its
-  five seconds of collecting offers.
 - The trim and its report age other machines' instants by the clock of the
   node reading them, each the edge of a policy or an alarm, moved by up to the
   two hours rather than a margin: an [eviction's](retention.md#eviction) fence
@@ -310,6 +296,19 @@ takes the store's word for it ([Coordination](../concepts/coordination.md#the-th
 Nor is whether the trim honours a backup's or a join's pin: the node holding
 the trim duty judges it on its own clock, from the moment it first sees it.
 
+Nor is any instant the coordination store stamped: a claim's life, an
+[operating insight's](operating-insights.md) or
+[engine issue report's](engine-issue-reports.md#how-often) send under way, the
+donors a [joining node](retention.md#the-join-runbook) waits on, a
+[platform mail's](platform-mail.md#queueing-and-retries) attempts and deadline,
+a removed seat's mailbox and [personal records](../concepts/seat-ownership.md#the-removed-seat),
+and the [webhook edge's](../concepts/webhook-catch-up.md) absence are each judged
+against the clock of the bucket that stamped them, read now, never a node's
+own. That is exact while one broker member leads the bucket, and off by two
+members' disagreement, two hours at most, across a change of its leader; a
+one-time setup state's spent claim is held past that
+([ADR-0210](../../adr/0210-every-instant-a-store-stamps-is-judged-on-its-own-buckets-clock.md)).
+
 NTP keeps machines within milliseconds of each other; a host without it drifts,
 and a virtual machine restored from a snapshot can come back hours off.
 
@@ -355,13 +354,21 @@ and absolute deadlines, wherever its row's standing is read, and the timer that 
 open on it), an assistant grant cut to them, a
 [machine token](../concepts/identity-and-access.md#machine-tokens-a-persons-own-and-a-service-accounts)'s
 expiry, a password reset link and a first password link, an invitation (in every read that asks whether it
-is still open, so it holds its seat as long), an artifact's ticket and preview, an MCP server's
+is still open, so it holds its seat as long), an artifact's ticket and preview (and how long a
+browser keeps a file it opened, and the [ready report](../reference/service-objectives.md#the-ready-report)
+about its frame), an MCP server's
 OAuth sign-in (its state and its record), a seat's
 [Slack install link](../integrations/slack.md#per-agent-access-from-the-agents-tab) (its state and the claims on
 its nonce), a model's [device sign-in](../concepts/llm-backends.md#codex-signs-in-by-device-code) and
 [check](../reference/api-endpoints.md#post-llmproviderskeycheck) (each record's deadline and how long it answers), a GitHub App
 creation's link, and a sign-in through an OpenID Connect issuer while the browser is away at it (its ten
-minutes, and its start, refused only when it stands more than 60 seconds past the fleet's time). The signing node stamps the deadline at the latest the fleet's
+minutes, and its start, refused only when it stands more than 60 seconds past the fleet's time), a scheduled
+turn's [wall-clock cap](../concepts/scheduling.md#hard-wall-clock-timeout) (wherever a segment, the poll or a
+collection judges it), and how long a seat's
+[save of a running session](../concepts/code-sandbox.md#a-running-jobs-session-saved-as-it-works) counts
+against its allowance, and how long an artifact upload's
+[reservation](../concepts/artifacts.md#uploads-and-quotas) holds its bytes (wherever the ledger, the
+storage limit or a refusal's `Retry-After` reads it). The signing node stamps the deadline at the latest the fleet's
 time can be (its clock less its offset, plus the most the measure can err
 by) and the judging node reads it at the earliest, so two clocks' errors make
 a deadline late by at most twice the sum of the two bounds and never early,
@@ -370,23 +377,30 @@ however far either clock stands from the fleet's. A person's
 proof goes the other way: the node that took it stamps the instant at the earliest
 the fleet's time can be and every node judges its window at the latest, so the
 proof is honoured at most until its window ends, never late, and refused early by
-at most twice the sum of the two bounds. A check's
+at most twice the sum of the two bounds. An agent's
+[grant beside its level](../integrations/cloudflare.md#giving-one-agent-one-more-permission)
+goes the same way: its `expires_at` is minted at the earliest and judged at
+the latest, so a grant is honoured at most until that instant on the fleet's
+clock (never late), and leaves the credential a minute before it. So does a spend, public or admin
+act held for an administrator, whose ask
+[lapses after a day](../integrations/meta-ads.md): no node lets an allow through past it. A check's
 [running attempt](../concepts/gitlet.md#who-runs-a-check) is stamped and aged the same
 way, so a home whose clock runs ahead never ends a live check; a check box's
 own token is taken two hours past its expiry, since the attempt's row is what
 ends its reads. The reasoning is
 [ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md).
 
-**Unmeasured, each side reads its own clock**, as before fleet time: the
-first beats after a node boots, while it cannot reach the register, or while
-its measure errs by more than an hour (a Slack install link: by more than
-3 minutes 45 seconds; a session, an assistant grant, a machine token, a
-password link, an invitation and an artifact's ticket: by more than
-10 seconds, so each is honoured at most 40 seconds late, where a healthy
-measure errs by about a second; a step-up proof likewise, so it is refused at
-most 40 seconds early, where an hour a side could end a short window at once). Then a deadline is honoured late, or refused
-early, by the difference between the two raw clocks, and a signing node ahead
-of the fleet stamps a later expiry than it should.
+**Unmeasured, each side reads its own clock**, as before fleet time: the first
+beats after a node boots, while it cannot reach the register, or while its
+measure errs by more than an hour (a Slack install link: by more than 3
+minutes 45 seconds; a session, an assistant grant, a machine token, a password
+link, an invitation, an artifact's ticket, an upload's reservation, a scheduled
+turn's cap and a save's count: by more than 10 seconds, so each is honoured at most 40 seconds late,
+where a healthy measure errs by about a second; a step-up proof, an agent's
+grant and a held act's lapse likewise, so each ends at most 40 seconds early,
+where an hour a side could end a short window at once). Then a deadline is
+honoured late, or refused early, by the difference between the two raw clocks,
+and a signing node ahead of the fleet stamps a later expiry than it should.
 
 ### The room the stream's volume needs
 
@@ -766,7 +780,7 @@ The node **stops itself**: it logs `jetstream_connection_closed_for_good` and `e
 for good …` — followed by `; the start failed on it at:` and the step that met the closed
 connection, rather than that step's bare `nats: connection closed`. Run it under something that restarts a process exiting non-zero (a systemd unit with `Restart=on-failure`, a container restart policy, a Kubernetes deployment) and it comes back by itself once the cause is fixed. The same applies to the second connection the coordination store holds on an embedded broker, whose loss alone leaves every acknowledgement landing, so that drain waits for the running turns as `SIGTERM`'s does, and to this node's own embedded broker going away: a connection to it tries again once a second for as long as a boot gives that broker's listeners once started (30 seconds, solo or clustered), and nothing but a restart brings a broker in this process back. It tries that member and no other: a cluster member advertises its peers' client addresses and a node's connections ignore them, so a node whose own member has stopped exits for its supervisor to restart the two together rather than running a replica short. A snapshot donor's connection is the exception: it serves *peers*, and a node whose donor is down still serves its own company, so its closing never stops the node; the donor [dials again](retention.md) by itself.
 
-**The account needs more than publish and subscribe.** A node idempotently creates what it uses on every start: the eight engine streams (`CREWLET_AGENT`, `CREWLET_EVENTS`, `CREWLET_NOTIFICATIONS`, `CREWLET_CONFIG`, `CREWLET_MEMORY`, `CREWLET_DLQ`, `CREWLET_CUSTODY`, `CREWLET_FAILED`), the fourteen state-log domain streams (`CREWLET_TRACKER_LOG`, `CREWLET_TRACKER_VECTORS`, `CREWLET_PAGES_LOG`, `CREWLET_IAM_LOG`, `CREWLET_USAGE_LOG`, `CREWLET_CODE_LOG`, `CREWLET_ARTIFACTS_LOG`, `CREWLET_ARTIFACT_DATA_LOG`, `CREWLET_ASSISTANT_LOG`, `CREWLET_CHAT_LOG`, `CREWLET_EXECUTOR_LOG`, `CREWLET_ACCESS_LOG`, `CREWLET_ATLAS_LOG`, `CREWLET_ADVISOR_LOG`), a stream per extra subject namespace a company publishes under, two durable consumers per seat mailbox (the inbox and its priority lane, each an ordinary API call, measured at 1.7 ms), the twenty-eight `crewlet_*` KV buckets ([listed with what each holds](../concepts/architecture.md#5-where-state-lives)): three in the lease store, holding the seat and presence leases, the duty leases and the fencing epochs, and twenty-five in the fleet store holding the shared records (the object store's backend record and its collector's report among them), and, on the default `nats` object store, the `crewlet_files` object store bucket (its stream is `OBJ_crewlet_files`). A credential scoped to publishing and consuming fails at boot, on the first stream it tries to create.
+**The account needs more than publish and subscribe.** A node idempotently creates what it uses on every start: the eight engine streams (`CREWLET_AGENT`, `CREWLET_EVENTS`, `CREWLET_NOTIFICATIONS`, `CREWLET_CONFIG`, `CREWLET_MEMORY`, `CREWLET_DLQ`, `CREWLET_CUSTODY`, `CREWLET_FAILED`), the fourteen state-log domain streams (`CREWLET_TRACKER_LOG`, `CREWLET_TRACKER_VECTORS`, `CREWLET_PAGES_LOG`, `CREWLET_IAM_LOG`, `CREWLET_USAGE_LOG`, `CREWLET_CODE_LOG`, `CREWLET_ARTIFACTS_LOG`, `CREWLET_ARTIFACT_DATA_LOG`, `CREWLET_ASSISTANT_LOG`, `CREWLET_CHAT_LOG`, `CREWLET_EXECUTOR_LOG`, `CREWLET_ACCESS_LOG`, `CREWLET_ATLAS_LOG`, `CREWLET_ADVISOR_LOG`), a stream per extra subject namespace a company publishes under, two durable consumers per seat mailbox (the inbox and its priority lane, each an ordinary API call, measured at 1.7 ms), the twenty-nine `crewlet_*` KV buckets ([listed with what each holds](../concepts/architecture.md#5-where-state-lives)): three in the lease store, holding the seat and presence leases, the duty leases and the fencing epochs, and twenty-six in the fleet store holding the shared records (the object store's backend record and its collector's report among them), and, on the default `nats` object store, the `crewlet_files` object store bucket (its stream is `OBJ_crewlet_files`). A credential scoped to publishing and consuming fails at boot, on the first stream it tries to create.
 
 **A coordination read costs one ordered pass certified against the stream's key index, and an account needs the consumer, stream-info, message-get and purge APIs.** A node lists coordination records constantly (several fifteen-second duty loops on every tick, an operator's readmission or retention report once each), but no state-log read and no seat's write waits on a listing: the state-log write fence reads its own domain's published trim floor by key (one `$JS.API.STREAM.MSG.GET` to the `positions` stream's leader) and creates no consumer. Each listing is one pass over a temporary consumer (on a replicated bucket, two metadata-raft proposals), beside the stream's info narrowed to the listing's keys (one request per hundred thousand keys), which names every key that has a message.
 
@@ -1287,8 +1301,8 @@ A node whose memory cannot hold the engine's lines, the readings' floor and
 the first set among them, and one run (or the set line) does not start; nor
 does one hosting boxes with no line of its own (`container` boxes with a
 memory of their own) whose memory cannot hold the engine's lines. On eight
-cores or fewer such a node needs 2 569 MiB with `data`, `ingress` and `seats`
-at the default `node.max_concurrent`, and 2 272 MiB running only seats at
+cores or fewer such a node needs 2 666 MiB with `data`, `ingress` and `seats`
+at the default `node.max_concurrent`, and 2 369 MiB running only seats at
 `node.max_concurrent` 8. Its error names its memory and what bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
@@ -2129,7 +2143,7 @@ Every figure above is of the memory the executor's pools, the answers in flight,
 [page cache](#the-page-cache) and the read lane leave: a Gitlet node keeps them first and sizes
 Gitlet by what is left
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), 107 MiB for the
-transcript reads its API answers and 2 123 MiB where it runs seats too, and 38 MiB for each further set of stage buffers and 20 MiB for each further reading its memory backs past its floors, 284 MiB for the answers in flight, a
+transcript reads its API answers and 2 215 MiB where it runs seats too, and 38 MiB for each further set of stage buffers and 20 MiB for each further reading its memory backs past its floors, 284 MiB for the answers in flight, a
 sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
 running seats also holds its harness calls and boxes
 ([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools

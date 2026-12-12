@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // signedAt is the instant the wire contract's example signature is made at,
@@ -17,12 +19,22 @@ var (
 	contractNow = time.Date(2026, 12, 3, 9, 50, 0, 0, time.UTC)
 )
 
+// exampleExpiresIn is how long after contractNow the example's link stops
+// working: 2026-12-10 09:00 UTC, as the contract's example says.
+const exampleExpiresIn = 7*24*time.Hour - 50*time.Minute
+
+// expiresIn is a link deadline d after contractNow, minted on a clock with no
+// measure, whose edges are its own reading.
+func expiresIn(d time.Duration) fleettime.Deadline {
+	return fleettime.New(func() time.Time { return contractNow }, nil).DeadlineIn(d)
+}
+
 // exampleInvitation is the wire contract's example mail, with a placeholder
 // host for the link.
 func exampleInvitation() Invitation {
 	return Invitation{ID: "01JEX3Q4M2T8V6N0B5R7K9C1D3", To: "ada@example.com", CompanyName: "Acme",
 		InviterName: "Grace Hopper", Link: "https://acme.example.com/dashboard#/invite/7Yx2kQ",
-		ExpiresAt: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC), Role: RoleMember}
+		ExpiresAt: expiresIn(exampleExpiresIn), Role: RoleMember}
 }
 
 // exampleBody is the body the engine sends for exampleInvitation: the
@@ -140,8 +152,8 @@ func TestAMailTheHookWouldRefuseIsRefusedHere(t *testing.T) {
 		"user information in a link":  func(i *Invitation) { i.Link = "https://ada@acme.example.com/dashboard" },
 		"a space in a link":           func(i *Invitation) { i.Link = "https://acme.example.com/a b" },
 		"a link past 2048 characters": func(i *Invitation) { i.Link = "https://acme.example.com/" + strings.Repeat("a", 2048) },
-		"an expiry passed":            func(i *Invitation) { i.ExpiresAt = contractNow.Add(-time.Second) },
-		"an expiry past 30 days":      func(i *Invitation) { i.ExpiresAt = contractNow.Add(31 * 24 * time.Hour) },
+		"an expiry passed":            func(i *Invitation) { i.ExpiresAt = expiresIn(-time.Second) },
+		"an expiry past 30 days":      func(i *Invitation) { i.ExpiresAt = expiresIn(31 * 24 * time.Hour) },
 		"a display name in the address": func(i *Invitation) {
 			i.To = "Ada <ada@example.com>"
 		},

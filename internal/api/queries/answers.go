@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/insights"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -261,7 +262,7 @@ type Sources struct {
 
 	// Insights is the fleet's record of the operating insights the company
 	// shares (ADR-0119); nil leaves `diagnostics_insights` unregistered.
-	Insights coord.InsightRecords
+	Insights insights.RecordStore
 
 	// OperatorLimits is the company's limits record, whose open notices
 	// `operator_notices` answers; nil leaves it unregistered.

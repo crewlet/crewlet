@@ -19,8 +19,9 @@
 // cannot both win its last either, and given back once the room counts the
 // hold, so the engine's put of reserved bytes is not held again, and a record
 // naming them counts them as stored before its hold lets them go. A hold lasts
-// until the object collector could have deleted the bytes it answers for, so
-// the bytes the store holds that nothing names never exceed the holds, where
+// until the object collector could have deleted the bytes it answers for, a
+// fleettime.Deadline no node reads as passed early (ADR-0203), so the bytes
+// the store holds that nothing names never exceed the holds, where
 // they used to be bounded only by the collector's day. The objects the pipeline
 // writes itself (a linted page, an edit's result, a copied CDN file, a tool's
 // inline content, a copy of the adopted brand's logo or face) are reserved the

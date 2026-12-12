@@ -325,8 +325,8 @@ func grantSteps(want seataccess.Desired, have seataccess.Observed, opts seatacce
 			continue
 		}
 		until := "permanently"
-		if !g.ExpiresAt.IsZero() {
-			until = "until " + g.ExpiresAt.UTC().Format(time.DateOnly+" 15:04 UTC")
+		if g.ExpiresAt != nil {
+			until = "until " + g.ExpiresAt.Shown().UTC().Format(time.DateOnly+" 15:04 UTC")
 		}
 		out = append(out, step(seataccess.VerbGrant, fmt.Sprintf("Grant %s on %s, %s", g.Permission, reach(g), until)))
 	}

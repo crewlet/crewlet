@@ -3,7 +3,6 @@ package coordtest
 import (
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,21 +41,31 @@ func (h *fleetHarness) homeBoardOwners() []coord.HomeBoardOwner {
 	return owners
 }
 
-func (h *fleetHarness) forgetHomeBoard(handle string, absentBy time.Time, want bool) {
+func (h *fleetHarness) forgetHomeBoard(handle string, grace time.Duration, want bool) {
 	h.t.Helper()
-	gone, err := h.f.ForgetHomeBoard(h.ctx, handle, absentBy)
+	gone, err := h.f.ForgetHomeBoard(h.ctx, handle, grace)
 	if err != nil || gone != want {
-		h.t.Fatalf("ForgetHomeBoard(%s, %v) = (%v, %v), want %v", handle, absentBy, gone, err, want)
+		h.t.Fatalf("ForgetHomeBoard(%s, %v) = (%v, %v), want %v", handle, grace, gone, err, want)
 	}
 }
 
-func (h *fleetHarness) stampHomeBoard(handle string, since time.Time) bool {
+func (h *fleetHarness) markHomeBoard(handle string, absent bool) bool {
 	h.t.Helper()
-	exists, err := h.f.SetHomeBoardAbsence(h.ctx, handle, since)
+	exists, err := h.f.SetHomeBoardAbsence(h.ctx, handle, absent)
 	if err != nil {
-		h.t.Fatalf("SetHomeBoardAbsence(%s, %v): %v", handle, since, err)
+		h.t.Fatalf("SetHomeBoardAbsence(%s, %v): %v", handle, absent, err)
 	}
 	return exists
+}
+
+// boardMark is handle's listed absence mark, failing unless one board is listed.
+func (h *fleetHarness) boardMark(handle string) coord.Absence[coord.InPositions] {
+	h.t.Helper()
+	got := h.homeBoardOwners()
+	if len(got) != 1 || got[0].Handle != handle {
+		h.t.Fatalf("HomeBoardOwners answered %v, want %s alone", got, handle)
+	}
+	return got[0].Absence
 }
 
 var homeBoardCases = []fleetCase{
@@ -112,96 +121,109 @@ var homeBoardCases = []fleetCase{
 		}
 	}},
 
-	{name: "a save keeps the absence stamp, which only the reconcile moves", fn: func(h *fleetHarness) {
-		at := h.now().Add(-time.Hour)
+	{name: "a save keeps the absence mark, which only the reconcile moves", fn: func(h *fleetHarness) {
 		first, _ := h.saveHomeBoard("pm", aBoard, 0)
-		if !h.stampHomeBoard("pm", at) {
+		if !h.markHomeBoard("pm", true) {
 			h.t.Fatal("SetHomeBoardAbsence found no board just saved")
 		}
-		// THE STAMP MOVES THE REVISION, so a screen holding the old one rereads.
-		_, stamped, _ := h.homeBoard("pm")
-		if _, ok := h.saveHomeBoard("pm", `{"widgets":[]}`, first); ok || stamped <= first {
-			h.t.Fatalf("a save at the revision before the stamp landed (stamp at %d, read at %d)", stamped, first)
+		// THE MARK MOVES THE REVISION, so a screen holding the old one rereads.
+		_, marked, _ := h.homeBoard("pm")
+		if _, ok := h.saveHomeBoard("pm", `{"widgets":[]}`, first); ok || marked <= first {
+			h.t.Fatalf("a save at the revision before the mark landed (mark at %d, read at %d)", marked, first)
+		}
+		mark := h.boardMark("pm")
+		if !mark.Absent || mark.Since.IsZero() {
+			h.t.Fatalf("the marked board lists %+v, want absent since the register's stamp", mark)
 		}
 		// A SAVE FROM A NODE STILL ON AN OLDER REVISION is no evidence the
-		// seat is back: only the reconcile, reading the fleet's, clears it.
-		if _, ok := h.saveHomeBoard("pm", `{"widgets":[]}`, stamped); !ok {
-			h.t.Fatal("a save at the stamped revision was refused")
+		// seat is back: only the reconcile, reading the fleet's, clears it,
+		// and the save carries the mark's stamp rather than taking its own.
+		h.jump(time.Hour)
+		if _, ok := h.saveHomeBoard("pm", `{"widgets":[]}`, marked); !ok {
+			h.t.Fatal("a save at the marked revision was refused")
 		}
-		want := []coord.HomeBoardOwner{{Handle: "pm", AbsentSince: at}}
-		if got := h.homeBoardOwners(); !slices.Equal(got, want) {
-			h.t.Fatalf("after a save the owners read %v, want %v", got, want)
+		if got := h.boardMark("pm"); !got.Absent || !got.Since.Equal(mark.Since) {
+			h.t.Fatalf("after a save the mark reads %+v, want %+v carried", got, mark)
 		}
 	}},
 
-	{name: "a board is forgotten only once its absence is as old as the bound", fn: func(h *fleetHarness) {
-		at := h.now()
+	// THE GRACE RUNS ON THE REGISTER'S CLOCK (ADR-0210), from the stamp of
+	// the revision that set the mark: no sweeper's clock enters it.
+	//
+	// Mutation: judge the mark against a caller's instant, or forget at
+	// grace minus a minute, and this is red.
+	{name: "a board is forgotten only once marked for the grace on the register's clock", fn: func(h *fleetHarness) {
 		h.saveHomeBoard("pm", aBoard, 0)
-		if got := h.homeBoardOwners(); !slices.Equal(got, []coord.HomeBoardOwner{{Handle: "pm"}}) {
-			h.t.Fatalf("HomeBoardOwners answered %v, want pm with no absence", got)
+		if mark := h.boardMark("pm"); mark.Absent || !mark.Since.IsZero() {
+			h.t.Fatalf("an unmarked board lists %+v, want no absence", mark)
 		}
-		// NEVER FOUND MISSING: no bound forgets it.
-		h.forgetHomeBoard("pm", at.Add(time.Hour), false)
-		h.stampHomeBoard("pm", at)
-		got := h.homeBoardOwners()
-		if len(got) != 1 || !got[0].AbsentSince.Equal(at) || got[0].AbsentSince.Location() != time.UTC {
-			h.t.Fatalf("HomeBoardOwners answered %v, want pm absent since %v in UTC", got, at)
-		}
-		h.forgetHomeBoard("pm", at.Add(-time.Second), false)
-		h.forgetHomeBoard("pm", at, true)
-		h.forgetHomeBoard("pm", at, false)
+		h.saveHomeBoard("ceo", aBoard, 0)
+		// A JUMP MOVES ONLY THE JUDGING CLOCK on coord/kv, so every jump
+		// follows the mark it ages.
+		h.markHomeBoard("pm", true)
+		h.forgetHomeBoard("pm", time.Hour, false)
+		h.jump(time.Hour - time.Minute)
+		h.forgetHomeBoard("pm", time.Hour, false)
+		h.jump(time.Minute)
+		h.forgetHomeBoard("pm", time.Hour, true)
+		h.forgetHomeBoard("pm", time.Hour, false)
 		if _, _, found := h.homeBoard("pm"); found {
 			h.t.Fatal("a forgotten board still reads")
 		}
-		if got := h.homeBoardOwners(); len(got) != 0 {
-			h.t.Fatalf("a forgotten board is still listed: %v", got)
+		// NEVER FOUND MISSING: no grace forgets it.
+		h.forgetHomeBoard("ceo", time.Hour, false)
+		if got := h.boardMark("ceo"); got.Absent {
+			h.t.Fatalf("a board never marked lists %+v", got)
 		}
 	}},
 
 	{name: "a board's absence keeps its first sighting, and a return clears it", fn: func(h *fleetHarness) {
-		at := h.now()
 		h.saveHomeBoard("pm", aBoard, 0)
-		h.stampHomeBoard("pm", at)
-		h.stampHomeBoard("pm", at.Add(time.Hour))
-		if got := h.homeBoardOwners(); len(got) != 1 || !got[0].AbsentSince.Equal(at) {
-			h.t.Fatalf("after a second sighting the stamp is %v, want the first, %v", got, at)
+		h.markHomeBoard("pm", true)
+		first := h.boardMark("pm")
+		h.jump(time.Hour)
+		h.markHomeBoard("pm", true)
+		if got := h.boardMark("pm"); !got.Since.Equal(first.Since) {
+			h.t.Fatalf("after a second sighting the mark is %+v, want the first, %+v", got, first)
 		}
-		h.stampHomeBoard("pm", time.Time{})
-		if got := h.homeBoardOwners(); len(got) != 1 || !got[0].AbsentSince.IsZero() {
-			h.t.Fatalf("a cleared absence lists as %v", got)
+		h.markHomeBoard("pm", false)
+		if got := h.boardMark("pm"); got.Absent || !got.Since.IsZero() {
+			h.t.Fatalf("a cleared absence lists as %+v", got)
 		}
-		// A CLEARED STAMP CANNOT BE FORGOTTEN ON: a peer found the seat back.
-		h.forgetHomeBoard("pm", at.Add(2*time.Hour), false)
+		// A CLEARED MARK CANNOT BE FORGOTTEN ON: a peer found the seat back.
+		h.jump(2 * time.Hour)
+		h.forgetHomeBoard("pm", time.Hour, false)
 		if b, _, found := h.homeBoard("pm"); !found || string(b.Board) != aBoard {
 			h.t.Fatalf("a seat found back lost its board: %s (%v)", b.Board, found)
 		}
 	}},
 
-	{name: "an absence is stamped only on a board that exists", fn: func(h *fleetHarness) {
-		if h.stampHomeBoard("nobody", h.now()) {
+	{name: "an absence is marked only on a board that exists", fn: func(h *fleetHarness) {
+		if h.markHomeBoard("nobody", true) {
 			h.t.Fatal("SetHomeBoardAbsence reported a board for a seat that saved none")
 		}
 		if got := h.homeBoardOwners(); len(got) != 0 {
-			h.t.Fatalf("stamping an absence created a board: %v", got)
+			h.t.Fatalf("marking an absence created a board: %v", got)
 		}
 	}},
 
 	{name: "a board forgotten and saved again lands past every revision it reported", fn: func(h *fleetHarness) {
 		h.saveHomeBoard("pm", aBoard, 0)
-		h.stampHomeBoard("pm", h.now())
-		_, stamped, _ := h.homeBoard("pm")
-		h.forgetHomeBoard("pm", h.now(), true)
+		h.markHomeBoard("pm", true)
+		_, marked, _ := h.homeBoard("pm")
+		h.jump(time.Hour)
+		h.forgetHomeBoard("pm", time.Hour, true)
 		// A SCREEN STILL HOLDING THE OLD REVISION must lose, not win against
 		// a board it never read.
-		if _, ok := h.saveHomeBoard("pm", aBoard, stamped); ok {
+		if _, ok := h.saveHomeBoard("pm", aBoard, marked); ok {
 			h.t.Fatal("a save at a forgotten board's revision landed")
 		}
 		again, ok := h.saveHomeBoard("pm", aBoard, 0)
-		if !ok || again <= stamped {
-			h.t.Fatalf("the board saved again landed at %d (%v), want past %d", again, ok, stamped)
+		if !ok || again <= marked {
+			h.t.Fatalf("the board saved again landed at %d (%v), want past %d", again, ok, marked)
 		}
-		if got := h.homeBoardOwners(); len(got) != 1 || !got[0].AbsentSince.IsZero() {
-			h.t.Fatalf("the board saved again lists as %v, want no absence", got)
+		if got := h.boardMark("pm"); got.Absent || !got.Since.IsZero() {
+			h.t.Fatalf("the board saved again lists %+v, want no absence", got)
 		}
 	}},
 
@@ -243,10 +265,10 @@ var homeBoardCases = []fleetCase{
 		if _, _, err := h.f.SaveHomeBoard(h.ctx, "", json.RawMessage(aBoard), h.now(), 0); err == nil {
 			h.t.Error("a board was saved for no seat")
 		}
-		if _, err := h.f.SetHomeBoardAbsence(h.ctx, "", h.now()); err == nil {
-			h.t.Error("an absence was stamped for no seat")
+		if _, err := h.f.SetHomeBoardAbsence(h.ctx, "", true); err == nil {
+			h.t.Error("an absence was marked for no seat")
 		}
-		if _, err := h.f.ForgetHomeBoard(h.ctx, "", h.now()); err == nil {
+		if _, err := h.f.ForgetHomeBoard(h.ctx, "", time.Hour); err == nil {
 			h.t.Error("a board was forgotten for no seat")
 		}
 	}},

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -37,10 +36,10 @@ type entryClass[T any] struct {
 	// it was read or written at, and normalizes its instants: a record
 	// cannot describe an entry other than the one it is filed under.
 	stored func(v T, entry string, version uint64) T
-	// took stamps a record read off the store with the instant the store
-	// took it (the entry's leader-stamped timestamp, [coord.StoodFor]); nil
-	// for a class that keeps none.
-	took func(v T, at time.Time) T
+	// took stamps a record read off the store with the instant the
+	// register's leader stamped it ([coord.Stored]); nil for a class that
+	// keeps none.
+	took func(v T, at coord.Stored[coord.InPositions]) T
 }
 
 var (
@@ -91,7 +90,7 @@ func (c entryClass[T]) decode(entry string, kve jetstream.KeyValueEntry) (T, err
 	}
 	v = c.stored(v, entry, kve.Revision())
 	if c.took != nil {
-		v = c.took(v, kve.Created().UTC())
+		v = c.took(v, stampOf[coord.InPositions](kve))
 	}
 	return v, nil
 }

@@ -39,7 +39,7 @@ func (f *Fleet) PutPositions(_ context.Context, p coord.NodePositions) error {
 	// the real one serialises.
 	row := p
 	row.Domains = maps.Clone(p.Domains)
-	row.StoredAt = f.storedNow()
+	row.StoredAt = stamp[coord.InPositions](f)
 	f.positions[p.NodeID] = row
 	return nil
 }
@@ -382,7 +382,7 @@ func (f *Fleet) RetireNode(_ context.Context, r coord.NodeRetirement) error {
 	if f.retirements == nil {
 		f.retirements = map[string]coord.NodeRetirement{}
 	}
-	r.StoredAt = f.storedNow()
+	r.StoredAt = stamp[coord.InPositions](f)
 	f.retirements[r.NodeID] = r
 	return nil
 }
@@ -415,7 +415,7 @@ func (f *Fleet) PutCaptureStamp(_ context.Context, r coord.CaptureStampRecord) e
 	if f.stamps == nil {
 		f.stamps = map[string]coord.CaptureStampRecord{}
 	}
-	r.StoredAt = f.storedNow()
+	r.StoredAt = stamp[coord.InPositions](f)
 	f.stamps[r.NodeID] = r
 	return nil
 }
@@ -437,7 +437,7 @@ func (f *Fleet) PutClock(_ context.Context, c coord.NodeClock) error {
 	if f.clocks == nil {
 		f.clocks = map[string]coord.NodeClock{}
 	}
-	c.StoredAt = f.storedNow()
+	c.StoredAt = stamp[coord.InPositions](f)
 	f.clocks[c.NodeID] = c
 	return nil
 }

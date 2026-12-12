@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -50,6 +51,7 @@ func TestALaneIsSizedInItsVendorsWords(t *testing.T) {
 		Integrations: config.RoleIntegrations{GitLab: &config.RoleGitLab{Enabled: yes(), AccessLevel: 30,
 			Projects: projects}}}}}
 	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return at }, nil),
 		Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: ledger, Sink: seataccesstest.NewSink(),
 		Pass: "pass-1", By: "reconcile loop", Now: func() time.Time { return at },
 	}); err != nil {
@@ -84,6 +86,7 @@ func TestAHeldLaneHoldsOnlyItself(t *testing.T) {
 			Integrations: config.RoleIntegrations{Jira: jira,
 				Confluence: &config.RoleConfluence{Enabled: confluence, SpaceRole: "a"}}}}}
 		if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+			Fleet:  fleettime.New(func() time.Time { return at }, nil),
 			Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: ledger, Sink: seataccesstest.NewSink(),
 			Pass: "pass-1", By: "reconcile loop", Now: func() time.Time { return at },
 		}); err != nil {
@@ -132,6 +135,7 @@ func TestAVendorsLongRefusalIsKeptAtItsHead(t *testing.T) {
 	long := strings.Repeat("<", 100_000)
 	v.Refuse[seataccess.OpCreate] = &seataccess.Refusal{Said: long, Remedy: long, Actor: seataccess.ByYou}
 	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return at }, nil),
 		Vendor: v, Open: seataccess.OpenInput{Config: company(&config.RoleDatadog{Enabled: yes(), Role: "a"})},
 		Ledger: ledger, Sink: seataccesstest.NewSink(), Pass: "pass-1", By: "reconcile loop",
 		Now: func() time.Time { return at },
@@ -194,6 +198,7 @@ func TestARecordPastItsClassFailsItsSeatNotThePass(t *testing.T) {
 		{Name: "B", Handle: "bbb", Integrations: config.RoleIntegrations{Datadog: block}},
 	}}
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return at }, nil),
 		Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: ledger, Sink: seataccesstest.NewSink(),
 		Pass: "pass-1", By: "reconcile loop", Now: func() time.Time { return at },
 	})

@@ -242,15 +242,20 @@ type passConverger struct {
 
 func (c *passConverger) Kind() integration.Kind { return c.pass.Kind() }
 
-// DueBy is when the kind's next pass is due at the latest: the instant its
-// earliest live grant leaves an agent's credential ([seataccess.NextExpiry]),
-// so a grant never outlives its expiry waiting for the settled interval.
+// DueBy is when the kind's next pass is due at the latest, on the loop's own
+// clock now: as long from now as the fleet's time leaves before its earliest
+// live grant leaves an agent's credential ([seataccess.NextExpiry]), so a
+// grant never outlives its expiry waiting for the settled interval.
 func (c *passConverger) DueBy(now time.Time) time.Time {
 	company := c.engine.Company()
 	if company == nil {
 		return time.Time{}
 	}
-	return seataccess.NextExpiry(company.Config, c.pass.Kind(), now)
+	due, ok := seataccess.NextExpiry(company.Config, c.pass.Kind(), c.engine.FleetTime())
+	if !ok {
+		return time.Time{}
+	}
+	return now.Add(due)
 }
 
 func (c *passConverger) Reconcile(ctx context.Context) ([]integration.Finding, error) {

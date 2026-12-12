@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -123,6 +124,7 @@ func newWaiterRigIn(t *testing.T, cell Placement) *waiterRig {
 	rig.manager = manager
 	rig.current.Store(manager)
 	waiter, err := NewWaiter(WaiterOptions{
+		Fleet: fleetOf(func() time.Time { return rig.now }),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Now: func() time.Time { return rig.now },
 	})
@@ -500,6 +502,7 @@ func TestAnAnnouncementSaysWhenItsRowWasRead(t *testing.T) {
 	rig.launch("t1")
 	clock := &stepClock{at: rig.now}
 	waiter, err := NewWaiter(WaiterOptions{
+		Fleet: fleetOf(clock.now),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Now: clock.now,
 	})
@@ -594,6 +597,7 @@ func TestEveryRoadsAnnouncementSaysWhenItsStoreWasAsked(t *testing.T) {
 			return JobEnded, nil
 		}
 		waiter, err := NewWaiter(WaiterOptions{
+			Fleet: fleetOf(clock.now),
 			Queue: rig.queue, Pending: &steppingRows{PendingStore: rig.pending, clock: clock, step: time.Second},
 			Manager: rig.managers, Readings: nodeReadings(t, rig.managers), Now: clock.now,
 		})
@@ -709,6 +713,7 @@ func TestTheGiveUpWindowDoesNotShrinkWithTheCadence(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	fast, err := NewWaiter(WaiterOptions{
+		Fleet: fleetOf(func() time.Time { return rig.now }),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Interval: 100 * time.Millisecond,
 		Now:      func() time.Time { return rig.now },
@@ -1214,6 +1219,7 @@ func TestTheLoopTicksAndStopsCleanly(t *testing.T) {
 
 		const interval = 5 * time.Millisecond
 		waiter, err := NewWaiter(WaiterOptions{
+			Fleet: fleetOf(nil),
 			Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 			Interval: interval,
 		})
@@ -1248,6 +1254,7 @@ func TestAPassLeavesNoChildOfItsContextBehind(t *testing.T) {
 	rig := newWaiterRig(t)
 	rig.launchWith("t1", func(run *PendingRun) { run.LaunchNode = "node-a" })
 	waiter, err := NewWaiter(WaiterOptions{
+		Fleet: fleetOf(func() time.Time { return rig.now }),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers), Node: "node-a",
 		Now:       func() time.Time { return rig.now },
 		Roster:    &roster{},
@@ -1397,18 +1404,24 @@ func (r *waiterRig) seedRunning(turnID, sandboxID string) {
 // run's count is read off its reading ([WaiterOptions.Readings]), so a waiter
 // without them would watch no capped run's stream.
 //
-// Mutation: accept a waiter with no readings, and the second check goes red.
+// Mutation: accept a waiter with no readings or no fleet's time, and a check goes
+// red.
 func TestAWaiterNeedsItsCollaborators(t *testing.T) {
 	t.Parallel()
 	if _, err := NewWaiter(WaiterOptions{}); err == nil {
 		t.Fatal("a waiter with no queue, store or manager was accepted")
 	}
 	rig := newWaiterRig(t)
-	opts := WaiterOptions{Queue: rig.queue, Pending: rig.pending, Manager: rig.managers}
+	opts := WaiterOptions{Fleet: fleetOf(nil), Queue: rig.queue, Pending: rig.pending, Manager: rig.managers}
 	if _, err := NewWaiter(opts); err == nil {
 		t.Error("a waiter with no readings of its node's runs was accepted: it would count no capped run")
 	}
-	opts.Readings = nodeReadings(t, rig.managers)
+	opts.Readings, opts.Fleet = nodeReadings(t, rig.managers), nil
+	if _, err := NewWaiter(opts); err == nil || !strings.Contains(err.Error(), "WaiterOptions.Fleet") {
+		t.Errorf("a waiter with no fleet's time = %v, want it refused naming Fleet: it would judge no "+
+			"run's cap", err)
+	}
+	opts.Fleet = fleetOf(nil)
 	if _, err := NewWaiter(opts); err != nil {
 		t.Errorf("a waiter with every collaborator was refused: %v", err)
 	}
@@ -1425,6 +1438,7 @@ func TestAWaiterThatRefreshesIsRefusedWithoutARecorder(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	opts := WaiterOptions{
+		Fleet: fleetOf(nil),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Refresh: func(context.Context, *Manager, PendingRun, Sandbox, RecordHanded) {},
 	}

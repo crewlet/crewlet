@@ -767,8 +767,8 @@ func TestTheRailMarksTheRoomsThisViewerSilenced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// THE RECONCILE'S STAMP, which moves the record and is its machinery.
-	if _, err := reads.SetChatReadAbsence(t.Context(), "ana", until); err != nil {
+	// THE RECONCILE'S MARK, which moves the record and is its machinery.
+	if _, err := reads.SetChatReadAbsence(t.Context(), "ana", true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -818,8 +818,9 @@ func TestTheRailMarksTheRoomsThisViewerSilenced(t *testing.T) {
 		t.Errorf("read.revision = %v, want the record's %d", read["revision"],
 			restamped.Revision)
 	}
-	if _, stamped := read["absent_since"]; stamped {
-		t.Errorf("the rail carries the reconcile's absence stamp: %v", read)
+	_, stamped := read["absent_since"]
+	if _, marked := read["absent"]; stamped || marked {
+		t.Errorf("the rail carries the reconcile's absence mark: %v", read)
 	}
 }
 

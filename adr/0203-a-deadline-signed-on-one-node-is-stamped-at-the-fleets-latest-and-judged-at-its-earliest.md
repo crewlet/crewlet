@@ -59,6 +59,40 @@
   - `internal/api/auth.TestATierATokensProofIsStampedOnTheCappedClock`
   - `internal/authz.TestEveryCheckOfARequestIsDecidedOnItsRoutesReading`
   - `internal/authz.TestARouterWithNoClockNeverDecidesOnTheWallClock`
+  - `internal/fleettime.TestTwoLapsesOrderByThemselves`
+  - `internal/fleettime.TestTheTimeLeftBeforeALapseNeverHonoursItLate`
+  - `internal/fleettime.TestTheTimeLeftBeforeALapseRunsOutExactlyAsItPasses`
+  - `internal/fleettime.TestALapseWritesItsYAMLAsItsTime`
+  - `internal/config.TestAGrantIsNeverHonouredPastItsExpiryOnAnyNode`
+  - `internal/config.TestAGrantsClockCountsNoMeasureErringPastItsCap`
+  - `internal/config.TestAGrantWithNoExpiryIsPermanentOnEveryClock`
+  - `internal/sandbox.TestARunsTurnCapIsNeverPassedEarlyOnAnyNode`
+  - `internal/sandbox.TestATurnsCapIsJudgedOnTheRawClockPastTheMeasuresCap`
+  - `internal/sandbox.TestTheTurnCapsJudgesAgreeAtItsEdge`
+  - `internal/sandbox.TestAZeroTurnCapIsNeverPassed`
+  - `internal/sandbox.TestAHeldCallsLapseIsNeverHonouredLateOnAnyNode`
+  - `internal/sandbox.TestACallWithNoLapseNeverLapses`
+  - `internal/sandbox.TestAGrowthActsLapseIsShapedAgainstItsHold`
+  - `internal/sandbox.TestASaveIsCountedNoShorterThanItsUntilOnAnyNode`
+  - `internal/sandbox.TestASeatsSaveRoomIsReadOnTheFleetsTime`
+  - `internal/sandbox.TestTheFleetStampsKeepTheirWireBytes`
+  - `internal/agent/turn.TestTheLoopJudgesTheTurnsCapAtItsEdge`
+  - `internal/agent/turn.TestATurnsCapIsNeverReachedEarlyOnANodeAhead`
+  - `internal/agent/turn.TestACappedTurnWithNoFleetsTimeIsRefused`
+  - `internal/agent/execstate.TestAParkedTurnsCapKeepsItsBytes`
+  - `internal/engine.TestATurnsCapIsStampedOnTheFleetsTimeNeverEarly`
+  - `internal/engine.TestATurnsCapIsStampedOnTheRawClockPastTheMeasuresCap`
+  - `internal/engine.TestAZeroCapMintsNoDeadline`
+  - `internal/objectives.TestTheBeaconNeedsAMeterAndAClock`
+  - `internal/objectives.TestAnHonestReportIsAdmittedWithBothEdgesAtTheCap`
+  - `internal/objectives.TestAReportWhoseTicketOpensIsNeverRefusedAsEndedOnANodeAhead`
+  - `internal/artifactserve.TestAFilesMaxAgeNeverOutlivesItsTicketOnTheServingNode`
+  - `internal/artifactupload.TestAPipelineWithNoFleetClockIsRefused`
+  - `internal/artifactupload.TestAHoldStandsUntilItPassesOnTheFleetsTime`
+  - `internal/artifactupload.TestAHoldsLedgerKeepsItsBytes`
+  - `internal/artifactupload.TestANodeAheadReleasesNoLiveUploadEarly`
+  - `internal/engine.TestAReservationCountsOnANodeAheadUntilItsHoldPasses`
+  - `internal/api/artifactsapi.TestAnOutstandingUploadsRetryAfterIsTheHoldsTimeLeftRoundedUp`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -99,15 +133,35 @@ expiry (stamped once, in the mint's decide, from a lifetime held to its
 ceiling as a duration: a ceiling stamped beside it would be a second reading,
 which can refuse the longest lifetime), a password reset link and a first password link, an invitation (its
 row and every SQL read of the open ones, bounded by `DeadlinesPassedBy`), an artifact's
-ticket and preview, an MCP server's OAuth sign-in (the state and the
+ticket and preview (a ticketed file's `max-age`, the whole seconds left on the
+clock `Open` judges on, cut down; and the ready beacon's judge of a frame's
+ticket: refused as ended only once it passes, and a report's time refused only
+past the lifetime less the time left plus both edges' widths, four caps), an MCP server's OAuth sign-in (the state and the
 coordination record), a seat's Slack install link (the state, and its nonce's
 claims, held for `coord.MaxClaimTTL` with each side's bound capped at a
 quarter of that less the link's life, so the spent claim outlives every
 honoured state), a check's running attempt (its `StartedAt` stamped at
 the runner's latest, aged by the home's sweep at its earliest), a model's
 device sign-in and check (each record's deadline and linger), a GitHub App
-creation's state (its spent claim held as the install link's is), and an
-OpenID Connect flight (aged at the earliest, its start refused as not yet
+creation's state (its spent claim held as the install link's is), an agent
+seat's grant beside its level (its expiry a `Lapse`, minted at the earliest
+and judged at the latest, so no node honours it late, and off the credential
+`seataccess.LapseLead` before it at the latest), a scheduled turn's wall-clock
+cap (a `Deadline` minted where the turn begins, judged by its segments, the
+completion poll and the collection, which end it never early), a spend, public
+or admin act's held call (its `LapsesAt` a `Lapse`, minted where it is held and
+judged by the approval route, the coordinator and the lapse sweep, so no node
+honours it late), a seat's save of a running session (its entry's `Until` on
+the seat's save ledger a `Deadline`, so no node that charges the seat stops
+counting it early), an artifact upload's hold on the reservation ledger (its
+`until` a `Deadline`, minted where an intent or a publish reserves and judged by
+every ledger change, the storage limit's room and a refusal's `Retry-After`,
+so no node drops it before the collector could have taken its bytes; its
+`expires`, the window's end on the intent's own clock, only times when a change
+asks the store's window lease, which decides: a node ahead by the raw clocks'
+whole difference, twice `objstore.AssumedClockSkew`, asks early and is
+answered open), and an OpenID Connect flight
+(aged at the earliest, its start refused as not yet
 stamped only past the latest plus `oidc.Skew`, each side's bound capped at a
 quarter of that skew). A check box's
 token is a backstop the attempt's row gates, so it is taken twice
@@ -121,18 +175,32 @@ invitation's, a session's absolute and idle ends, and every end carried from
 them (an assistant grant, a live view's timer, an artifact frame's ticket).
 Each side's bound counts only up to it, so one is honoured at most 40 s late,
 where `objstore.AssumedClockSkew` per side would allow four hours, twice the
-raw clocks' two. A step-up proof takes the same cap the other way: never
-late, refused at most 40 s early, where an hour a side would end a
-five-minute window as it is taken. A healthy measure errs by about a second across regions
-(two stamp-to-acks and the store clock's drift, ADR-0201); one wider is
-puts taking seconds, or a round trip someone on the path inflated to stretch
-a credential's life, and reads the raw clock instead. The cap is applied
-where each window's clock enters: `iamdomain.NewWriter` and every row
-predicate and SQL bound, `credential`'s expiry check, `session.New`,
-`auth.NewTokens` and `auth.NewDelegations`, `iamapi.New`, `ticket.New`, the
-founder seed, `auth.New` (the guard's proofs) and `iam.Principal.Fresh`,
-which caps whatever clock it is handed: a route's pinned reading keeps its
-one instant, held to the cap only where freshness is judged.
+raw clocks' two. A step-up proof takes the same cap the other way: never late,
+refused at most 40 s early, where an hour a side would end a five-minute
+window as it is taken. A healthy measure errs by about a second across regions
+(two stamp-to-acks and the store clock's drift, ADR-0201); one wider is puts
+taking seconds, or a round trip someone on the path inflated to stretch a
+credential's life, and reads the raw clock instead. The cap is applied where
+each window's clock enters: `iamdomain.NewWriter` and every row predicate and
+SQL bound, `credential`'s expiry check, `session.New`, `auth.NewTokens` and
+`auth.NewDelegations`, `iamapi.New`, `ticket.New`, `objectives.NewBeacon`, the founder seed,
+`auth.New` (the guard's proofs) and `iam.Principal.Fresh`, which caps whatever
+clock it is handed: a route's pinned reading keeps its one instant, held to
+the cap only where freshness is judged. An agent seat's grant takes the
+step-up's cap and polarity: never late, ended at most 40 s early, where an
+hour a side would end a one-hour grant as it is minted. The cap is applied in
+the grant's one mint (`config.SeatGrantLapseIn`, and `config.SeatGrantedAt`
+beside it) and its judges (`SeatGrant.Live`, `SeatGrant.Left`), each held to
+`iam.WindowClockErr`. A turn's cap, a held call's lapse and a save's count take
+it too, each minted and judged on a clock held to it (the turn cap's
+`engine.wallClockDeadline` and `turn.Settings`, `sandbox.PendingRun.PastDeadline`,
+`sandbox.HeldLapseIn` and `HeldCall.Lapsed`, the save ledger's mint and
+`live`): a turn's cap and a save end never early and at most 40 s late, a held
+call's lapse never late and at most 40 s early. An upload's hold takes it in
+its mint and every judge (`artifactupload`'s `holdClock`, beside `Reserved`),
+never early and at most 40 s late. A held call's `HeldAt` stays
+on its node's raw clock, so its lapse is checked against it as a shape alone:
+within `objstore.AssumedClockSkew` and twice the cap of a day after it.
 
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the
@@ -159,6 +227,5 @@ A deadline a node signs and judges itself (the assistant's grants, held by a
 node-local registry), tokens with no expiry or a lifelong one (the fleet's
 own signatures, the MCP bridge's), and the long-lived box and OTLP tokens,
 which stay on the verifying node's clock. Records the coordination store
-times on its own clock (leases, `coord.StoodFor`) are ADR-0201's sibling and
-stay as they are. Other coordination records judged on a reader's clock are
-not covered here.
+times on its own clock (leases, and every stamp ADR-0210 judges) are
+ADR-0201's sibling and stay as they are.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/colleague"
@@ -889,7 +888,7 @@ type chatReadStore interface {
 // chatReads is a person's read state as the chat tools read and write it: the
 // [builtin.ChatCursors] seam, and [builtin.ChatDeps.ReadState] through its
 // ReadState. The maintenance sweep's absence stamp
-// ([coord.ChatReadState.AbsentSince]) is neither answered nor handed back.
+// ([coord.ChatReadState.Absence]) is neither answered nor handed back.
 //
 // THE STORE'S ERROR IS RETURNED AS IT IS: the tool tells a refused merge
 // ([coord.ErrInvalidReadState]) from a lost answer ([coord.ErrWriteUnknown],
@@ -909,7 +908,7 @@ func (r chatReads) ReadState(ctx context.Context, handle string) (coord.ChatRead
 	if err != nil {
 		return coord.ChatReadState{}, err
 	}
-	state.AbsentSince = time.Time{}
+	state.Absence = coord.Absence[coord.InChatReads]{}
 	return state, nil
 }
 
@@ -921,6 +920,6 @@ func (r chatReads) AdvanceChatRead(ctx context.Context, handle string,
 	if err != nil {
 		return coord.ChatReadState{}, err
 	}
-	state.AbsentSince = time.Time{}
+	state.Absence = coord.Absence[coord.InChatReads]{}
 	return state, nil
 }

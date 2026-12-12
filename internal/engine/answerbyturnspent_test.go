@@ -129,6 +129,7 @@ func (w *spentWorld) leasedBy(t *testing.T, lease func(string) (sandbox.Fence, b
 		NoteDeferred: func(string) {},
 	}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Answers:  fleetAnswers(),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Queue: w.board, Pending: w.store, Manager: w.manager,

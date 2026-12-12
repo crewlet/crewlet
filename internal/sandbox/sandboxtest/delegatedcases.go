@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -127,15 +128,16 @@ func testAnEscalationEndsTheWaitOnTheDelegatesOnce(t *testing.T, s sandbox.Pendi
 }
 
 // GrowthParked records turnID's run as parked on a held growth spend act,
-// held at heldAt, which lapses a day after (sandbox.HeldApproversAdmin).
+// held at heldAt, which lapses a day after (sandbox.HeldApproversAdmin), minted
+// on an unmeasured clock reading heldAt.
 func GrowthParked(t *testing.T, s sandbox.PendingStore, turnID string, heldAt time.Time) sandbox.HeldCall {
 	t.Helper()
 	ctx := t.Context()
 	launch := mustLaunched(t, s, run(turnID))
 	held := sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000e1", LaunchID: launch,
 		Server: "crewlet", Tool: "ads_raise_budget", Raw: "ads_raise_budget", Digest: "sha256:ads", HeldAt: heldAt,
-		LapsesAt: heldAt.Add(sandbox.HeldLapse), Fixed: true, Approvers: sandbox.HeldApproversAdmin,
-		Act: string(delegated.KindAdSpend), Binding: strings.Repeat("cd", 32)}
+		LapsesAt: sandbox.HeldLapseIn(fleettime.New(func() time.Time { return heldAt }, nil)), Fixed: true,
+		Approvers: sandbox.HeldApproversAdmin, Act: string(delegated.KindAdSpend), Binding: strings.Repeat("cd", 32)}
 	sealed, err := heldSeal(t).SealArguments(turnID, held, map[string]any{"campaign": "c1", "daily_budget": "60.00"})
 	if err != nil {
 		t.Fatal(err)

@@ -31,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -433,6 +434,7 @@ func newConversingLaunch(t *testing.T, ceiling, spent int) conversingLaunch {
 	heads := newHeadLog()
 	e := &Engine{backends: &Backends{Queue: q, Fleet: fleet}, bridge: bridge}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Leads: testLeads(), Audience: noAudience{}, Pushes: noPushes{},
 		Queue: q, Pending: pending, Manager: manager, Resume: &resumer{engine: e},
 		Restore: headRestore{heads}, Sessions: executorRecordsOf(heads), Keep: conversingKeep{},

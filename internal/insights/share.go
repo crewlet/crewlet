@@ -34,11 +34,18 @@ const dayLayout = "2006-01-02"
 // ErrNotQueued is a decision on a record that is not waiting for one.
 var ErrNotQueued = errors.New("insights: the record is not waiting for a decision")
 
+// RecordStore is the fleet's insight records and the clock of the register that
+// stamps them, which a stale send is judged on.
+type RecordStore interface {
+	coord.InsightRecords
+	coord.StoreClocks
+}
+
 // Sharer moves a company's records from first seen to sent, under its consent
 // (ADR-0119). Every move is a claim on the fleet's record at the version read,
 // so of any number of nodes one makes it.
 type Sharer struct {
-	Store  coord.InsightRecords
+	Store  RecordStore
 	Origin issuereport.Origin
 	// Findings is the advisor's answer's findings, read now.
 	Findings func(ctx context.Context) ([]advisor.Finding, error)
@@ -131,9 +138,13 @@ func (s *Sharer) SendDue(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("insights: list the records: %w", err)
 	}
+	stored, err := coord.ReadStoreNow[coord.InPositions](ctx, s.Store)
+	if err != nil {
+		return fmt.Errorf("insights: read the register's clock: %w", err)
+	}
 	now := s.Now()
 	for _, held := range records {
-		if stale(held, now) {
+		if stale(held, stored) {
 			failed := held
 			failed.Status = coord.InsightFailed
 			if _, _, err := s.Store.ClaimInsightRecord(ctx, failed, atVersion(held, true)); err != nil {
@@ -223,10 +234,13 @@ func (s *Sharer) forget(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("insights: list the records: %w", err)
 	}
-	now := s.Now()
+	stored, err := coord.ReadStoreNow[coord.InPositions](ctx, s.Store)
+	if err != nil {
+		return fmt.Errorf("insights: read the register's clock: %w", err)
+	}
 	for _, r := range records {
 		if r.Status == coord.InsightObserved || r.Status == coord.InsightQueued ||
-			r.Status == coord.InsightScheduled || stale(r, now) {
+			r.Status == coord.InsightScheduled || stale(r, stored) {
 			if _, err := s.Store.DeleteInsightRecord(ctx, r); err != nil {
 				return fmt.Errorf("insights: forget %s's week: %w", r.Class, err)
 			}
@@ -239,12 +253,12 @@ func (s *Sharer) forget(ctx context.Context) error {
 // node that stopped mid-send never settles its claim.
 const StaleSend = time.Hour
 
-// stale reports whether r is a send whose claim the store took StaleSend or more
-// before now, on any clock the engine allows ([coord.StoodFor]): never the
+// stale reports whether r is a send whose claim the register took StaleSend or
+// more before now, on the register's own clock ([coord.Stored]): never the
 // claiming node's stamp, which a node ahead of it by more than StaleSend would
 // read as stale while the send was still under way.
-func stale(r coord.InsightRecord, now time.Time) bool {
-	return r.Status == coord.InsightSending && coord.StoodFor(r.StoredAt, now, StaleSend)
+func stale(r coord.InsightRecord, now coord.StoreNow[coord.InPositions]) bool {
+	return r.Status == coord.InsightSending && r.StoredAt.StoodFor(now, StaleSend)
 }
 
 // atVersion admits the held record only at the version read, or an empty entry.

@@ -165,7 +165,7 @@ func newBoardRig(t *testing.T) *boardRig {
 	gate := artifactsapi.Gate{Clock: fleettime.New(nil, nil), Heads: estate, Chart: authz.NoChart{}, Marks: estate, Roster: estate,
 		Limits:       func() artifacts.Limits { return artifacts.Limits{CompanyBytes: 1, Artifacts: 1} },
 		ExternalBase: "https://crewlet.example.com"}
-	ready, err := objectives.NewBeacon(objectives.NewMeter(nil, nil), nil)
+	ready, err := objectives.NewBeacon(objectives.NewMeter(nil, nil), nil, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1541,7 +1541,7 @@ type capacityFleet struct {
 // whose broker the metadata group hears: voters by raft peer id, and members
 // by the node id a voter names.
 type fleetNow struct {
-	rows        map[string]time.Time
+	rows        map[string]coord.Stored[coord.InPositions]
 	retirements map[string]coord.NodeRetirement
 	live        map[string]bool
 	held        []coord.Lease
@@ -1552,7 +1552,7 @@ type fleetNow struct {
 // fleetNow reads the fleet as a window judges it. This node is live, whether
 // or not its presence has landed.
 func (e *Engine) fleetNow(ctx context.Context) (fleetNow, error) {
-	now := fleetNow{rows: map[string]time.Time{}, retirements: map[string]coord.NodeRetirement{},
+	now := fleetNow{rows: map[string]coord.Stored[coord.InPositions]{}, retirements: map[string]coord.NodeRetirement{},
 		live: map[string]bool{e.id: true}, voters: map[string]bool{}, members: map[string]bool{}}
 	rows, err := e.backends.Fleet.Positions(ctx)
 	if err != nil {

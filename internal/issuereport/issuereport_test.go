@@ -31,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sourcetree"
@@ -1254,8 +1255,8 @@ func TestAnUnreadableStoreSendsNothing(t *testing.T) {
 }
 
 // A DEAD NODE'S CLAIM LAPSES, and the next occurrence takes it over; while it
-// stands nobody else sends. It stands its lease and the clock allowance from
-// the instant the store took it.
+// stands nobody else sends. It stands its lease from the instant the register
+// took it, on the register's clock.
 func TestAStuckClaimLapsesOnItsLease(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -1271,7 +1272,7 @@ func TestAStuckClaimLapsesOnItsLease(t *testing.T) {
 	if got := len(r.relay.received()); got != 0 {
 		t.Fatalf("%d sent past another node's live claim", got)
 	}
-	r.clock.Advance(sendingLease + coord.StoredClockAllowance)
+	r.clock.Advance(sendingLease)
 	r.panicOnce("seat")
 	r.settled(panicFingerprint)
 	if got := len(r.relay.received()); got != 1 {
@@ -1279,26 +1280,28 @@ func TestAStuckClaimLapsesOnItsLease(t *testing.T) {
 	}
 }
 
-// A SEND CLAIM IS AGED ON THE INSTANT THE STORE TOOK IT, never on the claiming
-// node's stamp nor as if the reader's clock were the store's: a node up to the
-// allowance ahead never sends a report beside a send still under way, and one
-// up to the allowance behind takes a dead claim over by the lease and twice the
-// allowance.
+// A SEND CLAIM IS AGED ON THE REGISTER'S CLOCK, never on the claiming node's
+// stamp nor on the reader's clock (ADR-0210): a node an hour ahead never sends
+// a report beside a send still under way, and one an hour behind takes a dead
+// claim over once its lease has passed on the register's clock, not later.
 func TestASendClaimIsAgedOnTheStoresClock(t *testing.T) {
 	t.Parallel()
-	allow := coord.StoredClockAllowance
+	skew := objstore.AssumedClockSkew
 	cases := map[string]struct {
-		// stamped is the claiming node's clock less the store's; reader the
-		// sending node's; elapsed the real time since the store took the claim.
+		// stamped is the claiming node's clock less the register's; reader
+		// the sending node's; elapsed the register's time since it took the
+		// claim.
 		stamped, reader, elapsed time.Duration
 		resent                   bool
 	}{
-		"a reader the allowance ahead leaves a send under way": {
-			reader: allow, elapsed: sendingLease - time.Second},
-		"a claimer the allowance behind decides nothing by its stamp": {
-			stamped: -allow, elapsed: sendingLease - time.Second},
-		"a reader the allowance behind takes a dead claim over by the bound": {
-			reader: -allow, elapsed: sendingLease + 2*allow, resent: true},
+		"a reader an hour ahead leaves a send under way": {
+			reader: skew, elapsed: sendingLease - time.Second},
+		"a claimer an hour behind decides nothing by its stamp": {
+			stamped: -skew, elapsed: sendingLease - time.Second},
+		"a reader an hour behind takes a dead claim over on the register's time": {
+			reader: -skew, elapsed: sendingLease, resent: true},
+		"a reader on the register's clock takes it over once the lease has passed": {
+			elapsed: sendingLease, resent: true},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

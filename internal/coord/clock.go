@@ -39,7 +39,7 @@ type NodeClock struct {
 	// (on the KV backend the register's stream leader's), filled by every
 	// [ClockRegister.Clocks] and never written. ZERO ON A ROW NOTHING READ
 	// BACK, which a reader takes as nothing measured.
-	StoredAt time.Time `json:"-"`
+	StoredAt Stored[InPositions] `json:"-"`
 }
 
 // Validate reports why a row cannot be written.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -72,6 +73,7 @@ func keysSync(t *testing.T, v seataccess.Vendor, ledger seataccess.Ledger, role 
 	t.Helper()
 	role.Name, role.Handle = "SRE", "sre"
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC) }, nil),
 		Vendor: v, Open: seataccess.OpenInput{Config: &config.Company{Name: "Acme", Roles: []config.Role{role}}},
 		Ledger: ledger, Sink: seataccesstest.NewSink(), Pass: "pass-1", By: "reconcile loop",
 		Now: func() time.Time { return time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC) },

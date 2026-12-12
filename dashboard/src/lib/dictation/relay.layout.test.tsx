@@ -21,6 +21,7 @@ import type { DictationMode, DictationRecord } from "~/test/dictationSocket.ts";
 declare module "vitest/browser" {
   interface BrowserCommands {
     dictationMode: (mode: DictationMode) => Promise<void>;
+    dictationReady: () => Promise<void>;
     dictationRecords: () => Promise<DictationRecord[]>;
   }
 }
@@ -123,6 +124,7 @@ test("preparing says so with no words, then listens once ready", async () => {
   press("Dictate");
   await eventually(() => expect(note()).toMatch(/Preparing dictation/));
   expect(shown()).toBe("");
+  await commands.dictationReady();
   await eventually(() => expect(shown()).toMatch(/Ship/));
 });
 

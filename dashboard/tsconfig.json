@@ -30,6 +30,7 @@
     "vite.config.ts",
     "vite.protocol.config.ts",
     "vitest.config.ts",
-    "vitest.layout.config.ts"
+    "vitest.layout.config.ts",
+    "vitest.bench.config.ts"
   ]
 }

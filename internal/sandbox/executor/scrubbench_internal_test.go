@@ -27,11 +27,11 @@ import (
 // to the bound (a PDF's base64), a million short lines of about 160 bytes, a
 // loaded-tools record whose tiny definitions all lose their line, and the
 // shapes a harness writes that set SessionScrubWait: a tool result's string of
-// `pwd=x `, one of `pwd=` lines torn by a take mid-write, a tool result's file
-// of `pwd=x` lines, and a string of `password: x `. Each reports s/scrub, the
-// plaintext and archive in MiB, and held-MiB, the most live heap a scrub held
-// above the heap before it ([benchHeld]); the package doc's "The scrub's
-// bounds, and what it holds" has the figures.
+// `pwd=x `, one of `pwd=` lines torn by a take mid-write, the same among the
+// heads of armoured keys, a tool result's file of `pwd=x` lines, and a string
+// of `password: x `. Each reports s/scrub, the plaintext and archive in MiB,
+// and held-MiB, the most live heap above the heap before it ([benchHeld]):
+// the package doc's "The scrub's bounds, and what it holds" has the figures.
 //
 //	go test -run '^$' -bench '^BenchmarkTheScrubAtThePlaintextBound$' -benchtime 1x -timeout 60m
 func BenchmarkTheScrubAtThePlaintextBound(b *testing.B) {
@@ -86,16 +86,24 @@ func BenchmarkTheScrubAtThePlaintextBound(b *testing.B) {
 		}},
 		// THE SHAPES THAT SET THE WAIT: short assignments the redaction weighs
 		// at every `=`, in a tool result's string, in one torn at its last line
-		// as a take mid-write finds it, and in a tool result's file, by lines
-		// and as one unbroken line; a password's key and value repeated in a
-		// string; and the densest in values, torn: the shortest key and
-		// separator, and a punctuation byte, a value only beside the next key,
-		// six bytes a value, the fewest a key with a value of its own takes.
+		// as a take mid-write finds it, and in that one among the heads of
+		// armoured keys, and in a tool result's file, by lines and as one
+		// unbroken line; a password's key and value repeated in a string; and
+		// the densest in values, torn: the shortest key and separator, and a
+		// punctuation byte, a value only beside the next key, six bytes a
+		// value, the fewest a key with a value of its own takes.
 		{"pwd_spaced_string", benchTranscript, func(w io.Writer, _ *rand.Rand) error {
 			return benchOneString(w, body, "pwd=x ")
 		}},
 		{"pwd_escaped_torn", benchTranscript, func(w io.Writer, _ *rand.Rand) error {
 			if err := benchOneString(w, body-64, "pwd=\n"); err != nil {
+				return err
+			}
+			_, err := io.WriteString(w, `{"type":"user","message":`)
+			return err
+		}},
+		{"pwd_escaped_torn_among_key_heads", benchTranscript, func(w io.Writer, _ *rand.Rand) error {
+			if err := benchOneString(w, body-64, benchKeyHeadEvery("pwd=\n")); err != nil {
 				return err
 			}
 			_, err := io.WriteString(w, `{"type":"user","message":`)
@@ -190,6 +198,14 @@ func benchOneString(w io.Writer, n int, line string) error {
 	}
 	_, err = io.WriteString(w, `"}]}}`+"\n")
 	return err
+}
+
+// benchKeyHeadEvery is the head of an armoured key, then line repeated to
+// about 110 KiB as JSON writes it.
+func benchKeyHeadEvery(line string) string {
+	const head = "-----BEGIN RSA PRIVATE KEY-----\nthe key is kept in the vault, not here\n"
+	quoted, _ := json.Marshal(line)
+	return head + strings.Repeat(line, (110<<10)/(len(quoted)-2))
 }
 
 // benchRepeatTo writes s repeated to at most n bytes.

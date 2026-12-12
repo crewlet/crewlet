@@ -163,7 +163,7 @@ func (c growthCards) Card(ctx context.Context, run sandbox.PendingRun, args map[
 		if err != nil {
 			return nil, err
 		}
-		card.LapsesAt = held.LapsesAt
+		card.LapsesAt = held.LapsesAt.Shown()
 		return &card, nil
 	}
 	return nil, nil

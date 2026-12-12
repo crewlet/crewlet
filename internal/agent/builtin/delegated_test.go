@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -503,7 +504,7 @@ func TestAnApprovalAtTheDecisionRunsOnlyTheExactCall(t *testing.T) {
 		entry, _ := reg.Lookup(builtin.SSHOperateTool)
 		turn := sshTurn(o, "sre", "", nil)
 		turn.Answered = []string{"a-1"}
-		hold := builtin.NewCallHold(&askDesk{outcome: sandbox.AskRecorded}, callSeal(t), actedOn{act: a}, nil)
+		hold := builtin.NewCallHold(&askDesk{outcome: sandbox.AskRecorded}, callSeal(t), actedOn{act: a}, nil, sandboxtest.Fleet(nil))
 		return hold.Hold(asExecutor("sre"), turn, tools.HeldCall{Name: builtin.SSHOperateTool, Entry: entry,
 			Args: map[string]any{"host": "api-1", "command": cmd, "stdin": in, "reason": "the release needs it"}})
 	}

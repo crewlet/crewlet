@@ -261,7 +261,7 @@
 // the line of the first block it has yet to write can begin
 // ([keyStage.opening]), MaxKeyBlockBytes; a step that writes a block reads the
 // claims over its window as a step that reads an armour does; a value that
-// begins past a window reads there as a value ([keyStage.claimsIn]); and the
+// begins past a window reads there as a value ([keyStage.view]); and the
 // window that reads where a password's key begins writes its claim's runs
 // ([keyStage.runsIn]), a claim handed after it a miss. The cut
 // apart from an ending asks of the claims within MaxReach before the block, so
@@ -321,6 +321,7 @@ import (
 	"cmp"
 	"io"
 	"iter"
+	"math"
 	"regexp"
 	"regexp/syntax"
 	"slices"
@@ -2168,7 +2169,8 @@ func (r *valueRead[T]) keyOnRest(pos int) bool {
 // the suffix every line after had to end in, so the value two lines down under
 // a diff's `+` was published. SO IS ONE THAT ENDS THE TEXT, which no line of
 // the string follows: read as the string's, the text read otherwise than it
-// does with a break after it ([Secrets]).
+// does with a break after it ([Secrets]). Two bytes, which a word whose read
+// crosses one spans ([claimAlso]).
 func escapedOnly(lineEnd, next, total int) bool { return next == lineEnd+2 && next < total }
 
 // lines reads on from the line starting at pos, escaped being whether the break
@@ -2252,6 +2254,7 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 			// The longest the read has spelled: a blank line of the
 			// wrapping is one only by its whole gutter.
 			if g > 0 {
+				// A seam past a byte of gutter at least ([claimAlsoFar]).
 				r.gutterAt = max(r.gutterAt, r.keyLineAt(k, g))
 			}
 			r.runOn(content, at, gutterEnd, g, k, rest, next)
@@ -4011,12 +4014,12 @@ func keyBlocks(text string) ([][2]int, int) {
 
 // readKeys is [keyBlocks], with the claims the blocks were read beside, or nil
 // where text holds no key's armour.
-func readKeys(text string) ([][2]int, int, *claims) {
+func readKeys(text string) ([][2]int, int, *claims[int]) {
 	if !strings.Contains(text, keyArmour) {
 		return nil, -1, nil
 	}
-	c := &claims{text: text}
-	k := keyReading{open: -1}
+	c := &claims[int]{text: text}
+	k := keyReading[int]{open: -1}
 	begins := keyBegin().FindAllStringIndex(text, -1)
 	for _, b := range begins {
 		k.begin(text, b, c)
@@ -4036,7 +4039,7 @@ func readKeys(text string) ([][2]int, int, *claims) {
 // in a window that holds all the block reads, and carries from one window to
 // the next what a later armour's reading asks of the earlier ones: the blocks
 // read forward, and the ENDs they reached.
-type keyReading struct {
+type keyReading[O offset] struct {
 	// forward is every block read forward from a BEGIN, in order, and
 	// closed where each END such a block reached begins, in order.
 	forward [][2]int
@@ -4049,7 +4052,7 @@ type keyReading struct {
 // begin reads the block of the BEGIN armour at b, forward, c being what the
 // rules claim in text ([readKey]): none where it lies inside the block read
 // before it, which it is part of.
-func (k *keyReading) begin(text string, b []int, c *claims) {
+func (k *keyReading[O]) begin(text string, b []int, c *claims[O]) {
 	if len(k.forward) > 0 && b[0] < k.forward[len(k.forward)-1][1] {
 		// Inside the block before it. Part of that key, not one of
 		// its own.
@@ -4079,7 +4082,7 @@ func (k *keyReading) begin(text string, b []int, c *claims) {
 // being every key armour of each kind in text, in order. What it asks of the
 // armours before each END is where the last of them ends, prev, which is as
 // far back as readBack has to look for the start of the END's line.
-func (k *keyReading) ends(text string, c *claims, begins, ends [][]int, from, to int) [][2]int {
+func (k *keyReading[O]) ends(text string, c *claims[O], begins, ends [][]int, from, to int) [][2]int {
 	var spans [][2]int
 	prev := 0
 	for _, e := range ends {
@@ -4138,7 +4141,7 @@ type keyBlock struct {
 // readKey reads the block of the BEGIN armour at b (its start and end in
 // text), forward, c being what the rules claim in text. See [keyBlocks] for the
 // structure it reads.
-func readKey(text string, b []int, c *claims) keyBlock {
+func readKey[O offset](text string, b []int, c *claims[O]) keyBlock {
 	// THE REST OF THE BEGIN LINE — nothing, the wrapping's per-line suffix,
 	// or, for a key on one line, its body — read only as far as the FIRST of
 	// three places: the line's break, the next armour on the line, and
@@ -4191,8 +4194,8 @@ func readKey(text string, b []int, c *claims) keyBlock {
 	// rather than above, where a line of many armours would pay for one per
 	// BEGIN.
 	gutter := strings.Trim(text[segmentStart(text, b[0]):b[0]], " \t")
-	r := keyReader{
-		wrapping: wrapping{shape: prefixShape(gutter), claims: c},
+	r := keyReader[O]{
+		wrapping: wrapping[O]{shape: prefixShape(gutter), claims: c},
 		text:     text,
 		from:     b[1],
 	}
@@ -4215,7 +4218,7 @@ func readKey(text string, b []int, c *claims) keyBlock {
 		// The armour line goes on past the armour in base64, with no key.
 		return keyBlock{}
 	default:
-		if ts, te, _ := (wrapping{}).tailRun(trimmed); c.piece(at+ts, at+te) {
+		if ts, te, _ := (wrapping[O]{}).tailRun(trimmed); c.piece(at+ts, at+te) {
 			// A cut written between the armour and its line break, the
 			// tail of a line of the body kept after its mark: the body
 			// begins on the BEGIN line. Taken for the wrapping's suffix,
@@ -4242,7 +4245,7 @@ func readKey(text string, b []int, c *claims) keyBlock {
 // CLOSES the block; any other armour, or this END after the enclosing text
 // resumed, ENDS it at its body, as on a later line ([keyReader.read]). Giving
 // up on the block instead published the whole body.
-func oneLineKey(text string, b, armour []int, c *claims) keyBlock {
+func oneLineKey[O offset](text string, b, armour []int, c *claims[O]) keyBlock {
 	between := text[b[1]:armour[0]]
 	h := skipHeaders(between)
 	body, end := runChunk(between[h:], b[1]+h, c)
@@ -4259,9 +4262,9 @@ func oneLineKey(text string, b, armour []int, c *claims) keyBlock {
 // per-line prefix, as [prefixShape] has it, and its suffix — the text after
 // the armour on that line, where that is the wrapping's rather than a body —
 // together with what the rules claim in the text ([claims]).
-type wrapping struct {
+type wrapping[O offset] struct {
 	shape, suffix string
-	claims        *claims
+	claims        *claims[O]
 }
 
 // lineKind is what one line of a key's block is.
@@ -4289,7 +4292,7 @@ const (
 // the key, both are redacted with the key when a line of it follows, and left
 // to the password's rule when none does. It costs a key's last line ending in
 // a password's key and `=` (one key in fifty thousand) with no END after it.
-func (w wrapping) bodyLine(at int, line string) (kind lineKind, start, end int, terminated bool) {
+func (w wrapping[O]) bodyLine(at int, line string) (kind lineKind, start, end int, terminated bool) {
 	start, end, terminated = w.tailRun(line)
 	if start == end || !w.prefixOK(strings.TrimRight(line[:start], " \t")) || w.claims.names(at+start, at+end) {
 		return otherLine, 0, 0, false
@@ -4304,7 +4307,7 @@ func (w wrapping) bodyLine(at int, line string) (kind lineKind, start, end int, 
 // [wrapping.bodyLine] reads the line by — on a line ending in the wrapping's
 // suffix, the run before the suffix, and on any other its last run — and
 // whether it is the enclosing text rather than the suffix that follows it.
-func (w wrapping) tailRun(line string) (start, end int, terminated bool) {
+func (w wrapping[O]) tailRun(line string) (start, end int, terminated bool) {
 	end = len(line)
 	if w.suffix != "" && strings.HasSuffix(line, w.suffix) {
 		end = len(strings.TrimRight(line[:end-len(w.suffix)], " \t"))
@@ -4322,7 +4325,7 @@ func (w wrapping) tailRun(line string) (start, end int, terminated bool) {
 // than asked of [wrapping.prefixOK] before each run, which shaped the line
 // again per run (quadratic): a run ends at what is no base64, so the shape up
 // to a run's end is the shape before it and of what lies between, appended.
-func (w wrapping) headRun(line string) (int, int) {
+func (w wrapping[O]) headRun(line string) (int, int) {
 	start, end := nextRun(line, 0)
 	if start == end {
 		return 0, 0
@@ -4354,7 +4357,7 @@ func (w wrapping) headRun(line string) (int, int) {
 // line beside a key was taken as one of its lines; a cut writes a key's line
 // with a mark at one end or inside it. Prose still loses a line that opens or
 // ends in such a run, `=== RUN   TestSHA256Sum`, which is what a cut leaves.
-func (w wrapping) cutInto(at int, line string) bool {
+func (w wrapping[O]) cutInto(at int, line string) bool {
 	hs, he := w.headRun(line)
 	ts, te, _ := w.tailRun(line)
 	return w.claims.piece(at+hs, at+he) || w.claims.piece(at+ts, at+te)
@@ -4372,7 +4375,7 @@ func (w wrapping) cutInto(at int, line string) bool {
 // short head or tail often lacks one (an RSA key's `MIIEogIBAAKCAQEA`), and
 // taken only to the piece it was published. A mark's own words (`truncated`,
 // `812`) are in one case or none.
-func (w wrapping) cutStart(at int, line string) (int, readAs) {
+func (w wrapping[O]) cutStart(at int, line string) (int, readAs) {
 	if hs, he := w.headRun(line); w.claims.keyText(at+hs, at+he) {
 		return at + hs, atWidth(line[hs:he])
 	}
@@ -4382,7 +4385,7 @@ func (w wrapping) cutStart(at int, line string) (int, readAs) {
 
 // cutEnd is where the key's text on a line a cut wrote into ends: see
 // [wrapping.cutStart].
-func (w wrapping) cutEnd(at int, line string) int {
+func (w wrapping[O]) cutEnd(at int, line string) int {
 	if ts, te, _ := w.tailRun(line); w.claims.keyText(at+ts, at+te) {
 		return at + te
 	}
@@ -4400,7 +4403,7 @@ func (w wrapping) cutEnd(at int, line string) int {
 // What this refuses is the line of PROSE: text before the base64 that the
 // armour line did not start with — a command, a sentence — which is what a
 // grep's next result or a run's next step looks like.
-func (w wrapping) prefixOK(p string) bool {
+func (w wrapping[O]) prefixOK(p string) bool {
 	last := lastBase64(p)
 	if last < 0 {
 		return true
@@ -4409,8 +4412,8 @@ func (w wrapping) prefixOK(p string) bool {
 }
 
 // keyReader walks a key's block forward from its BEGIN line, a line at a time.
-type keyReader struct {
-	wrapping
+type keyReader[O offset] struct {
+	wrapping[O]
 	text string
 	// from is the end of the BEGIN armour, which [MaxKeyBlockBytes] counts
 	// from.
@@ -4430,7 +4433,7 @@ type keyReader struct {
 
 // read walks the block's lines from pos, the start of the line after the BEGIN
 // line (-1 for none), to where the block ends.
-func (r *keyReader) read(pos int) keyBlock {
+func (r *keyReader[O]) read(pos int) keyBlock {
 	for pos >= 0 {
 		if pos >= len(r.text) {
 			return r.ranOut()
@@ -4497,7 +4500,7 @@ func (r *keyReader) read(pos int) keyBlock {
 // the rest was published. It costs the word under a BEGIN whose one body line
 // is such a piece, and prose after a key with no END whose lines each read like
 // such a piece, taken as the key's.
-func (r *keyReader) take(at int, line string) bool {
+func (r *keyReader[O]) take(at int, line string) bool {
 	kind, start, end, terminated := r.bodyLine(at, line)
 	piece := kind == shortLine && r.claims.piece(start, end)
 	switch {
@@ -4543,7 +4546,7 @@ func (r *keyReader) take(at int, line string) bool {
 }
 
 // ended is the block as read when a line ends it.
-func (r *keyReader) ended() keyBlock {
+func (r *keyReader[O]) ended() keyBlock {
 	if r.body == 0 {
 		return keyBlock{}
 	}
@@ -4551,7 +4554,7 @@ func (r *keyReader) ended() keyBlock {
 }
 
 // ranOut is the block as read when the text ends inside it.
-func (r *keyReader) ranOut() keyBlock {
+func (r *keyReader[O]) ranOut() keyBlock {
 	block := r.ended()
 	block.open = true
 	return block
@@ -4559,7 +4562,7 @@ func (r *keyReader) ranOut() keyBlock {
 
 // closes reports whether an END line whose text before the armour is pre ends
 // this block: its prefix, or the body's last line written up to the armour.
-func (r *keyReader) closes(pos int, pre string) bool {
+func (r *keyReader[O]) closes(pos int, pre string) bool {
 	trimmed := trimLine(pre)
 	switch {
 	case trimmed == "" || r.prefixOK(trimmed):
@@ -4579,7 +4582,7 @@ func (r *keyReader) closes(pos int, pre string) bool {
 // blankUnder reports whether a trimmed line is a blank one in the wrapping:
 // nothing but its prefix and its suffix — a reader's line number, a grep's
 // context marker, an `echo "" >> key.pem`.
-func (w wrapping) blankUnder(line string) bool {
+func (w wrapping[O]) blankUnder(line string) bool {
 	if w.suffix != "" && strings.HasSuffix(line, w.suffix) {
 		line = strings.TrimRight(line[:len(line)-len(w.suffix)], " \t")
 	}
@@ -4593,7 +4596,7 @@ var keyHeaders = []string{"Proc-Type:", "DEK-Info:", "Version:", "Comment:", "Me
 
 // header reports whether a line is one of a key's headers ([keyHeaders]),
 // under the wrapping's prefix.
-func (r *keyReader) header(line string) bool {
+func (r *keyReader[O]) header(line string) bool {
 	for _, name := range keyHeaders {
 		if i := strings.Index(line, name); i >= 0 && r.prefixOK(strings.TrimRight(line[:i], " \t")) {
 			return true
@@ -4614,7 +4617,7 @@ func (r *keyReader) header(line string) bool {
 // READS LIKE A KEY'S ([keyLike]): both cases, no digit asked, so a live view
 // shows hex at once and holds mixed-case test names. prev bounds the look
 // back for the line's start, as [readKey]'s scans are bounded.
-func readBack(text string, e []int, prev int, c *claims) (int, bool) {
+func readBack[O offset](text string, e []int, prev int, c *claims[O]) (int, bool) {
 	lineS := segmentStartAbove(text, e[0], max(prev, e[0]-MaxKeyBlockBytes, 0))
 	if start, ok := linesBack(text, e, prev, lineS, c); ok {
 		return start, true
@@ -4633,7 +4636,7 @@ func readBack(text string, e []int, prev int, c *claims) (int, bool) {
 // and whether there is one. The END's line is read first: where it holds the
 // key armour before it (prev) or another armour, a marker, or goes on past
 // the armour in base64, no line above it is.
-func linesBack(text string, e []int, prev, lineS int, c *claims) (int, bool) {
+func linesBack[O offset](text string, e []int, prev, lineS int, c *claims[O]) (int, bool) {
 	pre := text[lineS:e[0]]
 	switch {
 	case prev > 0 && lineS == prev, armoured(pre):
@@ -4667,7 +4670,7 @@ func linesBack(text string, e []int, prev, lineS int, c *claims) (int, bool) {
 		suffix = ""
 	}
 	gutter := strings.Trim(pre, " \t")
-	return wrapping{shape: prefixShape(gutter), suffix: suffix, claims: c}.readBack(text, lineS, e[0])
+	return wrapping[O]{shape: prefixShape(gutter), suffix: suffix, claims: c}.readBack(text, lineS, e[0])
 }
 
 // lineBack is where a key's body written on one line ends at the end of s, the
@@ -4681,7 +4684,7 @@ func linesBack(text string, e []int, prev, lineS int, c *claims) (int, bool) {
 // it, as [pastCut] reads forward ([beforeCut]), and no further, so two cuts
 // are read only to the second; never across an armour or a marker, so a
 // second pass reads what the first did.
-func lineBack(s string, at int, c *claims) int {
+func lineBack[O offset](s string, at int, c *claims[O]) int {
 	start := uncutRunsBack(s, at, c)
 	from := start
 	if from < 0 {
@@ -4697,7 +4700,7 @@ func lineBack(s string, at int, c *claims) int {
 
 // uncutRunsBack is [lineBack]'s body as far back as the first text in it that
 // is no key's, or -1.
-func uncutRunsBack(s string, at int, c *claims) int {
+func uncutRunsBack[O offset](s string, at int, c *claims[O]) int {
 	i := len(s)
 	// prev is the run of base64 that ends nearest before i.
 	prev := func() (int, int, bool) {
@@ -4734,7 +4737,7 @@ func uncutRunsBack(s string, at int, c *claims) int {
 // readBack reads a block back from the line before the one starting at lineS,
 // whose END armour begins at armour: where the base64 of the earliest line a
 // reading takes as a full one begins, and whether one does.
-func (w wrapping) readBack(text string, lineS, armour int) (int, bool) {
+func (w wrapping[O]) readBack(text string, lineS, armour int) (int, bool) {
 	r, from := tailNone|fromEnd0, -1
 	for start := lineS; start > 0 && r != 0; {
 		var end int
@@ -4773,7 +4776,7 @@ func (w wrapping) readBack(text string, lineS, armour int) (int, bool) {
 // on every line was read one line back. AT ANY WIDTH where its head is at none,
 // as the cut took the width. It costs prose above a key read from inside whose
 // lines open or end in a run like a piece (`=== RUN   TestSHA256Sum`).
-func (w wrapping) readLine(text string, at int, line string) (readAs, int) {
+func (w wrapping[O]) readLine(text string, at int, line string) (readAs, int) {
 	kind, start, end, _ := w.bodyLine(at, line)
 	if w.blankUnder(line) {
 		// Nothing but the wrapping's prefix and suffix: its runs are the
@@ -5127,8 +5130,8 @@ func fragment(run string) bool {
 
 // claims is what the rules REPLACE in a text a key is read in, and what NAMES
 // what they replace: every token, a password's key and separator, and apart
-// from them its value, as merged ranges in order, read the first time a run
-// asks ([claims.load]). A key's body line holds nothing that names
+// from them its value, read the first time a run asks ([claims.load]) and
+// read in an index by place ([claimList]). A key's body line holds nothing that names
 // ([wrapping.bodyLine]), a key's piece nothing they replace ([claims.piece]).
 //
 // A RUN ANOTHER RULE CLAIMS IS NO PIECE OF A KEY, though one beside a cut reads
@@ -5137,27 +5140,25 @@ func fragment(run string) bool {
 // claimed, since a value a pass replaced leaves its key alone. It costs a
 // key's line holding a token's shape whole, read as interrupting it; a run a
 // rule left of one it replaced some of is that run still ([claims.glued]).
-type claims struct {
+type claims[O offset] struct {
 	text string
-	// whole is what each rule replaces: a token, a password's key and
-	// separator, and its value apart from them. named is what names it,
-	// which is all a token is and a password's key and separator alone
-	// ([claims.names]).
-	whole, named [][2]int
 	// tokens are the tokens' ranges, an AWS secret's value among them, and
 	// passwords where each password's key begins, its separator ends, its
 	// value begins and ends, and its seams ([aValue]: the gutter's end, the
 	// ending's start and the opening's end, each or 0), and where each AWS
-	// secret's key begins and its separator ends ([claimed]).
+	// secret's key begins and its separator ends ([claimed]): the whole
+	// text's, which [claims.build] indexes.
 	tokens    [][2]int
 	passwords [][12]int
 	// runs are the stretches of a key's last run a password's value was
 	// read past, in order and apart ([claims.keyRuns]).
 	runs [][2]int
-	// endings are where each value read on a line it ends as the key's did
-	// has that ending begin, and where the value ends, in the order of the
-	// endings ([claims.endingApart]).
-	endings [][2]int
+	// lists are the claims as read, one list a source's ([claimList]): a
+	// place a list holds lies at itself and base in the text. Where upTo is
+	// not 0, the text is a keys' stage's window, which a claim's end at or
+	// past upTo, or still to come, reads as upTo ([keyStage.view]).
+	lists      []*claimList[O]
+	base, upTo int
 	// taken are the blocks read forward from a BEGIN ([claims.take]).
 	taken [][2]int
 	read  bool
@@ -5166,11 +5167,68 @@ type claims struct {
 	// hull of where its answers read which claims BEGIN, and nothing of what
 	// they cover ([claims.askedBegins]).
 	footprint, begins *[2]int
+	// ends is room for the endings one line holds ([claims.endingsOn]).
+	ends [][2]int
+}
+
+// offset is what a claims index holds its places as: int for the whole
+// text's, read where they lie, and int32 for a keys' stage's, read from a
+// base the stage moves as it lets claims go ([claimSource]).
+type offset interface{ ~int | ~int32 }
+
+// openAt is a place still to come in a claims index, and runsOn how far a
+// claim still open reaches ([claimList]).
+const (
+	openAt = math.MinInt32
+	runsOn = math.MaxInt32
+)
+
+// at is where v, a place the index holds, lies in the text.
+func (c *claims[O]) at(v O) int { return int(v) + c.base }
+
+// past reports whether at lies at or past upTo, where there is one.
+func (c *claims[O]) past(at int) bool { return c.upTo > 0 && at >= c.upTo }
+
+// end is where v, where a claim ends, lies in the text: upTo where it lies
+// at or past it, or is still to come.
+func (c *claims[O]) end(v O) int {
+	if c.upTo > 0 && (v == openAt || c.at(v) >= c.upTo) {
+		return c.upTo
+	}
+	return c.at(v)
+}
+
+// holds reports whether the claims read w: every one of the whole text's,
+// and in a window one whose key lies in it and whose value ends past its
+// start or is still to come ([keyStage.view]).
+func (c *claims[O]) holds(w *[12]O) bool {
+	return c.upTo == 0 || (w[3] == openAt || c.at(w[3]) > 0) && !c.past(c.at(w[0]))
+}
+
+// password is w as [claims.passwords] holds a claim, placed in the text: in a
+// window its ends cut at upTo, a value that begins past it beginning at the
+// window's end, so that it reads as a value, not as none, and a seam or a
+// second range outside it none ([keyStage.view]).
+func (c *claims[O]) password(w *[12]O) [12]int {
+	start := c.end(w[2])
+	if w[2] != openAt && c.past(c.at(w[2])) && w[3] != w[2] {
+		start = len(c.text)
+	}
+	p := [12]int{c.at(w[0]), c.end(w[1]), start, c.end(w[3])}
+	for _, i := range [...]int{4, 5, 6, 9, 10, 11} {
+		if at := c.at(w[i]); at > 0 && !c.past(at) {
+			p[i] = at
+		}
+	}
+	if c.at(w[8]) > 0 && !c.past(c.at(w[7])) {
+		p[7], p[8] = max(c.at(w[7]), 0), c.end(w[8])
+	}
+	return p
 }
 
 // asked widens the footprint, where one is asked for, by [start, end): the
 // claims over it are what an answer read ([keyStage.handed]).
-func (c *claims) asked(start, end int) {
+func (c *claims[O]) asked(start, end int) {
 	if f := c.footprint; f != nil {
 		f[0], f[1] = min(f[0], start), max(f[1], end)
 	}
@@ -5181,7 +5239,7 @@ func (c *claims) asked(start, end int) {
 // nothing of where they end ([claims.apartIn]). A claim handed late that
 // begins there is a miss; an end set late is not, since it moves no claim's
 // beginning ([keyStage.ended]).
-func (c *claims) askedBegins(start, end int) {
+func (c *claims[O]) askedBegins(start, end int) {
 	if f := c.begins; f != nil {
 		f[0], f[1] = min(f[0], start), max(f[1], end)
 	}
@@ -5190,20 +5248,20 @@ func (c *claims) askedBegins(start, end int) {
 // any reports whether the rules replace any of text[start:end], a run of
 // base64, or it is what a rule left of a run it replaced some of
 // ([claims.glued]).
-func (c *claims) any(start, end int) bool {
+func (c *claims[O]) any(start, end int) bool {
 	c.load()
 	c.asked(start, end)
-	return overlaps(c.whole, start, end) || c.glued(start, end)
+	return c.covers(start, end, true) || c.glued(start, end)
 }
 
 // names reports whether a token or a password's key and separator takes any
 // of text[start:end]: what a line of a key's body may not hold
 // ([wrapping.bodyLine]), where a password's value may still be the body's
 // short last line, redacted with it.
-func (c *claims) names(start, end int) bool {
+func (c *claims[O]) names(start, end int) bool {
 	c.load()
 	c.asked(start, end)
-	return overlaps(c.named, start, end)
+	return c.covers(start, end, false)
 }
 
 // glued reports whether text[start:end], a run of base64, is written straight
@@ -5217,7 +5275,7 @@ func (c *claims) names(start, end int) bool {
 // (`sk-…Ab3+…== -----END RSA PRIVATE KEY-----`). Asked only for what a rule
 // replaces ([claims.any]), since no block is read across a marker ([marked]).
 // It costs a key's run written straight onto a marker a text quotes.
-func (c *claims) glued(start, end int) bool {
+func (c *claims[O]) glued(start, end int) bool {
 	before := start > 0 && c.text[start-1] == ']'
 	after := end < len(c.text) && c.text[end] == '['
 	if !before && !after {
@@ -5246,7 +5304,7 @@ var ruleMarkers = sync.OnceValue(func() []string {
 
 // load reads the claims the first time a run asks, since a text holding a
 // key's armour seldom holds a token or a password.
-func (c *claims) load() {
+func (c *claims[O]) load() {
 	if !c.read {
 		c.tokens, c.passwords, c.runs = claimed(c.text)
 		c.read = true
@@ -5258,7 +5316,7 @@ func (c *claims) load() {
 // past ([aValue]), each a block of the key's: the key's line and the lines
 // below it that spell the run then read alike, a marker where it stood, and
 // the claims and the rule name one value ([valueRead.withRuns]).
-func (c *claims) keyRuns() [][2]int {
+func (c *claims[O]) keyRuns() [][2]int {
 	c.load()
 	return c.runs
 }
@@ -5270,65 +5328,220 @@ func (c *claims) keyRuns() [][2]int {
 // to past the block is text, which an END below reads back as the key's where
 // it reads like one. Claimed as a value, it would stop that read and be shown,
 // and a second pass, the key then inside the block's marker, would redact it.
-func (c *claims) take(blocks [][2]int) {
+// Read where a claim is asked of ([claims.cut]), so nothing is built again.
+func (c *claims[O]) take(blocks [][2]int) {
 	c.taken = blocks
-	if c.read {
-		c.build()
-	}
 }
 
-// build makes whole and named from the tokens and the passwords: each
-// password's key and separator, and its value apart from them, left out where
-// the key is in a block the value runs past ([claims.take]).
-func (c *claims) build() {
-	// In the order of their keys, which [claims.apart] and
-	// [claims.shortOfValues] search: an AWS secret's are claimed apart.
-	slices.SortFunc(c.passwords, func(a, b [12]int) int { return cmp.Compare(a[0], b[0]) })
-	whole := slices.Clone(c.tokens)
-	named := slices.Clone(c.tokens)
-	c.endings = c.endings[:0]
-	for _, p := range c.passwords {
-		if p[5] > 0 && p[3] > p[2] {
-			c.endings = append(c.endings, [2]int{p[5], p[3]})
-		}
-		if p[10] > 0 && p[8] > p[7] {
-			c.endings = append(c.endings, [2]int{p[10], p[8]})
-		}
-	}
-	slices.SortFunc(c.endings, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
-	for _, p := range c.passwords {
-		named = append(named, [2]int{p[0], p[1]})
-		whole = append(whole, [2]int{p[0], p[1]})
-		if p[3] <= p[2] {
-			continue
-		}
-		i, _ := slices.BinarySearchFunc(c.taken, p[0], func(b [2]int, at int) int {
-			if b[1] <= at {
-				return -1
-			}
-			return 1
-		})
-		if i < len(c.taken) && c.taken[i][0] <= p[0] && p[3] > c.taken[i][1] {
-			continue
-		}
-		whole = append(whole, [2]int{p[2], p[3]})
-		if p[8] > p[7] {
-			whole = append(whole, [2]int{p[7], p[8]})
-		}
-	}
-	c.whole, c.named = mergeSpans(whole), mergeSpans(named)
-}
-
-// overlaps reports whether any of ranges, in order and apart, takes any of
-// [start, end).
-func overlaps(ranges [][2]int, start, end int) bool {
-	i, _ := slices.BinarySearchFunc(ranges, start, func(r [2]int, at int) int {
-		if r[1] <= at {
+// cut reports whether p, a password's claim, has its key in a block taken
+// that its value runs past ([claims.take]): its value then claims nothing.
+func (c *claims[O]) cut(p [12]int) bool {
+	i, _ := slices.BinarySearchFunc(c.taken, p[0], func(b [2]int, at int) int {
+		if b[1] <= at {
 			return -1
 		}
 		return 1
 	})
-	return i < len(ranges) && ranges[i][0] < end
+	return i < len(c.taken) && c.taken[i][0] <= p[0] && p[3] > c.taken[i][1]
+}
+
+// build indexes the whole text's tokens and passwords as one list
+// ([claimList]): the passwords in the order of their keys, which
+// [claims.apart] and [claims.shortOfValues] search, an AWS secret's claimed
+// apart, and the tokens in the order they begin.
+func (c *claims[O]) build() {
+	slices.SortFunc(c.passwords, func(a, b [12]int) int { return cmp.Compare(a[0], b[0]) })
+	tokens := slices.Clone(c.tokens)
+	slices.SortFunc(tokens, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
+	l := &claimList[O]{}
+	for _, t := range tokens {
+		l.addToken([2]O{O(t[0]), O(t[1])})
+	}
+	for _, p := range c.passwords {
+		var w [12]O
+		for i, v := range p {
+			w[i] = O(v)
+			if i >= 4 && v <= 0 {
+				w[i] = openAt
+			}
+		}
+		l.addWord(w)
+	}
+	c.lists, c.base, c.upTo = []*claimList[O]{l}, 0, 0
+}
+
+// covers reports whether a claim takes any of [start, end): whole, what a
+// rule replaces, else what names it alone ([claims.names]). Where start is
+// end, whether that place lies strictly inside one. Read as the claims'
+// ranges merged would be: a stretch meets a merged range where it meets one
+// of the ranges merged, and a place lies strictly inside one where it lies
+// strictly inside one of them, since each place inside it but its start is.
+func (c *claims[O]) covers(start, end int, whole bool) bool {
+	for _, l := range c.lists {
+		if n := c.spansBefore(l, end); c.spansReaching(l, max(start, 0), n) < n {
+			return true
+		}
+		n := c.keysBefore(l, end)
+		for j := c.wordsReaching(l, start, n, false); j < n; j++ {
+			if w := l.word(j); c.takes(&w, start, end, whole) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// takes reports whether w, a word the index holds, takes any of [start, end)
+// as [claims.covers] reads it: its key and separator, and, whole, its value
+// and second range, where it reads one and no block taken cuts it
+// ([claims.cut]).
+func (c *claims[O]) takes(w *[12]O, start, end int, whole bool) bool {
+	if !c.holds(w) {
+		return false
+	}
+	p := c.password(w)
+	if p[0] < end && p[1] > start {
+		return true
+	}
+	if !whole || p[3] <= p[2] || c.cut(p) {
+		return false
+	}
+	return p[2] < end && p[3] > start || p[8] > p[7] && p[7] < end && p[8] > start
+}
+
+// spansBefore is the first of l's tokens that begins at or past at.
+func (c *claims[O]) spansBefore(l *claimList[O], at int) int {
+	lo, hi := l.tokens.gone, l.tokens.end
+	for lo < hi {
+		m := int(uint(lo+hi) >> 1)
+		if c.at(l.tokens.at(m)[0]) < at {
+			lo = m + 1
+		} else {
+			hi = m
+		}
+	}
+	return lo
+}
+
+// spansReaching is the first of l's tokens before to that, or one before it,
+// reaches past at, or to.
+func (c *claims[O]) spansReaching(l *claimList[O], at, to int) int {
+	return reaching(at, l.tokens.gone, to, &l.tokenReach, 0, c.base,
+		func(s int) [2]O { return spanReach(*l.tokens.at(s)) })
+}
+
+// keysBefore is the first of l's words whose key lies at or past at.
+func (c *claims[O]) keysBefore(l *claimList[O], at int) int {
+	lo, hi := l.words.gone, l.words.end
+	for lo < hi {
+		m := int(uint(lo+hi) >> 1)
+		if c.at(l.key(m)) < at {
+			lo = m + 1
+		} else {
+			hi = m
+		}
+	}
+	return lo
+}
+
+// wordsReaching is the first of l's words before to that, or one before it,
+// reaches past at, by its separator alone where named, or to.
+func (c *claims[O]) wordsReaching(l *claimList[O], at, to int, named bool) int {
+	i := 0
+	if named {
+		i = 1
+	}
+	return reaching(at, l.words.gone, to, &l.wordReach, i, c.base,
+		l.reach)
+}
+
+// within is where the stretch of what names claims ([claims.names]), merged,
+// that at lies strictly inside begins, and whether there is one: back from
+// at to where no claim begins before the place found and reaches past it. A
+// token reads only where it ends past the window's start, as a word's value
+// does ([claims.holds]), so one reaches only past that, here and in covers.
+func (c *claims[O]) within(at int) (int, bool) {
+	from := at
+	for {
+		next := from
+		for _, l := range c.lists {
+			if j := c.spansReaching(l, max(from, 0), l.tokens.end); j < l.tokens.end {
+				next = min(next, c.at(l.tokens.at(j)[0]))
+			}
+			for j := c.wordsReaching(l, from, l.words.end, true); j < l.words.end && c.at(l.key(j)) < next; j++ {
+				if w := l.word(j); c.holds(&w) && c.end(w[1]) > from {
+					next = c.at(w[0])
+					break
+				}
+			}
+		}
+		if next == from {
+			return from, from < at
+		}
+		from = next
+	}
+}
+
+// keyed is every password the claims hold whose key lies in [from, to], in
+// the order of their keys, the lists' in the order of the lists where two
+// keys begin alike.
+func (c *claims[O]) keyed(from, to int) iter.Seq[[12]int] {
+	return func(yield func([12]int) bool) {
+		var room [8]int
+		next := room[:0]
+		for _, l := range c.lists {
+			next = append(next, c.keysBefore(l, from))
+		}
+		for {
+			pick, key := -1, 0
+			for i, j := range next {
+				if l := c.lists[i]; j < l.words.end {
+					if k := c.at(l.key(j)); k <= to && (pick < 0 || k < key) {
+						pick, key = i, k
+					}
+				}
+			}
+			if pick < 0 {
+				return
+			}
+			w := c.lists[pick].word(next[pick])
+			next[pick]++
+			if c.holds(&w) && !yield(c.password(&w)) {
+				return
+			}
+		}
+	}
+}
+
+// endingsOn is where each value read on a line it ends as the key's did has
+// that ending begin, and where the value ends, for each ending that begins on
+// the line from lineS, which breaks at lineEnd, in the order of the endings
+// ([claims.endingApart]). An ending begins at or past its key, and on that
+// line at most a byte past its break.
+func (c *claims[O]) endingsOn(lineS, lineEnd int) [][2]int {
+	c.ends = c.ends[:0]
+	on := func(e [2]int) {
+		if e[0] >= lineS && e[0] <= len(c.text) && segmentStart(c.text, e[0]) == lineS {
+			c.ends = append(c.ends, e)
+		}
+	}
+	for _, l := range c.lists {
+		for j := c.wordsReaching(l, lineS-1, l.words.end, false); j < l.words.end && c.at(l.key(j)) <= lineEnd+1; j++ {
+			w := l.word(j)
+			if !c.holds(&w) {
+				continue
+			}
+			p := c.password(&w)
+			if p[5] > 0 && p[3] > p[2] {
+				on([2]int{p[5], p[3]})
+			}
+			if p[10] > 0 && p[8] > p[7] {
+				on([2]int{p[10], p[8]})
+			}
+		}
+	}
+	slices.SortStableFunc(c.ends, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
+	return c.ends
 }
 
 // shortOfNames is spans, the end of each that falls inside what a rule's
@@ -5342,21 +5555,21 @@ func overlaps(ranges [][2]int, start, end int) bool {
 // matched no rule and was published. ONLY ITS END: a block begins at an
 // armour or a run no rule claims ([claims.any]), and ends at a line's run,
 // which names nothing ([wrapping.bodyLine]), or at an END.
-func (c *claims) shortOfNames(spans [][2]int) [][2]int {
+func (c *claims[O]) shortOfNames(spans [][2]int) [][2]int {
 	if len(spans) == 0 {
 		return spans
 	}
 	c.load()
 	for i, s := range spans {
-		n, ok := within(c.named, s[1])
+		n, ok := c.within(s[1])
 		if !ok {
 			c.asked(s[1], s[1]+1)
 			continue
 		}
 		// From the range's start: a claim merging with it there moves the
 		// start without covering the place asked of.
-		c.asked(n[0], s[1]+1)
-		spans[i][1] = n[0]
+		c.asked(n, s[1]+1)
+		spans[i][1] = n
 	}
 	return spans
 }
@@ -5367,14 +5580,14 @@ func (c *claims) shortOfNames(spans [][2]int) [][2]int {
 // every span, from the gutter of a key's line it holds and the line break
 // before it, where it begins on a line above ([claims.gutterApart]), and from
 // the markup that line opened ([claims.openingApart]).
-func (c *claims) apart(spans [][2]int) [][2]int {
+func (c *claims[O]) apart(spans [][2]int) [][2]int {
 	return c.apartIn(spans, spans)
 }
 
 // apartIn is [claims.apart] of spans, every block read in the text so far
 // being known, in order and apart: what a key inside one names nothing, and
 // what a line holds before a block on it is a marker.
-func (c *claims) apartIn(spans, known [][2]int) [][2]int {
+func (c *claims[O]) apartIn(spans, known [][2]int) [][2]int {
 	if len(spans) == 0 {
 		return spans
 	}
@@ -5387,9 +5600,7 @@ func (c *claims) apartIn(spans, known [][2]int) [][2]int {
 		lineEnd, _ := lineAt(c.text, s[1])
 		limit := min(lineEnd, s[1]+MaxReach)
 		c.askedBegins(s[1], limit+1)
-		i, _ := slices.BinarySearchFunc(c.passwords, s[1], func(p [12]int, at int) int { return cmp.Compare(p[0], at) })
-		for ; i < len(c.passwords) && c.passwords[i][0] <= limit; i++ {
-			p := c.passwords[i]
+		for p := range c.keyed(s[1], limit) {
 			if inSpan(known, p[0]) {
 				continue
 			}
@@ -5414,7 +5625,7 @@ func (c *claims) apartIn(spans, known [][2]int) [][2]int {
 // gutterApart is s, a span, written apart from the gutter of the line a
 // password's key is on, which ends at gutter, and the line break before it
 // ([aValue]), the piece before them appended to out.
-func (c *claims) gutterApart(s [2]int, gutter int, known, out [][2]int) ([2]int, [][2]int) {
+func (c *claims[O]) gutterApart(s [2]int, gutter int, known, out [][2]int) ([2]int, [][2]int) {
 	if gutter <= 0 || gutter > len(c.text) {
 		return s, out
 	}
@@ -5444,7 +5655,7 @@ func (c *claims) gutterApart(s [2]int, gutter int, known, out [][2]int) ([2]int,
 // claim's, ending at gutter, or the one the block's first piece opens with
 // where the key's piece opens with it too. A block that begins on a later
 // piece stays joined.
-func (c *claims) pieceApart(s [2]int, key, gutter int, out [][2]int) ([2]int, [][2]int) {
+func (c *claims[O]) pieceApart(s [2]int, key, gutter int, out [][2]int) ([2]int, [][2]int) {
 	seg := segmentStart(c.text, key)
 	lineBreak := breakBefore(c.text, seg)
 	if seg-lineBreak != 2 || c.text[lineBreak] != '\\' || s[0] >= lineBreak || s[1] <= lineBreak {
@@ -5477,7 +5688,7 @@ func (c *claims) pieceApart(s [2]int, key, gutter int, out [][2]int) ([2]int, []
 // gutter ([aValue]): the markup and the spaces among it, and, where only
 // spaces stand before it on the key's line, those and the line break before
 // them, the piece before them appended to out.
-func (c *claims) openingApart(s [2]int, gutter, end int, out [][2]int) ([2]int, [][2]int) {
+func (c *claims[O]) openingApart(s [2]int, gutter, end int, out [][2]int) ([2]int, [][2]int) {
 	if end <= gutter || end > len(c.text) || s[0] >= end {
 		return s, out
 	}
@@ -5505,18 +5716,14 @@ func (c *claims) openingApart(s [2]int, gutter, end int, out [][2]int) ([2]int, 
 // around them, the piece before them appended to out. A span that holds the
 // value leaves the rule no value to read there, and is not cut; one on one
 // line holds no ending, and asks nothing.
-func (c *claims) endingApart(s [2]int, out [][2]int) ([2]int, [][2]int) {
-	if end, _ := lineAt(c.text, s[0]); s[1] <= end {
+func (c *claims[O]) endingApart(s [2]int, out [][2]int) ([2]int, [][2]int) {
+	end, _ := lineAt(c.text, s[0])
+	if s[1] <= end {
 		return s, out
 	}
 	lineS := segmentStart(c.text, s[0])
 	c.asked(lineS, s[0])
-	i, _ := slices.BinarySearchFunc(c.endings, lineS, func(e [2]int, at int) int { return cmp.Compare(e[0], at) })
-	for ; i < len(c.endings); i++ {
-		e := c.endings[i]
-		if e[0] > len(c.text) || segmentStart(c.text, e[0]) != lineS {
-			break
-		}
+	for _, e := range c.endingsOn(lineS, end) {
 		lineEnd, next := lineAt(c.text, e[0])
 		if _, after := lineAt(c.text, lineRest(c.text, lineEnd, next, len(c.text))); after >= 0 && s[0] >= e[1] && s[1] > after {
 			if s[0] < e[0] {
@@ -5533,8 +5740,8 @@ func (c *claims) endingApart(s [2]int, out [][2]int) ([2]int, [][2]int) {
 // marker: a second pass reads there the value the first redacted, and cuts
 // the block the first cut ([claims.apart]). A window places the start of a
 // value it holds none of, and of a word that names none, one past its end
-// ([keyStage.claimsIn]), where it has no line to read.
-func (c *claims) readsAValue(p [12]int) bool {
+// ([keyStage.view]), where it has no line to read.
+func (c *claims[O]) readsAValue(p [12]int) bool {
 	if p[3] > p[2] {
 		return true
 	}
@@ -5552,7 +5759,7 @@ func (c *claims) readsAValue(p [12]int) bool {
 // gutter of the key's line, from its segment's start seg to gutterEnd
 // ([prefixShape]): a block that begins there and ends on the key's line
 // leaves that line opening, as the rule reads it, as it did.
-func (c *claims) opensAlike(start, seg, gutterEnd int, known [][2]int) bool {
+func (c *claims[O]) opensAlike(start, seg, gutterEnd int, known [][2]int) bool {
 	from := segmentStart(c.text, start)
 	for _, k := range known {
 		if from < k[1] && k[1] <= start {
@@ -5560,7 +5767,7 @@ func (c *claims) opensAlike(start, seg, gutterEnd int, known [][2]int) bool {
 		}
 	}
 	c.asked(from, start)
-	if from < start && overlaps(c.whole, from, start) {
+	if from < start && c.covers(from, start, true) {
 		return false
 	}
 	return prefixShape(strings.TrimLeft(c.text[from:start], " \t")) == prefixShape(strings.TrimLeft(c.text[seg:gutterEnd], " \t"))
@@ -5571,12 +5778,10 @@ func (c *claims) opensAlike(start, seg, gutterEnd int, known [][2]int) bool {
 // password's key in [start, end) whose value runs past end, and the blanks
 // before that key: A BLOCK TAKES A PASSWORD'S KEY ONLY WITH ITS VALUE (the
 // package doc's "A key's block beside a password").
-func (c *claims) shortOfValues(start, end int) int {
+func (c *claims[O]) shortOfValues(start, end int) int {
 	c.load()
 	c.asked(start, end+1)
-	i, _ := slices.BinarySearchFunc(c.passwords, start, func(p [12]int, at int) int { return cmp.Compare(p[0], at) })
-	for ; i < len(c.passwords) && c.passwords[i][0] < end; i++ {
-		p := c.passwords[i]
+	for p := range c.keyed(start, end-1) {
 		if p[3] <= p[2] || p[2] < end {
 			continue
 		}
@@ -5624,33 +5829,18 @@ func breakBefore(s string, start int) int {
 	return start
 }
 
-// within is the range of ranges, in order and apart, that at falls strictly
-// inside, and whether there is one.
-func within(ranges [][2]int, at int) ([2]int, bool) {
-	i, _ := slices.BinarySearchFunc(ranges, at, func(r [2]int, at int) int {
-		if r[1] <= at {
-			return -1
-		}
-		return 1
-	})
-	if i < len(ranges) && ranges[i][0] < at {
-		return ranges[i], true
-	}
-	return [2]int{}, false
-}
-
 // piece reports whether text[start:end], a run of base64, is a piece of a key
 // ([fragment]) that no rule replaces any of. A cut read by its pieces
 // ([keyBlocks]) publishes a piece between two marks, or too short to read like
 // a key's, and a key's tail after a mark on its own line after its short last
 // line, with no END below.
-func (c *claims) piece(start, end int) bool {
+func (c *claims[O]) piece(start, end int) bool {
 	return fragment(c.text[start:end]) && !c.any(start, end)
 }
 
 // full reports whether text[start:end] is a run at a full line's width that
 // reads like a key's ([keyLike]) and that no rule replaces any of.
-func (c *claims) full(start, end int) bool {
+func (c *claims[O]) full(start, end int) bool {
 	return end-start >= minKeyLine && keyLike(c.text[start:end]) && !c.any(start, end)
 }
 
@@ -5658,13 +5848,13 @@ func (c *claims) full(start, end int) bool {
 // as long as a piece of one ([minFragment]), in both cases ([keyLike]), digit
 // or none — and no rule replaces any of it: the run at the other end of a line
 // a piece has said a cut wrote into ([wrapping.cutStart]).
-func (c *claims) keyText(start, end int) bool {
+func (c *claims[O]) keyText(start, end int) bool {
 	return end-start >= minFragment && keyLike(c.text[start:end]) && !c.any(start, end)
 }
 
 // keyRun reports whether text[start:end] is one of a key's runs on a line that
 // holds its body ([keyRun]) that no rule replaces any of.
-func (c *claims) keyRun(start, end int) bool {
+func (c *claims[O]) keyRun(start, end int) bool {
 	return keyRun(c.text[start:end]) && !c.any(start, end)
 }
 
@@ -5791,7 +5981,7 @@ func claimed(text string) (tokens [][2]int, passwords [][12]int, runs [][2]int) 
 
 // lastPiece is where the last run of base64 on line, which starts at at in the
 // text, that is a piece of a key ([claims.piece]) ends, or -1.
-func (c *claims) lastPiece(at int, line string) int {
+func (c *claims[O]) lastPiece(at int, line string) int {
 	last := -1
 	for i := 0; i < len(line); {
 		start, end := nextRun(line, i)
@@ -5809,7 +5999,7 @@ func (c *claims) lastPiece(at int, line string) int {
 // firstPiece is where the first run of base64 on line, which starts at at in
 // the text, that is a piece of a key ([claims.piece]) begins and ends, or -1
 // and -1.
-func (c *claims) firstPiece(at int, line string) (int, int) {
+func (c *claims[O]) firstPiece(at int, line string) (int, int) {
 	for i := 0; i < len(line); {
 		start, end := nextRun(line, i)
 		if start == end {
@@ -5969,7 +6159,7 @@ func skipHeaders(s string) int {
 // full-width one is a word, and no key's — unless it is a piece of a key
 // ([fragment]), the body's first run a cut left short. And a body is read on
 // across one cut in it ([pastCut]).
-func runChunk(s string, at int, c *claims) (bool, int) {
+func runChunk[O offset](s string, at int, c *claims[O]) (bool, int) {
 	body, end := uncutRuns(s, at, c)
 	if body {
 		end = pastCut(s, end, at, c)
@@ -5996,7 +6186,7 @@ func keyRun(run string) bool {
 // far part was published. ONLY TO A RUN AT THE ENCODER'S WIDTH, since a piece
 // alone is what a word with a digit reads like; and ONCE, so a key two cuts
 // left on one line is read up to the second.
-func pastCut(s string, end, at int, c *claims) int {
+func pastCut[O offset](s string, end, at int, c *claims[O]) int {
 	i := end
 	for {
 		k, l := nextRun(s, i)
@@ -6046,7 +6236,7 @@ func pastCut(s string, end, at int, c *claims) int {
 // the first pass, so a second pass reads what the first did ([Secrets]).
 // [pastCut] needs no such stop: a BEGIN a second pass still reads a body after,
 // the first read the same body after and redacted.
-func beforeCut(s string, start, at int, c *claims, wide bool) int {
+func beforeCut[O offset](s string, start, at int, c *claims[O], wide bool) int {
 	floor := max(strings.LastIndex(s[:start], Marker), 0)
 	if i := strings.LastIndex(s[:start], "-----"); i >= 0 {
 		floor = max(floor, i+len("-----"))
@@ -6096,7 +6286,7 @@ func encoderWide(run string) bool { return atWidth(run) != 0 || len(run) > maxKe
 
 // uncutRuns is [runChunk]'s body as far as the first text in it that is no
 // key's.
-func uncutRuns(s string, at int, c *claims) (bool, int) {
+func uncutRuns[O offset](s string, at int, c *claims[O]) (bool, int) {
 	long, end := false, 0
 	for i := 0; i < len(s); {
 		start, j := nextRun(s, i)
@@ -6407,7 +6597,7 @@ func holding(text string) (h heldLines, read int) {
 		return h, 0
 	}
 	reading := func(s string) string { read += len(s); return s }
-	var c *claims
+	var c *claims[int]
 	h.spans, h.open, c = readKeys(reading(h.whole))
 	h.back = backHold(reading(h.whole))
 	written := h.spans

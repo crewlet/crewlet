@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -1589,8 +1590,9 @@ type PendingRun struct {
 	BoxHarnessEnd HarnessEnd `json:"-"`
 
 	// Deadline is when the launching turn stops being worked on: its wall-clock
-	// cap (a scheduled fire's) from when the turn began, UTC. Zero for any other
-	// trigger.
+	// cap (a scheduled fire's) from when the turn began, UTC, on the fleet's time:
+	// any node that collects or resumes the run judges it never early, at most
+	// 40 s late ([PendingRun.PastDeadline], ADR-0203). Zero for any other trigger.
 	//
 	// ON THE ROW because a detached run can outlast the cap by hours, the turn's
 	// own segments refuse rounds past it, and a run is no round of theirs. The
@@ -1599,7 +1601,7 @@ type PendingRun struct {
 	// session packed as its own exit packs it, [Coordinator.readBox]) and says
 	// why, so the turn resumes to judge what was done instead of being cut off
 	// unrecorded. Written by every launch of the turn.
-	Deadline time.Time `json:"deadline,omitzero"`
+	Deadline fleettime.Deadline `json:"deadline,omitzero"`
 
 	// LaunchNode is the node that launched the job the row's box was attached
 	// for: the node whose host the box is on.
@@ -2109,11 +2111,18 @@ func (r PendingRun) HeldSince() (time.Time, bool) {
 	return r.UpdatedAt, true
 }
 
-// PastDeadline reports whether the run's turn has passed its wall-clock cap at
-// now ([PendingRun.Deadline]); never for a turn with none.
-func (r PendingRun) PastDeadline(now time.Time) bool {
-	return !r.Deadline.IsZero() && !now.Before(r.Deadline)
+// PastDeadline reports whether the run's turn has passed its wall-clock cap on
+// c ([PendingRun.Deadline]), judged at the fleet's earliest ([windowClock]);
+// never for a turn with none.
+func (r PendingRun) PastDeadline(c fleettime.Clock) bool {
+	return !r.Deadline.IsZero() && r.Deadline.Passed(windowClock(c))
 }
+
+// windowClock is c as every window this package keeps on the fleet's time is
+// minted and judged on (a turn's cap, a held call's lapse, a save's count):
+// its measure counted only within iam.WindowClockErr, the one cap of every
+// window's clock, so each errs its safe way by at most 40 s (ADR-0203).
+func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(iam.WindowClockErr) }
 
 // PendingStore is the persistence surface for detached runs.
 //

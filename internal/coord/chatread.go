@@ -38,11 +38,11 @@ import (
 // stores, so removal is a decision and its marker is swept by
 // [Markers.SweepMarkers]. The maintenance duty's reconcile against the
 // company's HUMAN SEATS decides it in two steps, because absence is observed,
-// not inferred: a sweep missing the seat stamps the record
-// ([ChatReads.SetChatReadAbsence]), one finding it back clears the stamp, and
-// [ChatReads.ForgetChatRead] removes only a record stamped longer than the
-// grace ago. The stamp lives IN the record, so a duty handoff does not restart
-// every grace.
+// not inferred: a sweep missing the seat marks the record
+// ([ChatReads.SetChatReadAbsence]), one finding it back clears the mark, and
+// [ChatReads.ForgetChatRead] removes only a record marked for longer than the
+// grace on the bucket's clock. The mark lives IN the record, so a duty handoff
+// does not restart every grace.
 
 // # Why advancing is a merge, and a mute is a room
 //
@@ -149,11 +149,11 @@ type ChatReadState struct {
 	// written at, so a backend stamps it on every state it answers.
 	Revision uint64 `json:"revision,omitempty"`
 
-	// AbsentSince is when the reconcile first found this record's seat
-	// missing from the company; zero while the company has it. Written only
-	// by [ChatReads.SetChatReadAbsence]: a flush is evidence about one
-	// node's revision, the reconcile reads the fleet's.
-	AbsentSince time.Time `json:"absent_since,omitzero"`
+	// Absence is the reconcile's mark: set when it first found this record's
+	// seat missing from the company, stamped by the chat reads bucket.
+	// Written only by [ChatReads.SetChatReadAbsence]: a flush is evidence
+	// about one node's revision, the reconcile reads the fleet's.
+	Absence[InChatReads]
 }
 
 // PersonChatRead is one person's read state NAMED BY ITS SEAT, as a client is
@@ -171,29 +171,13 @@ type PersonChatRead struct {
 	ChatReadState
 }
 
-// WithAbsence is the state with its absence stamp set to since, reporting
-// whether that changed anything: the one rule for the stamp, shared by both
-// backends. A non-zero since KEEPS an earlier stamp, because the grace runs
-// from the FIRST sweep that saw the seat missing (restamping would restart it
-// every tick and forget nobody); the zero instant clears it.
-func (s ChatReadState) WithAbsence(since time.Time) (ChatReadState, bool) {
-	stamp, changed := stampAbsence(s.AbsentSince, since)
-	s.AbsentSince = stamp
-	return s, changed
-}
-
-// AbsentBy reports whether the state has been stamped absent at or before
-// cutoff: the one condition under which [ChatReads.ForgetChatRead] removes it.
-func (s ChatReadState) AbsentBy(cutoff time.Time) bool { return absentBy(s.AbsentSince, cutoff) }
-
 // ChatReader is one seat holding read state, as the reconcile lists them: the
-// handle, and when the seat was first found missing from the company.
+// handle, and the reconcile's mark.
 type ChatReader struct {
 	Handle string
 
-	// AbsentSince is [ChatReadState.AbsentSince]: zero while the company
-	// has the seat.
-	AbsentSince time.Time
+	// Absence is [ChatReadState.Absence], its stamp resolved.
+	Absence Absence[InChatReads]
 }
 
 // ChatReadDelta is what one flush changes. Every field is optional and absent
@@ -267,21 +251,22 @@ type ChatReads interface {
 	// lost) changed nothing. Resending is safe after the last two.
 	AdvanceChatRead(ctx context.Context, handle string, delta ChatReadDelta) (ChatReadState, error)
 
-	// SetChatReadAbsence stamps when a record's seat was first found missing
-	// from the company or, with the zero instant, clears the stamp
-	// ([ChatReadState.WithAbsence]). Reports whether the seat has a record:
-	// one without is left without, never created for a seat nobody read as.
-	// A compare-and-set, so a flush beside it loses neither; its errors are
+	// SetChatReadAbsence marks a record's seat missing from the company or
+	// clears the mark ([Absence.Marked]); the bucket stamps the revision that
+	// sets it. Reports whether the seat has a record: one without is left
+	// without, never created for a seat nobody read as. A compare-and-set, so
+	// a flush beside it loses neither; its errors are
 	// [ChatReads.AdvanceChatRead]'s.
-	SetChatReadAbsence(ctx context.Context, handle string, since time.Time) (bool, error)
+	SetChatReadAbsence(ctx context.Context, handle string, absent bool) (bool, error)
 
-	// ForgetChatRead removes a person's record only if stamped absent at or
-	// before absentBy ([ChatReadState.AbsentBy]), reporting whether it did:
-	// the ONLY way a record leaves the ageless bucket. The condition is read
-	// from the record the write finds, not the caller's listing, so a stamp
-	// a peer just cleared keeps it. False with no error is that answer or no
-	// record; [ErrWriteUnknown] marks a removal that may have happened.
-	ForgetChatRead(ctx context.Context, handle string, absentBy time.Time) (bool, error)
+	// ForgetChatRead removes a person's record only if marked absent for
+	// grace or more on the bucket's clock ([Absence.StoodFor]), reporting
+	// whether it did: the ONLY way a record leaves the ageless bucket. The
+	// condition is read from the record the write finds, not the caller's
+	// listing, so a mark a peer just cleared keeps it. False with no error is
+	// that answer or no record; [ErrWriteUnknown] marks a removal that may
+	// have happened.
+	ForgetChatRead(ctx context.Context, handle string, grace time.Duration) (bool, error)
 
 	// ChatReaders lists every seat holding read state, each with its absence
 	// stamp: how the reconcile finds records of seats the chart no longer
@@ -330,9 +315,9 @@ func MergeChatRead(state ChatReadState, delta ChatReadDelta) (ChatReadState, err
 		return ChatReadState{}, err
 	}
 	out := ChatReadState{
-		DNDUntil:    state.DNDUntil,
-		UpdatedAt:   state.UpdatedAt,
-		AbsentSince: state.AbsentSince,
+		DNDUntil:  state.DNDUntil,
+		UpdatedAt: state.UpdatedAt,
+		Absence:   state.Absence,
 	}
 	cursors, err := advanceCursors(state.Cursors, delta.Cursors,
 		"a read cursor needs a channel")

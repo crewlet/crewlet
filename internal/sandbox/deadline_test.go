@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // launchUntil is [waiterRig.launch] with the turn's wall-clock cap ending at
@@ -21,7 +23,7 @@ func (r *waiterRig) launchUntil(turnID string, deadline time.Time) PendingRun {
 	}
 	if _, err := r.pending.BeginLaunch(ctx, PendingRun{
 		TurnID: turnID, AgentHandle: "swe", AgentID: sweID, Role: "SWE",
-		Harness: "claude-code", CreatedAt: r.now, Deadline: deadline,
+		Harness: "claude-code", CreatedAt: r.now, Deadline: fleettime.StoredDeadline(deadline),
 	}, rigLease); err != nil {
 		r.t.Fatalf("BeginLaunch: %v", err)
 	}

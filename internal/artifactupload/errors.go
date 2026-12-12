@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/mediatype"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // The sentinels. Each is a fact a surface answers differently, which is why
@@ -177,14 +178,17 @@ func (e *UploadMissing) Error() string {
 
 // UploadsOutstanding is an intent the reservation budget refuses (429
 // `uploads_outstanding`): Scope is whose budget (`principal` or `company`),
-// Limit and Held the figure in bytes or, when Uploads is set, in uploads, and
-// Until when the earliest hold in that scope lapses on its own.
+// Limit and Held the figure in bytes or, when Uploads is set, in uploads,
+// Until when the earliest hold in that scope lapses on its own, and RetryAfter
+// the most time before it does on the fleet's time it is judged on, so a
+// retry never lands while it still holds (Deadline.Until).
 type UploadsOutstanding struct {
-	Scope   string
-	Limit   int64
-	Held    int64
-	Uploads bool
-	Until   time.Time
+	Scope      string
+	Limit      int64
+	Held       int64
+	Uploads    bool
+	Until      fleettime.Deadline
+	RetryAfter time.Duration
 }
 
 func (e *UploadsOutstanding) Error() string {
@@ -194,7 +198,7 @@ func (e *UploadsOutstanding) Error() string {
 	}
 	return fmt.Sprintf("artifactupload: the %s already holds %d of its %d %s reserved by uploads "+
 		"no publish has finished; finish or abandon them (the earliest is released at %s)",
-		e.Scope, e.Held, e.Limit, unit, e.Until.UTC().Format(time.RFC3339))
+		e.Scope, e.Held, e.Limit, unit, e.Until.Shown().UTC().Format(time.RFC3339))
 }
 
 // StillRunning is [ErrStillRunning] for one record, with the wait before the

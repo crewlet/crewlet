@@ -33,7 +33,7 @@ func TestACappedRunIsWatchedFromTheMomentItsTurnParks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunnerFor: %v", err)
 	}
-	res, err := turn.Run(t.Context(), r, company.TurnSettings(time.Time{}),
+	res, err := turn.Run(t.Context(), r, company.TurnSettings(fleettime.Deadline{}, fleettime.New(nil, nil)),
 		turn.Input{RunID: "run-code", Reply: turn.NoReply()})
 	if err != nil || !res.Suspended {
 		t.Fatalf("turn.Run = %+v, %v; the turn did not park", res, err)

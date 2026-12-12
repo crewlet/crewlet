@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -154,7 +155,7 @@ func heldPlayReply(t *testing.T, srv *httptest.Server, leases googleplay.Leases)
 	desk := &askDesk{outcome: sandbox.AskRecorded}
 	ctx := turnctx.WithJob(asSeat("sre"), "launch-1")
 	turn := growthTurn(t, "sre")
-	got, held := builtin.NewCallHold(desk, callSeal(t), nil, nil).Hold(ctx, turn, tools.HeldCall{
+	got, held := builtin.NewCallHold(desk, callSeal(t), nil, nil, sandboxtest.Fleet(nil)).Hold(ctx, turn, tools.HeldCall{
 		Name: "google_play_reply_to_reviews", Entry: entry, Args: args})
 	if !held || got.Failed || len(desk.recorded) != 1 {
 		t.Fatalf("the reply was not held: %q", got.Output)
@@ -283,7 +284,7 @@ func TestAReadThatFailedIsToldItChangedNothing(t *testing.T) {
 	}
 	args := map[string]any{"app": "com.acme.app", "reason": "a one-star review",
 		"replies": []any{map[string]any{"review": "r1", "text": "Fixed in 4.2: please update."}}}
-	got, _ := builtin.NewCallHold(&askDesk{outcome: sandbox.AskRecorded}, callSeal(t), nil, nil).Hold(ctx, turn,
+	got, _ := builtin.NewCallHold(&askDesk{outcome: sandbox.AskRecorded}, callSeal(t), nil, nil, sandboxtest.Fleet(nil)).Hold(ctx, turn,
 		tools.HeldCall{Name: "google_play_reply_to_reviews", Entry: reply, Args: args})
 	if !got.Failed || !strings.Contains(got.Output, "Nothing was changed at the vendor.") ||
 		strings.Contains(got.Output, "unknown") {

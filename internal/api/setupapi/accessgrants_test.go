@@ -67,12 +67,12 @@ func (s *surface) sreGrants(t *testing.T) []seataccess.Grant {
 	return nil
 }
 
-// A GRANT IS STAMPED BY THE ENGINE, NEVER BY THE BODY: a grant added on the tab
-// is saved with a fresh id, the person saving it as its author and the time it
-// was saved, whatever the body claimed, and recorded for the audit; one sent
-// back edited in place is refused, so who granted what stays what the engine
-// recorded. Mutation: keep the body's granted_by and the stored author is
-// whoever the body named.
+// A GRANT IS STAMPED BY THE ENGINE, NEVER BY THE BODY: a grant added on the
+// tab is saved with a fresh id, the person saving it as its author and the
+// time it was saved on the fleet's clock, whatever the body claimed, and
+// recorded for the audit; one sent back edited in place is refused, so who
+// granted what stays what the engine recorded. Mutation: keep the body's
+// granted_by and the stored author is whoever the body named.
 func TestAGrantIsStampedByTheEngineNeverByTheBody(t *testing.T) {
 	t.Parallel()
 	s := newCloudflareSurface(t)
@@ -88,7 +88,7 @@ func TestAGrantIsStampedByTheEngineNeverByTheBody(t *testing.T) {
 	}
 	g := grants[0]
 	if !strings.HasPrefix(g.ID, "g") || len(g.ID) != 11 || g.GrantedBy == "" || g.GrantedBy == "mallory" ||
-		time.Since(g.GrantedAt) > time.Hour { //fixedwait:measure the grant was stamped by this save
+		!g.GrantedAt.Equal(pinned) {
 		t.Errorf("grant = %+v, want an engine id, the caller as its author and now as its time", g)
 	}
 	if len(s.access.grants) != 1 || len(s.access.grants[0].Added) != 1 {
@@ -174,9 +174,8 @@ func TestARequestsGrantIsBuiltFromTheRequest(t *testing.T) {
 		t.Fatalf("PUT = %d: %s", res.Code, res.Body)
 	}
 	g := s.sreGrants(t)[0]
-	lapse := time.Until(g.ExpiresAt) //fixedwait:measure the request's four hours from this save
-	if g.Reason != "an origin rule for the new backend" || lapse > 4*time.Hour || lapse < 3*time.Hour ||
-		g.Request != "abcdefghij" {
+	if g.Reason != "an origin rule for the new backend" || g.ExpiresAt == nil || g.Request != "abcdefghij" ||
+		g.ExpiresAt.Shown().Sub(g.GrantedAt) != 4*time.Hour { //fixedwait:stated two instants the save stamped on one reading
 		t.Errorf("grant = %+v, want the request's reason, four hours and its id", g)
 	}
 
@@ -185,7 +184,7 @@ func TestARequestsGrantIsBuiltFromTheRequest(t *testing.T) {
 	for name, request := range map[string]string{"another agent's": "bbbbbbbbbb", "settled": "cccccccccc"} {
 		body := `{"seats": {"sre": {"cloudflare": {"enabled": true, "level": "secure", "grants": [
 		  {"id": "` + g.ID + `", "permission": "Origin Write", "scope": ["example.com"],
-		   "expires_at": "` + g.ExpiresAt.Format(time.RFC3339Nano) + `", "granted_by": "` + g.GrantedBy + `",
+		   "expires_at": "` + g.ExpiresAt.Shown().Format(time.RFC3339Nano) + `", "granted_by": "` + g.GrantedBy + `",
 		   "granted_at": "` + g.GrantedAt.Format(time.RFC3339Nano) + `", "reason": "` + g.Reason + `",
 		   "request": "abcdefghij"},
 		  {"permission": "Origin Read", "reason": "x", "request": "` + request + `"}]}}}}`
@@ -228,7 +227,6 @@ func TestChoosingARequestsGrantSavesTheGrantItAsked(t *testing.T) {
 		}
 		return nil
 	}
-	start := time.Now().UTC()
 	if err := s.setup.SaveRequestedGrant(founderAsking(), "sre", "abcde12345", false, admit); err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -237,10 +235,10 @@ func TestChoosingARequestsGrantSavesTheGrantItAsked(t *testing.T) {
 		t.Fatalf("grants = %+v, want the one the request asked for", grants)
 	}
 	g := grants[0]
-	lapse := g.ExpiresAt.Sub(start) //fixedwait:stated the expiry the save stamped against the instant before it
 	if g.Permission != "Origin Write" || !slices.Equal(g.Scope, []string{"example.com"}) ||
 		g.Request != "abcde12345" || g.Reason != "add the origin rule for the library route" ||
-		g.GrantedBy == "" || lapse < 4*time.Hour || lapse > 4*time.Hour+time.Minute {
+		g.GrantedBy == "" || g.ExpiresAt == nil ||
+		g.ExpiresAt.Shown().Sub(g.GrantedAt) != 4*time.Hour { //fixedwait:stated two instants the save stamped on one reading
 		t.Errorf("grant = %+v, want the request's permission, scope, reason and four hours", g)
 	}
 	if !slices.Equal(raised, []bool{true}) {
