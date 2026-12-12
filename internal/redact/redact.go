@@ -3202,9 +3202,10 @@ func (r *valueRead[T]) gutter(crossed bool) T {
 // flatLineAt is whether the line from pos in s, read whole to its break as
 // [lineAt] reads one, holds no blank, `-`, backslash or quote, and a byte
 // that is no carriage return: a byte of no break, so it is not blank
-// ([valueRead.runBelow]). A backslash ends the line where it opens an
-// escaped break and is the line's otherwise, so the line is read to its
-// end in the one pass that reads its bytes.
+// ([valueRead.runBelow]). It reads the line's bytes and its end in one pass:
+// a backslash with `n` after it is the first layer's break and ends the
+// line; any other, a deeper layer's break among them, makes the line no flat
+// one, which the reader below then reads whole.
 func flatLineAt[T textual](s T, pos int) bool {
 	held := false
 	for i := pos; i < len(s); i++ {
