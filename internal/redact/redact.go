@@ -2697,13 +2697,10 @@ func (r *valueRead[T]) runBelow(sep int, v *aValue) (ok bool, at int) {
 		// no quote either and not blank, under a key whose line holds
 		// nothing before it ([valueRead.gutter]), it is no gutter alone, read
 		// on past. The gutter read stays read: the read on reads it again.
-		flat, plain := flatLine(r.whole[pos:lineEnd])
-		if plain {
-			if len(r.gutter(crossed)) == 0 {
-				return false, pos
-			}
+		if flatLine(r.whole[pos:lineEnd]) && len(r.gutter(crossed)) == 0 {
+			return false, pos
 		}
-		switch fate, at := r.runAt(v, pos, lineEnd, next, bound, flat, crossed); fate {
+		switch fate, at := r.runAt(v, pos, lineEnd, next, bound, crossed); fate {
 		case runContinues:
 			return true, 0
 		case runEnds:
@@ -2721,7 +2718,7 @@ func (r *valueRead[T]) runBelow(sep int, v *aValue) (ok bool, at int) {
 }
 
 // runAt reads the line below the key from pos to its break at lineEnd, the
-// next at next, flat as [flatLine] reads it ([valueRead.runBelow]): blank, or
+// next at next ([valueRead.runBelow]): blank, or
 // a gutter alone, as the run reads one ([runLine]), or else opening the run
 // ([openLines]) whose value it sets *v to, or none, at where the read goes on.
 // The run's frame and key column are those the line and the key's gutter give
@@ -2729,7 +2726,7 @@ func (r *valueRead[T]) runBelow(sep int, v *aValue) (ok bool, at int) {
 // runs from where the line's content begins to the end of the content of the
 // run's last line ([runOn]), and it is decided where the line that ends it
 // begins, or len(text) while it runs on.
-func (r *valueRead[T]) runAt(v *aValue, pos, lineEnd, next, bound int, flat, crossed bool) (fate runFate, at int) {
+func (r *valueRead[T]) runAt(v *aValue, pos, lineEnd, next, bound int, crossed bool) (fate runFate, at int) {
 	line := r.whole[pos:lineEnd]
 	lead := leadingSpace(line)
 	quote := runQuote(r.whole, pos)
@@ -2749,9 +2746,6 @@ func (r *valueRead[T]) runAt(v *aValue, pos, lineEnd, next, bound int, flat, cro
 		// A line the gutter would be all of only in the read's eyes is
 		// the value's first line.
 		return runBlank, 0
-	}
-	if flat {
-		return runEnds, pos
 	}
 	ok := !r.none[k] && !otherSource(prefix[:len(prefix)-head], content)
 	var st lineRun
@@ -2961,26 +2955,21 @@ func (r *valueRead[T]) gutter(crossed bool) T {
 	return r.gutters[k]
 }
 
-// flatLine is whether line, read whole, holds no blank, `-` or backslash
-// ([valueRead.runBelow]), and plain whether it holds no quote either and a
-// byte that is no carriage return: a byte of no break, so it is not blank.
-func flatLine[T textual](line T) (flat, plain bool) {
-	if len(line) >= MaxReach {
-		return false, false
-	}
-	quoted, held := false, false
+// flatLine is whether line, read whole, holds no blank, `-`, backslash or
+// quote, and a byte that is no carriage return: a byte of no break, so it is
+// not blank ([valueRead.runBelow]).
+func flatLine[T textual](line T) bool {
+	held := false
 	for i := range len(line) {
 		switch line[i] {
-		case ' ', '\t', '-', '\\':
-			return false, false
-		case '"':
-			quoted = true
+		case ' ', '\t', '-', '\\', '"':
+			return false
 		case '\r':
 		default:
 			held = true
 		}
 	}
-	return true, !quoted && held
+	return held
 }
 
 // stringOpening is where the string a key at start is written in begins on the
