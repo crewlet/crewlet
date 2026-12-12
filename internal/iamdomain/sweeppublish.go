@@ -99,20 +99,24 @@ type SweepPlan struct {
 	Sessions uint64
 
 	// Expired is the instant before which a session, an invitation or a
-	// credential whose fleet deadline passed, or a credential that was
-	// revoked, is collected: [SessionRowGrace] before the fleet's
-	// [fleettime.Clock.DeadlinesPassedBy], read once, here. Each deadline is a
-	// fleettime.Deadline another node stamped at the fleet's latest, so its
-	// row is never collected before it has passed.
+	// credential whose fleet deadline passed is collected: [SessionRowGrace]
+	// before the fleet's [fleettime.Clock.DeadlinesPassedBy], read once, here.
+	// Each deadline is a fleettime.Deadline another node stamped at the
+	// fleet's latest, so its row is never collected before it has passed.
 	Expired time.Time
 
-	// Closed is the instant before which a session that ended or an
-	// invitation that was redeemed is collected:
+	// Closed is the instant before which a session that ended, an invitation
+	// that was redeemed or a credential that was revoked is collected:
 	// [SessionRowGrace] before the log's clock, the reading [Writer.PlanSweep]
 	// resolves the horizons on, since the log's applier stamped each of those
 	// instants from the broker. No node's clock, the publisher's included,
-	// moves it.
+	// moves it. Zero when the log's clock could not be read this tick.
 	Closed time.Time
+
+	// ClockErr is why the log's clock could not be read this tick, nil when
+	// it was. Such a plan resolves no horizon and no Closed, and [Writer.Sweep]
+	// still publishes what the fleet's deadlines make due, then returns it.
+	ClockErr error
 
 	// Due are the buckets holding something at least [SweepSlack] past its
 	// horizon, in bucket order. A node that is behind resolves lower positions
@@ -145,17 +149,25 @@ func (w *Writer) PlanSweep(ctx context.Context, log LogClock, horizons Horizons)
 		return SweepPlan{}, err
 	}
 	// THE LOG'S CLOCK, READ ONCE, at the estate's millisecond resolution, so
-	// the comparison rounds as the record reads.
+	// the comparison rounds as the record reads. UNREAD, NOTHING IT BOUNDS IS
+	// RESOLVED: no horizon and no Closed, so those rows wait for a tick that
+	// reads it, and no other clock stands in (ADR-0210). The fleet's deadlines
+	// are still collected, and the tick is dated on the fleet's time.
+	passed := w.Fleet.DeadlinesPassedBy().UTC().Truncate(time.Millisecond)
+	plan := SweepPlan{At: passed, Expired: passed.Add(-SessionRowGrace)}
 	read, clockErr := log.Clock(ctx)
 	if clockErr != nil {
-		return SweepPlan{}, fmt.Errorf("iamdomain: read the identity log's clock to "+
+		plan.ClockErr = fmt.Errorf("iamdomain: read the identity log's clock to "+
 			"plan the retention sweep: %w", clockErr)
 	}
 	now := read.UTC().Truncate(time.Millisecond)
-	passed := w.Fleet.DeadlinesPassedBy().UTC().Truncate(time.Millisecond)
-	plan := SweepPlan{At: now, Expired: passed.Add(-SessionRowGrace),
-		Closed: now.Add(-SessionRowGrace)}
+	if plan.ClockErr == nil {
+		plan.At, plan.Closed = now, now.Add(-SessionRowGrace)
+	}
 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
+		if plan.ClockErr != nil {
+			return planDue(ctx, tx, &plan, 0, 0)
+		}
 		var err error
 		if plan.Changes, err = trailBound(ctx, tx, ClassChange,
 			now.Add(-horizons.Changes)); err != nil {
@@ -177,24 +189,36 @@ func (w *Writer) PlanSweep(ctx context.Context, log LogClock, horizons Horizons)
 		if err != nil {
 			return err
 		}
-		dueExpired := millis(plan.Expired.Add(-SweepSlack))
-		dueClosed := millis(plan.Closed.Add(-SweepSlack))
-		for b := range Bucket(Buckets) {
-			due, err := bucketDue(ctx, tx, b, dueChanges, dueSessions,
-				dueExpired, dueClosed)
-			if err != nil {
-				return err
-			}
-			if due {
-				plan.Due = append(plan.Due, b)
-			}
-		}
-		return nil
+		return planDue(ctx, tx, &plan, dueChanges, dueSessions)
 	})
 	if err != nil {
 		return SweepPlan{}, fmt.Errorf("iamdomain: plan the retention sweep: %w", err)
 	}
 	return plan, nil
+}
+
+// planDue lists the buckets due at the plan's instants a slack earlier, below
+// the trail's due positions; a zero instant asks nothing of its columns.
+func planDue(ctx context.Context, tx *sql.Tx, plan *SweepPlan,
+	dueChanges, dueSessions uint64) error {
+
+	early := func(t time.Time) int64 {
+		if t.IsZero() {
+			return 0
+		}
+		return millis(t.Add(-SweepSlack))
+	}
+	for b := range Bucket(Buckets) {
+		due, err := bucketDue(ctx, tx, b, dueChanges, dueSessions,
+			early(plan.Expired), early(plan.Closed))
+		if err != nil {
+			return err
+		}
+		if due {
+			plan.Due = append(plan.Due, b)
+		}
+	}
+	return nil
 }
 
 // trailBoundStatement is the position of a class's newest trail row below an
@@ -281,10 +305,10 @@ func bucketDue(ctx context.Context, tx *sql.Tx, b Bucket, changes, sessions uint
 		// only a spent invitation or a revoked token is due.
 		{"redeemed invitations", closed <= 0, dueSpentInvitationsStatement,
 			[]any{bucket, closed}},
-		{"revoked credentials", expired <= 0, `
+		{"revoked credentials", closed <= 0, `
 			SELECT 1 FROM iam_credentials
 			WHERE bucket = ? AND revoked_at > 0 AND revoked_at < ? LIMIT 1`,
-			[]any{bucket, expired}},
+			[]any{bucket, closed}},
 		{"expired credentials", expired <= 0, `
 			SELECT 1 FROM iam_credentials
 			WHERE bucket = ? AND expires_at > 0 AND expires_at < ? LIMIT 1`,
@@ -313,7 +337,8 @@ func bucketDue(ctx context.Context, tx *sql.Tx, b Bucket, changes, sessions uint
 // It takes admin ([Writer.mayOperate]): how long the authentication trail is
 // kept is the deployment's decision, as Tier A's `api.audit` is. EVERY BUCKET
 // IS ATTEMPTED even when one fails: they are independent, and one unreachable
-// round must not stop the other sixty-three.
+// round must not stop the other sixty-three. A log clock the plan could not
+// read is returned after what the fleet's deadlines made due is published.
 func (w *Writer) Sweep(ctx context.Context, log LogClock, horizons Horizons) (SweepReport, error) {
 	if err := w.mayOperate(OpSweep); err != nil {
 		return SweepReport{}, err
@@ -339,7 +364,7 @@ func (w *Writer) Sweep(ctx context.Context, log LogClock, horizons Horizons) (Sw
 			report.Published = append(report.Published, b)
 		}
 	}
-	return report, errors.Join(errs...)
+	return report, errors.Join(append(errs, plan.ClockErr)...)
 }
 
 // sweepBucket publishes one bucket's record.

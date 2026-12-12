@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -426,6 +427,68 @@ func TestTheLogsClockIsReadOncePerTick(t *testing.T) {
 	}
 }
 
+// NO LOG CLOCK, NO CLOSED: a tick that cannot read the identity log's clock
+// resolves no horizon and no bound on what the log stamped, so those rows wait
+// for a tick that reads it; nothing stands in for the clock (ADR-0210). The
+// fleet's deadlines are still collected, the record still says it judges what
+// the log stamped, and the error is returned.
+//
+// Mutation: fall back to the fleet's time for Closed, and the ended session is
+// collected.
+func TestAnUnreadLogClockBoundsNothingTheLogStamped(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := uuid.Must(uuid.NewV7()).String()
+	wall := time.Now().UTC()
+	if err := rig.enrol(iamdomain.Creation{
+		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
+		Name: "Sarah Chen", Email: "sarah.chen@example.com",
+		Login: "sarah.chen", Seat: rig.vacantSeat("sarah-chen"),
+		// Open past every sweep here, for TestTwoNodesWithSkewedClocksDeleteIdenticalRows' reason.
+		LinkExpiresAt: fleettime.StoredDeadline(wall.Add(365 * 24 * time.Hour)),
+		OpID:          "enrol-sarah", Reason: "the joiner",
+	}); err != nil {
+		t.Fatalf("enrol: %v", err)
+	}
+	ended := rig.openSession(person, wall.Add(365*24*time.Hour))
+	rig.closeSession(person, ended, "logout")
+	lapsed := rig.openSession(person, wall.Add(time.Hour))
+
+	fleet := wall.Add(defaultHorizons.Sessions + 2*iamdomain.SweepSlack)
+	var (
+		report iamdomain.SweepReport
+		swept  error
+	)
+	if err := rig.during(func() error {
+		report, swept = rig.sweeper(fleet).Sweep(t.Context(), logUnread{}, defaultHorizons)
+		return nil
+	}); err != nil {
+		t.Fatalf("Sweep: %v", err)
+	}
+	if !errors.Is(swept, errLogUnread) {
+		t.Errorf("the sweep returned %v, want the log's clock it could not read", swept)
+	}
+	plan := report.Plan
+	if !plan.Closed.IsZero() || plan.Changes != 0 || plan.Sessions != 0 {
+		t.Errorf("with no log clock the plan bounds Closed at %s and the trail below "+
+			"changes %d and sessions %d, want none", plan.Closed, plan.Changes, plan.Sessions)
+	}
+	if len(report.Published) == 0 {
+		t.Fatalf("the tick published nothing (plan %+v), but a session is a week "+
+			"past its fleet deadline", plan)
+	}
+	if got := strings.Join(columnOf(t, rig.db,
+		`SELECT lineage FROM iam_sessions ORDER BY lineage`), ","); got != ended {
+		t.Errorf("the sweep left sessions %q, want only the ended one %s (the one "+
+			"past its deadline, %s, is collected on fleet time)", got, ended, lapsed)
+	}
+	if rig.lastReadableBy(iamdomain.LogClockVersion - 1) {
+		t.Errorf("a sweep that read no log clock is readable by a build before "+
+			"version %d, which would collect what the log stamped against Expired",
+			iamdomain.LogClockVersion)
+	}
+}
+
 // --- helpers ---------------------------------------------------------------- //
 
 // sweeper is this rig's writer acting as the node, with its clock at `now` and
@@ -448,6 +511,37 @@ func sweepOn(ctx context.Context, w *iamdomain.Writer, h iamdomain.Horizons) (ia
 type logAt time.Time
 
 func (l logAt) Clock(context.Context) (time.Time, error) { return time.Time(l), nil }
+
+// errLogUnread is what [logUnread] answers.
+var errLogUnread = errors.New("the identity log's leader did not answer")
+
+// logUnread is an identity log whose clock cannot be read.
+type logUnread struct{}
+
+func (logUnread) Clock(context.Context) (time.Time, error) { return time.Time{}, errLogUnread }
+
+// lastReadableBy reports whether a build reading record version `reads`
+// applies the newest record on the rig's log, or retains it.
+func (r *writeRig) lastReadableBy(reads int) bool {
+	r.t.Helper()
+	last, err := r.log.End(r.t.Context())
+	if err != nil {
+		r.t.Fatalf("read the log's end: %v", err)
+	}
+	_, payload, _, ok, err := r.log.At(r.t.Context(), last)
+	if err != nil || !ok {
+		r.t.Fatalf("read record %d: %v (present %v)", last, err, ok)
+	}
+	body, verdict := r.verifier.Open(payload)
+	if verdict != recordseal.Verified {
+		r.t.Fatalf("record %d did not verify: %s", last, verdict)
+	}
+	env, err := iamdomain.Domain{}.Envelope(body)
+	if err != nil {
+		r.t.Fatalf("envelope record %d: %v", last, err)
+	}
+	return env.ReadableBy(reads)
+}
 
 // readsOf is an identity log whose clock reads at and counts its readings.
 type readsOf struct {
@@ -575,6 +669,9 @@ func estateOf(t *testing.T, db store.ReplicatedHandle) string {
 		   FROM iam_people ORDER BY id`,
 		`SELECT id || '|' || redeemed_at || '|' || expires_at
 		   FROM iam_invites ORDER BY id`,
+		`SELECT id || '|' || person_id || '|' || created_at || '|' ||
+		        revoked_at || '|' || expires_at || '|' || version
+		   FROM iam_credentials ORDER BY id`,
 	} {
 		out = append(out, strings.Join(columnOf(t, db, query), ";"))
 	}

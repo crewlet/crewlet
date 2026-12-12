@@ -129,6 +129,8 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 				want = 2
 			case b.name == "a session start under the issuer's session":
 				want = 3
+			case b.name == "a sweep":
+				want = LogClockVersion
 			}
 			if got != want {
 				t.Errorf("%s by %s is stamped version %d, want %d",

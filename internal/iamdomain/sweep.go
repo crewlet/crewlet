@@ -148,8 +148,8 @@ func (a *Applier) applySweep(ctx context.Context, tx *sql.Tx, at applyContext) (
 			return int(written), err
 		}
 	}
-	if budget > 0 && expired > 0 {
-		n, err := collectCredentials(ctx, tx, at, bucket, expired, budget)
+	if budget > 0 && (expired > 0 || closed > 0) {
+		n, err := collectCredentials(ctx, tx, at, bucket, expired, closed, budget)
 		written += n
 		if err != nil {
 			return int(written), err
@@ -158,8 +158,8 @@ func (a *Applier) applySweep(ctx context.Context, tx *sql.Tx, at applyContext) (
 	return int(written), nil
 }
 
-// collectCredentials removes one bucket's credentials revoked or expired before
-// `expired`, spending at most budget rows.
+// collectCredentials removes one bucket's credentials revoked before `closed` or
+// expired before `expired`, spending at most budget rows.
 //
 // Credentials travel WHOLE on the person's document and the rows derive from it,
 // so a row-only delete would be undone by the next credential write: each
@@ -171,7 +171,7 @@ func (a *Applier) applySweep(ctx context.Context, tx *sql.Tx, at applyContext) (
 // short, or one with more due than the budget never would be. A document this
 // build cannot read is left alone: failing would stop the log on every node.
 func collectCredentials(ctx context.Context, tx *sql.Tx, at applyContext,
-	bucket, expired, budget int64) (int64, error) {
+	bucket, expired, closed, budget int64) (int64, error) {
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, person_id FROM iam_credentials
@@ -180,7 +180,7 @@ func collectCredentials(ctx context.Context, tx *sql.Tx, at applyContext,
 		SELECT id, person_id FROM iam_credentials
 		 WHERE bucket = ? AND expires_at > 0 AND expires_at < ?
 		ORDER BY 2, 1
-		LIMIT ?`, bucket, expired, bucket, expired, budget)
+		LIMIT ?`, bucket, closed, bucket, expired, budget)
 	if err != nil {
 		return 0, fmt.Errorf("iamdomain: sweep credentials in bucket %d: %w",
 			bucket, err)

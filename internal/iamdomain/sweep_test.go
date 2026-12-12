@@ -494,6 +494,17 @@ func TestASweepCollectsWhatWasSpent(t *testing.T) {
 					return err
 				}
 			}
+			// THE BROKER'S INSTANTS for the two revocations, which the
+			// applier stamped at this record's and every later record keeps.
+			for id, revoked := range map[string]time.Time{
+				"revoked-long-ago": long, "revoked-recently": recent,
+			} {
+				if _, err := tx.ExecContext(t.Context(), `
+					UPDATE iam_credentials SET revoked_at = ? WHERE id = ?`,
+					revoked.UnixMilli(), id); err != nil {
+					return err
+				}
+			}
 			return nil
 		}); err != nil {
 			t.Fatalf("plant the spent rows: %v", err)
