@@ -2926,7 +2926,6 @@ func (r *valueRead[T]) runBelow(sep int, v *aValue) (ok bool, at int) {
 	lineEnd, pos := lineAt(r.whole, sep)
 	crossed := !escapedOnly(lineEnd, pos, len(r.whole))
 	for bound := runBound(r.whole, r.start); pos >= 0 && pos < bound; {
-		lineEnd, next := lineAt(r.whole, pos)
 		// Read whole, a line with no blank, `-` or backslash in it is
 		// neither indented nor an item, so it opens no run ([runLine]); with
 		// no quote either and not blank, under a key whose line holds
@@ -2934,9 +2933,10 @@ func (r *valueRead[T]) runBelow(sep int, v *aValue) (ok bool, at int) {
 		// on past. The gutter read stays read: the read on reads it again.
 		// The uncrossed gutter would answer alike: where the crossed one
 		// alone holds bytes, they end in a break or quote no flat line spells.
-		if flatLine(r.whole[pos:lineEnd]) && len(r.gutter(crossed)) == 0 {
+		if flatLineAt(r.whole, pos) && len(r.gutter(crossed)) == 0 {
 			return false, pos
 		}
+		lineEnd, next := lineAt(r.whole, pos)
 		switch fate, at := r.runAt(v, pos, lineEnd, next, bound, crossed); fate {
 		case runContinues:
 			return true, 0
@@ -3198,14 +3198,21 @@ func (r *valueRead[T]) gutter(crossed bool) T {
 	return r.gutters[k]
 }
 
-// flatLine is whether line, read whole, holds no blank, `-`, backslash or
-// quote, and a byte that is no carriage return: a byte of no break, so it is
-// not blank ([valueRead.runBelow]).
-func flatLine[T textual](line T) bool {
+// flatLineAt is whether the line from pos in s, read whole to its break as
+// [lineAt] reads one, holds no blank, `-`, backslash or quote, and a byte
+// that is no carriage return: a byte of no break, so it is not blank
+// ([valueRead.runBelow]). A backslash ends the line where it opens an
+// escaped break and is the line's otherwise, so the line is read to its
+// end in the one pass that reads its bytes.
+func flatLineAt[T textual](s T, pos int) bool {
 	held := false
-	for i := range len(line) {
-		switch line[i] {
-		case ' ', '\t', '-', '\\', '"':
+	for i := pos; i < len(s); i++ {
+		switch s[i] {
+		case '\n':
+			return held
+		case '\\':
+			return held && i+1 < len(s) && s[i+1] == 'n'
+		case ' ', '\t', '-', '"':
 			return false
 		case '\r':
 		default:

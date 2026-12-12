@@ -1063,7 +1063,7 @@ func TestAWrappersGutterEndsInItsStringsQuote(t *testing.T) {
 // alone is an item, so it opens a sequence, and a line a tab indents is
 // indented past its key, so it opens a plain value. Neither is the line with
 // no blank, item or backslash that a read below a key takes for one that
-// opens no run ([flatLine]).
+// opens no run ([flatLineAt]).
 //
 // Mutation: read a line with a `-` and no blank, or a tab and no space, as
 // one that opens no run, and a row shows a line of its value.
@@ -1089,7 +1089,7 @@ func TestAnEmptyItemAndATabOpenARunAsABlankDoes(t *testing.T) {
 // it is read on. A stream writes what the whole text does.
 //
 // Mutation: take a line with a quote and nothing past it for one that opens
-// no run ([flatLine]), and a row shows its value's last line.
+// no run ([flatLineAt]), and a row shows its value's last line.
 func TestALineTheKeysStringsOpeningAloneSpellsIsBlank(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(2546, 8))
