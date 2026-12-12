@@ -36,9 +36,12 @@ type watchWorkItem struct {
 
 var _ tools.SeatCallable = (*watchWorkItem)(nil)
 
-// watches reports whether d serves watch_work_item: the watch side, and the
-// item read and write a registration makes beside it.
-func watches(d WorkDeps) bool { return d.Watches != nil && d.Writer != nil && d.Reader != nil }
+// watches reports whether d serves watch_work_item: the watch side, the item
+// read and write a registration makes beside it, and the fleet's time its end
+// is converted to.
+func watches(d WorkDeps) bool {
+	return d.Watches != nil && d.Writer != nil && d.Reader != nil && !d.Fleet.IsZero()
+}
 
 func (t *watchWorkItem) Name() string { return worklet.WatchWorkItemTool }
 
@@ -229,7 +232,10 @@ func (t *watchWorkItem) register(ctx context.Context, actor Actor, watcher WorkW
 			"turn on scheduling.work_pickup. Nothing was written.", tool, UpdateWorkItemTool)), nil
 	}
 
+	// ONE READING judges the agent's until and converts it: this node's clock,
+	// then the fleet's time pinned after it (watch.Registration.End).
 	now := t.deps.now()
+	fleet := t.deps.Fleet.Pinned()
 	asked, refusal := t.readRegistration(args, now)
 	if refusal != "" {
 		return failed(refusal), nil
@@ -239,7 +245,8 @@ func (t *watchWorkItem) register(ctx context.Context, actor Actor, watcher WorkW
 	}
 
 	said := watch.Said(asked.Check)
-	until := asked.Until.UTC()
+	until := asked.End(now, fleet)
+	start := until.Shown()
 	spec, err := json.Marshal(asked.Check)
 	if err != nil {
 		return failed(fmt.Sprintf("%s: the check could not be kept (%v). Nothing was written.", tool, err)), nil
@@ -269,7 +276,7 @@ func (t *watchWorkItem) register(ctx context.Context, actor Actor, watcher WorkW
 	// The item waits through its own start and reason, which a watch's record
 	// never writes (worklet's watch records).
 	reason := waitReasonOf(said)
-	patch := worklet.TaskPatch{StartAt: &until, WaitReason: &reason}
+	patch := worklet.TaskPatch{StartAt: &start, WaitReason: &reason}
 	waited, err := t.deps.Writer(actor).UpdateTask(ctx, opIDFor(actor, tool, "wait", task.ID, args),
 		task.ID, task.Project, worklet.NoIfMatch, patch, worklet.ChangeFields,
 		worklet.Wake{Kind: worklet.ChangeFields, Before: task, After: patched(task, patch)}.Notify(t.deps.Leads))
@@ -281,7 +288,7 @@ func (t *watchWorkItem) register(ctx context.Context, actor Actor, watcher WorkW
 			"started", item.Named()), opIDFor(actor, tool, "wait", task.ID, args), waited.Unvouched,
 			unknownNext(waited.Unvouched, sameCall(actor, tool),
 				fmt.Sprintf("Read %s with %s: a `start_at` of %s means it waits",
-					item.Address(), GetWorkItemTool, until.Format(time.RFC3339)),
+					item.Address(), GetWorkItemTool, start.Format(time.RFC3339)),
 				"it starts a second watch on the same check")), nil
 	}
 	t.deps.settle(ctx, waited.Position)
@@ -290,7 +297,7 @@ func (t *watchWorkItem) register(ctx context.Context, actor Actor, watcher WorkW
 	answer := ReceiptOf(map[string]any{
 		"id": id, "version": waited.Version,
 		"said": fmt.Sprintf("%s every %s until %s; %s waits until then or %s.", capitalize(said),
-			cadenceWords(asked.Every), untilWords(until, t.deps.zone()), item.Named(),
+			cadenceWords(asked.Every), untilWords(start, t.deps.zone()), item.Named(),
 			wakeWords(asked.WakeOn)),
 	}, item)
 	call.stamp(answer)
@@ -489,7 +496,8 @@ func (t *watchWorkItem) stop(ctx context.Context, actor Actor, watcher WorkWatch
 // not yet passed) and whether another watch still runs for it.
 func (t *watchWorkItem) heldBy(item worklet.TaskDetail, w worklet.Watch) (waits, other bool) {
 	start := item.Task.StartAt
-	waits = start != nil && start.After(t.deps.now()) && item.Task.WaitReason == waitReasonOf(w.Said)
+	waits = start != nil && start.After(worklet.TrackerNow(t.deps.Fleet)) &&
+		item.Task.WaitReason == waitReasonOf(w.Said)
 	other = slices.ContainsFunc(item.Watches, func(o worklet.Watch) bool {
 		return o.Active() && o.ID != w.ID
 	})

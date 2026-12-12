@@ -36,7 +36,7 @@ func (a *Applier) applyWatch(ctx context.Context, tx *sql.Tx, c applyContext) (i
 				 created_at, log_seq, log_stream, log_generation)
 			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT (id) DO NOTHING`,
-			rec.Watch, rec.Task, rec.Seat, string(spec), rec.Every, store.EncodeTime(*rec.Until),
+			rec.Watch, rec.Task, rec.Seat, string(spec), rec.Every, store.EncodeTime(rec.Until.Shown()),
 			string(rec.WakeOn), rec.Said, c.record.Actor, store.EncodeTime(c.authored()),
 			c.packed, c.position.Stream, c.position.Generation)
 	case WatchChanged:

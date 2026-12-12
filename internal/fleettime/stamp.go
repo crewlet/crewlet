@@ -38,6 +38,17 @@ func (d Deadline) Sooner(other Deadline) Deadline {
 	return d
 }
 
+// Later is whichever of d and other passes last: the deadline that keeps the
+// longer promise, never shortening either. The zero Deadline has passed
+// already, so it gives way to any other, and a fold that starts from it
+// starts with nothing held.
+func (d Deadline) Later(other Deadline) Deadline {
+	if other.deadline.After(d.deadline) {
+		return other
+	}
+	return d
+}
+
 // Until is the least time left before d passes on c, read at the earliest
 // the fleet's time can be, never negative: zero once [Deadline.Passed]. A
 // DOOR (package doc): a duration leaves here for a local timer or a context

@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 var log = logging.Get("api.queries")
@@ -731,6 +732,10 @@ func (s Sources) clock() time.Time {
 	}
 	return s.Now().UTC()
 }
+
+// trackerNow is the instant a tracker read is asked at ([worklet.TrackerNow]):
+// read once per answer, so every judgment in it is on one reading.
+func (s Sources) trackerNow() time.Time { return worklet.TrackerNow(s.FleetTime) }
 
 // zone is the company's ONE clock (ADR-0018) as the current epoch sets it, or
 // UTC before one is running: what every day this surface cuts — a `due=`

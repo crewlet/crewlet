@@ -7,12 +7,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
+// watchEnd is a registration's end, minted on a whole microsecond as the
+// registering node mints it (watch's Registration.End).
+func watchEnd(d time.Duration) fleettime.Deadline {
+	at := wednesday.Add(123457 * time.Microsecond)
+	return fleettime.New(func() time.Time { return at }, nil).DeadlineIn(d)
+}
+
 func watchDefinition(task string) worklet.WatchRecord {
-	until := wednesday.Add(48 * time.Hour)
+	until := watchEnd(48 * time.Hour)
 	return worklet.WatchRecord{Watch: "w-1", Task: task, Event: worklet.WatchRegistered, Seat: "release",
 		Every: 300, Until: &until, WakeOn: worklet.WakeOnChange, Said: "watching the latest deploy.yml run",
 		Check: json.RawMessage(`{"kind":"vendor_probe","integration":"github","probe":"workflow_run",` +
@@ -64,6 +72,9 @@ func TestAWatchKeepsItsFirstAndLatestResultUntilItEnds(t *testing.T) {
 		t.Fatalf("the item has %d watches, want the one registered twice", len(watches))
 	}
 	w := watches[0]
+	if !w.Until.Equal(*def.Until) {
+		t.Fatalf("the watch ends %s, want the %s its record carried", w.Until.Shown(), def.Until.Shown())
+	}
 	if !w.Active() || w.Seat != "release" || w.Every != 300 || !strings.Contains(string(w.Check), `"probe":"workflow_run"`) ||
 		w.First == nil || w.First.Observed != "in_progress" || w.Last == nil || w.Last.Observed != "success" {
 		t.Fatalf("the watch = %+v, want running, its first result kept and its latest the newest", w)
@@ -167,5 +178,46 @@ func TestASeatsVerifiedAnswerIsKeptOnItsItem(t *testing.T) {
 			worklet.TaskPatch{Verified: &bad}, worklet.ChangeFields, nil); !errors.Is(err, worklet.ErrInvalid) {
 			t.Errorf("answer %+v: %v, want ErrInvalid", bad, err)
 		}
+	}
+}
+
+// A WATCH'S END ENCODES AS ITS TIME DID: a record an older build wrote and
+// one this build writes carry the same bytes, and decode to the same end.
+func TestAWatchsEndEncodesAsItsTimeDid(t *testing.T) {
+	t.Parallel()
+	rec := watchDefinition("t-w")
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `"until":"2031-04-18T14:30:00.123457Z"`
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("the record encodes %s, want %s", raw, want)
+	}
+	var back worklet.WatchRecord
+	if err := json.Unmarshal(raw, &back); err != nil || back.Until == nil || !back.Until.Equal(*rec.Until) {
+		t.Fatalf("the record decodes to %v (%v), want its end %s", back.Until, err, rec.Until.Shown())
+	}
+	w, err := json.Marshal(worklet.Watch{Until: *rec.Until})
+	if err != nil || !strings.Contains(string(w), want) {
+		t.Fatalf("the watch encodes %s (%v), want %s", w, err, want)
+	}
+}
+
+// A WATCH'S END IS NEVER SHORTENED BY ITS ROW: the row keeps microseconds,
+// so a definition whose until is finer is refused rather than kept early.
+func TestAWatchEndFinerThanItsRowIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	if _, err := r.writer.CreateTask(t.Context(), "op-create", newTask("t-w"), nil); err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	r.drain()
+	def := watchDefinition("t-w")
+	fine := def.Until.Plus(time.Nanosecond)
+	def.Until = &fine
+	if _, err := r.writer.RecordWatch(t.Context(), "op-fine", def); err == nil ||
+		!strings.Contains(err.Error(), "finer than the microsecond") {
+		t.Fatalf("a nanosecond until was written (%v), want it refused", err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
@@ -86,7 +87,7 @@ func encodeSuiteGate(node string, readmit bool) ([]byte, error) {
 func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.ReplicatedReader) error {
 	w, err := worklet.NewWriter(worklet.WriterDeps{
 		Publisher: pub, DB: db, NodeID: statelogtest.SuiteWriter,
-		Actor: "suite", ActorKind: worklet.AuthorSystem,
+		Actor: "suite", ActorKind: worklet.AuthorSystem, Fleet: fleettime.New(nil, nil),
 	})
 	if err != nil {
 		return err
@@ -397,7 +398,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	case "Subject.Kind watch":
 		// A WATCH REGISTERED ON AN ITEM, which a build that knows no watch
 		// would file under no table.
-		until := at.Add(48 * time.Hour)
+		until := fleettime.New(func() time.Time { return at }, nil).DeadlineIn(48 * time.Hour)
 		body, err := json.Marshal(worklet.WatchRecord{Watch: "carrying-watch", Task: "carrying",
 			Event: worklet.WatchRegistered, Seat: "ada", Every: 300, Until: &until,
 			WakeOn: worklet.WakeOnChange, Said: "watching the latest deploy.yml run",

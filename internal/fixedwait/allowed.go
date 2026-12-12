@@ -680,7 +680,6 @@ var allowed = []Entry{
 	{File: "internal/googlecloud/client_test.go", Func: "TestEveryReadBackWaitsOutAStaleAnswer", ExemptElapsed: 2, Piece: 14},
 	{File: "internal/googlecloud/fake_test.go", Func: "fakeGoogle.caller", ExemptElapsed: 1, Piece: 14},
 	{File: "internal/googlecloud/settling_test.go", Func: "TestANewAccountIsGoogleStillCreatingIt", ExemptElapsed: 2, Piece: 14},
-	{File: "internal/googlecloud/settling_test.go", Func: "syncWorld.wantWaiting", ExemptElapsed: 1, Piece: 14},
 	{File: "internal/hostbox/credlock_test.go", Func: "TestACredentialLockExcludesAnotherTakerUntilItIsReleased", HeadStart: 1, ElapsedBound: 1, Piece: 14},
 	{File: "internal/httprelay/relay_test.go", Func: "TestAClientThatHangsUpBeforeItsOpenIsAnsweredRunsNothing", ExemptWait: 1, ExemptElapsed: 1, Piece: 14},
 	{File: "internal/httprelay/relay_test.go", Func: "TestAClientThatHangsUpCancelsTheHoldersRequest", ExemptWait: 1, Piece: 14},

@@ -660,7 +660,7 @@ func TestTheTrackerWritesCountAsDeliveries(t *testing.T) {
 	t.Parallel()
 	trk := newFakeTracker()
 	reg := workRegistry(t, builtin.WorkDeps{Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves,
-		Watches: newFakeWatcher().as})
+		Watches: newFakeWatcher().as, Fleet: watchFleet()})
 
 	deliveries := reg.Deliveries()
 	for _, name := range builtin.WorkWrites() {
@@ -809,6 +809,7 @@ func TestTheTrackerToolsRefuseOutsideATurn(t *testing.T) {
 	reg := workRegistry(t, builtin.WorkDeps{
 		Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves, Search: trk,
 		Watches:       newFakeWatcher().as,
+		Fleet:         watchFleet(),
 		ProjectWriter: func(builtin.Actor) builtin.ProjectWriter { return trk },
 		Files:         files, FileWriter: files.as, Objects: newFakeObjects(),
 	})
@@ -1381,7 +1382,7 @@ func TestTheTrackerWritesAreClassifiedAsSharedWrites(t *testing.T) {
 	t.Parallel()
 	trk := newFakeTracker()
 	reg := workRegistry(t, builtin.WorkDeps{Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves,
-		Watches: newFakeWatcher().as})
+		Watches: newFakeWatcher().as, Fleet: watchFleet()})
 
 	for _, name := range builtin.WorkWrites() {
 		entry, ok := reg.Lookup(name)
@@ -1481,6 +1482,7 @@ func TestNoSeatHoldsAnOperatorOnlyTool(t *testing.T) {
 	reg := workRegistry(t, builtin.WorkDeps{
 		Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves, Search: trk,
 		Watches:         newFakeWatcher().as,
+		Fleet:           watchFleet(),
 		ViewWriter:      func(builtin.Actor) builtin.ViewWriter { return nil },
 		CatalogueWriter: func(builtin.Actor) builtin.CatalogueWriter { return nil },
 		PersonWriter:    func(builtin.Actor) builtin.PersonWriter { return nil },
@@ -1502,6 +1504,7 @@ func TestNoSeatHoldsAnOperatorOnlyTool(t *testing.T) {
 		Work: builtin.WorkDeps{
 			Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves, Search: trk,
 			Watches:         newFakeWatcher().as,
+			Fleet:           watchFleet(),
 			ViewWriter:      func(builtin.Actor) builtin.ViewWriter { return nil },
 			CatalogueWriter: func(builtin.Actor) builtin.CatalogueWriter { return nil },
 			PersonWriter:    func(builtin.Actor) builtin.PersonWriter { return nil },
