@@ -465,7 +465,8 @@ func (w *writes) result() seataccess.StepResult {
 // Apply takes one step at Google, chosen by its op and its place in the op.
 //
 // A STEP THAT WROTE SAYS WHAT THE SEAT WAITS ON ([seataccess.StepResult.Settling]),
-// failed or not, since Google applies a write whatever came after it:
+// failed or not, since Google applies a write whatever came after it, and a
+// write whose answer was lost counts as written ([mayHaveLanded]):
 // Google is still creating a new account, still applying a grant, which its
 // token waits on, or still applying any other change. A settling alone never
 // fails the sync, since nobody owes a step.
@@ -538,7 +539,8 @@ func (s *accessSession) create(ctx context.Context, in seataccess.ApplyInput) (s
 		_, found, err := s.client.ServiceAccount(ctx, sa.UniqueID)
 		return found || (err != nil && !gone(err)), err
 	}); err != nil {
-		return seataccess.StepResult{AccountID: sa.UniqueID, Account: sa.Email}, s.refused(err, "")
+		return seataccess.StepResult{AccountID: sa.UniqueID, Account: sa.Email,
+			Settling: settleFor(ReasonCreating, made)}, s.refused(err, "")
 	}
 	return seataccess.StepResult{AccountID: sa.UniqueID, Account: sa.Email,
 		Settling: settleFor(ReasonCreating, made)}, nil
@@ -556,17 +558,15 @@ func recordedAs(rec *seataccess.Record, email string) bool {
 func (s *accessSession) delegate(ctx context.Context, sa ServiceAccount, w *writes) error {
 	prov := member(s.client.Provisioner())
 	if _, err := awaitObserved(ctx, s.client.clock(), readDelegated, func() (bool, error) {
-		wrote := false
-		err := s.client.EditAccountPolicy(ctx, sa.Email, func(p *Policy) bool {
-			wrote = grant(p, prov, []string{tokenCreator})
-			return wrote
+		wrote, err := s.client.EditAccountPolicy(ctx, sa.Email, func(p *Policy) bool {
+			return grant(p, prov, []string{tokenCreator})
 		})
+		if wrote {
+			w.note(true, s.client.clock().Now())
+		}
 		switch googleauth.Status(err) {
 		case http.StatusNotFound, http.StatusBadRequest, http.StatusConflict:
 			return false, err
-		}
-		if err == nil && wrote {
-			w.note(true, s.client.clock().Now())
 		}
 		return true, err
 	}); err != nil {
@@ -747,18 +747,15 @@ func (s *accessSession) writeList(
 	ctx context.Context, project, email string, list []string, on bool, w *writes,
 ) error {
 	who := member(email)
-	wrote := false
 	edit := func(p *Policy) bool {
 		if !on {
-			wrote = revoke(p, who, list)
-		} else {
-			wrote = clearConditional(p, who, list) || grant(p, who, list)
+			return revoke(p, who, list)
 		}
-		return wrote
+		return clearConditional(p, who, list) || grant(p, who, list)
 	}
 	write := func() error {
-		err := s.client.EditProjectPolicy(ctx, project, edit)
-		if err == nil && wrote {
+		wrote, err := s.client.EditProjectPolicy(ctx, project, edit)
+		if wrote {
 			w.note(on, s.client.clock().Now())
 		}
 		return err
@@ -784,7 +781,10 @@ func (s *accessSession) enable(ctx context.Context, in seataccess.ApplyInput) (s
 		var w writes
 		if sa.Disabled {
 			if err := s.client.EnableServiceAccount(ctx, sa.Email); err != nil {
-				return seataccess.StepResult{}, s.refused(err, "")
+				if mayHaveLanded(err) {
+					w.note(false, s.client.clock().Now())
+				}
+				return w.result(), s.refused(err, "")
 			}
 			w.note(false, s.client.clock().Now())
 			if err := s.awaitDisabled(ctx, sa.UniqueID, false); err != nil {
@@ -806,7 +806,10 @@ func (s *accessSession) disable(ctx context.Context, in seataccess.ApplyInput) (
 		var w writes
 		if !sa.Disabled {
 			if err := s.client.DisableServiceAccount(ctx, sa.Email); err != nil {
-				return seataccess.StepResult{}, s.refused(err, "")
+				if mayHaveLanded(err) {
+					w.note(false, s.client.clock().Now())
+				}
+				return w.result(), s.refused(err, "")
 			}
 			w.note(false, s.client.clock().Now())
 		}

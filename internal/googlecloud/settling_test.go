@@ -1,11 +1,13 @@
 package googlecloud_test
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -162,6 +164,112 @@ func TestAGrantWrittenByAStepThatThenFailedStillSettles(t *testing.T) {
 		!s.Until.Equal(written.Add(googlecloud.GrantSettle)) {
 		t.Fatalf("the failed grant step answers %+v, want Google applying its grant until %v", s,
 			written.Add(googlecloud.GrantSettle))
+	}
+}
+
+// A WRITE WHOSE ANSWER WAS LOST STILL SETTLES: Google may have applied it,
+// so the step that failed on its 5xx answers the write's wait as if it read
+// back, at every write a step makes.
+//
+// Mutation: note a write only when it was answered with success, at any one
+// of the four sites, and its case answers no wait.
+func TestAWriteWhoseAnswerWasLostStillSettles(t *testing.T) {
+	t.Parallel()
+	account := func(email, method string) string {
+		return "POST /v1/projects/" + identity + "/serviceAccounts/" + email + ":" + method
+	}
+	cases := []struct {
+		name      string
+		delegated bool
+		disabled  bool
+		op        seataccess.Op
+		lost      func(email string) string
+		reason    string
+		window    time.Duration
+	}{
+		{name: "the token grant", op: seataccess.OpLevel,
+			lost:   func(email string) string { return account(email, "setIamPolicy") },
+			reason: googlecloud.ReasonGranting, window: googlecloud.GrantSettle},
+		{name: "a project grant", delegated: true, op: seataccess.OpLevel,
+			lost:   func(string) string { return "POST /v1/projects/" + projectWeb + ":setIamPolicy" },
+			reason: googlecloud.ReasonGranting, window: googlecloud.GrantSettle},
+		{name: "a disable", delegated: true, op: seataccess.OpDisable,
+			lost:   func(email string) string { return account(email, "disable") },
+			reason: googlecloud.ReasonApplying, window: googlecloud.ObserveBudget},
+		{name: "an enable", delegated: true, disabled: true, op: seataccess.OpEnable,
+			lost:   func(email string) string { return account(email, "enable") },
+			reason: googlecloud.ReasonApplying, window: googlecloud.ObserveBudget},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := newSyncWorld(t, "", projectWeb)
+			session, err := w.vendor.Open(t.Context(), w.open())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := seataccess.Desired{Enabled: true, Level: config.GoogleCloudLevelViewer, Scope: []string{projectWeb}}
+			apply := func(op seataccess.Op, index int, rec *seataccess.Record, prior ...seataccess.StepResult) (
+				seataccess.StepResult, error,
+			) {
+				return session.Apply(t.Context(), seataccess.ApplyInput{
+					Seat: seataccess.SeatRef{Handle: "sre"}, Lane: lane, Want: want, Record: rec, Prior: prior,
+					Step: seataccess.Step{Op: op, Index: index},
+				})
+			}
+			made, err := apply(seataccess.OpCreate, 0, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.delegated {
+				if _, err := apply(seataccess.OpCreate, 1, nil, made); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.f.edit(func(f *fakeGoogle) {
+				f.accounts[made.AccountID].Disabled = c.disabled
+				f.lost[c.lost(made.Account)] = http.StatusServiceUnavailable
+			})
+			written := w.clock.now()
+			res, err := apply(c.op, 0, &seataccess.Record{Account: &seataccess.Account{ID: made.AccountID, Name: made.Account}})
+			if googleauth.Status(err) != http.StatusServiceUnavailable {
+				t.Fatalf("the step answered %v, want the lost write's 503: the case's own premise", err)
+			}
+			if s := res.Settling; s == nil || s.Reason != c.reason || !s.Until.Equal(written.Add(c.window)) {
+				t.Fatalf("the failed step answers %+v, want %s until %v", s, c.reason, written.Add(c.window))
+			}
+		})
+	}
+}
+
+// AN ACCOUNT MADE BY A STEP THAT THEN FAILED STILL SETTLES: Google is still
+// creating it whatever its read-back showed, so the step answers that wait
+// beside its failure.
+//
+// Mutation: answer a failed read-back with the account alone, and the wait
+// is lost.
+func TestAnAccountMadeByAStepThatThenFailedStillSettles(t *testing.T) {
+	t.Parallel()
+	w := newSyncWorld(t, "", projectWeb)
+	session, err := w.vendor.Open(t.Context(), w.open())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// EVERY READ OF THE NEW ACCOUNT IS STALE past the bound.
+	w.f.edit(func(f *fakeGoogle) { f.lag = 1 << 20 })
+	made := w.clock.now()
+	res, err := session.Apply(t.Context(), seataccess.ApplyInput{
+		Seat: seataccess.SeatRef{Handle: "sre"}, Lane: lane,
+		Step: seataccess.Step{Op: seataccess.OpCreate, Index: 0, Verb: seataccess.VerbCreate},
+		Want: seataccess.Desired{Enabled: true, Level: config.GoogleCloudLevelViewer, Scope: []string{projectWeb}},
+	})
+	if err == nil || res.AccountID == "" {
+		t.Fatalf("the create answered %+v, %v; want its account and a failed read-back: the case's own premise", res, err)
+	}
+	if s := res.Settling; s == nil || s.Reason != googlecloud.ReasonCreating ||
+		!s.Until.Equal(made.Add(googlecloud.ObserveBudget)) {
+		t.Fatalf("the failed create answers %+v, want Google creating the account until %v", s,
+			made.Add(googlecloud.ObserveBudget))
 	}
 }
 

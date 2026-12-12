@@ -138,15 +138,18 @@ type fakeGoogle struct {
 
 	// lag is how many reads of a resource answer it as it stood before a
 	// write, set on each resource as the write lands.
-	lag          int
-	accountPast  map[string]*fakeAccount
-	accountLag   map[string]int
-	policyPast   map[string]googlecloud.Policy
-	policyLag    map[string]int
-	notYet       map[string]int
-	notYetFirst  int
-	conflicts    map[string]int
-	refuse       map[string]int
+	lag         int
+	accountPast map[string]*fakeAccount
+	accountLag  map[string]int
+	policyPast  map[string]googlecloud.Policy
+	policyLag   map[string]int
+	notYet      map[string]int
+	notYetFirst int
+	conflicts   map[string]int
+	refuse      map[string]int
+	// lost applies a call by method and path, then answers it this status:
+	// Google wrote, and its answer never said so.
+	lost         map[string]int
 	quota        int
 	mintRefusals int
 	// page is how many projects one search page holds; zero is all.
@@ -193,7 +196,8 @@ func newFakeGoogle(t testing.TB, pub *ecdsa.PublicKey, clock *testClock) *fakeGo
 		roles:       map[string]googlecloud.Role{},
 		accountPast: map[string]*fakeAccount{}, accountLag: map[string]int{},
 		policyPast: map[string]googlecloud.Policy{}, policyLag: map[string]int{},
-		notYet: map[string]int{}, conflicts: map[string]int{}, refuse: map[string]int{}, quota: 100,
+		notYet: map[string]int{}, conflicts: map[string]int{}, refuse: map[string]int{},
+		lost: map[string]int{}, quota: 100,
 	}
 	f.accounts["100000000000000000001"] = &fakeAccount{
 		ID: "crewlet-provisioner", Email: provisioner, UniqueID: "100000000000000000001",
@@ -381,6 +385,16 @@ func (f *fakeGoogle) serve(w http.ResponseWriter, r *http.Request) {
 		f.fail(w, status, http.StatusText(status), "refused by the test")
 		return
 	}
+	if status, ok := f.lost[key]; ok {
+		f.route(httptest.NewRecorder(), r, path)
+		f.fail(w, status, http.StatusText(status), "applied, then lost by the test")
+		return
+	}
+	f.route(w, r, path)
+}
+
+// route answers a call as Google does, the fake's lock held.
+func (f *fakeGoogle) route(w http.ResponseWriter, r *http.Request, path string) {
 	if path == "/v1/token" && r.Method == http.MethodPost {
 		f.sts(w, r)
 		return
@@ -415,7 +429,7 @@ func (f *fakeGoogle) serve(w http.ResponseWriter, r *http.Request) {
 		project, method, _ := strings.Cut(strings.TrimPrefix(path, "/v1/projects/"), ":")
 		f.projectRoute(w, r, project, method)
 	default:
-		f.fail(w, http.StatusNotFound, "NOT_FOUND", "no route "+key)
+		f.fail(w, http.StatusNotFound, "NOT_FOUND", "no route "+r.Method+" "+path)
 	}
 }
 

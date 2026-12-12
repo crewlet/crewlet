@@ -23,7 +23,7 @@ func (w *clientWorld) delegated(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.c.EditAccountPolicy(t.Context(), sa.Email, func(p *googlecloud.Policy) bool {
+	if _, err := w.c.EditAccountPolicy(t.Context(), sa.Email, func(p *googlecloud.Policy) bool {
 		return googlecloud.Grant(p, "serviceAccount:"+provisioner, []string{"roles/iam.serviceAccountTokenCreator"})
 	}); err != nil {
 		t.Fatal(err)
