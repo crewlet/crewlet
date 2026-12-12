@@ -308,6 +308,10 @@ own. That is exact while one broker member leads the bucket, and off by two
 members' disagreement, two hours at most, across a change of its leader; a
 one-time setup state's spent claim is held past that
 ([ADR-0210](../../adr/0210-every-instant-a-store-stamps-is-judged-on-its-own-buckets-clock.md)).
+The [identity trail's](../concepts/identity-and-access.md#two-retention-horizons-and-one)
+retention horizons, and the instants its log stamped (a session's end, an
+invitation's redemption, a credential's revocation), are read on that log's
+clock the same way.
 
 NTP keeps machines within milliseconds of each other; a host without it drifts,
 and a virtual machine restored from a snapshot can come back hours off.

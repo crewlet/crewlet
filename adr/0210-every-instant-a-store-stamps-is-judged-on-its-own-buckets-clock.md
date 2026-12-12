@@ -20,6 +20,15 @@
   - `internal/maintenance.TestAMarkStampedOnOneNodeIsJudgedOnAnotherByTheRegistrysClock`
   - `internal/maintenance.TestAMarkStampedByOneWorkerIsJudgedByAnotherOnTheBucketsClock`
   - `internal/redeliver.TestABeatAfterAnHourWithNoNodeServingRecordsTheAbsence`
+  - `internal/iamdomain.TestAPublisherAnHourOffTheLogResolvesTheSamePositions`
+  - `internal/iamdomain.TestAnInstantTheBrokerStampedIsJudgedOnTheLogsClockWhateverTheNodeReads`
+  - `internal/iamdomain.TestAFleetDeadlineIsJudgedOnFleetTimeWhateverTheLogsClockReads`
+  - `internal/iamdomain.TestTheLogsClockIsReadOncePerTick`
+  - `internal/iamdomain.TestEachColumnIsCollectedAgainstItsOwnCarriedInstant`
+  - `internal/iamdomain.TestAnUnreadLogClockBoundsNothingTheLogStamped`
+  - `internal/iamdomain.TestAnOlderBuildRetainsWhatTheLogsClockNowJudges`
+  - `internal/iamdomain.TestTwoNodesStoreTheBrokersRevocationAndDeleteIdenticalRows`
+  - `internal/queue/jetstream.TestTheLogsClockIsTheOneItsRecordsAreStampedOn`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -41,6 +50,24 @@ spends, is held for at least that thing's life plus both sides' clock error
 plus twice `objstore.AssumedClockSkew`, and its bucket keeps every message at
 least that long.
 
+**A log's stamp is judged on that log's clock the same way.** The identity
+log's leader stamps every trail row's `broker_at` and every instant its applier
+stores: a session's end, an invitation's redemption, a credential's
+revocation. The retention sweep's publisher reads that log's clock
+(`iamdomain.LogClock`) once a tick, resolves the trail's horizons on it and
+carries `Closed`, the row grace before it, for those instants. A deadline
+issued on the fleet's time (a session's absolute deadline, an invitation's
+expiry, a credential's) stays on it, carried as `Expired` at its earliest edge
+(ADR-0203). Every node deletes by the carried values, so no node's clock, the
+publisher's included, moves a row. A tick that cannot read the log's clock
+carries no horizon and no `Closed`, and those rows wait for one that can; no
+other clock stands in. The applier stores a revocation as the broker's instant
+of the record that made it, kept by every later record, and the document keeps
+its writer's only to order what a full set drops. Both change what an apply
+does, so they are the identity log's record version 4
+(`iamdomain.LogClockVersion`), which an older build retains rather than
+applies another way.
+
 ADR-0201 measures every node against the fleet and states the premise this
 rests on: exact while one leader stamps and judges, off by two members'
 disagreement across a failover.
@@ -53,9 +80,3 @@ two hours of lateness at every site and still failed early wherever the
 allowance was left out. A node an hour ahead took over a claim still held,
 sent a mail twice, and silenced the webhook edge's beat for an hour. Reading the bucket's clock costs one read
 per judgment, already on the path that read the record.
-
-## What this does not decide
-
-The identity log's retention sweep, whose horizons and expiry bound
-(`Expired`) are judged against columns the log stamps rather than a
-coordination bucket, is the next piece's.
