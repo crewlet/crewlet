@@ -1143,6 +1143,7 @@ func fullDeps(t *testing.T) builtin.Deps {
 			// AND THE MOVE, AND THE WATCH.
 			Moves:   newFakeTracker().moves,
 			Watches: newFakeWatcher().as,
+			Fleet:   watchFleet,
 			Search:  newFakeTracker(),
 			// AND THE PROJECT FILES, both halves and the store their
 			// bytes live in — the four file tools register only with all

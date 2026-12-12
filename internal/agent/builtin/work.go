@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -152,6 +153,10 @@ type WorkDeps struct {
 	// Watches resolves the watch side for one actor (watch.go); nil omits
 	// watch_work_item.
 	Watches func(actor Actor) WorkWatcher
+
+	// Fleet is the fleet's time a watch's end is converted to as it is
+	// registered (watch.Registration.End); nil omits watch_work_item.
+	Fleet func() fleettime.Clock
 
 	// Search ranks work items by text (worksearch.go says why it is its own
 	// verb). A value: one corpus for everybody.

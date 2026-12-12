@@ -109,6 +109,13 @@
   - `internal/seataccess.TestASyncWithNoFleetClockIsRefused`
   - `internal/googlecloud.TestEachSpanIsNeverEarlierThanTheRawTermItReplaced`
   - `internal/googlecloud.TestAnObserveWithNoFleetClockIsRefused`
+  - `internal/watch.TestAWatchsEndIsNeverEarlyOnAnotherNode`
+  - `internal/watch.TestAWatchsEndIsRoundedUpToItsRow`
+  - `internal/watch.TestAWatchsNextRunIsNeverEarlyOnTheNextHolder`
+  - `internal/watch.TestADutyWithNoFleetClockIsRefused`
+  - `internal/agent/builtin.TestAWatchsEndIsConvertedAtReceipt`
+  - `internal/worklet.TestAWatchsEndEncodesAsItsTimeDid`
+  - `internal/worklet.TestAWatchEndFinerThanItsRowIsRefused`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -241,6 +248,11 @@ syncing node converts its vendor's guess on the pass's reading
 (`fleettime.Deadline.Later`), and every judge (`seataccess.ToolOf`, the sync,
 Google Cloud's read-back bound and `googlecloud.GrantSettled`, each a span
 past the settling built with `Deadline.Plus`) reads `seataccess.SettleClock`.
+A watch's end is another: the registering node converts the `until` an agent
+names on the reading it validated it against (`watch.Registration.End`,
+rounded up to the microsecond its row keeps), and the duty's holder judges it
+on `watch.Clock`. A watch's next run is minted the same way by the holder that
+ran it (`watch.Run.Next`) and judged by whichever node holds the duty next.
 
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the

@@ -1528,8 +1528,10 @@ func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 		Moves: func(actor builtin.Actor) builtin.WorkMover {
 			return halves.as(actor)
 		},
-		// THE WATCHES, where this node holds the tracker it writes them to.
+		// THE WATCHES, where this node holds the tracker it writes them to, and
+		// the fleet's time a watch's end is converted to as it is registered.
 		Watches: e.workWatches(),
+		Fleet:   e.FleetTime,
 		// THE PROJECT'S FILES: rows through the same halves, bytes through this
 		// node's object client, which reaches the data nodes directly, never
 		// through the estate service.

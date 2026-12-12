@@ -352,6 +352,7 @@ func fullSurface(t *testing.T) *operator.Server {
 				Merges:          func(builtin.Actor) builtin.WorkMerger { return nil },
 				Moves:           func(builtin.Actor) builtin.WorkMover { return nil },
 				Watches:         func(builtin.Actor) builtin.WorkWatcher { return nil },
+				Fleet:           func() fleettime.Clock { return fleettime.New(nil, nil) },
 				Search:          struct{ builtin.WorkSearcher }{},
 				ViewWriter:      func(builtin.Actor) builtin.ViewWriter { return nil },
 				CatalogueWriter: func(builtin.Actor) builtin.CatalogueWriter { return nil },

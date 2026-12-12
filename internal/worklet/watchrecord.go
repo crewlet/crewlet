@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -87,13 +88,15 @@ type WatchRecord struct {
 	// The definition, on a registered record: the seat that reads it and
 	// whose item it wakes, the check, its cadence and its last instant, and
 	// what wakes it. Said is the check in the engine's words, the item's
-	// wait reason ("watching the latest deploy.yml run").
-	Seat   string          `json:"seat,omitempty"`
-	Check  json.RawMessage `json:"check,omitempty"`
-	Every  int64           `json:"every_seconds,omitempty"`
-	Until  *time.Time      `json:"until,omitempty"`
-	WakeOn WakeOn          `json:"wake_on,omitempty"`
-	Said   string          `json:"said,omitempty"`
+	// wait reason ("watching the latest deploy.yml run"). Until is fleet
+	// time, converted by the registering node before the record is written
+	// (internal/watch's Registration.End).
+	Seat   string              `json:"seat,omitempty"`
+	Check  json.RawMessage     `json:"check,omitempty"`
+	Every  int64               `json:"every_seconds,omitempty"`
+	Until  *fleettime.Deadline `json:"until,omitempty"`
+	WakeOn WakeOn              `json:"wake_on,omitempty"`
+	Said   string              `json:"said,omitempty"`
 
 	// Result is a changed run's result, and an ended watch's last one.
 	Result *WatchResult `json:"result,omitempty"`
@@ -135,6 +138,11 @@ func (r WatchRecord) check() error {
 		switch {
 		case r.Seat == "" || !json.Valid(r.Check) || r.Every <= 0 || r.Until == nil:
 			return invalid("watch %s's definition names no seat, check, cadence or until", r.Watch)
+		case r.Until.Shown().Nanosecond()%int(time.Microsecond) != 0:
+			// The row keeps microseconds (store.EncodeTime), and a truncated
+			// end would pass early: the minter rounds up (watch's End).
+			return invalid("watch %s's until %s is finer than the microsecond its row keeps",
+				r.Watch, r.Until.Shown().Format(time.RFC3339Nano))
 		case !r.WakeOn.Valid():
 			return invalid("watch %s wakes on %q", r.Watch, r.WakeOn)
 		case r.Said == "" || len(r.Said) > MaxWatchSaid:
@@ -198,14 +206,14 @@ func (w *Writer) RecordWatch(ctx context.Context, opID string, rec WatchRecord) 
 
 // Watch is one watch as an item's detail and the watch duty read it.
 type Watch struct {
-	ID     string          `json:"id"`
-	Task   string          `json:"task"`
-	Seat   string          `json:"seat"`
-	Check  json.RawMessage `json:"check"`
-	Every  int64           `json:"every_seconds"`
-	Until  time.Time       `json:"until"`
-	WakeOn WakeOn          `json:"wake_on"`
-	Said   string          `json:"said"`
+	ID     string             `json:"id"`
+	Task   string             `json:"task"`
+	Seat   string             `json:"seat"`
+	Check  json.RawMessage    `json:"check"`
+	Every  int64              `json:"every_seconds"`
+	Until  fleettime.Deadline `json:"until"`
+	WakeOn WakeOn             `json:"wake_on"`
+	Said   string             `json:"said"`
 
 	// First is the first result kept that is not an error, the one a change
 	// is judged against; Last the latest kept. Each is nil until a run keeps
@@ -229,6 +237,10 @@ func (w Watch) Active() bool { return w.Ended == nil }
 const watchColumns = `id, task_id, seat, spec, every_seconds, until, wake_on, said,
 	first_result, last_result, ended_at, end_reason, ended_by, created_by, created_at`
 
+// scanWatch is one watch's row as [watchColumns] reads it; its until column
+// holds the deadline its registered record carried.
+//
+//fleettime:decode
 func scanWatch(scan func(...any) error) (Watch, error) {
 	var w Watch
 	var spec string
@@ -253,7 +265,7 @@ func scanWatch(scan func(...any) error) (Watch, error) {
 		}
 		*r.to = &res
 	}
-	w.Until, w.CreatedAt = store.DecodeTime(until), store.DecodeTime(created)
+	w.Until, w.CreatedAt = fleettime.StoredDeadline(store.DecodeTime(until)), store.DecodeTime(created)
 	w.Ended = nullInstantOf(ended)
 	return w, nil
 }
