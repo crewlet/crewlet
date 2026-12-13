@@ -367,7 +367,7 @@ func SoloNode(t testing.TB, o SoloOptions) *SoloFleet {
 			objects = o.WrapObjects(id, objects)
 		}
 		f.git = append(f.git, StartGitletNode(t, GitOptions{
-			ID: id, Dir: filepath.Join(f.dir, id, "git"), Estate: seam, Reads: reads,
+			ID: id, Dir: filepath.Join(f.dir, id, "git"), Estate: seam, Reads: reads, LogClock: f.data,
 			Compactions: compactions, Expunges: f.expunge, Maintainers: soloMaintainers{f: f, i: i},
 			Objects: func() objstore.Backend { return objects }, Limits: o.Limits, Timing: o.Timing,
 			Faults: o.Faults, Credentials: f.creds, Runs: f.runs, Audit: f.record, Fetched: f.recordFetched,

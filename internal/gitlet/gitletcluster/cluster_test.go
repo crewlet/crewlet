@@ -213,7 +213,7 @@ func startClusterOf(t testing.TB, backend string, broker js.Config) *cluster {
 	}
 	for _, m := range c.members {
 		g := gitlettest.StartGitletNode(t, gitlettest.GitOptions{
-			ID: m.id, Dir: filepath.Join(m.dir, "git"), Estate: memberEstate{m}, Reads: m.read,
+			ID: m.id, Dir: filepath.Join(m.dir, "git"), Estate: memberEstate{m}, Reads: m.read, LogClock: m.data,
 			Compactions: m.compact, Expunges: m.expunge, Maintainers: memberMaintainers{m},
 			Objects: m.backend, Faults: c.faults, Credentials: c.creds, Runs: c.runs, Audit: c.record,
 			MaxTransfers: transfers, Roster: m.roster, Current: m.current,

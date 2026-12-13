@@ -744,6 +744,23 @@ func (d *DataNode) LogStats(ctx context.Context) (js.LogStats, error) {
 	return p.log.Stats(ctx)
 }
 
+// Clock is the code log's clock read through this node's own client, the one
+// its broker stamps every record on, moved with the fleet's Clock as the
+// instants its records are applied at are: what a Gitlet node's compactor and
+// mirrors age the rows' instants on (compact.Options.LogClock).
+func (d *DataNode) Clock(ctx context.Context) (time.Time, error) {
+	p := d.proc()
+	if p == nil {
+		return time.Time{}, fmt.Errorf("gitlettest: the code log's clock through data node %s, which is not "+
+			"running", d.o.ID)
+	}
+	at, err := p.log.Clock(ctx)
+	if err != nil || d.o.Clock == nil {
+		return at, err
+	}
+	return at.Add(d.o.Clock.offset()), nil
+}
+
 // PauseApplier halts the node's applier until resume, which moves its
 // consumer back to the checkpoint and runs it again: the engine's halt and
 // resume. t reports a resume that could not move the consumer.
