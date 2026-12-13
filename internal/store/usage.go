@@ -480,9 +480,10 @@ func (d *DB) UsageMark(ctx context.Context, w UsageWindow) (UsageMark, error) {
 	return m, nil
 }
 
-// UsageRederive is what custody settles ask of the usage publisher: derive
-// every day from the one Since falls in again, because rows that count now
-// were not counted when those days were last published.
+// UsageRederive is what custody settles, and records charged in a day older
+// than a tick derives ([markLateCharge]), ask of the usage publisher: derive
+// every day from the one Since falls in, or Label names, again, because rows
+// that count now were not counted when those days were last published.
 type UsageRederive struct {
 	// Since is the oldest instant of a usage row a settle has made count and
 	// the publisher has not cleared.
@@ -607,6 +608,14 @@ func markUsageRederive(ctx context.Context, tx *sql.Tx, batchID string) error {
 	if started.Valid {
 		since.Int64 = min(since.Int64, started.Int64)
 	}
+	return putUsageMark(ctx, tx, since.Int64, label.String)
+}
+
+// putUsageMark marks the days from the one `since` falls on, and from the day
+// `label` names, as owed a derivation, on the caller's transaction: onto the
+// mark of since's UTC day, lowering its instant and its label, and stamped
+// above every mark there is ([markUsageRederive] has why).
+func putUsageMark(ctx context.Context, tx *sql.Tx, since int64, label string) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO usage_rederive (day, since, seq, label)
 		VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM usage_rederive), ?)
@@ -615,10 +624,29 @@ func markUsageRederive(ctx context.Context, tx *sql.Tx, batchID string) error {
 		                                label = CASE WHEN label = '' THEN excluded.label
 		                                             WHEN excluded.label = '' THEN label
 		                                             ELSE MIN(label, excluded.label) END`,
-		floorDiv(since.Int64, usageMarkDay), since.Int64, label.String); err != nil {
+		floorDiv(since, usageMarkDay), since, label); err != nil {
 		return fmt.Errorf("mark the days it changed: %w", err)
 	}
 	return nil
+}
+
+// zoneAhead is the most a company's clock can run ahead of UTC: +14:00, the
+// Line Islands. A label is a company day, and the store knows no zone.
+const zoneAhead = 14 * time.Hour
+
+// markLateCharge marks the oldest day a record this node writes was charged
+// in, when that day can be older than the two a publisher's tick derives —
+// before the day before the latest company day the record's instant can fall
+// on. A phase charged over days is recorded once, at its end, and nothing else
+// names those days again. A custody batch is marked when it settles instead.
+func markLateCharge(ctx context.Context, tx *sql.Tx, at time.Time, days []SpendDay) error {
+	if len(days) == 0 {
+		return nil
+	}
+	if days[0].Day >= at.UTC().Add(zoneAhead).AddDate(0, 0, -1).Format(time.DateOnly) {
+		return nil
+	}
+	return putUsageMark(ctx, tx, EncodeTime(at), days[0].Day)
 }
 
 // floorDiv is a / b rounded towards minus infinity, so an instant before the

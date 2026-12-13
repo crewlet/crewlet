@@ -471,7 +471,10 @@ func (l *EventLog) Append(ctx context.Context, rec EventRecord) error {
 		return err
 	}
 	if err := l.db.Tx(ctx, func(tx *sql.Tx) error {
-		return row.insert(ctx, tx)
+		if err := row.insert(ctx, tx); err != nil {
+			return err
+		}
+		return markLateCharge(ctx, tx, row.rec.Time, row.spend.Days)
 	}); err != nil {
 		return fmt.Errorf("store: append event %s: %w", rec.ID, err)
 	}

@@ -936,3 +936,50 @@ func TestAnOlderDaysFullLogSkipIsSentWhenTheLogHasRoom(t *testing.T) {
 			"skipped for the full log", got)
 	}
 }
+
+// A DAY ONLY A CHARGE'S LABEL HOLDS IS DERIVED.
+//
+// A review charged three days back and recorded today counts in the days its
+// charges named: one a tick fingerprints neither as today nor as yesterday, and
+// no row of its own instant falls on. The record marks that day as this node
+// writes it, and the next tick derives it, each day holding its own share.
+//
+// Mutation: derive the older days from the marks' instants alone, or leave a
+// record this node writes unmarked, and three days back never holds its share.
+func TestADayOnlyLabelledRowsHoldIsDerived(t *testing.T) {
+	t.Parallel()
+	own := openStore(t)
+	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
+	ev := &events{t: t, db: own}
+	ev.phase(noon.Add(-time.Hour), "seat-1", "t-today", "execute", "", 5, 1)
+	p, _, _ := newClockedPublisher(t, own, nil, &clock{t: noon})
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	old := daysBack(noon, 3, 10)
+	ev.add("agent_phase_completed", noon.Add(-time.Minute), "seat-2", "Dev", map[string]any{
+		"agent_id": "seat-2", "role": "Dev", "turn_id": "t-long", "phase": "review",
+		"model": "m-1", "provider_key": "primary",
+		"input_tokens": 90, "output_tokens": 9, "total_tokens": 99,
+		"spend_days": []any{
+			map[string]any{"day": chargeDay(old, santiago), "input_tokens": 60,
+				"output_tokens": 6, "total_tokens": 66},
+			map[string]any{"day": chargeDay(noon, santiago), "input_tokens": 30,
+				"output_tokens": 3, "total_tokens": 33},
+		}})
+	if !marked(t, own) {
+		t.Fatal("the premise: a record charged three days back left no mark")
+	}
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := spendOn(t, own, old); got["seat-2"] != 60 {
+		t.Errorf("three days back holds %v, want the review's 60 charged in it", got)
+	}
+	if got := spendOn(t, own, noon); got["seat-2"] != 30 {
+		t.Errorf("today holds %v, want the review's 30 charged in it", got)
+	}
+	if marked(t, own) {
+		t.Error("the mark outlived the pass that published every day it named")
+	}
+}

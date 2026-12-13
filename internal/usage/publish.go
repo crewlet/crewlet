@@ -591,6 +591,18 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 		if marked && (from.IsZero() || mark.Since.Before(from)) {
 			from = mark.Since
 		}
+		// AND FROM THE OLDEST DAY THE MARKED ROWS WERE CHARGED IN, which can
+		// be before the day they fall on: a row counts in its charge's day.
+		// Unread, the marks stay for the next tick.
+		if marked && mark.Label != "" {
+			labelled, err := p.labelStart(ctx, mark.Label, loc)
+			if err != nil {
+				failed = append(failed, err)
+				olderSettled = false
+			} else if from.IsZero() || labelled.Before(from) {
+				from = labelled
+			}
+		}
 		if older, err = p.olderDays(ctx, from, window[0], now, loc); err != nil {
 			failed = append(failed, err)
 			olderSettled = false
@@ -902,6 +914,25 @@ func (p *Publisher) forget(now time.Time, window []period.Window, loc *time.Loca
 			delete(p.short, key)
 		}
 	}
+}
+
+// labelStart is the first instant of the day `label` names as this node cuts
+// it, or of its natural day where that cut holds no instants: from there
+// [Publisher.olderDays] walks on to the next day that holds some.
+func (p *Publisher) labelStart(ctx context.Context, label string, loc *time.Location) (time.Time, error) {
+	natural, err := period.Parse(period.Day, label, loc)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("usage: a re-derive mark names day %q, which is no "+
+			"company day: %w", label, err)
+	}
+	day, ok, err := p.windowOf(ctx, natural)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !ok {
+		return natural.Start, nil
+	}
+	return day.Start, nil
 }
 
 // lower moves the process's own bound back to t if t is older.
