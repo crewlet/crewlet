@@ -209,9 +209,12 @@
 // gave it a cursor, since an older hub refuses a parameter it does not
 // declare. The kinds are ended ([CommandKind]), how a person's control
 // ended, in the engine's words for the model, which [ClosingWords] close once
-// after every end the model is told of; and batch, a person's input
-// ([Batch], [Event]), which the box reads whole against this build's lists
-// and bounds, or refuses as undeclared, and answers, never naming its words.
+// after every end the model is told of; told, that a run's wait for the
+// hand-back told the model of the end at its epoch, so the box tells it no
+// more; and batch, a person's input ([Batch], [Event]), which the box reads
+// whole against this build's lists and bounds, or refuses as undeclared, and
+// answers, never naming its words. A box of an older build skips a kind it
+// does not read, and tells the model that end once more itself.
 //
 // A box's check-in names what its helper plays of a person's control
 // ([Play]): hold, where its supervisor keeps the model off the browser while

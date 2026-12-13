@@ -168,6 +168,12 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 			c.CheckoutTool = tool
 		}
 	}
+	// AND ITS WAIT FOR A PERSON TO HAND ITS BROWSER BACK, on the job's control
+	// in this node's bridge when it is called; a browser seat's run's alone
+	// ([Company.RunnerFor]).
+	if tool := builtin.NewWaitForBrowser(runBrowserWaits{engine: e}); tool != nil {
+		c.BrowserWaitTool = tool
+	}
 	// THE SHARED MCP SERVERS, straight after the builtins, since every
 	// seat's surface is cloned from this one. Per-role children belong to a
 	// seat's lease and this node holds only some seats, so they are

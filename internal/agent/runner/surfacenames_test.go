@@ -18,9 +18,9 @@ import (
 // internal/toolname's walk holds every string literal in the module to the
 // tool names a model is offered ([toolnametest.Names]). A phase surface also
 // offers tools no registry row names (the submissions, the discovery pair,
-// `delegate`, the executor's ask tool); one the set lacks is a name the walk
-// never reads, so a literal copy of it passes. So each is held to the set
-// here, where the surfaces are built.
+// `delegate`, `ask_and_wait`, `wait_for_browser`); one the set lacks is a name
+// the walk never reads, so a literal copy of it passes. So each is held to
+// the set here, where the surfaces are built.
 //
 // Mutation: declare `ask_and_wait` beside its implementation alone again
 // (builtin.AskAndWaitTool a literal and toolname.AskAndWait gone) and the
@@ -37,6 +37,7 @@ func TestEveryToolAPhaseSurfaceOffersOfItsOwnIsANameTheWalkReads(t *testing.T) {
 		launcher: launcher,
 		ask:      builtin.NewAskAndWait(builtin.RunAskDeps{Desk: noAsks{}}),
 		subagent: &runner.SubagentConfig{Limits: shipped()},
+		browser:  builtin.NewWaitForBrowser(noBrowserWaits{}),
 	})
 	if _, _, err := r.Execute(context.Background(), 1, "", nil); err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -88,12 +89,12 @@ func TestEveryToolAPhaseSurfaceOffersOfItsOwnIsANameTheWalkReads(t *testing.T) {
 			}
 		}
 	}
-	// THE CONTROL: the run's two endings are among the executor's tools, so
-	// the case read the surface the run is offered.
+	// THE CONTROL: the run's two endings and its browser wait are among the
+	// executor's tools, so the case read the surface the run is offered.
 	executor := toolNames(launcher.last(t).Surface.ToolDefs())
-	for _, ending := range []string{runner.SubmitWorkTool, builtin.AskAndWaitTool} {
-		if !slices.Contains(executor, ending) {
-			t.Errorf("the executor's run offers %v, without %s", executor, ending)
+	for _, own := range []string{runner.SubmitWorkTool, builtin.AskAndWaitTool, builtin.WaitForBrowserTool} {
+		if !slices.Contains(executor, own) {
+			t.Errorf("the executor's run offers %v, without %s", executor, own)
 		}
 	}
 }

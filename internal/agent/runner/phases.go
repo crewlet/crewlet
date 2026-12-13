@@ -205,6 +205,12 @@ type Config struct {
 	// repository to the running job's row, as no other phase does. Nil offers none.
 	Checkout tools.Callable
 
+	// Browser is the tool a browser seat's executor run waits through for a
+	// person to hand its browser back (`wait_for_browser`, ADR-0191), offered
+	// beside the ask: no other phase's run has a browser a person can take.
+	// Nil offers none, as for every seat without a browser.
+	Browser tools.Callable
+
 	// Hold records a call the executor's run makes to a tool at Needs approval as
 	// the question it parks on (internal/agent/builtin's CallHold, ADR-0077),
 	// installed on that run's surface alone. Nil holds none and the surface
@@ -1777,6 +1783,15 @@ func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round
 			return nil, fmt.Errorf("runner: %s: %w", ph, err)
 		}
 		active = append(active, r.cfg.Checkout.Name())
+	}
+	// AND ITS WAIT FOR A PERSON TO HAND ITS BROWSER BACK, for the same reason.
+	if ph == phase.Execute && r.cfg.Browser != nil {
+		var err error
+		snapshot, err = snapshot.With(tools.Entry{Tool: r.cfg.Browser, Origin: tools.OriginBuiltin})
+		if err != nil {
+			return nil, fmt.Errorf("runner: %s: %w", ph, err)
+		}
+		active = append(active, r.cfg.Browser.Name())
 	}
 
 	// The discovery pair reaches its surface through a closure, a real cycle:

@@ -439,16 +439,18 @@ export class Relay {
 
   // recordsOf is the records commands are handed on as, in their order: each
   // of a kind this build reads, past the cursor, where one at or below it is
-  // a repeat, a batch under its own seq; a kind it does not read is logged
-  // once a hub and handed on to nothing, so a newer hub's command never ends
-  // the supervisor's link. A batch's events go on as the hub wrote them: the
-  // supervisor reads them whole or refuses the batch.
+  // a repeat, a batch under its own seq, a told with its epoch alone; a kind
+  // it does not read is logged once a hub and handed on to nothing, so a newer
+  // hub's command never ends the supervisor's link. A batch's events go on as
+  // the hub wrote them: the supervisor reads them whole or refuses the batch.
   recordsOf(commands) {
     const out = []
     for (const c of commands) {
       if (c.seq <= (this.cursor ?? 0)) continue
       if (c.kind === "ended") {
         out.push({ t: "ended", v: VERSION, epoch: c.epoch, words: c.words })
+      } else if (c.kind === "told") {
+        out.push({ t: "told", v: VERSION, epoch: c.epoch })
       } else if (c.kind === "batch") {
         out.push({ t: "batch", v: VERSION, epoch: c.epoch, seq: c.batch, boot: c.boot, events: c.events })
       } else if (!this.unread.has(c.kind)) {

@@ -1296,16 +1296,16 @@ func TestTheBriefTellsAReadyBrowserAndAWithheldOneInTheEnginesWords(t *testing.T
 
 // THE BRIEF TELLS A BROWSER SEAT HOW A PERSON TAKES ITS BROWSER, in the words
 // it is told as it happens: every call refused while a person holds it, closed
-// as each refusal is (browser.OtherWorkWords); one call refused as their
-// control ends, giving the note they handed it back with, closed as that
-// refusal is (browser.SnapshotWords); and never ending its run for it
-// (browser.GoOnWords). All ASCII, and promising nothing a harness may
-// withhold. A ready browser below the floor relays no screen, so nobody can
-// take it, and is told none of it.
+// as each refusal is (browser.OtherWorkWords, naming the wait for a
+// hand-back); one call refused as their control ends, with the note they
+// handed it back with, unless the wait told the end first, closed as that
+// refusal is (browser.SnapshotWords); never ending its run for it
+// (browser.GoOnWords). All ASCII, promising nothing a harness may withhold. A
+// ready browser below the floor, which nobody can take, is told none of it.
 //
-// Mutations, each red: drop the call refused once, or its note; write the
-// refusal's close as a literal of other words; say "where your harness
-// allows"; tell every ready browser of a take.
+// Mutations, each red: drop the call refused once, or its note; quote the
+// refusal's close in other words, or ones naming no wait; drop the wait's
+// sentence; say "where your harness allows"; tell one below the floor.
 func TestTheBriefTellsABrowserSeatHowAPersonTakesItsBrowser(t *testing.T) {
 	t.Parallel()
 	below := BrowserOutcome{}
@@ -1320,12 +1320,16 @@ func TestTheBriefTellsABrowserSeatHowAPersonTakesItsBrowser(t *testing.T) {
 		"while a person has it, your browser tools are refused with a message saying who has it and since " +
 			"when. " + browser.OtherWorkWords,
 		"When their control ends, your next browser call is refused once, saying how it ended and giving " +
-			"you any note of theirs that reached your browser. " + browser.SnapshotWords,
+			"you any note of theirs that reached your browser; an end that " + toolname.WaitForBrowser +
+			" told you of first is usually not told again. " + browser.SnapshotWords,
 		browser.GoOnWords,
 	} {
 		if strings.Count(brief, said) != 1 {
 			t.Errorf("the ready paragraph does not say %q once:\n%s", said, brief)
 		}
+	}
+	if !strings.Contains(browser.OtherWorkWords, "call "+toolname.WaitForBrowser+" to wait") {
+		t.Errorf("the words closing every refusal, %q, name no wait for a hand-back", browser.OtherWorkWords)
 	}
 	for i, r := range brief {
 		if r > 0x7e || r < 0x20 {

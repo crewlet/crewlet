@@ -9,6 +9,25 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/toolname"
+)
+
+// The words a wait for a hand-back answers with no end to tell ([Job.Wait]),
+// each true of what the job knows as it answers, and naming the tool where
+// calling it again can help.
+const (
+	// notTakenWords is a wait at its bound, the job's last read finding
+	// nobody holding the browser and its word not spent.
+	notTakenWords = "Nobody has your browser. Call " + toolname.WaitForBrowser + " again to go on waiting " +
+		"for a person to take it and hand it back, or go on with your work."
+	// untakableWords is a wait nobody can take the browser for: its node
+	// follows no control, its hub serves no browser to take, or its box
+	// cannot hold.
+	untakableWords = "Nobody can take your browser now, so there is nothing to wait for."
+	// unknownWords is a wait at its bound while the lease is unread, or with
+	// no opening of the job's to ask: unknown is no end.
+	unknownWords = "Crewlet cannot tell right now whether a person has your browser. Call " +
+		toolname.WaitForBrowser + " again to go on waiting."
 )
 
 // refusalWords is what the model is told of a browser call refused while
