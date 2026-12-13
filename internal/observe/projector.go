@@ -36,13 +36,13 @@ type Projector struct {
 	queue queue.EventQueue
 	stop  queue.Unsubscribe
 	// reseed reads the projection's boot seeds again ([Seeding.Again]), for
-	// a feed that may have missed events. Nil reads nothing.
+	// a feed that missed events the stream no longer holds. Nil reads nothing.
 	reseed func()
 }
 
 // NewProjector builds a projector, or nil for a node that serves no dashboard.
-// reseed is what the feed calls when it may have missed events: the boot seeds,
-// read again ([Seeding.Again]).
+// reseed is what the feed calls when it missed events the stream no longer
+// holds: the boot seeds, read again ([Seeding.Again]).
 func NewProjector(q queue.EventQueue, live Ingester, reseed func()) *Projector {
 	if q == nil || live == nil {
 		return nil
@@ -88,13 +88,15 @@ func (p *Projector) onEvent(_ context.Context, _ string, ev *events.Event) {
 	}
 }
 
-// onGap is the feed having possibly missed events: the projection holds what
-// it was told and nothing says what it was not, so the stores it was seeded
-// from are read again. Called in the feed's order, before any event after the
-// gap, so whatever the projection must forget at a gap is forgotten here.
+// onGap is the feed having missed events the stream no longer holds (a lost
+// feed the stream still covers is replayed, [queue.OnStreamGap]): the
+// projection holds what it was told and nothing says what it was not, so the
+// stores it was seeded from are read again. Called in the feed's order, before
+// any event after the gap, so whatever the projection must forget at a gap is
+// forgotten here.
 func (p *Projector) onGap(ctx context.Context) {
 	log.WarnContext(ctx, "projector_feed_gap", "pattern", topics.EventsWildcard,
-		"detail", "the live feed may have missed events; the projection's boot seeds "+
+		"detail", "the live feed missed events the stream no longer holds; the projection's boot seeds "+
 			"are read again, and every open screen is sent what they land")
 	if p.reseed != nil {
 		p.reseed()

@@ -818,6 +818,7 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 			return nil, nil, fmt.Errorf("engine: stream: %w", err)
 		}
 		q.OnFeedGap(countFeedGaps(rec))
+		q.OnFeedRestart(countFeedRestarts(rec))
 		// NO stopServer: this node dialled a broker its peers are using
 		// and must never take it down. And no `conn` either — the QUEUE
 		// owns this connection, so Close must not close it a second time
@@ -841,6 +842,7 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		return nil, nil, fmt.Errorf("engine: stream client: %w", err)
 	}
 	q.OnFeedGap(countFeedGaps(rec))
+	q.OnFeedRestart(countFeedRestarts(rec))
 	out := &Backends{Queue: q, stopServer: server.Shutdown, broker: server,
 		death: server.Death(), link: meterOf(q), window: q.LinkWindow(),
 		carrier: q.ProveDataPath}
@@ -906,6 +908,18 @@ func countFeedGaps(rec *metrics.Recorder) func(jetstream.FeedGap) {
 			return
 		}
 		rec.Add(metrics.QueueFeedGaps, 1, metrics.Attrs{"cause": string(why)})
+	}
+}
+
+// countFeedRestarts is the sink a node's queue hands each live feed's restart
+// to: crewlet.queue.feed.restarts, by why ([jetstream.Queue.OnFeedRestart]). A
+// nil recorder counts nothing.
+func countFeedRestarts(rec *metrics.Recorder) func(jetstream.FeedRestart) {
+	return func(why jetstream.FeedRestart) {
+		if rec == nil {
+			return
+		}
+		rec.Add(metrics.QueueFeedRestarts, 1, metrics.Attrs{"cause": string(why)})
 	}
 }
 

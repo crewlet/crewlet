@@ -29,9 +29,10 @@ func (g *gapQueue) SubscribeStream(ctx context.Context, pattern string, h queue.
 
 // A GAP IN THE LIVE FEED READS THE PROJECTION'S SEEDS AGAIN.
 //
-// A feed that may have missed events left the projection holding what it was
-// told and nothing of what it was not, for the life of the process; the stores
-// it was seeded from hold the rest, so the boot seeds are read again.
+// A feed that missed events the stream no longer holds left the projection
+// holding what it was told and nothing of what it was not, for the life of the
+// process; the stores it was seeded from hold the rest, so the boot seeds are
+// read again.
 //
 // Mutation: have the projector's Gap read nothing, and the seeds are read once.
 func TestAGapInTheLiveFeedReadsTheProjectionsSeedsAgain(t *testing.T) {
