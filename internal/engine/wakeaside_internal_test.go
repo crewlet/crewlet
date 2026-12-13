@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/workkey"
 )
@@ -168,6 +169,7 @@ func besideRig(t *testing.T) (*routerRig, *sandbox.Coordinator) {
 		t.Fatalf("NewManager: %v", err)
 	}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Pushes: noPushes{}, Audience: noAudience{}, Queue: r.q, Pending: r.store,
 		Manager: manager, Resume: &resumeSpy{}, Hold: seatHold{engine: r.e},
 		SeatCap: func(string) int { return 2 },

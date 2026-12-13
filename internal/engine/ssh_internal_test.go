@@ -3,8 +3,12 @@ package engine
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -73,5 +77,44 @@ func TestTheSSHPassReportsAnAuthorityItCannotSignWith(t *testing.T) {
 	off.epoch.current.Store(specCompany(t, "name: Acme\nintegrations:\n  ssh: {enabled: false}\n"))
 	if _, err := (&sshPass{engine: off}).run(t.Context(), setup.PassInput{}); !errors.Is(err, integration.ErrNotConfigured) {
 		t.Errorf("a switched-off block = %v, want not configured", err)
+	}
+}
+
+// A SERVER'S SSH TESTS GO WITH THE SERVER: the apply that removes a server
+// deletes its test with every authority and keeps those of a server it still
+// declares, and only the fleet's current company sweeps, so a node converging
+// an older revision never deletes a newer server's test.
+//
+// Mutation: let the sweep skip every test, and the removed server's stay.
+func TestAServersSSHTestsGoWithIt(t *testing.T) {
+	t.Parallel()
+	fleet := coordmem.NewFleet()
+	e := &Engine{backends: &Backends{Fleet: fleet}}
+	origin := coord.RevisionOrigin{Author: "maya", AuthorKind: iam.ActorHuman, Source: "api", CreatedAt: time.Now()}
+	current, err := fleet.Activate(t.Context(), coord.ActivationRequest{
+		RevisionID: "rev-1", Payload: []byte("{}"), At: time.Now(), Origin: origin})
+	if err != nil {
+		t.Fatalf("Activate: %v", err)
+	}
+	for _, tested := range []struct{ host, authority string }{
+		{"api-1", "SHA256:current"}, {"db-1", "SHA256:current"}, {"db-1", "SHA256:staged"},
+	} {
+		if _, err := fleet.PutSSHTest(t.Context(), coord.SSHTest{Host: tested.host, Authority: tested.authority,
+			At: time.Now(), By: "jane.doe", ByKind: iam.ActorHuman, OK: true,
+			Steps: []coord.SSHTestStep{{ID: "reach", OK: true, Detail: "Reached."}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := &Company{Config: &config.Company{Name: "Acme", Integrations: config.Integrations{
+		SSH: &config.SSH{Hosts: []config.SSHHost{{ID: "api-1", Address: "api-1.example.com"}}}}}}
+	e.clearRemovedSSHTests(t.Context(), next)
+	if all, _ := fleet.ListSSHTests(t.Context()); len(all) != 3 {
+		t.Fatalf("a company no activation named cleared tests: %+v", all)
+	}
+	next.ActivatedAt = current.At
+	e.clearRemovedSSHTests(t.Context(), next)
+	all, err := fleet.ListSSHTests(t.Context())
+	if err != nil || len(all) != 1 || all[0].Host != "api-1" {
+		t.Fatalf("tests kept %+v (%v), want only the server the company still declares", all, err)
 	}
 }

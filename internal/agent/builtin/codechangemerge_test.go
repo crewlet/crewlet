@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -231,7 +232,7 @@ func TestCloseTaskIsDecidedAsWorkletsWrite(t *testing.T) {
 			writer, closer := &codeWrites{}, &closes{}
 			deps := writeDeps(newChangeHost(workedChange()), writer)
 			deps.Tasks, deps.Closer, deps.Actor = closer, closer.as, builtin.PrincipalActor
-			operator := builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)}
+			operator := builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))}
 			person := iam.WithPrincipal(context.Background(), iam.Principal{
 				ID:   uuid.MustParse("018f3a9c-0000-7000-8000-00000000fee5"),
 				Kind: iam.KindPerson, Login: "jane.founder", Seat: "founder", Via: "pat:jane-laptop",

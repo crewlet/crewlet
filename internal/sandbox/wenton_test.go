@@ -38,9 +38,7 @@ func keptSave(t *testing.T, rig *coordRig, turnID string) SessionCapture {
 // from its provider: a loss no read of the box can take anything from.
 func lostWithItsBox(t *testing.T, rig *coordRig, run PendingRun) {
 	t.Helper()
-	rig.provider.mu.Lock()
-	rig.provider.Vanished[run.SandboxID] = true
-	rig.provider.mu.Unlock()
+	rig.provider.Vanish(run.SandboxID, true)
 	if marked, err := rig.pending.MarkLost(t.Context(), run.TurnID, run.LaunchID,
 		JobLoss{Cause: LossBoxGone, At: rig.now}); err != nil || !marked {
 		t.Fatalf("marking the job lost with its box = %v, %v", marked, err)
@@ -67,9 +65,7 @@ func TestAnEndOfATurnThatEndedOnASaveSaysItWentOn(t *testing.T) {
 	}{
 		{name: "a stop whose read found its box gone", outcome: executorkeep.OutcomeStopped,
 			end: func(t *testing.T, rig *coordRig, run PendingRun) {
-				rig.provider.mu.Lock()
-				rig.provider.Vanished[run.SandboxID] = true
-				rig.provider.mu.Unlock()
+				rig.provider.Vanish(run.SandboxID, true)
 				if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
 					t.Fatalf("StopSeat: %v", err)
 				}

@@ -56,11 +56,12 @@ Usage:
 Flags:
   -company PATH  Tier B, the company document naming the providers (default %q)
   -config PATH   Tier A, carrying the store and the secret keyring (default %q)
-  -api URL       A running node to read stored values through and store a
-                 token or bundle in; default is this node's engine when it
-                 runs, and the fleet's store itself when it is stopped. A
-                 seats node, which holds no data, names one, as does a
-                 cluster member whose engine is stopped
+  -api URL       A running node to read stored values through, store a
+                 token or bundle in, and stamp a login installed here on the
+                 fleet's time; default is this node's engine when it runs,
+                 and the fleet's store itself (and this host's clock) when it
+                 is stopped. A seats node, which holds no data, names one, as
+                 does a cluster member whose engine is stopped
   -home PATH     Read a host login from somewhere other than this user's home
   -no-smoke      Skip doctor's real completions (the tool call and both probes)
   -print-token   Write a captured token to stdout instead of the store (login only)
@@ -199,7 +200,7 @@ func runLLM(environ config.Source, args []string, stdin io.Reader, stdout, stder
 	case "export":
 		return exportLLM(ctx, providers, key, *secretStore, companySecrets, stdout)
 	case "import":
-		return importLLM(ctx, providers, key, *companyPath, companySecrets, stdin, stdout)
+		return importLLM(ctx, providers, key, *companyPath, companySecrets, stdin, stdout, stderr)
 	}
 	return nil
 }
@@ -673,7 +674,7 @@ func loginLLM(ctx context.Context, req loginRequest, stdout, stderr io.Writer) e
 	switch {
 	case req.fromHost:
 		//nolint:govet // shadow: scoped to this block; see .golangci.yml
-		taken, err := p.AdoptHostLogin(ctx, req.home)
+		taken, err := p.AdoptHostLogin(ctx, routedStamp{req.companySecrets, stderr}, req.home)
 		if err != nil {
 			return err
 		}
@@ -722,7 +723,7 @@ func loginLLM(ctx context.Context, req loginRequest, stdout, stderr io.Writer) e
 				return err
 			}
 		} else {
-			token, err = p.CaptureToken(ctx, req.stdin, stderr)
+			token, err = p.CaptureToken(ctx, routedStamp{req.companySecrets, stderr}, req.stdin, stderr)
 			if err != nil {
 				return err
 			}
@@ -791,14 +792,15 @@ func loginLLM(ctx context.Context, req loginRequest, stdout, stderr io.Writer) e
 		if password == "" {
 			return errors.New("stdin held no password")
 		}
-		if err := p.CredentialLogin(ctx, req.username, password, stdout, stderr); err != nil {
+		stamp := routedStamp{req.companySecrets, stderr}
+		if err := p.CredentialLogin(ctx, stamp, req.username, password, stdout, stderr); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "Logged %s in as %s.\n", key, req.username)
 		return nil
 
 	default:
-		if err := p.BrokerLogin(ctx, req.stdin, stdout, stderr); err != nil {
+		if err := p.BrokerLogin(ctx, routedStamp{req.companySecrets, stderr}, req.stdin, stdout, stderr); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "\nLogin written to %s.\n", p.Workspace().CredentialsDir())
@@ -1057,7 +1059,7 @@ func storeLLMSecret(ctx context.Context, companySecrets *companyStore, name, val
 // and again under the write's lock, since a login may land between. companyPath
 // and companySecrets say how the doctor that checks it runs ([verifyWithDoctor]).
 func importLLM(ctx context.Context, providers []harnessProvider, key, companyPath string,
-	companySecrets *companyStore, stdin io.Reader, stdout io.Writer) error {
+	companySecrets *companyStore, stdin io.Reader, stdout, stderr io.Writer) error {
 	p, err := oneProvider(providers, key)
 	if err != nil {
 		return err
@@ -1102,7 +1104,8 @@ func importLLM(ctx context.Context, providers []harnessProvider, key, companyPat
 			"stdin held no bundle: pipe one in, e.g. " +
 				"`crewlet llm export " + key + " | ssh host crewlet llm import " + key + "`")
 	}
-	if err := p.ImportBundle(ctx, blob); errors.Is(err, harness.ErrLoginPresent) {
+	err = p.ImportBundle(ctx, routedStamp{companySecrets, stderr}, blob)
+	if errors.Is(err, harness.ErrLoginPresent) {
 		return present()
 	} else if err != nil {
 		return err

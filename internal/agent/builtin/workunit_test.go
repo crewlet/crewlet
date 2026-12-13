@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -72,7 +73,7 @@ func TestARerouteStoresTheUnitsOwnKey(t *testing.T) {
 		Work: builtin.WorkDeps{
 			Reader: trk, Writer: trk.as, Units: stubUnits{},
 		},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -124,7 +125,7 @@ func viewRegistry(t *testing.T, trk *fakeTracker, views builtin.ViewWriter) *too
 				return builtin.Actor{Handle: "ops", Kind: worklet.AuthorOperator}, nil
 			},
 		},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		if err := reg.Register(tool, tools.OriginBuiltin); err != nil {
 			t.Fatalf("register %s: %v", tool.Name(), err)

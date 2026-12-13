@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -66,7 +67,7 @@ func refreshRig(t *testing.T) (*refreshDesk, tools.Callable) {
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		AtlasRefresh: builtin.AtlasRefreshDeps{Sources: desk, Actor: builtin.PrincipalActor,
 			Now: func() time.Time { return refreshNow }},
-		Authorize: builtin.Decide(seatLeads),
+		Authorize: builtin.Decide(seatLeads, fleettime.New(nil, nil)),
 	}) {
 		if tool.Name() == builtin.AtlasRefreshTool {
 			return desk, tool

@@ -385,6 +385,20 @@ type LogStats struct {
 	CreatedAt time.Time
 }
 
+// Clock reads the log's clock now: the timestamp its stream's leader puts on
+// the info it answers, the clock every record's broker time is stamped on, so
+// a cutoff on that time is judged on no node's clock (ADR-0210).
+func (l *DomainLog) Clock(ctx context.Context) (time.Time, error) {
+	info, err := l.stateInfo(ctx)
+	switch {
+	case err != nil:
+		return time.Time{}, fmt.Errorf("jetstream: read the clock of the log %q: %w", l.name, err)
+	case info == nil || info.TimeStamp.IsZero():
+		return time.Time{}, fmt.Errorf("jetstream: the log %q's leader reported no timestamp", l.name)
+	}
+	return info.TimeStamp.UTC(), nil
+}
+
 // Stats reads the log's ends, its size and its ceiling in one round trip.
 func (l *DomainLog) Stats(ctx context.Context) (LogStats, error) {
 	info, err := l.stateInfo(ctx)

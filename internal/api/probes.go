@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/version"
 )
@@ -110,6 +111,10 @@ type ProbeOptions struct {
 	// stands behind. Required.
 	Bootstrap *config.Bootstrap
 
+	// FleetTime is the fleet's time that guard proves a credential on
+	// ([auth.New]). Required: the engine's FleetTime().
+	FleetTime fleettime.Clock
+
 	// Runtime answers the probes. Required.
 	Runtime ProbeRuntime
 
@@ -155,6 +160,9 @@ func Probes(opts ProbeOptions) (http.Handler, error) {
 		return nil, errors.New("api: the probe surface needs the engine runtime it reports on")
 	case opts.NodeID == "":
 		return nil, errors.New("api: the probe surface needs the node id its answers name")
+	case opts.FleetTime.IsZero():
+		return nil, errors.New("api: ProbeOptions.FleetTime is unset: its guard proves a credential " +
+			"on the fleet's time; pass the engine's FleetTime()")
 	}
 	p := &probes{
 		runtime: opts.Runtime, nodeID: opts.NodeID,
@@ -183,7 +191,7 @@ func Probes(opts ProbeOptions) (http.Handler, error) {
 	// server's calls, which the full surface's check does not judge either
 	// ([auth.Public]), so there is no cross-site request for a check to
 	// refuse.
-	return pagepolicy.Apply(auth.New(opts.Bootstrap).Middleware(httpjson.Mux(mux)),
+	return pagepolicy.Apply(auth.New(opts.Bootstrap, opts.FleetTime).Middleware(httpjson.Mux(mux)),
 		servedOverHTTPS(opts.Bootstrap, false)), nil
 }
 

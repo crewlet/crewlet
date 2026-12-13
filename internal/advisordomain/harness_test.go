@@ -75,6 +75,52 @@ type writeNode struct {
 	// clock is the writer's own clock, which a case moves.
 	clockMu sync.Mutex
 	clock   time.Time
+
+	// logClock is the advisor log's clock as the writer reads it.
+	logClock *logClock
+}
+
+// logClock is the advisor log's clock as a writer reads it: the broker's own,
+// until a case sets an instant or a failure, and counted.
+type logClock struct {
+	log *js.DomainLog
+
+	mu    sync.Mutex
+	at    time.Time
+	err   error
+	reads int
+}
+
+func (c *logClock) Clock(ctx context.Context) (time.Time, error) {
+	c.mu.Lock()
+	c.reads++
+	at, err := c.at, c.err
+	c.mu.Unlock()
+	if err != nil || !at.IsZero() {
+		return at, err
+	}
+	return c.log.Clock(ctx)
+}
+
+// set makes the log's clock read at.
+func (c *logClock) set(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at, c.err = at, nil
+}
+
+// fail makes every read of the log's clock fail with err.
+func (c *logClock) fail(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.err = err
+}
+
+// count is how many times the writer read the log's clock.
+func (c *logClock) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reads
 }
 
 // now is the writer's clock.
@@ -141,9 +187,9 @@ func newWriteNode(t *testing.T, log *js.DomainLog, nodeID string) *writeNode {
 		t.Fatalf("build the publisher: %v", err)
 	}
 	n := &writeNode{t: t, db: db, log: log, waiter: waiter, verifier: verifier,
-		applier: advisordomain.NewApplier(), clock: writerClock}
+		applier: advisordomain.NewApplier(), clock: writerClock, logClock: &logClock{log: log}}
 	writer, err := advisordomain.NewWriter(advisordomain.WriterDeps{
-		Publisher: publisher, DB: db.Reader(), Now: n.now,
+		Publisher: publisher, DB: db.Reader(), Now: n.now, LogClock: n.logClock,
 	})
 	if err != nil {
 		t.Fatalf("build the writer: %v", err)

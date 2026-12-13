@@ -60,6 +60,8 @@ func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 		// the memory and knowledge filters too.
 		SummarizeEpisodes: company.Config.Learning.Reflect.SummarizeEpisodes.Or(true),
 	}
+	// THE FLEET'S TIME, which a short note's lapse and an ask are judged at.
+	src.Fleet = e.FleetTime()
 	if db := e.backends.Store; db != nil {
 		src.Diary = learning.NewDiary(db)
 		src.Episodes = learning.NewEpisodes(db)
@@ -83,9 +85,9 @@ func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 	src.Embed = e.embedText
 	// THE ATLAS, for the entries a turn's ask names, as its seat reads it.
 	src.Systems = atlasSystems{engine: e}
-	// WHAT A SEAT'S NOTES ARE HELD TO: this build, and when the seat was last
-	// told its access, read for a memory refresh as a turn's start reads it.
-	src.Build, src.AccessTold = version.String(), e.accessToldAt
+	// WHAT A SEAT'S NOTES ARE HELD TO: this build, and where the seat's
+	// access last changed, read for a memory refresh as a turn's start reads it.
+	src.Build, src.AccessChanged = version.String(), e.accessChanged
 	return src
 }
 
@@ -94,9 +96,10 @@ func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 // serves the tracker.
 type ownAsks struct{ work estate.Work }
 
-func (a ownAsks) OwnAsks(ctx context.Context, asker, person string, limit int) (worklet.OwnAsks, error) {
+func (a ownAsks) OwnAsks(ctx context.Context, asker, person string, limit int,
+	now time.Time) (worklet.OwnAsks, error) {
 	return a.work.OwnAsks(ctx, worklet.OwnAsksQuery{Asker: asker, AskedOf: person, Limit: limit,
-		Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)}, time.Now())
+		Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)}, now)
 }
 
 // taskReads is the tracker's read of one task, as the estate router serves it.
@@ -166,10 +169,10 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 		// the trigger labelled them. The telemetry's own, read once, so the
 		// judgements and the turn's record agree on who wrote it.
 		Ask: ask,
-		// THE ACCESS CHANGES THE SEAT WAS TOLD, which mark its notes written
-		// before them, and when it was last told its access, which holds a
-		// capability note written before it back (capability.go).
-		Told: told.memory, AccessChangedAt: told.accessAt,
+		// THE ACCESS CHANGES THE SEAT WAS TOLD, which mark its notes told
+		// through a position before them, and where its access last changed,
+		// which holds such a capability note back (capability.go).
+		Told: told.memory, AccessChanged: told.accessChanged,
 		// OFF THE ASK, for a coalesced conversation the merged digest: the
 		// merge decides its senders and recon flag, and re-deriving them
 		// from the constituents would be a second answer free to disagree.

@@ -15,7 +15,9 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -103,12 +105,12 @@ func newAssistAppWith(t *testing.T, grants []iam.Grant, more func(*api.Options))
 	// PROVED ON THE WALL CLOCK, which is the clock a route's step-up is
 	// judged on (authz.ContextGuard decides at time.Now()).
 	rows[out.person] = session.Identity{Applied: cookieApplied, Generation: 1,
-		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: time.Now()},
+		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: fleettime.New(nil, nil).Proved()},
 		Person: session.PersonRow{Found: true, Epoch: 1, Stage: iam.StageActive,
 			Login: "jane.doe", Seat: assistSeat, Grants: grants}}
 	out.cookie = &http.Cookie{Name: session.CookieName(out.b.API.ExternalBase()), Value: bearer}
 
-	out.d, err = auth.NewDelegations(out.keys, assistStanding{owner: out.person}, fleettime.New(now, nil), now)
+	out.d, err = auth.NewDelegations(out.keys, assistStanding{owner: out.person}, fleettime.New(now, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +210,7 @@ func TestTheDispatcherServesTheAPIsOwnHandler(t *testing.T) {
 	}
 
 	// A dispatcher over other delegations is a wiring mistake api.New refuses.
-	other, err := auth.NewDelegations(keys, assistStanding{owner: person}, fleettime.New(now, nil), now)
+	other, err := auth.NewDelegations(keys, assistStanding{owner: person}, fleettime.New(now, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,13 +225,51 @@ func TestTheDispatcherServesTheAPIsOwnHandler(t *testing.T) {
 	}
 }
 
+// A DISPATCHED REQUEST CARRIES ITS TURN'S ATTRIBUTION TO THE ROUTE, in
+// process: a route that calls a model on the turn's behalf (a web search)
+// records and charges it under the turn and its meter. A request naming none
+// carries none.
+//
+// Mutation: drop the attribution in Do, and the route reads none.
+func TestADispatchedRequestCarriesItsTurnsAttribution(t *testing.T) {
+	t.Parallel()
+	fx := newAssistApp(t, []iam.Grant{iam.GrantWorklet}, nil)
+	g := fx.derive(t, readTurn())
+	type seen struct {
+		use auxspend.Use
+		ok  bool
+	}
+	var got []seen
+	probe := auth.NewDispatcher(fx.d)
+	if err := probe.Bind(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		use, ok := auxspend.UseFrom(r.Context())
+		got = append(got, seen{use, ok})
+	})); err != nil {
+		t.Fatal(err)
+	}
+	search := auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantSearch,
+		TurnID: "t-1"}
+	for _, req := range []exec.Request{
+		{Method: http.MethodGet, Path: "/research/search", Spend: &search},
+		{Method: http.MethodGet, Path: "/agents"},
+	} {
+		if _, err := probe.Do(t.Context(), g, req); err != nil {
+			t.Fatalf("Do %s: %v", req.Path, err)
+		}
+	}
+	if len(got) != 2 || !got[0].ok || got[0].use.Purpose != types.AuxAssistantSearch ||
+		got[0].use.TurnID != "t-1" || got[1].ok {
+		t.Fatalf("the routes read %+v, want the search's attribution and none beside it", got)
+	}
+}
+
 // verbProbe is a guarded surface mounting one route per verb a case names,
 // through authz.Router over the request's own principal, exactly as every
 // real surface mounts its routes: the decision is authz.Decide's.
 type verbProbe map[string]authz.Action
 
 func (v verbProbe) Routes(mux authz.Mux) error {
-	router := authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}))
+	router := authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil)), fleettime.New(nil, nil))
 	for pattern, action := range v {
 		if err := router.Handle(pattern, authz.Policy{Action: action},
 			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

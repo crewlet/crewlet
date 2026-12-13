@@ -103,6 +103,17 @@ type refusalWords struct {
 	Detail string `json:"detail"`
 	// Hint says what to do about it.
 	Hint string `json:"hint"`
+	// PlanPage is where a feature the company's plan withholds is asked for,
+	// on a `feature_withheld` refusal (ADR-0209).
+	PlanPage string `json:"plan_page"`
+}
+
+// planLine is the plan page as its own line, empty where the refusal names none.
+func (w refusalWords) planLine() string {
+	if w.PlanPage == "" {
+		return ""
+	}
+	return "the plan page: " + w.PlanPage
 }
 
 // said is the sentence saying what happened: the detail where the node worded
@@ -126,6 +137,7 @@ func answerWords(answer map[string]any) refusalWords {
 	words.Message, _ = answer["message"].(string)
 	words.Detail, _ = answer["detail"].(string)
 	words.Hint, _ = answer["hint"].(string)
+	words.PlanPage, _ = answer["plan_page"].(string)
 	return words
 }
 
@@ -142,7 +154,7 @@ func answerWords(answer map[string]any) refusalWords {
 // the second is worse than it looks: "draining" tells an operator nothing they
 // can act on, while the hint beside it names the peer to retry against.
 func withRefusalDetail(msg string, words refusalWords) string {
-	for _, extra := range []string{words.said(), words.Hint} {
+	for _, extra := range []string{words.said(), words.Hint, words.planLine()} {
 		if extra != "" {
 			msg += "\n  " + extra
 		}

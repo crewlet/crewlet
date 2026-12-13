@@ -4,14 +4,18 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // The cases here hold WHEN A LOGIN'S INSTALL RECORD MOVES ([LoginInstall]):
@@ -48,10 +52,24 @@ func seedRecord(t *testing.T, p *Provider, g LoginInstall) {
 	}
 }
 
+// ownTime stamps a login on this host's own clock, as the CLI does where no
+// node runs.
+var ownTime = fleettime.New(nil, nil)
+
+// stampAt is the instant at as a stamp, made on a clock reading at.
+func stampAt(t *testing.T, at time.Time) fleettime.Happened {
+	t.Helper()
+	h, err := fleettime.New(func() time.Time { return at }, nil).Happened(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
 // recordAt is an install record installed at at, with an id of its own.
 func recordAt(t *testing.T, at time.Time) LoginInstall {
 	t.Helper()
-	g, err := newLoginInstall(at)
+	g, err := newLoginInstall(t.Context(), fleettime.New(func() time.Time { return at }, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,12 +88,12 @@ func TestEveryLoginInstalledWritesANewRecord(t *testing.T) {
 	t.Parallel()
 	for name, install := range map[string]func(t *testing.T, p *Provider) error{
 		"login": func(t *testing.T, p *Provider) error {
-			return p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{})
+			return p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{})
 		},
 		"from host": func(t *testing.T, p *Provider) error {
 			home := t.TempDir()
 			writeHostLogin(t, home, `{"token":"k-host"}`)
-			_, err := p.AdoptHostLogin(t.Context(), home)
+			_, err := p.AdoptHostLogin(t.Context(), ownTime, home)
 			return err
 		},
 		"import": func(t *testing.T, p *Provider) error {
@@ -84,7 +102,7 @@ func TestEveryLoginInstalledWritesANewRecord(t *testing.T) {
 			if err := p.Logout(t.Context(), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 				t.Fatalf("Logout: %v", err)
 			}
-			return p.ImportBundle(t.Context(), bundleOf(t, p.harness, "creds.json", `{"token":"k-imported"}`))
+			return p.ImportBundle(t.Context(), ownTime, bundleOf(t, p.harness, "creds.json", `{"token":"k-imported"}`))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -93,7 +111,6 @@ func TestEveryLoginInstalledWritesANewRecord(t *testing.T) {
 			writeCreds(t, p, `{"token":"k-old"}`)
 			old := recordAt(t, time.Now().Add(-time.Hour))
 			seedRecord(t, p, old)
-			before := time.Now()
 			if err := install(t, p); err != nil {
 				t.Fatalf("installing a login: %v", err)
 			}
@@ -101,7 +118,7 @@ func TestEveryLoginInstalledWritesANewRecord(t *testing.T) {
 			if got.IsZero() || got.ID == old.ID {
 				t.Fatalf("the login installed holds record %+v, want a new one in place of %+v", got, old)
 			}
-			if got.At.Before(before.Add(-time.Second)) || !got.Newer(old) {
+			if !got.Newer(old) {
 				t.Errorf("the new record %+v is not newer than the one it replaced %+v", got, old)
 			}
 		})
@@ -137,7 +154,7 @@ func TestALogoutRemovesTheInstallRecord(t *testing.T) {
 func TestARefreshCarriedBackKeepsTheInstallRecord(t *testing.T) {
 	t.Parallel()
 	p := fileProvider(t, map[string]string{"FAKE_LOGIN_KEY": "k-login"})
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("BrokerLogin: %v", err)
 	}
 	installed := installRecord(t, p)
@@ -171,7 +188,7 @@ func TestARefreshCarriedBackKeepsTheInstallRecord(t *testing.T) {
 func TestTheInstallRecordReachesNoHarness(t *testing.T) {
 	t.Parallel()
 	p := fileProvider(t, map[string]string{"FAKE_LOGIN_KEY": "k-login"})
-	if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("BrokerLogin: %v", err)
 	}
 	if installRecord(t, p).IsZero() {
@@ -294,7 +311,7 @@ func TestTheNewestLoginWinsARestore(t *testing.T) {
 		p := fileProvider(t, map[string]string{"FAKE_LOGIN_KEY": "k-local"})
 		bundled := recordAt(t, now.Add(-time.Hour))
 		// A fresh local login, later than the bundle.
-		if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 			t.Fatalf("BrokerLogin: %v", err)
 		}
 		held := installRecord(t, p)
@@ -422,7 +439,7 @@ func TestABundleWhoseRecordCannotBeOrderedIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, g := range map[string]LoginInstall{
 		"no instant": {ID: "0123456789abcdef0123456789abcdef"},
-		"not an id":  {ID: "one", At: time.Now()},
+		"not an id":  {ID: "one", At: stampAt(t, time.Now())},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -461,5 +478,137 @@ func TestABundleThatCannotBeReadKeepsTheLoginHeld(t *testing.T) {
 	empty := fileProvider(t, nil)
 	if err := empty.RestoreBundle(t.Context(), foreign); !errors.Is(err, ErrForeignBundle) {
 		t.Errorf("RestoreBundle of another harness's bundle into an empty directory = %v, want ErrForeignBundle", err)
+	}
+}
+
+// A BUNDLE REPLACES A LOGIN ONLY INSTALLED SURELY AFTER IT, on the fleet's
+// time and past both stamps' error: a bundle a node an hour ahead stamped
+// before the held login was installed keeps it, as does one stamped within
+// both errors after it; one past them replaces it.
+//
+// Mutation: order by At after rather than SurelyAfter, and "within both
+// errors" replaces the held login.
+func TestABundleReplacesALoginOnlyInstalledSurelyAfterIt(t *testing.T) {
+	t.Parallel()
+	held := time.Now()
+	span := 2 * fleettime.WindowClockErr
+	// aheadStamp is a node an hour ahead stamping at fleet time at: its clock
+	// reads an hour on, and its beat measured that hour.
+	aheadStamp := func(at time.Time) LoginInstall {
+		clock := fleettime.New(func() time.Time { return at.Add(time.Hour) },
+			func() (time.Duration, time.Duration, bool) { return time.Hour, 0, true }).
+			WithMeasured(func() <-chan struct{} { return nil })
+		g, err := newLoginInstall(t.Context(), clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	for _, tc := range []struct {
+		name     string
+		bundled  LoginInstall
+		replaces bool
+	}{
+		{"an hour-ahead node's, installed before", aheadStamp(held.Add(-10 * time.Minute)), false},
+		{"within both errors after", recordAt(t, held.Add(span)), false},
+		{"an hour-ahead node's, past both errors after", aheadStamp(held.Add(span + time.Second)), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := fileProvider(t, nil)
+			writeCreds(t, p, `{"token":"k-held"}`)
+			seedRecord(t, p, recordAt(t, held))
+			if err := p.RestoreBundle(t.Context(), installedLoginOf(t, `{"token":"k-bundled"}`, tc.bundled)); err != nil {
+				t.Fatalf("RestoreBundle: %v", err)
+			}
+			want := `{"token":"k-held"}`
+			if tc.replaces {
+				want = `{"token":"k-bundled"}`
+			}
+			if got := readCreds(t, p); got != want {
+				t.Errorf("the restore left %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// stampFunc is a [Stamper] of a case's own.
+type stampFunc func(context.Context) (fleettime.Happened, error)
+
+func (f stampFunc) Happened(ctx context.Context) (fleettime.Happened, error) { return f(ctx) }
+
+// A LOGIN IS INSTALLED WITH THE STAMP ITS COMMAND WAS HANDED, and with none it
+// is not installed: a stamp that fails, or no stamper, fails the command
+// before its generation opens, and nothing is written, never a record on this
+// host's own clock instead.
+//
+// Mutation: stamp the carry on time.Now, or fall back to it on a failed
+// stamp, and this is red.
+func TestALoginIsInstalledWithItsCommandsStampOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	stamped := stampAt(t, time.Now().Add(-3*time.Hour))
+	p := fileProvider(t, map[string]string{"FAKE_LOGIN_KEY": "k-login"})
+	err := p.BrokerLogin(t.Context(), stampFunc(func(context.Context) (fleettime.Happened, error) {
+		return stamped, nil
+	}), nil, &bytes.Buffer{}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("BrokerLogin: %v", err)
+	}
+	if got := installRecord(t, p); !got.At.Equal(stamped) {
+		t.Errorf("the login was installed at %v, want its command's stamp %v", got.At.Shown(), stamped.Shown())
+	}
+
+	unreachable := errors.New("no node answered")
+	for name, stamp := range map[string]Stamper{
+		"a failed stamp": stampFunc(func(context.Context) (fleettime.Happened, error) {
+			return fleettime.Happened{}, unreachable
+		}),
+		"no stamper": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := fileProvider(t, map[string]string{"FAKE_LOGIN_KEY": "k-login"})
+			err := p.BrokerLogin(t.Context(), stamp, nil, &bytes.Buffer{}, &bytes.Buffer{})
+			if err == nil {
+				t.Fatal("a login with no stamp was installed")
+			}
+			if got := readCreds(t, p); got != "" {
+				t.Errorf("a login with no stamp wrote %q", got)
+			}
+			if _, statErr := os.Stat(filepath.Join(p.ws.Root(), loginGenerationFile)); !os.IsNotExist(statErr) {
+				t.Errorf("a login with no stamp opened a generation (%v)", statErr)
+			}
+		})
+	}
+}
+
+// A LOGIN GENERATION WITHOUT ITS INSTALL RECORD IS REFUSED, by name, and so is
+// a refresh's with one: no build that opens a login generation leaves it
+// unstamped, and a carry that stamped it would date the login by whenever the
+// carry ran.
+//
+// Mutation: drop the check from readGeneration, and this is red.
+func TestALoginGenerationWithoutItsInstallRecordIsRefused(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for name, gen := range map[string]generation{
+		"a login with none":  {Mode: syncLogin, Seeded: map[string]string{}},
+		"a refresh with one": {Mode: syncRefresh, Seeded: map[string]string{}, Installed: recordAt(t, time.Now())},
+	} {
+		path := filepath.Join(dir, name+".json")
+		if err := writeGeneration(path, gen); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := readGeneration(path); err == nil || !strings.Contains(err.Error(), "install record") {
+			t.Errorf("%s: read back with %v, want a refusal naming its install record", name, err)
+		}
+	}
+	login := generation{Mode: syncLogin, Seeded: map[string]string{}, Installed: recordAt(t, time.Now())}
+	path := filepath.Join(dir, "login.json")
+	if err := writeGeneration(path, login); err != nil {
+		t.Fatal(err)
+	}
+	if got, open, err := readGeneration(path); err != nil || !open || got.Installed != login.Installed {
+		t.Errorf("a stamped login generation read back as %+v, %v, %v", got, open, err)
 	}
 }

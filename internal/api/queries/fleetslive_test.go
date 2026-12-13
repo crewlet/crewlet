@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // SERVING NOW IS THE WORK IN FLIGHT ALONE: a member serves the subjects whose
@@ -31,10 +32,10 @@ func TestServingNowIsTheWorkInFlightAlone(t *testing.T) {
 	}})
 	state := livestate.New()
 	state.ReconcileExecutors([]livestate.ExecutorRecord{
-		{LaunchID: "run-1", WrittenAt: pinned, Entry: livestate.ExecutorEntry{TurnID: "t-1", AgentHandle: "writer",
+		{LaunchID: "run-1", Entry: livestate.ExecutorEntry{TurnID: "t-1", AgentHandle: "writer",
 			AgentID: "a-writer", ProviderKey: "a", Status: livestate.ExecutorRunning,
 			StartedAt: since.Format(time.RFC3339Nano)}},
-		{LaunchID: "run-2", WrittenAt: pinned, Entry: livestate.ExecutorEntry{TurnID: "t-2", AgentHandle: "night",
+		{LaunchID: "run-2", Entry: livestate.ExecutorEntry{TurnID: "t-2", AgentHandle: "night",
 			AgentID: "a-night", ProviderKey: "b", Status: livestate.ExecutorAwaiting,
 			StartedAt: since.Format(time.RFC3339Nano)}},
 	}, pinned)
@@ -112,7 +113,7 @@ roles:
 	}
 	backend := coordmemory.New()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
-	got := llmFleetsOf(t, queries.Sources{Coord: backend, NodeStatuses: recordsOf(backend),
+	got := llmFleetsOf(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend),
 		Company: companySource(t, cfg), NodeID: "node-a", Models: fakeModels{}})
 	count := map[string]int{}
 	for _, a := range got.Assignments {

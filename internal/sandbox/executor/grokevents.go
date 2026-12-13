@@ -107,7 +107,7 @@ type grokEvents struct {
 	failureLine string
 	limit       string
 
-	calls map[string]museCall
+	calls peakMap[string, museCall]
 	seq   int
 
 	// spent is every `usage` line's: a subagent's ride the run's one stream,
@@ -273,11 +273,8 @@ func (d *grokEvents) started(e grokEvent) {
 	} else if s := kimiSubject(e.RawInput); s != "" {
 		subject = s
 	}
-	if d.calls == nil {
-		d.calls = map[string]museCall{}
-	}
-	if len(d.calls) < maxPendingCalls {
-		d.calls[e.ToolCallID] = museCall{seq: d.seq, tool: tool}
+	if d.calls.len() < maxPendingCalls {
+		d.calls.put(e.ToolCallID, museCall{seq: d.seq, tool: tool})
 	}
 	for _, l := range activityline.Call(d.seq, tool, subject) {
 		d.transcript.add(l)
@@ -291,16 +288,16 @@ func (d *grokEvents) updated(e grokEvent) {
 	if e.Status == nil {
 		return
 	}
-	call, ok := d.calls[e.ToolCallID]
+	call, ok := d.calls.get(e.ToolCallID)
 	if !ok {
 		return
 	}
 	switch *e.Status {
 	case "completed":
-		delete(d.calls, e.ToolCallID)
+		d.calls.take(e.ToolCallID)
 		d.transcript.add(activityline.OK(call.seq, activityline.Took{}))
 	case "failed":
-		delete(d.calls, e.ToolCallID)
+		d.calls.take(e.ToolCallID)
 		var why string
 		for _, c := range e.Content {
 			why = firstNonBlank(why, c.Content.Text)

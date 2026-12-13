@@ -123,6 +123,11 @@ test("a failed re-ask keeps the marks already drawn", async () => {
   expect(asked).toHaveLength(3);
 });
 
+/** `oid`'s marks: one check, running. */
+const running = (oid: string) => [
+  { commit: oid, checks: [{ target: "refs/heads/main", state: "running", counts: {} }] },
+];
+
 /** Marks for A, a running check, until `refusal()` names an answer to give instead. */
 function stubRunning(refusal: () => Response | null) {
   return stubCodeEngine({
@@ -167,6 +172,41 @@ test("a re-ask the node could not answer yet is asked again on the wait it named
   // ANSWERED, the minute asks again as before.
   await advance(MARKS_POLL_MS - 7_000);
   expect(asked).toHaveLength(4);
+});
+
+// A PAGE'S FIRST ASK THE NODE COULD NOT ANSWER YET is asked again when the
+// wait it named ends, said nowhere meanwhile: the page stays unanswered, and
+// nothing else (another page answering) asks it early. Mutation: store the
+// first ask's refusal as the page's answer and it is said and never asked again.
+test("a first ask the node could not answer yet is asked again on the wait it named", async () => {
+  vi.useFakeTimers();
+  let refuse: Response | null = engineJson({ error: "unavailable", detail: "catching up" }, 503, {
+    "Retry-After": "4",
+  });
+  // EACH PAGE ITS OWN MARKS: A's check runs, B has none.
+  const asked = stubCodeEngine({
+    "/query/code_commit_marks": (url) =>
+      refuse ??
+      jsonAnswer({
+        commit_marks: url.searchParams.get("commits") === A ? running(A) : [],
+        position: CODE_POSITION,
+        level: "session",
+      }),
+  });
+  const view = render(<Marks pages={[[A]]} />);
+  await afterMicrotasks();
+  expect(asked).toHaveLength(1);
+  expect(rows()).toEqual(["a waiting"]);
+  refuse = null;
+  view.rerender(<Marks pages={[[A], [B]]} />);
+  await afterMicrotasks();
+  expect(asked.map((u) => u.searchParams.get("commits"))).toEqual([A, B]);
+  await advance(4_000 - 1);
+  expect(asked).toHaveLength(2);
+  expect(rows()).toEqual(["a waiting", "b none"]);
+  await advance(1);
+  expect(asked.map((u) => u.searchParams.get("commits"))).toEqual([A, B, A]);
+  expect(rows()).toEqual(["a running", "b none"]);
 });
 
 // NOR DOES THE MINUTE ASK INSIDE A WAIT: refusals waited out one after another

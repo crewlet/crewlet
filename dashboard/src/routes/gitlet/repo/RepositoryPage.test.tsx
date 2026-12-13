@@ -3177,6 +3177,41 @@ test("how far each branch is from the default is read once, by whole ids", async
   expect(tips[0]!.searchParams.get("oids")).toBe([OTHER, THIRD].join(","));
 });
 
+// HOW FAR EACH BRANCH IS, a page the engine refused for now, is read again
+// once the wait it named is out, the bars missing meanwhile, never the
+// refusal said in their place. Mutation: read the page once, and the drift
+// cells say the refusal for good.
+test("how far each branch is from the default is read again after the wait the engine named", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const asked = stubListing((p) => json(refsListing(p, REF_ROWS)));
+  let refuse = true;
+  stubQuery(asked, "code_tips", (p) => {
+    if (!refuse) {
+      return json({
+        repo: "web",
+        kind: "tips",
+        tips: { base: HEAD, tips: (p.get("oids") ?? "").split(",").map((o) => tipOf(o, 0, 3)) },
+      });
+    }
+    refuse = false;
+    const refusal = { error: "unavailable", message: "Crewlet can't answer this right now." };
+    return engineJson(refusal, 503, { "Retry-After": "2" });
+  });
+  mount("#/gitlet/repos/web?tab=branches&view=all");
+  // ON A FAKED CLOCK a `findBy` never looks again: the stub's answers are drawn once settled.
+  await settled(() => asked.length);
+  const all = screen.getByRole("table", { name: /^All branches/ });
+  expect(reads(asked, "code_tips")).toHaveLength(1);
+  expect(within(all).queryByRole("img", { name: /behind main/ })).toBeNull();
+  expect(within(all).queryByText(/can't answer this right now/)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000 - 1));
+  expect(reads(asked, "code_tips")).toHaveLength(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await settled(() => asked.length);
+  expect(reads(asked, "code_tips")).toHaveLength(2);
+  expect(within(all).getByRole("img", { name: "0 commits behind main, 3 ahead" })).toBeTruthy();
+});
+
 // DELETE IS HELD WITH THE ENGINE'S OWN SENTENCE where its rules refuse it, and
 // the client's own hold, which knows the reader's seat, wins over it.
 // Mutation: drop the listing's sentence, or let it win over the client's.
@@ -3578,6 +3613,52 @@ test("a file edited here is one commit on the branch read, at the commit it reso
       ],
     },
   });
+});
+
+// THE EDITOR'S READ OF THE FILE IS ITS OWN, made as it opens: one the engine
+// refused naming a wait is made again once that ends, the editor loading
+// meanwhile. Mutation: read the file once, and the editor says it could not
+// be read at this commit.
+test("a file opened for editing is read again after the wait the engine named", async () => {
+  stubEngine(detail({ managed_by: "tools" }), []);
+  const engine = vi.mocked(fetch).getMockImplementation()!;
+  let refuse = false;
+  const blobs: URL[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/query/code_blob") {
+        blobs.push(url);
+        if (refuse) {
+          refuse = false;
+          return engineJson(
+            { error: "unavailable", message: "Crewlet can't answer this right now." },
+            503,
+            { "Retry-After": "2" },
+          );
+        }
+      }
+      return engine(input, init);
+    }),
+  );
+  mount("#/gitlet/repos/web?path=src%2Fapp.go", "web", MAINTAINER);
+  const edit = await screen.findByRole("button", { name: "Edit app.go" });
+  await waitFor(() => expect(edit.getAttribute("title")).toBeNull());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  refuse = true;
+  const before = blobs.length;
+  fireEvent.click(edit);
+  await afterMicrotasks();
+  const dialog = screen.getByRole("dialog", { name: "Edit src/app.go" });
+  expect(blobs).toHaveLength(before + 1);
+  expect(within(dialog).queryByText(/could not be read at this commit/)).toBeNull();
+  expect(within(dialog).queryByLabelText("File contents")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await afterMicrotasks();
+  expect(blobs).toHaveLength(before + 2);
+  const text = within(dialog).getByLabelText("File contents") as HTMLTextAreaElement;
+  expect(text.value).toBe("package app\n\nfunc Run() {}\n");
 });
 
 // AN EMPTY REPOSITORY IS FILLED HERE: its first file is a root commit that

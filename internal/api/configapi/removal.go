@@ -648,7 +648,7 @@ func (s *Service) deleteEntity(route removalRoute) http.HandlerFunc {
 		}
 		// DELETING A VALUE ASKS `secrets.write` beyond the route's verb, decided
 		// once and before anything is read, so nothing is written when it is refused.
-		if !admitSecretDeletion(w, r, req.deleting()) {
+		if !admitSecretDeletion(w, r, s.clock, req.deleting()) {
 			return
 		}
 		var raced error

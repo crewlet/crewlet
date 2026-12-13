@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -114,7 +115,7 @@ func widestCredentials(t *testing.T, sealer *iamdomain.Sealer, person string) []
 		out = append(out, iamdomain.Credential{
 			V: iamdomain.DocumentVersion, ID: id(i), Method: iamdomain.MethodToken,
 			Verifier:  credential.TokenVerifier(id(i), strings.Repeat("S", 52)),
-			ExpiresAt: at.Add(credential.MaxTokenLifetime), RevokedAt: at,
+			ExpiresAt: fleettime.StoredDeadline(at.Add(credential.MaxTokenLifetime)), RevokedAt: at,
 			Label:  strings.Repeat("<", iamdomain.MaxTokenLabel),
 			Grants: iam.AllGrants,
 			Epoch:  math.MaxUint64, Generation: math.MaxUint64,
@@ -208,7 +209,7 @@ func TestALapsedCredentialGivesUpItsPlaceEarliestFirst(t *testing.T) {
 	// Two lapsed, the later first in the set so its order breaks no tie:
 	// a revocation an hour ago, and an expiry two hours ago.
 	set[5].RevokedAt = brokerAt.Add(-time.Hour)
-	set[9].ExpiresAt = brokerAt.Add(-2 * time.Hour)
+	set[9].ExpiresAt = fleettime.StoredDeadline(brokerAt.Add(-2 * time.Hour))
 	if err := rig.draining(func() error {
 		_, err := rig.writer.SetCredentials(t.Context(), iamdomain.CredentialSet{
 			PersonID: owner, OpID: statelog.NewOpID(time.Now(), "fill"),
@@ -333,7 +334,7 @@ func liveTokens(n int) []iamdomain.Credential {
 		out[i] = iamdomain.Credential{V: iamdomain.DocumentVersion,
 			ID: fmt.Sprintf("018f3a9c-0000-7000-8000-%012d", i), Method: iamdomain.MethodToken,
 			Verifier:  credential.TokenVerifier("id", "secret"),
-			ExpiresAt: brokerAt.Add(time.Hour)}
+			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour))}
 	}
 	return out
 }

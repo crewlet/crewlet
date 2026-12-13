@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -99,7 +100,7 @@ func TestTheDelegatedDecisionsScreenReadsWhatTheAnswerSends(t *testing.T) {
 		Verdict: delegated.Deny, Final: true, Host: "h-2", At: day.Add(3 * time.Minute)}
 
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: func() (*config.Company, *org.Organization) { return company, nil },
 		Now:     func() time.Time { return delegatedAt },
 		Delegated: delegatedLog{day: []accessdomain.VerdictRow{allowed, overruled, approved},
@@ -249,7 +250,7 @@ func TestAHeldCallsCardReadsWhatItsDelegationSends(t *testing.T) {
 				Engine: []string{"The panel disagreed."}, At: delegatedAt.Add(2 * time.Minute)}}),
 	}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Sandbox: runs})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: runs})
 	raw, err := r.Answer(everyGrant(t), "executors", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +326,7 @@ func TestTheRunningDayAnswersWhatWasDecidedSoFar(t *testing.T) {
 	thisMorning := row("today", delegatedAt.Add(-30*time.Minute))
 	yesterday := row("yesterday", delegatedAt.Add(-20*time.Hour))
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company:   func() (*config.Company, *org.Organization) { return company, nil },
 		Now:       func() time.Time { return delegatedAt },
 		Delegated: windowLog{rows: []accessdomain.VerdictRow{yesterday, thisMorning}},

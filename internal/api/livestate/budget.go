@@ -10,25 +10,18 @@ import (
 //
 // Each node reports the SAME shared counter under its own meter id (its
 // incarnation): a complete snapshot as that node read it. A report REPLACES what
-// is held; merging or a maximum would pin a figure a turned-over window could
-// never lower. A report from the SAME meter with a seq at or below the held one
-// is dropped: ordering holds only within a topic, so an older report can arrive
-// late, and seq is immune to a stepped clock. A report from a DIFFERENT meter
-// older by timestamp is dropped too: two nodes' seqs are unrelated (comparing
-// them would refuse a restarted node's first report), and the later READ of one
-// counter is the truer. Clock skew bounds the error: a node a second ahead holds
-// the meter a second.
-func (s *LiveState) applyBudget(env Envelope, payload map[string]any) (change Change) {
+// is held, in arrival order (the package doc's ORDERING); merging or a maximum
+// would pin a figure a turned-over window could never lower. A report from the
+// SAME meter with a seq at or below the held one is a repeat and dropped, seq
+// being immune to a stepped clock. Two meters' seqs are unrelated (comparing
+// them would refuse a restarted node's first report), so another meter's report
+// replaces on arrival: the panel is display only, and the meter decides on the
+// shared record.
+func (s *LiveState) applyBudget(payload map[string]any) (change Change) {
 	meterID := str(payload, "meter_id")
 	seq := num(payload, "seq")
-	at := newStamp(env.Timestamp)
 
-	switch {
-	case meterID != "" && s.budget != nil && meterID == s.budget.MeterID:
-		if seq <= s.budget.Seq {
-			return change
-		}
-	case !at.empty() && !s.budgetAt.empty() && at.before(s.budgetAt):
+	if meterID != "" && s.budget != nil && meterID == s.budget.MeterID && seq <= s.budget.Seq {
 		return change
 	}
 	// DECODED INTO THE WIRE TYPE, not read field by field: the projection
@@ -56,13 +49,6 @@ func (s *LiveState) applyBudget(env Envelope, payload map[string]any) (change Ch
 		Seq:      seq,
 		Timezone: report.Timezone,
 		Org:      BudgetMeter{Windows: report.Org.Windows},
-	}
-	// Only an ADVANCE moves the guard. A report with no usable timestamp is
-	// still applied, for the reason every other guard here lets one
-	// through, but it must not erase the instant the next report is
-	// compared against.
-	if !at.empty() {
-		s.budgetAt = at
 	}
 	change.Budget = true
 

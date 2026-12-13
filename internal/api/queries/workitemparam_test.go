@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -36,7 +37,7 @@ func TestTheWorkItemFilterNarrowsEventsAndTurnsAndRefusesAKey(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := registryOver(t, queries.Sources{Events: fleetOf(log)})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)})
 
 	events := ask(t, r, "events", map[string]any{"work_item": "jira:10042"})["events"].([]store.EventRecord)
 	if len(events) != 1 || events[0].ID != "on" {

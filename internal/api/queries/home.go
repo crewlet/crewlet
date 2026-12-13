@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -56,7 +57,7 @@ func (s Sources) workFlow(ctx context.Context, p Params) (any, error) {
 		Bucket:  bucket, Points: points,
 		Level: fresh.Level, MaxLag: fresh.MaxLag, MaxLagSeq: fresh.MaxLagSeq,
 		Floors: fresh.Floors,
-	}, s.clock(), s.zone())
+	}, s.trackerNow(), s.zone())
 }
 
 // ---- company_feed ---------------------------------------------------------
@@ -160,7 +161,7 @@ type FeedPageChange struct {
 // FeedScheduleRun is one run of one schedule — or several in a row.
 //
 // A RUN IS A FIRE THE SCHEDULER DISPATCHED. Ticks it deliberately did not run
-// (`skipped_catchup`, `skipped_paused`) are not something the company did;
+// (`skipped_catchup`, `skipped_paused`, `skipped_held`) are not something the company did;
 // `schedule_runs` answers them, not the feed.
 //
 // CONSECUTIVE RUNS OF ONE SCHEDULE ARE ONE ROW: a sweep every ten minutes is
@@ -635,10 +636,11 @@ type accessChanges struct {
 }
 
 // newAccessChanges is the per-answer reader for the caller in ctx.
-func newAccessChanges(ctx context.Context, reviews AccessReviews) *accessChanges {
+// own is the surface's fleet clock, the reading taken when no route pinned one.
+func newAccessChanges(ctx context.Context, reviews AccessReviews, own fleettime.Clock) *accessChanges {
 	principal, how := iam.From(ctx)
 	detailed := how == iam.Resolved && authz.Decide(ctx, principal, authz.ActionSetupRead,
-		authz.Object{}, authz.NoChart{}, authz.DecidedAt(ctx)).Allowed
+		authz.Object{}, authz.NoChart{}, authz.DecidedAt(ctx, own)).Allowed
 	return &accessChanges{reviews: reviews, detailed: detailed, read: map[string]*accessreview.Pending{}}
 }
 
@@ -698,7 +700,7 @@ func (s Sources) decisions(ctx context.Context, p Params) (any, error) {
 	total, capped, unread := 0, false, false
 	var oldest *time.Time
 	// A QUESTION ASKED BEFORE AN UNREVIEWED ACCESS CHANGE SAYS SO (ADR-0111).
-	changes := newAccessChanges(ctx, s.Access)
+	changes := newAccessChanges(ctx, s.Access, s.FleetTime)
 	older := func(at time.Time) {
 		if oldest == nil || at.Before(*oldest) {
 			oldest = &at
@@ -723,7 +725,7 @@ func (s Sources) decisions(ctx context.Context, p Params) (any, error) {
 			Handle: handle,
 			Level:  fresh.Level, MaxLag: fresh.MaxLag, MaxLagSeq: fresh.MaxLagSeq,
 			Floors: fresh.Floors,
-		}, s.clock(), s.zone())
+		}, s.trackerNow(), s.zone())
 		if err != nil {
 			return nil, err
 		}
@@ -852,7 +854,9 @@ func (s Sources) answeredDecisions(ctx context.Context, p Params) (any, error) {
 		return nil, err
 	}
 	answer := map[string]any{"handle": handle, "items": []any{}}
-	since := s.clock().Add(-worklet.AnsweredWindow).UTC()
+	// ONE READING dates both halves: the asks it reads and the runs' window.
+	now := s.trackerNow()
+	since := now.Add(-worklet.AnsweredWindow)
 	var (
 		asks      []worklet.AnsweredAsk
 		truncated bool
@@ -870,7 +874,7 @@ func (s Sources) answeredDecisions(ctx context.Context, p Params) (any, error) {
 			Handle: handle,
 			Level:  fresh.Level, MaxLag: fresh.MaxLag, MaxLagSeq: fresh.MaxLagSeq,
 			Floors: fresh.Floors,
-		}, s.clock(), s.zone())
+		}, now, s.zone())
 		if readErr != nil {
 			return nil, readErr
 		}

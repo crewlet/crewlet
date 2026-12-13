@@ -130,6 +130,7 @@ func (s Sources) budgetStopsIn(ctx context.Context, since, until time.Time) ([]a
 		stop.Company = refused.BudgetType == types.BudgetScopeOrg
 		stop.Period, stop.Ceiling = refused.Period, int64(refused.MaxTokens)
 		if resets, perr := time.Parse(time.RFC3339, refused.ResetsAt); perr == nil {
+			//fleettime:local a window's end as the refusal named it, shown on a stall
 			stop.Resets = resets
 		}
 		covered[seat.handle] = stop

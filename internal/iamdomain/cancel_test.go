@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -108,7 +109,7 @@ func TestAnInvitationThatAgedOutHoldsNothing(t *testing.T) {
 				PersonID: uuid.Must(uuid.NewV7()).String(), Kind: iam.KindPerson,
 				Stage: iam.StageActive, Name: "Priya Shah",
 				Email: "priya@example.com", Login: "priya.shah", Seat: seat,
-				LinkExpiresAt: expires, OpID: op, Reason: "a hire",
+				LinkExpiresAt: fleettime.StoredDeadline(expires), OpID: op, Reason: "a hire",
 			})
 			return err
 		})
@@ -122,6 +123,7 @@ func TestAnInvitationThatAgedOutHoldsNothing(t *testing.T) {
 	later := rig.writer.As(principalNamed("ana.admin", iam.KindPerson, iam.AllGrants))
 	at := brokerAt.Add(2 * time.Hour)
 	later.Now = func() time.Time { return at }
+	later.Fleet = fleetAt(at)
 	if err := create(later, "op-lapsed", at.Add(time.Hour)); err != nil {
 		t.Fatalf("a create onto the seat and the address of an invitation that "+
 			"aged out was refused: %v", err)
@@ -208,27 +210,27 @@ func TestTheReaderListsOpenInvitationsUnlessAskedForAll(t *testing.T) {
 		return out
 	}
 	now := brokerAt
-	if got := ids(iamdomain.InvitationsQuery{Now: now}); len(got) != 1 ||
+	if got := ids(iamdomain.InvitationsQuery{Fleet: fleetAt(now)}); len(got) != 1 ||
 		got[0] != open.ID {
 		t.Errorf("the open listing is %v, want only %s", got, open.ID)
 	}
-	if got := ids(iamdomain.InvitationsQuery{Now: now, All: true}); len(got) != 2 {
+	if got := ids(iamdomain.InvitationsQuery{Fleet: fleetAt(now), All: true}); len(got) != 2 {
 		t.Errorf("the whole listing is %v, want both", got)
 	}
 	// PAST THE WEEK, the open one has aged out and is listed only as all.
 	later := now.Add(200 * time.Hour)
-	if got := ids(iamdomain.InvitationsQuery{Now: later}); len(got) != 0 {
+	if got := ids(iamdomain.InvitationsQuery{Fleet: fleetAt(later)}); len(got) != 0 {
 		t.Errorf("past every deadline the open listing is %v", got)
 	}
 	page, err := reader.Invitations(t.Context(),
-		iamdomain.InvitationsQuery{Now: now, All: true, Limit: 1})
+		iamdomain.InvitationsQuery{Fleet: fleetAt(now), All: true, Limit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(page.Invitations) != 1 || page.Next != page.Invitations[0].ID {
 		t.Fatalf("a page of one is %+v, want one row and a cursor at it", page)
 	}
-	rest := ids(iamdomain.InvitationsQuery{Now: now, All: true, After: page.Next})
+	rest := ids(iamdomain.InvitationsQuery{Fleet: fleetAt(now), All: true, After: page.Next})
 	if len(rest) != 1 || rest[0] == page.Next {
 		t.Errorf("the page after %s is %v", page.Next, rest)
 	}

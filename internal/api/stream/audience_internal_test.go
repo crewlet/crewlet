@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
@@ -323,7 +324,7 @@ func TestAnAudienceReadsTheTrailOfTheSeatsTheTableAdmits(t *testing.T) {
 		tokens.PersonKey("x"): {Handle: "x"},
 	}
 	build := func(chart authz.Chart) *Service {
-		svc, err := NewService(livestate.New(), Options{
+		svc, err := NewService(livestate.New(), Options{Fleet: fleettime.New(nil, nil),
 			Health:    func() Health { return nodeHealth{Status: "ok"} },
 			Posture:   func(Health) FramePosture { return FrameLive },
 			Seats:     func() tokens.Seats { return seats },
@@ -639,7 +640,7 @@ func TestTheAudienceKeepsItsPrincipalAndComparesIt(t *testing.T) {
 	p.Grants[0] = iam.GrantWorklet
 
 	stepped := p
-	stepped.ReauthAt = time.Date(2026, 6, 14, 13, 0, 0, 0, time.UTC)
+	stepped.ReauthAt = fleettime.New(func() time.Time { return time.Date(2026, 6, 14, 13, 0, 0, 0, time.UTC) }, nil).LapseIn(0)
 	if !NewAudience(stepped, nil).Equal(a) {
 		t.Error("a step-up changed the audience, so a socket would close on every " +
 			"proof of identity")

@@ -26,7 +26,7 @@ func TestAReadingIsChargedWhatItHoldsNotWhatItLooksAt(t *testing.T) {
 	}
 	h := &holder{buf: make([]byte, 0, 1<<20), runner: &Runner{}, re: regexp.MustCompile(strings.Repeat("a|", 4096))}
 	h.alias = &h.buf
-	if got, want := heldBytes(h), int64(1<<20)+int64(reflect.TypeFor[holder]().Size()); got != want {
+	if got, want := heldBytes(h), allocBytes(1<<20, false)+allocBytes(reflect.TypeFor[holder]().Size(), true); got != want {
 		t.Errorf("a holder of an empty 1 MiB buffer, a pointer to it, the runner and a pattern is charged %d "+
 			"bytes; want the buffer's capacity once and its own, %d", got, want)
 	}

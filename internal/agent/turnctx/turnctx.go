@@ -64,6 +64,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -73,8 +74,8 @@ import (
 //
 // IMMUTABLE after construction: derive a new one, since a tool that could
 // rewrite its seat would make every authorization decision a suggestion. What
-// it POINTS AT that changes: [Turn.Written], [Turn.Calls], [Turn.AuxSpend] and
-// [Turn.Holds] only grow and authorize nothing; [Turn.Lookups] authorizes
+// it POINTS AT that changes: [Turn.Written], [Turn.Calls], [Turn.AuxSpend],
+// [Turn.Holds] and [Turn.Told] only grow and authorize nothing; [Turn.Lookups] authorizes
 // nothing either (each read is judged again where answered); [Turn.Budget] only
 // learns that a window is full, so a tool holding it can make a call refuse
 // sooner, never later.
@@ -187,6 +188,10 @@ type Turn struct {
 	// shared by every tool call and every delegate worker of the turn — see
 	// [Written] for why it is the one mutable thing a Turn points at.
 	Written *Written
+
+	// Told is where on the access log the turn was told through, settled by
+	// its first note or its first launch; nil reads as unknown ([Told]).
+	Told *Told
 
 	// ConversationKey is the conversation this turn is serving — the Slack
 	// thread, the issue, the page — or empty for a trigger that has none.
@@ -310,7 +315,7 @@ type Turn struct {
 	// (execstate.State.Deadline), so each segment, and each run the turn
 	// launches, is held to the same instant: a launch stamps it on the run's
 	// row, and the poll ends a run that passes it (turn.Settings.Deadline).
-	Deadline time.Time
+	Deadline fleettime.Deadline
 
 	// Calls is what this run has called so far, which a derived operation
 	// id reads its repeat count from — see [CallLog].

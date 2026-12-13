@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
@@ -42,7 +43,7 @@ func (f *countedFleet) DeleteSecret(ctx context.Context, name string) (bool, err
 func countedSurface(t *testing.T) (http.Handler, *countedFleet) {
 	t.Helper()
 	fleet := &countedFleet{Fleet: coordmem.NewFleet()}
-	return mounted(t, secretsapi.Options{
+	return mounted(t, secretsapi.Options{Clock: fleettime.New(nil, nil),
 		Fleet: fleet, Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
 		Now: func() time.Time { return clock },
 	}, iam.AllGrants...), fleet

@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -70,7 +71,7 @@ func TestALeadReadsAReportsInboxThroughTheApp(t *testing.T) {
 			a := newApp(t, api.Options{
 				Bootstrap:    &b,
 				SeatBindings: bound,
-				Sources:      queries.Sources{Work: stubWorkReader{}, Chart: c.chart},
+				Sources:      queries.Sources{FleetTime: fleettime.New(nil, nil), Work: stubWorkReader{}, Chart: c.chart},
 			})
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/worklet/inbox?handle=bo", nil)
@@ -104,7 +105,7 @@ func TestARefusedPersonalQuestionNamesItsReasonAndItsGrants(t *testing.T) {
 			Directory: inboxBindings{iam.TokenLogin("colleague"): "ana"},
 			Chart:     inboxChart{iam.TokenLogin("colleague"): "ana"},
 		},
-		Sources: queries.Sources{Work: stubWorkReader{},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Work: stubWorkReader{},
 			Chart: leadOf{lead: "ana", report: "cy"}},
 	})
 	for _, c := range []struct {

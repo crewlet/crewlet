@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // THE REMEMBERED FRAMES ARE BOUNDED: past the bound the frames whose tickets
@@ -14,27 +16,28 @@ func TestTheRememberedFramesAreBounded(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 18, 9, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	b, err := NewBeacon(NewMeter(nil, clock), clock)
+	fleet := fleettime.New(clock, nil)
+	b, err := NewBeacon(NewMeter(nil, clock), clock, fleet)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b.maxFrames = 3
-	accept := func(viewer, frame string, expires time.Time) error {
-		return b.Accept(ReadyReport{Viewer: viewer, Frame: frame, Minted: now.Add(-time.Minute),
-			Expires: expires, Outcome: ReadyOK, Elapsed: time.Second})
+	accept := func(viewer, frame string, left time.Duration) error {
+		return b.Accept(ReadyReport{Viewer: viewer, Frame: frame, Expires: fleet.DeadlineIn(left),
+			Outcome: ReadyOK, Elapsed: time.Second})
 	}
 	for i := range 3 {
-		if err := accept(fmt.Sprintf("v%d", i), fmt.Sprintf("f%d", i), now.Add(time.Duration(i+1)*time.Minute)); err != nil {
+		if err := accept(fmt.Sprintf("v%d", i), fmt.Sprintf("f%d", i), time.Duration(i+1)*time.Minute); err != nil {
 			t.Fatal(err)
 		}
 	}
-	err = accept("v9", "f9", now.Add(time.Hour))
+	err = accept("v9", "f9", time.Hour)
 	var throttled *Throttled
 	if !errors.As(err, &throttled) || throttled.RetryAfter != time.Minute {
 		t.Fatalf("a report past the bound: %v, want a wait until the first frame's ticket ends", err)
 	}
 	now = now.Add(time.Minute)
-	if err := accept("v9", "f9", now.Add(time.Hour)); err != nil {
+	if err := accept("v9", "f9", time.Hour); err != nil {
 		t.Fatalf("once a ticket ended its frame is forgotten and there is room: %v", err)
 	}
 	if _, kept := b.frames["f0"]; kept {
@@ -48,7 +51,7 @@ func TestRefilledBucketsAreDroppedPastTheBound(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 18, 9, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	b, err := NewBeacon(NewMeter(nil, clock), clock)
+	b, err := NewBeacon(NewMeter(nil, clock), clock, fleettime.New(clock, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

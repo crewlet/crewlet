@@ -11,6 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { CHAT_ORG, SERVED } from "~/test/chatAccess.ts";
 import { actEngine } from "~/test/chat.tsx";
+import { afterMicrotasks } from "~/test/settle.ts";
 
 import { mountInFrame } from "./frameKit.tsx";
 
@@ -90,9 +91,7 @@ test("Escape in a room with nothing unread marks nothing and says nothing", asyn
   await inRoom(0);
   escape();
   escape();
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 20));
-  });
+  await afterMicrotasks();
   expect(toasts("Marked as read")).toHaveLength(0);
 });
 
@@ -103,8 +102,6 @@ test("Escape in a room with unread posts says it once, however often it is press
   await waitFor(() => expect(toasts("Marked as read")).toHaveLength(1));
   // AGAIN BEFORE THE RAIL SAYS IT IS READ, as a reflexive second press is.
   escape();
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 50));
-  });
+  await afterMicrotasks();
   expect(toasts("Marked as read")).toHaveLength(1);
 });

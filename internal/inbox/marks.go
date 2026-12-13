@@ -126,9 +126,10 @@ func (p Position) Packed() uint64 {
 // finds it from the notice's own row inside its decide rather than taking it
 // from the caller; see [Apply].
 type Entry struct {
-	RecordID string     `json:"record_id"`
-	Position uint64     `json:"position"`
-	Until    *time.Time `json:"until,omitempty"`
+	RecordID string `json:"record_id"`
+	Position uint64 `json:"position"`
+	//fleettime:local a snooze shapes only what its person sees (fleettime's package doc).
+	Until *time.Time `json:"until,omitempty"`
 }
 
 // Marks is a person's own state over ONE domain's notices: how far they have

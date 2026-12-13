@@ -19,6 +19,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sourcetree"
@@ -73,16 +74,16 @@ func TestAnAlarmWakesExactlyTheSeatsTheHealthToolsAdmit(t *testing.T) {
 
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{
-		Authorize:  builtin.Decide(orgchart.Of(c.Org)),
+		Authorize:  builtin.Decide(orgchart.Of(c.Org), fleettime.New(nil, nil)),
 		Requesters: turnRequesters{engine: &Engine{}},
-		Health: builtin.HealthDeps{Leases: coordmem.New(), Requesters: turnRequesters{engine: &Engine{}},
+		Health: builtin.HealthDeps{Clock: fleettime.New(nil, nil), Leases: coordmem.New(), Requesters: turnRequesters{engine: &Engine{}},
 			Chart: orgchart.Of(c.Org)},
 	}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	var admitted []string
 	for _, handle := range []string{"sre", "dev"} {
-		if !slices.Contains(c.withheldFrom(t.Context(), handle, reg), builtin.FleetHealthTool) {
+		if !slices.Contains(c.withheldFrom(t.Context(), handle, reg, fleettime.New(nil, nil)), builtin.FleetHealthTool) {
 			admitted = append(admitted, handle)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/workapi"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A ROUTE IS SERVED BY THE HALVES ITS REQUEST FINDS, NOT BY THE ONES THE
@@ -43,7 +44,7 @@ func TestARouteIsServedByTheHalvesItsRequestFinds(t *testing.T) {
 		}
 		return full, true
 	}
-	svc, err := workapi.New(workapi.Options{
+	svc, err := workapi.New(workapi.Options{Clock: fleettime.New(nil, nil),
 		Chart: chart{}, Halves: halves,
 		Operator: r.operator(chart{}, halves), Audit: r.audit,
 	})

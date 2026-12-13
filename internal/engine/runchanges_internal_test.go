@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -401,7 +402,7 @@ func (s *reportSpy) resumed() []string {
 func collectFinished(t *testing.T, host pushReader, run sandbox.PendingRun) []string {
 	t.Helper()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmemory.NewFleet())
+	store := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	provider, runner := sandbox.NewFakeProvider(), sandbox.NewFakeRunner("claude-code")
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},
@@ -412,6 +413,7 @@ func collectFinished(t *testing.T, host pushReader, run sandbox.PendingRun) []st
 	}
 	spy := &reportSpy{}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:  sandboxtest.Fleet(nil),
 		Pushes: readerOf(host), Answers: testAnswers(), Audience: noAudience{},
 		Queue: discardQueue{}, Pending: store, Manager: manager, Resume: spy,
 	})

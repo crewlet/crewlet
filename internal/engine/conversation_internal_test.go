@@ -31,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -429,10 +430,11 @@ func newConversingLaunch(t *testing.T, ceiling, spent int) conversingLaunch {
 	_ = bridge.Handler()
 	q := memory.New()
 	fleet := coordmemory.NewFleet()
-	pending := sandbox.NewCoordStore(fleet)
+	pending := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	heads := newHeadLog()
 	e := &Engine{backends: &Backends{Queue: q, Fleet: fleet}, bridge: bridge}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Leads: testLeads(), Audience: noAudience{}, Pushes: noPushes{},
 		Queue: q, Pending: pending, Manager: manager, Resume: &resumer{engine: e},
 		Restore: headRestore{heads}, Sessions: executorRecordsOf(heads), Keep: conversingKeep{},
@@ -452,7 +454,7 @@ func newConversingLaunch(t *testing.T, ceiling, spent int) conversingLaunch {
 			t.Fatal("the seat has no agent id")
 		}
 		if _, err := fleet.PostCharge(ctx, coord.AgentScope(id.String()), spent,
-			coord.WindowsAt(time.Now(), c.Config.Location())); err != nil {
+			windowsAt(time.Now(), c.Config.Location())); err != nil {
 			t.Fatalf("PostCharge: %v", err)
 		}
 	}
@@ -1296,3 +1298,7 @@ func TestAnEndingTellsTheNextTurnAnUnkeptCaptureOnlyWhereItIsNewerThanTheRowsPla
 		t.Errorf("the next turn is not told the released turn's newest session was not kept:\n%s", block)
 	}
 }
+
+// unmeasuredFleet is the fleet's time no beat has measured: this node's own
+// clock, which a run store built here judges a row's hold on.
+func unmeasuredFleet() fleettime.Clock { return fleettime.New(time.Now, nil) }

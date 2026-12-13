@@ -85,7 +85,7 @@ func TestACarryOutOfSettingsAloneHoldsNoLogin(t *testing.T) {
 		home := t.TempDir()
 		writeFile(t, filepath.Join(home, ".vendor", "config.json"), body)
 		holds, err := ws.syncCredentialsOut(t.Context(), home, t.TempDir(), nil,
-			generation{Mode: syncLogin, Seeded: map[string]string{}})
+			generation{Mode: syncLogin, Seeded: map[string]string{}, Installed: recordAt(t, time.Now())})
 		if err != nil {
 			t.Fatalf("syncCredentialsOut: %v", err)
 		}
@@ -147,7 +147,7 @@ func TestASettingsFileIsNeitherExportedNorLoggedOut(t *testing.T) {
 		t.Errorf("after the logout the shared login is %v, want the settings file alone", got)
 	}
 
-	if err := p.ImportBundle(t.Context(), blob); err != nil {
+	if err := p.ImportBundle(t.Context(), ownTime, blob); err != nil {
 		t.Fatalf("ImportBundle over the settings file: %v", err)
 	}
 	if got := readLogin(t, p.Workspace()); len(got) != 2 || got["config.json"] != settings ||
@@ -200,7 +200,7 @@ func TestBothOfCopilotsLoginEntriesAreItsLogin(t *testing.T) {
 			home := t.TempDir()
 			writeFile(t, filepath.Join(home, ".copilot", "config.json"), string(content))
 			holds, err := ws.syncCredentialsOut(t.Context(), home, t.TempDir(), nil,
-				generation{Mode: syncLogin, Seeded: map[string]string{}})
+				generation{Mode: syncLogin, Seeded: map[string]string{}, Installed: recordAt(t, time.Now())})
 			if err != nil {
 				t.Fatalf("syncCredentialsOut: %v", err)
 			}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // countingThread is a [FakeRunner.MainThread] that answers count, its
@@ -290,7 +291,7 @@ func TestTheBoxReadBudgetHoldsTheMainThreadRead(t *testing.T) {
 	// host decides on its own clock whether it has passed.
 	capAt := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	claude, open := PendingRun{Harness: "claude-code"}, PendingRun{Harness: "opencode"}
-	capped := PendingRun{Harness: "claude-code", Deadline: capAt}
+	capped := PendingRun{Harness: "claude-code", Deadline: fleettime.StoredDeadline(capAt)}
 	// EACH HARNESS AS ITS RUNNER STATES IT: hooks whose serves its thread shows,
 	// and a plugin that confirms its own, each reading its thread.
 	budget := func(run PendingRun, read BoxRead) time.Duration {

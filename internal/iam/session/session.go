@@ -351,8 +351,9 @@ type Options struct {
 	// bearer carries was written on another node, so it is stamped at the
 	// latest the fleet's time can be and judged at the earliest: an idle
 	// deadline is never read as passed early, and honoured late by the two
-	// nodes' measured errors alone (ADR-0203). WALL CLOCK, NOT MONOTONIC: a
-	// monotonic reading's epoch is per-boot.
+	// nodes' measured errors alone, each held to [fleettime.WindowClockErr]
+	// (ADR-0203). WALL CLOCK, NOT MONOTONIC: a monotonic reading's epoch is
+	// per-boot.
 	Clock fleettime.Clock
 
 	// Limits are the company's lifetime and idle limits as this node holds
@@ -384,7 +385,10 @@ func New(opts Options) (*Signer, error) {
 	if opts.Clock.IsZero() {
 		return nil, errors.New("session: Options.Clock is unset; pass the engine's FleetTime()")
 	}
-	s := &Signer{keys: map[string][]byte{}, clock: opts.Clock, limits: opts.Limits}
+	// Every deadline a bearer carries is a session's end: its clock is held to
+	// the identity windows' measure (ADR-0203).
+	s := &Signer{keys: map[string][]byte{}, clock: opts.Clock.WithinAtMost(fleettime.WindowClockErr),
+		limits: opts.Limits}
 	if s.limits == nil {
 		s.limits = func() Limits {
 			p := config.DefaultSignInPolicy()

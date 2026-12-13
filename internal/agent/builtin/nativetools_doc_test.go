@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -140,7 +141,7 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 		// THE CODE READS AS EVERY SURFACE WIRES THEM (Gitlet and the
 		// requester ceiling's halves) AND ITS WRITES, or the catalogue serves
 		// none of them, nor the readers audit or a person's own code mark.
-		Code: builtin.CodeDeps{Code: full.Code.Code, Requesters: full.Code.Requesters, Chart: full.Code.Chart,
+		Code: builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: full.Code.Code, Requesters: full.Code.Requesters, Chart: full.Code.Chart,
 			Writer: full.Code.Writer, Holder: full.Code.Holder, Actor: builtin.PrincipalActor},
 		Readers: builtin.ReadersDeps{Readers: &readersFake{}},
 		// AND THE ATLAS, over the settings acme runs, and its writes over

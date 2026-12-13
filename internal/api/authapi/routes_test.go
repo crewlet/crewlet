@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -39,6 +40,8 @@ func TestEveryAuthRouteIsClassified(t *testing.T) {
 		auth.PathAuthLogout, auth.PathAuthOIDCStart, auth.PathAuthOIDCCallback, auth.PathAuthOIDCFactor,
 		// The issuer's own notices, public: the signed token is the credential.
 		auth.PathAuthOIDCEvents, auth.PathAuthOIDCLogout,
+		// The keys an invitation's request is signed under: public keys.
+		auth.PathAuthOIDCKeys,
 	}
 	// EVERYTHING ELSE NEEDS A SESSION, and the list is spelled out rather
 	// than derived as "the rest": a route that went missing from the
@@ -118,7 +121,7 @@ func TestNothingThisSurfaceAnswersMayBeStored(t *testing.T) {
 			"reading the mux", len(recorded.patterns), recorded.patterns)
 	}
 	// AS A NODE RUNS IT: the guard, and the origin check beneath it.
-	h := auth.New(&b).Middleware(auth.NewCSRF(&b).Middleware(serve))
+	h := auth.New(&b, fleettime.New(nil, nil)).Middleware(auth.NewCSRF(&b).Middleware(serve))
 	hold := func(what string, rec *httptest.ResponseRecorder) {
 		t.Helper()
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" {

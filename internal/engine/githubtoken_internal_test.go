@@ -649,12 +649,13 @@ func TestTheWaiterKeepsARunsTokenFileCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	pending := sandbox.NewCoordStore(coordmemory.NewFleet())
+	pending := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	rt, err := e.sandboxRuntimeOn(pending, manager)
 	if err != nil {
 		t.Fatalf("sandboxRuntimeOn: %v", err)
 	}
 	e.useSandbox(rt.pending, rt.coordinator)
+	withRunReadings(t, e)
 	t.Cleanup(e.stopSandbox)
 
 	// ONE RUNNING JOB IN EACH CELL ON THIS NODE AND ONE ANOTHER NODE LAUNCHED,
@@ -785,7 +786,7 @@ func TestAJobCarriedOnInItsKeptBoxStartsOnACurrentTokenFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	pending := sandbox.NewCoordStore(coordmemory.NewFleet())
+	pending := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	rt, err := e.sandboxRuntimeOn(pending, manager)
 	if err != nil {
 		t.Fatalf("sandboxRuntimeOn: %v", err)

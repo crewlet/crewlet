@@ -123,7 +123,7 @@ type qwenEvents struct {
 	answer  strings.Builder
 	dropped int
 
-	calls map[string]*qwenCall
+	calls peakMap[string, *qwenCall]
 	seq   int
 
 	session  string
@@ -242,16 +242,13 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		if id == "" {
 			return
 		}
-		if d.calls == nil {
-			d.calls = map[string]*qwenCall{}
-		}
 		call := &qwenCall{tool: firstNonBlank(looseString(meta.ToolName), looseString(u.Title), "tool")}
-		d.calls[id] = call
+		d.calls.put(id, call)
 		if qwenHasInput(u.RawInput) {
 			d.opened(call, u.RawInput)
 		}
 	case "tool_call_update":
-		call, ok := d.calls[looseString(u.ToolCallID)]
+		call, ok := d.calls.get(looseString(u.ToolCallID))
 		if !ok {
 			return
 		}
@@ -264,13 +261,13 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 			d.flushSaid()
 			d.opened(call, nil)
 			d.transcript.add(activityline.OK(call.seq, qwenTook(meta.DurationMs)))
-			delete(d.calls, looseString(u.ToolCallID))
+			d.calls.take(looseString(u.ToolCallID))
 		case "failed":
 			d.flushSaid()
 			d.opened(call, nil)
 			d.transcript.add(activityline.Failed(call.seq, firstNonBlank(qwenContentText(u.Content), "failed"),
 				qwenTook(meta.DurationMs)))
-			delete(d.calls, looseString(u.ToolCallID))
+			d.calls.take(looseString(u.ToolCallID))
 		}
 	}
 }

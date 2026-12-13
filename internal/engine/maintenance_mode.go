@@ -271,7 +271,7 @@ func (e *Engine) withdraw(ctx context.Context) error {
 // trips (a leader read and a conditional purge), and five seconds is what the
 // JetStream client gives a request with no deadline of its own.
 func (e *Engine) admissionShare() time.Duration {
-	return seat.StopAllowance(e.stopTTL()) / 3
+	return seat.StopAllowance(e.LeaseTTL()) / 3
 }
 
 // acknowledge is the maintenance-mode half: this node's evidence, for each

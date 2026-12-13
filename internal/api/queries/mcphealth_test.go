@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/mcp"
 )
 
@@ -193,7 +194,7 @@ mcp_servers:
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{
 		{Server: "search", Shared: true, Started: 1, Tools: 2},
 	}})
-	s, _ := withHistory(t, queries.Sources{Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
+	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})
 	detail, err := s.MCPServer(t.Context(), "search")
 	if err != nil {
@@ -265,7 +266,7 @@ roles:
 	surface, _ := configSurface(t, doc)
 	backend := coordmemory.New()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{}})
-	s, _ := withHistory(t, queries.Sources{Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
+	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})
 	read := func(name string) *queries.MCPResolved {
 		t.Helper()
@@ -370,7 +371,7 @@ units:
 	surface, _ := configSurface(t, valid)
 	backend := coordmemory.New()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{}})
-	s, _ := withHistory(t, queries.Sources{Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
+	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})
 	via := func(v string) *string { return &v }
 	for name, want := range map[string][]queries.MCPReachView{
@@ -443,7 +444,7 @@ units:
 	surface, _ := configSurface(t, doc)
 	backend := coordmemory.New()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{}})
-	s, _ := withHistory(t, queries.Sources{Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
+	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})
 	got, err := s.MCPServer(t.Context(), "docs")
 	if err != nil {

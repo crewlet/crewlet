@@ -62,7 +62,8 @@
  * behind on the identity log answers `503` precisely so a browser is never
  * told its session ended when it may not have, a proxy's `401` is no session
  * the engine refused, and a throttle or a dropped connection says nothing
- * either way.
+ * either way. A `503` naming a wait is waited out and the session read again
+ * (`readThroughWaits`).
  *
  * # Already signed in is said, not assumed
  *
@@ -98,6 +99,7 @@ import { useSignedIn, type SignedInAs } from "~/lib/session.ts";
 import {
   auth,
   currentSessionNeed,
+  readThroughWaits,
   RestError,
   throttledWaitMs,
   type SessionAnswer,
@@ -126,19 +128,19 @@ export function SignIn() {
 
   useEffect(() => {
     let live = true;
+    const reading = new AbortController();
     auth.firstPerson().then(
       (identity) => live && setUnclaimed(identity === "unclaimed"),
       // AN UNREAD ANSWER IS NOT "UNCLAIMED" — see the package doc.
       () => {},
     );
     if (!routed) {
-      auth.session().then(
+      readThroughWaits((signal) => auth.session(signal), reading.signal).then(
         (session) => live && setCurrent(session),
         // NOBODY SIGNED IN is the engine's 401, which is why this screen is
-        // usually open. Anything else — a node behind on the identity log
-        // (503), a proxy's 401, a throttle, the network — says nothing about
-        // this browser's session, so it stays unanswered and the page claims
-        // nothing.
+        // usually open. Anything else — a 503 naming no wait, a proxy's 401,
+        // a throttle, the network — says nothing about this browser's
+        // session, so it stays unanswered and the page claims nothing.
         (err: unknown) => {
           if (live && err instanceof RestError && err.needsSignIn) setCurrent(null);
         },
@@ -146,6 +148,7 @@ export function SignIn() {
     }
     return () => {
       live = false;
+      reading.abort();
     };
   }, [routed]);
 

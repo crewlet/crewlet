@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/caveat"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -193,7 +194,7 @@ func TestAnAgentNeverArchivesAProject(t *testing.T) {
 				return builtin.Actor{Handle: "ops", Kind: worklet.AuthorOperator}, nil
 			},
 		},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -521,7 +522,7 @@ func projectRegistryIn(t *testing.T, trk *fakeTracker, chart authz.Chart,
 			Reader: trk, Writer: trk.as,
 			ProjectWriter: func(builtin.Actor) builtin.ProjectWriter { return trk },
 		},
-		Authorize: builtin.Decide(chart),
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil)),
 	}
 	if project != "" {
 		deps.Work.DefaultProject = func(string) string { return project }

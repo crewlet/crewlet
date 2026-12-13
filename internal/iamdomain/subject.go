@@ -27,7 +27,10 @@
 // redemption, an invitation and its cancellation, an identity change, a link
 // ([OpLink]) and a removal. An OPEN
 // INVITATION holds an address AND a seat as surely as a person does, from its
-// issue until it is redeemed, cancelled or ages out. Its decide reads the
+// issue until it is redeemed, cancelled or ages out — ages out on the fleet's
+// time, read at its earliest in Go ([InvitationRow.Spent]) and in SQL alike
+// (`openInvitation` bound by [fleettime.Clock.DeadlinesPassedBy]), so no node
+// whose clock runs ahead frees a seat early (ADR-0203). Its decide reads the
 // whole directory in its own snapshot, refuses a value somebody else holds —
 // a person or an open invitation — by naming them
 // ([ErrTaken]), and publishes at that one subject's arbitration anchor — so two

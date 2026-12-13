@@ -140,10 +140,15 @@ test("an outcome is named in words, and a skip is never the needs-you amber", ()
       <OutcomeTag outcome="fired_manually" />
       <OutcomeTag outcome="skipped_catchup" />
       <OutcomeTag outcome="skipped_paused" />
+      <OutcomeTag outcome="skipped_held" />
       <OutcomeTag outcome="skipped_superseded" />
     </>,
   );
   expect(container.textContent).not.toContain("_");
+  // A HELD COMPANY'S SKIP NEVER SAYS A SEAT WAS PAUSED: nobody paused it.
+  expect(screen.getByText("skipped · on hold").closest(".crewlet-tag")?.getAttribute("title")).toBe(
+    "The company was on hold",
+  );
   expect(
     screen.getByText("skipped · missed").closest(".crewlet-tag")?.getAttribute("title"),
   ).toMatch(/catchup window/);

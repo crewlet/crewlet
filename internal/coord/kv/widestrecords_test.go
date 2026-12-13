@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -49,7 +50,7 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		return raw
 	}
 	var tally coord.Tally
-	for i, w := range coord.WindowsAt(time.Date(9999, 12, 31, 23, 0, 0, 0, time.UTC), time.UTC) {
+	for i, w := range coord.WindowsAt(fleettime.New(func() time.Time { return time.Date(9999, 12, 31, 23, 0, 0, 0, time.UTC) }, nil), time.UTC) {
 		tally.Slots[i] = coord.Slot{Label: w.Label, Used: math.MinInt, RefusedAt: widestInstant}
 	}
 	tally.At = widestInstant
@@ -75,7 +76,7 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 			must(encodeRate(rateRecord{Count: math.MinInt}))},
 		{"a token counter", counterHolding, encodeKey(coord.OrgScope), must(encodeTally(tally))},
 		{"a delivery claim", claimHolding, encodeKey("delivery"),
-			mustEncodeClaim(claimRecord{At: widestInstant, Until: widestInstant})},
+			mustEncodeClaim(claimRecord{TTL: math.MinInt64})},
 		{"a scheduled fire", claimHolding, fireKey("minute", "runner"),
 			must(json.Marshal(fireRecord{At: widestInstant}))},
 		{"a rebase", claimHolding, encodeKey("seed"), must(json.Marshal(rebaseRecord{At: widestInstant}))},
@@ -95,7 +96,8 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		{"a follow", chatterHolding, encodeKey("follow"), must(json.Marshal(followRecord{
 			Reason: widestText(coord.MaxFollowReasonBytes), At: widestInstant}))},
 		{"a mailbox record", chatterHolding, encodeKey(uuid.NewString()), must(encodeMailbox(
-			coord.MailboxRecord{Handle: party, AbsentSince: widestInstant, RetiringSince: widestInstant}))},
+			coord.MailboxRecord{Handle: party, Absent: true, AbsentSince: coord.StoredOn[coord.InMailboxes](widestInstant),
+				Retiring: true, RetiringSince: coord.StoredOn[coord.InMailboxes](widestInstant)}))},
 		{"the agreed object store", objectsHolding, objectBackendKey, []byte(s3.Identity())},
 		{"a lease", leaseHolding, encodeResource(lease.Resource), must(encodeValue(lease))},
 		{"an epoch", epochsHolding, encodeResource(lease.Resource), must(encodeValue(resourceValue{

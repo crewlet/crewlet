@@ -116,6 +116,7 @@ func reaper(ctx context.Context, t *testing.T, rig *coordRig, store PendingStore
 	prepare func(next *coordRig),
 ) *coordRig {
 	t.Helper()
+	//nolint:contextcheck // The rig's readings live as long as the test, under its context: never the reap's ctx.
 	next := newCoordRig(t)
 	next.waiterRig = rig.waiterRig
 	next.coordinator.pending = store

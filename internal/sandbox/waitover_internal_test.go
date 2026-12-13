@@ -113,7 +113,7 @@ func TestACarryingOnRefusedOnAConditionIsWatchedAgain(t *testing.T) {
 		"a model at its limit": func(now time.Time) error {
 			return &TurnRefused{Cause: errors.New("llm chain exhausted: usage limit"),
 				Refusal: Refusal{Condition: conditionLimit, Reason: "provider limit: default",
-					Until: now.Add(time.Hour)}}
+					Until: deadlineAt(now.Add(time.Hour))}}
 		},
 		"the seat's budget held": func(now time.Time) error { return budgetHeld(now.Add(time.Hour)) },
 	} {

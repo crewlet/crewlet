@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -50,7 +51,7 @@ func addressSurface(t *testing.T, trk *fakeTracker, spy *trashSpy) *tools.Regist
 			TrashWriter: func(builtin.Actor) builtin.TrashWriter { return spy },
 			Actor:       operatorActor,
 		},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		if err := reg.Register(tool, tools.OriginBuiltin); err != nil {
 			t.Fatalf("register %s: %v", tool.Name(), err)
@@ -165,7 +166,7 @@ func TestACreateOrAMoveOntoAHeldKeyNamesItsID(t *testing.T) {
 			Moves: func(builtin.Actor) builtin.WorkMover { return moves },
 			Actor: operatorActor,
 		},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		if err := reg.Register(tool, tools.OriginBuiltin); err != nil {
 			t.Fatalf("register %s: %v", tool.Name(), err)

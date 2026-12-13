@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -48,7 +49,7 @@ func newArtifactRig(t *testing.T, chart artifactChart, req requesters,
 	}
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{Artifacts: deps, Requesters: deps.Requesters,
-		Authorize: builtin.Decide(chart)}); err != nil {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	return artifactRig{f: f, reg: reg}
@@ -666,7 +667,7 @@ func TestABoxSourceIsReadForASeatsOwnRunAlone(t *testing.T) {
 		"dist/index.html": "<p>built</p>"}}}, asked: &asked}
 	var create tools.Callable
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{Artifacts: deps,
-		Authorize: builtin.Decide(chart)}) {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}) {
 		if tool.Name() == builtin.CreateArtifactTool {
 			create = tool
 		}
@@ -988,7 +989,7 @@ func TestAnOperatorWriteAnswersTheOperationItWas(t *testing.T) {
 	company := organization(t)
 	deps.Org = func() *org.Organization { return company }
 	catalogue := builtin.OperatorTools(builtin.OperatorDeps{Artifacts: deps,
-		Authorize: builtin.Decide(chart)})
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))})
 	var create tools.Callable
 	for _, tool := range catalogue {
 		if tool.Name() == builtin.CreateArtifactTool {
@@ -1064,7 +1065,7 @@ func TestAnElevatedReadIsRecordedBeforeItIsShown(t *testing.T) {
 	deps := artifactDeps(f, chart, requesters{})
 	var get tools.Callable
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{Artifacts: deps,
-		Authorize: builtin.Decide(chart)}) {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}) {
 		if tool.Name() == builtin.GetArtifactTool {
 			get = tool
 		}
@@ -1160,7 +1161,7 @@ func TestAnAdministratorsListingShowsNoOverride(t *testing.T) {
 	deps.Org = func() *org.Organization { return company }
 	var list tools.Callable
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{Artifacts: deps,
-		Authorize: builtin.Decide(chart)}) {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}) {
 		if tool.Name() == builtin.ListArtifactsTool {
 			list = tool
 		}
@@ -1213,7 +1214,7 @@ func TestALongPageAColleagueWroteIsCondensedUnlessTheSourceIsAsked(t *testing.T)
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{Artifacts: artifactDeps(f, chart, requesters{}),
 		Requesters: requesters{}, Compact: compact.New(model, compact.NewCache()),
-		Authorize: builtin.Decide(chart)}); err != nil {
+		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}); err != nil {
 		t.Fatal(err)
 	}
 	r := artifactRig{f: f, reg: reg}

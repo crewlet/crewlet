@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/llmapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 )
@@ -54,7 +55,7 @@ func drainingAppOn(t *testing.T, rt api.NodeRuntime) *api.App {
 		// every role: so a git request the gate lets through reaches a
 		// handler, and one it refuses is told from a route that is absent.
 		Code:    fixedCode{git: fakeGitRoutes{}, reads: &fakeCodeReads{}},
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 	})
 	return a
 }
@@ -532,7 +533,7 @@ func TestADrainingNodeStillServesItsProbesAndItsReads(t *testing.T) {
 	// the drain: the dashboard, the REST reads (the code reads and the
 	// wake feeds' dead letters among them) and the query surface.
 	for _, path := range []string{"/agents", "/org", "/dashboard", "/query/viewer", "/gitlet/repos",
-		"/feeds/dead-letters"} {
+		"/feeds/dead-letters", "/fleet/time"} {
 		if rec := send(t, a, http.MethodGet, path); rec.Code != http.StatusOK {
 			t.Errorf("GET %s answered %d during a drain, want 200", path, rec.Code)
 		}

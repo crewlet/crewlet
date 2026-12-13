@@ -45,7 +45,7 @@ func benchMessageHeld(b *testing.B, text string) {
 		// Past the reads the stream takes to reach its end under the
 		// reading's share: the rest find nothing new.
 		for range 64 {
-			if err := reading.Advance(b.Context(), box); err != nil {
+			if err := reading.Advance(b.Context(), box, false); err != nil {
 				b.Fatalf("Advance: %v", err)
 			}
 		}

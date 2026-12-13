@@ -3,18 +3,21 @@
  * own content has drawn, what it drew is kept as a still copy with the
  * content unmounted, nothing live is drawn for an artifact in the trash,
  * every content read is a preview that records no open, and a board's
- * preview reads its first row alone.
+ * preview reads its first row alone, a dataset the engine refused naming a
+ * wait read again once it is out.
  */
 
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { LivePreviewBudgetProvider } from "@crewlethq/ui";
+import { LIVE_PREVIEW_DWELL_MS, LivePreviewBudgetProvider } from "@crewlethq/ui";
 import { GalleryPreview, previewWidgets, snapshotKey } from "./GalleryPreview.tsx";
 import type { ArtifactListItem, DashboardWidget } from "~/protocol/index.ts";
 import type { ArtifactPeople } from "~/lib/artifacts/people.ts";
 import { mintFrame, readBoard, readOutline } from "~/lib/artifacts/api.ts";
-import { afterMicrotasks } from "~/test/settle.ts";
+import { TestClient } from "~/test/client.tsx";
+import { engineJson } from "~/test/engineAnswer.ts";
+import { afterMicrotasks, settled } from "~/test/settle.ts";
 
 vi.mock("~/lib/artifacts/api.ts", async () => {
   const actual =
@@ -81,6 +84,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -332,6 +336,68 @@ test("a card mounted again on the same visit shows its snapshot and reads nothin
   expect(snapshotKey(board)).not.toBe(snapshotKey({ ...board, head_number: 3 }));
   rerender(gallery({ ...board, head_number: 3 }));
   await waitFor(() => expect(readBoard).toHaveBeenCalledTimes(2));
+});
+
+/** A frame on vitest's faked clock, which runs sixty a second. */
+const FRAME_MS = 16;
+
+// A BOARD'S DATASET REFUSED FOR NOW is read again once the wait the engine
+// named is out, as the board reads one, the card still loading meanwhile;
+// read once, the card drew its widget failed for good. Mutation: read it once.
+test("a board card's dataset the engine refused naming a wait is read again once it is out", async () => {
+  // EVERY CLOCK THE CARD RUNS ON: its dwell and the wait are timeouts, and
+  // its turn and its still are frames.
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
+  });
+  vi.stubGlobal("IntersectionObserver", SeenObserver);
+  vi.mocked(readBoard).mockResolvedValue({
+    board: {
+      title: "Weekly",
+      widgets: [{ id: "s", type: "stat", w: 3, h: 6, dataset: "sales" }],
+    },
+    datasets: [{ id: "sales", source: "seats", freshness: "live" }],
+  } as never);
+  let refuse: (answer: Response) => void = () => {};
+  let reads = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => {
+      reads++;
+      return reads === 1
+        ? new Promise<Response>((answer) => {
+            refuse = answer;
+          })
+        : Promise.resolve(engineJson({ status: "ready", table: { columns: [], rows: [] } }, 200));
+    }),
+  );
+  // A DRAWN FIGURE names its seats from the chart the frame's store holds.
+  const { container } = render(
+    <TestClient>
+      <GalleryPreview
+        item={item({ id: "b9", kind: "dashboard", head_number: 2 })}
+        people={people}
+      />
+    </TestClient>,
+  );
+  const state = () =>
+    container.querySelector(".crewlet-live-preview")?.getAttribute("data-state") ?? null;
+  // THE CARD STARTS once it has stayed in view for the dwell, on the frame after.
+  await act(() => vi.advanceTimersByTimeAsync(LIVE_PREVIEW_DWELL_MS + FRAME_MS));
+  await settled(() => reads);
+  expect(reads).toBe(1);
+  // Refused now, so the wait it names runs from here.
+  refuse(engineJson({ error: "unavailable", message: "Not yet." }, 503, { "Retry-After": "2" }));
+  await afterMicrotasks();
+  expect(state()).toBe("live");
+  await act(() => vi.advanceTimersByTimeAsync(2_000 - 1));
+  expect(reads).toBe(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await settled(() => reads);
+  expect(reads).toBe(2);
+  // Drawn, the card keeps it as its still two frames on.
+  await act(() => vi.advanceTimersByTimeAsync(2 * FRAME_MS));
+  expect(state()).toBe("ready");
 });
 
 const widget = (id: string, w: number, more: Partial<DashboardWidget> = {}): DashboardWidget => ({

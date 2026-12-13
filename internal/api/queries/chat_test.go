@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -341,7 +342,7 @@ func chatSources(t *testing.T, reader queries.ChatReader, index queries.ChatSear
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
 	}
-	s := queries.Sources{
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Chart:   flatChart{},
 	}
@@ -766,8 +767,8 @@ func TestTheRailMarksTheRoomsThisViewerSilenced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// THE RECONCILE'S STAMP, which moves the record and is its machinery.
-	if _, err := reads.SetChatReadAbsence(t.Context(), "ana", until); err != nil {
+	// THE RECONCILE'S MARK, which moves the record and is its machinery.
+	if _, err := reads.SetChatReadAbsence(t.Context(), "ana", true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -817,8 +818,9 @@ func TestTheRailMarksTheRoomsThisViewerSilenced(t *testing.T) {
 		t.Errorf("read.revision = %v, want the record's %d", read["revision"],
 			restamped.Revision)
 	}
-	if _, stamped := read["absent_since"]; stamped {
-		t.Errorf("the rail carries the reconcile's absence stamp: %v", read)
+	_, stamped := read["absent_since"]
+	if _, marked := read["absent"]; stamped || marked {
+		t.Errorf("the rail carries the reconcile's absence mark: %v", read)
 	}
 }
 

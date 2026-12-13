@@ -48,16 +48,13 @@ func (f *Fleet) ListMCPChecks(context.Context) ([]coord.MCPCheck, error) {
 	return f.checks.sortedLocked(), nil
 }
 
-// PutMCPCheck records a check, keeping the later stamp.
+// PutMCPCheck records a check over whatever the server holds.
 func (f *Fleet) PutMCPCheck(_ context.Context, c coord.MCPCheck) (coord.MCPCheck, error) {
 	if err := c.Validate(); err != nil {
 		return coord.MCPCheck{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if held, ok := f.checks.records[c.Server]; ok && !c.At.After(held.At) {
-		return held, nil
-	}
 	return f.checks.storeLocked(f, c.Server, c), nil
 }
 

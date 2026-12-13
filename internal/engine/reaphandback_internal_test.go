@@ -96,6 +96,7 @@ func TestTheEngineRevivesAClaimThatDiedBeforeItsTurn(t *testing.T) {
 	retries := &capturedRetries{}
 	resumer := &resumeSpy{}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Answers: e.answers, Queue: e.backends.Queue, Pending: rt.pending,
 		Manager: rt.coordinator.Manager(), Resume: resumer,
@@ -180,7 +181,7 @@ func TestTheEngineSpendsAReplyATurnTookBeforeItsNodeStopped(t *testing.T) {
 		Sender: "ana", Body: "use main",
 	}, events.TraceContext{})
 	seedClaimedAnswer(t, e, "t-taken", reply)
-	store := sandbox.NewCoordStore(e.backends.Fleet)
+	store := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	run, found, err := store.Get(t.Context(), "t-taken")
 	if err != nil || !found {
 		t.Fatalf("Get = %v, %v", found, err)
@@ -208,7 +209,7 @@ func TestTheEngineSpendsAReplyATurnTookBeforeItsNodeStopped(t *testing.T) {
 // takes the seat at outranks them.
 func pastRevivals(t *testing.T, e *Engine, turnID string) {
 	t.Helper()
-	store := sandbox.NewCoordStore(e.backends.Fleet)
+	store := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	ctx := t.Context()
 	for i := range sandbox.MaxAnswerRevivals {
 		run, found, err := store.Get(ctx, turnID)
@@ -233,7 +234,7 @@ func pastRevivals(t *testing.T, e *Engine, turnID string) {
 func seedClaimedAnswer(t *testing.T, e *Engine, turnID string, reply *events.Event) {
 	t.Helper()
 	seedRunningRun(t, e, turnID, "box-"+turnID)
-	store := sandbox.NewCoordStore(e.backends.Fleet)
+	store := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	ctx := t.Context()
 	asked := time.Now().UTC().Add(-time.Hour)
 	sandboxtest.Ask(t, store, turnID, sandboxtest.Question("which branch?", sandbox.AskToRequester))

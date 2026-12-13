@@ -123,7 +123,7 @@ type AdvisorFinding struct {
 	State           advisor.State        `json:"state"`
 	CloseReason     *advisor.CloseReason `json:"close_reason"`
 	Ineffective     *AdvisorIneffective  `json:"ineffective"`
-	SnoozedUntil    *time.Time           `json:"snoozed_until"`
+	SnoozedUntil    *time.Time           `json:"snoozed_until"` //fleettime:local a snooze is only shown
 	OpenedAt        time.Time            `json:"opened_at"`
 	LastConfirmedAt time.Time            `json:"last_confirmed_at"`
 	ClosedAt        *time.Time           `json:"closed_at"`
@@ -224,7 +224,7 @@ func (v findingView) finding(row advisordomain.FindingRow) (AdvisorFinding, erro
 		out.Ineffective = &AdvisorIneffective{FixDigest: row.IneffectiveFix, AppliedAt: row.AppliedAt}
 	}
 	out.SnoozedUntil = after(row.SnoozedUntil, v.now)
-	out.EffectDueAt = instant(row.EffectDueAt)
+	out.EffectDueAt = instant(row.EffectDueAt.Shown())
 	out.LastConfirmedAt, out.Confirmed = v.confirmed(row, f)
 	if out.State.Closed() {
 		reason := advisor.CloseReason(row.CloseReason)
@@ -240,6 +240,7 @@ func (v findingView) confirmed(row advisordomain.FindingRow, f advisor.Finding) 
 	if done := v.lastDone[advisor.ScopeOf(f)]; done.After(at) {
 		at = done
 	}
+	//fleettime:local a label a person reads; expiry is the duty's, on the fleet's time
 	if advisor.Stale(advisor.GroupOf(f), at, v.now) {
 		return at, ConfirmedStale
 	}
@@ -357,6 +358,7 @@ func (s Sources) advisorFindings(ctx context.Context, p Params) (any, error) {
 func countsOf(rows []advisordomain.FindingRow, now time.Time) map[advisor.Severity]int {
 	out := map[advisor.Severity]int{advisor.SeverityBlocks: 0, advisor.SeverityCosts: 0, advisor.SeverityNote: 0}
 	for _, r := range rows {
+		//fleettime:local a snooze only shapes what a person is shown
 		if r.Actor == advisordomain.ActorOwner && advisor.State(r.State) == advisor.StateOpen &&
 			!r.SnoozedUntil.After(now) {
 			out[advisor.Severity(r.Severity)]++

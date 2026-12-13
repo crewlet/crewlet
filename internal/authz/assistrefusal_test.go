@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -27,7 +28,7 @@ func TestAHumanOnlyRefusalSaysWhyInPlainWords(t *testing.T) {
 	p := iam.Principal{ID: uuid.New(), Login: "ana.admin", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
 		Via: iam.AssistName(uuid.Must(uuid.NewV7())), AssistScope: iam.AssistScopeExec,
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	for _, a := range authz.Actions() {
 		if class, _ := authz.AssistOf(a); class != authz.AssistNever {
 			continue
@@ -39,7 +40,7 @@ func TestAHumanOnlyRefusalSaysWhyInPlainWords(t *testing.T) {
 	}
 	guard := func(*http.Request, authz.Policy) authz.Decision {
 		return authz.Decide(t.Context(), p, authz.ActionSignInWrite, authz.Object{},
-			authz.NoChart{}, time.Now())
+			authz.NoChart{}, fleettime.New(nil, nil))
 	}
 	rec := httptest.NewRecorder()
 	if authz.Admit(rec, httptest.NewRequest(http.MethodPost, "/iam/invitations", nil), guard,

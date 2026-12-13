@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/speech"
@@ -52,7 +53,7 @@ func viewerSources(t *testing.T, work *stubWork) queries.Sources {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	return queries.Sources{
+	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Work:    work,
 		// THE CHART ANSWERS NO RELATION, which is what makes the
@@ -937,7 +938,7 @@ roles:
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	s := queries.Sources{Company: companySource(t, cfg), Work: &stubWork{}}
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg), Work: &stubWork{}}
 
 	answered, err := askAsSeat(t, s, "ana", "viewer", nil)
 	if got := answerMap(t, answered, err); got["project"] != "ENG" {

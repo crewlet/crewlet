@@ -51,7 +51,7 @@ func TestALaneViewSaysTheGrantsTheRequestsAndWhatTheConnectionLacks(t *testing.T
 	now := time.Date(2026, 11, 15, 16, 0, 0, 0, time.UTC)
 	readAt := now.Add(-40 * time.Second)
 	want := seataccess.Desired{Enabled: true, Level: "read", Grants: []seataccess.Grant{
-		{ID: "gaaaaaaaaaa", Permission: "Workers Scripts Write", ExpiresAt: now.Add(2 * time.Hour),
+		{ID: "gaaaaaaaaaa", Permission: "Workers Scripts Write", ExpiresAt: lapseAt(now.Add(2 * time.Hour)),
 			GrantedBy: "Jane Founder", GrantedAt: now.Add(-2 * time.Hour), Reason: "deploy the route",
 			Request: "zyxwv98765"},
 		{ID: "gbbbbbbbbbb", Permission: "Origin Read", Scope: []string{"example.com"},
@@ -68,7 +68,7 @@ func TestALaneViewSaysTheGrantsTheRequestsAndWhatTheConnectionLacks(t *testing.T
 
 	view, ok := seataccess.ViewOf(cloudflareAnswer(cloudflareView(readAt), want, have), "sre",
 		seataccess.LaneCloudflare, seataccess.ViewQuery{Requests: []seataccess.GrantRequest{other, asked},
-			Now: now})
+			Fleet: clockAt(now)})
 	if !ok {
 		t.Fatal("the agent's lane was not found")
 	}
@@ -124,7 +124,7 @@ func TestALookupFindsAPermissionByPartOfItsNameAndIsBounded(t *testing.T) {
 	view := func(t *testing.T, offer seataccess.Options, lookup string) seataccess.LaneView {
 		t.Helper()
 		v, ok := seataccess.ViewOf(cloudflareAnswer(offer, want, have), "sre", seataccess.LaneCloudflare,
-			seataccess.ViewQuery{Lookup: lookup, Now: now})
+			seataccess.ViewQuery{Lookup: lookup, Fleet: clockAt(now)})
 		if !ok {
 			t.Fatal("the agent's lane was not found")
 		}
@@ -174,14 +174,14 @@ func TestALapsedGrantAndAnUnreadCatalogueAreSaidAsSuch(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 15, 16, 0, 0, 0, time.UTC)
 	want := seataccess.Desired{Enabled: true, Level: "read", Grants: []seataccess.Grant{
-		{ID: "gaaaaaaaaaa", Permission: "Origin Read", ExpiresAt: now.Add(-time.Minute),
+		{ID: "gaaaaaaaaaa", Permission: "Origin Read", ExpiresAt: lapseAt(now.Add(-time.Minute)),
 			GrantedBy: "Jane Founder", GrantedAt: now.Add(-4 * time.Hour), Reason: "read the rules"}}}
 	have := seataccess.Observed{Exists: true, Enabled: true, Level: "read",
 		Grants: []seataccess.Grant{{Permission: "Origin Read"}}}
 	unread := cloudflareView(time.Time{})
 	unread.Grants = nil
 	view, ok := seataccess.ViewOf(cloudflareAnswer(unread, want, have), "sre", seataccess.LaneCloudflare,
-		seataccess.ViewQuery{Lookup: "origin", Now: now})
+		seataccess.ViewQuery{Lookup: "origin", Fleet: clockAt(now)})
 	if !ok {
 		t.Fatal("the agent's lane was not found")
 	}
@@ -243,7 +243,7 @@ func TestWhatToAddAtTheVendorIsOneStepFromTheCatalogue(t *testing.T) {
 		Reason: "add the origin rule", Item: "ENG-58", Ask: "jane-founder", AskedAt: now}
 	view, ok := seataccess.ViewOf(cloudflareAnswer(cloudflareView(now), want, have), "sre",
 		seataccess.LaneCloudflare, seataccess.ViewQuery{Requests: []seataccess.GrantRequest{asked},
-			Lookup: "origin", Now: now})
+			Lookup: "origin", Fleet: clockAt(now)})
 	if !ok {
 		t.Fatal("the agent's lane was not found")
 	}
@@ -253,7 +253,7 @@ func TestWhatToAddAtTheVendorIsOneStepFromTheCatalogue(t *testing.T) {
 		t.Errorf("at the vendor = %+v, want %+v", view.AtVendor, wantStep)
 	}
 	held, _ := seataccess.ViewOf(cloudflareAnswer(cloudflareView(now), want, have), "sre",
-		seataccess.LaneCloudflare, seataccess.ViewQuery{Lookup: "workers", Now: now})
+		seataccess.LaneCloudflare, seataccess.ViewQuery{Lookup: "workers", Fleet: clockAt(now)})
 	if held.AtVendor != nil {
 		t.Errorf("a step at the vendor for permissions the connection holds: %+v", held.AtVendor)
 	}

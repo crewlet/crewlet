@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { LayerHost } from "@crewlethq/ui";
 import "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import type { AccessAnswer } from "~/contract/access.ts";
 import { AppAnnouncer } from "~/app/announcer.tsx";
 import { Router } from "~/app/router.tsx";
@@ -115,7 +116,7 @@ test.each([1440, 390])(
     await mount(width, data);
     const trigger = document.querySelector<HTMLElement>(`[aria-label="SRE's Cloudflare access"]`)!;
     trigger.click();
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await laidOut();
     const panel = document.querySelector<HTMLElement>(".crewlet-select__menu")!;
     const box = panel.getBoundingClientRect();
     const field = trigger.closest<HTMLElement>(".crewlet-select")!.getBoundingClientRect();
@@ -150,7 +151,7 @@ test("Set up identity sits at the top right of the agent's box at 1440px", async
   document
     .querySelector<HTMLElement>(`[aria-label="Show Growth's App Store Connect details"]`)!
     .click();
-  await new Promise((r) => requestAnimationFrame(() => r(null)));
+  await laidOut();
   const action = document.querySelector<HTMLElement>(`[aria-label="Set up identity: Growth"]`)!;
   const box = action.closest<HTMLElement>(".agent-access-details")!.getBoundingClientRect();
   const title = [...document.querySelectorAll<HTMLElement>("*")].find(

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -133,7 +134,7 @@ func liveToken() credential.TokenRow {
 	return credential.TokenRow{
 		Applied: tokenApplied, Found: true, IsToken: true,
 		Verifier:  credential.TokenVerifier(machineID, machineSecret),
-		ExpiresAt: tokenNow.Add(24 * time.Hour),
+		ExpiresAt: fleettime.StoredDeadline(tokenNow.Add(24 * time.Hour)),
 		Grants:    []iam.Grant{iam.GrantWorklet},
 		Epoch:     2,
 		Owner: credential.TokenOwner{

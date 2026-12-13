@@ -93,13 +93,7 @@ func (s *Service) reportReady(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = s.ready.Accept(objectives.ReadyReport{
-		Viewer: claims.Lineage, Frame: claims.Nonce,
-		// THE EARLIEST INSTANT THE FRAME CAN HAVE BEEN MINTED: a ticket
-		// lives at most [artifacts.TicketLifetime] (less when its credential
-		// ends first), so its expiry less that lifetime is never after its
-		// mint, and no honest report is longer than the time since.
-		Minted:  claims.Expires.Shown().Add(-artifacts.TicketLifetime),
-		Expires: claims.Expires.Shown(),
+		Viewer: claims.Lineage, Frame: claims.Nonce, Expires: claims.Expires,
 		Outcome: body.Outcome, Elapsed: time.Duration(body.ElapsedMS) * time.Millisecond,
 	})
 	var throttled *objectives.Throttled

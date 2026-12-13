@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -166,7 +167,7 @@ func newSurface(t *testing.T, opts operator.Options) *operator.Server {
 		opts.Audit = &auditLog{}
 	}
 	if opts.Authorize == nil {
-		opts.Authorize = builtin.Decide(authz.NoChart{})
+		opts.Authorize = builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	}
 	if opts.Runs.Desk == nil {
 		opts.Runs.Desk = nowhere{}

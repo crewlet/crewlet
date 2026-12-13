@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -36,7 +37,7 @@ func TestTheRecentAgentChangesReadWhatTheQuerySends(t *testing.T) {
 			PerChangeCapMicros: 4, DailyCapMicros: 5},
 		At: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)}}}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Growth: log, Chart: authz.NoChart{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Growth: log, Chart: authz.NoChart{}})
 	got, err := r.Answer(seated(t, "ada", iam.GrantAdmin), "growth_changes", nil)
 	if err != nil {
 		t.Fatal(err)

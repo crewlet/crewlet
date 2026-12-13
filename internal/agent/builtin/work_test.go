@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/caveat"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -659,7 +660,7 @@ func TestTheTrackerWritesCountAsDeliveries(t *testing.T) {
 	t.Parallel()
 	trk := newFakeTracker()
 	reg := workRegistry(t, builtin.WorkDeps{Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves,
-		Watches: newFakeWatcher().as})
+		Watches: newFakeWatcher().as, Fleet: watchFleet()})
 
 	deliveries := reg.Deliveries()
 	for _, name := range builtin.WorkWrites() {
@@ -808,6 +809,7 @@ func TestTheTrackerToolsRefuseOutsideATurn(t *testing.T) {
 	reg := workRegistry(t, builtin.WorkDeps{
 		Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves, Search: trk,
 		Watches:       newFakeWatcher().as,
+		Fleet:         watchFleet(),
 		ProjectWriter: func(builtin.Actor) builtin.ProjectWriter { return trk },
 		Files:         files, FileWriter: files.as, Objects: newFakeObjects(),
 	})
@@ -1380,7 +1382,7 @@ func TestTheTrackerWritesAreClassifiedAsSharedWrites(t *testing.T) {
 	t.Parallel()
 	trk := newFakeTracker()
 	reg := workRegistry(t, builtin.WorkDeps{Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves,
-		Watches: newFakeWatcher().as})
+		Watches: newFakeWatcher().as, Fleet: watchFleet()})
 
 	for _, name := range builtin.WorkWrites() {
 		entry, ok := reg.Lookup(name)
@@ -1480,6 +1482,7 @@ func TestNoSeatHoldsAnOperatorOnlyTool(t *testing.T) {
 	reg := workRegistry(t, builtin.WorkDeps{
 		Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves, Search: trk,
 		Watches:         newFakeWatcher().as,
+		Fleet:           watchFleet(),
 		ViewWriter:      func(builtin.Actor) builtin.ViewWriter { return nil },
 		CatalogueWriter: func(builtin.Actor) builtin.CatalogueWriter { return nil },
 		PersonWriter:    func(builtin.Actor) builtin.PersonWriter { return nil },
@@ -1501,6 +1504,7 @@ func TestNoSeatHoldsAnOperatorOnlyTool(t *testing.T) {
 		Work: builtin.WorkDeps{
 			Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves, Search: trk,
 			Watches:         newFakeWatcher().as,
+			Fleet:           watchFleet(),
 			ViewWriter:      func(builtin.Actor) builtin.ViewWriter { return nil },
 			CatalogueWriter: func(builtin.Actor) builtin.CatalogueWriter { return nil },
 			PersonWriter:    func(builtin.Actor) builtin.PersonWriter { return nil },
@@ -1515,7 +1519,7 @@ func TestNoSeatHoldsAnOperatorOnlyTool(t *testing.T) {
 				return builtin.Actor{Handle: "ops", Kind: worklet.AuthorOperator}, nil
 			},
 		},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		operator[tool.Name()] = true
 	}
@@ -1612,7 +1616,7 @@ func TestEveryOperatorToolAnswersOutsideATurn(t *testing.T) {
 	// the tool runs — and a refusal is not the turn prelude this is about, so
 	// without one the case passed having reached nothing.
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
-		Work: work, Authorize: builtin.Decide(chartLeads),
+		Work: work, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		// THE READS ONLY. A write called with no arguments refuses on
 		// its own missing arguments, which is correct and says nothing
@@ -2362,7 +2366,7 @@ func TestACreateRetriedUnderOneSeedFilesOnce(t *testing.T) {
 	}
 	tools := builtin.OperatorTools(builtin.OperatorDeps{
 		Work:      builtin.WorkDeps{Reader: plain, Writer: plain.as, Actor: operator},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	})
 	for _, tool := range tools {
 		if tool.Name() != builtin.CreateWorkItemTool {

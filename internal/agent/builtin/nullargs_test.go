@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	llm "github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -53,7 +54,7 @@ func TestANullReachesNoBuiltinAsAValue(t *testing.T) {
 		reg := tools.NewRegistry()
 		if _, err := builtin.Register(reg, builtin.Deps{
 			Pages:     builtin.PageDeps{Reader: kb, Writer: kb},
-			Authorize: builtin.Decide(chartRefuses),
+			Authorize: builtin.Decide(chartRefuses, fleettime.New(nil, nil)),
 		}); err != nil {
 			t.Fatalf("register: %v", err)
 		}

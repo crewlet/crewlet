@@ -45,7 +45,8 @@ func (f *Fleet) ListMCPRestarts(context.Context) ([]coord.MCPRestart, error) {
 	return f.restarts.sortedLocked(), nil
 }
 
-// PutMCPRestart records a restart, keeping the later stamp.
+// PutMCPRestart records a restart over whatever the entry holds, stamped on
+// the twin's clock as the register stamps it.
 func (f *Fleet) PutMCPRestart(_ context.Context, r coord.MCPRestart) (coord.MCPRestart, error) {
 	if err := r.Validate(); err != nil {
 		return coord.MCPRestart{}, err
@@ -53,13 +54,12 @@ func (f *Fleet) PutMCPRestart(_ context.Context, r coord.MCPRestart) (coord.MCPR
 	if err := holdRecord(coord.MCPRestartKey(r.Entry()), r, coord.SmallValueBytes); err != nil {
 		return coord.MCPRestart{}, err
 	}
-	entry := r.Entry()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if held, ok := f.restarts.records[entry]; ok && !r.At.After(held.At) {
-		return held, nil
-	}
-	return f.restarts.storeLocked(f, entry, r), nil
+	r.StoredAt = stamp[coord.InPositions](f)
+	stored := f.restarts.storeLocked(f, r.Entry(), r)
+	stored.StoredAt = coord.Stored[coord.InPositions]{} // a write's answer, as the KV's, is told no stored instant
+	return stored, nil
 }
 
 // DeleteMCPRestart removes a restart at a version.

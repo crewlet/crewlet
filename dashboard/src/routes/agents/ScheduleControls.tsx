@@ -58,7 +58,7 @@ import {
   type OrgTarget,
 } from "~/lib/useWriteAccess.ts";
 import { useQuery } from "~/lib/useQuery.ts";
-import { getEntity } from "~/protocol/configWrite.ts";
+import { readEntity } from "~/protocol/configWrite.ts";
 import { brings, ConfigWarnings } from "~/components/ConfigWarnings.tsx";
 import { isAbort } from "~/protocol/rest.ts";
 import type { ScheduleRow } from "~/protocol/index.ts";
@@ -319,8 +319,10 @@ function ranNow(receipt: unknown): string | undefined {
     runs.filter((r) => r.status === status).map((r) => handleLabel(r.handle));
   const sent = [...by("fired"), ...by("already_fired")];
   const paused = by("paused");
+  const onHold = by("held");
   const waiting = [...by("not_ready"), ...by("unknown")];
   const parts = [sent.length ? `Sent to ${list(sent)}.` : ""];
+  if (onHold.length) parts.push("The company is on hold, so nobody was woken.");
   if (paused.length)
     parts.push(`${list(paused)} ${paused.length === 1 ? "is" : "are"} paused and was not woken.`);
   if (waiting.length)
@@ -523,7 +525,7 @@ export function ScheduleDialog({
     if (!editing) return;
     const controller = new AbortController();
     const at = ownerOf(editing);
-    void getEntity(entityPath(at), at.id, controller.signal).then(
+    void readEntity(entityPath(at), at.id, controller.signal).then(
       (read) => {
         if (read.kind !== "entity") {
           setReading({ refused: scheduleRefusalWords(read, at).message });

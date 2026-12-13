@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // Store is the slice of internal/assistantdomain the approval path reads and
@@ -155,8 +156,23 @@ type Deps struct {
 	// (internal/engine.LogDomain). Injected for StepOp's reason.
 	DomainOf func(stream string) string
 
-	// Now is the clock; nil is the wall clock in UTC.
-	Now func() time.Time
+	// Clock is the fleet's time a person's step-up proof and a proposal's
+	// expiry are judged on (ADR-0203), raw: proposal caps it for the expiry.
+	// REQUIRED: the engine's FleetTime().
+	Clock fleettime.Clock
+
+	// LogClock is the assistant log's clock, the one the windows that age
+	// what that log stamped are judged on (a write's unknown, a browser
+	// call's claim; proposal.LogReading), read once per request. REQUIRED:
+	// the engine's assistant domain log.
+	LogClock LogClock
+}
+
+// LogClock reads the assistant log's clock now: its stream leader's, the clock
+// every proposal's CreatedAt and DecidedAt were stamped on. Consumer-defined;
+// the engine's domain log satisfies it.
+type LogClock interface {
+	Clock(ctx context.Context) (time.Time, error)
 }
 
 // Approver carries decisions out.
@@ -185,11 +201,28 @@ func New(d Deps) (*Approver, error) {
 	case d.DomainOf == nil:
 		return nil, errors.New("approval: the stream's domain is required: an applied " +
 			"write tells open screens which log moved")
-	}
-	if d.Now == nil {
-		d.Now = func() time.Time { return time.Now().UTC() }
+	case d.Clock.IsZero():
+		return nil, errors.New("approval: Deps.Clock is required: a step-up proof and a " +
+			"proposal's expiry are judged on the fleet's time; pass the engine's FleetTime()")
+	case d.LogClock == nil:
+		return nil, errors.New("approval: Deps.LogClock is required: a browser call's claim " +
+			"window and a write's unknown are judged on the assistant log's clock; pass the " +
+			"engine's assistant log")
 	}
 	return &Approver{d: d}, nil
+}
+
+// logReading reads the assistant log's clock once, for one request: the zero
+// reading, on which no window has passed, and why where it could not.
+func (a *Approver) logReading(ctx context.Context) (proposal.LogReading, error) {
+	at, err := a.d.LogClock.Clock(ctx)
+	if err == nil && at.IsZero() {
+		err = errors.New("it read no instant")
+	}
+	if err != nil {
+		return proposal.LogReading{}, fmt.Errorf("approval: read the assistant log's clock: %w", err)
+	}
+	return proposal.LogAt(at), nil
 }
 
 // The sentinels, each a different answer the API gives.
@@ -213,6 +246,12 @@ var (
 	// ErrNotDue is a browser call reported unanswered while its claim
 	// window is still open.
 	ErrNotDue = errors.New("approval: the browser call may still be claimed")
+	// ErrLogUnread is a browser call's claim or unanswered report this node
+	// could not judge: the assistant log's clock, which its claim window is
+	// counted on, did not answer. Nothing was recorded, and the same report
+	// sent again decides it.
+	ErrLogUnread = errors.New("approval: the assistant log's clock could not be read, so " +
+		"whether the browser call may still be claimed is not known")
 	// ErrUnavailable is a decision this node could not carry out or
 	// confirm; [Unconfirmed] carries the operation to retry under.
 	ErrUnavailable = errors.New("approval: the decision could not be confirmed")

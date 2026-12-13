@@ -148,7 +148,7 @@ Rules:
 
 - **The catalogue is AWS's.** It lists AWS's managed permissions policies (`iam:ListPolicies` with scope `AWS`), less those made for a service to act as itself and those no agent is ever given: `AdministratorAccess`, `PowerUserAccess`, and the IAM, IAM Identity Center, Organizations, account, billing, Secrets Manager, KMS and CloudTrail policies. Job function policies are listed under their own heading.
 - **The boundary still holds.** A grant is attached within the seat boundary: only the services the levels name, never the actions the boundary denies, only in the company's Regions. A policy whose actions lie outside the boundary grants nothing.
-- **A grant never outlives its expiry.** A pass runs a minute before it lapses and detaches it alone; the role and its other policies stay.
+- **A grant never outlives its expiry.** Its `expires_at` is honoured at most until that instant on the [fleet's clock](../guides/deployment.md#signed-on-one-node-judged-on-another) (never late): a pass runs a minute before it lapses and detaches it alone; the role and its other policies stay.
 - **A policy whose name does not say `ReadOnly` or `ViewOnly` needs a fresh sign-in**, as `administer` does.
 - **It needs the stack at version 3**, which lets the provisioner attach and list AWS managed policies, still within the boundary. Until the CloudShell block is run again, the Agents tab offers no grant and the card names the outdated stack.
 

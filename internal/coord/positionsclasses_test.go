@@ -65,7 +65,8 @@ func TestEveryPositionsClassesWidestRecordFitsItsBound(t *testing.T) {
 	var record bytes.Buffer
 	enc := json.NewEncoder(&record)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(coord.HomeBoard{Board: board, UpdatedAt: widestInstant, AbsentSince: widestInstant}); err != nil {
+	widestMark := coord.Absence[coord.InPositions]{Absent: true, Since: coord.StoredOn[coord.InPositions](widestInstant)}
+	if err := enc.Encode(coord.HomeBoard{Board: board, UpdatedAt: widestInstant, Absence: widestMark}); err != nil {
 		t.Fatal(err)
 	}
 	if size := record.Len() - len("\n"); size > coord.MaxHomeBoardRecordBytes {
@@ -79,7 +80,7 @@ func TestEveryPositionsClassesWidestRecordFitsItsBound(t *testing.T) {
 	}
 	record.Reset()
 	if err := enc.Encode(coord.SeatInstructions{Instructions: doc, UpdatedAt: widestInstant,
-		AbsentSince: widestInstant}); err != nil {
+		Absence: widestMark}); err != nil {
 		t.Fatal(err)
 	}
 	if size := record.Len() - len("\n"); size > coord.MaxAssistantInstructionsRecordBytes {

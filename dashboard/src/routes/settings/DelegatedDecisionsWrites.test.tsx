@@ -29,6 +29,7 @@ import { DelegatedDecisions } from "./DelegatedDecisions.tsx";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   location.hash = "";
 });
@@ -204,6 +205,33 @@ test("a rule's sheet is filled from the document and its save writes the whole l
   expect(toastText()).toContain("Delegated decisions: change rule 2 (Merges and Deploys)");
   expect(toastText()).toContain(APPLYING_SENTENCE);
   expect(screen.queryByText(/Saved, applying/)).toBeNull();
+});
+
+// THE SHEET'S READ IS ITS OWN, made as it opens: one the engine refused
+// naming a wait is made again once that ends ([readConfig]), and the sheet is
+// filled from what it answered. Mutation: read the document once, as a press
+// does, and the sheet says it could not be read.
+test("a rule's sheet reads the document again after the wait the engine named", async () => {
+  let refuse = true;
+  const calls = stubEngine((call) => {
+    if (call.method !== "GET" || !refuse) return engine(call);
+    refuse = false;
+    return engineAnswer({ error: "unavailable", detail: "catching up" }, 503, {
+      "Retry-After": "2",
+    });
+  });
+  await show();
+  vi.useFakeTimers();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Edit rule 2" }));
+  });
+  await act(afterMicrotasks);
+  const sheet = screen.getByRole("dialog", { name: "Edit rule 2" });
+  expect(within(sheet).queryByText("billing/**")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await act(afterMicrotasks);
+  expect(calls.filter((c) => c.method === "GET")).toHaveLength(2);
+  expect(within(sheet).getByText("billing/**")).toBeTruthy();
 });
 
 test("the engine's refusal of a rule is said in the sheet, and nothing is saved", async () => {

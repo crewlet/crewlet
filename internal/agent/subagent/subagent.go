@@ -818,6 +818,7 @@ func run(ctx context.Context, began time.Time, cfg Config, provider llm.Provider
 		res.Rounds = loop.RoundsUsed
 		res.InputTokens, res.OutputTokens = loop.InputTokens, loop.OutputTokens
 		res.CacheRead, res.CacheWrite = loop.CacheRead, loop.CacheWrite
+		res.Days = loop.Days
 		res.RoundRecords = loop.Rounds
 		res.Exhausted = loop.ExhaustedRounds
 		res.Model = loop.Model
@@ -841,6 +842,7 @@ func run(ctx context.Context, began time.Time, cfg Config, provider llm.Provider
 	res.Rounds = partial.RoundsUsed
 	res.InputTokens, res.OutputTokens = partial.InputTokens, partial.OutputTokens
 	res.CacheRead, res.CacheWrite = partial.CacheRead, partial.CacheWrite
+	res.Days = partial.Days
 	res.RoundRecords = partial.Rounds
 	res.Model = partial.Model
 	res.ProviderKey = partial.ProviderKey
@@ -994,10 +996,14 @@ func (m *sliceMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendOutco
 		return outcome, nil
 	}
 	if !fits {
-		return toolloop.SpendOutcome{OK: false, Scope: ScopeSubagent, Used: used, Limit: m.cap}, nil
+		return toolloop.SpendOutcome{OK: false, Scope: ScopeSubagent, Used: used, Limit: m.cap,
+			Day: outcome.Day}, nil
 	}
 	return outcome, nil
 }
+
+// Day is the parent meter's: a slice cuts no day of its own.
+func (m *sliceMeter) Day() string { return m.inner.Day() }
 
 // Refused reports a refusal every further charge of the call is certain to
 // meet: the parent's, where its meter holds one, and otherwise the slice's own

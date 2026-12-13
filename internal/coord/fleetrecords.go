@@ -81,8 +81,14 @@ func (c Channel) Check() error {
 }
 
 // Check refuses a mailbox record whose handle is past a seat handle's width,
-// [iam.MaxLogin] as stored.
+// [iam.MaxLogin] as stored, or that carries a stamp without its mark.
 func (r MailboxRecord) Check() error {
+	switch {
+	case !r.Absent && !r.AbsentSince.IsZero():
+		return fmt.Errorf("coord: a mailbox record carries an absence stamp without its mark")
+	case !r.Retiring && !r.RetiringSince.IsZero():
+		return fmt.Errorf("coord: a mailbox record carries a retirement stamp without its mark")
+	}
 	return holdField("a mailbox record", "handle", r.Handle, iam.MaxLogin)
 }
 

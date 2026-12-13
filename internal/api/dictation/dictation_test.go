@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/speech"
@@ -54,7 +55,7 @@ func newRelay(t *testing.T, recognizer speech.Streamer, limits dictation.Limits)
 		{ID: "colleague", Token: colleague, Grants: []iam.Grant{iam.GrantWorklet}},
 	}
 	b.API.ExternalURL = origin
-	svc, err := stream.NewService(livestate.New(), stream.Options{
+	svc, err := stream.NewService(livestate.New(), stream.Options{Fleet: fleettime.New(nil, nil),
 		Health:    func() stream.Health { return status("ok") },
 		Posture:   func(stream.Health) stream.FramePosture { return stream.FrameLive },
 		Seats:     func() tokens.Seats { return tokens.Seats{} },
@@ -70,7 +71,7 @@ func newRelay(t *testing.T, recognizer speech.Streamer, limits dictation.Limits)
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Stop)
-	h := dictation.New(auth.New(&b), auth.NewCSRF(&b), svc, recognizer, limits)
+	h := dictation.New(auth.New(&b, fleettime.New(nil, nil)), auth.NewCSRF(&b), svc, recognizer, limits)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return &relay{url: "ws" + strings.TrimPrefix(srv.URL, "http"), b: b, h: h}

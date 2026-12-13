@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/pickup"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -100,6 +101,9 @@ type pickupFleet struct {
 	worked map[string]time.Time
 	claims map[string]time.Time
 	got    []*events.Event
+
+	// at is the claim store's clock, which each hand-out moves to its instant.
+	at time.Time
 }
 
 func (f *pickupFleet) WorkedAt(_ context.Context, _ string, keys []string) map[string]time.Time {
@@ -114,13 +118,13 @@ func (f *pickupFleet) WorkedAt(_ context.Context, _ string, keys []string) map[s
 	return out
 }
 
-func (f *pickupFleet) Claim(_ context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+func (f *pickupFleet) Claim(_ context.Context, key string, ttl time.Duration) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if until, held := f.claims[key]; held && now.Before(until) { //fixedwait:stated the picker's instant against the one the claim was taken at
+	if until, held := f.claims[key]; held && f.at.Before(until) { //fixedwait:stated the store clock a case sets against the one the claim was taken at
 		return false, nil
 	}
-	f.claims[key] = now.Add(ttl)
+	f.claims[key] = f.at.Add(ttl)
 	return true, nil
 }
 
@@ -157,8 +161,12 @@ func (idleSeat) LaneWaiting(context.Context, pickup.Seat) (bool, error) { return
 // handOut is one settled pickup decision for ceo at now: two passes, so the
 // idle settle is behind it.
 func handOut(e *Engine, f *pickupFleet, now time.Time) pickup.Outcome {
+	f.mu.Lock()
+	f.at = now
+	f.mu.Unlock()
 	p := &pickup.Picker{Holder: idleSeat{}, Ready: freshReady{e.native.Load().trackerReader},
-		Ledger: f, Claims: f, Publisher: f, Now: func() time.Time { return now }, Cooldown: 10 * time.Minute}
+		Ledger: f, Claims: f, Publisher: f, Now: func() time.Time { return now },
+		Fleet: fleettime.New(func() time.Time { return now }, nil), Cooldown: 10 * time.Minute}
 	org := e.Company().Org
 	id, _ := org.AgentIDFor(org.AgentSeatByHandle("ceo"))
 	seat := pickup.Seat{ID: id, Handle: "ceo", Role: "CEO"}

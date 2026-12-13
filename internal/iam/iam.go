@@ -126,6 +126,12 @@
 // they had proved in, while what keeps a stolen machine credential from those
 // gestures was never a proof's age.
 //
+// A proof is honoured until its window ends ON THE FLEET'S TIME, never late
+// (ADR-0203): [Principal.ReauthAt] is a [fleettime.Lapse] composed from a
+// proof stamped at the fleet's earliest, and [Principal.Fresh] judges it at
+// the latest, so a node whose clock runs behind never reads another node's
+// proof fresh past its window.
+//
 // # Whose record a name is, and why it is one function
 //
 // A person's inbox, pins, priorities and personal views are kept under ONE

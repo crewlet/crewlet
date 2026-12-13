@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/period"
@@ -1070,7 +1071,7 @@ func TestAnAdmittedChargeLeavesANewerRefusalStanding(t *testing.T) {
 // testWindows is the windows these cases charge in: a fixed day in the past,
 // so no case straddles a boundary by starting near midnight.
 func testWindows() coord.Windows {
-	return coord.WindowsAt(time.Date(2026, time.March, 14, 15, 9, 26, 0, time.UTC), time.UTC)
+	return coord.WindowsAt(fleettime.New(func() time.Time { return time.Date(2026, time.March, 14, 15, 9, 26, 0, time.UTC) }, nil), time.UTC)
 }
 
 // orgSpent is the org's day, week and month spend at testWindows.
@@ -1353,7 +1354,7 @@ func TestTheCounterRecordNamesEachSlotByItsLabel(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, time.March, 14, 12, 0, 0, 0, time.UTC)
 	refused := at.Add(time.Minute)
-	tally := coord.Tally{}.Roll(coord.WindowsAt(at, time.UTC)).Add(60, at)
+	tally := coord.Tally{}.Roll(coord.WindowsAt(fleettime.New(func() time.Time { return at }, nil), time.UTC)).Add(60, at)
 	tally = tally.Stamp([]period.Period{period.Week}, tally, refused)
 
 	const wire = `{"slots":{"day":{"label":"2026-03-14","used":60},` +
@@ -1380,6 +1381,7 @@ func TestTheCounterRecordNamesEachSlotByItsLabel(t *testing.T) {
 // inside one.
 func openFleet(t *testing.T, nc *nats.Conn) *FleetStore {
 	t.Helper()
+	prefix := fmt.Sprintf("f%d", bucketSeq.Add(1))
 	store, err := OpenFleet(context.Background(), jsOf(nc), FleetConfig{
 		Reach:         InProcess,
 		MaxRateWindow: time.Minute, MaxClaimTTL: time.Minute,
@@ -1388,12 +1390,12 @@ func openFleet(t *testing.T, nc *nats.Conn) *FleetStore {
 		StatusFreshness:  time.Minute,
 		CustodyRetention: time.Minute,
 		BudgetRetention:  time.Minute,
-		BucketPrefix:     fmt.Sprintf("f%d", bucketSeq.Add(1)),
+		BucketPrefix:     prefix,
 	})
 	if err != nil {
 		t.Fatalf("OpenFleet: %v", err)
 	}
-	return store
+	return jumpable(store, prefix)
 }
 
 // hangUpAfterWriting is the budgets bucket with one fault: the moment key is

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/queue"
 )
@@ -73,16 +74,9 @@ type Stores struct {
 	Skills     *learning.Skills
 	Profiles   Profiles
 	Onboarding *learning.Onboarding
-	// Now is the clock a diary entry's lapse is judged against; nil is the
-	// wall clock.
-	Now func() time.Time
-}
-
-func (s *Stores) now() time.Time {
-	if s.Now != nil {
-		return s.Now().UTC()
-	}
-	return time.Now().UTC()
+	// Fleet is the fleet's time a short note's lapse is judged at, which
+	// another node minted; required with a Diary.
+	Fleet fleettime.Clock
 }
 
 // agentID is the key a seat's diary and onboarding marker are written under,
@@ -319,15 +313,14 @@ func (s *Stores) Memory(ctx context.Context, seat Seat, q MemoryQuery) (Memory, 
 	limit := Page(q.Limit)
 	if s.Diary != nil {
 		if id := agentID(seat); id != "" {
-			now := s.now()
-			entries, err := s.Diary.Recent(ctx, id, now, limit)
+			entries, err := s.Diary.Recent(ctx, id, s.Fleet, limit)
 			if err != nil {
 				return Memory{}, err
 			}
 			for _, e := range entries {
 				out.Diary = append(out.Diary, diaryRow(e))
 			}
-			if out.DiaryTotal, err = s.Diary.Count(ctx, id, now); err != nil {
+			if out.DiaryTotal, err = s.Diary.Count(ctx, id, s.Fleet); err != nil {
 				return Memory{}, err
 			}
 			// THE NEWEST, whatever the page: a page of one is the newest
@@ -434,7 +427,7 @@ func iso(t time.Time) string {
 func diaryRow(e learning.DiaryEntry) DiaryRow {
 	return DiaryRow{
 		ID: e.ID, Content: e.Content, Retention: string(e.Kind), Source: e.Source,
-		TurnID: e.TurnID, CreatedAt: iso(e.CreatedAt), TTLUntil: iso(e.TTLUntil),
+		TurnID: e.TurnID, CreatedAt: iso(e.CreatedAt.Shown()), TTLUntil: iso(e.TTLUntil.Shown()),
 		Retrievals: e.RetrievalCount,
 	}
 }

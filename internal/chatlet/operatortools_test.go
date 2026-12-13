@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -162,7 +163,7 @@ func newOperatorTools(t *testing.T, r *writeRound, handle string,
 		Chat: builtin.ChatDeps{
 			Writer: r.store, Reader: settledReads{reader(t, r)}, Actor: actor,
 		},
-		Authorize: builtin.Decide(authz.NoChart{}),
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 	}) {
 		out.tools[tool.Name()] = tool
 	}

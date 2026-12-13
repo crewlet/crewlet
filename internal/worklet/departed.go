@@ -159,7 +159,8 @@ func (w *Writer) RehomeDeparted(ctx context.Context, d Departure) ([]Rehomed, er
 	case d.At.IsZero():
 		return nil, invalid("the departure of %q names no instant its retirement began at", d.Handle)
 	}
-	now := w.Now()
+	// ONE READING judges every item's start and words its note ([TrackerNow]).
+	now := TrackerNow(w.fleet)
 	items, err := w.departedWork(ctx, d.Handle, now)
 	if err != nil {
 		return nil, err

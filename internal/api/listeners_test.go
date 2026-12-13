@@ -102,7 +102,7 @@ func listenerOptions(t *testing.T, public bool, draining bool) api.Options {
 		// answers its own 404, which the walk below could not tell from a
 		// route mounted on the wrong listener.
 		Code:    fixedCode{git: fakeGitRoutes{}, reads: &fakeCodeReads{}},
-		Sources: queries.Sources{Company: active(t)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 	}
 }
 
@@ -284,7 +284,7 @@ func TestEachListenerSendsHSTSByItsOwnAddress(t *testing.T) {
 			a := newApp(t, api.Options{
 				Bootstrap: &b,
 				Runtime:   &fakeRuntime{state: api.RuntimeState{Posture: "serve"}},
-				Sources:   queries.Sources{Company: active(t)},
+				Sources:   queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 			})
 			for _, side := range []struct {
 				name string

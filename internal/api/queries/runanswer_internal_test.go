@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/runanswer"
@@ -55,7 +56,7 @@ func standingSources(t *testing.T, now time.Time) Sources {
 	if err != nil {
 		t.Fatalf("organization: %v", err)
 	}
-	return Sources{Company: func() (*config.Company, *org.Organization) { return company, o },
+	return Sources{FleetTime: fleettime.New(nil, nil), Company: func() (*config.Company, *org.Organization) { return company, o },
 		Chart: orgchart.Of(o), Now: func() time.Time { return now }}
 }
 

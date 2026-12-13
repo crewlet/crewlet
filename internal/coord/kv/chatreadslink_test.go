@@ -98,14 +98,18 @@ func TestEveryChatReadAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing.T
 			across := kvtest.SlowLeaf(t, chatReadsLinkRate)
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 			defer cancel()
-			written, err := across.Member.AdvanceChatRead(ctx, "founder", coordtest.WidestChatReadDelta(at))
-			if err != nil {
+			if _, err := across.Member.AdvanceChatRead(ctx, "founder", coordtest.WidestChatReadDelta(at)); err != nil {
 				t.Fatalf("flush the widest record through the member: %v", err)
 			}
-			if exists, err := across.Member.SetChatReadAbsence(ctx, "founder", at); err != nil || !exists {
-				t.Fatalf("stamp the widest record absent = %v, %v", exists, err)
+			if exists, err := across.Member.SetChatReadAbsence(ctx, "founder", true); err != nil || !exists {
+				t.Fatalf("mark the widest record absent = %v, %v", exists, err)
 			}
-			written, _ = written.WithAbsence(at)
+			// THE MARK'S STAMP IS THE BUCKET'S, so the record written is read
+			// back where it was written.
+			written, err := across.Member.ChatRead(ctx, "founder")
+			if err != nil || !written.Absent {
+				t.Fatalf("read the marked record back through the member: %+v, %v", written.Absence, err)
+			}
 			want, err := coord.EncodeChatRead("founder", written)
 			if err != nil {
 				t.Fatal(err)

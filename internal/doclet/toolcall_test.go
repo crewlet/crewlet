@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -114,7 +115,7 @@ func newSeatPages(t *testing.T, r *roundTrip) seatPages {
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{
 		Pages:     builtin.PageDeps{Reader: sessionPages{r.reader}, Writer: r.store},
-		Authorize: builtin.Decide(authz.NoChart{}),
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 	}); err != nil {
 		t.Fatalf("register the page tools: %v", err)
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
@@ -35,14 +36,14 @@ const raiseDoc = `{
 func adminToken() iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("ci"), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour), Via: iam.MachineTokenPrefix + "ci"}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour), Via: iam.MachineTokenPrefix + "ci"}
 }
 
 // adminPerson is an administrator at a keyboard, inside the step-up window.
 func adminPerson() iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: "ana.admin", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 }
 
 // toRole sets the SRE's Datadog role on a seat entity.

@@ -310,6 +310,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.Coordination.validate(field("coordination")))
 	p.wrap(b.API.validate(field("api"), b.ServesAPI(), b.Profile("").RunsIngress()))
 	p.wrap(b.Secrets.validate(field("secrets")))
+	p.wrap(b.API.Auth.OIDC.validateKeyring(field("secrets"), b.Secrets))
 	p.wrap(b.Logging.validate(field("logging")))
 	p.wrap(b.Artifacts.validate(field("artifacts")))
 	p.wrap(b.Dictation.validate(field("dictation")))

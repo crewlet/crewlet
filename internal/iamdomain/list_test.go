@@ -114,7 +114,7 @@ func TestACounterThatEndsASessionOrATokenEndsItInTheListingToo(t *testing.T) {
 			}
 			revoked := map[string]bool{}
 			for _, c := range creds {
-				revoked[c.ID] = c.Revoked(brokerAt)
+				revoked[c.ID] = c.Revoked(fleetAt(brokerAt))
 			}
 			if !revoked[tokenBefore.ID] {
 				t.Errorf("a token minted before the counter moved is listed " +

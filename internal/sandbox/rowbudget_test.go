@@ -332,7 +332,7 @@ func TestEveryWriteOfARunsRowIsGivenTheRowsCrossingBesideItsReason(t *testing.T)
 // cross nothing.
 func TestARowsWriteInTheStoresOwnProcessIsGivenItsReasonAlone(t *testing.T) {
 	t.Parallel()
-	store := NewCoordStore(memory.NewFleet())
+	store := NewCoordStore(memory.NewFleet(), fleetOf(time.Now))
 	if got := store.RowCrossing(); got != 0 {
 		t.Errorf("the store in the node's own process says a row takes %v to cross, want none", got)
 	}
@@ -673,7 +673,7 @@ func TestAWaitersWriteOfARunsRowIsGivenTheRowsCrossingPastItsTask(t *testing.T) 
 					rig.park("t1")
 				}
 				store := &crossingWrites{PendingStore: rig.pending, crossing: crossing, given: map[string][]handed{}}
-				w, err := NewWaiter(WaiterOptions{Queue: rig.queue, Pending: store, Manager: rig.managers,
+				w, err := NewWaiter(WaiterOptions{Fleet: fleetOf(func() time.Time { return rig.now }), Queue: rig.queue, Pending: store, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 					Now: func() time.Time { return rig.now }})
 				if err != nil {
 					t.Fatalf("NewWaiter: %v", err)

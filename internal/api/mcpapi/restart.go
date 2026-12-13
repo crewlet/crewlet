@@ -31,7 +31,8 @@ type Restart struct {
 	// instance ("" for every instance).
 	Server string
 	Seat   string
-	// At is the request's stamp: every node restarts what began before it.
+	// At is when the request was asked for, by the answering node's clock:
+	// shown, never judged (internal/coord's MCPRestart.At).
 	At time.Time
 	// Node is the node that took the request.
 	Node string
@@ -59,8 +60,7 @@ type restartRequest struct {
 
 // RestartAnswer is what `POST /mcp-servers/{name}/retry` answers: the request
 // as recorded. The restart itself happens on each node as it hears it, so a
-// reader watches the server's detail for instances whose `since` is after
-// `at`.
+// reader watches the server's detail for instances with a new `since`.
 type RestartAnswer struct {
 	Server string    `json:"server"`
 	Seat   string    `json:"seat"`

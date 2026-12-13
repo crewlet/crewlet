@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -443,7 +444,7 @@ func (n *node) propose(c assistantdomain.Call, turn uuid.UUID) uuid.UUID {
 		Body:          []byte(`{"title":"Payroll review"}`),
 		RequestDigest: hex64("a"), Digest: "sha256:" + hex64("d"),
 		OpKey: op("approve"), Card: proposalCard(id),
-		ExpiresAt: monday.Add(15 * time.Minute),
+		ExpiresAt: fleettime.StoredLapse(monday.Add(15 * time.Minute)),
 	}); err != nil {
 		n.t.Fatalf("create a proposal: %v", err)
 	}

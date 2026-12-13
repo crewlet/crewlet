@@ -23,6 +23,10 @@ import { GrowthDecision, GrowthDecisionReview } from "./GrowthDecisionReview.tsx
 const refused = (status: number, code: string, detail: string) =>
   new RestError(status, { error: code, detail }, null, true);
 
+/** The engine refusing a read for now, naming two seconds to wait. */
+const refusedForNow = () =>
+  new RestError(503, { error: "unavailable", detail: "Not yet." }, 2, true);
+
 const CARD: GrowthCard = {
   act: "ad_spend",
   product: "google_ads",
@@ -153,7 +157,7 @@ test("a held growth call offers its card to decide on, never Always allow", asyn
   expect(screen.queryByRole("button", { name: "Always allow" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Review and decide" }));
   expect(await screen.findByText("Raise the daily budget of Spring sale?")).toBeTruthy();
-  expect(readHeldCall).toHaveBeenCalledWith("h1");
+  expect(readHeldCall).toHaveBeenCalledWith("h1", expect.any(AbortSignal));
 });
 
 test("a call whose card could not be read is decided on the call itself, Deny included", async () => {
@@ -226,7 +230,57 @@ test("the next held call opens fresh, never with the last one's note", async () 
     target: { value: "For the last one." },
   });
   rerender(<GrowthDecision id="h2" onAnswered={() => {}} />);
-  await waitFor(() => expect(readHeldCall).toHaveBeenLastCalledWith("h2"));
+  await waitFor(() => expect(readHeldCall).toHaveBeenLastCalledWith("h2", expect.any(AbortSignal)));
   const note = await screen.findByRole("textbox", { name: /Note to the agent/ });
   expect((note as HTMLTextAreaElement).value).toBe("");
+});
+
+// A CALL REFUSED FOR NOW is read again once the wait the engine named is out,
+// the card reading meanwhile; read once, the card said the refusal and could
+// not be decided until it was opened again. Mutation: read it once.
+test("a call the engine refused naming a wait is read again once it is out", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.mocked(readHeldCall).mockRejectedValueOnce(refusedForNow());
+  render(<GrowthDecision id="h1" onAnswered={() => {}} />);
+  await afterMicrotasks();
+  expect(screen.getByText("Reading the call.")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
+  expect(readHeldCall).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Reading the call.")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await afterMicrotasks();
+  expect(readHeldCall).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Raise the daily budget of Spring sale?")).toBeTruthy();
+});
+
+// THE READ AFTER A REFUSED ANSWER, refused for now, is made again once the
+// wait is out, the card kept and nothing said of it meanwhile; the next
+// refusal's read ends it, so an older answer never lands over a newer one.
+// Mutation: read it once, or leave the last read running beside the next.
+test("a call read again after a refused answer waits out a wait the engine named, ended by the next read", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.mocked(answerHeldCall)
+    .mockRejectedValueOnce(refused(409, "conflict", "The call moved."))
+    .mockRejectedValueOnce(refused(409, "conflict", "The call moved."));
+  vi.mocked(readHeldCall)
+    .mockResolvedValueOnce(WHOLE)
+    .mockRejectedValueOnce(refusedForNow())
+    .mockRejectedValueOnce(refusedForNow())
+    .mockResolvedValueOnce({ ...WHOLE, card: { ...CARD, moved: true } });
+  render(<GrowthDecision id="h1" onAnswered={() => {}} />);
+  await afterMicrotasks();
+  fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+  await afterMicrotasks();
+  expect(readHeldCall).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+  await afterMicrotasks();
+  expect(readHeldCall).toHaveBeenCalledTimes(3);
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
+  expect(readHeldCall).toHaveBeenCalledTimes(3);
+  expect(screen.queryByText(/could not be read again/)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await afterMicrotasks();
+  expect(readHeldCall).toHaveBeenCalledTimes(4);
+  expect(screen.getAllByText(/moved since the agent asked/).length).toBeGreaterThan(0);
 });

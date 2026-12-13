@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -48,7 +49,7 @@ func TestTheRecentAgentChangesAreAnAdministratorsRead(t *testing.T) {
 		Money: &accessdomain.GrowthMoney{Currency: "EUR", DeltaMicros: 9_007_199_254_740_993},
 		At:    time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)}}}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Growth: log, Chart: authz.NoChart{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Growth: log, Chart: authz.NoChart{}})
 	if _, err := r.Answer(seated(t, "bob", iam.GrantWorklet), "growth_changes", nil); !errors.Is(err,
 		queries.ErrUnauthorized) {
 		t.Errorf("a person without admin asking the changes: %v, want refused", err)

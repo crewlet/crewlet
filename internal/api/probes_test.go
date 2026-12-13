@@ -39,7 +39,7 @@ func doingItsWork() api.WorkState {
 func probeHandler(t *testing.T, runtime api.ProbeRuntime) http.Handler {
 	t.Helper()
 	boot := config.DefaultBootstrap()
-	h, err := api.Probes(api.ProbeOptions{
+	h, err := api.Probes(api.ProbeOptions{FleetTime: fleettime.New(nil, nil),
 		Bootstrap: &boot, Runtime: runtime, NodeID: "sat-eu-1",
 		Roles: []string{"seats"}, QueueBackend: "jetstream-embedded",
 	})
@@ -303,7 +303,7 @@ func TestTheProbeSurfaceServesItsOwnBoxesOnThisHostAlone(t *testing.T) {
 		t.Fatalf("a box on the host was handed no export path of this node's: %q", export)
 	}
 	boot := config.DefaultBootstrap()
-	h, err := api.Probes(api.ProbeOptions{
+	h, err := api.Probes(api.ProbeOptions{FleetTime: fleettime.New(nil, nil),
 		Bootstrap: &boot, Runtime: &fakeProbeRuntime{configured: true, work: doingItsWork()},
 		NodeID: "seats-1", Roles: []string{"seats"}, QueueBackend: "jetstream-leaf",
 		Bridge: bridge, OtelReceiver: receiver,
@@ -387,9 +387,10 @@ func TestTheProbeSurfaceRefusesAMissingDependency(t *testing.T) {
 	boot := config.DefaultBootstrap()
 	runtime := &fakeProbeRuntime{}
 	for name, opts := range map[string]api.ProbeOptions{
-		"Tier A":  {Runtime: runtime, NodeID: "n"},
-		"runtime": {Bootstrap: &boot, NodeID: "n"},
-		"node id": {Bootstrap: &boot, Runtime: runtime},
+		"Tier A":     {FleetTime: fleettime.New(nil, nil), Runtime: runtime, NodeID: "n"},
+		"runtime":    {FleetTime: fleettime.New(nil, nil), Bootstrap: &boot, NodeID: "n"},
+		"node id":    {FleetTime: fleettime.New(nil, nil), Bootstrap: &boot, Runtime: runtime},
+		"fleet time": {Bootstrap: &boot, Runtime: runtime, NodeID: "n"},
 	} {
 		if _, err := api.Probes(opts); err == nil {
 			t.Errorf("a probe surface with no %s was built", name)

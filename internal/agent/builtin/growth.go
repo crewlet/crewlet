@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -34,12 +35,14 @@ import (
 // ([GrowthAudit]), and what the product makes by the product.
 
 // GrowthDeps are what the growth tools act through. Requesters and Chart decide
-// whoever a turn acts for ([companyRequester]), and Audit records each held
-// call's ask; without them, or without a product, no growth tool is registered.
+// whoever a turn acts for ([companyRequester]), on Clock, the fleet's time
+// (the engine's FleetTime()), and Audit records each held call's ask; without
+// them, or without a product, no growth tool is registered.
 type GrowthDeps struct {
 	Products   []GrowthProduct
 	Requesters Requesters
 	Chart      authz.Chart
+	Clock      fleettime.Clock
 	Audit      GrowthAudit
 }
 
@@ -159,7 +162,7 @@ func (t *growthTool) admitted(ctx context.Context, turn *turnctx.Turn) (string, 
 	if refusal != nil {
 		return "", refusal
 	}
-	if refusal = companyRequester(ctx, turn, t.deps.Requesters, t.deps.Chart, t.Name(), growthTerms); refusal != nil {
+	if refusal = companyRequester(ctx, turn, t.deps.Requesters, t.deps.Chart, t.deps.Clock, t.Name(), growthTerms); refusal != nil {
 		return "", refusal
 	}
 	if level := t.product.Level(handle); !level.Allows(t.def.Class) {

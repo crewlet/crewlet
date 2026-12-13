@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -77,9 +78,10 @@ func TestAViewStripIsTheCallersOwn(t *testing.T) {
 			var listed bool
 			for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 				Work: builtin.WorkDeps{
+					Fleet:  fleettime.New(nil, nil),
 					Reader: trk, Writer: trk.as, Actor: builtin.PrincipalActor,
 				},
-				Authorize: builtin.Decide(chartRefuses),
+				Authorize: builtin.Decide(chartRefuses, fleettime.New(nil, nil)),
 			}) {
 				if tool.Name() != worklet.ListWorkViewsTool {
 					continue
@@ -157,11 +159,12 @@ func TestAPersonalVerbIsDecidedOnTheRecordItWrites(t *testing.T) {
 
 			var mu sync.Mutex
 			var asked []string
-			decide := builtin.Decide(chartRefuses)
+			decide := builtin.Decide(chartRefuses, fleettime.New(nil, nil))
 			spy := &recordSpy{}
 			trk := newFakeTracker()
 			for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 				Work: builtin.WorkDeps{
+					Fleet:  fleettime.New(nil, nil),
 					Reader: trk, Writer: trk.as,
 					PersonWriter: func(builtin.Actor) builtin.PersonWriter { return spy },
 					Actor:        builtin.PrincipalActor,

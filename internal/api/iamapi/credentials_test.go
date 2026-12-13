@@ -104,10 +104,9 @@ func TestAMintedTokenIsShownOnceAndVerifiesAgainstWhatWasStored(t *testing.T) {
 		t.Errorf("the token carries position %d, want the landed 7",
 			token.Position)
 	}
-	if minted.Label != "release" ||
-		minted.ExpiresAt != at.Add(credential.DefaultTokenLifetime) {
-		t.Errorf("the mint was asked for label %q expiring %s", minted.Label,
-			minted.ExpiresAt)
+	if minted.Label != "release" || minted.Lifetime != credential.DefaultTokenLifetime {
+		t.Errorf("the mint was asked for label %q lasting %s", minted.Label,
+			minted.Lifetime)
 	}
 	// A FRESH OPERATION, never the caller's Idempotency-Key: a replayed
 	// mint would hand back the first attempt's record with this
@@ -373,7 +372,7 @@ func TestATierATokenNamesWhoATokenIsFor(t *testing.T) {
 	b.API.Auth.Admin = iam.AdminServe
 	b.API.Auth.Tokens = []config.APIToken{{ID: "ops", Token: value,
 		Grants: []iam.Grant{iam.GrantAdmin}}}
-	guarded := auth.New(&b).Middleware(r.mux)
+	guarded := auth.New(&b, fleettime.New(nil, nil)).Middleware(r.mux)
 	for _, tc := range []struct {
 		path string
 		want int
@@ -544,7 +543,7 @@ func TestAPersonMintsTheirOwnTokenFromTheirSession(t *testing.T) {
 	b.API.Auth.Admin = iam.AdminServe
 	b.API.ExternalURL = "http://127.0.0.1:8000"
 	rows := sessionRows{session.Identity{Applied: 10,
-		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: time.Now()},
+		Session: session.LineageRow{Found: true, Epoch: 1, ProvedAt: fleettime.New(nil, nil).Proved()},
 		Person: session.PersonRow{Found: true, Epoch: 1,
 			Stage: iam.StageActive, Login: "bob.sre",
 			Grants: []iam.Grant{iam.GrantWorklet}},
@@ -565,7 +564,7 @@ func TestAPersonMintsTheirOwnTokenFromTheirSession(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: session.CookieBaseName, Value: cookie})
 	req.Header.Set("Origin", "http://127.0.0.1:8000")
 	rec := httptest.NewRecorder()
-	auth.New(&b).WithSessions(arm).Middleware(r.mux).ServeHTTP(rec, req)
+	auth.New(&b, fleettime.New(nil, nil)).WithSessions(arm).Middleware(r.mux).ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("a person minting their own token answered %d: %s", rec.Code,
 			rec.Body.String())
@@ -610,7 +609,7 @@ func aliceToken(t *testing.T) (credential.Token, credential.TokenRow) {
 	return presented, credential.TokenRow{
 		Applied: 10, Found: true, IsToken: true,
 		Verifier:  credential.TokenVerifier(presented.ID, secret),
-		ExpiresAt: time.Now().Add(time.Hour),
+		ExpiresAt: fleettime.StoredDeadline(time.Now().Add(time.Hour)),
 		Grants:    []iam.Grant{iam.GrantAdmin},
 		Owner: credential.TokenOwner{
 			Found: true, ID: alice.String(), Kind: iam.KindPerson,
@@ -629,7 +628,7 @@ func throughTheGuard(t *testing.T, r *rig, row credential.TokenRow, method,
 	b := config.DefaultBootstrap()
 	b.API.Auth.Admin = iam.AdminServe
 	arm, err := auth.NewTokens(auth.TokensDeps{
-		Directory: oneToken{row}, Chart: noSeats{},
+		Directory: oneToken{row}, Chart: noSeats{}, Fleet: fleettime.New(nil, nil),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -637,7 +636,7 @@ func throughTheGuard(t *testing.T, r *rig, row credential.TokenRow, method,
 	req := httptest.NewRequest(method, path, nil)
 	req.Header.Set("Authorization", "Bearer "+presented.Value())
 	rec := httptest.NewRecorder()
-	auth.New(&b).WithTokens(arm).Middleware(r.mux).ServeHTTP(rec, req)
+	auth.New(&b, fleettime.New(nil, nil)).WithTokens(arm).Middleware(r.mux).ServeHTTP(rec, req)
 	return rec
 }
 

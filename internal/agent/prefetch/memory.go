@@ -161,13 +161,18 @@ func joinLines(parts ...string) string {
 // The similarity half ranks against the turn's ONE vector, the embedding of
 // what it was asked — shared with episode recall rather than computed again.
 func (f *Fetcher) memoryCandidates(ctx context.Context, r Request, vector turnVector) []learning.DiaryEntry {
-	now := f.now()
+	if f.src.Fleet.IsZero() {
+		log.WarnContext(ctx, "memory_unread", "agent_id", r.AgentID,
+			"detail", "the prefetch has no fleet clock (Sources.Fleet) to judge a short note's lapse at")
+		return nil
+	}
+	fleet := f.src.Fleet
 	var (
 		out  []learning.DiaryEntry
 		seen = map[string]bool{}
 	)
 	add := func(entry learning.DiaryEntry) {
-		if entry.ID == "" || seen[entry.ID] || entry.Expired(now) {
+		if entry.ID == "" || seen[entry.ID] || entry.Expired(fleet) {
 			return
 		}
 		seen[entry.ID] = true
@@ -180,7 +185,7 @@ func (f *Fetcher) memoryCandidates(ctx context.Context, r Request, vector turnVe
 		hits, err := f.src.Diary.Recall(ctx, r.AgentID, learning.RecallQuery{
 			Handle: r.AgentID, Embedding: v.Values, Model: v.Model,
 			Limit: memoryVectorLimit, Held: f.currency(r),
-		}, now)
+		}, fleet)
 		if err != nil {
 			log.WarnContext(ctx, "memory_recall_failed", "agent_id", r.AgentID, "error", err.Error())
 		}
@@ -196,13 +201,16 @@ func (f *Fetcher) memoryCandidates(ctx context.Context, r Request, vector turnVe
 
 // currency is what r's notes are held to.
 func (f *Fetcher) currency(r Request) learning.Currency {
-	return learning.Currency{Build: f.src.Build, AccessChangedAt: r.AccessChangedAt}
+	return learning.Currency{Build: f.src.Build, AccessChanged: r.AccessChanged}
 }
 
 // heldBack marks the notes r holds back and counts them, 0 where the store
 // cannot say: the line it renders is the seat's only word of them.
 func (f *Fetcher) heldBack(ctx context.Context, r Request) int {
-	n, err := f.src.Diary.Hold(ctx, r.AgentID, f.currency(r), f.now())
+	if f.src.Fleet.IsZero() {
+		return 0
+	}
+	n, err := f.src.Diary.Hold(ctx, r.AgentID, f.currency(r), f.src.Fleet, f.now())
 	if err != nil {
 		log.WarnContext(ctx, "memory_held_uncounted", "agent_id", r.AgentID, "error", err.Error())
 	}
@@ -212,7 +220,7 @@ func (f *Fetcher) heldBack(ctx context.Context, r Request) int {
 // recentMemories is the recency half of the pool: the seat's newest live
 // notes, a database read with no embedding and no model call.
 func (f *Fetcher) recentMemories(ctx context.Context, r Request) []learning.DiaryEntry {
-	recent, err := f.src.Diary.RecentHeldTo(ctx, r.AgentID, f.currency(r), f.now(), memoryRecencyLimit)
+	recent, err := f.src.Diary.RecentHeldTo(ctx, r.AgentID, f.currency(r), f.src.Fleet, memoryRecencyLimit)
 	if err != nil {
 		log.WarnContext(ctx, "memory_recent_failed", "agent_id", r.AgentID, "error", err.Error())
 	}
@@ -256,7 +264,7 @@ func (f *Fetcher) markRetrieved(ctx context.Context, ids []string) {
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), memoryMarkBudget)
 	defer cancel()
-	f.src.Diary.MarkRetrieved(writeCtx, ids, f.now())
+	f.src.Diary.MarkRetrieved(writeCtx, ids, f.src.Fleet.Started())
 }
 
 // memoryFilterPrompt renders the task, the sender and the numbered pool.
@@ -351,7 +359,7 @@ func renderMemory(b provenance.Boundary, entry learning.DiaryEntry, told []ToldC
 		// worse than not having it: an agent that keeps honouring last
 		// quarter's freeze window is confidently wrong.
 		return "- " + content + " _(short-lived; expires " +
-			entry.TTLUntil.UTC().Format(time.DateOnly) + ")_"
+			entry.TTLUntil.Shown().Format(time.DateOnly) + ")_"
 	}
 	return "- " + content
 }

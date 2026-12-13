@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/words"
@@ -39,14 +40,17 @@ import (
 type CoordStore struct {
 	runs coord.SandboxRuns
 	now  func() time.Time
+	// fleet is the fleet's time a claim judges a row's hold on
+	// ([PendingRun.Held]), inside its compare-and-swap.
+	fleet func() fleettime.Clock
 	// undecodable reports the records a listing skips; nil is the
 	// process's own ([undecodableRuns]).
 	undecodable *undecodableReport
 }
 
-// NewCoordStore wraps the fleet's run records.
-func NewCoordStore(runs coord.SandboxRuns) *CoordStore {
-	return &CoordStore{runs: runs}
+// NewCoordStore wraps the fleet's run records, judging a held row on fleet.
+func NewCoordStore(runs coord.SandboxRuns, fleet func() fleettime.Clock) *CoordStore {
+	return &CoordStore{runs: runs, fleet: fleet}
 }
 
 var _ PendingStore = (*CoordStore)(nil)
@@ -259,7 +263,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		switch {
 		case !run.Continues:
 			existing.Round, existing.AnsweredJob = run.LaunchID, ""
-			existing.RoundRefusals = nil
+			existing.RoundRefusals, existing.BrowserHolds = nil, nil
 		case existing.asked():
 			existing.AnsweredJob = existing.LaunchID
 			// A REFUSAL THE ROUND CARRIES ON FROM is kept for the round's
@@ -324,7 +328,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		// when continuing in the same box ([PriorBox.Handed]).
 		existing.CommandID, existing.SessionID = "", ""
 		// A hold was on the previous job's resume, which is over.
-		existing.HeldFor, existing.HeldUntil = "", time.Time{}
+		existing.HeldFor, existing.HeldUntil = "", fleettime.Deadline{}
 		if fence.Fenced() {
 			s.own(existing, fence.Owner, fence.Epoch)
 		}
@@ -355,7 +359,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		// into the turn's earlier ones ([CoordStore.openLog], [BridgeLog.PriorCalls]).
 		// ITS CHARGE IS NOT THIS JOB'S: carried over, the completion would see
 		// its spend as counted and the company would never be billed.
-		existing.Charged, existing.CompanyCharged = false, false
+		existing.Charged, existing.CompanyCharged, existing.ChargedIn = false, false, nil
 		// THE TURN'S NOTES ARE THE TURN'S: every note, its numbering and the seat
 		// anchor (written only where none) stay. The job's is whether its harness
 		// asked for them ([RunSteer.Pulled]). The brief's notes are read BY THIS
@@ -986,10 +990,10 @@ func foldPriorCalls(l BridgeLog) ([]string, bool) {
 func (s *CoordStore) ClaimForResume(ctx context.Context, turnID string, tail Tail, fence Fence,
 ) (PendingRun, bool, error) {
 	var before string
-	now := s.clock()
+	fleet := s.fleet().Pinned()
 	run, won, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
 		if run.LaunchID != tail.Launch || !slices.Contains(tail.From, run.Status) ||
-			!slices.Contains(Claimable, run.Status) || superseded(*run, fence) || run.Held(now) {
+			!slices.Contains(Claimable, run.Status) || superseded(*run, fence) || run.Held(fleet) {
 			return false
 		}
 		before = run.Status
@@ -1044,6 +1048,9 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		run.Status = release.To
 		run.Charged = run.Charged || release.Charged
 		run.CompanyCharged = run.CompanyCharged || release.CompanyCharged
+		if len(run.ChargedIn) == 0 {
+			run.ChargedIn = release.ChargedIn
+		}
 		if run.Answer != nil && run.Answer.Taken() {
 			// A retry gave the claim back, so the answer is the run's again
 			// ([RecordedAnswer.TakenAt]).
@@ -1112,9 +1119,9 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		}
 		// HELD, or not: every release decides afresh, so an earlier hold does not
 		// outlast the attempt it held back.
-		run.HeldFor, run.HeldUntil = "", time.Time{}
+		run.HeldFor, run.HeldUntil = "", fleettime.Deadline{}
 		if hold := release.Hold; hold != nil {
-			run.HeldFor, run.HeldUntil = hold.Condition, hold.Until.UTC()
+			run.HeldFor, run.HeldUntil = hold.Condition, hold.Until
 			run.Holds++
 			// THE COMPLETION OWED, in the same write, where none is yet
 			// ([LaunchRecord.RefusalOwed]): the hold spent its delivery and a lift
@@ -1142,7 +1149,7 @@ func (s *CoordStore) LiftHold(ctx context.Context, turnID string, cond Condition
 		if run.HeldFor == "" || run.HeldFor != cond || run.Holds != hold {
 			return false
 		}
-		run.HeldFor, run.HeldUntil = "", time.Time{}
+		run.HeldFor, run.HeldUntil = "", fleettime.Deadline{}
 		return true
 	})
 	return lifted, err
@@ -1712,6 +1719,9 @@ func (s *CoordStore) CollectStop(ctx context.Context, turnID string, c StopColle
 		// earlier attempt made stays made.
 		run.Charged = run.Charged || c.Charged
 		run.CompanyCharged = run.CompanyCharged || c.CompanyCharged
+		if len(run.ChargedIn) == 0 {
+			run.ChargedIn = c.ChargedIn
+		}
 		run.Launch.Published = run.Launch.Published || c.Published
 		return true
 	})

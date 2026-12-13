@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -485,8 +486,11 @@ func newSurfaceWithSSH(t *testing.T, access setupapi.SSHAccess, tests setupapi.S
 	s.setup = newService(t, setupapi.Options{
 		Config: fixture.svc, Secrets: v, Access: s.access, Resolve: v.get, Status: s.status,
 		WebhookBase: fixtureWebhookBase, WebhookBaseKey: oneListener, SSH: access, SSHTests: tests,
-		// A SECOND A READING, so each press is later than the one before.
-		Now: func() time.Time { return pinned.Add(time.Duration(ticks.Add(1)) * time.Second) },
+		// A SECOND A READING, so no two presses share an instant, plus the
+		// skew a case sets.
+		Now: func() time.Time {
+			return pinned.Add(time.Duration(ticks.Add(1))*time.Second + time.Duration(s.skew.Load()))
+		},
 	})
 	mount(t, s.mux, s.setup, fixture.svc)
 	return s
@@ -495,7 +499,7 @@ func newSurfaceWithSSH(t *testing.T, access setupapi.SSHAccess, tests setupapi.S
 // seatedAdmin is a person holding seat, an administrator, freshly proved.
 func seatedAdmin(seat string) iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: seat + ".person", Kind: iam.KindPerson, Seat: seat,
-		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: time.Now().Add(time.Hour)}
+		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 }
 
 // A ROTATION STAGES, PROMOTES ONLY ONCE EVERY SERVER PASSED AS IT IS NOW, AND
@@ -632,6 +636,55 @@ func TestARotationPromotesOnlyOnceEveryServerPassedWithTheStagedAuthority(t *tes
 	}
 	if res := rotate("rotate"); res.Code != http.StatusBadRequest {
 		t.Errorf("an unknown action = %d: %s", res.Code, res.Body)
+	}
+}
+
+// A PROMOTE TAKES THE LAST TEST WRITTEN, WHATEVER CLOCK PRESSED IT: a pass
+// pressed through a node ten minutes ahead, then a failure through one on
+// time, leaves the server failed and the promote waits; the other way round
+// the promote goes ahead. Kept by its stamp, the stale pass would promote an
+// authority the server just refused, and the stale failure would hold one it
+// accepts.
+//
+// Mutation: restore the memory fleet's keep-later check, and the first
+// promote goes ahead.
+func TestAPromoteTakesTheLastTestWrittenWhateverClockPressedIt(t *testing.T) {
+	t.Parallel()
+	access := &fakeSSHAccess{steps: []sshint.TestStep{{ID: sshint.StepReach, OK: false, Detail: "Not reached."}}}
+	s := newSurfaceWithSSH(t, access, coordmemory.NewFleet())
+	s.seed(t)
+	s.connect(t, "ssh", `{"values": {"enabled": "true"}, "generate": ["certificate_authority"]}`)
+	line, _ := sshHostKeyLine(t)
+	host := `{"address": "api-1.example.com", "host_keys": ["` + line + `"], "users": {"read": "crewlet-read"}}`
+	if res := s.do(t, http.MethodPut, "/setup/integrations/ssh/hosts/api-1", host, nil); res.Code != http.StatusOK {
+		t.Fatalf("put the server = %d: %s", res.Code, res.Body)
+	}
+	rotate := func(action string) *httptest.ResponseRecorder {
+		return s.do(t, http.MethodPost, "/setup/integrations/ssh/rotation", `{"action": "`+action+`"}`, nil)
+	}
+	press := func(ahead time.Duration, passes bool) {
+		t.Helper()
+		s.skew.Store(int64(ahead))
+		access.mu.Lock()
+		access.steps[0].OK = passes
+		access.mu.Unlock()
+		if res := s.doAs(t, seatedAdmin("ops-lead"), http.MethodPost, "/setup/integrations/ssh/hosts/api-1/test",
+			`{"ca": "next"}`, nil); res.Code != http.StatusOK {
+			t.Fatalf("test with the staged authority = %d: %s", res.Code, res.Body)
+		}
+	}
+	if res := rotate("stage"); res.Code != http.StatusOK {
+		t.Fatalf("stage = %d: %s", res.Code, res.Body)
+	}
+	press(10*time.Minute, true)
+	press(0, false)
+	if res := rotate("promote"); res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "api-1") {
+		t.Fatalf("promote over a failure written after a pass stamped later = %d: %s", res.Code, res.Body)
+	}
+	press(10*time.Minute, false)
+	press(0, true)
+	if res := rotate("promote"); res.Code != http.StatusOK {
+		t.Fatalf("promote over a pass written after a failure stamped later = %d: %s", res.Code, res.Body)
 	}
 }
 

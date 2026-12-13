@@ -137,6 +137,7 @@ func TestEveryStartSweepsTheSpoolsOfAProcessThatLetGo(t *testing.T) {
 			t.Fatal(err)
 		}
 		c, err := NewCoordinator(CoordinatorOptions{
+			Fleet:   fleetOf(nil),
 			Answers: rigAnswers(), Leads: rigLeads(),
 			Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,
 			Resume: &resumeSpy{}, Audience: &audienceSpy{}, Pushes: &pushSpy{},

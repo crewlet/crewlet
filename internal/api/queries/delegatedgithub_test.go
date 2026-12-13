@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -49,7 +50,7 @@ func (g ruleGitHub) GitHubCheckNames(_ context.Context, _, repo, _ string) ([]st
 func askRuleGitHub(t *testing.T, g ruleGitHub, what string, params map[string]any) (map[string]any, error) {
 	t.Helper()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{DelegatedGitHub: g})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), DelegatedGitHub: g})
 	raw, err := r.Answer(asSeat(t, "admin", iam.GrantAdmin), what, params)
 	if err != nil {
 		return nil, err

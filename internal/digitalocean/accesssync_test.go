@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -82,7 +83,8 @@ func (w *syncWorld) open() seataccess.OpenInput {
 func (w *syncWorld) sync(input func(*seataccess.SyncInput)) seataccess.SyncReport {
 	w.t.Helper()
 	in := seataccess.SyncInput{Vendor: w.vendor, Ledger: w.ledger, Sink: w.sink, Pass: "test", By: "test",
-		Open: w.open()}
+		Fleet: fleettime.New(nil, nil),
+		Open:  w.open()}
 	if input != nil {
 		input(&in)
 	}

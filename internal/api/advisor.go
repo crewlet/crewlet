@@ -67,7 +67,7 @@ const maxAdvisorDecisionBytes = 1 << 10
 
 // mountAdvisor registers the Advisor's writes.
 func (a *App) mountAdvisor(mux authz.Mux) error {
-	router := authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}))
+	router := authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}, a.fleet), a.fleet)
 	policy := authz.Policy{Action: authz.ActionAdvisorRun}
 	return errors.Join(
 		router.Handle("POST /advisor/runs", policy.Rewriting(), http.HandlerFunc(a.serveAdvisorRun)),
@@ -239,6 +239,7 @@ func (a *App) decide(ctx context.Context, call advisordomain.Call, row advisordo
 	move := advisordomain.Move{Episode: row.ID}
 	switch decision {
 	case DecisionSnooze:
+		//fleettime:local a snooze only shapes what a person is shown
 		move.Event, move.State, move.SnoozedUntil = advisordomain.EventSnoozed, state, now.Add(advisor.SnoozeFor)
 	case DecisionUseful:
 		move.Event, move.State = advisordomain.EventUseful, state
@@ -256,10 +257,7 @@ func (a *App) decide(ctx context.Context, call advisordomain.Call, row advisordo
 		move.Event, move.State = advisordomain.EventUnsnoozed, state
 	case DecisionDismiss:
 		span, forGood := advisor.HoldFor(reason)
-		hold := &advisordomain.Hold{Reason: string(reason), Severity: row.Severity}
-		if !forGood {
-			hold.Until = now.Add(span)
-		}
+		hold := &advisordomain.Hold{For: span, ForGood: forGood, Reason: string(reason), Severity: row.Severity}
 		move.Event, move.State, move.Reason, move.Hold = advisordomain.EventClosed, advisordomain.StateDismissed,
 			advisordomain.CloseReason(reason), hold
 	}

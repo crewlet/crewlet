@@ -2,8 +2,8 @@ package authz
 
 import (
 	"context"
-	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -67,12 +67,12 @@ func Shows(p iam.Principal, k ObjectKind) bool {
 // node cannot place, which a list answers unknown for rather than silently
 // dropping (a held share would vanish whenever the node was behind).
 func Visible(ctx context.Context, p iam.Principal, o Object, chart Chart,
-	now time.Time) (bool, error) {
+	clock fleettime.Clock) (bool, error) {
 
 	if !perObject(o.Kind) {
 		return Shows(p, o.Kind), nil
 	}
-	d := Decide(ctx, p, ActionArtifactRead, o, chart, now)
+	d := Decide(ctx, p, ActionArtifactRead, o, chart, clock)
 	if d.Unknown() {
 		return false, d.Err
 	}

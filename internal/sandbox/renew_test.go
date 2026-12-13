@@ -755,7 +755,7 @@ func TestARefusalWhileTheClockOnItsHostRunsIsHandedBack(t *testing.T) {
 		handedBackUnsettled(t, rig, "the host's store did not answer")
 		payload, ev := rig.completion("t1")
 		rig.coordinator.keepRefused(payload, ev, Refusal{Condition: conditionLimit,
-			Reason: "the review's models are at their limit", Until: rig.now.Add(time.Hour)}, true,
+			Reason: "the review's models are at their limit", Until: deadlineAt(rig.now.Add(time.Hour))}, true,
 			rig.coordinator.signalsSeen())
 		err := rig.coordinator.OnEvent(delivery(t.Context(), ev), ev)
 		var refused *TurnRefused
@@ -1210,6 +1210,7 @@ func (r *coordRig) restart(t *testing.T, q Publisher, node string, fence Fence, 
 	old := r.coordinator
 	old.lease = notLeased
 	fresh, err := NewCoordinator(CoordinatorOptions{
+		Fleet:       fleetOf(old.now),
 		FailureKind: func(cause error) string { return "kind of: " + cause.Error() },
 		Pushes:      r.pushes, Audience: r.audience, Answers: rigAnswers(),
 		Queue: q, Pending: old.pending, Manager: r.manager,

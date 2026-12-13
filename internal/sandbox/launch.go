@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -135,7 +136,7 @@ type TurnRef struct {
 	// Deadline is when the turn's wall-clock cap ends, zero for none —
 	// written onto the row so the poll can end a run that outlasts it. See
 	// [PendingRun.Deadline].
-	Deadline time.Time
+	Deadline fleettime.Deadline
 }
 
 // LaunchRequest is everything one executor run needs.

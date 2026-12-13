@@ -30,13 +30,13 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 	now := func() time.Time { return time.Unix(1_700_000_000, 0).UTC() }
 	session := func(restricted bool) any {
 		return Session{V: DocumentVersion, Person: person, Epoch: 1,
-			AbsoluteExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour)), ProvedAt: now(),
+			AbsoluteExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour)), ProvedAt: fleettime.New(func() time.Time { return now() }, nil).Proved(),
 			EnrolmentOnly: restricted}
 	}
 	invitation := func(seat string) any {
 		return Invitation{V: DocumentVersion, ID: "inv-1", EmailBlind: blind,
 			Sealed: "sealed:address", Verifier: InvitationVerifier("secret"),
-			Seat: seat, ExpiresAt: now().Add(time.Hour)}
+			Seat: seat, ExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour))}
 	}
 	document := Person{V: DocumentVersion, Kind: iam.KindPerson,
 		Stage: iam.StageActive, NameSealed: "sealed:name"}
@@ -98,7 +98,7 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 		{"an invalidation", OpInvalidate, InvalidationSubject(), RootScope(), "",
 			nil},
 		{"a sweep", OpSweep, SweepSubject(bucket), BucketScope(bucket), "",
-			Sweep{V: DocumentVersion, Bucket: bucket, Expired: now()}},
+			Sweep{V: DocumentVersion, Bucket: bucket, Expired: now(), Closed: now()}},
 		{"an eviction", OpEviction, EvictionSubject("node-z"), RootScope(), "",
 			Eviction{V: GateRecordVersion, By: "suite"}},
 	}
@@ -129,6 +129,8 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 				want = 2
 			case b.name == "a session start under the issuer's session":
 				want = 3
+			case b.name == "a sweep":
+				want = LogClockVersion
 			}
 			if got != want {
 				t.Errorf("%s by %s is stamped version %d, want %d",

@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -90,7 +91,7 @@ func listedDetail(raw ...string) func(context.Context, string) (queries.MCPServe
 func toolsSurface(t *testing.T, docs *fakeToolDocuments, detail func(context.Context, string) (queries.MCPServerAnswer, error),
 	audit *recordedAudit) *mcpapi.Service {
 	t.Helper()
-	svc, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return nil },
+	svc, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return nil },
 		Registry: &fakeRegistry{}, Detail: detail, Restarter: &fakeRestarter{}, Checker: &fakeChecker{},
 		Tools: docs, Values: valueStore(t), SignIns: &fakeSignIns{}, Audit: audit})
 	if err != nil {

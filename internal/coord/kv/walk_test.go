@@ -17,6 +17,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
@@ -126,8 +127,25 @@ func openFleetVia(t testing.TB, client jetstream.JetStream, reach Reach, prefix 
 	if err != nil {
 		t.Fatalf("OpenFleet: %v", err)
 	}
+	return jumpable(store, prefix)
+}
+
+// jumpable hands store the clock jump every handle on its prefix shares
+// ([FleetStore.JumpStoreClock]).
+func jumpable(store *FleetStore, prefix string) *FleetStore {
+	jump, _ := storeJumps.LoadOrStore(prefix, new(atomic.Int64))
+	store.jumped = jump.(*atomic.Int64)
 	return store
 }
+
+// storeJumps is each store's jump by its prefix, shared by every handle on it
+// as its bucket's clock is.
+var storeJumps sync.Map
+
+// JumpStoreClock moves the clock every handle on f's store judges by forward
+// by d (coordtest.StoreClockJumper). The broker goes on stamping on its own
+// clock, so a stamp made after a jump reads d older than it is.
+func (f *FleetStore) JumpStoreClock(d time.Duration) { f.jumped.Add(int64(d)) }
 
 // AND AN EMPTY BUCKET IS NOT AN ERROR. The nil entry, the end of the initial
 // values, is the only successful end of a walk, so "there are no keys" stays
@@ -138,7 +156,7 @@ func TestAnEmptyBucketWalksCleanly(t *testing.T) {
 	prefix := fmt.Sprintf("f%d", bucketSeq.Add(1))
 	store := openFleetForTest(t, nc, prefix)
 
-	got, err := store.Usage(context.Background(), coord.WindowsAt(time.Now(), time.UTC))
+	got, err := store.Usage(context.Background(), coord.WindowsAt(fleettime.New(nil, nil), time.UTC))
 	if err != nil {
 		t.Fatalf("listing an empty bucket: %v", err)
 	}
@@ -164,7 +182,7 @@ func TestAnAbandonedWalkLeavesNoConsumer(t *testing.T) {
 	// Past the client lister's 256-entry buffer, so a blocking send would
 	// park rather than merely linger.
 	const keys = 300
-	good, err := encodeTally(coord.Tally{At: time.Now().UTC()}.Roll(coord.WindowsAt(time.Now(), time.UTC)).Add(1, time.Now().UTC()))
+	good, err := encodeTally(coord.Tally{At: time.Now().UTC()}.Roll(coord.WindowsAt(fleettime.New(nil, nil), time.UTC)).Add(1, time.Now().UTC()))
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}

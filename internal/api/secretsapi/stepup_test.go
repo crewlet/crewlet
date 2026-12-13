@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/authz"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -40,7 +41,7 @@ func (m *recordingMux) Handle(pattern string, h http.Handler) {
 func TestACredentialWriteAndARevealAskForARecentProof(t *testing.T) {
 	t.Parallel()
 	fleet := coordmem.NewFleet()
-	svc, err := secretsapi.New(secretsapi.Options{
+	svc, err := secretsapi.New(secretsapi.Options{Clock: fleettime.New(nil, nil),
 		Fleet: fleet, Cipher: cipherFor(t, "k1"), ActiveKeyID: "k1",
 		Now: func() time.Time { return clock }, Config: &company{},
 	})
@@ -55,7 +56,7 @@ func TestACredentialWriteAndARevealAskForARecentProof(t *testing.T) {
 		at := time.Now().Add(-age)
 		return iam.Principal{ID: uuid.New(), Login: "jane.doe",
 			Kind: iam.KindPerson, Stage: iam.StageActive, Grants: iam.AllGrants,
-			ReauthAt: at.Add(time.Hour)}
+			ReauthAt: fleettime.New(func() time.Time { return at }, nil).LapseIn(time.Hour)}
 	}
 	serve := func(p iam.Principal, method, path, body string) (int, map[string]any) {
 		t.Helper()

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
@@ -274,6 +275,9 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	a.mu.Unlock()
 	answer.Syncing, answer.StartedAt = running.n > 0, running.since
 
+	// ONE READING OF THE FLEET'S TIME answers the whole tab: every seat's
+	// plan and every lane's settling are judged at that one instant.
+	fleet := a.engine.FleetTime().Pinned()
 	lanes := seataccess.LanesOf(q.Kind)
 	seen := map[string]bool{}
 	for _, seat := range seataccess.SeatsOf(q.Company) {
@@ -283,7 +287,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		for _, lane := range lanes {
 			want[lane], _ = seataccess.DesiredOf(seat.Role, lane)
 		}
-		sa, err := a.seatAnswer(q, vendor, planned, seat.SeatRef, want, rec, held, offers)
+		sa, err := a.seatAnswer(q, vendor, planned, seat.SeatRef, want, rec, held, offers, fleet)
 		if err != nil {
 			return answer, plan, err
 		}
@@ -316,7 +320,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		steps := map[seataccess.Lane][]seataccess.Step{}
 		if planned {
 			if steps, err = seataccess.Plan(vendor, seatInput(q.Company, seat.SeatRef, next, rec, held,
-				offers)); err != nil {
+				offers, fleet)); err != nil {
 				return answer, plan, err
 			}
 		}
@@ -339,7 +343,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		rec := records[handle]
 		sa, err := a.seatAnswer(q, vendor, planned,
 			seataccess.SeatRef{Handle: handle, Name: rec.Name},
-			map[seataccess.Lane]seataccess.Desired{}, rec, true, offers)
+			map[seataccess.Lane]seataccess.Desired{}, rec, true, offers, fleet)
 		if err != nil {
 			return answer, plan, err
 		}
@@ -372,15 +376,16 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 // steps (see compose), the only case a plan is drawn for.
 func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Vendor,
 	planned bool, ref seataccess.SeatRef, want map[seataccess.Lane]seataccess.Desired,
-	rec seataccess.Record, held bool,
-	offers map[seataccess.Lane]seataccess.Options) (seataccess.SeatAnswer, error) {
+	rec seataccess.Record, held bool, offers map[seataccess.Lane]seataccess.Options,
+	fleet fleettime.Clock) (seataccess.SeatAnswer, error) {
 
 	sa := seataccess.SeatAnswer{Handle: ref.Handle, Name: ref.Name,
 		Lanes: map[seataccess.Lane]seataccess.LaneAnswer{}}
 	steps := map[seataccess.Lane][]seataccess.Step{}
 	if planned {
 		var err error
-		if steps, err = seataccess.Plan(vendor, seatInput(q.Company, ref, want, rec, held, offers)); err != nil {
+		if steps, err = seataccess.Plan(vendor, seatInput(q.Company, ref, want, rec, held, offers,
+			fleet)); err != nil {
 			return sa, err
 		}
 	}
@@ -397,7 +402,7 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 			observed.Credential = issued
 		}
 		now := time.Now()
-		tool, reason := seataccess.ToolOf(q.Company, ref.Handle, lane, d, observed, lr.Settling, now)
+		tool, reason := seataccess.ToolOf(q.Company, ref.Handle, lane, d, observed, lr.Settling, fleet)
 		sa.Lanes[lane] = seataccess.LaneAnswer{
 			Desired: d, Observed: observed, ObservedAt: lr.ObservedAt, Sync: lr.Sync,
 			Plan: nonNilSteps(steps[lane]),
@@ -432,13 +437,14 @@ func handedIn(sa *seataccess.SeatAnswer, role *config.Role, kind integration.Kin
 // not by id.
 func seatInput(c *config.Company, ref seataccess.SeatRef, want map[seataccess.Lane]seataccess.Desired,
 	rec seataccess.Record, held bool,
-	offers map[seataccess.Lane]seataccess.Options) seataccess.SeatInput {
+	offers map[seataccess.Lane]seataccess.Options, fleet fleettime.Clock) seataccess.SeatInput {
 
-	// A PLAN READS ONLY LIVE GRANTS, as the sync does ([seataccess.DesiredAt]).
-	now := time.Now().UTC()
+	// A PLAN READS ONLY LIVE GRANTS on the fleet's time, as the sync does
+	// ([seataccess.DesiredAt]), every lane at one reading.
+	fleet = fleet.Pinned()
 	live := make(map[seataccess.Lane]seataccess.Desired, len(want))
 	for lane, d := range want {
-		d.Grants = seataccess.LiveGrants(d.Grants, now)
+		d.Grants = seataccess.LiveGrants(d.Grants, fleet)
 		live[lane] = d
 	}
 	in := seataccess.SeatInput{Seat: ref, Want: live, Have: map[seataccess.Lane]seataccess.Observed{},

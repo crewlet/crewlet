@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // TurnGate admits the turn a resume re-enters, or refuses it: the node's own
@@ -137,13 +138,13 @@ type refusedCompletion struct {
 	// job's announcements itself, without asking its gate or claiming the
 	// run, and reason is what it refuses them with: a resume refused AFTER
 	// its claim, on a condition the gate could not see ([Coordinator.keepRefused]).
-	heldUntil time.Time
+	heldUntil fleettime.Deadline
 	reason    string
 
 	// until is the instant the refusal named for its lifting on the clock
 	// ([Refusal.Until]), held or not, and zero where it named none: what the
 	// kept completion's own re-fire is armed for ([Coordinator.keepLocked]).
-	until time.Time
+	until fleettime.Deadline
 
 	// heldOnRow, where set, is the instant the hold on the run's row lifts
 	// ([PendingRun.HeldUntil]): a resume its seat's budget held
@@ -152,7 +153,7 @@ type refusedCompletion struct {
 	// and its condition's signal re-fires it only once it has lifted the
 	// hold ([Coordinator.liftAndRefire]). This node refuses nothing for it:
 	// the row does.
-	heldOnRow time.Time
+	heldOnRow fleettime.Deadline
 	// hold is that hold's number ([PendingRun.Holds]), the one its lift names.
 	hold uint64
 
@@ -204,7 +205,7 @@ func (c *Coordinator) keepLocked(kept refusedCompletion) {
 // after its claim ([Coordinator.keepRefused]) and short of the hold's instant.
 // The caller holds c.mu.
 func (c *Coordinator) heldHereLocked(kept refusedCompletion) bool {
-	return !kept.heldUntil.IsZero() && c.now().Before(kept.heldUntil)
+	return !kept.heldUntil.IsZero() && !kept.heldUntil.Passed(windowClock(c.fleet()))
 }
 
 // recheckHeldLocked runs a held completion's backstop ([Coordinator.recheckHeld])
@@ -291,14 +292,14 @@ func (c *Coordinator) recheckHeld(kept refusedCompletion, armed *keptRefire) {
 // deadline ([Coordinator.recheckHeld]). See the package doc, "Kept
 // completions".
 func (c *Coordinator) keptRefireIn(kept refusedCompletion) time.Duration {
-	now := c.now()
+	fleet := windowClock(c.fleet()).Pinned()
 	if !kept.heldOnRow.IsZero() {
-		return max(kept.heldOnRow.Sub(now), 0)
+		return kept.heldOnRow.Until(fleet)
 	}
-	if held := kept.heldUntil.Sub(now); !kept.heldUntil.IsZero() && held > 0 {
+	if held := kept.heldUntil.Until(fleet); held > 0 {
 		return min(answerWaitBackstop, held)
 	}
-	if until := kept.until.Sub(now); !kept.until.IsZero() && until > 0 {
+	if until := kept.until.Until(fleet); until > 0 {
 		return min(answerWaitBackstop, until)
 	}
 	return answerWaitBackstop
@@ -450,7 +451,8 @@ func (c *Coordinator) oweRefused(ctx context.Context, ev types.ExecutorFinished,
 // completion would wait for an instant its signal had already ended. See the
 // package doc, "Kept completions".
 func (c *Coordinator) keepAgain(kept refusedCompletion) {
-	kept.heldUntil, kept.reason, kept.until, kept.heldOnRow = time.Time{}, "", time.Time{}, time.Time{}
+	kept.heldUntil, kept.reason, kept.until, kept.heldOnRow = fleettime.Deadline{}, "", fleettime.Deadline{},
+		fleettime.Deadline{}
 	kept.hold = 0
 	c.keepUnlessKept(kept)
 }
@@ -497,7 +499,7 @@ func (c *Coordinator) stillRefused(ev types.ExecutorFinished) (Refusal, bool) {
 	case kept.ev.LaunchID != ev.LaunchID:
 		c.dropKeptLocked(ev.TurnID)
 		return Refusal{}, false
-	case !c.now().Before(kept.heldUntil):
+	case kept.heldUntil.Passed(windowClock(c.fleet())):
 		return Refusal{}, false
 	}
 	return Refusal{Condition: kept.cond, Reason: kept.reason, Until: kept.heldUntil}, true
@@ -531,7 +533,7 @@ func (c *Coordinator) forgetAdmitted(ev types.ExecutorFinished) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if kept, ok := c.refused[ev.TurnID]; ok && kept.ev.LaunchID == ev.LaunchID &&
-		c.now().Before(kept.heldOnRow) {
+		!kept.heldOnRow.Passed(windowClock(c.fleet())) {
 		return
 	}
 	c.dropKeptLocked(ev.TurnID)
@@ -565,7 +567,7 @@ func (c *Coordinator) keepHeldClaim(ctx context.Context, ev types.ExecutorFinish
 	case !found || run.LaunchID != ev.LaunchID || run.Status != StatusRunning || superseded(run, fence):
 		// NOT THIS DELIVERY'S ANY MORE: another job, this one claimed or
 		// settled, or a newer lease's.
-	case run.Held(c.now()):
+	case run.Held(c.fleet()):
 		c.keepHeldOnRow(run, trigger, Refusal{Condition: run.HeldFor, Until: run.HeldUntil}, run.Holds, seen,
 			false)
 	default:
@@ -635,7 +637,7 @@ func (c *Coordinator) liftAndRefire(kept refusedCompletion) {
 		log.InfoContext(ctx, "sandbox_resume_hold_lifted", "turn_id", kept.ev.TurnID,
 			"agent", kept.ev.AgentHandle, "condition", string(kept.cond))
 	}
-	kept.heldOnRow = time.Time{}
+	kept.heldOnRow = fleettime.Deadline{}
 	c.refire(kept)
 }
 
@@ -687,7 +689,7 @@ func (c *Coordinator) refireHeldKeepLocked(turnID string, lifted rowHold) {
 		return
 	}
 	c.dropKeptLocked(turnID)
-	kept.heldOnRow = time.Time{}
+	kept.heldOnRow = fleettime.Deadline{}
 	c.refireLocked(kept)
 }
 

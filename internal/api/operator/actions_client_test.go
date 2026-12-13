@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -351,6 +352,7 @@ func fullSurface(t *testing.T) *operator.Server {
 				Merges:          func(builtin.Actor) builtin.WorkMerger { return nil },
 				Moves:           func(builtin.Actor) builtin.WorkMover { return nil },
 				Watches:         func(builtin.Actor) builtin.WorkWatcher { return nil },
+				Fleet:           fleettime.New(nil, nil),
 				Search:          struct{ builtin.WorkSearcher }{},
 				ViewWriter:      func(builtin.Actor) builtin.ViewWriter { return nil },
 				CatalogueWriter: func(builtin.Actor) builtin.CatalogueWriter { return nil },
@@ -376,11 +378,11 @@ func fullSurface(t *testing.T) *operator.Server {
 			// Inbox's `code_mark_inbox`, which the catalogue serves only beside
 			// Gitlet's writes, are held to the catalogue a company
 			// hosting code serves.
-			Code: builtin.CodeDeps{Code: code, Requesters: noRequesters{}, Chart: authz.NoChart{},
+			Code: builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: code, Requesters: noRequesters{}, Chart: authz.NoChart{},
 				Writer: code, Holder: code},
 			// THE ARTIFACTS, so the Inbox's `artifact_mark_inbox` is held to the
 			// catalogue every company serves.
-			Artifacts: builtin.ArtifactDeps{Reader: struct{ builtin.ArtifactReader }{},
+			Artifacts: builtin.ArtifactDeps{Clock: fleettime.New(nil, nil), Reader: struct{ builtin.ArtifactReader }{},
 				Writer: struct{ builtin.ArtifactWriter }{}, Publisher: struct{ builtin.ArtifactPublisher }{},
 				Chart: authz.NoChart{}, Requesters: noRequesters{},
 				Limits: func() artifacts.Limits { return artifacts.Limits{} }},

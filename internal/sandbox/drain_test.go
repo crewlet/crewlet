@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // beginInFlight writes call's entry on turnID's log, as the bridge of the node
@@ -188,7 +189,7 @@ func TestAWaitStopsAtTheCapAtACallsBoundAndAtItsProcessGone(t *testing.T) {
 				UntilClock: "node-b:collector", Runner: tc.runner, Digest: strings.Repeat("d", 64)}
 			run := beginInFlight(t, rig, "t1", call)
 			if tc.deadline != 0 {
-				run.Deadline = rig.now.Add(tc.deadline)
+				run.Deadline = fleettime.StoredDeadline(rig.now.Add(tc.deadline))
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -493,20 +494,20 @@ func TestARetirementsWaitIsBoundedByWhatEndsEachCallFirst(t *testing.T) {
 		{"no bound of its own", capAt, time.Time{}, capAt},
 		{"neither", time.Time{}, time.Time{}, time.Time{}},
 	} {
-		run := PendingRun{TurnID: "t1", Deadline: tc.deadline}
+		run := PendingRun{TurnID: "t1", Deadline: fleettime.StoredDeadline(tc.deadline)}
 		if got := waitEnds(run, BridgeCall{Name: "a", Until: tc.until}); !got.Equal(tc.want) {
 			t.Errorf("%s: the wait for the call ends at %s, want %s", tc.name, got, tc.want)
 		}
 	}
 
 	var latest seatWait
-	latest.add(PendingRun{TurnID: "t1", Deadline: capAt}, []BridgeCall{{Name: "a", Seq: 1, Until: bound}})
+	latest.add(PendingRun{TurnID: "t1", Deadline: fleettime.StoredDeadline(capAt)}, []BridgeCall{{Name: "a", Seq: 1, Until: bound}})
 	latest.add(PendingRun{TurnID: "t2"}, []BridgeCall{{Name: "b", Seq: 1, Until: bound}})
 	if got := latest.answer(); len(got.Calls) != 2 || !got.Until.Equal(bound) {
 		t.Errorf("a wait on two calls = %+v, want both named until the later end, %s", got, bound)
 	}
 	var unbounded seatWait
-	unbounded.add(PendingRun{TurnID: "t1", Deadline: capAt}, []BridgeCall{{Name: "a", Seq: 1}})
+	unbounded.add(PendingRun{TurnID: "t1", Deadline: fleettime.StoredDeadline(capAt)}, []BridgeCall{{Name: "a", Seq: 1}})
 	unbounded.add(PendingRun{TurnID: "t2"}, []BridgeCall{{Name: "b", Seq: 2}})
 	unbounded.add(PendingRun{TurnID: "t3"}, []BridgeCall{{Name: "c", Seq: 3, Until: bound}})
 	if got := unbounded.answer(); len(got.Calls) != 3 || !got.Until.IsZero() {

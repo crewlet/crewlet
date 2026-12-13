@@ -1098,21 +1098,21 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	s.ParkedCalls = job.ParkedCalls
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)
 	inbox.Bind(ctx, job.LaunchID, sessionFence(s.Surface))
-	hub, err := e.browserHub(s, job) //nolint:contextcheck // its control reads on the node's own lifetime, past this call
+	jobBrowser, err := e.browserHub(s, job) //nolint:contextcheck // its control reads on the node's own lifetime, past this call
 	if err != nil {
 		return sandbox.Opening{}, fmt.Errorf("run %s's job %s's browser screen: %w", s.RunID, job.LaunchID, err)
 	}
 	// NEVER A TYPED NIL, which the bridge would serve as a screen.
 	s.Browser = nil
-	if hub != nil {
-		s.Browser = hub
+	if jobBrowser != nil {
+		s.Browser = jobBrowser
 	}
 	endpoint := e.bridge.Open(ctx, s)
 	if endpoint == "" {
 		// A SCREEN NO OPENING FILED is closed here, where nothing else would,
 		// ending no control: a job that never served has none to end.
-		if hub != nil {
-			hub.Close(false)
+		if jobBrowser != nil {
+			jobBrowser.Close(false)
 		}
 		// UNREACHABLE past the refusals LaunchExecutor makes by name, which
 		// are every case Open refuses — said rather than assumed, because a
@@ -1134,8 +1134,8 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	// A LAUNCH'S SCREEN WAITS FOR ITS ENSURE, told through the opening once
 	// ensure answered ready at or above the floor; one built serving needs no
 	// word ([sandbox.Opening.BrowserReady]).
-	if hub != nil && job.Browser == sandbox.JobBrowserAsked {
-		opening.BrowserReady = hub.Serve
+	if jobBrowser != nil && job.Browser == sandbox.JobBrowserAsked {
+		opening.BrowserReady = jobBrowser.Serve
 	}
 	// AND THE SAME UNDER THE JOB'S OTHER TOKEN, for a session its box starts of
 	// its own in place of the one its launch continues: the token its harness
@@ -1259,7 +1259,7 @@ func sandboxContinuation(c *runner.Continuation) *sandbox.Continuation {
 // sitting out its spent plan ([harness.Provider.SittingOut]) is handed off like
 // a call's fallback ([chain.Pick]) through onFallback; all sitting out is a
 // [*chain.Error], a chain at its limit ([chain.Limited]): the dispatcher parks
-// the seat and a resume waits ([Dispatcher.Provider], [resumeRefusal];
+// the seat and a resume waits ([Dispatcher.Provider], [Engine.resumeRefusal];
 // ADR-0064). A run that meets its limit midway is not relaunched elsewhere;
 // one that met it before any work is, once ([limitedBeforeWork]).
 func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,

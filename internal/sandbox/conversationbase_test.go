@@ -392,7 +392,7 @@ func TestATurnsFirstLaunchContinuesItsConversationsHead(t *testing.T) {
 func TestTheFreezeIsWrittenAtTheFirstLaunchOnly(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := NewCoordStore(memory.NewFleet())
+	store := NewCoordStore(memory.NewFleet(), fleetOf(time.Now))
 	future := json.RawMessage(`{"a":"later build"}`)
 	first := &ConversationBase{ReadThrough: 7, Absorbs: []string{"b1", "s1"},
 		Siblings: []BaseSibling{{Turn: "s1", Object: objstore.KeyAt(time.Now()).String(),
@@ -481,6 +481,7 @@ func TestARelaunchOnAnotherNodeAfterASiblingEndedContinuesTheFrozenBase(t *testi
 		// The seat moves to node B under a newer lease, same record and log.
 		resumer := &resumeSpy{}
 		nodeB, err := NewCoordinator(CoordinatorOptions{
+			Fleet:   fleetOf(nil),
 			Answers: rigAnswers(), Queue: rig.queue, Pending: rig.pending, Manager: rig.manager, Pushes: rig.pushes,
 			Resume: resumer, Audience: &audienceSpy{},
 			Lease: leased(Fence{Owner: "node-b:1", Epoch: 2}), Node: "node-b",

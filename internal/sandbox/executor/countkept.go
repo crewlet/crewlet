@@ -62,7 +62,7 @@ func (r *Runner) keptCount(kept keptCounter) *counterRecord {
 	return &counterRecord{kept: kept, inFlight: r.harness.Events().InFlight()}
 }
 
-// Read implements [sandbox.Counter].
+// Read implements [boxCount].
 func (c *counterRecord) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
 	c.most.InFlight = c.inFlight
 	body, size, err := box.OpenRange(ctx, c.kept.counterPath(PathsFor(box)), 0, keptCounterBytes+1)

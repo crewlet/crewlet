@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -42,7 +41,7 @@ func (s *Service) accessSeatRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, found := seataccess.ViewOf(answer, handle, lane, seataccess.ViewQuery{Requests: requests,
-		Lookup: lookup, Now: time.Now()})
+		Lookup: lookup, Fleet: s.fleet})
 	if !found {
 		detail := map[string]string{"detail": "no agent " + strconv.Quote(handle) + " on " +
 			string(kind)}

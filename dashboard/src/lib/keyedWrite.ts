@@ -48,11 +48,11 @@
 
 import { useCallback, useState } from "react";
 import {
+  engineWaitMs,
   isAbort,
   newActOpID,
   rest,
   RestError,
-  retryAfterMs,
   type QueryValue,
 } from "~/protocol/index.ts";
 import { openSentence } from "./format.ts";
@@ -178,10 +178,9 @@ function refusalOf(
   // A WRITE THAT LANDED, whose answer the node could not read back yet: the
   // key is kept for the retry its words ask for, which is the only one that
   // hands back what it made.
-  // THE ENGINE'S WAIT, where its 503 named one: the only timer a caller may
-  // send the same request again on, under its key (`retryHint` is null for no
-  // answer at all).
-  const hint = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+  // THE ENGINE'S WAIT, where its 503 named one ([engineWaitMs]): the only
+  // timer a caller may send the same request again on, under its key.
+  const hint = engineWaitMs(err);
   const wait = hint === null ? {} : { retryAfterMs: hint };
   const unread =
     own && err.status === 503 && (err.body.outcome === "applied" || err.body.outcome === "pending");

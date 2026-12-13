@@ -31,6 +31,7 @@ import { useNow } from "~/lib/clock.ts";
 import { plural, relTime } from "~/lib/format.ts";
 import { configStanding, offRevision } from "~/lib/configStanding.ts";
 import { standingCaption } from "./standingWords.ts";
+import { readReferenceIndex } from "./secretReferences.ts";
 import { STATE as SERVER_STATE } from "~/routes/settings/mcp-tools/words.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useRest } from "~/lib/useRest.ts";
@@ -58,6 +59,7 @@ import {
   gapsOf,
 } from "~/routes/home/board/kit.tsx";
 import { ago } from "~/lib/ago.ts";
+import { useWithheld, WithheldNotice } from "~/components/WithheldNotice.tsx";
 
 /** The rows a widget lists at its content's height. */
 const ROWS = 4;
@@ -371,21 +373,16 @@ interface SecretsRead {
 
 /**
  * The secret store's NAMES and the configuration's references to them, as
- * the Secrets screen reads the pair: `/secrets` lists names and dates only,
- * and a 404 on `/config/references` is a deployment with no document yet.
+ * the Secrets screen reads the pair ([readReferenceIndex]): `/secrets` lists
+ * names and dates only.
  */
 async function readSecrets(signal: AbortSignal): Promise<SecretsRead> {
   const list = (await rest.get("/secrets", signal)) as { secrets?: SecretRow[] } | null;
-  let used: Set<string> | null = null;
-  try {
-    const refs = (await rest.get("/config/references", signal)) as {
-      references?: { name: string }[];
-    } | null;
-    used = new Set((refs?.references ?? []).map((r) => r.name));
-  } catch {
-    used = null;
-  }
-  return { rows: list?.secrets ?? [], used };
+  const index = await readReferenceIndex(signal);
+  return {
+    rows: list?.secrets ?? [],
+    used: "refused" in index ? null : new Set(index.references.map((r) => r.name)),
+  };
 }
 
 function Secrets() {
@@ -510,7 +507,20 @@ interface Change {
   path: string[];
 }
 
+/** The audit log, or the notice that the company's plan withholds it (ADR-0209). */
 function AuditLog() {
+  const held = useWithheld("audit_log");
+  if (held?.withheld) {
+    return (
+      <WidgetCard title="Audit log" from="settings-audit">
+        <WithheldNotice feature="audit_log" planPage={held.planPage} />
+      </WidgetCard>
+    );
+  }
+  return <AuditLogRows />;
+}
+
+function AuditLogRows() {
   const now = useNow();
   const config = useQuery("config_audit", { limit: WIDGET_PAGE }, { pollMs: POLL_MS });
   const runtime = useQuery(
@@ -546,6 +556,7 @@ function AuditLog() {
       <WidgetQuery
         error={failed?.error ?? null}
         refusal={failed?.refusal ?? null}
+        featureWithheld={failed?.featureWithheld}
         loading={(config.loading && !config.data) || (runtime.loading && !runtime.data)}
         // THE RUNTIME HALF IS A FLEET READ, so a node that did not answer is
         // a change that may be missing; the revisions are one replicated table.

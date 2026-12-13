@@ -37,7 +37,7 @@ import { indexOrg, type Seat, type SeatBadge } from "~/lib/seats.ts";
 import { useEngineHealth, useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
-import { getEntity } from "~/protocol/configWrite.ts";
+import { readEntity } from "~/protocol/configWrite.ts";
 import type { LogRefusal, QueryRefusal } from "~/protocol/index.ts";
 import { readServer, type ServerDetail } from "./api.ts";
 
@@ -208,7 +208,7 @@ export function useServerEntry(
   return useRest(
     enabled ? `mcp-entity:${name}` : null,
     async (signal) => {
-      const read = await getEntity("mcp-servers", name, signal);
+      const read = await readEntity("mcp-servers", name, signal);
       return read.kind === "entity" ? read.entity : null;
     },
     { refetchOnFocus: true },

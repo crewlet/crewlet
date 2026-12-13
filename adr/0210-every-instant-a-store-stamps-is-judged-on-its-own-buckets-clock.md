@@ -1,0 +1,190 @@
+# ADR-0210: Every instant a store stamps is judged on its own bucket's clock
+
+- **Status:** accepted
+- **Authority:** `internal/coord`
+- **Enforced-by:**
+  - `coord.Stored[B]` and `coord.StoreNow[B]`, which make a stamp judged against another bucket's clock, or against a `time.Time`, a compile error
+  - `internal/coord.TestAStampIsJudgedOnlyAgainstItsOwnBucketsClock`
+  - `internal/coord.TestAMissingStampOrClockHasStoodForNothing`
+  - `internal/coord/coordtest.TestTheSuiteCatchesAClaimThatDoesNotLapseAtItsOwnTTL`
+  - `internal/engine.TestTheSpendsBucketIsOpenedAtTheLongestSpendClaimsLife`
+  - `internal/api/setupapi.TestAStatesSpentClaimFitsTheSpendsBucket`
+  - `internal/slack.TestALinksNonceClaimsFitTheSpendsBucket`
+  - `internal/insights.TestASendClaimIsAgedOnTheStoresClock`
+  - `internal/issuereport.TestASendClaimIsAgedOnTheStoresClock`
+  - `internal/platformmail.TestNodesAnHourApartJudgeEveryMailOnTheRegistersClock`
+  - `internal/platformmail.TestAnInvitationsMailIsAttemptedUntilItsLinksDeadline`
+  - `internal/platformmail.TestAnInvitationsMailIsDroppedTwiceItsBoundAndALeadersSkewPastItsLink`
+  - `internal/maintenance.TestANodeAnHourAheadJudgesEveryMarkOnTheRegistrysClock`
+  - `internal/maintenance.TestAWorkerAnHourAheadJudgesEveryMarkOnTheBucketsClock`
+  - `internal/maintenance.TestAMarkStampedOnOneNodeIsJudgedOnAnotherByTheRegistrysClock`
+  - `internal/maintenance.TestAMarkStampedByOneWorkerIsJudgedByAnotherOnTheBucketsClock`
+  - `internal/redeliver.TestABeatAfterAnHourWithNoNodeServingRecordsTheAbsence`
+  - `internal/iamdomain.TestAPublisherAnHourOffTheLogResolvesTheSamePositions`
+  - `internal/iamdomain.TestAnInstantTheBrokerStampedIsJudgedOnTheLogsClockWhateverTheNodeReads`
+  - `internal/iamdomain.TestAFleetDeadlineIsJudgedOnFleetTimeWhateverTheLogsClockReads`
+  - `internal/iamdomain.TestTheLogsClockIsReadOncePerTick`
+  - `internal/iamdomain.TestEachColumnIsCollectedAgainstItsOwnCarriedInstant`
+  - `internal/iamdomain.TestAnUnreadLogClockBoundsNothingTheLogStamped`
+  - `internal/iamdomain.TestAnOlderBuildRetainsWhatTheLogsClockNowJudges`
+  - `internal/iamdomain.TestTwoNodesStoreTheBrokersRevocationAndDeleteIdenticalRows`
+  - `internal/queue/jetstream.TestTheLogsClockIsTheOneItsRecordsAreStampedOn`
+  - `internal/assistant/proposal.TestABrokerStampedWindowFiresAtItsEdgeOnTheLogsClockWhateverTheNodeReads`
+  - `internal/assistant/proposal.TestAnUnreadLogClockPassesNoWindowTheLogStamped`
+  - `internal/assistant/proposal.TestAWindowOnAStoredStampIsNeverEarlyOnTheBrokersNanoseconds`
+  - `internal/assistant/proposal/approval.TestAClaimWindowClosesAtItsEdgeOnTheLogsClockWhateverTheNodeReads`
+  - `internal/assistant/proposal/approval.TestAClaimOnAnUnreadLogClockIsRefusedRetryably`
+  - `internal/assistant/proposal/approval.TestAnUnreadLogClockOffersNoRetry`
+  - `internal/assistant/proposal/approval.TestAnApproverOnNoLogClockIsRefused`
+  - `internal/api/assistantapi.TestABrowserClaimOnAnUnreadLogIsARetryableUnavailable`
+  - `internal/assistant.TestTheReaperReadsTheLogsClockOncePerPass`
+  - `internal/assistant.TestAnUnreadLogClockLeavesOnlyFleetExpiriesToTheReaper`
+  - `internal/assistant.TestAServiceOnNoLogClockIsRefused`
+  - `internal/assistantdomain.TestTheBackstopNominatesExactlyTheTurnsLapsedCloses`
+  - `internal/assistantdomain.TestTheBackstopNeverNominatesABrowserCallEarlyOnTheBrokersNanoseconds`
+  - `internal/assistant/evals.TestTheTwinHoldsATurnExactlyWhileLapsedSaysItWaits`
+  - `internal/coord.TestASitOutAndAWaitAreJudgedFromTheRowsStampOnTheStatusBucketsClock`
+  - `internal/coord.TestASitOutWithNoTimeLeftIsNotInForce`
+  - `internal/coord.TestATimeLeftIsNeverReadBackShorterNorAWaitLonger`
+  - `internal/engine.TestARetryClearsWhatWasOpenedBeforeTheAskOnEveryNodesOwnClock`
+  - `internal/engine.TestANodeThatHearsLateKeepsWhatItOpenedAfterTheAsk`
+  - `internal/engine.TestAnAskIsAppliedOnce`
+  - `internal/engine.TestARetryHeardOnAnUnreadClockClearsAtTheHearing`
+  - `internal/advisordomain.TestAHoldLapsesAtItsSpanFromTheLogsStampWhateverTheWritersClockReads`
+  - `internal/advisordomain.TestAnUnreadLogClockLiftsNoHold`
+  - `internal/advisordomain.TestTheExpiryKeepsAHeldKeyUntilItsHoldLapsesOnTheLogsClock`
+  - `internal/advisordomain.TestAHoldStandsThroughItsStoredLapsesMicrosecond`
+  - `internal/advisordomain.TestTheExpiryKeepsAHeldKeyThroughItsStoredLapsesMicrosecond`
+  - `internal/advisordomain.TestTheRetentionCutsOnTheLogsStampsNeverARecordsInstant`
+  - `internal/advisordomain.TestAZeroStampOrSpanCutsNothing`
+  - `internal/store.TestAnUpgradedEstatesAdvisorRowsCarryTheLogsStamps`
+  - `internal/engine.TestASitOutIsJudgedOnTheStatusBucketsClock`
+  - `internal/engine.TestTheLatestWindowAcrossNodesIsTheOneWithTheMostLeft`
+  - `internal/engine.TestAWaitIsCountedFromTheRowsStampNeverEarly`
+  - `internal/engine.TestAWindowThatOnlyRunsDownIsNotRewrittenEachPass`
+  - `internal/api/queries.TestAModelsWindowIsJudgedOnTheStatusBucketsClock`
+  - `internal/coord.TestEveryEventOnAModelRowIsAgedFromTheRowsStampOnTheStatusBucketsClock`
+  - `internal/coord.TestARowThisNodeBuiltKeepsItsSpansAsBuilt`
+  - `internal/coord.TestAnAgeIsNeverReadBackLongerNorATimeLeftShorter`
+  - `internal/coord.TestAWindowWithNoTimeLeftWrittenNeverTurnsOverOnItsRow`
+  - `internal/coord.TestARefusalStandsOverAnAnswerNoYoungerThanItATieReadingRefused`
+  - `internal/engine.TestARefusalIsOrderedAgainstAnAnswerByAgeOnTheStatusBucketsClock`
+  - `internal/api/queries.TestAReaderAnHourOffItsWriterIsNeverEarlyOnStaleOrTurnover`
+  - `internal/api/queries.TestTheNewestWindowAcrossNodesIsTheYoungerByAge`
+  - `internal/api/queries.TestARefusalAndAnAnswerOnTwoNodesAreOrderedByAgeOnBothPages`
+  - `internal/api/queries.TestASeatJobsNewestHomeIsTheYoungestByAge`
+  - `internal/api/queries.TestARowWithNoSpansGoesStaleLateAndNeverTurnsOver`
+  - `internal/api/queries.TestAMembersWorkInFlightDatesItsLastServeByItsAge`
+  - `internal/engine.TestAPeersWindowSitsThisNodeOutNeverEarlyWhateverItsWritersClock`
+  - `internal/engine.TestARestartEndsWhatBeganBeforeTheAskOnEveryNodesOwnClock`
+  - `internal/engine.TestARestartAskIsAppliedOnce`
+  - `internal/engine.TestARestartHeardOnAnUnreadClockRestartsAtTheHearing`
+  - `internal/engine.TestARestartTriesAFailedSeatChildNowAndStartsItsScheduleAgain`
+  - `internal/worklet.TestADutyNodeAheadDoesNotRepairALiveWritersEdge`
+  - `internal/worklet.TestTheRepairIsNeverEarlyOnTheLogsClock`
+  - `internal/worklet.TestAnUnreadLogClockRepairsNothing`
+  - `internal/worklet.TestEveryNodeKeepsTheEdgesBrokerInstant`
+- **Tag-status:** unreleased
+
+## The decision
+
+**An instant the coordination store stamps is judged only against the same
+bucket's clock, read now.** coord/kv's stamp is the stream message's
+timestamp, which the bucket's stream leader puts on it; a record's life, its
+absence mark, a mail's attempts and deadline, a mailbox's retirement and the
+webhook edge's absence are each judged against that bucket's clock
+(`coord.StoreNow[B]`), never the reading node's. The bucket is the type
+parameter of both, so the declaration is the gate. A mark is written with no
+stamp, resolved on read to its revision's, and carried forward on every write
+after, so no writer's clock enters it.
+
+**A span a writer knows travels as a span, judged from the stamp.** A model's
+status row carries what its window had left and how long its first parked
+seat had waited when the row was built, how long ago its last answer, its
+last failure, each limit reading, each fleet home and each piece of work in
+flight were, and what each reading's window had left; a reader judges all of
+them from the row's stamp on the node status bucket's clock: built before the
+stamp, a window ends late by at most the write and a wait or an age counts
+short, never early while one leader stamps and judges. So the newest report,
+a refusal against an answer (a tie reads refused) and a member's last serve
+are ordered by age, alike on the Models page, in the Fleets view and in the
+model alarms, and a node's plan takes a peer's reading restated on its own
+clock from them, once, at its first hearing.
+A person's retry of a model, or restart of an MCP server, is an ask, which each
+node applies once, clearing what it opened, or restarting what it started,
+before the instant it heard the record less the record's age on the register's
+clock; the asker's own instant is shown, never judged. A reading judged only where it was gathered (the model
+alarms', the Models page's) restates what is left as an instant on the
+gathering node's clock, read after the bucket's.
+
+**A claim carries a duration, not a deadline.** The record holds its ttl and
+lapses at its revision's stamp plus the ttl, on the claims bucket's clock; the
+caller passes no instant. A spend claim, which must outlive the thing it
+spends, is held for at least that thing's life plus both sides' clock error
+plus twice `objstore.AssumedClockSkew`, and its bucket keeps every message at
+least that long.
+
+**A log's stamp is judged on that log's clock the same way.** The identity
+log's leader stamps every trail row's `broker_at` and every instant its applier
+stores: a session's end, an invitation's redemption, a credential's
+revocation. The retention sweep's publisher reads that log's clock
+(`iamdomain.LogClock`) once a tick, resolves the trail's horizons on it and
+carries `Closed`, the row grace before it, for those instants. A deadline
+issued on the fleet's time (a session's absolute deadline, an invitation's
+expiry, a credential's) stays on it, carried as `Expired` at its earliest edge
+(ADR-0203). Every node deletes by the carried values, so no node's clock, the
+publisher's included, moves a row. A tick that cannot read the log's clock
+carries no horizon and no `Closed`, and those rows wait for one that can; no
+other clock stands in. The applier stores a revocation as the broker's instant
+of the record that made it, kept by every later record, and the document keeps
+its writer's only to order what a full set drops. Both change what an apply
+does, so they are the identity log's record version 4
+(`iamdomain.LogClockVersion`), which an older build retains rather than
+applies another way.
+
+The assistant log's leader stamps a proposal's `CreatedAt` and `DecidedAt`,
+and the windows that age them are elapsed time on that log's clock
+(`proposal.LogReading`), read once per request or reaper pass: a browser
+call's claim and report windows with their grace, the expiry backstop's
+cutoffs, and a write's `UnknownAfter`. A proposal's own expiry stays on the
+fleet's time. Unread, none of those windows has passed: the backstop nominates
+by expiry alone, no write reads unknown, and a claim is refused as
+unavailable, never as late.
+
+The tracker log's leader stamps a dependency edge's `broker_at`: the
+applier writes the instant of the first record that carried the edge and
+keeps it on every later one. The one-sided repair ages it on that log's clock
+(`worklet.LogClock`), read once a pass. Unread, it repairs nothing.
+
+A dismissal on the advisor log carries its hold as a span, and the applier
+stores its lapse as the broker's instant of the record plus that span, so
+every node stores the same one. The writer judges it on that log's clock
+(`advisordomain.LogClock`), read only for an opening a dated hold covers;
+unread, the hold stands and the opening is refused as held, never admitted.
+The retention keeps a held key until its lapse, on the expiry record's own
+broker instant, and cuts every other row the same way: the expiry carries each
+retention as a span, and the applier deletes what it stamped longer ago than
+that span before the expiry's own stamp, never by an instant a writer's clock
+put in a record. A zero stamp (nothing stamped yet) or a zero span cuts
+nothing. A span changes what an apply does, so it is the advisor log's record
+version 5, which an older build retains.
+
+A log stores its broker's instant floored to the microsecond, so every judge
+of a stored log stamp compares strictly in the store's microseconds: a window
+passes only once the reading's microsecond is past the stamp's plus the
+window. None passes early, and one passes at most a microsecond late.
+
+ADR-0201 measures every node against the fleet and states the premise this
+rests on: exact while one leader stamps and judges, off by two members'
+disagreement across a failover. For a window that ages a stamp, that
+disagreement, at most twice `objstore.AssumedClockSkew`, can fire it early:
+a write read unknown and offered a Retry while it can still land.
+
+## Why not
+
+Judging a store's stamp on the reader's clock, with an allowance of twice
+`AssumedClockSkew`, was the rule this replaces. It turned an hour's skew into
+two hours of lateness at every site and still failed early wherever the
+allowance was left out. A node an hour ahead took over a claim still held,
+sent a mail twice, and silenced the webhook edge's beat for an hour. Reading the bucket's clock costs one read
+per judgment, already on the path that read the record.

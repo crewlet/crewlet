@@ -592,8 +592,9 @@ func (s *Store) CloseTurn(_ context.Context, w assistant.Write, turn uuid.UUID, 
 }
 
 // ParkedPast implements [assistant.Transcripts]: the parked turns none of
-// whose proposals holds them at now, oldest first.
-func (s *Store) ParkedPast(_ context.Context, now time.Time, browser assistantdomain.BrowserCutoffs,
+// whose proposals holds them, a proposal expired at or before expiredBy,
+// oldest first.
+func (s *Store) ParkedPast(_ context.Context, expiredBy time.Time, browser assistantdomain.BrowserCutoffs,
 	limit int) ([]assistantdomain.TurnRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -605,7 +606,7 @@ func (s *Store) ParkedPast(_ context.Context, now time.Time, browser assistantdo
 		}
 		live := false
 		for _, p := range s.proposals {
-			if p.Turn == id && holds(p, now, browser) {
+			if p.Turn == id && holds(p, expiredBy, browser) {
 				live = true
 			}
 		}
@@ -622,11 +623,12 @@ func (s *Store) ParkedPast(_ context.Context, now time.Time, browser assistantdo
 	return out, nil
 }
 
-// holds reports whether p holds its parked turn at now, as the domain's
-// nomination decides it: proposal.Lapsed's rule, the browser windows as
-// browser says. A settled proposal never holds its turn.
-func holds(p assistantdomain.Proposal, now time.Time, browser assistantdomain.BrowserCutoffs) bool {
-	expired := !p.ExpiresAt.After(now)
+// holds reports whether p holds its parked turn, as the domain's nomination
+// decides it: proposal.Lapsed's rule, an expiry at or before expiredBy
+// (proposal.ExpiredBy, the domain's `expires_at <= ?`) passed, the browser
+// windows as browser says. A settled proposal never holds its turn.
+func holds(p assistantdomain.Proposal, expiredBy time.Time, browser assistantdomain.BrowserCutoffs) bool {
+	expired := !p.ExpiresAt.Shown().After(expiredBy)
 	claimed := p.DecidedAt
 	if claimed.IsZero() {
 		claimed = p.CreatedAt
@@ -640,13 +642,19 @@ func holds(p assistantdomain.Proposal, now time.Time, browser assistantdomain.Br
 		(p.State == wire.ProposalApproved || p.State == wire.ProposalApplying):
 		return !expired
 	case p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApproved:
-		return p.CreatedAt.After(browser.Unclaimed)
+		return !storedBefore(p.CreatedAt, browser.Unclaimed)
 	case p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApplying && p.Path == browser.HandoffPath:
-		return claimed.After(browser.Handoff)
+		return !storedBefore(claimed, browser.Handoff)
 	case p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApplying:
-		return claimed.After(browser.Step)
+		return !storedBefore(claimed, browser.Step)
 	}
 	return true
+}
+
+// storedBefore is the domain's `stamp < cutoff`, compared in the store's
+// microseconds as the column holds it.
+func storedBefore(stamp, cutoff time.Time) bool {
+	return stamp.Truncate(time.Microsecond).Before(cutoff.Truncate(time.Microsecond))
 }
 
 // FailCloses makes the next n closes fail with an outcome nobody can confirm.

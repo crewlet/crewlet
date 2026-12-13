@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -110,7 +111,7 @@ func TestAPurgeAsksForAStepUp(t *testing.T) {
 	} {
 		r := newRig(t, chart{})
 		stale := admin("root")
-		stale.ReauthAt = time.Now().Add(-time.Minute)
+		stale.ReauthAt = fleettime.New(nil, nil).LapseIn(-time.Minute)
 		got := r.do(as(stale), http.MethodPost, target, nil)
 		if got.status != http.StatusForbidden || got.body["error"] != "step_up_required" {
 			t.Errorf("%s by an admin whose proof is stale answered %d %v, want 403 "+

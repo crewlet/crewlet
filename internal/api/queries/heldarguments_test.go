@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
@@ -91,7 +92,7 @@ func TestAnExecutorRowShowsAHeldCallsArgumentsAsSentOnlyToWhoMayAnswerItWhileItW
 		Raw: "ssh_operate", Fixed: true, Approvers: sandbox.HeldApproversSSH}
 	waiting, calling, answered := heldOn(t, seal, "swe", "t-op", operate, "deploy --token "+token)
 	admin := iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
-		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}, ReauthAt: time.Now().Add(-time.Hour)})
+		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}, ReauthAt: fleettime.New(nil, nil).LapseIn(-time.Hour)})
 	for _, c := range []struct {
 		name string
 		ctx  context.Context
@@ -104,7 +105,7 @@ func TestAnExecutorRowShowsAHeldCallsArgumentsAsSentOnlyToWhoMayAnswerItWhileItW
 		{"an administrator once it is answered", admin, answered, false},
 	} {
 		r := queries.NewRegistry()
-		queries.Register(r, queries.Sources{Sandbox: fixedRuns{c.run}, HeldCalls: seal,
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: fixedRuns{c.run}, HeldCalls: seal,
 			Chart: leadsChart{lead: "lead", report: "swe"}})
 		got, err := r.Answer(c.ctx, "executors", nil)
 		if err != nil {
@@ -154,7 +155,7 @@ func TestTheStatusAnswerListsAHeldCallsArgumentsAsSentOnlyToWhoMayAnswerItWhileI
 	}
 	admin := listed(person(iam.StageActive, iam.GrantAdmin))
 	agent := listed(iam.Principal{ID: uuid.New(), Login: "ops", Seat: "ops", Kind: iam.KindSeat,
-		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}, ReauthAt: time.Now().Add(-time.Hour)})
+		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}, ReauthAt: fleettime.New(nil, nil).LapseIn(-time.Hour)})
 	readsAsSent(t, "an administrator, who may answer it, while it waits", admin["t-waiting"], token, true)
 	readsAsSent(t, "an agent holding admin, who may not answer it, while it waits", agent["t-waiting"], token, false)
 	readsAsSent(t, "an administrator once it is answered", admin["t-answered"], token, false)

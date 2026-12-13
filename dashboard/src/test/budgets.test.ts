@@ -3,12 +3,14 @@
  * THE SUITE'S BUDGETS ARE IN ONE PLACE, and this is what keeps them there:
  * no case, hook or wait in the tree names a budget of its own.
  *
- * The three bounds are sized in `bounds.ts`, each from what the suite was
+ * The bounds are sized in `bounds.ts`, each from what the suite was
  * measured to take on a loaded machine and written down beside the figure
- * with the measurement it came from, and set in three places: `testTimeout`
- * and `hookTimeout` in vitest.config.ts, the wait's as testing-library's
- * `asyncUtilTimeout` in `test/setup.ts`, and the wait's again as the bound
- * `eventually` hands Vitest's own wait, in `test/settle.ts`. A case that sets
+ * with the measurement it came from, and set where each is used: `testTimeout`
+ * and `hookTimeout` in vitest.config.ts and again in vitest.layout.config.ts,
+ * a benchmark's `testTimeout` in vitest.bench.config.ts, the wait's as
+ * testing-library's `asyncUtilTimeout` in `test/setup.ts`, the wait's again
+ * as the bound `eventually` hands Vitest's own wait, in `test/settle.ts`, and
+ * as where `test/laidOut.ts` gives up. A case that sets
  * its own is a second budget beside those, with a figure nobody re-measures:
  * it is how a loop of forty mounts came to carry thirty seconds while the
  * rest of the suite ran out of five, and how the rich editor's longest

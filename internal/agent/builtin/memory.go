@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -61,7 +62,7 @@ type (
 	// DiaryStore is the durable-notes half.
 	DiaryStore interface {
 		Write(ctx context.Context, e learning.DiaryEntry) error
-		Recent(ctx context.Context, agentID string, now time.Time, limit int) ([]learning.DiaryEntry, error)
+		Recent(ctx context.Context, agentID string, fleet fleettime.Clock, limit int) ([]learning.DiaryEntry, error)
 	}
 
 	// OnboardingStore records that a seat has finished its first-run pass.
@@ -398,6 +399,7 @@ func (t *queryEpisodes) render(ctx context.Context, turn *turnctx.Turn, found []
 type refreshMemory struct {
 	diary  DiaryStore
 	recall Recaller
+	fleet  fleettime.Clock
 
 	// maxHints is learning.personal_memory.max_refreshes_per_turn: how many
 	// DISTINCT hints one turn may filter on; zero takes
@@ -458,7 +460,7 @@ func (t *refreshMemory) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 	if hint := strings.TrimSpace(argString(args, "context_hint")); hint != "" {
 		return t.filtered(ctx, turn, agentID, hint, limit)
 	}
-	entries, err := t.diary.Recent(ctx, agentID, time.Now().UTC(), limit)
+	entries, err := t.diary.Recent(ctx, agentID, t.fleet, limit)
 	if err != nil {
 		return nodeFailure(ctx, RefreshMemoryTool, err, "Could not read your notes", ""), nil
 	}
@@ -560,7 +562,10 @@ func (t *refreshMemory) hintBudget() int {
 
 // --- reflect_and_persist -------------------------------------------------- //
 
-type reflectAndPersist struct{ diary DiaryStore }
+type reflectAndPersist struct {
+	diary DiaryStore
+	fleet fleettime.Clock
+}
 
 var _ tools.SeatCallable = (*reflectAndPersist)(nil)
 
@@ -584,9 +589,15 @@ func (t *reflectAndPersist) Parameters() map[string]any {
 			},
 			"kind": map[string]any{
 				"type": "string",
-				"enum": []any{string(learning.DiaryLong), string(learning.DiaryShort)},
+				"enum": []any{noteLong, noteShort},
 				"description": "`long` for something durable, `short` for " +
 					"something that expires. Defaults to long.",
+			},
+			"ttl_days": map[string]any{
+				"type": "integer",
+				"description": fmt.Sprintf("For a `short` note, how many days it lasts: "+
+					"1 to %d, %d when not given. Refused on a `long` note, which has no expiry.",
+					learning.ShortTTLMaxDays, learning.ShortTTLDefaultDays),
 			},
 			"about": map[string]any{
 				"type": "string",
@@ -627,9 +638,23 @@ func (t *reflectAndPersist) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			len(content), diaryNoteMax)), nil
 	}
 
-	kind := learning.DiaryKind(strings.TrimSpace(argString(args, "kind")))
-	if kind != learning.DiaryShort {
+	var kind learning.DiaryKind
+	switch named := strings.TrimSpace(argString(args, "kind")); named {
+	case "", noteLong:
 		kind = learning.DiaryLong
+	case noteShort:
+		kind = learning.DiaryShort
+	default:
+		// NEVER KEPT AS THE OTHER KIND: a short note kept as long sits in
+		// every later prompt, a long one kept as short expires.
+		return failed(fmt.Sprintf("%s takes `kind` as %q or %q, not %q.",
+			ReflectAndPersistTool, noteLong, noteShort, named)), nil
+	}
+	if ttl, given := args["ttl_days"]; given && ttl != nil && kind != learning.DiaryShort {
+		// NOR A LONG NOTE FOR A SHORT ONE: `ttl_days` with no kind is what
+		// a seat that meant a short note writes, and a long note never expires.
+		return failed(fmt.Sprintf("%s: ttl_days is for a short note: pass kind %q "+
+			"with it, or drop it for a long one.", ReflectAndPersistTool, noteShort)), nil
 	}
 	about := learning.About(strings.TrimSpace(argString(args, "about")))
 	if about == "" {
@@ -644,13 +669,33 @@ func (t *reflectAndPersist) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		// Attributed to the tool, so an operator can tell what the agent
 		// chose to keep from what the reflection worker decided for it.
 		Source: "tool:" + ReflectAndPersistTool,
-		TurnID: turn.RunID, CreatedAt: time.Now().UTC(),
+		TurnID: turn.RunID, CreatedAt: t.fleet.Started(),
+		// WHERE THE TURN WAS TOLD THROUGH, settling its told record first
+		// where this is the turn's first note: the note is ordered against
+		// the seat's access changes by it ([turnctx.Told]).
+		ToldThrough: turn.Told.Through(ctx),
+	}
+	kept := "Kept. You will see it in later turns."
+	if kind == learning.DiaryShort {
+		// THE DECIDER'S BAND, so a short note lasts as long whichever writer
+		// kept it; the diary refuses a short note with no deadline.
+		days := learning.CoerceTTLDays(args["ttl_days"])
+		entry.TTLUntil = t.fleet.LapseIn(time.Duration(days) * 24 * time.Hour)
+		kept = fmt.Sprintf("Kept until %s. You will see it in later turns until then.",
+			entry.TTLUntil.Shown().Format(time.DateOnly))
 	}
 	if err := t.diary.Write(ctx, entry); err != nil {
 		return nodeFailure(ctx, ReflectAndPersistTool, err, "Could not keep that note", ""), nil
 	}
-	return tools.Result{Output: "Kept. You will see it in later turns."}, nil
+	return tools.Result{Output: kept}, nil
 }
+
+// The kinds a seat names a note by, as the tool's enum: the words its
+// description and docs use, not the diary's stored names.
+const (
+	noteLong  = "long"
+	noteShort = "short"
+)
 
 // aboutValues is every class a note may be about, as the tool's enum.
 func aboutValues() []any {

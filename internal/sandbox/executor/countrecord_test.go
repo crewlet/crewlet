@@ -300,7 +300,7 @@ func TestALiveRecordCountIsItsCollectionsCountHoweverTheRecordArrives(t *testing
 			read := recordReader(t, b)
 
 			t.Run("as it grows", func(t *testing.T) {
-				c := executor.CountingBy(runner, executor.CountReadBytes)
+				c := executor.CountingBy(runner, executor.RecordReadBytes)
 				var got sandbox.RequestCount
 				for end := 0; end < len(record); end += 97 {
 					b.Put(at, record[:end])
@@ -323,7 +323,7 @@ func TestALiveRecordCountIsItsCollectionsCountHoweverTheRecordArrives(t *testing
 				}
 			})
 			t.Run("a read takes what grew", func(t *testing.T) {
-				c := executor.CountingBy(runner, executor.CountReadBytes)
+				c := executor.CountingBy(runner, executor.RecordReadBytes)
 				b.Put(at, record)
 				got := read(c, sandbox.RequestCount{}, "whole")
 				grew := fixture.request(made + 1)[0] + "\n"
@@ -336,7 +336,7 @@ func TestALiveRecordCountIsItsCollectionsCountHoweverTheRecordArrives(t *testing
 				}
 			})
 			t.Run("rewritten shorter", func(t *testing.T) {
-				c := executor.CountingBy(runner, executor.CountReadBytes)
+				c := executor.CountingBy(runner, executor.RecordReadBytes)
 				b.Put(at, record)
 				before := read(c, sandbox.RequestCount{}, "whole")
 				b.Put(at, record[:len(record)/4])
@@ -352,8 +352,8 @@ func TestALiveRecordCountIsItsCollectionsCountHoweverTheRecordArrives(t *testing
 
 // recordReader is one read of a count of b, failing the case where the count
 // went down.
-func recordReader(t *testing.T, b *sandbox.FakeSandbox) func(sandbox.Counter, sandbox.RequestCount, string) sandbox.RequestCount {
-	return func(c sandbox.Counter, last sandbox.RequestCount, what string) sandbox.RequestCount {
+func recordReader(t *testing.T, b *sandbox.FakeSandbox) func(*executor.Watched, sandbox.RequestCount, string) sandbox.RequestCount {
+	return func(c *executor.Watched, last sandbox.RequestCount, what string) sandbox.RequestCount {
 		t.Helper()
 		got, err := c.Read(t.Context(), b)
 		if err != nil {
@@ -398,7 +398,7 @@ func TestAPointerOutsideItsRecordsPlaceCountsNothing(t *testing.T) {
 			record, _ := fixtureRecord(fixture, 4, 0)
 			valid := recordBox(t, runner, fixture)
 			valid.Put(fixture.path(executor.PathsFor(valid)), record)
-			if got, err := runner.Count(sandbox.RunHandle{}).Read(t.Context(), valid); err != nil || got.Requests != 4 {
+			if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), valid); err != nil || got.Requests != 4 {
 				t.Fatalf("the premise: the record at its place counts %+v (%v), want 4", got, err)
 			}
 			at := fixture.path(executor.PathsFor(valid))
@@ -422,14 +422,14 @@ func TestAPointerOutsideItsRecordsPlaceCountsNothing(t *testing.T) {
 				b := recordBox(t, runner, fixture)
 				b.Put(named, record)
 				pointTo(b, fixture, named)
-				if got, err := runner.Count(sandbox.RunHandle{}).Read(t.Context(), b); err != nil || got.Requests != 0 {
+				if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b); err != nil || got.Requests != 0 {
 					t.Errorf("a pointer %s (%s) counts %+v (%v), want nothing", why, named, got, err)
 				}
 			}
 			b := recordBox(t, runner, fixture)
 			b.Put(at, record)
 			b.Put(executor.PathsFor(b).CountRecord(), at+"\n-1\n")
-			if got, err := runner.Count(sandbox.RunHandle{}).Read(t.Context(), b); err != nil || got.Requests != 0 {
+			if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b); err != nil || got.Requests != 0 {
 				t.Errorf("a pointer with a negative line count counts %+v (%v), want nothing", got, err)
 			}
 		})
@@ -451,7 +451,7 @@ func TestACopilotJournalsCheckpointsAreNoRequests(t *testing.T) {
 	record += `{"type":"session.compaction_start","checkpoint":true,"data":{}}` + "\n" +
 		`{"type":"session.usage_record","checkpoint":true,"data":{"usage":{"inputTokens":1,"outputTokens":1}}}` + "\n"
 	b.Put(fixture.path(executor.PathsFor(b)), record)
-	if got, err := runner.Count(sandbox.RunHandle{}).Read(t.Context(), b); err != nil || got.Requests != 2 {
+	if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b); err != nil || got.Requests != 2 {
 		t.Fatalf("a journal of two requests and two checkpoints counts %+v (%v), want the two", got, err)
 	}
 }
@@ -468,7 +468,7 @@ func TestAGeminiRunIsCountedByItsReceiversCount(t *testing.T) {
 	b := box(t, runner)
 	p := paths(b)
 	b.Put(p.GeminiCount(), keptLine("5"))
-	got, err := runner.Count(sandbox.RunHandle{}).Read(t.Context(), b)
+	got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b)
 	if err != nil || got.Requests != 5 {
 		t.Fatalf("the live count reads %+v (%v), want the receiver's five responses", got, err)
 	}
@@ -516,7 +516,7 @@ func TestAGeminiRunIsCountedByTheLargerOfItsRecords(t *testing.T) {
 		chatRecord, _ := fixtureRecord(chat, c.chat, 0)
 		b.Put(chat.path(p), chatRecord)
 		b.Put(p.GeminiCount(), keptLine(strconv.Itoa(c.telemetry)))
-		if got, err := runner.Count(sandbox.RunHandle{}).Read(t.Context(), b); err != nil || got.Requests != c.want {
+		if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b); err != nil || got.Requests != c.want {
 			t.Errorf("%s: the live count reads %+v (%v), want %d", c.name, got, err, c.want)
 		}
 		b.Put(executor.GeminiCLI{}.Output(p).Stdout, streamOf(
@@ -564,7 +564,7 @@ func TestAQwenRunIsCountedByTheLargerOfItsStreamAndChatFile(t *testing.T) {
 			b.Put(p.CountRecord(), "")
 		}
 		b.Put(executor.QwenCode{}.Output(p).Stdout, requestStreams[executor.QwenCodeName](c.streamed))
-		if got, err := runner.Count(sandbox.RunHandle{}).Read(t.Context(), b); err != nil || got.Requests != c.want {
+		if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b); err != nil || got.Requests != c.want {
 			t.Errorf("%s: the live count reads %+v (%v), want %d", c.name, got, err, c.want)
 		}
 		b.Put(p.Findings(), "Outcome: succeeded")
@@ -604,7 +604,7 @@ func TestAnOpenCodeRunIsCountedByTheLargerOfItsStreamAndCounter(t *testing.T) {
 		out := executor.OpenCode{}.Output(p)
 		stream := requestStreams[executor.OpenCodeName](c.streamed)
 		b.Put(out.Stdout, stream)
-		if got, err := runner.Count(sandbox.RunHandle{}).Read(t.Context(), b); err != nil || got.Requests != c.want {
+		if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b); err != nil || got.Requests != c.want {
 			t.Errorf("%s: the live count reads %+v (%v), want %d", c.name, got, err, c.want)
 		}
 		b.Put(p.Findings(), "Outcome: succeeded")
@@ -634,7 +634,7 @@ func TestACappedOpenCodeRunWhoseCountPluginNeverLoadedIsNeverJudgedWithin(t *tes
 	p := executor.PathsFor(b)
 	out := executor.OpenCode{}.Output(p)
 	b.Put(out.Stdout, requestStreams[executor.OpenCodeName](2))
-	got, err := runner.Count(sandbox.RunHandle{TurnCap: 2}).Read(t.Context(), b)
+	got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 2})).Read(t.Context(), b)
 	if err != nil || got.Requests != 2 || got.Undecided == 0 || !got.PastCap(2) {
 		t.Errorf("live: %+v (%v); want its 2 requests with one undecided, past a cap of 2", got, err)
 	}
@@ -691,7 +691,7 @@ func TestAGeminiLiveCountIsItsHelpersCount(t *testing.T) {
 	if err := json.Unmarshal(bytes.TrimSpace(out), &usage); err != nil || usage.Requests != 5 {
 		t.Fatalf("the premise: the helper counts %s (%v), want the five responses", out, err)
 	}
-	got, err := executor.CountingBy(runner, executor.CountReadBytes).Read(t.Context(), b)
+	got, err := executor.CountingBy(runner, executor.RecordReadBytes).Read(t.Context(), b)
 	if err != nil || got.Requests != usage.Requests {
 		t.Fatalf("the live count reads %+v (%v); the helper counts %d", got, err, usage.Requests)
 	}

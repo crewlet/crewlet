@@ -357,7 +357,7 @@ func New(opts Options) (*Service, error) {
 	}
 	guard := opts.Guard
 	if guard == nil {
-		guard = authz.ContextGuard(authz.NoChart{})
+		guard = authz.ContextGuard(authz.NoChart{}, opts.FleetTime)
 	}
 	return &Service{engine: opts.Engine, config: opts.Config, secrets: opts.Secrets,
 		leases: opts.Leases, records: opts.Records, audit: opts.Audit, node: opts.Node, now: now,
@@ -375,7 +375,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	// wording; the hook only records what it wrote.
 	mount := func(pattern string, p authz.Policy, action types.ModelAction,
 		h func(http.ResponseWriter, *http.Request, *types.ModelActed)) {
-		router := authz.NewRouter(mux, s.guard).Refusing(s.refusedAudited(action))
+		router := authz.NewRouter(mux, s.guard, s.fleet).Refusing(s.refusedAudited(action))
 		if err := router.Handle(pattern, p, s.audited(action, h)); err != nil {
 			failures = append(failures, err)
 		}

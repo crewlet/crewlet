@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -62,7 +63,7 @@ func enrolAddress(t *testing.T, e *engine.Engine, login, email, seat string) (st
 	_, err = e.IAMWriter().Create(t.Context(), iamdomain.Creation{
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: login, Email: email, Login: login, Seat: seat,
-		LinkExpiresAt: time.Now().Add(credential.EnrolmentLinkLifetime),
+		LinkExpiresAt: fleettime.StoredDeadline(time.Now().Add(credential.EnrolmentLinkLifetime)),
 		OpID:          key, Reason: "the first person",
 	})
 	return id, err

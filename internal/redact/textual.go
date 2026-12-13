@@ -213,7 +213,7 @@ func reMatch[T textual](re *regexp.Regexp, s T) bool {
 	panic("redact: unreachable")
 }
 
-// valueFunc, readFunc, boundFunc and refusesFunc are a rule's functions of
+// valueFunc, boundFunc and refusesFunc are a rule's functions of
 // where a match stands ([rule]), each for a string and for bytes: one generic
 // body instantiated twice, since a function value cannot be generic.
 type valueFunc struct {
@@ -227,21 +227,6 @@ func callValue[T textual](f *valueFunc, text T, start, end int, prior [][2]int) 
 		return f.s(v, start, end, prior)
 	case []byte:
 		return f.b(v, start, end, prior)
-	}
-	panic("redact: unreachable")
-}
-
-type readFunc struct {
-	s func(string, int, int, [][2]int, *textReads) aValue
-	b func([]byte, int, int, [][2]int, *textReads) aValue
-}
-
-func callRead[T textual](f *readFunc, text T, start, end int, prior [][2]int, seen *textReads) aValue {
-	switch v := any(text).(type) {
-	case string:
-		return f.s(v, start, end, prior, seen)
-	case []byte:
-		return f.b(v, start, end, prior, seen)
 	}
 	panic("redact: unreachable")
 }

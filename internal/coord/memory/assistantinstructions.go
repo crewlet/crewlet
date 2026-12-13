@@ -53,14 +53,14 @@ func (f *Fleet) SaveSeatInstructions(_ context.Context, handle string, doc json.
 	f.version++
 	f.instructions[handle] = seatInstructions{
 		held: coord.SeatInstructions{Instructions: bytes.Clone(doc), UpdatedAt: at.UTC(),
-			AbsentSince: s.held.AbsentSince},
+			Absence: s.held.Absence},
 		revision: f.version,
 	}
 	return f.version, true, nil
 }
 
 // SetSeatInstructionsAbsence implements [coord.AssistantInstructions].
-func (f *Fleet) SetSeatInstructionsAbsence(_ context.Context, handle string, since time.Time) (bool, error) {
+func (f *Fleet) SetSeatInstructionsAbsence(_ context.Context, handle string, absent bool) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/memory: an absence on instructions is stamped per seat")
 	}
@@ -70,7 +70,9 @@ func (f *Fleet) SetSeatInstructionsAbsence(_ context.Context, handle string, sin
 	if !ok {
 		return false, nil
 	}
-	if next, changed := s.held.WithAbsence(since); changed {
+	if mark, changed := s.held.Absence.Marked(absent); changed {
+		next := s.held
+		next.Absence = mark.Resolved(stamp[coord.InPositions](f))
 		f.version++
 		f.instructions[handle] = seatInstructions{held: next, revision: f.version}
 	}
@@ -78,14 +80,14 @@ func (f *Fleet) SetSeatInstructionsAbsence(_ context.Context, handle string, sin
 }
 
 // ForgetSeatInstructions implements [coord.AssistantInstructions].
-func (f *Fleet) ForgetSeatInstructions(_ context.Context, handle string, absentBy time.Time) (bool, error) {
+func (f *Fleet) ForgetSeatInstructions(_ context.Context, handle string, grace time.Duration) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/memory: instructions are forgotten per seat")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, ok := f.instructions[handle]
-	if !ok || !s.held.AbsentBy(absentBy) {
+	if !ok || !s.held.Absence.StoodFor(coord.StoreNowOn[coord.InPositions](f.storedNow()), grace) {
 		return false, nil
 	}
 	delete(f.instructions, handle)
@@ -98,7 +100,7 @@ func (f *Fleet) SeatInstructionsOwners(context.Context) ([]coord.SeatInstruction
 	defer f.mu.Unlock()
 	owners := make([]coord.SeatInstructionsOwner, 0, len(f.instructions))
 	for handle, s := range f.instructions {
-		owners = append(owners, coord.SeatInstructionsOwner{Handle: handle, AbsentSince: s.held.AbsentSince})
+		owners = append(owners, coord.SeatInstructionsOwner{Handle: handle, Absence: s.held.Absence})
 	}
 	slices.SortFunc(owners, func(a, b coord.SeatInstructionsOwner) int { return cmp.Compare(a.Handle, b.Handle) })
 	return owners, nil

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -95,7 +96,7 @@ func TestASeatParkedThousandsOfTimesIsStillMeasured(t *testing.T) {
 	seat := uuid.New()
 	// 3,000 parks of a minute each, one every three minutes, from the window's start.
 	log := newPagedLog(parkedEvery(seat, from, 3_000, 3*time.Minute, time.Minute))
-	s := Sources{Events: log}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Events: log}
 	stops, err := s.seatStops(t.Context(), from, to, now)
 	if err != nil {
 		t.Fatalf("6,000 stop records: %v", err)
@@ -121,7 +122,7 @@ func TestReadingTheStopsHoldsAPageAndTheStretchesNotTheRecords(t *testing.T) {
 	rows[released] = append(rows[released], store.EventRecord{ID: "in", AgentID: seat.String(),
 		Time: from.Add(3 * time.Hour)})
 	log := newPagedLog(rows)
-	stops, err := Sources{Events: log}.seatStops(t.Context(), from, to, now)
+	stops, err := Sources{FleetTime: fleettime.New(nil, nil), Events: log}.seatStops(t.Context(), from, to, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +203,7 @@ func TestTheStopsReadNewestFirstAreTheStopsReadOldestFirst(t *testing.T) {
 		// AS THE OLDEST-FIRST READ TOOK THEM: by type in [stopEvents]' order.
 		slices.SortStableFunc(marks, func(a, b stopMark) int { return cmp.Compare(a.kind, b.kind) })
 		want, _ := stoppedIn(oldestFirst(marks, floor, to), from, to)
-		stops, err := Sources{Events: newPagedLog(rows)}.seatStops(t.Context(), from, to, now)
+		stops, err := Sources{FleetTime: fleettime.New(nil, nil), Events: newPagedLog(rows)}.seatStops(t.Context(), from, to, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -251,7 +252,7 @@ func TestAWindowsRefusalsReadItsPayloadOnce(t *testing.T) {
 		log.payloads[r.ID] = payload
 	}
 	counting := countingLog{pagedLog: log, reads: &reads}
-	s := Sources{Events: counting, Company: func() (*config.Company, *org.Organization) { return cfg, roster }}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Events: counting, Company: func() (*config.Company, *org.Organization) { return cfg, roster }}
 	stops, err := s.seatStops(t.Context(), from, to, now)
 	if err != nil {
 		t.Fatal(err)

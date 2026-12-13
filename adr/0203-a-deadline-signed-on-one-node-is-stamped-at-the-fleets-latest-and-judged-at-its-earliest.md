@@ -32,6 +32,112 @@
   - `internal/api/setupapi.TestASpentStateStaysUsedWhileAnyNodeStillOpensIt`
   - `internal/api/setupapi.TestAStatesClockCountsNoMeasureErringPastItsCap`
   - `internal/api/authapi.TestAFlightAnotherNodeBeganIsNeverLostEarly`
+  - `internal/fleettime.TestTheTimeLeftBeforeADeadlineNeverEndsItEarly`
+  - `internal/iam/credential.TestATokenAnotherNodeMintedIsNeverRefusedAsExpiredEarly`
+  - `internal/iamdomain.TestAResetLinkAnotherNodeIssuedNeverClosesEarly`
+  - `internal/iamdomain.TestAFirstPasswordLinkAnotherNodeMintedNeverClosesEarly`
+  - `internal/iamdomain.TestAnInvitationAnotherNodeIssuedNeverLapsesEarly`
+  - `internal/iamdomain.TestAMintAskingTheLongestLifetimeStandsWhileTheMeasureMoves`
+  - `internal/iamdomain.TestAnIdentityWindowIsHonouredAtMostFourCapsLate`
+  - `internal/iamdomain.TestAMeasureWiderThanTheCapJudgesAnIdentityWindowOnTheRawClock`
+  - `internal/iam/credential.TestATokenIsJudgedOnTheRawClockPastTheMeasuresCap`
+  - `internal/iam/session.TestASessionIsJudgedOnTheRawClockPastTheMeasuresCap`
+  - `internal/api/auth.TestATokensLifetimeIsCarriedOnTheRawClockPastTheMeasuresCap`
+  - `internal/api/auth.TestAGrantIsCutOnTheRawClockPastTheMeasuresCap`
+  - `internal/api/iamapi.TestAnInvitationIsStampedOnTheRawClockPastTheMeasuresCap`
+  - `internal/artifactserve/ticket.TestATicketIsJudgedOnTheRawClockPastTheMeasuresCap`
+  - `internal/engine.TestAFounderSeedIsStampedOnTheRawClockPastTheMeasuresCap`
+  - `internal/engine.TestAHealthyMeasureIsWithinTheIdentityWindowsCap`
+  - `internal/api/auth.TestAGrantNeverEndsBeforeTheSessionItWasCutFrom`
+  - `internal/api/stream.TestASocketsTimerNeverFiresBeforeTheFleetIsSurelyPastItsEnd`
+  - `internal/fleettime.TestAProofsWindowIsNeverHonouredLate`
+  - `internal/fleettime.TestTheSoonerOfTwoLapsesPassesFirst`
+  - `internal/fleettime.TestAPinnedClockKeepsItsOneReading`
+  - `internal/authz.TestAProofAnotherNodeTookIsNeverFreshPastItsWindow`
+  - `internal/authz.TestAStepUpWindowEndsAtMostFourCapsEarlyAndNeverLate`
+  - `internal/authz.TestAMeasureWiderThanTheCapNeverEndsAStepUpWindowAtOnce`
+  - `internal/api/auth.TestATierATokensProofIsStampedOnTheCappedClock`
+  - `internal/authz.TestEveryCheckOfARequestIsDecidedOnItsRoutesReading`
+  - `internal/authz.TestARouterWithNoClockNeverDecidesOnTheWallClock`
+  - `internal/fleettime.TestTwoLapsesOrderByThemselves`
+  - `internal/fleettime.TestTheTimeLeftBeforeALapseNeverHonoursItLate`
+  - `internal/fleettime.TestTheTimeLeftBeforeALapseRunsOutExactlyAsItPasses`
+  - `internal/fleettime.TestALapseWritesItsYAMLAsItsTime`
+  - `internal/config.TestAGrantIsNeverHonouredPastItsExpiryOnAnyNode`
+  - `internal/config.TestAGrantsClockCountsNoMeasureErringPastItsCap`
+  - `internal/config.TestAGrantWithNoExpiryIsPermanentOnEveryClock`
+  - `internal/sandbox.TestARunsTurnCapIsNeverPassedEarlyOnAnyNode`
+  - `internal/sandbox.TestATurnsCapIsJudgedOnTheRawClockPastTheMeasuresCap`
+  - `internal/sandbox.TestTheTurnCapsJudgesAgreeAtItsEdge`
+  - `internal/sandbox.TestAZeroTurnCapIsNeverPassed`
+  - `internal/sandbox.TestAHeldCallsLapseIsNeverHonouredLateOnAnyNode`
+  - `internal/sandbox.TestACallWithNoLapseNeverLapses`
+  - `internal/sandbox.TestAGrowthActsLapseIsShapedAgainstItsHold`
+  - `internal/sandbox.TestASaveIsCountedNoShorterThanItsUntilOnAnyNode`
+  - `internal/sandbox.TestASeatsSaveRoomIsReadOnTheFleetsTime`
+  - `internal/sandbox.TestTheFleetStampsKeepTheirWireBytes`
+  - `internal/agent/turn.TestTheLoopJudgesTheTurnsCapAtItsEdge`
+  - `internal/agent/turn.TestATurnsCapIsNeverReachedEarlyOnANodeAhead`
+  - `internal/agent/turn.TestACappedTurnWithNoFleetsTimeIsRefused`
+  - `internal/agent/execstate.TestAParkedTurnsCapKeepsItsBytes`
+  - `internal/engine.TestATurnsCapIsStampedOnTheFleetsTimeNeverEarly`
+  - `internal/engine.TestATurnsCapIsStampedOnTheRawClockPastTheMeasuresCap`
+  - `internal/engine.TestAZeroCapMintsNoDeadline`
+  - `internal/objectives.TestTheBeaconNeedsAMeterAndAClock`
+  - `internal/objectives.TestAnHonestReportIsAdmittedWithBothEdgesAtTheCap`
+  - `internal/objectives.TestAReportWhoseTicketOpensIsNeverRefusedAsEndedOnANodeAhead`
+  - `internal/artifactserve.TestAFilesMaxAgeNeverOutlivesItsTicketOnTheServingNode`
+  - `internal/artifactupload.TestAPipelineWithNoFleetClockIsRefused`
+  - `internal/artifactupload.TestAHoldStandsUntilItPassesOnTheFleetsTime`
+  - `internal/artifactupload.TestAHoldsLedgerKeepsItsBytes`
+  - `internal/artifactupload.TestANodeAheadReleasesNoLiveUploadEarly`
+  - `internal/engine.TestAReservationCountsOnANodeAheadUntilItsHoldPasses`
+  - `internal/api/artifactsapi.TestAnOutstandingUploadsRetryAfterIsTheHoldsTimeLeftRoundedUp`
+  - `internal/fleettime.TestATruncatedLapseIsNeverLater`
+  - `internal/assistant/proposal.TestAProposalExpiresNeverLateAndAtMostFourCapsEarly`
+  - `internal/assistant/proposal.TestAMeasurePastTheCapNeverStretchesAProposalsWindow`
+  - `internal/assistant/proposal.TestADraftOnNoClockIsRefused`
+  - `internal/assistant/proposal.TestAProposalsDigestBindsTheSecondItShows`
+  - `internal/assistant.TestAServiceOnNoFleetClockIsRefused`
+  - `internal/assistantdomain.TestTheBackstopNominatesExactlyTheTurnsLapsedCloses`
+  - `internal/assistantdomain.TestAProposalsExpiryKeepsItsRecordAndRowBytes`
+  - `internal/fleettime.TestTheLaterOfTwoDeadlinesPassesLast`
+  - `internal/seataccess.TestASettlingIsNeverClearedEarlyOnAnotherNode`
+  - `internal/seataccess.TestASettlingIsConvertedOnceAtReceipt`
+  - `internal/seataccess.TestALaneKeepsTheSettlingThatEndsLast`
+  - `internal/seataccess.TestASettlingEncodesAsItsTimeDid`
+  - `internal/seataccess.TestASyncWithNoFleetClockIsRefused`
+  - `internal/googlecloud.TestEachSpanIsNeverEarlierThanTheRawTermItReplaced`
+  - `internal/googlecloud.TestAnObserveWithNoFleetClockIsRefused`
+  - `internal/watch.TestAWatchsEndIsNeverEarlyOnAnotherNode`
+  - `internal/watch.TestAWatchsEndIsRoundedUpToItsRow`
+  - `internal/watch.TestAWatchsNextRunIsNeverEarlyOnTheNextHolder`
+  - `internal/watch.TestADutyWithNoFleetClockIsRefused`
+  - `internal/agent/builtin.TestAWatchsEndIsConvertedAtReceipt`
+  - `internal/worklet.TestAWatchsEndEncodesAsItsTimeDid`
+  - `internal/worklet.TestAWatchEndFinerThanItsRowIsRefused`
+  - `internal/worklet.TestATrackerReadIsNeverEarlyOnASkewedAsker`
+  - `internal/worklet.TestTheFlowDutyIsNeverEarlyOnANodeAhead`
+  - `internal/worklet.TestABackfilledFlowIsTheRecordedFlow`
+  - `internal/pickup.TestAPassReadsReadyWorkAtTheFleetsEarliestEdgeOnce`
+  - `internal/agent/builtin.TestTheWorkToolsAskAtTheFleetsEarliestEdge`
+  - `internal/agent/prefetch.TestATurnsOpenAsksAreReadAtTheFleetsEarliestEdgeOnce`
+  - `internal/api/queries.TestTheWorkAnswersAskAtTheFleetsEarliestEdge`
+  - `internal/seataccess.TestAStepThatFailsAfterItsWriteKeepsItsSettling`
+  - `internal/googlecloud.TestAGrantWrittenByAStepThatThenFailedStillSettles`
+  - `internal/googlecloud.TestAWriteWhoseAnswerWasLostStillSettles`
+  - `internal/googlecloud.TestAnAccountMadeByAStepThatThenFailedStillSettles`
+  - `internal/advisor.TestAnAppliedFixIsIneffectiveOnlyOnceItsHorizonPassedOnFleetTime`
+  - `internal/advisor.TestAnUnconfirmedFindingExpiresNeverEarlyWhenTheLeaseMoves`
+  - `internal/advisor/duty.TestEveryPassJudgesTheEffectCheckOnTheFleetsTime`
+  - `internal/advisor/duty.TestNoGroupRunsEarlyWhenTheLeaseMovesToANodeAnHourAhead`
+  - `internal/advisor.TestTheAlarmWindowCountsOnTheLogsStampsAndTheTrackersSpan`
+  - `internal/advisor.TestAClearIsQuickByTheSpanItsTrackerMeasured`
+  - `internal/api/queries.TestTheAlarmsHistoryIsReadOverTheFleetsWeek`
+  - `internal/api.TestAnAppliedMoveMintsItsEffectCheckOnTheFleetsTime`
+  - `internal/api/queries.TestTheLatestRunPrefersNewerTruthOverAStaleLiveRun`
+  - `internal/advisor/duty.TestALineIsWrittenOnlyWhileThisHoldersOwnClaimStands`
+  - `internal/advisordomain.TestAnInterruptedRunBeginsAtItsDeadHoldersFleetStart`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -47,35 +153,170 @@ token or record carries a new field (a run token stays `rt1`), and a rolling
 upgrade mixes builds freely.
 
 **The edge is the type's, never the caller's.** No raw edge leaves
-`internal/fleettime`; an instant leaves as one of four stamps, each minting
+`internal/fleettime`; an instant leaves as one of five stamps, each minting
 and judging on the edges its promise needs, none converting to another nor
 comparing with a raw time: a `Deadline` promises its holder at least `L`
 (never early), a `Lapse` its grantor at most `L` (never late), a `Started` an
-age for its holder (never aged early) and a `Proved` one for its grantor
-(never fresh late). A zero `Deadline` or `Lapse` has passed, a zero `Started`
-is never older and a zero `Proved` never fresh. A zero `Clock` panics, and
+age for its holder (never aged early), a `Proved` one for its grantor
+(never fresh late), and a `Happened` orders two events for anyone, one after
+the other only past both stamps' error (minted only on a measured clock). A
+zero `Deadline` or `Lapse` has passed, a zero `Started` is never older, a zero
+`Proved` never fresh and a zero `Happened` orders against nothing. A zero `Clock` panics, and
 every holder of one refuses it unset at construction, so no judge falls back
 to a node's own clock. A query reads a column of one polarity against the edge
 its type's `Passed` judges at (`Clock.DeadlinesPassedBy`,
 `Clock.LapsesPassedBy`).
 
 It covers a person's session (idle and absolute deadlines, and its row's
-standing: a session's name, a named sign-out, the sessions listing), an artifact's
-ticket and preview, an MCP server's OAuth sign-in (the state and the
-coordination record), a seat's Slack install link (the state, and its nonce's
+standing: a session's name, a named sign-out, the sessions listing; and the
+timer that ends a held connection at its end, armed for the time left at the
+earliest), a person's step-up proof (a `Proved` stamped where it was taken,
+whose window is a `Lapse` every node judges at its latest; each request is
+judged on ONE reading of the fleet's time its route pins,
+`fleettime.Clock.Pinned`, so a proof the route admitted is not refused a body
+read later), an assistant grant cut to its session's ends and its step-up
+ceiling, a machine token's expiry (stamped once, in the mint's decide, from a
+lifetime held to its ceiling as a duration: a ceiling stamped beside it would
+be a second reading, which can refuse the longest lifetime), a password reset
+link and a first password link, an invitation (its row and every SQL read of
+the open ones, bounded by `DeadlinesPassedBy`), an artifact's ticket and
+preview (a ticketed file's `max-age`, the whole seconds left on the clock
+`Open` judges on, cut down; and the ready beacon's judge of a frame's ticket:
+refused as ended only once it passes, and a report's time refused only past the
+lifetime less the time left plus both edges' widths, four caps), an MCP
+server's OAuth sign-in (the state and the coordination record), a seat's Slack
+install link (the state, and its nonce's
 claims, held for `coord.MaxClaimTTL` with each side's bound capped at a
 quarter of that less the link's life, so the spent claim outlives every
 honoured state), a check's running attempt (its `StartedAt` stamped at
 the runner's latest, aged by the home's sweep at its earliest), a model's
 device sign-in and check (each record's deadline and linger), a GitHub App
-creation's state (its spent claim held as the install link's is), and an
-OpenID Connect flight (aged at the earliest, its start refused as not yet
+creation's state (its spent claim held as the install link's is), an agent
+seat's grant beside its level (its expiry a `Lapse`, minted at the earliest
+and judged at the latest, so no node honours it late, and off the credential
+`seataccess.LapseLead` before it at the latest), a scheduled turn's wall-clock
+cap (a `Deadline` minted where the turn begins, judged by its segments, the
+completion poll and the collection, which end it never early), a spend, public
+or admin act's held call (its `LapsesAt` a `Lapse`, minted where it is held and
+judged by the approval route, the coordinator and the lapse sweep, so no node
+honours it late), a Dashboard Assistant proposal's expiry (a `Lapse` minted by
+`proposal.New` at the earliest and truncated down to the second its digest
+binds, judged by `StateNow`, `Lapsed`, the hold's wait and the expiry
+backstop's SQL bound, `proposal.ExpiredBy`, which nominates on the one pinned
+reading `Lapsed` then decides on, so no node approves it, nor shows it
+waiting, past it), a seat's save of a running session (its entry's `Until` on
+the seat's save ledger a `Deadline`, so no node that charges the seat stops
+counting it early), a resume held on its seat's conditions (its
+`sandbox.Refusal.Until` and its run row's `HeldUntil` a `Deadline`: a budget
+window's end (ADR-0019), a model's limit converted at receipt, or the
+backstop minted where the claim is handed back, no later than the turn's cap;
+judged by every claim's compare-and-swap, the waiter's poll, nudges and
+turn-cap watch, and the coordinator's keeps and their re-fires, so no node
+resumes it early), an artifact upload's hold on the reservation ledger (its
+`until` a `Deadline`, minted where an intent or a publish reserves and judged by
+every ledger change, the storage limit's room and a refusal's `Retry-After`,
+so no node drops it before the collector could have taken its bytes; its
+`expires`, the window's end on the intent's own clock, only times when a change
+asks the store's window lease, which decides: a node ahead by the raw clocks'
+whole difference, twice `objstore.AssumedClockSkew`, asks early and is
+answered open), an Advisor finding's effect check (its `EffectDueAt` a
+`Deadline` minted where a fix is applied, `advisor.EffectDueOn`, and judged by
+every pass on its one pinned reading, `advisor.FleetReading`, so no holder
+finds a fix ineffective early), the Advisor's cadence and a finding no run
+confirms (each run's end a `Started`, aged by the duty's step and every pass
+on that pinned reading, so a lease that moves to a node ahead runs no group
+early and expires no finding early), the Advisor's alarm window (the week
+its alarm classes read, pinned once per read and set against the log's stamps
+of each raise and clear, so off by at most `WindowClockErr` and the log
+leaders' disagreement, an episode's length the span its own tracker measured),
+the Advisor's deep run (its start a `Started` minted once before it runs and
+carried on its progress lines, so a holder closing it after its writer stopped
+records that start whatever its own clock reads; shown running only while the
+log's stamp of its newest line is recent on the pinned reading),
+and an OpenID Connect flight
+(aged at the earliest, its start refused as not yet
 stamped only past the latest plus `oidc.Skew`, each side's bound capped at a
 quarter of that skew). A check box's
 token is a backstop the attempt's row gates, so it is taken twice
 `objstore.AssumedClockSkew` past its expiry on the verifying node's own clock
 (`host.CheckTokenAllowance`): honest only because the row's ending is itself
 clock-safe.
+
+**The identity windows are capped at `fleettime.WindowClockErr` (10 s)**: a
+credential's (a reset or first password link, a machine token), an
+invitation's, a session's absolute and idle ends, and every end carried from
+them (an assistant grant, a live view's timer, an artifact frame's ticket).
+Each side's bound counts only up to it, so one is honoured at most 40 s late,
+where `objstore.AssumedClockSkew` per side would allow four hours, twice the
+raw clocks' two. A step-up proof takes the same cap the other way: never late,
+refused at most 40 s early, where an hour a side would end a five-minute
+window as it is taken. A healthy measure errs by about a second across regions
+(two stamp-to-acks and the store clock's drift, ADR-0201); one wider is puts
+taking seconds, or a round trip someone on the path inflated to stretch a
+credential's life, and reads the raw clock instead. The cap is applied where
+each window's clock enters: `iamdomain.NewWriter` and every row predicate and
+SQL bound, `credential`'s expiry check, `session.New`, `auth.NewTokens` and
+`auth.NewDelegations`, `iamapi.New`, `ticket.New`, `objectives.NewBeacon`, the founder seed,
+`auth.New` (the guard's proofs) and `iam.Principal.Fresh`, which caps whatever
+clock it is handed: a route's pinned reading keeps its one instant, held to
+the cap only where freshness is judged. An agent seat's grant takes the
+step-up's cap and polarity: never late, ended at most 40 s early, where an
+hour a side would end a one-hour grant as it is minted. The cap is applied in
+the grant's one mint (`config.SeatGrantLapseIn`, and `config.SeatGrantedAt`
+beside it) and its judges (`SeatGrant.Live`, `SeatGrant.Left`), each held to
+`fleettime.WindowClockErr`. A turn's cap, a held call's lapse and a save's count take
+it too, each minted and judged on a clock held to it (the turn cap's
+`engine.wallClockDeadline` and `turn.Settings`, `sandbox.PendingRun.PastDeadline`,
+`sandbox.HeldLapseIn` and `HeldCall.Lapsed`, the save ledger's mint and
+`live`): a turn's cap and a save end never early and at most 40 s late, a held
+call's lapse never late and at most 40 s early. An upload's hold takes it in
+its mint and every judge (`artifactupload`'s `holdClock`, beside `Reserved`),
+never early and at most 40 s late. A proposal's expiry takes the held call's
+polarity, applied in `proposal`'s one helper at its mint and every judge
+(`Expired`, `ExpiredBy`, `ExpiresIn`): never late, and at most 40 s early and
+the up to a second its truncation takes, 41 s. A held call's `HeldAt` stays
+on its node's raw clock, so its lapse is checked against it as a shape alone:
+within `objstore.AssumedClockSkew` and twice the cap of a day after it. The
+Advisor's effect check and cadence take it too, minted and judged on clocks
+held to it (`advisor.EffectDueOn`, `advisor.FleetReading`): never early, at
+most 40 s late. A held resume takes it too, in `sandbox.PendingRun.Held`, the
+coordinator's keeps and the backstop's mint: never early, at most 40 s late.
+
+**An instant from outside the engine is converted at receipt**: the node that
+receives it measures what is left of it on one reading of its own clock and
+mints a deadline that far out on that reading, held to `fleettime.WindowClockErr`.
+It travels as that deadline wherever the record carrying it has no store
+stamp of the write being judged (one that has carries the duration,
+ADR-0210). It is never early relative to the receiving node's reading at
+receipt, and at most 40 s late; the receiver's own skew against whoever
+stated the instant is inherent to reading it, as checking it against now
+already is. A seat access lane's settling (`seataccess.Settling`) is one: the
+syncing node converts its vendor's guess on the pass's reading
+(`syncer.settlingOf`) from every step that wrote or may have, failed or
+not, the lane keeps the one that ends last (`fleettime.Deadline.Later`), and every judge (`seataccess.ToolOf`, the sync,
+Google Cloud's read-back bound and `googlecloud.GrantSettled`, each a span
+past the settling built with `Deadline.Plus`) reads `seataccess.SettleClock`.
+A watch's end is another: the registering node converts the `until` an agent
+names on the reading it validated it against (`watch.Registration.End`,
+rounded up to the microsecond its row keeps), and the duty's holder judges it
+on `watch.Clock`. A watch's next run is minted the same way by the holder that
+ran it (`watch.Run.Next`) and judged by whichever node holds the duty next.
+A model's limit is a third: the node a resume meets it on converts the
+vendor's retry instant, or its limit probe's next call, into the refusal the
+resume is held on (`engine.atReceipt`); the probe's own instant stays that
+node's.
+
+**A tracker read is asked at the fleet's earliest edge** (`worklet.TrackerNow`,
+held to `fleettime.WindowClockErr` and read once per pass): every judgment it makes
+is "has X passed" (an item's start, its due date through the company's day,
+the stuck and quiet windows, the due grace), so a node ahead never judges one
+early, and an "as of" it dates reads at most 2·`fleettime.WindowClockErr` behind.
+The instant crosses the estate as the operation's own `now`, so there is no
+wire change, and in a mixed fleet an older asker still sends its raw clock.
+What the read judges against stays as written: `updated_at` and
+`status_entered_at` are their writer's or the log's instants. A backfill of an
+item's past flow is judged at the historical instant it rebuilds, never at a
+fleet bound.
 
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the
@@ -102,6 +343,5 @@ A deadline a node signs and judges itself (the assistant's grants, held by a
 node-local registry), tokens with no expiry or a lifelong one (the fleet's
 own signatures, the MCP bridge's), and the long-lived box and OTLP tokens,
 which stay on the verifying node's clock. Records the coordination store
-times on its own clock (leases, `coord.StoodFor`) are ADR-0201's sibling and
-stay as they are. Other coordination records judged on a reader's clock are
-not covered here.
+times on its own clock (leases, and every stamp ADR-0210 judges) are
+ADR-0201's sibling and stay as they are.

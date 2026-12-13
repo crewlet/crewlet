@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -74,7 +75,7 @@ func signInSurface(t *testing.T, signIns *fakeSignIns, audit *recordedAudit) *mc
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return company },
+	svc, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return company },
 		Registry: &fakeRegistry{}, Detail: noDetail, Restarter: &fakeRestarter{}, Checker: &fakeChecker{},
 		Values: valueStore(t), SignIns: signIns, Audit: audit})
 	if err != nil {
@@ -218,7 +219,7 @@ func TestASignInsRefusalSaysWhatToChange(t *testing.T) {
 // A SURFACE NEEDS THE ENGINE'S SIGN-INS, since only the engine holds a grant.
 func TestASurfaceNeedsSignIns(t *testing.T) {
 	t.Parallel()
-	if _, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return nil },
+	if _, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return nil },
 		Detail: noDetail, Restarter: &fakeRestarter{}, Checker: &fakeChecker{},
 		Values: valueStore(t), Audit: &recordedAudit{}}); err == nil {
 		t.Error("a surface with no sign-ins was built")

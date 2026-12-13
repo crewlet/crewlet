@@ -2,6 +2,7 @@ package prefetch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -26,10 +27,15 @@ import (
 // of the thread block beside it.
 const MaxOpenAsksListed = worklet.MaxOwnAsks
 
-// Asks reads a seat's open asks to one person, newest first, at most limit.
+// Asks reads a seat's open asks to one person, newest first, at most limit,
+// asked at now ([worklet.TrackerNow]).
 type Asks interface {
-	OwnAsks(ctx context.Context, asker, person string, limit int) (worklet.OwnAsks, error)
+	OwnAsks(ctx context.Context, asker, person string, limit int, now time.Time) (worklet.OwnAsks, error)
 }
+
+// errNoFleet is open asks read where [Sources.Fleet] is unset.
+var errNoFleet = errors.New("prefetch: a seat's open asks are read at the fleet's time; set " +
+	"Sources.Fleet to the engine's FleetTime()")
 
 // OpenAsksLead opens the block: what the list is, and what to do with each.
 var OpenAsksLead = "These questions you asked are still open and wait on the people in this turn. " +
@@ -51,11 +57,16 @@ func (f *Fetcher) openAsks(ctx context.Context, r Request) string {
 	if asker == "" || len(persons) == 0 {
 		return ""
 	}
-	now := f.now().UTC()
+	if f.src.Fleet.IsZero() {
+		log.WarnContext(ctx, "prefetch_open_asks_unread", "seat", asker, "error", errNoFleet.Error())
+		return ""
+	}
+	// ONE READING asks every person's asks and ages them.
+	now := worklet.TrackerNow(f.src.Fleet)
 	left := MaxOpenAsksListed
 	var sections []string
 	for _, person := range persons {
-		page, err := f.src.Asks.OwnAsks(ctx, asker, person.Handle, max(left, 1))
+		page, err := f.src.Asks.OwnAsks(ctx, asker, person.Handle, max(left, 1), now)
 		if err != nil {
 			log.WarnContext(ctx, "prefetch_open_asks_unread", "seat", asker, "person", person.Handle,
 				"error", err.Error())

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -24,10 +25,22 @@ func diary(t *testing.T) *learning.Diary {
 func longEntry(id, agent, content string, at time.Time) learning.DiaryEntry {
 	return learning.DiaryEntry{
 		ID: id, AgentID: agent, Kind: learning.DiaryLong,
-		Content: content, CreatedAt: at, Source: "reflect",
+		Content: content, CreatedAt: startedAt(at), Source: "reflect",
 		EmbeddingModel: testModel,
 	}
 }
+
+// fleetAt is the fleet's time read as at, both edges, by a node no measure
+// bounds.
+func fleetAt(at time.Time) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at }, nil)
+}
+
+// startedAt is a start stamped at at.
+func startedAt(at time.Time) fleettime.Started { return fleetAt(at).Started() }
+
+// lapseAt is a lapse at at.
+func lapseAt(at time.Time) fleettime.Lapse { return fleetAt(at).LapseIn(0) }
 
 func mustWrite(t *testing.T, d *learning.Diary, e learning.DiaryEntry) {
 	t.Helper()
@@ -45,7 +58,7 @@ func TestADiaryEntryRoundTrips(t *testing.T) {
 	want.Embedding = []float32{0.1, 0.2}
 	mustWrite(t, d, want)
 
-	got, err := d.Recent(context.Background(), "agent-1", base, 10)
+	got, err := d.Recent(context.Background(), "agent-1", fleetAt(base), 10)
 	if err != nil {
 		t.Fatalf("Recent: %v", err)
 	}
@@ -73,7 +86,7 @@ func TestTheDiaryIsPrivateToOneAgent(t *testing.T) {
 	// own log, not knowledge other seats can query.
 	d := diary(t)
 	mustWrite(t, d, longEntry("a", "agent-1", "mine", base))
-	got, err := d.Recent(context.Background(), "agent-2", base, 10)
+	got, err := d.Recent(context.Background(), "agent-2", fleetAt(base), 10)
 	if err != nil {
 		t.Fatalf("Recent: %v", err)
 	}
@@ -89,7 +102,7 @@ func TestAKeyedByDerivedIDSoAChangedHandleOrphansCleanly(t *testing.T) {
 	// identity's memory.
 	d := diary(t)
 	mustWrite(t, d, longEntry("a", "uuid-old", "from the old identity", base))
-	got, _ := d.Recent(context.Background(), "uuid-new", base, 10)
+	got, _ := d.Recent(context.Background(), "uuid-new", fleetAt(base), 10)
 	if len(got) != 0 {
 		t.Errorf("the new identity inherited %d entries", len(got))
 	}
@@ -108,7 +121,7 @@ func TestAMislabelledEntryIsRefusedWithItsOwnField(t *testing.T) {
 		// long entry wearing the wrong label — and one the expiry sweep
 		// never looks at, because that scan is indexed on a non-NULL ttl.
 		"short with no deadline": {ID: "a", AgentID: "b", Kind: learning.DiaryShort},
-		"long with a deadline":   {ID: "a", AgentID: "b", Kind: learning.DiaryLong, TTLUntil: base},
+		"long with a deadline":   {ID: "a", AgentID: "b", Kind: learning.DiaryLong, TTLUntil: lapseAt(base)},
 	} {
 		if err := d.Write(context.Background(), bad); err == nil {
 			t.Errorf("%s: written cleanly", name)
@@ -141,25 +154,25 @@ func TestAnExpiredEntryIsFilteredOnReadNotJustSwept(t *testing.T) {
 	d := diary(t)
 	short := learning.DiaryEntry{
 		ID: "s", AgentID: "a", Kind: learning.DiaryShort,
-		Content: "the incident bridge is open", CreatedAt: base,
-		TTLUntil: base.Add(time.Hour),
+		Content: "the incident bridge is open", CreatedAt: startedAt(base),
+		TTLUntil: lapseAt(base.Add(time.Hour)),
 	}
 	mustWrite(t, d, short)
 	mustWrite(t, d, longEntry("l", "a", "durable", base))
 
-	live, _ := d.Recent(context.Background(), "a", base, 10)
+	live, _ := d.Recent(context.Background(), "a", fleetAt(base), 10)
 	if len(live) != 2 {
 		t.Fatalf("before the deadline: %d entries, want both", len(live))
 	}
-	after, _ := d.Recent(context.Background(), "a", base.Add(2*time.Hour), 10)
+	after, _ := d.Recent(context.Background(), "a", fleetAt(base.Add(2*time.Hour)), 10)
 	if len(after) != 1 || after[0].ID != "l" {
 		t.Errorf("after the deadline: %v, want only the durable one", entryIDs(after))
 	}
 	// And the entry itself can say so.
-	if !short.Expired(base.Add(2 * time.Hour)) {
+	if !short.Expired(fleetAt(base.Add(2 * time.Hour))) {
 		t.Error("an entry past its deadline does not report as expired")
 	}
-	if short.Expired(base) {
+	if short.Expired(fleetAt(base)) {
 		t.Error("an entry inside its deadline reports as expired")
 	}
 }
@@ -169,18 +182,18 @@ func TestExpirySweepsOnlyTheShortEntries(t *testing.T) {
 	d := diary(t)
 	mustWrite(t, d, learning.DiaryEntry{
 		ID: "s", AgentID: "a", Kind: learning.DiaryShort,
-		Content: "temporary", CreatedAt: base, TTLUntil: base.Add(time.Hour),
+		Content: "temporary", CreatedAt: startedAt(base), TTLUntil: lapseAt(base.Add(time.Hour)),
 	})
 	mustWrite(t, d, longEntry("l", "a", "durable", base))
 
-	n, err := d.Expire(context.Background(), base.Add(2*time.Hour))
+	n, err := d.Expire(context.Background(), fleetAt(base.Add(2*time.Hour)))
 	if err != nil {
 		t.Fatalf("Expire: %v", err)
 	}
 	if n != 1 {
 		t.Errorf("expired %d, want 1", n)
 	}
-	got, _ := d.Recent(context.Background(), "a", base.Add(2*time.Hour), 10)
+	got, _ := d.Recent(context.Background(), "a", fleetAt(base.Add(2*time.Hour)), 10)
 	if len(got) != 1 || got[0].ID != "l" {
 		t.Errorf("survivors = %v", entryIDs(got))
 	}
@@ -194,14 +207,14 @@ func TestExpiryDoesNotTakeAnEntryOnItsDeadline(t *testing.T) {
 	d := diary(t)
 	mustWrite(t, d, learning.DiaryEntry{
 		ID: "s", AgentID: "a", Kind: learning.DiaryShort,
-		Content: "x", CreatedAt: base, TTLUntil: base.Add(time.Hour),
+		Content: "x", CreatedAt: startedAt(base), TTLUntil: lapseAt(base.Add(time.Hour)),
 	})
 	at := base.Add(time.Hour)
-	got, _ := d.Recent(context.Background(), "a", at, 10)
+	got, _ := d.Recent(context.Background(), "a", fleetAt(at), 10)
 	if len(got) != 0 {
 		t.Errorf("an entry at its deadline still reads as live: %v", entryIDs(got))
 	}
-	n, _ := d.Expire(context.Background(), at)
+	n, _ := d.Expire(context.Background(), fleetAt(at))
 	if n != 1 {
 		t.Errorf("the sweep left %d entries the read had already hidden", 1-n)
 	}
@@ -217,7 +230,7 @@ func TestDiaryRecallRanksAndFiltersLikeEpisodeRecall(t *testing.T) {
 	blind := longEntry("blind", "a", "no vector", base)
 	expired := learning.DiaryEntry{
 		ID: "expired", AgentID: "a", Kind: learning.DiaryShort,
-		Content: "stale", CreatedAt: base, TTLUntil: base.Add(time.Hour),
+		Content: "stale", CreatedAt: startedAt(base), TTLUntil: lapseAt(base.Add(time.Hour)),
 		Embedding: []float32{1, 0, 0, 0}, EmbeddingModel: testModel,
 	}
 	// Another agent's entry, identical in every way that matters to the
@@ -231,7 +244,7 @@ func TestDiaryRecallRanksAndFiltersLikeEpisodeRecall(t *testing.T) {
 	}
 
 	hits, err := d.Recall(context.Background(), "a",
-		learning.RecallQuery{Embedding: []float32{1, 0, 0, 0}, Model: testModel}, base.Add(2*time.Hour))
+		learning.RecallQuery{Embedding: []float32{1, 0, 0, 0}, Model: testModel}, fleetAt(base.Add(2*time.Hour)))
 	if err != nil {
 		t.Fatalf("Recall: %v", err)
 	}
@@ -243,11 +256,11 @@ func TestDiaryRecallRanksAndFiltersLikeEpisodeRecall(t *testing.T) {
 func TestDiaryRecallRefusesWhatItCannotAnswer(t *testing.T) {
 	t.Parallel()
 	d := diary(t)
-	if _, err := d.Recall(context.Background(), "a", learning.RecallQuery{}, base); !errors.Is(err, learning.ErrNoEmbedding) {
+	if _, err := d.Recall(context.Background(), "a", learning.RecallQuery{}, fleetAt(base)); !errors.Is(err, learning.ErrNoEmbedding) {
 		t.Errorf("err = %v, want ErrNoEmbedding", err)
 	}
 	if _, err := d.Recall(context.Background(), "",
-		learning.RecallQuery{Embedding: []float32{1}, Model: testModel}, base); err == nil {
+		learning.RecallQuery{Embedding: []float32{1}, Model: testModel}, fleetAt(base)); err == nil {
 		t.Error("a recall with no agent was accepted")
 	}
 }
@@ -266,15 +279,15 @@ func TestRetrievalBookkeepingNeverCostsTheRecall(t *testing.T) {
 	// repeat must not count twice: one filter pass selecting an entry is
 	// one use, however many times its id appears in the batch.
 	d.MarkRetrieved(context.Background(),
-		[]string{"a", "does-not-exist", "a", ""}, base.Add(time.Hour))
-	got, _ := d.Recent(context.Background(), "agent-1", base.Add(time.Hour), 10)
+		[]string{"a", "does-not-exist", "a", ""}, startedAt(base.Add(time.Hour)))
+	got, _ := d.Recent(context.Background(), "agent-1", fleetAt(base.Add(time.Hour)), 10)
 	if len(got) != 1 {
 		t.Fatalf("recent = %d", len(got))
 	}
 	if got[0].RetrievalCount != 1 {
 		t.Errorf("retrieval count = %d, want 1", got[0].RetrievalCount)
 	}
-	if !got[0].LastRetrievedAt.Equal(base.Add(time.Hour)) {
+	if !got[0].LastRetrievedAt.Equal(startedAt(base.Add(time.Hour))) {
 		t.Errorf("last retrieved = %v", got[0].LastRetrievedAt)
 	}
 }
@@ -286,7 +299,7 @@ func TestWritingTheSameEntryTwiceKeepsTheFirst(t *testing.T) {
 	d := diary(t)
 	mustWrite(t, d, longEntry("a", "agent-1", "first", base))
 	mustWrite(t, d, longEntry("a", "agent-1", "second", base))
-	got, _ := d.Recent(context.Background(), "agent-1", base, 10)
+	got, _ := d.Recent(context.Background(), "agent-1", fleetAt(base), 10)
 	if len(got) != 1 || got[0].Content != "first" {
 		t.Errorf("entries = %d, content = %q", len(got), got[0].Content)
 	}
@@ -344,7 +357,7 @@ func TestTheDurableDiaryIsCappedByWorthNotByAge(t *testing.T) {
 	}
 	// e0 is the OLDEST and would go first on age alone — recalling it is
 	// what proves the eviction is not an age sweep in disguise.
-	d.MarkRetrieved(ctx, []string{"e0", "e1"}, at.Add(time.Hour))
+	d.MarkRetrieved(ctx, []string{"e0", "e1"}, startedAt(at.Add(time.Hour)))
 
 	// Another seat, under the cap, must be untouched: the cap is per agent.
 	mustWrite(t, d, longEntry("other", "agent-b", "theirs", at))
@@ -358,7 +371,7 @@ func TestTheDurableDiaryIsCappedByWorthNotByAge(t *testing.T) {
 	}
 
 	kept := map[string]bool{}
-	rows, err := d.Recent(ctx, "agent-a", time.Now().UTC(), 100)
+	rows, err := d.Recent(ctx, "agent-a", fleetAt(time.Now().UTC()), 100)
 	if err != nil {
 		t.Fatalf("Recent: %v", err)
 	}
@@ -379,7 +392,7 @@ func TestTheDurableDiaryIsCappedByWorthNotByAge(t *testing.T) {
 		t.Errorf("the newest un-recalled entry was evicted: %v", kept)
 	}
 
-	other, err := d.Recent(ctx, "agent-b", time.Now().UTC(), 10)
+	other, err := d.Recent(ctx, "agent-b", fleetAt(time.Now().UTC()), 10)
 	if err != nil {
 		t.Fatalf("Recent(agent-b): %v", err)
 	}
@@ -404,11 +417,68 @@ func TestTrimmingASeatUnderTheCapChangesNothing(t *testing.T) {
 	if dropped != 0 {
 		t.Fatalf("dropped %d from a seat under the cap", dropped)
 	}
-	rows, err := d.Recent(ctx, "agent-a", time.Now().UTC(), 10)
+	rows, err := d.Recent(ctx, "agent-a", fleetAt(time.Now().UTC()), 10)
 	if err != nil {
 		t.Fatalf("Recent: %v", err)
 	}
 	if len(rows) != 3 {
 		t.Fatalf("seat holds %d entries, want 3", len(rows))
+	}
+}
+
+// measured is the fleet's time read as fleet by a node whose measure is
+// within either side of it, its own clock skew already corrected.
+func measured(fleet time.Time, within time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return fleet },
+		func() (time.Duration, time.Duration, bool) { return 0, within, true })
+}
+
+// A SHORT NOTE IS NEVER SHOWN PAST ITS LAPSE, whichever node writes it and
+// whichever reads it: the writer mints the lapse at its earliest edge and every
+// read, count and sweep judges it at the reader's latest, so a reader whose
+// measure is wide drops the note early rather than late.
+//
+// Mutation: judge the live filter or the sweep at the reader's earliest edge
+// (DeadlinesPassedBy), or mint the lapse at the writer's latest, and a row
+// goes red.
+func TestAShortNoteIsNeverShownPastItsLapse(t *testing.T) {
+	t.Parallel()
+	d := diary(t)
+	ctx := context.Background()
+	written := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	writer := measured(written, time.Minute)
+	mustWrite(t, d, learning.DiaryEntry{ID: "s", AgentID: "a", Kind: learning.DiaryShort,
+		Content: "the deploy freeze holds", CreatedAt: writer.Started(), TTLUntil: writer.LapseIn(time.Hour)})
+	lapse := written.Add(-time.Minute + time.Hour)
+	for _, tc := range []struct {
+		name   string
+		reader fleettime.Clock
+		live   bool
+	}{
+		{"well before", measured(lapse.Add(-time.Hour), time.Minute), true},
+		{"its latest edge short of the lapse", measured(lapse.Add(-11*time.Minute), 10*time.Minute), true},
+		{"its latest edge at the lapse, its earliest well before", measured(lapse.Add(-10*time.Minute), 10*time.Minute), false},
+		{"after", measured(lapse.Add(time.Minute), time.Minute), false},
+	} {
+		got, err := d.Recent(ctx, "a", tc.reader, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := d.Count(ctx, "a", tc.reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (len(got) == 1) != tc.live || (n == 1) != tc.live {
+			t.Errorf("%s: Recent holds %d and Count %d, want live %v", tc.name, len(got), n, tc.live)
+		}
+		if len(got) == 1 && got[0].Expired(tc.reader) {
+			t.Errorf("%s: a note the read kept reads as expired", tc.name)
+		}
+	}
+	if n, err := d.Expire(ctx, measured(lapse.Add(-11*time.Minute), 10*time.Minute)); err != nil || n != 0 {
+		t.Fatalf("a sweep short of the lapse deleted %d (%v)", n, err)
+	}
+	if n, err := d.Expire(ctx, measured(lapse.Add(-10*time.Minute), 10*time.Minute)); err != nil || n != 1 {
+		t.Fatalf("a sweep whose latest edge reached the lapse deleted %d (%v), want the note", n, err)
 	}
 }

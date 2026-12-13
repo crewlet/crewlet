@@ -612,6 +612,9 @@ func (m *ceilingMeter) Refused(context.Context) (toolloop.SpendOutcome, bool) {
 	return toolloop.SpendOutcome{Scope: "agent", Used: used, Limit: m.ceiling}, true
 }
 
+// Day is the day no charge names: this fake cuts none.
+func (*ceilingMeter) Day() string { return "" }
+
 // countingMeter records every charge the shared budget saw.
 type countingMeter struct {
 	mu   sync.Mutex
@@ -629,6 +632,9 @@ func (m *countingMeter) Spend(_ context.Context, tokens int) (toolloop.SpendOutc
 func (m *countingMeter) Refused(context.Context) (toolloop.SpendOutcome, bool) {
 	return toolloop.SpendOutcome{}, false
 }
+
+// Day is the day no charge names: this fake cuts none.
+func (*countingMeter) Day() string { return "" }
 
 func (m *countingMeter) charges() []int {
 	m.mu.Lock()

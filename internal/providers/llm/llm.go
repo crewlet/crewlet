@@ -565,7 +565,15 @@ const LimitStaleAfter = 30 * time.Minute
 // turned over (ok, its use unknown), and one used from [LimitWarnAt] reads as
 // a warning. The Models page and the LLM fleet balancer read windows by it.
 func (r LimitReading) At(now time.Time) LimitReading {
-	if !r.ResetsAt.IsZero() && !r.ResetsAt.After(now) {
+	return r.AtLeft(r.ResetsAt.Sub(now), !r.ResetsAt.IsZero())
+}
+
+// AtLeft is [LimitReading.At] for a reader holding what is left of the
+// window rather than its reset instant: one judging another node's reading
+// from its row's stamp. known is false where nobody said when it turns over,
+// and such a window never turns over here.
+func (r LimitReading) AtLeft(left time.Duration, known bool) LimitReading {
+	if known && left <= 0 {
 		r.State, r.Used = LimitOK, nil
 		return r
 	}

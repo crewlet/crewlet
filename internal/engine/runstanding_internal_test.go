@@ -41,7 +41,7 @@ func TestALeafBootsBesideRunsAtTheirBound(t *testing.T) {
 	// In milliseconds, since two durations multiplied overflow.
 	ceiling := jsprovision.SequenceBudget(true) * (pace / time.Millisecond) / (objstore.MiBPace / time.Millisecond)
 	across := kvtest.SlowLeaf(t, standingLinkRate)
-	member := sandbox.NewCoordStore(across.Member)
+	member := sandbox.NewCoordStore(across.Member, unmeasuredFleet)
 	seat, epoch := uuid.New(), int64(41)
 	for i := range 3 {
 		turn := fmt.Sprintf("t%d", i+1)

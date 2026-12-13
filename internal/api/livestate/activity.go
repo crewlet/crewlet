@@ -231,6 +231,7 @@ func refusing(windows []WindowMeter, now time.Time) bool {
 		if w.State != types.BudgetRefusing {
 			continue
 		}
+		//fleettime:local the screen's state; the engine's hold on the window's end decides
 		if ends, err := time.Parse(time.RFC3339Nano, w.ResetsAt); err == nil && !now.Before(ends) {
 			continue
 		}

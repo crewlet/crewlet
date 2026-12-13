@@ -239,6 +239,12 @@ func TestAnIDTokenIsRefusedForEachReason(t *testing.T) {
 			shape: func(_ rig, tok *oidctest.Token) { delete(tok.Claims, "email_verified") }},
 		{name: "no address", want: oidc.ReasonEmail,
 			shape: func(_ rig, tok *oidctest.Token) { delete(tok.Claims, "email") }},
+		{name: "an address with a control character", want: oidc.ReasonEmail,
+			shape: func(_ rig, tok *oidctest.Token) { tok.Claims["email"] = "jane@example.com\n" }},
+		{name: "an address with a bidirectional override", want: oidc.ReasonEmail,
+			shape: func(_ rig, tok *oidctest.Token) { tok.Claims["email"] = "jane\u202e@example.com" }},
+		{name: "an address over 320 bytes", want: oidc.ReasonEmail,
+			shape: func(_ rig, tok *oidctest.Token) { tok.Claims["email"] = strings.Repeat("é", 155) + "@example.com" }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
@@ -293,6 +299,20 @@ func TestTheBoundsAdmitWhatLiesWithinTheSkew(t *testing.T) {
 				t.Fatalf("Redeem: %v", err)
 			}
 		})
+	}
+}
+
+// AN INTERNATIONALIZED ADDRESS IS TAKEN AS THE ISSUER NAMES IT: an issuer
+// takes addresses past ASCII (RFC 6532), and an invitation to one is redeemed
+// only if its ID token's `email` reaches the comparison.
+//
+// Mutation: hold `email` to printable ASCII, as `sub` is, and this goes red.
+func TestAnInternationalizedAddressIsTakenAsTheIssuerNamesIt(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	id, err := r.signIn(t, oidctest.Person{Key: "zoe", Email: "zo\u00eb@b\u00fccher.example"})
+	if err != nil || id.Email != "zo\u00eb@b\u00fccher.example" {
+		t.Errorf("signed in %+v (%v), want the address as the issuer named it", id, err)
 	}
 }
 

@@ -338,7 +338,7 @@ func (e *Engine) heldMergeAsks(ctx context.Context) (map[string]bool, error) {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return out, nil
 	}
-	runs, err := sandbox.NewCoordStore(e.backends.Fleet).ListActive(ctx)
+	runs, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).ListActive(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the held calls: %w", err)
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/config"
@@ -64,6 +65,10 @@ type core struct {
 	iamReader *iamdomain.Reader
 	iamWriter *iamdomain.Writer
 
+	// iamLog is the identity log's clock, which stamped every trail row the
+	// retention sweep's horizons are judged against.
+	iamLog iamdomain.LogClock
+
 	// artifactsReader and artifactsWriter are the artifacts estate's two
 	// sides, built on every data node for the identity estate's reason
 	// ([core.openArtifacts]).
@@ -81,6 +86,10 @@ type core struct {
 	// ([core.openAssistant]).
 	assistantReader *assistantdomain.Reader
 	assistantWriter *assistantdomain.Writer
+
+	// assistantLog is the assistant log's clock, which stamped every
+	// proposal's instants the assistant's windows are judged against.
+	assistantLog assistant.LogClock
 
 	// executorReader and executorWriter are the executor log's two sides,
 	// built on every data node for the same reason ([core.openExecutor]).
@@ -357,11 +366,13 @@ func (c *core) openIAM(e *Engine, sl *stateLog, nodeID string) error {
 		// The limit whatever runs the engine set through its operate grant,
 		// read from the fleet's record at each invitation or create.
 		PeopleLimit: e.peopleLimit,
+		// Every link, invitation and token expiry it mints or judges.
+		Fleet: e.FleetTime(),
 	})
 	if err != nil {
 		return fmt.Errorf("engine: iam writer: %w", err)
 	}
-	c.iamReader, c.iamWriter = reader, writer
+	c.iamReader, c.iamWriter, c.iamLog = reader, writer, running.log
 	return nil
 }
 

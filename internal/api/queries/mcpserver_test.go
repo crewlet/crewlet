@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/mcp"
 )
 
@@ -80,6 +81,40 @@ var (
 		Idempotent: coord.HintUnknown, OpenWorld: coord.HintUnknown}
 )
 
+// A SERVER'S IDENTITY IS THE ONE WRITTEN LAST, in the store's order: a node
+// whose clock runs an hour ahead stamps its older listing later, and its
+// handshake is never shown over one another node's listing recorded after it.
+//
+// Mutation: pick the identity by the listings' stamps (At), and this is red.
+func TestAServersIdentityIsTheListingWrittenLast(t *testing.T) {
+	t.Parallel()
+	backend := mcpFleet(t)
+	live := epochs(t, backend)
+	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	tools := []coord.MCPListedTool{listed("gh_get_issue", "Read one issue", readOnly, 1)}
+	listings := []coord.MCPListing{
+		{Server: "github", Node: "node-a", Epoch: live["node-a"], At: at.Add(time.Hour), Instances: 1, Version: 7,
+			Info:         &coord.MCPServerInfo{Name: "github-mcp", Version: "1.3.0", Protocol: "2026-07-28"},
+			Instructions: "old words", Tools: tools},
+		{Server: "github", Node: "node-b", Epoch: live["node-b"], At: at, Instances: 1, Version: 9,
+			Info:         &coord.MCPServerInfo{Name: "github-mcp", Version: "1.4.0", Protocol: "2026-07-28"},
+			Instructions: "Search before you create.", Tools: tools},
+	}
+	surface, _ := configSurface(t, mcpCompany)
+	s := mcpSources(t, backend)
+	s.Config, s.MCPListings = surface, fakeListings{listings: listings}
+	s, _ = withHistory(t, s)
+
+	got, err := s.MCPServer(t.Context(), "github")
+	if err != nil {
+		t.Fatalf("MCPServer: %v", err)
+	}
+	if got.ServerInfo == nil || got.ServerInfo.Version != "1.4.0" || got.Instructions != "Search before you create." {
+		t.Errorf("identity = %+v, %q, want node-b's, written last though stamped an hour earlier",
+			got.ServerInfo, got.Instructions)
+	}
+}
+
 // TWO NODES' LISTINGS OF A SERVER MERGE INTO ITS DETAIL, and only live ones:
 // a per-agent server's children on node-a and node-b list what their seats
 // reach, and the detail names every tool once, its instances and nodes summed
@@ -100,11 +135,11 @@ func TestTwoNodesListingsOfAServerMergeIntoItsDetail(t *testing.T) {
 	createIssue := listed("gh_create_issue", "Open an issue", unannotated, 1)
 	createIssueNew := listed("gh_create_issue", "Open an issue, with labels", unannotated, 3)
 	listings := []coord.MCPListing{
-		{Server: "github", Node: "node-a", Epoch: live["node-a"], At: at, Instances: 2,
+		{Server: "github", Node: "node-a", Epoch: live["node-a"], At: at, Instances: 2, Version: 1,
 			Info:         &coord.MCPServerInfo{Name: "github-mcp", Version: "1.3.0", Protocol: "2026-07-28"},
 			Instructions: "old words",
 			Tools:        []coord.MCPListedTool{createIssue, getIssue}},
-		{Server: "github", Node: "node-b", Epoch: live["node-b"], At: at.Add(time.Minute), Instances: 3,
+		{Server: "github", Node: "node-b", Epoch: live["node-b"], At: at.Add(time.Minute), Instances: 3, Version: 2,
 			Info:         &coord.MCPServerInfo{Name: "github-mcp", Title: "GitHub", Version: "1.4.0", Protocol: "2026-07-28"},
 			Instructions: "Search before you create.",
 			Tools:        []coord.MCPListedTool{createIssueNew}},
@@ -144,7 +179,7 @@ func TestTwoNodesListingsOfAServerMergeIntoItsDetail(t *testing.T) {
 		t.Errorf("listed = %+v,\nwant %+v", got.Listed, want)
 	}
 	if got.ServerInfo == nil || got.ServerInfo.Version != "1.4.0" || got.Instructions != "Search before you create." {
-		t.Errorf("identity = %+v, %q, want the listing changed last", got.ServerInfo, got.Instructions)
+		t.Errorf("identity = %+v, %q, want the listing written last", got.ServerInfo, got.Instructions)
 	}
 	if len(got.Tools) != 2 {
 		t.Fatalf("tools = %+v, want create_issue and get_issue, the drained node's left out", got.Tools)
@@ -295,7 +330,7 @@ mcp_servers:
 		t.Fatal(err)
 	}
 	surface, _ := configSurface(t, doc)
-	s, _ := withHistory(t, queries.Sources{Coord: coordmemory.New(), NodeStatuses: coordmemory.NewFleet(), Company: companySource(t, cfg),
+	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: coordmemory.New(), NodeStatuses: coordmemory.NewFleet(), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})
 	got, err := s.MCPServer(t.Context(), "tracker")
 	if err != nil {

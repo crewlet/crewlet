@@ -31,6 +31,7 @@ var unmarkedByDesign = map[string]string{
 	"worklet: a writer has no publisher":                   "construction wiring",
 	"worklet: a writer has no actor":                       "construction wiring",
 	"worklet: %q is not an author kind":                    "construction wiring",
+	"worklet: a writer judges a departed seat's work ":     "construction wiring",
 	"worklet: this writer has no store":                    "construction wiring",
 	"worklet: this writer has no replicated ":              "construction wiring",
 	"worklet: this writer has no coordination":             "construction wiring",

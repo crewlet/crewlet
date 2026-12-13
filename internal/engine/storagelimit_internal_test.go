@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -49,7 +50,8 @@ func TestAStoreIsHeldToTheCompanysStorageLimit(t *testing.T) {
 		}
 	}
 	clock := now
-	room := &storageRoom{records: fleet, now: func() time.Time { return clock }}
+	room := &storageRoom{records: fleet, now: func() time.Time { return clock },
+		clock: fleettime.New(func() time.Time { return clock }, nil)}
 	store, err := objstore.NewStore(memobj.New())
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +141,8 @@ func limitedFleet(t *testing.T, limit, counted int64, at time.Time) *coordmemory
 func TestPutsAtOnceOnOneNodeStoreNoMoreThanTheLimit(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	room := &storageRoom{records: limitedFleet(t, 1000, 0, now), now: func() time.Time { return now.Add(time.Second) }}
+	room := &storageRoom{records: limitedFleet(t, 1000, 0, now), now: func() time.Time { return now.Add(time.Second) },
+		clock: fleettime.New(func() time.Time { return now.Add(time.Second) }, nil)}
 	store, err := objstore.NewStore(memobj.New())
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +188,7 @@ func TestANodeKeepsNothingWhileNoLimitIsSet(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	fleet := coordmemory.NewFleet()
-	room := &storageRoom{records: fleet, now: time.Now}
+	room := &storageRoom{records: fleet, now: time.Now, clock: fleettime.New(nil, nil)}
 	store, err := objstore.NewStore(memobj.New())
 	if err != nil {
 		t.Fatal(err)
@@ -240,7 +243,8 @@ func TestAnUploadsReservationCountsAgainstTheLimit(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	clock := now.Add(time.Second)
 	fleet := limitedFleet(t, 1000, 0, now)
-	room := &storageRoom{records: fleet, now: func() time.Time { return clock }}
+	room := &storageRoom{records: fleet, now: func() time.Time { return clock },
+		clock: fleettime.New(func() time.Time { return clock }, nil)}
 	ledger := func(bytes int64, until time.Time) uint64 {
 		t.Helper()
 		_, rev, err := fleet.UploadLedger(ctx)
@@ -262,8 +266,8 @@ func TestAnUploadsReservationCountsAgainstTheLimit(t *testing.T) {
 	// A FINALIZE names the 600 bytes, then writes the hold down to none.
 	room.Named(600)
 	second := ledger(0, now.Add(time.Hour))
-	room.Reserved(second, 0, time.Time{})
-	room.Reserved(first, 600, now.Add(time.Hour))
+	room.Reserved(second, 0, func() bool { return false })
+	room.Reserved(first, 600, func() bool { return true })
 	room.mu.Lock()
 	used := room.used(false)
 	room.mu.Unlock()
@@ -283,6 +287,42 @@ func TestAnUploadsReservationCountsAgainstTheLimit(t *testing.T) {
 	ledger(300, clock.Add(-time.Second))
 	if got := storageLeft(t, room); got != 400 {
 		t.Errorf("left beside a lapsed reservation = %d, want 400", got)
+	}
+}
+
+// A RESERVATION COUNTS ON A NODE AHEAD UNTIL ITS HOLD PASSES ON THE FLEET'S
+// TIME: the hold was minted on the fleet's time, so a node whose own clock
+// runs an hour ahead, measured, still counts a hold with ten minutes left,
+// and lets its bytes go once the hold passes there.
+//
+// Mutation: judge the hold on the node's own clock, and the room counts none
+// of the 600 reserved bytes while their hold still stands.
+func TestAReservationCountsOnANodeAheadUntilItsHoldPasses(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	const ahead = time.Hour
+	at := now.Add(ahead)
+	fleet := limitedFleet(t, 1000, 0, now)
+	room := &storageRoom{records: fleet, now: func() time.Time { return at },
+		clock: fleettime.New(func() time.Time { return at },
+			func() (time.Duration, time.Duration, bool) { return ahead, time.Second, true })}
+	until := now.Add(10 * time.Minute).Format(time.RFC3339)
+	raw := fmt.Sprintf(`{"v":1,"holds":[{"upload":"u-1","principal":"p","bytes":600,"until":%q,`+
+		`"expires":%q,"attempt":1}]}`, until, until)
+	_, rev, err := fleet.UploadLedger(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrote, err := fleet.SwapUploadLedger(ctx, []byte(raw), rev); err != nil || wrote == 0 {
+		t.Fatalf("premise: write the ledger: %d, %v", wrote, err)
+	}
+	if got := storageLeft(t, room); got != 400 {
+		t.Errorf("left beside a hold with ten minutes left, on a node an hour ahead = %d, want 400", got)
+	}
+	at = at.Add(10*time.Minute + time.Second)
+	if got := storageLeft(t, room); got != 1000 {
+		t.Errorf("left once the hold passed on the fleet's time = %d, want 1000", got)
 	}
 }
 

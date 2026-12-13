@@ -532,7 +532,7 @@ func TestALoginNamesTheDoctorAsItCanBeRun(t *testing.T) {
 				}
 				var out bytes.Buffer
 				if err := importLLM(t.Context(), providers, "sub", company, store,
-					strings.NewReader(aBundle(t)), &out); err != nil {
+					strings.NewReader(aBundle(t)), &out, io.Discard); err != nil {
 					t.Fatalf("import: %v", err)
 				}
 				check(t, company, out.String())

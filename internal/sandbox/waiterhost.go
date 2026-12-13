@@ -152,7 +152,7 @@ func (w *Waiter) follow(ctx context.Context, n Nudge) {
 			continue
 		}
 		if !found || run.LaunchID != n.LaunchID || run.Status != StatusRunning || run.Ending != nil ||
-			run.SandboxID == "" || run.Held(w.now()) || !w.drivesRun(run) {
+			run.SandboxID == "" || run.Held(w.fleet()) || !w.drivesRun(run) {
 			return
 		}
 		if w.pollNow(ctx, manager, run, read) {
@@ -290,7 +290,7 @@ func (w *Waiter) endGone(ctx context.Context, run PendingRun, since, now time.Ti
 				"come back within the host grace; its completion is announced so the seat's "+
 				"holder carries its round on in a box of its own")
 	}
-	if run.Held(now) {
+	if run.Held(w.fleet()) {
 		// Its resume is held back for now ([PendingRun.Held]): announced
 		// once the hold lifts, by a later pass.
 		return

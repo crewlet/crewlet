@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -130,7 +131,7 @@ func routedToken() credential.TokenRow {
 	return credential.TokenRow{
 		Applied: 50, Found: true, IsToken: true,
 		Verifier:  credential.TokenVerifier(routedTokenID, routedTokenSecret),
-		ExpiresAt: routedNow.Add(24 * time.Hour),
+		ExpiresAt: fleettime.StoredDeadline(routedNow.Add(24 * time.Hour)),
 		Grants:    []iam.Grant{iam.GrantWorklet},
 		Epoch:     2,
 		Owner: credential.TokenOwner{
@@ -164,7 +165,7 @@ func TestAMachineTokenResolvesOnANodeWithoutData(t *testing.T) {
 		t.Fatalf("the row came back with verifier %q, want the stored one confirmed",
 			row.Verifier)
 	}
-	if check := credential.CheckToken(presented, row, routedNow, statelog.StallGrace); check.Answer !=
+	if check := credential.CheckToken(presented, row, fleettime.New(func() time.Time { return routedNow }, nil), statelog.StallGrace); check.Answer !=
 		credential.TokenValid {
 		t.Fatalf("a good token checked %s (%s), want valid", check.Answer, check.Detail)
 	}
@@ -176,7 +177,7 @@ func TestAMachineTokenResolvesOnANodeWithoutData(t *testing.T) {
 		t.Fatalf("a wrong secret = (verifier %q, %v), want the row and no verifier",
 			row.Verifier, err)
 	}
-	if check := credential.CheckToken(wrong, row, routedNow, statelog.StallGrace); check.Answer !=
+	if check := credential.CheckToken(wrong, row, fleettime.New(func() time.Time { return routedNow }, nil), statelog.StallGrace); check.Answer !=
 		credential.TokenRefused {
 		t.Fatalf("a wrong secret checked %s, want refused", check.Answer)
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -113,6 +114,7 @@ func TestADeliveryThatReachesAHeldSeatTakesTheHoldTheQueueRefused(t *testing.T) 
 	rt := e.sandbox.Load()
 	hold := &refusedOnce{inner: seatHold{engine: e}}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Answers: e.answers, Queue: e.backends.Queue, Pending: rt.pending,
 		Manager: rt.coordinator.Manager(), Resume: &resumeSpy{}, Hold: hold,
@@ -181,8 +183,8 @@ func TestMayResumeAnswerNamesWhatEachRefusalWaitsOn(t *testing.T) {
 	if !refused || refusal.Condition != waitOwnership {
 		t.Fatalf("an unheld seat = %+v (%v), want refused on ownership", refusal, refused)
 	}
-	if beat := e.node.Host().HeartbeatInterval(); refusal.Until.Before(before.Add(beat)) ||
-		refusal.Until.After(time.Now().Add(beat)) {
+	if beat := e.node.Host().HeartbeatInterval(); refusal.Until.Shown().Before(before.Add(beat)) ||
+		refusal.Until.Shown().After(time.Now().Add(beat)) {
 		t.Errorf("ownership waits until %v, want one heartbeat (%v) on", refusal.Until, beat)
 	}
 
@@ -204,6 +206,20 @@ func TestMayResumeAnswerNamesWhatEachRefusalWaitsOn(t *testing.T) {
 	e.pauses.mu.Lock()
 	delete(e.pauses.pauses, swe)
 	e.pauses.mu.Unlock()
+
+	// THE COMPANY'S HOLD, which only its lift moves (companyhold.go).
+	e.hold.mu.Lock()
+	e.hold.hold = &coord.OperatorHold{Reason: coord.NoticeLimit, Since: time.Now()}
+	e.hold.mu.Unlock()
+	if refusal, refused := e.mayResumeAnswer(t.Context(), "swe"); !refused ||
+		refusal.Condition != waitHold || !refusal.Until.IsZero() ||
+		!strings.Contains(refusal.Reason, "on hold (limit)") {
+		t.Errorf("a held company = %+v (%v), want refused on the hold, which no clock lifts",
+			refusal, refused)
+	}
+	e.hold.mu.Lock()
+	e.hold.hold = nil
+	e.hold.mu.Unlock()
 
 	e.notify.mu.Lock()
 	e.notify.admits = func() bool { return false }
@@ -240,7 +256,7 @@ func TestABudgetRefusalNamesTheEndOfItsWindow(t *testing.T) {
 			if !held || refusal.Reason == "" || refusal.Condition != waitBudget {
 				t.Fatalf("budgetHold = %+v, %v, want the window holding the resume", refusal, held)
 			}
-			if !refusal.Until.Equal(berlinMidnight) {
+			if !refusal.Until.Equal(deadlineAt(berlinMidnight)) {
 				t.Errorf("the refusal lifts at %v, want the day's end %v", refusal.Until, berlinMidnight)
 			}
 		})
@@ -328,6 +344,7 @@ func spyRuntime(t *testing.T, e *Engine) (*sandbox.Coordinator, *resumeSpy) {
 	}
 	resumer := &resumeSpy{}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Answers: e.answers, Queue: e.backends.Queue, Pending: rt.pending,
 		Manager: rt.coordinator.Manager(), Resume: resumer,
@@ -429,6 +446,7 @@ func TestAnInheritedAnswerResumesAsItsSeatIsEstablished(t *testing.T) {
 		return refusal, refused
 	}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Answers: e.answers, Queue: e.backends.Queue, Pending: store,
 		Manager: rt.coordinator.Manager(), Resume: resumer,
@@ -640,7 +658,7 @@ func TestAResumeRefusedForBudgetIsHeldOnItsWindow(t *testing.T) {
 	refused := executorHeadroom(t.Context(), staticRemaining{left: 40}, launchFloor{static: 50})
 	held := r.e.heldByBudget(t.Context(), r.e.Company(), "lead", refused)
 	if held == nil || !errors.Is(held, sandbox.ErrResumeHeld) ||
-		held.Refusal.Condition != waitBudget || !held.Refusal.Until.Equal(berlinMidnight) {
+		held.Refusal.Condition != waitBudget || !held.Refusal.Until.Equal(deadlineAt(berlinMidnight)) {
 		t.Fatalf("held = %+v, want the resume held on the day that starves it, until %v",
 			held, berlinMidnight)
 	}

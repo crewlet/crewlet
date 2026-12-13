@@ -209,6 +209,7 @@ func register() []registration {
 					// The node's own identity, replaced per gesture by the
 					// operator who ran it ([worklet.Writer.As]).
 					Actor: s.nodeID, ActorKind: worklet.AuthorSystem,
+					Fleet: s.clock.clock(time.Now),
 				})
 				if err != nil {
 					return nil, err
@@ -383,6 +384,7 @@ func register() []registration {
 				w, err := iamdomain.NewWriter(iamdomain.WriterDeps{
 					Publisher: publisher, DB: s.estate().Reader(),
 					Actor: s.nodeID, ActorKind: iamdomain.NodeKind,
+					Fleet: s.clock.clock(time.Now),
 				})
 				if err != nil {
 					return nil, err

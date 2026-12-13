@@ -12,6 +12,7 @@
 import { Button, Callout } from "@crewlethq/ui";
 import type { SettingWrite } from "~/lib/useSettingWrite.ts";
 import { brings, ConfigWarnings } from "~/components/ConfigWarnings.tsx";
+import { PlanLink } from "~/components/WithheldNotice.tsx";
 
 export function SettingWriteStatus({
   write,
@@ -67,10 +68,14 @@ export function SettingWriteStatus({
           variant="danger"
           title="Nothing was saved"
           action={
-            state.reload && (
-              <Button size="small" variant="secondary" onClick={onReload}>
-                Reload
-              </Button>
+            state.planPage ? (
+              <PlanLink planPage={state.planPage} />
+            ) : (
+              state.reload && (
+                <Button size="small" variant="secondary" onClick={onReload}>
+                  Reload
+                </Button>
+              )
             )
           }
         >

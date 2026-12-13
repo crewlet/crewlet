@@ -93,9 +93,13 @@ func (t *getPerson) Call(ctx context.Context, args map[string]any) (tools.Result
 	if refusal != nil {
 		return *refusal, nil
 	}
+	now, refused := t.deps.trackerNow(worklet.GetPersonTool)
+	if refused != nil {
+		return *refused, nil
+	}
 	state, err := t.deps.Reader.Person(ctx, worklet.PersonQuery{
 		Handle: handle, Level: seatReadLevel,
-	}, t.deps.now())
+	}, now)
 	if err != nil {
 		return readFailure(ctx, worklet.GetPersonTool, err), nil
 	}
@@ -967,7 +971,11 @@ func (t *workInbox) Call(ctx context.Context, args map[string]any) (tools.Result
 		}
 		q.Since = at
 	}
-	answer, err := t.deps.Inbox.Inbox(ctx, q, t.deps.now())
+	now, refused := t.deps.trackerNow(worklet.WorkInboxTool)
+	if refused != nil {
+		return *refused, nil
+	}
+	answer, err := t.deps.Inbox.Inbox(ctx, q, now)
 	if err != nil {
 		return readFailure(ctx, worklet.WorkInboxTool, err), nil
 	}

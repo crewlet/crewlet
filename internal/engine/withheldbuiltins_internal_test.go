@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -55,18 +56,18 @@ func TestAnAgentIsCountedTheBuiltinsItsTurnIsShown(t *testing.T) {
 	requesters, chart := turnRequesters{engine: e}, orgchart.Of(c.Org)
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{
-		Authorize:  builtin.Decide(chart),
+		Authorize:  builtin.Decide(chart, fleettime.New(nil, nil)),
 		Requesters: requesters,
-		Health: builtin.HealthDeps{Leases: coordmem.New(), Self: "node-a", Requesters: requesters, Chart: chart,
-			Status: idleGitletNodes{}, Code: builtin.CodeDeps{Code: unreadCode{}, Requesters: requesters, Chart: chart}},
-		Code: builtin.CodeDeps{Code: unreadCode{}, Writer: unwrittenCode{}, Holder: unwrittenCode{},
+		Health: builtin.HealthDeps{Clock: fleettime.New(nil, nil), Leases: coordmem.New(), Self: "node-a", Requesters: requesters, Chart: chart,
+			Status: idleGitletNodes{}, Code: builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: unreadCode{}, Requesters: requesters, Chart: chart}},
+		Code: builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: unreadCode{}, Writer: unwrittenCode{}, Holder: unwrittenCode{},
 			Requesters: requesters, Chart: chart},
 	}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	snapshot := reg.Snapshot()
 	withheld := func(handle string) []string {
-		return WithheldBuiltins(t.Context(), c.Org, c.Org.AgentSeatByHandle(handle), snapshot)
+		return WithheldBuiltins(t.Context(), c.Org, c.Org.AgentSeatByHandle(handle), snapshot, fleettime.New(nil, nil))
 	}
 	if dev := withheld("dev"); !slices.Contains(dev, builtin.FleetHealthTool) ||
 		!slices.Contains(dev, builtin.CodeCommitFilesTool) {

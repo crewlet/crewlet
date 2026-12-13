@@ -27,7 +27,7 @@ import { blobAnswer, inkedLine } from "~/test/codeScreens.tsx";
 import { NearBy } from "~/test/nearBy.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import { withDerived } from "~/test/org.ts";
-import { settled } from "~/test/settle.ts";
+import { afterMicrotasks, settled } from "~/test/settle.ts";
 import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { ChangePage } from "./ChangePage.tsx";
@@ -2954,6 +2954,8 @@ const BIG_BLOBS = new Set<string>();
 const REFUSE_RANGES = new Set<string>();
 /** Walk cursors the engine refuses once, as a cursor it no longer resumes. */
 const REFUSE_WALK_ONCE = new Set<string>();
+/** Walk cursors the engine refuses once for now, naming a wait of two seconds. */
+const WAIT_WALK_ONCE = new Set<string>();
 /** Files whose read alone the engine refuses. */
 const REFUSE_ALONE = new Set<string>();
 
@@ -2985,6 +2987,10 @@ function stubStack({
           if (walkRefused) return json({ error: "bad_params", detail: "unknown key patches" }, 400);
           if (REFUSE_WALK_ONCE.delete(url.searchParams.get("cursor") ?? "")) {
             return json({ error: "bad_params", detail: "cursor refused" }, 400);
+          }
+          if (WAIT_WALK_ONCE.delete(url.searchParams.get("cursor") ?? "")) {
+            const refusal = { error: "unavailable", detail: "catching up" };
+            return engineJson(refusal, 503, { "Retry-After": "2" });
           }
           const n = Number((url.searchParams.get("cursor") ?? "w:0").slice(2));
           return json({
@@ -3147,6 +3153,29 @@ test("a refused page of the walk is asked once, said, and asked again by its pre
   fireEvent.click(within(stream).getByRole("button", { name: "Load 1 more line" }));
   await within(stream).findByText("c");
   expect(diffAsked().walk.filter((c) => c === "w:1")).toHaveLength(2);
+});
+
+// A PAGE OF THE WALK REFUSED FOR NOW, asked as its file comes near, is read
+// again once the wait the engine named is out ([Paged.follow]), never said as
+// a page that failed. Mutation: page the walk on at a press's rule, and the
+// refusal is said and the page is not read again.
+test("the walk's next page the engine refused naming a wait is read again once it is out", async () => {
+  holdSectionsFar();
+  WAIT_WALK_ONCE.add("w:1");
+  stubStack();
+  mount("#/gitlet/repos/web/changes/42?tab=files");
+  const stream = await section("internal/render/stream.go");
+  await within(stream).findByText("ctx");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  NearBy.near("internal/render/stream.go");
+  await afterMicrotasks();
+  expect(diffAsked().walk).toEqual(["", "w:1"]);
+  expect(within(stream).queryByText(/Could not read the next page/)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await afterMicrotasks();
+  expect(diffAsked().walk).toEqual(["", "w:1", "w:1"]);
+  const routes = screen.getByRole("region", { name: "internal/server/routes.go" });
+  expect(within(routes).getByText("new15")).toBeTruthy();
 });
 
 // A JUMP PAST THE WALK READS THE FILE ALONE, and the walk never redraws it.

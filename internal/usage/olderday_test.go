@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -33,6 +34,41 @@ func spendOnLabel(t *testing.T, own *store.DB, label string) map[string]int64 {
 		}
 	}
 	return out
+}
+
+// turnsOnLabel is node-a's turns ended per seat on one company day, named by
+// its label: a figure the day's CUT decides, where its spend follows the day
+// each charge named, so a cut is observed through it.
+func turnsOnLabel(t *testing.T, own *store.DB, label string) map[string]int64 {
+	t.Helper()
+	rows, err := usage.SeatTurns(t.Context(), own.Replicated(), usage.SpendQuery{From: label, To: label})
+	if err != nil {
+		t.Fatalf("read %s: %v", label, err)
+	}
+	out := map[string]int64{}
+	for _, r := range rows {
+		if r.Node == "node-a" {
+			out[r.AgentID] += r.Turns
+		}
+	}
+	return out
+}
+
+// custodyTurn is the record ending one turn of a stateless node's seat, as a
+// custody batch carries it.
+func custodyTurn(t *testing.T, id string, at time.Time, agent string) store.EventRecord {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"agent_id": agent, "agent_handle": "dev", "role": "Dev", "turn_id": "t-" + id,
+		"started_at": at.Add(-time.Second).UTC(), "ended_at": at.UTC(), "duration_ms": 1000,
+		"turn": map[string]any{"duration_ms": 1000},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store.EventRecord{ID: id, Type: "turn_completed", Source: "Dev",
+		Category: "learning", Time: at, Actor: "Dev", Payload: body,
+		Tags: map[string]string{"agent_id": agent, "agent_role": "Dev", "turn_id": "t-" + id}}
 }
 
 // forgetEvent deletes one row of a node's event log, as a store restored from
@@ -111,8 +147,8 @@ func TestAnOlderDayIsNeverPublishedBelowWhatTheFleetHolds(t *testing.T) {
 	// day marks it, so the next tick derives it again — seat-1 grown by the
 	// batch and still short of the fleet's 150, and seat-2 new.
 	keep(t.Context(), t, own, "batch-again",
-		custodyPhase(t, "again-1", noon.Add(30*time.Minute), "seat-1", 30),
-		custodyPhase(t, "again-2", noon.Add(30*time.Minute), "seat-2", 5))
+		custodyPhase(t, "again-1", noon.Add(30*time.Minute), santiago, "seat-1", 30),
+		custodyPhase(t, "again-2", noon.Add(30*time.Minute), santiago, "seat-2", 5))
 	if err := next.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -196,13 +232,13 @@ func TestAnEmptiedStoreDoesNotReplaceADayWithARedeliveredBatch(t *testing.T) {
 	fleet := openStore(t)
 	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
 	(&events{t: t, db: fleet}).phase(noon.Add(-time.Hour), "seat-1", "t-today", "execute", "", 5, 1)
-	b1 := custodyPhase(t, "b1", daysBack(noon, 3, 10), "seat-2", 1000)
+	b1 := custodyPhase(t, "b1", daysBack(noon, 3, 10), santiago, "seat-2", 1000)
 	before, log, _ := newClockedPublisher(t, fleet, nil, &clock{t: noon})
 	if err := before.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	keep(t.Context(), t, fleet, "batch-1", b1)
-	keep(t.Context(), t, fleet, "batch-2", custodyPhase(t, "b2", daysBack(noon, 3, 11), "seat-2", 500))
+	keep(t.Context(), t, fleet, "batch-2", custodyPhase(t, "b2", daysBack(noon, 3, 11), santiago, "seat-2", 500))
 	if err := before.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -335,10 +371,10 @@ func TestADayKeepsItsCutWhenTheClockMovesWest(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &clock{t: time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC)}
-	ev := &events{t: t, db: own}
-	ev.phase(time.Date(2026, 9, 22, 10, 0, 0, 0, time.UTC), "seat-1", "t-a", "execute", "", 6, 1)
-	ev.phase(time.Date(2026, 9, 22, 2, 0, 0, 0, time.UTC), "seat-1", "t-e", "execute", "", 4, 1)
-	ev.phase(time.Date(2026, 9, 23, 2, 0, 0, 0, time.UTC), "seat-1", "t-b", "execute", "", 20, 1)
+	ev := &events{t: t, db: own, zone: time.UTC}
+	ev.turn(time.Date(2026, 9, 22, 10, 0, 0, 0, time.UTC), "seat-1", "dev", "t-a", false, time.Second)
+	ev.turn(time.Date(2026, 9, 22, 2, 0, 0, 0, time.UTC), "seat-1", "dev", "t-e", false, time.Second)
+	ev.turn(time.Date(2026, 9, 23, 2, 0, 0, 0, time.UTC), "seat-1", "dev", "t-b", false, time.Second)
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, _ := publisherWith(t, own, nil, c, log, publisherOptions{zone: zone.Load})
 	if err := p.Flush(t.Context()); err != nil {
@@ -346,11 +382,11 @@ func TestADayKeepsItsCutWhenTheClockMovesWest(t *testing.T) {
 	}
 	check := func(when string) {
 		t.Helper()
-		if got := spendOnLabel(t, own, "2026-09-22"); got["seat-1"] != 10 {
-			t.Errorf("%s, the 22nd holds %v, want its own 10 alone", when, got)
+		if got := turnsOnLabel(t, own, "2026-09-22"); got["seat-1"] != 2 {
+			t.Errorf("%s, the 22nd holds %v, want its own 2 turns alone", when, got)
 		}
-		if got := spendOnLabel(t, own, "2026-09-23"); got["seat-1"] != 20 {
-			t.Errorf("%s, the 23rd holds %v, want its own 20", when, got)
+		if got := turnsOnLabel(t, own, "2026-09-23"); got["seat-1"] != 1 {
+			t.Errorf("%s, the 23rd holds %v, want its own 1 turn", when, got)
 		}
 	}
 	check("under UTC")
@@ -359,16 +395,16 @@ func TestADayKeepsItsCutWhenTheClockMovesWest(t *testing.T) {
 	// are derived again on this tick.
 	zone.Store(newYork)
 	c.set(time.Date(2026, 9, 23, 13, 0, 0, 0, time.UTC))
-	ev.phase(time.Date(2026, 9, 23, 12, 30, 0, 0, time.UTC), "seat-9", "t-c", "execute", "", 1, 1)
-	ev.phase(time.Date(2026, 9, 22, 2, 0, 0, 0, time.UTC), "seat-9", "t-d", "execute", "", 1, 1)
+	ev.turn(time.Date(2026, 9, 23, 12, 30, 0, 0, time.UTC), "seat-9", "dev", "t-c", false, time.Second)
+	ev.turn(time.Date(2026, 9, 22, 2, 0, 0, 0, time.UTC), "seat-9", "dev", "t-d", false, time.Second)
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	check("at the tick the clock moved")
 	newRow := func(when string) {
 		t.Helper()
-		if got := spendOnLabel(t, own, "2026-09-22")["seat-9"]; got != 1 {
-			t.Errorf("%s, the 22nd holds %d of seat-9's row before New York's midnight, "+
+		if got := turnsOnLabel(t, own, "2026-09-22")["seat-9"]; got != 1 {
+			t.Errorf("%s, the 22nd holds %d of seat-9's turns before New York's midnight, "+
 				"want 1", when, got)
 		}
 	}
@@ -377,12 +413,12 @@ func TestADayKeepsItsCutWhenTheClockMovesWest(t *testing.T) {
 	// AND LATER, a kept settle marks the 20th, so the 20th through the day
 	// before yesterday are derived again in full on the new clock.
 	c.set(time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC))
-	keep(t.Context(), t, own, "batch-20", custodyPhase(t, "b20",
-		time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC), "seat-8", 1))
+	keep(t.Context(), t, own, "batch-20", custodyTurn(t, "b20",
+		time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC), "seat-8"))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := spendOnLabel(t, own, "2026-09-20"); got["seat-8"] != 1 {
+	if got := turnsOnLabel(t, own, "2026-09-20"); got["seat-8"] != 1 {
 		t.Fatalf("the premise: the mark's day was not derived (%v)", got)
 	}
 	check("after a later pass derived both days again")
@@ -406,8 +442,8 @@ func TestASettledRowIsDerivedOnTheDayWhoseCutHoldsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &clock{t: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)}
-	(&events{t: t, db: own}).phase(time.Date(2026, 9, 20, 9, 0, 0, 0, time.UTC),
-		"seat-1", "t-a", "execute", "", 10, 1)
+	(&events{t: t, db: own, zone: time.UTC}).turn(time.Date(2026, 9, 20, 9, 0, 0, 0, time.UTC),
+		"seat-1", "dev", "t-a", false, time.Second)
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, _ := publisherWith(t, own, nil, c, log, publisherOptions{zone: zone.Load})
 	if err := p.Flush(t.Context()); err != nil {
@@ -415,15 +451,15 @@ func TestASettledRowIsDerivedOnTheDayWhoseCutHoldsIt(t *testing.T) {
 	}
 	zone.Store(tokyo)
 	c.set(time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC))
-	keep(t.Context(), t, own, "batch-east", custodyPhase(t, "e1",
-		time.Date(2026, 9, 20, 20, 0, 0, 0, time.UTC), "seat-2", 300))
+	keep(t.Context(), t, own, "batch-east", custodyTurn(t, "e1",
+		time.Date(2026, 9, 20, 20, 0, 0, 0, time.UTC), "seat-2"))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := spendOnLabel(t, own, "2026-09-20"); got["seat-1"] != 10 || got["seat-2"] != 300 {
-		t.Errorf("the 20th holds %v, want its own 10 and the settled row's 300", got)
+	if got := turnsOnLabel(t, own, "2026-09-20"); got["seat-1"] != 1 || got["seat-2"] != 1 {
+		t.Errorf("the 20th holds %v, want its own turn and the settled row's", got)
 	}
-	if got := spendOnLabel(t, own, "2026-09-21"); got["seat-2"] != 0 {
+	if got := turnsOnLabel(t, own, "2026-09-21"); got["seat-2"] != 0 {
 		t.Errorf("the 21st holds %v — the row went to a day whose cut does not hold it", got)
 	}
 }
@@ -434,6 +470,7 @@ func TestAPublisherWithoutItsAppliersProgressIsRefused(t *testing.T) {
 	t.Parallel()
 	own := openStore(t)
 	_, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(nil, nil),
 		Store: own, Log: &loopback{t: t}, Estate: own.Replicated(), NodeID: "node-a",
 		Zone:        func() *time.Location { return santiago },
 		FireHistory: fireHistory,
@@ -478,7 +515,7 @@ func TestTheDayTheClockMovesOnAbutsTheDayBefore(t *testing.T) {
 			zone := atomic.Pointer[time.Location]{}
 			zone.Store(time.UTC)
 			at := &clock{t: time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC)}
-			ev := &events{t: t, db: own}
+			ev := &events{t: t, db: own, zone: time.UTC}
 			ev.phase(at.now().Add(-time.Hour), "seat-1", "t-a", "execute", "", 5, 1)
 			log := &loopback{t: t, into: own, node: "node-a"}
 			p, _ := publisherWith(t, own, nil, at, log, publisherOptions{zone: zone.Load})
@@ -487,20 +524,20 @@ func TestTheDayTheClockMovesOnAbutsTheDayBefore(t *testing.T) {
 			}
 			zone.Store(moved)
 			at.set(time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC))
-			ev.phase(c.row, "seat-6", "t-seam", "execute", "", 60, 1)
+			ev.turn(c.row, "seat-6", "dev", "t-seam", false, time.Second)
 			if err := p.Flush(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			counted := 0
 			for _, label := range []string{"2026-09-23", "2026-09-24"} {
-				got := spendOnLabel(t, own, label)["seat-6"]
+				got := turnsOnLabel(t, own, label)["seat-6"]
 				if got != 0 {
 					counted++
 				}
 				if want := int64(0); label == c.holds {
-					want = 60
+					want = 1
 					if got != want {
-						t.Errorf("the %s holds %d of the row at %v, want its 60", label, got, c.row)
+						t.Errorf("the %s holds %d of the turn at %v, want it", label, got, c.row)
 					}
 				} else if got != want {
 					t.Errorf("the %s holds %d of the row at %v, which its cut does not hold",
@@ -554,7 +591,7 @@ func TestADayCutLateEndsWhereTheDayAfterItStarts(t *testing.T) {
 	zone := atomic.Pointer[time.Location]{}
 	zone.Store(time.UTC)
 	at := &clock{t: time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC)}
-	ev := &events{t: t, db: own}
+	ev := &events{t: t, db: own, zone: time.UTC}
 	ev.phase(at.now().Add(-time.Hour), "seat-1", "t-a", "execute", "", 5, 1)
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, _ := publisherWith(t, own, st, at, log, publisherOptions{zone: zone.Load})
@@ -563,9 +600,9 @@ func TestADayCutLateEndsWhereTheDayAfterItStarts(t *testing.T) {
 	}
 	// THREE DAYS ON, the 25th and 26th are cut on UTC, and the 24th — owed by
 	// a kept settle's mark — is not: its cut cannot be read.
-	ev.phase(time.Date(2026, 9, 25, 2, 0, 0, 0, time.UTC), "seat-6", "t-seam", "execute", "", 60, 1)
-	keep(t.Context(), t, own, "batch-24", custodyPhase(t, "m24",
-		time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC), "seat-8", 1))
+	ev.turn(time.Date(2026, 9, 25, 2, 0, 0, 0, time.UTC), "seat-6", "dev", "t-seam", false, time.Second)
+	keep(t.Context(), t, own, "batch-24", custodyTurn(t, "m24",
+		time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC), "seat-8"))
 	st.failing.Store(true)
 	at.set(time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC))
 	if err := p.Flush(t.Context()); err == nil {
@@ -578,64 +615,15 @@ func TestADayCutLateEndsWhereTheDayAfterItStarts(t *testing.T) {
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := spendOnLabel(t, own, "2026-09-25")["seat-6"]; got != 60 {
-		t.Errorf("the 25th holds %d of the row its UTC cut holds, want 60", got)
+	if got := turnsOnLabel(t, own, "2026-09-25")["seat-6"]; got != 1 {
+		t.Errorf("the 25th holds %d of the turn its UTC cut holds, want 1", got)
 	}
-	day24 := spendOnLabel(t, own, "2026-09-24")
+	day24 := turnsOnLabel(t, own, "2026-09-24")
 	if day24["seat-8"] != 1 {
 		t.Fatalf("the premise: the 24th the mark owed was not derived (%v)", day24)
 	}
 	if got := day24["seat-6"]; got != 0 {
 		t.Errorf("the 24th, cut late, holds %d of a row in the 25th's cut — counted twice", got)
-	}
-}
-
-// A TURN THE BUILD BEFORE THE TALLY ENDED KEEPS ITS STATISTICS.
-//
-// Every `turn_completed` in a node's log at the upgrade states no tally, and
-// the first tick after it derives today and yesterday in full and publishes
-// them — over what the old build published, which it read off the turn's
-// records. Read as zeros, every such turn went out zero-length, unreviewed and
-// unfailed, for the 181 days the history keeps a day. The publisher hands the
-// store the review decisions its records are counted in, and the turn is read
-// as the old build read it.
-//
-// Mutation: hand the store a window without the decisions, or read an
-// untallied turn's figures off its absent tally, and this goes red.
-func TestATurnTheOldBuildEndedKeepsItsStatistics(t *testing.T) {
-	t.Parallel()
-	own := openStore(t)
-	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
-	ev := &events{t: t, db: own}
-	ev.phase(noon.Add(-3*time.Hour), "seat-1", "t-old", "review", "self_iterate", 5, 1)
-	ev.phase(noon.Add(-2*time.Hour), "seat-1", "t-old", "review", "done", 5, 1)
-	ev.add("agent_turn_completed", noon.Add(-time.Hour), "seat-1", "Dev", map[string]any{
-		"agent_id": "seat-1", "role": "Dev", "turn_id": "t-old", "failed": true,
-	})
-	ev.add("turn_completed", noon.Add(-time.Hour), "seat-1", "Dev", map[string]any{
-		"agent_id": "seat-1", "agent_handle": "dev", "role": "Dev", "turn_id": "t-old",
-		"duration_ms": (2 * time.Minute).Milliseconds(),
-	})
-	p, _, _ := newClockedPublisher(t, own, nil, &clock{t: noon})
-	if err := p.Flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	days, err := usage.SeatDays(t.Context(), own.Replicated(),
-		usage.SpendQuery{From: "2026-09-23", To: "2026-09-23"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(days) != 1 {
-		t.Fatalf("the day holds %d seat row(s), want one", len(days))
-	}
-	d := days[0]
-	if d.Turns != 1 || d.Failed != 1 || d.Reviewed != 1 || d.FirstPass != 0 || d.SentBack != 1 {
-		t.Errorf("the old build's turn reads turns=%d failed=%d reviewed=%d first_pass=%d "+
-			"sent_back=%d, want 1 1 1 0 1 — its summary failed and its first review sent "+
-			"it back", d.Turns, d.Failed, d.Reviewed, d.FirstPass, d.SentBack)
-	}
-	if q, ok := d.Durations.Quantile(0.5); !ok || q < 100*time.Second {
-		t.Errorf("the old build's two-minute turn reads a median of %v (%v)", q, ok)
 	}
 }
 
@@ -833,16 +821,12 @@ func TestEveryFigureOfADayIsHeldAgainstTheFleet(t *testing.T) {
 	}, {
 		name: "a seat's failures",
 		write: func(t *testing.T, own *store.DB, ev *events) {
-			// UNTALLIED: a tallied turn's failure is its turn_completed's, so
-			// forgetting its agent_turn_completed changes nothing.
-			at := noon.Add(-time.Hour)
-			ev.add("agent_turn_completed", at, "seat-1", "Dev", map[string]any{
-				"agent_id": "seat-1", "role": "Dev", "turn_id": "t-a", "failed": true})
-			ev.add("turn_completed", at, "seat-1", "Dev", map[string]any{
-				"agent_id": "seat-1", "agent_handle": "dev", "role": "Dev", "turn_id": "t-a",
-				"duration_ms": 60000})
+			ev.turn(noon.Add(-2*time.Hour), "seat-1", "dev", "t-a", false, time.Minute)
+			ev.turn(noon.Add(-time.Hour), "seat-1", "dev", "t-b", true, time.Minute)
 		},
-		forget: func(t *testing.T, own *store.DB) { forgetEvent(t, own, "ev-0001") },
+		// A turn's failure is its tally's, on its turn_completed; the seat's
+		// other turn keeps its day derived, so the forgotten failure is short.
+		forget: func(t *testing.T, own *store.DB) { forgetEvent(t, own, "ev-0004") },
 		read:   `SELECT failed` + seat,
 		want:   1,
 	}, {
@@ -964,101 +948,6 @@ var hourBin = func() int {
 	return pairs[0][0]
 }()
 
-// A TURN WHOSE EARLIER RECORDS THE SWEEP REMOVED KEEPS ITS STATISTICS.
-//
-// A turn whose end states no tally is read off its records, which reach back
-// to wherever the turn started (a park lasts as long as its executor or a
-// person's answer), so a day inside the read floor can hold such a turn whose
-// earlier records the sweep removed, and derived again it reads shorter with
-// fewer reviews. Joined with the fleet's record, it keeps the duration and
-// send-back it was published with, and the settle's new spend still goes out.
-//
-// Mutation: join a seat's histogram by the derivation's alone, or its
-// first-pass turns by their own larger, and the swept turn shrinks or reads as
-// accepted first time.
-func TestATurnWhoseEarlierRecordsWereSweptKeepsItsStatistics(t *testing.T) {
-	t.Parallel()
-	own := openStore(t)
-	now := time.Now().UTC()
-	y, m, d := now.Add(-28 * 24 * time.Hour).Date()
-	end := time.Date(y, m, d, 12, 0, 0, 0, time.UTC)
-	parked := end.Add(-5 * 24 * time.Hour)
-	label := end.Format(time.DateOnly)
-	ev := &events{t: t, db: own}
-	// THE PARKED SEGMENT, from before the sweep's horizon: an hour's work and a
-	// review that sent it back.
-	ev.add("turn_completed", parked, "seat-1", "Dev", map[string]any{
-		"agent_id": "seat-1", "agent_handle": "dev", "role": "Dev", "turn_id": "t-old",
-		"duration_ms": (2 * time.Hour).Milliseconds(), "suspended": true,
-	})
-	ev.phase(parked, "seat-1", "t-old", "review", "self_iterate", 5, 1)
-	// THE RESUMED END, inside the read floor, by a build before the tally.
-	ev.phase(end.Add(-time.Minute), "seat-1", "t-old", "review", "done", 5, 1)
-	ev.add("agent_turn_completed", end, "seat-1", "Dev", map[string]any{
-		"agent_id": "seat-1", "role": "Dev", "turn_id": "t-old"})
-	ev.add("turn_completed", end, "seat-1", "Dev", map[string]any{
-		"agent_id": "seat-1", "agent_handle": "dev", "role": "Dev", "turn_id": "t-old",
-		"duration_ms": time.Minute.Milliseconds(),
-	})
-	utc := func() *time.Location { return time.UTC }
-	p, lines := publisherWith(t, own, nil, &clock{t: now},
-		&loopback{t: t, into: own, node: "node-a"}, publisherOptions{zone: utc})
-	if err := own.SetUsageWatermark(t.Context(), time.Date(y, m, d, 0, 0, 0, 0, time.UTC)); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	seatDay := func() usage.SeatDay {
-		t.Helper()
-		days, err := usage.SeatDays(t.Context(), own.Replicated(), usage.SpendQuery{From: label, To: label})
-		if err != nil || len(days) != 1 {
-			t.Fatalf("read the seat-day: %v (%d rows)", err, len(days))
-		}
-		return days[0]
-	}
-	long := func(day usage.SeatDay) bool {
-		q, ok := day.Durations.Quantile(1)
-		return ok && q >= time.Hour
-	}
-	if got := seatDay(); got.Reviewed != 1 || got.FirstPass != 0 || got.SentBack != 1 || !long(got) {
-		t.Fatalf("the premise: the turn was published as reviewed=%d first_pass=%d "+
-			"sent_back=%d (long: %v)", got.Reviewed, got.FirstPass, got.SentBack, long(got))
-	}
-
-	// THE SWEEP removes the parked segment's records, and a kept settle marks
-	// the day.
-	if _, err := own.Events().Purge(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	derived, err := own.UsageForDay(t.Context(), store.UsageWindow{
-		Start: time.Date(y, m, d, 0, 0, 0, 0, time.UTC), End: time.Date(y, m, d+1, 0, 0, 0, 0, time.UTC),
-		Accepted: "done", SentBack: "self_iterate"})
-	if err != nil || len(derived.Seats) != 1 {
-		t.Fatalf("derive the day after the sweep: %v (%d seats)", err, len(derived.Seats))
-	}
-	if got := derived.Seats[0].Turns; got.SentBack != 0 || got.FirstPass != 1 ||
-		len(got.Durations) != 1 || got.Durations[0] >= time.Hour {
-		t.Fatalf("the premise: after the sweep the day still derives the turn whole: %+v", got)
-	}
-	keep(t.Context(), t, own, "batch-late", custodyPhase(t, "late-1", end.Add(time.Hour), "seat-1", 9))
-	if err := p.Flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	got := seatDay()
-	if got.Reviewed != 1 || got.FirstPass != 0 || got.SentBack != 1 || !long(got) {
-		t.Errorf("after the sweep the turn reads reviewed=%d first_pass=%d sent_back=%d "+
-			"(long: %v), want what it was published with", got.Reviewed, got.FirstPass,
-			got.SentBack, long(got))
-	}
-	if spend := spendOnLabel(t, own, label); spend["seat-1"] != 5+9 {
-		t.Errorf("the day's spend is %v, want the settle's 9 beside its own review's 5", spend)
-	}
-	if got := lines.said("usage_rederive_short"); got != 1 {
-		t.Errorf("the short derivation was said %d time(s), want once", got)
-	}
-}
-
 // A TICK BETWEEN THE OLD CLOCK'S MIDNIGHT AND THE NEW ONE'S IS A DAY.
 //
 // Moved west, the hours between the old clock's midnight and the new clock's
@@ -1081,7 +970,7 @@ func TestATickInsideAWestwardMoveIsADay(t *testing.T) {
 	zone := atomic.Pointer[time.Location]{}
 	zone.Store(time.UTC)
 	at := &clock{t: time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC)}
-	ev := &events{t: t, db: own}
+	ev := &events{t: t, db: own, zone: time.UTC}
 	ev.phase(at.now().Add(-time.Hour), "seat-1", "t-a", "execute", "", 5, 1)
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, _ := publisherWith(t, own, nil, at, log, publisherOptions{zone: zone.Load})
@@ -1090,21 +979,21 @@ func TestATickInsideAWestwardMoveIsADay(t *testing.T) {
 	}
 	zone.Store(newYork)
 	at.set(time.Date(2026, 9, 24, 1, 0, 0, 0, time.UTC)) // 21:00 on the 23rd in New York
-	ev.phase(time.Date(2026, 9, 24, 0, 30, 0, 0, time.UTC), "seat-6", "t-gap", "execute", "", 60, 1)
+	ev.turn(time.Date(2026, 9, 24, 0, 30, 0, 0, time.UTC), "seat-6", "dev", "t-gap", false, time.Second)
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("a tick between the two midnights: %v", err)
 	}
-	for label, want := range map[string]int64{"2026-09-23": 0, "2026-09-24": 60} {
-		if got := spendOnLabel(t, own, label)["seat-6"]; got != want {
-			t.Errorf("the %s holds %d of the row in the gap, want %d", label, got, want)
+	for label, want := range map[string]int64{"2026-09-23": 0, "2026-09-24": 1} {
+		if got := turnsOnLabel(t, own, label)["seat-6"]; got != want {
+			t.Errorf("the %s holds %d of the turn in the gap, want %d", label, got, want)
 		}
 	}
 	at.set(time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("a tick after the new clock's midnight: %v", err)
 	}
-	if got := spendOnLabel(t, own, "2026-09-24")["seat-6"]; got != 60 {
-		t.Errorf("the 24th holds %d of the row in the gap later, want 60", got)
+	if got := turnsOnLabel(t, own, "2026-09-24")["seat-6"]; got != 1 {
+		t.Errorf("the 24th holds %d of the turn in the gap later, want 1", got)
 	}
 }
 
@@ -1129,7 +1018,7 @@ func TestAMarkBeforeAMovedClocksFirstCutIsADay(t *testing.T) {
 	zone := atomic.Pointer[time.Location]{}
 	zone.Store(time.UTC)
 	at := &clock{t: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)}
-	(&events{t: t, db: own}).phase(time.Date(2026, 9, 21, 9, 0, 0, 0, time.UTC),
+	(&events{t: t, db: own, zone: time.UTC}).phase(time.Date(2026, 9, 21, 9, 0, 0, 0, time.UTC),
 		"seat-1", "t-a", "execute", "", 5, 1)
 	p, _ := publisherWith(t, own, nil, at, &loopback{t: t, into: own, node: "node-a"},
 		publisherOptions{zone: zone.Load})
@@ -1139,7 +1028,7 @@ func TestAMarkBeforeAMovedClocksFirstCutIsADay(t *testing.T) {
 	zone.Store(tokyo)
 	at.set(time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC))
 	keep(t.Context(), t, own, "batch-east", custodyPhase(t, "e1",
-		time.Date(2026, 9, 19, 20, 0, 0, 0, time.UTC), "seat-2", 300))
+		time.Date(2026, 9, 19, 20, 0, 0, 0, time.UTC), time.UTC, "seat-2", 300))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("a tick owing a day before the moved clock's first cut: %v", err)
 	}
@@ -1150,7 +1039,7 @@ func TestAMarkBeforeAMovedClocksFirstCutIsADay(t *testing.T) {
 		t.Error("a pass that derived the mark's day kept the mark")
 	}
 	keep(t.Context(), t, own, "batch-later", custodyPhase(t, "e2",
-		time.Date(2026, 9, 21, 10, 0, 0, 0, time.UTC), "seat-1", 7))
+		time.Date(2026, 9, 21, 10, 0, 0, 0, time.UTC), time.UTC, "seat-1", 7))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -1184,7 +1073,7 @@ func TestAClockMovedMoreThanADayCountsARowOnce(t *testing.T) {
 	zone := atomic.Pointer[time.Location]{}
 	zone.Store(behind)
 	at := &clock{t: time.Date(2026, 9, 24, 0, 0, 0, 0, time.UTC)} // noon on the 23rd behind
-	ev := &events{t: t, db: own}
+	ev := &events{t: t, db: own, zone: behind}
 	ev.phase(at.now().Add(-time.Hour), "seat-1", "t-a", "execute", "", 5, 1)
 	p, _ := publisherWith(t, own, nil, at, &loopback{t: t, into: own, node: "node-a"},
 		publisherOptions{zone: zone.Load})
@@ -1192,16 +1081,16 @@ func TestAClockMovedMoreThanADayCountsARowOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	zone.Store(ahead)
-	ev.phase(time.Date(2026, 9, 24, 11, 0, 0, 0, time.UTC), "seat-6", "t-seam", "execute", "", 60, 1)
+	ev.turn(time.Date(2026, 9, 24, 11, 0, 0, 0, time.UTC), "seat-6", "dev", "t-seam", false, time.Second)
 	at.set(time.Date(2026, 9, 24, 13, 0, 0, 0, time.UTC))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	counted := 0
 	for _, label := range []string{"2026-09-23", "2026-09-24", "2026-09-25"} {
-		if got := spendOnLabel(t, own, label)["seat-6"]; got != 0 {
+		if got := turnsOnLabel(t, own, label)["seat-6"]; got != 0 {
 			counted++
-			if label != "2026-09-23" || got != 60 {
+			if label != "2026-09-23" || got != 1 {
 				t.Errorf("the %s holds %d of the row the 23rd's cut holds", label, got)
 			}
 		}
@@ -1236,8 +1125,8 @@ func TestAFirstCutEndsWhereAFartherDayStarts(t *testing.T) {
 	zone := atomic.Pointer[time.Location]{}
 	zone.Store(ahead)
 	at := &clock{t: time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)} // 02:00 on the 10th, ahead
-	ev := &events{t: t, db: own}
-	ev.phase(time.Date(2026, 9, 8, 11, 0, 0, 0, time.UTC), "seat-6", "t-seam", "execute", "", 60, 1)
+	ev := &events{t: t, db: own, zone: ahead}
+	ev.turn(time.Date(2026, 9, 8, 11, 0, 0, 0, time.UTC), "seat-6", "dev", "t-seam", false, time.Second)
 	p, _ := publisherWith(t, own, nil, at, &loopback{t: t, into: own, node: "node-a"},
 		publisherOptions{zone: zone.Load})
 	if err := p.Flush(t.Context()); err != nil {
@@ -1248,13 +1137,13 @@ func TestAFirstCutEndsWhereAFartherDayStarts(t *testing.T) {
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	keep(t.Context(), t, own, "batch-w1", custodyPhase(t, "w1",
-		time.Date(2026, 9, 8, 0, 30, 0, 0, time.UTC), "seat-2", 300))
+	keep(t.Context(), t, own, "batch-w1", custodyTurn(t, "w1",
+		time.Date(2026, 9, 8, 0, 30, 0, 0, time.UTC), "seat-2"))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := spendOnLabel(t, own, "2026-09-07")["seat-2"]; got != 300 {
-		t.Fatalf("the premise: the 7th the mark owed was not derived (seat-2 %d, want 300)", got)
+	if got := turnsOnLabel(t, own, "2026-09-07")["seat-2"]; got != 1 {
+		t.Fatalf("the premise: the 7th the mark owed was not derived (seat-2 %d turns, want 1)", got)
 	}
 	cut, ok, err := own.UsageDayWindow(t.Context(), "2026-09-07")
 	if err != nil || !ok {
@@ -1265,9 +1154,9 @@ func TestAFirstCutEndsWhereAFartherDayStarts(t *testing.T) {
 	}
 	counted := 0
 	for _, label := range []string{"2026-09-07", "2026-09-08", "2026-09-09", "2026-09-10", "2026-09-11"} {
-		if got := spendOnLabel(t, own, label)["seat-6"]; got != 0 {
+		if got := turnsOnLabel(t, own, label)["seat-6"]; got != 0 {
 			counted++
-			if label != "2026-09-09" || got != 60 {
+			if label != "2026-09-09" || got != 1 {
 				t.Errorf("the %s holds %d of the row the 9th's cut holds", label, got)
 			}
 		}
@@ -1301,7 +1190,7 @@ func TestAClockMovedMoreThanADayWestIsADay(t *testing.T) {
 	zone := atomic.Pointer[time.Location]{}
 	zone.Store(ahead)
 	at := &clock{t: time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)} // 02:00 on the 10th, ahead
-	ev := &events{t: t, db: own}
+	ev := &events{t: t, db: own, zone: ahead}
 	ev.phase(at.now().Add(-time.Hour), "seat-1", "t-a", "execute", "", 5, 1)
 	p, _ := publisherWith(t, own, nil, at, &loopback{t: t, into: own, node: "node-a"},
 		publisherOptions{zone: zone.Load})
@@ -1309,13 +1198,13 @@ func TestAClockMovedMoreThanADayWestIsADay(t *testing.T) {
 		t.Fatal(err)
 	}
 	zone.Store(behind)
-	ev.phase(time.Date(2026, 9, 10, 10, 30, 0, 0, time.UTC), "seat-6", "t-west", "execute", "", 60, 1)
+	ev.turn(time.Date(2026, 9, 10, 10, 30, 0, 0, time.UTC), "seat-6", "dev", "t-west", false, time.Second)
 	at.set(time.Date(2026, 9, 10, 11, 0, 0, 0, time.UTC)) // 23:00 on the 9th, behind
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("a tick inside a westward move of more than a day: %v", err)
 	}
-	for label, want := range map[string]int64{"2026-09-09": 0, "2026-09-10": 0, "2026-09-11": 60} {
-		if got := spendOnLabel(t, own, label)["seat-6"]; got != want {
+	for label, want := range map[string]int64{"2026-09-09": 0, "2026-09-10": 0, "2026-09-11": 1} {
+		if got := turnsOnLabel(t, own, label)["seat-6"]; got != want {
 			t.Errorf("the %s holds %d of the row, want %d", label, got, want)
 		}
 	}
@@ -1334,7 +1223,7 @@ func TestADayCutAfterAnOutageKeepsItsOwnStart(t *testing.T) {
 	t.Parallel()
 	own := openStore(t)
 	at := &clock{t: time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)}
-	ev := &events{t: t, db: own}
+	ev := &events{t: t, db: own, zone: time.UTC}
 	ev.phase(at.now().Add(-time.Hour), "seat-1", "t-a", "execute", "", 5, 1)
 	utc := func() *time.Location { return time.UTC }
 	p, _ := publisherWith(t, own, nil, at, &loopback{t: t, into: own, node: "node-a"},
@@ -1377,7 +1266,7 @@ func TestADayCutBeforeAnOutageKeepsItsOwnEnd(t *testing.T) {
 	t.Parallel()
 	own := openStore(t)
 	at := &clock{t: time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)}
-	ev := &events{t: t, db: own}
+	ev := &events{t: t, db: own, zone: time.UTC}
 	utc := func() *time.Location { return time.UTC }
 	p, _ := publisherWith(t, own, nil, at, &loopback{t: t, into: own, node: "node-a"},
 		publisherOptions{zone: utc})
@@ -1386,7 +1275,7 @@ func TestADayCutBeforeAnOutageKeepsItsOwnEnd(t *testing.T) {
 	}
 	ev.phase(time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC), "seat-7", "t-out", "execute", "", 70, 1)
 	keep(t.Context(), t, own, "batch-b10", custodyPhase(t, "b10",
-		time.Date(2026, 9, 10, 9, 0, 0, 0, time.UTC), "seat-2", 300))
+		time.Date(2026, 9, 10, 9, 0, 0, 0, time.UTC), time.UTC, "seat-2", 300))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}

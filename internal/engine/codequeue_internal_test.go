@@ -8,11 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	gitlethome "github.com/crewlet/crewlet/internal/gitlet/home"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -208,7 +208,7 @@ func TestAQueuedCloseIsDecidedWithinTheAppsOfWhomItsEnqueueWasMadeFor(t *testing
 		{"for a stranger", &types.WorkingFor{Kind: types.WorkingForStranger}, notClosed, nil},
 	} {
 		task := gitlethome.TaskClose{As: swe, WorkItem: item, WorkingFor: tc.madeFor}
-		actor, err := decideClose(t.Context(), r, chart, task, time.Now())
+		actor, err := decideClose(t.Context(), r, chart, task, func() fleettime.Clock { return fleettime.New(nil, nil) })
 		var refused *gitlethome.NotClosed
 		switch {
 		case tc.want == closed && err != nil:

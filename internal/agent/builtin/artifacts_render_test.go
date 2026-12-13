@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/artifactrender"
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -74,7 +75,7 @@ func newRenderRig(t *testing.T, req requesters, box *fakeShotBox) renderRig {
 	r := &fakeRenderer{}
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{Artifacts: deps, Requesters: deps.Requesters,
-		Authorize: builtin.Decide(artifactChart{}), ArtifactData: artifactDataDeps(newFakeData()),
+		Authorize: builtin.Decide(artifactChart{}, fleettime.New(nil, nil)), ArtifactData: artifactDataDeps(newFakeData()),
 		Render: builtin.RenderDeps{Renderer: r, Boxes: shotBoxes{box: box},
 			Turns: builtin.NewRenderTurns(func() time.Time { return fakeAt })},
 	}); err != nil {

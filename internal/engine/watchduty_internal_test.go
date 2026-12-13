@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/expo"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/org"
@@ -161,8 +162,10 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 	first := &worklet.WatchResult{Outcome: string(check.OutcomeFailed), Digest: "an earlier reading",
 		At: now.Add(-time.Hour)}
 	specJSON, _ := json.Marshal(spec)
+	fleet := fleettime.New(func() time.Time { return now }, nil)
 	watchOn := func(id, item string) worklet.Watch {
-		return worklet.Watch{ID: id, Task: item, Seat: "sre", Check: specJSON, Every: 300, Until: now.Add(time.Hour),
+		return worklet.Watch{ID: id, Task: item, Seat: "sre", Check: specJSON, Every: 300,
+			Until:  fleet.DeadlineIn(time.Hour),
 			WakeOn: worklet.WakeOnChange, Said: "watching github workflow run of acme/web", First: first, Last: first}
 	}
 	tracker := &fakeWatchTracker{
@@ -174,7 +177,8 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 		},
 	}
 	runs := memory.NewFleet()
-	notDue, _ := json.Marshal(watch.Run{Last: now.Add(-3 * time.Minute), Next: now.Add(2 * time.Minute), Backoff: 1})
+	notDue, _ := json.Marshal(watch.Run{Last: now.Add(-3 * time.Minute), Next: fleet.DeadlineIn(2 * time.Minute),
+		Backoff: 1})
 	for id, value := range map[string][]byte{"w-b": notDue, "w-gone": []byte(`{}`)} {
 		if err := runs.PutWatchRun(ctx, id, value); err != nil {
 			t.Fatal(err)
@@ -182,7 +186,7 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 	}
 	prober := &fakeRunProber{conclusion: "success"}
 	tick := watchTick{reader: tracker, writer: tracker, runs: runs, now: func() time.Time { return now },
-		rand: rand.New(rand.NewPCG(1, 2)),
+		fleet: fleet, rand: rand.New(rand.NewPCG(1, 2)),
 		reads: func(context.Context, string) (reads.Reads, error) {
 			return reads.Reads{Probes: github.Probes(), Probers: map[string]check.Prober{"github": prober}}, nil
 		}}

@@ -153,7 +153,11 @@ func (t *taskActivity) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 				"2031-04-16T14:30:00Z."), nil
 		}
 	}
-	answer, err := reader.Activity(ctx, q, t.deps.now())
+	now, refused := t.deps.trackerNow(worklet.TaskActivityTool)
+	if refused != nil {
+		return *refused, nil
+	}
+	answer, err := reader.Activity(ctx, q, now)
 	if err != nil {
 		return readFailure(ctx, worklet.TaskActivityTool, err), nil
 	}
@@ -228,9 +232,13 @@ func (t *myWork) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	// and owed questions. The operator surface supplies its identity through
 	// the same actor seam. It is the actor's handle, so a person bound to a
 	// seat ([PrincipalActor]) reads the seat's day, never the credential's.
+	now, refused := t.deps.trackerNow(worklet.MyWorkTool)
+	if refused != nil {
+		return *refused, nil
+	}
 	out, err := reader.MyWork(ctx, worklet.MyWorkQuery{
 		Handle: actor.Handle, Level: seatReadLevel, Agents: t.deps.agentHandles(),
-	}, t.deps.now(), t.deps.zone())
+	}, now, t.deps.zone())
 	if err != nil {
 		return readFailure(ctx, worklet.MyWorkTool, err), nil
 	}

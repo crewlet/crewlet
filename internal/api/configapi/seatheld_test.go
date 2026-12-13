@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -358,20 +359,20 @@ func TestAnUnreadableDirectoryRefusesARemovalAndNothingElse(t *testing.T) {
 
 // claimsSurface is a surface over heldDoc whose directory is the PRODUCTION
 // fold ([configapi.ClaimHolders]) over claims — one snapshot of the bindings
-// and the open invitations, as a node reads them — recording every instant it
-// was asked at.
+// and the open invitations, as a node reads them, on the fleet's time at
+// pinned — recording the bound each read was asked at.
 func claimsSurface(t *testing.T, claims iamdomain.SeatClaims) (*surface, string,
 	*[]time.Time) {
 
 	t.Helper()
 	var at []time.Time
 	s := newSurfaceWith(t, func(o *configapi.Options) {
-		o.Holders = configapi.ClaimHolders(func(_ context.Context, now time.Time) (
+		o.Holders = configapi.ClaimHolders(func(_ context.Context, fleet fleettime.Clock) (
 			iamdomain.SeatClaims, error) {
 
-			at = append(at, now)
+			at = append(at, fleet.DeadlinesPassedBy())
 			return claims, nil
-		})
+		}, fleettime.New(func() time.Time { return pinned }, nil))
 	})
 	return s, s.seed(t, heldDoc), &at
 }
@@ -381,7 +382,7 @@ func claimsSurface(t *testing.T, claims iamdomain.SeatClaims) (*surface, string,
 var samInvited = iamdomain.SeatInvitation{
 	Invitation: "018f3a9c-4d2e-7000-8000-00000000a5a1", Seat: "sam",
 	Sealed: "sealed-address-of-the-invitee", InvitedBy: "jane",
-	CreatedAt: pinned.Add(-time.Hour), ExpiresAt: pinned.Add(6 * 24 * time.Hour),
+	CreatedAt: pinned.Add(-time.Hour), ExpiresAt: fleettime.StoredDeadline(pinned.Add(6 * 24 * time.Hour)),
 }
 
 // AN INVITED SEAT CANNOT BE TAKEN OUT OF THE COMPANY (ADR-0032).
@@ -389,11 +390,11 @@ var samInvited = iamdomain.SeatInvitation{
 // An invitation HOLDS its seat: removing it or making it an agent's is refused
 // `409 seat_held` naming the invitation's id and expiry, NEVER its address (a
 // `/config` writer may be a unit's lead with no directory grant). Driven
-// through the PRODUCTION FOLD at the surface's clock. CONTROLS: no open
+// through the PRODUCTION FOLD on the fleet's time it was built with. CONTROLS: no open
 // invitation takes nothing; a person beside an invitation is named. The fold
 // answers only about seats the write takes away.
 //
-// Mutation: drop the invitation arm and the removal lands; ask at another
+// Mutation: drop the invitation arm and the removal lands; ask on another
 // clock and the instant is wrong; fold the whole snapshot and Jane's residue
 // refuses the removal of Sam's.
 func TestAnInvitedSeatCannotBeTakenOutOfTheCompany(t *testing.T) {
@@ -417,7 +418,7 @@ func TestAnInvitedSeatCannotBeTakenOutOfTheCompany(t *testing.T) {
 			res := s.do(t, tc.method, tc.path, body, summaryHeader)
 			holder := heldEntry(t, s, before, res.Code, res.Body.String(), "sam")
 			want := map[string]any{"invitation": samInvited.Invitation,
-				"expires_at": samInvited.ExpiresAt.Format(time.RFC3339)}
+				"expires_at": samInvited.ExpiresAt.Shown().Format(time.RFC3339)}
 			if !reflect.DeepEqual(holder, want) {
 				t.Errorf("the refusal names %v, want the invitation alone: %v",
 					holder, want)
@@ -435,8 +436,8 @@ func TestAnInvitedSeatCannotBeTakenOutOfTheCompany(t *testing.T) {
 					"and how to cancel it: %s", res.Body)
 			}
 			if len(*at) != 1 || !(*at)[0].Equal(pinned) {
-				t.Errorf("the directory was asked at %v, want once at the "+
-					"surface's own clock %v", *at, pinned)
+				t.Errorf("the directory was asked at %v, want once on the "+
+					"fold's fleet time %v", *at, pinned)
 			}
 		})
 	}

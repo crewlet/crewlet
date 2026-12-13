@@ -10,7 +10,7 @@ import (
 
 // A SEND CLAIM IS AGED ON THE STORE'S CLOCK, NEVER THE CLAIMING NODE'S: an
 // insight's and an issue report's `sending` record is judged stale by the
-// instant the store took it ([coord.StoodFor]), so every read hands it back,
+// instant the store took it ([coord.Stored]), so every read hands it back,
 // the held record a claim's rule is asked about included, a write's answer is
 // told none, and nothing the writer put in the field, nor its own stamp, stands
 // in for it. Held by equality alone, which no clock's pace decides.
@@ -18,44 +18,44 @@ var sendClaimCases = []fleetCase{{
 	name: "an issue report's claim is read back with the instant its store took it",
 	fn: func(h *fleetHarness) {
 		claim := h.issueReport(coord.IssueReportSending, h.now())
-		claim.StoredAt = h.now().Add(-time.Hour)
+		claim.StoredAt = coord.StoredOn[coord.InPositions](h.now().Add(-time.Hour))
 		read := func() (time.Time, time.Time) {
 			got, found, err := h.f.IssueReport(h.ctx, issueReportFingerprint)
 			listed, lerr := h.f.ListIssueReports(h.ctx)
 			if err != nil || !found || lerr != nil || len(listed) != 1 {
 				h.t.Fatalf("read back: found %v, %v; listed %d, %v", found, err, len(listed), lerr)
 			}
-			return got.StoredAt, listed[0].StoredAt
+			return got.StoredAt.Shown(), listed[0].StoredAt.Shown()
 		}
-		sendClaimStored(h, claim.StoredAt, claim.ClaimedAt, read, func(open func(time.Time) bool) time.Time {
+		sendClaimStored(h, claim.StoredAt.Shown(), claim.ClaimedAt, read, func(open func(time.Time) bool) time.Time {
 			wrote, won, err := h.f.ClaimIssueReport(h.ctx, claim,
-				func(held coord.IssueReport) bool { return open(held.StoredAt) })
+				func(held coord.IssueReport) bool { return open(held.StoredAt.Shown()) })
 			if err != nil || !won {
 				h.t.Fatalf("ClaimIssueReport: won %v, %v", won, err)
 			}
-			return wrote.StoredAt
+			return wrote.StoredAt.Shown()
 		})
 	},
 }, {
 	name: "an insight's claim is read back with the instant its store took it",
 	fn: func(h *fleetHarness) {
 		claim := insightRecord("wake.noop_share", coord.InsightSending)
-		claim.ClaimedAt, claim.StoredAt = h.now(), h.now().Add(-time.Hour)
+		claim.ClaimedAt, claim.StoredAt = h.now(), coord.StoredOn[coord.InPositions](h.now().Add(-time.Hour))
 		read := func() (time.Time, time.Time) {
 			got, found, err := h.f.InsightRecord(h.ctx, claim.Class, claim.Week)
 			listed, lerr := h.f.ListInsightRecords(h.ctx)
 			if err != nil || !found || lerr != nil || len(listed) != 1 {
 				h.t.Fatalf("read back: found %v, %v; listed %d, %v", found, err, len(listed), lerr)
 			}
-			return got.StoredAt, listed[0].StoredAt
+			return got.StoredAt.Shown(), listed[0].StoredAt.Shown()
 		}
-		sendClaimStored(h, claim.StoredAt, claim.ClaimedAt, read, func(open func(time.Time) bool) time.Time {
+		sendClaimStored(h, claim.StoredAt.Shown(), claim.ClaimedAt, read, func(open func(time.Time) bool) time.Time {
 			wrote, won, err := h.f.ClaimInsightRecord(h.ctx, claim,
-				func(held coord.InsightRecord) bool { return open(held.StoredAt) })
+				func(held coord.InsightRecord) bool { return open(held.StoredAt.Shown()) })
 			if err != nil || !won {
 				h.t.Fatalf("ClaimInsightRecord: won %v, %v", won, err)
 			}
-			return wrote.StoredAt
+			return wrote.StoredAt.Shown()
 		})
 	},
 }}

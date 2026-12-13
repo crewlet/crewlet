@@ -143,7 +143,8 @@ func TestACallInFlightIsWaitedForOnItsBridgesClock(t *testing.T) {
 		{"a bound naming no node, at the absolute bound", "", stamper, RowClockAllowance, false},
 	} {
 		now := stampedAt.Add(c.at)
-		coord := &Coordinator{incarnation: c.node, now: func() time.Time { return now }}
+		coord := &Coordinator{incarnation: c.node, now: func() time.Time { return now },
+			fleet: fleetOf(func() time.Time { return now })}
 		call := BridgeCall{Name: "slow_tool", Until: stampedAt, UntilClock: c.on}
 		waiting, left := coord.stillWaited([]BridgeCall{call}, PendingRun{}, nil)
 		if got := len(waiting) == 1 && len(left) == 0; got != c.waited {

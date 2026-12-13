@@ -85,11 +85,14 @@ type Codec struct {
 // for the fleet (runtoken.ErrNoKeyring) or an unset clock. clock is the fleet's
 // time, the engine's FleetTime(): a ticket is minted on the node serving its
 // frame and opened on whichever node serves its origin, so its expiry is a
-// fleettime.Deadline (ADR-0203).
+// fleettime.Deadline (ADR-0203). Every ticket is a frame bound to a
+// credential's lineage and ending with it, so the clock is held to
+// [fleettime.WindowClockErr].
 func New(m runtoken.Material, clock fleettime.Clock) (*Codec, error) {
 	if clock.IsZero() {
 		return nil, errors.New("ticket: New's clock is unset; pass the engine's FleetTime()")
 	}
+	clock = clock.WithinAtMost(fleettime.WindowClockErr)
 	signer, err := runtoken.New(runtoken.Options{Domain: Domain, Material: m, Clock: clock})
 	if err != nil {
 		return nil, fmt.Errorf("ticket: %w", err)

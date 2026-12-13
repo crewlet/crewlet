@@ -205,6 +205,12 @@ type Config struct {
 	// repository to the running job's row, as no other phase does. Nil offers none.
 	Checkout tools.Callable
 
+	// Browser is the tool a browser seat's executor run waits through for a
+	// person to hand its browser back (`wait_for_browser`, ADR-0191), offered
+	// beside the ask: no other phase's run has a browser a person can take.
+	// Nil offers none, as for every seat without a browser.
+	Browser tools.Callable
+
 	// Hold records a call the executor's run makes to a tool at Needs approval as
 	// the question it parks on (internal/agent/builtin's CallHold, ADR-0077),
 	// installed on that run's surface alone. Nil holds none and the surface
@@ -710,6 +716,13 @@ type RunRecord struct {
 	// run ([turn.Work.RefusedReplies], sandbox.PendingRun.RoundRefusals), carried
 	// to the round's reviewer.
 	RefusedReplies []turn.RefusedReply
+
+	// BrowserHolds are the people who held the run's browser in its round, and
+	// BrowserHoldsDropped how many earlier ones its record dropped
+	// ([turn.Work.BrowserHolds], sandbox.PendingRun.BrowserHolds), carried to
+	// the round's reviewer.
+	BrowserHolds        []turn.BrowserHold
+	BrowserHoldsDropped int
 }
 
 // Sandboxed reports whether the record names the run's harness or its box: whether
@@ -1017,7 +1030,11 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 		// AND WHAT THE RUN WAS NEVER GIVEN, for its reviewer: a reply refused as too
 		// large is in no call.
 		RefusedReplies: w.run.RefusedReplies,
-		Rescued:        !submitted,
+		// AND WHO HELD ITS BROWSER, while its browser tools did nothing there
+		// apart from a call started before the take reached its box.
+		BrowserHolds:        w.run.BrowserHolds,
+		BrowserHoldsDropped: w.run.BrowserHoldsDropped,
+		Rescued:             !submitted,
 	}, describe(w.surface)
 }
 
@@ -1064,6 +1081,7 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 		OpenQuestions:     w.OpenQuestions,
 		Produced:          reviewArtifact(w),
 		ToolLog:           reviewLog(w, r.cfg.SkipNames),
+		BrowserHolds:      browserHolds(w.BrowserHolds, w.BrowserHoldsDropped),
 		RefusedReplies:    refusedReplies(w.RefusedReplies),
 		Delivered:         prompts.DeliveredRefs(w.Refs, w.RefsElided),
 		EarlierIterations: r.priorWork(ctx, history),
@@ -1569,36 +1587,42 @@ func (r *Runner) consider(ctx context.Context, ph phase.Phase, iteration, hostRo
 		attribute.Int("crewlet.granted", granted),
 		attribute.Int("crewlet.total_tokens", decision.Tokens()))
 
-	if err := charge(ctx, r.cfg.Budget, decision.Tokens()); err != nil {
+	day, err := charge(ctx, r.cfg.Budget, decision.Tokens())
+	if err != nil {
 		log.WarnContext(ctx, "extension_judge_over_budget", "phase", ph,
 			"iteration", iteration, "tokens", decision.Tokens(), "error", err.Error())
 		granted = 0
 	}
-	r.emitter().judged(ctx, ph, iteration, hostRound, granted, decision, began, judged)
+	r.emitter().judged(ctx, ph, iteration, hostRound, granted, decision, began, judged, day)
 	return granted, decision
 }
 
 // charge meters a model call the tool loop did not make, once made: the meter
-// records it whether or not it fits.
+// records it whether or not it fits, and the day it counted in is answered
+// either way. A call that charged no tokens names the day the meter would
+// charge now ([toolloop.BudgetMeter.Day]), so its record counts it somewhere.
 //
 // An unreachable counter is NOT a refusal (the loop's own three-valued rule),
 // but here both end the same way: the caller declines to extend and says why.
-func charge(ctx context.Context, meter toolloop.BudgetMeter, tokens int) error {
-	if meter == nil || tokens <= 0 {
-		return nil
+func charge(ctx context.Context, meter toolloop.BudgetMeter, tokens int) (string, error) {
+	if meter == nil {
+		return "", nil
+	}
+	if tokens <= 0 {
+		return meter.Day(), nil
 	}
 	outcome, err := meter.Spend(ctx, tokens)
 	if err != nil {
-		return fmt.Errorf("charging the extension judge: %w", err)
+		return outcome.Day, fmt.Errorf("charging the extension judge: %w", err)
 	}
 	if outcome.OK {
-		return nil
+		return outcome.Day, nil
 	}
 	scope := outcome.Scope
 	if scope == "" {
 		scope = "org"
 	}
-	return fmt.Errorf("the %s budget refused %d tokens (%d of %d used)",
+	return outcome.Day, fmt.Errorf("the %s budget refused %d tokens (%d of %d used)",
 		scope, tokens, outcome.Used, outcome.Limit)
 }
 
@@ -1759,6 +1783,15 @@ func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round
 			return nil, fmt.Errorf("runner: %s: %w", ph, err)
 		}
 		active = append(active, r.cfg.Checkout.Name())
+	}
+	// AND ITS WAIT FOR A PERSON TO HAND ITS BROWSER BACK, for the same reason.
+	if ph == phase.Execute && r.cfg.Browser != nil {
+		var err error
+		snapshot, err = snapshot.With(tools.Entry{Tool: r.cfg.Browser, Origin: tools.OriginBuiltin})
+		if err != nil {
+			return nil, fmt.Errorf("runner: %s: %w", ph, err)
+		}
+		active = append(active, r.cfg.Browser.Name())
 	}
 
 	// The discovery pair reaches its surface through a closure, a real cycle:
@@ -2038,6 +2071,17 @@ func refusedReplies(replies []turn.RefusedReply) string {
 		out = append(out, prompts.RefusedReply{Messages: r.Messages, Bytes: r.Bytes, MaxBytes: r.MaxBytes})
 	}
 	return prompts.RefusedReplies(out)
+}
+
+// browserHolds is the people who held the round's browser as the review
+// prompt renders them ([prompts.BrowserHolds]).
+func browserHolds(holds []turn.BrowserHold, dropped int) string {
+	out := make([]prompts.BrowserHold, 0, len(holds))
+	for _, h := range holds {
+		out = append(out, prompts.BrowserHold{Seat: h.Seat, From: h.From, To: h.To, EndedBy: h.EndedBy,
+			Result: h.Result})
+	}
+	return prompts.BrowserHolds(out, dropped)
 }
 
 // calls converts a surface's record into ledger calls.

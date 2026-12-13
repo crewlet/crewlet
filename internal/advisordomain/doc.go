@@ -47,8 +47,14 @@
 //
 //   - `open` only where the key has no non-closed episode ([ErrExists]), and
 //     its hold has lapsed or the new severity ranks above the hold's
-//     (`blocks` > `costs` > `note`; else [ErrHeld]). The hold's lapse is a
-//     clock reading, so it is the writer's alone: the applier reads no clock.
+//     (`blocks` > `costs` > `note`; else [ErrHeld]). A dismissal carries its
+//     hold as a span ([Hold]), which the applier sets from the record's own
+//     broker instant; the writer judges the lapse on the advisor log's clock
+//     ([LogClock]), and one it could not read lapses nothing. A hold lapses
+//     on its RAW broker instant plus the span: the stored lapse is that
+//     instant floored to the microsecond, so the writer and the expiry lift
+//     it only strictly past the stored microsecond. Only the writer reads a
+//     clock.
 //   - `revise`, `refresh` and `explain` on a non-closed episode.
 //   - `move`: open to applied; applied to open (`ineffective`, which adds the
 //     fix's digest to the key's ineffective list); open or applied to closed
@@ -67,8 +73,10 @@
 // episodes and their history after [ClosedRetention] (a key's row stays while
 // it has an episode, a standing hold or an ineffective fix), runs after
 // [RunRetention], reports after [ReportRetention] and cleared alarm episodes
-// after [AlarmRetention]. No cutoff may reach inside its retention, and a day
-// is swept once.
+// after [AlarmRetention], each judged on the log's clock: the applier cuts
+// at the expiry record's broker instant less the span it carries, against the
+// broker instant it stamped each row with, and a zero instant or span cuts
+// nothing. No span is shorter than its retention, and a day is swept once.
 //
 // # The applier judges no text
 //
@@ -93,5 +101,5 @@
 // and ineffective fixes; [Reader.Counts] the open ones by severity; the runs
 // ([Reader.LatestRun], [Reader.Run], [Reader.PendingRequests],
 // [Reader.LastRunOfClasses], and [Reader.Unowned], the runs whose holder
-// stopped mid-run); the reports; and the alarm episodes since an instant.
+// stopped mid-run); the reports; and the alarm episodes since a broker instant.
 package advisordomain

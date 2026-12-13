@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -888,7 +889,7 @@ func TestThePageTrashIsTheContainersLeads(t *testing.T) {
 func TestEveryRouteThatChangesAToolSkillNeedsAdmin(t *testing.T) {
 	t.Parallel()
 	operator := person("root", iam.GrantDoclet)
-	operator.ReauthAt = time.Now().Add(time.Hour)
+	operator.ReauthAt = fleettime.New(nil, nil).LapseIn(time.Hour)
 	for _, c := range []struct {
 		method, target string
 		body           any
@@ -910,7 +911,7 @@ func TestEveryRouteThatChangesAToolSkillNeedsAdmin(t *testing.T) {
 			r.kb.page.Page.Author = "root"
 			halves := r.halves()
 			halves.Pages.SkillsContainer = func() string { return "ts" }
-			svc, err := workapi.New(workapi.Options{
+			svc, err := workapi.New(workapi.Options{Clock: fleettime.New(nil, nil),
 				Halves: serving(halves), Chart: chart{},
 				Operator: r.operator(chart{}, serving(halves)), Audit: r.audit})
 			if err != nil || svc == nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/caveat/caveattest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -124,7 +125,7 @@ func everyLandedAnswer(t *testing.T) map[string]tools.Result {
 		if human, _ := authz.HumanOnlyOf(authz.Action(name)); human {
 			deps := writeDeps(newGitletHost(), &codeWrites{})
 			deps.Actor, deps.Placement = builtin.PrincipalActor, purgePlacement{}
-			tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+			tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 				name)
 			args, ok := personArgs[name]
 			if !ok {
@@ -162,7 +163,7 @@ func everyLandedAnswer(t *testing.T) map[string]tools.Result {
 	// AND THE PERSON'S OWN COMMENT MARK, served beside the artifacts tools.
 	f := newFakeArtifacts()
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
-		Artifacts: artifactDeps(f, artifactChart{}, requesters{}), Authorize: builtin.Decide(artifactChart{})}) {
+		Artifacts: artifactDeps(f, artifactChart{}, requesters{}), Authorize: builtin.Decide(artifactChart{}, fleettime.New(nil, nil))}) {
 		if tool.Name() != builtin.ArtifactMarkInboxTool {
 			continue
 		}

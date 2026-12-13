@@ -26,8 +26,10 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/commentanchor"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/codesearch"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
@@ -94,6 +96,7 @@ var handsOverWords = map[string]string{
 	builtin.SearchWorkItemsTool:      "TestEveryUntrustedReadIsFenced/search_work_items",
 	worklet.TaskActivityTool:         "TestEveryUntrustedReadIsFenced/task_activity",
 	chatlet.UpdateChannelTool:        "TestEveryUntrustedReadIsFenced/update_channel",
+	builtin.WaitForBrowserTool:       "TestAHandBackNoteReachesTheModelFencedAsAColleaguesWords",
 	worklet.WorkInboxTool:            "TestEveryUntrustedReadIsFenced/work_inbox",
 }
 
@@ -203,6 +206,10 @@ type sweepCall struct {
 	// refused is the refusal the variant is answered with, where the answer
 	// that hands words over IS a refusal (a stale publish).
 	refused tools.Refusal
+	// job is the executor's job the call is made from, as its bridge names it
+	// (turnctx.WithJob): "" for every call but the one a tool that waits on
+	// its job's browser needs.
+	job string
 }
 
 func (c sweepCall) name() string {
@@ -272,6 +279,11 @@ func sweepCalls(t *testing.T) []sweepCall {
 			if name == builtin.MessageRunTool || name == builtin.WaitForRunTool {
 				c.refused = tools.RefusalUnavailable
 			}
+			// A WAIT FOR A HAND-BACK is made from the job whose browser it
+			// waits on, which names it.
+			if name == builtin.WaitForBrowserTool {
+				c.job = sweepJob
+			}
 			out = append(out, c)
 		}
 		for _, v := range sweepVariants(r) {
@@ -306,6 +318,10 @@ const sweepSessionTurn = "0193f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c6d"
 // sweepWords marks the words the rig's stores hold, so an answer that carries
 // them is found whatever else it carries.
 const sweepWords = "SWEEP-WORDS"
+
+// sweepJob is the executor's job the sweep's wait for a hand-back is made
+// from ([sweepCall.job]).
+const sweepJob = "0193f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c6e"
 
 func newSweepRig(t *testing.T) *sweepRig {
 	t.Helper()
@@ -425,12 +441,13 @@ func newSweepRig(t *testing.T) *sweepRig {
 	poison(t, reflect.ValueOf(&session).Elem(), words)
 	kept.replace("agent-cto", session.Turn, &session)
 
-	deps := builtin.Deps{
+	deps := builtin.Deps{Fleet: fleettime.New(nil, nil),
 		A2A: &asker{}, Skills: store, Refinable: store,
 		Episodes: episodes, Diary: &diaryStore{}, Onboarding: &onboardingStore{},
 		Sessions:   kept.deps(),
 		ToolSkills: sweepToolSkills{}, Knowledge: sweepSearcher{words: words},
 		Work: builtin.WorkDeps{
+			Fleet:  fleettime.New(nil, nil),
 			Reader: trk, Writer: trk.as, Search: trk, Inbox: trk,
 			ProjectWriter: func(builtin.Actor) builtin.ProjectWriter { return trk },
 			Merges:        trk.merges, Moves: trk.moves, Dependencies: trk.depends,
@@ -441,7 +458,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 		ArtifactData: artifactDataDeps(data),
 		Chat:         chatDeps(talk),
 		Code:         codeWire,
-		Authorize:    builtin.Decide(chartLeads),
+		Authorize:    builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}
 	seat := tools.NewRegistry()
 	if _, err := builtin.Register(seat, deps); err != nil {
@@ -454,6 +471,15 @@ func newSweepRig(t *testing.T) *sweepRig {
 		if err := seat.RegisterWith(tool, tools.OriginBuiltin, tools.Annotations{}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// AND A BROWSER SEAT'S WAIT FOR A HAND-BACK, handed to its executor's
+	// surface outside the registry too: the end it answers carries the
+	// sweep's words in every field its record declares.
+	handedBack := control.Ends{Outcome: control.OutcomeEnded, Next: "plain"}
+	poison(t, reflect.ValueOf(&handedBack).Elem(), words)
+	if err := seat.RegisterWith(builtin.NewWaitForBrowser(sweepBrowserWaits{ends: handedBack}),
+		tools.OriginBuiltin, tools.Annotations{}); err != nil {
+		t.Fatal(err)
 	}
 
 	// THE OPERATOR CATALOGUE OVER THE SAME STORES, acting as whoever the
@@ -532,11 +558,14 @@ func (r *sweepRig) call(t *testing.T, c sweepCall) (tools.Result, error) {
 	}
 	if c.surface == "operator" {
 		founder, _ := iam.From(personBoundTo("founder", iam.AllGrants...))
-		founder.ReauthAt = time.Now().Add(time.Hour).UTC()
+		founder.ReauthAt = fleettime.New(nil, nil).LapseIn(time.Hour)
 		return entry.Tool.Call(withRequestKey(iam.WithPrincipal(context.Background(), founder), request(5)),
 			c.args)
 	}
 	ctx := turnctx.WithPrincipal(t.Context(), r.turn)
+	if c.job != "" {
+		ctx = turnctx.WithJob(ctx, c.job)
+	}
 	if tool, ok := entry.Tool.(tools.SeatCallable); ok {
 		return tool.CallForTurn(ctx, r.turn, c.args)
 	}

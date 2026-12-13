@@ -67,6 +67,7 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		// A WRITER, so it embeds each note as it is written — read at call
 		// time, like every other embed seam (see [Engine.embedText]).
 		deps.Diary = learning.NewDiary(db, learning.WithEmbed(e.embedText))
+		deps.Fleet = e.FleetTime()
 		deps.Onboarding = learning.NewOnboarding(db)
 	}
 	// THE REGISTRY, NOT ITS CONTENT: load_tool_skill is registered whenever
@@ -80,7 +81,7 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// are cloned into its lease and an apply does not rebuild the clone, so a
 	// decision holding this epoch's chart would refuse a seat its own work
 	// after a reorganisation. [ChartAuthorityOf] asks the engine each time.
-	deps.Authorize = builtin.Decide(ChartAuthorityOf(e))
+	deps.Authorize = builtin.Decide(ChartAuthorityOf(e), e.FleetTime())
 	// AND WHO EACH TURN ACTS FOR, bound by the gate to every call in a turn
 	// somebody woke: each app verb is held to the apps that somebody uses
 	// (ADR-0109). Left out, a seat would use every app for anybody.
@@ -155,7 +156,7 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// AND ITS CALLS THAT NEED APPROVAL, on the same row, their arguments
 	// sealed under the fleet keyring.
 	if hold := builtin.NewCallHold(runAsks{engine: e}, sandbox.NewCallSeal(e.cipher), heldActs{engine: e},
-		delegatedRules{engine: e}).OnIncarnation(e.incarnation); hold != nil {
+		delegatedRules{engine: e}, e.FleetTime).OnIncarnation(e.incarnation); hold != nil {
 		c.HoldTool = hold
 	}
 	// THE EXECUTOR RUN'S CHECKOUT, where the code tools serve on this
@@ -166,6 +167,12 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		if tool := builtin.NewCodeCheckout(runCheckouts{engine: e}); tool != nil {
 			c.CheckoutTool = tool
 		}
+	}
+	// AND ITS WAIT FOR A PERSON TO HAND ITS BROWSER BACK, on the job's control
+	// in this node's bridge when it is called; a browser seat's run's alone
+	// ([Company.RunnerFor]).
+	if tool := builtin.NewWaitForBrowser(runBrowserWaits{engine: e}); tool != nil {
+		c.BrowserWaitTool = tool
 	}
 	// THE SHARED MCP SERVERS, straight after the builtins, since every
 	// seat's surface is cloned from this one. Per-role children belong to a

@@ -15,6 +15,7 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type { ArtifactDetail } from "~/protocol/index.ts";
+import { eventually } from "~/test/settle.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { DraftPin } from "./layer.tsx";
 import { CommentsScope, type ArtifactComments, type CommentDraft } from "./state.tsx";
@@ -117,18 +118,17 @@ async function open(w: number, h: number, x: number, y: number, draft: Omit<Comm
       </WithViewer>,
     ),
   );
-  for (let i = 0; i < 60; i++) {
-    const panel = document.querySelector<HTMLElement>(".crewlet-popover");
-    const img = panel?.querySelector("img");
-    if (panel?.style.top && (!img || img.complete)) {
-      // MEASURED ONCE IT HAS ARRIVED: its entrance rises from below where it is placed.
-      await Promise.all(panel.getAnimations().map((a) => a.finished));
-      const pin = document.querySelector(".artifact-comment-pin")!.getBoundingClientRect();
-      return { panel, pin, stage: host.getBoundingClientRect() };
-    }
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-  }
-  throw new Error("the draft was never placed");
+  const panel = await eventually(() => {
+    const placed = document.querySelector<HTMLElement>(".crewlet-popover");
+    expect(placed?.style.top, "the draft was never placed").toBeTruthy();
+    const img = placed!.querySelector("img");
+    expect(!img || img.complete, "the draft's image never loaded").toBe(true);
+    return placed!;
+  });
+  // MEASURED ONCE IT HAS ARRIVED: its entrance rises from below where it is placed.
+  await Promise.all(panel.getAnimations().map((a) => a.finished));
+  const pin = document.querySelector(".artifact-comment-pin")!.getBoundingClientRect();
+  return { panel, pin, stage: host.getBoundingClientRect() };
 }
 
 const within = (inner: DOMRect, outer: DOMRect) =>

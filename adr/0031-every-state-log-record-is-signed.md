@@ -74,6 +74,10 @@
   - `internal/estate.TestAWriteReplayedAfterItsNodeRestartsRunsOnce`
   - `internal/engine.TestARemovalReplayedAfterTheMemberRestartsRemovesNothing`
   - `internal/engine.TestEverySignedAskChannelSaysWhatAReplayAfterARestartDoes`
+  - `internal/browser/screen.TestAChangeAGestureHereStoredEndsTheSharedReadOfItsLaunch`
+  - `internal/api/browserapi.TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse`
+  - `internal/browser/control.TestAnInputTheFleetDidNotSignPlaysNothing`
+  - `internal/browser/control.TestOnlyTheSeatsHolderAnswersAnInputAndAMoveIsAskedAgain`
 - **Cost-when-tried:** both readers shipped handing the frame on, and neither failed as a signature bug. The applier put the framed bytes on `Record.Payload`, which every domain decodes, so every record came back `invalid character 'c' looking for beginning of value` from inside the apply transaction — the position never moved, health read the node as BEHIND rather than broken, and it shed its seats to a peer that would have done the same. The change feed read the same bytes and acknowledged each one under its own rule for a record it cannot decode, so every notification in the company stopped.
 - **Tag-status:** unreleased
 
@@ -509,10 +513,14 @@ The ids the holder keeps through the allowance are bounded by that pace. A node
 asks one launch's holder at most once a second, a watch, a renewal or an unwatch
 alike, across one follower of the launch and the next, and reads it at most once
 in ten seconds, whatever its readers do (`readReuse`): one ask serves every
-reader, and none of them leaving cuts it short. So over the two hours the holder
-keeps an id, one launch and viewer node leave it at most 7,200 ids of watches
-and unwatches and 720 of reads, 7,920 in all, about 0.8 MB at about a hundred
-bytes an id; a follower renewing at its pace, every ten seconds, leaves 720.
+reader, and none of them leaving cuts it short. A change to who controls the
+browser that a person's gesture stored on the node ends that sharing
+(`Reader.Forget`), so their next read there asks afresh: at most one ask more a
+change, each a write of theirs to the coordination store. So over the two hours
+the holder keeps an id, one launch and viewer node leave it at most 7,200 ids
+of watches and unwatches and 720 of reads, 7,920 in all, about 0.8 MB at about
+a hundred bytes an id, and one more a change its gestures stored; a follower
+renewing at its pace, every ten seconds, leaves 720.
 
 ## Amendment: every request channel states its allowance
 
@@ -566,3 +574,26 @@ What the wider window admits is held per channel:
   from the request's arrival on its own clock to end its read while the asker
   still listens, whatever either clock reads. A replay carrying no wait is
   refused.
+
+## Amendment: a person's hand-back of a seat's browser is an instruction
+
+A person hands a seat's browser back through any node, which asks the node
+holding the seat to carry it out: that node ends the person's control and
+hands the box their note, which the agent reads as their words
+([ADR-0191](0191-a-person-takes-a-seats-browser-under-a-lease-and-its-box-holds-the-agent-off.md)'s
+amendment). So the hand-back is an instruction channel, signed in key domains
+of its own (`browser.input.request`, `browser.input.reply`), on one subject per
+node, a request read whole or not at all; the signed-channel gate counts 35
+domains past the state logs' with its two. It states the view channel's
+allowance for two clocks, two hours (`control.InputClockAllowance`), for that
+channel's reason.
+
+What a replay does there: nothing. The holder takes each request once, until
+its deadline and the allowance have passed, under the guard every signed
+channel keeps, and only the process the request names takes it: another
+process of its node, one restarted since the request was sent among them,
+answers `moved` before any job is asked. And a job carries a hand-back out as
+a compare-and-set at the hold's epoch for the owner the request names, so a
+copy that reached one would end nothing the first ended, tell no note twice,
+and end no later hold, nor another person's. The guard keeps a few ids a hold,
+since a person hands a hold back once, at about 20 bytes an id.

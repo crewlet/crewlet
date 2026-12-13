@@ -61,7 +61,7 @@ func TestAFilledVectorReachesAPeerHoldingTheVectorlessNote(t *testing.T) {
 	at := time.Now().UTC().Add(-time.Hour)
 	note := learning.DiaryEntry{
 		ID: "d1", AgentID: seat.AgentID, Kind: learning.DiaryLong,
-		Content: "the release train is thursdays", Source: "reflect", CreatedAt: at,
+		Content: "the release train is thursdays", Source: "reflect", CreatedAt: startedAt(at),
 	}
 	if err := learning.NewDiary(holder).Write(ctx, note); err != nil {
 		t.Fatalf("write the note: %v", err)
@@ -127,7 +127,7 @@ func TestAReembeddedNoteReplacesAPeersCopyFromTheOldModel(t *testing.T) {
 	note := learning.DiaryEntry{
 		ID: "d1", AgentID: seat.AgentID, Kind: learning.DiaryLong,
 		Content: "the release train is thursdays", Source: "reflect",
-		CreatedAt: time.Now().UTC(), Embedding: []float32{1, 0}, EmbeddingModel: "model-a",
+		CreatedAt: startedAt(time.Now().UTC()), Embedding: []float32{1, 0}, EmbeddingModel: "model-a",
 	}
 	if err := learning.NewDiary(holder).Write(ctx, note); err != nil {
 		t.Fatalf("write the note: %v", err)
@@ -164,7 +164,7 @@ func TestARefillAtANewWidthReplacesAPeersCopyAtTheOld(t *testing.T) {
 	note := learning.DiaryEntry{
 		ID: "d1", AgentID: seat.AgentID, Kind: learning.DiaryLong,
 		Content: "the release train is thursdays", Source: "reflect",
-		CreatedAt: time.Now().UTC(), Embedding: []float32{1, 0}, EmbeddingModel: "model-a",
+		CreatedAt: startedAt(time.Now().UTC()), Embedding: []float32{1, 0}, EmbeddingModel: "model-a",
 	}
 	if err := learning.NewDiary(holder).Write(ctx, note); err != nil {
 		t.Fatalf("write the note: %v", err)

@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -53,7 +54,7 @@ func (v *visibility) seen() []time.Time {
 func TestAPushedChangeIsTimedFromItsRecordWhenSomebodyIsShownIt(t *testing.T) {
 	t.Parallel()
 	judge := &visibility{}
-	svc := buildService(t, stream.Options{Rooms: stream.Rooms{Access: newAccess(),
+	svc := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil), Rooms: stream.Rooms{Access: newAccess(),
 		Stores: stores{}, Presence: nopPresence{}}, Objectives: judge})
 	stored := time.Date(2026, 10, 18, 9, 0, 0, 0, time.UTC)
 	at := func(i int) time.Time { return stored.Add(time.Duration(i) * time.Second) }
@@ -104,7 +105,7 @@ func TestAPushedChangeIsTimedFromItsRecordWhenSomebodyIsShownIt(t *testing.T) {
 func TestAnInboxMovementIsTimedFromItsRecordsWhenSomebodyWatches(t *testing.T) {
 	t.Parallel()
 	judge := &visibility{}
-	svc := buildService(t, stream.Options{Objectives: judge})
+	svc := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil), Objectives: judge})
 	stored := time.Date(2026, 10, 18, 9, 0, 0, 0, time.UTC)
 	lead := stream.NewClient(reader)
 	svc.Hub().Register(lead)

@@ -87,7 +87,7 @@ type LineageRow struct {
 	// a step-up surface asks to be recent, and it is the SESSION's fact
 	// rather than the person's: proof on one device says nothing about
 	// another, and a step-up re-proves by opening a new session.
-	ProvedAt time.Time
+	ProvedAt fleettime.Proved
 
 	// EnrolmentOnly marks a session its sign-in opened on a password alone
 	// where the deployment requires a second factor the person does not

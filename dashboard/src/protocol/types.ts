@@ -2152,8 +2152,9 @@ export interface ScheduleRow {
  *  each with what became of it.
  *
  *  `outcome` is what the scheduler recorded (`fired`, `fired_manually` for a
- *  run a person asked for now, off the cron, `skipped_catchup`, or
- *  `skipped_paused` for a runner seat that was paused when the fire came due),
+ *  run a person asked for now, off the cron, `skipped_catchup`,
+ *  `skipped_paused` for a runner seat that was paused when the fire came due,
+ *  or `skipped_held` for a company on hold when it came due),
  *  or `skipped_superseded` for a fire its seat did not run because a later
  *  fire of the same schedule ran in its place. None of them is a turn's
  *  outcome: nothing here can say a turn failed; the turn says that. */
@@ -2172,7 +2173,13 @@ export interface ScheduleRunRow {
   scheduled_at: string;
   fired_at: string;
   outcome:
-    "fired" | "fired_manually" | "skipped_catchup" | "skipped_paused" | "skipped_superseded" | "";
+    | "fired"
+    | "fired_manually"
+    | "skipped_catchup"
+    | "skipped_paused"
+    | "skipped_held"
+    | "skipped_superseded"
+    | "";
   trace_id: string;
 }
 
@@ -5657,13 +5664,16 @@ export interface ExecutorBrowserAnswer {
   floor: number;
   /** Null where the job's record names no browser. */
   browser: ExecutorBrowserRecord | null;
-  /** What the browser is doing, as the holder last heard; "" where the holder
-   *  was not asked or has heard no state. */
+  /** What the browser is doing, as the holder last heard; "" before it heard a
+   *  state. It, `checkin`, `relay_seen` and the watchers are the hub's account
+   *  of the box, sent only with the hub's own `ready` or `helper_silent`:
+   *  empty with an outcome the record decides, with `owner_silent`, and from a
+   *  holder serving no screen for the job. */
   running: "" | (typeof BROWSER_RUN_STATES)[number];
-  /** Null before the relay checked in, and where the holder was not asked. */
+  /** Null before the relay checked in. */
   checkin: BrowserCheckin | null;
   /** When the holder last heard the box's relay, by its clock; null before it
-   *  has, and where the holder was not asked. */
+   *  has. */
   relay_seen: string | null;
   /** Who watches, each person once, at most 64, and how many more. */
   watchers: BrowserWatcher[];
@@ -6036,6 +6046,12 @@ export interface Frame {
    *  answer. Never omitted there — and waited out, through
    *  `unavailableRetryMs`, by everything that asks again. */
   retry_after?: number;
+  /** On a `feature_withheld` error frame: the feature whatever runs the engine
+   *  withholds from the company (ADR-0209). Absent on every other frame. */
+  feature?: string;
+  /** On a `feature_withheld` error frame: the plan page to ask for it on,
+   *  `want` set to it; absent where none is set, and on every other frame. */
+  plan_page?: string;
   /** On an `artifact_join` error frame: the artifact whose room was refused
    *  (with the join's `id`) or withdrawn (with no `id`, because the reader's
    *  access narrowed while they were in it). Absent on every other frame: a

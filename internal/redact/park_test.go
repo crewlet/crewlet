@@ -253,6 +253,52 @@ func TestTakesAreServedInTheOrderTheyCame(t *testing.T) {
 	})
 }
 
+// A TAKE OF THE FIRST LINE IS SERVED BEFORE EVERY ORDINARY TAKE WAITING, and
+// the takes of each line in the order they came: with the one set taken, two
+// ordinary takes and then two first takes wait, and the set given back goes to
+// the first takes in turn, then the ordinary ones in turn.
+//
+// Mutations, each red: serve the two lines as one queue; serve the first line
+// latest first.
+func TestAFirstTakeIsServedBeforeEveryOrdinaryTakeWaiting(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		sets := redact.NewStageBuffers(1)
+		set, err := sets.Take(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		served := make(chan string, 4)
+		for _, name := range []string{"ordinary 1", "ordinary 2", "first 1", "first 2"} {
+			take := sets.Take
+			if strings.HasPrefix(name, "first") {
+				take = sets.TakeFirst
+			}
+			go func() {
+				set, err := take(t.Context())
+				if err != nil {
+					t.Errorf("%s answered %v", name, err)
+					return
+				}
+				served <- name
+				s := redact.NewLiveStream(io.Discard)
+				s.Resume(set)
+				s.Park()
+			}()
+			synctest.Wait()
+		}
+		s := redact.NewLiveStream(io.Discard)
+		s.Resume(set)
+		s.Park()
+		for _, want := range []string{"first 1", "first 2", "ordinary 1", "ordinary 2"} {
+			if got := <-served; got != want {
+				t.Fatalf("%s was served where %s was due: want the first line, then the ordinary one, each "+
+					"in the order it came", got, want)
+			}
+		}
+	})
+}
+
 // AN ADVANCE THROUGH A WARM SET ALLOCATES NO STAGE BUFFER: a live stream
 // written 64 KiB at a time, each write resumed with the free list's one set,
 // flushed and parked, allocates its stages' buffers in its first advances and

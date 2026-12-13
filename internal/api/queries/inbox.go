@@ -94,7 +94,7 @@ func (s Sources) workInbox(ctx context.Context, p Params) (any, error) {
 		}
 		q.Since = at
 	}
-	answer, err := s.Work.Inbox(ctx, q, s.clock())
+	answer, err := s.Work.Inbox(ctx, q, s.trackerNow())
 	switch {
 	case errors.Is(err, worklet.ErrBadQuery):
 		// THE CALLER'S, like a malformed `since` above: a cursor that is
@@ -174,21 +174,21 @@ func (s Sources) composedInbox(ctx context.Context, p Params) (any, error) {
 	}
 	if kept {
 		d := authz.Decide(ctx, principal, authz.ActionInboxRead,
-			authz.Object{Kind: authz.KindPerson, ID: handle, Owner: handle}, s.Chart, s.clock())
+			authz.Object{Kind: authz.KindPerson, ID: handle, Owner: handle}, s.Chart, s.FleetTime)
 		switch {
 		case d.Unknown():
 			return nil, fmt.Errorf("%w: this node cannot decide whether %s's work notices are the caller's to "+
 				"read yet: %w", ErrUnavailable, handle, d.Err)
 		case d.Allowed:
 			sources = append(sources, trackerInbox{work: s.Work, fresh: fresh.On(topics.TrackerLogStream),
-				now: s.clock()})
+				now: s.trackerNow()})
 		}
 	}
 	// THE CODE HALF IS GITLET'S, as the tracker's is Worklet's: a caller
 	// without the app is listed and counted no code notice (ADR-0110). Decided
 	// as Gitlet's rows are ([authz.ActionCodeRead]) — whose inbox it is was
 	// decided for the whole inbox above, so the app is all that is left.
-	codeHalf := authz.Decide(ctx, principal, authz.ActionCodeRead, authz.Object{}, s.Chart, s.clock())
+	codeHalf := authz.Decide(ctx, principal, authz.ActionCodeRead, authz.Object{}, s.Chart, s.FleetTime)
 	if codeHalf.Unknown() {
 		return nil, fmt.Errorf("%w: this node cannot decide whether the caller uses Gitlet yet: %w",
 			ErrUnavailable, codeHalf.Err)

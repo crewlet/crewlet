@@ -1,9 +1,10 @@
 /**
  * Each loaded history page's checks and changes, asked once per page; asked
- * again each minute only while a check on screen is still running. A re-ask
- * the node could not answer yet is asked again on the wait it named, and one
- * it said no wait answers is said beside the marks drawn and leaves the
- * minute's asks until Try again.
+ * again each minute only while a check on screen is still running. An ask the
+ * node could not answer yet, a page's first or a re-ask, is asked again on
+ * the wait it named, quietly: a first leaves its page unanswered meanwhile,
+ * and a re-ask keeps the marks drawn. A re-ask it said no wait answers is
+ * said beside the marks drawn and leaves the minute's asks until Try again.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -99,7 +100,8 @@ export function useCommitMarks(repo: string, pages: readonly (readonly string[])
 
   const ask = useCallback(
     function ask(key: string, oids: string) {
-      if (asking.current.has(key)) return;
+      // INSIDE A WAIT THE ENGINE NAMED the page is asked only by its timer.
+      if (asking.current.has(key) || waiting.current.has(key)) return;
       const abort = new AbortController();
       asking.current.set(key, abort);
       codeRest
@@ -117,22 +119,25 @@ export function useCommitMarks(repo: string, pages: readonly (readonly string[])
         .then(({ page, again }) => {
           if (abort.signal.aborted) return;
           asking.current.delete(key);
+          // A WAIT NAMED is asked again when it ends, said nowhere: a first
+          // ask's page stays unanswered, and a re-ask's keeps its marks.
+          if (typeof again === "number") {
+            const timer = setTimeout(() => {
+              waiting.current.delete(key);
+              ask(key, oids);
+            }, again);
+            waiting.current.set(key, timer);
+            return;
+          }
           const kept = heldNow.current[key]?.marks;
           if (!page.failed || !kept) {
             setHeld((h) => ({ ...h, [key]: page }));
             return;
           }
           // A FAILED RE-ASK KEEPS THE MARKS DRAWN. A zero is said beside them
-          // and leaves the minute's asks; a wait named is asked again when it
-          // ends; anything else, the next minute asks again.
+          // and leaves the minute's asks; anything else, the next minute asks again.
           if (again === null) {
             setHeld((h) => ({ ...h, [key]: { marks: kept, failed: page.failed } }));
-          } else if (again !== undefined) {
-            const timer = setTimeout(() => {
-              waiting.current.delete(key);
-              ask(key, oids);
-            }, again);
-            waiting.current.set(key, timer);
           }
         });
     },

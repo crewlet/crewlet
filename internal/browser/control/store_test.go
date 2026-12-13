@@ -27,20 +27,25 @@ var errUnreachable = errors.New("the case's store cannot be reached")
 
 // store is a coordination store's control class as a case drives it: the
 // memory twin, whose reads a case can fail or hold (a held read takes the
-// lease as it stands when asked, and answers once let go), whose watch it can
-// end, keep down or have end as it begins, and whose writes it can keep from
-// the watch.
+// lease as it stands when asked, and answers once let go), whose ends it can
+// fail, hold (a held end is written once let go), have lose their answers
+// once written, or have answer only once let go, whose watch it can end, keep
+// down or have end as it begins, and whose writes it can keep from the watch.
 type store struct {
 	*memory.Backend
-	mu       sync.Mutex
-	failing  bool
-	holding  chan struct{}
-	deaf     bool
-	down     bool
-	brief    bool
-	reads    map[uuid.UUID]int
-	watched  []time.Time
-	stopping context.CancelFunc
+	mu          sync.Mutex
+	failing     bool
+	holding     chan struct{}
+	endsFailing bool
+	endsHolding chan struct{}
+	endsLost    bool
+	answering   chan struct{}
+	deaf        bool
+	down        bool
+	brief       bool
+	reads       map[uuid.UUID]int
+	watched     []time.Time
+	stopping    context.CancelFunc
 }
 
 func newStore() *store { return &store{Backend: memory.New(), reads: map[uuid.UUID]int{}} }
@@ -62,6 +67,35 @@ func (s *store) BrowserControl(ctx context.Context, launch uuid.UUID) (coord.Bro
 		return coord.BrowserControl{}, false, errUnreachable
 	}
 	return control, found, err
+}
+
+func (s *store) EndBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner,
+	epoch int64, by coord.BrowserControlEnd) (coord.BrowserControl, bool, error) {
+	s.mu.Lock()
+	failing, holding, lost, answering := s.endsFailing, s.endsHolding, s.endsLost, s.answering
+	s.mu.Unlock()
+	if holding != nil {
+		select {
+		case <-holding:
+		case <-ctx.Done():
+			return coord.BrowserControl{}, false, ctx.Err()
+		}
+	}
+	if failing {
+		return coord.BrowserControl{}, false, errUnreachable
+	}
+	control, ended, err := s.Backend.EndBrowserControl(ctx, launch, owner, epoch, by)
+	if answering != nil {
+		select {
+		case <-answering:
+		case <-ctx.Done():
+			return coord.BrowserControl{}, false, ctx.Err()
+		}
+	}
+	if lost {
+		return coord.BrowserControl{}, false, errUnreachable
+	}
+	return control, ended, err
 }
 
 func (s *store) WatchBrowserControls(ctx context.Context) (<-chan coord.BrowserControlWrite, error) {
@@ -129,6 +163,53 @@ func (s *store) release() {
 	defer s.mu.Unlock()
 	close(s.holding)
 	s.holding = nil
+}
+
+// failEnds has every end from now answer unknown, writing nothing, or answer
+// again.
+func (s *store) failEnds(failing bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.endsFailing = failing
+}
+
+// holdEnds has every end from now wait to be written until releaseEnds.
+func (s *store) holdEnds() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.endsHolding = make(chan struct{})
+}
+
+// releaseEnds writes every end held, and holds none from now.
+func (s *store) releaseEnds() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.endsHolding)
+	s.endsHolding = nil
+}
+
+// loseEnds has every end from now be written and answer unknown, its answer
+// lost, or answer again.
+func (s *store) loseEnds(lost bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.endsLost = lost
+}
+
+// holdAnswers has every end from now be written and wait to answer until
+// releaseAnswers.
+func (s *store) holdAnswers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.answering = make(chan struct{})
+}
+
+// releaseAnswers answers every end written and held, and holds none from now.
+func (s *store) releaseAnswers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.answering)
+	s.answering = nil
 }
 
 // deafen has the watch hear no write made from now.
@@ -254,11 +335,50 @@ func controlsBooked(t *testing.T, s Class) (*Controls, *book) {
 	return c, b
 }
 
-// book is a node's hold book as a case reads it: every hold traced, in the
-// order its controls published them.
+// book is a node's hold book as a case reads it: every hold its controls put
+// on a run's record, opened or ended, and every hold traced, each in the
+// order its controls handed them; refusing the next refused record writes.
 type book struct {
-	mu   sync.Mutex
-	held []Held
+	mu      sync.Mutex
+	held    []Held
+	kept    []entry
+	refused int
+}
+
+// entry is one write of a hold to its run's record: opened, or ended.
+type entry struct {
+	ended bool
+	held  Held
+}
+
+func (b *book) Opened(_ context.Context, h Held) error { return b.keep(false, h) }
+
+func (b *book) Ended(_ context.Context, h Held) error { return b.keep(true, h) }
+
+// keep takes one record write, unless the book refuses it.
+func (b *book) keep(ended bool, h Held) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.refused > 0 {
+		b.refused--
+		return errors.New("the record could not be written")
+	}
+	b.kept = append(b.kept, entry{ended: ended, held: h})
+	return nil
+}
+
+// refuse has the book refuse the next n record writes.
+func (b *book) refuse(n int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.refused = n
+}
+
+// recorded is every record write the book took so far.
+func (b *book) recorded() []entry {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.kept)
 }
 
 func (b *book) Published(_ context.Context, h Held) error {

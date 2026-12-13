@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -28,7 +29,7 @@ func TestASessionHeldByNameLandsOnTheRowACookieWould(t *testing.T) {
 		return session.Identity{
 			Applied: 4096, Generation: 2,
 			Session: session.LineageRow{Found: true, Epoch: 3,
-				ProvedAt: time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)},
+				ProvedAt: fleettime.New(func() time.Time { return time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC) }, nil).Proved()},
 			Person: session.PersonRow{Found: true, Epoch: 3, Stage: iam.StageActive,
 				Login: "sarah.chen", Seat: "platform-lead"},
 		}

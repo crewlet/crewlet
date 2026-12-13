@@ -172,12 +172,12 @@
 // accepted relay closes the one before, and is sent the newest state and its
 // check-in. A record past its bounds or off its end's types, a watch at a
 // rate the settings do not name, or any other malformed record ends the
-// connection, logged, and the supervisor serves on. A relay's hold, ended and
-// batch records go to the control, which ends the connection on one off its
-// shape, or a hold of another job than the relay's, as a live view composed
-// without one ends it on any; the control's hold reports and a batch's
-// outcomes go to the relay of their job alone, which the live view lets it
-// send to.
+// connection, logged, and the supervisor serves on. A relay's hold, ended,
+// told and batch records go to the control, which ends the connection on one
+// off its shape, or a hold of another job than the relay's, as a live view
+// composed without one ends it on any; the control's hold reports and a
+// batch's outcomes go to the relay of their job alone, which the live view
+// lets it send to.
 //
 // # The relay
 //
@@ -201,22 +201,22 @@
 // a check-in of its own saying no supervisor answers. From each poll's answer
 // it hands its supervisor, in this order, its watch where it changed; the hold
 // it states, which renews it; the commands its hub queued past the relay's
-// cursor (internal/browser's Command), each ended as an ended record and each
-// batch as a batch record, its events as the hub wrote them, one at or below
-// the cursor a repeat, and a kind this build does not read logged once a hub
-// and handed to nothing; and a hold of epoch 0 where it states none, as a hub
-// of an older build states none: so an end reaches the box in the engine's
-// words before the hold that carried none is let go. An answer whose hold names
-// another job, or whose commands are off their shape, is unread. The cursor
-// becomes the answer's only once every command is written to a link that
-// answered its hello: with none, the commands wait for the next hello, and the
-// hub, which answers at once while commands wait past the cursor, is asked
-// again once one is answered, or at the backoff's pace. After each hello it
-// restates its watch, then the newest hold and the commands no link took, in
-// that same order, the hold for what is left of its time to live since its
-// answer came and not at all once none is: a box whose relay reconnects holds
-// no longer than its hub said, and still gets an end's words before the release
-// that follows them.
+// cursor (internal/browser's Command), each ended as an ended record, each told
+// as a told record of its epoch and each batch as a batch record, its events as
+// the hub wrote them, one at or below the cursor a repeat, and a kind this
+// build does not read logged once a hub and handed to nothing; and a hold of
+// epoch 0 where it states none, as a hub of an older build states none: so an
+// end reaches the box in the engine's words before the hold that carried none
+// is let go. An answer whose hold names another job, or whose commands are off
+// their shape, is unread. The cursor becomes the answer's only once every
+// command is written to a link that answered its hello: with none, the commands
+// wait for the next hello, and the hub, which answers at once while commands
+// wait past the cursor, is asked again once one is answered, or at the
+// backoff's pace. After each hello it restates its watch, then the newest hold
+// and the commands no link took, in that same order, the hold for what is left
+// of its time to live since its answer came and not at all once none is: a box
+// whose relay reconnects holds no longer than its hub said, and still gets an
+// end's words before the release that follows them.
 //
 // It posts each outcome its supervisor sends, a batch's answer or a hold's
 // report, to the bridge's outcome verb as it came, adding to a report how

@@ -195,6 +195,10 @@ type surface struct {
 	// access is the engine's per-seat access the Agents tab's routes answer
 	// from, a fake a case scripts.
 	access *fakeAccess
+
+	// skew is how far [newSurfaceWithSSH]'s clock reads ahead: a case sets it
+	// to press through a node whose clock is off.
+	skew atomic.Int64
 }
 
 func newSurface(t *testing.T) *surface {
@@ -284,9 +288,9 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 	fleet := coordmemory.NewFleet()
 	gate := &gatedPlane{Plane: fleet}
 	f := configFixture{db: db, cipher: testCipher(t), plane: gate, gate: gate}
-	cfg, err := configapi.New(configapi.Options{
+	cfg, err := configapi.New(configapi.Options{Clock: fleettime.New(nil, nil),
 		Store: db, Plane: f.plane, Cipher: f.cipher, Secrets: fleetsecrets.New(fleet, f.cipher), Grants: noGrants{},
-		Holders: func(context.Context, func(string) bool, time.Time) (
+		Holders: func(context.Context, func(string) bool) (
 			map[string]configapi.SeatHolder, error) {
 
 			return nil, nil
@@ -522,7 +526,7 @@ func (s *surface) as(req *http.Request) *http.Request {
 	return req.WithContext(iam.WithPrincipal(req.Context(), iam.Principal{
 		ID: uuid.NewSHA1(auth.TokenNamespace, []byte("ops")), Login: iam.TokenLogin("ops"),
 		Kind: iam.KindMachine, Stage: iam.StageActive, Grants: grants,
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	}))
 }
 
@@ -2362,7 +2366,7 @@ func TestASetupWriteThroughATokenIsItsOwners(t *testing.T) {
 	s.caller = &iam.Principal{
 		ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.AllGrants, Via: pat,
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	}
 	want := iam.Actor{Name: "jane.doe", Kind: iam.ActorOperator, OperatorID: pat}
 

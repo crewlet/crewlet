@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runanswer"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -160,7 +161,7 @@ func TestARunRowSaysWhatBecameOfItsAnswers(t *testing.T) {
 		t.Fatalf("Seal: %v", err)
 	}
 	run.Answer = &answer
-	sources := Sources{RunAnswers: seal}
+	sources := Sources{FleetTime: fleettime.New(nil, nil), RunAnswers: seal}
 	row := runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))
 	if got := row["answer_ids"]; !slices.Equal(got.([]string), []string{"a1"}) {
 		t.Errorf("answer_ids = %v, want the recorded answer's delivery", got)
@@ -176,11 +177,11 @@ func TestARunRowSaysWhatBecameOfItsAnswers(t *testing.T) {
 			t.Errorf("%s carries what the answer said", key)
 		}
 	}
-	elsewhere := Sources{RunAnswers: answerSealOf(t, "another fleet's key material")}
+	elsewhere := Sources{FleetTime: fleettime.New(nil, nil), RunAnswers: answerSealOf(t, "another fleet's key material")}
 	if by := elsewhere.answeredBy(run); by != "" {
 		t.Errorf("a seal this node cannot open names %q as the answerer, want nobody", by)
 	}
-	if by := (Sources{}).answeredBy(run); by != "" {
+	if by := (Sources{FleetTime: fleettime.New(nil, nil)}).answeredBy(run); by != "" {
 		t.Errorf("a node with no seal names %q as the answerer, want nobody", by)
 	}
 	unanswered := sandbox.PendingRun{TurnID: "t2", Status: sandbox.StatusAwaiting}
@@ -211,7 +212,7 @@ func TestARunRowSaysItsAnswerIsARefusal(t *testing.T) {
 		t.Fatalf("Seal: %v", err)
 	}
 	run.Answer, run.AnswerRefusal = &answer, &refusal
-	sources := Sources{RunAnswers: seal}
+	sources := Sources{FleetTime: fleettime.New(nil, nil), RunAnswers: seal}
 	row := runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))
 	got, ok := row["answer_refused"].(map[string]any)
 	if !ok || got["messages"] != 2 || got["bytes"] != 600<<10 || got["max_bytes"] != 512<<10 {

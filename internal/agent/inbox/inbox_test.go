@@ -183,6 +183,44 @@ func TestAPausedSeatParksAndHoldsItsInbox(t *testing.T) {
 	}
 }
 
+// A HELD COMPANY PARKS EVERY SEAT'S MAIL UNDER THE HOLD'S OWN KEY, which only
+// lifting the hold releases: under the no-model key the next apply bringing a
+// model would start the work the host stopped, under the pause's a person's
+// resume would. A seat a person paused keeps the pause's key, so lifting the
+// hold does not start the seat that person stopped. Nothing is offered to a
+// parked executor: resuming one is new work.
+func TestAHeldCompanyParksEverySeatsMailUnderTheHold(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]inbox.Conditions{
+		"held":                {Owned: true, TurnEngineReady: true, AdmitsTriggers: true, Held: true},
+		"held with no engine": {Owned: true, AdmitsTriggers: true, Held: true},
+		"held and shedding":   {Owned: true, TurnEngineReady: true, Held: true},
+		"held mid-sandbox": {Owned: true, TurnEngineReady: true, AdmitsTriggers: true,
+			Held: true, SeatHeldBySandbox: true, SandboxAwaitsAnswer: true},
+	} {
+		evs := []*events.Event{ev(t, "notification"), ev(t, "notification")}
+		got := inbox.Screen(c, evs)
+		if got.Action != inbox.ActionPauseAndPark || got.Hold != inbox.HoldCompany {
+			t.Fatalf("%s: screening = %s under %q (%s), want a park under %q", name, got.Action,
+				got.Hold, got.Reason, inbox.HoldCompany)
+		}
+		if len(got.Events) != len(evs) || got.OfferAsSandboxAnswer {
+			t.Errorf("%s: parked %d of %d events, offered as an answer %t", name, len(got.Events),
+				len(evs), got.OfferAsSandboxAnswer)
+		}
+	}
+	paused := inbox.Screen(inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true,
+		Paused: true, Held: true}, []*events.Event{ev(t, "notification")})
+	if paused.Hold != inbox.HoldSeatPaused {
+		t.Errorf("a paused seat of a held company is held under %q, want the pause's %q",
+			paused.Hold, inbox.HoldSeatPaused)
+	}
+	if got := inbox.Screen(inbox.Conditions{Owned: true, PauseUnknown: true, Held: true},
+		[]*events.Event{ev(t, "notification")}); got.Action != inbox.ActionDefer {
+		t.Errorf("an unread hold = %s, want a defer", got.Action)
+	}
+}
+
 // A NODE THAT HAS NOT READ THE PAUSES YET DEFERS, it neither runs nor parks.
 //
 // Run, it may start a turn on a seat somebody stopped; parked, it would take a

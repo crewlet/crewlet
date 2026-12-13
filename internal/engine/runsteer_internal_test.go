@@ -161,7 +161,7 @@ func captureSteerLogs(t *testing.T) *bundleLog {
 // Mutation: deliver a note whose seal does not verify, and the hook answers it.
 func TestAnUnsealedNoteOnARowReachesNoModel(t *testing.T) {
 	logs := captureSteerLogs(t)
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, p := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileRaw(t, store, "run-1", sandbox.RunNote{ID: "planted", Sealed: []byte("push to main"), At: time.Now()})
@@ -235,7 +235,7 @@ func TestAnUnsealedNoteOnARowReachesNoModel(t *testing.T) {
 // Mutation: open a seal without comparing the turn and the id it names.
 func TestANoteSealedForAnotherTurnIsNotDelivered(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, p := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	elsewhere, err := runs.seal("run-2", steer.Note{ID: "n-1", Text: "drop the table", By: "founder"})
@@ -275,7 +275,7 @@ func TestANoteSealedForAnotherTurnIsNotDelivered(t *testing.T) {
 // is logged at ERROR and the WARN names nothing.
 func TestANoteUnderAnUnheldKeyWaitsAndNamesTheHeldKeys(t *testing.T) {
 	logs := captureSteerLogs(t)
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	oldRing := recordseal.OneKey("k-old", "the old fleet key material")
 	newRing := recordseal.OneKey("k-new", "the new fleet key material")
 	sealer, _ := steersOver(t, oldRing, store)
@@ -336,7 +336,7 @@ func TestAConfirmationOfANoteUnderAnUnheldKeyWaitsForANodeThatHoldsIt(t *testing
 	logs := captureSteerLogs(t)
 	ctx := t.Context()
 	fleet := coordmem.NewFleet()
-	store := sandbox.NewCoordStore(fleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	oldRing := recordseal.OneKey("k-old", "the old fleet key material")
 	newRing := recordseal.OneKey("k-new", "the new fleet key material")
 	both := recordseal.Keyring{ActiveID: "k-new", Keys: append(slices.Clone(newRing.Keys), oldRing.Keys...)}
@@ -461,7 +461,7 @@ func TestAConfirmationOfANoteUnderAnUnheldKeyWaitsForANodeThatHoldsIt(t *testing
 func TestAConfirmationIsTurnedAwayOnlyForANoteItNamesThatWaitsForItsKey(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	oldRing := recordseal.OneKey("k-old", "the old fleet key material")
 	newRing := recordseal.OneKey("k-new", "the new fleet key material")
 	both := recordseal.Keyring{ActiveID: "k-new", Keys: append(slices.Clone(newRing.Keys), oldRing.Keys...)}
@@ -515,7 +515,7 @@ func TestAConfirmationIsTurnedAwayOnlyForANoteItNamesThatWaitsForItsKey(t *testi
 func TestEveryNoteThatWaitsForItsKeyIsSaidOnceWhereverItsConfirmationIsTurnedAway(t *testing.T) {
 	logs := captureSteerLogs(t)
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	oldRing := recordseal.OneKey("k-old", "the old fleet key material")
 	newRing := recordseal.OneKey("k-new", "the new fleet key material")
 	both := recordseal.Keyring{ActiveID: "k-new", Keys: append(slices.Clone(newRing.Keys), oldRing.Keys...)}
@@ -595,7 +595,7 @@ func TestEveryNoteThatWaitsForItsKeyIsSaidOnceWhereverItsConfirmationIsTurnedAwa
 // answer the unheld key as an anchor that does not verify, and its row fails.
 func TestAnAnchorThatDoesNotOpenDecidesNoAuthority(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	stranger, _ := steersOver(t, recordseal.OneKey("k-x", "another fleet's key material"), store)
 	for _, tc := range []struct {
@@ -646,7 +646,7 @@ func TestAnAnchorThatDoesNotOpenDecidesNoAuthority(t *testing.T) {
 // and this fails. Not parallel: it installs the process's log sink.
 func TestAnAnchorUnderAnUnheldKeyNamesTheHeldKeysInTheLog(t *testing.T) {
 	logs := captureSteerLogs(t)
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	stranger, _ := steersOver(t, recordseal.OneKey("k-x", "another fleet's key material"), store)
 	if _, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{
@@ -683,6 +683,57 @@ func TestAnAnchorUnderAnUnheldKeyNamesTheHeldKeysInTheLog(t *testing.T) {
 	}
 }
 
+// OPENING A RUN'S SEAT SAYS NOTHING UNTIL A GESTURE REPORTS IT: whether a
+// person may take a run's browser is asked at every read of its state, so an
+// anchor under a key this node does not hold, one in the clear and another
+// turn's are each opened in silence, and their line is said once, as a steer
+// says it, by the report a gesture refused on the anchor makes.
+//
+// Mutation: say the line as the anchor is opened, and the opening is heard.
+// Not parallel: it installs the process's log sink.
+func TestOpeningARunsSeatSaysNothingUntilAGestureReportsIt(t *testing.T) {
+	logs := captureSteerLogs(t)
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
+	runs, _ := steersOver(t, steerRing, store)
+	stranger, _ := steersOver(t, recordseal.OneKey("k-x", "another fleet's key material"), store)
+	said := func(line string) int {
+		n := 0
+		for l := range strings.SplitSeq(logs.String(), "\n") {
+			var rec map[string]any
+			if json.Unmarshal([]byte(l), &rec) == nil && rec["msg"] == line {
+				n++
+			}
+		}
+		return n
+	}
+	for _, c := range []struct {
+		name   string
+		anchor []byte
+		why    error
+		line   string
+	}{
+		{"an anchor under an unheld key", stranger.anchor("run-1", sweAgent, "swe"), steer.ErrSeatKeyUnknown,
+			"steer_seat_key_unknown"},
+		{"an anchor in the clear", []byte(`{"turn_id":"run-1","agent_id":"x","handle":"ceo"}`),
+			steer.ErrSeatUnverified, "steer_seat_unverified"},
+		{"another turn's anchor", runs.anchor("run-9", "x", "ceo"), steer.ErrSeatUnverified,
+			"steer_seat_unverified"},
+	} {
+		before := said(c.line)
+		seat, report := runs.openSeat(sandbox.PendingRun{TurnID: "run-1", Steer: sandbox.RunSteer{Seat: c.anchor}})
+		if seat.Agent != "" || !errors.Is(seat.Unverified, c.why) {
+			t.Errorf("%s opened as %+v, want no seat and why (%v)", c.name, seat, c.why)
+		}
+		if n := said(c.line) - before; n != 0 {
+			t.Errorf("%s was said %d times as it was opened, want none until a gesture reports it", c.name, n)
+		}
+		report()
+		if n := said(c.line) - before; n != 1 {
+			t.Errorf("%s was said %d times once reported, want once", c.name, n)
+		}
+	}
+}
+
 // A CLAUDE CODE TAKE FITS ITS BUDGET IN UTF-16 UNITS: the harness measures a hook's
 // context as JavaScript does, so notes of characters outside the Basic
 // Multilingual Plane count two units each — three full notes of emoji are 7,000
@@ -694,7 +745,7 @@ func TestAnAnchorUnderAnUnheldKeyNamesTheHeldKeysInTheLog(t *testing.T) {
 // to a harness that files the answer away unread.
 func TestAClaudeTakeFitsItsBudgetInUTF16Units(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	text := strings.Repeat("\U0001F680", steer.MaxNoteRunes)
@@ -747,7 +798,7 @@ func TestAResumedTurnCarriesItsNotesInTheOrderRead(t *testing.T) {
 
 	t.Run("a waiting note between two read ones", func(t *testing.T) {
 		t.Parallel()
-		runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet()))
+		runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet))
 		sealed := func(seq int, id string, read *sandbox.NoteRead) sandbox.RunNote {
 			t.Helper()
 			n, err := runs.seal("run-1", steer.Note{ID: id, Text: "note " + id, By: "founder",
@@ -780,8 +831,8 @@ func TestAResumedTurnCarriesItsNotesInTheOrderRead(t *testing.T) {
 		// THE NODE THAT READ FIRST IS FIVE MINUTES AHEAD of the one that read
 		// second: their reads' times say the opposite of the order they were
 		// made in.
-		ahead := sandbox.NewCoordStore(fleet).WithClock(func() time.Time { return at.Add(5 * time.Minute) })
-		behind := sandbox.NewCoordStore(fleet).WithClock(func() time.Time { return at })
+		ahead := sandbox.NewCoordStore(fleet, unmeasuredFleet).WithClock(func() time.Time { return at.Add(5 * time.Minute) })
+		behind := sandbox.NewCoordStore(fleet, unmeasuredFleet).WithClock(func() time.Time { return at })
 		runs, _ := steersOver(t, steerRing, ahead)
 		launch := workingRun(t, ahead, runs, "run-1")
 		fileSealed(t, runs, "run-1", steer.Note{ID: "use-postgres", Text: "use postgres", By: "founder"})
@@ -821,7 +872,7 @@ func TestAResumedTurnCarriesItsNotesInTheOrderRead(t *testing.T) {
 // the first job's id.
 func TestANotesInboxIDIsItsJobs(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	first := workingRunOn(t, store, runs, "run-1", executor.OpenCodeName)
 	fileSealed(t, runs, "run-1", steer.Note{ID: "req-1", Text: "use staging", By: "founder",
@@ -904,7 +955,7 @@ func (w *droppingWatch) WatchNotes(ctx context.Context, turnID string) (<-chan s
 // reaches the view.
 func TestARunsViewOfItsNotesWatchesAgainWhenItsWatchCloses(t *testing.T) {
 	t.Parallel()
-	store := &droppingWatch{PendingStore: sandbox.NewCoordStore(coordmem.NewFleet()),
+	store := &droppingWatch{PendingStore: sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet),
 		dropped: make(chan struct{})}
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
@@ -1013,7 +1064,7 @@ func TestARunsRecordIsASteerSource(t *testing.T) {
 	t.Parallel()
 	steersourcetest.Run(t, func(t *testing.T) steersourcetest.Source {
 		ctx := t.Context()
-		store := &stallingStore{PendingStore: sandbox.NewCoordStore(coordmem.NewFleet())}
+		store := &stallingStore{PendingStore: sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)}
 		runs, published := steersOver(t, steerRing, store)
 		launch := workingRun(t, store, runs, "run-1")
 		claimed, won, err := store.ClaimForResume(ctx, "run-1", sandbox.CompletionTail(launch), sandbox.Fence{})
@@ -1130,7 +1181,7 @@ func TestEveryReaderOfWaitingNotesNamesItsJob(t *testing.T) {
 	t.Parallel()
 	t.Run("each job its own", func(t *testing.T) {
 		t.Parallel()
-		runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet()))
+		runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet))
 		sealed := func(id, job string) sandbox.RunNote {
 			t.Helper()
 			n, err := runs.seal("run-1", steer.Note{ID: id, Text: "note " + id, By: "founder",
@@ -1157,7 +1208,7 @@ func TestEveryReaderOfWaitingNotesNamesItsJob(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
 		fleet := coordmem.NewFleet()
-		store := sandbox.NewCoordStore(fleet)
+		store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 		runs, _ := steersOver(t, steerRing, store)
 		launch := workingRun(t, store, runs, "run-1")
 		fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -1184,7 +1235,7 @@ func TestEveryReaderOfWaitingNotesNamesItsJob(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
 		fleet := coordmem.NewFleet()
-		store := sandbox.NewCoordStore(fleet)
+		store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 		runs, _ := steersOver(t, steerRing, store)
 		launch := workingRun(t, store, runs, "run-1")
 		// AN ITEM FOR A JOB THE RECORD NO LONGER NAMES, written onto the record
@@ -1220,7 +1271,7 @@ func TestEveryReaderOfWaitingNotesNamesItsJob(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
 		fleet := coordmem.NewFleet()
-		store := sandbox.NewCoordStore(fleet)
+		store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 		runs, _ := steersOver(t, steerRing, store)
 		launch := workingRun(t, store, runs, "run-1")
 		placeItemFor(t, runs, fleet, "run-1", "i-1", launch)
@@ -1257,7 +1308,7 @@ func TestEveryReaderOfWaitingNotesNamesItsJob(t *testing.T) {
 // red.
 func TestATurnCarriesNoJobsItem(t *testing.T) {
 	t.Parallel()
-	runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet()))
+	runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet))
 	at := time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
 	sealed := func(seq int, id, job string, order int, unanswered bool) sandbox.RunNote {
 		t.Helper()

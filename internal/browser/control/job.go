@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -114,22 +115,38 @@ type Job struct {
 	idleFails int
 	idle      *time.Timer
 	// commands is what the job queued for its box (commands.go).
-	commands queue
+	commands commandQueue
 	// checkedIn is whether the job has taken a check-in, connected whether
-	// the newest says the job's model connection holds the browser, and
-	// heldOff whether every check-in it took said so throughout the tenure
-	// tallied since the job first read it live; traces is each ended
-	// tenure's trace waiting for its box's report, early the reports of the
-	// live tenure taken before its end was read, and boxKeeps the epoch the
-	// newest state says the box keeps a hold of, arming or held, 0 for none
-	// (report.go).
+	// the newest says the job's model connection holds the browser,
+	// answering whether it says the box's supervisor answers, and heldOff
+	// whether every check-in it took said so throughout the tenure tallied
+	// since the job first read it live; traces is each ended tenure's trace
+	// waiting for its box's report, early the reports of the live tenure
+	// taken before its end was read, and boxKeeps the epoch the newest state
+	// says the box keeps a hold of, arming or held, 0 for none (report.go).
 	checkedIn bool
 	connected bool
+	answering bool
 	heldOff   bool
 	tallied   int64
 	traces    map[int64]*unreported
 	early     *reported
 	boxKeeps  int64
+	// recordedEnd is the newest epoch whose end the job handed the run's
+	// record, 0 for none ([Job.recordEndsLocked]).
+	recordedEnd int64
+	// newest is the newest epoch the job's reads have found, handing the
+	// epoch whose hand-back the job is writing, 0 for none, and handed the
+	// tenure its own hand-back last ended (handback.go).
+	newest  int64
+	handing int64
+	handed  handedBack
+	// untold is each end the job queued words for that no wait has answered,
+	// the newest coord.MaxBrowserControlEnds, a hand-back's note kept with it
+	// until one does, and waits closed and replaced at each move of them or
+	// the job's close, which every wait watches (wait.go).
+	untold []untoldEnd
+	waits  chan struct{}
 }
 
 // said is what a job's poll answer says, compared before and after a change:
@@ -236,11 +253,12 @@ func (j *Job) Box(hold *browser.StateHold) {
 }
 
 // Close ends the job's control with its hub, never waiting on the store: its
-// read in flight and its idle end are cancelled, its timers stopped, and each
-// trace waiting for its box's report published without it. Where runOver,
-// the run under it over, the tenure its last read found live is handed to the
-// node to end as job_ended and then trace, which outlives the job; otherwise,
-// its seat gone to another node or opened again here, the lease and its
+// read in flight and its idle end are cancelled, its timers stopped, each
+// trace waiting for its box's report published without it, and every wait
+// answered. Where runOver, the run under it over, the tenure its last read
+// found live is handed to the node to end as job_ended, then complete on the
+// run's record and trace at once, which outlives the job; otherwise, its seat
+// gone to another node or opened again here, the lease, its record and its
 // trace are left to the job that serves it next. Safe to call more than once.
 func (j *Job) Close(runOver bool) {
 	j.mu.Lock()
@@ -254,6 +272,7 @@ func (j *Job) Close(runOver bool) {
 	stopTimer(&j.overdue)
 	stopTimer(&j.idle)
 	j.closeTracesLocked()
+	j.movedWaitsLocked()
 	live := j.live
 	var held Held
 	if live != nil {
@@ -266,7 +285,10 @@ func (j *Job) Close(runOver bool) {
 		ending := *live
 		j.controls.outlive(func(ctx context.Context) {
 			held.Tenure = j.controls.endRun(ctx, j.launch, ending, j.turn, j.seat)
+			var recording sync.WaitGroup
+			recording.Go(func() { j.controls.record(ctx, held) })
 			j.controls.publish(ctx, held)
+			recording.Wait()
 		})
 	}
 }
@@ -324,16 +346,23 @@ func (j *Job) readLease(asked time.Time) {
 	j.landed(asked, control, found, err)
 }
 
-// landed takes a read of the lease asked at asked: one that failed is asked
-// again at the pace, saying nothing, still wanted; one that answered is the
-// store's word as of asked, whatever came of the reads before it, and meets
-// every want but one a read asked meanwhile carries past it.
+// landed takes a read of the lease asked at asked: one that failed, or found
+// live a tenure the job's own hand-back ended, is asked again at the pace,
+// saying nothing, still wanted; one that answered is the store's word as of
+// asked, whatever came of the reads before it, and meets every want but one a
+// read asked meanwhile carries past it.
 func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, err error) {
 	j.mu.Lock()
 	j.reading = false
-	if j.closed {
+	// A READ LANDING WHILE THE JOB'S HAND-BACK IS BEING WRITTEN is left to the
+	// one the hand-back asks once its write answers, so the end of its epoch
+	// is told once, with the person's note or without it.
+	if j.closed || j.handing != 0 {
 		j.mu.Unlock()
 		return
+	}
+	if err == nil && j.handedLive(control, found) {
+		err = errStale
 	}
 	before := j.saidLocked()
 	now := time.Now()
@@ -352,14 +381,17 @@ func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, 
 		}
 		was := j.live
 		j.read, j.unread, j.unreadable, j.asked, j.failures, j.live = true, false, false, asked, 0, nil
+		j.newest = max(j.newest, newestOf(control, found))
 		if t, ok := control.Held(); found && ok {
 			j.live = &t
 		}
 		if was != nil && (j.live == nil || j.live.Epoch != was.Epoch) {
 			j.endedLocked(was.Epoch, control, found)
 		}
+		j.recordEndsLocked(control, found)
 		if j.live != nil && (was == nil || was.Epoch != j.live.Epoch) {
 			j.tallyLocked()
+			j.controls.recorded(j.heldLocked(*j.live))
 		}
 		j.wantLocked(j.again)
 		j.trustLocked(now)
@@ -376,21 +408,52 @@ func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, 
 }
 
 // endedLocked queues the engine's words for how the tenure at epoch ended, a
-// tenure the job read live and a read now finds no longer live: in the move
-// that drops its hold, unless the lease turned unread first, which dropped it
-// with no words (the package doc's "The commands"); and traces it. Once an
-// epoch, since no later read finds it live again. A record that no longer
-// carries the epoch says nothing of its end, which goes untold and untraced;
-// a run's end has no words. Under mu.
+// tenure the job read live and a read, or its own hand-back, now finds no
+// longer live: in the move that drops its hold, unless the lease turned unread
+// first, which dropped it with no words (the package doc's "The commands");
+// keeps the end untold until a wait answers it; and traces it, which readies
+// it for a wait. Once an epoch, since no later read finds it live again. A
+// lease record that no longer carries the epoch says nothing of its end, which
+// goes untold and untraced; a run's end has no words. Under mu.
 func (j *Job) endedLocked(epoch int64, control coord.BrowserControl, found bool) {
 	t, ok := control.Of(epoch)
 	if !found || !ok || !t.Ended() {
 		return
 	}
-	if words := endWords(j.boundary, t); words != "" {
+	words := endWords(j.boundary, t)
+	if h := j.handedOf(t); h != nil {
+		words = handedWords(j.boundary, j.seat, t, h.result, h.note)
+	}
+	if words != "" {
 		j.commands.ended(epoch, words)
+		j.untoldLocked(j.heldLocked(t))
 	}
 	j.traceLocked(t)
+}
+
+// recordEndsLocked hands the run's record every ended tenure control carries
+// past the newest end the job handed it: one it read live, and ONE IT NEVER
+// DID, ended before its first read (a seat's move, or a node of an older build
+// holding the seat meanwhile) or between two reads, which the record would
+// otherwise keep open, read by the review as lasting until the job ended. The
+// record places each by its start, and a write that changes nothing writes
+// nothing. Under mu.
+func (j *Job) recordEndsLocked(control coord.BrowserControl, found bool) {
+	if !found {
+		return
+	}
+	tenures := control.Earlier
+	if control.Current != nil {
+		tenures = append(slices.Clone(tenures), *control.Current)
+	}
+	newest := j.recordedEnd
+	for _, t := range tenures {
+		if t.Ended() && t.Epoch > j.recordedEnd {
+			newest = max(newest, t.Epoch)
+			j.controls.recorded(j.heldLocked(t))
+		}
+	}
+	j.recordedEnd = newest
 }
 
 // trustLocked arms the instant the tenure the last read found live turns

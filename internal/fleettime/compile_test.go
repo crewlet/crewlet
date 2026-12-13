@@ -65,9 +65,18 @@ func TestTheCompilerRefusesAStampWherePolarityWouldBreak(t *testing.T) {
 		{"a start before another start", `
 			a, b := c.Started(), c.Started()
 			_ = a.Before(b)`, "cannot use"},
+		{"control: the time left before a deadline", `
+			_ = c.DeadlineIn(time.Minute).Until(c) > 0`, ""},
 		{"a deadline compared by After", `
 			a, b := c.DeadlineIn(time.Minute), c.DeadlineIn(time.Hour)
 			_ = a.After(b)`, "has no field or method After"},
+		{"control: two lapses ordered, and the time left before one", `
+			a, b := c.LapseIn(time.Minute), c.LapseIn(time.Hour)
+			_ = a.After(b) || a.Until(c) > 0`, ""},
+		{"a lapse ordered against a deadline", `
+			_ = c.LapseIn(time.Minute).After(c.DeadlineIn(time.Hour))`, "cannot use"},
+		{"a lapse ordered against a raw time", `
+			_ = c.LapseIn(time.Minute).After(c.LapseIn(time.Hour).Shown())`, "cannot use"},
 		{"a proof compared by After", `
 			a, b := c.Proved(), c.Proved()
 			_ = a.After(b)`, "has no field or method After"},
@@ -79,6 +88,32 @@ func TestTheCompilerRefusesAStampWherePolarityWouldBreak(t *testing.T) {
 			_ = a.Sub(b.Shown())`, "has no field or method Sub"},
 		{"a deadline moved by Add", `
 			_ = c.DeadlineIn(time.Minute).Add(time.Hour)`, "has no field or method Add"},
+		{"control: a proof's window, the sooner of two lapses, a pinned clock", `
+			_ = c.Proved().Lapse(time.Minute).Sooner(c.LapseIn(time.Hour)).Passed(c.Pinned())`, ""},
+		{"a proof's window where a deadline is wanted", `
+			var dl fleettime.Deadline = c.Proved().Lapse(time.Minute)
+			_ = dl`, "as fleettime.Deadline value"},
+		{"control: a stored lapse truncated and judged", `
+			_ = fleettime.StoredLapse(c.LapseIn(time.Minute).Shown()).Truncate(time.Second).Passed(c)`, ""},
+		{"a stored lapse where a deadline is wanted", `
+			var dl fleettime.Deadline = fleettime.StoredLapse(c.LapseIn(time.Minute).Shown())
+			_ = dl`, "as fleettime.Deadline value"},
+		{"a lapse sooner than a deadline", `
+			_ = c.LapseIn(time.Minute).Sooner(c.DeadlineIn(time.Hour))`, "cannot use"},
+		{"control: two happenings ordered past their error", `
+			a, _ := c.Happened(nil)
+			b, _ := c.Happened(nil)
+			_ = a.SurelyAfter(b) || a.Equal(b)`, ""},
+		{"a happening ordered by After", `
+			a, _ := c.Happened(nil)
+			b, _ := c.Happened(nil)
+			_ = a.After(b)`, "has no field or method After"},
+		{"a happening ordered against a start", `
+			a, _ := c.Happened(nil)
+			_ = a.SurelyAfter(c.Started())`, "cannot use"},
+		{"a happening converted to a start", `
+			a, _ := c.Happened(nil)
+			_ = fleettime.Started(a)`, "cannot convert"},
 		{"a raw edge read off a clock", `
 			_ = c.latest()`, "c.latest undefined"},
 	} {

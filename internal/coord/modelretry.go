@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -15,12 +16,12 @@ import (
 // (internal/providers/llm/harness's Plan), so it is one record per entry key
 // in the coordination store, watched by every node (internal/engine/modelretry.go).
 //
-// A STAMP, NOT A COMMAND: a node clears the windows opened by reports dated
-// BEFORE it, and a later report stands. That is order-free and idempotent, so
-// the record needs no consumer bookkeeping and no age (it lives in the
+// AN ASK, JUDGED BY ITS AGE: a node applies each [ModelRetry.Ask] once,
+// clearing what it opened before the ask: the instant it heard the record less
+// the record's age on the register's clock ([ModelRetry.StoredAt]), so no
+// writer's clock enters (ADR-0210). The record needs no age of its own (the
 // positions register); the apply that removes the entry deletes it. A write
-// keeps the LATER stamp ([ModelRetries.PutModelRetry]), whose clear is a
-// superset, so nobody's retry is taken back.
+// replaces it: a later ask clears a superset at every node, taking none back.
 
 // ModelRetryMode is how a retry was asked for.
 type ModelRetryMode string
@@ -47,9 +48,9 @@ type ModelRetry struct {
 	// Mode is how it was asked for.
 	Mode ModelRetryMode `json:"mode"`
 
-	// At is when it was asked for: every node clears the windows opened by
-	// reports dated before it.
-	At time.Time `json:"at"`
+	// Ask names this request, so every node applies it once: a re-watch
+	// delivers the record again.
+	Ask uuid.UUID `json:"ask"`
 
 	// By, ByKind and OperatorID are who asked, as [SeatPause] records them.
 	By         string        `json:"by"`
@@ -59,6 +60,10 @@ type ModelRetry struct {
 	// Version is the store's version of the record as it was read. Opaque,
 	// as [SeatPause.Version] is. Not on the wire.
 	Version uint64 `json:"-"`
+
+	// StoredAt is when the register took the record, on its own clock: what
+	// a node ages the ask by. Zero on a write's answer. Not on the wire.
+	StoredAt Stored[InPositions] `json:"-"`
 }
 
 // Validate reports why a retry cannot be written.
@@ -68,9 +73,8 @@ func (r ModelRetry) Validate() error {
 		return errors.New("coord: a model retry needs the key of the entry it retries")
 	case !r.Mode.Valid():
 		return errors.New("coord: a model retry needs its mode: probe or clear")
-	case r.At.IsZero():
-		return errors.New("coord: a model retry needs the instant it was asked for: " +
-			"every node clears what was reported before it")
+	case r.Ask == uuid.Nil:
+		return errors.New("coord: a model retry needs its ask's id: every node applies each ask once")
 	case r.By == "":
 		return errors.New("coord: a model retry needs who asked for it")
 	case !r.ByKind.Valid():
@@ -129,9 +133,8 @@ type ModelRetries interface {
 	// ListModelRetries returns every retry, ordered by entry key.
 	ListModelRetries(ctx context.Context) ([]ModelRetry, error)
 
-	// PutModelRetry records a retry, keeping whichever of it and the
-	// stored one is LATER, and returns the record the entry holds after
-	// the call. A write that loses to a later stamp changes nothing.
+	// PutModelRetry records a retry over whatever the entry holds, and
+	// returns it as stored.
 	PutModelRetry(ctx context.Context, r ModelRetry) (ModelRetry, error)
 
 	// DeleteModelRetry removes an entry's retry at a version, reporting

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/learning/memsync"
@@ -816,6 +817,8 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		if err != nil {
 			return nil, nil, fmt.Errorf("engine: stream: %w", err)
 		}
+		q.OnFeedGap(countFeedGaps(rec))
+		q.OnFeedRestart(countFeedRestarts(rec))
 		// NO stopServer: this node dialled a broker its peers are using
 		// and must never take it down. And no `conn` either — the QUEUE
 		// owns this connection, so Close must not close it a second time
@@ -838,6 +841,8 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		server.Shutdown()
 		return nil, nil, fmt.Errorf("engine: stream client: %w", err)
 	}
+	q.OnFeedGap(countFeedGaps(rec))
+	q.OnFeedRestart(countFeedRestarts(rec))
 	out := &Backends{Queue: q, stopServer: server.Shutdown, broker: server,
 		death: server.Death(), link: meterOf(q), window: q.LinkWindow(),
 		carrier: q.ProveDataPath}
@@ -891,6 +896,30 @@ func countRefusals(rec *metrics.Recorder) func(jetstream.PeerRefusal, uint64) {
 		}
 		rec.Add(metrics.BrokerPeerRefusals, n, metrics.Attrs{
 			"listener": string(r.Listener), "presented": string(r.Presented)})
+	}
+}
+
+// countFeedGaps is the sink a node's queue hands each live feed's gap to:
+// crewlet.queue.feed.gaps, by why ([jetstream.Queue.OnFeedGap]). A nil
+// recorder counts nothing.
+func countFeedGaps(rec *metrics.Recorder) func(jetstream.FeedGap) {
+	return func(why jetstream.FeedGap) {
+		if rec == nil {
+			return
+		}
+		rec.Add(metrics.QueueFeedGaps, 1, metrics.Attrs{"cause": string(why)})
+	}
+}
+
+// countFeedRestarts is the sink a node's queue hands each live feed's restart
+// to: crewlet.queue.feed.restarts, by why ([jetstream.Queue.OnFeedRestart]). A
+// nil recorder counts nothing.
+func countFeedRestarts(rec *metrics.Recorder) func(jetstream.FeedRestart) {
+	return func(why jetstream.FeedRestart) {
+		if rec == nil {
+			return
+		}
+		rec.Add(metrics.QueueFeedRestarts, 1, metrics.Attrs{"cause": string(why)})
 	}
 }
 
@@ -961,7 +990,11 @@ func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
 // EVERY BOOT, on every topology: one headers-only pass of the runs' standing,
 // and a floor at or below the counter changes nothing, so concurrent nodes agree.
 func floorSeatEpochs(ctx context.Context, epochs *kv.Epochs, fleet coord.Fleet, home string) error {
-	floors, err := sandbox.NewCoordStore(fleet).OwnerEpochs(ctx)
+	// AT BOOT no beat has measured the fleet's time, so its reading is this
+	// node's own clock, as [Engine.FleetTime]'s is until one does; and reading
+	// the epochs judges no hold.
+	unmeasured := func() fleettime.Clock { return fleettime.New(time.Now, nil) }
+	floors, err := sandbox.NewCoordStore(fleet, unmeasured).OwnerEpochs(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: coordination: list the sandbox runs to floor each "+
 			"seat's fencing epoch above them (the sandbox runs bucket, %s, must be "+
@@ -1008,6 +1041,7 @@ func coordinationStoresOf(b *config.Bootstrap) coordinationStores {
 		fleet: kv.FleetConfig{
 			MaxRateWindow:     coord.MaxRateWindow,
 			MaxClaimTTL:       coord.MaxClaimTTL,
+			MaxSpendClaimTTL:  coord.MaxSpendClaimTTL,
 			LedgerRetention:   coord.LedgerRetention,
 			FireRetention:     coord.FireRetention,
 			FollowRetention:   coord.FollowRetention,

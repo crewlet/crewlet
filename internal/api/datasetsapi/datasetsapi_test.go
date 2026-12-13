@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifacts/dashspec"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tokens"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -118,12 +119,12 @@ func (f *fakeQuestions) PostureOf(what string) queries.Posture { return f.postur
 func TestABindingToAPerRecordQuestionIsRefused(t *testing.T) {
 	q := &fakeQuestions{postures: map[string]queries.Posture{
 		"work_items": queries.DecidedBy(authz.ActionWorkRead)}}
-	_, err := New(Options{Boards: nopBoards{}, Chart: authz.NoChart{}, Questions: q, Data: nopData{}})
+	_, err := New(Options{Clock: fleettime.New(nil, nil), Boards: nopBoards{}, Chart: authz.NoChart{}, Questions: q, Data: nopData{}})
 	if err == nil || !strings.Contains(err.Error(), "work_items") {
 		t.Fatalf("a per-record question was bound: %v", err)
 	}
 	q.postures["work_items"] = queries.Requires(iam.GrantWorklet)
-	if _, err := New(Options{Boards: nopBoards{}, Chart: authz.NoChart{}, Questions: q, Data: nopData{}}); err != nil {
+	if _, err := New(Options{Clock: fleettime.New(nil, nil), Boards: nopBoards{}, Chart: authz.NoChart{}, Questions: q, Data: nopData{}}); err != nil {
 		t.Fatalf("a grant-decided question is bound: %v", err)
 	}
 }
@@ -204,7 +205,7 @@ func TestTheCataloguesSpendBoundsAreTheUsageDomains(t *testing.T) {
 func TestAViewersLiveReadsAreBudgeted(t *testing.T) {
 	q := &fakeQuestions{postures: map[string]queries.Posture{}, asked: map[string]map[string]any{}}
 	now := time.Unix(1_700_000_000, 0)
-	s, err := New(Options{Boards: nopBoards{}, Chart: authz.NoChart{}, Questions: q, Data: nopData{},
+	s, err := New(Options{Clock: fleettime.New(nil, nil), Boards: nopBoards{}, Chart: authz.NoChart{}, Questions: q, Data: nopData{},
 		Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)

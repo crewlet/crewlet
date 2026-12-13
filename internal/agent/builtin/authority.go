@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -75,7 +76,7 @@ var ErrNoAuthorizer = errors.New("builtin: no authority decision is wired, " +
 // decision with nothing bound is refused as undecidable (the closed end, as
 // [authz.CeilingKind]'s zero); a caller deciding outside any turn on purpose
 // says so ([OutsideAnyTurn]).
-func Decide(chart authz.Chart) Authorizer {
+func Decide(chart authz.Chart, clock fleettime.Clock) Authorizer {
 	return func(ctx context.Context, action authz.Action,
 		object authz.Object) error {
 
@@ -87,14 +88,14 @@ func Decide(chart authz.Chart) Authorizer {
 		case iam.Anonymous:
 			return ErrUnauthenticated
 		}
-		// Judged at the instant the request was routed ([authz.DecidedAt]):
+		// Judged on the reading the request was routed on ([authz.DecidedAt]):
 		// a tool-backed route's call is one more check of that request, and
-		// judged at its own clock a proof the route admitted could lapse
+		// judged on a live clock a proof the route admitted could lapse
 		// mid-body and the call be refused as stale. A turn, and a call no
-		// route decided (MCP, the act route), carry no instant: judged now.
-		now := authz.DecidedAt(ctx)
+		// route decided (MCP, the act route), carry no reading: judged now.
+		at := authz.DecidedAt(ctx, clock)
 		if principal.Kind != iam.KindSeat {
-			return DecisionError(action, authz.Decide(ctx, principal, action, object, chart, now))
+			return DecisionError(action, authz.Decide(ctx, principal, action, object, chart, at))
 		}
 		bound, ok := ctx.Value(ceilingKey{}).(boundCeiling)
 		if !ok {
@@ -103,14 +104,14 @@ func Decide(chart authz.Chart) Authorizer {
 			return fmt.Errorf("%w: %w", ErrUndecidable, errNoCeiling)
 		}
 		if !authz.NamesApp(action) {
-			return DecisionError(action, authz.Decide(ctx, principal, action, object, chart, now))
+			return DecisionError(action, authz.Decide(ctx, principal, action, object, chart, at))
 		}
 		ceiling, err := bound()
 		if err != nil {
 			return fmt.Errorf("%w (can't tell who this turn's work is for): %w", ErrUndecidable, err)
 		}
 		return DecisionError(action,
-			authz.DecideWithinApps(ctx, principal, ceiling, action, object, chart, now))
+			authz.DecideWithinApps(ctx, principal, ceiling, action, object, chart, at))
 	}
 }
 

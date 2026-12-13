@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/usage"
 )
 
@@ -24,11 +25,11 @@ import (
 func TestAParameterRefusalIsToldInWordsNeverInGos(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
-	events := registryOver(t, queries.Sources{Events: fleetOf(db.Events())})
-	spend := registryOver(t, queries.Sources{Usage: usage.Reader{Estate: db.Replicated()}})
+	events := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())})
+	spend := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Usage: usage.Reader{Estate: db.Replicated()}})
 	surface, _ := configSurface(t, companyDoc)
-	config := registryOver(t, queries.Sources{Config: surface})
-	memory := registryOver(t, queries.Sources{Company: companySource(t, company(t)),
+	config := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface})
+	memory := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company(t)),
 		Memory: &stubMemory{}})
 	data, _ := dataRegistry(t)
 	long := time.Now().Add(-90 * 24 * time.Hour).UTC().Format(time.RFC3339)

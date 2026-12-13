@@ -190,7 +190,7 @@ type copilotEvents struct {
 
 	// calls is each running call's place in the transcript and whether it is
 	// a seat tool's (one the run's own MCP configuration declared).
-	calls map[string]copilotCall
+	calls peakMap[string, copilotCall]
 	seq   int
 
 	// marked is whether the script's usage mark was read; spent what the
@@ -354,7 +354,8 @@ func (d *copilotEvents) nextAttempt() {
 	d.answer, d.result, d.exit = "", false, 0
 	d.failure, d.failureLine, d.failureType, d.limit = "", "", "", ""
 	d.aborted, d.idleAborted, d.capped, d.unkept, d.armed, d.denied = false, false, "", "", false, ""
-	d.blocked, d.blockedLate, d.answered, d.calls = false, false, false, nil
+	d.blocked, d.blockedLate, d.answered = false, false, false
+	d.calls = peakMap[string, copilotCall]{}
 }
 
 // copilotLaunchRefused is why Copilot refused a launch before any request.
@@ -393,16 +394,13 @@ func copilotRefusal(data copilotData) string {
 // started notes a call's start and adds its line.
 func (d *copilotEvents) started(data copilotData) {
 	d.seq++
-	if d.calls == nil {
-		d.calls = map[string]copilotCall{}
-	}
 	tool := firstNonBlank(data.ToolName, "tool")
 	// A SEAT TOOL is one of an MCP server the run's own configuration
 	// declared, which Copilot files as the user's (`mcpConfigSource`); a
 	// repository's `.mcp.json` server is the workspace's.
 	seat := data.MCPServerName != "" && data.MCPConfigSource == "user"
-	if len(d.calls) < maxPendingCalls {
-		d.calls[data.ToolCallID] = copilotCall{seq: d.seq, tool: tool, seat: seat}
+	if d.calls.len() < maxPendingCalls {
+		d.calls.put(data.ToolCallID, copilotCall{seq: d.seq, tool: tool, seat: seat})
 	}
 	for _, l := range activityline.Call(d.seq, tool, copilotSubject(data.Arguments)) {
 		d.transcript.add(l)
@@ -411,8 +409,7 @@ func (d *copilotEvents) started(data copilotData) {
 
 // completed adds a call's end, and notes a seat tool a hook refused.
 func (d *copilotEvents) completed(data copilotData) {
-	call, ok := d.calls[data.ToolCallID]
-	delete(d.calls, data.ToolCallID)
+	call, ok := d.calls.take(data.ToolCallID)
 	if !ok {
 		d.seq++
 		call = copilotCall{seq: d.seq, tool: firstNonBlank(data.ToolName, "tool")}

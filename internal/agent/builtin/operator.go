@@ -125,9 +125,9 @@ func OperatorTools(deps OperatorDeps) []tools.Callable {
 	deps.Chat.Authorize = deps.Authorize
 	// A CALL HERE IS AN OPERATION ITS CALLER HOLDS, having no turn to derive
 	// one from ([operations]). Set here alone, for every write family built
-	// below, as a fact about this surface; the artifacts mint on their own clock.
+	// below, as a fact about this surface.
 	deps.Work.ops = operations{callerOperations: true}
-	deps.Artifacts.ops = operations{callerOperations: true, now: deps.Artifacts.Now}
+	deps.Artifacts.ops = operations{callerOperations: true}
 	deps.Code.ops = operations{callerOperations: true}
 	deps.AtlasWrite.ops = operations{callerOperations: true}
 	deps.Work.entries = atlasReader{deps: deps.Atlas, code: deps.Code, authorize: deps.Authorize}

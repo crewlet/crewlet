@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -240,7 +241,7 @@ func directoryReads() map[string]directoryIndexed {
 	out["a page of the directory"] = inOrder(person, statement, args)
 	statement, args = peoplePageStatement(PeopleQuery{After: "p0", Stage: iam.StageActive}, DefaultPageSize)
 	out["a page of one stage"] = inOrder("iam_people_stage_idx", statement, args)
-	statement, args = invitationsPageStatement(InvitationsQuery{After: "i0", All: true}, DefaultPageSize)
+	statement, args = invitationsPageStatement(InvitationsQuery{After: "i0", All: true, Fleet: fleettime.New(nil, nil)}, DefaultPageSize)
 	out["a page of every invitation"] = inOrder(invitation, statement, args)
 
 	// THE TRAIL'S PAGES, newest first by position: the whole trail and a
@@ -285,7 +286,7 @@ func directoryCensuses() map[string]directoryPlanned {
 	// index whose predicate is the page's own, and sorts them: a set bounded
 	// by what is outstanding plus what aged out within the week the sweep
 	// waits, not by history.
-	statement, args := invitationsPageStatement(InvitationsQuery{After: "i0"}, DefaultPageSize)
+	statement, args := invitationsPageStatement(InvitationsQuery{After: "i0", Fleet: fleettime.New(nil, nil)}, DefaultPageSize)
 	out["a page of the open invitations"] = directoryPlanned{statement, args}
 
 	// A SEARCH OF THE DIRECTORY matches a term anywhere in a login or a seat,

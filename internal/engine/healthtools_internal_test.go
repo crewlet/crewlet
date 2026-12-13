@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -70,11 +71,11 @@ func TestASeatsModelIsShownTheHealthToolsOnlyWhereItsRoleIsGranted(t *testing.T)
 	e.epoch.current.Store(c)
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{
-		Authorize:  builtin.Decide(orgchart.Of(c.Org)),
+		Authorize:  builtin.Decide(orgchart.Of(c.Org), fleettime.New(nil, nil)),
 		Requesters: turnRequesters{engine: e},
-		Health: builtin.HealthDeps{Leases: coordmem.New(), Self: "node-a", Requesters: turnRequesters{engine: e},
+		Health: builtin.HealthDeps{Clock: fleettime.New(nil, nil), Leases: coordmem.New(), Self: "node-a", Requesters: turnRequesters{engine: e},
 			Chart: orgchart.Of(c.Org), Status: idleGitletNodes{},
-			Code: builtin.CodeDeps{Code: unreadCode{}, Requesters: turnRequesters{engine: e},
+			Code: builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: unreadCode{}, Requesters: turnRequesters{engine: e},
 				Chart: orgchart.Of(c.Org)}},
 	}); err != nil {
 		t.Fatalf("Register: %v", err)
@@ -121,7 +122,7 @@ func shownExecutor(t *testing.T, c *Company, handle string, reg *tools.Registry)
 	}
 	c.Models = models
 	sent := &surfaceRecorder{}
-	r, err := c.RunnerFor(t.Context(), handle, reg, RunnerInput{Task: "look at the fleet",
+	r, err := c.RunnerFor(t.Context(), handle, reg, RunnerInput{Fleet: fleettime.New(nil, nil), Task: "look at the fleet",
 		Reply: turn.NoReply(), Launcher: sent, Sessions: testSessions(t)})
 	if err != nil {
 		t.Fatalf("RunnerFor(%s): %v", handle, err)

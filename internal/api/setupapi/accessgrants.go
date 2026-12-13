@@ -4,9 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -19,11 +19,10 @@ import (
 // settleGrants stamps every grant the draft adds ([seataccess.StampGrants])
 // and builds each that answers an agent's request from the request as stored,
 // refusing a grant edited in place or a request that is gone or asked for
-// something else. It reports whether the route may go on.
+// something else, both on fleet. It reports whether the route may go on.
 func (s *Service) settleGrants(w http.ResponseWriter, r *http.Request, current seataccess.Answer,
-	draft *accessDraft) bool {
+	draft *accessDraft, fleet fleettime.Clock) bool {
 
-	now := time.Now().UTC()
 	by := attributionOf(r).Name
 	for _, handle := range sortedHandles(draft.Seats) {
 		seat, _ := seatOf(current, handle)
@@ -33,9 +32,9 @@ func (s *Service) settleGrants(w http.ResponseWriter, r *http.Request, current s
 				continue
 			}
 			before := seat.Lanes[lane].Desired
-			stamped, err := seataccess.StampGrants(before, after, by, now)
+			stamped, err := seataccess.StampGrants(before, after, by, fleet)
 			if err == nil {
-				err = s.fromRequests(r, handle, lane, before, &stamped, now)
+				err = s.fromRequests(r, handle, lane, before, &stamped, fleet)
 			}
 			if err != nil {
 				httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeAccessNotOffered,
@@ -53,7 +52,7 @@ func (s *Service) settleGrants(w http.ResponseWriter, r *http.Request, current s
 // the request itself: its reason, and its hours where the grant lapses, so
 // the person's choice of option is the only thing the body decides.
 func (s *Service) fromRequests(r *http.Request, handle string, lane seataccess.Lane,
-	before seataccess.Desired, d *seataccess.Desired, now time.Time) error {
+	before seataccess.Desired, d *seataccess.Desired, fleet fleettime.Clock) error {
 
 	for i, g := range d.Grants {
 		if g.Request == "" || held(before, g.ID) {
@@ -69,7 +68,7 @@ func (s *Service) fromRequests(r *http.Request, handle string, lane seataccess.L
 		case req.Handle != handle || req.Lane != lane:
 			return fmt.Errorf("the agent's request %s was asked by another agent", g.Request)
 		}
-		built := req.Grant(g.ExpiresAt.IsZero(), now)
+		built := req.Grant(g.ExpiresAt == nil, fleet)
 		if seataccess.GrantKey(built) != seataccess.GrantKey(g) {
 			return fmt.Errorf("the agent's request %s asked for %s, not %s", g.Request,
 				seataccess.GrantKey(built), seataccess.GrantKey(g))
@@ -91,10 +90,11 @@ func held(before seataccess.Desired, id string) bool {
 }
 
 // grantRefusal is why a lane's grants cannot be saved as the vendor's
-// catalogue offers them now, or nil ([seataccess.CheckGrants]). A catalogue
-// that was not read cannot vouch for a grant, so one added on it is refused
-// rather than saved on a guess.
-func grantRefusal(o seataccess.Options, before, after seataccess.Desired) *seataccess.OfferRefusal {
+// catalogue offers them now, judged on fleet, or nil ([seataccess.CheckGrants]).
+// A catalogue that was not read cannot vouch for a grant, so one added on it
+// is refused rather than saved on a guess.
+func grantRefusal(o seataccess.Options, before, after seataccess.Desired,
+	fleet fleettime.Clock) *seataccess.OfferRefusal {
 	if seataccess.SameStoredGrants(before.Grants, after.Grants) {
 		return nil
 	}
@@ -103,7 +103,7 @@ func grantRefusal(o seataccess.Options, before, after seataccess.Desired) *seata
 			Detail: seataccess.LaneName(o.Lane) + "'s catalogue of permissions could not be read just now, " +
 				"so no grant can be added until it answers"}
 	}
-	if err := seataccess.CheckGrants(o, before, after, time.Now().UTC()); err != nil {
+	if err := seataccess.CheckGrants(o, before, after, fleet); err != nil {
 		return &seataccess.OfferRefusal{Field: seataccess.FieldGrants, Detail: err.Error()}
 	}
 	return nil

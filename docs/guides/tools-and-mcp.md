@@ -11,7 +11,7 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 | Tool | Description |
 |------|-------------|
 | `lookup_colleague` | Resolve a colleague identifier (handle, role name, a human's contact ID) to one seat, case-insensitively, with partial and fuzzy fallbacks; an ambiguous query returns the candidates so the LLM picks. A person the identity directory withholds shows no accounts, and their ids name nobody |
-| `reflect_and_persist` | Save a durable fact to the agent's private diary (`kind`: `long` or `short`; `about`: `company` (default), `preference`, `capability` or `platform`; any other is refused) |
+| `reflect_and_persist` | Save a durable fact to the agent's private diary (`kind`: `long` or `short`, which lasts `ttl_days`, 1 to 180 and 30 when not given, and `ttl_days` without `short` is refused; `about`: `company` (default), `preference`, `capability` or `platform`; any other is refused) |
 | `refresh_memory` | Re-run the personal-memory filter mid-turn with richer context |
 | `query_episodes` | Recall the agent's own past turns: by meaning, by conversation, or most recent first |
 | `list_sessions` | List the agent's own [executor sessions](../concepts/code-sandbox.md#a-seat-reads-its-own), latest begun first, or search them by the words of what each turn was asked, its conversation and how it ended. Registered where the company keeps executor sessions, on a node with an object store |
@@ -550,6 +550,24 @@ the same requester its `conversation` kind, `this_conversation`, `branch`,
 `text` (at most 1,000 characters, never cut). `wait_for_run` takes a `turn_id`,
 a `reason` and the `branch` the run pushed, records the wait, and tells the run
 to end its turn.
+
+**Nor is `wait_for_browser`,** offered on a browser seat's executor run's
+surface beside `ask_and_wait`, for the run to wait while a person has taken its
+browser ([Taking control of a seat's
+browser](../concepts/code-sandbox.md#taking-control-of-a-seats-browser)). It
+takes nothing and answers `outcome` (`ended`, `still_held`, `not_taken` or
+`unavailable`), `ends` and `next`, what to do now. Each end is one the node
+holding the seat saw since it last launched or picked up the run's job, and has
+not told the run of, up to the four most recent, oldest first: `by` (the
+person's seat handle), `from`, `to`, `ended_by`, a hand-back's `result` and
+`note`, the note fenced as the person's words, and `tabs`, the tabs `opened` and
+`closed` while they held it with `more` past those listed, each title and origin
+fenced as a page's, `null` where no report of the box's came in time. An earlier
+end, as before a park, a seat move or a restart of that node, is told at the
+run's next browser call, where its box kept it. It answers at once where there
+are ends to tell, once the box has reported each or 10 seconds after it, and
+where that node knows nobody can take the browser at all, and otherwise waits
+up to four minutes for the hold it finds, or one taken meanwhile, to end.
 
 **Every revision is a commit id or a ref.** A whole or abbreviated commit id
 (7 or more hex digits) costs nothing; anything else — a branch, a tag, a
@@ -2051,6 +2069,7 @@ The engine's **own** tools therefore also give the *kind* of refusal, a machine-
 | `notes_spent` | The running turn has taken as many notes as a turn takes | Do not send it again; put the rest on the work item |
 | `not_running` | The run or turn the call addresses is not running, or not waiting for this | Nothing to act on |
 | `budget_exhausted` | The company's token budget has no room left in one of its windows, so a call that would spend tokens was not made; nothing was spent. A person's answer carries a `remedy` naming the ceiling | Wait for the window the sentence names to turn over, or raise its ceiling |
+| `company_held` | Whatever runs the engine [holds the company](operate.md#holding-the-company), so a call that would start new work (a schedule run now, an answer from the company's knowledge) was not made; nothing was spent | Ask again once the hold is lifted; nobody in the company can lift it |
 | `store_full` | The object store has no room for the content the call would store (the fleet's NATS bucket holds as many bytes as it [reserves](../concepts/object-store.md#its-byte-reservation), or an S3-compatible bucket's provider [refuses the write for room](../concepts/object-store.md#an-s3-bucket--s3)), so nothing was stored or recorded. Waiting alone does not clear it | Tell an operator, who makes the room the sentence names. On NATS: move the files to a bucket, raise the bucket's reservation on an external broker, or let the collector remove what nothing names. On S3: free space or raise the quota at the provider, or let the collector remove what nothing names. The same call is refused until then |
 | `vendor_forbidden` | The vendor a built-in reaches refused the agent's own credential with a 403, and the engine's grant of the permission the tool declares it needs is not in place, as the seat access ledger last observed it at the vendor. Every built-in declares that need (`search_knowledge` on a Confluence knowledge base needs read access to the spaces it searches; every other built-in reaches no vendor). The refusal names it from the declaration, never from the vendor's words: the permission is not in the agent's Crewlet grant, the fix is in Crewlet rather than at the vendor, and an administrator adds it under Settings, Integrations, the integration's card, Agents. A refusal of the company's connection (a seat with no credential of its own searches as the company) is the company's, said as such; a 403 the grant does cover, or one whose grant cannot be read, stays a plain failure; a 401 is the credential itself, expired or revoked, never a missing permission. |
 | `unavailable` | This node cannot serve the call right now, or the company does not run what it needs: the node is behind its log, the log refused the read or the append (a maintenance or sealed fleet included), the coordination store did not answer, the event broker did not answer or this node's connection to it is reconnecting, this node's store was busy with other writes, the backend is not configured. A **condition**, which waiting clears. **Never** "it does not exist" | Retry, or use the backend the company does run |
@@ -2150,13 +2169,14 @@ On the node's [status record](../concepts/coordination.md#its-status-record), an
 | `server_restart_requested` | info | A person's [restart](#restarting-a-server-now) ended its session, and a fresh one is starting at once |
 | `server_replacement_waiting` | info | A restart into a new spec is waiting for `calls_in_flight` to answer before it stops the old process |
 | `server_refiled` | info | A revision moved the server's tool levels, `tool_prefix` or `tool_annotations`: its tools were filed again and its process runs on |
-| `mcp_restart_applied` | info | A node restarted, or tried now, what a person's restart asked of it: `restarted` and `retried` instances, `by` |
+| `mcp_restart_applied` | info | A node restarted, or tried now, what a person's restart asked of it: `restarted` and `retried` instances, `by`, and `asked`, the request dated on this node's clock by its `age` in the coordination store |
+| `mcp_restart_age_unread` | warn | The coordination store's clock could not be read as a restart was heard, so this node restarted what began before it heard the request (`age_unread`), what began since the request included |
 
 A server that keeps logging `server_exited` soon after each `server_restarted` is crashing on something it is asked to do or on its own environment; its `stderr_tail` usually says which. A run of `server_restart_failed` is a server that cannot start at all, the same diagnosis as a failed first start (`server_stderr_tail` above).
 
 ### A server's health
 
-Every node keeps each instance it runs in its own memory (a shared server's one child, and each held seat's own), and a server's page asks the nodes holding its instances when you open it. So [`GET /mcp-servers/{name}`](../reference/api-endpoints.md#get-mcp-serversname) lists each **instance**: the seat it runs for, the node running it, whether it is running, failed or waiting, since when, how many times it was restarted, the tools it serves, why it failed if it did, its last failure even once it is back, and when it last answered (a start that listed its tools, or a tool call that came back). Each node asked is named with whether it answered within two seconds; a node that did not is never read as one holding nothing.
+Every node keeps each instance it runs in its own memory (a shared server's one child, and each held seat's own), and a server's page asks the nodes holding its instances when you open it. So [`GET /mcp-servers/{name}`](../reference/api-endpoints.md#get-mcp-serversname) lists each **instance**: the seat it runs for, the node running it, whether it is running, failed or waiting, since when, how many times it was restarted, the tools it serves, why it failed if it did, its last failure even once it is back, and when it last answered (a start that listed its tools, or a tool call that came back). Each node asked is named with whether it answered within two seconds; a node that did not is never read as one holding nothing, and a node on a different build, older or newer, is named as not answered for that reason. Every time on the page is on the clock of the node you asked: each node answers how long ago each thing happened, by its own clock, and the node you asked counts that back from when it heard the answer. So a node whose clock is off never makes its older failure the server's latest, and a time reads at most the answer's travel (within the two seconds) later than it was, never earlier.
 
 The status record still carries, bounded, per node and server: since when its longest-failed instance has been down (the same instant across every retry of one outage), the class of the failure it names, and how many times its instances came back. A count that climbs while the server stays up is a server that flaps.
 
@@ -2189,7 +2209,7 @@ A failure that fits none has no class; the engine never guesses one, since a wro
 
 **Restart** on a server's page ([`POST /mcp-servers/{name}/retry`](../reference/api-endpoints.md#post-mcp-serversnameretry)) restarts every instance of the server on every node, or one agent's instance on the node holding that agent's seat. An administrator may restart a server without stepping up, since it changes no configuration and no credential; Ask Crewlet prepares one for your approval.
 
-The request is a stamp every node hears: each restarts the instances whose state began before it. A serving instance's session ends and a fresh one starts at once; an instance that is down is tried now, its schedule started again rather than at its next attempt up to six minutes away; an agent's instance whose first start failed gets a pass now. A restart naming a seat is carried out only by the node that holds the seat and can prove it. Calls in flight when a session ends are refused as possibly having taken effect, as for any server that goes down. A restart is never logged as the server failing, and it is recorded in the runtime audit as `mcp_server_acted`, refused ones included.
+The request is an ask every node hears once: each restarts the instances whose state began before it, dated on the node's own clock by how long the coordination store has held the request, never by the asking node's clock. A serving instance's session ends and a fresh one starts at once; an instance that is down is tried now, its schedule started again rather than at its next attempt up to six minutes away; an agent's instance whose first start failed gets a pass now. A restart naming a seat is carried out only by the node that holds the seat and can prove it. Calls in flight when a session ends are refused as possibly having taken effect, as for any server that goes down. A restart is never logged as the server failing, and it is recorded in the runtime audit as `mcp_server_acted`, refused ones included.
 ### A server's alarms
 
 Each kind raises one [alarm](../reference/alarms.md) listing every server it stands on. Every data node judges them from every live node's status record, so they read the same on any node; a server turned off raises none.
@@ -2213,7 +2233,7 @@ Each alarm reaches you as every alarm does: the `crewlet.alarm.active` gauge, an
 
 Where a test stops, it names the stage and why, in the classes of [Why a server failed](#why-a-server-failed): a name nobody resolves at the lookup, a refused dial at the connection, a certificate at TLS, a sign-in, a refused credential or a non-MCP page at the handshake, a command not found or an exited process at the launch (with the process's last words). A server that answers and lists no tool it can be offered under is reported as working, with the finding `empty_tools`. Listed tools are shown as an agent would be offered them: risk, starting level (Always allow for a tool asserted read-only, Needs approval for every other), and why a tool would not be offered under its name.
 
-The latest test of each server is kept fleet-wide and shown to every administrator; a later test replaces it, and removing the server removes it. Its record is at most 64 KiB, which holds 32 nodes: where every node's sentences together are longer, each stage's sentence is cut to its head first, then each reason and failure, then the server's identity (its name, title, version and protocol version), each marked as cut, and no node or stage is left out. A test never shows a header or variable value, nor an address with a key in it. Each is recorded in the runtime audit as `mcp_server_acted`.
+The latest test of each server is kept fleet-wide and shown to every administrator: the last test to finish is shown, whatever any node's clock reads, and removing the server removes it. Its record is at most 64 KiB, which holds 32 nodes: where every node's sentences together are longer, each stage's sentence is cut to its head first, then each reason and failure, then the server's identity (its name, title, version and protocol version), each marked as cut, and no node or stage is left out. A test never shows a header or variable value, nor an address with a key in it. Each is recorded in the runtime audit as `mcp_server_acted`.
 
 **Before you save.** The add and edit flows test the entry you are writing ([`POST /mcp-checks`](../reference/api-endpoints.md#post-mcp-checks)) as it would run once saved, with the values you typed and not stored yet, each read through the variable it will be stored under. The entry and values cross the fleet sealed under its keyring, bound to the one test. A draft runs a command on the engine host or dials an address with your values, so it needs the rights a write does (`config.write` and `secrets.write`, recent step-up) and passes the configuration's own checks first. Neither the test nor the typed values are kept.
 

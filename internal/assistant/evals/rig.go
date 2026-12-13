@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -25,8 +26,11 @@ import (
 // conversation of theirs. Suites wrap it in assistanttest.Rig; an evaluation
 // case runs on it directly.
 type Rig struct {
-	Svc          *assistant.Service
-	Clock        *Clock
+	Svc   *assistant.Service
+	Clock *Clock
+	// Log is the assistant log's clock the service reads: Clock's own,
+	// which stamped every proposal Store keeps, until it is made to fail.
+	Log          *LogClock
 	Store        *Store
 	Model        *Model
 	Dispatcher   *Dispatcher
@@ -94,6 +98,8 @@ type RigOptions struct {
 	Search bool
 	// OwnURLs are the deployment's own addresses ([assistant.Deps.OwnURLs]).
 	OwnURLs []string
+	// Hold is the company's hold ([assistant.Deps.Hold]); nil holds nothing.
+	Hold assistant.Hold
 }
 
 // Assemble builds a rig over o. Its person is grace, holding Worklet, on
@@ -113,7 +119,7 @@ func Assemble(o RigOptions) (*Rig, error) {
 	if node == "" {
 		node = "node-a"
 	}
-	r := &Rig{Clock: clock, Store: store, Model: NewModel(o.Rounds...),
+	r := &Rig{Clock: clock, Log: &LogClock{now: clock.Now}, Store: store, Model: NewModel(o.Rounds...),
 		Audit: &Audit{}, Person: Person("grace", "grace", iam.GrantWorklet),
 		Conversation: ID("conversation/one"),
 	}
@@ -152,7 +158,8 @@ func Assemble(o RigOptions) (*Rig, error) {
 		Acts:   func(context.Context, iam.Principal) ([]string, error) { return o.Acts, nil },
 		Models: models, Budget: o.Budget, Catalogue: offered,
 		Transcripts: r.Store, Records: r.Store, Dispatcher: dispatcher, Revoker: revoker,
-		Audit: r.Audit, Metrics: Metrics{}, Now: clock.Now,
+		Audit: r.Audit, Metrics: Metrics{}, Now: clock.Now, Clock: fleettime.New(clock.Now, nil),
+		LogClock: r.Log, Hold: o.Hold,
 	})
 	if err != nil {
 		_ = sessions.Close()

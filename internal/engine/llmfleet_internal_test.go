@@ -279,6 +279,101 @@ func TestASignInsWindowsOutliveTheNodesRestart(t *testing.T) {
 	}
 }
 
+// A RESTARTED NODE RECALLS EVERY READING HEARD: its file does not say which
+// node made a reading, so a reading this node made and one it heard alike come
+// back heard. It balances on both and publishes neither as its own until it
+// reads the sign-in again, and then publishes what it read as its own.
+//
+// Mutation: recall a reading as this node's own, and this is red.
+func TestARestartedNodeRecallsEveryReadingHeard(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
+	company := readingsCompany(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	used := 0.42
+	before := company()
+	planOfEntry(before).Observe([]llm.LimitReading{{Window: llm.LimitSession, Hours: 5, State: llm.LimitOK,
+		Used: &used}}, now.Add(-5*time.Minute))
+	planOfEntry(before).Heard([]harness.Limit{{LimitReading: llm.LimitReading{Window: llm.LimitWeekly, Hours: 168,
+		State: llm.LimitOK, Used: &used}, Seen: now.Add(-4 * time.Minute)}})
+	(&Engine{backends: &Backends{Store: db}}).keepReadings(t.Context(), before)
+
+	after := company()
+	(&Engine{backends: &Backends{Store: db}}).recallReadings(t.Context(), after)
+	state := planOfEntry(after).State(now)
+	heard := map[llm.LimitWindow]bool{}
+	for _, l := range state.Limits {
+		heard[l.Window] = l.Heard
+	}
+	if len(heard) != 2 || !heard[llm.LimitSession] || !heard[llm.LimitWeekly] {
+		t.Errorf("recalled heard marks = %v, want both windows heard", heard)
+	}
+	if row := limitsAt(state.Limits, now); len(row) != 0 {
+		t.Errorf("the restarted node publishes %+v, want nothing until it reads", row)
+	}
+
+	planOfEntry(after).Observe([]llm.LimitReading{{Window: llm.LimitSession, Hours: 5, State: llm.LimitOK,
+		Used: &used}}, now.Add(-time.Minute))
+	if row := limitsAt(planOfEntry(after).State(now).Limits, now); len(row) != 1 ||
+		row[0].Window != string(llm.LimitSession) {
+		t.Errorf("after its own reading the node publishes %+v, want that session window alone", row)
+	}
+}
+
+// A RECALL NEVER TURNS THIS NODE'S OWN READING HEARD: every apply recalls what
+// the node kept, so a running node reads back its own reading at the very
+// instant it holds it (the file keeps microseconds, as here). That copy
+// replaces nothing, and the node still publishes the reading as its own.
+//
+// Mutation: let a reading replace one seen at the same instant, and this is red.
+func TestARecallNeverTurnsThisNodesOwnReadingHeard(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	used := 0.42
+	running := readingsCompany(t)()
+	planOfEntry(running).Observe([]llm.LimitReading{{Window: llm.LimitSession, Hours: 5, State: llm.LimitOK,
+		Used: &used}}, now.Add(-5*time.Minute))
+	e := &Engine{backends: &Backends{Store: db}}
+	e.keepReadings(t.Context(), running)
+	e.recallReadings(t.Context(), running)
+
+	limits := planOfEntry(running).State(now).Limits
+	if len(limits) != 1 || limits[0].Heard {
+		t.Fatalf("after a recall the plan holds %+v, want its own session window unmarked", limits)
+	}
+	if row := limitsAt(limits, now); len(row) != 1 || row[0].Window != string(llm.LimitSession) {
+		t.Errorf("after a recall the node publishes %+v, want its own session window", row)
+	}
+}
+
+// readingsCompany builds a company of one harness entry on a fresh registry
+// of sign-ins each call, as a restarted node's would be.
+func readingsCompany(t *testing.T) func() *Company {
+	t.Helper()
+	dir := t.TempDir()
+	return func() *Company {
+		t.Helper()
+		cfg := &config.Company{Providers: config.Providers{LLM: map[string]config.LLMProvider{
+			"plan": {Harness: "claude-code", Model: "opus", StateDir: dir,
+				Auth:      config.HarnessAuth{Mode: config.AuthAPIKey, APIKey: "${PLAN_KEY}"},
+				Overrides: map[string]any{"binary": filepath.Join(dir, "no-cli-here")}},
+		}}}
+		models, err := buildProviders(cfg, config.NewResolver(config.MapSource{"PLAN_KEY": "sk-ant-api03-a"}),
+			harness.NewPlans([]byte("a fleet key")), nil)
+		if err != nil {
+			t.Fatalf("buildProviders: %v", err)
+		}
+		return &Company{Models: models}
+	}
+}
+
+// planOfEntry is the plan of the entry readingsCompany builds.
+func planOfEntry(c *Company) *harness.Plan {
+	p, _ := c.Models.Provider("plan")
+	return p.(*harness.Provider).Plan()
+}
+
 // A SIGN-IN KNOWN BAD BEFORE A CALL TAKES NO WORK, and work in flight is what
 // a model row says its entry serves. Once the node's status pass has read its
 // entries, an entry nothing signs in (no login on this host) reads signed out

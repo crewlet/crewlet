@@ -55,6 +55,7 @@ import {
   dryRunEntity,
   getEntity,
   putEntity,
+  readEntity,
   type ConfigWriteOutcome,
 } from "~/protocol/configWrite.ts";
 import { isAbort } from "~/protocol/rest.ts";
@@ -283,7 +284,10 @@ export function ServerWizard({
     });
   }
 
-  /** Review's check: the engine's dry run of the entry, as the write would make it. */
+  /**
+   * Review's check: the engine's dry run of the entry, as the write would make
+   * it. Made as Review opens, so the entry is read for the screen ([readEntity]).
+   */
   async function runCheck() {
     inflight.current?.abort();
     const ctrl = new AbortController();
@@ -293,7 +297,7 @@ export function ServerWizard({
       const outcome =
         saved || written
           ? await (async (): Promise<ConfigWriteOutcome | { kind: "missing" }> => {
-              const read = await getEntity("mcp-servers", draft.name.trim(), ctrl.signal);
+              const read = await readEntity("mcp-servers", draft.name.trim(), ctrl.signal);
               if (read.kind !== "entity") return read;
               return dryRunEntity("mcp-servers", draft.name.trim(), entity, read.etag, ctrl.signal);
             })()

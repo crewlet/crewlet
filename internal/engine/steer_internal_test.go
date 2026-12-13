@@ -18,6 +18,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -190,7 +191,7 @@ func TestANoteThatMissedTheTurnIsReportedExpired(t *testing.T) {
 	e.steers = desk
 	company := e.Company()
 	seat := company.Org.AgentSeatByHandle("swe")
-	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{
+	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{Fleet: fleettime.New(nil, nil),
 		Reply: turn.NoReply(), Launcher: launcherStub{}, Sessions: e.sessions, Publisher: p,
 		Turn: runner.Turn{RunID: "run-1", WorkKey: "wk-1",
 			Context: &turnctx.Turn{RunID: "run-1", WorkKey: "wk-1", Seat: seat, Org: company.Org}},
@@ -406,7 +407,7 @@ func TestANoteUnderAnUnheldKeyIsAnsweredUnverified(t *testing.T) {
 func handingDesk(t *testing.T) (*steerDesk, *sandbox.CoordStore, *pub) {
 	t.Helper()
 	d := mustSteerDesk(t, steerRing)
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	seals, err := newSteerSeals(steerRing)
 	if err != nil {
 		t.Fatal(err)

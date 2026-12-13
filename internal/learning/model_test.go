@@ -69,7 +69,7 @@ func TestDiaryRecallComparesOnlyVectorsOfTheQuerysModel(t *testing.T) {
 
 	hits, err := d.Recall(context.Background(), "a", learning.RecallQuery{
 		Embedding: []float32{1, 0, 0, 0}, Model: testModel,
-	}, base)
+	}, fleetAt(base))
 	if err != nil {
 		t.Fatalf("Recall: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestARecallWithoutItsModelIsRefused(t *testing.T) {
 	}
 	if _, err := learning.NewDiary(db).Recall(context.Background(), "a", learning.RecallQuery{
 		Embedding: []float32{1, 0, 0, 0},
-	}, base); !errors.Is(err, learning.ErrNoEmbedding) {
+	}, fleetAt(base)); !errors.Is(err, learning.ErrNoEmbedding) {
 		t.Errorf("diary recall with no model: err = %v, want ErrNoEmbedding", err)
 	}
 }
@@ -118,7 +118,7 @@ func TestAnUntaggedVectorIsDiscardedAndTheRowStillLands(t *testing.T) {
 	note := longEntry("n", "a", "a fact", base)
 	note.Embedding, note.EmbeddingModel = []float32{1, 0, 0, 0}, ""
 	mustWrite(t, d, note)
-	notes, err := d.Recent(context.Background(), "a", base, 10)
+	notes, err := d.Recent(context.Background(), "a", fleetAt(base), 10)
 	if err != nil || len(notes) != 1 {
 		t.Fatalf("notes = %d, %v; want the row", len(notes), err)
 	}
@@ -144,7 +144,7 @@ func TestTheVectorsModelRoundTrips(t *testing.T) {
 	note := longEntry("n", "a", "a fact", base)
 	note.Embedding = []float32{0.1, 0.2, 0.3, 0.4}
 	mustWrite(t, d, note)
-	notes, _ := d.Recent(context.Background(), "a", base, 10)
+	notes, _ := d.Recent(context.Background(), "a", fleetAt(base), 10)
 	if len(notes) != 1 || notes[0].EmbeddingModel != testModel {
 		t.Fatalf("note = %+v, want model %q", notes, testModel)
 	}

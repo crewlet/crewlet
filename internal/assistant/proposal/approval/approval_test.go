@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval/approvaltest"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A PROPOSAL EXECUTES ONCE, however many approvals race for it: two tabs on
@@ -108,7 +109,7 @@ func TestAnUnsettledApprovalIsOfferedARetryOnceItCannotStillLand(t *testing.T) {
 	if _, err := f.Node(t).Approve(ctx, approvaltest.Approve(p)); !errors.Is(err, approval.ErrAlreadyDecided) {
 		t.Fatalf("an executing proposal inside its grant was approved again: %v", err)
 	}
-	f.Set(approvaltest.Noon.Add(proposal.UnknownAfter))
+	f.Set(approvaltest.Noon.Add(proposal.UnknownAfter + time.Microsecond))
 	got, err := f.Node(t).Approve(ctx, approvaltest.Approve(p))
 	if err != nil || got.Proposal.State != wire.ProposalApplied || len(f.API.Sent()) != 1 {
 		t.Fatalf("the Retry of an unsettled write answered %v, %v after %d sends",
@@ -263,7 +264,7 @@ func TestAStepUpRowAsksTheApprover(t *testing.T) {
 				f.Store.Recorded(), len(f.API.Sent()))
 		}
 		fresh := stale
-		fresh.ReauthAt = approvaltest.Noon.Add(5 * time.Minute)
+		fresh.ReauthAt = fleettime.New(func() time.Time { return approvaltest.Noon }, nil).LapseIn(5 * time.Minute)
 		if got, err := f.Node(t).Approve(approvaltest.As(t.Context(), fresh), approvaltest.Approve(p)); err != nil ||
 			got.Proposal.State != wire.ProposalApplied {
 			t.Errorf("%s: the replayed approval answered %v, %v", name, got.Proposal.State, err)
@@ -334,7 +335,7 @@ func TestAnExpiredProposalIsNeverApproved(t *testing.T) {
 	f := approvaltest.NewFleet()
 	ada := approvaltest.Person(approvaltest.Noon.Add(time.Hour))
 	p := f.Propose(t, ada, nil)
-	f.Set(p.ExpiresAt)
+	f.Set(p.ExpiresAt.Shown())
 	if _, err := f.Node(t).Approve(approvaltest.As(t.Context(), ada), approvaltest.Approve(p)); !errors.Is(err, approval.ErrExpired) {
 		t.Errorf("an expired proposal answered %v", err)
 	}

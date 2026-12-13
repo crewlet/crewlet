@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
@@ -23,7 +24,7 @@ func TestTheAdvisorSignatureMovesWithTheFindingsDigest(t *testing.T) {
 	var withFindings atomic.Int32
 	signed := func(digest string) string {
 		t.Helper()
-		s := queries.Sources{Config: surface,
+		s := queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface,
 			Reconciles: func(context.Context) []integration.State {
 				withFindings.Add(1)
 				return []integration.State{{Kind: integration.KindGitLab}}

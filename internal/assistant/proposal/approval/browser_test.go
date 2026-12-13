@@ -120,7 +120,7 @@ func TestAnUnclaimedBrowserCallFailsCleanlyOnceItsWindowCloses(t *testing.T) {
 			ada := approvaltest.Person(approvaltest.Noon.Add(time.Hour))
 			ctx := approvaltest.As(t.Context(), ada)
 			id := browserCall(t, f, ada)
-			f.Set(approvaltest.Noon.Add(proposal.BrowserClaimWindow))
+			f.Set(approvaltest.Noon.Add(proposal.BrowserClaimWindow + time.Microsecond))
 			_, err := report(ctx, t, f, id, wire.ActionReport{State: first, Revision: browserScope})
 			var decided *approval.Decided
 			switch {

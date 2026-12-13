@@ -109,7 +109,7 @@ func (s Sources) chatViewer(ctx context.Context, action authz.Action) (string, e
 		return "", unresolved(ctx, string(action))
 	}
 	d := authz.Decide(ctx, principal, action, authz.Object{Kind: authz.KindChannel},
-		s.Chart, s.clock())
+		s.Chart, s.FleetTime)
 	switch {
 	case d.Unknown():
 		return "", fmt.Errorf("%w: this node cannot decide %s yet: %w",
@@ -334,7 +334,7 @@ func (s Sources) chatChannels(ctx context.Context, p Params) (any, error) {
 		ReadState: measured, DefaultPrivate: s.chatDefaultPrivate(),
 	}
 	if measured {
-		state.AbsentSince = time.Time{}
+		state.Absence = coord.Absence[coord.InChatReads]{}
 		out.Read = &coord.PersonChatRead{Handle: who, ChatReadState: state}
 	}
 	return out, nil

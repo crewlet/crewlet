@@ -2,7 +2,12 @@ package queuetest
 
 import (
 	"context"
+	"fmt"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -142,6 +147,118 @@ func (s *suite) runStream(t *testing.T) {
 			"crewlet.events.agent_phase_started/agent_phase_started")
 	})
 
+	t.Run("stream_hands_every_subscriber_one_order", func(t *testing.T) {
+		t.Parallel()
+		// ONE ORDER, THE BROKER'S: a subscriber reading one entity's events
+		// from several publishers applies them in arrival order, so a slow
+		// subscriber holding the first event while a second is published
+		// must not make another subscriber see the two the other way round.
+		//
+		// Mutation: hand the twin's stream events over on each publisher's
+		// goroutine outside the broker's lock, or a subscriber's queue newest
+		// first, and the fast subscriber sees the second event first.
+		q := s.start(ctx, t)
+		slow, fast := newJournal(), newJournal()
+		slow.streamed, fast.streamed = true, true
+		entered, secondArrived := make(chan struct{}), make(chan struct{})
+		subscribeStream(ctx, t, q, func(topic string, ev *events.Event) {
+			slow.record(topic + "/" + labelOf(ev))
+			if labelOf(ev) != "first" {
+				return
+			}
+			close(entered)
+			select {
+			case <-secondArrived:
+			case <-time.After(stallFor): //fixedwait:liveness
+				t.Errorf("the fast subscriber was never handed the second event while the slow one held the first")
+			}
+		})
+		subscribeStream(ctx, t, q, func(topic string, ev *events.Event) {
+			fast.record(topic + "/" + labelOf(ev))
+			if labelOf(ev) == "second" {
+				close(secondArrived)
+			}
+		})
+		published := make(chan struct{})
+		go func() {
+			defer close(published)
+			publish(ctx, t, q, "crewlet.events.order", newEvent("first"))
+		}()
+		select {
+		case <-entered:
+		case <-time.After(stallFor): //fixedwait:liveness
+			t.Fatal("the slow subscriber was never handed the first event")
+		}
+		publish(ctx, t, q, "crewlet.events.order", newEvent("second"))
+		<-published
+		want := []string{"crewlet.events.order/first", "crewlet.events.order/second"}
+		slow.awaitLabels(t, "both events at the slow subscriber", want...)
+		fast.awaitLabels(t, "both events at the fast subscriber", want...)
+	})
+
+	t.Run("stream_handler_calls_never_overlap", func(t *testing.T) {
+		t.Parallel()
+		// ONE CALL AT A TIME: a subscriber's state needs no lock of its own
+		// against its own feed, however many publishers feed it.
+		//
+		// Mutation: let the twin's publishers each call the handler as they
+		// publish, and two calls overlap.
+		q := s.start(ctx, t)
+		var running, overlapped, seen atomic.Int64
+		j := newJournal()
+		j.streamed = true
+		if _, err := q.SubscribeStream(ctx, "crewlet.events.>",
+			func(_ context.Context, topic string, ev *events.Event) {
+				if running.Add(1) > 1 {
+					overlapped.Add(1)
+				}
+				runtime.Gosched()
+				running.Add(-1)
+				seen.Add(1)
+				j.record(topic + "/" + labelOf(ev))
+			}); err != nil {
+			t.Fatalf("SubscribeStream: %v", err)
+		}
+		total := publishConcurrently(ctx, t, q)
+		j.await(t, "every concurrent publish", func(seen []string) bool { return len(seen) >= total })
+		if n := overlapped.Load(); n > 0 {
+			t.Fatalf("%d of %d handler calls began while another was running", n, seen.Load())
+		}
+	})
+
+	t.Run("stream_a_repeated_event_id_is_stored_once", func(t *testing.T) {
+		t.Parallel()
+		// A PRODUCER'S RETRY OF ONE SEALED EVENT IS ONE EVENT: published twice
+		// on the event topics, it reaches a subscriber once.
+		//
+		// Mutation: publish without the event's id as the message id, and
+		// the repeat is in the journal ahead of the fence.
+		q := s.start(ctx, t)
+		j := newJournal()
+		streamTo(ctx, t, q, "crewlet.events.>", j)
+		ev := newEvent("agent_turn_completed")
+		publish(ctx, t, q, "crewlet.events.agent_turn_completed", ev)
+		publish(ctx, t, q, "crewlet.events.agent_turn_completed", ev)
+		j.fenced(ctx, t, q, "a repeated event id reached a stream subscriber twice",
+			"crewlet.events.fence", "crewlet.events.agent_turn_completed/agent_turn_completed")
+	})
+
+	t.Run("stream_a_mailbox_republish_is_not_collapsed", func(t *testing.T) {
+		t.Parallel()
+		// ONLY THE EVENT TOPICS COLLAPSE A REPEAT: a mailbox's hand-back
+		// publishes its event again on purpose, and must be delivered again.
+		//
+		// Mutation: collapse a repeated id on every topic, and the second
+		// delivery never comes.
+		q := s.start(ctx, t)
+		j := newJournal()
+		subscribe(ctx, t, q, "crewlet.notifications.inbound", "grp", recordingHandler(j))
+		ev := newEvent("raw_webhook")
+		publish(ctx, t, q, "crewlet.notifications.inbound", ev)
+		publish(ctx, t, q, "crewlet.notifications.inbound", ev)
+		j.awaitLabels(t, "both publishes of one event on a mailbox", "raw_webhook", "raw_webhook")
+	})
+
 	t.Run("stream_does_not_consume_from_durable_subscriptions", func(t *testing.T) {
 		t.Parallel()
 		// A broadcast subscriber is not a member of any group. If it took
@@ -176,4 +293,42 @@ func streamTo(ctx context.Context, t *testing.T, q queue.EventQueue, pattern str
 		t.Fatalf("SubscribeStream(%s): %v", pattern, err)
 	}
 	return unsubscribe
+}
+
+// streamPublishers and streamPublishes are how many goroutines publish at once
+// and how many events each publishes, in [publishConcurrently]: enough that a
+// backend calling a handler on each publisher's goroutine overlaps two calls.
+const (
+	streamPublishers = 8
+	streamPublishes  = 25
+)
+
+// publishConcurrently publishes from [streamPublishers] goroutines at once,
+// each its own events in its own order, labelled `p<publisher>-<n>`, and
+// returns how many it published.
+func publishConcurrently(ctx context.Context, t *testing.T, q queue.EventQueue) int {
+	t.Helper()
+	var wg sync.WaitGroup
+	for p := range streamPublishers {
+		wg.Go(func() {
+			for n := range streamPublishes {
+				label := fmt.Sprintf("p%d-%d", p, n)
+				if err := q.Publish(ctx, "crewlet.events.order", newEvent(label)); err != nil {
+					t.Errorf("Publish(%s): %v", label, err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return streamPublishers * streamPublishes
+}
+
+// subscribeStream subscribes h to every event topic for the case's life.
+func subscribeStream(ctx context.Context, t *testing.T, q queue.EventQueue, h func(topic string, ev *events.Event)) {
+	t.Helper()
+	if _, err := q.SubscribeStream(ctx, "crewlet.events.>",
+		func(_ context.Context, topic string, ev *events.Event) { h(topic, ev) }); err != nil {
+		t.Fatalf("SubscribeStream: %v", err)
+	}
 }

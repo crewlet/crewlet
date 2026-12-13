@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -37,11 +38,15 @@ type Deps struct {
 	Env org.EnvLookup
 
 	// Skills, Episodes, Diary and Onboarding are the learning stores. Each
-	// nil omits the tools that need it.
-	Skills     SkillStore
-	Refinable  RefinableSkills
-	Episodes   EpisodeStore
-	Diary      DiaryStore
+	// nil omits the tools that need it; the diary's need Fleet too.
+	Skills    SkillStore
+	Refinable RefinableSkills
+	Episodes  EpisodeStore
+	Diary     DiaryStore
+
+	// Fleet is the fleet's time a note is stamped and a short note's lapse
+	// judged at: the engine's FleetTime(). Zero omits the diary's tools.
+	Fleet      fleettime.Clock
 	Onboarding OnboardingStore
 
 	// ToolSkills is the operator-authored tool guidance. Nil omits
@@ -241,8 +246,9 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 			diary:    deps.Diary,
 			recall:   deps.Recall,
 			maxHints: deps.RefreshesPerTurn,
-		}, deps.Diary != nil},
-		{&reflectAndPersist{diary: deps.Diary}, deps.Diary != nil},
+			fleet:    deps.Fleet,
+		}, deps.Diary != nil && !deps.Fleet.IsZero()},
+		{&reflectAndPersist{diary: deps.Diary, fleet: deps.Fleet}, deps.Diary != nil && !deps.Fleet.IsZero()},
 		// THE SEAT'S OWN SESSIONS, all three parts or neither: missing any one,
 		// neither tool can answer a call. See sessions.go.
 		{&listSessions{deps: deps.Sessions}, deps.Sessions.serves()},

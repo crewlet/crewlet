@@ -448,6 +448,14 @@ func ScheduleSeatsPaused(handles []string) Refusal {
 		"then run the schedule again.", words.And(atHandles(handles)))}
 }
 
+// CompanyHeld is new work asked of a company whatever runs the engine holds
+// (ADR-0205): a schedule run now, an answer. Nothing started and nothing was
+// spent; nobody in the company lifts it.
+func CompanyHeld() Refusal {
+	return Refusal{person: "This company is on hold, so nothing new was started. Ask again " +
+		"once the hold is lifted."}
+}
+
 // ScheduleSeatsNotReady is a run asked for now whose seats could not be
 // readied to take it, by their handles. Nothing was claimed or sent, so the
 // same run asked for again a moment later is the remedy.

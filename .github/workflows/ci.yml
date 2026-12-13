@@ -36,8 +36,9 @@ concurrency:
 #
 # THE BUDGET is the repository's 10 GB, past which GitHub evicts the least
 # recently used entries, whatever they are. So an entry is kept only where it
-# shortens the run's longest wait or a second job shares it, each build cache is
-# pruned to what its job used (THE EPOCH, below), and `caches` deletes every
+# shortens the run's longest wait, a second job shares it, or every run would
+# otherwise repeat the same compile (the lint's test variants), each build cache
+# is pruned to what its job used (THE EPOCH, below), and `caches` deletes every
 # entry a newer one of its kind supersedes, so main holds one set.
 #
 # A cache cannot pass a test that should fail: a build entry is keyed by an
@@ -1018,21 +1019,24 @@ jobs:
       - *setup-go
       - *go-caches
       - *gomod-restore
-      # `build + vet`'s build cache: loading the packages for the linter
-      # compiles what that job compiles, so its entry warms this job, which
-      # saves none (THE BUDGET).
-      - name: restore build + vet's build cache
+      # The lint's own build cache. Loading its packages compiles every test
+      # variant too, which `build + vet` never builds: borrowing that job's
+      # entry left about 4,500 entries to compile on every run. `build + vet`'s
+      # is the fallback, for a lint whose own entry is gone.
+      - name: restore this job's build cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOCACHE }}
-          key: gobuild-${{ runner.os }}-build-0-${{ github.sha }}
+          key: gobuild-${{ runner.os }}-${{ github.job }}-0-${{ github.sha }}
           restore-keys: |
+            gobuild-${{ runner.os }}-${{ github.job }}-0-
             gobuild-${{ runner.os }}-build-0-
+      - *gobuild-age
       # THE LINTER'S ANALYSIS CACHE, kept here rather than by the action, which
       # keys its own on a 7-day interval and saves only on a miss: its entry
       # stayed the first one saved for a week, and a pull request's miss saved
-      # one only it could read. Restored from main's newest and saved whole by a
-      # push to main; it stays small whole, so it is not pruned.
+      # one only it could read. Restored from main's newest, saved by a push to
+      # main, and pruned first (below).
       - name: locate the linter's analysis cache
         run: echo "GOLANGCI_LINT_CACHE=$HOME/.cache/golangci-lint" >> "$GITHUB_ENV"
       - name: restore the linter's analysis cache
@@ -1058,12 +1062,26 @@ jobs:
         with:
           version: latest
           skip-cache: true
+      # Kept whole, it only grew: 705,048 files, 4.1 GB unpacked, of which a
+      # lint read 13-14 thousand. The linter refreshes an entry's time when it
+      # reads one more than an hour old, so what no lint on main read for a day
+      # goes. Measured on 2026-12-13, a day keeps 96 thousand files (67 MB
+      # packed) and every entry the next small change read but 53, which left
+      # its analysis at 10 s. A run's own reads alone are not enough: a lint
+      # reads a package's facts only when it analyses a dependent again.
+      - name: drop the analysis entries no lint read for a day
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          find "$GOLANGCI_LINT_CACHE" -mindepth 2 -type f -mmin +1440 -delete
+          du -sh "$GOLANGCI_LINT_CACHE"
       - name: save the linter's analysis cache
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOLANGCI_LINT_CACHE }}
           key: golangci-lint-${{ runner.os }}-${{ github.sha }}
+      - *gobuild-prune
+      - *gobuild-save
 
   # THE OTHER HALF OF THE BUDGET: once a push to main has saved its set, every
   # entry a newer one of its kind supersedes is deleted, a kind being the key

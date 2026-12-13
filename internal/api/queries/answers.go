@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/insights"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -32,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 var log = logging.Get("api.queries")
@@ -261,11 +263,17 @@ type Sources struct {
 
 	// Insights is the fleet's record of the operating insights the company
 	// shares (ADR-0119); nil leaves `diagnostics_insights` unregistered.
-	Insights coord.InsightRecords
+	Insights insights.RecordStore
 
 	// OperatorLimits is the company's limits record, whose open notices
 	// `operator_notices` answers; nil leaves it unregistered.
 	OperatorLimits coord.OperatorLimitsRecords
+
+	// Withheld refuses a use of a feature whatever runs the engine withholds
+	// (ADR-0209): nil where the company has it, a
+	// [*coord.FeatureWithheldError] where not, another error where this node
+	// cannot say. Nil withholds none.
+	Withheld func(coord.Feature) error
 
 	// Advisor is the advisor log's reads (ADR-0164), nil on a node that
 	// reaches no copy, which leaves the findings, the run and the notices
@@ -673,10 +681,10 @@ type Sources struct {
 	// ModelChecks is each model entry's latest check, as any node reads it.
 	// Nil leaves `llm_check` unregistered.
 	ModelChecks ModelChecks
-	// FleetTime is the fleet's time, which a device sign-in's lapse and a
-	// check's loss are judged on: another node wrote each (the engine's
-	// FleetTime). Required with either source; a zero Clock panics on its
-	// first judge.
+	// FleetTime is the fleet's time, which a device sign-in's lapse, a
+	// check's loss and a caller's step-up proof are judged on: another node
+	// wrote each (the engine's FleetTime). internal/api fills it from its
+	// required Options.FleetTime; a zero Clock panics on its first judge.
 	FleetTime fleettime.Clock
 
 	// Catalogue is the model catalogue a model step suggests from. Nil
@@ -702,6 +710,20 @@ type Sources struct {
 	Code CodeSource
 }
 
+// withheld is [Sources.Withheld]'s refusal of a use of f, a record this node
+// has not read answered unavailable.
+func (s Sources) withheld(f coord.Feature) error {
+	if s.Withheld == nil {
+		return nil
+	}
+	err := s.Withheld(f)
+	var refused *coord.FeatureWithheldError
+	if err != nil && !errors.As(err, &refused) && !errors.Is(err, ErrUnavailable) {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return err
+}
+
 // clock reads the injected time, or the wall clock, in UTC either way. It is
 // the only read of the wall clock in this package — see [Sources.Now].
 func (s Sources) clock() time.Time {
@@ -710,6 +732,10 @@ func (s Sources) clock() time.Time {
 	}
 	return s.Now().UTC()
 }
+
+// trackerNow is the instant a tracker read is asked at ([worklet.TrackerNow]):
+// read once per answer, so every judgment in it is on one reading.
+func (s Sources) trackerNow() time.Time { return worklet.TrackerNow(s.FleetTime) }
 
 // zone is the company's ONE clock (ADR-0018) as the current epoch sets it, or
 // UTC before one is running: what every day this surface cuts — a `due=`
@@ -1280,7 +1306,7 @@ func Register(r *Registry, s Sources) {
 		// THE ARTIFACTS, each decided per artifact by the artifacts' one
 		// admission and shaped by the reader's role; the listing filtered
 		// row by row rather than refused.
-		registerArtifacts(r, *s.Artifacts, s.clock)
+		registerArtifacts(r, *s.Artifacts, s.clock, s.withheld)
 	}
 	if s.ArtifactData != nil {
 		// AN ARTIFACT'S DATA, decided per artifact by the datastore's one
@@ -1411,7 +1437,7 @@ func (s Sources) reach(ctx context.Context, handle string) livestate.Reach {
 	case handle != "":
 		r.Body = authz.Decide(ctx, principal, authz.ActionSeatTrailRead,
 			authz.Object{Kind: authz.KindPerson, Owner: handle}, s.Chart,
-			s.clock()).Allowed
+			s.FleetTime).Allowed
 	}
 	return r
 }

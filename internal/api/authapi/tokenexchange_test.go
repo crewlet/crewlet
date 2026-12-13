@@ -96,7 +96,7 @@ func (r *exchangeRig) rebuild(b config.Bootstrap) {
 	if err != nil {
 		r.t.Fatalf("NewSessions: %v", err)
 	}
-	guard := auth.New(&b).BindSeats(auth.SeatBindings{
+	guard := auth.New(&b, fleettime.New(nil, nil)).BindSeats(auth.SeatBindings{
 		Directory: r.estate, Chart: r.chart,
 	}).WithSessions(arm).WithAudit(audit)
 	mux := http.NewServeMux()
@@ -113,7 +113,7 @@ func (r *exchangeRig) rebuild(b config.Bootstrap) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"login": p.Login, "kind": p.Kind, "seat": p.Seat,
 			"grants":   p.Grants,
-			"fresh":    p.Fresh(time.Now()),
+			"fresh":    p.Fresh(fleettime.New(nil, nil)),
 			"operator": iam.ActorFor(p).OperatorID,
 		})
 	})
@@ -544,13 +544,14 @@ func TestAStepUpIsDueOnceTheProofIsStale(t *testing.T) {
 	window := config.DefaultStepUp
 	mux := http.NewServeMux()
 	surface(t).Routes(mux)
+	at := fleettime.New(func() time.Time { return clock }, nil)
 	for _, tc := range []struct {
 		name  string
-		stale time.Time
+		stale fleettime.Lapse
 		due   bool
 	}{
-		{"half a window past stale", clock.Add(-window / 2), true},
-		{"half a window before stale", clock.Add(window / 2), false},
+		{"half a window past stale", at.LapseIn(-window / 2), true},
+		{"half a window before stale", at.LapseIn(window / 2), false},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 		req = req.WithContext(iam.WithPrincipal(req.Context(), iam.Principal{
@@ -568,9 +569,9 @@ func TestAStepUpIsDueOnceTheProofIsStale(t *testing.T) {
 		if got.StepUpDue != tc.due {
 			t.Errorf("%s: step_up_due %v, want %v", tc.name, got.StepUpDue, tc.due)
 		}
-		if !got.ReauthAt.Equal(tc.stale) {
+		if !got.ReauthAt.Equal(tc.stale.Shown()) {
 			t.Errorf("%s: reauth_at %s, want the principal's %s", tc.name,
-				got.ReauthAt, tc.stale)
+				got.ReauthAt, tc.stale.Shown())
 		}
 	}
 }

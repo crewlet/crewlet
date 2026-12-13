@@ -6,9 +6,9 @@
 // gate with their tabs; what the browser's pages ask a person (prompts.mjs);
 // the field the page in view has focused (guard.mjs); the person's input
 // (input.mjs); and, while held, the tab the model acts on kept the person's.
-// The live view hands it relay.sock's hold, ended and batch records, the
-// browsers launched, the frames sent and the jobs that connect, and puts the
-// hold and what pages ask in its state. helper.mjs composes it;
+// The live view hands it relay.sock's hold, ended, told and batch records,
+// the browsers launched, the frames sent and the jobs that connect, and puts
+// the hold and what pages ask in its state. helper.mjs composes it;
 // boxhelper/control's package doc carries the argument.
 
 import { describe } from "./common.mjs"
@@ -253,10 +253,15 @@ class Control {
     this.hold.model(job)
   }
 
-  // record is a hold, an ended or a batch record from the relay of job,
-  // taken, or answered with why it ends the relay's connection.
+  // record is a hold, an ended, a told or a batch record from the relay of
+  // job, taken, or answered with why it ends the relay's connection.
   record(job, header) {
     if (header.t === "batch") return this.input.batch(job, header)
+    if (header.t === "told") {
+      const refused = this.ends.checkTold(header)
+      if (refused === undefined) this.ends.toldOf(job, header.epoch)
+      return refused
+    }
     if (header.t !== "ended") return this.hold.restated(job, header)
     const refused = this.ends.check(header)
     if (refused !== undefined) return refused

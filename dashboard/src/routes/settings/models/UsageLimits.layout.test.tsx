@@ -9,6 +9,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { pinZoneForTest } from "~/lib/prefs.ts";
 import type { ModelLimit } from "~/protocol/models.ts";
 import { InertWebSocket, LayoutClient } from "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
+import { eventually } from "~/test/settle.ts";
 import { MODELS_NOW, MODELS_ORG, at, modelEntry, modelsData } from "./fixtures.ts";
 import { Overview } from "./Overview.tsx";
 
@@ -71,7 +73,7 @@ async function mount(width: number) {
     ),
   );
   await document.fonts.ready;
-  for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+  await laidOut();
 }
 
 function cell(key: string): HTMLElement {
@@ -110,14 +112,14 @@ for (const width of [910, 1400]) {
   });
 }
 
-async function openTip(): Promise<HTMLElement> {
-  for (let i = 0; i < 80; i++) {
+/** The tooltip a hover opened, once the kit's hover delay has run and it shows. */
+const openTip = () =>
+  eventually(() => {
     const tip = document.querySelector<HTMLElement>('[role="tooltip"]');
-    if (tip && getComputedStyle(tip).visibility !== "hidden") return tip;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error("the tooltip never opened");
-}
+    expect(tip, "the tooltip never opened").not.toBeNull();
+    expect(getComputedStyle(tip!).visibility).not.toBe("hidden");
+    return tip!;
+  });
 
 test("hovering any bar opens the tooltip: each window on one line, with its use and reset", async () => {
   await mount(910);

@@ -53,7 +53,7 @@ neither stream nor coordination bucket, and nothing says so. Either:
   Its servers must all set `max_payload: 8MB` (events and node answers may be
   that large; company files cross in 128 KiB messages). Refused at connect, by name: a server at nats-server's 1 MiB
   default, one whose `jetstream { limits { duplicate_window } }` is below the
-  dead letters' 15 minutes, and one that authenticates nobody (every node must
+  events' and dead letters' 15 minutes, and one that authenticates nobody (every node must
   present a credential it checks;
   [An external NATS server](deployment.md#an-external-nats-server)).
 

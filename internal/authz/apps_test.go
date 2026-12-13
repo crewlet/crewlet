@@ -87,13 +87,13 @@ func TestEveryAppRowAdmitsAHolderAndRefusesANonHolder(t *testing.T) {
 			caller = seat
 		}
 		holder := authz.Decide(t.Context(), caller("cto", app), a, object,
-			nimbus(), decidedAt)
+			nimbus(), decidedOn)
 		if holder.Unknown() || !holder.Allowed {
 			t.Errorf("%s: a holder of %s with every relation decided %+v, want "+
 				"admitted", a, app, holder)
 		}
 		without := authz.Decide(t.Context(), caller("cto"), a, object,
-			nimbus(), decidedAt)
+			nimbus(), decidedOn)
 		if without.Unknown() || without.Allowed ||
 			!slices.Equal(without.Grants, []iam.Grant{app}) {
 			t.Errorf("%s: the same caller without %s decided %+v, want refused "+
@@ -146,7 +146,7 @@ func TestAnAnyAppRowNamesItsOwnSetOfApps(t *testing.T) {
 		}
 		object := authz.Object{Kind: authz.KindCompany}
 		nobody := authz.Decide(t.Context(), personLeading("sam"), a, object,
-			nimbus(), decidedAt)
+			nimbus(), decidedOn)
 		if nobody.Allowed || nobody.Reason != authz.ReasonNoGrant ||
 			!slices.Equal(nobody.Grants, set) {
 			t.Errorf("%s: a caller holding nothing decided %+v, want refused "+
@@ -154,7 +154,7 @@ func TestAnAnyAppRowNamesItsOwnSetOfApps(t *testing.T) {
 		}
 		for _, app := range iam.Apps {
 			d := authz.Decide(t.Context(), personLeading("sam", app), a, object,
-				nimbus(), decidedAt)
+				nimbus(), decidedOn)
 			want := slices.Contains(set, app)
 			if !want {
 				outside++
@@ -210,7 +210,7 @@ func TestTheAskedArmAdmitsOnlyThePersonAsked(t *testing.T) {
 			{"a Worklet holder", person("ana.ops", iam.GrantWorklet), item("cto"),
 				authz.ReasonGrant, true},
 		} {
-			d := authz.Decide(t.Context(), c.p, a, c.object, nimbus(), decidedAt)
+			d := authz.Decide(t.Context(), c.p, a, c.object, nimbus(), decidedOn)
 			if d.Unknown() || d.Allowed != c.admit || d.Reason != c.want {
 				t.Errorf("%s, %s: decided %+v, want admitted=%v for %s", a, c.name,
 					d, c.admit, c.want)
@@ -220,14 +220,14 @@ func TestTheAskedArmAdmitsOnlyThePersonAsked(t *testing.T) {
 			}
 		}
 		unread := authz.Decide(t.Context(), asked, a,
-			authz.Object{Kind: authz.KindTask, Unresolved: true}, nimbus(), decidedAt)
+			authz.Object{Kind: authz.KindTask, Unresolved: true}, nimbus(), decidedOn)
 		if !errors.Is(unread.Err, authz.ErrUnresolved) {
 			t.Errorf("%s on an item nobody has read decided %+v, want told to "+
 				"read it", a, unread)
 		}
 	}
 	for _, a := range authz.Actions() {
-		d := authz.Decide(t.Context(), asked, a, item("sre"), nimbus(), decidedAt)
+		d := authz.Decide(t.Context(), asked, a, item("sre"), nimbus(), decidedOn)
 		if d.Reason == authz.ReasonAsked && a != authz.ActionWorkRead &&
 			a != authz.ActionWorkComment {
 			t.Errorf("%s admitted the person asked on being asked; only reading "+
@@ -266,19 +266,19 @@ func TestAnAuthorTidiesOnlyWithTheApp(t *testing.T) {
 			Container: "sre", Author: "sre"}, iam.GrantChatlet},
 	} {
 		with := authz.Decide(t.Context(), personLeading("sre", c.app), c.action,
-			c.object, nimbus(), decidedAt)
+			c.object, nimbus(), decidedOn)
 		if !with.Allowed || with.Reason != authz.ReasonAuthor {
 			t.Errorf("%s: the author holding %s decided %+v, want admitted as "+
 				"author", c.action, c.app, with)
 		}
 		without := authz.Decide(t.Context(), personLeading("sre"), c.action,
-			c.object, nimbus(), decidedAt)
+			c.object, nimbus(), decidedOn)
 		if without.Allowed || !slices.Equal(without.Grants, []iam.Grant{c.app}) {
 			t.Errorf("%s: the author without %s decided %+v, want refused naming it",
 				c.action, c.app, without)
 		}
 		other := authz.Decide(t.Context(), personLeading("sam", c.app), c.action,
-			c.object, nimbus(), decidedAt)
+			c.object, nimbus(), decidedOn)
 		if other.Allowed {
 			t.Errorf("%s: a colleague tidied somebody else's work (%s)", c.action,
 				other.Reason)
@@ -316,20 +316,20 @@ func TestAnUnresolvedTidyAsksForTheRow(t *testing.T) {
 			object.Kind = authz.KindChannel
 		}
 		holder := authz.Decide(t.Context(), personLeading("cto", app), a, object,
-			nimbus(), decidedAt)
+			nimbus(), decidedOn)
 		if !errors.Is(holder.Err, authz.ErrUnresolved) {
 			t.Errorf("%s: a holder of %s on a row nobody has read decided %+v, "+
 				"want told to read it", a, app, holder)
 		}
 		without := authz.Decide(t.Context(), personLeading("cto"), a, object,
-			nimbus(), decidedAt)
+			nimbus(), decidedOn)
 		if without.Unknown() || without.Allowed {
 			t.Errorf("%s: a caller without %s decided %+v, want refused", a, app, without)
 		}
 		// BOUND TO A SEAT, as every person is, so a row made as one is
 		// decided on its class.
 		admin := authz.Decide(t.Context(), personLeading("ops-admin", iam.GrantAdmin), a,
-			object, nimbus(), decidedAt)
+			object, nimbus(), decidedOn)
 		if !admin.Allowed {
 			t.Errorf("%s: admin decided %+v, want admitted", a, admin)
 		}
@@ -369,25 +369,25 @@ func TestAnUnreadRemarkIsAdminsOrReadFirst(t *testing.T) {
 		}
 		unread := authz.Object{Kind: kind, Unresolved: true}
 		holder := authz.Decide(t.Context(), personLeading("sam", app), a, unread,
-			nimbus(), decidedAt)
+			nimbus(), decidedOn)
 		if !errors.Is(holder.Err, authz.ErrUnresolved) {
 			t.Errorf("%s: a holder of %s on a remark nobody has read decided %+v, "+
 				"want told to read it", a, app, holder)
 		}
 		without := authz.Decide(t.Context(), personLeading("sam"), a, unread,
-			nimbus(), decidedAt)
+			nimbus(), decidedOn)
 		if without.Unknown() || without.Allowed ||
 			!slices.Equal(without.Grants, []iam.Grant{app}) {
 			t.Errorf("%s: a caller without %s decided %+v, want refused naming it",
 				a, app, without)
 		}
 		admin := authz.Decide(t.Context(), personLeading("ops-admin", iam.GrantAdmin), a,
-			unread, nimbus(), decidedAt)
+			unread, nimbus(), decidedOn)
 		if !admin.Allowed || admin.Reason != authz.ReasonGrant {
 			t.Errorf("%s: admin on an unread remark decided %+v, want admitted", a, admin)
 		}
 		read := authz.Decide(t.Context(), personLeading("sam", app), a,
-			authz.Object{Kind: kind}, nimbus(), decidedAt)
+			authz.Object{Kind: kind}, nimbus(), decidedOn)
 		if read.Allowed || read.Reason != authz.ReasonUnnamed {
 			t.Errorf("%s: a remark read and naming no author decided %+v, want "+
 				"unnamed", a, read)
@@ -499,7 +499,7 @@ func TestAChartThatCannotAnswerCannotAdmitACallerWithoutTheApp(t *testing.T) {
 				object = authz.Object{Kind: authz.KindChannel, Owner: "sre", Author: "sre",
 					Container: "sre", Unresolved: unresolved}
 			}
-			d := authz.Decide(t.Context(), personLeading("cto"), a, object, down, decidedAt)
+			d := authz.Decide(t.Context(), personLeading("cto"), a, object, down, decidedOn)
 			walked++
 			if unresolved && class == authz.ClassAppOrAsked && errors.Is(d.Err, authz.ErrUnresolved) {
 				continue
@@ -539,14 +539,14 @@ func TestAChartThatCannotAnswerCannotAdmitACallerWithoutTheApp(t *testing.T) {
 			iam.GrantChatlet},
 	} {
 		without := authz.Decide(t.Context(), personLeading("cto"), c.action, c.object, down,
-			decidedAt)
+			decidedOn)
 		if without.Unknown() || without.Allowed || without.Reason != authz.ReasonNoGrant ||
 			!slices.Equal(without.Grants, []iam.Grant{c.app}) {
 			t.Errorf("%s: a caller without %s decided %+v, want refused no_grant "+
 				"naming exactly [%s]", c.name, c.app, without, c.app)
 		}
 		holding := authz.Decide(t.Context(), personLeading("cto", c.app), c.action, c.object,
-			down, decidedAt)
+			down, decidedOn)
 		if !holding.Unknown() {
 			t.Errorf("%s: a caller holding %s decided %+v on a chart that cannot "+
 				"answer, want unknown — the chart is their decision", c.name, c.app, holding)

@@ -29,6 +29,7 @@ func RunFleet(t *testing.T, newFleet func(t *testing.T) (node func() coord.Fleet
 	}{
 		{"valve", valveCases},
 		{"claims", claimCases},
+		{"spend_claims", spendClaimCases},
 		{"deliveries", deliveryCases},
 		{"ledger", ledgerCases},
 		{"budgets", budgetCases},
@@ -80,6 +81,7 @@ func RunFleet(t *testing.T, newFleet func(t *testing.T) (node func() coord.Fleet
 		{"insight_records", insightRecordCases},
 		{"send_claims", sendClaimCases},
 		{"platform_mail", platformMailCases},
+		{"company_export", companyExportCases},
 		{coord.MCPGrantClass, oauthGrantCases(coord.MCPGrantFamily)},
 		{coord.IntegrationGrantClass, oauthGrantCases(coord.IntegrationGrantFamily)},
 		{"google_identities", googleIdentityCases},
@@ -186,13 +188,37 @@ func (h *fleetHarness) allow(bucket string, limit int, window time.Duration, at 
 	return ok
 }
 
-func (h *fleetHarness) claim(key string, ttl time.Duration, at time.Time) bool {
+func (h *fleetHarness) claim(key string, ttl time.Duration) bool {
 	h.t.Helper()
-	ok, err := h.f.Claim(h.ctx, key, ttl, at)
+	ok, err := h.f.Claim(h.ctx, key, ttl)
 	if err != nil {
 		h.t.Fatalf("Claim(%s): %v", key, err)
 	}
 	return ok
+}
+
+// StoreClockJumper is the hook every [coord.Fleet] the suite certifies
+// offers, so a case can judge what the store decides on its own clock
+// (ADR-0210) without waiting for that clock to move.
+//
+// A JUMP, as a failover to a leader d ahead is: it moves the clock the store
+// judges by forward, and every stamp already made stays where it was. Where a
+// later stamp lands is the backend's (a broker goes on stamping on its own
+// clock), so a case judges only stamps made before a jump, or ones whose TTL
+// outlasts every later jump.
+type StoreClockJumper interface {
+	JumpStoreClock(d time.Duration)
+}
+
+// jump moves the case's store clock forward by d.
+func (h *fleetHarness) jump(d time.Duration) {
+	h.t.Helper()
+	j, ok := h.f.(StoreClockJumper)
+	if !ok {
+		h.t.Fatalf("%T offers no coordtest.StoreClockJumper, so its store-clock "+
+			"judgments cannot be certified", h.f)
+	}
+	j.JumpStoreClock(d)
 }
 
 // report hands the errors a shared check found to the test.

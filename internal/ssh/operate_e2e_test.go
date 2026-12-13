@@ -16,9 +16,11 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/sourcetree"
@@ -191,7 +193,7 @@ func TestAHeldOperateCallApprovedOnceRunsOnce(t *testing.T) {
 	audit := &e2eAudit{}
 	servers := &e2eServers{cfg: cfg, ca: ca, runner: sshint.NewRunnerDialing(audit, audit, srv.Addr)}
 	reg := tools.NewRegistry()
-	if _, err := builtin.Register(reg, builtin.Deps{Authorize: builtin.Decide(chart), SSH: builtin.SSHDeps{
+	if _, err := builtin.Register(reg, builtin.Deps{Authorize: builtin.Decide(chart, fleettime.New(nil, nil)), SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil),
 		Servers: servers, Requesters: noRequesters{}, Chart: chart}}); err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +206,7 @@ func TestAHeldOperateCallApprovedOnceRunsOnce(t *testing.T) {
 	turn := &turnctx.Turn{RunID: "run-1", WorkKey: "wk-1", Seat: o.AgentSeatByHandle("sre"), Org: o,
 		Lookups: turnctx.NewLookups()}
 	exec := tools.NewSurface("execute", reg.Snapshot(), []string{builtin.SSHOperateTool}).
-		WithHolder(builtin.NewCallHold(desk, seal, nil, nil)).ForTurn(turn)
+		WithHolder(builtin.NewCallHold(desk, seal, nil, nil, sandboxtest.Fleet(nil))).ForTurn(turn)
 	ctx := turnctx.WithJob(iam.WithPrincipal(t.Context(), turnctx.SeatPrincipal(o, turn.Seat)), "launch-1")
 	const marker = "/tmp/crewlet-e2e-ran"
 	args := map[string]any{"host": "api-1", "command": "echo ran >> " + marker, "reason": "prove the run"}

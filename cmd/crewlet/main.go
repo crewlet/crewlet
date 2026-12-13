@@ -1459,7 +1459,11 @@ type httpSurface struct {
 	// auth is the sign-in surface, whose post-answer work (a stale
 	// password's rewrite) must stop before the engine its writes go to.
 	auth *authapi.Service
-	runs *observe.SandboxReconciler
+	// runs and turns read the durable run record and the turn record back
+	// over the projection every interval; they write into it, so stop before
+	// the app.
+	runs  *observe.SandboxReconciler
+	turns *observe.TurnReconciler
 	// seeding is the boot seeds still being read; they write into the
 	// projection, so stop before the app.
 	seeding *observe.Seeding
@@ -1559,6 +1563,7 @@ func (s *httpSurface) stop(ctx context.Context, log *slog.Logger) {
 	// Nil-safe: nothing to keep or seed without ingress.
 	s.seeding.Stop()
 	s.runs.Stop()
+	s.turns.Stop()
 	if s.app != nil {
 		s.app.Stop(grace)
 	}
@@ -1728,7 +1733,9 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		Queue: e.Backends().Queue,
 		// The directory, so a write taking away a held human seat is refused
 		// naming the holder. Every estate node runs the identity domain.
-		Holders: configapi.DirectoryHolders(e.IAM()),
+		Holders: configapi.DirectoryHolders(e.IAM(), e.FleetTime()),
+		// The fleet's time a write's step-up proof is judged on.
+		Clock: e.FleetTime(),
 		// Who alone may change a managed document (ADR-0030): Tier A's writer
 		// list, the one field of Tier A this surface reads.
 		CompanyWriters: boot.API.Auth.CompanyWriters,
@@ -1744,6 +1751,9 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		// The agent seat limit set through the operate grant, which a
 		// written document is held to.
 		AgentSeatLimit: e.AgentSeatLimit,
+		// What whatever runs the engine withholds, which no write takes up
+		// (ADR-0209).
+		Withheld: engine.WithheldFeatures(e),
 		// The engine's name for this node, never boot.Node.ID, which is empty
 		// when named through CREWLET_NODE_ID; /health and the fleet answer
 		// name it the same way.
@@ -1856,7 +1866,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			"engine.New opens it beside the identity estate on every node holding the estate")
 	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
-		Fleet: e.Backends().Fleet, Cipher: cipher,
+		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
 		ActiveKeyID: boot.Secrets.ActiveKeyID,
 		// The identity estate's half of a rotation and the access log's
 		// commands, and the assistant's and executor sessions', which a
@@ -1884,7 +1894,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// come first. The directory surface above refuses a node with no
 	// identity reader, so one is here.
 	announceUnclaimed(ctx, !boot.API.Auth.Founder.IsZero(), e.AnyPerson, engine.SeatViewOf(e).HumanSeats,
-		e.IAM().SeatClaims)
+		e.IAM().SeatClaims, e.FleetTime())
 
 	// Slack install links, signed under the fleet keyring and spent on the
 	// fleet's claim registry, so any node finishes a link any node minted.
@@ -1960,6 +1970,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		Runtime:      runtime,
 		// Whose inbox moved, from the engine's Worklet applier.
 		Inbox: e,
+		// The seat lease TTL in force, how long the live projection holds a
+		// run's ending against a late repeat of it.
+		LeaseTTL: e.LeaseTTL(),
 		// The node's objective meter, which every committed change the
 		// socket pushes is timed into.
 		Objectives: e.Objectives(),
@@ -1975,7 +1988,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// opened it, so another would 401 a healthy run's box.
 		Bridge: e.Bridge(),
 		// The engine's trail, which the guard counts a refused bearer through.
-		AuthEvents:   e.AuthEvents(),
+		AuthEvents: e.AuthEvents(),
+		// The fleet's time every route is decided on and a credential
+		// presented here proves itself on (ADR-0203).
+		FleetTime:    e.FleetTime(),
 		QueueBackend: e.Backends().Queue.Backend(),
 		// A question with no source comes back unknown, not empty: "no event
 		// log on this node" differs from "the company has done nothing".
@@ -2044,6 +2060,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Insights: e.Backends().Fleet,
 			// The company's limits record, whose notices every member reads.
 			OperatorLimits: e.Backends().Fleet,
+			// What whatever runs the engine withholds, refused where each is
+			// read (ADR-0209).
+			Withheld: engine.WithheldFeatures(e),
 			// What the Advisor's model pass runs on (ADR-0164).
 			AdvisorModel: engine.AdvisorModels(e),
 			// The company's one knowledge backend, behind the seam a seat's
@@ -2104,7 +2123,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// the live panel lacks. The fleet's record, since a run is
 			// recovered by whichever node owns its seat and a per-node read
 			// drew a dashboard disagreeing with itself.
-			Sandbox: sandbox.NewCoordStore(e.Backends().Fleet),
+			Sandbox: sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime),
 			// Each asking agent's pending access review (ADR-0111).
 			Access: e,
 			// Who gave a run's recorded answer, which only the answer's seal
@@ -2122,7 +2141,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// its conversation's next), decided as the launch decides: off the
 			// fleet's run records and the member the node holding the seat
 			// would pick, asked of that node.
-			SessionRuns:     sandbox.NewCoordStore(e.Backends().Fleet),
+			SessionRuns:     sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime),
 			RelaunchTargets: e,
 			// What this node can say about the log's own history: how far each
 			// domain may be trimmed, what stops it, what replacing this node
@@ -2191,7 +2210,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// the operate grant.
 		Operate: api.OperateSources{Document: configSurface, People: e, Node: e,
 			Limits: e.Backends().Fleet, Storage: e.Backends().Fleet, Totals: e.Backends().Fleet,
-			Boxes: e.Backends().Fleet, Runs: sandbox.NewCoordStore(e.Backends().Fleet)},
+			Boxes: e.Backends().Fleet, Runs: sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime)},
 		// Whether this node can answer from the estate at all, for /ready:
 		// the engine's own verdict on keeping its seats, so the two agree.
 		// [engine.Engine.SeatsServiceable] rather than
@@ -2300,34 +2319,24 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// `flow_live: false`.
 	e.UsePostures(app.Postures())
 
-	// The other half of observability: the engine persists what this node
-	// publishes (engine.Backends); this puts the whole company's events on
-	// this dashboard, by broadcast subscription since a browser here must see
-	// turns that ran anywhere (observe.Projector). Started before the
-	// handover so no socket opens onto an unfed projection.
-	projector := observe.NewProjector(e.Backends().Queue, app.Stream())
-	if err = projector.Start(ctx); err != nil {
-		app.Stop(context.WithoutCancel(ctx))
-		closeAssistant(ctx, assistantSvc, log)
-		return nil, err
-	}
-
-	// And the history behind it, or every screen it feeds starts at this
-	// process's boot. After the subscription, so an event between read and
-	// subscribe cannot fall in the gap (the projection counts a double once);
-	// before the handover, so the first socket sees the seeded snapshot
-	// ([stream.Service.Seed]). Fleet history comes from every live data node's
+	// The history behind the projection, or every screen it feeds starts at
+	// this process's boot. Fleet history comes from every live data node's
 	// store (one node shows a restarted one only its share); paused seats and
 	// executors in their boxes from the durable record, since no event this
 	// process hears mentions them; then every interval. Side by side, each
 	// read until it lands ([observe.Seeding]): in sequence a slow history seed
-	// starved the others.
-	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet), app.Stream())
-	seeding := observe.StartSeeding(ctx,
-		observe.HistorySeed(e.History(), func() *org.Organization {
-			_, composed := companyConfig(e)
-			return composed
-		}, app.Stream()),
+	// starved the others. Read again whenever the feed below may have missed
+	// events.
+	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime), app.Stream())
+	composedOrg := func() *org.Organization {
+		_, composed := companyConfig(e)
+		return composed
+	}
+	// The seats' turns, read again every interval: an end that reached the
+	// store after the seed read it is drawn within one ([observe.TurnReconciler]).
+	turns := observe.NewTurnReconciler(e.History(), composedOrg, app.Stream())
+	seeding := observe.NewSeeding(
+		observe.HistorySeed(e.History(), composedOrg, app.Stream()),
 		observe.BootSeed{
 			Name:      "the paused seats",
 			NotSeeded: "seat_pauses_not_seeded", Seeded: "seat_pauses_seeded",
@@ -2342,11 +2351,29 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 				"the durable run record is read",
 			Attempt: runs.Reconcile,
 		})
+
+	// The other half of observability: the engine persists what this node
+	// publishes (engine.Backends); this puts the whole company's events on
+	// this dashboard, by broadcast subscription since a browser here must see
+	// turns that ran anywhere (observe.Projector). Started before the
+	// handover so no socket opens onto an unfed projection, and before the
+	// seeds, so an event between read and subscribe cannot fall in the gap
+	// (the projection counts a double once); the seeds land before the
+	// handover, so the first socket sees the seeded snapshot
+	// ([stream.Service.Seed]).
+	projector := observe.NewProjector(e.Backends().Queue, app.Stream(), seeding.Again)
+	if err = projector.Start(ctx); err != nil {
+		app.Stop(context.WithoutCancel(ctx))
+		closeAssistant(ctx, assistantSvc, log)
+		return nil, err
+	}
+	seeding.Start(ctx)
 	seeding.Wait(ctx, projectionSeedBudget)
 	runs.Start(ctx)
+	turns.Start(ctx)
 
 	surface := &httpSurface{
-		app: app, projector: projector, runs: runs, seeding: seeding, auth: humans.SignIn,
+		app: app, projector: projector, runs: runs, turns: turns, seeding: seeding, auth: humans.SignIn,
 		drainGit: app.DrainGit, assistant: assistantSvc, bridge: e.Bridge(),
 	}
 	// The public listener was bound by the rule the app serves one by

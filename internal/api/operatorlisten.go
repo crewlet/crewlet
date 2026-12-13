@@ -60,7 +60,8 @@ type operatorFleet struct {
 // engine's queue.
 type announcements interface {
 	Publish(ctx context.Context, topic string, ev *events.Event) error
-	SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler) (queue.Unsubscribe, error)
+	SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler,
+		opts ...queue.StreamOption) (queue.Unsubscribe, error)
 }
 
 // operatorToolsTopic is where a node's move is announced to the fleet.
@@ -105,7 +106,8 @@ func (o *OperatorListens) Join(ctx context.Context) {
 	if o.fleet.stream == nil {
 		return
 	}
-	detach, err := o.fleet.stream.SubscribeStream(ctx, operatorToolsTopic, o.hear)
+	detach, err := o.fleet.stream.SubscribeStream(ctx, operatorToolsTopic, o.hear,
+		queue.OnStreamGap(o.peerMoved))
 	if err != nil {
 		log.WarnContext(ctx, "operator_tools_nudge_unavailable", "error", err,
 			"detail", "an MCP client listening on this node is not told when another "+
@@ -183,6 +185,14 @@ func (o *OperatorListens) hear(ctx context.Context, _ string, ev *events.Event) 
 	if ev == nil || ev.Node == o.fleet.node {
 		return
 	}
+	o.peerMoved(ctx)
+}
+
+// peerMoved answers a peer's move: [OperatorListens.hear]'s, and a gap in the
+// fleet's announcements ([queue.OnStreamGap]), after which a peer may have
+// moved unheard. No poll stands behind the subscription, so without it a
+// listener here kept a stale catalogue until the next move anywhere.
+func (o *OperatorListens) peerMoved(ctx context.Context) {
 	if o.compare() {
 		o.tell(ctx)
 	}

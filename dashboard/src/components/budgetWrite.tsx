@@ -67,6 +67,7 @@ import { useWaiting } from "~/lib/waiting.ts";
 import type { BudgetWindow } from "~/protocol/types.ts";
 import { brings, ConfigWarnings } from "~/components/ConfigWarnings.tsx";
 import { REFUSED_HERE } from "~/components/SettingWriteStatus.tsx";
+import { PlanLink } from "~/components/WithheldNotice.tsx";
 import { refuse, useAssistantDraft, useDraftState, writeTo } from "~/app/assistant/draft.ts";
 import { remedyOffer, scopeRemedy } from "~/lib/remedy.ts";
 
@@ -137,10 +138,14 @@ function WriteStatus({ write, onReload }: { write: CeilingWrite; onReload: () =>
         <Callout
           variant="danger"
           action={
-            state.reload && (
-              <Button size="small" variant="secondary" onClick={onReload}>
-                Reload
-              </Button>
+            state.planPage ? (
+              <PlanLink planPage={state.planPage} />
+            ) : (
+              state.reload && (
+                <Button size="small" variant="secondary" onClick={onReload}>
+                  Reload
+                </Button>
+              )
             )
           }
         >

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -56,6 +57,7 @@ func flushFixed(t *testing.T, d store.UsageDay) *store.DB {
 	t.Helper()
 	into := openStore(t)
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) }, nil),
 		Store: fixedDay{day: d}, Log: &loopback{t: t, into: into, node: "node-a"}, Estate: into.Replicated(),
 		NodeID: "node-a", Caught: caught, Generations: unseen,
 		Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory,

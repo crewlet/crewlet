@@ -10,6 +10,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { pinZoneForTest } from "~/lib/prefs.ts";
 import { InertWebSocket, LayoutClient } from "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import { EVERY_JOB, MODELS_NOW, MODELS_ORG, modelEntry, modelsData, runs } from "./fixtures.ts";
 import type { ModelsData } from "./data.ts";
 import { Overview } from "./Overview.tsx";
@@ -55,7 +56,7 @@ async function mount(width: number, data: ModelsData) {
     ),
   );
   await document.fonts.ready;
-  for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+  await laidOut();
 }
 
 const rows = () => [...host!.querySelectorAll<HTMLElement>(".crewlet-assignment-list__row")];

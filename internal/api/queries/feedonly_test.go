@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -44,7 +45,7 @@ func TestTheActivityViewsAskForTheFeedsRowsAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := registryOver(t, queries.Sources{Events: fleetOf(log)})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)})
 
 	if got := eventIDs(t, r, map[string]any{"feed_only": "true"}); !slices.Equal(got, []string{"phase", "turn"}) {
 		t.Errorf("feed-only events = %v, want every row but the unfed ones", got)

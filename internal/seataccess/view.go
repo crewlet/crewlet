@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -92,13 +93,31 @@ type ViewQuery struct {
 	// Lookup is part of a permission's name to find ("Origin Rules"), or empty.
 	Lookup string
 
-	// Now is when a grant is read as live or lapsed.
-	Now time.Time
+	// Fleet is the fleet's time a grant is read live or lapsed on (the
+	// engine's FleetTime). Required: a zero Clock panics on a seat's grant.
+	Fleet fleettime.Clock
 }
 
 // ViewOf is the lane of the agent seat with handle in answer, worded, or false
 // where the answer lists no such seat or the seat has left the document.
 func ViewOf(answer Answer, handle string, lane Lane, q ViewQuery) (LaneView, bool) {
+	out, offer, la, ok := rowOf(answer, handle, lane)
+	if ok {
+		wordGrants(&out, offer, la, q)
+	}
+	return out, ok
+}
+
+// RowOf is [ViewOf] without the words for the seat's grants, its requests and
+// the lane's catalogue: its row as a reader that judges no grant reads it, the
+// status and why, with no fleet's time to read a grant on.
+func RowOf(answer Answer, handle string, lane Lane) (LaneView, bool) {
+	out, _, _, ok := rowOf(answer, handle, lane)
+	return out, ok
+}
+
+// rowOf is [RowOf], with the lane's offer and answer its grant words read.
+func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnswer, bool) {
 	var seat *SeatAnswer
 	for i := range answer.Seats {
 		if s := &answer.Seats[i]; s.Handle == handle && !s.Departed {
@@ -106,7 +125,7 @@ func ViewOf(answer Answer, handle string, lane Lane, q ViewQuery) (LaneView, boo
 		}
 	}
 	if seat == nil || !lane.Valid() {
-		return LaneView{}, false
+		return LaneView{}, Options{}, LaneAnswer{}, false
 	}
 	var offer Options
 	for _, o := range answer.Options {
@@ -147,7 +166,6 @@ func ViewOf(answer Answer, handle string, lane Lane, q ViewQuery) (LaneView, boo
 	if want.Enabled && (offer.Scoped || len(want.Scope) > 0) {
 		out.Scope = scopeWords(offer, want.Scope)
 	}
-	wordGrants(&out, offer, la, q)
 	if s := la.Sync; s != nil {
 		out.AppliedAt, out.Outcome = s.At, outcomeWords(s.Outcome)
 		if s.Error != nil {
@@ -158,7 +176,7 @@ func ViewOf(answer Answer, handle string, lane Lane, q ViewQuery) (LaneView, boo
 		}
 	}
 	out.Reason = reasonOf(la, offer, out)
-	return out, true
+	return out, offer, la, true
 }
 
 // reasonOf is why lane la, worded as view, is not in sync, in the engine's

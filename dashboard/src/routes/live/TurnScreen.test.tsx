@@ -9,10 +9,12 @@
  * having, and no test over `turnSpan` or `outcomeOf` can see one.
  *
  * Each case below is a claim the page was making, or refusing to make, that
- * the rows it holds do not support.
+ * the rows it holds do not support, but one: it holds the suite's own frame
+ * runner, `framesRun`, to giving up on a page that never stops asking.
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TURN_TABS, TurnPeek, TurnScreen } from "./Turn.tsx";
 import { WATCH_TAB, watchHref } from "~/lib/turns.ts";
@@ -1545,6 +1547,32 @@ async function framesRun(): Promise<void> {
     asked.mockRestore();
   }
 }
+
+// AN ENDLESS CHAIN FAILS IN framesRun's WORDS, naming its frame, rather than
+// running until the case's bound fails it in the runner's: a page whose
+// effect asks for a frame again each time one lands, a round a frame. It asks
+// for three frames past the hold and then stops, so a give-up gone or moved
+// fails the case rather than hanging it. Mutations: never give up, or a round
+// sooner or later, and the case fails.
+test("a page that asks for a frame every round is given up on in framesRun's words, naming the frame", async () => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  function AsksEveryRound() {
+    const [frames, setFrames] = useState(0);
+    useEffect(() => {
+      if (frames === HOLD_FRAMES + 3) return;
+      const frame = requestAnimationFrame(function askAgain() {
+        setFrames(frames + 1);
+      });
+      return () => cancelAnimationFrame(frame);
+    }, [frames]);
+    return null;
+  }
+  render(<AsksEveryRound />);
+  await expect(framesRun()).rejects.toThrow(
+    `the page still asks for a frame after ${HOLD_FRAMES + 1} rounds, more than the scroll ` +
+      `hold's ${HOLD_FRAMES} frames: last askAgain`,
+  );
+});
 
 // THE ROUND A READER CAME TO WATCH IS ON SCREEN WHEN THEY ARRIVE. The live
 // ledger tails its newest round at the bottom of a box as tall as the view,

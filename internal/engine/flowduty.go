@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -25,9 +26,11 @@ const (
 type flowDutyLoop struct {
 	engine *Engine
 	lease  liveLease
-	now    func() time.Time
-	stop   context.CancelFunc
-	done   chan struct{}
+	// fleet is the fleet's time each tick reads the items' flow at
+	// ([worklet.TrackerNow]): the duty moves between nodes.
+	fleet fleettime.Clock
+	stop  context.CancelFunc
+	done  chan struct{}
 
 	// duty is built once this node's tracker exists, and kept: it holds the
 	// position of its own last write.
@@ -41,7 +44,7 @@ func (e *Engine) startFlowDuty(ctx context.Context) {
 		return
 	}
 	l := &flowDutyLoop{engine: e, lease: e.liveDuty(flowDutyName, flowDutyTTL),
-		now: time.Now, done: make(chan struct{})}
+		fleet: e.FleetTime(), done: make(chan struct{})}
 	// DETACHED from the caller's context, as every long-running loop here is.
 	loop, stop := context.WithCancel(context.WithoutCancel(ctx))
 	l.stop = stop
@@ -95,7 +98,8 @@ func (l *flowDutyLoop) pass(ctx context.Context) {
 	if !held {
 		return
 	}
-	now := l.now()
+	// ONE READING for the tick and the backfill's present.
+	now := worklet.TrackerNow(l.fleet)
 	if _, err := duty.Tick(ctx, now); err != nil {
 		log.WarnContext(ctx, "flow_duty_tick_failed", "error", err.Error())
 		return

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,8 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -60,7 +63,7 @@ type site struct {
 func newSite(t *testing.T, o evals.RigOptions) *site {
 	t.Helper()
 	rig := assistanttest.NewRig(t, o)
-	surface, err := assistantapi.New(assistantapi.Options{Service: rig.Svc,
+	surface, err := assistantapi.New(assistantapi.Options{Clock: fleettime.New(nil, nil), Service: rig.Svc,
 		Grants: grants{now: rig.Clock.Now}, Tables: tabular.Tables{}, Chart: authz.NoChart{},
 		Now: rig.Clock.Now})
 	if err != nil {
@@ -329,6 +332,47 @@ func TestABudgetRefusalIsATooManyRequestsWithItsReset(t *testing.T) {
 					answer.Remedy, c.setting, rec.Body)
 			}
 		})
+	}
+}
+
+// A QUESTION ON A HELD COMPANY IS A 409 company_held NAMING THE HOLD'S REASON,
+// and one on a hold this node has not read is 503 unavailable with a hint, as
+// an unreachable coordination store is answered; neither reaches the model
+// (ADR-0205).
+//
+// Mutation: answer the hold as a budget refusal, or its unread copy as
+// assistant_unavailable, and a case fails.
+func TestAQuestionOnAHeldCompanyIsAConflictNamingTheHold(t *testing.T) {
+	t.Parallel()
+	o := readTurn(t)
+	hold := &evals.Hold{}
+	o.Hold = hold
+	s := newSite(t, o)
+	ask := func() *httptest.ResponseRecorder {
+		return s.do(s.rig.Person, http.MethodPost, "/assistant/conversations/"+
+			s.rig.Conversation.String()+"/turns", wire.TurnRequest{
+			ProtocolVersion: wire.ProtocolVersion, Input: wire.TurnInput{Text: "Hi"}},
+			map[string]string{"Idempotency-Key": opKey})
+	}
+	hold.Set("billing")
+	rec := ask()
+	if !json.Valid(rec.Body.Bytes()) {
+		t.Fatalf("the refusal is no JSON: %s", rec.Body)
+	}
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"company_held"`) ||
+		!strings.Contains(rec.Body.String(), `"reason":"billing"`) {
+		t.Fatalf("a question on a held company = %d %s, want 409 company_held naming billing",
+			rec.Code, rec.Body)
+	}
+	hold.Unread(fmt.Errorf("%w: the hold is not read yet", coord.ErrUnavailable))
+	rec = ask()
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" ||
+		!strings.Contains(rec.Body.String(), `"unavailable"`) {
+		t.Fatalf("a question on an unread hold = %d %q %s, want 503 unavailable with a hint",
+			rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+	if n := len(s.rig.Model.Requests()); n != 0 {
+		t.Errorf("a held company's question reached the model %d times", n)
 	}
 }
 

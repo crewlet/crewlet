@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -45,8 +45,10 @@ type WithdrawDeps struct {
 	Resolver func(actor Actor) AskResolver
 	// Desk reads a run and delivers the withdrawal as its answer.
 	Desk RunDesk
-	// Chart decides whether whoever a turn works for may answer a run.
+	// Chart decides whether whoever a turn works for may answer a run, on
+	// Clock, the fleet's time (the engine's FleetTime()).
 	Chart authz.Chart
+	Clock fleettime.Clock
 }
 
 // tracker reports whether the work-item half is wired.
@@ -392,7 +394,7 @@ func (t *withdrawAsk) mayWithdrawRun(ctx context.Context, ceiling authz.Ceiling,
 	}
 	who := ceiling.Principal
 	dec := authz.Decide(ctx, who, authz.ActionExecutorAnswer, parties.answeredBy(who.Seat), t.deps.Chart,
-		time.Now().UTC())
+		t.deps.Clock)
 	switch {
 	case dec.Unknown():
 		r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, dec.Err),

@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -685,7 +686,7 @@ func TestAStatelessNodesPartyRegistryReadsTheDirectory(t *testing.T) {
 	if _, err := writer.Create(t.Context(), iamdomain.Creation{
 		PersonID: founder, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Jane Doe", Email: janeAddress, Login: janeLogin, Seat: janeSeat,
-		LinkExpiresAt: time.Now().Add(credential.EnrolmentLinkLifetime),
+		LinkExpiresAt: fleettime.StoredDeadline(time.Now().Add(credential.EnrolmentLinkLifetime)),
 		OpID:          key.String(), Reason: "the stateless directory case",
 	}); err != nil {
 		t.Fatalf("create the founder on the data node: %v", err)

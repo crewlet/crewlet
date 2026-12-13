@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -167,7 +168,7 @@ func TestOneSweepRecordSharesItsBudgetAcrossEveryTable(t *testing.T) {
 
 	rows := rig.apply(sweepRecord(t, iamdomain.Sweep{
 		V: iamdomain.DocumentVersion, Bucket: bucket,
-		Changes: 1 << 40, Sessions: 1 << 40, Expired: brokerAt,
+		Changes: 1 << 40, Sessions: 1 << 40, Expired: brokerAt, Closed: brokerAt,
 	}), brokerAt)
 	if rows > iamdomain.MaxSweepRows {
 		t.Fatalf("one sweep record deleted %d rows across its statements and the "+
@@ -200,6 +201,98 @@ func TestASweepPastTheBucketCountIsRefused(t *testing.T) {
 		t.Error("a sweep naming a bucket outside the estate applied — it would " +
 			"delete nothing, for ever, while reporting itself as retention " +
 			"that runs")
+	}
+}
+
+// EACH COLUMN IS COLLECTED AGAINST ITS OWN CARRIED INSTANT: a session's end,
+// an invitation's redemption and a credential's revocation, which the broker
+// stamped, against Closed; a session's absolute deadline, an invitation's
+// expiry and a credential's, which the fleet's time stamped, against Expired.
+// Every row here stopped at one instant, and a record carrying the two bounds
+// on either side of it collects one half.
+//
+// Mutation: collect any of the six against the other instant, and this is red.
+func TestEachColumnIsCollectedAgainstItsOwnCarriedInstant(t *testing.T) {
+	t.Parallel()
+	stopped := brokerAt.Add(-iamdomain.SessionRowGrace)
+	bucket := iamdomain.BucketOf(sweptPerson)
+	for _, c := range []struct {
+		name                     string
+		expired, closed          time.Time
+		keepEnded, keepLapsed    bool
+		keepRedeemed, keepExpiry bool
+	}{
+		{"past Closed only", stopped, stopped.Add(time.Millisecond), false, true, false, true},
+		{"past Expired only", stopped.Add(time.Millisecond), stopped, true, false, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rig := sweepRig(t, brokerAt)
+			if err := rig.db.Tx(t.Context(), func(tx *sql.Tx) error {
+				for _, row := range []struct {
+					query string
+					args  []any
+				}{
+					{`INSERT INTO iam_sessions (lineage, person_id, ended_at, ended_reason,
+						bucket, created_at, version, document)
+						VALUES ('ended', ?, ?, 'logout', ?, 1, 1, x'')`,
+						[]any{sweptPerson, stopped.UnixMilli(), int64(bucket)}},
+					{`INSERT INTO iam_sessions (lineage, person_id, absolute_expires_at,
+						bucket, created_at, version, document)
+						VALUES ('lapsed', ?, ?, ?, 1, 1, x'')`,
+						[]any{sweptPerson, stopped.UnixMilli(), int64(bucket)}},
+				} {
+					if _, err := tx.ExecContext(t.Context(), row.query, row.args...); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("plant the sessions: %v", err)
+			}
+			plantRedeemed(t, rig.db, "redeemed", stopped, bucket)
+			plantExpiring(t, rig.db, "expiring", stopped, bucket)
+			// A SERVICE ACCOUNT'S TWO TOKENS, in a bucket of its own: one the
+			// broker stamped revoked at `stopped`, one whose deadline it is.
+			pipeline := enrolPipeline(t, rig.writeRig)
+			setCredentials(t, rig.writeRig, pipeline, "tokens",
+				iamdomain.Credential{V: iamdomain.DocumentVersion, ID: "revoked",
+					Method: iamdomain.MethodToken, Verifier: "h1", RevokedAt: stopped},
+				iamdomain.Credential{V: iamdomain.DocumentVersion, ID: "lapsed",
+					Method: iamdomain.MethodToken, Verifier: "h2",
+					ExpiresAt: fleettime.StoredDeadline(stopped)})
+			if err := rig.db.Tx(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), `UPDATE iam_credentials
+					SET revoked_at = ? WHERE id = 'revoked'`, stopped.UnixMilli())
+				return err
+			}); err != nil {
+				t.Fatalf("plant the revocation's broker instant: %v", err)
+			}
+
+			for _, b := range []iamdomain.Bucket{bucket, iamdomain.BucketOf(pipeline)} {
+				rig.apply(sweepRecord(t, iamdomain.Sweep{
+					V: iamdomain.DocumentVersion, Bucket: b,
+					Expired: c.expired, Closed: c.closed,
+				}), brokerAt)
+			}
+			for _, row := range []struct {
+				what  string
+				query string
+				kept  bool
+			}{
+				{"the ended session", `SELECT COUNT(*) FROM iam_sessions WHERE lineage = 'ended'`, c.keepEnded},
+				{"the lapsed session", `SELECT COUNT(*) FROM iam_sessions WHERE lineage = 'lapsed'`, c.keepLapsed},
+				{"the redeemed invitation", `SELECT COUNT(*) FROM iam_invites WHERE id = 'redeemed'`, c.keepRedeemed},
+				{"the expired invitation", `SELECT COUNT(*) FROM iam_invites WHERE id = 'expiring'`, c.keepExpiry},
+				{"the revoked token", `SELECT COUNT(*) FROM iam_credentials WHERE id = 'revoked'`, c.keepEnded},
+				{"the lapsed token", `SELECT COUNT(*) FROM iam_credentials WHERE id = 'lapsed'`, c.keepLapsed},
+			} {
+				if kept := countRows(t, rig.db, row.query) == 1; kept != row.kept {
+					t.Errorf("%s kept: %v, want %v (Expired %s, Closed %s, stopped %s)",
+						row.what, kept, row.kept, c.expired, c.closed, stopped)
+				}
+			}
+		})
 	}
 }
 
@@ -369,21 +462,21 @@ func TestASweepCollectsWhatWasSpent(t *testing.T) {
 		{V: iamdomain.DocumentVersion, ID: "revoked-long-ago",
 			Method: iamdomain.MethodToken, Verifier: "h1", RevokedAt: long},
 		{V: iamdomain.DocumentVersion, ID: "expired-long-ago",
-			Method: iamdomain.MethodToken, Verifier: "h2", ExpiresAt: long},
+			Method: iamdomain.MethodToken, Verifier: "h2", ExpiresAt: fleettime.StoredDeadline(long)},
 		{V: iamdomain.DocumentVersion, ID: "revoked-recently",
 			Method: iamdomain.MethodToken, Verifier: "h3", RevokedAt: recent},
 		{V: iamdomain.DocumentVersion, ID: "live-token",
 			Method: iamdomain.MethodToken, Verifier: "h4",
-			ExpiresAt: brokerAt.Add(30 * 24 * time.Hour)},
+			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(30 * 24 * time.Hour))},
 		{V: iamdomain.DocumentVersion, ID: "password",
 			Method: iamdomain.MethodPassword, Verifier: "argon"},
 		// A RESET LINK IS COLLECTED LIKE ANY OTHER CREDENTIAL: one past its
 		// day goes, one still good stays.
 		{V: iamdomain.DocumentVersion, ID: "reset-expired-long-ago",
-			Method: iamdomain.MethodReset, Verifier: "h6", ExpiresAt: long},
+			Method: iamdomain.MethodReset, Verifier: "h6", ExpiresAt: fleettime.StoredDeadline(long)},
 		{V: iamdomain.DocumentVersion, ID: "reset-live",
 			Method: iamdomain.MethodReset, Verifier: "h7",
-			ExpiresAt: brokerAt.Add(24 * time.Hour)},
+			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour))},
 	}
 	spent := func(t *testing.T) (*sweepRigT, string) {
 		t.Helper()
@@ -418,6 +511,17 @@ func TestASweepCollectsWhatWasSpent(t *testing.T) {
 						 version, document)
 					VALUES (?, ?, ?, ?, 1, 1, x'')`, "invite-"+id, "blind-"+id,
 					redeemed.UnixMilli(), bucket); err != nil {
+					return err
+				}
+			}
+			// THE BROKER'S INSTANTS for the two revocations, which the
+			// applier stamped at this record's and every later record keeps.
+			for id, revoked := range map[string]time.Time{
+				"revoked-long-ago": long, "revoked-recently": recent,
+			} {
+				if _, err := tx.ExecContext(t.Context(), `
+					UPDATE iam_credentials SET revoked_at = ? WHERE id = ?`,
+					revoked.UnixMilli(), id); err != nil {
 					return err
 				}
 			}

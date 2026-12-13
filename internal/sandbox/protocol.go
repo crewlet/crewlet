@@ -1176,7 +1176,8 @@ type Runner interface {
 
 	// Count begins a LIVE COUNT of the model requests a running job shows
 	// ([Counter]), for the watch that ends a run past its turn cap
-	// ([Waiter.Watch]): its collection's count, read as the job writes it. Nil
+	// ([Waiter.Watch]): its collection's count, read as the job writes it, its
+	// event stream's off the node's reading of the run ([LiveFeeds.Count]). Nil
 	// for a runner with no live count, which its collection alone counts.
 	// Required, so no runner is left out of the watch unsaid.
 	Count(handle RunHandle) Counter

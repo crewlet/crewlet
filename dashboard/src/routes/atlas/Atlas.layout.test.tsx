@@ -573,30 +573,29 @@ test.each([768, 390])("a grown company's page does not scroll sideways at %ipx",
   expect(sidewaysScrollers(host!)).toEqual([]);
 });
 
-test("three hundred entries open with their groups closed, each one card saying what it holds", async () => {
-  await mount(1440, generatedCompany(300));
-  await eventually(() =>
-    expect(drawn(".crewlet-graph-canvas__card--group").length).toBeGreaterThan(0),
-  );
-  // EVERY ENTRY STANDS IN A GROUP, so a closed map draws no entry's own card.
-  // Mutation: raise ATLAS_OPEN_MAX past 300 and the groups open.
-  expect(drawn(".crewlet-graph-canvas__card:not(.crewlet-graph-canvas__card--group)")).toEqual([]);
-  expect(texts(".crewlet-graph-canvas__card--group").join(" ")).toMatch(/\d+ entries/);
-  // NEVER A BLANK CELL: a group whose vendor has no mark (or no vendor at all)
-  // draws the card's own glyph there. Mutation: pass a lead that draws nothing.
-  const cells = drawn(".crewlet-graph-canvas__card--group .crewlet-graph-canvas__cell");
-  expect(cells.length).toBeGreaterThan(0);
-  for (const cell of cells)
-    expect(cell.querySelector("svg"), cell.textContent ?? "").not.toBeNull();
-  expect(sidewaysScrollers(host!)).toEqual([]);
-});
-
-test("two thousand entries draw in a moment, mounting only what is near the view", async () => {
-  const started = performance.now();
-  await mount(1440, generatedCompany(2000));
-  await eventually(() => expect(texts(".crewlet-graph-canvas__lane-label")).toEqual(LANES));
-  // A JUDGEMENT, not a benchmark: the map's own layout is about 25 ms at this size.
-  expect(performance.now() - started).toBeLessThan(5000);
-  expect(drawn(".crewlet-graph-canvas__card").length).toBeLessThan(2000);
-  expect(sidewaysScrollers(host!)).toEqual([]);
-});
+// WHAT A LARGE MAP MOUNTS IS ONE CARD A GROUP, never one an entry, at three
+// hundred entries and at two thousand alike: that keeps a large company quick
+// to draw, and a count says so on any machine, where a clock says how loaded
+// the machine was.
+test.each([300, 2000])(
+  "%i entries open with their groups closed, each one card saying what it holds",
+  async (count) => {
+    await mount(1440, generatedCompany(count));
+    await eventually(() => expect(texts(".crewlet-graph-canvas__lane-label")).toEqual(LANES));
+    await eventually(() =>
+      expect(drawn(".crewlet-graph-canvas__card--group").length).toBeGreaterThan(0),
+    );
+    // EVERY ENTRY STANDS IN A GROUP, so a closed map draws no entry's own card.
+    // Mutation: raise ATLAS_OPEN_MAX past the count, and its groups open.
+    const own = drawn(".crewlet-graph-canvas__card:not(.crewlet-graph-canvas__card--group)");
+    expect(own).toEqual([]);
+    expect(texts(".crewlet-graph-canvas__card--group").join(" ")).toMatch(/\d+ entries/);
+    // NEVER A BLANK CELL: a group whose vendor has no mark (or no vendor at all)
+    // draws the card's own glyph there. Mutation: pass a lead that draws nothing.
+    const cells = drawn(".crewlet-graph-canvas__card--group .crewlet-graph-canvas__cell");
+    expect(cells.length).toBeGreaterThan(0);
+    for (const cell of cells)
+      expect(cell.querySelector("svg"), cell.textContent ?? "").not.toBeNull();
+    expect(sidewaysScrollers(host!)).toEqual([]);
+  },
+);

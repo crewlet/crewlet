@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -105,7 +106,7 @@ func TestTheAdvisorReadsTheWeeksFiresAndWhatTheirTurnsWrote(t *testing.T) {
 	}
 	var reads int
 	var askedWork, askedPages, askedCode []string
-	s := Sources{
+	s := Sources{FleetTime: fleettime.New(nil, nil),
 		Company: func() (*config.Company, *org.Organization) { return cfg, roster },
 		Usage: firesUsage{reads: &reads, pages: [][]usage.ScheduleRun{
 			{fire("role", sre.String(), "t-new", 10*time.Minute), fire("role", sre.String(), "t-1", time.Hour),
@@ -159,17 +160,20 @@ func (s skipsUsage) ScheduleRuns(_ context.Context, q usage.ScheduleRunsQuery) (
 
 // A SCHEDULE'S SKIPPED RUNS ARE READ FROM THE DISPATCH LEDGER by why each was
 // skipped, a unit's schedule by its unit and a seat's by its handle; one whose
-// seat the chart no longer holds is left out. Mutation: read one outcome
-// alone, and the paused or the missed run is lost.
+// seat the chart no longer holds is left out, and a skip of a held company is
+// never read. Mutation: read one outcome alone, and the paused or the missed
+// run is lost; read skipped_held, and the hold counts as a pause.
 func TestASchedulesSkippedRunsAreReadByWhy(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2030, 1, 9, 12, 0, 0, 0, time.UTC)
 	run := func(scope, id, name string, at time.Duration) usage.ScheduleRun {
 		return usage.ScheduleRun{ScopeType: scope, ScopeID: id, Name: name, FiredAt: now.Add(-at)}
 	}
-	s := Sources{Usage: skipsUsage{runs: map[string][]usage.ScheduleRun{
+	s := Sources{FleetTime: fleettime.New(nil, nil), Usage: skipsUsage{runs: map[string][]usage.ScheduleRun{
 		"skipped_paused":  {run("unit", "eng", "standup", time.Hour), run("role", "gone-seat", "poll", 2*time.Hour)},
 		"skipped_catchup": {run("unit", "eng", "standup", 3*time.Hour), run("unit", "eng", "standup", 9*24*time.Hour)},
+		// A HELD COMPANY'S SKIPS are no seat's pause and nobody's to act on.
+		"skipped_held": {run("unit", "eng", "standup", 2*time.Hour), run("role", "gone-seat", "poll", time.Hour)},
 	}}}
 	got, err := s.scheduleSkips(t.Context(), now)
 	if err != nil {
@@ -179,7 +183,7 @@ func TestASchedulesSkippedRunsAreReadByWhy(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("skips %+v, want the unit's paused and missed runs in the week", got)
 	}
-	if _, err := (Sources{}).scheduleSkips(t.Context(), now); err == nil {
+	if _, err := (Sources{FleetTime: fleettime.New(nil, nil)}).scheduleSkips(t.Context(), now); err == nil {
 		t.Error("a node with no usage half read the skipped runs")
 	}
 }

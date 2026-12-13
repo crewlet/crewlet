@@ -225,9 +225,10 @@ export function useCharterEditing(org: OrgProjection): {
       }
       dispatch({ type: "open", part, base: partOf(charterRef.current, part), origin, focus });
       // OPENED FROM THE PAGE'S COPY, which the engine's can be ahead of: the
-      // engine's own charter is read at once, and an untouched draft starts
-      // from it (`state.ts`, "seed"). A read that fails leaves the page's
-      // copy as the base, which a save then checks against the engine.
+      // engine's own charter is read at once, and again after a wait the
+      // engine named ([readCharter]), and an untouched draft starts from it
+      // (`state.ts`, "seed"). A read that fails leaves the page's copy as
+      // the base, which a save then checks against the engine.
       const controller = new AbortController();
       seeding.current.get(part)?.abort();
       seeding.current.set(part, controller);

@@ -26,7 +26,7 @@ import (
 // decision to fire it shares the [dispatcher] path and is recorded as
 // [OutcomeFiredManually]. A disabled schedule is refused
 // ([ErrScheduleDisabled]), as is one with no runners ([ErrNoRunners]); a paused
-// seat is answered [ManualPaused].
+// seat is answered [ManualPaused], a held company's [ManualHeld].
 
 // manualLabelPrefix opens every ask's label. A tick's label is thirteen
 // characters of digits around a `T`, so nothing a clock renders begins with
@@ -64,6 +64,11 @@ type ManualOptions struct {
 	// ([Options.Paused]): a paused seat's inbox holds it.
 	Paused func(seat uuid.UUID) (bool, error)
 
+	// Held reports whether whatever runs the engine holds the whole company:
+	// nothing is fired for or recorded, as for a paused seat. Nil holds
+	// nothing; an error is unknown and the run is sent ([Options.Held]).
+	Held func() (bool, error)
+
 	// Mailboxes confirms a runner seat's mailbox before its fire is
 	// claimed, as a tick does ([Options.Mailboxes]). Nil confirms nothing.
 	Mailboxes Mailboxes
@@ -77,6 +82,7 @@ type ManualOptions struct {
 type Manual struct {
 	dispatcher
 	paused    func(seat uuid.UUID) (bool, error)
+	held      func() (bool, error)
 	mailboxes Mailboxes
 }
 
@@ -92,6 +98,7 @@ func NewManual(opts ManualOptions) (*Manual, error) {
 		dispatcher: dispatcher{pub: opts.Publisher, ledger: opts.Ledger,
 			trace: cmpOrFunc(opts.Trace, newTrace)},
 		paused:    opts.Paused,
+		held:      opts.Held,
 		mailboxes: opts.Mailboxes,
 	}, nil
 }
@@ -129,6 +136,10 @@ const (
 	// ManualPaused is a seat a person has paused. Nothing was sent or
 	// recorded.
 	ManualPaused ManualStatus = "paused"
+	// ManualHeld is a seat of a company whatever runs the engine holds
+	// (ADR-0205). Nothing was sent or recorded; the lift, not a person in the
+	// company, ends it.
+	ManualHeld ManualStatus = "held"
 	// ManualNotReady is a seat whose mailbox could not be confirmed.
 	// Nothing was claimed, so asking again is safe.
 	ManualNotReady ManualStatus = "not_ready"
@@ -222,6 +233,10 @@ func (m *Manual) fire(ctx context.Context, ask ManualAsk, handle string, at time
 	agentID, ok := ask.Company.AgentIDFor(seat)
 	if !ok {
 		run.Status = ManualNotReady
+		return run
+	}
+	if companyHeld(ctx, m.held, e.Schedule.Name, handle) {
+		run.Status = ManualHeld
 		return run
 	}
 	if m.paused != nil {

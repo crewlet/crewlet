@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -83,7 +84,7 @@ func TestARecheckWithdrawsOnlyTheWatchItDecided(t *testing.T) {
 	client := NewClient(NewAudience(workletPrincipal, nil))
 	hub.Register(client)
 	chart := &heldChart{asked: make(chan struct{}), release: make(chan struct{})}
-	w := &watching{hub: hub, client: client, chart: chart, holders: blindHolders{},
+	w := &watching{hub: hub, client: client, chart: chart, holders: blindHolders{}, fleet: fleettime.New(nil, nil),
 		now: time.Now}
 	hub.Watch(client, "sarah-chen")
 

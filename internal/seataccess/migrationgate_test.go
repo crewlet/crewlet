@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
@@ -51,6 +52,7 @@ func TestTheWaitingIntegrationIsNamedWithItsReason(t *testing.T) {
 	// this one, with the reason it was handed.
 	h := newHarness()
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: h.v, Open: seataccess.OpenInput{Config: company(nil)}, Ledger: h.ledger,
 		Sink: h.sink, Unmigrated: true, UnmigratedReason: why,
 	})

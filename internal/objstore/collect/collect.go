@@ -32,6 +32,12 @@
 // owes no grace when it goes. Nothing here reads when a reference was retired
 // or replaced.
 //
+// One inventory is no table's: a short-lived job's output that the whole
+// company agrees on now, not on an ordered log (a company export's parts), is
+// named by its record in the coordination store, read through [Records]
+// (ADR-0206). Such an object is kept from collection while its record names it
+// and is nothing else's: never audited, backed up, counted or moved.
+//
 // # Collection: deletion is the only dangerous thing, and it needs no lock (ADR-0027)
 //
 // What a name in the store MEANS is read here, never by a backend: a backend

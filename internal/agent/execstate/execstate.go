@@ -95,6 +95,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -181,8 +182,8 @@ type State struct {
 	LaunchedAt time.Time `json:"launched_at,omitzero"`
 
 	// Deadline is the instant the turn's wall-clock cap ends, in UTC — a
-	// scheduled fire's cap from the moment the turn began — and zero for a
-	// turn with none.
+	// scheduled fire's cap from the moment the turn began, on the fleet's
+	// time (ADR-0203) — and zero for a turn with none.
 	//
 	// HERE because the cap bounds the TURN, and the turn is several
 	// segments, each a later call that is often another process: measured
@@ -190,7 +191,7 @@ type State struct {
 	// launching segment ends at its first round, and every resumed one
 	// started its clock afresh. Carried, the segment that collects the run
 	// refuses to start another round past it, and relaunches nothing.
-	Deadline time.Time `json:"deadline,omitzero"`
+	Deadline fleettime.Deadline `json:"deadline,omitzero"`
 
 	// Written is the work items the turn's writes had committed to when it
 	// parked, in first-write order, and WrittenMany whether there were

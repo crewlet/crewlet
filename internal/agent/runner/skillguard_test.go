@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -126,7 +127,7 @@ func guardedRunner(t *testing.T, pub queue.Publisher, origin string) (*runner.Ru
 		ToolSkills: registry,
 		// A nil Authorizer refuses every builtin, so the skill would never
 		// load, for a reason unrelated to skills.
-		Authorize: builtin.Decide(authz.NoChart{}),
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 	}); err != nil {
 		t.Fatalf("builtin.Register: %v", err)
 	}

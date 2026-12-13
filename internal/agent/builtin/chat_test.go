@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -1397,7 +1398,7 @@ func readStateChat(t *testing.T, f *fakeChat, state coord.ChatReadState,
 		return state, err
 	}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
-		Chat: deps, Authorize: builtin.Decide(chartLeads),
+		Chat: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		if tool.Name() == builtin.ListChannelsTool {
 			return tool, &asked
@@ -1559,7 +1560,7 @@ func TestChatToolsAreOmittedWithoutTheHalfTheyNeed(t *testing.T) {
 
 	served := map[string]bool{}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
-		Chat: builtin.ChatDeps{Writer: f}, Authorize: builtin.Decide(chartLeads),
+		Chat: builtin.ChatDeps{Writer: f}, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		served[tool.Name()] = true
 	}

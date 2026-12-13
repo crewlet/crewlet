@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -92,7 +92,7 @@ var errBindingUnavailable = errors.New("auth: this node could not resolve " +
 // BEFORE it clamps, so a founder's `[admin]` keeps the tracker and the
 // knowledge base on a refusing node.
 func (g *Guard) principalFor(ctx context.Context, entry config.APIToken,
-	now time.Time) (iam.Principal, iam.Resolution, *Refusal) {
+	proved fleettime.Proved) (iam.Principal, iam.Resolution, *Refusal) {
 
 	p := iam.Principal{
 		ID:     uuid.NewSHA1(TokenNamespace, []byte(entry.ID)),
@@ -109,7 +109,7 @@ func (g *Guard) principalFor(ctx context.Context, entry config.APIToken,
 	// never be fresh would be one that could never reach a step-up gesture
 	// — which is precisely the job break-glass exists for, on the day an
 	// administrator is locked out and nobody else can sign in.
-	g.proof.stamp(&p, now)
+	g.proof.stamp(&p, proved)
 	// A BOUND CREDENTIAL ACTS AS ITS SEAT, which is the one thing this
 	// translation is not blunt about. The binding is the IDENTITY
 	// DIRECTORY's: a token enrolled there as a machine under its own
@@ -204,7 +204,8 @@ func (g *Guard) resolve(w http.ResponseWriter, r *http.Request, open bool) (
 				// beside it for the one reader that bounds by both,
 				// an assistant grant (assist.go).
 				r = r.WithContext(withPresentedSession(
-					withLifetime(r.Context(), answer.lifetime), answer.session))
+					withLifetime(r.Context(), answer.lifetime, g.sessions.signer.Clock()),
+					answer.session))
 			}
 			if answer.tierA != nil && answer.how == iam.Resolved {
 				return g.exchanged(r, *answer.tierA, answer.via)
@@ -259,7 +260,7 @@ func (g *Guard) bearer(r *http.Request, candidate string) (*http.Request, *Refus
 		return r.WithContext(refusedCredential(
 			iam.WithAnonymous(r.Context()))), nil
 	}
-	principal, how, refusal := g.principalFor(r.Context(), entry, g.now())
+	principal, how, refusal := g.principalFor(r.Context(), entry, g.fleet.Proved())
 	if how == iam.Unknown {
 		// THE CREDENTIAL IS GOOD AND ITS SEAT CANNOT BE SAID, which
 		// is 503 and never the bare credential: served as itself
@@ -286,7 +287,7 @@ func (g *Guard) bearer(r *http.Request, candidate string) (*http.Request, *Refus
 func (g *Guard) exchanged(r *http.Request, entry config.APIToken, via string) (
 	*http.Request, *Refusal) {
 
-	principal, how, refusal := g.principalFor(r.Context(), entry, g.now())
+	principal, how, refusal := g.principalFor(r.Context(), entry, g.fleet.Proved())
 	if how == iam.Unknown {
 		return r.WithContext(
 			iam.WithUnresolved(r.Context(), errBindingUnavailable)), nil

@@ -252,3 +252,24 @@ func TestFindResolvesAScheduleByItsScopesIdOrName(t *testing.T) {
 		t.Fatal("the tick's label no longer has the shape this case holds an ask's apart from")
 	}
 }
+
+// AN ASK ON A HELD COMPANY IS ANSWERED held FOR EVERY RUNNER, never paused, and
+// leaves no row: nothing was sent, and nobody in the company paused anything.
+func TestAnAskOnAHeldCompanyIsAnsweredHeld(t *testing.T) {
+	t.Parallel()
+	o := unitOrg(org.TargetEach)
+	r := manualOver(t, o, func(opts *ManualOptions) {
+		opts.Held = func() (bool, error) { return true, nil }
+		opts.Paused = func(uuid.UUID) (bool, error) { return true, nil }
+	})
+	runs, err := r.ask(t, types.ScheduleScopeUnit, o.Units[0].Key(), "standup", "op-1")
+	if err != nil {
+		t.Fatalf("Fire: %v", err)
+	}
+	if len(runs) != 2 || runs[0].Status != ManualHeld || runs[1].Status != ManualHeld {
+		t.Fatalf("runs = %+v, want every runner answered held", runs)
+	}
+	if rows := r.h.ledger.rows(t); len(rows) != 0 {
+		t.Fatalf("ledger = %+v, want no row", rows)
+	}
+}

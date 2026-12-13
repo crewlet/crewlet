@@ -209,7 +209,7 @@ function referenceChart(): {
  * Each box is reported once, when it is first observed, which is all a
  * browser reports of a box whose size never changes.
  */
-function measuring(): { settle(): void; stop(): void } {
+export function measuring(): { settle(): void; stop(): void } {
   const real = globalThis.ResizeObserver;
   const observers: Measuring[] = [];
   class Measuring {
@@ -247,8 +247,9 @@ function measuring(): { settle(): void; stop(): void } {
       // what a layout made it observe. The canvas observes all five of its
       // boxes (the viewport, both probes, both cards) in its first render, so
       // the first layout measures every one and the second finds nothing; a
-      // chart still observing new boxes after eight is a package this harness
-      // no longer understands.
+      // chart whose eighth layout still finds new boxes is a package this
+      // harness no longer understands, refused in these words rather than
+      // laid out for ever inside `act`, where no case's bound can stop it.
       for (let layout = 0; layout < 8; layout++) {
         let reported = false;
         act(() => {
@@ -256,7 +257,7 @@ function measuring(): { settle(): void; stop(): void } {
         });
         if (!reported) return;
       }
-      throw new Error("the reference chart still observes new boxes after eight layouts");
+      throw new Error("the reference chart's eighth layout still found new boxes");
     },
     stop: () => {
       globalThis.ResizeObserver = real;

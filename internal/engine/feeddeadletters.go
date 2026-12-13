@@ -130,7 +130,7 @@ func (l *deadLetterLedger) drop(ctx context.Context, subject string, seq uint64)
 	if l.claims == nil {
 		return true, nil
 	}
-	won, err := l.claims.Claim(ctx, goneKey(at), expiredClaimTTL, l.now())
+	won, err := l.claims.Claim(ctx, goneKey(at), expiredClaimTTL)
 	if err != nil {
 		// A FAILED CLAIM ACCOUNTS FOR NOTHING and the drop stands: a peer
 		// may then count it expired, the side a count of losses may err on.
@@ -205,7 +205,7 @@ const expiredClaimTTL = coord.MaxClaimTTL
 // expiryClaims is the fleet's claims, narrowed to the one verb an entry's
 // account takes ([changefeed.Claims] fails open the same way).
 type expiryClaims interface {
-	Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error)
+	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
 }
 
 // deadLetterWatch is what the alarm reading knows of the wake feeds' and the
@@ -407,7 +407,7 @@ func (w *deadLetterWatch) countExpired(ctx context.Context, sub watched, prior l
 			// reads still counts; the beat covers a broker clock running ahead.
 			continue
 		}
-		if !w.firstToCount(ctx, at, now) {
+		if !w.firstToCount(ctx, at) {
 			continue
 		}
 		sub.expired(ctx, k)
@@ -447,11 +447,11 @@ func (w *deadLetterWatch) inboundExpired(subject string) func(context.Context, q
 // firstToCount reports whether this node counts the expiry of at: the claim's
 // winner does (none, where a drop took it first), and every node does when the
 // claim store cannot answer.
-func (w *deadLetterWatch) firstToCount(ctx context.Context, at letterAt, now time.Time) bool {
+func (w *deadLetterWatch) firstToCount(ctx context.Context, at letterAt) bool {
 	if w.claims == nil {
 		return true
 	}
-	won, err := w.claims.Claim(ctx, goneKey(at), expiredClaimTTL, now)
+	won, err := w.claims.Claim(ctx, goneKey(at), expiredClaimTTL)
 	if err != nil {
 		log.WarnContext(ctx, "dead_letter_expiry_claim_unavailable",
 			"subject", at.subject, "seq", at.seq, "error", err.Error(),

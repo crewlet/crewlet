@@ -91,7 +91,7 @@ func (s *Service) ticket(w http.ResponseWriter, r *http.Request) {
 				"or the token it was opened through, and this request names none"})
 		return
 	}
-	until, _ := auth.Lifetime(r.Context())
+	until, _, _ := auth.Lifetime(r.Context())
 	frame, err := s.frames.For(artifactserve.FrameRequest{
 		Principal: a.Principal, Lineage: lineage, Until: until, Head: a.Head,
 		Version: v, Document: body.Document, Granted: grant(v.Capabilities, purpose),

@@ -38,6 +38,8 @@ func TestAOneSidedRepairIsNamedInOneStep(t *testing.T) {
 		Jobs: worklet.Jobs(worklet.DutyDeps{
 			DB: r.db, Writer: r.writer, NodeID: "node-a",
 			Logger: slog.New(slog.DiscardHandler),
+			// The tracker log a year on, past every edge's repair age.
+			LogClock: logClockAt{at: wednesday.AddDate(1, 0, 0)},
 		}),
 		Now: func() time.Time { return wednesday.AddDate(1, 0, 0) },
 	})

@@ -30,13 +30,6 @@ type operations struct {
 	// not a setting. A seat's registry that took an id from its arguments
 	// would let a model name another write's operation, answered as that write.
 	callerOperations bool
-
-	// now is the clock an operation is minted at; nil is the wall clock, which
-	// [statelog.NewOpID] needs because the instant is compared with the
-	// ledger's wall-clock watermark. The artifacts' writes hand theirs on
-	// ([ArtifactDeps.Now], nil on a running node); the tracker's do not, as
-	// [WorkDeps.Now] is the calendar a query's relative dates resolve against.
-	now func() time.Time
 }
 
 // bind settles which operation a call is: one minted for it, or the `op_id` it
@@ -61,7 +54,9 @@ func (o operations) bind(tool string, args map[string]any, seeded bool) (op, ref
 	}
 	call := callName(tool, args)
 	if !brought {
-		return statelog.NewOpID(o.mintedAt(), call), ""
+		// THE WALL CLOCK, never a fleet stamp: the instant is compared with
+		// the ledger's wall-clock watermark ([statelog.NewOpID]).
+		return statelog.NewOpID(time.Now(), call), ""
 	}
 	held, _ := argval.String(raw)
 	if err := statelog.CheckCallerOpID(held); err != nil {
@@ -87,14 +82,6 @@ func (o operations) bindActor(actor Actor, tool string, args map[string]any) (Ac
 	op, refusal := o.bind(tool, args, actor.OperationSeed() != "")
 	actor.Operation = op
 	return actor, refusal
-}
-
-// mintedAt is the instant an operation is minted at — see [operations.now].
-func (o operations) mintedAt() time.Time {
-	if o.now == nil {
-		return time.Now()
-	}
-	return o.now()
 }
 
 // param offers `op_id` in a write tool's schema on the surface whose callers

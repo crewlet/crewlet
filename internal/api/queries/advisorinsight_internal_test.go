@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -150,7 +151,7 @@ func TestASnapshotIsReadOverItsRangeAndTheOneBefore(t *testing.T) {
 	var asked usage.SpendQuery
 	var windows []worklet.FlowHoursQuery
 	now := time.Date(2030, 1, 31, 15, 0, 0, 0, time.UTC)
-	s := Sources{Work: snapWork{windows: &windows}, Usage: ledgerUsage{asked: &asked}}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Work: snapWork{windows: &windows}, Usage: ledgerUsage{asked: &asked}}
 	snap := s.AdvisorSnapshot(t.Context(), now, 30)
 	if snap.Range.Days != 30 || !snap.Range.From.Equal(time.Date(2030, 1, 2, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("range = %+v, want 30 company days ending today", snap.Range)

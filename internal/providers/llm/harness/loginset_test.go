@@ -218,7 +218,7 @@ func TestEveryReaderFinishesALoginWriteLeftStanding(t *testing.T) {
 			return readLogin(t, fresh.ws)
 		},
 		"a restore's look for a login": func(t *testing.T, p *Provider) map[string]string {
-			if err := p.ImportBundle(t.Context(), bundleOfFiles(t, twoFileLogin("bundled"))); !errors.Is(err, ErrLoginPresent) {
+			if err := p.ImportBundle(t.Context(), ownTime, bundleOfFiles(t, twoFileLogin("bundled"))); !errors.Is(err, ErrLoginPresent) {
 				t.Errorf("an import over a login a write left standing = %v, want ErrLoginPresent", err)
 			}
 			return readLogin(t, p.ws)
@@ -320,7 +320,7 @@ func TestAnAdoptedLoginKeepsNoFileOfTheOneItReplaced(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".fake", "auth.json"), []byte(`{"token":"human"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.AdoptHostLogin(t.Context(), home); err != nil {
+	if _, err := p.AdoptHostLogin(t.Context(), ownTime, home); err != nil {
 		t.Fatalf("AdoptHostLogin: %v", err)
 	}
 	if got, want := readLogin(t, p.ws), map[string]string{"auth.json": `{"token":"human"}`}; !maps.Equal(got, want) {
@@ -366,7 +366,7 @@ func TestASignInIsWrittenAsTheWholeLoginItLeft(t *testing.T) {
 					p.ws.sharedPath("config.toml"): twoFileLogin("other")["config.toml"],
 				}),
 			})
-			if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+			if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 				t.Fatalf("BrokerLogin: %v", err)
 			}
 			if got := readLogin(t, p.ws); !maps.Equal(got, c.want) {
@@ -431,7 +431,7 @@ func TestAFileASignInRemovedGoesBackOnlyFromTheLoginItWasSeededFrom(t *testing.T
 				env["FAKE_MIDRUN_WRITES"] = midrun(t, c.meanwhile(p.ws))
 			}
 			p.env = fakeChildEnv(env)
-			if err := p.BrokerLogin(t.Context(), nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+			if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 				t.Fatalf("BrokerLogin: %v", err)
 			}
 			if got := readLogin(t, p.ws); !maps.Equal(got, c.want) {
@@ -481,7 +481,7 @@ func TestTheOperatorEpochTellsASeatsRefreshFromAnotherSignIn(t *testing.T) {
 				for name, body := range twoFileLogin("human") {
 					writeFile(t, filepath.Join(home, ".fake", name), body)
 				}
-				if _, err := p.AdoptHostLogin(t.Context(), home); err != nil {
+				if _, err := p.AdoptHostLogin(t.Context(), ownTime, home); err != nil {
 					t.Fatalf("AdoptHostLogin: %v", err)
 				}
 			},
@@ -492,7 +492,7 @@ func TestTheOperatorEpochTellsASeatsRefreshFromAnotherSignIn(t *testing.T) {
 				if err := p.Logout(t.Context(), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 					t.Fatalf("Logout: %v", err)
 				}
-				if err := p.ImportBundle(t.Context(), bundleOfFiles(t, twoFileLogin("imported"))); err != nil {
+				if err := p.ImportBundle(t.Context(), ownTime, bundleOfFiles(t, twoFileLogin("imported"))); err != nil {
 					t.Fatalf("ImportBundle: %v", err)
 				}
 			},
@@ -508,6 +508,7 @@ func TestTheOperatorEpochTellsASeatsRefreshFromAnotherSignIn(t *testing.T) {
 			if err != nil {
 				t.Fatalf("seeding the sign-in: %v", err)
 			}
+			gen.Installed = recordAt(t, time.Now())
 			// Carried out by its own command as it ends, as
 			// [Provider.runInCredentialHome] carries one: not ordered after
 			// any epoch, but judged by the one it was seeded at.
@@ -554,7 +555,7 @@ func TestAnOperatorsWriteIsCountedBeforeItLands(t *testing.T) {
 				for name, body := range twoFileLogin("human") {
 					writeFile(t, filepath.Join(home, ".fake", name), body)
 				}
-				_, err := p.AdoptHostLogin(t.Context(), home)
+				_, err := p.AdoptHostLogin(t.Context(), ownTime, home)
 				return err
 			},
 			want: twoFileLogin("before"),
@@ -562,7 +563,7 @@ func TestAnOperatorsWriteIsCountedBeforeItLands(t *testing.T) {
 		"an import": {
 			before: map[string]string{},
 			write: func(t *testing.T, p *Provider) error {
-				return p.ImportBundle(t.Context(), bundleOfFiles(t, twoFileLogin("imported")))
+				return p.ImportBundle(t.Context(), ownTime, bundleOfFiles(t, twoFileLogin("imported")))
 			},
 			want: map[string]string{},
 		},
@@ -646,7 +647,7 @@ func TestALoginCarriedAgainEndsTheLogout(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	gen := generation{Mode: syncLogin, Seeded: map[string]string{}}
+	gen := generation{Mode: syncLogin, Seeded: map[string]string{}, Installed: recordAt(t, time.Now())}
 	// The logout's record as one its clearing cannot remove: a directory
 	// with something in it.
 	record := filepath.Join(p.ws.root, loggedOutFile)
@@ -814,7 +815,7 @@ func runLoginWriter(op string) {
 		if err != nil {
 			fail(err)
 		}
-		return func() error { return p.ImportBundle(ctx, blob) }
+		return func() error { return p.ImportBundle(ctx, ownTime, blob) }
 	}
 	var setup func() error
 	var writes []func() error
@@ -829,7 +830,7 @@ func runLoginWriter(op string) {
 		homes := filepath.SplitList(os.Getenv(writerHomesEnv))
 		adopt := func(home string) func() error {
 			return func() error {
-				_, err := p.AdoptHostLogin(ctx, home)
+				_, err := p.AdoptHostLogin(ctx, ownTime, home)
 				return err
 			}
 		}
@@ -984,7 +985,7 @@ func TestALoginWriteThatCommittedIsWrittenThoughAFileWasRefused(t *testing.T) {
 		}
 		obstacle := p.ws.sharedPath("config.toml")
 		inTheWay(t, obstacle)
-		if _, err := p.AdoptHostLogin(t.Context(), home); err != nil {
+		if _, err := p.AdoptHostLogin(t.Context(), ownTime, home); err != nil {
 			t.Fatalf("an adoption whose write committed was reported as failed: %v", err)
 		}
 		if !strings.Contains(logs.String(), "harness_login_unapplied") {

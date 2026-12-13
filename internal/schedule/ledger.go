@@ -36,6 +36,13 @@ const (
 	// the standup not run on Tuesday" has an answer.
 	OutcomeSkippedPaused Outcome = "skipped_paused"
 
+	// OutcomeSkippedHeld is a fire that came due while whatever runs the
+	// engine held the whole company (ADR-0205), and was deliberately not
+	// dispatched. Claimed and recorded as a pause skip is, for the same
+	// reasons, and its own word: nobody paused the seat, and no reader may
+	// say so.
+	OutcomeSkippedHeld Outcome = "skipped_held"
+
 	// OutcomeFiredManually is a run a person asked for now, off the
 	// schedule's cron ([Manual]), dispatched to a runner. Its own word
 	// rather than `fired`, so the schedule's history tells a run somebody
@@ -109,7 +116,7 @@ type Run struct {
 	FiredAt time.Time
 
 	// Outcome is [OutcomeFired], [OutcomeFiredManually],
-	// [OutcomeSkippedCatchup] or [OutcomeSkippedPaused]. A sent run its seat
+	// [OutcomeSkippedCatchup], [OutcomeSkippedPaused] or [OutcomeSkippedHeld]. A sent run its seat
 	// later did not run, because a later fire of the schedule ran in its
 	// place, stays as it was sent here: the
 	// seat's node records that on the event log, and the schedule's history

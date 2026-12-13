@@ -19,7 +19,7 @@ func HealthToolDeps(e *Engine) builtin.HealthDeps {
 		return builtin.HealthDeps{}
 	}
 	deps := builtin.HealthDeps{Leases: e.backends.Coord, Self: e.id,
-		Requesters: turnRequesters{engine: e}, Chart: ChartAuthorityOf(e)}
+		Requesters: turnRequesters{engine: e}, Chart: ChartAuthorityOf(e), Clock: e.FleetTime()}
 	if reads := CodeToolDeps(e); reads.Code != nil {
 		deps.Status, deps.Code = e, reads
 	}

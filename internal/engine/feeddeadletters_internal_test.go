@@ -1047,7 +1047,7 @@ func TestTheInboundReplayDropsThroughTheEnginesLedger(t *testing.T) {
 		case <-poll.C:
 		}
 	}
-	if won, err := claims.Claim(ctx, goneKey(at), expiredClaimTTL, time.Now().UTC()); err != nil || won {
+	if won, err := claims.Claim(ctx, goneKey(at), expiredClaimTTL); err != nil || won {
 		t.Errorf("the claim on the copy's going was free after the replay dropped it (%v): an "+
 			"expiry count would take it", err)
 	}

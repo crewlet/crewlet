@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -34,7 +35,7 @@ func TestBudgetsRefuseACallerTheNodeCouldNotCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := Sources{
+	s := Sources{FleetTime: fleettime.New(nil, nil),
 		Company: func() (*config.Company, *org.Organization) { return cfg, roster },
 		Budget:  coordmemory.NewFleet(),
 		Now:     func() time.Time { return time.Date(2026, time.March, 14, 15, 0, 0, 0, time.UTC) },

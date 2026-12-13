@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -95,7 +96,8 @@ func typeFor(ext string) (string, bool) {
 // lower coord.MaxUploadRecordBytes below the widest, and this is red.
 func TestTheWidestUploadRecordFitsItsBound(t *testing.T) {
 	t.Parallel()
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant },
+		fleet: fleettime.New(func() time.Time { return widestInstant }, nil)}
 	for _, path := range []string{`"`, "\u2028", "<"} {
 		r := widestRecord(t, path)
 		staged := *r
@@ -156,7 +158,8 @@ func TestTheWidestOutcomeFitsWhatARecordKeepsForIt(t *testing.T) {
 func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant },
+		fleet: fleettime.New(func() time.Time { return widestInstant }, nil)}
 	rec := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposeStage, Created: widestInstant,
 		Expires: widestInstant, State: stateFinalizing, FinalizeKey: widestOperation,
 		Claim: claimant{Run: uuid.NewString(), Epoch: math.MaxInt64}}
@@ -217,7 +220,8 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{leases: memory.New(), res: memory.NewFleet(), objects: objects, now: now}
+	s := &Service{leases: memory.New(), res: memory.NewFleet(), objects: objects, now: now,
+		fleet: fleettime.New(now, nil)}
 	body := []byte("p { color: red }")
 	earlier := file{Path: "style.css", ContentType: "text/css; charset=utf-8", SHA256: objstore.HashOf(body),
 		Size: int64(len(body)), Key: objects.Mint(), Transport: transportGenerated, State: fileStored}
@@ -269,7 +273,8 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 func TestAnUploadRecordPastItsBoundIsRefusedByItsWriter(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return widestInstant }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return widestInstant },
+		fleet: fleettime.New(func() time.Time { return widestInstant }, nil)}
 	r := widestRecord(t, `"`)
 	r.Files = append(r.Files, r.Files...)
 	_, err := s.writeRecord(t.Context(), r, 0)
@@ -298,7 +303,7 @@ func TestTheWidestReservationLedgerFitsItsBound(t *testing.T) {
 	l := ledger{V: ledgerVersion}
 	for range artifacts.CompanyPendingFactor * MaxOutstandingUploads {
 		l.Holds = append(l.Holds, hold{Upload: uuid.NewString(), Principal: strings.Repeat("p", iam.MaxLogin),
-			Bytes: math.MaxInt64, Until: widestInstant, Expires: widestInstant, Direct: true,
+			Bytes: math.MaxInt64, Until: deadlineAt(widestInstant), Expires: widestInstant, Direct: true,
 			Attempt: math.MaxUint32})
 	}
 	raw, err := json.Marshal(l)

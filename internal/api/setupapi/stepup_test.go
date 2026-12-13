@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -52,10 +53,11 @@ func TestConnectingAnIntegrationAsksForARecentProof(t *testing.T) {
 	if err := svc.Routes(mux); err != nil {
 		t.Fatalf("Routes: %v", err)
 	}
-	proof := time.Now().Add(-2 * time.Hour)
+	// TWO HOURS BEFORE the surface's fleet clock, which reads pinned.
+	proof := pinned.Add(-2 * time.Hour)
 	stale := iam.Principal{ID: uuid.New(), Login: "jane.doe",
 		Kind: iam.KindPerson, Stage: iam.StageActive, Grants: iam.AllGrants,
-		ReauthAt: proof.Add(time.Hour)}
+		ReauthAt: fleettime.New(func() time.Time { return proof }, nil).LapseIn(time.Hour)}
 	writes := 0
 	for _, pattern := range mux.patterns {
 		method, path, _ := strings.Cut(pattern, " ")

@@ -243,9 +243,11 @@ func mibUp(n int64) int64 { return (n + 1<<20 - 1) >> 20 }
 // boxReading fills the alarm reading's half about the node's box line: the
 // harness the company it runs now places in boxes on its host whose largest
 // resumed session the line cannot hold (`box_line_short`), and the launches
-// waiting for the line at now (`box_memory_held`). Nothing on a node that
-// keeps no line, where no launch is weighed.
+// waiting for the line at now (`box_memory_held`), nothing of which on a node
+// that keeps no line, where no launch is weighed; and the counts of its capped
+// runs kept apart from their readings, on any node ([Engine.readingCounts]).
 func (e *Engine) boxReading(now time.Time, out *statelog.Reading) {
+	e.readingCounts(out)
 	kept := e.boxMemory.Load()
 	if kept == nil || kept.line == 0 {
 		return

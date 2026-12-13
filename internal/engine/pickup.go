@@ -127,6 +127,7 @@ func (e *Engine) picker() *pickup.Picker {
 			Publisher: e.wakes(),
 			Trace:     tracing.TraceOf,
 			Now:       e.now,
+			Fleet:     e.FleetTime(),
 			Holds: func(handle string) bool {
 				c := e.Company()
 				return c != nil && c.Org != nil && c.Org.SeatByHandle(handle) != nil

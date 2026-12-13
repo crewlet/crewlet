@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
@@ -80,7 +81,7 @@ func TestTheCodeToolsAreServedPerCallAndAuditedAsReads(t *testing.T) {
 		Halves: func() (operator.Halves, bool) {
 			halves := operator.Halves{Work: builtin.WorkDeps{Reader: stubWorkReader{}, Writer: stubWorkWriter}}
 			if hosting.Load() {
-				halves.Code = builtin.CodeDeps{Code: host, Requesters: noRequesters{}, Chart: authz.NoChart{}}
+				halves.Code = builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: host, Requesters: noRequesters{}, Chart: authz.NoChart{}}
 			}
 			return halves, true
 		},
@@ -175,7 +176,7 @@ func TestTheCodeWritesAreServedAndActable(t *testing.T) {
 	s := newSurface(t, operator.Options{
 		Halves: func() (operator.Halves, bool) {
 			halves := operator.Halves{Work: builtin.WorkDeps{Reader: stubWorkReader{}, Writer: stubWorkWriter}}
-			halves.Code = builtin.CodeDeps{Code: host, Requesters: noRequesters{}, Chart: authz.NoChart{}}
+			halves.Code = builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: host, Requesters: noRequesters{}, Chart: authz.NoChart{}}
 			if writing.Load() {
 				halves.Code.Writer, halves.Code.Holder = host, host
 			}
@@ -184,7 +185,7 @@ func TestTheCodeWritesAreServedAndActable(t *testing.T) {
 		// A chart that leads nobody, as every surface whose Acts is read
 		// has: Acts decides answer_executor by the run's lead, which NoChart
 		// cannot answer.
-		Org: company, Audit: &auditLog{}, Authorize: builtin.Decide(leadsNobody{}),
+		Org: company, Audit: &auditLog{}, Authorize: builtin.Decide(leadsNobody{}, fleettime.New(nil, nil)),
 	})
 	for _, name := range builtin.CodeWrites() {
 		if slices.Contains(s.Tools(), name) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A SEAT'S WIDEST SAVE LEDGER FITS ITS BOUND, as its charge writes it: the
@@ -23,8 +24,8 @@ func TestASeatsWidestSaveLedgerFitsItsBound(t *testing.T) {
 	until := time.Date(2026, 11, 22, 10, 0, 0, 123456789, time.UTC)
 	for _, bytes := range []int64{executorkeep.KeptSealedMaxBytes, math.MaxInt64 / saveLedgerCap} {
 		raw := ledgerEntries(t, saveLedgerCap-1, bytes, until)
-		value, class, why := chargedLedger(raw, savedEntry{ID: uuid.New(), Until: until, Bytes: bytes},
-			math.MaxInt64, until.Add(-time.Hour))
+		value, class, why := chargedLedger(raw, savedEntry{ID: uuid.New(), Until: fleettime.StoredDeadline(until),
+			Bytes: bytes}, math.MaxInt64, clockAt(until.Add(-time.Hour)))
 		if value == nil {
 			t.Fatalf("premise: the charge filling the ledger to its cap came to %q (%s), want it written", class, why)
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
@@ -94,7 +95,7 @@ func TestATurnACredentialWokeReadsNoFleetHealthAndNoServer(t *testing.T) {
 			Hot: []host.RepoStatus{{RepoHeat: cache.RepoHeat{ID: siteID, Name: "site",
 				Hour: cache.Use{Fetches: 1}, Day: cache.Use{Fetches: 1}}}}}}}}
 		repos := &grantHost{repos: map[string]gitlet.RepoRef{"site": {ID: siteID, Name: "site"}}}
-		tool := seatHealthTools(t, builtin.HealthDeps{Status: asker, Code: healthCode(repos, chart)},
+		tool := seatHealthTools(t, builtin.HealthDeps{Clock: fleettime.New(nil, nil), Status: asker, Code: healthCode(repos, chart)},
 			chart)[builtin.CodeStatusTool].(tools.SeatCallable)
 		turnOf := func() *turnctx.Turn {
 			return &turnctx.Turn{RunID: "run-1", WorkKey: "wk-1", Seat: o.AgentSeatByHandle("sre"), Org: o,

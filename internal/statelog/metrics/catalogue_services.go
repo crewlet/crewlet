@@ -388,6 +388,17 @@ func serviceInstruments() []Instrument {
 				"sizes them for: give it more memory.",
 		},
 		{
+			Name: ExecutorReadingsCountsOverBudget, Kind: KindCounter, Unit: UnitCount,
+			Attributes: nil,
+			Shows: "Times the counts of this node's capped runs alone came to " +
+				"hold more than the budget of its readings of its runs " +
+				"(`sandbox_reading_counts_over_budget`): a count is never let " +
+				"go while its run works, so the node then holds more than it " +
+				"sized. Above zero is a node whose runs' caps are large for its " +
+				"memory: give it more, or lower the caps " +
+				"(`reading_counts_over_budget`).",
+		},
+		{
 			Name: ExecutorNextTurnBox, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"outcome", "reason"},
 			Shows: "Launches of a conversation's next turn continuing its last " +
@@ -573,6 +584,15 @@ func serviceInstruments() []Instrument {
 				"learning keeps meeting; any `budget_unknown` is the " +
 				"coordination store unreachable from this node.",
 		},
+		{
+			Name: UsageSpendDaysFolded, Kind: KindCounter, Unit: UnitCount,
+			Shows: "Spend records charged on more budget days than the longest " +
+				"window covers, whose oldest days were folded into one: the " +
+				"newest days stay exact, and the spend of the folded days " +
+				"counts in the newest of them rather than its own (ADR-0020). " +
+				"Only a phase charging for over a month can, so expected " +
+				"zero; any count names a phase that ran that long.",
+		},
 
 		// ---- a turn's prefetch ------------------------------------------
 		{
@@ -628,6 +648,38 @@ func serviceInstruments() []Instrument {
 				"answered or collected is a hold never given back.",
 		},
 
+		// ---- the live feeds ----------------------------------------------
+		{
+			Name: QueueFeedGaps, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"cause"},
+			Shows: "A live feed of this node (a broadcast subscription: the " +
+				"dashboard's projection, a seat router's nudge, a config " +
+				"activation's) that missed events, by `cause`: `purged`, a " +
+				"restart (`crewlet.queue.feed.restarts`) whose resume point the " +
+				"stream no longer held, its age bound or a purge having removed " +
+				"what the feed had not delivered, logged as " +
+				"`jetstream_feed_purged`; `replaced`, a restart that found the " +
+				"stream deleted and created again, which begins at the new " +
+				"stream's end, logged as `jetstream_feed_replaced`. Each gap " +
+				"re-reads what the feed built (the projection's boot seeds); any " +
+				"count is a node whose feed was away longer than the stream " +
+				"keeps events, or a stream purged or replaced under it.",
+		},
+		{
+			Name: QueueFeedRestarts, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"cause"},
+			Shows: "A live feed of this node that began a new consumer after the " +
+				"last event it delivered, the stream replaying what it missed, " +
+				"by `cause`: `lost`, the broker stopped serving its consumer " +
+				"(reaped after a minute without this node, deleted, or on a " +
+				"member that went away), logged as `jetstream_feed_lost` then " +
+				"`jetstream_feed_resumed`; `missed`, its consumer counted " +
+				"deliveries this node never received, logged as " +
+				"`jetstream_feed_missed`. A restart loses nothing the stream " +
+				"still holds; a steady rise is a node whose connection to the " +
+				"broker keeps dropping.",
+		},
+
 		// ---- signed requests ----------------------------------------------
 		{
 			Name: SignedaskIDsHeld, Kind: KindGauge, Unit: UnitCount,
@@ -636,11 +688,11 @@ func serviceInstruments() []Instrument {
 				"`channel` (`estate`, `code.search`, `mcp.check`, `live.relay`, " +
 				"`seat.steer`, `mcpbridge.open`, `mcpbridge.frame`, " +
 				"`assistant.replay`, `assistant.stop`, `fleet.broker`, " +
-				"`browser.view`, `sandbox.box_read`). Each costs about 20 bytes " +
-				"until its window ends, and there is no cap, so the count is the " +
-				"channel's request rate times its window: a climb with flat " +
-				"traffic is ids held past their window, and a channel's count " +
-				"rising with its traffic is the memory it needs.",
+				"`browser.view`, `browser.input`, `sandbox.box_read`). Each costs " +
+				"about 20 bytes until its window ends, and there is no cap, so " +
+				"the count is the channel's request rate times its window: a " +
+				"climb with flat traffic is ids held past their window, and a " +
+				"channel's count rising with its traffic is the memory it needs.",
 		},
 		{
 			Name: EstateDuplicateBoots, Kind: KindCounter, Unit: UnitCount,

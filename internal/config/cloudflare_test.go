@@ -157,7 +157,7 @@ func TestACloudflareSeatsGrantsAreHeldToTheirShape(t *testing.T) {
 		t.Fatalf("a well-formed grant was refused: %v", err)
 	}
 	g := c.Roles[0].Integrations.Cloudflare.Grants[0]
-	if g.Permission != "Origin Write" || g.ExpiresAt.Hour() != 13 || g.GrantedAt.Hour() != 9 ||
+	if g.Permission != "Origin Write" || g.ExpiresAt == nil || g.ExpiresAt.Shown().Hour() != 13 || g.GrantedAt.Hour() != 9 ||
 		g.Target != "api.example.com" {
 		t.Errorf("grant = %+v, want it read back whole", g)
 	}

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // The wire a box's relay posts its browser on (the package doc, "The box's
@@ -91,6 +93,11 @@ const (
 	// five minutes without input, so a browser held from a forgotten tab
 	// comes back to its agent.
 	IdleLimit = 5 * time.Minute
+	// IdleWarn is how long past the box first saying it holds the browser a
+	// person's client warns them that control ends at IdleLimit: a minute
+	// before, time to act or let go. The take's answer hands it to the
+	// caller, which counts it on its own clock.
+	IdleWarn = IdleLimit - time.Minute
 	// MaxHoldWordsBytes bounds each of a hold's sentences, in UTF-8 bytes:
 	// eight times the 512 the engine's longest stays under (a stopped call's,
 	// naming the holder twice, at a seat handle's width). A hold whose three
@@ -763,12 +770,16 @@ const (
 	// CommandEnded is how a person's hold ended, in the engine's words, which
 	// the box tells the model once.
 	CommandEnded CommandKind = "ended"
+	// CommandTold is that the model was told how the hold at its epoch ended
+	// another way, a run's wait for the hand-back answering it, so the box
+	// tells it no more.
+	CommandTold CommandKind = "told"
 	// CommandBatch is a person's input ([Batch]), which the box applies.
 	CommandBatch CommandKind = "batch"
 )
 
 // CommandKinds is every kind of command this build's wire carries.
-func CommandKinds() []CommandKind { return []CommandKind{CommandEnded, CommandBatch} }
+func CommandKinds() []CommandKind { return []CommandKind{CommandEnded, CommandTold, CommandBatch} }
 
 // Valid reports whether k is a kind of command this build's wire carries.
 func (k CommandKind) Valid() bool { return slices.Contains(CommandKinds(), k) }
@@ -776,8 +787,9 @@ func (k CommandKind) Valid() bool { return slices.Contains(CommandKinds(), k) }
 // Command is one command a hub queues for its box, numbered from 1 a hub
 // (Seq), which waits until a poll's after passes it: its kind, the epoch of
 // the person's control it is about, and for ended the engine's words for how
-// that control ended, each always sent; and a batch's own seq (Batch), Boot
-// and Events ([Batch.Command]), which a command of another kind leaves out.
+// that control ended, empty for told, each always sent; and a batch's own seq
+// (Batch), Boot and Events ([Batch.Command]), which a command of another kind
+// leaves out.
 type Command struct {
 	Seq    int64       `json:"seq"`
 	Kind   CommandKind `json:"kind"`
@@ -799,6 +811,17 @@ const (
 	NotRunWords = "This browser call was not run; make it again if you still need it."
 	// ClosingWords are both, in that order.
 	ClosingWords = SnapshotWords + " " + NotRunWords
+)
+
+// The words that close every refusal of a call while a person holds the
+// browser, which the brief a run with a browser is given repeats, so what it
+// is promised is what it is told: true of every hold, however it ends.
+const (
+	// OtherWorkWords tells the model what to do while a person holds it: its
+	// other work, or the wait its run's surface offers a browser seat.
+	OtherWorkWords = "Do other work, or call " + toolname.WaitForBrowser + " to wait until they hand it back."
+	// GoOnWords tells it a person's control never ends its run.
+	GoOnWords = "Never end your run because a person has your browser."
 )
 
 // The words a box tells the model the tabs in that were opened and closed

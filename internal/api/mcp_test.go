@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/steer"
@@ -125,7 +126,7 @@ func bridgeFor(t *testing.T, opts mcpbridge.Options) *mcpbridge.Bridge {
 func withSeatControls(opts operator.Options) operator.Options {
 	fleet, queue := coordmemory.NewFleet(), queuememory.New()
 	opts.Runs = builtin.RunDeps{Desk: sandbox.AnswerDesk{
-		Pending: sandbox.NewCoordStore(fleet), Queue: queue}}
+		Pending: sandbox.NewCoordStore(fleet, unmeasuredFleet), Queue: queue}}
 	opts.Pauses = builtin.SeatPauseDeps{Pauses: fleet, Announce: queue,
 		Org: func() *org.Organization { return nil }}
 	opts.Steer = builtin.SteerDeps{Asker: queue, Wire: seatControlWire, Runs: noRunRecords{}}
@@ -165,7 +166,7 @@ func operatorSurface(t *testing.T, work builtin.WorkDeps) *operator.Server {
 		Halves: func() (operator.Halves, bool) {
 			return operator.Halves{Work: work}, true
 		},
-		Authorize: builtin.Decide(authz.NoChart{}),
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 		Audit:     queuememory.New(),
 	}))
 	if err != nil {
@@ -226,3 +227,7 @@ func TestTheActRouteIsMountedBehindTheGuard(t *testing.T) {
 		t.Errorf("GET on the act route answered %d, want 405: it serves POST alone", rec.Code)
 	}
 }
+
+// unmeasuredFleet is the fleet's time no beat has measured: this node's own
+// clock, which a run store built here judges a row's hold on.
+func unmeasuredFleet() fleettime.Clock { return fleettime.New(time.Now, nil) }

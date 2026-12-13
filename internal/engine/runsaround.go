@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
@@ -653,7 +654,7 @@ func (d *runsDesk) reaches(ctx context.Context, from, to string) bool {
 	if c == nil || c.Org == nil {
 		return false
 	}
-	ok, err := reachesIn(ctx, c.Org, from, to)
+	ok, err := reachesIn(ctx, c.Org, from, to, d.engine.FleetTime())
 	if err != nil {
 		log.WarnContext(ctx, "seat_run_reach_undecided", "seat", from, "target", to, "error", err.Error(),
 			"detail", "whether the seat may reach the other could not be decided, so it is refused")
@@ -665,7 +666,7 @@ func (d *runsDesk) reaches(ctx context.Context, from, to string) bool {
 // seat reaching another: the seat to is an agent's the A2A directory addresses
 // ([agentSeats]), never from's own, and the chart's authority offers from's
 // seat the ask's verb, as the tool's gate decides it ([builtin.Admits]).
-func reachesIn(ctx context.Context, o *org.Organization, from, to string) (bool, error) {
+func reachesIn(ctx context.Context, o *org.Organization, from, to string, fleet fleettime.Clock) (bool, error) {
 	seat := o.SeatByHandle(from)
 	if seat == nil || from == to {
 		return false, nil
@@ -674,7 +675,7 @@ func reachesIn(ctx context.Context, o *org.Organization, from, to string) (bool,
 		return false, nil
 	}
 	ctx = iam.WithPrincipal(ctx, turnctx.SeatPrincipal(o, seat))
-	switch err := builtin.Admits(ctx, builtin.Decide(orgchart.Of(o)), builtin.A2AAskTool); {
+	switch err := builtin.Admits(ctx, builtin.Decide(orgchart.Of(o), fleet), builtin.A2AAskTool); {
 	case err == nil:
 		return true, nil
 	case errors.Is(err, builtin.ErrRefused):

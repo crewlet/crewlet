@@ -150,16 +150,23 @@ type Limit struct {
 	// Read is a reading from a plan read ([Provider.ReadPlan]), dated when it
 	// was made: the only kind that may end a sit-out ([Plan.reckon]).
 	Read bool
+	// Heard is a reading another node made ([Plan.Heard]): kept and judged
+	// here as this node's own, never published as this node's, so no reading
+	// travels back to its reader restated.
+	Heard bool
 }
 
 // Observe keeps what a run or a plan read at `at` reported of the sign-in's
 // windows, and decides the plan-wide window by it ([Plan.reckon]): a window's
 // reading replaces an older one, never a newer, so a run collected late does
 // not undo what a later call heard.
-func (pl *Plan) Observe(readings []llm.LimitReading, at time.Time) { pl.observe(readings, at, false) }
+func (pl *Plan) Observe(readings []llm.LimitReading, at time.Time) {
+	pl.observe(readings, at, false, false)
+}
 
-// observe is [Plan.Observe], read marking a plan read's readings.
-func (pl *Plan) observe(readings []llm.LimitReading, at time.Time, read bool) {
+// observe is [Plan.Observe], read marking a plan read's readings and heard
+// another node's.
+func (pl *Plan) observe(readings []llm.LimitReading, at time.Time, read, heard bool) {
 	pl.mu.Lock()
 	defer pl.mu.Unlock()
 	var newer []llm.LimitReading
@@ -167,7 +174,7 @@ func (pl *Plan) observe(readings []llm.LimitReading, at time.Time, read bool) {
 		if held, ok := pl.limits[r.Key()]; ok && !at.After(held.Seen) {
 			continue
 		}
-		pl.limits[r.Key()] = Limit{LimitReading: r, Seen: at.UTC(), Read: read}
+		pl.limits[r.Key()] = Limit{LimitReading: r, Seen: at.UTC(), Read: read, Heard: heard}
 		newer = append(newer, r)
 	}
 	pl.reckon(newer, onTheWall(at), read)

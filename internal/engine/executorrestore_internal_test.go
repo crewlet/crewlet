@@ -34,6 +34,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -164,7 +165,7 @@ func newKeptLaunchOn(t *testing.T, c *Company, seat *org.Role, contextTokens int
 			t.Fatal("the seat has no agent id")
 		}
 		if _, err := fleet.PostCharge(ctx, coord.AgentScope(id.String()), spent,
-			coord.WindowsAt(time.Now(), c.Config.Location())); err != nil {
+			windowsAt(time.Now(), c.Config.Location())); err != nil {
 			t.Fatalf("PostCharge: %v", err)
 		}
 	}
@@ -960,6 +961,7 @@ func TestABoxOnAnotherNodesHostAddsNothingToALaunchsFloor(t *testing.T) {
 	// and the job's direct box is on the host of the node that launched it.
 	rt := k.e.sandbox.Load()
 	moved, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Audience: noAudience{}, Queue: k.e.backends.Queue, Pending: rt.pending,
 		Manager: k.l.company.catalogue, Resume: &resumer{engine: k.e}, Node: "node-b",
 		Pushes: noPushes{},
@@ -1046,7 +1048,7 @@ func TestARunTakenOverIsHeldToWhatItsBoxSaysAsItsRecordNamesTheBrief(t *testing.
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			store := sandbox.NewCoordStore(coordmemory.NewFleet())
+			store := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 			run, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe"},
 				sandbox.Fence{})
 			if err != nil {

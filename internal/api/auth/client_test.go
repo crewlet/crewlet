@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // behind builds a guard for a deployment behind the named proxy blocks.
@@ -14,7 +15,7 @@ func behind(t *testing.T, blocks ...string) *auth.Guard {
 	t.Helper()
 	b := config.DefaultBootstrap()
 	b.API.TrustedProxies = blocks
-	return auth.New(&b)
+	return auth.New(&b, fleettime.New(nil, nil))
 }
 
 // asking builds a request from a peer, carrying whatever forwarded headers a

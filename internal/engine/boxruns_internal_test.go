@@ -279,7 +279,7 @@ func TestBoxRunsReadsAnUnreadableFloorAsNone(t *testing.T) {
 func TestBoxRunsHoldsOnTheRow(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	pending := sandbox.NewCoordStore(coordmemory.NewFleet())
+	pending := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	b := boxRuns{pending: pending, log: slog.Default()}
 	turn := uuid.Must(uuid.NewV7()).String()
 	run, err := pending.BeginLaunch(ctx, sandbox.PendingRun{TurnID: turn, AgentHandle: "swe", AgentID: "a-1",

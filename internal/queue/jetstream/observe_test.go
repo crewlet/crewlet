@@ -311,16 +311,17 @@ func TestACreatedStreamCarriesEveryFieldTheSpecAsked(t *testing.T) {
 	}
 }
 
-// THE ENGINE STREAMS SET NO DOMAIN FIELD but the dead letters' duplicate
-// window.
+// THE ENGINE STREAMS SET NO DOMAIN FIELD but the events' and the dead
+// letters' duplicate windows.
 //
 // A stream is created once and never updated, so a changed spec reaches only
 // fresh installs: a new streamSpec field with a non-zero default must fail
 // here rather than leave a fleet quietly running two topologies.
 //
-// The window is pinned too: a keep's identity is its message id, and
+// The windows are pinned too: a keep's identity is its message id, and
 // CREWLET_DLQ's window makes a second keep of one identity nothing
-// (queue.DeadLetterWindow).
+// (queue.DeadLetterWindow); an event's is its id, and CREWLET_EVENTS' window
+// makes a retried publish of one event nothing (queue.EventRepeatWindow).
 func TestTheEngineStreamsAreUnchanged(t *testing.T) {
 	t.Parallel()
 	specs := engineStreams(0)
@@ -334,8 +335,11 @@ func TestTheEngineStreamsAreUnchanged(t *testing.T) {
 				t.Errorf("max_bytes = %d, want unset", spec.maxBytes)
 			}
 			window := time.Duration(0)
-			if spec.name == streamDeadLetter {
+			switch spec.name {
+			case streamDeadLetter:
 				window = queue.DeadLetterWindow
+			case streamEvents:
+				window = queue.EventRepeatWindow
 			}
 			if spec.duplicates != window {
 				t.Errorf("duplicates = %v, want %v", spec.duplicates, window)

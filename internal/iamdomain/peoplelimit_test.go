@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -42,7 +43,7 @@ func TestAPeopleLimitHoldsInvitationsAndCreates(t *testing.T) {
 			_, err := w.Create(t.Context(), iamdomain.Creation{
 				PersonID: uuid.Must(uuid.NewV7()).String(), Kind: iam.KindPerson,
 				Stage: iam.StageActive, Name: name, Email: email, Login: login, Seat: seat,
-				LinkExpiresAt: expires, OpID: operationKey(), Reason: "a hire",
+				LinkExpiresAt: fleettime.StoredDeadline(expires), OpID: operationKey(), Reason: "a hire",
 			})
 			return err
 		})
@@ -52,7 +53,7 @@ func TestAPeopleLimitHoldsInvitationsAndCreates(t *testing.T) {
 	}
 	rig.drain()
 	invite := iamdomain.InviteMint{Email: "omar@example.com", Grants: []iam.Grant{iam.GrantWorklet},
-		Seat: rig.vacantSeat("omar"), ExpiresAt: expires, OpID: operationKey(), Reason: "a hire"}
+		Seat: rig.vacantSeat("omar"), ExpiresAt: fleettime.StoredDeadline(expires), OpID: operationKey(), Reason: "a hire"}
 	var issued iamdomain.InviteIssued
 	if err := rig.draining(func() error {
 		var err error
@@ -67,7 +68,7 @@ func TestAPeopleLimitHoldsInvitationsAndCreates(t *testing.T) {
 		t.Fatalf("a create past a person and an open invitation answered %v, want ErrPeopleLimit", err)
 	}
 	past := iamdomain.InviteMint{Email: "kai@example.com", Grants: []iam.Grant{iam.GrantWorklet},
-		Seat: rig.vacantSeat("kai"), ExpiresAt: expires, OpID: operationKey(), Reason: "a hire"}
+		Seat: rig.vacantSeat("kai"), ExpiresAt: fleettime.StoredDeadline(expires), OpID: operationKey(), Reason: "a hire"}
 	if err := rig.draining(func() error {
 		_, err := w.Invite(t.Context(), past)
 		return err
@@ -106,7 +107,7 @@ func createOn(t *testing.T, rig *writeRig, w *iamdomain.Writer, name string) (st
 		_, err := w.Create(t.Context(), iamdomain.Creation{
 			PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 			Name: name, Email: name + "@example.com", Login: name + ".example",
-			Seat: rig.vacantSeat(name), LinkExpiresAt: brokerAt.Add(168 * time.Hour),
+			Seat: rig.vacantSeat(name), LinkExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 			OpID: operationKey(), Reason: "a hire",
 		})
 		return err
@@ -163,7 +164,7 @@ func TestAnUnreadablePeopleLimitRefusesTheAdd(t *testing.T) {
 	err = rig.draining(func() error {
 		_, err := w.Invite(t.Context(), iamdomain.InviteMint{Email: "omar@example.com",
 			Grants: []iam.Grant{iam.GrantWorklet}, Seat: rig.vacantSeat("omar"),
-			ExpiresAt: brokerAt.Add(time.Hour), OpID: operationKey(), Reason: "a hire"})
+			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)), OpID: operationKey(), Reason: "a hire"})
 		return err
 	})
 	if !errors.Is(err, statelog.ErrUnavailable) {
@@ -200,7 +201,7 @@ func TestAddsRacingForTheLastPlaceLeaveTheLimitExact(t *testing.T) {
 					PersonID: uuid.Must(uuid.NewV7()).String(), Kind: iam.KindPerson,
 					Stage: iam.StageActive, Name: name, Email: name + "@example.com",
 					Login: name + ".example", Seat: seats[i],
-					LinkExpiresAt: brokerAt.Add(168 * time.Hour), OpID: operationKey(),
+					LinkExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)), OpID: operationKey(),
 					Reason: "a hire"})
 			}()
 		}

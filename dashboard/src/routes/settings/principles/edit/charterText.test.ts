@@ -13,14 +13,9 @@
  */
 
 import { expect, test } from "vitest";
+import { trimLikeEngine } from "~/lib/trim.ts";
 import { engineFile } from "~/test/engineFiles.ts";
-import {
-  CHARTER_LIMITS,
-  lengthOf,
-  problemsOf,
-  trimLikeEngine,
-  type CharterPart,
-} from "./charter.ts";
+import { CHARTER_LIMITS, lengthOf, problemsOf, type CharterPart } from "./charter.ts";
 
 interface Length {
   name: string;

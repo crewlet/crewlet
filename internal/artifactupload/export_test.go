@@ -7,7 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 )
 
-// HeldBytes is every byte the reservation ledger holds at s's clock.
+// HeldBytes is every byte the reservation ledger holds on s's fleet clock.
 func HeldBytes(ctx context.Context, s *Service) (int64, error) {
 	raw, _, err := s.res.UploadLedger(ctx)
 	if err != nil || raw == nil {
@@ -17,7 +17,7 @@ func HeldBytes(ctx context.Context, s *Service) (int64, error) {
 	if err := json.Unmarshal(raw, &l); err != nil {
 		return 0, err
 	}
-	return l.totals("", s.now()).companyBytes, nil
+	return l.totals("", s.fleet).companyBytes, nil
 }
 
 // UploadState is how far an upload got, by its record: its state and each

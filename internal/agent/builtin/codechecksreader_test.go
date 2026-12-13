@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
@@ -129,7 +130,7 @@ func TestTheCheckToolsReadTheirAttemptsFromGitletsReader(t *testing.T) {
 
 	deps := writeDeps(host, writer)
 	deps.Actor = builtin.PrincipalActor
-	report := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+	report := operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 		builtin.CodeReportCheckTool)
 	got, err := report.CallForTurn(asBoundPerson(), nil, map[string]any{"repo": "site", "sha": mainOID,
 		"name": "lint", "status": "failed", "summary": "2 lint errors", "url": "https://ci.example.com/runs/1"})

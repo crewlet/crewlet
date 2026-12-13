@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -81,7 +82,7 @@ func filterFixture(t *testing.T) (*queries.Registry, map[string]string) {
 			t.Fatal(err)
 		}
 	}
-	return registryOver(t, queries.Sources{
+	return registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Events:  fleetOf(log),
 		Company: companySource(t, company),
 	}), ids
@@ -161,7 +162,7 @@ func TestTheTurnsThatEndedAreCountedOnceEach(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := registryOver(t, queries.Sources{Events: fleetOf(log)})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)})
 	ended := map[string]any{"type": "agent_turn_completed", "suspended": "false", "bucket": "hour"}
 	series := askRaw(t, r, "event_series", ended).(queries.SeriesAnswer)
 	if series.Total != 2 || series.Failed != 1 {
@@ -234,7 +235,7 @@ func TestFailuresOnlyIsAFilterTheEngineApplies(t *testing.T) {
 func TestASeatThatIsNotAHandleOrCannotBeResolvedIsRefused(t *testing.T) {
 	t.Parallel()
 	r, _ := filterFixture(t)
-	bare := registryOver(t, queries.Sources{Events: fleetOf(openStore(t).Events())})
+	bare := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(openStore(t).Events())})
 	for _, what := range []string{"events", "event_series", "turns"} {
 		params := map[string]any{"seat": "Engineer", "bucket": "hour"}
 		if _, err := r.Answer(everyGrant(t), what, params); !errors.Is(err, queries.ErrBadParams) {

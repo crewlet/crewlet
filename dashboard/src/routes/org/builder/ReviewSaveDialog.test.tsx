@@ -473,6 +473,93 @@ describe("a save whose answer never arrives", () => {
       ).toBeDefined();
       await waitFor(() => expect(sessionStorage.getItem(DRAFT_STORAGE_KEY)).toBeNull());
     });
+
+    /** An engine refusing a read of a revision once, with a `503` naming a two-second wait. */
+    function refusingARevisionOnce(): (r: SentRequest) => Response | null {
+      let refused = false;
+      return (r) => {
+        if (refused || r.method !== "GET" || !r.path.startsWith("/config/revisions/")) return null;
+        refused = true;
+        return json(
+          { error: "unavailable", message: "The engine cannot serve this right now." },
+          503,
+          { "Retry-After": "2" },
+        );
+      };
+    }
+    const revisionReads = (engine: Engine) =>
+      engine.requests.filter((r) => r.method === "GET" && r.path.startsWith("/config/revisions/"))
+        .length;
+
+    // NO PRESS OF THIS VISIT ASKED FOR IT, so a read settling it that the
+    // engine refused naming a wait is made again once the wait is out on the
+    // builder's clock, and no sooner, the builder checking meanwhile; read
+    // once, the save stayed unsettled until Check again was pressed.
+    // Mutations: settle it as a press's, read again at once, or wait on the
+    // browser's timer rather than the builder's clock, and this fails.
+    test("a save a previous visit sent is settled once the engine's wait is out", async () => {
+      const engine = new Engine(company());
+      await loseTheAnswer(engine, { lands: true });
+      engine.script = refusingARevisionOnce();
+      const { advance } = mountBuilder({ engine });
+      expect(await screen.findByText("Checking whether the last save was stored.")).toBeDefined();
+      await settled(() => engine.requests.length);
+      expect(revisionReads(engine)).toBe(1);
+      advance(1_999);
+      await settled(() => engine.requests.length);
+      expect(revisionReads(engine)).toBe(1);
+      advance(1);
+      await settled(() => engine.requests.length);
+      expect(revisionReads(engine)).toBe(2);
+      expect(
+        await screen.findByText("Your last save was stored and is being applied."),
+      ).toBeDefined();
+      await waitFor(() => expect(sessionStorage.getItem(DRAFT_STORAGE_KEY)).toBeNull());
+    });
+
+    // IT IS THIS VISIT'S, and the builder left during the wait reads nothing
+    // more of it: the next visit settles the save its mark still names.
+    // Mutation: keep the wait past the Builder's going, and this fails.
+    test("a save whose settling waits out the engine is read for no more once the builder is left", async () => {
+      const engine = new Engine(company());
+      await loseTheAnswer(engine, { lands: true });
+      engine.script = refusingARevisionOnce();
+      const { clock } = mountBuilder({ engine });
+      expect(await screen.findByText("Checking whether the last save was stored.")).toBeDefined();
+      await settled(() => engine.requests.length);
+      expect(revisionReads(engine)).toBe(1);
+      cleanup();
+      act(() => clock.advance(30_000));
+      await settled(() => engine.requests.length);
+      expect(revisionReads(engine)).toBe(1);
+      expect(JSON.parse(sessionStorage.getItem(DRAFT_STORAGE_KEY)!).write).toMatch(/^[0-9a-f]+$/);
+
+      mountBuilder({ engine });
+      expect(
+        await screen.findByText("Your last save was stored and is being applied."),
+      ).toBeDefined();
+      expect(revisionReads(engine)).toBe(2);
+    });
+
+    // A PRESS SETTLES IT AT ONCE, and the wait it takes over reads nothing
+    // more: one save is settled by one read. Mutation: leave the settle no
+    // press asked for waiting under the press's, and this fails.
+    test("Check again during the engine's wait settles the save with one read", async () => {
+      const engine = new Engine(company());
+      await loseTheAnswer(engine, { lands: true });
+      engine.script = refusingARevisionOnce();
+      const { advance } = mountBuilder({ engine });
+      expect(await screen.findByText("Checking whether the last save was stored.")).toBeDefined();
+      await settled(() => engine.requests.length);
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+      expect(
+        await screen.findByText("Your last save was stored and is being applied."),
+      ).toBeDefined();
+      expect(revisionReads(engine)).toBe(2);
+      advance(30_000);
+      await settled(() => engine.requests.length);
+      expect(revisionReads(engine)).toBe(2);
+    });
   });
 
   // A LOST ANSWER SETTLED IN THIS VISIT, beneath a colleague's revision built

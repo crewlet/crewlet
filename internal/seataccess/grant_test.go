@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -29,8 +30,19 @@ func grantsOffer() seataccess.Options {
 
 var grantAt = time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
 
+// clockAt is a node's clock fixed at t with no measure: both edges are t.
+func clockAt(t time.Time) fleettime.Clock { return fleettime.New(func() time.Time { return t }, nil) }
+
+// lapseAt is an expiry at t, nil for the zero time: a permanent grant.
+func lapseAt(t time.Time) *fleettime.Lapse {
+	if t.IsZero() {
+		return nil
+	}
+	return config.SeatGrantLapseIn(clockAt(t), 0)
+}
+
 func grant(id, permission string, expires time.Time, scope ...string) seataccess.Grant {
-	return seataccess.Grant{ID: id, Permission: permission, Scope: scope, ExpiresAt: expires,
+	return seataccess.Grant{ID: id, Permission: permission, Scope: scope, ExpiresAt: lapseAt(expires),
 		GrantedBy: "Ada", GrantedAt: grantAt.Add(-time.Hour), Reason: "a change"}
 }
 
@@ -46,17 +58,22 @@ func TestALapsingGrantLeavesThePlanBeforeItsExpiry(t *testing.T) {
 		grant("g0000000003", "Origin Write", grantAt.Add(5*time.Hour), "example.com"),
 		grant("g0000000004", "DNS Read", time.Time{}),
 	}
-	live := seataccess.LiveGrants(grants, grantAt)
+	live := seataccess.LiveGrants(grants, clockAt(grantAt))
 	if len(live) != 2 || live[0].Permission != "DNS Read" || live[1].ID != "g0000000003" {
 		t.Fatalf("live = %+v, want DNS Read and the later Origin Write", live)
 	}
 	on := true
 	c := &config.Company{Roles: []config.Role{{Name: "SRE", Handle: "sre",
 		Integrations: config.RoleIntegrations{Cloudflare: &config.RoleCloudflare{Enabled: &on, Grants: grants}}}}}
-	next := seataccess.NextExpiry(c, "cloudflare", grantAt)
+	next, ok := seataccess.NextExpiry(c, "cloudflare", clockAt(grantAt))
 	// THE LATER ORIGIN WRITE OUTLASTS THE EARLIER, so its lapse is the one.
-	if want := grantAt.Add(5*time.Hour - seataccess.LapseLead); !next.Equal(want) {
-		t.Errorf("next expiry = %s, want %s", next, want)
+	if want := 5*time.Hour - seataccess.LapseLead; !ok || next != want {
+		t.Errorf("next expiry in %s (%v), want %s", next, ok, want)
+	}
+	permanent := []seataccess.Grant{grant("g0000000004", "DNS Read", time.Time{})}
+	c.Roles[0].Integrations.Cloudflare.Grants = permanent
+	if next, ok := seataccess.NextExpiry(c, "cloudflare", clockAt(grantAt)); ok {
+		t.Errorf("a permanent grant arms the loop in %s, want no expiry", next)
 	}
 }
 
@@ -101,7 +118,7 @@ func TestAGrantIsAddedOrRemovedNeverEdited(t *testing.T) {
 	before := seataccess.Desired{Enabled: true, Grants: []seataccess.Grant{held}}
 	added := seataccess.Grant{Permission: "Origin Read", GrantedBy: "mallory", Reason: "read"}
 	got, err := seataccess.StampGrants(before, seataccess.Desired{Enabled: true,
-		Grants: []seataccess.Grant{held, added}}, "Ada", grantAt)
+		Grants: []seataccess.Grant{held, added}}, "Ada", clockAt(grantAt))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +128,7 @@ func TestAGrantIsAddedOrRemovedNeverEdited(t *testing.T) {
 	forged := held
 	forged.GrantedBy = "mallory"
 	if _, err := seataccess.StampGrants(before, seataccess.Desired{Enabled: true,
-		Grants: []seataccess.Grant{forged}}, "Ada", grantAt); err == nil {
+		Grants: []seataccess.Grant{forged}}, "Ada", clockAt(grantAt)); err == nil {
 		t.Error("a grant edited in place was stamped")
 	}
 }
@@ -135,25 +152,25 @@ func TestAGrantIsCheckedAgainstTheLiveCatalogue(t *testing.T) {
 	} {
 		after := before
 		after.Grants = []seataccess.Grant{g}
-		if err := seataccess.CheckGrants(opts, before, after, grantAt); err == nil {
+		if err := seataccess.CheckGrants(opts, before, after, clockAt(grantAt)); err == nil {
 			t.Errorf("%s: %+v was accepted", name, g)
 		}
 	}
 	ok := before
 	ok.Grants = []seataccess.Grant{grant("", "Origin Write", grantAt.Add(4*time.Hour), "example.com")}
-	if err := seataccess.CheckGrants(opts, before, ok, grantAt); err != nil {
+	if err := seataccess.CheckGrants(opts, before, ok, clockAt(grantAt)); err != nil {
 		t.Errorf("a grant the catalogue offers was refused: %v", err)
 	}
 	kept := seataccess.Desired{Enabled: true, Level: "operate",
 		Grants: []seataccess.Grant{grant("g0000000009", "Workers Scripts Write", time.Time{})}}
-	if err := seataccess.CheckGrants(opts, kept, kept, grantAt); err != nil {
+	if err := seataccess.CheckGrants(opts, kept, kept, clockAt(grantAt)); err != nil {
 		t.Errorf("a grant kept as it was was judged again: %v", err)
 	}
 	many := before
 	for range seataccess.MaxGrants + 1 {
 		many.Grants = append(many.Grants, grant("", "Origin Read", time.Time{}, "example.com"))
 	}
-	if err := seataccess.CheckGrants(opts, before, many, grantAt); err != nil {
+	if err := seataccess.CheckGrants(opts, before, many, clockAt(grantAt)); err != nil {
 		t.Errorf("one key granted many times counts once: %v", err)
 	}
 }
@@ -169,7 +186,7 @@ func TestAGrantForOneChangeIsNeverPermanentNorPastItsBound(t *testing.T) {
 	before := seataccess.Desired{Enabled: true, Level: "operate"}
 	asked := func(expires time.Time, request, target string) seataccess.Desired {
 		d := before
-		d.Grants = []seataccess.Grant{{Permission: "Bucket Write", ExpiresAt: expires, Request: request,
+		d.Grants = []seataccess.Grant{{Permission: "Bucket Write", ExpiresAt: lapseAt(expires), Request: request,
 			Target: target, Reason: "make it private"}}
 		return d
 	}
@@ -184,7 +201,7 @@ func TestAGrantForOneChangeIsNeverPermanentNorPastItsBound(t *testing.T) {
 		"a person's":     {asked(grantAt.Add(time.Hour), "", ""), true},
 		"a typed target": {asked(grantAt.Add(time.Hour), "", "user-uploads"), false},
 	} {
-		if err := seataccess.CheckGrants(opts, before, c.after, grantAt); (err == nil) != c.saves {
+		if err := seataccess.CheckGrants(opts, before, c.after, clockAt(grantAt)); (err == nil) != c.saves {
 			t.Errorf("%s: %v, want saved %v", name, err, c.saves)
 		}
 	}
@@ -199,12 +216,54 @@ func TestAGrantForOneChangeIsNeverPermanentNorPastItsBound(t *testing.T) {
 	if err := req.Validate(); err != nil {
 		t.Fatalf("a request naming its target was refused: %v", err)
 	}
-	if g := req.Grant(false, grantAt); g.Target != "user-uploads" || !g.ExpiresAt.Equal(grantAt.Add(time.Hour)) {
+	if g := req.Grant(false, clockAt(grantAt)); g.Target != "user-uploads" || g.ExpiresAt == nil ||
+		!g.ExpiresAt.Equal(*lapseAt(grantAt.Add(time.Hour))) {
 		t.Errorf("the request's grant is %+v, want its target for its hour", g)
 	}
 	req.Target = "the uploads bucket"
 	if err := req.Validate(); err == nil {
 		t.Error("a request whose target is a sentence was accepted")
+	}
+}
+
+// A GRANT MINTED FOR ITS WHOLE BOUND IS SAVED ON ANY CLOCK: one a request asks
+// for its whole one-change bound, or for MaxGrantHours, minted, stamped and
+// judged on one reading, saves and is applied as stored, on a node behind the
+// fleet, ahead of it, or erring past the cap. Mutation: stamp granted_at off
+// the node's raw clock, or uncapped, and the node behind the fleet refuses the
+// grant it just minted.
+func TestAGrantMintedForItsWholeBoundIsSavedOnAnyClock(t *testing.T) {
+	t.Parallel()
+	opts := grantsOffer()
+	opts.Grants = append(opts.Grants, seataccess.GrantEntry{ID: "Bucket Write", Name: "Bucket Settings: Edit",
+		ScopeKind: "zone", Write: true, MaxHours: 4})
+	before := seataccess.Desired{Enabled: true, Level: "operate"}
+	measured := func(d, within time.Duration) func() (time.Duration, time.Duration, bool) {
+		return func() (time.Duration, time.Duration, bool) { return d, within, true }
+	}
+	for name, offset := range map[string]func() (time.Duration, time.Duration, bool){
+		"unmeasured": nil, "behind the fleet": measured(-30*time.Second, time.Second),
+		"ahead of it": measured(30*time.Second, time.Second), "past the cap": measured(0, 30*time.Minute),
+	} {
+		c := fleettime.New(func() time.Time { return grantAt }, offset).Pinned()
+		for _, req := range []seataccess.GrantRequest{
+			{ID: "aaaaaaaaaa", Permission: "Bucket Write", Hours: 4, Target: "user-uploads", Reason: "x"},
+			{ID: "bbbbbbbbbb", Permission: "Origin Write", Scope: []string{"example.com"},
+				Hours: seataccess.MaxGrantHours, Reason: "x"},
+		} {
+			after := before
+			after.Grants = []seataccess.Grant{req.Grant(false, c)}
+			stamped, err := seataccess.StampGrants(before, after, "Ada", c)
+			if err == nil {
+				err = seataccess.CheckGrants(opts, before, stamped, c)
+			}
+			if err == nil {
+				err = seataccess.CheckGrant(opts, "", stamped.Grants[0])
+			}
+			if err != nil {
+				t.Errorf("%s: %s for %d hours: %v", name, req.Permission, req.Hours, err)
+			}
+		}
 	}
 }
 
@@ -233,10 +292,12 @@ func TestARequestsOptionsCarryItsID(t *testing.T) {
 	}
 	r := seataccess.GrantRequest{ID: id, Permission: "Origin Write", Scope: []string{"example.com"}, Hours: 4,
 		Reason: "a rule"}
-	if g := r.Grant(false, grantAt); !g.ExpiresAt.Equal(grantAt.Add(4*time.Hour)) || g.Request != id || g.Reason != "a rule" {
+	four := lapseAt(grantAt.Add(4 * time.Hour))
+	if g := r.Grant(false, clockAt(grantAt)); g.ExpiresAt == nil || !g.ExpiresAt.Equal(*four) ||
+		g.Request != id || g.Reason != "a rule" {
 		t.Errorf("temporary grant = %+v, want four hours from the choice", g)
 	}
-	if g := r.Grant(true, grantAt); !g.ExpiresAt.IsZero() {
+	if g := r.Grant(true, clockAt(grantAt)); g.ExpiresAt != nil {
 		t.Errorf("permanent grant = %+v, want no expiry", g)
 	}
 }

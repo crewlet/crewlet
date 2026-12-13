@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -31,7 +32,7 @@ func asProvenPerson() context.Context {
 	return iam.WithPrincipal(context.Background(), iam.Principal{
 		ID:   uuid.MustParse("018f3a9c-0000-7000-8000-00000000fee3"),
 		Kind: iam.KindPerson, Login: "jane.founder", Seat: "founder", Via: "session:jane",
-		Stage: iam.StageActive, Grants: iam.Apps, ReauthAt: time.Now().Add(time.Hour).UTC(),
+		Stage: iam.StageActive, Grants: iam.Apps, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	})
 }
 
@@ -41,7 +42,7 @@ func purgeTool(t *testing.T, host *gitletHost, writer *codeWrites) tools.SeatCal
 	t.Helper()
 	deps := writeDeps(host, writer)
 	deps.Actor, deps.Placement = builtin.PrincipalActor, purgePlacement{}
-	return operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+	return operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 		builtin.CodePurgeUnreachableTool)
 }
 

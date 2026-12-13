@@ -213,7 +213,7 @@ func TestATierATokensLoginStandsForItsEntry(t *testing.T) {
 	b.API.Auth.Tokens = []config.APIToken{{ID: "ci", Token: "a-tier-a-token",
 		Grants: []iam.Grant{iam.GrantWorklet}}}
 	b.API.Auth.Admin = iam.AdminServe
-	g := auth.New(&b)
+	g := auth.New(&b, fleettime.New(nil, nil))
 	l := lineages(t, g, &standings{})
 	got, how := l.Principal(t.Context(), iam.TokenLogin("ci"))
 	if how != iam.Resolved || got.Login != iam.TokenLogin("ci") ||
@@ -305,7 +305,7 @@ func TestASessionsNameOnANodeBehindItNeverServesAWrite(t *testing.T) {
 func TestARendersNameStandsForNobodyOnTheOrigin(t *testing.T) {
 	t.Parallel()
 	b := config.DefaultBootstrap()
-	g := auth.New(&b)
+	g := auth.New(&b, fleettime.New(nil, nil))
 	l := lineages(t, g, &standings{owner: "agent-cto", live: true})
 	name := artifactrender.LineagePrefix + uuid.NewString()
 	if got, how := l.Principal(t.Context(), name); how != iam.Anonymous {

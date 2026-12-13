@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -224,12 +225,12 @@ func (s *Service) PostPeople(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var expires time.Time
+	var expires fleettime.Deadline
 	if kind == iam.KindPerson {
 		if !s.linksPoint(w, "a password") {
 			return
 		}
-		expires = s.now().Add(credential.EnrolmentLinkLifetime)
+		expires = s.fleet.DeadlineIn(credential.EnrolmentLinkLifetime)
 	}
 	// THE PERSON IS THE OPERATION'S, derived from its key, so a retry
 	// under the key an unknown answer handed back names the person its
@@ -309,10 +310,10 @@ func (s *Service) PostPeople(w http.ResponseWriter, r *http.Request) {
 			// expiry, which is what an investigation matches a spend to.
 			log.InfoContext(r.Context(), "iam_first_password_link_issued",
 				"person", person, "credential", link.Credential,
-				"expires_at", link.ExpiresAt)
+				"expires_at", link.ExpiresAt.Shown())
 			s.audit.Emit(r.Context(), types.IAMPasswordResetIssued{
 				Person: person, Credential: link.Credential,
-				ExpiresAt: link.ExpiresAt, By: callerName(r.Context()),
+				ExpiresAt: link.ExpiresAt.Shown(), By: callerName(r.Context()),
 				OperatorID: callerOperator(r.Context()), Reason: reason,
 				First: true,
 			})

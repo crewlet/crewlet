@@ -131,6 +131,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -199,10 +200,15 @@ type Service struct {
 	// agentSeatLimit is the most agent seats a write may declare, set
 	// through the operate grant; nil sets none ([Options.AgentSeatLimit]).
 	agentSeatLimit AgentSeatLimit
+	// withheld refuses a use of a feature whatever runs the engine
+	// withholds; nil withholds none ([Options.Withheld]).
+	withheld Withheld
 	// node is this node's id ([Options.Node]), which an unknown outcome and a
 	// lost race name as the one node holding the revision they stored.
 	node string
 	now  func() time.Time
+	// clock is the fleet's time a write is decided on ([Options.Clock]).
+	clock fleettime.Clock
 	// raises is which agent seats a write raises ([Options.Raises]).
 	raises Raises
 
@@ -250,6 +256,12 @@ type Grants interface {
 // where none is set. An error is a limit this node could not read, which
 // refuses the write rather than lets it past.
 type AgentSeatLimit func(ctx context.Context) (limit int, set bool, err error)
+
+// Withheld is the refusal of a use of a feature whatever runs the engine
+// withholds: nil where the company has it, a [*coord.FeatureWithheldError]
+// where it is withheld, any other error where this node cannot say, which
+// refuses the write rather than lets it past (ADR-0209).
+type Withheld func(f coord.Feature) error
 
 // Options wire the service.
 type Options struct {
@@ -321,6 +333,10 @@ type Options struct {
 	// declare, set through the operate grant. Nil sets none.
 	AgentSeatLimit AgentSeatLimit
 
+	// Withheld refuses a write that takes up a feature whatever runs the
+	// engine withholds ([Withheld]). Nil withholds none.
+	Withheld Withheld
+
 	// Queue publishes the activation NUDGE, so an operator's change lands
 	// on every node in milliseconds instead of at the next reconcile poll.
 	// Nil skips it: the pointer is the authoritative path and the poll is
@@ -330,6 +346,11 @@ type Options struct {
 
 	// Now is injectable so a test can pin the revision timestamps.
 	Now func() time.Time
+
+	// Clock is the fleet's time a caller's step-up proof is judged on
+	// (ADR-0203): every route's one reading ([authz.DecidedAt]), and this
+	// live clock where no route decided. Required: the engine's FleetTime().
+	Clock fleettime.Clock
 
 	// Raises is which agent seats a write raises to an administration
 	// grant at a vendor (raise.go): the engine's, which reads each vendor's
@@ -390,6 +411,9 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("configapi: Options.Secrets is required: removing an " +
 			"MCP server deletes the stored values only it read, and those live in " +
 			"the fleet's credential store")
+	case opts.Clock.IsZero():
+		return nil, errors.New("configapi: Options.Clock is required: a step-up proof is " +
+			"judged on the fleet's time; pass the engine's FleetTime()")
 	}
 	now := opts.Now
 	if now == nil {
@@ -397,11 +421,12 @@ func New(opts Options) (*Service, error) {
 	}
 	s := &Service{
 		configs: opts.Store.Configs(), plane: opts.Plane,
-		cipher: opts.Cipher, holders: opts.Holders, queue: opts.Queue, now: now,
+		cipher: opts.Cipher, holders: opts.Holders, queue: opts.Queue, now: now, clock: opts.Clock,
 		writers:        config.APIAuth{CompanyWriters: slices.Clone(opts.CompanyWriters)},
 		tierWarnings:   opts.TierWarnings,
 		signInLimits:   opts.SignInLimits,
 		agentSeatLimit: opts.AgentSeatLimit,
+		withheld:       opts.Withheld,
 		node:           opts.Node, raises: opts.Raises, secrets: opts.Secrets, grants: opts.Grants,
 	}
 	if s.raises == nil {
@@ -421,7 +446,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	routes := http.NewServeMux()
 	// Within, so the table this surface is mounted on keeps each route's
 	// verb although it holds only the two prefixes below.
-	router := authz.NewRouter(authz.Within(routes, mux), authz.ContextGuard(authz.NoChart{}))
+	router := authz.NewRouter(authz.Within(routes, mux), authz.ContextGuard(authz.NoChart{}, s.clock), s.clock)
 	var failures []error
 	mount := func(pattern string, a authz.Action, h http.HandlerFunc) {
 		if err := router.Handle(pattern, authz.Policy{Action: a}, h); err != nil {
@@ -1168,6 +1193,8 @@ func (s *Service) refuseApply(w http.ResponseWriter, r *http.Request, err error)
 	var tooLarge *DocumentTooLargeError
 	var tooLong *SummaryTooLongError
 	var pointer *PointerTooLargeError
+	var withheld *WithheldError
+	var withheldUnread *WithheldUnreadError
 	switch {
 	// THE CREDENTIAL'S REFUSAL FIRST, as [Service.prepare] decides it: a
 	// managed document refuses whoever is asking before anything they sent
@@ -1178,6 +1205,19 @@ func (s *Service) refuseApply(w http.ResponseWriter, r *http.Request, err error)
 		refuseAdmission(w, refused)
 	case errors.As(err, &raise):
 		refuseRaise(w, raise)
+	case errors.As(err, &withheld):
+		detail := httpjson.Detail(withheld.Refused.Detail())
+		detail["path"] = withheld.Path.String()
+		if withheld.Hint != "" {
+			detail["hint"] = withheld.Hint
+		}
+		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeFeatureWithheld, detail)
+	case errors.As(err, &withheldUnread):
+		log.WarnContext(r.Context(), "config_withheld_unread", "feature", string(withheldUnread.Feature),
+			"error", withheldUnread.Err)
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, coord.WithheldUnreadRetrySeconds,
+			httpjson.Detail{"detail": "this node has not yet read whether the company's plan " +
+				"includes what this change takes up, so nothing was written. Try again in a moment"})
 	case errors.As(err, &tooLarge):
 		httpjson.FailWithFields(w, http.StatusRequestEntityTooLarge, httpjson.CodeBodyTooLarge,
 			httpjson.Detail{
@@ -1508,7 +1548,7 @@ func (s *Service) mayImport(w http.ResponseWriter, r *http.Request) bool {
 	}
 	policy := authz.Policy{Action: authz.ActionConfigWrite}
 	d := authz.Decide(r.Context(), *p, policy.Action,
-		authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, s.now())
+		authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, s.clock)
 	if d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, policy, d)
 		return false

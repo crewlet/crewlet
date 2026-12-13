@@ -41,8 +41,8 @@ func TestPendingStoreContract(t *testing.T) {
 	// on it: the at-most-once tail claim, the epoch fence, the pause expiry.
 	sandboxtest.Run(t, func(*testing.T) (sandbox.PendingStore, coord.SandboxRuns) {
 		runs := memory.NewFleet()
-		return sandbox.NewCoordStore(runs), runs
-	}, func(runs coord.SandboxRuns) sandbox.PendingStore { return sandbox.NewCoordStore(runs) })
+		return sandbox.NewCoordStore(runs, unmeasuredFleet), runs
+	}, func(runs coord.SandboxRuns) sandbox.PendingStore { return sandbox.NewCoordStore(runs, unmeasuredFleet) })
 }
 
 // NOTHING EMPTY EVER ANSWERS ANYTHING, a rule of the value rather than of the
@@ -128,7 +128,7 @@ func TestAPendingRunKeepsKeysThisBuildDoesNotKnow(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	runs := memory.NewFleet()
-	store := sandbox.NewCoordStore(runs)
+	store := sandbox.NewCoordStore(runs, unmeasuredFleet)
 	const future = `{"engine":"v9","weights":[1,2,12345678901234567890]}`
 	seed := `{"turn_id":"t1","agent_handle":"swe","status":"launching",` +
 		`"launch_id":"l1","a_later_builds_field":` + future + `}`
@@ -180,7 +180,7 @@ func TestARunsSpentSessionsRideAKeyOfTheirOwnShape(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	runs := memory.NewFleet()
-	store := sandbox.NewCoordStore(runs)
+	store := sandbox.NewCoordStore(runs, unmeasuredFleet)
 	const earlier = `["s-0"]`
 	seed := `{"turn_id":"t1","agent_handle":"swe","status":"running","launch_id":"l1",` +
 		`"exhausted_sessions":` + earlier + `}`
@@ -225,7 +225,7 @@ func TestADecidedFieldWinsOverACarriedOne(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	runs := memory.NewFleet()
-	store := sandbox.NewCoordStore(runs)
+	store := sandbox.NewCoordStore(runs, unmeasuredFleet)
 	if _, err := store.BeginLaunch(ctx, sandbox.PendingRun{
 		TurnID: "t1", AgentHandle: "swe",
 		Extra: map[string]json.RawMessage{"status": json.RawMessage(`"resumed"`)},
@@ -291,7 +291,7 @@ func (v *vanishingRuns) CreateSandboxRun(ctx context.Context, turnID string, val
 func TestALaunchWhoseRowVanishesCreatesItAgain(t *testing.T) {
 	t.Parallel()
 	runs := &vanishingRuns{runStore: memory.NewFleet()}
-	store := sandbox.NewCoordStore(runs)
+	store := sandbox.NewCoordStore(runs, unmeasuredFleet)
 	opened, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{
 		TurnID: "t-vanished", AgentHandle: "swe",
 	}, sandbox.Fence{})
@@ -316,7 +316,7 @@ func TestALaunchWhoseRowVanishesCreatesItAgain(t *testing.T) {
 // outranked fence.
 func TestALaunchUnderAnOutgrownLeaseIsASeatNotHeld(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	ctx := context.Background()
 	if _, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe"},
 		sandbox.Fence{Owner: "node-b:1", Epoch: 9}); err != nil {

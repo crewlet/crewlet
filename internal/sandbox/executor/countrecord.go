@@ -55,14 +55,21 @@ type recordsCounted interface {
 // maxCount is one live count of a job off several records ([recordsCounted]),
 // its stream among them: the most requests any of them shows, and, where a
 // record holds lines it cannot read, as many undecided as take the reading
-// that may show the most to its most ([reachOf]). Each part never goes down,
-// so neither does it.
-type maxCount struct{ parts []sandbox.Counter }
+// that may show the most to its most ([reachOf]). Each record's part never
+// goes down; the stream's is its reading's, which the watch holds from going
+// down (internal/sandbox's capWatch).
+type maxCount struct{ parts []boxCount }
 
-// Read implements [sandbox.Counter]: every part is read, and a part that
-// failed fails the read, the others' count still standing.
-func (m *maxCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
-	counts := make([]sandbox.RequestCount, 0, len(m.parts))
+// Sources implements [sandbox.Counter]: the stream, off the run's reading,
+// and the records, off the box.
+func (*maxCount) Sources() (streamed, boxed bool) { return true, true }
+
+// Read implements [sandbox.Counter]: every part is read beside the stream's
+// count, and a part that failed fails the read, the others' count still
+// standing.
+func (m *maxCount) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount) (sandbox.RequestCount, error) {
+	counts := make([]sandbox.RequestCount, 0, 1+len(m.parts))
+	counts = append(counts, stream)
 	var errs []error
 	unarmed := false
 	for _, p := range m.parts {
@@ -186,7 +193,7 @@ type recordCount struct {
 	most  sandbox.RequestCount
 }
 
-// Read implements [sandbox.Counter].
+// Read implements [boxCount].
 func (c *recordCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
 	return c.read(ctx, box, false)
 }

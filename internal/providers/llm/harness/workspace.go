@@ -1056,6 +1056,12 @@ type generation struct {
 	// landing between the two reads would be counted as having come before
 	// the seed. A record without it vouches for no write since its seed.
 	SeededEpoch *uint64 `json:"seeded_epoch,omitempty"`
+	// Installed is the install record a [syncLogin] generation's carry
+	// commits with the login it writes ([LoginInstall]), stamped before the
+	// record was opened: a carry made after its command ended, a seat's
+	// sweep among them, never stamps one. Every login generation carries
+	// one, and a refresh's none.
+	Installed LoginInstall `json:"installed,omitzero"`
 }
 
 // readGeneration reads an open generation's record, and reports false where
@@ -1078,6 +1084,15 @@ func readGeneration(path string) (generation, bool, error) {
 			"this build can read, so the home beside it may hold a login nothing has "+
 			"carried out — remove the file to discard that login and let the next call "+
 			"start from the shared one", path)
+	}
+	if (gen.Mode == syncLogin) == gen.Installed.IsZero() {
+		// A LOGIN WITH NO INSTALL RECORD, or a refresh with one, is no
+		// generation this build opened: stamped now, at the carry, a login
+		// would be dated by whenever the carry ran.
+		return generation{}, false, fmt.Errorf("harness: %q records a %s generation "+
+			"whose install record this build did not write, so the login in the home beside "+
+			"it cannot be dated — remove the file to discard that login and let the next "+
+			"call start from the shared one", path, gen.Mode)
 	}
 	return gen, true, nil
 }
@@ -1447,11 +1462,12 @@ func (w *Workspace) carryChanged(
 		// record in the same step, so minting another would name one
 		// sign-in twice. A sign-in that left only a settings file holding
 		// no login installed none, and its write keeps no record either.
+		// The record is the one stamped as its generation opened.
 		var install LoginInstall
 		if len(w.loginIn(login)) > 0 {
-			var err error
-			if install, err = newLoginInstall(time.Now()); err != nil {
-				return holds, nil, err
+			if install = gen.Installed; install.IsZero() {
+				return holds, nil, errors.New("harness: a login was carried out of a sign-in " +
+					"whose generation holds no install record, so it cannot be dated")
 			}
 		}
 		if err := w.installLoginLocked(ctx, who, login, install); err != nil {

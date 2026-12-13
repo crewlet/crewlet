@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // signedAt is the instant the wire contract's example signature is made at,
@@ -17,19 +19,29 @@ var (
 	contractNow = time.Date(2026, 12, 3, 9, 50, 0, 0, time.UTC)
 )
 
+// exampleExpiresIn is how long after contractNow the example's link stops
+// working: 2026-12-10 09:00 UTC, as the contract's example says.
+const exampleExpiresIn = 7*24*time.Hour - 50*time.Minute
+
+// expiresIn is a link deadline d after contractNow, minted on a clock with no
+// measure, whose edges are its own reading.
+func expiresIn(d time.Duration) fleettime.Deadline {
+	return fleettime.New(func() time.Time { return contractNow }, nil).DeadlineIn(d)
+}
+
 // exampleInvitation is the wire contract's example mail, with a placeholder
 // host for the link.
 func exampleInvitation() Invitation {
 	return Invitation{ID: "01JEX3Q4M2T8V6N0B5R7K9C1D3", To: "ada@example.com", CompanyName: "Acme",
 		InviterName: "Grace Hopper", Link: "https://acme.example.com/dashboard#/invite/7Yx2kQ",
-		ExpiresAt: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}
+		ExpiresAt: expiresIn(exampleExpiresIn), Role: RoleMember}
 }
 
 // exampleBody is the body the engine sends for exampleInvitation: the
 // contract's members in its order, fields sorted, no space.
 const exampleBody = `{"version":1,"idempotency_key":"inv-01JEX3Q4M2T8V6N0B5R7K9C1D3","template":"invitation",` +
 	`"to":"ada@example.com","fields":{"company_name":"Acme","expires_at":"2026-12-10T09:00:00Z",` +
-	`"inviter_name":"Grace Hopper","link":"https://acme.example.com/dashboard#/invite/7Yx2kQ"}}`
+	`"inviter_name":"Grace Hopper","link":"https://acme.example.com/dashboard#/invite/7Yx2kQ","role":"member"}}`
 
 // THE SIGNATURE IS THE CONTRACT'S, BYTE FOR BYTE: lowercase hex HMAC-SHA256
 // over `<t>.<body>`, in `t=<t>,k=<key id>,v1=<hex>`. Each v1 below was
@@ -51,9 +63,9 @@ func TestTheSignatureMatchesTheContractsVectors(t *testing.T) {
 		want string
 	}{
 		"the contract's example, a 32-byte key": {sevens, exampleBody,
-			"f40984e6e0f70495221e7b3be796cd45feed8fb45f82af9a881d605e289ef705"},
+			"176faf786af7111bc5de8140f20401215bf79d4a473185eecffcc71d73a62713"},
 		"the contract's example, a 64-byte key": {counting, exampleBody,
-			"16130849e426369fcfdedbb3457376e4e54cb8e6d4d7b987b7b336447c267794"},
+			"31156e47cca8fdba71feb68dd8d29e9121aab3a8290ad955e469d19cb011d326"},
 		"an empty object": {sevens, `{}`,
 			"772a248a690132fe2ed9176e5a5c7b559c70fddec821a080b6407ca13fec9edd"},
 	} {
@@ -97,8 +109,29 @@ func TestAnInvitationRendersOnlyItsTemplatesFields(t *testing.T) {
 	if err := json.Unmarshal(decoded["fields"], &fields); err != nil {
 		t.Fatal(err)
 	}
-	if len(fields) != 4 {
-		t.Errorf("fields = %v; want exactly the invitation template's four", fields)
+	if len(fields) != 5 {
+		t.Errorf("fields = %v; want exactly the invitation template's five", fields)
+	}
+}
+
+// THE MAIL SAYS WHAT THE PERSON IS INVITED AS, so a hook can word it: `admin`
+// or `member`, as the invitation confers it.
+func TestAnInvitationsMailNamesItsRole(t *testing.T) {
+	t.Parallel()
+	for _, role := range []Role{RoleAdmin, RoleMember} {
+		inv := exampleInvitation()
+		inv.Role = role
+		m, err := inv.Mail(contractNow)
+		if err != nil {
+			t.Fatalf("%s: %v", role, err)
+		}
+		body, err := m.Body()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := `"role":"` + string(role) + `"`; !strings.Contains(string(body), want) {
+			t.Errorf("the body %s carries no %s", body, want)
+		}
 	}
 }
 
@@ -119,8 +152,8 @@ func TestAMailTheHookWouldRefuseIsRefusedHere(t *testing.T) {
 		"user information in a link":  func(i *Invitation) { i.Link = "https://ada@acme.example.com/dashboard" },
 		"a space in a link":           func(i *Invitation) { i.Link = "https://acme.example.com/a b" },
 		"a link past 2048 characters": func(i *Invitation) { i.Link = "https://acme.example.com/" + strings.Repeat("a", 2048) },
-		"an expiry passed":            func(i *Invitation) { i.ExpiresAt = contractNow.Add(-time.Second) },
-		"an expiry past 30 days":      func(i *Invitation) { i.ExpiresAt = contractNow.Add(31 * 24 * time.Hour) },
+		"an expiry passed":            func(i *Invitation) { i.ExpiresAt = expiresIn(-time.Second) },
+		"an expiry past 30 days":      func(i *Invitation) { i.ExpiresAt = expiresIn(31 * 24 * time.Hour) },
 		"a display name in the address": func(i *Invitation) {
 			i.To = "Ada <ada@example.com>"
 		},
@@ -141,6 +174,8 @@ func TestAMailTheHookWouldRefuseIsRefusedHere(t *testing.T) {
 		"a next-line in the address":         func(i *Invitation) { i.To = "ada@example.com\u0085" },
 		"a character no URI may hold":        func(i *Invitation) { i.Link = "https://acme.example.com/dashboard#/invite/\u00e9" },
 		"a quote in a link":                  func(i *Invitation) { i.Link = `https://acme.example.com/"x"` },
+		"no role":                            func(i *Invitation) { i.Role = "" },
+		"a role no invitation confers":       func(i *Invitation) { i.Role = "owner" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			inv := exampleInvitation()
@@ -181,12 +216,13 @@ func TestAMailCarriesOnlyADeclaredTemplateAndItsFields(t *testing.T) {
 		extra.Fields[k] = v
 	}
 	missing := base
-	missing.Fields = map[string]string{FieldCompanyName: "Acme", FieldInviterName: "Grace Hopper"}
+	missing.Fields = map[string]string{FieldCompanyName: "Acme", FieldInviterName: "Grace Hopper",
+		FieldRole: string(RoleMember)}
 	unknown := base
 	unknown.Template = "password_reset"
 	optional := base
 	optional.Fields = map[string]string{FieldCompanyName: "Acme", FieldInviterName: "Grace Hopper",
-		FieldLink: base.Fields[FieldLink]}
+		FieldLink: base.Fields[FieldLink], FieldRole: string(RoleAdmin)}
 
 	for name, c := range map[string]struct {
 		m    Mail

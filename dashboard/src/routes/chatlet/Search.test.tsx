@@ -17,6 +17,7 @@ import { SEARCH_QUERY_MAX, SEARCH_TERM_MIN } from "~/contract/wire.ts";
 import { QueryError } from "~/protocol/index.ts";
 import { pick } from "~/testing.tsx";
 import { CHAT_ORG, SERVED } from "~/test/chatAccess.ts";
+import { settled } from "~/test/settle.ts";
 
 import { mountView } from "./frameKit.tsx";
 import { FULL_PAGE, SCOPE_HELP, SearchView, TOO_SHORT, searchesMessages } from "./Search.tsx";
@@ -128,12 +129,10 @@ describe("messages", () => {
   // of nothing longer looks for nothing. Mutation: send it anyway and this
   // goes red with an ask and "No messages match".
   test("a query holding no word the index keeps is not asked, and says how long one must be", async () => {
-    const { asked } = mount("a");
+    const { asked, socket } = mount("a");
     expect(await screen.findByText(TOO_SHORT)).toBeTruthy();
     expect(TOO_SHORT).toContain(`at least ${SEARCH_TERM_MIN} letters`);
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
+    await settled(() => socket.query.mock.calls.length);
     expect(asked).toEqual([]);
     expect(screen.queryByText("No messages match")).toBeNull();
     // NO ZERO ON A TAB NOTHING WAS ASKED FOR, while People still counts.

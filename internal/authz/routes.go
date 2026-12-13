@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -299,8 +299,9 @@ type Guard func(r *http.Request, p Policy) Decision
 // request while the identity estate is unreadable.
 //
 // A surface whose rules ask no relation passes [NoChart], which says so where
-// a nil would look like an omission.
-func ContextGuard(chart Chart) Guard {
+// a nil would look like an omission. clock is the surface's fleet clock, which
+// decides a request no route pinned a reading on ([DecidedAt]).
+func ContextGuard(chart Chart, clock fleettime.Clock) Guard {
 	return func(r *http.Request, p Policy) Decision {
 		principal, how := iam.From(r.Context())
 		if how == iam.Unknown {
@@ -321,12 +322,12 @@ func ContextGuard(chart Chart) Guard {
 			object = p.Object(r)
 		}
 		// AT THE REQUEST'S INSTANT: how recently the caller proved who
-		// they are is judged when they asked, against the deadlines the
+		// they are is judged when they asked, against the ceiling the
 		// guard composed for this very request — and every later check
-		// of the same request is judged at that same instant
+		// of the same request is judged on that same reading
 		// ([DecidedAt]).
 		return decide(r.Context(), principal, p.Action, object, chart,
-			DecidedAt(r.Context()), check)
+			DecidedAt(r.Context(), clock), check)
 	}
 }
 
@@ -343,44 +344,47 @@ func CallersOwnRecord(r *http.Request) Object {
 	return Object{Kind: KindPerson, Owner: iam.RecordOwner(principal)}
 }
 
-// decidedAtKey carries the instant a request's route was decided at.
+// decidedAtKey carries the fleet-time reading a request's route was decided
+// on.
 type decidedAtKey struct{}
 
-// DecidedAt is the instant a request is decided at: the one its route was
-// decided at, which every [Router] route stamps on the request before its
-// guard runs, or the current time for a context no route decided.
+// DecidedAt is the clock a request is decided on: the ONE reading of the
+// fleet's time its route pinned ([fleettime.Clock.Pinned]), which every
+// [Router] route stamps on the request before its guard runs, or own, the
+// surface's fleet clock, pinned here, for a context no route decided.
 //
-// ONE INSTANT FOR EVERY CHECK OF ONE REQUEST: a handler decides more than its
-// route did ([Admit], each part of a configuration write), and each at its
-// own `time.Now()` could find stale a proof the route accepted.
+// ONE READING FOR EVERY CHECK OF ONE REQUEST: a handler decides more than its
+// route did ([Admit], each part of a configuration write), and each on a live
+// clock could find stale a proof the route accepted.
 //
 // FOR A DECISION ABOUT THE REQUEST ITSELF, never one made later on its
 // behalf: an open socket's watch is decided again whenever a credential
-// moves, at that moment.
-func DecidedAt(ctx context.Context) time.Time {
+// moves, on the surface's live clock at that moment.
+func DecidedAt(ctx context.Context, own fleettime.Clock) fleettime.Clock {
 	if at, ok := RouteInstant(ctx); ok {
 		return at
 	}
-	return time.Now()
+	return own.Pinned()
 }
 
-// RouteInstant is the instant a [Router] route stamped on the request, and
-// whether one did: [DecidedAt] for a surface whose own clock stands in where
-// no route decided — a gate a tool reaches too, whose clock a test sets —
-// rather than the current time.
-func RouteInstant(ctx context.Context) (time.Time, bool) {
-	at, ok := ctx.Value(decidedAtKey{}).(time.Time)
+// RouteInstant is the pinned reading a [Router] route stamped on the request,
+// and whether one did: [DecidedAt] for a surface that keeps its own clock
+// where no route decided — a gate a tool reaches too, whose clock a test
+// sets.
+func RouteInstant(ctx context.Context) (fleettime.Clock, bool) {
+	at, ok := ctx.Value(decidedAtKey{}).(fleettime.Clock)
 	return at, ok
 }
 
-// decidedNow stamps a request's context with the instant its route is decided
-// at, keeping one an outer route already stamped: a surface mounted behind
-// another router is the same request, decided at the first.
-func decidedNow(ctx context.Context) context.Context {
+// decidedNow stamps a request's context with one reading of clock, pinned,
+// which its route is decided on, keeping one an outer route already stamped:
+// a surface mounted behind another router is the same request, decided on
+// the first.
+func decidedNow(ctx context.Context, clock fleettime.Clock) context.Context {
 	if _, stamped := RouteInstant(ctx); stamped {
 		return ctx
 	}
-	return context.WithValue(ctx, decidedAtKey{}, time.Now())
+	return context.WithValue(ctx, decidedAtKey{}, clock.Pinned())
 }
 
 // Admit decides one more verb from INSIDE a handler the router already
@@ -462,14 +466,22 @@ type Router struct {
 	mux    Mux
 	guard  Guard
 	refuse Refusal
+	clock  fleettime.Clock
 
 	mu       sync.Mutex
 	policies map[string]Policy
 }
 
-// NewRouter wraps a mux so every route mounted through it is guarded.
-func NewRouter(mux Mux, guard Guard) *Router {
-	return &Router{mux: mux, guard: guard, refuse: EnvelopeRefusal,
+// NewRouter wraps a mux so every route mounted through it is guarded, each
+// request decided on one reading of clock, the engine's FleetTime()
+// ([DecidedAt]).
+//
+// A ZERO CLOCK IS NEVER THE WALL CLOCK: each surface's constructor refuses
+// one by name, and a router built around one anyway panics on its first
+// request (a zero Clock's read). Not here, at mounting: a surface's zero
+// value lists its routes for the route walks without serving any.
+func NewRouter(mux Mux, guard Guard, clock fleettime.Clock) *Router {
+	return &Router{mux: mux, guard: guard, refuse: EnvelopeRefusal, clock: clock,
 		policies: map[string]Policy{}}
 }
 
@@ -606,12 +618,12 @@ func (t *Router) PolicyFor(pattern string) (Policy, bool) {
 }
 
 // wrap is the guard around one route's handler, stamping the request with the
-// instant it is decided at first ([DecidedAt]).
+// reading it is decided on first ([DecidedAt]).
 func (t *Router) wrap(p Policy, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// ONE CONTEXT, derived from the request's own and set once: the
-		// instant the route is decided at, and whether the request is a check.
-		ctx := decidedNow(r.Context())
+		// reading the route is decided on, and whether the request is a check.
+		ctx := decidedNow(r.Context(), t.clock)
 		if IsCheck(r, p) {
 			// A CHECK FOR THE WHOLE REQUEST, so the handler's own decisions
 			// are asked as the route's was ([WithCheck]).

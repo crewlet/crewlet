@@ -8,10 +8,13 @@
  * REFERENCE the engine checked, never from the response. The URL goes only to
  * an image element, which renders a picture and runs no script, so an SVG
  * that carries one is still only a picture. Each URL is revoked when its file
- * leaves the list or the drawing goes.
+ * leaves the list or the drawing goes. A read the engine refused naming a
+ * wait is made again once that is out ([readThroughWaits]), the file's mark
+ * drawn meanwhile.
  */
 
 import { useEffect, useState } from "react";
+import { readThroughWaits } from "~/protocol/rest.ts";
 
 /** Whether a media type is one the drawer previews: every image type, SVG included. */
 export function isPreviewable(mediaType: string): boolean {
@@ -41,7 +44,7 @@ export function useFilePreviews(
     const controller = new AbortController();
     const made: string[] = [];
     for (const source of sources) {
-      source.load(controller.signal).then(
+      readThroughWaits(source.load, controller.signal).then(
         (blob) => {
           if (controller.signal.aborted) return;
           const url = URL.createObjectURL(new Blob([blob], { type: source.mediaType }));

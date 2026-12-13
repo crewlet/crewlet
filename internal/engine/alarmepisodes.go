@@ -145,7 +145,15 @@ func (a *alarmEpisodes) write(ctx context.Context, t statelog.AlarmTransition) e
 			Instance: instance, RaisedAt: t.Since})
 	case statelog.TransitionCleared:
 		_, err = w.ClearAlarm(ctx, call, t.Node, string(t.Kind), instance,
-			advisordomain.AlarmClear{ClearedAt: t.At})
+			advisordomain.AlarmClear{ClearedAt: t.At, StoodFor: stoodFor(t)})
 	}
 	return err
+}
+
+// stoodFor is how long a cleared instance stood: its raise and its clear are
+// both this node's tracker's readings, so the span is on one clock, which no
+// other node's can stand in for (ADR-0203). Zero where the clock stepped back
+// between them, which never reads as a quick clear.
+func stoodFor(t statelog.AlarmTransition) time.Duration {
+	return max(t.At.Sub(t.Since), 0)
 }

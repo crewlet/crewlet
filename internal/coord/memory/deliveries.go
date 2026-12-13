@@ -2,7 +2,6 @@ package memory
 
 import (
 	"context"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -13,20 +12,20 @@ import (
 // which the KV backend's bucket age enforces.
 
 // RememberDelivery writes the delivery's record.
-func (f *Fleet) RememberDelivery(_ context.Context, key string, at time.Time) error {
+func (f *Fleet) RememberDelivery(_ context.Context, key string) error {
 	if err := coord.ValidDeliveryKey(key); err != nil {
 		return err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.taken[key] = at.UTC()
+	f.taken[key] = stamp[coord.InDeliveries](f)
 	return nil
 }
 
-// DeliveryTaken reads the delivery's record.
-func (f *Fleet) DeliveryTaken(_ context.Context, key string) (time.Time, bool, error) {
+// DeliveryTaken reads the instant the twin took the delivery's record.
+func (f *Fleet) DeliveryTaken(_ context.Context, key string) (coord.Stored[coord.InDeliveries], bool, error) {
 	if err := coord.ValidDeliveryKey(key); err != nil {
-		return time.Time{}, false, err
+		return coord.Stored[coord.InDeliveries]{}, false, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -51,9 +50,8 @@ func (f *Fleet) MarkEdgeServing(_ context.Context, rec coord.EdgeRecord) (coord.
 	if rec.Version != f.edge.Version {
 		return coord.EdgeRecord{}, false, nil
 	}
-	rec.ServedAt, rec.AwayFrom, rec.AwayUntil = rec.ServedAt.UTC(), rec.AwayFrom.UTC(), rec.AwayUntil.UTC()
-	rec.RememberedSince = rec.RememberedSince.UTC()
+	rec.StoredAt = coord.Stored[coord.InDeliveries]{}
 	rec.Version = f.edge.Version + 1
-	f.edge = rec
+	f.edge = rec.Resolved(stamp[coord.InDeliveries](f))
 	return rec, true, nil
 }

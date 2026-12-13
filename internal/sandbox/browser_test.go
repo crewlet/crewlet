@@ -143,6 +143,7 @@ func browserCoordinator(t *testing.T, rig *waiterRig,
 	refresh func(context.Context, *Manager, PendingRun, Sandbox, RecordHanded)) *Coordinator {
 	t.Helper()
 	c, err := NewCoordinator(CoordinatorOptions{
+		Fleet:  fleetOf(func() time.Time { return rig.now }),
 		Pushes: &pushSpy{}, Answers: rigAnswers(), Leads: rigLeads(),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,
 		Resume: &resumeSpy{}, Audience: &audienceSpy{},
@@ -1290,6 +1291,53 @@ func TestTheBriefTellsAReadyBrowserAndAWithheldOneInTheEnginesWords(t *testing.T
 	}
 	if (*BrowserOutcome)(nil).Brief() != "" {
 		t.Error("a seat with no browser is told of one")
+	}
+}
+
+// THE BRIEF TELLS A BROWSER SEAT HOW A PERSON TAKES ITS BROWSER, in the words
+// it is told as it happens: every call refused while a person holds it, closed
+// as each refusal is (browser.OtherWorkWords, naming the wait for a
+// hand-back); one call refused as their control ends, with the note they
+// handed it back with, unless the wait told the end first, closed as that
+// refusal is (browser.SnapshotWords); never ending its run for it
+// (browser.GoOnWords). All ASCII, promising nothing a harness may withhold. A
+// ready browser below the floor, which nobody can take, is told none of it.
+//
+// Mutations, each red: drop the call refused once, or its note; quote the
+// refusal's close in other words, or ones naming no wait; drop the wait's
+// sentence; say "where your harness allows"; tell one below the floor.
+func TestTheBriefTellsABrowserSeatHowAPersonTakesItsBrowser(t *testing.T) {
+	t.Parallel()
+	below := BrowserOutcome{}
+	below.Record.State, below.Record.ChromiumMajor = browser.EnsureReady, browser.MinChromiumMajor-1
+	if got := below.Brief(); got != browserReadyBrief {
+		t.Errorf("a ready browser below the floor, which nobody can take, is told:\n%s", got)
+	}
+	ready := below
+	ready.Record.ChromiumMajor = browser.MinChromiumMajor
+	brief := ready.Brief()
+	for _, said := range []string{
+		"while a person has it, your browser tools are refused with a message saying who has it and since " +
+			"when. " + browser.OtherWorkWords,
+		"When their control ends, your next browser call is refused once, saying how it ended and giving " +
+			"you any note of theirs that reached your browser; an end that " + toolname.WaitForBrowser +
+			" told you of first is usually not told again. " + browser.SnapshotWords,
+		browser.GoOnWords,
+	} {
+		if strings.Count(brief, said) != 1 {
+			t.Errorf("the ready paragraph does not say %q once:\n%s", said, brief)
+		}
+	}
+	if !strings.Contains(browser.OtherWorkWords, "call "+toolname.WaitForBrowser+" to wait") {
+		t.Errorf("the words closing every refusal, %q, name no wait for a hand-back", browser.OtherWorkWords)
+	}
+	for i, r := range brief {
+		if r > 0x7e || r < 0x20 {
+			t.Errorf("the ready paragraph holds %q at %d: it is ASCII alone", r, i)
+		}
+	}
+	if strings.Contains(strings.ToLower(brief), "where your harness allows") {
+		t.Errorf("the ready paragraph promises what a harness may withhold:\n%s", brief)
 	}
 }
 

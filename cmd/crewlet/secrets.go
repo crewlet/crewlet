@@ -522,7 +522,7 @@ func routeSecretStore(ctx context.Context, environ config.Source, boot *config.B
 	}
 	fs, closeFleet, err := openFleetStore(ctx, boot, bootstrapPath)
 	if err != nil {
-		target, rerr := throughTheRunningNode(environ, boot, bootstrapPath, run, err)
+		target, rerr := secretsThroughTheRunningNode(environ, boot, bootstrapPath, run, err)
 		if rerr != nil {
 			return nil, nil, rerr
 		}
@@ -537,8 +537,8 @@ func routeSecretStore(ctx context.Context, environ config.Source, boot *config.B
 		where: reachedDirectly(fs)}, closeFleet, nil
 }
 
-// throughTheRunningNode answers a locked store with a client for the node
-// that is holding it.
+// throughTheRunningNode answers a locked store with dial's client for the
+// node holding it, whichever of its surfaces the run goes on to use.
 //
 // [store.ErrLocked] is the ONLY error routed this way, and the distinction
 // matters: a locked file means the engine is up — or another `crewlet` command
@@ -549,26 +549,42 @@ func routeSecretStore(ctx context.Context, environ config.Source, boot *config.B
 // connection refused.
 //
 // The way past a node the run cannot use is the run's own ([storeRun]).
-func throughTheRunningNode(environ config.Source, boot *config.Bootstrap, bootstrapPath string,
-	run storeRun, err error) (*secretTarget, error) {
+func throughTheRunningNode[C any](bootstrapPath string, run storeRun, err error,
+	dial func() (C, error)) (C, error) {
 
+	var none C
 	if !errors.Is(err, store.ErrLocked) {
-		return nil, err
+		return none, err
 	}
-	client, cerr := newSecretsClient(environ, boot, "", run)
+	client, cerr := dial()
 	if cerr != nil {
 		// BOTH FACTS, because either alone is misleading. "The engine
 		// holds the database" without "and here is why I could not go
 		// through its API" reads as a refusal with no way forward, and
 		// the API's own complaint without the lock reads as though nothing
 		// were holding the store.
-		return nil, fmt.Errorf("%w\n\n%s's database is held by the process "+
+		return none, fmt.Errorf("%w\n\n%s's database is held by the process "+
 			"named above. While that is its engine, %s has to go through its "+
 			"API, and it cannot: %w%s\n\n%s", err, bootstrapPath, run.command,
 			cerr, heldByACommand, run.unreachable())
 	}
+	return client, nil
+}
+
+// secretsThroughTheRunningNode is [throughTheRunningNode] for a run of the
+// fleet's secret store: its /secrets client, as the target the run reads and
+// writes through, which keeps the lock for a later failure to name.
+func secretsThroughTheRunningNode(environ config.Source, boot *config.Bootstrap,
+	bootstrapPath string, run storeRun, locked error) (*secretTarget, error) {
+
+	client, err := throughTheRunningNode(bootstrapPath, run, locked, func() (*secretsClient, error) {
+		return newSecretsClient(environ, boot, "", run)
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &secretTarget{secretBackend: client, throughNode: true,
-		where: client.Describe(), node: client.base, locked: err}, nil
+		where: client.Describe(), node: client.base, locked: locked}, nil
 }
 
 // engineHoldsTheStore turns the store's lock refusal into a remediation.

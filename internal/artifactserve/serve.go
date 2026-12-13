@@ -495,9 +495,11 @@ func (h *Handler) serveFile(w http.ResponseWriter, r *http.Request, c artifacts.
 // the ticket, so a browser does not keep serving a file its viewer's ticket
 // has stopped opening.
 func (h *Handler) subresourceCache(c artifacts.TicketClaims) string {
-	// A HEADER'S AGE, SHOWN: an encoding for the browser, never judged here.
-	age := int64(c.Expires.Shown().Sub(h.now()) / time.Second)
-	age = max(0, min(age, maxSubresourceAge))
+	// THE TIME LEFT ON THE CODEC'S CLOCK, which Open judges the ticket on: no
+	// age outlives the instant this node refuses it, and whole seconds are
+	// cut down, never up (fleettime.Deadline.Until).
+	age := int64(c.Expires.Until(h.tickets.Clock()) / time.Second)
+	age = min(age, maxSubresourceAge)
 	return "private, max-age=" + strconv.FormatInt(age, 10) + ", immutable"
 }
 

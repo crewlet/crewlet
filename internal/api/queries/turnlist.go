@@ -193,7 +193,7 @@ func (s Sources) trailOf(ctx context.Context, what string, p Params) (string, ia
 	handle := strings.TrimSpace(p.String("seat"))
 	if handle == "" {
 		d := authz.Decide(ctx, principal, authz.ActionAuditRead,
-			authz.Object{Kind: authz.KindCompany}, s.Chart, s.clock())
+			authz.Object{Kind: authz.KindCompany}, s.Chart, s.FleetTime)
 		switch {
 		case d.Unknown():
 			return "", principal, fmt.Errorf("%w: this node cannot decide %s yet: %w",

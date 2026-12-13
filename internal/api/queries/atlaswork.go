@@ -145,7 +145,7 @@ func (s Sources) atlasEntryWork(ctx context.Context, p Params) (any, error) {
 	for _, m := range e.Members[:min(len(e.Members), worklet.MaxEntryWorkEntries)] {
 		ids = append(ids, m.ID().String())
 	}
-	work, err := s.Work.EntryWork(ctx, worklet.EntryWorkQuery{Entries: ids, Level: atlasFresh.Level}, s.clock())
+	work, err := s.Work.EntryWork(ctx, worklet.EntryWorkQuery{Entries: ids, Level: atlasFresh.Level}, s.trackerNow())
 	if err != nil {
 		out.Unread, err = workFailure(err)
 		return out, err

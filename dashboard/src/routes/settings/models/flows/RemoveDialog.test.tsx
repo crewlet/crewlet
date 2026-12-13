@@ -13,6 +13,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { ToastProvider } from "@crewlethq/ui";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Router } from "~/app/router.tsx";
+import { readEntity } from "~/protocol/configWrite.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import type { ModelReference } from "~/protocol/models.ts";
 import {
   apiKeyEntry,
@@ -41,8 +43,11 @@ const modelReferences = vi.hoisted(() => vi.fn());
 vi.mock("../api.ts", () => ({ removeModel, modelReferences }));
 // THE DOCUMENT'S TAG IS NOT THE ENTRY'S: a removal sent the document's and was
 // refused 412 for every model. The entry's is the one answered here.
-vi.mock("~/protocol/configWrite.ts", () => ({
-  getEntity: () => Promise.resolve({ kind: "entity", entity: {}, etag: '"llm-providers-sonnet"' }),
+vi.mock("~/protocol/configWrite.ts", async (actual) => ({
+  ...(await actual<typeof import("~/protocol/configWrite.ts")>()),
+  readEntity: vi.fn(() =>
+    Promise.resolve({ kind: "entity", entity: {}, etag: '"llm-providers-sonnet"' }),
+  ),
 }));
 
 const REFS: ModelReference[] = [
@@ -84,6 +89,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   removeModel.mockReset();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
   window.location.hash = "";
 });
 
@@ -155,6 +162,49 @@ const ADVISOR_REF: ModelReference = {
   segments: ["advisor", "model"],
   chain: ["sonnet"],
 };
+
+// THE DIALOG'S READS ARE ITS OWN, made as it opens: the entry and what names
+// the model, each one the engine refused naming a wait made again once that
+// ends ([readEntity], [modelReferences]). Mutation: read either once, as a
+// press does, and the dialog says the removal can't be checked.
+test("the dialog reads the entry and what names the model again after the waits the engine named", async () => {
+  const config = await vi.importActual<typeof import("~/protocol/configWrite.ts")>(
+    "~/protocol/configWrite.ts",
+  );
+  const api = await vi.importActual<typeof import("../api.ts")>("../api.ts");
+  vi.mocked(readEntity).mockImplementationOnce(config.readEntity);
+  modelReferences.mockImplementationOnce(api.modelReferences);
+  const refused = new Set<string>();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(String(input), location.href).pathname;
+      if (!refused.has(path)) {
+        refused.add(path);
+        return Promise.resolve(
+          engineJson({ error: "unavailable", detail: "catching up" }, 503, { "Retry-After": "2" }),
+        );
+      }
+      if (path === "/config/llm-providers/sonnet") {
+        return Promise.resolve(engineJson({}, 200, { ETag: '"llm-providers-sonnet"' }));
+      }
+      return Promise.resolve(engineJson({ references: REFS, dependants: NO_VALUES }, 200));
+    }),
+  );
+  vi.useFakeTimers();
+  open(true);
+  for (const _read of ["the entry", "what names the model"]) {
+    await settle();
+    expect(screen.queryByText("Used by 2 seats and Ask Crewlet.")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+  }
+  await settle();
+  expect(screen.getByText("Used by 2 seats and Ask Crewlet.")).toBeDefined();
+  expect([...refused]).toEqual([
+    "/config/llm-providers/sonnet",
+    "/config/llm-providers/sonnet/references",
+  ]);
+});
 
 test("one line says what uses the model, and no handle, field or config key is printed", async () => {
   open(true);

@@ -68,7 +68,7 @@ func TestACollectionGoesOnFromItsReadingAsFromTheFirstByte(t *testing.T) {
 				out := h.Output(executor.PathsFor(b))
 				b.TruncateInPlace(out.Stdout, cut)
 				reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
-				if err := reading.Advance(t.Context(), b); err != nil {
+				if err := reading.Advance(t.Context(), b, false); err != nil {
 					t.Fatalf("%s: Advance: %v", name, err)
 				}
 				if cut < len(whole) {
@@ -134,7 +134,7 @@ func TestAStreamReplacedSinceItsReadingIsReadFromItsFirstByte(t *testing.T) {
 				runner, b = reportedRun(t, h, before)
 				out := h.Output(executor.PathsFor(b))
 				reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
-				if err := reading.Advance(t.Context(), b); err != nil {
+				if err := reading.Advance(t.Context(), b, false); err != nil {
 					t.Fatalf("%s: Advance: %v", name, err)
 				}
 				c.replace(b, out.Stdout, c.after)

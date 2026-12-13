@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // The org projection carries the hierarchy the ENGINE derives, so the
@@ -94,7 +95,7 @@ func TestTheOrgProjectionCarriesTheDerivedHierarchy(t *testing.T) {
 	t.Parallel()
 	company := derivedCompany()
 	a := newApp(t, api.Options{
-		Sources: queries.Sources{Company: companySource(t, company)},
+		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company)},
 	})
 
 	derived := orgOf(t, a).Derived

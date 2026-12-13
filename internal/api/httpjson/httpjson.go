@@ -689,9 +689,24 @@ const (
 	// CodeNoBrowser is a run with no browser to show: none, withheld by its
 	// launch, or below the live view's floor; 409, its detail saying which.
 	CodeNoBrowser Code = "no_browser"
+	// CodeBrowserHeld is a take of a seat's browser another tenure holds,
+	// 409, its detail naming the holder's seat, since when, and whether it is
+	// the caller under another credential or take.
+	CodeBrowserHeld Code = "browser_held"
+	// CodeControlNotHeld is a renewal of a seat's browser the caller no
+	// longer controls, 409, its detail naming how the tenure ended.
+	CodeControlNotHeld Code = "control_not_held"
+	// CodeControlUnavailable is a take of a ready browser that cannot hold
+	// its agent off, 409: its detail's `why` is `holder` for a holder that
+	// serves no control, `box` for a box that plays no hold.
+	CodeControlUnavailable Code = "control_unavailable"
 	// CodeBudgetExhausted is a call that would spend tokens refused because
 	// a window of the company's budget has no room left; nothing was spent.
 	CodeBudgetExhausted Code = "budget_exhausted"
+	// CodeCompanyHeld is new work refused because whatever runs the company
+	// holds it (ADR-0205); 409, its detail naming the hold's reason. Lifting
+	// the hold, never a retry, clears it.
+	CodeCompanyHeld Code = "company_held"
 	// CodeNotReady is a change that does not yet meet its target's merge gate:
 	// nothing merged or queued; its readiness names each unmet precondition and who
 	// it waits on, and its owner hears ready_to_merge once met. 409: its people,
@@ -742,6 +757,10 @@ const (
 	// CodeLimitReached is a write refused at a limit whatever runs the engine
 	// set (the operate surface's limits); `limit` names which. 409.
 	CodeLimitReached Code = "limit_reached"
+	// CodeFeatureWithheld is a use of a feature whatever runs the engine
+	// withholds from the company (ADR-0209); 409, its detail naming the
+	// `feature` and, where one is set, the `plan_page` to ask for it on.
+	CodeFeatureWithheld Code = "feature_withheld"
 	// CodeBackupLimit is an operate backup refused because its directory holds
 	// as many as Tier A's operate.backup_limit allows. 409.
 	CodeBackupLimit Code = "backup_limit"
@@ -1361,11 +1380,16 @@ var codes = map[Code]string{
 	CodeNotesSpent: "The turn has taken as many notes as a turn takes, so " +
 		"nothing was sent, and sending it again changes nothing. Put the rest on " +
 		"the work item.",
-	CodeNotRunning: "It is not running any more, or not waiting for this.",
-	CodeNoBrowser:  "This run has no browser to show. The detail says why.",
+	CodeNotRunning:         "It is not running any more, or not waiting for this.",
+	CodeNoBrowser:          "This run has no browser to show. The detail says why.",
+	CodeBrowserHeld:        "Somebody else is controlling this browser.",
+	CodeControlNotHeld:     "You no longer control this browser.",
+	CodeControlUnavailable: "This browser cannot be taken: its box cannot hold the agent off it.",
 	CodeBudgetExhausted: "The token budget for this window is spent, so " +
 		"nothing was spent on this. Raise it, or wait for the window to turn " +
 		"over.",
+	CodeCompanyHeld: "This company is on hold, so no new work starts. Work " +
+		"already running finishes. It starts again once the hold is lifted.",
 	// Stands alone, as CodeConflict's does: nobody has worded a merge gate's
 	// refusal for a person, so it says where the wait is read (the change's
 	// readiness, on its page and in code_get_change).
@@ -1398,6 +1422,8 @@ var codes = map[Code]string{
 		"one once it finishes.",
 	CodeLimitReached: "This would go past a limit set for this company. Make room " +
 		"within it first.",
+	CodeFeatureWithheld: "This feature is not part of this company's plan, so " +
+		"nothing was done. Whoever runs this engine decides which features it has.",
 	CodeBackupLimit: "The directory operate backups are written under already " +
 		"holds as many as it may. Move one away or remove it, then take this one.",
 	CodeRecordUnreadable: "The backup was refused because a log it replays " +
@@ -1774,6 +1800,25 @@ func (c Code) Valid() bool {
 // [FailWithFields] logs it, where the next author of a route spelling its own
 // code finds out.
 func (c Code) Message() string { return codes[c] }
+
+// browserHeldMessage is what browser_held says of a holder who is the caller,
+// under another take: from another tab or session of theirs.
+func browserHeldMessage(d Detail) string {
+	if you, _ := d["you"].(bool); you {
+		return "You already control this browser, from another tab or session."
+	}
+	return ""
+}
+
+// controlUnavailableMessage is what control_unavailable says of a box that
+// can hold its agent off on a seat whose holder serves no control.
+func controlUnavailableMessage(d Detail) string {
+	if d["why"] == "holder" {
+		return "This browser cannot be taken while the node holding its agent serves no control: try again " +
+			"once its seat moves to one that does."
+	}
+	return ""
+}
 
 // Detail is the machine-readable half of a refusal: the facts about THIS refusal
 // a client branches on, beside the `error` code and the `message`.

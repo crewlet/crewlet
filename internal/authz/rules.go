@@ -558,6 +558,11 @@ const (
 	// can show a credential in clear, which its pixels do not redact, so no
 	// agent and no assistant ever takes it ([assistantNever]).
 	ActionBrowserWatch Action = "executors.browser.watch"
+	// ActionBrowserControl is a person TAKING ONE SEAT'S BROWSER, which holds
+	// its agent off it (internal/api/browserapi). DOTTED: no tool takes a
+	// browser. ITS OWN VERB rather than the watch's: the people who may are
+	// the steer's, each in person, and never the assistant ([assistantNever]).
+	ActionBrowserControl Action = "executors.browser.control"
 
 	// --- the identity directory -------------------------------------- //
 	//
@@ -1562,6 +1567,12 @@ var rules = map[Action]rule{
 	// assistant never does ([assistantNever]). No presence: a question may not
 	// be decided by a presence verb, and its state is one.
 	ActionBrowserWatch: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny, assist: AssistRead},
+	// A SEAT'S BROWSER IS TAKEN BY THE PEOPLE WHO STEER IT, its leads and
+	// admin, as a steer is, and only BY A PERSON AT A KEYBOARD: never a token
+	// or a credential acting as itself. The routes decide it again on the
+	// run's seat at every take and renewal (internal/api/browserapi).
+	ActionBrowserControl: {class: ClassOwnOrLead, humanOnly: true, presence: PresencePerson,
+		recency: iam.RecencyAny, assist: AssistApprove},
 
 	// --- running the company ------------------------------------------ //
 	//
@@ -2136,6 +2147,7 @@ const (
 		"stays with you: read it from Integrations."
 	tellBrowser = "An agent's browser can show a credential on its page, so watching it stays with " +
 		"you: open the agent's run in Live."
+	tellControl = "Taking an agent's browser puts it in your own hands, so it stays with you."
 )
 
 // assistantNever is THE HUMAN-ONLY LIST: every verb the Dashboard Assistant
@@ -2146,9 +2158,9 @@ const (
 // credential in clear (it would sit in a model's context and stored
 // proposal); the assistant's own decisions; a gesture whose effect a grant
 // would falsify (spend outside the turn's meter, a render or check result only
-// its source reports); an agent seat's own verb, which no person takes; a
-// person's approval of an agent's call. BUILT AT FIRST USE: Gitlet's push hook
-// pays every init.
+// its source reports, a hold of an agent's browser in a person's own hands);
+// an agent seat's own verb, which no person takes; a person's approval of an
+// agent's call. BUILT AT FIRST USE: Gitlet's push hook pays every init.
 var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 	return map[Action]neverEntry{
 		ActionCredentialWrite: {"a machine token's mint answers the token in clear, and revoking " +
@@ -2211,6 +2223,9 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 		ActionBrowserWatch: {"an agent's browser is shown as its box reports it, unredacted: a page, a title " +
 			"or an address can carry a credential in clear, and pixels are not redacted by shape as live " +
 			"output is", tellBrowser},
+		ActionBrowserControl: {"taking an agent's browser holds the agent off it for a person's own hands, " +
+			"and the agent, its run's record and its reviewer are told a person held it, which a grant " +
+			"taking it would falsify", tellControl},
 	}
 })
 

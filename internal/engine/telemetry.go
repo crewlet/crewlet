@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/origin"
@@ -80,6 +81,11 @@ type turnTelemetry struct {
 	transport string
 	startedAt time.Time
 	trace     events.TraceContext
+	// seatEpoch is the seat lease's epoch this segment runs under, read once
+	// as it begins and stamped on every step it publishes, so the live
+	// projection can tell a superseded holder's late step from the seat's
+	// current one ([Engine.seatEpochOf]).
+	seatEpoch int64
 
 	// park is the park this segment resumed from or closes, as busy time
 	// counts it (sandbox.PendingRun.CountedPark); nil on a first segment.
@@ -87,7 +93,7 @@ type turnTelemetry struct {
 
 	// deadline is when the turn's wall-clock cap ends ([turnctx.Turn.Deadline]),
 	// fixed at dispatch and read off the park on a resume; zero for no cap.
-	deadline time.Time
+	deadline fleettime.Deadline
 
 	// interactions is who spoke to this seat and what they said, one per
 	// constituent of the partition, read off the trigger or the park. It rides
@@ -142,6 +148,11 @@ type turnTelemetry struct {
 	// skills is the synthesized-skill ids offered to this turn's prompt.
 	// Set after the prefetch, which is the only thing that knows them.
 	skills []string
+
+	// told is where on the access log the turn was told through, set before
+	// the turn's identity is: the dispatch's handle, or a resume's read of
+	// the turn's own told record. Nil reads as unknown.
+	told *turnctx.Told
 
 	// workItem is the item this turn is on as dispatch resolved it — the
 	// trigger's, the asker's or the parked row's — and workItemBasis the
@@ -282,10 +293,13 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 		// so "woken by chat" has one answer.
 		transport: chatMetadataOf(req.Events)[notify.TransportField],
 		startedAt: time.Now().UTC(),
+		seatEpoch: e.seatEpochOf(req.Handle),
 	}
 	// THE TURN'S DEADLINE, fixed here, as the turn begins: every segment and
-	// every run of the turn is held to this one instant.
-	t.deadline = wallClockDeadline(t.startedAt, req.TimeoutSeconds)
+	// every run of the turn is held to this one instant, on the fleet's time
+	// since any node may judge it. startedAt stays this node's raw start, for
+	// the turn's records, which no other node judges.
+	t.deadline = wallClockDeadline(e.FleetTime(), req.TimeoutSeconds)
 	t.role, t.agentID = seatIdentity(company, req.Handle)
 	// OFF THE ASK: a coalesced conversation's interactions come from the
 	// merged digest's own constituent list, which is the same set the
@@ -350,6 +364,7 @@ func (t turnTelemetry) runnerTurn(company *Company,
 ) runner.Turn {
 	return runner.Turn{
 		RunID: t.runID, WorkKey: t.workKey,
+		SeatEpoch:       t.seatEpoch,
 		AgentID:         t.agentID,
 		Trigger:         t.trigger,
 		ConversationKey: t.convKey, Trace: t.trace,
@@ -370,6 +385,8 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			Seen: turnctx.NewSeen(),
 			// The turn's deadline, for the runs it launches to carry.
 			Deadline: t.deadline,
+			// Where the turn was told through, which its notes carry.
+			Told: t.told,
 			// Both off the pinned epoch, so a colleague lookup mid-turn
 			// resolves against the roster the turn started under.
 			Seat: company.Org.AgentSeatByHandle(t.handle),
@@ -462,6 +479,7 @@ func (e *Engine) publishTurnStarted(ctx context.Context, t turnTelemetry,
 		// telemetry, so the run's two records cannot disagree on its start.
 		StartedAt: t.startedAt,
 		Resumed:   resumed,
+		SeatEpoch: t.seatEpoch,
 	}, t.trace)
 	ev.DelegationDepth = depth
 	// A copy, never the caller's backing array: the request that holds it
@@ -516,6 +534,7 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		CallsElided:    calls.Elided,
 		ElidedCalls:    calls.ByTool,
 		TurnID:         t.runID,
+		SeatEpoch:      t.seatEpoch,
 		WorkKey:        t.workKey,
 		ExecuteModel:   spend.ExecuteModel,
 		ReviewModel:    spend.ReviewModel,
@@ -609,6 +628,11 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		SkillsUsed:      t.skills,
 		Interactions:    recordedInteractions(t.interactions),
 		ConversationKey: t.convKey,
+	}
+	// WHERE THE TURN WAS TOLD THROUGH, which its reflection's notes carry;
+	// read, never written: a completion tells the seat nothing.
+	if at := t.told.Settled(); at.Ordered() {
+		completed.ToldThrough = &at
 	}
 	if !res.Suspended && t.measuredWhole() {
 		// THE WHOLE TURN, on the record that ends it: every segment's measurement
@@ -896,6 +920,7 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 		convKey:   in.Run.ConversationKey,
 		partKey:   in.Run.PartitionKey,
 		startedAt: time.Now().UTC(),
+		seatEpoch: e.seatEpochOf(in.Run.AgentHandle),
 		role:      in.Run.Role,
 		agentID:   in.Run.AgentID,
 		// WHO ASKED, off the row rather than off whatever resumed it: an

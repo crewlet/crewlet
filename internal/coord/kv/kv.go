@@ -1793,9 +1793,14 @@ func (c *clock) now(ctx context.Context, l *lane) (time.Time, error) {
 }
 
 func (s *Store) storeNow(ctx context.Context, js jetstream.JetStream, l *lane) (time.Time, error) {
-	// The leader's stream info carries the server's timestamp ([leaderInfo]);
 	// lane.stream says why not KeyValue.Status.
-	info, err := leaderInfo(ctx, js, l.stream)
+	return streamClock(ctx, js, l.stream)
+}
+
+// streamClock reads stream's clock now: its leader's stream info carries the
+// server's timestamp ([leaderInfo]), the clock the leader stamps each entry on.
+func streamClock(ctx context.Context, js jetstream.JetStream, stream string) (time.Time, error) {
+	info, err := leaderInfo(ctx, js, stream)
 	if err != nil {
 		return time.Time{}, unavailable("read the store clock", err)
 	}

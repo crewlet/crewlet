@@ -21,10 +21,12 @@ import (
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -141,7 +143,7 @@ func (f *fakeServers) Denied(_ context.Context, call builtin.SSHCall) error {
 func sshTools(t *testing.T, servers builtin.SSHServers, chart authz.Chart) map[string]tools.SeatCallable {
 	t.Helper()
 	reg := tools.NewRegistry()
-	if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Servers: servers,
+	if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil), Servers: servers,
 		Requesters: healthRequesters(), Chart: chart}}); err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +262,7 @@ func TestAnOperateCallIsHeldInEveryCase(t *testing.T) {
 	cfg, o, chart := sshFixture(t)
 	reg := tools.NewRegistry()
 	servers := &fakeServers{cfg: cfg}
-	if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Servers: servers,
+	if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil), Servers: servers,
 		Requesters: healthRequesters(), Chart: chart}}); err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +282,7 @@ func TestAnOperateCallIsHeldInEveryCase(t *testing.T) {
 		turn := sshTurn(o, "sre", requester, nil)
 		turn.WorkItem = &types.WorkItem{Backend: types.WorkWorklet, ID: "id-9", Key: "ENG-9"}
 		exec := tools.NewSurface("execute", reg.Snapshot(), []string{builtin.SSHOperateTool}).
-			WithHolder(builtin.NewCallHold(desk, seal, nil, nil)).ForTurn(turn)
+			WithHolder(builtin.NewCallHold(desk, seal, nil, nil, sandboxtest.Fleet(nil))).ForTurn(turn)
 		res, err := exec.Execute(turnctx.WithJob(asSeat("sre"), "launch-1"),
 			llm.ToolCall{Name: builtin.SSHOperateTool, Arguments: args})
 		if err != nil {
@@ -435,12 +437,12 @@ func TestASeatCannotReachAHostItWasNotGranted(t *testing.T) {
 		{"dev", []string{builtin.SSHOperateTool, builtin.SSHReadTool}},
 	} {
 		reg := tools.NewRegistry()
-		if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Servers: servers,
+		if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil), Servers: servers,
 			Requesters: healthRequesters(), Chart: chart}}); err != nil {
 			t.Fatal(err)
 		}
 		ctx := iam.WithPrincipal(t.Context(), turnctx.SeatPrincipal(o, o.AgentSeatByHandle(c.seat)))
-		withheld := builtin.Withheld(ctx, builtin.Decide(chart), reg.Snapshot())
+		withheld := builtin.Withheld(ctx, builtin.Decide(chart, fleettime.New(nil, nil)), reg.Snapshot())
 		if got := slices.DeleteFunc(withheld, func(n string) bool {
 			return !slices.Contains(builtin.SSHToolNames(), n)
 		}); !slices.Equal(got, c.want) {
@@ -551,12 +553,12 @@ func TestAReadSeatHasNoOperateTool(t *testing.T) {
 		"dev":    {builtin.SSHOperateTool, builtin.SSHReadTool},
 	} {
 		reg := tools.NewRegistry()
-		if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Servers: &fakeServers{cfg: cfg},
+		if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil), Servers: &fakeServers{cfg: cfg},
 			Requesters: healthRequesters(), Chart: chart}}); err != nil {
 			t.Fatal(err)
 		}
 		ctx := iam.WithPrincipal(t.Context(), turnctx.SeatPrincipal(o, o.AgentSeatByHandle(seat)))
-		withheld := slices.DeleteFunc(builtin.Withheld(ctx, builtin.Decide(chart), reg.Snapshot()),
+		withheld := slices.DeleteFunc(builtin.Withheld(ctx, builtin.Decide(chart, fleettime.New(nil, nil)), reg.Snapshot()),
 			func(n string) bool { return !slices.Contains(builtin.SSHToolNames(), n) })
 		if !slices.Equal(withheld, want) {
 			t.Errorf("%s is withheld %v of the SSH tools, want %v", seat, withheld, want)
@@ -582,7 +584,7 @@ func TestWhatAServerPrintedReachesTheTurnAndNoRecord(t *testing.T) {
 	cfg, o, chart := sshFixture(t)
 	servers := &fakeServers{cfg: cfg, res: sshint.Result{Stdout: []byte("DB_PASSWORD=hunter2"), Started: true}}
 	reg := tools.NewRegistry()
-	if _, err := builtin.Register(reg, builtin.Deps{Authorize: builtin.Decide(chart), SSH: builtin.SSHDeps{
+	if _, err := builtin.Register(reg, builtin.Deps{Authorize: builtin.Decide(chart, fleettime.New(nil, nil)), SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil),
 		Servers: servers, Requesters: healthRequesters(), Chart: chart}}); err != nil {
 		t.Fatal(err)
 	}

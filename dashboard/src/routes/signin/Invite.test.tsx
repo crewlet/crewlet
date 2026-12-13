@@ -36,7 +36,12 @@ interface Sent {
 }
 
 /** One route's answer; `gateway` for one something in front of the engine wrote, without its mark. */
-type Answer = { status: number; body: unknown; gateway?: boolean };
+type Answer = {
+  status: number;
+  body: unknown;
+  gateway?: boolean;
+  headers?: Record<string, string>;
+};
 
 function engine(routes: Record<string, Answer | Answer[]>): Sent[] {
   const sent: Sent[] = [];
@@ -62,7 +67,7 @@ function engine(routes: Record<string, Answer | Answer[]>): Sent[] {
             status: answer.status,
             headers: { "Content-Type": "application/json" },
           })
-        : engineJson(answer.body, answer.status);
+        : engineJson(answer.body, answer.status, answer.headers);
     }),
   );
   return sent;
@@ -141,10 +146,18 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   sessionRestored();
   location.hash = "#/";
 });
+
+/** The engine's refusal of a read, naming two seconds to wait. */
+const CATCHING_UP: Answer = {
+  status: 503,
+  body: { error: "unavailable", detail: "catching up" },
+  headers: { "Retry-After": "2" },
+};
 
 describe("reading the link", () => {
   test("the two halves are split at the dot that joins them", () => {
@@ -164,6 +177,22 @@ describe("reading the link", () => {
     expect(view?.method).toBe("GET");
     expect(view?.headers[INVITE_SECRET_HEADER]).toBe(SECRET);
     for (const request of sent) expect(request.url).not.toContain(SECRET);
+  });
+
+  // A VIEW THE ENGINE REFUSED NAMING A WAIT is read again once that ends
+  // ([readThroughWaits]), the page still opening meanwhile, never the refusal
+  // said in its place. Mutation: read the view once, and the page says it.
+  test("a view the engine refused naming a wait is read again after it", async () => {
+    const sent = engine({ [`GET ${PATH}`]: [CATCHING_UP, VIEW] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await mount();
+    await afterMicrotasks();
+    expect(screen.queryByLabelText("Login")).toBeNull();
+    expect(screen.queryByText(/catching up/i)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await afterMicrotasks();
+    expect(screen.getByLabelText("Login")).toBeDefined();
+    expect(sent.filter((s) => s.url.includes("/auth/invite/"))).toHaveLength(2);
   });
 
   test("a link cut short says so, and asks the engine nothing", async () => {

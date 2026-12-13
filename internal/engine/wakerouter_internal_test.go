@@ -189,7 +189,7 @@ func newRouterRigFor(t *testing.T, requester, conversation string) *routerRig {
 	t.Helper()
 	ctx := t.Context()
 	fleet := coordmem.NewFleet()
-	store := sandbox.NewCoordStore(fleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	ledger := ledgerstore.NewMemoryCompletions()
 	handed := make(chan tookWakes, 8)

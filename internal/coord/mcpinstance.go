@@ -15,9 +15,16 @@ import (
 // Not on the node's status record: [MCPServerStatus] carries the bounded
 // counts, and a row per child would put seats times per-agent servers on a
 // record rewritten every [ReconcileInterval] to answer a question asked a few
-// times a minute. So this is a WIRE shape between nodes (internal/engine's
-// mcpinstances.go), declared beside the row it details because the engine and
-// the API both read it.
+// times a minute. So each node answers for its own over the broker
+// (internal/engine's mcpinstances.go), and this is the read the asking node
+// hands on, declared beside the row it details because the engine and the API
+// both read it.
+
+// EVERY INSTANT IN A READ IS ON THE ASKING NODE'S CLOCK: each node answers the
+// span before it built its answer, on its own clock, and the asker dates it
+// back from when it heard the reply, so instants from different nodes compare.
+// The reply's latency dates one up to that much LATER than it was, never
+// earlier.
 
 // MCPInstanceState is one instance's condition on its node.
 type MCPInstanceState string
@@ -44,34 +51,34 @@ func (s MCPInstanceState) Valid() bool { return slices.Contains(MCPInstanceState
 // MCPInstance is one instance of one MCP server on one node.
 type MCPInstance struct {
 	// Server is the configured server's name, never an instance name.
-	Server string `json:"server"`
+	Server string
 	// Seat is the agent id of the seat the instance runs for (ADR-0013),
 	// uuid.Nil for a shared server's one child: an id rather than a handle
 	// for [MCPServerStatus.ErrorSeat]'s reason.
-	Seat uuid.UUID `json:"seat"`
+	Seat uuid.UUID
 	// Node is the node running it.
-	Node  string           `json:"node"`
-	State MCPInstanceState `json:"state"`
+	Node  string
+	State MCPInstanceState
 	// Since is when the instance's state began: when the session serving it
 	// started, when it stopped serving or first failed to start, or when it
 	// was first held back.
-	Since time.Time `json:"since"`
+	Since time.Time
 	// Restarts is how many times the node brought it back since it was
 	// started from its spec ([MCPServerStatus.Restarts], for one instance).
-	Restarts int `json:"restarts"`
+	Restarts int
 	// Tools is how many tools it contributes.
-	Tools int `json:"tools"`
+	Tools int
 	// Failure is why a failed instance is not serving, nil otherwise; Wait
 	// what a waiting one waits for, "" otherwise. Each bounded to
 	// [MaxMCPErrorBytes].
-	Failure *MCPInstanceFailure `json:"failure,omitempty"`
-	Wait    string              `json:"wait,omitempty"`
+	Failure *MCPInstanceFailure
+	Wait    string
 	// LastFailure is the instance's latest failure, kept after it came back:
 	// nil when it has had none since it was started from its spec.
-	LastFailure *MCPInstanceFailure `json:"last_failure,omitempty"`
+	LastFailure *MCPInstanceFailure
 	// LastAnswer is when the instance last answered: a start that listed its
 	// tools, or a tool call that came back. Zero before either.
-	LastAnswer time.Time `json:"last_answer"`
+	LastAnswer time.Time
 }
 
 // MCPInstanceFailure is one failure of an instance: its class in

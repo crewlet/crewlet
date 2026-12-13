@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/configapi"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -36,7 +37,7 @@ func tierA(id string) iam.Principal {
 	return iam.Principal{
 		ID: uuid.NewSHA1(auth.TokenNamespace, []byte(id)), Login: iam.TokenLogin(id),
 		Kind: iam.KindMachine, Stage: iam.StageActive, Grants: iam.AllGrants,
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	}
 }
 
@@ -46,7 +47,7 @@ func signedIn(via string) iam.Principal {
 	return iam.Principal{
 		ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson, Seat: "cto",
 		Stage: iam.StageActive, Grants: iam.AllGrants, Via: via,
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	}
 }
 

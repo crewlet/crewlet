@@ -28,7 +28,9 @@ import { LiveSocket, Store, type OrgProjection } from "~/protocol/index.ts";
 import { blobAnswer, inkedLine, type StubBlob } from "~/test/codeScreens.tsx";
 import { NearBy } from "~/test/nearBy.ts";
 import { withDerived } from "~/test/org.ts";
+import { settled } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import { CommitPage } from "./CommitPage.tsx";
 import { ComparePage } from "./ComparePage.tsx";
 
@@ -746,6 +748,64 @@ test("a line on a later page of the patch is read to and marked with no press", 
   expect(cursors).toEqual([null, "p:1"]);
 });
 
+/**
+ * The stubbed engine, but the first question `match` picks is refused for now,
+ * naming a wait of two seconds, and kept in `asked` with the rest.
+ */
+function refuseOnce(asked: URL[], match: (url: URL) => boolean) {
+  const engine = vi.mocked(fetch).getMockImplementation()!;
+  let refused = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (refused || !match(url)) return engine(input, init);
+      refused = true;
+      asked.push(url);
+      const refusal = { error: "unavailable", message: "Crewlet can't answer this right now." };
+      return engineJson(refusal, 503, { "Retry-After": "2" });
+    }),
+  );
+}
+
+/** A `code_diff` read with no file and no walk, at `cursor`: a page of the listing. */
+const listingAt = (cursor: string) => (u: URL) =>
+  u.pathname === "/query/code_diff" &&
+  !u.searchParams.has("file") &&
+  !u.searchParams.has("patches") &&
+  u.searchParams.get("cursor") === cursor;
+
+// A LATER PAGE REFUSED FOR NOW, followed with no press, is read again once
+// the wait the engine named is out ([Paged.follow]), the line read to then.
+// Mutation: page on at a press's rule, and the line is never reached.
+test("a line on a later page the engine refused naming a wait is read to once it is out", async () => {
+  const { asked } = stubEngine({ patch: PAGED_PATCH });
+  refuseOnce(
+    asked,
+    (u) => u.pathname === "/query/code_diff" && u.searchParams.get("cursor") === "p:1",
+  );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  mount(
+    <CommitPage repo="web" sha={SHA} />,
+    `#/gitlet/repos/web/commits/${SHA}?file=app.go&line=41`,
+  );
+  const cursors = () =>
+    reads(asked, "code_diff")
+      .filter((u) => u.searchParams.get("file") === "app.go")
+      .map((u) => u.searchParams.get("cursor"));
+  // ON A FAKED CLOCK a `findBy` never looks again: the stub's answers are drawn once settled.
+  await settled(() => asked.length);
+  const region = screen.getByRole("region", { name: "app.go" });
+  expect(cursors()).toEqual([null, "p:1"]);
+  expect(within(region).queryByText("omega")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000 - 1));
+  expect(cursors()).toEqual([null, "p:1"]);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await settled(() => asked.length);
+  expect(within(region).getByText("omega")).toBeTruthy();
+  expect(cursors()).toEqual([null, "p:1", "p:1"]);
+});
+
 test("a line between two hunks is outside the diff once a hunk past it is read", async () => {
   const { asked } = stubEngine({ patch: PAGED_PATCH });
   mount(
@@ -1169,6 +1229,29 @@ test("a file the address names opens the stack at it, its line marked", async ()
   expect(app.querySelectorAll(".crewlet-diff-view__line--picked")).toHaveLength(0);
 });
 
+// A FILE THE ADDRESS NAMES ON A LATER PAGE of the listing is paged to with no
+// press ([useFileArrival]): a page the engine refused naming a wait is read
+// again once it is out, and the stack opens at the file then. Mutation: page
+// the listing on at a press's rule, and the file never arrives.
+test("a file the address names past a page the engine refused naming a wait arrives once it is out", async () => {
+  const { asked } = stubEngine({ files: [[THREE[0]![0]!], [THREE[0]![1]!]] });
+  refuseOnce(asked, listingAt("f:1"));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  mount(<CommitPage repo="web" sha={SHA} />, `${COMMIT_PAGE}?file=cmd/b.go`);
+  await settled(() => asked.length);
+  expect(screen.getByRole("region", { name: "cmd/app.go" })).toBeTruthy();
+  expect(asked.filter(listingAt("f:1"))).toHaveLength(1);
+  expect(screen.queryByRole("region", { name: "cmd/b.go" })).toBeNull();
+  expect(screen.queryByText(/Could not read the next page/)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000 - 1));
+  expect(asked.filter(listingAt("f:1"))).toHaveLength(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await settled(() => asked.length);
+  expect(asked.filter(listingAt("f:1"))).toHaveLength(2);
+  const b = screen.getByRole("region", { name: "cmd/b.go" });
+  expect(document.activeElement).toBe(within(b).getByRole("heading", { level: 3 }));
+});
+
 // THE TOOLBAR SAYS THE DIFF'S TOTALS, not the page of files listed, and
 // Split draws every section split. Mutation: count the listed page.
 test("the toolbar says the diff's totals, and Split draws every file split", async () => {
@@ -1476,7 +1559,7 @@ test("the lines draw plain while the blobs are read", async () => {
   await load("go");
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
-  stubEngine({
+  const { asked } = stubEngine({
     patch: [NOTES_PATCH],
     files: [[goFile()]],
     blobs: {
@@ -1487,7 +1570,7 @@ test("the lines draw plain while the blobs are read", async () => {
   mount(<CommitPage repo="web" sha={SHA} />, COMMIT_FILE("app.go"));
 
   expect(await screen.findByText("func Later() {}")).toBeTruthy();
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settled(() => asked.length);
   expect(document.querySelector('.crewlet-diff-view [class^="code-syn-"]')).toBeNull();
   release();
   await waitFor(() =>
@@ -1496,8 +1579,11 @@ test("the lines draw plain while the blobs are read", async () => {
 });
 
 // A SIDE A FILE IS ABSENT FROM HAS NO BLOB, and a binary or lineless file is
-// read for none. Mutations: an absent side read by the other side's id, and
-// the lineless check dropped, each fail.
+// read for none. Decided with the grammar in hand: a blob is read only for a
+// path whose grammar has arrived, so with its chunk still on the way a read
+// would be asked after the case had looked. Mutations: an absent side read
+// by the other side's id, and every file's sides read whether it draws lines
+// or not, each fail.
 test.each([
   [
     "an added file reads only its newer blob",
@@ -1519,6 +1605,7 @@ test.each([
     [],
   ],
 ] as const)("%s", async (_, file, patch, read) => {
+  await load("go");
   const text = "package app\nfunc N() {}\n";
   const { asked } = stubEngine({
     patch: [patch.join("\n")],
@@ -1534,7 +1621,7 @@ test.each([
         ? "A binary file: git draws no lines of it."
         : "Renamed from old.go, its lines unchanged.";
     expect(await screen.findByText(said)).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settled(() => asked.length);
   }
   expect(reads(asked, "code_blob").map((u) => u.searchParams.get("ref"))).toEqual(read);
 });

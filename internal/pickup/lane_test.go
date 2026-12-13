@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/pickup"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -80,7 +81,7 @@ func TestAnUrgentPickupIsTheBusySeatsNextTurn(t *testing.T) {
 	h := idleHolder()
 	h.c.Dispatching, h.c.MailWaiting, h.c.IdleBefore = true, true, false
 	p := &pickup.Picker{Holder: h, Ready: &tracker{items: []worklet.ReadyItem{fire}},
-		Ledger: f, Claims: f, Publisher: q, Now: f.clock, Cooldown: 10 * time.Minute}
+		Ledger: f, Claims: f, Publisher: q, Now: f.clock, Fleet: fleettime.New(f.clock, nil), Cooldown: 10 * time.Minute}
 	out := pass(p)
 	if !out.Woken {
 		t.Fatalf("a busy seat holding urgent work in progress = %+v, want it handed", out)

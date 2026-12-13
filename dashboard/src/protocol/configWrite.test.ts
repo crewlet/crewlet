@@ -23,10 +23,12 @@ import {
   dryRunPatch,
   getConfig,
   dryRunDocument,
-  getConfigText,
+  readConfigText,
   getEntity,
   outcomeOf,
   putEntity,
+  readConfig,
+  readEntity,
   reloadConfig,
   revertRevision,
   saveDocument,
@@ -167,7 +169,7 @@ describe("the helpers every /config writer uses", () => {
     stub(async () => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }));
     const unsettled = { kind: "unsettled", answered: false, status: 404, detail: "" };
     expect(await getConfig(never())).toEqual(unsettled);
-    expect(await getConfigText(never())).toEqual(unsettled);
+    expect(await readConfigText(never())).toEqual(unsettled);
     expect(await getEntity("roles", "ghost", never())).toEqual(unsettled);
   });
 
@@ -354,6 +356,30 @@ describe("one reading of a /config refusal", () => {
     ],
   ])("status %i %j reads as %j", (status, body, want) => {
     expect(classifyConfigRefusal({ status, body, fromEngine: true })).toEqual(want);
+  });
+
+  // A WITHHELD FEATURE IS NO RACE (ADR-0209): a re-read meets the same
+  // refusal, so it is a problem at the setting the draft took it up in, in the
+  // engine's words, carrying the plan page. Mutation: let it fall to the
+  // 409s, and the screen offers a reload that is refused for ever.
+  test("a withheld feature is a problem carrying its plan page, never a conflict", () => {
+    const refusal = classifyConfigRefusal({
+      status: 409,
+      body: {
+        error: "feature_withheld",
+        message: "This feature is not part of this company's plan, so nothing was done.",
+        feature: "approvals",
+        path: "delegated_decisions",
+        plan_page: "https://console.example.com/plan?want=approvals",
+      },
+      fromEngine: true,
+    });
+    expect(refusal).toMatchObject({
+      kind: "problems",
+      code: "feature_withheld",
+      planPage: "https://console.example.com/plan?want=approvals",
+      problems: [{ path: "delegated_decisions", kind: "feature_withheld" }],
+    });
   });
 
   // A DRAIN AND A START ARE THE TWO 5xx THAT ARE CERTAIN: each refused before
@@ -815,6 +841,70 @@ describe("one reading of a /config refusal", () => {
 // the Budgets screen raises a seat's ceiling by sending the seat back, so the
 // read has to carry the tag the write is conditional on, and the check has to
 // be the same PUT carrying `dry_run=true` and no summary.
+// A SCREEN'S READ WAITS OUT A WAIT THE ENGINE NAMED and reads again, so no
+// screen draws that refusal as its answer; a press's is made once, its
+// refusal the press's to say. Mutation: make a screen's read once, or a
+// press's through the wait, and the counts move.
+describe("a read the engine refused naming a wait", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** The engine refusing every read once, naming two seconds, then answering. */
+  function refusingOnce() {
+    let refused = false;
+    return stub(async (url) => {
+      if (!refused) {
+        refused = true;
+        return json({ error: "unavailable", detail: "catching up" }, 503, { "Retry-After": "2" });
+      }
+      return url.includes("format=yaml")
+        ? new Response("name: Acme\n", {
+            status: 200,
+            headers: { ...ENGINE_HEADERS, "Content-Type": "application/yaml", ETag: '"r7"' },
+          })
+        : json({ name: "Acme" }, 200, { ETag: '"r7"' });
+    });
+  }
+
+  test.each([
+    ["the document", (signal: AbortSignal) => readConfig(signal), "document"],
+    ["one entity", (signal: AbortSignal) => readEntity("roles", "pm", signal), "entity"],
+    ["the document's text", (signal: AbortSignal) => readConfigText(signal), "text"],
+  ])("is read again for a screen drawing %s, once the wait is out", async (_what, read, kind) => {
+    vi.useFakeTimers();
+    const calls = refusingOnce();
+    const answer = read(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(2_000 - 1);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(2);
+    expect((await answer).kind).toBe(kind);
+  });
+
+  test("is a press's refusal to say, read once", async () => {
+    vi.useFakeTimers();
+    const calls = refusingOnce();
+    const signal = new AbortController().signal;
+    expect((await getConfig(signal)).kind).toBe("unsettled");
+    expect((await getEntity("roles", "pm", signal)).kind).toBe("entity");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toHaveLength(2);
+  });
+
+  test("ends with the screen that asked, mid-wait", async () => {
+    vi.useFakeTimers();
+    const calls = refusingOnce();
+    const screen = new AbortController();
+    const answer = readConfig(screen.signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    screen.abort();
+    await expect(answer).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toHaveLength(1);
+  });
+});
+
 describe("one entity", () => {
   test("is read with the revision's tag, and a missing one is missing", async () => {
     stub(async (url) =>
@@ -942,7 +1032,7 @@ describe("the writes of the whole document", () => {
           })
         : json({ valid: true, base_revision_id: "r7", warnings: [] }, 200),
     );
-    expect(await getConfigText(never())).toEqual({
+    expect(await readConfigText(never())).toEqual({
       kind: "text",
       text: "name: Acme\n",
       etag: '"r7"',

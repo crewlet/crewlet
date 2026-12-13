@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -22,7 +23,7 @@ func (w *clientWorld) delegated(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.c.EditAccountPolicy(t.Context(), sa.Email, func(p *googlecloud.Policy) bool {
+	if _, err := w.c.EditAccountPolicy(t.Context(), sa.Email, func(p *googlecloud.Policy) bool {
 		return googlecloud.Grant(p, "serviceAccount:"+provisioner, []string{"roles/iam.serviceAccountTokenCreator"})
 	}); err != nil {
 		t.Fatal(err)
@@ -109,19 +110,32 @@ func TestASeatTokenRefusalSaysWhatToFix(t *testing.T) {
 	}
 }
 
-// GOOGLE HAS APPLIED THE GRANT once GrantSettle has passed since the account
-// was made and since the lane's last recorded grant.
-func TestAGrantSettlesAfterTheLastOne(t *testing.T) {
+// GOOGLE HAS APPLIED THE GRANT GrantSettle past the write the lane's settling
+// marks, whatever that write was: a grant's own end, or GrantSettle past an
+// account's creation or another change. A lane that records none has nothing
+// Google is still applying.
+//
+// Mutation: drop the span past a creation's or a change's window, and those
+// settle at their own, shorter, end.
+func TestAGrantSettlesGrantSettlePastItsWrite(t *testing.T) {
 	t.Parallel()
-	made := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
-	rec := seataccess.Record{Account: &seataccess.Account{ID: "100", CreatedAt: made}}
-	if got := googlecloud.GrantSettled(rec); !got.Equal(made.Add(googlecloud.GrantSettle)) {
-		t.Errorf("a new account's grant settles at %s", got)
+	written := fleettime.New(func() time.Time { return time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC) }, nil)
+	want := seataccess.SettleClock(written).DeadlineIn(googlecloud.GrantSettle)
+	for reason, window := range map[string]time.Duration{
+		googlecloud.ReasonGranting: googlecloud.GrantSettle,
+		googlecloud.ReasonCreating: googlecloud.ObserveBudget,
+		googlecloud.ReasonApplying: googlecloud.ObserveBudget,
+	} {
+		rec := seataccess.Record{Account: &seataccess.Account{ID: "100"},
+			Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneGoogleCloud: {
+				Settling: &seataccess.Settling{Reason: reason,
+					Until: seataccess.SettleClock(written).DeadlineIn(window)}}}}
+		if got := googlecloud.GrantSettled(rec); !got.Equal(want) {
+			t.Errorf("%s: the grant settles at %s, want %s", reason, got.Shown(), want.Shown())
+		}
 	}
-	later := made.Add(time.Hour).Add(googlecloud.GrantSettle)
-	rec.Lanes = map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneGoogleCloud: {
-		Settling: &seataccess.Settling{Reason: googlecloud.ReasonGranting, Until: later}}}
-	if got := googlecloud.GrantSettled(rec); !got.Equal(later) {
-		t.Errorf("a later grant settles at %s, want %s", got, later)
+	none := seataccess.Record{Account: &seataccess.Account{ID: "100"}}
+	if got := googlecloud.GrantSettled(none); !got.Passed(written) {
+		t.Errorf("a lane with no settling still waits on a grant until %s", got.Shown())
 	}
 }

@@ -36,10 +36,11 @@ import { readSignIn, signOut, startSignIn } from "../api.ts";
 import { clientNoun, signOutWords } from "../words.ts";
 
 /**
- * How often an open dialog reads where its sign-in is. The vendor sends the
- * browser back within a second of the person's consent, and one read of a
- * coordination record a second, for the fifteen minutes a sign-in can take at
- * most, is what lets the dialog say "connected" the moment it is.
+ * How long an open dialog waits, once a read of where its sign-in is has
+ * answered, before the next. The vendor sends the browser back within a
+ * second of the person's consent, and one read of a coordination record a
+ * second, for the fifteen minutes a sign-in can take at most, is what lets the
+ * dialog say "connected" the moment it is.
  */
 export const SIGN_IN_POLL_MS = 1000;
 
@@ -78,24 +79,33 @@ export function SignInDialog({
   useEffect(() => {
     if (!waitingFor) return;
     const controller = new AbortController();
-    const timer = window.setInterval(() => {
-      void readSignIn(waitingFor, controller.signal)
-        .then((answer) => {
-          if (answer.kind !== "ok") {
-            setStage({ kind: "failed", detail: answer.sentence });
-            return;
-          }
-          if (answer.value.status === "approved") {
-            setStage({ kind: "approved" });
-            on.done();
-          } else if (answer.value.status === "failed") {
-            setStage({ kind: "failed", detail: answer.value.detail });
-          }
-        })
-        .catch(() => {});
-    }, SIGN_IN_POLL_MS);
+    // ONE READ AT A TIME: the next is asked a poll after the last answered,
+    // so none is asked while one is out, nor inside a wait the engine named
+    // for it, which is made again once that is out ([readSignIn]). An answer
+    // landing after the dialog let go of this sign-in is nobody's.
+    let timer = 0;
+    const poll = () => {
+      timer = window.setTimeout(() => {
+        void readSignIn(waitingFor, controller.signal)
+          .then((answer) => {
+            if (controller.signal.aborted) return;
+            if (answer.kind !== "ok") {
+              setStage({ kind: "failed", detail: answer.sentence });
+              return;
+            }
+            if (answer.value.status === "approved") {
+              setStage({ kind: "approved" });
+              on.done();
+            } else if (answer.value.status === "failed") {
+              setStage({ kind: "failed", detail: answer.value.detail });
+            } else poll();
+          })
+          .catch(() => {});
+      }, SIGN_IN_POLL_MS);
+    };
+    poll();
     return () => {
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       controller.abort();
     };
   }, [waitingFor, on]);

@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -407,10 +408,10 @@ func readSharedArtifact(t *testing.T, o *org.Organization, turn *turnctx.Turn,
 			Reader: reader, Writer: readOnlyArtifacts{}, Publisher: readOnlyArtifacts{},
 			Chart: orgchart.Of(o), Requesters: personSeats(people),
 			Limits: func() artifacts.Limits { return artifacts.Limits{} },
-			Now:    func() time.Time { return at },
+			Clock:  fleettime.New(func() time.Time { return at }, nil),
 		},
 		Requesters: personSeats(people),
-		Authorize:  builtin.Decide(orgchart.Of(o)),
+		Authorize:  builtin.Decide(orgchart.Of(o), fleettime.New(nil, nil)),
 	}); err != nil {
 		t.Fatalf("register the artifact tools: %v", err)
 	}

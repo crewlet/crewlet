@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A MEMBER IS SHOWN ONLY WHAT IS OPEN, the most severe first: a notice whose
@@ -36,7 +37,7 @@ func TestAMemberIsShownTheOpenOperatorNoticesMostSevereFirst(t *testing.T) {
 		}}); err != nil || !ok {
 		t.Fatalf("premise: SetOperatorLimits = (%v, %v)", ok, err)
 	}
-	got := answer(t, queries.Sources{OperatorLimits: fleet}, "operator_notices", nil).(queries.OperatorNotices)
+	got := answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), OperatorLimits: fleet}, "operator_notices", nil).(queries.OperatorNotices)
 	var ids []string
 	for _, n := range got.Notices {
 		ids = append(ids, n.ID)
@@ -53,12 +54,12 @@ func TestAMemberIsShownTheOpenOperatorNoticesMostSevereFirst(t *testing.T) {
 // Mutation: answer an empty list on a failed read, and this names it.
 func TestOperatorNoticesThatCannotBeReadAreUnavailable(t *testing.T) {
 	t.Parallel()
-	got := answer(t, queries.Sources{OperatorLimits: coordmemory.NewFleet()}, "operator_notices", nil)
+	got := answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), OperatorLimits: coordmemory.NewFleet()}, "operator_notices", nil)
 	if n := got.(queries.OperatorNotices).Notices; n == nil || len(n) != 0 {
 		t.Errorf("a company with no record is shown %#v, want an empty list", n)
 	}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{OperatorLimits: unreadLimits{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), OperatorLimits: unreadLimits{}})
 	if _, err := r.Answer(everyGrant(t), "operator_notices", nil); !errors.Is(err, queries.ErrUnavailable) {
 		t.Errorf("an unreadable record answered %v, want unavailable", err)
 	}
@@ -76,9 +77,9 @@ func (unreadLimits) SetOperatorLimits(context.Context, coord.OperatorLimits) (co
 }
 
 // THE DASHBOARD READS A NOTICE AS THE ENGINE SENDS IT: every member of
-// OperatorNotice and OperatorNoticesAnswer is a JSON key of the Go type, and
-// the reverse, optional exactly where the engine omits it, and the kinds and
-// severities are the engine's closed sets.
+// OperatorNotice, OperatorNoticesAnswer and WithheldFeature is a JSON key of
+// the Go type, and the reverse, optional exactly where the engine omits it, and
+// the kinds, severities and features are the engine's closed sets.
 //
 // Mutation: add a field to coord.OperatorNotice, or a severity, and leave the
 // dashboard's declaration as it is.
@@ -91,6 +92,7 @@ func TestTheDashboardReadsTheOperatorNoticesAsSent(t *testing.T) {
 	}{
 		{"OperatorNotice", reflect.TypeFor[coord.OperatorNotice]()},
 		{"OperatorNoticesAnswer", reflect.TypeFor[queries.OperatorNotices]()},
+		{"WithheldFeature", reflect.TypeFor[queries.WithheldFeature]()},
 	} {
 		members, err := clientsource.Interface(tree, pair.declaration)
 		if err != nil {
@@ -116,6 +118,7 @@ func TestTheDashboardReadsTheOperatorNoticesAsSent(t *testing.T) {
 	}{
 		{"OperatorNoticeKind", words(coord.NoticeKinds)},
 		{"OperatorNoticeSeverity", words(coord.NoticeSeverities)},
+		{"FeatureKey", words(coord.Features)},
 	} {
 		got, err := clientsource.Union(tree, union.declaration)
 		if err != nil {

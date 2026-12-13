@@ -34,10 +34,10 @@
 //   - assistant_runner:{incarnation}: as a taker's, for a process running
 //     Ask Crewlet turns ([ClassAssistantRunner]).
 //
-// A caller may lease under a class of its own as well — the tracker's walk
-// claims are `move:` and `merge:` — and every such class is held to
-// the same ceiling a duty is, never to the seat lease TTL: only a seat and a
-// presence lease run on the seat heartbeat ([HeldToSeatTTL]).
+// A caller may lease under a class of its own as well (the tracker's walk
+// claims are `move:` and `merge:`), held to the ceiling a duty is, never to
+// the seat lease TTL: only a seat and a presence lease run on the seat
+// heartbeat ([HeldToSeatTTL]).
 //
 // What belongs here rather than in a node's own database is ADR-0003, the
 // tri-state below is ADR-0005, why [ProtocolVersion] REFUSES a lower-protocol
@@ -141,9 +141,8 @@
 // ExpiresAt against the reader's own clock, turns the store's "held" into a
 // "not held" nobody said, on every node whose clock runs ahead of the store's
 // by more than a lease's remaining time — at most its TTL, 45 s for a seat at
-// the default — while a node and the broker member leading the bucket may each
-// stand an hour from the fleet's clock, two hours from each other, before
-// anything raises clock_skew (objstore.AssumedClockSkew). Such a node finds no
+// the default — while a node may stand two hours from the bucket's leader
+// before clock_skew is raised (objstore.AssumedClockSkew). It finds no
 // holder for any seat, so it relays a box's call to nobody and asks no holder
 // what only the holder can answer.
 //
@@ -151,10 +150,8 @@
 // store's own clock ([Backend.Now]), which [TimeLeft] reads. Held against the
 // reader's clock instead, every lease reads as run out on a node whose clock
 // runs ahead of the store's by more than its TTL, and a 45-second lease as
-// having an hour on a node an hour behind. The clock is read for a class,
-// because a store need not keep one for every class: coord/kv keeps seats and
-// presence in one bucket and every other class in another, each lease on its
-// own bucket's clock.
+// having an hour on a node an hour behind. The clock is read per class, as
+// coord/kv keeps the classes in two buckets, each on its own clock.
 //
 // So a reader never reads a lease's deadline itself: a backend judges a record
 // on its own clock, and [TimeLeft] is the one reading of a deadline outside a
@@ -163,6 +160,10 @@
 // [Lease.ExpiresAt] in every non-test file but a backend's (coord/kv's,
 // coord/memory's), the contract suite's (coordtest) and [TimeLeft]'s, and Lease
 // has no method that judges one.
+//
+// Every other instant the store stamps is a [Stored] of its bucket, judged
+// only against that bucket's clock read now ([ReadStoreNow]), and a claim
+// carries its ttl, lapsing on the claims bucket's clock (ADR-0210).
 //
 // # Why coordination is not itself a replicated log
 //

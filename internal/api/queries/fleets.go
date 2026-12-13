@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
@@ -147,10 +148,13 @@ var fleetJobs = []struct {
 // home the node holding the seat published, every prediction taking its pick
 // as the engine would, so they account for each other.
 func (s Sources) llmFleets(ctx context.Context, _ Params) (any, error) {
-	reports, err := s.modelReports(ctx)
+	reports, statusNow, err := s.modelReports(ctx)
 	if err != nil {
 		return nil, err
 	}
+	// NOW FOLLOWS THE BUCKET'S CLOCK, which the windows it restates are
+	// judged at ([Sources.modelEntry]).
+	now := s.clock()
 	out := FleetsAnswer{Reading: ReadingMember, Fleets: []FleetView{}, Assignments: []FleetAssignment{}}
 	if readsConfig(ctx) {
 		out.Reading = ReadingAdmin
@@ -159,18 +163,18 @@ func (s Sources) llmFleets(ctx context.Context, _ Params) (any, error) {
 	if company == nil {
 		return out, nil
 	}
-	now := s.clock()
-	homes, served := newestHomes(reports)
+	homes, served := newestHomes(reports, statusNow, now)
 	var executors []livestate.ExecutorEntry
 	if s.State != nil {
 		executors = s.State.ActiveExecutors()
 	}
-	running, serving := inFlight(reports, executors)
+	running, serving := inFlight(reports, executors, statusNow, now)
 	unlistedRunning, unlistedHomes := unlisted(reports)
 	r := &fleetReader{company: company, now: now, members: map[string]fleet.Member{},
 		homes: homes, served: served, running: running, serving: serving,
 		unlistedRunning: unlistedRunning, unlistedHomes: unlistedHomes}
-	// A MEMBER WITH WORK IN FLIGHT TOOK IT LATELY: a tie goes elsewhere.
+	// A MEMBER WITH WORK IN FLIGHT TOOK IT LATELY: a tie goes elsewhere. Both
+	// are restated on now from their ages ([newestHomes], [inFlight]).
 	for _, jobs := range running {
 		for _, f := range jobs {
 			if f.since.After(r.served[f.member]) {
@@ -189,8 +193,8 @@ func (s Sources) llmFleets(ctx context.Context, _ Params) (any, error) {
 	}
 	for _, key := range company.Providers.ProviderOrder() {
 		entry := company.Providers.LLM[key]
-		e := s.modelEntry(company, organization, key, &entry, local[key], reports, ModelUsage{}, now)
-		signals := entrySignals(e, entry.FleetKind())
+		e := s.modelEntry(company, organization, key, &entry, local[key], reports, statusNow, ModelUsage{}, now)
+		signals := entrySignals(e, entry.FleetKind(), now)
 		// NOTHING SAID IS NOT SIGNED OUT: an entry no node reports yet keeps
 		// its chance to serve once and report.
 		if local[key].Route == "" && !reported(reports, key) {
@@ -236,10 +240,11 @@ type fleetReader struct {
 	predicted int
 }
 
-// homeAt is a seat job's home on the record and when it was taken.
+// homeAt is a seat job's home on the record and how long ago it was taken,
+// on the node status bucket's clock.
 type homeAt struct {
 	Member string
-	At     time.Time
+	Age    time.Duration
 }
 
 // flight is a job's work in flight: the member it runs on, and since when.
@@ -248,32 +253,46 @@ type flight struct {
 	since  time.Time
 }
 
-// newestHomes is each seat job's home, the newest across live nodes' rows,
-// and when each member last took any seat job's work.
-func newestHomes(reports []nodeModels) (map[fleet.Job]homeAt, map[string]time.Time) {
-	homes, served := map[fleet.Job]homeAt{}, map[string]time.Time{}
+// newestHomes is each seat job's home, the youngest by age on the node status
+// bucket's clock at statusNow across live nodes' rows, and when each member
+// last took any seat job's work, restated at now from the youngest age: a
+// writer's At is its own clock, by which the newest is whose clock runs ahead.
+func newestHomes(reports []nodeModels, statusNow coord.StoreNow[coord.InNodeStatus],
+	now time.Time) (map[fleet.Job]homeAt, map[string]time.Time) {
+
+	homes, youngest := map[fleet.Job]homeAt{}, map[string]time.Duration{}
 	for _, r := range reports {
 		for key, m := range r.models {
 			for _, h := range m.Homes {
 				job := fleet.Job{Fleet: h.Fleet, Subject: h.Subject, Job: h.Job}
-				if held, ok := homes[job]; !ok || h.At.After(held.At) {
-					homes[job] = homeAt{Member: key, At: h.At}
+				age := m.HomeAge(h, statusNow)
+				if held, ok := homes[job]; !ok || age < held.Age {
+					homes[job] = homeAt{Member: key, Age: age}
 				}
-				if h.At.After(served[key]) {
-					served[key] = h.At
+				if held, ok := youngest[key]; !ok || age < held {
+					youngest[key] = age
 				}
 			}
 		}
+	}
+	served := make(map[string]time.Time, len(youngest))
+	for key, age := range youngest {
+		// Restated on this answer's now, never stored (fleettime's package doc):
+		//fleettime:local
+		at := now.Add(-age)
+		served[key] = at
 	}
 	return homes, served
 }
 
 // inFlight is the work in flight across live nodes, by subject and job (the
 // engine's job name), and the subjects in flight on each entry: each node's
-// running calls and helper turns ([coord.ModelStatus.Running]) and every
-// executor run launching or running in its box, on the entry it was launched on.
-func inFlight(reports []nodeModels, executors []livestate.ExecutorEntry) (map[string]map[string]flight,
-	map[string][]string) {
+// running calls and helper turns ([coord.ModelStatus.Running]), each restated
+// at now from its age on the node status bucket's clock at statusNow as
+// [newestHomes] restates a home, and every executor run launching or running
+// in its box, on the entry it was launched on.
+func inFlight(reports []nodeModels, executors []livestate.ExecutorEntry,
+	statusNow coord.StoreNow[coord.InNodeStatus], now time.Time) (map[string]map[string]flight, map[string][]string) {
 	type work struct {
 		subject, job, member string
 		since                time.Time
@@ -282,7 +301,10 @@ func inFlight(reports []nodeModels, executors []livestate.ExecutorEntry) (map[st
 	for _, r := range reports {
 		for key, m := range r.models {
 			for _, run := range m.Running {
-				all = append(all, work{subject: run.Subject, job: jobOfPhase(run.Job), member: key, since: run.Since})
+				// Restated on this answer's now, never stored (fleettime's package doc):
+				//fleettime:local
+				since := now.Add(-m.RunningAge(run, statusNow))
+				all = append(all, work{subject: run.Subject, job: jobOfPhase(run.Job), member: key, since: since})
 			}
 		}
 	}
@@ -346,15 +368,25 @@ func jobOfPhase(ph string) string {
 }
 
 // entrySignals is what the merged reading of an entry says of its sign-in:
-// the newest window reports, the latest sit-out across live nodes, and the
-// newest answer and failure, which is a refusal where it is auth.
-func entrySignals(e ModelEntry, kind fleet.Kind) fleet.Signals {
+// the newest window reports, the latest sit-out across live nodes, the newest
+// answer and the newest refusal, whatever else failed since.
+//
+// RESTATED ON now FROM WHAT THE MODELS PAGE JUDGED: each reading's age and
+// time left, the answer's and the refusal's ages, all on the node status
+// bucket's clock, become instants on now, so [fleet.Read] at now judges
+// exactly what the page did and no writer's clock enters. Each instant is
+// this answer's alone (fleettime's package doc).
+func entrySignals(e ModelEntry, kind fleet.Kind, now time.Time) fleet.Signals {
 	s := fleet.Signals{Key: e.Key, Kind: kind}
 	for _, l := range e.Limits {
+		//fleettime:local restated for this answer alone, as above.
+		seen := now.Add(-l.age)
 		r := fleet.Reading{LimitReading: llm.LimitReading{Window: llm.LimitWindow(l.Window), Hours: l.Hours,
-			Model: l.Model, State: llm.LimitState(l.State), Used: l.Used}, Seen: l.Seen}
-		if l.ResetsAt != nil {
-			r.ResetsAt = *l.ResetsAt
+			Model: l.Model, State: llm.LimitState(l.State), Used: l.Used}, Seen: seen}
+		if l.leftKnown {
+			//fleettime:local restated for this answer alone, as above.
+			resets := now.Add(l.left)
+			r.ResetsAt = resets
 		}
 		s.Readings = append(s.Readings, r)
 	}
@@ -362,10 +394,14 @@ func entrySignals(e ModelEntry, kind fleet.Kind) fleet.Signals {
 		s.SitOut = &fleet.SitOut{Until: out.Until, Window: llm.LimitWindow(out.Window)}
 	}
 	if e.LastSuccess != nil {
-		s.Answered = *e.LastSuccess
+		//fleettime:local restated for this answer alone, as above.
+		answered := now.Add(-e.answeredAge)
+		s.Answered = answered
 	}
-	if f := e.LastFailure; f != nil && f.Kind == llm.KindAuth.String() {
-		s.Refused = f.At
+	if e.refuses {
+		//fleettime:local restated for this answer alone, as above.
+		refused := now.Add(-e.refusedAge)
+		s.Refused = refused
 	}
 	// THE MODELS PAGE'S VERDICT: nothing signs it in, or its credential expired.
 	s.NotSignedIn = e.Health == HealthNoSignIn || e.Health == HealthRejected

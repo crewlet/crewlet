@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
@@ -138,6 +140,30 @@ func TestStampsOrderByThemselves(t *testing.T) {
 	}
 }
 
+// THE TIME LEFT BEFORE A DEADLINE ANOTHER NODE STAMPED NEVER ENDS IT EARLY: a
+// timer set for it at any true instant fires no sooner than the window's end,
+// and at most the two measures' bounds after it; zero once it has passed.
+func TestTheTimeLeftBeforeADeadlineNeverEndsItEarly(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		dl := p.stamp.at(t0).DeadlineIn(window)
+		late := 2 * (p.stamp.within + p.judge.within)
+		for _, set := range []time.Duration{0, window / 2, window - time.Nanosecond} {
+			left := dl.Until(p.judge.at(t0.Add(set)))
+			if fires := set + left; fires < window || fires > window+late {
+				t.Errorf("%+v stamped, %+v judged at %s: a timer of %s fires at %s, want within [%s, %s]",
+					p.stamp, p.judge, set, left, fires, window, window+late)
+			}
+		}
+		if left := dl.Until(p.judge.at(t0.Add(window + late))); left != 0 {
+			t.Errorf("%+v stamped, %+v judged: %s left once it surely passed", p.stamp, p.judge, left)
+		}
+	}
+	if left := (fleettime.Deadline{}).Until(fleettime.New(func() time.Time { return t0 }, nil)); left != 0 {
+		t.Errorf("the zero Deadline has %s left, want none", left)
+	}
+}
+
 // A PROOF ANOTHER NODE STAMPED IS NEVER FRESH LATE: stale at its window's end,
 // fresh until the bounds short of it.
 func TestAProofAnotherNodeStampedIsNeverFreshLate(t *testing.T) {
@@ -151,6 +177,202 @@ func TestAProofAnotherNodeStampedIsNeverFreshLate(t *testing.T) {
 		if !proved.Fresh(p.judge.at(t0.Add(window-short-time.Nanosecond)), window) {
 			t.Errorf("%+v stamped, %+v judged: stale %s short of its window", p.stamp, p.judge, short)
 		}
+	}
+}
+
+// A PROOF'S WINDOW IS NEVER HONOURED LATE: the lapse a proof another node
+// stamped ends where the proof goes stale, at every instant a judge reads, so
+// its window passes at its end and stands until the bounds short of it.
+func TestAProofsWindowIsNeverHonouredLate(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		proved := p.stamp.at(t0).Proved()
+		l := proved.Lapse(window)
+		for _, since := range []time.Duration{0, window / 2, window - 5*time.Second, window, window + time.Second} {
+			c := p.judge.at(t0.Add(since))
+			if l.Passed(c) == proved.Fresh(c, window) {
+				t.Errorf("%+v stamped, %+v judged %s on: the window and the proof disagree", p.stamp, p.judge, since)
+			}
+		}
+		if !l.Passed(p.judge.at(t0.Add(window))) {
+			t.Errorf("%+v stamped, %+v judged: honoured past its window", p.stamp, p.judge)
+		}
+		short := 2 * (p.stamp.within + p.judge.within)
+		if l.Passed(p.judge.at(t0.Add(window - short - time.Nanosecond))) {
+			t.Errorf("%+v stamped, %+v judged: refused %s short of its window", p.stamp, p.judge, short)
+		}
+	}
+}
+
+// THE SOONER OF TWO LAPSES IS THE ONE THAT PASSES FIRST, whichever is asked:
+// the ceiling that keeps both promises.
+func TestTheSoonerOfTwoLapsesPassesFirst(t *testing.T) {
+	t.Parallel()
+	c := fleettime.New(func() time.Time { return t0 }, nil)
+	near, far := c.LapseIn(time.Minute), c.LapseIn(time.Hour)
+	if !near.Sooner(far).Equal(near) || !far.Sooner(near).Equal(near) {
+		t.Errorf("the sooner of a minute and an hour is %s and %s, want %s",
+			near.Sooner(far).Shown(), far.Sooner(near).Shown(), near.Shown())
+	}
+	at := fleettime.New(func() time.Time { return t0.Add(30 * time.Minute) }, nil)
+	if !near.Sooner(far).Passed(at) || far.Passed(at) {
+		t.Error("half an hour on, the sooner has not passed or the later has")
+	}
+}
+
+// THE LATER OF TWO DEADLINES IS THE ONE THAT PASSES LAST, whichever is asked:
+// it passes only once both have, so neither promise is cut short. A zero
+// Deadline, passed already, gives way to a live one either side, and two zero
+// ones stay zero and passed.
+func TestTheLaterOfTwoDeadlinesPassesLast(t *testing.T) {
+	t.Parallel()
+	c := fleettime.New(func() time.Time { return t0 }, nil)
+	near, far := c.DeadlineIn(time.Minute), c.DeadlineIn(time.Hour)
+	var zero fleettime.Deadline
+	for name, got := range map[string]fleettime.Deadline{
+		"near later than far": near.Later(far), "far later than near": far.Later(near),
+	} {
+		if !got.Equal(far) {
+			t.Errorf("%s is %s, want %s", name, got.Shown(), far.Shown())
+		}
+	}
+	half := fleettime.New(func() time.Time { return t0.Add(30 * time.Minute) }, nil)
+	if !near.Passed(half) || near.Later(far).Passed(half) {
+		t.Error("half an hour on, the nearer has not passed or the later of the two has")
+	}
+	for name, got := range map[string]fleettime.Deadline{
+		"zero later than a live one": zero.Later(near), "a live one later than zero": near.Later(zero),
+	} {
+		if !got.Equal(near) || got.Passed(c) {
+			t.Errorf("%s is %s, passed %t; want the live one, not passed", name, got.Shown(), got.Passed(c))
+		}
+	}
+	if both := zero.Later(zero); !both.IsZero() || !both.Passed(c) {
+		t.Errorf("the later of two zero deadlines is %s, passed %t; want zero, passed", both.Shown(), both.Passed(c))
+	}
+}
+
+// TWO LAPSES ORDER BY THEMSELVES, with no clock: the later is After the
+// earlier, neither is After itself, a lapse After a bound minted beside it on
+// the same reading is exactly one that outlasts the bound, and the zero
+// Lapse, which has passed, is After none while every other is After it.
+func TestTwoLapsesOrderByThemselves(t *testing.T) {
+	t.Parallel()
+	c := fleettime.New(func() time.Time { return t0 }, nil)
+	near, far := c.LapseIn(time.Minute), c.LapseIn(time.Hour)
+	if !far.After(near) || near.After(far) || near.After(near) {
+		t.Errorf("After: far>near %v, near>far %v, near>near %v; want true, false, false",
+			far.After(near), near.After(far), near.After(near))
+	}
+	if c.LapseIn(time.Hour).After(far) || !c.LapseIn(time.Hour+time.Nanosecond).After(far) {
+		t.Error("a lapse minted for the bound itself outlasts it, or one a nanosecond longer does not")
+	}
+	var zero fleettime.Lapse
+	if zero.After(near) || zero.After(zero) || !near.After(zero) {
+		t.Errorf("After: zero>near %v, zero>zero %v, near>zero %v; want false, false, true: the zero Lapse has passed",
+			zero.After(near), zero.After(zero), near.After(zero))
+	}
+}
+
+// THE TIME LEFT BEFORE A LAPSE RUNS OUT EXACTLY AS IT PASSES: on one pinned
+// reading, Until counts to the edge Passed judges at, so a nanosecond short
+// of that instant one nanosecond is left and it stands, and at it and past it
+// none is left and it has passed. Mutation: count Until to the earliest edge,
+// and a lapse judged passed still has time left.
+func TestTheTimeLeftBeforeALapseRunsOutExactlyAsItPasses(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		l := p.stamp.at(t0).LapseIn(window)
+		// Until on the true instant t0 is how far the judge's latest edge
+		// stands from l, so t0 plus it is the instant l passes on that judge.
+		boundary := t0.Add(l.Until(p.judge.at(t0).Pinned()))
+		for _, step := range []struct {
+			off, left time.Duration
+			passed    bool
+		}{{-time.Nanosecond, time.Nanosecond, false}, {0, 0, true}, {time.Nanosecond, 0, true}} {
+			c := p.judge.at(boundary.Add(step.off)).Pinned()
+			if left, passed := l.Until(c), l.Passed(c); left != step.left || passed != step.passed {
+				t.Errorf("%+v stamped, %+v judged %s from its boundary: %s left, passed %v; want %s, %v",
+					p.stamp, p.judge, step.off, left, passed, step.left, step.passed)
+			}
+		}
+	}
+}
+
+// THE TIME LEFT BEFORE A LAPSE ANOTHER NODE STAMPED NEVER HONOURS IT LATE: a
+// timer set for it at any true instant fires no later than the window's end,
+// and at most the two measures' bounds before it; zero once it has passed, as
+// Passed says.
+func TestTheTimeLeftBeforeALapseNeverHonoursItLate(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		l := p.stamp.at(t0).LapseIn(window)
+		short := 2 * (p.stamp.within + p.judge.within)
+		for _, set := range []time.Duration{0, window / 2, window - short - time.Nanosecond} {
+			left := l.Until(p.judge.at(t0.Add(set)))
+			if fires := set + left; fires > window || fires < window-short {
+				t.Errorf("%+v stamped, %+v judged at %s: a timer of %s fires at %s, want within [%s, %s]",
+					p.stamp, p.judge, set, left, fires, window-short, window)
+			}
+		}
+		for _, set := range []time.Duration{window - short, window - time.Nanosecond, window} {
+			c := p.judge.at(t0.Add(set))
+			if (l.Until(c) == 0) != l.Passed(c) {
+				t.Errorf("%+v stamped, %+v judged at %s: %s left, but Passed says %v",
+					p.stamp, p.judge, set, l.Until(c), l.Passed(c))
+			}
+		}
+		if left := l.Until(p.judge.at(t0.Add(window))); left != 0 {
+			t.Errorf("%+v stamped, %+v judged: %s left at its window's end", p.stamp, p.judge, left)
+		}
+	}
+	if left := (fleettime.Lapse{}).Until(fleettime.New(func() time.Time { return t0 }, nil)); left != 0 {
+		t.Errorf("the zero Lapse has %s left, want none", left)
+	}
+}
+
+// A LAPSE WRITES ITS YAML AS ITS TIME DID, byte for byte, and reads back the
+// same instant in UTC: a company document a grant's expiry sits in keeps its
+// bytes, and an absent or null one stays unset.
+func TestALapseWritesItsYAMLAsItsTime(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 10, 9, 30, 15, 123456789, time.UTC)
+	type plain struct {
+		A time.Time `yaml:"a"`
+	}
+	type stamped struct {
+		A *fleettime.Lapse `yaml:"a,omitempty"`
+	}
+	l := fleettime.New(func() time.Time { return at }, nil).LapseIn(0)
+	want, err := yaml.Marshal(plain{at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := yaml.Marshal(stamped{&l})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("a lapse writes %q, want %q", got, want)
+	}
+	var back stamped
+	if err := yaml.Unmarshal(got, &back); err != nil || back.A == nil || !back.A.Equal(l) {
+		t.Fatalf("reads back %v (%v), want %s", back.A, err, l.Shown())
+	}
+	whole := fleettime.New(func() time.Time { return at.Truncate(time.Second) }, nil).LapseIn(0)
+	var ahead stamped
+	if err := yaml.Unmarshal([]byte("a: 2026-12-10T10:30:15+01:00\n"), &ahead); err != nil || ahead.A == nil ||
+		ahead.A.Shown().Location() != time.UTC || !ahead.A.Equal(whole) {
+		t.Errorf("an offset instant reads %v (%v), want %s in UTC", ahead.A, err, whole.Shown())
+	}
+	for _, doc := range []string{"{}\n", "a: null\n", "a:\n"} {
+		var unset stamped
+		if err := yaml.Unmarshal([]byte(doc), &unset); err != nil || unset.A != nil {
+			t.Errorf("%q reads %v (%v), want no lapse", doc, unset.A, err)
+		}
+	}
+	if absent, err := yaml.Marshal(stamped{}); err != nil || string(absent) != "{}\n" {
+		t.Errorf("no lapse writes %q (%v), want it left out", absent, err)
 	}
 }
 
@@ -178,8 +400,15 @@ func TestAZeroDeadlineHasPassed(t *testing.T) {
 func TestAZeroLapseHasPassed(t *testing.T) {
 	t.Parallel()
 	c := fleettime.New(func() time.Time { return t0 }, nil)
-	if !(fleettime.Lapse{}).Passed(c) {
-		t.Error("the zero Lapse is honoured")
+	var zero fleettime.Lapse
+	live := c.LapseIn(time.Hour)
+	for name, l := range map[string]fleettime.Lapse{
+		"zero": zero, "zero sooner than a live one": zero.Sooner(live),
+		"a live one sooner than zero": live.Sooner(zero), "a zero proof's window": fleettime.Proved{}.Lapse(time.Hour),
+	} {
+		if !l.Passed(c) {
+			t.Errorf("%s: honoured", name)
+		}
 	}
 	if c.LapseIn(time.Hour).Passed(c) {
 		t.Error("control: a lapse an hour off has passed")
@@ -312,8 +541,33 @@ func TestAStoredStampIsTheInstantItsDecoderRead(t *testing.T) {
 	if got := fleettime.StoredDeadline(at).Shown(); !got.Equal(at) || got.Location() != time.UTC {
 		t.Errorf("StoredDeadline shows %v, want %v in UTC", got, at)
 	}
+	if got := fleettime.StoredLapse(at).Shown(); !got.Equal(at) || got.Location() != time.UTC {
+		t.Errorf("StoredLapse shows %v, want %v in UTC", got, at)
+	}
 	if got := fleettime.StoredStarted(at).Shown(); !got.Equal(at) || got.Location() != time.UTC {
 		t.Errorf("StoredStarted shows %v, want %v in UTC", got, at)
+	}
+}
+
+// A TRUNCATED LAPSE IS NEVER LATER: rounding to an encoding's grain moves it
+// down to the grain, never up, so a lapse held to the second is honoured no
+// longer than the one minted; and the zero Lapse stays zero, passed.
+func TestATruncatedLapseIsNeverLater(t *testing.T) {
+	t.Parallel()
+	for _, frac := range []time.Duration{0, time.Nanosecond, 499 * time.Millisecond, 500 * time.Millisecond,
+		time.Second - time.Nanosecond} {
+		minted := fleettime.StoredLapse(t0.Add(frac))
+		got := minted.Truncate(time.Second)
+		if minted.After(got) == (frac == 0) {
+			t.Errorf("%s past the second: truncated to %v from %v, want the second below or itself",
+				frac, got.Shown(), minted.Shown())
+		}
+		if !got.Equal(fleettime.StoredLapse(t0)) {
+			t.Errorf("%s past the second: truncated to %v, want %v", frac, got.Shown(), t0)
+		}
+	}
+	if zero := (fleettime.Lapse{}).Truncate(time.Second); !zero.IsZero() {
+		t.Errorf("the zero Lapse truncated to %v, want zero", zero.Shown())
 	}
 }
 
@@ -337,6 +591,39 @@ func TestAQueryBoundSelectsExactlyTheStampsPassedWould(t *testing.T) {
 			if selected != l.Passed(judge) {
 				t.Errorf("%+v stamped, %+v judged %s past: the bound selects the lapse %v, Passed says %v",
 					p.stamp, p.judge, by, selected, l.Passed(judge))
+			}
+		}
+	}
+}
+
+// A CALENDAR WINDOW IS CUT AT THE LATEST AND ITS END PASSES AT THE EARLIEST:
+// a node rolls to the next window no later than the fleet's time reaches the
+// boundary and at most its measure's error both ways before; the end a holder
+// waits on passes never before the boundary and at most the same bound after.
+// So the two bracket each other: wherever any node finds the end passed, every
+// node already cuts the next window.
+func TestACalendarWindowIsCutAtTheLatestAndItsEndPassesAtTheEarliest(t *testing.T) {
+	t.Parallel()
+	boundary := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	end := fleettime.CalendarDeadline(boundary)
+	for _, p := range pairs() {
+		cutter, judge := p.stamp, p.judge
+		for step := -40; step <= 40; step++ {
+			fleet := boundary.Add(time.Duration(step) * 250 * time.Millisecond)
+			rolled := !cutter.at(fleet).CalendarAt().Before(boundary) //fixedwait:stated instants fixed clocks set
+			passed := end.Passed(judge.at(fleet))
+			switch {
+			case !fleet.Before(boundary) && !rolled: //fixedwait:stated instants fixed clocks set
+				t.Errorf("%+v at %s: still cuts the window that ended", cutter, fleet)
+			case fleet.Before(boundary.Add(-2*cutter.within)) && rolled: //fixedwait:stated instants fixed clocks set
+				t.Errorf("%+v at %s: rolled more than its error early", cutter, fleet)
+			case fleet.Before(boundary) && passed: //fixedwait:stated instants fixed clocks set
+				t.Errorf("%+v at %s: the end passed early", judge, fleet)
+			case !fleet.Before(boundary.Add(2*judge.within)) && !passed: //fixedwait:stated instants fixed clocks set
+				t.Errorf("%+v at %s: the end still holds past its error", judge, fleet)
+			case passed && !rolled:
+				t.Errorf("%+v judged the end passed at %s while %+v still cuts the window",
+					judge, fleet, cutter)
 			}
 		}
 	}

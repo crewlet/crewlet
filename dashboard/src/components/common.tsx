@@ -63,7 +63,14 @@ import type { AgentAvatar } from "~/lib/avatar.ts";
 import { callOf } from "~/lib/seatturn.ts";
 import { InboxWaitingTags } from "~/components/InboxWaitingTags.tsx";
 import { EngineLine } from "~/components/InlineToken.tsx";
-import type { AgentRow, FeedRow, LogRefusal, QueryRefusal } from "~/protocol/index.ts";
+import type {
+  AgentRow,
+  FeedRow,
+  LogRefusal,
+  QueryRefusal,
+  WithheldRefusal,
+} from "~/protocol/index.ts";
+import { WithheldNotice } from "~/components/WithheldNotice.tsx";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 
 /** A seat's name and handle, linked. The one way a person appears in a list. */
@@ -379,6 +386,10 @@ const REFUSALS: Record<QueryErrorCode, ReactNode> = {
   // the error glyph — which is exactly what these passed by hand. An icon prop
   // repeating the variant is a second place for the two to disagree.
   unknown_query: <Callout variant="neutral">Not available on this node.</Callout>,
+  // A FEATURE THE COMPANY'S PLAN WITHHOLDS (ADR-0209): drawn with its plan
+  // page wherever the answer named one (see `QueryState`); this is what is
+  // left where it did not.
+  feature_withheld: <WithheldNotice feature="" />,
   bad_params: <Callout variant="warning">The engine refused this request.</Callout>,
   unavailable: (
     <Callout variant="neutral">Still catching up. This screen retries on its own.</Callout>
@@ -559,6 +570,7 @@ export function QueryState({
   error,
   refusal,
   detail,
+  featureWithheld,
   loading,
   empty,
   ownRetry = false,
@@ -581,6 +593,11 @@ export function QueryState({
    * past the spend history is the reader's to change, not a bug.
    */
   detail?: string;
+  /**
+   * The feature a `feature_withheld` answer names, with its plan page
+   * (`useQuery`'s `featureWithheld`): drawn as the notice that links there.
+   */
+  featureWithheld?: WithheldRefusal | undefined;
   loading: boolean;
   /**
    * `hint` IS REQUIRED, which is uilet's `EmptyState` rule and the reason this
@@ -629,6 +646,14 @@ export function QueryState({
   }
   if (error === "bad_params" && detail) {
     return <Callout variant="warning">The engine refused this request: {detail}</Callout>;
+  }
+  if (error === "feature_withheld" && featureWithheld) {
+    return (
+      <WithheldNotice
+        feature={featureWithheld.feature}
+        planPage={featureWithheld.planPage ?? undefined}
+      />
+    );
   }
   const code = queryErrorCode(error);
   if (code !== null && code !== "bad_params" && DETAILED_QUERY_ERRORS.has(code) && detail) {

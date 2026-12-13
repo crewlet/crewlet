@@ -121,7 +121,7 @@ func TestTheEnginesWritesOfARunsRowAreGivenTheRowsCrossingBesideTheirReason(t *t
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				store := &crossingRows{PendingStore: sandbox.NewCoordStore(memory.NewFleet()), crossing: crossing}
+				store := &crossingRows{PendingStore: sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet), crossing: crossing}
 				c.path(t.Context(), store)
 				got := store.writes()
 				if len(got) != 1 || got[0].write != c.write {

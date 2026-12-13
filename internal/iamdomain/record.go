@@ -19,8 +19,17 @@ import (
 // record with the lowest version that reads it, over [versionedFields], because
 // a peer defers a record it cannot read. It moves only with that table, exactly
 // to its highest version. Version 2 adds the issuer link, version 3 a
-// session's issuer session (ADR-0185).
-const RecordVersion = 3
+// session's issuer session (ADR-0185), version 4 [LogClockVersion].
+const RecordVersion = 4
+
+// LogClockVersion is the version at which what the identity log stamped is
+// judged on the log's clock (ADR-0210): a sweep collects a session's end and
+// an invitation's redemption against its [Sweep.Closed], and the applier
+// stores a credential's revocation as the broker's instant. Both change what
+// APPLY does, so an older build retains such a record rather than collecting
+// against Expired or copying the authored instant, and the estate never
+// differs between the two.
+const LogClockVersion = 4
 
 // BaseRecordVersion is version 1, the base format every build reads and the
 // stamp of a record carrying no versioned field. A gate, the read index's
@@ -60,6 +69,12 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "holds", "issuer"}},
 	{Name: "Session.IssuerSession", Since: 3, Op: string(OpOpen),
 		Path: []string{"mutation", "issuer_session"}},
+	{Name: "Sweep.Closed", Since: LogClockVersion, Op: string(OpSweep),
+		Path: []string{"mutation", "closed"}},
+	{Name: "Credential.RevokedAt", Since: LogClockVersion,
+		Path: []string{"mutation", "credentials", "revoked_at"}},
+	{Name: "Credential.RevokedAt under person", Since: LogClockVersion,
+		Path: []string{"mutation", "person", "credentials", "revoked_at"}},
 }
 
 // VersionedFields is the table, for the conformance suite and for an operator

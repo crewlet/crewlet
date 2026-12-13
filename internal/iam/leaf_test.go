@@ -13,16 +13,20 @@ import (
 
 // leafSet is everything this package may import beyond the standard library.
 //
-// TWO ENTRIES: ids are uuid.UUID by convention (any other type would make
-// [Principal.ID] the one id that does not compare with the others), and
-// refusals name kinds and stages through internal/words, which imports the
-// standard library alone.
+// THREE ENTRIES: ids are uuid.UUID (any other type would make [Principal.ID]
+// the one id that does not compare with the others); refusals name kinds and
+// stages through internal/words (standard library alone); a step-up ceiling is
+// a fleet-time stamp (internal/fleettime, ADR-0203: the standard library and
+// objstore's contract package, itself uuid and the standard library, alone).
 //
 // NOTHING ELSE GOES IN HERE WITHOUT THE LEAF PROPERTY BEING RE-ARGUED: config,
 // the tool layer and the query registry must all be able to name a Principal,
 // and the first store client, coordination backend or password hasher admitted
 // here stops one of them.
-var leafSet = []string{"github.com/google/uuid", "github.com/crewlet/crewlet/internal/words"}
+var leafSet = []string{
+	"github.com/google/uuid", "github.com/crewlet/crewlet/internal/words",
+	"github.com/crewlet/crewlet/internal/fleettime",
+}
 
 // TestThePackageImportsNothingBeyondItsLeafSet is the guard that keeps this a
 // leaf when somebody later reaches for a store client to "just look the

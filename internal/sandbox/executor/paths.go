@@ -848,7 +848,7 @@
 // stages (redact.StreamHeldBytes); a string's class held, and a unit kept as
 // text's copies of its runs; two JSON rewrites; the archive's and the spool's
 // readers and writers; a unit's two ways; and the plan, a sixteenth of the
-// plaintext. About 176 MiB at the bound and
+// plaintext. About 213 MiB at the bound and
 // [scrubLongestMax], 16 MiB of it the plan and 11 MiB that value, near nothing
 // in a real session. A test holds it at a smaller bound, and
 // BenchmarkTheScrubAtThePlaintextBound measures it at the real one, both

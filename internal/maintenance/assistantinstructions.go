@@ -23,8 +23,8 @@ var instructions = seatRecordKind{
 // this job calls; [coord.AssistantInstructions] satisfies it.
 type InstructionsRecords interface {
 	SeatInstructionsOwners(ctx context.Context) ([]coord.SeatInstructionsOwner, error)
-	SetSeatInstructionsAbsence(ctx context.Context, handle string, since time.Time) (bool, error)
-	ForgetSeatInstructions(ctx context.Context, handle string, absentBy time.Time) (bool, error)
+	SetSeatInstructionsAbsence(ctx context.Context, handle string, absent bool) (bool, error)
+	ForgetSeatInstructions(ctx context.Context, handle string, grace time.Duration) (bool, error)
 }
 
 // InstructionsJobs is the instructions' reconcile, for [Options.Jobs]
@@ -45,15 +45,15 @@ func (s instructionsSeats) holders(ctx context.Context) ([]seatHolder, error) {
 	}
 	out := make([]seatHolder, 0, len(owners))
 	for _, o := range owners {
-		out = append(out, seatHolder{handle: o.Handle, absentSince: o.AbsentSince})
+		out = append(out, seatHolder{handle: o.Handle, absent: o.Absence.Absent, since: o.Absence.Since.Shown()})
 	}
 	return out, nil
 }
 
-func (s instructionsSeats) setAbsence(ctx context.Context, handle string, since time.Time) (bool, error) {
-	return s.records.SetSeatInstructionsAbsence(ctx, handle, since)
+func (s instructionsSeats) setAbsence(ctx context.Context, handle string, absent bool) (bool, error) {
+	return s.records.SetSeatInstructionsAbsence(ctx, handle, absent)
 }
 
-func (s instructionsSeats) forget(ctx context.Context, handle string, absentBy time.Time) (bool, error) {
-	return s.records.ForgetSeatInstructions(ctx, handle, absentBy)
+func (s instructionsSeats) forget(ctx context.Context, handle string, grace time.Duration) (bool, error) {
+	return s.records.ForgetSeatInstructions(ctx, handle, grace)
 }

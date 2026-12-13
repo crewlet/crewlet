@@ -208,6 +208,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/plainjson"
@@ -333,6 +334,10 @@ type Options struct {
 	// omission.
 	Chart authz.Chart
 
+	// Clock is the fleet's time every route is decided on, one reading per
+	// request ([authz.DecidedAt]). REQUIRED: the engine's FleetTime().
+	Clock fleettime.Clock
+
 	// Operator is the operator surface's ONE DISPATCH, which every
 	// tool-backed route calls — the same path the act route and an
 	// operator's assistant take, so the catalogue, the authority decision,
@@ -368,6 +373,7 @@ type Dispatcher interface {
 type Service struct {
 	halves   func() (Halves, bool)
 	chart    authz.Chart
+	clock    fleettime.Clock
 	operator Dispatcher
 	audit    operator.AuditPublisher
 	pace     func() time.Time
@@ -387,6 +393,10 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("workapi: no chart: every decision here reads " +
 			"one. Pass authz.NoChart to decide on grants alone")
 	}
+	if opts.Clock.IsZero() {
+		return nil, errors.New("workapi: no clock: every route is decided on the fleet's " +
+			"time. Pass the engine's FleetTime()")
+	}
 	if opts.Operator == nil {
 		return nil, errors.New("workapi: no operator dispatch: every " +
 			"tool-backed route calls the one the act route and an operator's " +
@@ -400,7 +410,7 @@ func New(opts Options) (*Service, error) {
 		pace = time.Now
 	}
 	return &Service{
-		halves: opts.Halves, chart: opts.Chart,
+		halves: opts.Halves, chart: opts.Chart, clock: opts.Clock,
 		operator: opts.Operator, audit: opts.Audit, pace: pace,
 	}, nil
 }
@@ -415,7 +425,7 @@ func New(opts Options) (*Service, error) {
 // BOTH HALVES ARE MOUNTED, whatever this node serves when it is built: each
 // route asks for its half when a request arrives ([Service.on]).
 func (s *Service) Routes(mux authz.Mux) error {
-	router := authz.NewRouter(mux, s.guard).Refusing(s.refuse)
+	router := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refuse)
 	var failures []error
 	mount := func(pattern string, p authz.Policy, h http.HandlerFunc) {
 		if err := router.Handle(pattern, p, h); err != nil {
@@ -489,7 +499,7 @@ func kinded(a authz.Action, kind authz.ObjectKind) authz.Policy {
 // getting right — a caller this node could not resolve is UNKNOWN, never the
 // zero principal — is written once there rather than once per surface.
 func (s *Service) guard(r *http.Request, p authz.Policy) authz.Decision {
-	return authz.ContextGuard(s.chart)(r, p)
+	return authz.ContextGuard(s.chart, s.clock)(r, p)
 }
 
 // refuse renders what the router did not admit, in the operator surface's
@@ -525,9 +535,9 @@ func reads(r *http.Request) bool {
 // asked for and was not allowed is exactly what an audit is opened to find,
 // whether the verb had a tool behind it or not.
 //
-// AT THE INSTANT THE ROUTE DECIDED ([authz.DecidedAt]), as every later check
-// of one request is: the row was read after the route admitted the request,
-// and a proof the route judged fresh is not judged again a read later.
+// ON THE READING THE ROUTE DECIDED ON ([authz.DecidedAt]), as every later
+// check of one request is: the row was read after the route admitted the
+// request, and a proof the route judged fresh is not judged again a read later.
 func (s *Service) decide(w http.ResponseWriter, r *http.Request,
 	action authz.Action, object authz.Object) (authz.Decision, bool) {
 
@@ -537,7 +547,7 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request,
 		d = authz.Decision{Err: iam.Reason(r.Context())}
 	} else {
 		d = authz.Decide(r.Context(), principal, action, object, s.chart,
-			authz.DecidedAt(r.Context()))
+			authz.DecidedAt(r.Context(), s.clock))
 	}
 	if d.Unknown() || !d.Allowed {
 		if how == iam.Resolved {

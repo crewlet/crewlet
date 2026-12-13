@@ -78,7 +78,7 @@ type codexEvents struct {
 	transcript transcriptLines
 	// seq numbers the run's tool calls, and calls each started item's number.
 	seq   int
-	calls map[string]int
+	calls peakMap[string, int]
 	// answer is the newest agent message: a turn's final answer is its last
 	// (measured: a continued turn writes two).
 	answer        string
@@ -185,10 +185,7 @@ func (d *codexEvents) started(item *codexItem) {
 		return
 	}
 	d.seq++
-	if d.calls == nil {
-		d.calls = map[string]int{}
-	}
-	d.calls[item.ID] = d.seq
+	d.calls.put(item.ID, d.seq)
 	for _, l := range activityline.Call(d.seq, codexToolName(item), codexSubject(item)) {
 		d.transcript.add(l)
 	}
@@ -215,7 +212,7 @@ func (d *codexEvents) itemCompleted(item *codexItem) {
 		// a reroute): the run goes on.
 		d.transcript.add(activityline.Words(activityline.TagNote, item.Message))
 	case codexToolItem(item.Type):
-		seq, known := d.calls[item.ID]
+		seq, known := d.calls.take(item.ID)
 		if !known {
 			d.seq++
 			seq = d.seq
@@ -223,7 +220,6 @@ func (d *codexEvents) itemCompleted(item *codexItem) {
 				d.transcript.add(l)
 			}
 		}
-		delete(d.calls, item.ID)
 		if why := codexItemFailure(item); why != "" {
 			d.transcript.add(activityline.Failed(seq, why, activityline.Took{}))
 			return

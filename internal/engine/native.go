@@ -91,6 +91,10 @@ type native struct {
 	pages  *doclet.Store
 	chat   *chatlet.Store
 
+	// trackerLog is the tracker log's clock beside writer, which the duty's
+	// one-sided repair ages an edge's broker instant on (ADR-0210).
+	trackerLog worklet.LogClock
+
 	// trackerReader, pageReader and chatReader are the tool surfaces' read
 	// paths, each nil where the company keeps that half elsewhere, which every
 	// question about the TOOLS reads ([Engine.nativeHalves]).
@@ -308,6 +312,8 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 			// THE COMPANY'S CLOCK, read per call: a date's instant is stored as its
 			// day on this clock (ADR-0018).
 			Zone: e.Zone,
+			// THE FLEET'S TIME a departed seat's open work is judged on.
+			Fleet: e.FleetTime(),
 			// THE NODE'S OWN WRITER ACTS AS THE SYSTEM; every surface derives its
 			// own with Writer.As. Only housekeeping acts as the system, so it is
 			// never mistaken for somebody's decision.
@@ -317,6 +323,7 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 		if err != nil {
 			return fmt.Errorf("engine: Worklet writer: %w", err)
 		}
+		n.trackerLog = running.log
 		// THROUGH THE DOMAIN'S OWN READ AUTHORITY, so a level asked for is a
 		// level served; the same reader the file rows use.
 		n.trackerReader = n.trackerFiles
@@ -1528,8 +1535,10 @@ func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 		Moves: func(actor builtin.Actor) builtin.WorkMover {
 			return halves.as(actor)
 		},
-		// THE WATCHES, where this node holds the tracker it writes them to.
+		// THE WATCHES, where this node holds the tracker it writes them to, and
+		// the fleet's time a watch's end is converted to as it is registered.
 		Watches: e.workWatches(),
+		Fleet:   e.FleetTime(),
 		// THE PROJECT'S FILES: rows through the same halves, bytes through this
 		// node's object client, which reaches the data nodes directly, never
 		// through the estate service.

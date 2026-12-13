@@ -65,12 +65,12 @@
 // trails); a failed read keeps the last listing. An entry gone at its expiry is
 // a lost wake, counted once fleet-wide by whoever takes its claim (goneKey).
 //
-// # Budget holds on the pinned clock
+// # Budget holds on the fleet's time
 //
-// A meter holds a window it saw full until it turns over on the turn's pinned
-// clock ([meter.Refused]), though a peer may have rolled the shared slot. The
-// turn counts on its own calendar, and a false hold fails closed: it costs
-// work done, never a call billed and refused.
+// A meter holds a window it saw full until its end passes on the fleet's time
+// at the earliest edge ([meter.Refused], coord.WindowEnd), after every node
+// cuts the next one. A false hold fails closed: it costs work done, never a
+// call billed and refused.
 //
 // # Executor launch floor
 //
@@ -511,12 +511,12 @@ func BuildHelper(c *config.Company, key string, r *config.Resolver,
 // can run on, or whose harness has no measured search-only run, has none: Ask
 // Crewlet then offers no search while it runs there.
 func buildSearchers(c *config.Company, r *config.Resolver,
-	plans *harness.Plans) (map[string]*harness.Provider, error) {
+	plans *harness.Plans) (map[string]searchRun, error) {
 
 	if c.Assistant.Model == "" {
 		return nil, nil
 	}
-	var out map[string]*harness.Provider
+	var out map[string]searchRun
 	for _, key := range c.FleetMembers(c.Assistant.Model) {
 		if c.HelperModelProblem(key) != nil {
 			// A MODEL NO HELPER RUNS ON has no search run either; its helper says why.
@@ -533,7 +533,7 @@ func buildSearchers(c *config.Company, r *config.Resolver,
 			return nil, fmt.Errorf("engine: Ask Crewlet's search run of providers.llm.%s: %w", key, err)
 		}
 		if out == nil {
-			out = map[string]*harness.Provider{}
+			out = map[string]searchRun{}
 		}
 		out[key] = p
 	}

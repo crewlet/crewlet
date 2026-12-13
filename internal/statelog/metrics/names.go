@@ -234,7 +234,8 @@ const (
 	ExecutorBoxMemoryCorrectedBytes = "crewlet.executor.box_memory.corrected_bytes"
 	ExecutorBoxMemoryReclaimed      = "crewlet.executor.box_memory.reclaimed"
 
-	ExecutorReadingsDropped = "crewlet.executor.readings.dropped"
+	ExecutorReadingsDropped          = "crewlet.executor.readings.dropped"
+	ExecutorReadingsCountsOverBudget = "crewlet.executor.readings.counts_over_budget"
 
 	ExecutorSessionNotContinued  = "crewlet.executor.session.not_continued"
 	ExecutorSessionTrimmed       = "crewlet.executor.session.trimmed"
@@ -256,6 +257,12 @@ const (
 	AuxiliaryDeclined = "crewlet.auxiliary.declined"
 )
 
+// A SPEND RECORD'S DAYS, which internal/agent/runner bounds when it records a
+// phase (internal/agent/toolloop.FoldDays).
+const (
+	UsageSpendDaysFolded = "crewlet.usage.spend_days.folded"
+)
+
 // THE CONFIG APPLY'S FOLLOW STEPS a refusal for now keeps pending, which
 // internal/engine re-runs on the reconciler's tick (followpending.go).
 const (
@@ -274,6 +281,14 @@ const (
 const (
 	QueueAnswerHeldBytes = "crewlet.queue.answers.held_bytes"
 	QueueAnswerWait      = "crewlet.queue.answers.wait"
+)
+
+// QueueFeedGaps and QueueFeedRestarts count the live feeds' gaps and restarts,
+// which internal/queue/jetstream reports and internal/engine records
+// ([jetstream.Queue.OnFeedGap], [jetstream.Queue.OnFeedRestart]).
+const (
+	QueueFeedGaps     = "crewlet.queue.feed.gaps"
+	QueueFeedRestarts = "crewlet.queue.feed.restarts"
 )
 
 // TWO PROCESSES UNDER ONE NODE ID, as an asker meets them: internal/estate's

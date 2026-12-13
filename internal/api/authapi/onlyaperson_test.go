@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -36,7 +37,7 @@ func TestOnlyAPersonConfirmsOrChangesHowTheyProveIt(t *testing.T) {
 	machine := iam.Principal{
 		ID: uuid.Must(uuid.NewV7()), Login: "token:ops", Kind: iam.KindMachine,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: clock.Add(time.Minute),
+		ReauthAt: fleettime.New(func() time.Time { return clock }, nil).LapseIn(time.Minute),
 	}
 	for _, path := range []string{"/auth/step-up", "/auth/totp", "/auth/totp/recovery"} {
 		req := httptest.NewRequest(http.MethodPost, path,
@@ -61,7 +62,7 @@ func TestOnlyAPersonConfirmsOrChangesHowTheyProveIt(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/auth/totp/recovery", nil)
 	req = req.WithContext(iam.WithPrincipal(req.Context(), iam.Principal{
 		ID: uuid.Must(uuid.NewV7()), Login: "jane.doe", Kind: iam.KindPerson,
-		Stage: iam.StageActive, ReauthAt: clock.Add(time.Minute),
+		Stage: iam.StageActive, ReauthAt: fleettime.New(func() time.Time { return clock }, nil).LapseIn(time.Minute),
 	}))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)

@@ -66,6 +66,9 @@ func (s *Service) Routes(mux auth.Mux) {
 	// AND THE CODE a company's policy asks after the issuer's sign-in, whose
 	// sealed factor flight is its credential ([Service.IssuerFactor]).
 	mux.HandleFunc("POST "+auth.PathAuthOIDCFactor, s.IssuerFactor)
+	// AND THE KEYS an invitation's request is signed under, which the issuer
+	// reads: public keys, no credential ([Service.IssuerKeys]).
+	mux.HandleFunc("GET "+auth.PathAuthOIDCKeys, s.IssuerKeys)
 	// AND WHAT THE ISSUER SENDS ITSELF, server to server: a public route
 	// whose signed token is its credential ([Service.IssuerEvent]).
 	mux.HandleFunc("POST "+auth.PathAuthOIDCEvents, s.IssuerEvent)

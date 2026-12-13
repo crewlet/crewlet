@@ -35,8 +35,8 @@ var chatReads = seatRecordKind{
 // satisfies it.
 type ChatReadRecords interface {
 	ChatReaders(ctx context.Context) ([]coord.ChatReader, error)
-	SetChatReadAbsence(ctx context.Context, handle string, since time.Time) (bool, error)
-	ForgetChatRead(ctx context.Context, handle string, absentBy time.Time) (bool, error)
+	SetChatReadAbsence(ctx context.Context, handle string, absent bool) (bool, error)
+	ForgetChatRead(ctx context.Context, handle string, grace time.Duration) (bool, error)
 }
 
 // ChatReadJobs is the chat read state's reconcile, for [Options.Jobs]
@@ -59,15 +59,15 @@ func (c chatReadSeats) holders(ctx context.Context) ([]seatHolder, error) {
 	}
 	out := make([]seatHolder, 0, len(readers))
 	for _, r := range readers {
-		out = append(out, seatHolder{handle: r.Handle, absentSince: r.AbsentSince})
+		out = append(out, seatHolder{handle: r.Handle, absent: r.Absence.Absent, since: r.Absence.Since.Shown()})
 	}
 	return out, nil
 }
 
-func (c chatReadSeats) setAbsence(ctx context.Context, handle string, since time.Time) (bool, error) {
-	return c.records.SetChatReadAbsence(ctx, handle, since)
+func (c chatReadSeats) setAbsence(ctx context.Context, handle string, absent bool) (bool, error) {
+	return c.records.SetChatReadAbsence(ctx, handle, absent)
 }
 
-func (c chatReadSeats) forget(ctx context.Context, handle string, absentBy time.Time) (bool, error) {
-	return c.records.ForgetChatRead(ctx, handle, absentBy)
+func (c chatReadSeats) forget(ctx context.Context, handle string, grace time.Duration) (bool, error) {
+	return c.records.ForgetChatRead(ctx, handle, grace)
 }

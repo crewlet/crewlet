@@ -4,7 +4,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 )
@@ -102,63 +101,12 @@ func TestValidateHoldsEachKindToItsOwnNamespace(t *testing.T) {
 	}
 }
 
-// TestAZeroReauthDeadlineIsStaleNotEternal protects the reading that fails
-// safe. The two are one keystroke apart, and the other one turns a field
-// somebody forgot to fill in into a session that outlives the company.
-func TestAZeroReauthDeadlineIsStaleNotEternal(t *testing.T) {
-	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-
-	if (Principal{}).Fresh(now) {
-		t.Error("a principal with no re-auth deadline reads as fresh")
-	}
-	if (Principal{ReauthAt: now.Add(-time.Second)}).Fresh(now) {
-		t.Error("a deadline one second in the past reads as fresh")
-	}
-	if (Principal{ReauthAt: now}).Fresh(now) {
-		t.Error("a deadline exactly now reads as fresh — the instant AFTER which it is stale is not still valid at it")
-	}
-	// The control: something has to come back fresh, or the three
-	// assertions above are satisfied by a method that always says stale.
-	if !(Principal{ReauthAt: now.Add(time.Hour)}).Fresh(now) {
-		t.Error("a deadline an hour out reads as stale, so the checks above prove nothing")
-	}
-}
-
-// A STEP-UP IS PROVED INSIDE ITS WINDOW AND NOWHERE ELSE, and asking for no
-// proof is proved by anybody.
-//
-// A proof a minute or forty minutes old is inside the hour; two hours old and
-// never proved are not. The rows that pass are the control for the rows that
-// do not: a method that answered stale for everything would fail the first
-// two, and one that answered fresh would fail the last two.
-func TestAStepUpIsProvedOnlyInsideItsWindow(t *testing.T) {
-	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	proved := func(age time.Duration) Principal {
-		return Principal{ReauthAt: now.Add(-age).Add(time.Hour)}
-	}
-	for _, tc := range []struct {
-		name      string
-		p         Principal
-		any, step bool
-	}{
-		{"a proof a minute old", proved(time.Minute), true, true},
-		{"a proof forty minutes old", proved(40 * time.Minute), true, true},
-		{"a proof two hours old", proved(2 * time.Hour), true, false},
-		{"nothing ever proved", Principal{}, true, false},
-	} {
-		if got := tc.p.Proved(RecencyAny, now); got != tc.any {
-			t.Errorf("%s: any = %v, want %v", tc.name, got, tc.any)
-		}
-		if got := tc.p.Proved(RecencyStepUp, now); got != tc.step {
-			t.Errorf("%s: step_up = %v, want %v", tc.name, got, tc.step)
-		}
-	}
-	// A RECENCY THIS BUILD CANNOT NAME IS NOT PROVED, however fresh the
-	// proof — a newer peer's rule must not open a door here.
+// A RECENCY THIS BUILD CANNOT NAME IS NOT ONE IT KNOWS, and every declared one
+// is: a newer peer's rule must not open a door here. Whether a proof meets a
+// recency is judged on the fleet's time, in internal/authz's suite, since this
+// leaf's own suite imports nothing of the module.
+func TestOnlyADeclaredRecencyIsKnown(t *testing.T) {
 	for _, r := range []Recency{"", "step_up_paranoid"} {
-		if proved(0).Proved(r, now) {
-			t.Errorf("%q reads as proved on a proof taken this instant", r)
-		}
 		if r.Valid() || r.Demands() {
 			t.Errorf("%q reports itself a recency this build knows", r)
 		}

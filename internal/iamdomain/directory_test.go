@@ -189,7 +189,7 @@ func TestADirectoryWriteRefusesWhileThisNodeRetainsARecord(t *testing.T) {
 		PersonID: "018f3a9c-0000-7000-8000-0000000006b1", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Name: "New Hire", Email: "new.hire@example.com",
 		Login: "new.hire", Seat: rig.vacantSeat("new-hire"),
-		LinkExpiresAt: firstLinkExpiry, OpID: "op-new-hire", Reason: "a hire",
+		LinkExpiresAt: firstLinkDeadline, OpID: "op-new-hire", Reason: "a hire",
 	}))
 	_, err = inviteFor(t, rig.writeRig, "new.hire@example.com",
 		rig.vacantSeat("new-lead"))
@@ -386,7 +386,7 @@ func TestACreateOfAnInvitedAddressNamesTheInvitation(t *testing.T) {
 	err = rig.enrol(iamdomain.Creation{
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: address, Login: "sarah.chen",
-		Seat: rig.vacantSeat("sarah-desk"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-desk"), LinkExpiresAt: firstLinkDeadline,
 		OpID: "op-create-sarah", Reason: "a hire",
 	})
 	var taken *iamdomain.ErrTaken
@@ -419,7 +419,7 @@ func TestACreateOfAnInvitedSeatNamesTheInvitation(t *testing.T) {
 	err = rig.enrol(iamdomain.Creation{
 		PersonID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com", Login: "sarah.chen",
-		Seat: seat, LinkExpiresAt: firstLinkExpiry, OpID: "op-create-sarah",
+		Seat: seat, LinkExpiresAt: firstLinkDeadline, OpID: "op-create-sarah",
 		Reason: "a hire",
 	})
 	var taken *iamdomain.ErrTaken

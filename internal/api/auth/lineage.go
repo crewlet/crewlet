@@ -195,7 +195,6 @@ func (l *Lineages) machineToken(ctx context.Context, name string) (iam.Principal
 	if t == nil || !iam.ValidMachineTokenName(name) {
 		return iam.Principal{}, iam.Anonymous
 	}
-	now := t.now()
 	// BY ITS ID ALONE: a ticket holds the token's name, never its secret,
 	// which the request that minted the ticket proved — see [TokenDirectory].
 	row, err := t.directory.MachineToken(ctx, credential.Token{ID: id})
@@ -204,7 +203,7 @@ func (l *Lineages) machineToken(ctx context.Context, name string) (iam.Principal
 			"error", err)
 		return iam.Principal{}, iam.Unknown
 	}
-	check := credential.CheckHeld(row, now, statelog.StallGrace)
+	check := credential.CheckHeld(row, t.fleet, statelog.StallGrace)
 	switch check.Answer {
 	case credential.TokenValid:
 	case credential.TokenUnknown:
@@ -214,7 +213,7 @@ func (l *Lineages) machineToken(ctx context.Context, name string) (iam.Principal
 	default:
 		return iam.Principal{}, iam.Anonymous
 	}
-	p, refusal, unresolved := l.guard.machinePrincipal(ctx, id, row, now)
+	p, refusal, unresolved := l.guard.machinePrincipal(ctx, id, row, t.fleet.Proved())
 	switch {
 	case unresolved != nil:
 		return iam.Principal{}, iam.Unknown
@@ -229,7 +228,7 @@ func (l *Lineages) machineToken(ctx context.Context, name string) (iam.Principal
 func (l *Lineages) tierA(ctx context.Context, entry config.APIToken, via string) (
 	iam.Principal, iam.Resolution) {
 
-	p, how, refusal := l.guard.principalFor(ctx, entry, l.guard.now())
+	p, how, refusal := l.guard.principalFor(ctx, entry, l.guard.fleet.Proved())
 	switch {
 	case how != iam.Resolved:
 		return iam.Principal{}, how

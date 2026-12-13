@@ -26,14 +26,17 @@ const HoldReportWait = httprelay.Heartbeat
 // node's close.
 const traceWithin = coord.BrowserControlTTL
 
-// Held is a person's hold of a job's browser that ended, as the job's node
-// traces it (the package doc's "The hold's report and trace"): the job's run,
-// seat and launch; its tenure, ended; when the box first told this node it
-// held it, by this node's clock, zero where it never did; whether the job's
-// model connection held the browser throughout, by its check-ins: the newest
-// as the job first read the tenure live, or the first after where none had
-// come, and each after, false where none came; and the box's report, nil
-// where none came within HoldReportWait or the run ended under the hold.
+// Held is a person's hold of a job's browser as the job's node keeps it (the
+// package doc's "The hold's report and trace"): the job's run, seat and
+// launch; its tenure, live as it is opened, ended as it is ended or traced;
+// when the box first told this node it held it, by this node's clock, zero
+// where it never did; whether the job's model connection held the browser
+// throughout, by its check-ins: the newest as the job first read the tenure
+// live, or the first after where none had come, and each after, false where
+// none came; and the box's report, nil where none came within HoldReportWait
+// or the run ended under the hold; and what the holder said as they handed it
+// back, where the job's own compare-and-set ended the tenure so: their Result,
+// which the record keeps, and their Note, which only the trace does.
 type Held struct {
 	Turn, Seat string
 	Launch     uuid.UUID
@@ -41,11 +44,17 @@ type Held struct {
 	ArmedAt    time.Time
 	HeldOff    bool
 	Report     *browser.HoldReport
+	Result     browser.HandBackResult
+	Note       string `untrusted:"fence"`
 }
 
-// HoldBook is where a node's controls publish each hold they trace: the
-// engine's (internal/engine's browsercontrol.go), under the run's identity.
+// HoldBook is where a node's controls keep each hold they follow: the
+// engine's (internal/engine's browsercontrol.go). Opened puts a tenure a job
+// read live on its run's record, Ended completes it there as it ended, and
+// Published traces it under the run's identity.
 type HoldBook interface {
+	Opened(ctx context.Context, h Held) error
+	Ended(ctx context.Context, h Held) error
 	Published(ctx context.Context, h Held) error
 }
 
@@ -103,16 +112,19 @@ type unreported struct {
 // Checkin takes the box's check-in (internal/browser's Checkin): every part of
 // a person's control it names, kept for the job's life, since a launch's
 // helper never changes and the relay's own check-in, its supervisor absent,
-// names none; and whether the job's model connection holds the browser, which
-// the live tenure's tally counts, the job's first check-in starting the tally
-// of a tenure it read live before any came. It never wakes the hub, whose
-// call it is.
+// names none; whether the box's supervisor answers, which with no hold among
+// those parts leaves nobody able to take the browser, so a wait looks again
+// where that changes (wait.go); and whether the job's model connection holds
+// the browser, which the live tenure's tally counts, the job's first check-in
+// starting the tally of a tenure it read live before any came. It never wakes
+// the hub, whose call it is.
 func (j *Job) Checkin(c browser.Checkin) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed {
 		return
 	}
+	untakable := j.untakableLocked()
 	for _, p := range c.Plays {
 		if !slices.Contains(j.plays, p) {
 			j.plays = append(j.plays, p)
@@ -124,6 +136,10 @@ func (j *Job) Checkin(c browser.Checkin) {
 		j.heldOff = c.Connected
 	}
 	j.checkedIn, j.connected = true, c.Connected
+	j.answering = c.Supervisor == browser.SupervisorAnswering
+	if j.untakableLocked() != untakable {
+		j.movedWaitsLocked()
+	}
 }
 
 // Report takes a hold report the box posted, once by its id: the trace of
@@ -145,7 +161,7 @@ func (j *Job) Report(r browser.HoldReport) {
 		u.timer.Stop()
 		delete(j.traces, r.Epoch)
 		u.held.Report = u.got.final()
-		j.controls.trace(u.held)
+		j.tracedLocked(u.held)
 		return
 	}
 	if j.live == nil || j.live.Epoch != r.Epoch {
@@ -172,12 +188,15 @@ func (j *Job) tallyLocked() {
 	}
 }
 
-// heldLocked is t's trace as the job knows it, t a tenure it read live. Under
-// mu.
+// heldLocked is t's trace as the job knows it, t a tenure it read live, with
+// what its person said where the job's own hand-back ended it. Under mu.
 func (j *Job) heldLocked(t coord.BrowserControlTenure) Held {
 	h := Held{Turn: j.turn, Seat: j.seat, Launch: j.launch, Tenure: t, HeldOff: j.tallied == t.Epoch && j.heldOff}
 	if j.heldEpoch == t.Epoch {
 		h.ArmedAt = j.heldSince.UTC()
+	}
+	if b := j.handedOf(t); b != nil {
+		h.Result, h.Note = b.result, b.note
 	}
 	return h
 }
@@ -195,7 +214,7 @@ func (j *Job) traceLocked(t coord.BrowserControlTenure) {
 	}
 	if len(got.ids) > 0 && j.boxKeeps != t.Epoch {
 		h.Report = got.final()
-		j.controls.trace(h)
+		j.tracedLocked(h)
 		return
 	}
 	epoch := t.Epoch
@@ -211,7 +230,7 @@ func (j *Job) unreported(epoch int64) {
 	if u := j.traces[epoch]; u != nil && !j.closed {
 		delete(j.traces, epoch)
 		u.held.Report = u.got.final()
-		j.controls.trace(u.held)
+		j.tracedLocked(u.held)
 	}
 }
 
@@ -223,9 +242,16 @@ func (j *Job) closeTracesLocked() {
 		u.timer.Stop()
 		delete(j.traces, epoch)
 		u.held.Report = u.got.final()
-		j.controls.trace(u.held)
+		j.tracedLocked(u.held)
 	}
 	j.early = nil
+}
+
+// tracedLocked publishes h, a tenure's trace with what the job took of its
+// box's reports, and readies its untold end for a wait with them. Under mu.
+func (j *Job) tracedLocked(h Held) {
+	j.controls.trace(h)
+	j.reportedLocked(h)
 }
 
 // merged is a and b, two reports of one tenure's holds, the box having
@@ -267,6 +293,49 @@ func (c *Controls) trace(h Held) {
 	if !c.outlive(func(ctx context.Context) { c.publish(ctx, h) }) {
 		untraced(context.WithoutCancel(c.life), h, ErrClosed)
 	}
+}
+
+// recorded keeps h on its run's record through the book, opened or ended as
+// its tenure stands, on the controls' loop, which outlives the job handing
+// it: one handed once the controls closed is logged, and the record lacks it.
+func (c *Controls) recorded(h Held) {
+	if !c.outlive(func(ctx context.Context) { c.record(ctx, h) }) {
+		unrecorded(context.WithoutCancel(c.life), h, ErrClosed)
+	}
+}
+
+// record keeps h on its run's record within traceWithin, on the caller's
+// loop, asking again at the pace while the book fails: the store it writes to
+// is the one a failed lease read waits on. One the book never wrote is
+// logged, and the run's review lacks the hold or its end.
+func (c *Controls) record(ctx context.Context, h Held) {
+	ctx, cancel := context.WithTimeout(ctx, traceWithin)
+	defer cancel()
+	write := c.book.Opened
+	if h.Tenure.Ended() {
+		write = c.book.Ended
+	}
+	for failures := 1; ; failures++ {
+		err := write(ctx, h)
+		if err == nil {
+			return
+		}
+		timer := time.NewTimer(paceAfter(failures))
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			unrecorded(context.WithoutCancel(ctx), h, err)
+			return
+		}
+	}
+}
+
+// unrecorded logs h going unrecorded for err.
+func unrecorded(ctx context.Context, h Held, err error) {
+	log.WarnContext(ctx, "executor_browser_hold_unrecorded", "turn_id", h.Turn, "launch_id", h.Launch.String(),
+		"seat", h.Seat, "epoch", h.Tenure.Epoch, "ended", h.Tenure.Ended(), "error", err.Error(),
+		"detail", "the run's record lacks this person's hold of its browser, or its end, for its review")
 }
 
 // publish publishes h in the book within traceWithin, on the caller's loop.

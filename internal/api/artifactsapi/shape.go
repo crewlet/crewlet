@@ -212,7 +212,7 @@ func (s folderShowing) decide(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	visible, err := authz.Visible(ctx, s.p, artifactsdomain.FolderObject(f, s.g.settings().AgentsManageOthers),
-		s.g.Chart, s.g.now())
+		s.g.Chart, s.g.Clock)
 	if err != nil || !visible {
 		return "", err
 	}

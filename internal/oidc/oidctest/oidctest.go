@@ -8,7 +8,10 @@
 // rule. It publishes a discovery document, a key set holding an RSA 2048, a
 // P-256 and an Ed25519 signing key, a 1024-bit RSA key no engine may accept and
 // an encryption key, and a token endpoint that checks PKCE as an issuer must.
-// [Issuer.Authorize] stands in for the person at the issuer's sign-in page.
+// [Issuer.Authorize] stands in for the person at the issuer's sign-in page,
+// and reads an engine's request object for an invitation as the issuer's
+// contract for engines does, under the key set the client registers
+// ([Issuer.RegisterKeys]), which its discovery document then advertises.
 //
 // Subjects are PAIRWISE by default, as ADR-0185 expects of an issuer: one person
 // is a different subject to each client ([Issuer.Subject]). A test reshapes the
@@ -149,9 +152,11 @@ func (t *Token) Use(k Key) {
 	}
 }
 
-// Callback is what the issuer sends the browser back to the redirect URI with.
+// Callback is what the issuer sends the browser back to the redirect URI with:
+// a code, or an error and the rule it was refused for, never both.
 type Callback struct {
 	Code, State, RedirectURI string
+	Error, Reason            string
 }
 
 // grant is one code the issuer minted, and what redeeming it is held to.
@@ -187,6 +192,12 @@ type Issuer struct {
 	lastForm      url.Values
 	lastAuthorize string
 	sessions      int
+
+	// clientKeys are the key sets clients sign request objects under
+	// ([Issuer.RegisterKeys]), and lastHeader and lastClaims the last
+	// request object verified.
+	clientKeys             map[string]func() ([]byte, error)
+	lastHeader, lastClaims map[string]any
 }
 
 // Option configures [New].
@@ -330,9 +341,9 @@ func (i *Issuer) count(r *http.Request) {
 	i.served[r.URL.Path]++
 }
 
-// Authorize stands in for p at the issuer's sign-in page: it reads the
-// authorization request a relying party built and answers what the issuer
-// redirects the browser back with.
+// Authorize stands in for p at the issuer's sign-in page: it reads the request
+// a relying party built, parameters or a request object ([Issuer.RegisterKeys]),
+// and answers what the issuer redirects the browser back with.
 func (i *Issuer) Authorize(authorizationURL string, p Person) (Callback, error) {
 	u, err := url.Parse(authorizationURL)
 	if err != nil {
@@ -342,6 +353,9 @@ func (i *Issuer) Authorize(authorizationURL string, p Person) (Callback, error) 
 		return Callback{}, fmt.Errorf("oidctest: %s is not this issuer's authorization endpoint", u.Redacted())
 	}
 	q := u.Query()
+	if q.Has("request") {
+		return i.authorizeRequest(q, p)
+	}
 	switch {
 	case q.Get("response_type") != "code":
 		return Callback{}, errors.New("oidctest: response_type is not code")
@@ -352,15 +366,20 @@ func (i *Issuer) Authorize(authorizationURL string, p Person) (Callback, error) 
 	case q.Get("code_challenge") == "":
 		return Callback{}, errors.New("oidctest: no code_challenge")
 	}
+	return i.grantCode(q.Get("client_id"), q.Get("redirect_uri"), q.Get("code_challenge"),
+		q.Get("code_challenge_method"), q.Get("nonce"), q.Get("state"), p), nil
+}
+
+// grantCode mints the code an authorization request answers p with.
+func (i *Issuer) grantCode(clientID, redirect, challenge, method, nonce, state string,
+	p Person) Callback {
+
 	code := random()
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.codes[code] = &grant{
-		clientID: q.Get("client_id"), redirect: q.Get("redirect_uri"),
-		challenge: q.Get("code_challenge"), method: q.Get("code_challenge_method"),
-		nonce: q.Get("nonce"), person: p,
-	}
-	return Callback{Code: code, State: q.Get("state"), RedirectURI: q.Get("redirect_uri")}, nil
+	i.codes[code] = &grant{clientID: clientID, redirect: redirect, challenge: challenge,
+		method: method, nonce: nonce, person: p}
+	return Callback{Code: code, State: state, RedirectURI: redirect}
 }
 
 func (i *Issuer) serveDocument(w http.ResponseWriter, r *http.Request) {
@@ -377,8 +396,12 @@ func (i *Issuer) serveDocument(w http.ResponseWriter, r *http.Request) {
 		"scopes_supported":                      []string{"openid", "email"},
 	}
 	i.mu.Lock()
-	edit := i.document
+	edit, reads := i.document, len(i.clientKeys) > 0
 	i.mu.Unlock()
+	if reads {
+		doc["request_parameter_supported"] = true
+		doc["request_object_signing_alg_values_supported"] = []string{"ES256", "RS256"}
+	}
 	if edit != nil {
 		edit(doc)
 	}

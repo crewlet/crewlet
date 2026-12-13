@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
 
@@ -47,7 +48,7 @@ func TestAnUnsetIntervalTicksAtTheProductionCadence(t *testing.T) {
 // a node answering nothing about its company, on no chart and no directory.
 // Each case sets the one option its subject is.
 func quietOptions() Options {
-	return Options{
+	return Options{Fleet: fleettime.New(nil, nil),
 		Health:    func() Health { return nodeHealth{Status: "ok"} },
 		Posture:   func(Health) FramePosture { return FrameLive },
 		Seats:     func() tokens.Seats { return tokens.Seats{} },

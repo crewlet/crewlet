@@ -14,8 +14,10 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -206,7 +208,7 @@ func growthToolsAudited(t *testing.T, product builtin.GrowthProduct) (map[string
 	_, _, chart := sshFixture(t)
 	reg := tools.NewRegistry()
 	audit := &growthAudit{}
-	if _, err := builtin.Register(reg, builtin.Deps{Growth: builtin.GrowthDeps{
+	if _, err := builtin.Register(reg, builtin.Deps{Growth: builtin.GrowthDeps{Clock: fleettime.New(nil, nil),
 		Products: []builtin.GrowthProduct{product}, Requesters: healthRequesters(), Chart: chart,
 		Audit: audit}}); err != nil {
 		t.Fatal(err)
@@ -231,7 +233,7 @@ func TestAGrowthToolNeedsTheAccessLog(t *testing.T) {
 	t.Parallel()
 	_, _, chart := sshFixture(t)
 	reg := tools.NewRegistry()
-	if _, err := builtin.Register(reg, builtin.Deps{Growth: builtin.GrowthDeps{
+	if _, err := builtin.Register(reg, builtin.Deps{Growth: builtin.GrowthDeps{Clock: fleettime.New(nil, nil),
 		Products: []builtin.GrowthProduct{&fakeAds{}}, Requesters: healthRequesters(), Chart: chart}}); err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +258,7 @@ func TestAHeldGrowthCallsAskIsRecordedOnceItIsHeld(t *testing.T) {
 	ctx := turnctx.WithJob(asSeat("sre"), "launch-1")
 	turn := growthTurn(t, "sre")
 	ask := func(desk *askDesk) (tools.Result, bool) {
-		return builtin.NewCallHold(desk, callSeal(t), nil, nil).Hold(ctx, turn, tools.HeldCall{
+		return builtin.NewCallHold(desk, callSeal(t), nil, nil, sandboxtest.Fleet(nil)).Hold(ctx, turn, tools.HeldCall{
 			Name: growthSpendTool, Entry: entry, Args: map[string]any{"campaign": "c1", "daily_budget": "60.00"}})
 	}
 	desk := &askDesk{outcome: sandbox.AskRecorded}
@@ -362,7 +364,7 @@ func TestAGrowthWriteIsMadeOnlyWithinItsToolsClass(t *testing.T) {
 		}
 	}
 	desk := &askDesk{outcome: sandbox.AskRecorded}
-	hold := builtin.NewCallHold(desk, callSeal(t), nil, nil)
+	hold := builtin.NewCallHold(desk, callSeal(t), nil, nil, sandboxtest.Fleet(nil))
 	entry, _ := reg.Lookup(growthSpendTool)
 	ctx := turnctx.WithJob(asSeat("sre"), "launch-1")
 	got, _ := hold.Hold(ctx, growthTurn(t, "sre"), tools.HeldCall{Name: growthSpendTool, Entry: entry,
@@ -413,7 +415,7 @@ func TestAGrowthSpendOrAdminCallIsHeldForAnAdministrator(t *testing.T) {
 	}
 
 	desk := &askDesk{outcome: sandbox.AskRecorded}
-	hold := builtin.NewCallHold(desk, callSeal(t), nil, nil)
+	hold := builtin.NewCallHold(desk, callSeal(t), nil, nil, sandboxtest.Fleet(nil))
 	entry, _ := reg.Lookup(growthSpendTool)
 	ctx := turnctx.WithJob(asSeat("sre"), "launch-1")
 	got, isHeld := hold.Hold(ctx, growthTurn(t, "sre"), tools.HeldCall{Name: growthSpendTool, Entry: entry,
@@ -427,7 +429,7 @@ func TestAGrowthSpendOrAdminCallIsHeldForAnAdministrator(t *testing.T) {
 		t.Fatalf("the held spend call does not validate: %v", err)
 	}
 	if h.Approvers != sandbox.HeldApproversAdmin || h.Act != string(delegated.KindAdSpend) ||
-		h.Binding != ads.binding() || !h.LapsesAt.Equal(h.HeldAt.Add(sandbox.HeldLapse)) ||
+		h.Binding != ads.binding() || h.LapsesAt.IsZero() ||
 		len(ask.Decision.Options) != 2 || ask.Question != "May sre raise Summer sale's daily budget from 50.00 to 60.00 EUR?" {
 		t.Errorf("the held call is %+v asked %q with %d options", h, ask.Question, len(ask.Decision.Options))
 	}
@@ -452,7 +454,7 @@ func TestAHeldToolsBrakeIsMadeAtOnce(t *testing.T) {
 	ads := &fakeAds{levels: map[string]growth.Level{"sre": growth.LevelOperate}, budget: "50"}
 	_, reg := growthTools(t, ads)
 	desk := &askDesk{outcome: sandbox.AskRecorded}
-	hold := builtin.NewCallHold(desk, callSeal(t), nil, nil)
+	hold := builtin.NewCallHold(desk, callSeal(t), nil, nil, sandboxtest.Fleet(nil))
 	entry, _ := reg.Lookup(growthSpendTool)
 	ctx := turnctx.WithJob(asSeat("sre"), "launch-1")
 	got, isHeld := hold.Hold(ctx, growthTurn(t, "sre"), tools.HeldCall{Name: growthSpendTool, Entry: entry,

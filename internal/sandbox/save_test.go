@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 )
@@ -95,7 +96,7 @@ func ledgerEntries(t *testing.T, n int, size int64, until time.Time) []byte {
 	t.Helper()
 	ledger := saveLedger{V: saveLedgerVersion}
 	for range n {
-		ledger.Entries = append(ledger.Entries, savedEntry{ID: uuid.New(), Until: until, Bytes: size})
+		ledger.Entries = append(ledger.Entries, savedEntry{ID: uuid.New(), Until: fleettime.StoredDeadline(until), Bytes: size})
 	}
 	raw, err := json.Marshal(ledger)
 	if err != nil {
@@ -230,7 +231,7 @@ func TestASeatsSavesStayWithinItsAllowance(t *testing.T) {
 				t.Fatalf("beside an entry ended a minute ago, the save came to %+v, want it landed", out)
 			}
 			if got := ledgerOf(t, ledger, "swe"); len(got.Entries) != 1 ||
-				!got.Entries[0].Until.Equal(rig.coordinator.now().Add(saveLedgerHold)) {
+				!got.Entries[0].Until.Shown().Equal(rig.coordinator.now().Add(saveLedgerHold)) {
 				t.Errorf("the seat's ledger holds %+v, want the lapsed entry gone and the save's held for %v",
 					got.Entries, saveLedgerHold)
 			}

@@ -209,6 +209,9 @@ func (c countingMeter) Refused(context.Context) (toolloop.SpendOutcome, bool) {
 	return toolloop.SpendOutcome{OK: false, Scope: "org", Used: c.m.total, Limit: c.m.total - last}, true
 }
 
+// Day is the day no charge names: this fake cuts none.
+func (countingMeter) Day() string { return "" }
+
 // publisher captures the batch summary event.
 type publisher struct {
 	mu     sync.Mutex
@@ -1336,6 +1339,9 @@ type standingMeter struct{ countingMeter }
 func (s standingMeter) Refused(context.Context) (toolloop.SpendOutcome, bool) {
 	return toolloop.SpendOutcome{OK: false, Scope: "agent", Used: 120, Limit: 100}, true
 }
+
+// Day is the day no charge names: this fake cuts none.
+func (standingMeter) Day() string { return "" }
 
 // A REFUSAL THE SEAT ALREADY HOLDS STOPS EVERY WORKER BEFORE ITS CALL.
 //
@@ -2938,6 +2944,9 @@ func (b blockingMeter) Refused(ctx context.Context) (toolloop.SpendOutcome, bool
 	return b.inner.Refused(ctx)
 }
 
+// Day is the day no charge names: this fake cuts none.
+func (blockingMeter) Day() string { return "" }
+
 // errOnceMeter fails the FIRST charge and serves the rest, so a test can put a
 // store blip in the middle of a batch.
 type errOnceMeter struct {
@@ -2957,6 +2966,9 @@ func (e errOnceMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendOutc
 func (e errOnceMeter) Refused(ctx context.Context) (toolloop.SpendOutcome, bool) {
 	return e.inner.Refused(ctx)
 }
+
+// Day is the day no charge names: this fake cuts none.
+func (errOnceMeter) Day() string { return "" }
 
 // refuseOnceMeter refuses the FIRST charge and serves the rest, so a test can
 // watch what a definite refusal does to a shared reservation. The refused
@@ -2986,6 +2998,9 @@ func (r refuseOnceMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendO
 func (r refuseOnceMeter) Refused(context.Context) (toolloop.SpendOutcome, bool) {
 	return toolloop.SpendOutcome{}, false
 }
+
+// Day is the day no charge names: this fake cuts none.
+func (refuseOnceMeter) Day() string { return "" }
 
 // skillFor is a one-skill catalogue that fires only when its tool is in
 // scope, so a test can watch which tools the prompt's skill scope covers.

@@ -182,7 +182,8 @@ func (s *Service) sshPromote(w http.ResponseWriter, r *http.Request, fc fleetCom
 		func() map[string]any { return extra })
 }
 
-// latestTest is host's latest test with authority as the host is now, or nil.
+// latestTest is host's last test written with authority as the host is now,
+// or nil: one entry per host and authority holds only its last.
 func latestTest(tests []coord.SSHTest, h config.SSHHost, authority string) *coord.SSHTest {
 	digest := sshint.HostDigest(h)
 	for i := range tests {

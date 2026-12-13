@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/provision"
 )
@@ -59,8 +60,13 @@ type SyncInput struct {
 	// Nil holds every seat that shared one, as if it were never replaced.
 	Written Written
 
-	// Now is the clock; nil is the wall clock in UTC.
+	// Now is the clock a record is dated on; nil is the wall clock in UTC.
 	Now func() time.Time
+
+	// Fleet is the fleet's time a seat's grants are judged live on (the
+	// engine's FleetTime), so a grant leaves the credential before any node
+	// would stop honouring it. Required.
+	Fleet fleettime.Clock
 
 	// OnDrift is told of every drift a sync restored (D2), for the
 	// drift_restored event. Nil records none.
@@ -99,6 +105,10 @@ type SyncReport struct {
 func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 	if in.Vendor == nil || in.Ledger == nil {
 		return SyncReport{}, errors.New("seataccess: a sync needs its vendor and the ledger")
+	}
+	if in.Fleet.IsZero() {
+		return SyncReport{}, errors.New("seataccess: a sync judges grants on the fleet's time; " +
+			"set SyncInput.Fleet to the engine's FleetTime()")
 	}
 	if in.Open.Config == nil {
 		return SyncReport{}, integration.ErrNotConfigured
@@ -153,13 +163,18 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 			observeSeats = append(observeSeats, SeatRef{Handle: h, Name: records[h].Name})
 		}
 	}
-	obs, err := sess.Observe(ctx, ObserveInput{Seats: observeSeats, Records: records})
+	obs, err := sess.Observe(ctx, ObserveInput{Seats: observeSeats, Records: records, Fleet: in.Fleet})
 	unread, partial := errors.AsType[SeatFaults](err)
 	if err != nil && !partial {
 		return SyncReport{}, fmt.Errorf("seataccess: read %s back: %w", kind, err)
 	}
+	// THE NODE'S CLOCK IS READ BEFORE THE FLEET'S IS PINNED: a step's settling
+	// is converted as Until − now on these readings ([syncer.settlingOf]), so
+	// the pin, read after, only moves it later than the write plus its window.
+	passNow := now()
+	passFleet := in.Fleet.Pinned()
 	s := &syncer{
-		in: in, cat: cat, kind: kind, sess: sess, refs: refs, now: now(),
+		in: in, cat: cat, kind: kind, sess: sess, refs: refs, now: passNow, fleet: passFleet,
 		options: map[Lane]Options{}, records: records,
 		report: SyncReport{Records: map[string]Record{}},
 	}
@@ -226,6 +241,7 @@ type syncer struct {
 	sess    Session
 	refs    config.VariableReferences
 	now     time.Time
+	fleet   fleettime.Clock // the pass's one reading of the fleet's time, as now is of the node's clock
 	options map[Lane]Options
 	report  SyncReport
 	// records is every seat's record of the kind as the pass began, so an
@@ -254,7 +270,7 @@ func (s *syncer) seat(
 	want := map[Lane]Desired{}
 	if inDoc && !s.in.Disconnect {
 		for _, lane := range lanes {
-			want[lane], _ = DesiredAt(seat.Role, lane, s.now)
+			want[lane], _ = DesiredAt(seat.Role, lane, s.fleet)
 		}
 	}
 	// AN ACCOUNT THE VENDOR SHOWS ON IS ACTIVE, whoever turned it on: a
@@ -688,6 +704,8 @@ func (s *syncer) take(
 		if err == nil {
 			err = s.absorb(ctx, rec, step, res, &eff)
 		}
+		// A WRITE THE STEP MADE SETTLES whether or not the step then failed.
+		settling = settling.later(s.settlingOf(res.Settling))
 		if err != nil {
 			result.Steps = append(result.Steps, StepOutcome{Step: step})
 			result.Outcome = OutcomeFailed
@@ -695,9 +713,6 @@ func (s *syncer) take(
 			break
 		}
 		prior = append(prior, res)
-		if res.Settling != nil {
-			settling = res.Settling
-		}
 		done := StepOutcome{Step: step, Done: true}
 		if res.Did != "" {
 			done.Text = res.Did
@@ -705,9 +720,11 @@ func (s *syncer) take(
 		result.Steps = append(result.Steps, done)
 	}
 	s.finish(rec, lane, want, have, result)
-	if settling.active(s.now) && want.Enabled {
+	// A LANE TURNED OFF KEEPS ITS SETTLING too: its tool reads off whatever it
+	// holds, and a vendor's read-back bound counts from the write it marks.
+	if settling.active(s.fleet) {
 		lr := rec.Lanes[lane]
-		lr.Settling = settling
+		lr.Settling = lr.Settling.later(settling)
 		rec.Lanes[lane] = lr
 	}
 	switch result.Outcome {
@@ -848,14 +865,32 @@ func (s *syncer) forget(ctx context.Context, rec *Record, fields []string) error
 	return nil
 }
 
+// settlingOf is a step's settling converted at receipt (ADR-0203): what is
+// left of its vendor's guess on the pass's reading of this node's clock,
+// minted on the pass's pinned fleet reading, held to [fleettime.WindowClockErr].
+// Nil for none.
+func (s *syncer) settlingOf(st *StepSettling) *Settling {
+	if st == nil {
+		return nil
+	}
+	return &Settling{Reason: st.Reason, Until: SettleClock(s.fleet).DeadlineIn(st.Until.Sub(s.now))}
+}
+
+// widestDeadline is a deadline on the pass's reading that encodes as long as
+// any can: nine fractional digits, as a record's settling may carry.
+func (s *syncer) widestDeadline() fleettime.Deadline {
+	dl := SettleClock(s.fleet).DeadlineIn(0)
+	return dl.Plus(time.Duration(999_999_999 - dl.Shown().Nanosecond()))
+}
+
 // finish records how a lane's sync ended: on success the document's setting
 // is what was applied and what the vendor now holds.
 func (s *syncer) finish(rec *Record, lane Lane, want Desired, have Observed, result SyncResult) {
 	lr := rec.Lanes[lane]
 	lr.Sync = &result
 	lr.Observed, lr.ObservedAt = have, s.now
-	// A GRANT THAT HAS SETTLED, or one for a lane now off, holds nothing.
-	if !lr.Settling.active(s.now) || !want.Enabled {
+	// A GRANT THAT HAS SETTLED holds nothing.
+	if !lr.Settling.active(s.fleet) {
 		lr.Settling = nil
 	}
 	if result.Outcome == OutcomeOK {
@@ -938,7 +973,7 @@ func (s *syncer) fits(rec Record, lane Lane, want Desired, have Observed, steps 
 		s.finish(&sized, lane, want, have, outcome)
 		lr := sized.Lanes[lane]
 		lr.Words = words
-		lr.Settling = &Settling{Reason: widest, Until: s.now}
+		lr.Settling = &Settling{Reason: widest, Until: s.widestDeadline()}
 		sized.Lanes[lane] = lr
 		if !sized.fitsItsClass() {
 			return false

@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bufio"
 	"bytes"
 	"reflect"
 	"strings"
@@ -10,23 +11,31 @@ import (
 
 // Held implements [sandbox.LiveReading]: the bytes the reading holds between
 // its reads, measured off what it holds ([heldBytes]), never a bound: each
-// stream's decoding and text, and the buffer its lines are read through,
-// which is bufio's and so [heldBytes] leaves to its holder.
+// stream's decoding and text, and the reader its lines are read through
+// ([readerBytes]).
 func (f *follower) Held() int64 {
 	n := heldBytes(f)
 	for _, s := range []*liveStream{&f.events, &f.errs} {
-		if s.br != nil {
-			n += int64(s.br.Size())
-		}
+		n += readerBytes(s.br)
 	}
 	return n
 }
 
+// readerBytes is what br, a reading's own, holds: bufio's, so [heldBytes]
+// leaves it to its holder.
+func readerBytes(br *bufio.Reader) int64 {
+	if br == nil {
+		return 0
+	}
+	return allocBytes(reflect.TypeFor[bufio.Reader]().Size(), true) + allocBytes(uintptr(br.Size()), false)
+}
+
 // heldBytes is what v, a pointer, holds: its value and everything it reaches
 // that is its own, each string's bytes, each slice's capacity, each map's
-// entries ([mapEntryBytes]), each pointer's value once. It follows no pointer
-// or interface to what is shared rather than held ([sharedType]), and a
-// redaction stream is measured through [streamRetained].
+// layout ([mapBytes]), each pointer's value once, each allocation at the size
+// the heap gives it ([allocBytes]). It follows no pointer or interface to what
+// is shared rather than held ([sharedType]), and a redaction stream is
+// measured through [streamRetained].
 //
 // A MEASURE OF CONTENT BY ITS TYPES, so a field a decoder gains is counted the
 // day it is added, where a sum written per decoder would miss it. The
@@ -117,7 +126,7 @@ func (m *measure) pointer(p reflect.Value) int64 {
 // own is what p, a pointer counted once, holds: its value and beyond it.
 func (m *measure) own(p reflect.Value) int64 {
 	e := p.Elem()
-	return int64(e.Type().Size()) + m.inside(e)
+	return allocBytes(e.Type().Size(), holdsPointers(e.Type())) + m.inside(e)
 }
 
 // beyond is what v, a value inside its holder, holds past its inline bytes:
@@ -137,12 +146,12 @@ func (m *measure) beyond(v reflect.Value) int64 {
 func (m *measure) inside(v reflect.Value) int64 {
 	switch v.Kind() {
 	case reflect.String:
-		return int64(v.Len())
+		return allocBytes(uintptr(v.Len()), false)
 	case reflect.Slice:
 		if v.IsNil() {
 			return 0
 		}
-		n := int64(v.Cap()) * int64(v.Type().Elem().Size())
+		n := allocBytes(uintptr(v.Cap())*v.Type().Elem().Size(), holdsPointers(v.Type().Elem()))
 		if holdsPointers(v.Type().Elem()) {
 			for i := range v.Len() {
 				n += m.beyond(v.Index(i))
@@ -162,7 +171,13 @@ func (m *measure) inside(v reflect.Value) int64 {
 		case isRule(v.Type()):
 			return 0
 		case v.Type() == idSetType:
-			return v.FieldByIndex(idSetHeld).Int()
+			ids := v.FieldByIndex(idSetIDs)
+			if ids.IsNil() {
+				return v.FieldByIndex(idSetHeld).Int()
+			}
+			return mapBytes(ids.Type(), ids.Len()) + v.FieldByIndex(idSetHeld).Int()
+		case isPeakMap(v.Type()):
+			return m.mapIn(v.Field(0), int(v.Field(1).Int()))
 		}
 		var n int64
 		for i := range v.NumField() {
@@ -170,17 +185,7 @@ func (m *measure) inside(v reflect.Value) int64 {
 		}
 		return n
 	case reflect.Map:
-		if v.IsNil() {
-			return 0
-		}
-		t := v.Type()
-		n := int64(v.Len()) * mapEntryBytes(t)
-		if holdsPointers(t.Key()) || holdsPointers(t.Elem()) {
-			for it := v.MapRange(); it.Next(); {
-				n += m.beyond(it.Key()) + m.beyond(it.Value())
-			}
-		}
-		return n
+		return m.mapIn(v, v.Len())
 	case reflect.Pointer:
 		return m.pointer(v)
 	case reflect.Interface:
@@ -194,16 +199,35 @@ func (m *measure) inside(v reflect.Value) int64 {
 		if sharedType(e.Type()) {
 			return 0
 		}
-		return int64(e.Type().Size()) + m.beyond(e)
+		return allocBytes(e.Type().Size(), holdsPointers(e.Type())) + m.beyond(e)
 	}
 	return 0
 }
 
-// idSet is a set of ids that counts the bytes it holds as ids are added, so
-// the measure charges it that count ([measure.inside]) rather than walking
-// it: a decoder's message ids, one a request, are the only state of a
-// reading that grows with its run's requests, and a walk of fifty thousand
-// took 4 ms and fifty thousand allocations on every read.
+// mapIn is what v, a map, holds having had puts keys put in it ([mapBytes]),
+// and what its keys and values hold beyond. A map a reading holds either
+// never deletes, so its entries are its puts, or is a [peakMap]
+// (TestEveryMapAReadingHoldsIsChargedAtItsPuts).
+func (m *measure) mapIn(v reflect.Value, puts int) int64 {
+	if v.IsNil() {
+		return 0
+	}
+	t := v.Type()
+	n := mapBytes(t, max(puts, v.Len()))
+	if holdsPointers(t.Key()) || holdsPointers(t.Elem()) {
+		for it := v.MapRange(); it.Next(); {
+			n += m.beyond(it.Key()) + m.beyond(it.Value())
+		}
+	}
+	return n
+}
+
+// idSet is a set of ids that counts its ids' bytes as ids are added, so the
+// measure charges that count and its map's layout at its entries, which never
+// delete ([measure.inside]), rather than walking it: a decoder's message ids,
+// one a request, are the only state of a reading that grows with its run's
+// requests, and a walk of fifty thousand took 4 ms and fifty thousand
+// allocations on every read.
 type idSet struct {
 	ids  map[string]struct{}
 	held int64
@@ -218,7 +242,7 @@ func (s *idSet) add(id string) {
 		s.ids = map[string]struct{}{}
 	}
 	s.ids[id] = struct{}{}
-	s.held += idEntryBytes + int64(len(id))
+	s.held += allocBytes(uintptr(len(id)), false)
 }
 
 // len is how many ids s holds.
@@ -232,27 +256,23 @@ func (s *idSet) has(id string) bool {
 
 var (
 	idSetType = reflect.TypeFor[idSet]()
-	idSetHeld = func() []int {
-		f, _ := idSetType.FieldByName("held")
-		return f.Index
-	}()
-	// idEntryBytes is what an id takes in an [idSet] beside its bytes,
-	// as [mapEntryBytes] counts any map's entry.
-	idEntryBytes = mapEntryBytes(reflect.TypeFor[map[string]struct{}]())
+	idSetHeld = idSetField("held")
+	idSetIDs  = idSetField("ids")
 )
 
-// mapEntryBytes is what one entry of a map of type t takes: its key and value
-// in a slot, and the slot's control byte, at the seven eighths a map fills
-// its groups to before it grows.
-func mapEntryBytes(t reflect.Type) int64 {
-	return (int64(t.Key().Size()+t.Elem().Size()) + 1) * 8 / 7
+// idSetField is the index of an [idSet]'s field.
+func idSetField(name string) []int {
+	f, _ := idSetType.FieldByName(name)
+	return f.Index
 }
 
-// holdsPointers reports whether a value of t reaches memory beyond its own
-// bytes, which [measure.beyond] then walks.
+// holdsPointers reports whether a value of t holds pointers: memory beyond its
+// own bytes, which [measure.beyond] then walks, and which the allocator scans
+// ([allocBytes]).
 func holdsPointers(t reflect.Type) bool {
 	switch t.Kind() {
-	case reflect.String, reflect.Slice, reflect.Map, reflect.Pointer, reflect.Interface:
+	case reflect.String, reflect.Slice, reflect.Map, reflect.Pointer, reflect.Interface,
+		reflect.Chan, reflect.Func, reflect.UnsafePointer:
 		return true
 	case reflect.Array:
 		return holdsPointers(t.Elem())

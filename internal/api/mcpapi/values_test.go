@@ -23,6 +23,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -166,7 +167,7 @@ func (f *valueChecker) CheckServer(ctx context.Context, req mcpapi.CheckRequest)
 func valueSurface(t *testing.T, checker mcpapi.Checker, docs *fakeDocuments, store *fleetsecrets.Store,
 	audit *recordedAudit) *mcpapi.Service {
 	t.Helper()
-	svc, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return docs.company },
+	svc, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return docs.company },
 		Registry: &fakeRegistry{}, Detail: noDetail, Restarter: &fakeRestarter{}, Checker: checker,
 		Documents: docs, Values: store, SignIns: &fakeSignIns{}, Audit: audit,
 		Now: func() time.Time { return time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC) }})
@@ -348,7 +349,7 @@ func TestAValueIsDecidedBeforeItIsRead(t *testing.T) {
 	}
 	assistant := iam.Principal{ID: uuid.New(), Login: "ana.admin", Kind: iam.KindPerson,
 		Seat: "ana", Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 		Via:      iam.AssistName(uuid.Must(uuid.NewV7())), AssistScope: iam.AssistScopeExec}
 	code, raw = put(t, svc, assistant, "/mcp-servers/sentry/values/Authorization", valueBody(theValue))
 	if code != http.StatusForbidden {
@@ -356,14 +357,14 @@ func TestAValueIsDecidedBeforeItIsRead(t *testing.T) {
 	}
 	// CONFIG.WRITE ON ITS OWN: today the same rows admit both verbs, so a
 	// guard refusing config.write alone is what tells them apart.
-	noConfigWrite, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return docs.company },
+	noConfigWrite, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return docs.company },
 		Registry: &fakeRegistry{}, Detail: noDetail, Restarter: &fakeRestarter{}, Checker: checker,
 		Documents: docs, Values: store, SignIns: &fakeSignIns{}, Audit: audit,
 		Guard: func(r *http.Request, p authz.Policy) authz.Decision {
 			if p.Action == authz.ActionConfigWrite {
 				return authz.Decision{Allowed: false}
 			}
-			return authz.ContextGuard(authz.NoChart{})(r, p)
+			return authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil))(r, p)
 		}})
 	if err != nil {
 		t.Fatal(err)
@@ -490,7 +491,7 @@ func TestAValueIsTestedWithItsEntryAsTheActiveRevisionStatesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := mcpapi.New(mcpapi.Options{Company: func() *config.Company { return applied },
+	svc, err := mcpapi.New(mcpapi.Options{Clock: fleettime.New(nil, nil), Company: func() *config.Company { return applied },
 		Registry: &fakeRegistry{}, Detail: noDetail, Restarter: &fakeRestarter{}, Checker: checker,
 		Documents: docs, Values: valueStore(t), SignIns: &fakeSignIns{}, Audit: &recordedAudit{},
 		Now: func() time.Time { return time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC) }})

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { InertWebSocket, LayoutClient, actsApplied, sidewaysScrollers } from "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import type { WorkItemDetail, WorkWatch } from "~/protocol/index.ts";
 import { ItemRail } from "./Rail.tsx";
 
@@ -115,7 +116,7 @@ async function mountRail(width: number, theme: "light" | "dark"): Promise<HTMLEl
     ),
   );
   await document.fonts.ready;
-  for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+  await laidOut();
   return host;
 }
 

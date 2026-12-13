@@ -2,8 +2,8 @@ package configapi
 
 import (
 	"context"
-	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
 
@@ -29,8 +29,8 @@ func WriteBackNamed(merged, restored []byte, patch map[string]any) ([]byte, erro
 // one snapshot of the seat claims, over a case's own snapshot instead — so a
 // case about what holds a seat drives the production fold rather than a fake
 // of its answer.
-func ClaimHolders(read func(context.Context, time.Time) (iamdomain.SeatClaims,
-	error)) Holders {
+func ClaimHolders(read func(context.Context, fleettime.Clock) (iamdomain.SeatClaims,
+	error), fleet fleettime.Clock) Holders {
 
-	return claimHolders(read)
+	return claimHolders(read, fleet)
 }

@@ -59,7 +59,8 @@ func TestALossTheStoreDidNotRecordIsNotAnnounced(t *testing.T) {
 	rig.runner.Lose(Result{})
 	refusing := &refusingStore{inner: rig.pending, refuse: refusals("MarkLost")}
 	w, err := NewWaiter(WaiterOptions{
-		Queue: rig.queue, Pending: refusing, Manager: rig.managers,
+		Fleet: fleetOf(func() time.Time { return rig.now }),
+		Queue: rig.queue, Pending: refusing, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 		Now: func() time.Time { return rig.now },
 	})
 	if err != nil {
@@ -84,7 +85,7 @@ func TestABoxGoneFromWhereItRanIsALoss(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	run := rig.launch("t1")
-	rig.provider.Vanished[run.SandboxID] = true
+	rig.provider.Vanish(run.SandboxID, true)
 
 	for range MinConnectFailures {
 		rig.tick()

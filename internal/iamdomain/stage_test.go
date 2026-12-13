@@ -162,7 +162,7 @@ func enrolSarah(t *testing.T, rig *writeRig, id string) {
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: "Sarah Chen", Email: "sarah.chen@example.com",
 		Login: "sarah.chen", OpID: "op-" + id, Reason: "the joiner",
-		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkExpiry,
+		Seat: rig.vacantSeat("sarah-chen"), LinkExpiresAt: firstLinkDeadline,
 		Grants: []iam.Grant{iam.GrantWorklet, iam.GrantDoclet},
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
@@ -203,7 +203,7 @@ func TestASuspensionEndsTheSessionsItCutsOff(t *testing.T) {
 		_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person,
 			AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
-			ProvedAt:          time.Now().UTC(), OpID: "session:" + lineage,
+			ProvedAt:          fleettime.New(nil, nil).Proved(), OpID: "session:" + lineage,
 		})
 		return err
 	}); err != nil {

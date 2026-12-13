@@ -201,7 +201,7 @@ The GitHub form's security properties hold here: the helper is scoped to the hos
 
 Every commit the seat makes as itself also credits Crewlet, with `Co-authored-by: Crewlet <noreply@crewlet.com>` and the run's `Crewlet-Run:`. Git adds them through a hook the box is given; a person's commit the seat amends or rebases is left alone; `providers.sandbox.commit_attribution: false` turns it off ([Commit attribution](../concepts/code-sandbox.md#commit-attribution)).
 
-Once an MR exists, GitLab tools stay on the **read/review/track** side: agents read its diff, comment, approve, and follow its webhooks to report back to the requester. As with GitHub, an agent that starts async work whose result returns in a later turn (an MR awaiting review) should capture the context with `reflect_and_persist(ttl_days=30)`, so the original ask, project and MR number surface in its `## Personal memory` block on the review-notification turn.
+Once an MR exists, GitLab tools stay on the **read/review/track** side: agents read its diff, comment, approve, and follow its webhooks to report back to the requester. As with GitHub, an agent that starts async work whose result returns in a later turn (an MR awaiting review) should capture the context with `reflect_and_persist(kind="short", ttl_days=30)`, so the original ask, project and MR number surface in its `## Personal memory` block on the review-notification turn.
 
 ---
 

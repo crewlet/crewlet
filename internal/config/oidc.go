@@ -94,6 +94,20 @@ func (o APIOIDC) validate(path, apiPath Path, api API) error {
 	return p.err()
 }
 
+// validateKeyring holds a node with an issuer to [oidc.MaxRequestKeys] keyring
+// entries, since it publishes a key for each (ADR-0208); a Vault keyring is
+// counted once unwrapped, at start.
+func (o APIOIDC) validateKeyring(path Path, s Secrets) error {
+	if !o.Configured() || len(s.Keys) <= oidc.MaxRequestKeys {
+		return nil
+	}
+	var p problems
+	p.add(at(path, "keys"), ErrOutOfRange, "holds %d keys, and a node with an issuer "+
+		"(api.auth.oidc) publishes a key for each, at most %d. "+
+		"Drop a retired key (the last step of its rotation)", len(s.Keys), oidc.MaxRequestKeys)
+	return p.err()
+}
+
 // checkIssuer holds the issuer to OpenID Connect's shape for it, through the
 // relying party's own check ([oidc.CheckIssuer]), so the file and the engine
 // can never disagree on an issuer.

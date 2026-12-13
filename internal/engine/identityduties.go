@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/schedule"
@@ -125,7 +124,7 @@ func (e *Engine) identityDutiesFor(boot *config.Bootstrap) []identityDuty {
 	if c == nil || boot == nil || !e.profile.RunsWorkers() {
 		return nil
 	}
-	writer := c.iamWriter
+	writer, logClock := c.iamWriter, c.iamLog
 	horizons := iamdomain.Horizons{
 		Changes:  boot.API.Auth.Audit.Changes(),
 		Sessions: boot.API.Auth.Audit.Sessions(),
@@ -137,7 +136,7 @@ func (e *Engine) identityDutiesFor(boot *config.Bootstrap) []identityDuty {
 
 	return []identityDuty{
 		duty(identitySweepDuty, IdentitySweepInterval, func(ctx context.Context) {
-			sweepPass(ctx, writer, horizons, e.FleetTime())
+			sweepPass(ctx, writer, logClock, horizons)
 		}),
 	}
 }
@@ -177,9 +176,12 @@ func mine(ctx context.Context, duty identityDuty) bool {
 	return held
 }
 
-// sweepPass publishes one tick of the retention sweep.
-func sweepPass(ctx context.Context, writer *iamdomain.Writer, horizons iamdomain.Horizons, fleet fleettime.Clock) {
-	report, err := writer.Sweep(ctx, horizons, fleet)
+// sweepPass publishes one tick of the retention sweep, its horizons on the
+// identity log's clock.
+func sweepPass(ctx context.Context, writer *iamdomain.Writer, logClock iamdomain.LogClock,
+	horizons iamdomain.Horizons) {
+
+	report, err := writer.Sweep(ctx, logClock, horizons)
 	if err != nil {
 		identityLog.WarnContext(ctx, "iam_sweep_failed", "error", err.Error(),
 			"published", len(report.Published), "unknown", len(report.Unknown))
@@ -190,6 +192,7 @@ func sweepPass(ctx context.Context, writer *iamdomain.Writer, horizons iamdomain
 			"buckets", len(report.Published), "unknown", len(report.Unknown),
 			"changes_below", report.Plan.Changes,
 			"sessions_below", report.Plan.Sessions,
-			"expired_before", report.Plan.Expired)
+			"expired_before", report.Plan.Expired,
+			"closed_before", report.Plan.Closed)
 	}
 }

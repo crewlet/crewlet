@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 )
 
 // PositionsWidest is one key family of the positions register at its widest:
@@ -57,6 +58,14 @@ func plain(n int) string   { return strings.Repeat("a", n) }
 
 // numbered is a plain identifier of n bytes ending in i, so several differ.
 func numbered(i, n int) string { return fmt.Sprintf("a%0*d", n-1, i) }
+
+// widestPlanPage is a plan page at its bound as stored: an address whose query
+// is `&`, the one byte a URI holds that JSON escapes.
+func widestPlanPage() string {
+	const prefix = "https://h/?"
+	page := prefix + strings.Repeat("&", (coord.MaxPlanPageBytes-len(prefix))/6)
+	return page + plain(coord.MaxPlanPageBytes-coord.TextBytes(page))
+}
 
 // storedJSON is a JSON value stored as exactly size bytes, every one it can
 // escaped.
@@ -338,7 +347,7 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutWatchRun(ctx, "w-2", append([]byte{' '}, run...))
 		}})
 
-	retry := coord.ModelRetry{Key: escaped(coord.MaxModelEntryBytes), Mode: coord.RetryProbe, At: widestAt,
+	retry := coord.ModelRetry{Key: escaped(coord.MaxModelEntryBytes), Mode: coord.RetryProbe, Ask: seat,
 		By: actor, ByKind: iam.ActorOperator, OperatorID: credential}
 	add(PositionsWidest{Class: coord.ModelRetryClass, Key: coord.ModelRetryKey(retry.Key),
 		Bound: coord.SmallValueBytes, Record: retry,
@@ -393,7 +402,7 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
-	restart := coord.MCPRestart{Server: escaped(coord.MaxMCPServerNameBytes), Seat: seat, At: widestAt,
+	restart := coord.MCPRestart{Server: escaped(coord.MaxMCPServerNameBytes), Seat: seat, At: widestAt, Ask: seat,
 		By: actor, ByKind: iam.ActorOperator, OperatorID: credential}
 	add(PositionsWidest{Class: coord.MCPRestartClass, Key: coord.MCPRestartKey(restart.Entry()),
 		Bound: coord.SmallValueBytes, Record: restart,
@@ -467,19 +476,56 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
+	// AT ITS WIDEST AS REWRITTEN, carrying the queued instant the register
+	// stamped; queued, it is written with none, which is narrower.
 	mail := coord.PlatformMail{Key: plain(coord.MaxPlatformMailKeyBytes), Template: "a" + plain(63),
-		Sealed: plain(coord.MaxPlatformMailSealedBytes), QueuedAt: widestAt, Deadline: widestAt.Add(time.Hour),
-		NextAt: widestAt, Attempts: math.MaxInt, Answer: 599}
+		Sealed: plain(coord.MaxPlatformMailSealedBytes), QueuedAt: coord.StoredOn[coord.InPositions](widestAt),
+		DeadlineAfter: math.MaxInt64, NextAfter: math.MaxInt64, Attempts: math.MaxInt, Answer: 599}
+	queuedMail := mail
+	queuedMail.QueuedAt = coord.Stored[coord.InPositions]{}
 	add(PositionsWidest{Class: coord.PlatformMailClass, Key: coord.PlatformMailKey(mail.Key),
 		Bound: coord.SmallValueBytes, Record: mail,
 		Write: func(ctx context.Context, f coord.Fleet) error {
-			_, _, err := f.QueuePlatformMail(ctx, mail)
+			if _, _, err := f.QueuePlatformMail(ctx, queuedMail); err != nil {
+				return err
+			}
+			read, _, err := f.PlatformMail(ctx, mail.Key)
+			if err != nil {
+				return err
+			}
+			rewrite := mail
+			rewrite.QueuedAt, rewrite.Version = read.QueuedAt, read.Version
+			_, _, err = f.UpdatePlatformMail(ctx, rewrite)
 			return err
 		},
 		Past: func(ctx context.Context, f coord.Fleet) error {
-			past := mail
+			past := queuedMail
 			past.Sealed += "a"
 			_, _, err := f.QueuePlatformMail(ctx, past)
+			return err
+		}})
+
+	// THE WIDEST EXPORT: failed with every part named at its widest, the
+	// longest failure, the sealed recipient at its bound and a person's id.
+	widestExport := coord.CompanyExport{Seq: math.MaxUint64, ID: uuid.Max, State: coord.CompanyExportFailed,
+		Failure: "a" + plain(63), By: uuid.Max.String(), Sealed: plain(coord.MaxCompanyExportSealedBytes),
+		Verifier: strings.Repeat("f", 64), Attempts: math.MaxInt, RequestedAt: widestAt,
+		EndedAt: widestAt, ExpiresAt: widestAt.Add(time.Hour)}
+	for i := range coord.MaxCompanyExportParts {
+		widestExport.Parts = append(widestExport.Parts, objstore.Object{
+			Key:  objstore.KeyAt(widestAt.Add(time.Duration(i) * time.Millisecond)),
+			Hash: objstore.Hash(strings.Repeat("f", 64)), Size: math.MaxInt64})
+	}
+	add(PositionsWidest{Class: coord.CompanyExportClass, Key: coord.CompanyExportKey(coord.CompanyExportEntry(widestExport.Seq)),
+		Bound: coord.SmallValueBytes, Record: widestExport,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.StartCompanyExport(ctx, widestExport)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := widestExport
+			past.Parts = append(slices.Clone(past.Parts), past.Parts[0])
+			_, _, err := f.StartCompanyExport(ctx, past)
 			return err
 		}})
 
@@ -499,7 +545,11 @@ func WidestPositionsRecords() []PositionsWidest {
 		notices[i] = widestNotice(i)
 	}
 	limits := coord.OperatorLimits{MaxPeople: &widestLimit, MaxAgentSeats: &widestLimit,
-		MaxStorageBytes: &widestStorage, StorageCountsBackups: true, SetAt: widestAt, Notices: notices}
+		MaxStorageBytes: &widestStorage, StorageCountsBackups: true, SetAt: widestAt, Notices: notices,
+		// THE LONGEST REASON a hold takes, every feature withheld and a plan
+		// page of escaped bytes.
+		Hold: &coord.OperatorHold{Reason: coord.NoticeMaintenance, Since: widestAt}, Withheld: coord.Features,
+		PlanPage: widestPlanPage()}
 	add(PositionsWidest{Class: coord.OperatorLimitsClass, Key: coord.OperatorLimitsKey(),
 		Bound: coord.SmallValueBytes, Record: limits,
 		Write: func(ctx context.Context, f coord.Fleet) error {

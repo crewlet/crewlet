@@ -75,7 +75,7 @@ func TestAnIdentityChangeIsFiledUnderItsPersonAndEveryLeaver(t *testing.T) {
 		if err := rig.enrol(iamdomain.Creation{
 			PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 			Name: login, Email: login + "@example.com", Login: login,
-			Seat: rig.vacantSeat(on), LinkExpiresAt: firstLinkExpiry,
+			Seat: rig.vacantSeat(on), LinkExpiresAt: firstLinkDeadline,
 			OpID: "op-enrol-" + id, Reason: "a hire",
 		}); err != nil {
 			t.Fatalf("enrol %s onto %s: %v", login, on, err)

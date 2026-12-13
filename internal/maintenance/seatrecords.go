@@ -9,16 +9,16 @@ import (
 
 // A PERSONAL RECORD OF A SEAT THAT LEFT.
 //
-// A person's chat read state and Home board are each one record per HUMAN SEAT
-// (its next holder inherits it) that no clock ages, so one reconcile forgets
-// the records of seats that left, a job per kind. It is the mailbox
-// retirement's protocol (mailboxes.go) with its two rules:
+// A person's chat read state, Home board and Ask Crewlet instructions are each
+// one record per HUMAN SEAT (its next holder inherits it) that no clock ages,
+// so one reconcile forgets the records of seats that left, a job per kind, by
+// the mailbox retirement's two rules (mailboxes.go):
 //
-//   - ABSENCE IS OBSERVED, NOT INFERRED: the first sweep lacking a seat stamps
-//     its record, a sweep finding it back clears the stamp, and it is forgotten
-//     once the stamp is older than the kind's grace. The stamp is in the
-//     record: the duty moves.
-//   - UNKNOWN IS NEVER ABSENT: an unreadable roster stamps and forgets nothing.
+//   - ABSENCE IS OBSERVED, NOT INFERRED: the first sweep lacking a seat marks
+//     its record, a sweep finding it back clears the mark, and it is forgotten
+//     once the mark has stood the kind's grace on the record's bucket's clock,
+//     which stamps it ([coord.Absence], ADR-0210), so no holder's clock counts.
+//   - UNKNOWN IS NEVER ABSENT: an unreadable roster marks and forgets nothing.
 
 // HumanSeatRoster reads the handle of every HUMAN seat in the company the
 // fleet is pointed at.
@@ -33,15 +33,16 @@ type HumanSeatRoster func(ctx context.Context) ([]string, error)
 // slice of the coordination store to it.
 type seatRecords interface {
 	holders(ctx context.Context) ([]seatHolder, error)
-	setAbsence(ctx context.Context, handle string, since time.Time) (bool, error)
-	forget(ctx context.Context, handle string, absentBy time.Time) (bool, error)
+	setAbsence(ctx context.Context, handle string, absent bool) (bool, error)
+	forget(ctx context.Context, handle string, grace time.Duration) (bool, error)
 }
 
-// seatHolder is one seat holding a record, and when a sweep first found it
-// missing from the company (zero while the company has it).
+// seatHolder is one seat holding a record, whether a sweep found it missing
+// from the company, and since when as its bucket stamped it, for the log.
 type seatHolder struct {
-	handle      string
-	absentSince time.Time
+	handle string
+	absent bool
+	since  time.Time
 }
 
 // seatRecordKind is how one kind's job is named and said: job names the job
@@ -52,36 +53,37 @@ type seatRecordKind struct {
 }
 
 // seatRecordJobs is one kind's reconcile, for [Options.Jobs]: a [Fleet] job,
-// since the records are the company's, at the grace as its horizon, so the
-// cutoff a tick hands it is the instant an absence must have begun by. A
-// missing roster contributes nothing, as each kind's missing store does.
+// since the records are the company's, carrying its own horizon: the store
+// judges the grace on the record's bucket's clock. A missing roster
+// contributes nothing, as each kind's missing store does.
 func seatRecordJobs(kind seatRecordKind, records seatRecords, roster HumanSeatRoster,
 	grace time.Duration) []Job {
 
 	if roster == nil {
 		return nil
 	}
-	r := seatRecordReconcile{kind: kind, records: records, roster: roster}
-	return []Job{{Name: kind.job, Scope: Fleet, Horizon: Fixed(grace), Run: r.sweep}}
+	r := seatRecordReconcile{kind: kind, records: records, roster: roster, grace: grace}
+	return []Job{{Name: kind.job, Scope: Fleet, Run: r.sweep}}
 }
 
 type seatRecordReconcile struct {
 	kind    seatRecordKind
 	records seatRecords
 	roster  HumanSeatRoster
+	grace   time.Duration
 }
 
-// sweep is the job: clear the stamp of whoever is back, stamp whoever is
-// newly missing, and forget whoever has been missing since before the cutoff.
-// It reports how many records it forgot. It needs no lease or retirement mark:
-// the store checks the stamp in the same compare-and-set that removes the
-// record. Only a human seat owns a record, so one under any other handle is
-// forgotten a grace after first seen.
+// sweep is the job: clear the mark of whoever is back, mark whoever is newly
+// missing, and forget whoever has been missing for the grace. It reports how
+// many records it forgot. It needs no lease or retirement mark: the store
+// judges the mark in the same compare-and-set that removes the record. Only a
+// human seat owns a record, so one under any other handle is forgotten a
+// grace after first seen.
 //
 // The roster is read BEFORE the listing, so a record that appeared after the
-// roster was taken (a seat added to the chart and used at once) may be stamped
+// roster was taken (a seat added to the chart and used at once) may be marked
 // absent for one tick; the next sweep clears it a grace before it could matter.
-func (r seatRecordReconcile) sweep(ctx context.Context, now, cutoff time.Time) (int64, error) {
+func (r seatRecordReconcile) sweep(ctx context.Context, _, _ time.Time) (int64, error) {
 	roster, err := r.roster(ctx)
 	if errors.Is(err, ErrNoActiveRevision) {
 		log.DebugContext(ctx, r.kind.job+"_not_judged", "reason", err.Error())
@@ -105,48 +107,45 @@ func (r seatRecordReconcile) sweep(ctx context.Context, now, cutoff time.Time) (
 	for _, holder := range holders {
 		switch {
 		case present[holder.handle]:
-			if holder.absentSince.IsZero() {
+			if !holder.absent {
 				continue
 			}
 			// BACK IN THE COMPANY before the grace ran out: the clock
 			// stops, and a later removal starts a new one.
-			if _, err := r.records.setAbsence(ctx, holder.handle, time.Time{}); err != nil {
+			if _, err := r.records.setAbsence(ctx, holder.handle, false); err != nil {
 				errs = append(errs, fmt.Errorf("clear the absence of %q: %w", holder.handle, err))
 				continue
 			}
 			log.InfoContext(ctx, r.kind.job+"_returned", "handle", holder.handle,
-				"absent_since", holder.absentSince)
-		case holder.absentSince.IsZero():
-			// THE TICK'S OWN INSTANT, not a later reading: the roster that
-			// showed the seat missing was read as the tick began.
-			exists, err := r.records.setAbsence(ctx, holder.handle, now)
+				"absent_since", holder.since)
+		case !holder.absent:
+			exists, err := r.records.setAbsence(ctx, holder.handle, true)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("record the absence of %q: %w", holder.handle, err))
 				continue
 			}
 			if exists {
 				log.InfoContext(ctx, r.kind.job+"_absent", "handle", holder.handle,
-					"forget_after", now.Add(now.Sub(cutoff)),
+					"forget_after", r.grace,
 					"detail", "this human seat is not in the company the fleet is running; its "+
 						r.kind.kept+" are kept until the grace period ends, and a seat restored "+
 						"under the same handle before then gets them back")
 			}
-		case holder.absentSince.After(cutoff):
-			// Missing, and inside the grace.
 		default:
-			gone, err := r.records.forget(ctx, holder.handle, cutoff)
+			gone, err := r.records.forget(ctx, holder.handle, r.grace)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("forget the %s of %q: %w", r.kind.record, holder.handle, err))
 				continue
 			}
 			if !gone {
-				// Found back by a peer's sweep, or forgotten by one, since
-				// this sweep listed it. Either is that sweep's.
+				// Inside the grace on its bucket's clock, or found back by a
+				// peer's sweep, or forgotten by one, since this sweep listed
+				// it. Each is the record's or that sweep's.
 				continue
 			}
 			forgot++
 			log.InfoContext(ctx, r.kind.job+"_forgotten", "handle", holder.handle,
-				"absent_since", holder.absentSince,
+				"absent_since", holder.since,
 				"detail", "this human seat has been absent from the company the fleet is running "+
 					"for longer than the grace period; its "+r.kind.kept+" are forgotten, and a "+
 					"seat added again under the same handle "+r.kind.lost)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -30,7 +31,7 @@ func TestTheWorkAnswersCutTheirDayOnTheCompanysClock(t *testing.T) {
 	current := company
 	now := time.Date(2026, time.September, 24, 6, 30, 0, 0, time.UTC)
 	work := &stubWork{}
-	sources := queries.Sources{
+	sources := queries.Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil),
 		Company: func() (*config.Company, *org.Organization) { return companySource(t, current)() },
 		Work:    work,
 		Now:     func() time.Time { return now },
@@ -55,7 +56,7 @@ func TestTheWorkAnswersCutTheirDayOnTheCompanysClock(t *testing.T) {
 				tc.what, zone)
 		}
 		if !at.Equal(now) {
-			t.Errorf("%s cut its day at %v, want this surface's own clock %v",
+			t.Errorf("%s cut its day at %v, want the fleet's time this surface reads, %v",
 				tc.what, at, now)
 		}
 
@@ -68,6 +69,38 @@ func TestTheWorkAnswersCutTheirDayOnTheCompanysClock(t *testing.T) {
 		if _, zone := tc.got(); zone != time.UTC {
 			t.Errorf("%s after the clock was removed cut its day on %v, want UTC",
 				tc.what, zone)
+		}
+	}
+}
+
+// THE WORK ANSWERS ASK AT THE FLEET'S EARLIEST EDGE (ADR-0203): on a node an
+// hour ahead of the fleet each is asked at [worklet.TrackerNow], so a start,
+// a due date or a stuck window is never judged passed an hour early, and its
+// "as of" reads at most 2·WindowClockErr behind the fleet.
+//
+// Mutation: ask at the surface's own clock and every answer is an hour ahead.
+func TestTheWorkAnswersAskAtTheFleetsEarliestEdge(t *testing.T) {
+	t.Parallel()
+	company, err := config.ParseCompany([]byte(viewerCompany))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	fleet, within := time.Date(2026, time.September, 24, 6, 30, 0, 0, time.UTC), 5*time.Second
+	own := func() time.Time { return fleet.Add(time.Hour) }
+	work := &stubWork{}
+	sources := queries.Sources{Work: work, Now: own,
+		FleetTime: fleettime.New(own, func() (time.Duration, time.Duration, bool) {
+			return time.Hour, within, true
+		}),
+		Company: func() (*config.Company, *org.Organization) { return companySource(t, company)() },
+	}
+	for what, got := range map[string]*time.Time{"work_items": &work.expandNow,
+		"work_my_work": &work.myWorkNow, "work_workload": &work.workloadNow} {
+		if _, err := askAsOperator(t, sources, what, nil); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if !got.Equal(fleet.Add(-within)) {
+			t.Errorf("%s asked at %v, want the fleet's earliest edge %v", what, *got, fleet.Add(-within))
 		}
 	}
 }

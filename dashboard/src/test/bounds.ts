@@ -1,12 +1,16 @@
 /**
  * How long a suite waits before it calls something hung: one bound for a
- * wait (`findBy…`, `waitFor`, and Vitest's own wait through `eventually`),
- * set in `setup.ts` and `settle.ts`, and one each for a whole case and a hook,
- * set in `vitest.config.ts`. `environment.test.tsx` holds all three to what
- * they produce, and `budgets.test.ts` holds every suite to them: no case, hook
- * or wait names a budget of its own.
+ * wait (`findBy…`, `waitFor`, Vitest's own wait through `eventually`, and a
+ * page laid out in a real browser through `laidOut`), set in `setup.ts`,
+ * `settle.ts` and `laidOut.ts`, one each for a whole case and a hook, set in
+ * `vitest.config.ts` and again in `vitest.layout.config.ts`, and one for a
+ * benchmark's case, set in `vitest.bench.config.ts`. `environment.test.tsx`
+ * holds the first three to what they produce, `environment.layout.test.tsx`
+ * the layout suites' case and hook, `environment.bench.ts` a benchmark's
+ * case, and `budgets.test.ts` holds every suite to them: no case, hook or
+ * wait names a budget of its own.
  *
- * ALL THREE ARE HANG DETECTORS, NEVER ASSERTIONS ABOUT SPEED. What a case costs
+ * EACH IS A HANG DETECTOR, NEVER AN ASSERTION ABOUT SPEED. What a case costs
  * is CPU work — jsdom rendering a screen, React committing it — so its
  * duration is that work over the share of a CPU its worker is given, and a
  * gate runs this suite's parallel workers on machines it shares, beside the
@@ -15,8 +19,8 @@
  * here and held that work to a wall-clock figure anyway.
  *
  * EACH IS SIZED FROM MEASUREMENT, at no less than twice the worst it measured,
- * rounded up to a whole second for the wait and a whole five for the case and
- * the hook (M3-O78). The measurement is one run of the whole suite under the
+ * rounded up to a whole second for the wait and a whole five for a case and a
+ * hook (M3-O78). The measurement is one run of the whole suite under the
  * load a contributor's `make check` puts beside it — `go build ./...` and
  * `go vet ./...` looping on a fresh GOCACHE on the same four cores (a runner
  * slot of four E-cores) — with every bound lifted and every case, hook and
@@ -50,6 +54,11 @@ export const WAIT_BOUND_MS = 10_000;
  * the navigation in turn; 15 of the 6512 cases took over three seconds, and
  * the stylesheet scan in `styles/classes.test.ts`, once the slowest at 5.5 s,
  * 1.6 s. Twice the worst is 15 s, inside the three waits.
+ *
+ * The layout suites run under it too. Their slowest case, half a page
+ * region's sweep of widths laid out at each, took 10.8 s under the same
+ * load, twice which is inside the bound, and at most 18.9 s in whole layout
+ * runs under heavier ones.
  */
 export const CASE_BOUND_MS = 30_000;
 
@@ -58,6 +67,20 @@ export const CASE_BOUND_MS = 30_000;
  * `beforeAll` importing every screen's chunk, which the other suites that load
  * them all do in 2.2 s and less. Twice it, rounded up to a whole five, is
  * 10 s. Set rather than left to Vitest's default of the same figure, which
- * nobody here measured and a release may move.
+ * nobody here measured and a release may move. The layout suites' worst, an
+ * atlas case's `afterEach` unmounting its map, took 2.33 s under the same
+ * load, and at most 6.3 s in whole layout runs under heavier ones.
  */
 export const HOOK_BOUND_MS = 10_000;
+
+/**
+ * A benchmark's case bound. A bench takes its count of runs however long each
+ * takes, so its case holds far more work than a suite's, and `vitest bench`
+ * raises a case's bound to no less than 60 s, which nobody here measured. The
+ * longest bench, the file stack's with a file at its fold threshold
+ * (`FileStack.bench.tsx`), took 62.87 and 90.03 s in a case of its own, in
+ * two runs under the same load; twice the worst, rounded up to a whole five,
+ * is 185 s. A benchmark's hook keeps `vitest bench`'s floor of 120 s, which no
+ * setting here can lower.
+ */
+export const BENCH_CASE_BOUND_MS = 185_000;

@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/datadog"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -72,6 +73,7 @@ func (w *syncWorld) seat() *config.RoleDatadog { return w.company.Roles[0].Integ
 func (w *syncWorld) sync() seataccess.SyncReport {
 	w.t.Helper()
 	report, err := seataccess.Sync(context.Background(), seataccess.SyncInput{
+		Fleet:  fleettime.New(nil, nil),
 		Vendor: w.vendor, Ledger: w.ledger, Sink: w.sink, Pass: "test", By: "test",
 		Open: seataccess.OpenInput{
 			Config: w.company,

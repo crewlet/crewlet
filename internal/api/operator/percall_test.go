@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/operator"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -86,7 +87,8 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 func operatorServer(t *testing.T, dir *directory) *httptest.Server {
 	t.Helper()
 	s := newSurface(t, operator.Options{Halves: fixed(operator.Halves{
-		Work: builtin.WorkDeps{Reader: stubWorkReader{}, Writer: stubWorkWriter},
+		Work: builtin.WorkDeps{Reader: stubWorkReader{}, Writer: stubWorkWriter,
+			Fleet: fleettime.New(nil, nil)},
 	})})
 	server := httptest.NewServer(dir.middleware(s.MCPHandler()))
 	t.Cleanup(server.Close)

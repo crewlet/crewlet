@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -182,7 +183,7 @@ func (noRequester) Credential(_ context.Context, login string) (iam.Principal, b
 // codeTool is the real code tool named name, over host's reads and writes.
 func codeTool(t *testing.T, host *codeWriteHost, name string) tools.Callable {
 	t.Helper()
-	for _, tool := range builtin.CodeTools(builtin.CodeDeps{Code: host, Writer: host, Holder: host,
+	for _, tool := range builtin.CodeTools(builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: host, Writer: host, Holder: host,
 		Requesters: noRequester{}, Chart: authz.NoChart{}}) {
 		if tool.Name() == name {
 			return tool

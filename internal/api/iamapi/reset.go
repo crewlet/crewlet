@@ -74,7 +74,9 @@ func (s *Service) PostPasswordReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now()
-	expires := now.Add(credential.ResetLinkLifetime)
+	// ON THE FLEET'S TIME, stamped at its latest: whichever node the link
+	// is opened on judges it at its earliest, so none ends it early.
+	expires := s.fleet.DeadlineIn(credential.ResetLinkLifetime)
 	// A STEP OF THE CREDENTIAL IT ISSUES, as a token's mint is: fresh every
 	// time, carrying the instant the credential's uuid7 was minted at.
 	opID := statelog.StepOpID(id, "password-reset")
@@ -134,9 +136,9 @@ func (s *Service) PostPasswordReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.InfoContext(r.Context(), "iam_password_reset_issued",
-		"person", person, "credential", id, "expires_at", expires)
+		"person", person, "credential", id, "expires_at", expires.Shown())
 	s.audit.Emit(r.Context(), types.IAMPasswordResetIssued{
-		Person: person, Credential: id, ExpiresAt: expires,
+		Person: person, Credential: id, ExpiresAt: expires.Shown(),
 		By: callerName(r.Context()), OperatorID: callerOperator(r.Context()),
 		Reason: reason,
 	})

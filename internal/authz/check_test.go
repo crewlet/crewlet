@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -27,7 +28,7 @@ import (
 func TestACheckIsTheWriteDecidedAtTheReadsProof(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
-	router := authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}))
+	router := authz.NewRouter(mux, authz.ContextGuard(authz.NoChart{}, fleettime.New(nil, nil)), fleettime.New(nil, nil))
 	ran := map[string]int{}
 	handler := func(name string) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -46,7 +47,7 @@ func TestACheckIsTheWriteDecidedAtTheReadsProof(t *testing.T) {
 
 	stale := iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(-48 * time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(-48 * time.Hour)}
 	assisted := func(scope iam.AssistScope) iam.Principal {
 		p := stale
 		p.Via, p.AssistScope = iam.AssistName(uuid.Must(uuid.NewV7())), scope

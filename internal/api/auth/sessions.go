@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -441,7 +442,7 @@ type sessionAnswer struct {
 
 	// lifetime is the served session's absolute deadline, which no
 	// re-issue moves — see [Lifetime].
-	lifetime time.Time
+	lifetime fleettime.Deadline
 
 	// session is what the presented bearer says about when it ends besides
 	// its absolute deadline, for an assistant grant derived from it.
@@ -518,7 +519,7 @@ func (s *Sessions) resolve(w http.ResponseWriter, r *http.Request,
 			s.reissue(w, v)
 			return sessionAnswer{how: iam.Resolved, presented: true, tierA: &entry,
 				via:      iam.SessionName(v.Bearer.Lineage.String()),
-				lifetime: v.Ends.Absolute.Shown(), session: presentedOf(v)}
+				lifetime: v.Ends.Absolute, session: presentedOf(v)}
 		}
 	}
 
@@ -564,7 +565,7 @@ func (s *Sessions) resolve(w http.ResponseWriter, r *http.Request,
 	}
 	return sessionAnswer{
 		principal: s.principal(v, binding, admin, proof), how: iam.Resolved,
-		refusal: refusal, presented: true, lifetime: v.Ends.Absolute.Shown(),
+		refusal: refusal, presented: true, lifetime: v.Ends.Absolute,
 		session: presentedOf(v),
 	}
 }
@@ -576,7 +577,7 @@ func (s *Sessions) resolve(w http.ResponseWriter, r *http.Request,
 // later, so a grant bounded by the presented one never outlives the cookie the
 // browser actually held.
 func presentedOf(v session.Validation) presentedSession {
-	return presentedSession{idle: v.Ends.Idle.Shown(), enrolmentOnly: v.EnrolmentOnly(),
+	return presentedSession{idle: v.Ends.Idle, enrolmentOnly: v.EnrolmentOnly(),
 		issuer: v.Bearer.Issuer}
 }
 
@@ -771,19 +772,16 @@ func windowOf(policy func() config.SignInPolicy) proofWindow {
 	return func() time.Duration { return policy().StepUp }
 }
 
-// stamp gives p the deadline a proof taken at provedAt earns: the proof plus
-// the window.
+// stamp gives p the ceiling a proof earns: the proof plus the window, a
+// [fleettime.Lapse] judged at the fleet's latest, so no node honours the proof
+// past its window (ADR-0203).
 //
-// A ZERO provedAt STAMPS NOTHING, which [iam.Principal.Proved] reads as stale:
-// a session that proved nothing — a row this node has not applied yet — must
-// never read as fresh, and a proof of the zero instant plus an hour would read
-// as long stale only by luck.
-func (w proofWindow) stamp(p *iam.Principal, provedAt time.Time) {
-	if provedAt.IsZero() {
-		p.ReauthAt = time.Time{}
-		return
-	}
-	p.ReauthAt = provedAt.Add(w())
+// A ZERO PROOF STAMPS THE ZERO LAPSE, which [iam.Principal.Proved] reads as
+// stale: a session that proved nothing — a row this node has not applied yet
+// — must never read as fresh, and a proof of the zero instant plus an hour
+// would read as long stale only by luck.
+func (w proofWindow) stamp(p *iam.Principal, proved fleettime.Proved) {
+	p.ReauthAt = proved.Lapse(w())
 }
 
 // personID parses the id a bearer carries.

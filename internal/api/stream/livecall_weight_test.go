@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // leadSeat is the agent id the long phase runs on, which is what names its row:
@@ -172,7 +173,7 @@ func buildLongPhase() ([]livestate.Envelope, error) {
 func TestARunningPhasePushesWhatMovedAndTheTabHoldsTheWholeCall(t *testing.T) {
 	t.Parallel()
 	frames := longPhase(t)
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	var held map[string]any
 	lean, whole, streaming, largestStreaming := 0, 0, 0, 0
 	for i, env := range frames {
@@ -314,7 +315,7 @@ func mergeLikeTheDashboard(held, next map[string]any) (map[string]any, bool) {
 func TestATabThatMissedACallsClearingIsToldItIsBehind(t *testing.T) {
 	t.Parallel()
 	frames := longPhase(t)
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	var held map[string]any
 	apply := func() bool {
 		t.Helper()
@@ -338,18 +339,28 @@ func TestATabThatMissedACallsClearingIsToldItIsBehind(t *testing.T) {
 	if held == nil || held["response"] == nil {
 		t.Fatal("the tab holds no call before the suspension; this case needs one")
 	}
-	// The checkpoint, and the resumed loop's first round: both pushes are
-	// the ones the hub drops.
+	// The checkpoint, the resumed loop's start and its first round: these
+	// pushes are the ones the hub drops. The loop starts again before its
+	// rounds, as every run of a phase does (the runner's emitter.started);
+	// rounds after a completion and no start are a finished phase's
+	// stragglers, which the projection drops (livestate's ORDERING).
 	checkpoint, err := time.Parse(time.RFC3339Nano, frames[suspendAt-1].Timestamp)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Ingest(livestate.Envelope{
-		ID: "checkpoint", Type: "agent_phase_completed", Timestamp: checkpoint.Add(time.Second).Format(time.RFC3339Nano),
-		Category: "task", Payload: map[string]any{
+	coordinates := func() map[string]any {
+		return map[string]any{
 			"agent_id": leadSeat, "role": "Lead", "turn_id": "turn-1", "phase": "execute",
 			"iteration": float64(0),
-		},
+		}
+	}
+	s.Ingest(livestate.Envelope{
+		ID: "checkpoint", Type: "agent_phase_completed", Timestamp: checkpoint.Add(time.Second).Format(time.RFC3339Nano),
+		Category: "task", Payload: coordinates(),
+	})
+	s.Ingest(livestate.Envelope{
+		ID: "resume", Type: "agent_phase_started", Timestamp: checkpoint.Add(2 * time.Second).Format(time.RFC3339Nano),
+		Category: "task", Payload: coordinates(),
 	})
 	resumed := frames[2*len(frames)/3:]
 	s.Ingest(resumed[0])
@@ -405,7 +416,7 @@ func keysOf(m map[string]any) []string { return slices.Sorted(maps.Keys(m)) }
 // call whole rather than draw an older copy as current.
 func TestAPushAfterADroppedOneSaysWhatTheTabMissed(t *testing.T) {
 	t.Parallel()
-	s, c := newService(t, stream.Options{})
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
 	frames := longPhase(t)
 	for _, env := range frames[:3] {
 		s.Ingest(env)

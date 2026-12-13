@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // A BUSY SEAT'S MAIL WAITS ON THE BROKER, AND NOTHING CIRCLES, on BOTH backends.
@@ -89,7 +90,7 @@ func runBusySeat(t *testing.T, q queue.EventQueue) {
 	}
 	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
 
-	store := sandbox.NewCoordStore(coordmemory.NewFleet())
+	store := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	provider, runner := sandbox.NewFakeProvider(), sandbox.NewFakeRunner("claude-code")
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},
@@ -100,6 +101,7 @@ func runBusySeat(t *testing.T, q queue.EventQueue) {
 	}
 	resumer := &resumes{}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Answers:  fleetAnswers(),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Queue: q, Pending: store, Manager: manager,

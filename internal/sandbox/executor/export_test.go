@@ -410,30 +410,62 @@ func CollectedCount(r *Runner, stream []byte) (sandbox.RequestCount, error) {
 	return sandbox.RequestCount{Requests: read.requests, InFlight: read.inFlight, Undecided: read.undecided}, err
 }
 
-// CountReadBytes is the most one read of a live count takes.
-const CountReadBytes = countReadBytes
+// RecordReadBytes is the most one read of a record's live count takes.
+const RecordReadBytes = recordReadBytes
 
-// CountingBy is r's live count of a job, each read taking at most readBytes.
-func CountingBy(r *Runner, readBytes int64) sandbox.Counter {
-	switch c := r.Count(sandbox.RunHandle{}).(type) {
-	case *counter:
-		c.readBytes = readBytes
-		return c
-	case *recordCount:
-		c.readBytes = readBytes
-		return c
-	case *maxCount:
-		for _, part := range c.parts {
-			switch p := part.(type) {
-			case *counter:
-				p.readBytes = readBytes
-			case *recordCount:
-				p.readBytes = readBytes
+// Watched is a live count read as the turn caps' watch reads it: where it
+// reads the event stream, the stream's count off one reading of it, advanced
+// for the count to the stream's end at each read and kept across reads, beside
+// what it reads of the box.
+type Watched struct {
+	runner  *Runner
+	count   sandbox.Counter
+	reading sandbox.LiveReading
+}
+
+// Watch is c, r's live count of a job, read as the watch reads it.
+func Watch(r *Runner, c sandbox.Counter) *Watched {
+	return &Watched{runner: r, count: c, reading: r.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))}
+}
+
+// Read is one read of the count in b.
+func (w *Watched) Read(ctx context.Context, b sandbox.Sandbox) (sandbox.RequestCount, error) {
+	var stream sandbox.RequestCount
+	if streamed, _ := w.count.Sources(); streamed {
+		for reads := 0; ; reads++ {
+			if err := w.reading.Advance(ctx, b, true); err != nil {
+				return stream, err
+			}
+			c := w.reading.Count()
+			stream = c.RequestCount
+			if c.Behind == 0 {
+				break
+			}
+			if reads > 1<<12 {
+				return stream, errors.New("the reading never caught up with its stream")
 			}
 		}
-		return c
 	}
-	return nil
+	return w.count.Read(ctx, b, stream)
+}
+
+// CountingBy is r's live count of a job read as the watch reads it, each read
+// of a record taking at most readBytes.
+func CountingBy(r *Runner, readBytes int64) *Watched {
+	c := r.Count(sandbox.RunHandle{})
+	switch c := c.(type) {
+	case boxOnly:
+		if rc, ok := c.part.(*recordCount); ok {
+			rc.readBytes = readBytes
+		}
+	case *maxCount:
+		for _, part := range c.parts {
+			if rc, ok := part.(*recordCount); ok {
+				rc.readBytes = readBytes
+			}
+		}
+	}
+	return Watch(r, c)
 }
 
 // RecordCounted reports whether h is counted live off its harness's own
@@ -515,12 +547,32 @@ func WithKeptCounter(h Harness, name string) Harness { return keptHarness{Harnes
 // not hold them. reading is a pointer so it stays live until let go here.
 func HeldAlone(reading *sandbox.LiveReading, sets *redact.StageBuffers, box sandbox.Sandbox) uint64 {
 	var with, without runtime.MemStats
-	runtime.GC()
+	collectTwice()
 	runtime.ReadMemStats(&with)
 	*reading = nil
-	runtime.GC()
+	collectTwice()
 	runtime.ReadMemStats(&without)
 	runtime.KeepAlive(sets)
+	runtime.KeepAlive(box)
+	return with.HeapAlloc - min(with.HeapAlloc, without.HeapAlloc)
+}
+
+// collectTwice collects twice: a pool's objects go only at the second
+// collection, so one would count a pool's leavings as the reading's.
+func collectTwice() {
+	runtime.GC()
+	runtime.GC()
+}
+
+// KeptAlone is [HeldAlone] for a reading demoted to its count: the heap *kept
+// alone keeps alive, the box kept.
+func KeptAlone(kept *sandbox.KeptCount, box sandbox.Sandbox) uint64 {
+	var with, without runtime.MemStats
+	collectTwice()
+	runtime.ReadMemStats(&with)
+	*kept = nil
+	collectTwice()
+	runtime.ReadMemStats(&without)
 	runtime.KeepAlive(box)
 	return with.HeapAlloc - min(with.HeapAlloc, without.HeapAlloc)
 }

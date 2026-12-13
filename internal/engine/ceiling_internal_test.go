@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // A PARKED CALL'S RESULT REACHES ITS SESSION BY THE RELAUNCH, WITH NO NOTE, for
@@ -328,6 +329,7 @@ func TestARunParkedBeforeItsCeilingCarriesOnUnderItsNewJobsTokenAlone(t *testing
 	e, rt := rig.engine, rig.engine.sandbox.Load()
 	resumes := &handingResumer{handed: make(chan handedResume), letGo: make(chan struct{})}
 	holder, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Leads: testLeads(), Pushes: noPushes{}, Audience: noAudience{},
 		Queue: e.backends.Queue, Pending: rt.pending, Manager: rt.coordinator.Manager(), Resume: resumes,
 		SeatCap: e.seatRunCap,

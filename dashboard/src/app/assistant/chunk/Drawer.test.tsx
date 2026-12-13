@@ -10,7 +10,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { AppAnnouncer } from "~/app/announcer.tsx";
+import { ANNOUNCER_LABEL, AppAnnouncer } from "~/app/announcer.tsx";
 import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -18,7 +18,7 @@ import { LayerHost, ToastProvider } from "@crewlethq/ui";
 
 import { relTime } from "~/lib/format.ts";
 import { repoRoot } from "~/test/engineFiles.ts";
-import { afterMicrotasks } from "~/test/settle.ts";
+import { afterMicrotasks, eventually } from "~/test/settle.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 import { expectConsole } from "~/test/console.ts";
 import { Router } from "~/app/router.tsx";
@@ -26,7 +26,11 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { FrameReadings } from "~/app/Shell.tsx";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { withDerived } from "~/test/org.ts";
-import { ASSISTANT_PROTOCOL_VERSION, type AssistantPlanStepRequest } from "~/contract/assistant.ts";
+import {
+  ASSISTANT_PROTOCOL_VERSION,
+  type AssistantPlanStepRequest,
+  type AssistantTurnAsked,
+} from "~/contract/assistant.ts";
 import { pageIdentityAt, resetPageContextForTest, setFramePage } from "../context.ts";
 import { assistantActivity } from "../status.ts";
 import { on as onBus } from "../bus.ts";
@@ -39,7 +43,13 @@ import {
   type AttachClosed,
 } from "../availability.ts";
 import { Drawer } from "./Drawer.tsx";
-import { conversation, reconnect, resetSessionForTest } from "./session.ts";
+import {
+  conversation,
+  newConversation,
+  openConversation,
+  reconnect,
+  resetSessionForTest,
+} from "./session.ts";
 
 /*
  * THE THREAD, COUNTED. A keystroke must render the composer alone: the case
@@ -51,7 +61,10 @@ const threadRenders = vi.hoisted(() => ({
   throws: false,
   // THE HANDLERS THE THREAD WAS GIVEN, so a case can ask as a card would.
   on: null as null | {
-    askForPlan?: (request: AssistantPlanStepRequest) => Promise<{ sentence: string } | null>;
+    askForPlan?: (
+      request: AssistantPlanStepRequest,
+      asked: AssistantTurnAsked,
+    ) => Promise<{ sentence: string } | null>;
   },
 }));
 vi.mock("./Thread.tsx", async (importOriginal) => {
@@ -79,6 +92,12 @@ const CAP: AssistantPlanStepRequest = {
   step: "cap",
   act: "prepare",
 };
+/** `CAP` as the engine records it. */
+const CAP_ASKED: AssistantTurnAsked = {
+  plan_id: "0193a5c0-0000-7000-8000-00000000a002",
+  step: "cap",
+  act: "prepare",
+};
 const FIRST = GOLDEN.split("\n\n")
   .filter((block) => block.includes(`${TURN}.`))
   .map((block) => `${block}\n\n`)
@@ -92,6 +111,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   threadRenders.throws = false;
 });
@@ -802,6 +822,153 @@ test("after a reload the rule holds: the same page resumes, another starts fresh
   expect(conversation().opening).toBeNull();
 });
 
+/** A conversation of the person's besides the one the tab was on. */
+const PICKED = "403212ed-5a4a-586d-8af6-0000000000bb";
+
+/**
+ * The engine reading the person's conversations: the first read of each
+ * refused with a `503` naming `retryAfter` (seconds), or no wait where it is
+ * null, every later one answered. Answers how many times a conversation was
+ * read.
+ */
+function engineRefusingFirstReads(retryAfter: string | null): (id: string) => number {
+  const reads = new Map<string, number>();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      const id = /^\/assistant\/conversations\/([^/]+)$/.exec(new URL(url).pathname)?.[1];
+      if (id === undefined) return json({ error: "not_found" }, 404);
+      const n = (reads.get(id) ?? 0) + 1;
+      reads.set(id, n);
+      if (n === 1) {
+        const wait: Record<string, string> =
+          retryAfter === null ? {} : { "Retry-After": retryAfter };
+        return new Response(JSON.stringify({ error: "unavailable", message: "Not yet." }), {
+          status: 503,
+          headers: { "Content-Type": "application/json", ...wait, ...ENGINE_HEADERS },
+        });
+      }
+      const at = "2026-10-24T09:00:00Z";
+      return json({
+        conversation: {
+          id,
+          title: "Earlier",
+          created_at: at,
+          updated_at: at,
+          last_activity_at: at,
+        },
+        messages: [
+          { id: "q0", turn_id: "t0", role: "user", text: "An earlier question", created_at: at },
+        ],
+        steps: [],
+        cards: [],
+        open_turn: null,
+        audit_reads: [],
+        turns: [{ turn_id: "t0", state: "completed" }],
+      });
+    }),
+  );
+  return (id) => reads.get(id) ?? 0;
+}
+
+// AN OPENING HOLDS THROUGH THE ENGINE'S WAIT whatever the panel does: drawn
+// again, or opened again by the person on the page it was closed on, it goes
+// on with the read rather than making another or starting afresh, and the
+// conversation is read once the wait is out. Mutations: open the
+// conversation the tab was on whenever none is drawn, or keep the tab on the
+// last one drawn until a read answers, and this fails.
+test("a conversation whose opening the engine held to a wait is read once it is out, the panel drawn or opened again meanwhile", async () => {
+  const reads = engineRefusingFirstReads("5");
+  setFramePage(GITHUB);
+  writeTab({ conversation: SAVED });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const first = mount();
+  await afterMicrotasks();
+  expect(reads(SAVED)).toBe(1);
+  first.unmount();
+  const second = mount();
+  await afterMicrotasks();
+  expect(reads(SAVED)).toBe(1);
+  // CHOSEN FROM CONVERSATIONS, then the panel closed and opened again on its page.
+  await act(async () => {
+    void openConversation(PICKED).catch(() => {});
+  });
+  await afterMicrotasks();
+  expect(reads(PICKED)).toBe(1);
+  second.unmount();
+  reopen();
+  await afterMicrotasks();
+  expect(conversation().opening).toEqual({ id: PICKED, state: "reading", sentence: null });
+  await act(() => vi.advanceTimersByTimeAsync(4_999));
+  expect(reads(PICKED)).toBe(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await afterMicrotasks();
+  expect(reads(PICKED)).toBe(2);
+  expect(conversation().id).toBe(PICKED);
+  expect(screen.getByText("An earlier question")).toBeDefined();
+  expect(reads(SAVED)).toBe(1);
+});
+
+// AN OPENING THAT FAILED STANDS as it is drawn, whatever the panel does: drawn
+// again, or opened again by the person on the page it was closed on, it
+// makes no read, as a refusal naming no wait is one a read made now only
+// repeats ("A retry is the engine's to schedule"); its Try again reads it.
+// Mutation: open the conversation the tab was on whenever none is drawn and
+// none is being read, and this fails.
+test("a conversation whose opening the engine refused naming no wait is read again by its Try again alone", async () => {
+  const reads = engineRefusingFirstReads(null);
+  setFramePage(GITHUB);
+  writeTab({ conversation: SAVED });
+  const first = mount();
+  await eventually(() => expect(conversation().opening?.state).toBe("failed"));
+  expect(reads(SAVED)).toBe(1);
+  first.unmount();
+  const second = mount();
+  await afterMicrotasks();
+  expect(reads(SAVED)).toBe(1);
+  // CHOSEN FROM CONVERSATIONS, refused the same way, then the panel closed and
+  // opened again on its page.
+  await act(async () => {
+    void openConversation(PICKED).catch(() => {});
+  });
+  await eventually(() =>
+    expect(conversation().opening).toMatchObject({ id: PICKED, state: "failed" }),
+  );
+  second.unmount();
+  reopen();
+  await afterMicrotasks();
+  expect(reads(PICKED)).toBe(1);
+  expect(reads(SAVED)).toBe(1);
+  expect(screen.getByText("This conversation could not be read")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("An earlier question");
+  expect(reads(PICKED)).toBe(2);
+  expect(conversation().id).toBe(PICKED);
+});
+
+// THE CONVERSATION THE TAB WAS ON, DELETED IN ANOTHER TAB while the engine's
+// wait for its opening runs, is gone as one the read finds gone is: the panel
+// goes back to its home and reads it no more. Mutation: let the opening
+// resolve on the deletion, and the panel stays on a notice about a
+// conversation nobody asked it to open.
+test("the conversation the tab was on, deleted in another tab during its opening's wait, gives way to the home", async () => {
+  const reads = engineRefusingFirstReads("5");
+  setFramePage(GITHUB);
+  writeTab({ conversation: SAVED });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  mount();
+  await afterMicrotasks();
+  expect(reads(SAVED)).toBe(1);
+  const tab = new BroadcastChannel("crewlet-assistant-conversations");
+  tab.postMessage({ kind: "deleted", conversation: SAVED });
+  tab.close();
+  await eventually(() => expect(readTab().conversation).toBeNull());
+  expect(conversation().opening).toBeNull();
+  expect(screen.queryByText("This conversation isn't in your history")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(reads(SAVED)).toBe(1);
+});
+
 // THE BODY IS FLUSH ONLY FOR THE THREAD, which scrolls itself. The offline
 // notice does not, so it keeps the panel's own scrolling body and stays
 // readable in a short window.
@@ -1094,6 +1261,153 @@ test("the history marks the open conversation and shows when each was last used"
   expect(answers[1]!.textContent).not.toContain(relTime(open.updated_at, now));
   const remove = screen.getByRole("menuitem", { name: /Delete this conversation/ });
   expect(remove.closest("[role='group']")).toBeNull();
+});
+
+// THE RECENT CONVERSATIONS REFUSED FOR NOW are read again once the wait the
+// engine named is out, the menu still open on them meanwhile; read once, the
+// menu stayed empty until it was opened again. Mutation: read them once.
+test("the recent conversations the engine refused naming a wait are read again once it is out", async () => {
+  let lists = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (new URL(url).pathname !== "/assistant/conversations") {
+        return json({ error: "not_found" }, 404);
+      }
+      lists++;
+      if (lists > 1) {
+        const at = new Date().toISOString();
+        return json({
+          conversations: [
+            {
+              id: "c1",
+              title: "Hiring plan",
+              created_at: at,
+              updated_at: at,
+              last_activity_at: at,
+            },
+          ],
+        });
+      }
+      return new Response(JSON.stringify({ error: "unavailable", message: "Not yet." }), {
+        status: 503,
+        headers: { "Content-Type": "application/json", "Retry-After": "2", ...ENGINE_HEADERS },
+      });
+    }),
+  );
+  mount();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
+  });
+  await afterMicrotasks();
+  expect(lists).toBe(1);
+  expect(screen.queryByText("Hiring plan")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
+  expect(lists).toBe(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await afterMicrotasks();
+  expect(lists).toBe(2);
+  expect(screen.getByText("Hiring plan")).toBeDefined();
+});
+
+// THE MENU'S READ ENDS WITH THE MENU, and the wait the engine named for it
+// with it: the menu closed, or the panel gone, during that wait, nothing is
+// read once it is out. Mutation: drop the abort as the menu closes, or the one
+// as the panel goes, and the case for it fails.
+test.each([
+  {
+    left: "the menu closed",
+    leave: () => fireEvent.click(screen.getByRole("button", { name: "Conversations" })),
+  },
+  { left: "the panel went", leave: (panel: { unmount: () => void }) => panel.unmount() },
+])(
+  "recent conversations are not read again once $left during the engine's wait",
+  async ({ leave }) => {
+    let lists = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (new URL(url).pathname !== "/assistant/conversations") {
+          return json({ error: "not_found" }, 404);
+        }
+        lists++;
+        return new Response(JSON.stringify({ error: "unavailable", message: "Not yet." }), {
+          status: 503,
+          headers: { "Content-Type": "application/json", "Retry-After": "2", ...ENGINE_HEADERS },
+        });
+      }),
+    );
+    const panel = mount();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
+    });
+    await afterMicrotasks();
+    expect(lists).toBe(1);
+    await act(async () => {
+      leave(panel);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await afterMicrotasks();
+    expect(lists).toBe(1);
+  },
+);
+
+// THE RECENT CONVERSATIONS THE ENGINE REFUSED are said in the menu's head, in
+// its words, until a read answers: an empty menu told the refusal as a reader
+// with no conversations. Mutation: draw a refused read as an empty list.
+test("recent conversations the engine refused are said in the menu's head, never drawn as none", async () => {
+  let lists = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (new URL(url).pathname !== "/assistant/conversations") {
+        return json({ error: "not_found" }, 404);
+      }
+      lists++;
+      if (lists > 1) {
+        const at = new Date().toISOString();
+        return json({
+          conversations: [
+            {
+              id: "c1",
+              title: "Hiring plan",
+              created_at: at,
+              updated_at: at,
+              last_activity_at: at,
+            },
+          ],
+        });
+      }
+      return new Response(
+        JSON.stringify({ error: "internal", message: "Something went wrong on the engine." }),
+        { status: 500, headers: { "Content-Type": "application/json", ...ENGINE_HEADERS } },
+      );
+    }),
+  );
+  mount();
+  const history = screen.getByRole("button", { name: "Conversations" });
+  await act(async () => {
+    fireEvent.click(history);
+  });
+  await screen.findByText(
+    "Your recent conversations could not be read. Something went wrong on the engine.",
+  );
+  expect(screen.queryByText("Your recent conversations")).toBeNull();
+
+  // OPENED AGAIN, the read that answers takes the refusal's place.
+  await act(async () => {
+    fireEvent.click(history);
+  });
+  await waitFor(() => expect(screen.queryByText(/could not be read/)).toBeNull());
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
+  });
+  await screen.findByText("Hiring plan");
+  expect(lists).toBe(2);
+  expect(screen.getByText("Your recent conversations")).toBeDefined();
+  expect(screen.queryByText(/could not be read/)).toBeNull();
 });
 
 // AN ANSWER THAT ENDS BETWEEN TWO TICKS HAS JUST HAPPENED. The drawer kept a
@@ -1392,6 +1706,302 @@ test("a restored question the reader deleted stays deleted when the drawer opens
   expect(document.body.textContent).toContain("Your question is back in the box below.");
 });
 
+/** A conversation a question's answer is lost in. */
+const LOST_IN = "403212ed-5a4a-586d-8af6-c62411a17c2f";
+const ANSWERED = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+/** The turn the engine began for the question whose answer was lost. */
+const TAKEN = "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d";
+/** A turn asked on another device, which no tab of this browser hears of. */
+const ELSEWHERE = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+
+/**
+ * `LOST_IN` as the engine reads it, titled `title`: `ANSWERED`, then `ELSEWHERE`
+ * where it was asked, then `TAKEN` at work where it began.
+ */
+function lostIn(title: string, taken: boolean, elsewhere = false) {
+  const at = "2026-10-24T09:41:00Z";
+  const ask = (turn: string, i: number, text: string) => ({
+    id: `m${i}`,
+    turn_id: turn,
+    role: "user",
+    text,
+    created_at: at,
+  });
+  return {
+    conversation: { id: LOST_IN, title, created_at: at, updated_at: at, last_activity_at: at },
+    messages: [
+      ask(ANSWERED, 0, "What changed?"),
+      ...(elsewhere ? [ask(ELSEWHERE, 2, "Asked on the phone")] : []),
+      ...(taken ? [ask(TAKEN, 1, "Ship it?")] : []),
+    ],
+    steps: [],
+    cards: [],
+    open_turn: taken
+      ? {
+          turn_id: TAKEN,
+          state: "running",
+          stream_url: `/assistant/conversations/${LOST_IN}/stream?turn=${TAKEN}`,
+          after_seq: 0,
+        }
+      : null,
+    audit_reads: [],
+    turns: [
+      { turn_id: ANSWERED, state: "completed" },
+      ...(elsewhere ? [{ turn_id: ELSEWHERE, state: "completed" }] : []),
+      ...(taken ? [{ turn_id: TAKEN, state: "running" }] : []),
+    ],
+  };
+}
+
+/**
+ * The engine, the answers to the first `lostAnswers` questions lost once
+ * `lose` is called (a dropped connection) and any later one taken as `TAKEN`,
+ * `LOST_IN` read as `reads` answers the nth read of it, once that answer
+ * settles.
+ */
+function engineLosingAnswers(reads: (n: number) => unknown, lostAnswers = Infinity) {
+  let lose!: () => void;
+  const lost = new Promise<void>((r) => (lose = r));
+  let n = 0;
+  let asked = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/turns")) {
+        asked += 1;
+        if (asked > lostAnswers) {
+          const stream_url = `/assistant/conversations/${LOST_IN}/stream?turn=${TAKEN}`;
+          return json({ turn_id: TAKEN, stream_url, after_seq: 0 }, 202);
+        }
+        await lost;
+        throw new TypeError("Failed to fetch");
+      }
+      if (path === `/assistant/conversations/${LOST_IN}` && (init.method ?? "GET") === "GET") {
+        n += 1;
+        return json(await reads(n));
+      }
+      if (path.endsWith("/stream")) {
+        return new Response(new ReadableStream({ start() {} }), { status: 200, headers: SSE });
+      }
+      return json({ error: "not_found" }, 404);
+    }),
+  );
+  return { lose, reads: () => n };
+}
+
+/** Ask `text` in the panel's box. */
+async function askHere(text: string) {
+  const box = screen.getByRole("textbox", { name: "Ask Crewlet" });
+  fireEvent.change(box, { target: { value: text } });
+  await act(async () => {
+    fireEvent.keyDown(box, { key: "Enter" });
+  });
+}
+
+// A QUESTION WHOSE ANSWER WAS LOST AFTER A READ DREW ITS TURN is drawn once,
+// as the engine holds it, by the read made at once, with nothing else moving
+// the conversation. Mutation: read nothing at the loss, and it is drawn
+// twice, the second time saying it could not be sent and is back in the box.
+test("a question whose answer was lost after a read drew its turn is drawn once", async () => {
+  const engineNow = engineLosingAnswers((n) => lostIn("Release", n > 1));
+  mount();
+  await act(async () => {
+    await openConversation(LOST_IN);
+  });
+  await askHere("Ship it?");
+  const tab = new BroadcastChannel("crewlet-assistant-conversations");
+  tab.postMessage({ kind: "moved", conversation: LOST_IN, turn: TAKEN });
+  tab.close();
+  await waitFor(() => expect(conversation().turns.some((t) => t.id === TAKEN)).toBe(true));
+  await act(async () => engineNow.lose());
+  await waitFor(() => expect(engineNow.reads()).toBe(3));
+  await waitFor(() => expect(conversation().turns.map((t) => t.id)).toEqual([ANSWERED, TAKEN]));
+  expect(screen.getAllByRole("article", { name: "You said" })).toHaveLength(2);
+  expect(document.body.textContent).not.toContain("could not be sent");
+});
+
+// ONE THE ENGINE DID NOT TAKE, its answer lost with the panel closed, is back
+// in the box when the panel opens again, said as not sent, a turn asked on
+// another device that this tab never drew or not: the read made at once holds
+// no turn in its words, so the question stays for the box to take its words
+// back. Mutations: leave every question whose outcome is unknown to the read,
+// or drop it for any turn after those drawn as it was asked, and its words
+// are gone.
+test.each([
+  { begun: "nothing begun elsewhere", elsewhere: false },
+  { begun: "a turn asked on another device, never drawn here", elsewhere: true },
+])(
+  "a question the engine did not take, its answer lost with the panel closed, is back in the box when it opens again, $begun",
+  async ({ elsewhere }) => {
+    const engineNow = engineLosingAnswers((n) =>
+      lostIn(n > 1 ? "Release notes" : "Release", false, elsewhere && n > 1),
+    );
+    const first = mount();
+    await act(async () => {
+      await openConversation(LOST_IN);
+    });
+    await askHere("Ship it?");
+    first.unmount();
+    await act(async () => engineNow.lose());
+    await eventually(() => expect(conversation().title).toBe("Release notes"));
+    mount();
+    const box = screen.getByRole("textbox", { name: "Ask Crewlet" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe("Ship it?"));
+    expect(document.body.textContent).toContain(
+      "The question could not be sent. Check your connection and try again.",
+    );
+    expect(document.body.textContent).toContain("Your question is back in the box below.");
+  },
+);
+
+/** A read the engine answers once `answer` is called, with what it is called with. */
+function heldRead() {
+  let answer!: (transcript: unknown) => void;
+  const answered = new Promise<unknown>((r) => (answer = r));
+  return { answered, answer };
+}
+
+/** The box of the panel drawn now. */
+const boxNow = () => screen.getByRole("textbox", { name: "Ask Crewlet" }) as HTMLTextAreaElement;
+
+/** What the app's one polite region said last. */
+const announced = () => screen.getByRole("status", { name: ANNOUNCER_LABEL }).textContent;
+
+/** The engine losing the answer to "Ship it?", the read made for it held until answered. */
+async function lostWithReadHeld(panel: { closedAtLoss: boolean }) {
+  const read = heldRead();
+  const engineNow = engineLosingAnswers((n) => (n > 1 ? read.answered : lostIn("Release", false)));
+  let drawn = mount();
+  await act(async () => {
+    await openConversation(LOST_IN);
+  });
+  await askHere("Ship it?");
+  if (panel.closedAtLoss) drawn.unmount();
+  await act(async () => engineNow.lose());
+  await eventually(() => expect(engineNow.reads()).toBe(2));
+  if (panel.closedAtLoss) drawn = mount();
+  await waitFor(() => expect(boxNow().value).toBe("Ship it?"));
+  expect(document.body.textContent).toContain("Your question is back in the box below.");
+  return { read, drawn };
+}
+
+// WORDS GIVEN BACK FOR A QUESTION THE ENGINE TOOK leave the box once a read
+// shows it took it, and the person is told: kept, Send asks it a second time.
+// The read made for its lost answer draws it as the engine's turn with the
+// panel open throughout; closed as the answer was lost and opened while that
+// read was out, which gives the words back as it opens; or closed after they
+// went back and opened after the read. Mutation: leave the box as it is where
+// a read shows the question taken, and it still holds the words.
+test.each([
+  { panel: "open throughout", closedAtLoss: false, closedForRead: false },
+  {
+    panel: "closed as its answer was lost, opened while the read made for it was out",
+    closedAtLoss: true,
+    closedForRead: false,
+  },
+  {
+    panel: "closed after its words went back, opened after the read",
+    closedAtLoss: false,
+    closedForRead: true,
+  },
+])(
+  "words given back for a question the engine took leave the box once a read shows it took it, the panel $panel",
+  async ({ closedAtLoss, closedForRead }) => {
+    const { read, drawn } = await lostWithReadHeld({ closedAtLoss });
+    if (closedForRead) drawn.unmount();
+    await act(async () => read.answer(lostIn("Release", true)));
+    await eventually(() =>
+      expect(conversation().turns.map((t) => t.id)).toEqual([ANSWERED, TAKEN]),
+    );
+    if (closedForRead) mount();
+    await waitFor(() => expect(boxNow().value).toBe(""));
+    expect(screen.getAllByRole("article", { name: "You said" })).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("back in the box");
+    await waitFor(() =>
+      expect(announced()).toBe(
+        "Your question reached Crewlet after all, so it is no longer in the box below.",
+      ),
+    );
+  },
+);
+
+// THE PERSON'S OWN DRAFT IS NEVER TOUCHED: a box they changed after the words
+// went back holds what they made of it, which stays as they left it once a
+// read shows the question taken, and they are told it reached Crewlet, so
+// they need not ask it again. Mutations: give the words up whatever the box
+// holds, and the draft is gone; say nothing where it stays, and nobody is told.
+test("a box the person changed after the words went back stays as they left it once a read shows the question taken", async () => {
+  const { read } = await lostWithReadHeld({ closedAtLoss: false });
+  fireEvent.change(boxNow(), { target: { value: "Ship it? Use the new build." } });
+  await act(async () => read.answer(lostIn("Release", true)));
+  await eventually(() => expect(conversation().turns.map((t) => t.id)).toEqual([ANSWERED, TAKEN]));
+  expect(boxNow().value).toBe("Ship it? Use the new build.");
+  await waitFor(() => expect(announced()).toBe("Your question reached Crewlet after all."));
+});
+
+// ONE THE ENGINE NEVER TOOK keeps its words in the box through the read made
+// for it, said as not sent, a turn asked on another device in it or not, and
+// nothing says it reached Crewlet. Mutation: give the words up on any read
+// made for the question, and the box is empty.
+test("words given back for a question the engine never took stay in the box through the read made for it", async () => {
+  const { read } = await lostWithReadHeld({ closedAtLoss: false });
+  await act(async () => read.answer(lostIn("Release notes", false, true)));
+  await eventually(() => expect(conversation().title).toBe("Release notes"));
+  expect(boxNow().value).toBe("Ship it?");
+  expect(document.body.textContent).toContain("Your question is back in the box below.");
+  expect(announced()).not.toContain("reached Crewlet");
+});
+
+// THE WORDS OUTLIVE THE THREAD THAT DREW THEM NOT SENT: the conversation left
+// with them in the box, which keeps them, and opened again, the read that
+// opens it shows the question taken, and they leave the box as they would
+// have with the thread drawn. Mutation: judge only the questions the thread
+// draws, and the box still holds them.
+test("words given back leave the box once the conversation, left and opened again, shows the question taken", async () => {
+  const { read } = await lostWithReadHeld({ closedAtLoss: false });
+  act(() => newConversation());
+  await act(async () => read.answer(lostIn("Release", true)));
+  expect(boxNow().value).toBe("Ship it?");
+  await act(async () => {
+    await openConversation(LOST_IN);
+  });
+  expect(conversation().turns.map((t) => t.id)).toEqual([ANSWERED, TAKEN]);
+  await waitFor(() => expect(boxNow().value).toBe(""));
+  await waitFor(() =>
+    expect(announced()).toBe(
+      "Your question reached Crewlet after all, so it is no longer in the box below.",
+    ),
+  );
+});
+
+// A QUESTION ASKED AGAIN FROM THE BOX owns the turn the engine gave it as it
+// took it: the earlier one in the same words, its answer lost, is never said
+// to have reached Crewlet by that turn. Mutation: let the earlier one claim
+// the turn the engine gave the question asked again, and it is said to have.
+test("a question asked again from the box owns its turn, the one whose answer was lost not said to have reached Crewlet", async () => {
+  const read = heldRead();
+  const engineNow = engineLosingAnswers(
+    (n) => (n > 1 ? read.answered : lostIn("Release", false)),
+    1,
+  );
+  mount();
+  await act(async () => {
+    await openConversation(LOST_IN);
+  });
+  await askHere("Ship it?");
+  await act(async () => engineNow.lose());
+  await eventually(() => expect(engineNow.reads()).toBe(2));
+  await waitFor(() => expect(boxNow().value).toBe("Ship it?"));
+  await act(async () => {
+    fireEvent.keyDown(boxNow(), { key: "Enter" });
+  });
+  await eventually(() => expect(conversation().turns.at(-1)?.id).toBe(TAKEN));
+  await act(async () => read.answer(lostIn("Release", true)));
+  await eventually(() => expect(conversation().turns.map((t) => t.id)).toEqual([ANSWERED, TAKEN]));
+  expect(announced()).not.toContain("reached Crewlet");
+});
+
 // ASK CREWLET'S MODEL IS CHOSEN IN SETTINGS › MODELS ALONE: the panel offers no
 // picker and names no model; with none, a reader who may choose it is sent
 // there, and anybody else reads why with no way there.
@@ -1544,7 +2154,7 @@ test("a plan's own question leaves the person's draft, and one turned away stays
   // REFUSED WITH THE BOX EMPTY: back to the plan, never into the box.
   let refused: string | null = null;
   await act(async () => {
-    refused = (await threadRenders.on!.askForPlan!(CAP))?.sentence ?? null;
+    refused = (await threadRenders.on!.askForPlan!(CAP, CAP_ASKED))?.sentence ?? null;
   });
   expect(refused).toBe("Question limit reached.");
   await act(async () => {});
@@ -1553,7 +2163,7 @@ test("a plan's own question leaves the person's draft, and one turned away stays
   n = 0;
   fireEvent.change(box, { target: { value: "my own words" } });
   await act(async () => {
-    refused = (await threadRenders.on!.askForPlan!(CAP))?.sentence ?? null;
+    refused = (await threadRenders.on!.askForPlan!(CAP, CAP_ASKED))?.sentence ?? null;
   });
   expect(refused).toBeNull();
   const asked = sent.filter((r) => new URL(r.url).pathname.endsWith("/turns")).at(-1)!;

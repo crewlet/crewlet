@@ -3111,6 +3111,16 @@ through and a captured token or an exported bundle is stored in. Without it
 the command refuses, naming the flag — as it does on a member of a cluster
 whose engine is stopped, where `-api` names a running member.
 
+A login installed here (`login`, `-from-host`, and `import` of a bundle carrying
+no install record) is stamped on the **fleet's time**, through the same node: the
+one `-api` names, else this node's engine while it runs, with `CREWLET_API_TOKEN`
+set ([`GET /fleet/time`](api-endpoints.md#the-fleets-time)). A node that cannot
+stamp yet is asked once more, a beat later, then fails the command. With no Tier
+A, or with this node stopped and the whole fleet, the login is stamped on this
+host's clock; a stopped node of a larger fleet, or a `seats` node, is refused,
+naming `-api` ([the newest login
+wins](../concepts/llm-backends.md#the-newest-login-wins)).
+
 `llm list`'s `SIGN-IN` column is the first route `doctor` would name — both
 restore the entry's configured bundle first, as the engine does:
 `credentials` (files a login wrote), `token` (a headless token), `api key`
@@ -3257,7 +3267,7 @@ The engine also restores a bundle **itself**, at boot and at every apply it
 publishes (never for a revision it refuses), from
 `auth.credential_bundle` or the conventional
 `CREWLET_LLM_CLI_<KEY>_CREDENTIALS` variable: into a credential directory
-holding no login, or over a login installed before the bundle's, since the
+holding no login, or over a login installed surely before the bundle's, since the
 newest login wins by the install record a bundle carries ([the newest login
 wins](../concepts/llm-backends.md#the-newest-login-wins)), and never after a
 `logout` until a login is written again. `import` never replaces a login, as

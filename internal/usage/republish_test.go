@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -129,6 +130,7 @@ func fleetPublisherLogging(t *testing.T, own *store.DB, l *fleetLog, c *clock,
 
 	t.Helper()
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(c.now, nil),
 		Store: own, Log: l, Estate: own.Replicated(), NodeID: "node-a", Caught: caught,
 		Generations: seen.get,
 		Zone:        func() *time.Location { return santiago },
@@ -183,7 +185,7 @@ func TestARestoredUsageLogConvergesAfterTheReanchor(t *testing.T) {
 	// AND NODE-A'S DAYS MOVE: yesterday's last turn written after midnight,
 	// and a custody batch of five days back settled as kept.
 	ev.phase(yesterday.Add(13*time.Hour), "seat-1", "t1b", "execute", "", 50, 1)
-	keep(t.Context(), t, own, "late-batch", custodyPhase(t, "late", older.Add(time.Hour), "seat-2", 70))
+	keep(t.Context(), t, own, "late-batch", custodyPhase(t, "late", older.Add(time.Hour), santiago, "seat-2", 70))
 	c.set(noon.Add(time.Minute))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("the flush while the peer waits: %v", err)

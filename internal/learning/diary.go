@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/version"
 	"github.com/crewlet/crewlet/internal/words"
@@ -60,8 +62,10 @@ type DiaryEntry struct {
 	About       About
 	EngineBuild string
 
-	// TTLUntil is the deadline for a short entry, zero for a long one.
-	TTLUntil time.Time
+	// TTLUntil is when a short entry lapses, zero for a long one: minted at
+	// the writer's earliest edge and passed at a reader's latest, so no node
+	// shows a short note past its time ([fleettime.Lapse]).
+	TTLUntil fleettime.Lapse
 
 	Source   string
 	TurnID   string
@@ -71,20 +75,33 @@ type DiaryEntry struct {
 	// recalled. They are what lets a compaction pass tell a memory that
 	// keeps proving useful from one written once and never read.
 	RetrievalCount  int
-	LastRetrievedAt time.Time
+	LastRetrievedAt fleettime.Started
 
 	// Embedding is the note's vector, and EmbeddingModel the model whose
 	// space it is in — both set or neither, see [Episode.EmbeddingModel].
 	Embedding      []float32
 	EmbeddingModel string
 
-	CreatedAt time.Time
+	// CreatedAt is when the writer kept the note, at its latest edge. It
+	// orders and dates notes and decides nothing: a note is ordered against
+	// an access change by ToldThrough.
+	CreatedAt fleettime.Started
+
+	// ToldThrough is where on the access log the writing turn was told
+	// through: its own told record, else what its dispatch read. Zero, which
+	// orders nothing, where unknown.
+	ToldThrough types.ToldPosition
 }
 
-// Expired reports whether a short entry's deadline has passed.
-func (d DiaryEntry) Expired(now time.Time) bool {
-	return !d.TTLUntil.IsZero() && !now.Before(d.TTLUntil)
+// Expired reports whether a short entry has lapsed at fleet time c.
+func (d DiaryEntry) Expired(c fleettime.Clock) bool {
+	return !d.TTLUntil.IsZero() && d.TTLUntil.Passed(c)
 }
+
+// liveAt is the bound a live note's ttl_until is past at fleet time c: the
+// edge [fleettime.Lapse.Passed] judges at, so a query keeps exactly the notes
+// Expired would.
+func liveAt(c fleettime.Clock) int64 { return store.EncodeTime(c.LapsesPassedBy()) }
 
 // Diary is a seat's private observation log.
 type Diary struct {
@@ -175,12 +192,14 @@ func (d *Diary) Write(ctx context.Context, e DiaryEntry) error {
 	if _, err := d.db.SQL().ExecContext(ctx, `
 		INSERT INTO agent_diary (id, agent_id, kind, content, ttl_until, source,
 			turn_id, metadata, retrieval_count, last_retrieved_at, embedding,
-			embedding_model, created_at, provenance, engine_build)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?)
+			embedding_model, created_at, provenance, engine_build, told_stream,
+			told_through, told_keyed_to)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO NOTHING`,
-		e.ID, e.AgentID, string(e.Kind), e.Content, store.NullTime(e.TTLUntil),
+		e.ID, e.AgentID, string(e.Kind), e.Content, store.NullTime(e.TTLUntil.Shown()),
 		e.Source, e.TurnID, jsonObject(e.Metadata), blob, model,
-		store.EncodeTime(e.CreatedAt), string(e.About), e.EngineBuild,
+		store.EncodeTime(e.CreatedAt.Shown()), string(e.About), e.EngineBuild,
+		e.ToldThrough.Stream, e.ToldThrough.Packed, encodeKeyedTo(e.ToldThrough.KeyedTo),
 	); err != nil {
 		return fmt.Errorf("learning: write diary entry %s: %w", e.ID, err)
 	}
@@ -189,14 +208,26 @@ func (d *Diary) Write(ctx context.Context, e DiaryEntry) error {
 
 const diaryColumns = `id, agent_id, kind, content, ttl_until, source, turn_id,
 	metadata, retrieval_count, last_retrieved_at, embedding, embedding_model,
-	created_at, provenance, engine_build`
+	created_at, provenance, engine_build, told_stream, told_through, told_keyed_to`
 
+// encodeKeyedTo is a told stream's identity as its column holds it: 0 for
+// none, which no stream's is.
+func encodeKeyedTo(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return store.EncodeTime(t)
+}
+
+// scanDiary reads one note, its stamps rebuilt from their own columns.
+//
+//fleettime:decode
 func scanDiary(rows interface{ Scan(...any) error }) (DiaryEntry, error) {
 	var (
 		e                  DiaryEntry
 		kind, metadata     string
 		about              string
-		created            int64
+		created, keyedTo   int64
 		ttl, lastRetrieved sql.NullInt64
 		embedding          []byte
 		embeddingModel     sql.NullString
@@ -204,13 +235,21 @@ func scanDiary(rows interface{ Scan(...any) error }) (DiaryEntry, error) {
 	if err := rows.Scan(&e.ID, &e.AgentID, &kind, &e.Content, &ttl, &e.Source,
 		&e.TurnID, &metadata, &e.RetrievalCount, &lastRetrieved, &embedding,
 		&embeddingModel, &created, &about, &e.EngineBuild,
+		&e.ToldThrough.Stream, &e.ToldThrough.Packed, &keyedTo,
 	); err != nil {
 		return DiaryEntry{}, err
 	}
 	e.Kind, e.About = DiaryKind(kind), About(about)
-	e.TTLUntil = store.TimeAt(ttl)
-	e.LastRetrievedAt = store.TimeAt(lastRetrieved)
-	e.CreatedAt = store.DecodeTime(created)
+	if ttl.Valid {
+		e.TTLUntil = fleettime.StoredLapse(store.DecodeTime(ttl.Int64))
+	}
+	if lastRetrieved.Valid {
+		e.LastRetrievedAt = fleettime.StoredStarted(store.DecodeTime(lastRetrieved.Int64))
+	}
+	e.CreatedAt = fleettime.StoredStarted(store.DecodeTime(created))
+	if keyedTo != 0 {
+		e.ToldThrough.KeyedTo = store.DecodeTime(keyedTo)
+	}
 	if err := json.Unmarshal([]byte(metadata), &e.Metadata); err != nil {
 		// The observation itself is what the seat needs; its metadata is
 		// provenance. Losing the second must not cost the first.
@@ -244,20 +283,20 @@ const defaultDiaryListing = 10
 // swept in the background, because the sweep runs on a timer and a memory that
 // has just passed its deadline is exactly as wrong as one that passed it a
 // week ago.
-func (d *Diary) Recent(ctx context.Context, agentID string, now time.Time, limit int) ([]DiaryEntry, error) {
-	return d.RecentHeldTo(ctx, agentID, Currency{}, now, limit)
+func (d *Diary) Recent(ctx context.Context, agentID string, fleet fleettime.Clock, limit int) ([]DiaryEntry, error) {
+	return d.RecentHeldTo(ctx, agentID, Currency{}, fleet, limit)
 }
 
 // RecentHeldTo is [Diary.Recent] leaving out every note c holds back, in the
 // query, so a held note never takes the place of a current one.
-func (d *Diary) RecentHeldTo(ctx context.Context, agentID string, c Currency, now time.Time,
+func (d *Diary) RecentHeldTo(ctx context.Context, agentID string, c Currency, fleet fleettime.Clock,
 	limit int) ([]DiaryEntry, error) {
 
 	if limit <= 0 {
 		limit = defaultDiaryListing
 	}
 	held, heldArgs := heldWhere(c)
-	args := append([]any{agentID, store.EncodeTime(now)}, heldArgs...)
+	args := append([]any{agentID, liveAt(fleet)}, heldArgs...)
 	rows, err := d.db.SQL().QueryContext(ctx,
 		`SELECT `+diaryColumns+` FROM agent_diary
 		 WHERE agent_id = ? AND (ttl_until IS NULL OR ttl_until > ?) AND NOT `+held+`
@@ -269,12 +308,16 @@ func (d *Diary) RecentHeldTo(ctx context.Context, agentID string, c Currency, no
 	return collectDiary(rows)
 }
 
-// Hold marks the seat's live notes c holds back that no read marked before,
-// from now, and answers how many it holds: what a turn says it held back.
-func (d *Diary) Hold(ctx context.Context, agentID string, c Currency, now time.Time) (int, error) {
+// Hold marks the seat's notes live at fleet time c holds back that no read
+// marked before, from now, and answers how many it holds: what a turn says it
+// held back. now is this node's own clock: held_since is never carried
+// (node/0064).
+func (d *Diary) Hold(ctx context.Context, agentID string, c Currency, fleet fleettime.Clock,
+	now time.Time, //fleettime:local held_since is this node's own bookkeeping, never carried
+) (int, error) {
 	held, heldArgs := heldWhere(c)
 	live := `agent_id = ? AND (ttl_until IS NULL OR ttl_until > ?) AND ` + held
-	args := append([]any{agentID, store.EncodeTime(now)}, heldArgs...)
+	args := append([]any{agentID, liveAt(fleet)}, heldArgs...)
 	if _, err := d.db.SQL().ExecContext(ctx,
 		`UPDATE agent_diary SET held_since = ? WHERE held_since IS NULL AND `+live,
 		append([]any{store.EncodeTime(now)}, args...)...); err != nil {
@@ -290,7 +333,9 @@ func (d *Diary) Hold(ctx context.Context, agentID string, c Currency, now time.T
 
 // RetireHeld deletes every note held back for longer than [HeldNoteLife] at
 // now, reporting how many went.
-func (d *Diary) RetireHeld(ctx context.Context, now time.Time) (int64, error) {
+func (d *Diary) RetireHeld(ctx context.Context,
+	now time.Time, //fleettime:local held_since is this node's own bookkeeping, never carried
+) (int64, error) {
 	res, err := d.db.SQL().ExecContext(ctx,
 		`DELETE FROM agent_diary WHERE held_since IS NOT NULL AND held_since <= ?`,
 		store.EncodeTime(now.Add(-HeldNoteLife)))
@@ -307,12 +352,12 @@ func (d *Diary) RetireHeld(ctx context.Context, now time.Time) (int64, error) {
 // COUNTED, never measured off a page: a screen that drew the length of the
 // fifty entries it was sent reported fifty for every seat that had written
 // more, which is exactly the seat whose memory a reader is trying to size.
-func (d *Diary) Count(ctx context.Context, agentID string, now time.Time) (int, error) {
+func (d *Diary) Count(ctx context.Context, agentID string, fleet fleettime.Clock) (int, error) {
 	var n int
 	err := d.db.SQL().QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM agent_diary
 		 WHERE agent_id = ? AND (ttl_until IS NULL OR ttl_until > ?)`,
-		agentID, store.EncodeTime(now)).Scan(&n)
+		agentID, liveAt(fleet)).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("learning: count diary for %s: %w", agentID, err)
 	}
@@ -330,7 +375,7 @@ func (d *Diary) Count(ctx context.Context, agentID string, now time.Time) (int, 
 // Live means unexpired, applied here as well as by the background sweep,
 // because the sweep runs on a timer and a memory that has just passed its
 // deadline is exactly as wrong as one that passed it a week ago.
-func (d *Diary) Recall(ctx context.Context, agentID string, q RecallQuery, now time.Time) ([]DiaryHit, error) {
+func (d *Diary) Recall(ctx context.Context, agentID string, q RecallQuery, fleet fleettime.Clock) ([]DiaryHit, error) {
 	if agentID == "" {
 		return nil, fmt.Errorf("learning: diary recall needs an agent")
 	}
@@ -366,7 +411,7 @@ func (d *Diary) Recall(ctx context.Context, agentID string, q RecallQuery, now t
 		    ORDER BY distance ASC, created_at DESC, id DESC
 		    LIMIT ?
 		 )`,
-		append(append([]any{probe, agentID, q.Model, width, store.EncodeTime(now)}, heldArgs...),
+		append(append([]any{probe, agentID, q.Model, width, liveAt(fleet)}, heldArgs...),
 			1-floor, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("learning: diary recall for %s: %w", agentID, err)
@@ -394,29 +439,27 @@ type DiaryHit struct {
 }
 
 // rankDiary orders hits most-similar first, then newest, then by id — the
-// same total order episode recall uses, for the same reason.
+// same total order episode recall uses, for the same reason. Newest is by
+// each writer's clock: two notes within the fleet's skew may swap, and
+// nothing is decided on the order.
 func rankDiary(hits []DiaryHit) {
 	slices.SortFunc(hits, func(a, b DiaryHit) int {
 		return cmp.Or(
 			cmp.Compare(b.Similarity, a.Similarity),
-			b.Entry.CreatedAt.Compare(a.Entry.CreatedAt),
+			b.Entry.CreatedAt.Shown().Compare(a.Entry.CreatedAt.Shown()),
 			cmp.Compare(b.Entry.ID, a.Entry.ID),
 		)
 	})
 }
 
-// MarkRetrieved records that entries were recalled.
+// MarkRetrieved records that entries were recalled, at the recall's
+// [fleettime.Clock.Started], since memsync carries the column to the node that
+// next trims the seat's notes by it.
 //
-// Best effort and deliberately not part of Recall's return path: a seat that
-// recalled a memory has had the benefit whether or not the counter moved, and
-// failing a recall because its bookkeeping failed would trade the useful half
-// of the operation for the statistical half.
-//
-// ONE STATEMENT over the whole set rather than one per id. The per-id loop
-// this replaces returned on its first error, so a single failure silently
-// abandoned every id after it — and the ids come from one filter pass, so
-// there is no reason to visit them one round trip at a time.
-func (d *Diary) MarkRetrieved(ctx context.Context, ids []string, at time.Time) {
+// Best effort and not part of Recall's return path: a seat that recalled a
+// memory had the benefit whether or not the counter moved. ONE STATEMENT over
+// the whole set, so one failure abandons no id after it.
+func (d *Diary) MarkRetrieved(ctx context.Context, ids []string, at fleettime.Started) {
 	if len(ids) == 0 {
 		return
 	}
@@ -438,7 +481,7 @@ func (d *Diary) MarkRetrieved(ctx context.Context, ids []string, at time.Time) {
 		return
 	}
 	args := make([]any, 0, len(unique)+1)
-	args = append(args, store.EncodeTime(at))
+	args = append(args, store.EncodeTime(at.Shown()))
 	for _, id := range unique {
 		args = append(args, id)
 	}
@@ -513,11 +556,11 @@ const trimLongCountSQL = `SELECT count(*) FROM (` + rankedLongEntries + `) WHERE
 const trimLongDeleteSQL = `DELETE FROM agent_diary WHERE id IN (
 	SELECT id FROM (` + rankedLongEntries + `) WHERE rank > ?)`
 
-// Expire deletes short entries whose deadline has passed.
-func (d *Diary) Expire(ctx context.Context, now time.Time) (int64, error) {
+// Expire deletes short entries that have lapsed at fleet time c.
+func (d *Diary) Expire(ctx context.Context, fleet fleettime.Clock) (int64, error) {
 	res, err := d.db.SQL().ExecContext(ctx,
 		`DELETE FROM agent_diary WHERE ttl_until IS NOT NULL AND ttl_until <= ?`,
-		store.EncodeTime(now))
+		liveAt(fleet))
 	if err != nil {
 		return 0, fmt.Errorf("learning: expire diary: %w", err)
 	}

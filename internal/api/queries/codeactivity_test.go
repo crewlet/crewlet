@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 )
 
@@ -29,7 +30,7 @@ func TestADayBoundsQuestionAsksTheAskersDays(t *testing.T) {
 		{"code_pushes", map[string]any{"name": "web", "day_bounds": a + "," + b}, gitlet.ReadPushes},
 	} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, q.what, q.params); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, q.what, q.params); err != nil {
 			t.Fatalf("%s with day bounds: %v", q.what, err)
 		}
 		asked := stub.last()
@@ -39,7 +40,7 @@ func TestADayBoundsQuestionAsksTheAskersDays(t *testing.T) {
 		}
 	}
 	stub := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_pushes", map[string]any{"name": "web"}); err != nil {
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_pushes", map[string]any{"name": "web"}); err != nil {
 		t.Fatal(err)
 	}
 	if asked := stub.last(); asked.DayBounds != nil {
@@ -47,7 +48,7 @@ func TestADayBoundsQuestionAsksTheAskersDays(t *testing.T) {
 	}
 	for _, bounds := range []any{"yesterday", a + ",tomorrow", 7} {
 		none := &stubCode{}
-		_, err := askNative(t, queries.Sources{Code: none}, "code_pushes", map[string]any{"name": "web",
+		_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: none}, "code_pushes", map[string]any{"name": "web",
 			"day_bounds": bounds})
 		if !errors.Is(err, queries.ErrBadParams) || len(none.asked) != 0 || strings.Contains(err.Error(), "parsing time") {
 			t.Errorf("day_bounds %v answered %v having read %d, want bad_params in words", bounds, err, len(none.asked))

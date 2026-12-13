@@ -21,6 +21,8 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -35,7 +37,7 @@ type socketFixture struct {
 
 func newSocket(t *testing.T, authOpts func(*config.APIAuth), query stream.Query) *socketFixture {
 	t.Helper()
-	return newSocketWith(t, authOpts, query, stream.Options{})
+	return newSocketWith(t, authOpts, query, stream.Options{Fleet: fleettime.New(nil, nil)})
 }
 
 // newSocketWith is newSocket for a case whose subject is the SERVICE — its
@@ -71,7 +73,7 @@ func newSocketWith(t *testing.T, authOpts func(*config.APIAuth), query stream.Qu
 	// dial from Go sends no Origin at all, which is how a non-browser
 	// client reaches this path and what every other case here does.
 	b.API.ExternalURL = fixtureOrigin
-	guard := auth.New(&b)
+	guard := auth.New(&b, fleettime.New(nil, nil))
 	svc := buildService(t, opts)
 
 	srv := httptest.NewServer(stream.Handler(guard, auth.NewCSRF(&b), svc, query, nil))
@@ -565,6 +567,33 @@ func TestEachQueryFailureCarriesItsOwnCode(t *testing.T) {
 		if errors.As(tc.err, &revision) && got["detail"] != revision.Detail {
 			t.Errorf("a revision refusal carried detail %v, want %q", got["detail"],
 				revision.Detail)
+		}
+	}
+}
+
+// A WITHHELD FEATURE'S FRAME NAMES THE FEATURE AND THE PLAN PAGE, beside its
+// code, as the REST envelope does, so the dashboard links a person to where it
+// is asked for; with no plan page set, the frame carries none (ADR-0209).
+//
+// Mutation: answer the refusal as a bare code, and the screen has no link.
+func TestAWithheldFeaturesFrameNamesTheFeatureAndThePlanPage(t *testing.T) {
+	t.Parallel()
+	for _, page := range []string{"https://console.example.com/plan?want=audit_log", ""} {
+		f := newSocket(t, nil, func(context.Context, string, map[string]any) (any, error) {
+			return nil, fmt.Errorf("the runtime audit: %w",
+				&coord.FeatureWithheldError{Feature: coord.FeatureAuditLog, PlanPage: page})
+		})
+		conn, _, err := f.dial(t, "")
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		next(t, conn)
+		write(t, conn, map[string]any{"kind": "query", "id": 1, "what": "events"})
+		got := next(t, conn)
+		linked, hasLink := got["plan_page"]
+		if kindOf(got) != stream.KindError || got["error"] != stream.CodeFeatureWithheld ||
+			got["feature"] != "audit_log" || (page != "" && linked != page) || (page == "" && hasLink) {
+			t.Errorf("a withheld feature under plan page %q answered %v", page, got)
 		}
 	}
 }
@@ -1222,8 +1251,8 @@ func TestAPrincipalWhoseStageMayNotActIsRefusedTheSocket(t *testing.T) {
 		Grants: []iam.Grant{iam.GrantAdmin}}}
 	b.API.Auth.Admin = iam.AdminServe
 	b.API.ExternalURL = fixtureOrigin
-	handler := stream.Handler(auth.New(&b), auth.NewCSRF(&b),
-		buildService(t, stream.Options{}), nil, nil)
+	handler := stream.Handler(auth.New(&b, fleettime.New(nil, nil)), auth.NewCSRF(&b),
+		buildService(t, stream.Options{Fleet: fleettime.New(nil, nil)}), nil, nil)
 
 	for _, stage := range []iam.Stage{iam.StageActive, iam.StageSuspended,
 		iam.StageRetired} {

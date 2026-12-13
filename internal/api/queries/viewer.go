@@ -269,7 +269,7 @@ func (s Sources) mayLook(principal iam.Principal, action authz.Action) iam.MayLo
 	return func(ctx context.Context, login string) error {
 		d := authz.Decide(ctx, principal, action, authz.Object{
 			Kind: authz.KindPerson, ID: login, Owner: login, Unresolved: true,
-		}, s.Chart, s.clock())
+		}, s.Chart, s.FleetTime)
 		switch {
 		case d.Allowed, errors.Is(d.Err, authz.ErrUnresolved):
 			return nil
@@ -293,7 +293,7 @@ func (s Sources) mayRead(ctx context.Context, principal iam.Principal,
 
 	d := authz.Decide(ctx, principal, action,
 		authz.Object{Kind: authz.KindPerson, ID: handle, Owner: handle}, s.Chart,
-		s.clock())
+		s.FleetTime)
 	switch {
 	case d.Unknown():
 		// THIS NODE COULD NOT TELL, which a surface renders as 503 and

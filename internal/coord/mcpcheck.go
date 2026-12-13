@@ -18,12 +18,12 @@ import (
 //
 // The whole company must agree on it (asked through one node, answered by the
 // nodes that run the server, shown to every administrator), so it is one
-// coordination-store record per server, CURRENT VALUE ONLY: a later test
-// replaces it, and the apply that removes the server deletes it. The writer
-// bounds it to [MaxMCPCheckNodes] nodes, [MaxMCPErrorBytes] a sentence and
+// coordination-store record per server, CURRENT VALUE ONLY: the last test to
+// finish is shown, in the register's order and never by a node's clock, and
+// the apply that removes the server deletes it. The writer bounds it to
+// [MaxMCPCheckNodes] nodes, [MaxMCPErrorBytes] a sentence and
 // [MaxMCPCheckBytes] whole ([MCPCheck.Validate] refuses one it did not); what
-// a test listed is the asker's answer, never stored. Of two tests at once the
-// LATER stamp wins ([MCPChecks.PutMCPCheck]): how the server is now.
+// a test listed is the asker's answer, never stored.
 
 // MCPCheck is one server's latest test, as the coordination store holds it.
 type MCPCheck struct {
@@ -35,7 +35,8 @@ type MCPCheck struct {
 	// shared server tested on every node.
 	Seat uuid.UUID `json:"seat"`
 
-	// At is when the test was asked for.
+	// At is when the test was asked for, on the asking node's clock: shown,
+	// never compared ([MCPChecks.PutMCPCheck] says what decides).
 	At time.Time `json:"at"`
 
 	// By, ByKind and OperatorID are who asked, as [ModelRetry] records them.
@@ -190,8 +191,9 @@ type MCPChecks interface {
 	// ListMCPChecks returns every server's latest check, ordered by server.
 	ListMCPChecks(ctx context.Context) ([]MCPCheck, error)
 
-	// PutMCPCheck records a check, keeping whichever of it and the stored one
-	// is LATER, and returns the record the server holds after the call.
+	// PutMCPCheck records a check over whatever the server holds, and returns
+	// it as stored. A test is recorded as it ends, so the last to finish
+	// stands, in the register's order, whatever its [MCPCheck.At].
 	PutMCPCheck(ctx context.Context, c MCPCheck) (MCPCheck, error)
 
 	// DeleteMCPCheck removes a server's check at a version, reporting

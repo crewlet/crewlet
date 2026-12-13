@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -250,27 +251,69 @@ type ledgerSpy struct {
 	// partial makes the next charge reach the company and fail on the seat.
 	partial bool
 	handed  []bool
+	// days are the day each first charge counts in, one after another, the
+	// last standing ([spyDay] where none); ins the windows each charge was
+	// handed.
+	days []string
+	ins  [][]BudgetWindow
 }
 
-func (l *ledgerSpy) Charge(_ context.Context, agentID, _ string, tokens int, companyCharged bool) (bool, error) {
+// spyDay is the day a ledgerSpy charges in where it is told none.
+const spyDay = "2026-09-23"
+
+// spyWindows is the windows a charge on day counts in, its week and month
+// those of 2026-09-23.
+func spyWindows(day string) []BudgetWindow {
+	return []BudgetWindow{{Period: period.Day, Label: day},
+		{Period: period.Week, Label: "2026-W39"}, {Period: period.Month, Label: "2026-09"}}
+}
+
+func (l *ledgerSpy) Charge(_ context.Context, agentID, _ string, tokens int,
+	companyIn []BudgetWindow) ([]BudgetWindow, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.calls++
+	companyCharged := len(companyIn) > 0
 	l.handed = append(l.handed, companyCharged)
+	l.ins = append(l.ins, companyIn)
 	if l.err != nil {
-		return false, l.err
+		return nil, false, l.err
 	}
+	in := companyIn
 	if !companyCharged {
 		l.charged += tokens
+		in = spyWindows(l.dayLocked())
 	}
 	if l.partial {
 		l.partial = false
-		return false, fmt.Errorf("engine: %w", &coord.SeatUncountedError{
+		return in, false, fmt.Errorf("engine: %w", &coord.SeatUncountedError{
 			Seat: coord.AgentScope(agentID), Tokens: tokens, Err: errors.New("the seat's write failed"),
 		})
 	}
 	l.seat += tokens
-	return l.over, nil
+	return in, l.over, nil
+}
+
+// dayLocked is the day the next first charge counts in, taken.
+func (l *ledgerSpy) dayLocked() string {
+	if len(l.days) == 0 {
+		return spyDay
+	}
+	day := l.days[0]
+	if len(l.days) > 1 {
+		l.days = l.days[1:]
+	}
+	return day
+}
+
+// Day is the day a charge made now would count in.
+func (l *ledgerSpy) Day(string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.days) == 0 {
+		return spyDay
+	}
+	return l.days[0]
 }
 
 // total is what the company's counter holds.
@@ -407,6 +450,10 @@ func newCoordRigWith(t *testing.T, with func(*CoordinatorOptions)) *coordRig {
 	}
 	if with != nil {
 		with(&opts)
+	}
+	if opts.Fleet == nil {
+		// ON THE CASE'S OWN CLOCK, unmeasured, whichever it left in Now.
+		opts.Fleet = fleetOf(opts.Now)
 	}
 	coordinator, err := NewCoordinator(opts)
 	if err != nil {
@@ -1267,9 +1314,7 @@ func TestARelaunchWhoseBoxIsGoneStartsInAFreshOne(t *testing.T) {
 	run := rig.launch("t1")
 	var relaunch LaunchResult
 	rig.resumer.during = func(ctx context.Context, r PendingRun) {
-		rig.provider.mu.Lock()
-		rig.provider.Vanished[run.SandboxID] = true
-		rig.provider.mu.Unlock()
+		rig.provider.Vanish(run.SandboxID, true)
 		res, err := rig.launchVia(ctx, rig.manager, launchReq(r.TurnID))
 		if err != nil {
 			t.Errorf("a relaunch whose box is gone must still run: %v", err)
@@ -1853,6 +1898,7 @@ func TestASettleSomebodyElseEndedReportsNoStop(t *testing.T) {
 	rig.launch("t1")
 	var stopped []string
 	coordinator, err := NewCoordinator(CoordinatorOptions{
+		Fleet:    fleetOf(nil),
 		Pushes:   &pushSpy{},
 		Answers:  rigAnswers(),
 		Lease:    leased(rigLease),
@@ -1962,6 +2008,7 @@ func TestASettleSomebodyElseEndedIsNotAnnouncedTwice(t *testing.T) {
 	rig := newCoordRig(t)
 	rig.launch("t1")
 	coordinator, err := NewCoordinator(CoordinatorOptions{
+		Fleet:    fleetOf(nil),
 		Pushes:   &pushSpy{},
 		Answers:  rigAnswers(),
 		Lease:    leased(rigLease),
@@ -2142,10 +2189,10 @@ func TestAFailedRelaunchLeavesNoBoxBehind(t *testing.T) {
 	rig := newCoordRig(t)
 	run := rig.launch("t1")
 	rig.resumer.during = func(ctx context.Context, r PendingRun) {
-		rig.provider.Vanished[run.SandboxID] = true
+		rig.provider.Vanish(run.SandboxID, true)
 		rig.provider.CreateErr = errors.New("no capacity")
 		defer func() {
-			delete(rig.provider.Vanished, run.SandboxID)
+			rig.provider.Vanish(run.SandboxID, false)
 			rig.provider.CreateErr = nil
 		}()
 		if _, err := rig.launchVia(ctx, rig.manager, launchReq(r.TurnID)); err == nil {
@@ -2264,6 +2311,7 @@ func TestAnAnswerDoesNotClaimTheJobThatReplacedTheAsker(t *testing.T) {
 	rig.suspend("t1")
 
 	coordinator, err := NewCoordinator(CoordinatorOptions{
+		Fleet:    fleetOf(nil),
 		Pushes:   &pushSpy{},
 		Answers:  rigAnswers(),
 		Lease:    leased(rigLease),
@@ -2324,6 +2372,7 @@ func TestAQuestionThatCouldNotBeRecordedIsAskedAgain(t *testing.T) {
 	rig.runner.Finish(Result{})
 
 	coordinator, err := NewCoordinator(CoordinatorOptions{
+		Fleet:    fleetOf(nil),
 		Pushes:   &pushSpy{},
 		Answers:  rigAnswers(),
 		Lease:    leased(rigLease),
@@ -2399,6 +2448,7 @@ func TestAQuestionIsAskedBeforeTheRunIsParked(t *testing.T) {
 
 			spy := &statusAtAsk{recorder: rig.queue, rig: rig}
 			coordinator, err := NewCoordinator(CoordinatorOptions{
+				Fleet:    fleetOf(nil),
 				Pushes:   &pushSpy{},
 				Answers:  rigAnswers(),
 				Lease:    leased(rigLease),
@@ -2477,6 +2527,7 @@ func (r relaunchThenBreak) Resume(ctx context.Context, req ResumeRequest) error 
 func (r *coordRig) withResumer(t *testing.T, resume Resumer) *Coordinator {
 	t.Helper()
 	coordinator, err := NewCoordinator(CoordinatorOptions{
+		Fleet:    fleetOf(nil),
 		Pushes:   r.pushes,
 		Answers:  rigAnswers(),
 		Lease:    leased(rigLease),
@@ -2540,10 +2591,10 @@ func TestAFailedRelaunchDoesNotChargeThePreviousJobAgain(t *testing.T) {
 	coordinator := rig.withResumer(t, relaunchThenBreak{relaunch: func(ctx context.Context, r PendingRun) {
 		// A reattach that failed falls through to a fresh box, and none
 		// could be had either.
-		rig.provider.Vanished[r.SandboxID] = true
+		rig.provider.Vanish(r.SandboxID, true)
 		rig.provider.CreateErr = errors.New("no capacity")
 		defer func() {
-			delete(rig.provider.Vanished, r.SandboxID)
+			rig.provider.Vanish(r.SandboxID, false)
 			rig.provider.CreateErr = nil
 		}()
 		if _, err := rig.launchVia(ctx, rig.manager, launchReq(r.TurnID)); err == nil {
@@ -2631,6 +2682,7 @@ func TestADrainThatBreaksAResumeStillHandsTheClaimBack(t *testing.T) {
 	delivery, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	coordinator, err := NewCoordinator(CoordinatorOptions{
+		Fleet:    fleetOf(nil),
 		Pushes:   &pushSpy{},
 		Answers:  rigAnswers(),
 		Lease:    leased(rigLease),
@@ -2793,6 +2845,7 @@ func TestARetryOnAnotherNodeChargesTheRunOnce(t *testing.T) {
 	// charging the same fleet counter.
 	successor := &ledgerSpy{}
 	next, err := NewCoordinator(CoordinatorOptions{
+		Fleet:    fleetOf(nil),
 		Pushes:   &pushSpy{},
 		Answers:  rigAnswers(),
 		Lease:    leased(rigLease),
@@ -2836,6 +2889,7 @@ func TestAChargeIsRecordedByTheWriteThatHandsTheClaimBack(t *testing.T) {
 	rig.runner.Finish(Result{Success: true, Text: "done", InputTokens: 900, OutputTokens: 100})
 	resumer := &resumeSpy{err: fmt.Errorf("%w: the seat moved", ErrResumeUnavailable)}
 	coordinator, err := NewCoordinator(CoordinatorOptions{
+		Fleet:    fleetOf(nil),
 		Pushes:   &pushSpy{},
 		Answers:  rigAnswers(),
 		Lease:    leased(rigLease),
@@ -4054,6 +4108,7 @@ func TestAnUnreadableAnswerLookupFallsThroughToNormalHandling(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
 	coordinator, err := NewCoordinator(CoordinatorOptions{
+		Fleet:    fleetOf(nil),
 		Pushes:   &pushSpy{},
 		Answers:  rigAnswers(),
 		Lease:    leased(rigLease),
@@ -4234,7 +4289,8 @@ func TestACoordinatorNeedsItsCollaborators(t *testing.T) {
 	if err == nil {
 		t.Fatal("a coordinator with no queue, store, manager or resumer was accepted")
 	}
-	for _, field := range []string{"Queue", "Pending", "Manager", "Resume", "Audience", "Pushes", "Answers"} {
+	for _, field := range []string{"Queue", "Pending", "Manager", "Resume", "Audience", "Pushes", "Answers",
+		"Fleet"} {
 		if !strings.Contains(err.Error(), "CoordinatorOptions."+field) {
 			t.Errorf("the refusal does not name CoordinatorOptions.%s: %v", field, err)
 		}
@@ -4242,6 +4298,7 @@ func TestACoordinatorNeedsItsCollaborators(t *testing.T) {
 
 	rig := newCoordRig(t)
 	if _, err := NewCoordinator(CoordinatorOptions{
+		Fleet:    fleetOf(nil),
 		Pushes:   &pushSpy{},
 		Audience: &audienceSpy{}, Answers: rigAnswers(),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,
@@ -4253,6 +4310,7 @@ func TestACoordinatorNeedsItsCollaborators(t *testing.T) {
 	// given a repository back saying nothing of its pushes, which its report
 	// reads as none.
 	if _, err := NewCoordinator(CoordinatorOptions{
+		Fleet:    fleetOf(nil),
 		Audience: &audienceSpy{}, Resume: &resumeSpy{}, Answers: rigAnswers(),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,
 	}); err == nil || !strings.Contains(err.Error(), "CoordinatorOptions.Pushes") {
@@ -4271,6 +4329,7 @@ func TestACoordinatorNeedsItsCollaborators(t *testing.T) {
 			incarnation: "node-a:" + strings.Repeat("9", maxIncarnationBytes)},
 	} {
 		if _, err := NewCoordinator(CoordinatorOptions{
+			Fleet:  fleetOf(nil),
 			Pushes: &pushSpy{}, Audience: &audienceSpy{}, Resume: &resumeSpy{}, Answers: rigAnswers(),
 			Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,
 			Incarnation: c.incarnation, Takers: c.takers,
@@ -4280,6 +4339,7 @@ func TestACoordinatorNeedsItsCollaborators(t *testing.T) {
 	}
 	for _, incarnation := range []string{"node-a:1", ""} {
 		c, err := NewCoordinator(CoordinatorOptions{
+			Fleet:  fleetOf(nil),
 			Pushes: &pushSpy{}, Audience: &audienceSpy{}, Resume: &resumeSpy{}, Answers: rigAnswers(),
 			Queue: rig.queue, Pending: rig.pending, Manager: rig.manager, Incarnation: incarnation,
 		})
@@ -4626,6 +4686,7 @@ func TestARunsBoxIsReclaimedBeforeItsRecordIsDeleted(t *testing.T) {
 	run := rig.launch("t1")
 	witness := &finishWitness{PendingStore: rig.pending, provider: rig.provider, box: run.SandboxID}
 	coordinator, err := NewCoordinator(CoordinatorOptions{
+		Fleet:    fleetOf(nil),
 		Pushes:   &pushSpy{},
 		Answers:  rigAnswers(),
 		Lease:    leased(rigLease),

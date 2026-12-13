@@ -56,6 +56,7 @@ func (f *FleetStore) homeBoardAt(ctx context.Context, handle string) (coord.Home
 	if err != nil {
 		return coord.HomeBoard{}, 0, err
 	}
+	b.Absence = b.Absence.Resolved(stampOf[coord.InPositions](entry))
 	return b, entry.Revision(), nil
 }
 
@@ -87,7 +88,7 @@ func (f *FleetStore) SaveHomeBoard(ctx context.Context, handle string, board jso
 	case held != revision:
 		return 0, false, nil
 	}
-	next := coord.HomeBoard{Board: board, UpdatedAt: at.UTC(), AbsentSince: stored.AbsentSince}
+	next := coord.HomeBoard{Board: board, UpdatedAt: at.UTC(), Absence: stored.Absence}
 	raw, err := encodeHomeBoard(handle, next)
 	if err != nil {
 		return 0, false, err
@@ -126,10 +127,10 @@ func (f *FleetStore) putSeatRecordAt(ctx context.Context, what, key string, raw 
 	}
 }
 
-// SetHomeBoardAbsence stamps or clears when a board's seat was first found
-// missing from the company, reporting whether the seat has a board. Re-read
-// and re-applied on a lost race ([casRetry]): a save beside it loses nothing.
-func (f *FleetStore) SetHomeBoardAbsence(ctx context.Context, handle string, since time.Time) (bool, error) {
+// SetHomeBoardAbsence marks or clears a board's seat missing from the
+// company, reporting whether the seat has a board. Re-read and re-applied on
+// a lost race ([casRetry]): a save beside it loses nothing.
+func (f *FleetStore) SetHomeBoardAbsence(ctx context.Context, handle string, absent bool) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/kv: a Home board's absence is stamped per seat")
 	}
@@ -145,8 +146,9 @@ func (f *FleetStore) SetHomeBoardAbsence(ctx context.Context, handle string, sin
 				return true, nil
 			}
 			exists = true
-			next, changed := stored.WithAbsence(since)
-			if !changed {
+			next := stored
+			var changed bool
+			if next.Absence, changed = stored.Absence.Marked(absent); !changed {
 				return true, nil
 			}
 			raw, err := encodeHomeBoard(handle, next)
@@ -166,20 +168,25 @@ func (f *FleetStore) SetHomeBoardAbsence(ctx context.Context, handle string, sin
 	return exists, nil
 }
 
-// ForgetHomeBoard purges a seat's board if it was stamped absent at or before
-// absentBy, judged on the record the purge is conditioned on, as
-// [FleetStore.ForgetChatRead] judges a read state.
-func (f *FleetStore) ForgetHomeBoard(ctx context.Context, handle string, absentBy time.Time) (bool, error) {
+// ForgetHomeBoard purges a seat's board if it was marked absent for grace or
+// more on the positions register's clock, judged on the record the purge is
+// conditioned on, as [FleetStore.ForgetChatRead] judges a read state.
+func (f *FleetStore) ForgetHomeBoard(ctx context.Context, handle string, grace time.Duration) (bool, error) {
 	if handle == "" {
 		return false, errors.New("coord/kv: a Home board is forgotten per seat")
 	}
 	var removed bool
 	settled, err := casRetry(ctx, &f.positionTrips, "forget the Home board of "+handle, func() (bool, error) {
 		stored, revision, err := f.homeBoardAt(ctx, handle)
+		if err != nil || revision == 0 {
+			removed = false
+			return err == nil, err
+		}
+		now, err := coord.ReadStoreNow[coord.InPositions](ctx, f)
 		if err != nil {
 			return false, err
 		}
-		if revision == 0 || !stored.AbsentBy(absentBy) {
+		if !stored.Absence.StoodFor(now, grace) {
 			removed = false
 			return true, nil
 		}
@@ -217,7 +224,8 @@ func (f *FleetStore) HomeBoardOwners(ctx context.Context) ([]coord.HomeBoardOwne
 			if err != nil {
 				return err
 			}
-			owners = append(owners, coord.HomeBoardOwner{Handle: handle, AbsentSince: b.AbsentSince})
+			owners = append(owners, coord.HomeBoardOwner{Handle: handle,
+				Absence: b.Absence.Resolved(stampOf[coord.InPositions](entry))})
 			return nil
 		})
 	if err != nil {

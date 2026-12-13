@@ -13,6 +13,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 
 import { InertWebSocket, LayoutClient, actsApplied } from "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import { eventually } from "~/test/settle.ts";
 
 import { WorkItem as WorkItemPage } from "../WorkItem.tsx";
@@ -152,7 +153,7 @@ async function mount(): Promise<HTMLElement> {
   await document.fonts.ready;
   await eventually(() => expect(host!.querySelectorAll(".task-comment")).toHaveLength(8));
   // The folds measure themselves after the comments are drawn.
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await laidOut();
   return host;
 }
 
@@ -184,7 +185,7 @@ test("Jump to latest lands on the newest entry, in view and holding the focus", 
   const jump = [...at.querySelectorAll("button")].find((b) => b.textContent === "Jump to latest")!;
   expect(jump).toBeTruthy();
   jump.click();
-  await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+  await laidOut();
   const newest = [...at.querySelectorAll<HTMLElement>(".task-comment")].at(-1)!;
   expect(document.activeElement).toBe(newest);
   const [m, n] = [box(main), box(newest)];

@@ -265,10 +265,9 @@ func (s *Service) waysIn(r *http.Request, row iamdomain.PersonRow) ways {
 			"person", row.ID, "error", err)
 		return ways{live: true, enrolled: true}
 	}
-	now := s.now()
 	var out ways
 	for _, c := range held {
-		if c.Revoked(now) {
+		if c.Revoked(s.fleet) {
 			continue
 		}
 		out.live = true

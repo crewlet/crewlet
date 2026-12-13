@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -291,10 +292,11 @@ type Request struct {
 	// nothing.
 	Told []ToldChange
 
-	// AccessChangedAt is when the seat was last told its access, the turn
-	// itself where it tells a change: a capability note written before it is
-	// held back. Zero holds none back for it.
-	AccessChangedAt time.Time
+	// AccessChanged is where on the access log the seat's access last
+	// changed: its newest told record, or the first place this turn's own
+	// can land where it tells a change. A capability note whose turn was told
+	// through a position before it is held back; zero holds none back.
+	AccessChanged types.ToldPosition
 
 	// Boundary is the turn's fence token ([turnctx.Turn.Boundary]): the
 	// thread block is other people's words handed over in the prompt, so it
@@ -490,11 +492,13 @@ type Models interface {
 // retrieval count, so an unmarked recall makes it evict by age instead —
 // exactly what the cap exists not to do.
 type Diary interface {
-	Recall(ctx context.Context, agentID string, q learning.RecallQuery, now time.Time) ([]learning.DiaryHit, error)
-	RecentHeldTo(ctx context.Context, agentID string, c learning.Currency, now time.Time,
+	Recall(ctx context.Context, agentID string, q learning.RecallQuery,
+		fleet fleettime.Clock) ([]learning.DiaryHit, error)
+	RecentHeldTo(ctx context.Context, agentID string, c learning.Currency, fleet fleettime.Clock,
 		limit int) ([]learning.DiaryEntry, error)
-	Hold(ctx context.Context, agentID string, c learning.Currency, now time.Time) (int, error)
-	MarkRetrieved(ctx context.Context, ids []string, at time.Time)
+	Hold(ctx context.Context, agentID string, c learning.Currency, fleet fleettime.Clock,
+		now time.Time) (int, error)
+	MarkRetrieved(ctx context.Context, ids []string, at fleettime.Started)
 }
 
 // Episodes is the seat's record of past turns.
@@ -543,11 +547,12 @@ type Parties interface {
 // a company with reflection off or no knowledge backend actually has, and each
 // of those is a supported configuration rather than a degraded one.
 type Sources struct {
-	// Build is the engine build running the turn, and AccessTold when a seat
-	// was last told its access (zero where unread): together they decide which
-	// notes a memory refresh holds back ([learning.DiaryEntry.HeldBack]).
-	Build      string
-	AccessTold func(ctx context.Context, handle string) time.Time
+	// Build is the engine build running the turn, and AccessChanged where on
+	// the access log a seat's access last changed (zero where unread):
+	// together they decide which notes a memory refresh holds back
+	// ([learning.DiaryEntry.HeldBack]).
+	Build         string
+	AccessChanged func(ctx context.Context, handle string) types.ToldPosition
 
 	Diary          Diary
 	Knowledge      knowledge.Searcher
@@ -558,6 +563,12 @@ type Sources struct {
 	// Asks reads the seat's open asks to a person who triggered the turn.
 	// Nil on a company whose tracker is not Worklet's, which renders none.
 	Asks Asks
+
+	// Fleet is the fleet's time the asks are read at ([worklet.TrackerNow])
+	// and a short note's lapse is judged at: the engine's FleetTime().
+	// Required beside Asks and Diary; without it the asks block is left out
+	// and the reason logged, and no note is offered.
+	Fleet fleettime.Clock
 
 	// Systems is the company's atlas as a turn may read it, for the
 	// entries its ask names; nil omits the block.

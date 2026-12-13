@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 )
 
@@ -22,7 +23,7 @@ func TestAChangesListingAsksTheSortItsCallerNamed(t *testing.T) {
 		{map[string]any{"repo": "web", "sort": "sideways"}, "sideways"},
 	} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_changes", tc.params); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_changes", tc.params); err != nil {
 			t.Fatalf("code_changes %v: %v", tc.params, err)
 		}
 		if asked := stub.last(); asked.Kind != gitlet.ReadChanges || asked.ChangeSort != tc.want {
@@ -30,7 +31,7 @@ func TestAChangesListingAsksTheSortItsCallerNamed(t *testing.T) {
 		}
 	}
 	stub := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_reviews", map[string]any{"reviewer": "cto",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_reviews", map[string]any{"reviewer": "cto",
 		"sort": "updated"}); err != nil {
 		t.Fatalf("code_reviews with a sort: %v", err)
 	}

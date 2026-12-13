@@ -377,14 +377,20 @@ func TestSeedSetsEachSeatsLastTurnAndAParkedOne(t *testing.T) {
 	}
 }
 
+// THE SEED FILLS ONLY WHAT NO LIVE EVENT SET. The caller subscribes first and
+// reads second, so the stream can land a turn's end before the seed does, and
+// the seed's row is stamped by whichever node ran it: here one an hour ahead of
+// the node that ended the live turn, which a compare of instants would have
+// let win.
+//
+// Mutation: let the seed's last turn replace the stream's, and the live end is
+// overwritten.
 func TestSeedDoesNotOverwriteWhatTheStreamAlreadySaid(t *testing.T) {
 	t.Parallel()
-	// The caller subscribes first and reads second, so the stream can land
-	// a newer turn before the seed does.
 	s := seededState(t)
 	s.Apply(env("agent_turn_completed", map[string]any{"agent_id": "Lead", "turn_id": "live"},
 		at("2026-06-14T11:59:00Z")))
-	base := time.Date(2026, 6, 14, 10, 0, 0, 0, time.UTC)
+	base := time.Date(2026, 6, 14, 12, 30, 0, 0, time.UTC)
 	s.Seed(livestate.History{Turns: []store.Turn{
 		{TurnID: "stored", AgentID: "Lead", AgentRole: "Engineer", StartedAt: base, EndedAt: base, Complete: true},
 	}})

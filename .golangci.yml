@@ -7,25 +7,23 @@ version: "2"
 
 run:
   # A HANG DETECTOR, NOT A BUDGET. ci.yml's jobs set no timeout-minutes, so
-  # this is the only bound on the lint short of GitHub's six hours, and a run
-  # that reaches it has to be stuck rather than slow. Measured, not guessed,
-  # on CI's runner, with golangci-lint v2.15.0 throughout:
-  #   - COLD is the run the bound has to hold, and it is not rare: the
-  #     repository's cache eviction can take both the lint job's build cache
-  #     and its analysis cache between two pushes. On 2026-11-07 such a full
-  #     lint of main's 2.49M Go lines took 597 s, passing with 3 s to spare,
-  #     and 601 s, cut by the old 10m and reported as a timeout; a third took
-  #     388 s on a faster runner. On 2026-11-02, at 1.80M lines, the same cold
-  #     lint took 384 s: the tree grew 39%, most of it #298's merge, and the
-  #     cold lint 55%.
-  #   - WARM, with both caches restored from main's newest push, a small
-  #     change lints in 110-152 s and one that invalidates about half the
-  #     packages in 318-470 s (2026-11-03 to 11-07).
-  # Twenty minutes is twice the slowest cold run: room for a slower runner
-  # and for the tree's growth, and still only a hang reaches it. A run that
-  # outgrows it is a fact to measure and restate here, not a reason to drop
-  # the bound.
-  timeout: 20m
+  # this is the lint's only bound short of GitHub's six hours: twice the
+  # slowest cold lint, on the slowest runner seen, because a false red costs
+  # more than a late one. Measured on CI's runner on 2026-12-13, golangci-lint
+  # v2.16.0 (v2.15.0 the same), over 3.50M Go lines:
+  #   - COLD, with neither the lint's build cache nor its analysis cache (an
+  #     eviction can take both): 1055-1065 s, 710 s of it loading the packages
+  #     and 341-352 s analysing them, at a peak RSS of 9.1-9.7 GB of the
+  #     runner's 16 GB.
+  #   - THE SLOWEST RUNNER: run 49133652987's lint was still loading when 20m
+  #     cut it, 2.8 times the fastest of three replays of its commit on
+  #     ordinary runners (429, 464 and 558 s of loading, 670-852 s in all).
+  #   - WARM, both of the lint's caches restored: loading takes 11 s after a
+  #     small change and 4 s after a comment in internal/events, which most
+  #     packages import; analysing what changed, 10 s and about 5 minutes.
+  # 2 x 1065 s x 2.8 is 99 minutes. Measure and restate this when a green lint
+  # passes half the bound, or its peak RSS nears the runner's memory.
+  timeout: 100m
 
 linters:
   enable:

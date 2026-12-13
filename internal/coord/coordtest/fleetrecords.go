@@ -72,8 +72,9 @@ var fleetRecordCases = []fleetCase{
 		seat := uuid.MustParse("01938a6e-7a3e-7cd1-9b2a-0f1e2d3c4b5a")
 		_, _, err = h.f.CreateMailbox(h.ctx, coord.MailboxRecord{Seat: seat, Handle: over(party)})
 		h.tooLarge("a mailbox record's handle", err)
+		stamp := coord.StoredOn[coord.InMailboxes](at)
 		if _, created, mailErr := h.f.CreateMailbox(h.ctx, coord.MailboxRecord{Seat: seat, Handle: party,
-			AbsentSince: at, RetiringSince: at}); mailErr != nil || !created {
+			Absent: true, AbsentSince: stamp, Retiring: true, RetiringSince: stamp}); mailErr != nil || !created {
 			h.t.Errorf("a mailbox record whose handle is at its bound = %v, %v, want it created", created,
 				mailErr)
 		}
@@ -104,7 +105,7 @@ var fleetRecordCases = []fleetCase{
 		_, err = h.f.ClaimCustody(h.ctx, "batch-past", node+"n")
 		h.tooLarge("a custody claim's node", err)
 
-		forged := coord.WindowsAt(at, time.UTC)
+		forged := windowsAt(at, time.UTC)
 		forged[0].Label = strings.Repeat("9", 4096)
 		if _, err := h.f.Charge(h.ctx, coord.ChargeRequest{Seat: "agent:ceo", Tokens: 1,
 			Windows: forged}); err == nil {

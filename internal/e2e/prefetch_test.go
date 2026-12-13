@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/store"
@@ -58,7 +59,7 @@ func remember(t *testing.T, n *node, content string) {
 	err := diary.Write(t.Context(), learning.DiaryEntry{
 		ID: "mem-" + content[:4], AgentID: seat.AgentID.String(),
 		Kind: learning.DiaryLong, Content: content,
-		Source: "test", CreatedAt: time.Now().UTC(),
+		Source: "test", CreatedAt: fleettime.New(nil, nil).Started(),
 	})
 	if err != nil {
 		t.Fatalf("write memory: %v", err)

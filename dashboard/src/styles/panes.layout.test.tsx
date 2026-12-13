@@ -26,6 +26,7 @@ import {
   sidewaysScrollers,
   strandedPunctuation,
 } from "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import { eventually } from "~/test/settle.ts";
 
 const PATH = `/srv/releases/${"route-cache-worker-".repeat(6)}bundle.tar.zst`;
@@ -170,7 +171,7 @@ async function mount(node: ReactNode, width: number, settle: () => boolean): Pro
   );
   await eventually(() => expect(settle()).toBe(true));
   await document.fonts.ready;
-  await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+  await laidOut();
   return host;
 }
 

@@ -55,7 +55,7 @@
  * engine for its whole deadline.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Callout, EmptyState, FormField, Input, Skeleton, Text } from "@crewlethq/ui";
 import { KeyGlyph } from "@crewlethq/icons/glyphs";
 import { useNavigator } from "~/app/router.tsx";
@@ -63,7 +63,7 @@ import { refusalText } from "~/lib/refusal.ts";
 import { loginProblem } from "~/lib/login.ts";
 import { handleLabel } from "~/lib/seats.ts";
 import { LANDING, useSignedIn } from "~/lib/session.ts";
-import { auth, RestError, type InvitationView } from "~/protocol/index.ts";
+import { auth, readThroughWaits, RestError, type InvitationView } from "~/protocol/index.ts";
 import { parseLink } from "./link.ts";
 import { NewPasswordFields, newPasswordReady } from "./NewPassword.tsx";
 import { SignInPage } from "./SignInPage.tsx";
@@ -94,13 +94,18 @@ export function Invite({ link }: { link: string }) {
 function Invitation({ id, secret }: { id: string; secret: string }) {
   const [read, setRead] = useState<Read>({ state: "loading" });
 
+  // READ AGAIN AFTER A WAIT THE ENGINE NAMED for it ([readThroughWaits]),
+  // still opening meanwhile; ended as the page goes or Try again reads anew.
+  const reading = useRef<AbortController | null>(null);
   const load = useCallback(() => {
+    reading.current?.abort();
+    const ctl = new AbortController();
+    reading.current = ctl;
     setRead({ state: "loading" });
-    let live = true;
-    auth.viewInvite(id, secret).then(
-      (view) => live && setRead({ state: "ready", view }),
+    readThroughWaits((signal) => auth.viewInvite(id, secret, signal), ctl.signal).then(
+      (view) => !ctl.signal.aborted && setRead({ state: "ready", view }),
       (err: unknown) => {
-        if (!live) return;
+        if (ctl.signal.aborted) return;
         // SPENT ON THE ENGINE'S WORD ALONE: a 410 something in front of it
         // wrote says nothing of the link ([RestError.unanswered]).
         if (err instanceof RestError && err.status === 410 && !err.unanswered) {
@@ -110,12 +115,12 @@ function Invitation({ id, secret }: { id: string; secret: string }) {
         }
       },
     );
-    return () => {
-      live = false;
-    };
   }, [id, secret]);
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    load();
+    return () => reading.current?.abort();
+  }, [load]);
 
   switch (read.state) {
     case "loading":

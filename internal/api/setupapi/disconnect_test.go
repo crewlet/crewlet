@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -539,7 +540,7 @@ func TestADisconnectRecordsWhoAskedOnTheRow(t *testing.T) {
 	s.caller = &iam.Principal{
 		ID: uuid.New(), Login: "ana.admin", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.AllGrants, Via: via,
-		ReauthAt: time.Now().Add(time.Hour),
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	}
 
 	out := s.do(t, http.MethodDelete, "/setup/integrations/jira", `{}`, nil)

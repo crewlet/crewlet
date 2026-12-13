@@ -32,7 +32,12 @@ import { dateTimeFormat, numberFormat, type DateShape } from "~/lib/formatters.t
 import { browserZone, zone } from "~/lib/prefs.ts";
 import { axisLabel } from "~/lib/work.ts";
 import { stateWord, type SeatState } from "~/lib/seats.ts";
-import type { DashboardColumn } from "~/protocol/index.ts";
+import {
+  engineWaitMs,
+  RestError,
+  throttledWaitMs,
+  type DashboardColumn,
+} from "~/protocol/index.ts";
 
 /** A day (`YYYY-MM-DD`) or an instant as milliseconds, NaN for anything else. */
 export function instantOf(v: DashboardValue): number {
@@ -389,6 +394,20 @@ export interface DatasetState {
  * previews both say it.
  */
 export const ROWS_UNREAD = "These rows could not be read right now. Refresh to try again.";
+
+/**
+ * The wait before a dataset read `err` refused is made again, or null where
+ * it is not, for every reader of a dataset's rows (a board's, a gallery
+ * card's, New dashboard's previews): the engine's read budget's
+ * (`429 read_budget`), a second at least ([throttledWaitMs]), else a wait
+ * its `503` named ([engineWaitMs]). A gateway's 429 naming the code is no
+ * budget of the engine's that refills ([RestError.unanswered]).
+ */
+export function datasetWaitMs(err: unknown): number | null {
+  const budget =
+    err instanceof RestError && !err.unanswered && err.status === 429 && err.code === "read_budget";
+  return budget ? Math.max(throttledWaitMs(err.retryAfterSeconds) ?? 0, 1_000) : engineWaitMs(err);
+}
 
 /** A dataset's state as the design system draws it. */
 export function datasetStatus(

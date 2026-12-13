@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -35,7 +36,7 @@ func TestAnExecutorTailNeedsTheTurnAndTheJob(t *testing.T) {
 		Outcome: sandbox.TailHostSilent, TurnID: "t1", LaunchID: "l1", Node: "n2",
 	}}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{ExecutorTail: tails})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), ExecutorTail: tails})
 
 	for _, params := range []map[string]any{
 		{"turn_id": "t1"}, {"launch_id": "l1"}, {"turn_id": " ", "launch_id": "l1"},
@@ -108,7 +109,7 @@ func TestAnExecutorTailIsReadByItsSeatsTrail(t *testing.T) {
 			t.Parallel()
 			tails := &recordingTails{answer: running}
 			r := queries.NewRegistry()
-			queries.Register(r, queries.Sources{ExecutorTail: tails, Sandbox: c.runs,
+			queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), ExecutorTail: tails, Sandbox: c.runs,
 				Chart: c.chart})
 			got, err := r.Answer(c.caller, "executor_tail", params)
 			switch {
@@ -145,7 +146,7 @@ func TestATailIsAskedByCursor(t *testing.T) {
 	t.Parallel()
 	tails := &recordingTails{answer: sandbox.TailAnswer{Outcome: sandbox.TailRunning}}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{ExecutorTail: tails})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), ExecutorTail: tails})
 	ask := func(params map[string]any) sandbox.TailQuery {
 		t.Helper()
 		if _, err := r.Answer(everyGrant(t), "executor_tail", params); err != nil {

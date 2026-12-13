@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
@@ -129,7 +130,7 @@ func TestAnInvitationConfersOnlyWhatItsIssuerHolds(t *testing.T) {
 		return rig.draining(func() error {
 			_, err := w.Invite(rig.t.Context(), iamdomain.InviteMint{
 				Email:  address,
-				Grants: grants, ExpiresAt: brokerAt.Add(168 * time.Hour),
+				Grants: grants, ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 				Seat: rig.vacantSeat(seatOf(address)),
 				OpID: operationKey(), Reason: "onboarding",
 			})
@@ -171,7 +172,7 @@ func TestARedemptionConfersWhatTheInvitationSaid(t *testing.T) {
 		if err := rig.draining(func() error {
 			issued, err := rig.writer.Invite(rig.t.Context(), iamdomain.InviteMint{
 				Email: address, Grants: offered, Seat: seat,
-				ExpiresAt: brokerAt.Add(168 * time.Hour),
+				ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 				OpID:      operationKey(), Reason: "onboarding",
 			})
 			id = issued.ID
@@ -267,7 +268,7 @@ func TestARedemptionConfersWhatTheInvitationSaid(t *testing.T) {
 		var err error
 		bossInvite, err = rig.writer.Invite(rig.t.Context(), iamdomain.InviteMint{
 			Email: "boss@example.com", Grants: []iam.Grant{iam.GrantAdmin},
-			Seat: admin, ExpiresAt: brokerAt.Add(168 * time.Hour),
+			Seat: admin, ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 			OpID: operationKey(), Reason: "onboarding",
 		})
 		return err
@@ -305,7 +306,7 @@ func TestTheFirstPersonIsInvitedUnderATierAToken(t *testing.T) {
 		var err error
 		issued, err = token.Invite(rig.t.Context(), iamdomain.InviteMint{
 			Email: "founder@example.com", Grants: iam.AllGrants,
-			Seat: founder, ExpiresAt: brokerAt.Add(168 * time.Hour),
+			Seat: founder, ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(168 * time.Hour)),
 			OpID: operationKey(), Reason: "the first person",
 		})
 		return err

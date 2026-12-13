@@ -5,10 +5,10 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/envref"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 )
@@ -113,13 +113,14 @@ func toolState(c *config.Company, handle string, lane Lane, spec LaneSpec, want 
 
 // ToolOf is [ToolStateOf] with the grant the lane's last sync left settling
 // ([LaneRecord.Settling]): a tool the seat could use reads waiting, for the
-// settling's reason, while now is before its end, and as ever after it. A
-// settling grant never makes the sync itself waiting, which is a person's step.
+// settling's reason, until its end has passed on fleet, and as ever after it.
+// A settling grant never makes the sync itself waiting, which is a person's
+// step.
 func ToolOf(c *config.Company, handle string, lane Lane, want Desired, have Observed,
-	settling *Settling, now time.Time) (ToolState, string) {
+	settling *Settling, fleet fleettime.Clock) (ToolState, string) {
 	state := ToolStateOf(c, handle, lane, want, have)
 	switch {
-	case !settling.active(now):
+	case !settling.active(fleet):
 		return state, ""
 	case state == ToolLive, state == ToolBuiltin, state == ToolWaiting:
 		return ToolWaiting, settling.Reason

@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -61,7 +62,7 @@ func TestAWriteThroughAMachineTokenIsRecordedAsTheToken(t *testing.T) {
 		Directory: tokenRow{credential.TokenRow{
 			Applied: 10, Found: true, IsToken: true,
 			Verifier:  credential.TokenVerifier(presented.ID, secret),
-			ExpiresAt: time.Now().Add(time.Hour),
+			ExpiresAt: fleettime.StoredDeadline(time.Now().Add(time.Hour)),
 			Grants:    carried,
 			Owner: credential.TokenOwner{
 				Found: true, ID: uuid.Must(uuid.NewV7()).String(),
@@ -70,14 +71,14 @@ func TestAWriteThroughAMachineTokenIsRecordedAsTheToken(t *testing.T) {
 				Seat: "cto",
 			},
 		}},
-		Chart: oneSeat("cto"),
+		Chart: oneSeat("cto"), Fleet: fleettime.New(nil, nil),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var b config.Bootstrap
 	b.API.Auth.Admin = iam.AdminServe
-	guarded := auth.New(&b).WithTokens(arm).Middleware(r.mux)
+	guarded := auth.New(&b, fleettime.New(nil, nil)).WithTokens(arm).Middleware(r.mux)
 	send := func(method, target, body string) int {
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+presented.Value())

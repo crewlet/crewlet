@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -103,7 +104,7 @@ func TestASaveCannotTakeOverAViewItMayNotWrite(t *testing.T) {
 					ViewWriter: func(builtin.Actor) builtin.ViewWriter { return views },
 					Actor:      builtin.PrincipalActor,
 				},
-				Authorize: builtin.Decide(c.chart),
+				Authorize: builtin.Decide(c.chart, fleettime.New(nil, nil)),
 			}) {
 				if candidate.Name() == worklet.SaveWorkViewTool {
 					tool = candidate
@@ -163,7 +164,7 @@ func TestASaveNamingNoViewIsRefused(t *testing.T) {
 			ViewWriter: func(builtin.Actor) builtin.ViewWriter { return views },
 			Actor:      builtin.PrincipalActor,
 		},
-		Authorize: builtin.Decide(chartLeads),
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {
 		if candidate.Name() == worklet.SaveWorkViewTool {
 			tool = candidate
@@ -223,7 +224,7 @@ func TestADeleteIsDecidedOnTheViewItTakesAway(t *testing.T) {
 					ViewWriter: func(builtin.Actor) builtin.ViewWriter { return views },
 					Actor:      builtin.PrincipalActor,
 				},
-				Authorize: builtin.Decide(c.chart),
+				Authorize: builtin.Decide(c.chart, fleettime.New(nil, nil)),
 			}) {
 				if candidate.Name() == worklet.DeleteWorkViewTool {
 					tool = candidate

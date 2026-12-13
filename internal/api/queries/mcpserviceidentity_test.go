@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -58,7 +59,7 @@ func TestAServiceIdentityIsReadAsItsInstancesAndNeverAsASignIn(t *testing.T) {
 		Issuer: "https://auth.vendor.example.com", By: "jane.doe", ByKind: iam.ActorHuman,
 		At: oauthNow.Add(-time.Hour)}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Builtins:  catalogueOffer,
 		MCPGrants: grantsReader{grants: []coord.OAuthGrant{stale}},

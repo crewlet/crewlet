@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // observing is a duty's reading of a company that observes what it holds.
@@ -47,7 +48,8 @@ func TestTheDutysRecordsAreOnesTheLogKeeps(t *testing.T) {
 	d := &duty.Duty{Log: duty.LogOf(n.reader(), n.writer, n.now),
 		Read: observing{observed: []advisor.Observation{advisor.Observe(company, window, "r1"),
 			advisor.Observe(seat, window, "r1")}},
-		NewID: uuid.NewString, Now: n.now, Zone: func() *time.Location { return time.UTC }}
+		NewID: uuid.NewString, Now: n.now, Zone: func() *time.Location { return time.UTC },
+		Fleet: fleettime.New(n.now, nil)}
 	if err := d.Step(t.Context()); err != nil {
 		t.Fatalf("the tick failed: %v", err)
 	}
@@ -87,7 +89,8 @@ func TestADismissalReopenedReturnsOnTheNextRun(t *testing.T) {
 		Item: "8 of 20 turns", Fix: advisor.Fix{Kind: advisor.FixNone, Options: []advisor.Option{}}}
 	d := &duty.Duty{Log: duty.LogOf(n.reader(), n.writer, n.now),
 		Read:  observing{observed: []advisor.Observation{advisor.Observe(f, window, "r1")}},
-		NewID: uuid.NewString, Now: n.now, Zone: func() *time.Location { return time.UTC }}
+		NewID: uuid.NewString, Now: n.now, Zone: func() *time.Location { return time.UTC },
+		Fleet: fleettime.New(n.now, nil)}
 	if err := d.Step(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +99,7 @@ func TestADismissalReopenedReturnsOnTheNextRun(t *testing.T) {
 		t.Fatalf("live %+v (%v), want the finding open", live, err)
 	}
 	first := live[0]
-	n.move(personCall("ada"), first.Key, dismissal(first.ID, first.Severity, time.Time{}))
+	n.move(personCall("ada"), first.Key, dismissal(first.ID, first.Severity, 0))
 	if _, err := n.writer.Release(t.Context(), personCall("ada"), first.Key, n.key(first.Key).Version); err != nil {
 		t.Fatalf("release: %v", err)
 	}
@@ -111,53 +114,115 @@ func TestADismissalReopenedReturnsOnTheNextRun(t *testing.T) {
 }
 
 // A RUN WHOSE HOLDER STOPPED IS CLOSED ON THE NEXT TICK, through the log: the
-// holder's tick records it interrupted from its first line to its last, and a
-// record of it written again (an earlier attempt that landed unanswered, or
-// the stopped holder's own) is taken as written. Mutation: answer the second
-// record's refusal, and the duty keeps it to write again on every tick.
+// holder's tick records it interrupted, and a record of it written again (an
+// earlier attempt that landed unanswered, or the stopped holder's own) is
+// taken as written. Mutation: answer the second record's refusal, and the duty
+// keeps it to write again on every tick.
 func TestARunWhoseHolderStoppedIsClosedOnTheNextTick(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openAdvisorLog(t), "data-1")
 	orphan := uuid.NewString()
-	for i := range 2 {
-		if _, err := n.writer.Progress(t.Context(), engineCall(), advisordomain.RunProgress{Run: orphan,
-			At: writerClock.Add(-48*time.Hour + time.Duration(i)*time.Minute), Step: advisordomain.ProgressNote,
-			Text: "reading capacity"}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeLines(t, n, orphan, fleettime.StoredStarted(writerClock.Add(-48*time.Hour)))
 	log := duty.LogOf(n.reader(), n.writer, n.now)
 	d := &duty.Duty{Log: log, Read: observing{}, NewID: uuid.NewString, Now: n.now,
-		Zone: func() *time.Location { return time.UTC }}
+		Zone: func() *time.Location { return time.UTC }, Fleet: fleettime.New(n.now, nil)}
 	if err := d.Step(t.Context()); err != nil {
 		t.Fatalf("the tick failed: %v", err)
 	}
 	run, found, err := n.reader().Run(t.Context(), orphan, stale)
-	if err != nil || !found || run.Status != advisordomain.RunInterrupted || run.Kind != advisordomain.RunKindDeep ||
-		!run.StartedAt.Equal(writerClock.Add(-48*time.Hour)) || !run.EndedAt.Equal(writerClock.Add(-48*time.Hour+time.Minute)) {
-		t.Fatalf("the orphan = %+v, found %v (%v), want it recorded interrupted over its lines", run, found, err)
+	if err != nil || !found || run.Status != advisordomain.RunInterrupted || run.Kind != advisordomain.RunKindDeep {
+		t.Fatalf("the orphan = %+v, found %v (%v), want it recorded interrupted", run, found, err)
 	}
-	if err := log.RecordRun(t.Context(), duty.Run{ID: orphan, Trigger: duty.TriggerSchedule, StartedAt: writerClock,
-		EndedAt: writerClock, Status: duty.RunDone, Kind: advisordomain.RunKindDeep}); err != nil {
+	if err := log.RecordRun(t.Context(), duty.Run{ID: orphan, Trigger: duty.TriggerSchedule,
+		StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock),
+		Status: duty.RunDone, Kind: advisordomain.RunKindDeep}); err != nil {
 		t.Errorf("a second record of a recorded run answered %v, want it taken as written", err)
 	}
 }
 
+// writeLines writes two of run's progress lines an hour after its start, as a
+// holder that stopped left them, each carrying started (none where it is zero).
+func writeLines(t *testing.T, n *writeNode, run string, started fleettime.Started) {
+	t.Helper()
+	for i := range 2 {
+		if _, err := n.writer.Progress(t.Context(), engineCall(), advisordomain.RunProgress{Run: run,
+			At: writerClock.Add(-47*time.Hour + time.Duration(i)*time.Minute), Step: advisordomain.ProgressNote,
+			Text: "reading capacity", Started: started}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// AN INTERRUPTED RUN BEGINS AT ITS DEAD HOLDER'S FLEET START, whatever the
+// closer's clock reads: the start minted once before the run, carried on its
+// lines, and it ends at the closer's own reading. Lines an older build wrote
+// carry no start and close as a run of no length at that reading. Mutations:
+// read the start as the lines' own instants (MIN(p.at)), or as the closer's
+// reading, and the run is shown begun when it was not.
+func TestAnInterruptedRunBeginsAtItsDeadHoldersFleetStart(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openAdvisorLog(t), "data-1")
+	orphan, older := uuid.NewString(), uuid.NewString()
+	deadStart := fleettime.StoredStarted(writerClock.Add(-48 * time.Hour))
+	writeLines(t, n, orphan, deadStart)
+	writeLines(t, n, older, fleettime.Started{})
+	ahead := func() (time.Duration, time.Duration, bool) { return 6 * time.Hour, time.Second, true }
+	d := &duty.Duty{Log: duty.LogOf(n.reader(), n.writer, n.now), Read: observing{}, NewID: uuid.NewString,
+		Now: n.now, Zone: func() *time.Location { return time.UTC }, Fleet: fleettime.New(n.now, ahead)}
+	if err := d.Step(t.Context()); err != nil {
+		t.Fatalf("the tick failed: %v", err)
+	}
+	closed := advisor.FleetReading(d.Fleet).Started().Shown()
+	for run, from := range map[string]time.Time{orphan: deadStart.Shown(), older: closed} {
+		got, found, err := n.reader().Run(t.Context(), run, stale)
+		if err != nil || !found || got.Status != advisordomain.RunInterrupted ||
+			!got.StartedAt.Equal(from) || !got.EndedAt.Equal(closed) {
+			t.Errorf("run %s = %+v, found %v (%v), want it interrupted from %v to the close at %v",
+				run, got, found, err, from, closed)
+		}
+	}
+}
+
+// A RUN'S FLEET START IS STAMPED AT THE VERSION THAT CARRIES IT: a progress
+// line with `started` is version 5, so a build without the column retains it
+// rather than applies a line whose start it would drop. Mutation: drop its row
+// from versionedFields and the line is stamped below 5.
+func TestARunsFleetStartIsStampedAtTheVersionThatCarriesIt(t *testing.T) {
+	t.Parallel()
+	run := uuid.NewString()
+	body, err := rawRecord(advisordomain.RunSubject(run), "data-1", "op-started", advisordomain.OpProgress, sentinel(),
+		advisordomain.RunProgress{Run: run, At: writerClock, Text: "reading capacity",
+			Started: fleettime.StoredStarted(writerClock)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := advisordomain.DecodeEnvelope(body)
+	if err != nil || env.V != 5 {
+		t.Errorf("a line carrying its run's start is stamped version %d (%v), want 5", env.V, err)
+	}
+}
+
 // THE DUTY'S PROGRESS LINES KEEP THEIR STEPS: a line the duty writes reaches
-// the log with its step, its outcome, its call and its reason. Mutation: drop
-// the step on the way, and the log refuses every line the run writes.
+// the log with its step, its outcome, its call, its reason and the run's start.
+// Mutations: drop the step on the way, and the log refuses every line the run
+// writes; drop the start, and a holder closing the run reads none.
 func TestTheDutysProgressLinesKeepTheirSteps(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openAdvisorLog(t), "data-1")
 	run := uuid.NewString()
 	line := duty.Line{At: writerClock, Step: advisordomain.ProgressRead, Failed: true, Text: "Could not read token spend",
 		Detail: "tokens days=7", Why: "the ledger is down"}
-	if err := duty.LogOf(n.reader(), n.writer, n.now).Progress(t.Context(), run, line); err != nil {
+	began := fleettime.StoredStarted(writerClock)
+	if err := duty.LogOf(n.reader(), n.writer, n.now).Progress(t.Context(), run, began, line); err != nil {
 		t.Fatalf("progress: %v", err)
 	}
 	trail, err := n.reader().RunProgress(t.Context(), run, stale)
 	if err != nil || len(trail) != 1 || trail[0].Step != line.Step || !trail[0].Failed ||
 		trail[0].Detail != line.Detail || trail[0].Why != line.Why {
 		t.Errorf("trail = %+v (%v), want the line with its step", trail, err)
+	}
+	unowned, err := n.reader().Unowned(t.Context(), stale)
+	if err != nil || len(unowned) != 1 || !unowned[0].Started.Equal(began) {
+		t.Errorf("unowned = %+v (%v), want the run with its start", unowned, err)
 	}
 }

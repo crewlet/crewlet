@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -282,7 +283,7 @@ type gitlabHook struct {
 	client *gitlab.Client
 	hook   gitlab.HookRef
 	// woken records the hook switched back on, for the pass to report.
-	woken func(ctx context.Context, hook gitlab.HookRef, at time.Time)
+	woken func(ctx context.Context, hook gitlab.HookRef)
 }
 
 func (h *gitlabHook) Name() string        { return "gitlab " + h.hook.String() }
@@ -295,7 +296,7 @@ func (h *gitlabHook) Synchronous() bool { return true }
 func (h *gitlabHook) Wake(ctx context.Context) (bool, error) {
 	woke, err := h.client.Wake(ctx, h.hook)
 	if woke && err == nil {
-		h.woken(ctx, h.hook, time.Now())
+		h.woken(ctx, h.hook)
 	}
 	return woke, vendorLimited(err)
 }
@@ -335,13 +336,13 @@ func gitlabAttempts(events []gitlab.HookEvent) []redeliver.Attempt {
 // since the fleet's edge came back from an hour or more in which no node
 // served: Slack switches off the events of an app whose deliveries failed
 // for an hour, and only a person switches them back on (ADR-0193).
-func (e *Engine) slackDeliveriesMissed(ctx context.Context, now time.Time) []integration.Finding {
+func (e *Engine) slackDeliveriesMissed(ctx context.Context) []integration.Finding {
 	handles := slices.Sorted(maps.Keys(e.WebhookSecrets().Slack))
 	if len(handles) == 0 {
 		return nil
 	}
 	fleet := e.backends.Fleet
-	rec, quiet, err := redeliver.QuietApps(ctx, fleet, fleet, "slack", handles, now)
+	rec, quiet, err := redeliver.QuietApps(ctx, fleet, fleet, "slack", handles)
 	if err != nil {
 		// Advisory, so a store that cannot be read reports nothing this pass.
 		log.Warn("slack_quiet_apps_unreadable", "error", err)
@@ -356,7 +357,7 @@ func (e *Engine) slackDeliveriesMissed(ctx context.Context, now time.Time) []int
 		Title:    "Slack may have switched events off",
 		Detail: fmt.Sprintf("No node took webhooks from %s to %s, and %s took no event since. "+
 			"Slack switches off the events of an app whose deliveries fail for an hour",
-			rec.AwayFrom.UTC().Format(time.RFC3339), rec.AwayUntil.UTC().Format(time.RFC3339),
+			rec.AwayFrom.Shown().Format(time.RFC3339), rec.AwayUntil.Shown().Format(time.RFC3339),
 			integration.Count(len(quiet), "agent app")),
 		Remedy: "Open each app's Event Subscriptions page in Slack and switch events back on " +
 			"where Slack shows them off",
@@ -364,30 +365,44 @@ func (e *Engine) slackDeliveriesMissed(ctx context.Context, now time.Time) []int
 	}}
 }
 
-// noteHookWoken remembers that a GitLab hook was switched back on at at,
-// whether a catch-up or a pass woke it, for [Engine.gitlabWokenFindings].
-func (e *Engine) noteHookWoken(ctx context.Context, hook gitlab.HookRef, at time.Time) {
+// noteHookWoken remembers that a GitLab hook was switched back on now, the
+// instant the delivery memory takes it, whether a catch-up or a pass woke it,
+// for [Engine.gitlabWokenFindings].
+func (e *Engine) noteHookWoken(ctx context.Context, hook gitlab.HookRef) {
 	key := redeliver.WokenKey("gitlab", strconv.Itoa(hook.ID))
-	if err := e.backends.Fleet.RememberDelivery(context.WithoutCancel(ctx), key, at); err != nil {
+	if err := e.backends.Fleet.RememberDelivery(context.WithoutCancel(ctx), key); err != nil {
 		log.Warn("gitlab_hook_woken_unrecorded", "hook", hook.String(), "error", err)
 	}
 }
 
 // gitlabWokenFindings reports each of hooks that was switched back on within
 // [gitlab.EventHorizon], as long as GitLab keeps the hook's own log of the
-// failures that switched it off.
-func (e *Engine) gitlabWokenFindings(ctx context.Context, hooks []gitlab.HookRef,
-	now time.Time,
-) []integration.Finding {
-	var out []integration.Finding
+// failures that switched it off, counted on the delivery memory's clock read
+// after the records.
+func (e *Engine) gitlabWokenFindings(ctx context.Context, hooks []gitlab.HookRef) []integration.Finding {
+	woken := map[gitlab.HookRef]coord.Stored[coord.InDeliveries]{}
 	for _, hook := range hooks {
 		at, ok, err := e.backends.Fleet.DeliveryTaken(ctx, redeliver.WokenKey("gitlab", strconv.Itoa(hook.ID)))
 		if err != nil {
 			log.Warn("gitlab_hook_woken_unreadable", "hook", hook.String(), "error", err)
 			continue
 		}
-		if ok && now.Sub(at) < gitlab.EventHorizon {
-			out = append(out, gitlab.WokenFinding(hook, at))
+		if ok {
+			woken[hook] = at
+		}
+	}
+	if len(woken) == 0 {
+		return nil
+	}
+	now, err := coord.ReadStoreNow[coord.InDeliveries](ctx, e.backends.Fleet)
+	if err != nil {
+		log.Warn("gitlab_hook_woken_unreadable", "error", err)
+		return nil
+	}
+	var out []integration.Finding
+	for _, hook := range hooks {
+		if at, ok := woken[hook]; ok && !at.StoodFor(now, gitlab.EventHorizon) {
+			out = append(out, gitlab.WokenFinding(hook, at.Shown()))
 		}
 	}
 	return out

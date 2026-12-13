@@ -1,10 +1,13 @@
 package googlecloud_test
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -27,7 +30,7 @@ func (w *syncWorld) tool() (seataccess.ToolState, string, seataccess.ToolState) 
 	w.t.Helper()
 	lr := w.record().Lanes[lane]
 	want, _ := seataccess.DesiredOf(&w.company.Roles[0], lane)
-	state, reason := seataccess.ToolOf(w.company, "sre", lane, want, lr.Observed, lr.Settling, w.clock.now())
+	state, reason := seataccess.ToolOf(w.company, "sre", lane, want, lr.Observed, lr.Settling, w.fleet())
 	return state, reason, seataccess.ToolStateOf(w.company, "sre", lane, want, lr.Observed)
 }
 
@@ -39,10 +42,13 @@ func (w *syncWorld) wantWaiting(reason string, window time.Duration) {
 		w.t.Fatalf("the tool reads %s %q, want waiting on %q", state, said, reason)
 	}
 	s := w.record().Lanes[lane].Settling
-	if left := s.Until.Sub(w.clock.now()); left <= 0 || left > window {
+	if left := s.Until.Until(w.fleet()); left <= 0 || left > window {
 		w.t.Errorf("the lane waits on %q for %s more, want at most %s", s.Reason, left, window)
 	}
 }
+
+// fleet is the world's clock as the fleet's time, measured with no error.
+func (w *syncWorld) fleet() fleettime.Clock { return fleettime.New(w.clock.now, nil) }
 
 // wantSettled fails the test unless the seat's tool reads as it would with
 // nothing settling.
@@ -50,6 +56,68 @@ func (w *syncWorld) wantSettled(label string) {
 	w.t.Helper()
 	if state, said, plain := w.tool(); state != plain || said != "" {
 		w.t.Fatalf("%s: the tool reads %s %q, want %s with no reason", label, state, said, plain)
+	}
+}
+
+// googleStillGranting is the token issuer's judgment of a mint Google refused
+// now: Google still applying a grant, which waits on nobody, rather than the
+// refusal it says ([googlecloud.GrantSettled], engine/googlecloudtoken.go).
+func (w *syncWorld) googleStillGranting() bool {
+	return !googlecloud.GrantSettled(w.record()).Passed(seataccess.SettleClock(w.fleet()))
+}
+
+// A GRANT IS GOOGLE STILL GRANTING FOR GRANTSETTLE PAST ITS WRITE, AND NO
+// LONGER: a token refused until then waits on nobody, across a quiet pass just
+// inside the window, and is the refusal it says from then on.
+//
+// Mutation: shorten the grant's window, and the quiet pass clears the wait
+// before Google's documented propagation has run.
+func TestAGrantIsGoogleStillGrantingForGrantSettleAndNoLonger(t *testing.T) {
+	t.Parallel()
+	w := newSyncWorld(t, "", projectWeb)
+	granted := w.clock.now()
+	noFindings(t, "turning on", w.sync())
+	if s := w.record().Lanes[lane].Settling; s == nil || s.Reason != googlecloud.ReasonGranting ||
+		!w.clock.now().Equal(granted) {
+		t.Fatalf("turning on recorded %+v by %v, want the grant's wait from %v: the case's own premise",
+			s, w.clock.now(), granted)
+	}
+	w.clock.at(granted.Add(googlecloud.GrantSettle - 30*time.Second))
+	noFindings(t, "a quiet pass just inside the window", w.sync())
+	if !w.googleStillGranting() {
+		t.Fatal("a refusal 30 s before the grant's window ends reads as plain, want Google still granting")
+	}
+	w.clock.at(granted.Add(googlecloud.GrantSettle))
+	if w.googleStillGranting() {
+		t.Fatal("a refusal once the grant's window ended reads as Google still granting, want it plain")
+	}
+}
+
+// AN ACCOUNT MADE WITH NO GRANT WRITTEN WAITS ONLY ITS CREATING WINDOW: with
+// no Token Creator grant the provisioner cannot mint the seat's token at all,
+// so once a pass past the read-back bound has cleared the creation's wait, a
+// refusal is the refusal it says, not Google still granting.
+//
+// Mutation: hold the creation's wait for GrantSettle, and that refusal still
+// reads as Google granting.
+func TestAnAccountMadeWithNoGrantWaitsOnlyItsCreatingWindow(t *testing.T) {
+	t.Parallel()
+	w := newSyncWorld(t, "", projectWeb)
+	email := googleauth.AccountEmail(googlecloud.AccountID(testCompany, "sre"), identity)
+	w.f.edit(func(f *fakeGoogle) {
+		f.refuse["POST /v1/projects/"+identity+"/serviceAccounts/"+email+":setIamPolicy"] = http.StatusForbidden
+	})
+	made := w.clock.now()
+	w.sync()
+	if s := w.record().Lanes[lane].Settling; s == nil || s.Reason != googlecloud.ReasonCreating {
+		t.Fatalf("a creation whose grant was refused recorded %+v, want only the creation's wait: the case's "+
+			"own premise", s)
+	}
+	w.clock.at(made.Add(googlecloud.ObserveBudget + time.Second))
+	w.sync()
+	if w.googleStillGranting() {
+		t.Fatalf("past the creation's window with no grant written, a refusal reads as Google still granting "+
+			"(the lane holds %+v), want it plain", w.record().Lanes[lane].Settling)
 	}
 }
 
@@ -116,6 +184,154 @@ func TestANewAccountIsGoogleStillCreatingIt(t *testing.T) {
 	})
 	if err != nil || res.Settling == nil || res.Settling.Reason != googlecloud.ReasonGranting {
 		t.Fatalf("the token grant answers %+v, %v; want Google still applying the grant", res.Settling, err)
+	}
+}
+
+// A GRANT WRITTEN BY A STEP THAT THEN FAILED STILL SETTLES: a level step on
+// an account its token grant is missing from writes that grant first, and
+// Google applies it whatever the read-back after it showed, so the step
+// answers its wait beside its failure, and a refused token in that window is
+// Google still granting ([googlecloud.GrantSettled]).
+//
+// Mutation: answer a delegate's failure with no result, and the grant's wait
+// is lost.
+func TestAGrantWrittenByAStepThatThenFailedStillSettles(t *testing.T) {
+	t.Parallel()
+	w := newSyncWorld(t, "", projectWeb)
+	session, err := w.vendor.Open(t.Context(), w.open())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := seataccess.Desired{Enabled: true, Level: config.GoogleCloudLevelViewer, Scope: []string{projectWeb}}
+	made, err := session.Apply(t.Context(), seataccess.ApplyInput{
+		Seat: seataccess.SeatRef{Handle: "sre"}, Lane: lane,
+		Step: seataccess.Step{Op: seataccess.OpCreate, Index: 0, Verb: seataccess.VerbCreate}, Want: want,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// EVERY READ-BACK OF THE GRANT IS STALE past the bound, so the step fails
+	// after its write.
+	w.f.edit(func(f *fakeGoogle) { f.lag = 1 << 20 })
+	written := w.clock.now()
+	res, err := session.Apply(t.Context(), seataccess.ApplyInput{
+		Seat: seataccess.SeatRef{Handle: "sre"}, Lane: lane,
+		Step: seataccess.Step{Op: seataccess.OpLevel, Index: 0, Verb: seataccess.VerbGrant}, Want: want,
+		Record: &seataccess.Record{Account: &seataccess.Account{ID: made.AccountID, Name: made.Account}},
+	})
+	if err == nil {
+		t.Fatal("the grant step read its grant back, want it to fail: the case's own premise")
+	}
+	if s := res.Settling; s == nil || s.Reason != googlecloud.ReasonGranting ||
+		!s.Until.Equal(written.Add(googlecloud.GrantSettle)) {
+		t.Fatalf("the failed grant step answers %+v, want Google applying its grant until %v", s,
+			written.Add(googlecloud.GrantSettle))
+	}
+}
+
+// A WRITE WHOSE ANSWER WAS LOST STILL SETTLES: Google may have applied it,
+// so the step that failed on its 5xx answers the write's wait as if it read
+// back, at every write a step makes.
+//
+// Mutation: note a write only when it was answered with success, at any one
+// of the four sites, and its case answers no wait.
+func TestAWriteWhoseAnswerWasLostStillSettles(t *testing.T) {
+	t.Parallel()
+	account := func(email, method string) string {
+		return "POST /v1/projects/" + identity + "/serviceAccounts/" + email + ":" + method
+	}
+	cases := []struct {
+		name      string
+		delegated bool
+		disabled  bool
+		op        seataccess.Op
+		lost      func(email string) string
+		reason    string
+		window    time.Duration
+	}{
+		{name: "the token grant", op: seataccess.OpLevel,
+			lost:   func(email string) string { return account(email, "setIamPolicy") },
+			reason: googlecloud.ReasonGranting, window: googlecloud.GrantSettle},
+		{name: "a project grant", delegated: true, op: seataccess.OpLevel,
+			lost:   func(string) string { return "POST /v1/projects/" + projectWeb + ":setIamPolicy" },
+			reason: googlecloud.ReasonGranting, window: googlecloud.GrantSettle},
+		{name: "a disable", delegated: true, op: seataccess.OpDisable,
+			lost:   func(email string) string { return account(email, "disable") },
+			reason: googlecloud.ReasonApplying, window: googlecloud.ObserveBudget},
+		{name: "an enable", delegated: true, disabled: true, op: seataccess.OpEnable,
+			lost:   func(email string) string { return account(email, "enable") },
+			reason: googlecloud.ReasonApplying, window: googlecloud.ObserveBudget},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := newSyncWorld(t, "", projectWeb)
+			session, err := w.vendor.Open(t.Context(), w.open())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := seataccess.Desired{Enabled: true, Level: config.GoogleCloudLevelViewer, Scope: []string{projectWeb}}
+			apply := func(op seataccess.Op, index int, rec *seataccess.Record, prior ...seataccess.StepResult) (
+				seataccess.StepResult, error,
+			) {
+				return session.Apply(t.Context(), seataccess.ApplyInput{
+					Seat: seataccess.SeatRef{Handle: "sre"}, Lane: lane, Want: want, Record: rec, Prior: prior,
+					Step: seataccess.Step{Op: op, Index: index},
+				})
+			}
+			made, err := apply(seataccess.OpCreate, 0, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.delegated {
+				if _, err := apply(seataccess.OpCreate, 1, nil, made); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.f.edit(func(f *fakeGoogle) {
+				f.accounts[made.AccountID].Disabled = c.disabled
+				f.lost[c.lost(made.Account)] = http.StatusServiceUnavailable
+			})
+			written := w.clock.now()
+			res, err := apply(c.op, 0, &seataccess.Record{Account: &seataccess.Account{ID: made.AccountID, Name: made.Account}})
+			if googleauth.Status(err) != http.StatusServiceUnavailable {
+				t.Fatalf("the step answered %v, want the lost write's 503: the case's own premise", err)
+			}
+			if s := res.Settling; s == nil || s.Reason != c.reason || !s.Until.Equal(written.Add(c.window)) {
+				t.Fatalf("the failed step answers %+v, want %s until %v", s, c.reason, written.Add(c.window))
+			}
+		})
+	}
+}
+
+// AN ACCOUNT MADE BY A STEP THAT THEN FAILED STILL SETTLES: Google is still
+// creating it whatever its read-back showed, so the step answers that wait
+// beside its failure.
+//
+// Mutation: answer a failed read-back with the account alone, and the wait
+// is lost.
+func TestAnAccountMadeByAStepThatThenFailedStillSettles(t *testing.T) {
+	t.Parallel()
+	w := newSyncWorld(t, "", projectWeb)
+	session, err := w.vendor.Open(t.Context(), w.open())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// EVERY READ OF THE NEW ACCOUNT IS STALE past the bound.
+	w.f.edit(func(f *fakeGoogle) { f.lag = 1 << 20 })
+	made := w.clock.now()
+	res, err := session.Apply(t.Context(), seataccess.ApplyInput{
+		Seat: seataccess.SeatRef{Handle: "sre"}, Lane: lane,
+		Step: seataccess.Step{Op: seataccess.OpCreate, Index: 0, Verb: seataccess.VerbCreate},
+		Want: seataccess.Desired{Enabled: true, Level: config.GoogleCloudLevelViewer, Scope: []string{projectWeb}},
+	})
+	if err == nil || res.AccountID == "" {
+		t.Fatalf("the create answered %+v, %v; want its account and a failed read-back: the case's own premise", res, err)
+	}
+	if s := res.Settling; s == nil || s.Reason != googlecloud.ReasonCreating ||
+		!s.Until.Equal(made.Add(googlecloud.ObserveBudget)) {
+		t.Fatalf("the failed create answers %+v, want Google creating the account until %v", s,
+			made.Add(googlecloud.ObserveBudget))
 	}
 }
 

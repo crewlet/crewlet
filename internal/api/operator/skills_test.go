@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -99,7 +100,7 @@ func TestAToolSkillWriteOverTheOperatorSurfaceNeedsAdmin(t *testing.T) {
 			Reader: kb, Writer: kb,
 			SkillsContainer: func() string { return "ts" },
 		}}),
-		Authorize: builtin.Decide(authz.NoChart{}),
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 	})
 	server := httptest.NewServer(dir.middleware(s.MCPHandler()))
 	t.Cleanup(server.Close)

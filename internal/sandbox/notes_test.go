@@ -417,6 +417,7 @@ func TestAFailedLaunchsEndingReportsTheNotesItsWriteHeld(t *testing.T) {
 	rig := newWaiterRig(t)
 	spy := &endSpy{pending: rig.pending}
 	c, err := NewCoordinator(CoordinatorOptions{
+		Fleet:   fleetOf(nil),
 		Answers: rigAnswers(),
 		Queue:   rig.queue, Pending: rig.pending, Manager: rig.manager,
 		Resume: &resumeSpy{}, Audience: &audienceSpy{}, Pushes: &pushSpy{},

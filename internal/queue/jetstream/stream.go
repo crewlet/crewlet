@@ -534,10 +534,16 @@ func engineStreams(eventRetention time.Duration) []streamSpec {
 			retention: jetstream.InterestPolicy,
 		},
 		{
-			name:      streamEvents,
-			subjects:  []string{topics.EventsPrefix + ">"},
-			retention: jetstream.LimitsPolicy,
-			maxAge:    eventRetention,
+			// A publish carries its event's id as its message id
+			// (publishMsg), and this window outlasts the publish's whole
+			// retry budget, as the duplicates rule asks: the dead
+			// letters' derivation (queue.EventRepeatWindow), so a repeat
+			// still crossing is stored as nothing.
+			name:       streamEvents,
+			subjects:   []string{topics.EventsPrefix + ">"},
+			retention:  jetstream.LimitsPolicy,
+			maxAge:     eventRetention,
+			duplicates: queue.EventRepeatWindow,
 		},
 		{
 			// Config nudges are best-effort: a lost one costs a poll

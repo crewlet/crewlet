@@ -8,11 +8,15 @@
  * and its title is written by the engine a moment after the first answer, on
  * the stream the open conversation reads. Each of those is a change of the
  * store this page draws (its id, its title, the turn that ended), so the list
- * is read again on each, and never on a timer.
+ * is read again on each, and never on a timer but the engine's: a read of it
+ * refused naming a wait is made again once that is out ([readThroughWaits]),
+ * the list kept as drawn meanwhile. An older page is Load more's, whose
+ * failure is said at once.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "~/protocol/assistant.ts";
+import { isAbort, readThroughWaits } from "~/protocol/rest.ts";
 import { civilAt, readerDay } from "~/lib/format.ts";
 import type { AssistantConversationList } from "~/contract/assistant.ts";
 
@@ -90,29 +94,40 @@ export function useHistory(query: string, moved: string): History {
   const [loading, setLoading] = useState(false);
   const [asked, setAsked] = useState(0);
   // A LATER READ WINS: an answer for an earlier query or an earlier move is
-  // dropped rather than drawn over the one asked since.
+  // dropped rather than drawn over the one asked since, and the read it
+  // replaced is ended, with any wait the engine named for it.
   const generation = useRef(0);
+  const reading = useRef<AbortController | null>(null);
 
   const read = useCallback(
     async (from: string | null) => {
       const mine = ++generation.current;
+      reading.current?.abort();
+      const controller = new AbortController();
+      reading.current = controller;
       setLoading(true);
-      try {
-        const answer = await call("GET /assistant/conversations", null, {
+      const once = (signal: AbortSignal) =>
+        call("GET /assistant/conversations", null, {
           query: {
             limit: HISTORY_PAGE,
             cursor: from ?? undefined,
             q: query.trim() === "" ? undefined : query.trim(),
           },
+          signal,
         });
+      try {
+        // AN OLDER PAGE IS A PRESS'S, said at once beside it; the list's own read waits.
+        const answer = await (from === null
+          ? readThroughWaits(once, controller.signal)
+          : once(controller.signal));
         if (mine !== generation.current) return;
         setRows((held) =>
           from === null ? answer.conversations : [...(held ?? []), ...answer.conversations],
         );
         setCursor(answer.next_cursor ?? null);
         setFailed(null);
-      } catch {
-        if (mine !== generation.current) return;
+      } catch (err) {
+        if (mine !== generation.current || isAbort(err)) return;
         setFailed("Your conversations could not be read. Try again in a moment.");
       } finally {
         if (mine === generation.current) setLoading(false);
@@ -124,6 +139,15 @@ export function useHistory(query: string, moved: string): History {
   useEffect(() => {
     void read(null);
   }, [read, moved, asked]);
+
+  // THE PAGE GONE ends the read it left, and the wait with it.
+  useEffect(
+    () => () => {
+      generation.current++;
+      reading.current?.abort();
+    },
+    [],
+  );
 
   return {
     rows,

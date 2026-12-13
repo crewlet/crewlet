@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -77,7 +78,7 @@ func leadPrompt(t *testing.T, c *Company) string {
 	}
 	c.Models = models
 	sent := &promptRecorder{}
-	r, err := c.RunnerFor(t.Context(), "ceo", tools.NewRegistry(), RunnerInput{Task: "plan the week",
+	r, err := c.RunnerFor(t.Context(), "ceo", tools.NewRegistry(), RunnerInput{Fleet: fleettime.New(nil, nil), Task: "plan the week",
 		Reply: turn.NoReply(), Launcher: sent, Sessions: testSessions(t)})
 	if err != nil {
 		t.Fatalf("RunnerFor: %v", err)

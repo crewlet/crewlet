@@ -37,7 +37,7 @@ func TestAKeptCounterIsReadWholeAndNeverLowered(t *testing.T) {
 	runner := executor.New(executor.WithKeptCounter(executor.ClaudeCode{}, keptName))
 	b := box(t, runner)
 	at := paths(b).WorkDir() + "/" + keptName
-	c := runner.Count(sandbox.RunHandle{TurnCap: 100})
+	c := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 100}))
 	for _, step := range []struct {
 		name, file          string
 		requests, undecided int
@@ -71,7 +71,7 @@ func TestAKeptCounterIsReadWholeAndNeverLowered(t *testing.T) {
 	} {
 		b := box(t, runner)
 		b.Put(at, file)
-		got, err := runner.Count(sandbox.RunHandle{TurnCap: 100}).Read(t.Context(), b)
+		got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 100})).Read(t.Context(), b)
 		if err != nil || got.Requests != 0 || got.Undecided != 1 {
 			t.Errorf("%s: read %+v (%v), want no count and one request undecided", name, got, err)
 		}
@@ -102,7 +102,7 @@ func TestARunCountedOffAKeptCounterIsHeldToTheLargest(t *testing.T) {
 		p := paths(b)
 		b.Put(p.WorkDir()+"/"+keptName, keptLine(strconv.Itoa(c.kept)))
 		b.Put(executor.ClaudeCode{}.Output(p).Stdout, requestStreams[executor.ClaudeCodeName](c.streamed))
-		if got, err := runner.Count(sandbox.RunHandle{}).Read(t.Context(), b); err != nil || got.Requests != c.want {
+		if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b); err != nil || got.Requests != c.want {
 			t.Errorf("%s: the live count reads %+v (%v), want %d", c.name, got, err, c.want)
 		}
 		b.Put(p.Findings(), "Outcome: succeeded")
@@ -119,7 +119,7 @@ func TestARunCountedOffAKeptCounterIsHeldToTheLargest(t *testing.T) {
 	b := box(t, runner)
 	p := paths(b)
 	b.Put(executor.ClaudeCode{}.Output(p).Stdout, requestStreams[executor.ClaudeCodeName](2))
-	got, err := runner.Count(sandbox.RunHandle{TurnCap: 2}).Read(t.Context(), b)
+	got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 2})).Read(t.Context(), b)
 	if err != nil || got.Requests != 2 || got.Undecided == 0 || !got.PastCap(2) {
 		t.Errorf("never started, live: %+v (%v); want its 2 requests with one undecided, past a cap of 2", got, err)
 	}

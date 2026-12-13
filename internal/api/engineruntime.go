@@ -12,8 +12,10 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -84,7 +86,7 @@ func EngineProbeOptions(boot *config.Bootstrap, e *engine.Engine,
 	nodeID := e.Node().ID()
 	profile := boot.Profile(nodeID)
 	opts := ProbeOptions{
-		Bootstrap: boot, Runtime: runtime, NodeID: nodeID,
+		Bootstrap: boot, FleetTime: e.FleetTime(), Runtime: runtime, NodeID: nodeID,
 		Roles: profile.Roles.Names(), QueueBackend: e.Backends().Queue.Backend(),
 	}
 	// ONLY WHERE THE NODE LAUNCHES BOXES: the seats role. A node without it
@@ -263,6 +265,15 @@ func (r engineRuntime) ExecutorBrowsers() queries.ExecutorBrowsers {
 	return nil
 }
 
+// BrowserViews is the engine's reader of its seats' browsers as a take reads
+// and tells it, nil where it built none, for IssueReports' reason.
+func (r engineRuntime) BrowserViews() browserapi.Views {
+	if reader := r.engine.BrowserReader(); reader != nil {
+		return reader
+	}
+	return nil
+}
+
 // BrowserWatches is the engine's followers of its seats' browsers, nil where
 // it built none, for IssueReports' reason.
 func (r engineRuntime) BrowserWatches() browserapi.Watches {
@@ -270,6 +281,36 @@ func (r engineRuntime) BrowserWatches() browserapi.Watches {
 		return browserapi.Followers(followers)
 	}
 	return nil
+}
+
+// BrowserControls is the engine's store's control class and its opener of a
+// run's sealed seat, nil where the store offers no class, for IssueReports'
+// reason.
+func (r engineRuntime) BrowserControls() browserapi.Controls {
+	if class := r.engine.BrowserControlClass(); class != nil {
+		return engineControls{BrowserControls: class, engine: r.engine}
+	}
+	return nil
+}
+
+// BrowserInputs is the engine's asker of the holders of its seats' browsers,
+// nil where it built none, for IssueReports' reason.
+func (r engineRuntime) BrowserInputs() browserapi.Inputs {
+	if inputs := r.engine.BrowserInputs(); inputs != nil {
+		return inputs
+	}
+	return nil
+}
+
+// engineControls is a store's control class beside the engine's opener of a
+// run's sealed seat ([engine.Engine.RunSeat]).
+type engineControls struct {
+	coord.BrowserControls
+	engine *engine.Engine
+}
+
+func (c engineControls) RunSeat(run sandbox.PendingRun) (builtin.RunSeat, func()) {
+	return c.engine.RunSeat(run)
 }
 
 // GrowthCards is the engine's growth products, which word each held act's card.
@@ -283,7 +324,7 @@ func (r engineRuntime) MCPApprovals() mcpapi.Approvals {
 	if backends == nil || backends.Fleet == nil || backends.Queue == nil {
 		return nil
 	}
-	return sandbox.AnswerDesk{Pending: sandbox.NewCoordStore(backends.Fleet), Queue: backends.Queue,
+	return sandbox.AnswerDesk{Pending: sandbox.NewCoordStore(backends.Fleet, r.engine.FleetTime), Queue: backends.Queue,
 		Seal: r.engine.AnswerSeal()}
 }
 
@@ -328,7 +369,7 @@ func (r engineRuntime) Builtins() queries.BuiltinOffer {
 	if company == nil || company.Tools == nil {
 		return queries.BuiltinOffer{}
 	}
-	return builtinOffer(company.Tools.Snapshot())
+	return builtinOffer(company.Tools.Snapshot(), r.engine.FleetTime())
 }
 
 // builtinOffer is snapshot's built-ins as catalogue rows with the discovery
@@ -340,7 +381,7 @@ func (r engineRuntime) Builtins() queries.BuiltinOffer {
 // registry, so nothing withholds it; a description written here would drift.
 // THE WITHHOLDING IS engine.WithheldBuiltins, which every turn's surfaces are
 // cut by, against the same snapshot the rows were read off.
-func builtinOffer(snapshot tools.Snapshot) queries.BuiltinOffer {
+func builtinOffer(snapshot tools.Snapshot, fleet fleettime.Clock) queries.BuiltinOffer {
 	delivers := snapshot.Deliveries()
 	var rows []queries.ToolRow
 	for _, entry := range snapshot.Entries() {
@@ -353,7 +394,7 @@ func builtinOffer(snapshot tools.Snapshot) queries.BuiltinOffer {
 	}
 	return queries.BuiltinOffer{Rows: rows,
 		Withheld: func(ctx context.Context, o *org.Organization, seat *org.Role) []string {
-			return engine.WithheldBuiltins(ctx, o, seat, snapshot)
+			return engine.WithheldBuiltins(ctx, o, seat, snapshot, fleet)
 		}}
 }
 

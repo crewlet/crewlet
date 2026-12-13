@@ -18,53 +18,75 @@ import (
 
 // Deliveries is the delivery memory and the edge's serving record.
 type Deliveries interface {
-	// RememberDelivery records that the delivery under key was taken at at.
-	// A second call rewrites the record, which restarts its age: a resend is
-	// a fresh entry in the vendor's log, so its own window starts again.
-	RememberDelivery(ctx context.Context, key string, at time.Time) error
+	// RememberDelivery records that the delivery under key was taken now,
+	// the instant the memory takes the write. A second call rewrites the
+	// record, which restarts its age: a resend is a fresh entry in the
+	// vendor's log, so its own window starts again.
+	RememberDelivery(ctx context.Context, key string) error
 
-	// DeliveryTaken reports when the delivery under key was last remembered,
-	// and false for one the fleet does not remember.
-	DeliveryTaken(ctx context.Context, key string) (time.Time, bool, error)
+	// DeliveryTaken reports the instant the memory took the delivery under
+	// key last, and false for one the fleet does not remember.
+	DeliveryTaken(ctx context.Context, key string) (Stored[InDeliveries], bool, error)
 
-	// EdgeServing reads the edge's serving record; the zero record, at
-	// version zero, when there is none.
+	// EdgeServing reads the edge's serving record, its stamps resolved; the
+	// zero record, at version zero, when there is none.
 	EdgeServing(ctx context.Context) (EdgeRecord, error)
 
 	// MarkEdgeServing writes rec at the version it names (zero creates),
-	// reporting false when another writer moved the record first.
+	// reporting false when another writer moved the record first. Its
+	// answer is told no stamp rec did not carry.
 	MarkEdgeServing(ctx context.Context, rec EdgeRecord) (EdgeRecord, bool, error)
 }
 
 // EdgeRecord is when the fleet's webhook edge last served, and the last span
-// in which no node served for at least [EdgeAwayThreshold].
+// in which no node served for at least [EdgeAwayThreshold], every instant the
+// delivery memory's own, as a delivery's is, so the two compare on one clock
+// (ADR-0210).
 type EdgeRecord struct {
-	// ServedAt is the last instant a node reported its edge serving.
-	ServedAt time.Time `json:"served_at"`
+	// StoredAt is the instant the memory took this revision: when a node
+	// last reported its edge serving. Zero on a write's answer; not encoded.
+	StoredAt Stored[InDeliveries] `json:"-"`
 	// AwayFrom and AwayUntil bound the last long absence; zero for none.
-	AwayFrom  time.Time `json:"away_from,omitzero"`
-	AwayUntil time.Time `json:"away_until,omitzero"`
-	// RememberedSince is when the record was first written, and so when the
-	// memory began: a failure older than it may have been taken unremembered.
-	RememberedSince time.Time `json:"remembered_since,omitzero"`
+	// AwayFrom is the stamp of the revision before it; AwayUntil is written
+	// zero beside it, read as the stamp of the revision that ended it, and
+	// carried forward after.
+	AwayFrom  Stored[InDeliveries] `json:"away_from,omitzero"`
+	AwayUntil Stored[InDeliveries] `json:"away_until,omitzero"`
+	// RememberedSince is when the memory began, a failure older than it
+	// may have been taken unremembered: written zero, read as the first
+	// revision's stamp, and carried forward after.
+	RememberedSince Stored[InDeliveries] `json:"remembered_since,omitzero"`
 	// Version is the store's version of the record; never encoded.
 	Version uint64 `json:"-"`
 }
 
 // Away reports whether the record holds a long absence.
 func (r EdgeRecord) Away() bool {
-	return !r.AwayFrom.IsZero() && r.AwayUntil.Sub(r.AwayFrom) >= EdgeAwayThreshold
+	return !r.AwayFrom.IsZero() && r.AwayUntil.Since(r.AwayFrom) >= EdgeAwayThreshold
 }
 
-// Validate refuses a record whose absence runs backwards.
+// Validate refuses a record whose absence has no start or runs backwards.
 func (r EdgeRecord) Validate() error {
-	if r.ServedAt.IsZero() {
-		return errors.New("coord: an edge record names when the edge served")
-	}
-	if r.AwayUntil.Before(r.AwayFrom) {
+	switch {
+	case r.AwayFrom.IsZero() && !r.AwayUntil.IsZero():
+		return errors.New("coord: an edge record's absence ends with no start")
+	case !r.AwayUntil.IsZero() && r.AwayUntil.Before(r.AwayFrom):
 		return errors.New("coord: an edge record's absence ends before it begins")
 	}
 	return nil
+}
+
+// Resolved is r read off its revision stamped at: the stamps it was written
+// without resolved to that one ([EdgeRecord]'s fields). For a backend's read.
+func (r EdgeRecord) Resolved(at Stored[InDeliveries]) EdgeRecord {
+	r.StoredAt = at
+	if r.RememberedSince.IsZero() {
+		r.RememberedSince = at
+	}
+	if !r.AwayFrom.IsZero() && r.AwayUntil.IsZero() {
+		r.AwayUntil = at
+	}
+	return r
 }
 
 // EdgeAwayThreshold is how long the edge must have served nothing for the
