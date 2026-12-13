@@ -12,8 +12,8 @@ type SpendDay struct {
 	Day              string `json:"day"`
 	InputTokens      int    `json:"input_tokens"`
 	OutputTokens     int    `json:"output_tokens"`
-	CacheReadTokens  int    `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens int    `json:"cache_write_tokens,omitempty"`
+	CacheReadTokens  int    `json:"cache_read_tokens"`
+	CacheWriteTokens int    `json:"cache_write_tokens"`
 	TotalTokens      int    `json:"total_tokens"`
 	// Calls is the charges that landed in the day. The store holds a
 	// record's calls to its own count, the newest day taking what the older
