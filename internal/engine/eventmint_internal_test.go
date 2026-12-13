@@ -76,11 +76,14 @@ func TestTheEventMintCountsTheInstantsItStampsOnItsOwnClock(t *testing.T) {
 // A MEASURED INSTANT NEVER STEPS BACK: a later measure that puts the fleet's
 // latest edge earlier, by a shrunk within or a larger offset, mints the
 // instant already minted, and the mint follows its edge again once the clock
-// passes it. The queue orders a seat's events by these instants, so a step
-// back would reorder a thread.
+// passes it, since the queue orders a seat's events by these instants. An
+// unmeasured instant, a clock up to an hour fast, neither raises nor reads the
+// floor: it carries no fleet order (ADR-0203).
 //
 // Mutation: return the edge unheld, and each case mints an earlier instant;
-// hold every instant at the first, and the clock passing it is not followed.
+// hold every instant at the first, and the clock passing it is not followed;
+// let an unmeasured instant raise the floor, and the next measured one is
+// pinned an hour ahead of the fleet.
 func TestTheEventMintNeverStepsBackAcrossMeasures(t *testing.T) {
 	t.Parallel()
 	const ahead = time.Hour
@@ -121,41 +124,33 @@ func TestTheEventMintNeverStepsBackAcrossMeasures(t *testing.T) {
 			}
 		})
 	}
-}
 
-// AN UNMEASURED INSTANT PINS NO MEASURED ONE: a node an hour fast stamps its
-// own clock until its first measure and again past the cap, and the measured
-// instant after each is the fleet's edge, never held at the hour-fast stamp.
-// Unmeasured instants carry no order across the boot transition (ADR-0203).
-//
-// Mutation: let an unmeasured instant raise the floor, and the first measured
-// instant after one is pinned an hour ahead of the fleet.
-func TestAnUnmeasuredInstantPinsNoMeasuredOne(t *testing.T) {
-	t.Parallel()
-	const ahead, within = time.Hour, time.Second
-	c := newFleetClock()
-	wall := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
-	mint := newEventMint(c, nil, func() time.Time { return wall })
-	if at := mint().Shown(); !at.Equal(wall) {
-		t.Fatalf("before any measure the mint stamped %v, want the node's own clock %v", at, wall)
-	}
+	t.Run("a high unmeasured instant does not raise the floor", func(t *testing.T) {
+		t.Parallel()
+		const within = time.Second
+		c := newFleetClock()
+		wall := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+		mint := newEventMint(c, nil, func() time.Time { return wall })
+		if at := mint().Shown(); !at.Equal(wall) {
+			t.Fatalf("before any measure the mint stamped %v, want the node's own clock %v", at, wall)
+		}
+		measure := &clockReading{fleet: &fleetMeasure{offset: ahead, within: within}}
+		c.reading.Store(measure)
+		if got, want := mint().Shown(), wall.Add(-ahead+within); !got.Equal(want) {
+			t.Errorf("the first measured instant after the boot is %v, want the fleet's edge %v", got, want)
+		}
 
-	measure := &clockReading{fleet: &fleetMeasure{offset: ahead, within: within}}
-	c.reading.Store(measure)
-	if got, want := mint().Shown(), wall.Add(-ahead+within); !got.Equal(want) {
-		t.Errorf("the first measured instant after the boot is %v, want the fleet's edge %v", got, want)
-	}
-
-	wall = wall.Add(time.Second)
-	c.reading.Store(&clockReading{fleet: &fleetMeasure{offset: ahead, within: 11 * time.Second}})
-	if at := mint().Shown(); !at.Equal(wall) {
-		t.Fatalf("past the cap the mint stamped %v, want the node's own clock %v", at, wall)
-	}
-	c.reading.Store(measure)
-	if got, want := mint().Shown(), wall.Add(-ahead+within); !got.Equal(want) {
-		t.Errorf("the measured instant after a lapse past the cap is %v, want the fleet's edge %v",
-			got, want)
-	}
+		wall = wall.Add(time.Second)
+		c.reading.Store(&clockReading{fleet: &fleetMeasure{offset: ahead, within: 11 * time.Second}})
+		if at := mint().Shown(); !at.Equal(wall) {
+			t.Fatalf("past the cap the mint stamped %v, want the node's own clock %v", at, wall)
+		}
+		c.reading.Store(measure)
+		if got, want := mint().Shown(), wall.Add(-ahead+within); !got.Equal(want) {
+			t.Errorf("the measured instant after a lapse past the cap is %v, want the fleet's edge %v",
+				got, want)
+		}
+	})
 }
 
 // EVERY EVENT INSTANT A NODE MAKES COMES FROM ITS ONE MINT: the queue New

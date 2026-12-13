@@ -353,13 +353,15 @@ smaller `within` or a larger offset cannot reorder a seat's events. A held
 stamp leads the fleet's time by at most 2·`WindowClockErr`: a measured stamp
 is the fleet's time plus the measure's error plus its `within`, the error at
 most `within` and `within` at most the cap (`WithinAtMost(WindowClockErr)` in
-`newEventMint`). **An unmeasured instant carries no fleet guarantee**, of
-order or of monotonicity across the boot transition: it is the node's own
+`newEventMint`, which `fleettime.Clock.read` applies: a measure past it reads
+as none). **An unmeasured instant carries no fleet guarantee**, of order or of
+monotonicity across the boot or a lapse past the cap: it is the node's own
 clock, off by its skew (at most `objstore.AssumedClockSkew`), about 10 seconds
 after a boot while its beats land and at most 40 seconds on failed beats
 ([deployment](../docs/guides/deployment.md#every-machines-clock)). It neither
-raises the floor nor is held at it, since a floor an hour-fast clock raised
-would pin every measured instant after it for that hour. A client with no
+raises nor reads the floor: raised by a fast clock, the floor would pin every
+later measured instant for as long as that clock's skew; read by a slow one,
+every unmeasured instant would pin to one stale instant as long. A client with no
 mint stamps the wall clock (`fleettime.New(nil, nil)`), which steps back only
 when the wall clock does, as every stamp did before the mint.
 
