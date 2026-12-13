@@ -139,7 +139,7 @@ func TestTheProjectionSeesEventsFromAnyNode(t *testing.T) {
 	}
 
 	live := &ingester{}
-	p := observe.NewProjector(local, live)
+	p := observe.NewProjector(local, live, nil)
 	if err := p.Start(t.Context()); err != nil {
 		t.Fatalf("projector start: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestALiveOnlyEventReachesTheProjectionAndNotTheStore(t *testing.T) {
 	t.Cleanup(func() { _ = q.Stop(context.Background()) })
 
 	live := &ingester{}
-	p := observe.NewProjector(q, live)
+	p := observe.NewProjector(q, live, nil)
 	if err := p.Start(t.Context()); err != nil {
 		t.Fatalf("projector start: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestStoppingTheProjectorEndsDelivery(t *testing.T) {
 	t.Cleanup(func() { _ = q.Stop(context.Background()) })
 
 	live := &ingester{}
-	p := observe.NewProjector(q, live)
+	p := observe.NewProjector(q, live, nil)
 	if err := p.Start(t.Context()); err != nil {
 		t.Fatalf("projector start: %v", err)
 	}
@@ -232,7 +232,7 @@ func TestANodeWithNoDashboardBuildsNoProjector(t *testing.T) {
 	t.Parallel()
 	// Nil on both arms, and Start/Stop on a nil projector must be no-ops:
 	// a worker-only node calls them unconditionally.
-	if p := observe.NewProjector(memory.New(), nil); p != nil {
+	if p := observe.NewProjector(memory.New(), nil, nil); p != nil {
 		t.Error("a projector was built with nowhere to project")
 	}
 	var p *observe.Projector

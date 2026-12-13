@@ -22,7 +22,7 @@ import (
 // inside one budget, so a seed that missed it, a slow store or a peer that did
 // not answer, left the screens it fills starting at the boot for the life of
 // the process, and `/health` said `seeded_from.complete: false` until the next
-// restart. [StartSeeding] reads each one again until it completes.
+// restart. [Seeding.Start] reads each one again until it completes.
 type BootSeed struct {
 	// Name is what the seed fills, for a person reading the log.
 	Name string
@@ -78,21 +78,33 @@ func incomplete(c eventfan.Coverage) error {
 	return fmt.Errorf("observe: the seed did not hear from %s", strings.Join(missing, ", "))
 }
 
-// Seeding is the boot seeds, read side by side, each until it lands.
+// Seeding is the boot seeds, read side by side, each until it lands, and read
+// again from the start whenever the live feed they back may have missed
+// events ([Seeding.Again]).
 //
 // SIDE BY SIDE, for [Seed]'s own reason one level up: read one after another
 // under one budget, the history seed on a large store spent the whole budget
 // and handed the pauses and the executors an expired context, so two reads of
 // milliseconds failed every boot behind one slow one.
 type Seeding struct {
-	cancel context.CancelFunc
-	// landed holds one channel per seed, closed when it lands or stops.
+	seeds []BootSeed
+	// landed holds one channel per seed, closed when it first lands or the
+	// seeding stops.
 	landed []chan struct{}
-	seeds  []BootSeed
 	// serving is set once the node serves without every seed landed,
 	// which is when a seed's landing is worth a line of its own.
 	serving atomic.Bool
 	wg      sync.WaitGroup
+
+	mu sync.Mutex
+	// run is the seeds' context once [Seeding.Start] began them, cancelled
+	// by [Seeding.Stop]; stopped is Stop having begun.
+	run     context.Context
+	cancel  context.CancelFunc
+	stopped bool
+	// reading says a goroutine reads seed i, again that a read was asked for
+	// after it began, and closed that landed[i] is closed.
+	reading, again, closed []bool
 }
 
 // The retry of a seed that did not land: doubling from the fleet read budget,
@@ -109,21 +121,77 @@ const (
 	seedRetryJitter  = 0.2
 )
 
-// StartSeeding starts every seed, each on its own goroutine, read again after
-// every attempt that did not complete until it lands or ctx ends. The seeds are
-// [Seeding.Stop]'s to end.
-func StartSeeding(ctx context.Context, seeds ...BootSeed) *Seeding {
-	run, cancel := context.WithCancel(ctx)
-	s := &Seeding{cancel: cancel, seeds: seeds}
-	for _, seed := range seeds {
-		landed := make(chan struct{})
-		s.landed = append(s.landed, landed)
-		s.wg.Go(func() {
-			defer close(landed)
-			s.read(run, seed)
-		})
+// NewSeeding is the seeds, not yet read: [Seeding.Start] begins them. Apart
+// from Start, so a live feed can be handed [Seeding.Again] before the first
+// read begins.
+func NewSeeding(seeds ...BootSeed) *Seeding {
+	s := &Seeding{seeds: seeds, reading: make([]bool, len(seeds)),
+		again: make([]bool, len(seeds)), closed: make([]bool, len(seeds))}
+	for range seeds {
+		s.landed = append(s.landed, make(chan struct{}))
 	}
 	return s
+}
+
+// Start reads every seed, each on its own goroutine, again after every attempt
+// that did not complete until it lands or ctx ends. The seeds are
+// [Seeding.Stop]'s to end. Once only.
+func (s *Seeding) Start(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.run != nil || s.stopped {
+		return
+	}
+	s.run, s.cancel = context.WithCancel(ctx)
+	for i := range s.seeds {
+		s.readLocked(i)
+	}
+}
+
+// Again reads every seed again from the start, each until it lands: a seed
+// still being read is read once more after it lands, since what it read may
+// predate the gap. Before [Seeding.Start] it does nothing, the first reads
+// being after anything already missed. Nil-safe.
+func (s *Seeding) Again() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.run == nil || s.stopped {
+		return
+	}
+	for i := range s.seeds {
+		if s.reading[i] {
+			s.again[i] = true
+			continue
+		}
+		s.readLocked(i)
+	}
+}
+
+// readLocked starts a goroutine reading seed i until it lands, then again for
+// as long as [Seeding.Again] asked meanwhile. Under mu.
+func (s *Seeding) readLocked(i int) {
+	s.reading[i] = true
+	run := s.run
+	s.wg.Go(func() {
+		for {
+			s.read(run, s.seeds[i])
+			s.mu.Lock()
+			if !s.closed[i] {
+				s.closed[i] = true
+				close(s.landed[i])
+			}
+			if !s.again[i] || run.Err() != nil {
+				s.reading[i] = false
+				s.mu.Unlock()
+				return
+			}
+			s.again[i] = false
+			s.mu.Unlock()
+		}
+	})
 }
 
 // read attempts one seed until it lands or ctx ends.
@@ -195,11 +263,23 @@ func (s *Seeding) pending(ctx context.Context, budget time.Duration) []string {
 	return out
 }
 
-// Stop ends every seed still being read and waits for it. Nil-safe.
+// Stop ends every seed still being read and waits for it: no read begins after
+// it. Nil-safe.
 func (s *Seeding) Stop() {
 	if s == nil {
 		return
 	}
-	s.cancel()
+	s.mu.Lock()
+	s.stopped = true
+	if s.cancel != nil {
+		s.cancel()
+	}
+	for i, closed := range s.closed {
+		if !closed {
+			s.closed[i] = true
+			close(s.landed[i])
+		}
+	}
+	s.mu.Unlock()
 	s.wg.Wait()
 }
