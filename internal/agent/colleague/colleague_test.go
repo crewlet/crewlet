@@ -286,7 +286,7 @@ func TestATitleFindsTheSeatItsNameHides(t *testing.T) {
 		{"software_engineer", "ada", colleague.MethodCaseInsensitive},
 		{"engineer", "ada", colleague.MethodSubstring},
 		{"the founder", "biscuit", colleague.MethodSubstring},
-		{"Sofware Engineer", "ada", colleague.MethodFuzzy},
+		{"Softwarr Engineer", "ada", colleague.MethodFuzzy},
 	} {
 		got := colleague.Resolve(tc.query, titled())
 		if len(got) != 1 || got[0].Seat.Handle != tc.want || got[0].Method != tc.tier {
