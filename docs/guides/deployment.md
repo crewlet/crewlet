@@ -1340,8 +1340,8 @@ memory of their own) whose memory cannot hold the engine's lines. On eight
 cores or fewer such a node needs 2 666 MiB with `data`, `ingress` and `seats`
 at the default `node.max_concurrent`, and 2 369 MiB running only seats at
 `node.max_concurrent` 8; where its objects are in a bucket
-(`store.objects.backend: s3`), so it seals and restores its kept boxes, each
-needs 124 MiB more. Its error names its memory and what bound it (the
+(`store.objects.backend: s3`), so it seals and restores its kept boxes, these
+are 2 791 MiB and 2 493 MiB. Its error names its memory and what bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
 the readings' floor among it, the runs and the harness, the shortfall, and

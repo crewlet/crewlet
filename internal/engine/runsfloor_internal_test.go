@@ -22,8 +22,8 @@ import (
 // by its memory as a running node's is, on eight cores or fewer (the store's
 // reader connections, store.MinReaderConns). Two shapes: data, ingress and
 // seats at the default node.max_concurrent; seats alone at 8; and what each
-// needs more where its objects are in a bucket, so it seals and restores its
-// kept boxes.
+// needs where its objects are in a bucket, so it seals and restores its kept
+// boxes.
 //
 // Mutation: change a constant the floors are made of, or leave the seal or
 // the first restore out of them, and the guide's figure goes stale.
@@ -57,15 +57,18 @@ func TestTheDeploymentGuideSaysTheLeastANodeWithNoBoxLineBootsAt(t *testing.T) {
 		return s
 	}
 	all, seats := least([]string{"data", "ingress", "seats"}, 0, ""), least([]string{"seats"}, 8, "")
-	more := least([]string{"data", "ingress", "seats"}, 0, config.ObjectBackendS3) - all
-	if alone := least([]string{"seats"}, 8, config.ObjectBackendS3) - seats; alone != more {
-		t.Fatalf("sealing needs %d MiB more with data and ingress and %d running only seats, want one figure",
-			more, alone)
+	// EACH SHAPE'S OWN s3 FIGURE, never one increment: the page cache and the
+	// readings' share move with the memory, so the two differ by a mebibyte.
+	allS3, seatsS3 := least([]string{"data", "ingress", "seats"}, 0, config.ObjectBackendS3),
+		least([]string{"seats"}, 8, config.ObjectBackendS3)
+	if allS3 <= all || seatsS3 <= seats {
+		t.Fatalf("sealing needs %d and %d MiB, no more than %d and %d without: the floors keep no seal",
+			allS3, seatsS3, all, seats)
 	}
 	want := fmt.Sprintf("On eight cores or fewer such a node needs %s MiB with `data`, `ingress` and `seats` at "+
 		"the default `node.max_concurrent`, and %s MiB running only seats at `node.max_concurrent` 8; where its "+
-		"objects are in a bucket (`store.objects.backend: s3`), so it seals and restores its kept boxes, each "+
-		"needs %d MiB more", spaced(all), spaced(seats), more)
+		"objects are in a bucket (`store.objects.backend: s3`), so it seals and restores its kept boxes, these "+
+		"are %s MiB and %s MiB", spaced(all), spaced(seats), spaced(allS3), spaced(seatsS3))
 	path := filepath.Join(sourcetree.Root(t), "docs", "guides", "deployment.md")
 	raw, err := os.ReadFile(path)
 	if err != nil {
