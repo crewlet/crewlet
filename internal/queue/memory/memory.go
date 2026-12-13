@@ -167,6 +167,13 @@ type Broker struct {
 	// See deadletter.go.
 	keptIDs map[keptID]time.Time
 
+	// repeats is every event id an event topic stored within
+	// [queue.EventRepeatWindow], oldest first, and repeatIDs indexes it: what
+	// makes a repeat of one come to nothing, as the broker this twin stands
+	// for collapses a repeated message id. See repeats.go.
+	repeats   []repeat
+	repeatIDs map[uuid.UUID]struct{}
+
 	// now is the broker's clock, which an entry is stamped and let go
 	// by. The wall clock; only an in-package case replaces it, to reach a
 	// retention no test could wait out.
@@ -194,6 +201,7 @@ func NewBroker() *Broker {
 		subs:        map[subKey]*subscription{},
 		deadLetters: map[string][]letter{},
 		keptIDs:     map[keptID]time.Time{},
+		repeatIDs:   map[uuid.UUID]struct{}{},
 		now:         func() time.Time { return time.Now().UTC() },
 		maxHistory:  defaultMaxHistory,
 		idle:        idle,
@@ -645,9 +653,10 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 	// must never be wrong in. Measured on the wire bytes rather than on any
 	// input length, for the reason queue.ErrTooLarge gives — what a body
 	// costs encoded is a property of its bytes.
-	if len(wire) > queue.MaxPayloadBytes {
-		return fmt.Errorf("memory: publish %s: %d bytes exceeds the %d-byte limit: %w",
-			topic, len(wire), queue.MaxPayloadBytes, queue.ErrTooLarge)
+	if !queue.EventFits(wire) {
+		return fmt.Errorf("memory: publish %s: %d bytes exceeds the %d-byte limit less the %d "+
+			"an event is framed in: %w", topic, len(wire), queue.MaxPayloadBytes, queue.EventFraming,
+			queue.ErrTooLarge)
 	}
 
 	var received events.Event
@@ -663,6 +672,17 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 	if q.broker.down {
 		q.broker.mu.Unlock()
 		return ErrBrokerDown
+	}
+	if queue.RepeatsCollapse(topic, &received) && q.broker.repeatLocked(received.ID) {
+		// STORED AS NOTHING, as the broker collapses the message id: no
+		// consumer hears it again. The listeners still do, as on the broker,
+		// where they run on the publisher whatever the stream answered.
+		listeners := slices.Clone(q.listeners)
+		q.broker.mu.Unlock()
+		for _, l := range listeners {
+			notifyListener(ctx, l, topic, ev)
+		}
+		return nil
 	}
 	q.broker.recordHistoryLocked(&received)
 	// A DEAD-LETTER SUBJECT KEEPS WHAT IS PUBLISHED TO IT, subscription or

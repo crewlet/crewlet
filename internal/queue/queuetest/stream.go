@@ -226,6 +226,39 @@ func (s *suite) runStream(t *testing.T) {
 		}
 	})
 
+	t.Run("stream_a_repeated_event_id_is_stored_once", func(t *testing.T) {
+		t.Parallel()
+		// A PRODUCER'S RETRY OF ONE SEALED EVENT IS ONE EVENT: published twice
+		// on the event topics, it reaches a subscriber once.
+		//
+		// Mutation: publish without the event's id as the message id, and
+		// the repeat is in the journal ahead of the fence.
+		q := s.start(ctx, t)
+		j := newJournal()
+		streamTo(ctx, t, q, "crewlet.events.>", j)
+		ev := newEvent("agent_turn_completed")
+		publish(ctx, t, q, "crewlet.events.agent_turn_completed", ev)
+		publish(ctx, t, q, "crewlet.events.agent_turn_completed", ev)
+		j.fenced(ctx, t, q, "a repeated event id reached a stream subscriber twice",
+			"crewlet.events.fence", "crewlet.events.agent_turn_completed/agent_turn_completed")
+	})
+
+	t.Run("stream_a_mailbox_republish_is_not_collapsed", func(t *testing.T) {
+		t.Parallel()
+		// ONLY THE EVENT TOPICS COLLAPSE A REPEAT: a mailbox's hand-back
+		// publishes its event again on purpose, and must be delivered again.
+		//
+		// Mutation: collapse a repeated id on every topic, and the second
+		// delivery never comes.
+		q := s.start(ctx, t)
+		j := newJournal()
+		subscribe(ctx, t, q, "crewlet.notifications.inbound", "grp", recordingHandler(j))
+		ev := newEvent("raw_webhook")
+		publish(ctx, t, q, "crewlet.notifications.inbound", ev)
+		publish(ctx, t, q, "crewlet.notifications.inbound", ev)
+		j.awaitLabels(t, "both publishes of one event on a mailbox", "raw_webhook", "raw_webhook")
+	})
+
 	t.Run("stream_does_not_consume_from_durable_subscriptions", func(t *testing.T) {
 		t.Parallel()
 		// A broadcast subscriber is not a member of any group. If it took

@@ -939,10 +939,10 @@ func (q *Queue) createOrObserveStream(
 //
 // AN OPERATOR'S SERVER MAY CAP THE WINDOW: nats-server refuses a stream
 // whose duplicate window is above its own `jetstream { limits {
-// duplicate_window } }` (v2.15.2, checkStreamCfg), and the dead letters
-// declare fifteen minutes ([queue.DeadLetterWindow]). A LIKELY CAUSE,
-// NEVER A CERTAINTY: every invalid configuration gets one code
-// ([jsprovision.InvalidConfig]) and no client can read the server's
+// duplicate_window } }` (v2.15.2, checkStreamCfg), and the events and the
+// dead letters declare fifteen minutes ([queue.DeadLetterWindow]). A
+// LIKELY CAUSE, NEVER A CERTAINTY: every invalid configuration gets one
+// code ([jsprovision.InvalidConfig]) and no client can read the server's
 // limit, so the broker's error stays beside it. An embedded broker sets
 // none.
 func (q *Queue) windowCause(spec streamSpec, err error) string {
@@ -1445,6 +1445,14 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 	if err != nil {
 		return fmt.Errorf("serialize event %s: %w", ev.Type, err)
 	}
+	// The contract's ceiling, before the transport's: the twin refuses exactly
+	// these, so the two agree on an event the message id's header would take
+	// past the transport ([queue.EventFits]).
+	if !queue.EventFits(data) {
+		return fmt.Errorf("publish %s: %d bytes exceed the %d-byte limit less the %d an event "+
+			"is framed in: %w", topic, len(data), queue.MaxPayloadBytes, queue.EventFraming,
+			queue.ErrTooLarge)
+	}
 	// THE LANE A MARKED EVENT TRAVELS, on the topic's own stream; every
 	// listener below still hears the topic it was published to, because
 	// the lane is how this backend keeps one subscription's order and not
@@ -1460,7 +1468,7 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 	// holds ride the lease link (ADR-0174).
 	// Classified on the CALLER's context, for the keep's reason
 	// ([Queue.KeepDeadLetter]).
-	if _, err := q.write(ctx, &nats.Msg{Subject: subject, Data: data}); err != nil {
+	if _, err := q.write(ctx, publishMsg(subject, topic, ev, data)); err != nil {
 		// TRANSLATED, not passed through. "Too large" is the one publish
 		// failure a producer must not retry, and nats.ErrMaxPayload is
 		// this backend's private word for it — a caller matching on that
@@ -1487,6 +1495,21 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 		q.callListener(ctx, l, topic, ev)
 	}
 	return nil
+}
+
+// publishMsg is the message a publish of ev, encoded as data, sends on subject:
+// on an event topic, with the event's id as its message id, so `CREWLET_EVENTS`
+// stores a producer's repeat of one sealed event once within its window
+// ([queue.EventRepeatWindow]). Set on the message, never through a publish
+// option, so the header is counted in what the write budgets ([carried]) and
+// in the framing ([queue.EventFraming]).
+func publishMsg(subject, topic string, ev *events.Event, data []byte) *nats.Msg {
+	msg := &nats.Msg{Subject: subject, Data: data}
+	if queue.RepeatsCollapse(topic, ev) {
+		msg.Header = nats.Header{}
+		msg.Header.Set(jetstream.MsgIDHeader, ev.ID.String())
+	}
+	return msg
 }
 
 func (q *Queue) callListener(ctx context.Context, l queue.PublishListener, topic string, ev *events.Event) {

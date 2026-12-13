@@ -69,6 +69,39 @@ func TestALiveFeedWhoseConsumerTheBrokerStoppedServingResumesAndSaysSo(t *testin
 	}
 }
 
+// A REPEATED EVENT ID IS STORED ONCE BY THE EVENTS STREAM, which carries the
+// contract's window as its duplicate window.
+//
+// A producer retries one sealed event with its id and instant, and every
+// reader of the stream was handed both. The event's id travels as the message
+// id, so the broker stores the repeat as nothing.
+//
+// Mutation: publish without the message id, and the stream holds two.
+func TestTheEventsStreamStoresARepeatedEventIDOnce(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	q := openForTest(t, Config{})
+	ev := eventOfType("agent_turn_completed")
+	for range 2 {
+		if err := q.Publish(ctx, "crewlet.events.agent_turn_completed", ev); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+	}
+	stream, err := q.js.Stream(ctx, streamEvents)
+	if err != nil {
+		t.Fatalf("read the events stream: %v", err)
+	}
+	info := stream.CachedInfo()
+	if info.Config.Duplicates != queue.EventRepeatWindow {
+		t.Errorf("the events stream's duplicate window is %v, want the contract's %v",
+			info.Config.Duplicates, queue.EventRepeatWindow)
+	}
+	if info.State.Msgs != 1 {
+		t.Errorf("the events stream holds %d messages after one event published twice, want 1",
+			info.State.Msgs)
+	}
+}
+
 // publishType publishes an event of type kind on the event topics.
 func publishType(ctx context.Context, t *testing.T, q *Queue, kind string) {
 	t.Helper()

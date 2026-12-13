@@ -272,6 +272,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -840,6 +842,40 @@ func RetiredTo(topic, group string, failed bool) string {
 // duplicate window), so Tier A refuses `stream.event_retention_hours` below it.
 const DeadLetterWindow = 15 * time.Minute
 
+// EventRepeatWindow is how long a backend collapses a repeat of one event id on
+// the event topics ([EventQueue.Publish]). A CONTRACT NUMBER: the JetStream
+// backend makes it `CREWLET_EVENTS`' duplicate window, the event id the
+// message's id.
+//
+// [DeadLetterWindow]'S DERIVATION, the stream rule that a window outlasts its
+// publisher's retry budget: a publish is sent as a keep is, up to three sends
+// each waiting for its bytes to cross, so its repeats land within the same
+// fifteen minutes. Tied to it, so the retention floor Tier A holds to the one
+// holds to both.
+const EventRepeatWindow = DeadLetterWindow
+
+// EventFraming is the most a backend spends carrying one event beside its
+// encoding: the JetStream header block naming the event's id as the message's
+// (`NATS/1.0`, `Nats-Msg-Id: ` and a 36-character id, 63 bytes). A CONTRACT
+// NUMBER, so the twin refuses exactly what the broker does; twice the block
+// leaves room for a renamed header.
+const EventFraming = 128
+
+// EventFits reports whether an event encoded as wire can be published: within
+// [EventFraming] of [MaxPayloadBytes]. Every backend's Publish refuses one past
+// it with [ErrTooLarge].
+func EventFits(wire []byte) bool {
+	return len(wire)+EventFraming <= MaxPayloadBytes
+}
+
+// RepeatsCollapse reports whether a publish of ev on topic is one a backend
+// collapses by its id within [EventRepeatWindow]: an event topic's, never a
+// mailbox's (a hand-back republishes its event on purpose), and only for an
+// event that names an id, since a zero one would make every such event one.
+func RepeatsCollapse(topic string, ev *events.Event) bool {
+	return ev != nil && ev.ID != uuid.Nil && strings.HasPrefix(topic, topics.EventsPrefix)
+}
+
 // LetterIdentity reports why id cannot name a dead letter's keep, or nil when
 // it can: any identity but the empty one.
 //
@@ -899,15 +935,15 @@ type Publisher interface {
 type EventQueue interface {
 	// Publish sends an event to a topic. It must not return until the
 	// event is persisted: callers rely on "published means durable".
-	//
 	// An event marked [Prioritize] on a laned topic goes to its priority lane
 	// ([SubjectFor]), taken ahead of the topic's other mail; elsewhere the mark
-	// changes nothing. An event whose Node is empty is stamped with this client's
-	// ([WithNode]) before any listener or consumer sees it; one naming a node
-	// keeps it. The caller's event is never written to ([Options.Stamp]). A nil
-	// event is REFUSED, reaching no listener or consumer: its encoding is an
-	// event with no id or type, which a backend once delivered where the twin
-	// refused.
+	// changes nothing. An event whose Node is empty is stamped with this
+	// client's ([WithNode]) before any listener or consumer sees it; one naming
+	// a node keeps it. The caller's event is never written to ([Options.Stamp]).
+	// A nil event is REFUSED, reaching no listener or consumer (its encoding has
+	// no id or type), and one past [EventFits] is refused with [ErrTooLarge].
+	// An event-topic repeat of an id published within [EventRepeatWindow] is
+	// stored and delivered once ([RepeatsCollapse]); listeners hear each publish.
 	Publish(ctx context.Context, topic string, ev *events.Event) error
 
 	// Subscribe attaches a competing-consumer handler to topic/group.
