@@ -100,7 +100,7 @@ func TestARunningSegmentCountsUntilItsRecordStatesItsSpan(t *testing.T) {
 		b != 20*time.Minute {
 		t.Errorf("the running segment counts %s and %s on its two days, want 30m0s and 20m0s", a, b)
 	}
-	if _, err := db.UsageForDay(t.Context(), store.UsageWindow{Start: before.Start, End: before.End,
+	if _, err := db.UsageForDay(t.Context(), store.UsageWindow{Start: before.Start, End: before.End, Label: before.Label,
 		Accepted: "done", SentBack: "self_iterate", Live: &store.UsageLive{Running: []store.RunningSegment{running}}}); err == nil {
 		t.Error("a window counting running segments with no time it is read was derived")
 	}

@@ -36,7 +36,7 @@ func TestAnAuxiliaryRecordIsPartOfItsSeatsDay(t *testing.T) {
 	if err := log.Append(t.Context(), store.EventRecord{
 		ID: "phase", Type: "agent_phase_completed", Time: day.Add(time.Hour),
 		Category: "system", Tags: map[string]string{"agent_id": "seat-1", "agent_role": "Dev"},
-		Payload: phase,
+		Payload: chargedIn(t, w.Label, phase),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestAnAuxiliaryRecordIsPartOfItsSeatsDay(t *testing.T) {
 		// would not see it.
 		ID: "aux", Type: types.AuxiliarySpend{}.EventType(), Time: day.Add(30 * time.Minute),
 		Category: "system", Tags: map[string]string{"agent_id": "seat-1", "agent_role": "Dev"},
-		Payload: aux,
+		Payload: chargedIn(t, w.Label, aux),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +120,7 @@ func TestAPersonsAuxiliarySpendIsTheirDayNotASeats(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		payload = chargedIn(t, w.Label, payload)
 		if err := log.Append(t.Context(), store.EventRecord{
 			ID: "aux" + string(rune('a'+i)), Type: rec.EventType(), Actor: rec.Actor(),
 			Time: day.Add(time.Duration(i+1) * time.Hour), Category: "system",

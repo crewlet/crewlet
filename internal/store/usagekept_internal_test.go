@@ -14,8 +14,8 @@ import (
 // IT COUNTS.
 //
 // Each statement leaves out a custody batch in flight ([keptRowSQL]) on two
-// non-default plans: THE LOG IS SOUGHT BY TYPE AND TIME (`event_type IN (…)`
-// walks every row of the type, thirty days of spend for one day's), and THE
+// non-default plans: THE LOG IS SOUGHT BY TYPE AND TIME, a day's spend by its
+// label (`event_type IN (…)` walks thirty days of a type for one day's), and THE
 // IN-FLIGHT IDENTITIES ARE SOUGHT, ONE PROBE PER ROW by `(event_time,
 // event_id)` (`NOT IN` is checked whole per row: 2.4 s at five thousand rows).
 // It must still READ the custody key once per log step, UNION branches too.
@@ -112,9 +112,9 @@ func TestEveryUsageCountSeeksItsWindow(t *testing.T) {
 	query, args := markUsageRederiveSQL("batch-1")
 	if plan := planOf(t, db, query, args); !strings.HasPrefix(plan,
 		"SEARCH u USING INDEX custody_unsettled_rows_batch_idx") ||
-		!strings.Contains(plan, "SEARCH e ") || scansAnyLog(plan) {
+		!strings.Contains(plan, "SEARCH e ") || scansAnyLog(plan) || strings.Contains(plan, "SCAN d") {
 		t.Errorf("a kept settle's mark: the plan is %q — it must start from the batch's "+
-			"identities and seek the log for each", plan)
+			"identities and seek the log, and each row's days, for each", plan)
 	}
 }
 
@@ -295,6 +295,15 @@ func seeksWindowProbingEachRow(t *testing.T, name, plan string) {
 				t.Errorf("%s: the plan is %q: step %q does not seek the spans by their length",
 					name, plan, step)
 			}
+		case strings.HasPrefix(step, "SEARCH d "):
+			// A DAY'S SHARES OF SPEND, sought by its label (node/0079).
+			logSteps++
+			if !strings.Contains(step, "crewlet_spend_days_day_idx (charge_day=?") {
+				t.Errorf("%s: the plan is %q: step %q does not seek the day's label, so it "+
+					"walks every day's shares of spend", name, plan, step)
+			}
+		case strings.HasPrefix(step, "SEARCH e ") && strings.Contains(step, "event_time=? AND event_id=?"):
+			// A SHARE'S RECORD, by its key: one row a share, read with it.
 		case strings.HasPrefix(step, "SEARCH e ") || strings.HasPrefix(step, "SEARCH crewlet_events"):
 			logSteps++
 			if !strings.Contains(step, "event_time>") || !strings.Contains(step, "event_time<") {

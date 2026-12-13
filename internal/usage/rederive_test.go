@@ -106,14 +106,16 @@ func publisherWith(t *testing.T, own *store.DB, st usage.Store, c *clock, log *l
 }
 
 // custodyPhase is one phase record of a stateless node's seat, as a custody
-// batch carries it.
-func custodyPhase(t *testing.T, id string, at time.Time, agent string, input int) store.EventRecord {
+// batch carries it, charged in the day `at` falls on on zone.
+func custodyPhase(t *testing.T, id string, at time.Time, zone *time.Location, agent string,
+	input int) store.EventRecord {
+
 	t.Helper()
-	body, err := json.Marshal(map[string]any{
+	body, err := json.Marshal(chargedIn(chargeDay(at, zone), map[string]any{
 		"agent_id": agent, "role": "Dev", "turn_id": "t-" + id, "phase": "execute",
 		"model": "m-1", "provider_key": "primary", "input_tokens": input,
 		"output_tokens": 1, "total_tokens": input + 1,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,11 +130,11 @@ func custodyReview(t *testing.T, id string, at time.Time, agent, turn, decision 
 	input int) store.EventRecord {
 
 	t.Helper()
-	body, err := json.Marshal(map[string]any{
+	body, err := json.Marshal(chargedIn(chargeDay(at, santiago), map[string]any{
 		"agent_id": agent, "role": "Dev", "turn_id": turn, "phase": "review",
 		"decision": decision, "model": "m-1", "provider_key": "primary",
 		"input_tokens": input, "output_tokens": 1, "total_tokens": input + 1,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +218,7 @@ func TestASettleMarkRepublishesTheDayItChanged(t *testing.T) {
 			"case could not tell the mark's work from the boot's", got)
 	}
 
-	keep(t.Context(), t, own, "batch-old", custodyPhase(t, "b1", daysBack(noon, 3, 11), "seat-2", 1000))
+	keep(t.Context(), t, own, "batch-old", custodyPhase(t, "b1", daysBack(noon, 3, 11), santiago, "seat-2", 1000))
 	if !marked(t, own) {
 		t.Fatal("the premise: a kept settle left no mark")
 	}
@@ -263,8 +265,8 @@ func TestADayPastTheFloorIsNeverDerivedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	keep(t.Context(), t, own, "batch-floor",
-		custodyPhase(t, "f40", daysBack(noon, 40, 10), "seat-2", 4000),
-		custodyPhase(t, "f10", tenBack, "seat-2", 1000))
+		custodyPhase(t, "f40", daysBack(noon, 40, 10), santiago, "seat-2", 4000),
+		custodyPhase(t, "f10", tenBack, santiago, "seat-2", 1000))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +291,7 @@ func TestADayPastTheFloorIsNeverDerivedAgain(t *testing.T) {
 	}
 
 	// THE SAME DAYS NAMED AGAIN are not said again.
-	keep(t.Context(), t, own, "batch-floor-2", custodyPhase(t, "g40", daysBack(noon, 40, 11), "seat-2", 1))
+	keep(t.Context(), t, own, "batch-floor-2", custodyPhase(t, "g40", daysBack(noon, 40, 11), santiago, "seat-2", 1))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -331,13 +333,13 @@ func TestASettleDuringAPassKeepsTheMark(t *testing.T) {
 	(&events{t: t, db: own}).phase(noon.Add(-time.Hour), "seat-1", "t-today", "execute", "", 5, 1)
 	racing := &racingStore{DB: own, t: t,
 		day:   daysBack(noon, 3, 10).Format(time.DateOnly),
-		batch: []store.EventRecord{custodyPhase(t, "r5", daysBack(noon, 5, 10), "seat-3", 500)}}
+		batch: []store.EventRecord{custodyPhase(t, "r5", daysBack(noon, 5, 10), santiago, "seat-3", 500)}}
 	p, _, _ := newClockedPublisher(t, own, racing, c)
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), "seat-2", 300))
+	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), santiago, "seat-2", 300))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +377,7 @@ func TestAnUnresolvedRederiveKeepsTheMark(t *testing.T) {
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), "seat-2", 300))
+	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), santiago, "seat-2", 300))
 
 	// The older day is derived before the two a tick fingerprints, and both
 	// of those are unchanged: this tick's one publish is the older day's.
@@ -418,7 +420,7 @@ func TestAStartDerivesEveryDayTheNodeStillOwed(t *testing.T) {
 	// first tick: the keeper's first batch, kept, and a catch-up fire.
 	writtenFirst := func(t *testing.T, own *store.DB) {
 		t.Helper()
-		keep(t.Context(), t, own, "boot-batch", custodyPhase(t, "boot", noon.Add(-time.Minute), "seat-9", 9))
+		keep(t.Context(), t, own, "boot-batch", custodyPhase(t, "boot", noon.Add(-time.Minute), santiago, "seat-9", 9))
 		if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
 			FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
 				FireLabel: noon.Format("20060102T1504"), TargetHandle: "dev"},
@@ -546,7 +548,7 @@ func TestAnOlderDaysPassPublishesOnlyWhatChanged(t *testing.T) {
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	keep(t.Context(), t, own, "batch-a", custodyPhase(t, "a", daysBack(noon, 3, 10), "seat-2", 300))
+	keep(t.Context(), t, own, "batch-a", custodyPhase(t, "a", daysBack(noon, 3, 10), santiago, "seat-2", 300))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +556,7 @@ func TestAnOlderDaysPassPublishesOnlyWhatChanged(t *testing.T) {
 		t.Fatalf("the premise: the first pass left three days back at %v", got)
 	}
 	sent := log.sent()
-	keep(t.Context(), t, own, "batch-b", custodyPhase(t, "b", daysBack(noon, 3, 11), "seat-2", 1))
+	keep(t.Context(), t, own, "batch-b", custodyPhase(t, "b", daysBack(noon, 3, 11), santiago, "seat-2", 1))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -666,9 +668,9 @@ func TestATodaySettleDuringAnOlderPassCostsTheNextTickNothingOlder(t *testing.T)
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	keep(t.Context(), t, own, "batch-10", custodyPhase(t, "b10", daysBack(noon, 10, 10), "seat-2", 1))
+	keep(t.Context(), t, own, "batch-10", custodyPhase(t, "b10", daysBack(noon, 10, 10), santiago, "seat-2", 1))
 	counted.during = func(ctx context.Context) {
-		keep(ctx, t, own, "batch-today", custodyPhase(t, "now", noon.Add(-time.Second), "seat-3", 1))
+		keep(ctx, t, own, "batch-today", custodyPhase(t, "now", noon.Add(-time.Second), santiago, "seat-3", 1))
 	}
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
@@ -866,7 +868,7 @@ func TestTheStopsFlushLeavesAnOlderDayOwed(t *testing.T) {
 		p.Run(ctx)
 	}()
 	waitFor(t, "the publisher's first flush", func() bool { return log.sent() >= 1 })
-	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), "seat-2", 300))
+	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), santiago, "seat-2", 300))
 	(&events{t: t, db: own}).phase(noon.Add(-time.Minute), "seat-1", "t-last", "execute", "", 42, 1)
 	cancel()
 	<-done
@@ -907,7 +909,7 @@ func TestAnOlderDaysFullLogSkipIsSentWhenTheLogHasRoom(t *testing.T) {
 		}
 		return nil
 	}
-	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), "seat-2", 300))
+	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), santiago, "seat-2", 300))
 	_ = p.Flush(t.Context())
 	if got := spendOn(t, own, daysBack(noon, 3, 10)); len(got) != 0 {
 		t.Fatalf("the premise: the full log took the older day's new subject (%v)", got)

@@ -116,12 +116,13 @@ func (s *LiveState) foldSpend(env Envelope, payload map[string]any) bool {
 	case auxiliarySpendType:
 		// THE AUXILIARY MODEL'S SPEND, filed as the store's writer files
 		// it: the auxiliary phase, its purpose as the worker, its stage,
-		// the calls it coalesced — and a PERSON's as the person, under
+		// the calls it coalesced (none on an earlier day's share of a call
+		// that ended on a later one) — and a PERSON's as the person, under
 		// their seat's role, since a person is no agent role.
 		rec.Phase, rec.HostPhase, rec.Iteration = tokens.PhaseAuxiliary, "", 0
 		rec.Worker = str(payload, "purpose")
 		rec.Stage = str(payload, "stage")
-		rec.Calls = max(num(payload, "calls"), 1)
+		rec.Calls = num(payload, "calls")
 		if rec.AgentID == "" {
 			rec.Person = str(payload, "actor_seat")
 		}

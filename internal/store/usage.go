@@ -87,6 +87,11 @@ import (
 type UsageWindow struct {
 	Start, End time.Time
 
+	// Label is the company day the window cuts, which a day's spend is
+	// counted by: each share of a spend record in the day its charge named
+	// ([DB.usageTokens]), whenever the record was written.
+	Label string
+
 	// Accepted is the reviewer decision that ends a turn well, and SentBack
 	// the one that loops it back with a correction. Read only for a turn
 	// whose ending record carries no [types.TurnTally].
@@ -438,6 +443,12 @@ func usageMarkSQL(w UsageWindow) (string, []any) {
 		   AND `+keptRowSQL)
 		args = append(args, r.kind, EncodeTime(w.Start), EncodeTime(w.End))
 	}
+	// A SHARE OF SPEND CHARGED IN THE DAY, whenever its record was written
+	// ([DB.usageTokens]).
+	branches = append(branches, `SELECT d.event_time FROM crewlet_spend_days AS d CROSS JOIN crewlet_events AS e
+		 WHERE d.charge_day = ? AND e.event_time = d.event_time AND e.event_id = d.event_id
+		   AND `+keptRowSQL)
+	args = append(args, w.Label)
 	// A SEGMENT RECORDED AFTER THE DAY changes its busy and working time too
 	// ([DB.usageBusy]).
 	for _, b := range append(segmentBranches(w), workBranches(w)...) {
@@ -477,6 +488,11 @@ type UsageRederive struct {
 	// the publisher has not cleared.
 	Since time.Time
 
+	// Label is the oldest company day those rows' spend was charged in, ""
+	// for none: a day before Since's when a record was written after
+	// midnight (node/0079).
+	Label string
+
 	// Seq is the newest mark's sequence, which is what lets the publisher
 	// clear exactly the marks it acted on ([DB.ClearUsageRederive]): a settle
 	// that lands while it derives is stamped above it, and stays.
@@ -493,15 +509,18 @@ func (d *DB) UsageRederive(ctx context.Context) (UsageRederive, bool, error) {
 	if d == nil || d.sql == nil {
 		return UsageRederive{}, false, ErrNoEstate
 	}
-	var since, seq sql.NullInt64
-	if err := d.sql.QueryRowContext(ctx,
-		`SELECT MIN(since), MAX(seq) FROM usage_rederive`).Scan(&since, &seq); err != nil {
+	var (
+		since, seq sql.NullInt64
+		label      string
+	)
+	if err := d.sql.QueryRowContext(ctx, `SELECT MIN(since), MAX(seq),
+		COALESCE(MIN(NULLIF(label, '')), '') FROM usage_rederive`).Scan(&since, &seq, &label); err != nil {
 		return UsageRederive{}, false, fmt.Errorf("store: read the usage re-derive marks: %w", err)
 	}
 	if !since.Valid || !seq.Valid {
 		return UsageRederive{}, false, nil
 	}
-	return UsageRederive{Since: DecodeTime(since.Int64), Seq: seq.Int64}, true, nil
+	return UsageRederive{Since: DecodeTime(since.Int64), Seq: seq.Int64, Label: label}, true, nil
 }
 
 // ClearUsageRederive clears every mark at or below seq — the newest the caller
@@ -539,6 +558,9 @@ func (d *DB) ClearUsageRederive(ctx context.Context, seq int64) (bool, error) {
 // AND THE OLDEST START OF A TURN SEGMENT'S WORKING STRETCH among them, whose
 // park and span count on the days before its row too ([DB.usageBusy]).
 //
+// AND THE OLDEST DAY ITS SPEND WAS CHARGED IN (node/0079), which can be
+// before the day its row falls on: a phase published after midnight.
+//
 // OF A USAGE ROW ONLY: a batch of rows no day is derived from — a
 // notification's outcome, a chat message, a check's ending that names no seat —
 // changes no day ([usageRowsSQL]), and marking it would have the publisher
@@ -546,8 +568,11 @@ func (d *DB) ClearUsageRederive(ctx context.Context, seq int64) (bool, error) {
 func markUsageRederiveSQL(batchID string) (string, []any) {
 	counted, args := usageRowsSQL()
 	return `SELECT MIN(e.event_time),
-	       MIN(CASE WHEN e.work_ms > 0 THEN e.work_start WHEN e.segment_ms > 0 THEN e.segment_start END)
+	       MIN(CASE WHEN e.work_ms > 0 THEN e.work_start WHEN e.segment_ms > 0 THEN e.segment_start END),
+	       MIN(d.charge_day)
 	  FROM custody_unsettled_rows AS u CROSS JOIN crewlet_events AS e
+	  LEFT JOIN crewlet_spend_days AS d
+	    ON d.event_time = e.event_time AND d.event_id = e.event_id
 	 WHERE u.batch_id = ?
 	   AND e.event_time = u.row_time
 	   AND e.event_id = u.row_id
@@ -569,8 +594,11 @@ const usageMarkDay = int64(24 * time.Hour / time.Microsecond)
 // to be cleared. A row a day bounds the table by the days the log holds.
 func markUsageRederive(ctx context.Context, tx *sql.Tx, batchID string) error {
 	query, args := markUsageRederiveSQL(batchID)
-	var since, started sql.NullInt64
-	if err := tx.QueryRowContext(ctx, query, args...).Scan(&since, &started); err != nil {
+	var (
+		since, started sql.NullInt64
+		label          sql.NullString
+	)
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&since, &started, &label); err != nil {
 		return fmt.Errorf("read its oldest usage row: %w", err)
 	}
 	if !since.Valid {
@@ -580,11 +608,14 @@ func markUsageRederive(ctx context.Context, tx *sql.Tx, batchID string) error {
 		since.Int64 = min(since.Int64, started.Int64)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO usage_rederive (day, since, seq)
-		VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM usage_rederive))
+		INSERT INTO usage_rederive (day, since, seq, label)
+		VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM usage_rederive), ?)
 		ON CONFLICT (day) DO UPDATE SET since = MIN(since, excluded.since),
-		                                seq   = excluded.seq`,
-		floorDiv(since.Int64, usageMarkDay), since.Int64); err != nil {
+		                                seq   = excluded.seq,
+		                                label = CASE WHEN label = '' THEN excluded.label
+		                                             WHEN excluded.label = '' THEN label
+		                                             ELSE MIN(label, excluded.label) END`,
+		floorDiv(since.Int64, usageMarkDay), since.Int64, label.String); err != nil {
 		return fmt.Errorf("mark the days it changed: %w", err)
 	}
 	return nil
@@ -699,7 +730,7 @@ func (d *DB) UsageDayWindow(ctx context.Context, label string) (UsageWindow, boo
 	case err != nil:
 		return UsageWindow{}, false, fmt.Errorf("store: read the cut of usage day %s: %w", label, err)
 	}
-	return UsageWindow{Start: DecodeTime(start), End: DecodeTime(end)}, true, nil
+	return UsageWindow{Start: DecodeTime(start), End: DecodeTime(end), Label: label}, true, nil
 }
 
 // UsageDayContaining reads the recorded cut an instant falls in — its label
@@ -727,7 +758,7 @@ func (d *DB) UsageDayContaining(ctx context.Context, t time.Time) (string, Usage
 		return "", UsageWindow{}, false, fmt.Errorf("store: read the usage day %s falls in: %w",
 			t.UTC().Format(time.RFC3339), err)
 	}
-	return label, UsageWindow{Start: DecodeTime(start), End: DecodeTime(end)}, true, nil
+	return label, UsageWindow{Start: DecodeTime(start), End: DecodeTime(end), Label: label}, true, nil
 }
 
 // PinUsageDay records the window the company day `label` is cut on, unless
@@ -782,6 +813,11 @@ func (d *DB) UsageForDay(ctx context.Context, w UsageWindow) (UsageDay, error) {
 			"decisions a turn's statistics are counted in (Accepted, SentBack) — a " +
 			"turn whose ending record states no tally is counted from its reviews, " +
 			"and with none named every review reads as unaccepted")
+	}
+	if w.Label == "" {
+		return UsageDay{}, fmt.Errorf("store: a usage window must name the company day " +
+			"it cuts (Label), which its spend is counted by: a spend record counts in the " +
+			"day its charge named")
 	}
 	if w.Live != nil && w.Live.Now.IsZero() {
 		return UsageDay{}, fmt.Errorf("store: a usage window counting running turn " +
@@ -844,10 +880,10 @@ func (d *DB) UsageForDay(ctx context.Context, w UsageWindow) (UsageDay, error) {
 	return out, nil
 }
 
-// usageTokens folds the window's spend records — the phase completions, the
-// collected launches and the auxiliary records — into (phase, worker, model,
-// provider key) cells per seat, off the columns node/0015, node/0032 and
-// node/0040 promoted, never the payload. A launch's cell is phase `execute`
+// usageTokens folds the day's spend — the phase completions, the collected
+// launches and the auxiliary records, each by its share charged in the day
+// (node/0079) — into (phase, worker, model, provider key) cells per seat, off
+// the columns node/0015, node/0032 and node/0040 promoted, never the payload. A launch's cell is phase `execute`
 // and an auxiliary record's is phase `auxiliary` with its purpose as the
 // worker, so neither takes a cell shape of its own.
 //
@@ -883,30 +919,26 @@ func (d *DB) usageTokens(ctx context.Context, w UsageWindow,
 
 // usageTokensSQL is [DB.usageTokens]'s statement and its arguments.
 //
-// ONE BRANCH PER SPEND TYPE, folded outside, for [usageMarkSQL]'s reason: an
-// `event_type IN (…)` seeks only the type, and every older day the publisher
-// derives again would walk thirty days of spend rows for one day's.
+// SOUGHT BY THE DAY'S LABEL, then each share's record by its key — the
+// CROSS JOIN fixes that order — so a day reads its own shares and never walks
+// the spend rows of the days around it; the cell is the record's, the counts
+// the share's.
 func usageTokensSQL(w UsageWindow) (string, []any) {
 	kinds := spendTypes()
-	var branches []string
-	var args []any
-	for _, kind := range kinds {
-		branches = append(branches, `SELECT e.agent_id, e.agent_role, e.phase, e.worker,
-		       e.model, e.provider_key, e.input_tokens, e.output_tokens,
-		       e.cache_read_tokens, e.cache_write_tokens, e.total_tokens, e.calls
-		  FROM crewlet_events AS e
-		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
-		   AND e.agent_id != '' AND `+keptRowSQL)
-		args = append(args, kind, EncodeTime(w.Start), EncodeTime(w.End))
-	}
+	holders := strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",")
 	return `
-		SELECT agent_id, MAX(agent_role), phase, worker, model, provider_key,
-		       SUM(input_tokens), SUM(output_tokens),
-		       SUM(cache_read_tokens), SUM(cache_write_tokens),
-		       SUM(total_tokens), SUM(calls)
-		  FROM (` + strings.Join(branches, "\n\t\t UNION ALL ") + `)
-		 GROUP BY agent_id, phase, worker, model, provider_key
-		 ORDER BY agent_id, phase, worker, model, provider_key`, args
+		SELECT e.agent_id, MAX(e.agent_role), e.phase, e.worker, e.model, e.provider_key,
+		       SUM(d.input_tokens), SUM(d.output_tokens),
+		       SUM(d.cache_read_tokens), SUM(d.cache_write_tokens),
+		       SUM(d.total_tokens), SUM(d.calls)
+		  FROM crewlet_spend_days AS d CROSS JOIN crewlet_events AS e
+		 WHERE d.charge_day = ?
+		   AND e.event_time = d.event_time AND e.event_id = d.event_id
+		   AND e.event_type IN (` + holders + `)
+		   AND e.agent_id != '' AND ` + keptRowSQL + `
+		 GROUP BY e.agent_id, e.phase, e.worker, e.model, e.provider_key
+		 ORDER BY e.agent_id, e.phase, e.worker, e.model, e.provider_key`,
+		append([]any{w.Label}, kinds...)
 }
 
 // usagePeople folds the window's auxiliary records spent for a PERSON into
@@ -947,20 +979,23 @@ func (d *DB) usagePeople(ctx context.Context, w UsageWindow) ([]UsagePerson, err
 	return out, rows.Err()
 }
 
-// usagePeopleSQL is [DB.usagePeople]'s statement and its arguments.
+// usagePeopleSQL is [DB.usagePeople]'s statement and its arguments, sought as
+// [usageTokensSQL]'s is.
 func usagePeopleSQL(w UsageWindow) (string, []any) {
 	return `
 		SELECT e.actor, MAX(COALESCE(json_extract(e.payload, '$.actor_role'), '')),
 		       e.phase, e.worker, e.model, e.provider_key,
-		       SUM(e.input_tokens), SUM(e.output_tokens),
-		       SUM(e.cache_read_tokens), SUM(e.cache_write_tokens),
-		       SUM(e.total_tokens), SUM(e.calls)
-		  FROM crewlet_events AS e
-		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
+		       SUM(d.input_tokens), SUM(d.output_tokens),
+		       SUM(d.cache_read_tokens), SUM(d.cache_write_tokens),
+		       SUM(d.total_tokens), SUM(d.calls)
+		  FROM crewlet_spend_days AS d CROSS JOIN crewlet_events AS e
+		 WHERE d.charge_day = ?
+		   AND e.event_time = d.event_time AND e.event_id = d.event_id
+		   AND e.event_type = ?
 		   AND e.agent_id = '' AND e.actor != '' AND ` + keptRowSQL + `
 		 GROUP BY e.actor, e.phase, e.worker, e.model, e.provider_key
 		 ORDER BY e.actor, e.phase, e.worker, e.model, e.provider_key`,
-		[]any{auxiliarySpendType, EncodeTime(w.Start), EncodeTime(w.End)}
+		[]any{w.Label, auxiliarySpendType}
 }
 
 // usageTurns reads the turns that ENDED in the window, each off the one record

@@ -14,7 +14,44 @@ import (
 // the turn loop uses (internal/agent/phase) — the ones a turn whose ending
 // record states no tally is counted in.
 func usageDayOf(start, end time.Time) store.UsageWindow {
-	return store.UsageWindow{Start: start, End: end, Accepted: "done", SentBack: "self_iterate"}
+	return store.UsageWindow{Start: start, End: end, Label: dayLabel(start),
+		Accepted: "done", SentBack: "self_iterate"}
+}
+
+// dayLabel is the company day at falls in on the UTC calendar the tests here
+// cut their days on.
+func dayLabel(at time.Time) string { return at.UTC().Format(time.DateOnly) }
+
+// chargedIn is a spend record's payload as its emitter writes it, its whole
+// spend charged in one day: its token counts as that day's `spend_days`
+// entry, unless it names its days already.
+func chargedIn(tb testing.TB, day string, payload []byte) []byte {
+	tb.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(payload, &body); err != nil {
+		tb.Fatalf("decode a spend record: %v", err)
+	}
+	if _, named := body["spend_days"]; named {
+		return payload
+	}
+	entry := map[string]any{"day": day}
+	for _, k := range []string{"input_tokens", "output_tokens", "cache_read_tokens",
+		"cache_write_tokens", "total_tokens"} {
+		if v, ok := body[k]; ok {
+			entry[k] = v
+		}
+	}
+	body["spend_days"] = []any{entry}
+	out, err := json.Marshal(body)
+	if err != nil {
+		tb.Fatalf("encode a spend record: %v", err)
+	}
+	return out
+}
+
+// isSpend reports whether typ is a record a usage day counts as spend.
+func isSpend(typ string) bool {
+	return typ == "agent_phase_completed" || typ == "executor_collected" || typ == "auxiliary_spend"
 }
 
 // usageRecord is one of a node's records the way the observe writer builds it:
@@ -26,6 +63,9 @@ func usageRecord(t *testing.T, id, typ string, at time.Time, agent string,
 	body, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatalf("encode %s: %v", id, err)
+	}
+	if isSpend(typ) {
+		body = chargedIn(t, dayLabel(at), body)
 	}
 	tags := map[string]string{"agent_id": agent, "agent_role": "Dev"}
 	if m, ok := payload.(map[string]any); ok {
@@ -79,6 +119,7 @@ func personRecord(t *testing.T, id string, at time.Time, seat string, total int)
 	if err != nil {
 		t.Fatal(err)
 	}
+	payload = chargedIn(t, dayLabel(at), payload)
 	return store.EventRecord{ID: id, Type: rec.EventType(), Actor: rec.Actor(), Time: at,
 		Category: "system", Tags: store.ExtractTags(payload), Payload: payload}
 }
@@ -459,21 +500,25 @@ func TestAToolCallIsCountedOncePerTurnOffTheRecordThatEndsIt(t *testing.T) {
 
 func ptrTo[T any](v T) *T { return &v }
 
-// A USAGE DAY NAMES THE REVIEW DECISIONS, or is refused.
+// A USAGE DAY NAMES THE REVIEW DECISIONS AND ITS LABEL, or is refused.
 //
 // A turn whose end states no tally is counted from its reviews by decision,
 // and a window naming none would read every review as unaccepted and none as a
-// send-back — a value that looks like a measurement.
+// send-back — a value that looks like a measurement. A window naming no label
+// would count no spend, which a spend record names its day by: a day that
+// spent nothing, which looks like one too.
 func TestAUsageDayWithoutTheReviewDecisionsIsRefused(t *testing.T) {
 	t.Parallel()
 	day := time.Now().UTC().Truncate(24 * time.Hour)
+	label := dayLabel(day)
 	for _, w := range []store.UsageWindow{
-		{Start: day, End: day.Add(time.Hour)},
-		{Start: day, End: day.Add(time.Hour), Accepted: "done"},
-		{Start: day, End: day.Add(time.Hour), SentBack: "self_iterate"},
+		{Start: day, End: day.Add(time.Hour), Label: label},
+		{Start: day, End: day.Add(time.Hour), Label: label, Accepted: "done"},
+		{Start: day, End: day.Add(time.Hour), Label: label, SentBack: "self_iterate"},
+		{Start: day, End: day.Add(time.Hour), Accepted: "done", SentBack: "self_iterate"},
 	} {
 		if _, err := open(t).UsageForDay(t.Context(), w); err == nil {
-			t.Errorf("a usage day over %+v derived, want it refused for the decisions it does not name", w)
+			t.Errorf("a usage day over %+v derived, want it refused for what it does not name", w)
 		}
 	}
 }

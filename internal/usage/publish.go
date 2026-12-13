@@ -970,7 +970,7 @@ func (p *Publisher) olderDays(ctx context.Context, from time.Time, yesterday per
 // decisions a turn whose ending record states no tally is counted in — the
 // turn loop's own words, which the store cannot import.
 func usageWindow(day period.Window, live *store.UsageLive) store.UsageWindow {
-	return store.UsageWindow{Start: day.Start, End: day.End,
+	return store.UsageWindow{Start: day.Start, End: day.End, Label: day.Label,
 		Accepted: string(phase.Done), SentBack: string(phase.SelfIterate), Live: live}
 }
 

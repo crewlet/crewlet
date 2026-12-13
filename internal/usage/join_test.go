@@ -288,7 +288,7 @@ func TestTheJoinOfADayWithAnEarlierDerivationOfItIsTheDay(t *testing.T) {
 
 	window := period.At(period.Day, noon, santiago)
 	derived, err := own.UsageForDay(t.Context(), store.UsageWindow{Start: window.Start, End: window.End,
-		Accepted: "done", SentBack: "self_iterate"})
+		Label: window.Label, Accepted: "done", SentBack: "self_iterate"})
 	if err != nil {
 		t.Fatal(err)
 	}
