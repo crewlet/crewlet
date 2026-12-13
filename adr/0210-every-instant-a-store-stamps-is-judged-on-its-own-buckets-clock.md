@@ -76,6 +76,10 @@
   - `internal/engine.TestARestartAskIsAppliedOnce`
   - `internal/engine.TestARestartHeardOnAnUnreadClockRestartsAtTheHearing`
   - `internal/engine.TestARestartTriesAFailedSeatChildNowAndStartsItsScheduleAgain`
+  - `internal/worklet.TestADutyNodeAheadDoesNotRepairALiveWritersEdge`
+  - `internal/worklet.TestTheRepairIsNeverEarlyOnTheLogsClock`
+  - `internal/worklet.TestAnUnreadLogClockRepairsNothing`
+  - `internal/worklet.TestEveryNodeKeepsTheEdgesBrokerInstant`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -142,6 +146,13 @@ cutoffs, and a write's `UnknownAfter`. A proposal's own expiry stays on the
 fleet's time. Unread, none of those windows has passed: the backstop nominates
 by expiry alone, no write reads unknown, and a claim is refused as
 unavailable, never as late.
+
+The tracker log's leader stamps a dependency edge's `broker_at`: the
+applier writes the instant of the first record that carried the edge and
+keeps it on every later one. The one-sided repair ages it on that log's clock
+(`worklet.LogClock`), read once a pass, taking an edge only strictly before
+the cutoff's microsecond, since the stamp is stored floored. Unread, it
+repairs nothing.
 
 A dismissal on the advisor log carries its hold as a span, and the applier
 stores its lapse as the broker's instant of the record plus that span, so
