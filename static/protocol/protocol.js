@@ -4299,14 +4299,12 @@ var SessionKeepAlive = class {
 *    write that lands in no log a question reads. A wrong one is SILENT: a
 *    write filed under `null` raises no floor, so the screen's next read may
 *    come from before the press;
-*  - `apps` — the apps ANY ONE of which the change needs, in the order its
-*    authority row names them: its app for an app's change (Gitlet for every
-*    change on the code log, ADR-0110), the row's own set for one that draws
-*    on whichever of several the caller holds (`answer_knowledge`, the
-*    tracker and the knowledge base it answers from), and none for a change
-*    no app holds (pausing a seat, answering an executor). What a control
-*    the engine does not offer is held with —
-*    "needs Worklet access" — so a reader is told what to ask an admin for
+*  - `apps` — the app the change needs, as its authority row names it: its
+*    app for an app's change (Gitlet for every change on the code log,
+*    ADR-0110), and none for a change no app holds (pausing a seat,
+*    answering an executor). What a control the engine does not offer is
+*    held with — "needs Worklet access" — so a reader is told what to ask an
+*    admin for
 *    (`lib/useWriteAccess.ts`). It is the authority table's, stated per row
 *    rather than guessed from the domain: a change can need an app and land
 *    in no log;
@@ -4363,13 +4361,6 @@ var ACTIONS = {
 		domain: "tracker",
 		apps: ["worklet"],
 		refreshes: ["work_search"],
-		scope: "person"
-	},
-	answer_knowledge: {
-		args: ["q"],
-		domain: null,
-		apps: ["worklet", "doclet"],
-		refreshes: [],
 		scope: "person"
 	},
 	update_work_item: {
@@ -5714,21 +5705,9 @@ function refusedFieldSentence(tool, fields) {
 * abort, which is not an answer at all.
 */
 var ROWS = ACTIONS;
-/** Resolves after ms, or rejects as an abort ([isAbort]) once signal aborts. */
-function pause(ms, signal) {
-	const aborted = () => new DOMException("The press was abandoned.", "AbortError");
-	return new Promise((done, fail) => {
-		if (signal?.aborted) return fail(aborted());
-		const stop = () => {
-			clearTimeout(timer);
-			fail(aborted());
-		};
-		const timer = setTimeout(() => {
-			signal?.removeEventListener("abort", stop);
-			done();
-		}, ms);
-		signal?.addEventListener("abort", stop, { once: true });
-	});
+/** Resolves after ms. */
+function pause(ms) {
+	return new Promise((done) => setTimeout(done, ms));
 }
 /**
 * A fresh operation key: a UUIDv7, stamped with the instant the gesture began.
@@ -5768,7 +5747,7 @@ async function act(tool, args, options = {}) {
 	for (let asked = 0; reask && asked < 3; asked++) {
 		if (result.kind !== "unknown" || result.retryAfterMs === void 0) break;
 		options.onRecheck?.();
-		await pause(result.retryAfterMs, options.signal);
+		await pause(result.retryAfterMs);
 		const again = await attempt(tool, args, opId, options);
 		if (again.kind === "refused") break;
 		result = again;
@@ -5789,11 +5768,9 @@ async function attempt(tool, args, opId, options) {
 		({body} = await rest.request("POST", `/operator/act/${pathSegment(tool)}`, {
 			body: { args },
 			contentType: "application/json",
-			headers: { "Idempotency-Key": opId },
-			signal: options.signal
+			headers: { "Idempotency-Key": opId }
 		}));
 	} catch (err) {
-		if (isAbort(err)) throw err;
 		if (!(err instanceof RestError)) return unknown(CONNECTION_DROPPED);
 		return refusalOf(tool, opId, err, floors);
 	}
