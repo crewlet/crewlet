@@ -29,13 +29,11 @@ import (
 
 // Models resolves the assistant's model off the company the node runs now, for
 // one turn: the entry `assistant.model` names, run as a helper's run with no
-// tool of its own. Every completion made through it is RECORDED on the
+// tool of its own. Every completion through it is RECORDED on the
 // auxiliary-spend ledger under use (the operator stage, a person's spend). A
-// round is charged by the turn's own [Budget] meter as the loop makes it, so it
-// is counted once; a call the turn makes beside its rounds carries that meter
-// on use ([seamBudget]), and the seam charges it at the instant its record
-// names. An error names why there is no model (none assigned, or one no helper
-// can run on).
+// round is charged by the turn's [Budget] meter as the loop makes it; a call
+// beside the rounds carries that meter on use ([seamBudget]), charged by the
+// seam at its record's instant. An error names why there is no model.
 //
 // Unready is the failure a turn's first round would meet as far as the node
 // knows WITHOUT CALLING A MODEL, or nil when it may answer: its plan spent,
