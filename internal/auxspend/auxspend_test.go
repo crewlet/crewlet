@@ -45,6 +45,11 @@ func TestAnUnattributedCallIsRefused(t *testing.T) {
 	if ok.Purpose != "" {
 		t.Error("For changed the attribution it was called on")
 	}
+	asked := auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle,
+		TurnID: "t-1", Budget: openBudget{}}
+	if err := asked.Validate(); err != nil {
+		t.Errorf("a person's assistant call with its turn's meter: %v", err)
+	}
 }
 
 // openBudget is a turn's meter that holds nothing and records nothing.

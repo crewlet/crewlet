@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -250,27 +251,69 @@ type ledgerSpy struct {
 	// partial makes the next charge reach the company and fail on the seat.
 	partial bool
 	handed  []bool
+	// days are the day each first charge counts in, one after another, the
+	// last standing ([spyDay] where none); ins the windows each charge was
+	// handed.
+	days []string
+	ins  [][]BudgetWindow
 }
 
-func (l *ledgerSpy) Charge(_ context.Context, agentID, _ string, tokens int, companyCharged bool) (bool, error) {
+// spyDay is the day a ledgerSpy charges in where it is told none.
+const spyDay = "2026-09-23"
+
+// spyWindows is the windows a charge on day counts in, its week and month
+// those of 2026-09-23.
+func spyWindows(day string) []BudgetWindow {
+	return []BudgetWindow{{Period: period.Day, Label: day},
+		{Period: period.Week, Label: "2026-W39"}, {Period: period.Month, Label: "2026-09"}}
+}
+
+func (l *ledgerSpy) Charge(_ context.Context, agentID, _ string, tokens int,
+	companyIn []BudgetWindow) ([]BudgetWindow, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.calls++
+	companyCharged := len(companyIn) > 0
 	l.handed = append(l.handed, companyCharged)
+	l.ins = append(l.ins, companyIn)
 	if l.err != nil {
-		return false, l.err
+		return nil, false, l.err
 	}
+	in := companyIn
 	if !companyCharged {
 		l.charged += tokens
+		in = spyWindows(l.dayLocked())
 	}
 	if l.partial {
 		l.partial = false
-		return false, fmt.Errorf("engine: %w", &coord.SeatUncountedError{
+		return in, false, fmt.Errorf("engine: %w", &coord.SeatUncountedError{
 			Seat: coord.AgentScope(agentID), Tokens: tokens, Err: errors.New("the seat's write failed"),
 		})
 	}
 	l.seat += tokens
-	return l.over, nil
+	return in, l.over, nil
+}
+
+// dayLocked is the day the next first charge counts in, taken.
+func (l *ledgerSpy) dayLocked() string {
+	if len(l.days) == 0 {
+		return spyDay
+	}
+	day := l.days[0]
+	if len(l.days) > 1 {
+		l.days = l.days[1:]
+	}
+	return day
+}
+
+// Day is the day a charge made now would count in.
+func (l *ledgerSpy) Day(string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.days) == 0 {
+		return spyDay
+	}
+	return l.days[0]
 }
 
 // total is what the company's counter holds.

@@ -316,6 +316,10 @@ type buildOpts struct {
 	// checkout is the tool the executor checks a Gitlet repository out with
 	// ([runner.Config.Checkout]). Nil offers none: a company hosting no code.
 	checkout tools.Callable
+	// browser is the tool the executor waits for a person to hand its browser
+	// back with ([runner.Config.Browser]). Nil offers none: a seat with no
+	// browser.
+	browser tools.Callable
 
 	// calls, when set, is the run's call log, on a turn context the
 	// surfaces are bound to.
@@ -446,6 +450,7 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 		Subagent:          opts.subagent,
 		Ask:               opts.ask,
 		Checkout:          opts.checkout,
+		Browser:           opts.browser,
 		Runs:              opts.runs,
 		Turn:              runTurn,
 		Budget:            opts.budget,

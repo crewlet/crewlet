@@ -165,7 +165,7 @@ func (c *Controls) Open(o JobOptions) (*Job, error) {
 		return nil, err
 	}
 	j := &Job{controls: c, launch: o.Launch, launchID: o.Launch.String(), turn: o.Turn, seat: o.Seat,
-		boundary: o.Boundary, traces: map[int64]*unreported{}}
+		boundary: o.Boundary, traces: map[int64]*unreported{}, waits: make(chan struct{})}
 	j.life, j.end = context.WithCancel(c.life)
 	c.mu.Lock()
 	if c.closed {

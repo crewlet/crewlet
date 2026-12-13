@@ -38,6 +38,7 @@ import (
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	llmchain "github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
@@ -762,27 +763,72 @@ type postCharger interface {
 // included, for the coordinator to record.
 //
 // A run whose company share an earlier attempt already recorded is charged to
-// the seat alone, and only the seat's ceilings can then say it went over: the
-// company's counter was not read, and reading it to answer a log line would
-// be a second round trip for a figure nothing acts on.
-func (a sandboxAccountant) Charge(ctx context.Context, agentID, _ string, tokens int, companyCharged bool) (bool, error) {
+// the seat alone, IN THE WINDOWS THE COMPANY WAS CHARGED IN (companyIn), so a
+// retry past midnight counts in yesterday on both counters, never in today's
+// seat; and only the seat's ceilings can then say it went over: the company's
+// counter was not read, and reading it to answer a log line would be a second
+// round trip for a figure nothing acts on.
+func (a sandboxAccountant) Charge(ctx context.Context, agentID, _ string, tokens int,
+	companyIn []sandbox.BudgetWindow) ([]sandbox.BudgetWindow, bool, error) {
 	if a.budgets == nil || tokens <= 0 {
-		return false, nil
+		return nil, false, nil
 	}
 	basis := a.basis(agentID)
-	scope, windows := coord.AgentScope(agentID), coord.WindowsAt(a.clock(), basis.zone)
-	if companyCharged {
+	scope := coord.AgentScope(agentID)
+	if len(companyIn) > 0 {
+		windows, err := windowsNamed(companyIn, basis.zone)
+		if err != nil {
+			return companyIn, false, err
+		}
 		seat, err := a.budgets.PostChargeSeat(ctx, scope, tokens, windows)
 		if err != nil {
-			return false, err
+			return companyIn, false, err
 		}
-		return overAnyCap(seat, basis.seat), nil
+		return companyIn, overAnyCap(seat, basis.seat), nil
 	}
+	windows := coord.WindowsAt(a.clock(), basis.zone)
+	in := budgetWindows(windows)
 	spend, err := a.budgets.PostCharge(ctx, scope, tokens, windows)
 	if err != nil {
-		return false, err
+		return in, false, err
 	}
-	return overAnyCap(spend.Org, basis.org) || overAnyCap(spend.Agent, basis.seat), nil
+	return in, overAnyCap(spend.Org, basis.org) || overAnyCap(spend.Agent, basis.seat), nil
+}
+
+// Day is the label of the day agentID's charge made now counts in, by the cut
+// [sandboxAccountant.Charge] makes.
+func (a sandboxAccountant) Day(agentID string) string {
+	return coord.WindowsAt(a.clock(), a.basis(agentID).zone)[0].Label
+}
+
+// budgetWindows is windows by their labels, as a row keeps them.
+func budgetWindows(windows coord.Windows) []sandbox.BudgetWindow {
+	out := make([]sandbox.BudgetWindow, len(windows))
+	for i, w := range windows {
+		out[i] = sandbox.BudgetWindow{Period: w.Period, Label: w.Label}
+	}
+	return out
+}
+
+// windowsNamed is the windows a row's labels name, cut in loc: the label is the
+// window's identity, so a zone moved since names the same windows. An error
+// names a row that does not hold one label per period, in order.
+func windowsNamed(in []sandbox.BudgetWindow, loc *time.Location) (coord.Windows, error) {
+	var windows coord.Windows
+	if len(in) != len(windows) {
+		return windows, fmt.Errorf("engine: a launch's charge names %d windows, want one per period", len(in))
+	}
+	for i, p := range period.Periods {
+		if in[i].Period != p {
+			return windows, fmt.Errorf("engine: a launch's charge names %q where %q belongs", in[i].Period, p)
+		}
+		w, err := period.Parse(p, in[i].Label, loc)
+		if err != nil {
+			return windows, fmt.Errorf("engine: a launch's charge names a window no calendar holds: %w", err)
+		}
+		windows[i] = w
+	}
+	return windows, nil
 }
 
 // overAnyCap reports whether a counter has spent past any window's ceiling.

@@ -50,10 +50,13 @@ func TestARunningNodePublishesItsOwnDay(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
+	day := period.At(period.Day, now, e.Zone()).Label
 	payload, err := json.Marshal(map[string]any{
 		"agent_id": seatID, "turn_id": "turn-usage", "phase": "execute",
 		"model": "m-1", "provider_key": "primary",
 		"input_tokens": 321, "output_tokens": 12, "total_tokens": 333,
+		"spend_days": []any{map[string]any{"day": day, "input_tokens": 321,
+			"output_tokens": 12, "total_tokens": 333}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +79,6 @@ func TestARunningNodePublishesItsOwnDay(t *testing.T) {
 				"nothing publishes this node's day", settled.Load())
 		}
 	}
-	day := period.At(period.Day, now, e.Zone()).Label
 	rows, err := usage.Spend(t.Context(), db.Replicated(), usage.SpendQuery{From: day, To: day})
 	if err != nil {
 		t.Fatalf("read the spend: %v", err)

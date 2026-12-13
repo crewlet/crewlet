@@ -10,11 +10,46 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// usageDayOf is a usage window over [start, end), naming the review decisions
-// the turn loop uses (internal/agent/phase) — the ones a turn whose ending
-// record states no tally is counted in.
+// usageDayOf is a usage window over [start, end), labelled the UTC day start
+// falls on.
 func usageDayOf(start, end time.Time) store.UsageWindow {
-	return store.UsageWindow{Start: start, End: end, Accepted: "done", SentBack: "self_iterate"}
+	return store.UsageWindow{Start: start, End: end, Label: dayLabel(start)}
+}
+
+// dayLabel is the company day at falls in on the UTC calendar the tests here
+// cut their days on.
+func dayLabel(at time.Time) string { return at.UTC().Format(time.DateOnly) }
+
+// chargedIn is a spend record's payload as its emitter writes it, its whole
+// spend charged in one day: its token counts as that day's `spend_days`
+// entry, unless it names its days already.
+func chargedIn(tb testing.TB, day string, payload []byte) []byte {
+	tb.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(payload, &body); err != nil {
+		tb.Fatalf("decode a spend record: %v", err)
+	}
+	if days, named := body["spend_days"]; named && days != nil {
+		return payload
+	}
+	entry := map[string]any{"day": day}
+	for _, k := range []string{"input_tokens", "output_tokens", "cache_read_tokens",
+		"cache_write_tokens", "total_tokens"} {
+		if v, ok := body[k]; ok {
+			entry[k] = v
+		}
+	}
+	body["spend_days"] = []any{entry}
+	out, err := json.Marshal(body)
+	if err != nil {
+		tb.Fatalf("encode a spend record: %v", err)
+	}
+	return out
+}
+
+// isSpend reports whether typ is a record a usage day counts as spend.
+func isSpend(typ string) bool {
+	return typ == "agent_phase_completed" || typ == "executor_collected" || typ == "auxiliary_spend"
 }
 
 // usageRecord is one of a node's records the way the observe writer builds it:
@@ -26,6 +61,9 @@ func usageRecord(t *testing.T, id, typ string, at time.Time, agent string,
 	body, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatalf("encode %s: %v", id, err)
+	}
+	if isSpend(typ) {
+		body = chargedIn(t, dayLabel(at), body)
 	}
 	tags := map[string]string{"agent_id": agent, "agent_role": "Dev"}
 	if m, ok := payload.(map[string]any); ok {
@@ -79,6 +117,7 @@ func personRecord(t *testing.T, id string, at time.Time, seat string, total int)
 	if err != nil {
 		t.Fatal(err)
 	}
+	payload = chargedIn(t, dayLabel(at), payload)
 	return store.EventRecord{ID: id, Type: rec.EventType(), Actor: rec.Actor(), Time: at,
 		Category: "system", Tags: store.ExtractTags(payload), Payload: payload}
 }
@@ -301,38 +340,20 @@ func TestATurnsFiguresAreReadOffTheRecordThatEndsIt(t *testing.T) {
 	}
 }
 
-// A TURN WHOSE END STATES NO TALLY IS READ OFF ITS RECORDS, NOT AS ZEROS.
+// A TURN WHOSE END STATES NO TALLY COUNTS NOWHERE: a build before the tally
+// ended it, and nothing that build wrote is read. A turn stating a tally beside
+// it is read off its end alone, whatever its other records say.
 //
-// Every `turn_completed` a build before [types.TurnTally] wrote (in a log at
-// the upgrade, or from a peer on that build in a rolling upgrade) carries no
-// `turn`. Read as a turn that measured nothing, it would publish zero-length,
-// unreviewed and unfailed over history kept 181 days. So such a turn is folded
-// from its records by its id: every segment's duration (the parked one's
-// included), whether its final summary failed, and what each review decided,
-// one on the day before included. A turn stating a tally is read off it alone.
-//
-// Mutation: read an untallied turn off its absent tally, or drop any one fold
-// of [DB.usageLegacyTurns], and this names the figure.
-func TestATurnWhoseEndStatesNoTallyIsReadOffItsRecords(t *testing.T) {
+// Mutation: count an ending that states no tally, and seat-1 reads a turn.
+func TestATurnWhoseEndStatesNoTallyCountsNowhere(t *testing.T) {
 	t.Parallel()
 	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
 	w := usageDayOf(day, day.Add(24*time.Hour))
 	db := open(t)
-	parked := usageRecord(t, "parked", "turn_completed", day.Add(-time.Hour), "seat-1",
-		types.TurnCompleted{Agent: "seat-1", AgentHandle: "dev", RoleName: "Dev",
-			TurnID: "t-old", DurationMS: 18_000, Suspended: true})
-	end := usageRecord(t, "end", "turn_completed", day.Add(time.Hour), "seat-1",
-		types.TurnCompleted{Agent: "seat-1", AgentHandle: "dev", RoleName: "Dev",
-			TurnID: "t-old", DurationMS: 42_000})
-	summary := usageRecord(t, "summary", "agent_turn_completed", day.Add(time.Hour), "seat-1",
-		map[string]any{"agent_id": "seat-1", "role": "Dev", "turn_id": "t-old", "failed": true})
 	for _, rec := range []store.EventRecord{
-		parked,
-		phaseRecord(t, "r1", day.Add(-30*time.Minute), "seat-1", "t-old", "review", "self_iterate", 0),
-		phaseRecord(t, "r2", day.Add(30*time.Minute), "seat-1", "t-old", "review", "done", 0),
-		end, summary,
-		// A TALLIED TURN BESIDE IT, whose own records say something else
-		// entirely: its end alone states it.
+		usageRecord(t, "end", "turn_completed", day.Add(time.Hour), "seat-1",
+			types.TurnCompleted{Agent: "seat-1", AgentHandle: "dev", RoleName: "Dev",
+				TurnID: "t-old", DurationMS: 42_000}),
 		phaseRecord(t, "r3", day.Add(2*time.Hour), "seat-2", "t-new", "review", "self_iterate", 0),
 		endedTurn(t, "new-end", day.Add(3*time.Hour), "seat-2", "t-new",
 			types.TurnTally{DurationMS: 5_000, Reviews: 1}),
@@ -349,13 +370,8 @@ func TestATurnWhoseEndStatesNoTallyIsReadOffItsRecords(t *testing.T) {
 	for _, s := range derived.Seats {
 		bySeat[s.AgentID] = s.Turns
 	}
-	old := bySeat["seat-1"]
-	if old.Count != 1 || old.Failed != 1 || old.Reviewed != 1 || old.FirstPass != 0 ||
-		old.SentBack != 1 || len(old.Durations) != 1 || old.Durations[0] != time.Minute {
-		t.Errorf("the turn whose end states no tally reads count=%d failed=%d reviewed=%d "+
-			"first_pass=%d sent_back=%d durations=%v, want 1 1 1 0 1 [1m0s] — its two "+
-			"segments' 18 s and 42 s, its failed summary, and its two reviews, one sent back",
-			old.Count, old.Failed, old.Reviewed, old.FirstPass, old.SentBack, old.Durations)
+	if old := bySeat["seat-1"]; old.Count != 0 || len(old.Durations) != 0 {
+		t.Errorf("the turn whose end states no tally reads %+v, want none", old)
 	}
 	tallied := bySeat["seat-2"]
 	if tallied.Count != 1 || tallied.Reviewed != 1 || tallied.FirstPass != 1 ||
@@ -459,22 +475,15 @@ func TestAToolCallIsCountedOncePerTurnOffTheRecordThatEndsIt(t *testing.T) {
 
 func ptrTo[T any](v T) *T { return &v }
 
-// A USAGE DAY NAMES THE REVIEW DECISIONS, or is refused.
-//
-// A turn whose end states no tally is counted from its reviews by decision,
-// and a window naming none would read every review as unaccepted and none as a
-// send-back — a value that looks like a measurement.
-func TestAUsageDayWithoutTheReviewDecisionsIsRefused(t *testing.T) {
+// A USAGE DAY NAMES ITS LABEL, or is refused: a window naming none would count
+// no spend, which a spend record names its day by — a day that spent nothing,
+// a value that looks like a measurement.
+func TestAUsageDayWithoutItsLabelIsRefused(t *testing.T) {
 	t.Parallel()
 	day := time.Now().UTC().Truncate(24 * time.Hour)
-	for _, w := range []store.UsageWindow{
-		{Start: day, End: day.Add(time.Hour)},
-		{Start: day, End: day.Add(time.Hour), Accepted: "done"},
-		{Start: day, End: day.Add(time.Hour), SentBack: "self_iterate"},
-	} {
-		if _, err := open(t).UsageForDay(t.Context(), w); err == nil {
-			t.Errorf("a usage day over %+v derived, want it refused for the decisions it does not name", w)
-		}
+	if _, err := open(t).UsageForDay(t.Context(),
+		store.UsageWindow{Start: day, End: day.Add(time.Hour)}); err == nil {
+		t.Error("a usage day naming no label derived, want it refused")
 	}
 }
 
@@ -700,7 +709,7 @@ func TestAUsageDayKeepsItsFirstCut(t *testing.T) {
 	t.Parallel()
 	db := open(t)
 	day := time.Now().UTC().Truncate(24 * time.Hour)
-	first := store.UsageWindow{Start: day, End: day.Add(24 * time.Hour)}
+	first := store.UsageWindow{Start: day, End: day.Add(24 * time.Hour), Label: "today"}
 	got, err := db.PinUsageDay(t.Context(), "today", first)
 	if err != nil || got != first {
 		t.Fatalf("the first cut recorded (%+v, %v), want %+v", got, err, first)

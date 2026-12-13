@@ -181,6 +181,11 @@ var nodeEstatePlacements = []placement{
 		Why:   "The party index over the rows above, and it goes where they go.",
 	},
 	{
+		Table: "crewlet_spend_days",
+		Why: "Each spend record's tokens per day they were charged in, an index " +
+			"over the event log's spend rows, and it goes where they go.",
+	},
+	{
 		Table: "crewlet_turn_origins",
 		Why: "What started each turn, an index over the event log's turn-start " +
 			"rows, and it goes where they go.",

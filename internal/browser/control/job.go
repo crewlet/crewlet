@@ -117,15 +117,16 @@ type Job struct {
 	// commands is what the job queued for its box (commands.go).
 	commands commandQueue
 	// checkedIn is whether the job has taken a check-in, connected whether
-	// the newest says the job's model connection holds the browser, and
-	// heldOff whether every check-in it took said so throughout the tenure
-	// tallied since the job first read it live; traces is each ended
-	// tenure's trace waiting for its box's report, early the reports of the
-	// live tenure taken before its end was read, and boxKeeps the epoch the
-	// newest state says the box keeps a hold of, arming or held, 0 for none
-	// (report.go).
+	// the newest says the job's model connection holds the browser,
+	// answering whether it says the box's supervisor answers, and heldOff
+	// whether every check-in it took said so throughout the tenure tallied
+	// since the job first read it live; traces is each ended tenure's trace
+	// waiting for its box's report, early the reports of the live tenure
+	// taken before its end was read, and boxKeeps the epoch the newest state
+	// says the box keeps a hold of, arming or held, 0 for none (report.go).
 	checkedIn bool
 	connected bool
+	answering bool
 	heldOff   bool
 	tallied   int64
 	traces    map[int64]*unreported
@@ -140,6 +141,12 @@ type Job struct {
 	newest  int64
 	handing int64
 	handed  handedBack
+	// untold is each end the job queued words for that no wait has answered,
+	// the newest coord.MaxBrowserControlEnds, a hand-back's note kept with it
+	// until one does, and waits closed and replaced at each move of them or
+	// the job's close, which every wait watches (wait.go).
+	untold []untoldEnd
+	waits  chan struct{}
 }
 
 // said is what a job's poll answer says, compared before and after a change:
@@ -246,13 +253,13 @@ func (j *Job) Box(hold *browser.StateHold) {
 }
 
 // Close ends the job's control with its hub, never waiting on the store: its
-// read in flight and its idle end are cancelled, its timers stopped, and each
-// trace waiting for its box's report published without it. Where runOver,
-// the run under it over, the tenure its last read found live is handed to the
-// node to end as job_ended, then complete on the run's record and trace at
-// once, which outlives the job; otherwise, its seat gone to another node or
-// opened again here, the lease, its record and its trace are left to the job
-// that serves it next. Safe to call more than once.
+// read in flight and its idle end are cancelled, its timers stopped, each
+// trace waiting for its box's report published without it, and every wait
+// answered. Where runOver, the run under it over, the tenure its last read
+// found live is handed to the node to end as job_ended, then complete on the
+// run's record and trace at once, which outlives the job; otherwise, its seat
+// gone to another node or opened again here, the lease, its record and its
+// trace are left to the job that serves it next. Safe to call more than once.
 func (j *Job) Close(runOver bool) {
 	j.mu.Lock()
 	if j.closed {
@@ -265,6 +272,7 @@ func (j *Job) Close(runOver bool) {
 	stopTimer(&j.overdue)
 	stopTimer(&j.idle)
 	j.closeTracesLocked()
+	j.movedWaitsLocked()
 	live := j.live
 	var held Held
 	if live != nil {
@@ -403,7 +411,8 @@ func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, 
 // tenure the job read live and a read, or its own hand-back, now finds no
 // longer live: in the move that drops its hold, unless the lease turned unread
 // first, which dropped it with no words (the package doc's "The commands");
-// and traces it. Once an epoch, since no later read finds it live again. A
+// keeps the end untold until a wait answers it; and traces it, which readies
+// it for a wait. Once an epoch, since no later read finds it live again. A
 // lease record that no longer carries the epoch says nothing of its end, which
 // goes untold and untraced; a run's end has no words. Under mu.
 func (j *Job) endedLocked(epoch int64, control coord.BrowserControl, found bool) {
@@ -417,6 +426,7 @@ func (j *Job) endedLocked(epoch int64, control coord.BrowserControl, found bool)
 	}
 	if words != "" {
 		j.commands.ended(epoch, words)
+		j.untoldLocked(j.heldLocked(t))
 	}
 	j.traceLocked(t)
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -320,12 +321,20 @@ type RunEnding struct {
 // The charge comes AFTER the spend, so it stops nothing, and is RECORDED
 // whatever the caps say: a dropped spend would under-state the company when its
 // cap bound. The boolean says the run took a counter PAST its cap; both counters
-// hold it either way. companyCharged says an earlier attempt charged the
-// COMPANY's counter and failed on the seat's, so this records the seat's share
-// alone; a [coord.SeatUncountedError] is that partial, reached now. Any other
-// error records nothing the caller can count on.
+// hold it either way. companyIn names the windows an earlier attempt charged the
+// COMPANY's counter in before failing on the seat's, so this records the seat's
+// share alone, in them; none for a first charge. A [coord.SeatUncountedError] is
+// that partial, reached now. Any other error records nothing the caller can
+// count on. The windows answered are the ones the charge counted in, an
+// error's included ([PendingRun.ChargedIn]).
 type Accountant interface {
-	Charge(ctx context.Context, agentID, handle string, tokens int, companyCharged bool) (refused bool, err error)
+	Charge(ctx context.Context, agentID, handle string, tokens int,
+		companyIn []BudgetWindow) (in []BudgetWindow, refused bool, err error)
+
+	// Day is the label of the day a charge of agentID's made now would count
+	// in, asking the counter nothing: the day a launch no charge carried
+	// names ([Coordinator.spendDay]).
+	Day(agentID string) string
 }
 
 // AudienceResolver resolves the audience a harness named for its question
@@ -2007,7 +2016,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	run.Launch.ResumedCount, run.Launch.CountProvider, run.Launch.CountRelease = run.Launch.counted(
 		result.ResumedCount, result.CountProvider, result.HarnessVersion)
 	run.Launch.setNextRequest(run.Launch.nextRequested(result.NextRequest))
-	run.Charged, run.CompanyCharged = c.charge(ctx, run, result)
+	run.Charged, run.CompanyCharged, run.ChargedIn = c.charge(ctx, run, result)
 	run.Launch = c.publishCollected(ctx, run, result)
 	return run, result, true, nil
 }
@@ -2692,35 +2701,68 @@ func withUnopened(run PendingRun, result Result, finished bool) Result {
 // failed on the seat is recorded as that ([PendingRun.CompanyCharged]), the retry
 // finishing the seat's alone. One OVER A CAP is recorded like any other
 // ([Accountant]): "unrecorded" would charge an over-cap run once per retry.
-func (c *Coordinator) charge(ctx context.Context, run PendingRun, result Result) (charged, companyCharged bool) {
+func (c *Coordinator) charge(ctx context.Context, run PendingRun, result Result) (charged, companyCharged bool,
+	in []BudgetWindow) {
 	tokens := result.InputTokens + result.OutputTokens
 	if run.Charged {
 		log.InfoContext(ctx, "sandbox_charge_already_recorded",
 			"agent_id", run.AgentID, "turn_id", run.TurnID, "tokens", tokens)
-		return true, run.CompanyCharged
+		return true, run.CompanyCharged, run.ChargedIn
 	}
 	if c.account == nil || tokens == 0 {
-		return false, run.CompanyCharged
+		return false, run.CompanyCharged, run.ChargedIn
 	}
-	over, err := c.account.Charge(ctx, run.AgentID, run.AgentHandle, tokens, run.CompanyCharged)
+	var companyIn []BudgetWindow
+	if run.CompanyCharged {
+		companyIn = run.ChargedIn
+	}
+	in, over, err := c.account.Charge(ctx, run.AgentID, run.AgentHandle, tokens, companyIn)
 	var partial *coord.SeatUncountedError
 	switch {
 	case errors.As(err, &partial):
 		log.WarnContext(ctx, "sandbox_accounting_partial", "turn_id", run.TurnID,
 			"agent_id", run.AgentID, "tokens", tokens, "error", err.Error(),
 			"detail", "the company's counter holds this run and the seat's does not; a "+
-				"retry of the completion records the seat's share alone")
-		return false, true
+				"retry of the completion records the seat's share alone, in the same windows")
+		return false, true, in
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_accounting_failed", "turn_id", run.TurnID, "error", err.Error())
-		return false, run.CompanyCharged
+		return false, run.CompanyCharged, run.ChargedIn
 	}
 	if over {
 		log.WarnContext(ctx, "sandbox_spend_over_budget",
 			"agent_id", run.AgentID, "turn_id", run.TurnID, "tokens", tokens)
 	}
 	// RECORDED EITHER WAY, because the counters moved either way.
-	return true, true
+	return true, true, in
+}
+
+// spendDay is the day a launch's record counts its spend in: the day its
+// charge counted in, off the row, so a publish retried a day later or on
+// another node names the counters' day ([PendingRun.ChargedIn]); for a launch
+// no charge carried, the day the accountant would charge now.
+func (c *Coordinator) spendDay(run PendingRun) string {
+	for _, w := range run.ChargedIn {
+		if w.Period == period.Day {
+			return w.Label
+		}
+	}
+	if c.account == nil {
+		return ""
+	}
+	return c.account.Day(run.AgentID)
+}
+
+// launchDays is a launch's spend as the one day it counts in, none where
+// nothing names a day.
+func launchDays(day string, result Result) []types.SpendDay {
+	if day == "" {
+		return nil
+	}
+	return []types.SpendDay{{Day: day,
+		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
+		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
+		TotalTokens: result.InputTokens + result.OutputTokens, Calls: result.Turns}}
 }
 
 // publishCollected publishes the collected launch's own record
@@ -2741,6 +2783,7 @@ func (c *Coordinator) publishCollected(ctx context.Context, run PendingRun, resu
 		return run.Launch
 	}
 	rec := collectedRecord(run, facts, result, c.pinnedWindow(run.Harness, facts.Model), c.now())
+	rec.SpendDays = launchDays(c.spendDay(run), result)
 	ev := events.New(rec, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
 	ev.Source = run.Role
 	if err := c.queue.Publish(ctx, topics.Event(ev.Type), ev); err != nil {

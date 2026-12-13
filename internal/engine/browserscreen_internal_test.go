@@ -584,7 +584,15 @@ func nextRecord(t *testing.T, what string, s *screen.Stream, holds func(screen.R
 func armScreenedNode(t *testing.T, e *Engine) *coordmemory.Backend {
 	t.Helper()
 	leases := coordmemory.New()
-	e.backends.Coord, e.id, e.incarnation = leases, "node-b", "node-b:"+uuid.NewString()
+	armScreenedNodeOn(t, e, leases)
+	return leases
+}
+
+// armScreenedNodeOn is armScreenedNode on store, whose hubs serve no control
+// where it offers no control class.
+func armScreenedNodeOn(t *testing.T, e *Engine, store coord.Backend) {
+	t.Helper()
+	e.backends.Coord, e.id, e.incarnation = store, "node-b", "node-b:"+uuid.NewString()
 	e.screenWires, e.inputWires, e.answerBudget = testScreenWires(), testInputWires(), queue.NewAnswerBudget(nil)
 	// THE NODE'S QUEUE, started as a node's is before New arms its answerers:
 	// the rig leaves it unstarted, and an answerer serves on a live queue.
@@ -599,7 +607,6 @@ func armScreenedNode(t *testing.T, e *Engine) *coordmemory.Backend {
 		e.stopBrowserScreens(context.WithoutCancel(t.Context()))
 		e.stopBrowserControls(context.WithoutCancel(t.Context()))
 	})
-	return leases
 }
 
 // holdScreenedSeat makes job's engine, armed on leases, the seat's holder: the

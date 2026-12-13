@@ -61,8 +61,9 @@ type assistantModels struct{ e *Engine }
 // ([config.Company.AssistantModel], which refuses a model no helper can run
 // on) to the helper's run of that entry this node built ([buildHelpers]), and
 // wraps it so each completion is RECORDED on the auxiliary-spend ledger under
-// use, as the person's spend on the operator stage, and CHARGED NOWHERE: the
-// turn's own meter ([AssistantBudget]) charges a round, so it is counted once.
+// use, as the person's spend on the operator stage. A round is charged by the
+// turn's own meter ([AssistantBudget]), so it is counted once; a call beside
+// the rounds carries that meter on use, charged here.
 func (m assistantModels) Model(_ context.Context, person iam.Principal,
 	use auxspend.Use) (llm.Provider, string, error) {
 
@@ -79,8 +80,15 @@ func (m assistantModels) Model(_ context.Context, person iam.Principal,
 			seat.PersonRole = role.Name
 		}
 	}
+	// A CALL THE TURN MAKES BESIDE ITS ROUNDS carries the turn's meter
+	// (use.Budget), charged here at the instant its record names; a round
+	// carries none, its loop charging it ([assistant.Models]).
+	var meter spendRecorder
+	if use.Budget != nil {
+		meter = use.Budget
+	}
 	provider, err := picked.called(func(key string, inner llm.Provider) llm.Provider {
-		return recordedProvider{inner: inner, key: key, use: use, seat: seat,
+		return recordedProvider{inner: inner, key: key, use: use, seat: seat, meter: meter,
 			ledger: m.e.auxSpend, zone: basisOf(c, nil).zone, now: m.e.now, clock: m.e.budgetClock,
 			fleet: picked.fleet, begin: picked.inFlight(m.e.ledger, key)}
 	})
@@ -186,7 +194,7 @@ type orgCharger interface {
 // round (one gate, not a second for people).
 // An uncapped person is charged to the company alone ([companyMeter]), so the
 // listing holds no row no ceiling can judge.
-func (b assistantBudget) Meter(ctx context.Context, person iam.Principal) (toolloop.BudgetMeter, error) {
+func (b assistantBudget) Meter(ctx context.Context, person iam.Principal) (assistant.Meter, error) {
 	if b.e.backends == nil || b.e.backends.Fleet == nil {
 		return nil, nil
 	}
@@ -226,7 +234,7 @@ func AssistantCaps(cfg *config.Company) coord.Caps {
 // their own day (or week, or month) that is spent, not a seat's.
 type personMeter struct{ *meter }
 
-var _ toolloop.BudgetMeter = personMeter{}
+var _ assistant.Meter = personMeter{}
 
 // Spend is [meter.Spend], with the person's scope named as theirs.
 func (m personMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendOutcome, error) {
@@ -259,7 +267,7 @@ type companyMeter struct {
 	org orgCharger
 }
 
-var _ toolloop.BudgetMeter = companyMeter{}
+var _ assistant.Meter = companyMeter{}
 
 // Spend records a round already spent on the company's counter and judges
 // whether it fitted: a round that took a capped window past its ceiling is
@@ -267,32 +275,34 @@ var _ toolloop.BudgetMeter = companyMeter{}
 // ([meter.Refused]). On a context that outlives the caller's, for
 // [meter.Spend]'s reason.
 func (m companyMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendOutcome, error) {
-	usage, err := m.org.PostChargeOrg(context.WithoutCancel(ctx), tokens, m.windows())
+	windows := m.windows()
+	day := windows[0].Label
+	usage, err := m.org.PostChargeOrg(context.WithoutCancel(ctx), tokens, windows)
 	if err != nil {
-		return toolloop.SpendOutcome{}, fmt.Errorf("engine: budget: %w", err)
+		return toolloop.SpendOutcome{Day: day}, fmt.Errorf("engine: budget: %w", err)
 	}
-	outcome := toolloop.SpendOutcome{OK: true}
+	outcome := toolloop.SpendOutcome{OK: true, Day: day}
 	for p, ceiling := range m.basis.org {
 		slot := usage.In(p)
 		if slot.Used <= ceiling {
 			continue
 		}
 		refused := toolloop.SpendOutcome{Scope: "org", Used: slot.Used, Limit: ceiling,
-			Period: p, Window: slot.Window.Label, ResetsAt: slot.Window.End}
+			Period: p, Window: slot.Window.Label, ResetsAt: slot.Window.End, Day: day}
 		if outcome.OK || namesBefore(refused, outcome) {
 			outcome = refused
 		}
 	}
 	m.keepFullIn("org", usage, m.basis.org)
 	if cause := context.Cause(ctx); cause != nil {
-		return toolloop.SpendOutcome{}, fmt.Errorf("engine: budget: the round is "+
+		return toolloop.SpendOutcome{Day: day}, fmt.Errorf("engine: budget: the round is "+
 			"recorded and the turn has ended: %w", cause)
 	}
 	return outcome, nil
 }
 
-// Record post-charges a call the turn made beside its rounds, the
-// conversation's title, on the company's counter, refusing nothing.
+// Record post-charges a call the turn made beside its rounds (a title, a
+// summary, a web search) on the company's counter alone, refusing nothing.
 func (m companyMeter) Record(ctx context.Context, tokens int, at fleettime.Clock) error {
 	usage, err := m.org.PostChargeOrg(ctx, tokens, coord.WindowsAt(at, m.basis.zone))
 	if err != nil {

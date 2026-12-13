@@ -55,8 +55,12 @@ type Call struct {
 	Model       string
 	ProviderKey string
 
-	// Day is the company day the counters charged it in (`2026-09-23`).
-	Day string
+	// Days is the call's spend per company day the counters charged it in
+	// (`2026-09-23`), in label order ([ChargedDays]): each day's share is
+	// filed in that day's bucket, and the newest takes the call itself (its
+	// count, its failure, its duration). A call naming no day is filed under
+	// none, and usage counts it nowhere.
+	Days []DaySpent
 
 	Started, Ended time.Time
 
@@ -125,39 +129,49 @@ func NewLedger(pub coalesce.Publisher, mint func() fleettime.Started) *Ledger {
 	})}
 }
 
-// Add files one call in its bucket. Nil-safe.
+// Add files one call in its buckets, one per day it was charged in. Nil-safe.
 func (l *Ledger) Add(c Call) {
 	if l == nil {
 		return
 	}
-	k := key{
-		stage: string(c.Use.Stage), who: c.Seat.who(), turn: c.Use.TurnID,
-		purpose: string(c.Use.Purpose), model: c.Model, provider: c.ProviderKey, day: c.Day,
+	days := c.Days
+	if len(days) == 0 {
+		days = []DaySpent{{Spent: c.Spent}}
 	}
-	l.l.Add(k, func(b *bucket, fresh bool) {
-		if fresh {
-			*b = bucket{seat: c.Seat, workKey: c.Use.WorkKey, started: c.Started,
-				ended: c.Ended, trace: c.Trace}
+	for i, d := range days {
+		newest := i == len(days)-1
+		k := key{
+			stage: string(c.Use.Stage), who: c.Seat.who(), turn: c.Use.TurnID,
+			purpose: string(c.Use.Purpose), model: c.Model, provider: c.ProviderKey, day: d.Day,
 		}
-		spent := c.Spent
-		spent.Calls = max(spent.Calls, 1)
-		b.spent.add(spent)
-		if c.Failed {
-			b.failed++
-		}
-		if !c.Started.IsZero() && (b.started.IsZero() || c.Started.Before(b.started)) {
-			b.started = c.Started
-		}
-		if c.Ended.After(b.ended) {
-			b.ended = c.Ended
-		}
-		if took := c.Ended.Sub(c.Started); took > 0 {
-			b.durations += took
-		}
-		if b.workKey == "" {
-			b.workKey = c.Use.WorkKey
-		}
-	})
+		l.l.Add(k, func(b *bucket, fresh bool) {
+			if fresh {
+				*b = bucket{seat: c.Seat, workKey: c.Use.WorkKey, started: c.Started,
+					ended: c.Ended, trace: c.Trace}
+			}
+			spent := d.Spent
+			spent.Calls = 0
+			if newest {
+				spent.Calls = max(c.Spent.Calls, 1)
+				if c.Failed {
+					b.failed++
+				}
+				if took := c.Ended.Sub(c.Started); took > 0 {
+					b.durations += took
+				}
+			}
+			b.spent.add(spent)
+			if !c.Started.IsZero() && (b.started.IsZero() || c.Started.Before(b.started)) {
+				b.started = c.Started
+			}
+			if c.Ended.After(b.ended) {
+				b.ended = c.Ended
+			}
+			if b.workKey == "" {
+				b.workKey = c.Use.WorkKey
+			}
+		})
+	}
 }
 
 // Flush publishes every bucket and every record still waiting from a failed
@@ -187,7 +201,11 @@ func seal(k key, b *bucket) *events.Event {
 		Stage:   types.AuxStage(k.stage),
 		Purpose: types.AuxPurpose(k.purpose),
 		TurnID:  k.turn, WorkKey: b.workKey,
-		Model: k.model, ProviderKey: k.provider, Day: k.day,
+		Model: k.model, ProviderKey: k.provider,
+		SpendDays: []types.SpendDay{{Day: k.day,
+			InputTokens: b.spent.Input, OutputTokens: b.spent.Output,
+			CacheReadTokens: b.spent.CacheRead, CacheWriteTokens: b.spent.CacheWrite,
+			TotalTokens: b.spent.Tokens(), Calls: b.spent.Calls}},
 		Calls: b.spent.Calls, FailedCalls: b.failed,
 		InputTokens: b.spent.Input, OutputTokens: b.spent.Output,
 		TotalTokens:     b.spent.Tokens(),
@@ -208,9 +226,9 @@ func seal(k key, b *bucket) *events.Event {
 	// attempt publishes: a retry is then the same event, which the store's
 	// (time, id) key and the live window's id index both collapse.
 	ev := events.New(rec, b.trace)
-	// THE LAST CALL'S INSTANT, not the flush's: it is the day the counters
-	// charged these calls in, and the bucket's key keeps every call of it
-	// inside that day.
+	// THE LAST CALL'S INSTANT, not the flush's: a reader of the stream
+	// orders the record by it. The day its spend counts in is its own
+	// (SpendDays), whatever day the instant falls in.
 	if !b.ended.IsZero() {
 		ev.Timestamp = b.ended.UTC()
 	}

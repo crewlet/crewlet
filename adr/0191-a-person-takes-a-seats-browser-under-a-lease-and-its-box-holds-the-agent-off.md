@@ -17,7 +17,7 @@
   - `internal/browser/boxhelper/control.TestAHoldLapsesWhenItsRenewalsStop`
   - `internal/browser/screen.TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire`
   - `internal/browser/boxhelper/live.TestARelayRestatesAHoldOnlyForWhatItsAnswerLeftIt`
-  - `internal/browser/control.TestEveryEndQueuesTheEnginesWordsOnce`
+  - `internal/browser/control.TestEveryEndQueuesTheEnginesWordsOnceAndAnUntoldEnd`
   - `internal/browser/control.TestAnEndReadOnlyAfterItsLeaseTurnedUnreadIsStillQueued`
   - `internal/browser/boxhelper/live.TestTheRelayHandsAHoldOverBeforeItsCommandsAndItsEndAfter`
   - `internal/browser/boxhelper/live.TestTheRelayMovesItsCursorOnlyOnceItHandedTheCommandsOver`
@@ -35,6 +35,9 @@
   - `internal/api/browserapi.TestTheViewOffersControlExactlyWhereATakeIsAdmitted`
   - `internal/browser/screen.TestAStreamOffersTheBrowserAsTheStateReadDoesThroughAPark`
   - `internal/browser/control.TestAHandBackEndsTheLeaseBeforeItReleasesTheBox`
+  - `internal/browser/control.TestAWaitWhileTheLeaseIsUnreadAnswersUnavailableAtItsBound`
+  - `internal/browser/control.TestAWaitTellsTheBoxBeforeItAnswersTheModel`
+  - `internal/browser/boxhelper/control.TestAWaitsToldDropsItsEndAndOneBeforeItsEndLeavesNone`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -236,3 +239,35 @@ whether they left a note, is what its reader needs.
 **Why not let the box go before the write.** The agent would be told an end
 the store had not written: a write that then failed, or found the hold
 revoked or lapsed, would leave it a note and an end that never happened.
+
+## Amendment: a run waits for its browser back on the node's word, and its box is told what the wait told
+
+**A browser seat's run may wait for a person to hand its browser back, and
+the node holding the seat answers from the control it follows.** The run's
+`wait_for_browser`, offered on a browser seat's executor surface alone, waits
+within one call on the control of the job whose bridge made the call, and is
+answered with the ends that control saw and no wait has told, or with how the
+browser stands at the wait's bound. The answers are `internal/browser/control`'s
+(`Job.Wait`), the tool and its bound `internal/agent/builtin`'s.
+
+**An end a wait tells is queued as `told` to the box before the answer, and
+the box drops it** rather than refuse the agent's next browser call to tell it
+again. A call that reaches the box before the `told`, or a box of an older
+build, which skips the kind, tells it once more at that call; so the brief
+says such an end is usually not told again, never that it is not.
+
+**Why not the box's word.** The box knows a hold only as its relay hands it
+over, and the end's words, a hand-back's note and the trace's report are the
+node's; a wait answered from the box would tell less, later, and a box cut
+off from its hub would answer a hold it no longer has.
+
+**Why not answer an unread lease as held or not taken.** Either is a claim
+the store has not made: not taken tells the agent there is nothing to wait
+for while a person may hold its browser, and held names a holder the lease
+may no longer have. The agent is told Crewlet cannot tell, and calls again.
+
+**Why not wait longer.** A call the bridge answers still running before its
+harness gives it up, as it does Kimi Code's, parks the job, which ends the hold
+the call waits on; a call past the bridge's floor raises the seat's call
+timeout for every call. A person holding the browser longer is waited for by
+the agent calling again, told each time how the browser stands.

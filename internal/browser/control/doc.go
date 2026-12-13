@@ -7,9 +7,9 @@
 // decides nothing about a person's control; a job reads nothing of the hub but
 // what it is handed, and calls it back only through the wake it is given. A
 // person's hand-back reaches a job's control from the node serving them on a
-// signed channel of the package's own ([ServeInputs], [Inputs]). The lease
-// class is coord's and the wire internal/browser's. ADR-0191 records the
-// decision.
+// signed channel of the package's own ([ServeInputs], [Inputs]), and a run
+// waits for one through it ([Job.Wait]). The lease class is coord's and the
+// wire internal/browser's. ADR-0191 records the decision.
 //
 // # One class watch a node
 //
@@ -81,13 +81,14 @@
 //
 // Commands are numbered from 1 a job and wait until a poll's after, the cursor
 // the relay last handed on, passes them; the hub reads a poll naming another
-// hub from the first still waiting. At most [coord.MaxBrowserControlEnds]
-// ended wait, the newest, none refused: the box keeps no more untold. An
-// answer carries every waiting command in order that fits the room its hub
-// leaves within [browser.MaxPollAnswerBytes], what the hold and the cursor add
-// counted, and the first always; no count of its own, since one under the
-// queue's only splits a drain over more round trips. Its cursor is the last
-// carried, or the newest numbered where none waits.
+// hub from the first still waiting. At most [coord.MaxBrowserControlEnds] ended
+// wait, the newest, none refused: the box keeps no more untold; and as many
+// told, which a wait queues (below). An answer carries every waiting command in
+// order that fits the room its hub leaves within [browser.MaxPollAnswerBytes],
+// what the hold and the cursor add counted, and the first always; no count of
+// its own, since one under the queue's only splits a drain over more round
+// trips. Its cursor is the last carried, or the newest numbered where none
+// waits.
 //
 // # What a view shows
 //
@@ -182,4 +183,45 @@
 // older than that write, and not believed. The asking node answers its person
 // by what the holder said, and where no holder is heard carrying it out, an
 // unsettled one among them, ends the tenure itself, the note reaching nobody.
+//
+// # A run waits for a hand-back
+//
+// A run's wait_for_browser waits through [Job.Wait] (internal/agent/builtin),
+// for a bound inside the tightest clock a call runs under. Every end a job
+// queues words for stays untold until a wait answers it, the newest
+// [coord.MaxBrowserControlEnds] as the box keeps its own, a hand-back's note
+// with it: a wait answers them all at once, oldest first, each once its trace
+// is published, with the box's report or at [HoldReportWait] without it, so
+// the tabs a person opened and closed are told where the box reported them in
+// time. Otherwise it waits for the live hold's end, or for the next hold to
+// begin and end, and at its bound answers still_held where a hold lives,
+// not_taken where none does, and unavailable while the lease is unread, since
+// unknown is no end. Past its bound it answers the ends ready before the first
+// that is not, leaving the rest to the next wait, so holds that keep ending
+// under it keep it no more than HoldReportWait past the bound. A job closed
+// under a wait answers its untold ends, or unavailable. A nil job, its node
+// following no control, answers at once that nobody can take the browser, and
+// so does a job whose box cannot hold, once no end is untold: its newest
+// check-in says the box's supervisor answers, and none named the hold among
+// what it plays, which a take refuses as the box's, a launch's helper never
+// changing; a wait in hand is answered as such a check-in comes. The engine
+// answers so without asking the job where its hub never serves, its browser
+// withheld or below the live view's floor: the launch tells the hub before the
+// job starts, so one not serving as its run waits never will. So a wait says
+// nobody can take the browser only where no read offers anybody a take of it
+// (internal/browser/screen's Status.Takable): its hub tells no control, or its
+// record decides the outcome. Where a read may yet offer one, as before the
+// box's first check-in, it waits.
+//
+// The untold ends are the job's own: an end an earlier launch's job queued, as
+// before a park or a relaunch, or an earlier opening's, as before a seat move
+// or a recovery, no wait of this job answers; the box tells it at the model's
+// next browser call, where the box kept it.
+//
+// A wait queues told for each end it answers before it answers, so the box
+// drops that end rather than tell it at the model's next browser call; a call
+// that reaches the box before the told is refused once all the same, and a box
+// of an older build skips the kind and tells it again. A job cannot see the
+// box tell an end at a call, so a wait after that answers it once more, its
+// times saying when it was.
 package control

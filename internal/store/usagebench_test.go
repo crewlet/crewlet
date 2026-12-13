@@ -91,6 +91,7 @@ func seedUsageDay(b *testing.B, db *store.DB, day time.Time, fetches int) {
 					"phase": []string{"execute", "review", "execute"}[p], "model": "m-1",
 					"provider_key": "primary", "input_tokens": 4000, "output_tokens": 400,
 					"total_tokens": 4400})
+				payload = chargedIn(b, dayLabel(day), payload)
 				recs = append(recs, store.EventRecord{ID: fmt.Sprintf("p-%d", n),
 					Type: "agent_phase_completed", Time: when.Add(time.Duration(p) * time.Second),
 					Category: "system", Tags: store.ExtractTags(payload), Payload: payload})
@@ -123,6 +124,7 @@ func seedUsageDay(b *testing.B, db *store.DB, day time.Time, fetches int) {
 		aux := encode(types.AuxiliarySpend{Agent: fmt.Sprintf("seat-%02d", a%seats), RoleName: "Dev",
 			Stage: types.AuxStageReflection, Purpose: types.AuxPersistDecider, Model: "haiku",
 			ProviderKey: "cheap", Calls: 2, InputTokens: 900, OutputTokens: 30, TotalTokens: 930})
+		aux = chargedIn(b, dayLabel(day), aux)
 		recs = append(recs, store.EventRecord{ID: fmt.Sprintf("a-%d", a), Type: "auxiliary_spend",
 			Time: at(a, auxiliary), Category: "system", Tags: store.ExtractTags(aux), Payload: aux})
 	}
