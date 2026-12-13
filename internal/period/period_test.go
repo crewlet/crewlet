@@ -529,9 +529,9 @@ func TestMostDaysIsTheMostDaysAWindowCovers(t *testing.T) {
 	to := from.AddDate(4, 0, 0)
 	for _, p := range period.Periods {
 		most := 0
-		for w := period.At(p, from, loc); w.Start.Before(to); w = w.Next() {
+		for w := period.At(p, from, loc); w.Start.Before(to); w = w.Next() { //fixedwait:stated calendar bounds
 			days := 0
-			for d := period.At(period.Day, w.Start, loc); d.Start.Before(w.End); d = d.Next() {
+			for d := period.At(period.Day, w.Start, loc); d.Start.Before(w.End); d = d.Next() { //fixedwait:stated calendar bounds
 				days++
 			}
 			most = max(most, days)
