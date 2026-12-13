@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -1235,6 +1236,30 @@ func TestARunOfBackslashesEscapesAtTheLayerItsDecodingReaches(t *testing.T) {
 		}
 		if got := escapedBlankLen(c.text, 0); got != c.spacing {
 			t.Errorf("%q: spacing of %d bytes, want %d", c.text, got, c.spacing)
+		}
+	}
+}
+
+// EVERY LAYER FITS A BYTE: a value keeps its ranges' layers as uint8
+// ([aValue]), and the most [escapeLayer] gives, at a run of 2^62
+// backslashes, is 63, and the most [quoteLayer] gives, at a run of 2^63-1,
+// whose every bit escapes, is 64.
+//
+// Mutation: open quoteLayer at a layer past 192, and the longest run's
+// layer no longer fits a byte.
+func TestEveryLayerOfEscapingFitsAByte(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name        string
+		layer, want int
+	}{
+		{"escape after 2^62", escapeLayer(1 << 62), 63},
+		{"escape after 2^63-1", escapeLayer(math.MaxInt), 1},
+		{"quote after 2^63-1", quoteLayer(math.MaxInt), 64},
+		{"quote after 2^62", quoteLayer(1 << 62), 1},
+	} {
+		if c.layer != c.want || c.layer > math.MaxUint8 {
+			t.Errorf("%s: layer %d, want %d, at most %d", c.name, c.layer, c.want, math.MaxUint8)
 		}
 	}
 }

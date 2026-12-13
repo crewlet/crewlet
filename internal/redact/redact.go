@@ -2290,7 +2290,8 @@ type aValue struct {
 	// layer and alsoLayer are the layer of escaped break the rule writes
 	// each range apart at, the key's string's ([keyLayer]), or 0 where the
 	// value holds no break, or the key stands in no string: one piece
-	// ([writeValue]). A layer is at most 64 ([escapeLayer]).
+	// ([writeValue]). A layer is at most 64
+	// (TestEveryLayerOfEscapingFitsAByte).
 	layer, alsoLayer uint8
 }
 
