@@ -68,12 +68,12 @@ func TestARespawnClearsTheFailureHold(t *testing.T) {
 	}
 }
 
-// A SPAWN DOES NOT DISTURB A TURN RUNNING ON THE SPAWNING NODE. The
+// A SPAWN DOES NOT DISTURB A TURN RUNNING UNDER ITS TENURE. The
 // counterfactual to the respawn clear: the seat's new holder announces its
-// instance as its recovery resumes the turns it inherited, so a turn already
-// running on that node is the new instance's own. Resetting on it would blank
-// a live turn. Keyed by the node, never by time: the spawn here is stamped
-// after the turn's phase.
+// instance as its recovery resumes the turns it inherited, so a turn whose
+// steps already name the spawn's seat lease epoch is the new instance's own.
+// Resetting on it would blank a live turn. Keyed by the epoch, never by time:
+// the spawn here is stamped after the turn's phase.
 //
 // Mutation: take every turn not parked off the seat at a spawn, and the
 // working seat is blanked.
@@ -82,9 +82,9 @@ func TestASpawnDoesNotDisturbAWorkingSeat(t *testing.T) {
 	s := livestate.New()
 	s.Apply(env("agent_phase_started",
 		map[string]any{"agent_id": "Lead", "turn_id": "tn-1", "phase": "plan", "iteration": 0,
-			"node": "core-2"},
+			"seat_epoch": 2},
 		at("2026-06-14T12:00:00Z")))
-	s.Apply(env("agent_spawned", map[string]any{"agent_id": "Lead", "node": "core-2"},
+	s.Apply(env("agent_spawned", map[string]any{"agent_id": "Lead", "seat_epoch": 2},
 		at("2026-06-14T12:00:01Z")))
 
 	got := overlayOf(t, s, "Lead")

@@ -30,9 +30,10 @@ type heldTurn struct {
 	// live is whether a live event moved the turn since the last feed gap:
 	// a seed leaves such a turn as the stream left it.
 	live bool
-	// holder is the node the turn's newest start came from, the node
-	// running it: empty until a start is seen. See [agentLive.superseded].
-	holder string
+	// epoch is the seat lease epoch the turn's newest step named, zero until
+	// one names any: a spawn under a newer epoch takes the turn as the
+	// previous holder's. See [agentLive.superseded].
+	epoch int64
 }
 
 // turnList is the seat's turns for a reader, oldest first by start, `[]` for
@@ -98,26 +99,55 @@ func ownFailure(env Envelope, payload map[string]any) bool {
 	return env.Failed && str(payload, "host_phase") == ""
 }
 
-// superseded reports whether an event is a step of a turn this seat holds,
-// published by a node other than the one the turn's newest start came from: a
-// SUPERSEDED HOLDER's straggler, published before the seat changed hands and
-// arriving after its next holder resumed the turn. Applied, it would draw the
-// turn back on the old node, replace the new holder's call, or end the turn
-// while it runs. Keyed by the holder, never by time: an event naming no node,
-// a nested record (not the turn's own step, see [phaseStage]) and a turn whose
-// start was not seen pass.
+// superseded reports whether an event is a turn's step stamped with a seat
+// lease epoch below the newest the seat has shown: a SUPERSEDED HOLDER's
+// straggler, published before the seat changed hands and arriving after its
+// next tenure began. Applied, it would draw the turn back on the old node,
+// replace the new holder's call, or end the turn while it runs. The epoch
+// rises with every tenure, a holder's return included (A, B, then A again), so
+// the key is exact. A step naming no epoch and a nested record (a worker's,
+// published by the node driving the run's box, see [phaseStage]) pass.
 func (a *agentLive) superseded(eventType string, payload map[string]any) bool {
+	if a == nil || !tenureStep(eventType, payload) {
+		return false
+	}
+	epoch := epochOf(payload)
+	return epoch > 0 && epoch < a.epoch
+}
+
+// noteEpoch raises the seat's newest epoch to an accepted step's or spawn's.
+func (a *agentLive) noteEpoch(eventType string, payload map[string]any) {
+	if eventType != "agent_spawned" && !tenureStep(eventType, payload) {
+		return
+	}
+	if epoch := epochOf(payload); epoch > a.epoch {
+		a.epoch = epoch
+	}
+}
+
+// tenureStep reports whether an event is a turn's own step, published by the
+// node holding the seat under the epoch it names.
+func tenureStep(eventType string, payload map[string]any) bool {
 	switch eventType {
-	case "agent_turn_progress", "agent_phase_started", "agent_phase_completed", "agent_turn_completed":
-	default:
-		return false
+	case "agent_turn_started", "agent_turn_progress", "agent_phase_started",
+		"agent_phase_completed", "agent_turn_completed":
+		return str(payload, "host_phase") == ""
 	}
-	if a == nil || str(payload, "host_phase") != "" {
-		return false
+	return false
+}
+
+// epochOf is an event's seat lease epoch ([types.AgentTurnStarted.SeatEpoch]),
+// zero for none.
+func epochOf(payload map[string]any) int64 {
+	switch v := payload["seat_epoch"].(type) {
+	case float64:
+		return int64(v)
+	case int64:
+		return v
+	case int:
+		return int64(v)
 	}
-	held := a.turns[str(payload, "turn_id")]
-	node := str(payload, "node")
-	return held != nil && held.holder != "" && node != "" && node != held.holder
+	return 0
 }
 
 // markTurn is [LiveState.touchTurn] and [LiveState.noteTurn]: `moves` says
@@ -147,6 +177,9 @@ func (s *LiveState) markTurn(agent *agentLive, env Envelope, payload map[string]
 	}
 	if node := str(payload, "node"); node != "" {
 		cur.Node = node
+	}
+	if epoch := epochOf(payload); epoch > held.epoch && tenureStep(env.Type, payload) {
+		held.epoch = epoch
 	}
 	if item := workItemOf(payload); item != nil {
 		cur.WorkItem = item
@@ -220,9 +253,6 @@ func (s *LiveState) applyTurnStarted(agent *agentLive, env Envelope, payload map
 	s.endedTurns.remove(turnID)
 	before := agent.overlay()
 	s.touchTurn(agent, env, payload, StageContext)
-	if node := str(payload, "node"); node != "" {
-		agent.turns[turnID].holder = node
-	}
 	// THE SEAT IS WORKING FROM ITS TURN'S START, not from its first phase:
 	// the prefetch before it is work, and a seat that looked idle through
 	// it looked idle with a wake in hand.

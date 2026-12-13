@@ -255,51 +255,58 @@ func TestAnAuxiliaryChargeRepeatedAfterALaterOneIsCountedOnce(t *testing.T) {
 	}
 }
 
-// A SUPERSEDED HOLDER'S LATE STEP MOVES NOTHING. The seat's old holder
-// published a round of its execute phase and its turn's completion that never
-// reached the broker before the seat changed hands; they arrive after the new
-// holder resumed the turn and opened its review. Applied, the round replaced
-// the review's call, its prompt lost for good, and drew the turn on the old
-// node; the completion ended the turn while it ran. Each names the node that
-// published it, and the turn's newest start names the one running it.
+// A SUPERSEDED HOLDER'S LATE STEP MOVES NOTHING, the node it came from
+// included. The seat went A, B, then A again; each tenure's steps name its seat
+// lease epoch (5, 6, 7). A round of A's first execute phase and that segment's
+// completion, and a round of B's, never reached the broker before the seat
+// moved on; they arrive after A's second tenure resumed the turn and opened its
+// review. Applied, a round replaced the review's call, its prompt lost for
+// good, and the completion ended the turn while it ran.
 //
-// Mutation: let a step from a node other than the turn's holder through, and
-// the panel shows the old holder's execute round, then no turn.
+// Mutation: key the guard by node, and A's first-tenure straggler, from the
+// node the turn runs on now, replaces the review and ends the turn; drop the
+// guard, and B's does too.
 func TestASupersededHoldersLateStepMovesNothing(t *testing.T) {
 	t.Parallel()
 	s := livestate.New()
-	on := func(node string, over map[string]any) map[string]any {
-		return turnPayload("tn-1", with(map[string]any{"node": node}, over))
+	on := func(node string, epoch int, over map[string]any) map[string]any {
+		return turnPayload("tn-1", with(map[string]any{"node": node, "seat_epoch": epoch}, over))
 	}
 	execute := map[string]any{"phase": "execute", "iteration": 0}
 	review := map[string]any{"phase": "review", "iteration": 0}
-	s.Apply(env("agent_turn_started", on("core-1", nil), at("2026-06-14T12:00:00Z"), id("s1")))
-	s.Apply(env("agent_phase_started", on("core-1", execute), at("2026-06-14T12:00:01Z"), id("e1")))
-	s.Apply(env("agent_turn_progress", on("core-1", with(execute, map[string]any{"round_num": 2})),
-		streamOnly, at("2026-06-14T12:00:02Z")))
-	s.Apply(env("agent_turn_completed", on("core-1", map[string]any{"suspended": true}),
-		at("2026-06-14T12:00:03Z"), id("c1")))
-
-	s.Apply(env("agent_turn_started", on("core-2", map[string]any{"resumed": true}),
-		at("2026-06-14T12:10:00Z"), id("s2")))
-	s.Apply(env("agent_phase_started", on("core-2", review), at("2026-06-14T12:10:01Z"), id("r1")))
-	s.Apply(env("agent_turn_progress", on("core-2", with(review, map[string]any{
+	suspended := map[string]any{"suspended": true}
+	s.Apply(env("agent_turn_started", on("core-a", 5, nil), at("2026-06-14T12:00:00Z"), id("s1")))
+	s.Apply(env("agent_phase_started", on("core-a", 5, execute), at("2026-06-14T12:00:01Z"), id("e1")))
+	s.Apply(env("agent_turn_completed", on("core-a", 5, suspended), at("2026-06-14T12:00:03Z"), id("c1")))
+	s.Apply(env("agent_turn_started", on("core-b", 6, map[string]any{"resumed": true}),
+		at("2026-06-14T12:05:00Z"), id("s2")))
+	s.Apply(env("agent_turn_completed", on("core-b", 6, suspended), at("2026-06-14T12:05:03Z"), id("c2")))
+	s.Apply(env("agent_turn_started", on("core-a", 7, map[string]any{"resumed": true}),
+		at("2026-06-14T12:10:00Z"), id("s3")))
+	s.Apply(env("agent_phase_started", on("core-a", 7, review), at("2026-06-14T12:10:01Z"), id("r1")))
+	s.Apply(env("agent_turn_progress", on("core-a", 7, with(review, map[string]any{
 		"round_num": 0, "prompt": "judge the job",
 	})), streamOnly, at("2026-06-14T12:10:02Z")))
 
-	s.Apply(env("agent_turn_progress", on("core-1", with(execute, map[string]any{
-		"round_num": 3, "response": "the old holder's round",
-	})), streamOnly, at("2026-06-14T12:00:04Z")))
-	s.Apply(env("agent_turn_completed", on("core-1", nil), at("2026-06-14T12:00:05Z"), id("c0")))
+	for _, late := range []struct {
+		node  string
+		epoch int
+	}{{"core-a", 5}, {"core-b", 6}} {
+		s.Apply(env("agent_turn_progress", on(late.node, late.epoch, with(execute, map[string]any{
+			"round_num": 3, "response": "a superseded tenure's round",
+		})), streamOnly, at("2026-06-14T12:00:04Z")))
+		s.Apply(env("agent_turn_completed", on(late.node, late.epoch, nil), at("2026-06-14T12:00:05Z"),
+			id(fmt.Sprint("late-", late.epoch))))
+	}
 
 	o := overlayOf(t, s, "Lead")
 	turn := soleTurn(t, o.Turns)
-	if turn == nil || turn.Node != "core-2" || turn.Stage != livestate.StagePhase {
-		t.Fatalf("turn = %+v, want the review running on core-2", turn)
+	if turn == nil || turn.Node != "core-a" || turn.Stage != livestate.StagePhase {
+		t.Fatalf("turn = %+v, want the review running on core-a", turn)
 	}
 	call := soleCall(t, o.LiveCalls)
 	if call == nil || call.Phase != "review" || call.Prompt != "judge the job" {
-		t.Errorf("live call = %+v, want the new holder's review with its prompt", call)
+		t.Errorf("live call = %+v, want the current tenure's review with its prompt", call)
 	}
 	if o.CurrentPhase == nil || *o.CurrentPhase != "review" {
 		t.Errorf("current phase = %v, want review", o.CurrentPhase)

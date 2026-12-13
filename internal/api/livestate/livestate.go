@@ -44,9 +44,10 @@
 // a phase's FINISH are marks no straggler gets past, cleared only by that same
 // turn's or phase's own start. A GAP in the feed ([LiveState.FeedGap]) drops
 // the other live marks, so the re-seed it asks for wins for whatever the gap
-// hid (FEED GAP, below). A REPEAT of an event is collapsed by the broker inside its window and is a
-// no-op by its entity's key past it. A turn's steps from a node its newest
-// start moved it off are a superseded holder's, and move nothing (turn.go).
+// hid (FEED GAP, below). A REPEAT of an event is collapsed by the broker
+// inside its window and is a no-op by its entity's key past it. A turn's step
+// stamped with a seat lease epoch below the newest the seat has shown is a
+// superseded holder's, and moves nothing (turn.go).
 // The in-flight call is gated on round progression within a call.
 //
 // FEED GAP: what each entity live at a gap shows after it. Each is read again
@@ -236,6 +237,11 @@ type agentLive struct {
 	// whether a live event set it since the last feed gap. See pause.go.
 	paused    *Paused
 	pauseLive bool
+
+	// epoch is the newest seat lease epoch the seat's steps and spawns have
+	// named: a step below it is a superseded holder's ([agentLive.superseded]).
+	// Kept through a feed gap, since epochs only rise.
+	epoch int64
 
 	// providerLimit is the seat's models at their usage limit, nil when they
 	// are not. See provider.go.
@@ -681,6 +687,7 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 	if agent.superseded(env.Type, payload) {
 		return change
 	}
+	agent.noteEpoch(env.Type, payload)
 	// THE SEAT'S STATE IS A PUSH OF ITS OWN: an event can move it without
 	// moving any field it is derived from that the checks below compare —
 	// a failure hold that lifts, a turn that starts.
@@ -791,16 +798,16 @@ func (s *LiveState) applyTurnEvent(agent *agentLive, env Envelope, payload map[s
 	case "agent_spawned", "agent_terminated":
 		// A NEW INSTANCE, or none: a turn the old one was running died
 		// with it. A PARKED turn outlives both — it is a record in the
-		// coordination store and a box, not a goroutine — and a turn
-		// already running on the spawning node is the new instance's own,
+		// coordination store and a box, not a goroutine — and a turn whose
+		// steps already name the spawn's tenure is the new instance's own,
 		// begun beside the spawn's announcement (a parked turn the seat's
-		// recovery resumed). Keyed by the node, never by time.
-		spawnedOn := str(payload, "node")
+		// recovery resumed). Keyed by the seat lease epoch, never by time.
+		tenure := epochOf(payload)
 		for id, held := range agent.turns {
 			if held.turn.Stage == StageParked {
 				continue
 			}
-			if env.Type == "agent_terminated" || spawnedOn == "" || held.turn.Node != spawnedOn {
+			if env.Type == "agent_terminated" || tenure == 0 || held.epoch < tenure {
 				delete(agent.turns, id)
 			}
 		}

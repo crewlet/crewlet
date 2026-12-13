@@ -191,6 +191,7 @@ func (s *LiveState) applyProgress(env Envelope, payload map[string]any) string {
 	// round. A round this function is about to discard must not move the
 	// seat either.
 	agent = s.ensureAgent(id)
+	agent.noteEpoch(env.Type, payload)
 	agent.working()
 	s.touchTurn(agent, env, payload, StagePhase)
 	if phase != "" {
