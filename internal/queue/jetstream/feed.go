@@ -40,12 +40,18 @@ func (r FeedRestart) Valid() bool { return r == FeedLost || r == FeedMissed }
 // ([queue.OnStreamGap]).
 type FeedGap string
 
-// FeedPurged is a restart whose resume point the stream no longer holds: its
-// age bound or a purge removed what the feed had not yet delivered.
-const FeedPurged FeedGap = "purged"
+const (
+	// FeedPurged is a restart whose resume point the stream no longer holds:
+	// its age bound or a purge removed what the feed had not yet delivered.
+	FeedPurged FeedGap = "purged"
+	// FeedReplaced is a restart that found the stream deleted and created
+	// again since the feed's resume point: the new stream's sequences say
+	// nothing of the old one's, so the feed begins at its end.
+	FeedReplaced FeedGap = "replaced"
+)
 
 // Valid reports whether g is a gap this backend reports.
-func (g FeedGap) Valid() bool { return g == FeedPurged }
+func (g FeedGap) Valid() bool { return g == FeedPurged || g == FeedReplaced }
 
 // OnFeedRestart has every live feed of this client report each restart to
 // count, on its supervisor's goroutine before the new consumer is asked for:
@@ -87,7 +93,8 @@ func (q *Queue) feeding() watchTiming {
 // Its supervisor goroutine replaces a lost consumer with one that begins at the
 // stream sequence after the last one delivered, so the stream replays what the
 // feed missed; a gap is told, before the new consumer's first event, only when
-// the stream no longer holds that sequence ([feed.begin]).
+// the stream no longer holds that sequence or is no longer the stream it was
+// taken in ([feed.begin]).
 // Deliveries arrive on the client's goroutine, its reports on another, the
 // supervisor's Gap on a third: every handler and Gap call is made under mu,
 // which makes them one at a time ([queue.StreamHandler]). Unsubscribe takes no
@@ -129,12 +136,14 @@ type feed struct {
 	delivered uint64
 	// resume is the stream sequence of the last delivery taken, or of the
 	// stream's end when generation 1 began: the next generation begins at the
-	// one after it.
+	// one after it. born is the identity of the stream resume counts in, its
+	// creation time ([feed.begin]).
 	resume uint64
-	// gapPending is the Gap a resume point the stream no longer holds owes,
-	// told before the replacement's first event or by the supervisor once it
+	born   time.Time
+	// gapPending is the Gap a restart owes, and why, empty for none: told
+	// before the replacement's first event or by the supervisor once it
 	// began, whichever is first.
-	gapPending bool
+	gapPending FeedGap
 	// lost is what the client reported when gen stopped serving, and why the
 	// feed restarts; closed is the connection closed for good, which ends the
 	// feed.
@@ -189,17 +198,58 @@ func (f *feed) config(name string, start uint64) jetstream.ConsumerConfig {
 func (f *feed) begin(ctx context.Context, gen uint64) error {
 	name := f.prefix + strconv.FormatUint(gen, 10)
 	f.mu.Lock()
-	start, resume := uint64(0), f.resume
+	start, resume, born := uint64(0), f.resume, f.born
 	if gen > 1 {
 		start = resume + 1
 	}
 	f.mu.Unlock()
+	if gen == 1 {
+		var err error
+		if born, err = f.streamBorn(ctx); err != nil {
+			return err
+		}
+	}
 	cons, err := f.create(ctx, name, start)
 	if err != nil {
 		return err
 	}
+	now, err := f.streamBorn(ctx)
+	if err != nil {
+		return err
+	}
+	// A RESUME POINT HOLDS ONLY IN THE STREAM IT WAS TAKEN IN. A create is
+	// trusted once reads of the stream's identity on both sides of it agree
+	// (generation 1's own, a later one's recorded at its predecessor's
+	// create): a replacement before the create is read after it, and one
+	// between the create and the read took the consumer with the old stream
+	// and is read too; one after the read is a loss the next create checks.
+	// Otherwise the consumer is placed again at the end of the stream read,
+	// under a name no earlier create used, since the broker would refuse
+	// this one's start changed. Generation 1 begins at the end anyway, so
+	// only a later one has missed events.
+	replaced := false
+	for !now.Equal(born) {
+		replaced = replaced || gen > 1
+		if err = f.drop(ctx, name); err != nil {
+			return err
+		}
+		name = f.prefix + strconv.FormatUint(gen, 10) + "_new"
+		if cons, err = f.create(ctx, name, 0); err != nil {
+			return err
+		}
+		born = now
+		if now, err = f.streamBorn(ctx); err != nil {
+			return err
+		}
+	}
 	from := cons.CachedInfo().Delivered.Stream
-	purged := gen > 1 && from > resume
+	var owed FeedGap
+	switch {
+	case replaced:
+		owed = FeedReplaced
+	case gen > 1 && from > resume:
+		owed = FeedPurged
+	}
 	// COMMITTED WITH THE PULL, UNDER mu: its first delivery can come before
 	// Consume returns, and waits here for the generation it is taken under;
 	// a Consume that fails does so before it subscribes, having delivered
@@ -212,14 +262,22 @@ func (f *feed) begin(ctx context.Context, gen uint64) error {
 	if err != nil {
 		return fmt.Errorf("consume stream %s: %w", f.pattern, f.q.brokerFailed(ctx, err))
 	}
-	if purged {
+	switch owed {
+	case FeedReplaced:
+		f.q.log.Info("jetstream_feed_replaced", "pattern", f.pattern, "consumer", name,
+			"resume_at", start, "stream_from", from+1,
+			"detail", "the stream was deleted and created again while this live feed was away; "+
+				"it begins at the new stream's end and its subscriber is told it missed events")
+	case FeedPurged:
 		f.q.log.Info("jetstream_feed_purged", "pattern", f.pattern, "consumer", name,
 			"resume_at", start, "stream_from", from+1,
 			"detail", "the stream no longer holds what this live feed missed; its subscriber "+
 				"is told it missed events")
-		f.gapPending = true
 	}
-	f.gen, f.live, f.name, f.delivered, f.resume = gen, true, name, 0, from
+	if owed != "" {
+		f.gapPending = owed
+	}
+	f.gen, f.live, f.name, f.delivered, f.resume, f.born = gen, true, name, 0, from, born
 	f.consume, f.consumed = cc, cc.Closed()
 	return nil
 }
@@ -238,6 +296,28 @@ func (f *feed) create(ctx context.Context, name string, start uint64) (jetstream
 		return nil, fmt.Errorf("create stream consumer %s on %s: %w", name, f.pattern, f.q.brokerFailed(ctx, err))
 	}
 	return cons, nil
+}
+
+// drop deletes consumer name, one already gone (with a replaced stream) being
+// the answer wanted.
+func (f *feed) drop(ctx context.Context, name string) error {
+	err := f.q.deleteConsumer(ctx, f.stream, name)
+	if err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+		return fmt.Errorf("delete stream consumer %s on %s: %w", name, f.pattern, f.q.brokerFailed(ctx, err))
+	}
+	return nil
+}
+
+// streamBorn is the stream's identity: its creation time, fixed for its life
+// and new when it is deleted and created again. A read ([askRead]).
+func (f *feed) streamBorn(ctx context.Context) (time.Time, error) {
+	stream, err := askRead(ctx, f.q, func(ctx context.Context) (jetstream.Stream, error) {
+		return f.q.js.Stream(ctx, f.stream)
+	})
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read stream %s: %w", f.stream, f.q.brokerFailed(ctx, err))
+	}
+	return stream.CachedInfo().Created, nil
 }
 
 // take hands one delivery of generation gen to the handler, after the Gap
@@ -276,11 +356,11 @@ func (f *feed) take(gen uint64, msg jetstream.Msg) {
 	f.q.runStreamHandler(f.ctx, f.h, msg.Subject(), &ev)
 }
 
-// flushGap tells the Gap a purged resume point owes, once. Under mu.
+// flushGap tells the Gap a restart owes, once. Under mu.
 func (f *feed) flushGap() {
-	if f.gapPending {
-		f.gapPending = false
-		f.tellGap(FeedPurged)
+	if why := f.gapPending; why != "" {
+		f.gapPending = ""
+		f.tellGap(why)
 	}
 }
 
