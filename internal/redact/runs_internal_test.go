@@ -1300,3 +1300,35 @@ func TestALineIsFlatOnlyToABreakOfTheFirstLayer(t *testing.T) {
 		}
 	}
 }
+
+// AN ESCAPE LAYER IS ESCAPESTEP REPEATED: for every run of backslashes up to
+// [MaxReach] of them, none included, and a run of each power of two and one
+// less past it, [escapeLayer] is the layer at which undoing a string's
+// escaping one layer at a time ([escapeStep]) first leaves the byte after the
+// run escaped, or 0 where it never does.
+//
+// Mutation: count the layer off by one at any run length, or give a run of
+// none a layer, and a length reads otherwise.
+func TestAnEscapeLayerIsEscapeStepRepeated(t *testing.T) {
+	t.Parallel()
+	runs := make([]int, 0, MaxReach+128)
+	for n := 0; n <= MaxReach; n++ {
+		runs = append(runs, n)
+	}
+	for k := 17; k < 63; k++ {
+		runs = append(runs, 1<<k, 1<<k-1)
+	}
+	for _, n := range runs {
+		want := 0
+		for layer, left := 1, n; left > 0; layer++ {
+			var escapes bool
+			if left, escapes = escapeStep(left); escapes {
+				want = layer
+				break
+			}
+		}
+		if got := escapeLayer(n); got != want {
+			t.Errorf("a run of %d backslashes: layer %d, want %d", n, got, want)
+		}
+	}
+}

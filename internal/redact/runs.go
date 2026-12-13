@@ -1,6 +1,9 @@
 package redact
 
-import "unicode/utf8"
+import (
+	"math/bits"
+	"unicode/utf8"
+)
 
 // runForm is how a value written over several lines lays its lines out
 // ([lineRun], [runLine]).
@@ -409,14 +412,13 @@ func escapeStep(n int) (left int, escapes bool) { return n / 2, n%2 == 1 }
 
 // escapeLayer is the layer at which a run of n backslashes escapes the byte
 // after it, [escapeStep] repeated from the outermost, or 0 where none does.
+// Each step halves n and escapes where it is odd, so the layer is one past
+// n's trailing zero bits.
 func escapeLayer(n int) int {
-	for layer := 1; n > 0; layer++ {
-		var escapes bool
-		if n, escapes = escapeStep(n); escapes {
-			return layer
-		}
+	if n <= 0 {
+		return 0
 	}
-	return 0
+	return bits.TrailingZeros(uint(n)) + 1
 }
 
 // skipSpaces is where the spaces, tabs and carriage returns in s from i end.
