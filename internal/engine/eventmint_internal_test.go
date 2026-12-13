@@ -133,8 +133,9 @@ func TestEveryEventInstantANodeMakesComesFromItsMint(t *testing.T) {
 		PrincipalKind: types.CodeReaderAgent, Principal: "pm", Kind: "clone"}, Day: "2026-12-13"})
 	e.codeReads.Flush(t.Context())
 	read := instantOf(types.CodeFetched{}.EventType())
-	e.auxSpend.Add(auxspend.Call{Seat: auxspend.Seat{Role: "pm"}, Day: "2026-12-13", Model: "m",
-		Spent: auxspend.Spent{Calls: 1, Input: 1}})
+	spend := auxspend.Spent{Calls: 1, Input: 1}
+	e.auxSpend.Add(auxspend.Call{Seat: auxspend.Seat{Role: "pm"}, Model: "m", Spent: spend,
+		Days: []auxspend.DaySpent{{Day: "2026-12-13", Spent: spend}}})
 	e.auxSpend.Flush(t.Context())
 	spent := instantOf(types.AuxiliarySpend{}.EventType())
 
