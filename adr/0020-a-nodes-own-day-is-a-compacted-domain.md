@@ -51,7 +51,11 @@ grows, so a smaller derivation proves the node's own log lost rows — a
 restore, an emptied store, a parked turn's earliest records swept — rather
 than that the day shrank, and what goes out is the derivation JOINED with the
 fleet's record, every figure at the larger of the two, which on an ordinary
-day is the derivation itself. `internal/usage`'s publisher says how.
+day is the derivation itself. `internal/usage`'s publisher says how. A row
+falls on the day its record's `event_time` falls on, an instant stamped on the
+clock of the node that emitted the event. Each tick finds today at the fleet's
+time, cut at its latest edge as a budget window is (ADR-0019), so the day a
+node publishes as today has begun by the day the budget counts in.
 
 **The horizon is the applier's.** A record for day D deletes every row older
 than D minus 181 days in the transaction that writes D, which is a pure function

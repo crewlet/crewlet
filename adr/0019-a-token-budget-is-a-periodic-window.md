@@ -26,17 +26,23 @@ window is rolled — label moved on, spend and refusal cleared — inside the sa
 compare-and-swap that counts the charge. There is no scheduled reset, no
 `POST /budgets/reset` and no `crewlet budgets reset`: room is made by raising a
 ceiling, or by the window turning over. A slot never rolls back, so a node
-whose clock trails a peer's across a boundary counts in the window the counter
-is already on — and a read behind that slot answers the later window with its
-spend, never the earlier one unspent, so no reader of the counter is shown room
-the next charge would be refused.
+that cuts the earlier window after a peer has rolled the slot counts in the
+window the counter is already on — and a read behind that slot answers the
+later window with its spend, never the earlier one unspent, so no reader of the
+counter is shown room the next charge would be refused.
 
-**The calendar is the caller's.** The windows travel in on every charge and
-every read (`coord.Windows`), as the ceilings do; the store holds labels and
-spend and never reads a clock to decide which window a charge belongs to. A
-turn is charged in the windows current when each round is charged, on the clock
-of the epoch it is pinned to; a detached executor in the windows it is
-collected in.
+**The calendar is the caller's, on the fleet's time.** The windows travel in on
+every charge and every read (`coord.Windows`), as the ceilings do; the store
+holds labels and spend and never reads a clock to decide which window a charge
+belongs to. The caller cuts them at the latest edge of its reading of the
+fleet's time (ADR-0203), held to `fleettime.WindowClockErr` (`coord.WindowsAt`),
+so a window rolls at most twice that early and never late, whatever the
+node's own clock reads. A window's end, which every node computes alike from
+its label and zone, is waited on as a deadline judged at the earliest edge
+(`coord.WindowEnd`): a hold on it lifts never early and at most twice that
+late, so every node has rolled to the next window before any hold on the old
+one lifts. A turn is charged in the windows current when each round is
+charged; a detached executor in the windows it is collected in.
 
 The counters live in `<prefix>_token_windows`, a bucket aged at
 `coord.BudgetRetention` (32 days). Charging them is part of what running a seat
