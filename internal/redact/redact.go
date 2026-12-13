@@ -1750,14 +1750,6 @@ func readValuePlain[T textual](whole T, start, end int, prior [][2]int, lines *l
 	if !v.firstQuote {
 		return v
 	}
-	return joinGutterReadings(whole, start, end, prior, lines, v)
-}
-
-// joinGutterReadings is v, [readValueAs]'s reading of a key whose line opens a
-// string after a quote, joined with the readings from the string's quote and
-// from the line's start ([readValuePlain]): kept apart, so the frame of a key
-// read one way holds one value, not two.
-func joinGutterReadings[T textual](whole T, start, end int, prior [][2]int, lines *lineStarts, v aValue) aValue {
 	for _, pick := range []int{1, 2} {
 		o := readValueAs(whole, start, end, prior, pick, lines)
 		// EVERY READING HOLDS WHAT IT READS, whatever it finds: a text cut
