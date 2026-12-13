@@ -347,7 +347,7 @@ The company is the root; the top-level seats and units hang off it, and each
 unit's seats and child units off that unit, every seat a node joined to its unit
 by an orthogonal branch. A node shows its mark (an agent's figure, a person's
 ringed glyph, a unit's glyph or the company's logo) and its name. Under a seat's
-name are its kind and handle: "agent · @pm". An agent's live state is a dot on
+name are its title, else its kind, and handle: "Product Manager · @pm", "agent · @pm". An agent's live state is a dot on
 the corner of its mark, explained by the status legend, with its word in the
 node's tooltip; a state change never changes a node's size. A person's seat, and
 an agent the engine has given no state yet, draw no dot. Under a unit's name is
@@ -432,7 +432,7 @@ seat, in the chart's order, with the columns:
 
 | Column | What it holds |
 |---|---|
-| **Name** | the node's mark and name, with a select box before it, and under the name a seat's kind and handle ("agent · @qa", "human · @avery"), a unit's type and size, or "company". A seat's name opens its page. Each team and the company carry a small add pill beside the name ("Add to *team*": unit, agent seat, human seat) |
+| **Name** | the node's mark and name, with a select box before it, and under the name a seat's title, else its kind, and handle ("QA Engineer · @qa", "agent · @qa", "human · @avery"), a unit's type and size, or "company". A seat's name opens its page. Each team and the company carry a small add pill beside the name ("Add to *team*": unit, agent seat, human seat) |
 | **Status** | a seat's state over what else is true of it, in the row's two lines (see [The running company](#the-running-company)); a team's or the company's, a summary of the agents in it, what waits on a person over the rest |
 | **Reports to** | a seat's primary manager, or a team's lead, drawn as that seat; a seat's chip opens its page |
 | **Problems** | what a person would act on about the seat, as the worst one's tag and a count of the rest, each with its sentence in its tooltip: a failure, every model at its plan's limit, running on its fallback, a spent or nearly spent budget, a seat no node runs |
@@ -610,8 +610,8 @@ Fields are split into tabs:
 
 | Node | Tabs |
 |---|---|
-| Agent seat | **Profile** (name, email, handle, kind, profile icon, goal, backstory, responsibilities, behavioral guidelines), **Work** (manages, owns, schedules), **Model** (providers, models per phase and token ceilings), **Integrations** (the seat's code access first, where the company runs Gitlet, then one card per connected tool), **Advanced** (learning, workers, placement and the executor box's numbers, then what the configuration document sets, and Delete) |
-| Human seat | **Profile** (name, email, handle and kind; the **Person** who holds the seat; and the role: goal, backstory, responsibilities), **Contact** (contact identities and availability), **Work** (manages, and Delete) |
+| Agent seat | **Profile** (name, title, email, handle, kind, profile icon, goal, backstory, responsibilities, behavioral guidelines), **Work** (manages, owns, schedules), **Model** (providers, models per phase and token ceilings), **Integrations** (the seat's code access first, where the company runs Gitlet, then one card per connected tool), **Advanced** (learning, workers, placement and the executor box's numbers, then what the configuration document sets, and Delete) |
+| Human seat | **Profile** (name, title, email, handle and kind; the **Person** who holds the seat; and the role: goal, backstory, responsibilities), **Contact** (contact identities and availability), **Work** (manages, and Delete) |
 | Unit | **Profile** (name, key, type, purpose, goals), **Leadership** (Reports to, the unit's lead, and channel), **Work** (owns, references, schedules), **Advanced** (tool credentials, and Delete) |
 
 The company's name form is one field, with no tabs. A tab carries one marker, the most urgent: the number of problems in it, else a warning, else a dot for changes made there and not applied. A field that stops **Apply** marks its tab the same way, and pressing Enter in any field opens the tab holding the reason.
@@ -661,6 +661,7 @@ Shown and not changed: each schedule's cron, timezone, runner and task, and the 
 | You can change | Notes |
 |---|---|
 | Name | Prose; two seats may share a name. A renamed seat keeps its handle, memory and mailbox, but an agent seat onboards again: its onboarding progress is stamped with its own name and the names of the units above it. |
+| Title | What the seat does ("Software Engineer", "Founder"), one line, beside the name. Optional: with one, the name can be anything. The seat's header, its card on the chart and the seat finders show it, and a colleague lookup finds the seat by it. Emptying the box removes it. |
 | Handle | The address every lead, `manages` entry and mention names the seat by, and the seat's identity: its mailbox, schedules and everything it has learned (diary, episodes, skills, colleague profiles, executor sessions) are keyed on it. Editable on a seat this draft added; shown and not edited on a saved one, where **Replace this seat…** gives the role another handle (see [Replacing a seat](#replacing-a-seat)). |
 | Kind | Never. A seat keeps the kind it was added with; see [A seat keeps its kind](#a-seat-keeps-its-kind). |
 | Profile icon: character, color | Agent seats. One of the thirty Crewlet characters and one of six colours, written to the seat's `avatar`; it is the seat's badge on every screen and its node on both charts. A seat that never chose is drawn as the look the engine picks from its handle, and changing only one of the two writes only that one. |

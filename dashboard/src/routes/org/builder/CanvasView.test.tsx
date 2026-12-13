@@ -355,6 +355,18 @@ describe("the tree", () => {
     expect(chartCard(item("Dev")).getAttribute("data-tone")).toBeNull();
   });
 
+  // A TITLE SAYS WHAT A SEAT DOES in place of its kind, which its mark still
+  // draws; the card's tooltip keeps the kind. Mutation: drop the title from
+  // the caption, and the CEO's card reads "human · @ceo".
+  test("a titled seat's card says what it does, and its tooltip still says its kind", () => {
+    const doc = fixtureCompany();
+    doc.roles![0] = { name: "Sarah", title: "Founder", handle: "ceo", kind: "human" };
+    mount(checkedEdit(doc));
+    expect(within(item("Sarah")).getByText("Founder · @ceo")).toBeDefined();
+    expect(item("Sarah").title).toContain("Founder · human · @ceo");
+    expect(within(item("Dev")).getByText("agent · @dev")).toBeDefined();
+  });
+
   test("a root seat placed by reference is a row of its unit, and a dangling reference is marked at the root", () => {
     const doc = fixtureCompany();
     doc.roles!.push({ name: "Scout", unit: "Ghost" });

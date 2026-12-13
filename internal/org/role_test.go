@@ -200,6 +200,7 @@ func TestHumanSeatKeepsItsDescriptiveFields(t *testing.T) {
 	// roster and into colleague lookups, which is how work reaches the
 	// person who owns it.
 	r := human(func(r *Role) {
+		r.Title = "Founder"
 		r.Goal = "Keep the team unblocked"
 		r.Backstory = "20 years in infrastructure"
 		r.Responsibilities = []string{"Approvals", "Vendor calls"}
@@ -279,6 +280,48 @@ func TestAgentSeatRejectsHumanOnlyFields(t *testing.T) {
 				t.Errorf("error does not suggest the likely fix: %v", err)
 			}
 		})
+	}
+}
+
+// A TITLE IS ONE LINE beside the name, on any seat: it renders inline in a
+// roster row and the "Reports to:" line, so a line break ends that line in
+// the middle and a blank one renders as an empty pair of parentheses.
+func TestATitleIsOneShortLineOnAnySeat(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		title string
+		want  error
+	}{
+		{"none", "", nil},
+		{"a job", "Software Engineer", nil},
+		{"at the limit", strings.Repeat("é", MaxTitleLen), nil},
+		{"past the limit", strings.Repeat("é", MaxTitleLen+1), ErrInvalidTitle},
+		{"blank", "   ", ErrInvalidTitle},
+		{"two lines", "Engineer\nand on call", ErrInvalidTitle},
+		{"a tab", "Engineer\tBackend", ErrInvalidTitle},
+		{"a line separator", "Engineer\u2028and on call", ErrInvalidTitle},
+		{"a paragraph separator", "Engineer\u2029and on call", ErrInvalidTitle},
+		{"a space no line breaks at", "Head\u00a0of\u2009Ops", nil},
+	} {
+		for kind, seat := range map[string]*Role{"agent": {Name: "Ada"}, "human": human()} {
+			t.Run(tc.name+"/"+kind, func(t *testing.T) {
+				t.Parallel()
+				r := *seat
+				r.Title = tc.title
+				err := r.Validate()
+				if !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
+					t.Fatalf("Validate() with title %q = %v, want %v", tc.title, err, tc.want)
+				}
+				if tc.want == nil {
+					return
+				}
+				var se *SeatError
+				if !errors.As(err, &se) || !slices.Equal(se.Field, []any{"title"}) {
+					t.Errorf("Validate() = %v, want a SeatError at [title]", err)
+				}
+			})
+		}
 	}
 }
 

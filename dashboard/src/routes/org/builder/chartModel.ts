@@ -172,6 +172,8 @@ export interface SeatView {
   readonly type: "seat";
   readonly key: NodeKey;
   readonly name: string;
+  /** What it does, as the draft writes it; "" for none. */
+  readonly title: string;
   readonly kind: SeatKind;
   /** Its handle: what every reference names it by, and its identity. */
   readonly handle: string;
@@ -402,6 +404,7 @@ export function structure(inputs: ChartInputs): Structure {
       type: "seat",
       key: seat.key,
       name: seat.data.name,
+      title: typeof seat.data.title === "string" ? seat.data.title.trim() : "",
       kind,
       avatar: kind === "agent" ? lookOf(seat.data.avatar, inputs.served(handle)) : null,
       handle,

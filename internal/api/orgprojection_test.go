@@ -127,6 +127,7 @@ var projectionOnly = map[string]string{
 // roleFields classifies every field of config.Role.
 var roleFields = map[string]classified{
 	"Name":                 {exposurePublic, "the seat's identity in the chart", ""},
+	"Title":                {exposurePublic, "what the seat does, drawn beside its name", ""},
 	"Kind":                 {exposurePublic, "agent or human, which the chart draws differently", ""},
 	"Contact":              {exposureGuarded, "a person's account ids on external services", ""},
 	"Availability":         {exposurePublic, "free text written to be read by colleagues", ""},

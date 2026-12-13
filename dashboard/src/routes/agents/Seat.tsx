@@ -737,7 +737,12 @@ function SeatHead({ seat, agent }: { seat: Seat; agent: AgentRow | undefined }) 
           )}
         </div>
         <p className="prof-line">
-          {[human ? "Person" : "Agent", handleLabel(seat.handle), place || "above every unit"]
+          {[
+            seat.title,
+            human ? "Person" : "Agent",
+            handleLabel(seat.handle),
+            place || "above every unit",
+          ]
             .filter(Boolean)
             .join(" · ")}
           {seat.manager ? (

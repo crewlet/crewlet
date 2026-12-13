@@ -168,6 +168,8 @@ export interface Seat {
   /** Stable React key and DOM id suffix: the handle, unique in a company. */
   key: string;
   name: string;
+  /** What the seat does ("Software Engineer"), or "" when its name says it. */
+  title: string;
   /**
    * The handle this seat RUNS UNDER, as the engine derived it. Never derived
    * here: a handle this client worked out would be a second implementation of
@@ -342,6 +344,7 @@ function newSeat(raw: OrgSeat, handle: string, key: string): Seat {
   return {
     key,
     name: raw.name ?? "",
+    title: raw.title ?? "",
     handle,
     kind: raw.kind === "human" ? "human" : "agent",
     avatar: raw.kind === "human" ? null : avatarOf(raw.avatar),

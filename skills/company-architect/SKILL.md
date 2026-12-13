@@ -146,8 +146,8 @@ live-editable, so the first version does not need to be the last.
    own, so a 09:00 standup is 09:00 there. Ask; a company whose people
    are not on UTC wants it set.
 2. **Who is on it?** Walk the org chart aloud: what teams, what seats,
-   who leads what, who reports to whom. Names, one-line goals, and a
-   sentence of backstory each. This is 90% of the config.
+   who leads what, who reports to whom. Names, titles, one-line goals,
+   and a sentence of backstory each. This is 90% of the config.
 3. **Where does the founder sit?** They should be *in* the chart — see
    the founder seat under invariants. And who else will sign in? Every
    person who uses the dashboard holds a `kind: human` seat of their own,
@@ -546,10 +546,15 @@ unless a seat should see a narrower set; empty means every template. See
 
 ## Writing style for the fields that become prompts
 
-`mission`, `policies`, `goal`, `backstory`, `responsibilities`, and
-`behavioral_guidelines` are rendered verbatim into agent prompts. Write
-them as you would a real role description:
+`mission`, `policies`, `title`, `goal`, `backstory`, `responsibilities`,
+and `behavioral_guidelines` are rendered verbatim into agent prompts.
+Write them as you would a real role description:
 
+- **`title`** — what the seat does, in a few words ("Software Engineer",
+  "Founder"), on agent and human seats alike. It stands beside the name
+  wherever a seat is introduced and colleagues find the seat by it, so set
+  it whenever the name does not already say the job ("Ada", a nickname).
+  One line, at most 100 characters.
 - **`goal`** — one sentence, an outcome the seat owns.
 - **`backstory`** — the seat's judgement and expertise, not a résumé.
   It is what makes two engineer seats behave differently.
