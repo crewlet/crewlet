@@ -25,8 +25,10 @@
 // that is the better fix wherever it is available: content a turn reasons over
 // is passed whole, a value with a vendor limit is REFUSED with a message
 // naming the field rather than silently cut to fit, and text that genuinely
-// has to fit a budget a model reads is REWRITTEN to fit by
-// [github.com/crewlet/crewlet/internal/compact] — never cut by this package.
+// has to fit a budget a model reads is left out in whole lines, described by
+// its size ([Omitted]), or kept at both ends with a note where its middle was
+// ([Middle]), saying what is missing and where to read it whole — never cut at
+// one end, which reads as the whole.
 // What is left here is the cases where no reader takes the text for the whole
 // of something: a diagnostic or a process's tail past a transport ceiling, a
 // marked preview of what the reader can open (a search snippet, an inbox
@@ -40,12 +42,18 @@
 // none of them is the bug this package was written to remove.
 //
 // Budgets are BYTES, never runes: every bound here is a size something else
-// enforces. Text a model or a person acts on is never cut here; where a bound
-// is genuine it is rewritten to fit, refused naming the limit, or described by
-// its size.
+// enforces. Text a model or a person acts on is never cut at one end here;
+// where a bound is genuine it is refused naming the limit, left out with a
+// note, described by its size, or kept at both ends with the note between.
 package textcut
 
-import "unicode/utf8"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+)
 
 // marker is what every cut here that says so is marked with, spelled once
 // ([Ellipsis] says why it is this spelling).
@@ -145,4 +153,126 @@ func Tail(s string, max int) string {
 		start++
 	}
 	return marker + s[start:]
+}
+
+// Omitted is how a caller renders a text it cannot carry: its size and a digest
+// of it, never a fragment of it.
+//
+// A FRAGMENT IS THE ONE THING IT MAY NOT SHOW, because a reader handed the
+// first two hundred bytes of a message reads them as the message. A size says
+// how much is missing, and the digest is what still lets a reader tell two
+// omitted values apart: the round-cap judge's whole question is whether two
+// calls were the same call, and two identical bodies share a digest where two
+// different ones do not.
+func Omitted(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return fmt.Sprintf("(%s not shown, digest %s)", Size(len(text)), hex.EncodeToString(sum[:4]))
+}
+
+// Size is n bytes as a reader says it: bytes, whole KiB, or MiB to a tenth.
+func Size(n int) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%d KiB", n>>10)
+	default:
+		return fmt.Sprintf("%d bytes", n)
+	}
+}
+
+// Middle is text held to budget bytes by leaving out its MIDDLE, with a note in
+// its place saying how much was left out and where the whole is read: the
+// start, up to a quarter of the budget, holds what the text set out to say or
+// was asked, and the end, the rest, where it concluded. Text within budget is
+// returned as it is.
+//
+// WHOLE LINES where the text has them, so no kept line reads as a whole one it
+// is not; within a single line too long for its share, whole words, and runes
+// only for a run with no space at all. The note is outside the budget, which
+// bounds content, and where names where the reader finds the whole ("open the
+// turn"), or is "" where nothing holds it.
+//
+// It is the bound for text a model or a person acts on and no reader can page:
+// a note that says what is missing is honest where a cut, which reads as the
+// whole, is not.
+func Middle(text string, budget int, where string) string {
+	if len(text) <= budget {
+		return text
+	}
+	headBudget := max(budget/4, 0)
+	head := keepStart(text, headBudget)
+	tail := keepEnd(text[len(head):], max(budget-len(head), 0))
+	left := len(text) - len(head) - len(tail)
+	note := "(" + Size(left) + " left out here"
+	if where != "" {
+		note += ": " + where
+	}
+	note += ")"
+	return head + sep(head) + note + sepAfter(tail) + tail
+}
+
+// keepStart is the longest start of text within n bytes ending on a line's
+// end, else a word's, else a rune boundary.
+func keepStart(text string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if len(text) <= n {
+		return text
+	}
+	cut := Bytes(text, n)
+	if i := strings.LastIndexByte(cut, '\n'); i >= 0 {
+		return cut[:i+1]
+	}
+	if i := strings.LastIndexByte(cut, ' '); i > 0 {
+		return cut[:i+1]
+	}
+	return cut
+}
+
+// keepEnd is the longest end of text within n bytes starting on a line's
+// start, else a word's, else a rune boundary.
+func keepEnd(text string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if len(text) <= n {
+		return text
+	}
+	start := len(text) - n
+	for start < len(text) && !utf8.RuneStart(text[start]) {
+		start++
+	}
+	end := text[start:]
+	if start > 0 && text[start-1] == '\n' {
+		return end
+	}
+	if i := strings.IndexByte(end, '\n'); i >= 0 && i+1 < len(end) {
+		return end[i+1:]
+	}
+	if i := strings.IndexByte(end, ' '); i >= 0 && i+1 < len(end) {
+		return end[i+1:]
+	}
+	return end
+}
+
+// sep and sepAfter set the note on a line of its own where its neighbours are
+// lines, and inline with a space where they are words.
+func sep(head string) string {
+	if head == "" || head[len(head)-1] == '\n' {
+		return ""
+	}
+	return " "
+}
+
+func sepAfter(tail string) string {
+	switch {
+	case tail == "":
+		return ""
+	case strings.IndexByte(tail, '\n') >= 0:
+		return "\n"
+	default:
+		return " "
+	}
 }
