@@ -203,7 +203,8 @@ func TestTheOperateStopEndsEveryHeldSeatsRunAndPausesNothing(t *testing.T) {
 // A CLOSE MADE AGAIN IS THE SAME CLOSE: every record it publishes carries the
 // identity its ending recorded, so the attempt that repeats it after a crash —
 // this node's retry, or the seat's next holder — is the same event to every
-// store that keeps it, and the task's charge the same operation.
+// store that keeps it (the stream keeps it once), and the task's charge the
+// same operation.
 func TestAStoppedTurnsCloseIsTheSameRecordsEveryTime(t *testing.T) {
 	t.Parallel()
 	e, served := spendingEngine(t)
@@ -214,6 +215,13 @@ func TestAStoppedTurnsCloseIsTheSameRecordsEveryTime(t *testing.T) {
 	row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC().Add(-time.Minute), Reclaim: true}
 	row.Stop = &sandbox.RunStop{By: "jane", ByKind: "human", Collected: true, InputTokens: 4000, OutputTokens: 600}
 	before := len(q.History())
+	var mu sync.Mutex
+	byType := map[string][]*events.Event{}
+	q.AddPublishListener(func(_ context.Context, _ string, ev *events.Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		byType[ev.Type] = append(byType[ev.Type], ev)
+	})
 
 	for range 2 {
 		if _, err := e.closeStoppedTurn(t.Context(), row, sandbox.RunCalls{}); err != nil {
@@ -221,10 +229,12 @@ func TestAStoppedTurnsCloseIsTheSameRecordsEveryTime(t *testing.T) {
 		}
 	}
 
-	byType := map[string][]*events.Event{}
+	kept := map[string]int{}
 	for _, ev := range q.History()[before:] {
-		byType[ev.Type] = append(byType[ev.Type], ev)
+		kept[ev.Type]++
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	for _, typ := range []string{
 		types.AgentTurnCompleted{}.EventType(), types.TurnCompleted{}.EventType(),
 		types.AgentTurnStopped{}.EventType(),
@@ -232,6 +242,9 @@ func TestAStoppedTurnsCloseIsTheSameRecordsEveryTime(t *testing.T) {
 		got := byType[typ]
 		if len(got) != 2 {
 			t.Fatalf("%s published %d times by two closes, want twice", typ, len(got))
+		}
+		if kept[typ] != 1 {
+			t.Fatalf("the stream kept %s %d times from two closes, want once", typ, kept[typ])
 		}
 		if got[0].ID != got[1].ID || !got[0].Timestamp.Equal(got[1].Timestamp) {
 			t.Fatalf("two closes published %s as two events (%s@%s, %s@%s), want one", typ,
