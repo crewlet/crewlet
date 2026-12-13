@@ -685,7 +685,12 @@ agent_turn_started         # a turn, or a resumed segment of one, beginning —
                            # paired with the turn's agent_turn_completed,
                            # unless the turn died in its own frames — then a
                            # turn.guard_breach under its turn_id says so, or
-                           # its process died under it
+                           # its process died under it. Every step of
+                           # the turn (its start, phases, progress frames
+                           # and completion) carries `seat_epoch`, the seat
+                           # lease epoch the publishing node held the seat
+                           # under (absent on a node with no seat host),
+                           # and so does agent_spawned
 agent_turn_completed       # full LLM reasoning cycle with tokens and tools,
                            # its calls held to a record's one share of its
                            # message and the rest counted: `calls_elided`,

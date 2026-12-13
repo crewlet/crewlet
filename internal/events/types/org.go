@@ -69,6 +69,10 @@ type AgentSpawned struct {
 	Agent       string `json:"agent_id"`
 	AgentHandle string `json:"agent_handle"`
 	RoleName    string `json:"role"`
+	// SeatEpoch is the epoch of the seat lease this tenure holds: see
+	// [AgentTurnStarted.SeatEpoch]. A turn the seat ran under an older one
+	// is the previous holder's.
+	SeatEpoch int64 `json:"seat_epoch,omitempty"`
 }
 
 // EventType is the "agent_spawned" wire type.

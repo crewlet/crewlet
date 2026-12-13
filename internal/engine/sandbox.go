@@ -2424,6 +2424,21 @@ func (e *Engine) launchFence(handle string) (sandbox.Fence, bool) {
 	return sandbox.Fence{Owner: host.Owner(), Epoch: epoch}, true
 }
 
+// seatEpochOf is the epoch of the seat lease this node holds handle under, or
+// zero where it holds none or runs no seat host: the epoch a turn segment
+// stamps on its steps ([types.AgentTurnStarted.SeatEpoch]). Zero claims no
+// tenure, and the live projection lets a step with none through.
+func (e *Engine) seatEpochOf(handle string) int64 {
+	if e.node == nil {
+		return 0
+	}
+	epoch, held := e.node.Host().EpochFor(handle)
+	if !held {
+		return 0
+	}
+	return epoch
+}
+
 // sandboxTurnRef is what a detached run's durable row records about the turn
 // that launched it: the resume, days later in another process, can recover none
 // of it, and copies drift (one put the partition in both conversation fields,
@@ -3909,7 +3924,7 @@ func (e *Engine) prepareSeat(ctx context.Context, seat placement.Seat, epoch int
 	// sandbox step's early return, so on the ordinary node — one whose
 	// company configures no providers.sandbox — no seat was ever announced
 	// and every one of them stayed on whatever its last owner left behind.
-	e.publishSeatLifecycle(ctx, handle, types.AgentSpawned{})
+	e.publishSeatLifecycle(ctx, handle, types.AgentSpawned{SeatEpoch: epoch})
 	return nil
 }
 
