@@ -539,7 +539,7 @@ func TestACardsRewriteIsChargedToItsTask(t *testing.T) {
 	}
 	c.Models = registry
 	pub := &capturedEvents{}
-	e := &Engine{auxSpend: auxspend.NewLedger(pub)}
+	e := &Engine{auxSpend: auxspend.NewLedger(pub, nil)}
 	e.epoch.current.Store(c)
 
 	tel := dispatchTel(&workletItem)
@@ -583,7 +583,7 @@ func TestATurnTheBudgetEndedStillGetsItsCard(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 	c.Models = registry
-	e := &Engine{auxSpend: auxspend.NewLedger(&capturedEvents{})}
+	e := &Engine{auxSpend: auxspend.NewLedger(&capturedEvents{}, nil)}
 	e.epoch.current.Store(c)
 
 	// The segment's meter, holding the seat's day its last call filled.

@@ -315,6 +315,7 @@ func findAwaiting(ctx context.Context, s sandbox.PendingStore, handle string,
 		return sandbox.PendingRun{}, false, err
 	}
 	reply := events.New(types.ExternalNotification{Body: "use main"}, events.TraceContext{})
+	reply.Timestamp = time.Now().UTC()
 	got, ok := sandbox.Reply{Conv: conv, Events: []*events.Event{reply}, Writer: requester, Says: true}.Best(runs)
 	return got, ok, nil
 }

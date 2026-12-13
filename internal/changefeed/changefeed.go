@@ -840,6 +840,13 @@ func (f *Feed) derive(ctx context.Context, rec Record, replayed bool) (outcome, 
 		Replayed: replayed,
 	}, events.NewTrace())
 	ev.Source = f.translator.Source().Name
+	// THE LOG'S OWN INSTANT, which the domain's rows order by and every node
+	// and every redelivery reads alike: each wake of the change takes it
+	// ([notify.Routed.WakeAt]), so wakes order as their log does, never by
+	// the writer's clock. A record with none is minted at publish.
+	if !rec.StoredAt.IsZero() {
+		ev.Timestamp = rec.StoredAt.UTC()
+	}
 	if err := f.publisher.Publish(ctx, topics.NotificationsInbound, ev); err != nil {
 		// THE CLAIM IS RELEASED BEFORE THE RECORD IS HANDED BACK. A claim
 		// held over a delivery that never published would make the

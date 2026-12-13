@@ -212,7 +212,7 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 			Origin: types.TriggerOrigin{Kind: types.OriginChatMessage, ID: n.MessageID,
 				Reason: string(c.Reason)}},
 			To: notify.Recipient{Handle: c.Handle}, Held: true,
-			WakeID: changefeed.WakeID(record.OpID, c.Handle), WakeAt: record.CreatedAt})
+			WakeID: changefeed.WakeID(record.OpID, c.Handle)})
 	}
 	for _, c := range routed {
 		out = append(out, notify.Routed{
@@ -230,16 +230,11 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 			// because one message legitimately makes several wakes,
 			// and one id for all of them would deliver the first and
 			// deduplicate the rest away.
+			// No WakeAt: the wake takes its delivery's, the log's broker
+			// instant, the same on every redelivery and ordered as the log
+			// is, where the record's CreatedAt is its writer's clock
+			// ([notify.Routed.WakeAt]).
 			WakeID: changefeed.WakeID(record.OpID, c.Handle),
-			// AND STAMPED WITH THE RECORD'S OWN INSTANT, which every copy
-			// of this wake carries — see [notify.Routed.WakeAt]. The
-			// woken turn's unit of work starts at it, and every operation
-			// id the turn derives carries that start: stamped with the
-			// delivery's own clock instead, a producer retry would hand a
-			// re-run turn a later start, and its posts would derive ids
-			// the first run's never collapse onto — the same remark,
-			// written twice.
-			WakeAt: record.CreatedAt,
 		})
 	}
 	return out, nil

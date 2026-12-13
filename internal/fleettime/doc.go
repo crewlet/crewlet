@@ -65,7 +65,8 @@
 //     latest ([Clock.Started]), aged from the earliest ([Started.Older]), and
 //     refused as not yet stamped only past the latest ([Started.Ahead]). A
 //     check's claim a sweep must not end early; a sign-in a lifetime counts
-//     from ([Started.Deadline]).
+//     from ([Started.Deadline]); an event's instant, which a node mints
+//     without waiting and reports measured or not ([Clock.StartedMeasured]).
 //   - [Proved] counts an age for its grantor, never late: stamped at the
 //     earliest ([Clock.Proved]), fresh only while the latest is within the
 //     window ([Proved.Fresh]).

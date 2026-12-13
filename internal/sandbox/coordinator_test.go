@@ -442,6 +442,7 @@ func newCoordRigWith(t *testing.T, with func(*CoordinatorOptions)) *coordRig {
 			}
 		},
 		Now:   func() time.Time { return base.now },
+		Mint:  base.minted,
 		After: rig.retries.after,
 		// THE SEAT HELD UNDER THE LEASE EVERY RIG LAUNCH IS STAMPED WITH, as
 		// a real node's coordinator holds its seats: a case that hands the
@@ -3395,10 +3396,13 @@ func parkOnAQuestion(t *testing.T, rig *coordRig) {
 // answerFrom is one delivery carrying a person's reply, with an id of its own
 // so the requeue budget can tell two messages apart.
 func answerFrom(text string) *events.Event {
-	return events.New(types.ExternalNotification{
+	ev := events.New(types.ExternalNotification{
 		NotificationSource: "slack", SourceEventType: "message",
 		Sender: "ana", Body: text,
 	}, events.TraceContext{})
+	// Delivered, so carrying the instant the queue stamped at its publish.
+	ev.Timestamp = time.Now().UTC()
+	return ev
 }
 
 // answerBudgetsFor is how many deliveries of one run this node holds a budget

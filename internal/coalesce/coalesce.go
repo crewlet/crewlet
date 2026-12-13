@@ -33,7 +33,7 @@
 // # A retry is the same event
 //
 // A flush seals each bucket into its event ONCE, its id and its instant fixed
-// ([Records.Seal]), and a refused publish keeps that event, so the retry the
+// ([Records.Seal], [Records.Mint]), and a refused publish keeps that event, so the retry the
 // next flush makes is the same event: a publish reported failed that had in
 // fact landed is collapsed by the event store's (time, id) key and the live
 // window's id index rather than counted twice. The first refusal ends a flush
@@ -60,6 +60,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -108,8 +109,15 @@ type Records[K comparable, B any] struct {
 
 	// Seal cuts key k's bucket into its record — the event, its id and its
 	// instant fixed here, ONCE, so every attempt to publish it is that event.
+	// An event Seal leaves without an instant takes Mint's, at the seal.
 	// Called under the ledger's lock, so it must not block.
 	Seal func(k K, b *B) *events.Event
+
+	// Mint is the instant of a record Seal names none for: the node's event
+	// mint (ADR-0203, "An event's instant"), nil the wall clock's. Without it
+	// the queue would stamp each attempt anew, and a retry would be a second
+	// row. It must not block either.
+	Mint func() fleettime.Started
 
 	// Held is what records hold, as the attributes of a line saying they
 	// were refused, dropped or lost — the spend's tokens, the reads — so the
@@ -205,6 +213,21 @@ func (l *Ledger[K, B]) FlushWhere(ctx context.Context, pick func(K) bool) {
 	l.flush(ctx, pick, false)
 }
 
+// seal is key k's record with its instant fixed: Seal's, or Mint's where it
+// names none.
+func (l *Ledger[K, B]) seal(k K, b *B) *events.Event {
+	ev := l.records.Seal(k, b)
+	if ev == nil || !ev.Timestamp.IsZero() {
+		return ev
+	}
+	if l.records.Mint == nil {
+		ev.Timestamp = fleettime.New(nil, nil).Started().Shown()
+	} else {
+		ev.Timestamp = l.records.Mint().Shown()
+	}
+	return ev
+}
+
 // flush seals the buckets pick chooses — every one, for a nil pick — and,
 // where retry, takes the backlog with them, then publishes them in the order
 // they were sealed.
@@ -222,7 +245,7 @@ func (l *Ledger[K, B]) flush(ctx context.Context, pick func(K) bool, retry bool)
 			continue
 		}
 		l.seq++
-		out = append(out, sealed[B]{seq: l.seq, ev: l.records.Seal(k, b), bucket: b})
+		out = append(out, sealed[B]{seq: l.seq, ev: l.seal(k, b), bucket: b})
 		delete(l.open, k)
 	}
 	l.mu.Unlock()

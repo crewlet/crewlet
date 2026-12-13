@@ -61,7 +61,7 @@ assistant:
 	c.Helpers["helper"] = &answeringProvider{in: 30, out: 12}
 	eve := time.Date(2026, time.September, 23, 23, 59, 50, 0, time.UTC)
 	var reads atomic.Int64
-	e := &Engine{fleetTime: newFleetClock(), auxSpend: auxspend.NewLedger(pub),
+	e := &Engine{fleetTime: newFleetClock(), auxSpend: auxspend.NewLedger(pub, nil),
 		clock: func() time.Time {
 			if reads.Add(1)%2 == 1 {
 				return eve

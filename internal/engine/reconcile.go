@@ -334,8 +334,10 @@ func (p applyProgress) failedAttempts(target int64) int {
 }
 
 // stamp is the time as other nodes read it: the wall clock, in UTC. Every
-// instant this node writes for its peers, or compares with one they wrote,
-// goes through here — a monotonic reading means nothing in another process.
+// instant this node writes for its peers in its status row, or compares with
+// one they wrote there, goes through here — a monotonic reading means nothing
+// in another process. An event's instant is not one: the queue mints it on
+// fleet time ([queue.Options.Stamp]).
 func (r *Reconciler) stamp() time.Time { return r.now().UTC() }
 
 // snapshot reads the progress. The zero value is a node that has not ticked.
@@ -1033,7 +1035,6 @@ func (r *Reconciler) publishApplied(ctx context.Context, target coord.Activation
 		AppliedSubsystems: applied,
 		Error:             events.Diagnostic(message),
 	}, tracing.TraceOf(ctx))
-	ev.Timestamp = r.stamp()
 	// The NODE, not a seat: the payload deliberately leaves the reporter to
 	// the envelope (see the type's doc).
 	ev.Source = r.nodeID

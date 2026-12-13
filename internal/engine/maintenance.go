@@ -91,7 +91,7 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// waiting in a seat's held inbox, from being closed under it.
 		if queue := e.backends.Queue; queue != nil {
 			sweeper, err := a2a.NewSweeper(a2a.NewCoordStore(fleet), queue,
-				colleagueOwed{engine: e, runs: sandbox.NewCoordStore(fleet, e.FleetTime)}, nil)
+				colleagueOwed{engine: e, runs: sandbox.NewCoordStore(fleet, e.FleetTime)}, e.mint)
 			if err != nil {
 				// Logged rather than fatal, as a2aService is: unswept
 				// channels degrade a company, not down it.

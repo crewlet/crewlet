@@ -42,7 +42,7 @@ func TestARunsCondensationIsFiledUnderItsTurnAndFitsItsBudget(t *testing.T) {
 			t.Parallel()
 			e, _ := spendingEngine(t)
 			q := e.backends.Queue.(*memory.Queue)
-			e.auxSpend = auxspend.NewLedger(q)
+			e.auxSpend = auxspend.NewLedger(q, nil)
 			swapModel(t, e, fullBudgetModel{})
 
 			const budget = 4096

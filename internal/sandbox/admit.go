@@ -372,7 +372,7 @@ func (c *Coordinator) keepHeldOnRow(run PendingRun, trigger *events.Event, hold 
 	if hold.Condition == "" {
 		return false
 	}
-	ev, announced := announcementOf(run)
+	ev, announced := announcementOf(run, instant(c.mint))
 	if trigger == nil {
 		trigger = announced
 	}
@@ -650,7 +650,7 @@ func (c *Coordinator) liftAndRefire(kept refusedCompletion) {
 // so one re-fire is on its way at a time. See the package doc, "Kept
 // completions".
 func (c *Coordinator) refireLifted(run PendingRun, cond Condition) {
-	ev, trigger := announcementOf(run)
+	ev, trigger := announcementOf(run, instant(c.mint))
 	lifted := rowHold{cond: cond, number: run.Holds}
 	c.mu.Lock()
 	defer c.mu.Unlock()

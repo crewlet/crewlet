@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
@@ -237,6 +238,51 @@ func TestTheNewestParkNoticeWinsAnOutage(t *testing.T) {
 	if got := b.taken(); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("the broker took %q, want the newest notice of the seat that changed: %q",
 			got, want)
+	}
+}
+
+// A HELD NOTICE CARRIES ONE INSTANT THROUGH EVERY ATTEMPT: sealed on the mint
+// as it is noted, so the queue, which mints a missing instant on each publish,
+// finds one set at every retry, and a notice that landed after all on an
+// attempt reported failed is the one row the store keys on its instant and id.
+//
+// Mutation: hold the notice unsealed, and each attempt carries its own.
+func TestAHeldParkNoticeCarriesOneInstantThroughEveryAttempt(t *testing.T) {
+	t.Parallel()
+	n, _ := newNotices(t, time.Millisecond)
+	from := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	var tick sync.Mutex
+	at := from
+	mint := func() fleettime.Started {
+		tick.Lock()
+		defer tick.Unlock()
+		at = at.Add(time.Second)
+		now := at
+		return fleettime.New(func() time.Time { return now }, nil).Started()
+	}
+	n.mint = mint
+	client := queue.Options{Mint: mint}
+	var mu sync.Mutex
+	var carried []time.Time
+	publish := func(_ context.Context, ev *events.Event) error {
+		ev = client.Stamp(ev)
+		mu.Lock()
+		defer mu.Unlock()
+		carried = append(carried, ev.Timestamp)
+		if len(carried) < 3 {
+			return fmt.Errorf("publish crewlet.events.%s: %w", ev.Type, queue.ErrUnavailable)
+		}
+		return nil
+	}
+	n.post(t.Context(), publish, "pm", parkedNotice("pm", from.Add(time.Hour)))
+	eventually(t, "the held notice to land on its third attempt",
+		func() bool { mu.Lock(); defer mu.Unlock(); return len(carried) >= 3 })
+	mu.Lock()
+	defer mu.Unlock()
+	for i, got := range carried {
+		if want := from.Add(time.Second); !got.Equal(want) {
+			t.Errorf("attempt %d carried %v, want the instant sealed as it was noted, %v", i+1, got, want)
+		}
 	}
 }
 

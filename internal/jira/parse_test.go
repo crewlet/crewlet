@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -447,4 +448,42 @@ func mention(account, text string) map[string]any {
 		panic(err)
 	}
 	return node
+}
+
+// EVERY COPY IS SEQUENCED ON JIRA'S CLOCK, the delivery's `timestamp`, within
+// Jira's retry window: the assignee's copy and the lead's fallback alike, so
+// two updates of one issue order as Jira made them whichever node received
+// each. A delivery with no timestamp falls back to its receipt.
+//
+// Mutation: stamp only the first copy, or read another field, and it goes red.
+func TestEveryJiraCopyIsSequencedOnJirasClock(t *testing.T) {
+	t.Parallel()
+	reg := registry(t)
+	want := time.UnixMilli(1_718_000_000_000).UTC()
+	for _, tc := range []struct {
+		name string
+		w    types.RawWebhook
+		at   time.Time
+	}{
+		{"directed copies", issue("jira:issue_updated", acctLead,
+			map[string]any{"assignee": person(acctSWE)},
+			map[string]any{"comment": map[string]any{"author": person(acctLead), "body": mention(acctQA, "look")}}), want},
+		{"the lead's fallback", issue("jira:issue_created", acctStranger, nil, nil), want},
+		{"no timestamp", issue("jira:issue_created", acctStranger, nil,
+			map[string]any{"timestamp": "soon"}), time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			copies := route(t, parser(t, nil), reg, tc.w)
+			if len(copies) == 0 {
+				t.Fatal("nobody was woken")
+			}
+			for _, c := range copies {
+				if !c.Sequenced.At.Equal(tc.at) || c.Sequenced.Late != jira.DeliveryWindow {
+					t.Errorf("copy to %+v: Sequenced = %+v, want At %v within %v",
+						c.To, c.Sequenced, tc.at, jira.DeliveryWindow)
+				}
+			}
+		})
+	}
 }

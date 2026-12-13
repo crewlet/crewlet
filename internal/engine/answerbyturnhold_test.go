@@ -377,7 +377,9 @@ func answerAgainst(run sandbox.PendingRun, answer string) *events.Event {
 		AnsweredBy: "founder", AnsweredByKind: "human", OperatorID: "pat:founder-token",
 		LaunchID: run.LaunchID,
 	}, events.TraceContext{})
-	ev.Source = types.OperatorSource
+	// STAMPED AS THE QUEUE STAMPS IT, which a delivery off the control topic
+	// always is.
+	ev.Source, ev.Timestamp = types.OperatorSource, time.Now().UTC()
 	return ev
 }
 

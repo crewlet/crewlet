@@ -636,9 +636,9 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 	if ev == nil {
 		return errors.New("memory: nil event")
 	}
-	// THE ORIGIN FIRST, before a byte is written: the wire copy every
-	// consumer decodes and the event every listener is handed must name
-	// the same node. See [queue.Options.Stamp].
+	// THE ORIGIN AND THE INSTANT FIRST, before a byte is written: the wire
+	// copy every consumer decodes and the event every listener is handed
+	// must name the same node and instant. See [queue.Options.Stamp].
 	ev = q.contract.Stamp(ev)
 	// Serialised before the lock, and once: the bytes are what every
 	// consumer decodes from, so a failure here fails the publish exactly as

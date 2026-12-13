@@ -225,7 +225,6 @@ func (t *Trail) Emit(ctx context.Context, payload events.Payload) {
 		return
 	}
 	ev := events.NewFrom(payload, tracing.TraceOf(ctx))
-	ev.Timestamp = t.now()
 	ev.Source = t.node
 	// DETACHED, and bounded. See [PublishBudget].
 	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), PublishBudget)

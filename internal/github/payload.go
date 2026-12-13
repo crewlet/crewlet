@@ -154,6 +154,8 @@ type comment struct {
 	// most of what a review comment means.
 	Path string `json:"path"`
 	Line int    `json:"line"`
+	// CreatedAt is GitHub's instant for the comment, its place in its thread.
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type review struct {
@@ -162,7 +164,8 @@ type review struct {
 	User    user   `json:"user"`
 	// State is approved, changes_requested or commented, lowercased by
 	// GitHub on the webhook (the REST API upper-cases it).
-	State string `json:"state"`
+	State       string    `json:"state"`
+	SubmittedAt time.Time `json:"submitted_at"`
 }
 
 // changes is the before value an edit carries.
