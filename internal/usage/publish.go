@@ -595,9 +595,9 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 		// be before the day they fall on: a row counts in its charge's day.
 		// Unread, the marks stay for the next tick.
 		if marked && mark.Label != "" {
-			labelled, err := p.labelStart(ctx, mark.Label, loc)
-			if err != nil {
-				failed = append(failed, err)
+			labelled, labelErr := p.labelStart(ctx, mark.Label, loc)
+			if labelErr != nil {
+				failed = append(failed, labelErr)
 				olderSettled = false
 			} else if from.IsZero() || labelled.Before(from) {
 				from = labelled
