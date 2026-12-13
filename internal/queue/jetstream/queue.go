@@ -1037,11 +1037,29 @@ func capacityDifferences(want, got jetstream.StreamConfig) []string {
 		out = append(out, fmt.Sprintf("max_msg_size: running %d, this node %d",
 			got.MaxMsgSize, want.MaxMsgSize))
 	}
-	if got.Duplicates != want.Duplicates {
+	if declared := declaredDuplicates(want); got.Duplicates != declared {
 		out = append(out, fmt.Sprintf("duplicates: running %v, this node %v",
-			got.Duplicates, want.Duplicates))
+			got.Duplicates, declared))
 	}
 	return out
+}
+
+// declaredDuplicates is the window a stream created from want runs with: its
+// own, or for none the server's default, which nats-server's checkStreamCfg
+// holds to the stream's age. Read as 0, every stream that declares none was
+// reported as differing on every open, burying a real difference.
+//
+// A server's own cap (`jetstream { limits { duplicate_window } }`) lowers the
+// default too, but none below it boots: the events stream declares fifteen
+// minutes and such a server refuses it ([Queue.windowCause]).
+func declaredDuplicates(want jetstream.StreamConfig) time.Duration {
+	if want.Duplicates != 0 {
+		return want.Duplicates
+	}
+	if want.MaxAge != 0 && want.MaxAge < server.StreamDefaultDuplicatesWindow {
+		return want.MaxAge
+	}
+	return server.StreamDefaultDuplicatesWindow
 }
 
 // EnsureDomainStream provisions the stream a statelog domain declares.
