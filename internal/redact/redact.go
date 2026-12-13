@@ -457,7 +457,7 @@ func (r rule) apply(text string) string {
 		if v.run.form != runNone {
 			writeRun(r, &b, text, start, end, v.run)
 		} else {
-			r.write(&b, text[start:end], v.layer)
+			r.write(&b, text[start:end], int(v.layer))
 		}
 		done = end
 		if r.value != nil {
@@ -465,7 +465,7 @@ func (r rule) apply(text string) string {
 		}
 		if also := v.also; also[1] > also[0] {
 			b.WriteString(text[done:also[0]])
-			r.write(&b, text[also[0]:also[1]], v.alsoLayer)
+			r.write(&b, text[also[0]:also[1]], int(v.alsoLayer))
 			done, end = also[1], also[1]
 			prior = append(prior, also)
 		}
@@ -1677,7 +1677,7 @@ func readValue[T textual](whole T, start, end int, prior [][2]int, seen *textRea
 		v = unionReading(v, o)
 	}
 	if v.to > v.from && tIndex(whole[v.from:v.to], `\n`) >= 0 || v.also[1] > v.also[0] && tIndex(whole[v.also[0]:v.also[1]], `\n`) >= 0 {
-		layer := keyLayer(whole, start, prior)
+		layer := uint8(keyLayer(whole, start, prior))
 		v.layer, v.alsoLayer = layer, layer
 	}
 	return v
@@ -2259,7 +2259,6 @@ func labelEnd[T textual](text T, w, bound int) int {
 // pieces reads on with where the value runs past its window ([Stream]).
 type aValue struct {
 	from, to, decided int
-	unread, ran       bool
 	// The value's SEAMS are where the stretches the read depends on and
 	// the rule never replaces lie, which the keys' blocks are written apart
 	// from ([claims.apart]), each 0 where there is none. gutter is where, on
@@ -2271,16 +2270,9 @@ type aValue struct {
 	gutter, ending, opening int
 	// also is a second range a reading of an ambiguous first piece names,
 	// after [from, to), or zeros, and alsoSeams its own seams where the
-	// reading that named it read them ([unionReading]); firstQuote whether
-	// the read's key sat on a string's first piece after a quote.
-	also       [2]int
-	alsoSeams  [3]int
-	firstQuote bool
-	// layer and alsoLayer are the layer of escaped break the rule writes
-	// each range apart at, the key's string's ([keyLayer]), or 0 where the
-	// value holds no break, or the key stands in no string: one piece
-	// ([writeValue]).
-	layer, alsoLayer int
+	// reading that named it read them ([unionReading]).
+	also      [2]int
+	alsoSeams [3]int
 	// runs are the stretches of a key's last run the read went past to a
 	// value below ([valueRead.withRuns]), in order and apart, or none: the
 	// keys write a block over each ([claims.keyRuns]).
@@ -2291,6 +2283,15 @@ type aValue struct {
 	// ([runBound]), len(text) where none does: what decides to.
 	run  lineRun
 	stop int
+	// firstQuote is whether the read's key sat on a string's first piece
+	// after a quote. The bytes sit last, together, so the struct pads once:
+	// every read copies it by value.
+	unread, ran, firstQuote bool
+	// layer and alsoLayer are the layer of escaped break the rule writes
+	// each range apart at, the key's string's ([keyLayer]), or 0 where the
+	// value holds no break, or the key stands in no string: one piece
+	// ([writeValue]). A layer is at most 64 ([escapeLayer]).
+	layer, alsoLayer uint8
 }
 
 // seams is a password's value's seams, where the gutter of the key's line

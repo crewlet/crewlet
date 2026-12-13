@@ -1636,7 +1636,7 @@ func (s *ruleStage) decide(text []byte, at int, prior [][2]int, seen *textReads)
 	}
 	key, v, found := decideReadIn(s.r, text, at, prior, seen)
 	return event{key: key, v: [2]int{v.from, v.to}, seams: v.seams(), also: v.also, runs: v.runs, ran: v.ran,
-		run: v.run, stop: v.stop, layer: v.layer, alsoLayer: v.alsoLayer}, found
+		run: v.run, stop: v.stop, layer: int(v.layer), alsoLayer: int(v.alsoLayer)}, found
 }
 
 // scan decides the window from at, limit being where the decisions it can
