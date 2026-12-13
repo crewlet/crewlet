@@ -452,6 +452,13 @@ func TestATurnsCompletionSaysWhereItWasToldThrough(t *testing.T) {
 	e, _ := aRunningNode(t)
 	company := capabilityCompany(t, "Ship small changes.")
 	first, firstID := dispatchTurn(t, e, company)
+	// THE FIRST RECORD ON A LOG this node had applied nothing of: its
+	// dispatch read named no stream, and the record is still placed on one.
+	// The read is linearizable, so it is current through its own barrier
+	// (@1 of the empty log) whenever the applier applied that before the
+	// read answered; the turn is built as the one whose read beat the
+	// applier, the only case that reads its record's place back.
+	first.readThrough = types.ToldPosition{}
 	launchTurn(t, e, first, firstID)
 	rows := toldRows(t, e)
 	if len(rows) != 1 {
@@ -460,11 +467,6 @@ func TestATurnsCompletionSaysWhereItWasToldThrough(t *testing.T) {
 	next, _ := dispatchTurn(t, e, company)
 	if next.pending != nil || !next.readThrough.Ordered() {
 		t.Fatalf("the premise: an unchanged seat's turn writes %+v, read through %+v", next.pending, next.readThrough)
-	}
-	// THE FIRST RECORD ON A LOG this node had applied nothing of: its
-	// dispatch read named no stream, and the record is still placed on one.
-	if !first.readThrough.KeyedTo.IsZero() {
-		t.Fatalf("the premise: the first dispatch read named a stream, %+v", first.readThrough)
 	}
 	for _, c := range []struct {
 		name string
