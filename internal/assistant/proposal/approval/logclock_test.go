@@ -14,10 +14,10 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 )
 
-// A BROWSER CALL'S CLAIM WINDOW CLOSES EXACTLY AT ITS EDGE ON THE ASSISTANT
-// LOG'S CLOCK, on a node an hour ahead of it and on one an hour behind
-// (ADR-0210): a nanosecond before, a claim is taken and an unanswered report
-// is not due; at the edge, a claim is refused and the call settles failed.
+// A BROWSER CALL'S CLAIM WINDOW CLOSES AT ITS EDGE ON THE ASSISTANT LOG'S
+// CLOCK, on a node an hour ahead of it and on one an hour behind (ADR-0210):
+// a nanosecond before, a claim is taken and an unanswered report is not due;
+// past the edge's microsecond, a claim is refused and the call settles failed.
 // The node's own clock, unmeasured, is its fleet time too. Mutation: judge
 // the window on the node's fleet clock, its raw clock or time.Now.
 func TestAClaimWindowClosesAtItsEdgeOnTheLogsClockWhateverTheNodeReads(t *testing.T) {
@@ -48,7 +48,7 @@ func TestAClaimWindowClosesAtItsEdgeOnTheLogsClockWhateverTheNodeReads(t *testin
 
 				at := approvaltest.NewFleet()
 				id = browserCall(t, at, ada)
-				at.Set(edge)
+				at.Set(edge.Add(time.Microsecond))
 				err = send(at, id)
 				var decided *approval.Decided
 				switch {

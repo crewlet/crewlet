@@ -1059,9 +1059,12 @@ Both ends are written, in order: the blocker's row is read first, so a blocker
 that is gone, tombstoned or already at its 64 dependents refuses the edge before
 anything is published. Then the authored edge lands, then the mirror. The mirror
 is **best effort** (the edge is durable without it), so one that lost its race
-leaves a **one-sided** edge and the `tracker` duty writes the missing commit 30
-seconds later. That repair is the only wake the blocker's side gets: the
-authored commit routes to the *dependent's* watchers.
+leaves a **one-sided** edge and the `tracker` duty writes the missing commit
+once 30 seconds have passed on the tracker log's own clock since the log took
+the edge, whatever the writer's or the duty node's clock says. A pass that
+cannot read that clock repairs nothing and fails, logged as
+`maintenance_tick_failed`, until one can. That repair is the only wake the
+blocker's side gets: the authored commit routes to the *dependent's* watchers.
 
 When the mirror can never be written (blocker gone, removed since, or full), the
 edge is stamped **permanently** one-sided and never retried. Both states are in

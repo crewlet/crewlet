@@ -43,6 +43,17 @@ type DutyDeps struct {
 	// records to the company would make an abandoned walk's completion
 	// indistinguishable from the gesture that abandoned it.
 	NodeID string
+
+	// LogClock is the tracker log's clock, which the one-sided repair ages
+	// an edge's broker instant on ([OneSidedRepairAge]). Nil reads as a
+	// clock that never answers: that pass repairs nothing and says so.
+	LogClock LogClock
+}
+
+// LogClock reads the tracker log's clock now: its stream leader's, the clock
+// every record's broker instant is stamped on (ADR-0210).
+type LogClock interface {
+	Clock(ctx context.Context) (time.Time, error)
 }
 
 // Jobs is the tracker's housekeeping, as the maintenance worker's own shape:
@@ -949,12 +960,18 @@ func (d *duty) pendingOneSided(ctx context.Context) (bool, error) {
 // repairOneSided settles every one-sided edge old enough to be abandoned: it
 // writes the mirror commit a dependency gesture never reached or, where the
 // blocker can never take it, stamps the edge permanently one-sided. Aged by
-// [OneSidedRepairAge] so it never races a running gesture, whose mirror and
-// this one would be two records on one subject and two wakes. The pass's line
-// counts mirrors (the repair working) apart from stamps (a dependency somebody
-// must resolve by hand).
+// [OneSidedRepairAge] on the tracker log's clock, read ONCE per pass, so it
+// never races a running gesture, whose mirror and this one would be two
+// records on one subject and two wakes; a pass that cannot read that clock
+// repairs nothing, and no other clock stands in. The pass's line counts
+// mirrors (the repair working) apart from stamps (a dependency somebody must
+// resolve by hand). `now` names the operations, and judges nothing.
 func (d *duty) repairOneSided(ctx context.Context, now, _ time.Time) (int64, error) {
-	edges, err := ScanOneSided(ctx, d.deps.DB.Reader(), now.Add(-OneSidedRepairAge), WalkBatch)
+	logNow, err := d.trackerLogNow(ctx)
+	if err != nil {
+		return 0, err
+	}
+	edges, err := ScanOneSided(ctx, d.deps.DB.Reader(), logNow.Add(-OneSidedRepairAge), WalkBatch)
 	if err != nil {
 		return 0, err
 	}
@@ -986,6 +1003,25 @@ func (d *duty) repairOneSided(ctx context.Context, now, _ time.Time) (int64, err
 			"edges", settled, "mirrored", mirrored, "final", stamped)
 	}
 	return settled, nil
+}
+
+// trackerLogNow reads the tracker log's clock for one pass: an error where it
+// could not, a zero reading included, so the pass judges no edge on it.
+func (d *duty) trackerLogNow(ctx context.Context) (time.Time, error) {
+	if d.deps.LogClock == nil {
+		return time.Time{}, errors.New("worklet: the one-sided repair has no " +
+			"tracker log clock (DutyDeps.LogClock), so no edge's age can be judged")
+	}
+	at, err := d.deps.LogClock.Clock(ctx)
+	if err == nil && at.IsZero() {
+		err = errors.New("it read no instant")
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("worklet: read the tracker log's clock, "+
+			"which the one-sided repair ages an edge on; no edge is repaired "+
+			"until it reads: %w", err)
+	}
+	return at, nil
 }
 
 // leads is the duty's lead map, nil unless supplied. Nil is valid: a repair's

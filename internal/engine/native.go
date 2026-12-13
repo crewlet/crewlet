@@ -91,6 +91,10 @@ type native struct {
 	pages  *doclet.Store
 	chat   *chatlet.Store
 
+	// trackerLog is the tracker log's clock beside writer, which the duty's
+	// one-sided repair ages an edge's broker instant on (ADR-0210).
+	trackerLog worklet.LogClock
+
 	// trackerReader, pageReader and chatReader are the tool surfaces' read
 	// paths, each nil where the company keeps that half elsewhere, which every
 	// question about the TOOLS reads ([Engine.nativeHalves]).
@@ -319,6 +323,7 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 		if err != nil {
 			return fmt.Errorf("engine: Worklet writer: %w", err)
 		}
+		n.trackerLog = running.log
 		// THROUGH THE DOMAIN'S OWN READ AUTHORITY, so a level asked for is a
 		// level served; the same reader the file rows use.
 		n.trackerReader = n.trackerFiles

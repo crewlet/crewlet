@@ -595,7 +595,7 @@ func loggedTrackerWorker(t *testing.T, r *roundTrip, out *bytes.Buffer) *mainten
 	t.Helper()
 	w, err := maintenance.New(maintenance.Options{
 		Jobs: worklet.Jobs(worklet.DutyDeps{
-			DB: r.db, Writer: r.writer, NodeID: "node-a",
+			DB: r.db, Writer: r.writer, NodeID: "node-a", LogClock: r.log,
 			Logger: slog.New(slog.NewTextHandler(out, nil)),
 		}),
 		Now: func() time.Time { return wednesday },

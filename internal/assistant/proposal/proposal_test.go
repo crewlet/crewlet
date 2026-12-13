@@ -269,7 +269,7 @@ func TestAProposalsStateNowIsDecidedOnRead(t *testing.T) {
 		if got := stateAt(p, noon.Add(proposal.UnknownAfter-time.Second)); got != state {
 			t.Errorf("a %s proposal still inside its grant reads %s", state, got)
 		}
-		if got := stateAt(p, noon.Add(proposal.UnknownAfter)); got != wire.ProposalUnknown {
+		if got := stateAt(p, noon.Add(proposal.UnknownAfter+time.Microsecond)); got != wire.ProposalUnknown {
 			t.Errorf("a %s proposal with no settlement past UnknownAfter reads %s", state, got)
 		}
 	}
@@ -327,7 +327,8 @@ func TestAParkedTurnLapsesWhenNoneOfItsProposalsCanMove(t *testing.T) {
 			noon.Add(proposal.BrowserClaimWindow + proposal.BrowserLapseGrace - time.Second), false},
 		{"a browser call no tab claimed in its window and grace", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApproved, CreatedAt: noon,
-			ExpiresAt: lapseAt(noon.Add(proposal.TTL))}}, noon.Add(proposal.BrowserClaimWindow + proposal.BrowserLapseGrace), true},
+			ExpiresAt: lapseAt(noon.Add(proposal.TTL))}},
+			noon.Add(proposal.BrowserClaimWindow + proposal.BrowserLapseGrace + time.Microsecond), true},
 		{"a claimed browser step inside its report window", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon, DecidedAt: noon,
 			Path: wire.BrowserActionPath + "browser.act", ExpiresAt: lapseAt(noon.Add(proposal.TTL))}},
@@ -335,7 +336,7 @@ func TestAParkedTurnLapsesWhenNoneOfItsProposalsCanMove(t *testing.T) {
 		{"a claimed browser step never reported past its report window", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon, DecidedAt: noon,
 			Path: wire.BrowserActionPath + "browser.act", ExpiresAt: lapseAt(noon.Add(proposal.TTL))}},
-			noon.Add(proposal.BrowserStepWindow + proposal.BrowserLapseGrace), true},
+			noon.Add(proposal.BrowserStepWindow + proposal.BrowserLapseGrace + time.Microsecond), true},
 		{"a hand-off the person is still signing in through, past the proposal's own expiry",
 			[]assistantdomain.Proposal{{Scope: wire.ScopeBrowser, State: wire.ProposalApplying,
 				CreatedAt: noon, DecidedAt: noon.Add(10 * time.Minute),
@@ -345,7 +346,7 @@ func TestAParkedTurnLapsesWhenNoneOfItsProposalsCanMove(t *testing.T) {
 			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon,
 			DecidedAt: noon.Add(10 * time.Minute), Path: wire.BrowserActionPath + "browser.handoff",
 			ExpiresAt: lapseAt(noon.Add(proposal.TTL))}},
-			noon.Add(10*time.Minute + proposal.BrowserHandoffWindow + proposal.BrowserLapseGrace), true},
+			noon.Add(10*time.Minute + proposal.BrowserHandoffWindow + proposal.BrowserLapseGrace + time.Microsecond), true},
 	}
 	for _, c := range cases {
 		if got := proposal.Lapsed(c.ps, fixedAt(c.at), proposal.LogAt(c.at)); got != c.want {

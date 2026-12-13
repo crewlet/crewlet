@@ -29,13 +29,14 @@ func brokerStamped() (unclaimed, step, handoff, write assistantdomain.Proposal) 
 	return unclaimed, step, handoff, write
 }
 
-// A WINDOW THAT AGES WHAT THE ASSISTANT LOG STAMPED FIRES EXACTLY AT ITS EDGE ON
-// THAT LOG'S CLOCK, on a node an hour ahead of it and on one an hour behind
+// A WINDOW THAT AGES WHAT THE ASSISTANT LOG STAMPED FIRES AT ITS EDGE ON THAT
+// LOG'S CLOCK, on a node an hour ahead of it and on one an hour behind
 // (ADR-0210): the claim, a step's and a hand-off's report, the cutoffs the
 // backstop nominates by, and a write's unknown, each a nanosecond before its
-// edge and at it. The node's clock, unmeasured, is its fleet time too, so a
-// judge that read either goes red by an hour. Mutation: judge any window on
-// the fleet clock, the raw node clock or time.Now.
+// edge and once past its edge's microsecond. The node's clock, unmeasured, is
+// its fleet time too, so a judge that read either goes red by an hour.
+// Mutation: judge any window on the fleet clock, the raw node clock or
+// time.Now.
 func TestABrokerStampedWindowFiresAtItsEdgeOnTheLogsClockWhateverTheNodeReads(t *testing.T) {
 	t.Parallel()
 	unclaimed, step, handoff, write := brokerStamped()
@@ -70,13 +71,14 @@ func TestABrokerStampedWindowFiresAtItsEdgeOnTheLogsClockWhateverTheNodeReads(t 
 			if w.fires(fixedAt(before.Add(skew)), proposal.LogAt(before)) {
 				t.Errorf("on a node %s off the log, %s fired a nanosecond before its edge", skew, w.name)
 			}
-			if !w.fires(fixedAt(w.edge.Add(skew)), proposal.LogAt(w.edge)) {
-				t.Errorf("on a node %s off the log, %s did not fire at its edge", skew, w.name)
+			past := w.edge.Add(time.Microsecond)
+			if !w.fires(fixedAt(past.Add(skew)), proposal.LogAt(past)) {
+				t.Errorf("on a node %s off the log, %s did not fire past its edge", skew, w.name)
 			}
 		}
 		// THE CUTOFFS the backstop's SQL nominates by are the very stamps at
-		// each window's edge, and a stamp is nominated when it is at or
-		// before its cutoff.
+		// each window's edge, and a stamp is nominated only when it is
+		// strictly before its cutoff, so at the edge none is yet.
 		cuts := []struct {
 			name       string
 			edge, want time.Time
@@ -93,6 +95,47 @@ func TestABrokerStampedWindowFiresAtItsEdgeOnTheLogsClockWhateverTheNodeReads(t 
 			if got := c.cut(proposal.BrowserCutoffs(proposal.LogAt(c.edge))); !got.Equal(c.want) {
 				t.Errorf("at its edge on the log the %s cutoff is %v, want the stamp %v", c.name, got, c.want)
 			}
+		}
+	}
+}
+
+// A WINDOW ON A STORED STAMP IS NEVER EARLY ON THE BROKER'S NANOSECONDS
+// (ADR-0210): the log stores its broker's instant floored to the microsecond,
+// so a stamp read as noon may have been taken up to a microsecond after it.
+// Every window stays shut through its edge's whole microsecond and passes at
+// the next. Mutation: judge at the edge, or on the raw reading, and a window
+// fires early.
+func TestAWindowOnAStoredStampIsNeverEarlyOnTheBrokersNanoseconds(t *testing.T) {
+	t.Parallel()
+	unclaimed, step, handoff, write := brokerStamped()
+	claimed := step.DecidedAt
+	grace := proposal.BrowserLapseGrace
+	lapsed := func(p assistantdomain.Proposal) func(time.Time) bool {
+		return func(at time.Time) bool {
+			return proposal.Lapsed([]assistantdomain.Proposal{p}, fixedAt(at), proposal.LogAt(at))
+		}
+	}
+	for _, w := range []struct {
+		name  string
+		edge  time.Time
+		fires func(at time.Time) bool
+	}{
+		{"the claim", noon.Add(proposal.BrowserClaimWindow),
+			func(at time.Time) bool { return !proposal.ClaimOpen(unclaimed, proposal.LogAt(at)) }},
+		{"an unclaimed call's lapse", noon.Add(proposal.BrowserClaimWindow + grace), lapsed(unclaimed)},
+		{"a step's report", claimed.Add(proposal.BrowserStepWindow + grace), lapsed(step)},
+		{"a hand-off's report", claimed.Add(proposal.BrowserHandoffWindow + grace), lapsed(handoff)},
+		{"a write's unknown", noon.Add(proposal.UnknownAfter), func(at time.Time) bool {
+			return proposal.StateNow(write, fixedAt(at), proposal.LogAt(at)) == wire.ProposalUnknown
+		}},
+	} {
+		for _, inside := range []time.Duration{0, time.Microsecond - time.Nanosecond} {
+			if w.fires(w.edge.Add(inside)) {
+				t.Errorf("%s fired %s past its edge, inside the stamp's microsecond", w.name, inside)
+			}
+		}
+		if !w.fires(w.edge.Add(time.Microsecond)) {
+			t.Errorf("%s did not fire a microsecond past its edge", w.name)
 		}
 	}
 }

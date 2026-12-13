@@ -17,7 +17,8 @@ import (
 // exactly when Lapsed says it can still move it. A twin that held a turn on a
 // settled proposal (an earlier browser read already applied, its expiry
 // fifteen minutes out) would let an eval pass that the backstop fails.
-// Mutation: drop the settled case from holds and the applied rows go red.
+// Mutation: drop the settled case from holds and the applied rows go red;
+// compare a browser stamp at or before its cutoff and an edge goes red.
 func TestTheTwinHoldsATurnExactlyWhileLapsedSaysItWaits(t *testing.T) {
 	t.Parallel()
 	made := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
@@ -37,11 +38,22 @@ func TestTheTwinHoldsATurnExactlyWhileLapsedSaysItWaits(t *testing.T) {
 			}
 		}
 	}
+	// AND AT EVERY WINDOW'S EDGE, inside its microsecond and just past it,
+	// where the stored stamp's floor decides (ADR-0210).
+	var edges []time.Duration
+	for _, edge := range []time.Duration{
+		proposal.BrowserClaimWindow + proposal.BrowserLapseGrace,
+		5*time.Second + proposal.UnknownAfter,
+		5*time.Second + proposal.BrowserStepWindow + proposal.BrowserLapseGrace,
+		5*time.Second + proposal.BrowserHandoffWindow + proposal.BrowserLapseGrace,
+	} {
+		edges = append(edges, edge, edge+time.Microsecond-time.Nanosecond, edge+time.Microsecond)
+	}
 	for _, within := range []time.Duration{0, fleettime.WindowClockErr, 3 * fleettime.WindowClockErr} {
 		for _, p := range shapes {
-			for _, after := range []time.Duration{time.Second, 44 * time.Second, 46 * time.Second,
+			for _, after := range append([]time.Duration{time.Second, 44 * time.Second, 46 * time.Second,
 				3 * time.Minute, 4 * time.Minute, 15*time.Minute - 2*within, 15 * time.Minute,
-				16 * time.Minute, time.Hour} {
+				16 * time.Minute, time.Hour}, edges...) {
 				now := made.Add(after)
 				fleet := aheadBy(now, within).Pinned()
 				for _, onLog := range []proposal.LogReading{proposal.LogAt(now), {}} {
