@@ -81,9 +81,9 @@ func (c *LiveCall) sameCall(turnID, phase string, iteration int) bool {
 // call of its own: a fresh placeholder, rounds not judged against the failed
 // attempt's, and neither its prompt nor its clock. Read as the same call, its
 // first rounds would drop as stale and the seat would draw the earlier failure
-// while the review reruns. A failed attempt's stragglers never reach here: the
-// reorder guard drops an older start and [LiveState.applyProgress]'s guard every
-// round not newer than the failure.
+// while the review reruns. A failed attempt's stragglers never reach here:
+// [LiveState.applyProgress] drops every round after its phase finished until
+// the phase starts again.
 func (c *LiveCall) runningAs(turnID, phase string, iteration int) bool {
 	return c.sameCall(turnID, phase, iteration) && c.InProgress
 }
@@ -143,34 +143,27 @@ func (s *LiveState) applyProgress(env Envelope, payload map[string]any) string {
 	phase := str(payload, "phase")
 	iteration := num(payload, "iteration")
 	roundNum := num(payload, "round_num")
-	at := newStamp(env.Timestamp)
 
-	// The phase already published its completion and this round is not
-	// newer than it: a straggler that lost a cross-topic race, not live
-	// work. Seeding a call from it would put a permanent in-flight row on
-	// a finished phase. A phase that RUNS AGAIN under the same coordinates
-	// — the review of a parked turn's resume that is held or retried
-	// ([CallVersions]) — streams rounds newer than the completion the
-	// attempt before it published, and they pass through. Keyed on turn id,
-	// so a loop run outside the turn engine is never matched against an
-	// unrelated one.
-	if turnID != "" {
-		if finished, ok := s.finishedCalls.get(callKey(turnID, phase, iteration)); ok {
-			if at.empty() || !at.after(finished) {
-				return ""
-			}
-		}
+	// The phase already published its completion: a straggler, not live
+	// work, and seeding a call from it would put a permanent in-flight row
+	// on a finished phase. A phase that RUNS AGAIN under the same
+	// coordinates (a parked turn's review held or retried, [CallVersions])
+	// starts again first, which clears the mark. Keyed on turn id, so a
+	// loop run outside the turn engine is never matched against an
+	// unrelated one. And a superseded holder's round moves nothing: see
+	// [agentLive.superseded].
+	if turnID != "" && s.finishedCalls.has(callKey(turnID, phase, iteration)) ||
+		agent.superseded(env.Type, payload) {
+		return ""
 	}
 
-	switch {
-	case cur.runningAs(turnID, phase, iteration):
-		// THE OPENING FRAME IS THE ONLY CARRIER OF THE PROMPT, and it
-		// travels on a different subject from the rounds, so it can land
-		// after one of them. Dropping it as stale would leave the call with
-		// no prompt for its whole life — the one moment an operator most
-		// wants to know what the model was actually told. It fills in what
-		// it alone carries and moves nothing else: not the round, not the
-		// tokens, not the clock.
+	if cur.runningAs(turnID, phase, iteration) {
+		// THE OPENING FRAME IS THE ONLY CARRIER OF THE PROMPT, and it can
+		// land after one of the rounds. Dropping it as stale would leave the
+		// call with no prompt for its whole life — the one moment an
+		// operator most wants to know what the model was actually told. It
+		// fills in what it alone carries and moves nothing else: not the
+		// round, not the tokens, not the clock.
 		if roundNum == openingRound && cur.RoundNum > openingRound {
 			was := *cur
 			if cur.Prompt == "" {
@@ -188,18 +181,15 @@ func (s *LiveState) applyProgress(env Envelope, payload map[string]any) string {
 		if roundNum < cur.RoundNum {
 			return ""
 		}
-	case cur != nil && !at.empty() && newStamp(cur.UpdatedAt).after(at):
-		// A different call of the same turn, and the one held is newer.
-		return ""
 	}
 
-	// Moved BELOW both guards. It used to run first, so a straggler that
-	// lost the cross-topic race — a progress round arriving after its phase
-	// had already completed — flipped the seat to "working" and then
-	// returned "" at the guard. Nothing was pushed, so nothing ever
-	// corrected it: the seat sat rendering as working, with no live call to
-	// show, until the next real round. A round this function is about to
-	// discard must not move the seat either.
+	// Moved BELOW both guards. It used to run first, so a straggler — a
+	// progress round arriving after its phase had already completed —
+	// flipped the seat to "working" and then returned "" at the guard.
+	// Nothing was pushed, so nothing ever corrected it: the seat sat
+	// rendering as working, with no live call to show, until the next real
+	// round. A round this function is about to discard must not move the
+	// seat either.
 	agent = s.ensureAgent(id)
 	agent.working()
 	s.touchTurn(agent, env, payload, StagePhase)
@@ -238,8 +228,7 @@ func (s *LiveState) applyProgress(env Envelope, payload map[string]any) string {
 
 	// CARRIED, never restamped: the call started when it started, and a
 	// round landing is not a new beginning. A progress round that arrives
-	// before its own phase_started (different subjects, no ordering) opens
-	// the clock instead.
+	// before its own phase_started opens the clock instead.
 	startedAt := env.Timestamp
 	if cur.runningAs(turnID, phase, iteration) && cur.StartedAt != "" {
 		startedAt = cur.StartedAt
@@ -450,7 +439,7 @@ func (s *LiveState) clearCalls(a *agentLive) {
 // — and clears the live row. Only when the completed phase MATCHES its turn's
 // live call: a late completion for a prior phase must not wipe a newer phase's
 // row.
-func (s *LiveState) finishLiveCall(agent *agentLive, env Envelope, payload map[string]any) {
+func (s *LiveState) finishLiveCall(agent *agentLive, payload map[string]any) {
 	turnID := str(payload, "turn_id")
 	phase := str(payload, "phase")
 	iteration := num(payload, "iteration")
@@ -460,7 +449,7 @@ func (s *LiveState) finishLiveCall(agent *agentLive, env Envelope, payload map[s
 	// for a failed phase, and for a completion that arrives with no live
 	// call to clear.
 	if turnID != "" {
-		s.finishedCalls.put(callKey(turnID, phase, iteration), newStamp(env.Timestamp))
+		s.finishedCalls.put(callKey(turnID, phase, iteration))
 	}
 	// A failed phase deliberately keeps its frozen call on screen. Only a
 	// clean completion clears.

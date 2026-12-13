@@ -198,7 +198,7 @@ func TestAFlowReadsTheSeatsStopReasonAndItsReset(t *testing.T) {
 	s.Apply(env("budget_meters", map[string]any{"meter_id": "m-1", "seq": 1, "timezone": "UTC",
 		"org": map[string]any{"windows": []any{}}}, streamOnly))
 	run := func(turnID, agent, item string, status livestate.ExecutorStatus, started, paused string) livestate.ExecutorRecord {
-		return livestate.ExecutorRecord{LaunchID: "l-" + turnID, WrittenAt: now, Entry: livestate.ExecutorEntry{
+		return livestate.ExecutorRecord{LaunchID: "l-" + turnID, Entry: livestate.ExecutorEntry{
 			TurnID: turnID, AgentID: agent, Status: status, StartedAt: started, PausedAt: paused,
 			WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: item, Key: "ENG-" + item, Project: "ENG"},
 		}}
@@ -260,7 +260,7 @@ func TestAParkedRunHoldsItsSeatOnlyAtItsCap(t *testing.T) {
 	s.Apply(env("budget_meters", map[string]any{"meter_id": "m-1", "seq": 1, "timezone": "UTC",
 		"org": map[string]any{"windows": []any{}}}, streamOnly))
 	run := func(turnID, item string, status livestate.ExecutorStatus, paused string) livestate.ExecutorRecord {
-		return livestate.ExecutorRecord{LaunchID: "l-" + turnID, WrittenAt: now, Entry: livestate.ExecutorEntry{
+		return livestate.ExecutorRecord{LaunchID: "l-" + turnID, Entry: livestate.ExecutorEntry{
 			TurnID: turnID, AgentID: "id-ops", Status: status, StartedAt: "2026-10-27T22:00:00Z",
 			PausedAt: paused,
 			WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: item, Key: "ENG-" + item, Project: "ENG"},

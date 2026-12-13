@@ -85,9 +85,11 @@ func (s *LiveState) SeededFrom() (eventfan.Coverage, bool) {
 // the seat had when the turn ran, which two seats may share, and grouped by it
 // one seat's newest turn would be filed as its namesake's last turn as well.
 //
-// Through the same guards the stream moves them under: a last turn replaces
-// only an older one, and a parked turn lands only where the stream has not
-// already put that turn on the seat, and never for a turn it has seen end.
+// A SEED FILLS ONLY WHAT NO LIVE EVENT SET since the last feed gap (the package
+// doc's ORDERING): a last turn lands on a seat whose last turn the stream has
+// not set, a parked turn where the stream has not moved that turn and never for
+// one it saw end, and a turn the store says ended leaves a seat the stream has
+// not moved it on since, which is a gap having hidden its end.
 func (s *LiveState) seedTurns(turns []store.Turn) []string {
 	bySeat := map[string][]store.Turn{}
 	for _, t := range turns {
@@ -114,9 +116,10 @@ func (s *LiveState) seedTurns(turns []store.Turn) []string {
 			case t.Failed:
 				outcome = OutcomeFailed
 			}
-			ended := t.EndedAt.UTC().Format(time.RFC3339Nano)
-			s.setLastTurn(agent, LastTurn{TurnID: t.TurnID, EndedAt: ended, Outcome: outcome},
-				newStamp(ended))
+			if !agent.lastTurnLive {
+				agent.lastTurn = &LastTurn{TurnID: t.TurnID,
+					EndedAt: t.EndedAt.UTC().Format(time.RFC3339Nano), Outcome: outcome}
+			}
 			break
 		}
 		// EVERY TURN IT LEFT PARKED, since a seat may hold several at once
@@ -124,10 +127,14 @@ func (s *LiveState) seedTurns(turns []store.Turn) []string {
 		// is running or died mid-flight, and from the store those look
 		// identical — so it is not claimed as either.
 		for _, t := range list {
-			if !t.Parked || agent.turns[t.TurnID] != nil {
+			held := agent.turns[t.TurnID]
+			switch {
+			case held != nil && held.live, s.endedTurns.has(t.TurnID):
 				continue
-			}
-			if _, ended := s.endedTurns.get(t.TurnID); ended {
+			case t.Complete:
+				delete(agent.turns, t.TurnID)
+				continue
+			case !t.Parked:
 				continue
 			}
 			if agent.turns == nil {
@@ -139,7 +146,7 @@ func (s *LiveState) seedTurns(turns []store.Turn) []string {
 				StartedAt: t.StartedAt.UTC().Format(time.RFC3339Nano),
 				Stage:     StageParked,
 				failed:    t.Failed,
-			}, at: newStamp(t.EndedAt.UTC().Format(time.RFC3339Nano))}
+			}}
 		}
 		if !sameTurnOverlay(before, agent.overlay()) {
 			moved = append(moved, id)

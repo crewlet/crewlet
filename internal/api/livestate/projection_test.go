@@ -430,13 +430,13 @@ func TestAStartedRunNamesItsItemAndItsOwner(t *testing.T) {
 }
 
 // record is one durable run as the reconcile is handed it.
-func record(turnID string, status livestate.ExecutorStatus, launch string, written time.Time) livestate.ExecutorRecord {
+func record(turnID string, status livestate.ExecutorStatus, launch string) livestate.ExecutorRecord {
 	return livestate.ExecutorRecord{
 		Entry: livestate.ExecutorEntry{
 			TurnID: turnID, Role: "Coder", AgentHandle: "coder", Status: status,
 			StartedAt: "2026-06-14T11:00:00Z", Owner: "core-2", Task: "from the record",
 		},
-		LaunchID: launch, WrittenAt: written,
+		LaunchID: launch,
 	}
 }
 
@@ -477,10 +477,10 @@ func TestReconcileSeedsWhatTheEventsNeverSaid(t *testing.T) {
 	// question for days, or still coding — saw none of their starts.
 	s := sandboxState(t)
 	change := s.ReconcileExecutors([]livestate.ExecutorRecord{
-		record("tn-parked", livestate.ExecutorAwaiting, "l-1", fixtureNow.Add(-72*time.Hour)),
-		record("tn-running", livestate.ExecutorRunning, "l-2", fixtureNow.Add(-time.Minute)),
+		record("tn-parked", livestate.ExecutorAwaiting, "l-1"),
+		record("tn-running", livestate.ExecutorRunning, "l-2"),
 		// A run whose turn has taken its result back is over.
-		record("tn-resumed", livestate.ExecutorStatus("resumed"), "l-3", fixtureNow),
+		record("tn-resumed", livestate.ExecutorStatus("resumed"), "l-3"),
 	}, fixtureNow)
 
 	if !change.Executors {
@@ -497,8 +497,8 @@ func TestReconcileSeedsWhatTheEventsNeverSaid(t *testing.T) {
 		t.Errorf("runs = %v, want %v", got, want)
 	}
 	if again := s.ReconcileExecutors([]livestate.ExecutorRecord{
-		record("tn-parked", livestate.ExecutorAwaiting, "l-1", fixtureNow.Add(-72*time.Hour)),
-		record("tn-running", livestate.ExecutorRunning, "l-2", fixtureNow.Add(-time.Minute)),
+		record("tn-parked", livestate.ExecutorAwaiting, "l-1"),
+		record("tn-running", livestate.ExecutorRunning, "l-2"),
 	}, fixtureNow.Add(time.Second)); again.Executors {
 		t.Error("a reconcile that found nothing new reported a move, which pushes the panel for nothing")
 	}
@@ -514,7 +514,7 @@ func TestReconcileDoesNotResurrectARunWhoseCompletionLanded(t *testing.T) {
 	s.Apply(env("executor_finished", map[string]any{"turn_id": "tn-1", "launch_id": "l-1"}))
 
 	s.ReconcileExecutors([]livestate.ExecutorRecord{
-		record("tn-1", livestate.ExecutorRunning, "l-1", fixtureNow),
+		record("tn-1", livestate.ExecutorRunning, "l-1"),
 	}, fixtureNow.Add(time.Second))
 	if runs := s.ActiveExecutors(); len(runs) != 0 {
 		t.Errorf("runs = %+v, want the completed job kept off the panel", runs)
@@ -522,28 +522,33 @@ func TestReconcileDoesNotResurrectARunWhoseCompletionLanded(t *testing.T) {
 
 	// A RELAUNCH in the same turn is another job, and it is shown.
 	s.ReconcileExecutors([]livestate.ExecutorRecord{
-		record("tn-1", livestate.ExecutorRunning, "l-2", fixtureNow.Add(time.Minute)),
+		record("tn-1", livestate.ExecutorRunning, "l-2"),
 	}, fixtureNow.Add(2*time.Second))
 	if runs := s.ActiveExecutors(); len(runs) != 1 {
 		t.Errorf("runs = %+v, want the relaunched job shown", runs)
 	}
 }
 
-func TestReconcileDoesNotResurrectAFailedRun(t *testing.T) {
+// A RUN'S END COVERS ITS OWN LAUNCH AND NO OTHER: a failure names the job it
+// ended as a completion does, so the record that still describes that job is
+// one that has not caught up, and a relaunch of the same turn is shown.
+func TestARunsFailureCoversOnlyItsOwnLaunch(t *testing.T) {
 	t.Parallel()
-	// A failure names no job, so the record's own last write decides: one
-	// not written since the failure is the failed run's.
 	s := sandboxState(t)
-	s.Apply(env("executor_launched", sandboxPayload("tn-1")))
-	s.Apply(env("executor_failed", map[string]any{"turn_id": "tn-1"},
-		at("2026-06-14T12:10:00Z")))
+	s.Apply(env("executor_launched", with(sandboxPayload("tn-1"), map[string]any{"launch_id": "l-1"})))
+	s.Apply(env("executor_failed", map[string]any{"turn_id": "tn-1", "launch_id": "l-1"}, id("e2")))
 
-	stale := time.Date(2026, 6, 14, 12, 9, 0, 0, time.UTC)
 	s.ReconcileExecutors([]livestate.ExecutorRecord{
-		record("tn-1", livestate.ExecutorRunning, "l-1", stale),
-	}, fixtureNow)
+		record("tn-1", livestate.ExecutorRunning, "l-1"),
+	}, fixtureNow.Add(time.Second))
 	if runs := s.ActiveExecutors(); len(runs) != 0 {
-		t.Errorf("runs = %+v, want the failed run kept off the panel", runs)
+		t.Errorf("runs = %+v, want the failed launch kept off the panel", runs)
+	}
+	s.ReconcileExecutors([]livestate.ExecutorRecord{
+		record("tn-1", livestate.ExecutorRunning, "l-2"),
+	}, fixtureNow.Add(2*time.Second))
+	if runs := s.ActiveExecutors(); len(runs) != 1 || runs[0].TurnID != "tn-1" {
+		t.Errorf("runs = %+v, want the turn's next launch shown", runs)
 	}
 }
 
@@ -553,7 +558,7 @@ func TestReconcileTakesTheRecordsWordOverAnOlderEvent(t *testing.T) {
 	// to ask a question whose announcement was lost.
 	s := sandboxState(t)
 	s.Apply(env("executor_launched", sandboxPayload("tn-1")))
-	parked := record("tn-1", livestate.ExecutorAwaiting, "l-1", fixtureNow)
+	parked := record("tn-1", livestate.ExecutorAwaiting, "l-1")
 	parked.Entry.Question = "which branch?"
 	parked.Entry.PausedAt = "2026-06-14T12:20:00Z"
 
@@ -610,8 +615,7 @@ func TestADiscardedProgressRoundMakesNoEntry(t *testing.T) {
 	// leave an entry behind either: an entry is the projection claiming it
 	// knows something about the seat.
 	s := livestate.New()
-	// The phase has completed; its last round arrives after, on another
-	// subject, and is older than the completion — the cross-topic
+	// The phase has completed; its last round arrives after it — the
 	// straggler [livestate] drops. Named to a seat nothing else has named.
 	s.Apply(env("agent_phase_completed",
 		map[string]any{"agent_id": "Other", "turn_id": "tn-1", "phase": "plan", "iteration": 0},

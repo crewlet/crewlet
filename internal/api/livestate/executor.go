@@ -39,11 +39,18 @@ type heldExecutor struct {
 	seen  time.Time
 }
 
-// runEnd is how a run ended: the job a completion named, and when the ending
-// event was published.
-type runEnd struct {
-	launch string
-	at     stamp
+// runKey is one launch of a turn's run, the key its end is held by: a turn may
+// launch more than once (a relaunch after an answer), and an ending names the
+// launch it ended ([types.ExecutorFinished.LaunchID] and its siblings).
+func runKey(turnID, launch string) string { return turnID + "|" + launch }
+
+// runEnding reports whether an event of this type ends a run's launch.
+func runEnding(eventType string) bool {
+	switch eventType {
+	case "executor_finished", "executor_failed", "executor_stopped":
+		return true
+	}
+	return false
 }
 
 // applySandbox maintains the in-flight sandbox set from one lifecycle event.
@@ -62,7 +69,7 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) {
 		// running until the next reconcile is a stop that seems not to
 		// have worked.
 		delete(s.executors, turnID)
-		s.endedRuns.put(turnID, runEnd{launch: str(payload, "launch_id"), at: newStamp(env.Timestamp)})
+		s.endedRuns.put(runKey(turnID, str(payload, "launch_id")))
 
 	case "executor_launched":
 		s.executors[turnID] = &heldExecutor{seen: s.clock(), entry: ExecutorEntry{
@@ -128,12 +135,12 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) {
 //   - a run the set holds and the record does not is dropped, unless its last
 //     event arrived after the read began;
 //   - a run the record holds is put in as the record states it, unless its
-//     entry changed after the read began or its ENDING was already seen: a
-//     completion naming the job the record still describes, or a failure after
-//     the record's last write. The record lags a run's end; re-adding it would
-//     draw a finished job as running until the next read.
+//     entry changed after the read began or its launch's ENDING was already
+//     seen: the record lags a run's end.
 //
-// Ended runs are pruned to those the record still lists.
+// The end marks are not pruned to the runs the record lists: a mark is also
+// what makes a repeat of the ending a no-op, which a repeat announced after
+// the record dropped the run still needs. The cap bounds them.
 func (s *LiveState) ReconcileExecutors(records []ExecutorRecord, asOf time.Time) (change Change) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -159,7 +166,7 @@ func (s *LiveState) ReconcileExecutors(records []ExecutorRecord, asOf time.Time)
 		moved = true
 	}
 	for turnID, rec := range listed {
-		if end, ok := s.endedRuns.get(turnID); ok && end.covers(rec) {
+		if s.endedRuns.has(runKey(turnID, rec.LaunchID)) {
 			continue
 		}
 		held := s.executors[turnID]
@@ -180,23 +187,8 @@ func (s *LiveState) ReconcileExecutors(records []ExecutorRecord, asOf time.Time)
 		s.executors[turnID] = &heldExecutor{entry: entry, seen: asOf}
 		moved = true
 	}
-	s.endedRuns.retain(func(turnID string) bool {
-		_, ok := listed[turnID]
-		return ok
-	})
 	change.Executors = moved
 	return change
-}
-
-// covers reports whether this ending is the end of the run a record describes.
-func (e runEnd) covers(rec ExecutorRecord) bool {
-	if e.launch != "" {
-		return e.launch == rec.LaunchID
-	}
-	if !e.at.valid || rec.WrittenAt.IsZero() {
-		return true
-	}
-	return !rec.WrittenAt.After(e.at.t)
 }
 
 // ActiveExecutors returns in-flight detached jobs, oldest-first.

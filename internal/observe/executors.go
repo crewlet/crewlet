@@ -175,9 +175,7 @@ func SandboxRecords(runs []sandbox.PendingRun) []livestate.ExecutorRecord {
 		if held, ok := run.HeldSince(); ok {
 			entry.PausedAt = isoOrEmpty(held)
 		}
-		out = append(out, livestate.ExecutorRecord{
-			Entry: entry, LaunchID: run.LaunchID, WrittenAt: run.UpdatedAt,
-		})
+		out = append(out, livestate.ExecutorRecord{Entry: entry, LaunchID: run.LaunchID})
 	}
 	return out
 }

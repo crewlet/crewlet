@@ -1,10 +1,6 @@
 package livestate
 
-import (
-	"time"
-
-	"github.com/crewlet/crewlet/internal/iam"
-)
+import "github.com/crewlet/crewlet/internal/iam"
 
 // A SEAT A PERSON PAUSED, as the dashboard draws it.
 //
@@ -59,12 +55,8 @@ type SeedPause struct {
 	Paused  Paused
 }
 
-// applyPause moves a seat's pause for one event, reporting whether it did.
-//
-// ORDERED BY THE EVENT'S OWN INSTANT against the last one that moved it, as
-// every other part of a seat is: a pause and its resume travel on different
-// subjects, and a resume that arrived first must not be undone by the pause it
-// lifted.
+// applyPause moves a seat's pause for one event, in arrival order (the package
+// doc's ORDERING), reporting whether it did.
 func (s *LiveState) applyPause(agent *agentLive, env Envelope, payload map[string]any) bool {
 	var next *Paused
 	switch env.Type {
@@ -81,42 +73,43 @@ func (s *LiveState) applyPause(agent *agentLive, env Envelope, payload map[strin
 	default:
 		return false
 	}
-	at := newStamp(env.Timestamp)
-	if !at.empty() && !agent.pausedAt.empty() && at.before(agent.pausedAt) {
-		return false
-	}
-	if !at.empty() {
-		agent.pausedAt = at
-	}
+	agent.pauseLive = true
 	before := agent.paused
 	agent.paused = next
 	return !samePaused(before, next)
 }
 
-// SeedPauses sets each named seat's pause from the coordination record,
-// reporting the seats it moved.
+// SeedPauses sets each seat's pause from the coordination record, every pause
+// it holds, reporting the seats it moved.
 //
-// A seat the stream has already moved keeps what the stream said: that is
-// newer than any record read before it arrived.
+// A SEED FILLS ONLY WHAT NO LIVE EVENT SET since the last feed gap (the package
+// doc's ORDERING): a seat the stream has moved keeps what the stream said. A
+// seat the record does not list is not paused, so a pause a gap hid the
+// resume of is lifted here.
 func (s *LiveState) SeedPauses(pauses []SeedPause) Change {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pausesRead = true
 	var change Change
+	listed := map[string]bool{}
 	for _, p := range pauses {
 		if p.AgentID == "" {
 			continue
 		}
+		listed[p.AgentID] = true
 		agent := s.ensureAgent(p.AgentID)
-		if !agent.pausedAt.empty() {
+		if agent.pauseLive {
 			continue
 		}
 		paused := p.Paused
 		agent.paused = &paused
-		if at, err := time.Parse(time.RFC3339Nano, paused.At); err == nil {
-			agent.pausedAt = newStamp(at.UTC().Format(time.RFC3339Nano))
-		}
 		change.agentMoved(p.AgentID)
+	}
+	for id, agent := range s.agents {
+		if agent.paused != nil && !agent.pauseLive && !listed[id] {
+			agent.paused = nil
+			change.agentMoved(id)
+		}
 	}
 	return change
 }

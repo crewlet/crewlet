@@ -150,55 +150,43 @@ func TestANewCallsVersionsArePastEveryOneHandedOut(t *testing.T) {
 // versions are below the earlier attempt's.
 func TestACallBuiltAgainUnderItsKeyIsNewerThanTheOneBefore(t *testing.T) {
 	t.Parallel()
-	for name, restarted := range map[string]bool{
-		"its first round first":                 false,
-		"the phase opened again, a placeholder": true,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			s := livestate.New()
-			review := map[string]any{"phase": "review"}
-			for i := range 4 {
-				s.Apply(round(fmt.Sprintf("2026-10-06T09:00:0%dZ", i+1), i, with(review, map[string]any{
-					"round_narration": narrated(i + 1), "response": strings.Repeat("old ", i+1),
-					"prompt":          "judge it",
-					"tool_executions": []any{map[string]any{"name": "read_file", "round": float64(i + 1)}},
-				})))
-			}
-			earlier := soleCall(t, s.AgentOverlay("Lead").LiveCalls).Versions
-			key := map[string]any{"agent_id": "Lead", "turn_id": "t1", "phase": "review", "iteration": float64(0)}
-			s.Apply(&livestate.Envelope{
-				ID: "completed", Type: "agent_phase_completed", Timestamp: "2026-10-06T09:00:06Z",
-				Category: "task", Payload: maps.Clone(key),
-			})
-			if o := s.AgentOverlay("Lead"); o != nil && soleCall(t, o.LiveCalls) != nil {
-				t.Fatal("the review's completion did not clear the call; this case needs it cleared")
-			}
-			if restarted {
-				// The placeholder a phase's start seeds is a call of its
-				// own too: it writes every field, empty as they are.
-				s.Apply(&livestate.Envelope{
-					ID: "started", Type: "agent_phase_started", Timestamp: "2026-10-06T09:04:59Z",
-					Category: "task", Payload: maps.Clone(key),
-				})
-			}
-			// The next attempt's first round, under the same key and newer
-			// than the earlier attempt's completion.
-			s.Apply(round("2026-10-06T09:05:00Z", 0, with(review, map[string]any{
-				"round_narration": narrated(1), "response": "new",
-			})))
-			again := soleCall(t, s.AgentOverlay("Lead").LiveCalls)
-			if again == nil || again.Key() != (livestate.CallKey{TurnID: "t1", Phase: "review", Iteration: 0}) {
-				t.Fatalf("the next attempt's call is %+v; want it under the earlier attempt's key", again)
-			}
-			was := byName(earlier)
-			for field, v := range byName(again.Versions) {
-				if v <= was[field] {
-					t.Errorf("the next attempt's %s is at %d, the earlier attempt's was %d; want it newer",
-						field, v, was[field])
-				}
-			}
-		})
+	s := livestate.New()
+	review := map[string]any{"phase": "review"}
+	for i := range 4 {
+		s.Apply(round(fmt.Sprintf("2026-10-06T09:00:0%dZ", i+1), i, with(review, map[string]any{
+			"round_narration": narrated(i + 1), "response": strings.Repeat("old ", i+1),
+			"prompt":          "judge it",
+			"tool_executions": []any{map[string]any{"name": "read_file", "round": float64(i + 1)}},
+		})))
+	}
+	earlier := soleCall(t, s.AgentOverlay("Lead").LiveCalls).Versions
+	key := map[string]any{"agent_id": "Lead", "turn_id": "t1", "phase": "review", "iteration": float64(0)}
+	s.Apply(&livestate.Envelope{
+		ID: "completed", Type: "agent_phase_completed", Timestamp: "2026-10-06T09:00:06Z",
+		Category: "task", Payload: maps.Clone(key),
+	})
+	if o := s.AgentOverlay("Lead"); o != nil && soleCall(t, o.LiveCalls) != nil {
+		t.Fatal("the review's completion did not clear the call; this case needs it cleared")
+	}
+	// The phase opens again, its placeholder a call of its own: it writes
+	// every field, empty as they are. Then the next attempt's first round.
+	s.Apply(&livestate.Envelope{
+		ID: "started", Type: "agent_phase_started", Timestamp: "2026-10-06T09:04:59Z",
+		Category: "task", Payload: maps.Clone(key),
+	})
+	s.Apply(round("2026-10-06T09:05:00Z", 0, with(review, map[string]any{
+		"round_narration": narrated(1), "response": "new",
+	})))
+	again := soleCall(t, s.AgentOverlay("Lead").LiveCalls)
+	if again == nil || again.Key() != (livestate.CallKey{TurnID: "t1", Phase: "review", Iteration: 0}) {
+		t.Fatalf("the next attempt's call is %+v; want it under the earlier attempt's key", again)
+	}
+	was := byName(earlier)
+	for field, v := range byName(again.Versions) {
+		if v <= was[field] {
+			t.Errorf("the next attempt's %s is at %d, the earlier attempt's was %d; want it newer",
+				field, v, was[field])
+		}
 	}
 }
 
