@@ -629,6 +629,14 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 		return change
 	}
 
+	// AN ENDING ALREADY APPLIED is a repeat (the run's next holder announces it
+	// again, past the broker's window) and a no-op by the run's key, whatever
+	// the run's turn did since: no second feed row, no change. See
+	// [endedRunHorizon] for how long the key is held.
+	if runEnding(env.Type) && s.endedRuns.has(runKey(str(payload, "turn_id"), str(payload, "launch_id")), s.clock()) {
+		return change
+	}
+
 	// Everything else carrying a category is a persisted event, mirrored into
 	// the activity buffer once by id.
 	//
@@ -640,14 +648,6 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 	// rather than activity, so it neither takes a feed row nor goes out as an
 	// `event` frame. The catalogue decides, here and in the startup seed alike,
 	// so the two halves of the feed cannot disagree.
-	//
-	// AN ENDING ALREADY APPLIED is a repeat (the run's next holder announces it
-	// again, past the broker's window) and a no-op by the run's key, whatever
-	// the run's turn did since: no second feed row, no change. See
-	// [endedRunHorizon] for how long the key is held.
-	if runEnding(env.Type) && s.endedRuns.has(runKey(str(payload, "turn_id"), str(payload, "launch_id")), s.clock()) {
-		return change
-	}
 	if env.Category != "" && !events.KeptOutOfFeed(env.Type) {
 		s.recordEvent(env)
 		change.Events = true
