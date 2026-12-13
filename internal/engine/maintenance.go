@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -140,15 +141,7 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 			// walk, an abandoned merge or cross-project move, a one-sided
 			// dependency) and tell the tasks a close unblocked. Each is
 			// GATED, so an idle tick costs one indexed read.
-			jobs = append(jobs, worklet.Jobs(worklet.DutyDeps{
-				DB: trackerEstate, Writer: n.writer,
-				NodeID: core.nodeID,
-				// AND THE LEAD MAP, for the one repair whose commit
-				// carries a wake: read per call, because the duty
-				// outlives a revision and a captured map would route by
-				// a stale org chart.
-				Leads: liveLeads{engine: e},
-			})...)
+			jobs = append(jobs, worklet.Jobs(e.trackerDuty(n, trackerEstate, core.nodeID))...)
 			// AND THE POLL OF THE CHANGES TASKS WAIT ON, for what no
 			// webhook delivered (ADR-0121).
 			jobs = append(jobs, maintenance.Job{Name: "tracker_linked_changes", Scope: maintenance.Fleet,
@@ -192,6 +185,20 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		jobs = append(jobs, e.mailboxes.Jobs()...)
 	}
 	return jobs
+}
+
+// trackerDuty is what the tracker's duty runs on this node: its estate, n's
+// write side, and the tracker log's clock its one-sided repair ages an edge on
+// (ADR-0210).
+func (e *Engine) trackerDuty(n *native, estate store.ReplicatedHandle, nodeID string) worklet.DutyDeps {
+	return worklet.DutyDeps{
+		DB: estate, Writer: n.writer, NodeID: nodeID,
+		LogClock: n.trackerLog,
+		// AND THE LEAD MAP, for the one repair whose commit carries a wake:
+		// read per call, because the duty outlives a revision and a captured
+		// map would route by a stale org chart.
+		Leads: liveLeads{engine: e},
+	}
 }
 
 // rebuildMaintenance replaces the sweep with one built against what the node
