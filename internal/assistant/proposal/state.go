@@ -50,8 +50,15 @@ func (r LogReading) Read() bool { return !r.at.IsZero() }
 
 // passed reports whether window has elapsed since stamp on the log's clock:
 // never on an unread reading.
+//
+// STRICTLY PAST, IN THE STORE'S MICROSECONDS (truncation to the microsecond
+// is its encoding): stamp is the broker's instant floored, so the raw one may
+// lie up to a microsecond later, and a reading inside the edge's own
+// microsecond may still be short of it. Judged on the next microsecond, no
+// window passes early, and one passes at most a microsecond late (ADR-0210).
 func (r LogReading) passed(stamp time.Time, window time.Duration) bool {
-	return r.Read() && !r.at.Before(stamp.Add(window))
+	return r.Read() && r.at.Truncate(time.Microsecond).After(
+		stamp.Add(window).Truncate(time.Microsecond))
 }
 
 // ClaimOpen reports whether a browser call may still be claimed on log: until

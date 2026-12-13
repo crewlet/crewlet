@@ -109,7 +109,7 @@ func TestAnUnsettledApprovalIsOfferedARetryOnceItCannotStillLand(t *testing.T) {
 	if _, err := f.Node(t).Approve(ctx, approvaltest.Approve(p)); !errors.Is(err, approval.ErrAlreadyDecided) {
 		t.Fatalf("an executing proposal inside its grant was approved again: %v", err)
 	}
-	f.Set(approvaltest.Noon.Add(proposal.UnknownAfter))
+	f.Set(approvaltest.Noon.Add(proposal.UnknownAfter + time.Microsecond))
 	got, err := f.Node(t).Approve(ctx, approvaltest.Approve(p))
 	if err != nil || got.Proposal.State != wire.ProposalApplied || len(f.API.Sent()) != 1 {
 		t.Fatalf("the Retry of an unsettled write answered %v, %v after %d sends",

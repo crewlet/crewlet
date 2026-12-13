@@ -31,6 +31,7 @@
   - `internal/queue/jetstream.TestTheLogsClockIsTheOneItsRecordsAreStampedOn`
   - `internal/assistant/proposal.TestABrokerStampedWindowFiresAtItsEdgeOnTheLogsClockWhateverTheNodeReads`
   - `internal/assistant/proposal.TestAnUnreadLogClockPassesNoWindowTheLogStamped`
+  - `internal/assistant/proposal.TestAWindowOnAStoredStampIsNeverEarlyOnTheBrokersNanoseconds`
   - `internal/assistant/proposal/approval.TestAClaimWindowClosesAtItsEdgeOnTheLogsClockWhateverTheNodeReads`
   - `internal/assistant/proposal/approval.TestAClaimOnAnUnreadLogClockIsRefusedRetryably`
   - `internal/assistant/proposal/approval.TestAnUnreadLogClockOffersNoRetry`
@@ -150,9 +151,7 @@ unavailable, never as late.
 The tracker log's leader stamps a dependency edge's `broker_at`: the
 applier writes the instant of the first record that carried the edge and
 keeps it on every later one. The one-sided repair ages it on that log's clock
-(`worklet.LogClock`), read once a pass, taking an edge only strictly before
-the cutoff's microsecond, since the stamp is stored floored. Unread, it
-repairs nothing.
+(`worklet.LogClock`), read once a pass. Unread, it repairs nothing.
 
 A dismissal on the advisor log carries its hold as a span, and the applier
 stores its lapse as the broker's instant of the record plus that span, so
@@ -166,6 +165,11 @@ that span before the expiry's own stamp, never by an instant a writer's clock
 put in a record. A zero stamp (nothing stamped yet) or a zero span cuts
 nothing. A span changes what an apply does, so it is the advisor log's record
 version 5, which an older build retains.
+
+A log stores its broker's instant floored to the microsecond, so every judge
+of a stored log stamp compares strictly in the store's microseconds: a window
+passes only once the reading's microsecond is past the stamp's plus the
+window. None passes early, and one passes at most a microsecond late.
 
 ADR-0201 measures every node against the fleet and states the premise this
 rests on: exact while one leader stamps and judges, off by two members'

@@ -63,7 +63,7 @@ func TestTheReaperReadsTheLogsClockOncePerPass(t *testing.T) {
 		parkedOn(t, f, wire.ScopeBrowser, browserRead, true, proposal.TTL),
 		parkedOn(t, f, wire.ScopeBrowser, browserRead, true, proposal.TTL),
 	}
-	f.Clock.Advance(proposal.BrowserClaimWindow + proposal.BrowserLapseGrace)
+	f.Clock.Advance(proposal.BrowserClaimWindow + proposal.BrowserLapseGrace + time.Microsecond)
 	before := f.Log.Reads()
 	closed, err := f.Svc.ReapLapsed(t.Context())
 	if err != nil || closed != len(turns) {
