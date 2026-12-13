@@ -231,6 +231,10 @@ type ExecutorCollected struct {
 	TotalTokens      int `json:"total_tokens"`
 	CacheReadTokens  int `json:"cache_read_tokens"`
 	CacheWriteTokens int `json:"cache_write_tokens"`
+	// SpendDays is the launch's tokens in the one company day its charge
+	// counted in ([SpendDay]), kept with the charge so a record published
+	// a day later, or by another node, names the day the counters did.
+	SpendDays []SpendDay `json:"spend_days,omitempty"`
 	// HarnessTurns is how many model turns the launch's harness says its own loop
 	// took: the launch's provider calls, which the engine neither made nor
 	// timed. Absent where the harness reported none (OpenCode reports none) —

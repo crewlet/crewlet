@@ -185,7 +185,7 @@ func TestARestoredUsageLogConvergesAfterTheReanchor(t *testing.T) {
 	// AND NODE-A'S DAYS MOVE: yesterday's last turn written after midnight,
 	// and a custody batch of five days back settled as kept.
 	ev.phase(yesterday.Add(13*time.Hour), "seat-1", "t1b", "execute", "", 50, 1)
-	keep(t.Context(), t, own, "late-batch", custodyPhase(t, "late", older.Add(time.Hour), "seat-2", 70))
+	keep(t.Context(), t, own, "late-batch", custodyPhase(t, "late", older.Add(time.Hour), santiago, "seat-2", 70))
 	c.set(noon.Add(time.Minute))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("the flush while the peer waits: %v", err)

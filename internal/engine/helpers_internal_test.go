@@ -183,7 +183,8 @@ advisor: {model: "fleet:team"}
 	if err != nil || run.key != "sonnet" || run.fleet.Fleet != "team" {
 		t.Fatalf("Ask Crewlet on the fleet = %+v, %v; want sonnet, picked by team", run, err)
 	}
-	if !e.CanResearchSearch() || e.researchSearcher() != e.Company().Searchers["sonnet"] {
+	if key, s := e.researchSearcher(); !e.CanResearchSearch() || key != "sonnet" ||
+		s != e.Company().Searchers["sonnet"] {
 		t.Errorf("Ask Crewlet on the fleet has no search run of its member")
 	}
 	deps, err := AdvisorModels(e).Deps(t.Context(), nil)

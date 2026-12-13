@@ -254,6 +254,12 @@ const (
 	AuxiliaryDeclined = "crewlet.auxiliary.declined"
 )
 
+// A SPEND RECORD'S DAYS, which internal/agent/runner bounds when it records a
+// phase (internal/agent/toolloop.FoldDays).
+const (
+	UsageSpendDaysFolded = "crewlet.usage.spend_days.folded"
+)
+
 // THE CONFIG APPLY'S FOLLOW STEPS a refusal for now keeps pending, which
 // internal/engine re-runs on the reconciler's tick (followpending.go).
 const (

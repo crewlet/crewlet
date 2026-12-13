@@ -511,12 +511,12 @@ func BuildHelper(c *config.Company, key string, r *config.Resolver,
 // can run on, or whose harness has no measured search-only run, has none: Ask
 // Crewlet then offers no search while it runs there.
 func buildSearchers(c *config.Company, r *config.Resolver,
-	plans *harness.Plans) (map[string]*harness.Provider, error) {
+	plans *harness.Plans) (map[string]searchRun, error) {
 
 	if c.Assistant.Model == "" {
 		return nil, nil
 	}
-	var out map[string]*harness.Provider
+	var out map[string]searchRun
 	for _, key := range c.FleetMembers(c.Assistant.Model) {
 		if c.HelperModelProblem(key) != nil {
 			// A MODEL NO HELPER RUNS ON has no search run either; its helper says why.
@@ -533,7 +533,7 @@ func buildSearchers(c *config.Company, r *config.Resolver,
 			return nil, fmt.Errorf("engine: Ask Crewlet's search run of providers.llm.%s: %w", key, err)
 		}
 		if out == nil {
-			out = map[string]*harness.Provider{}
+			out = map[string]searchRun{}
 		}
 		out[key] = p
 	}

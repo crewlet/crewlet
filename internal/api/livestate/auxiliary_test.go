@@ -56,7 +56,9 @@ func TestAnAuxiliaryRecordMovesNoSeat(t *testing.T) {
 		Agent: "Lead", AgentHandle: "lead", RoleName: "Lead",
 		Stage: types.AuxStageReflection, Purpose: types.AuxPersistDecider,
 		TurnID: "tn-1", Model: "claude-haiku-4-5", ProviderKey: "cheap",
-		Day: "2026-06-14", Calls: 2, FailedCalls: 1, InputTokens: 900, OutputTokens: 60,
+		SpendDays: []types.SpendDay{{Day: "2026-06-14", InputTokens: 900, OutputTokens: 60,
+			TotalTokens: 960, Calls: 2}},
+		Calls: 2, FailedCalls: 1, InputTokens: 900, OutputTokens: 60,
 		TotalTokens: 960, StartedAt: time.Date(2026, 6, 14, 12, 0, 10, 0, time.UTC),
 		EndedAt: time.Date(2026, 6, 14, 12, 0, 14, 0, time.UTC), DurationMS: 3000,
 	}, at("2026-06-14T12:00:14Z"), id("aux-1")))

@@ -17,12 +17,10 @@ import (
 
 // Why a join: inside the event log's read floor every figure of a node's day
 // only GROWS (a kept settle adds rows, a settle as not kept deletes rows no
-// count held, a settled batch never goes back in flight, a turn whose end
-// states no tally gains segments). So the TRUE value is monotone and both
+// count held, a settled batch never goes back in flight). So the TRUE value is monotone and both
 // values a publisher sees are LOWER BOUNDS of it: its own derivation (its log
-// can have lost rows: a store restored beside a usage log copied later, one
-// started empty, an untallied turn whose earliest records the sweep removed)
-// and the fleet's record (derived earlier). The tightest value is the larger,
+// can have lost rows: a store restored beside a usage log copied later, or one
+// started empty) and the fleet's record (derived earlier). The tightest value is the larger,
 // figure by figure; in the ordinary case the fleet's record is an EARLIER
 // derivation of the same rows, so the join IS the derivation, byte for byte.
 // Holding a short derivation back WHOLE would freeze every other figure with it.

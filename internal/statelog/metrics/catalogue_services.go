@@ -558,6 +558,15 @@ func serviceInstruments() []Instrument {
 				"learning keeps meeting; any `budget_unknown` is the " +
 				"coordination store unreachable from this node.",
 		},
+		{
+			Name: UsageSpendDaysFolded, Kind: KindCounter, Unit: UnitCount,
+			Shows: "Spend records charged on more budget days than the longest " +
+				"window covers, whose oldest days were folded into one: the " +
+				"newest days stay exact, and the spend of the folded days " +
+				"counts in the newest of them rather than its own (ADR-0020). " +
+				"Only a phase charging for over a month can, so expected " +
+				"zero; any count names a phase that ran that long.",
+		},
 
 		// ---- a turn's prefetch ------------------------------------------
 		{

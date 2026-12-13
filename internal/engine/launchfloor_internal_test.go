@@ -858,7 +858,7 @@ func TestATurnsOwnSpendNeverHoldsItsLaunchForEver(t *testing.T) {
 				// charges one: refused, and counted, so the window is full,
 				// and the turn ends on that refusal before it launches.
 				if tc.round && first {
-					err := toolloop.Charge(ctx, m.budget(), ceiling)
+					_, err := toolloop.Charge(ctx, m.budget(), ceiling)
 					if !errors.Is(err, toolloop.ErrBudgetExhausted) {
 						t.Errorf("a round of the whole ceiling beside the turn's own spend = %v, want it refused", err)
 					}

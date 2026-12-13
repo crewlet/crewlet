@@ -245,6 +245,10 @@ type Result struct {
 	CacheRead  int
 	CacheWrite int
 
+	// Days is the tokens above per budget day they were charged in — see
+	// [toolloop.Result.Days].
+	Days []toolloop.DaySpend
+
 	// RoundRecords is one entry per provider call the worker made, timed —
 	// see [toolloop.Round]. Rounds above is their count.
 	RoundRecords []toolloop.Round

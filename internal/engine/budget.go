@@ -235,6 +235,10 @@ func (m *meter) windows() coord.Windows {
 	return coord.WindowsAt(m.clock(), m.basis.zone)
 }
 
+// Day is the label of the day a charge made now counts in, by the cut
+// [meter.Spend] makes. See [toolloop.BudgetMeter.Day].
+func (m *meter) Day() string { return m.windows()[0].Label }
+
 // Spend records a round that has already been spent and judges whether it
 // fitted, in ONE operation. See coord.Budgets.Charge, which counts a round it
 // refuses as it counts one it admits.
@@ -248,14 +252,16 @@ func (m *meter) windows() coord.Windows {
 func (m *meter) Spend(ctx context.Context, tokens int) (_ toolloop.SpendOutcome, err error) {
 	defer origin.Stamp(&err)
 	windows := m.windows()
+	day := windows[0].Label
 	got, err := m.budgets.Charge(context.WithoutCancel(ctx), coord.ChargeRequest{
 		Seat: m.agentScope, Tokens: tokens, Windows: windows,
 		OrgCaps: m.basis.org, SeatCaps: m.basis.seat,
 	})
 	if err != nil {
 		// NOT a refusal: "out of tokens" is a budget event an operator
-		// acts on, "the counter is unreachable" an outage.
-		return toolloop.SpendOutcome{}, fmt.Errorf("engine: budget: %w", err)
+		// acts on, "the counter is unreachable" an outage. The day is
+		// named still: the round was spent, in it.
+		return toolloop.SpendOutcome{Day: day}, fmt.Errorf("engine: budget: %w", err)
 	}
 	// Tallied refused or not: the counter counts both.
 	m.tally(windows, tokens)
@@ -264,19 +270,19 @@ func (m *meter) Spend(ctx context.Context, tokens int) (_ toolloop.SpendOutcome,
 	// else's. Kept too is every other capped window the round left full,
 	// of either scope: a round the seat refuses can leave the company's day
 	// at its ceiling, and the company, judged first, refuses the next one.
-	outcome := toolloop.SpendOutcome{OK: true}
+	outcome := toolloop.SpendOutcome{OK: true, Day: day}
 	if !got.OK {
 		ends := coord.WindowEnd(got.RefusedWindow)
 		outcome = toolloop.SpendOutcome{
 			Scope: got.RefusedScope, Used: got.RefusedUsed, Limit: got.RefusedLimit,
 			Period: got.RefusedPeriod, Window: got.RefusedWindow.Label,
-			ResetsAt: ends.Shown(),
+			ResetsAt: ends.Shown(), Day: day,
 		}
 		m.keepFull(outcome, ends)
 	}
 	m.keepFilled(got)
 	if cause := context.Cause(ctx); cause != nil {
-		return toolloop.SpendOutcome{}, fmt.Errorf("engine: budget: the round is "+
+		return toolloop.SpendOutcome{Day: day}, fmt.Errorf("engine: budget: the round is "+
 			"recorded and the turn has ended: %w", cause)
 	}
 	return outcome, nil

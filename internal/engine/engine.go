@@ -60,7 +60,7 @@ type Company struct {
 	Helpers map[string]llm.Provider
 	// Searchers are Ask Crewlet's search runs of the entries its model runs
 	// on ([buildSearchers]), by key; an entry whose harness has none is absent.
-	Searchers map[string]*harness.Provider
+	Searchers map[string]searchRun
 
 	// contacts resolves the `${VAR}` contact ids in the prompts' roster
 	// through the chain this epoch was built with (the secret store, then the

@@ -236,8 +236,9 @@ func TestAnAuxiliaryChargeRepeatedAfterALaterOneIsCountedOnce(t *testing.T) {
 		return types.AuxiliarySpend{
 			Agent: "Lead", AgentHandle: "lead", RoleName: "Lead",
 			Stage: types.AuxStageReflection, Purpose: types.AuxMemoryFilter,
-			TurnID: "tn-1", Model: "claude-haiku-4-5", ProviderKey: "cheap", Day: "2026-06-14",
-			Calls: 1, TotalTokens: tokens, StartedAt: at, EndedAt: at,
+			TurnID: "tn-1", Model: "claude-haiku-4-5", ProviderKey: "cheap",
+			SpendDays: []types.SpendDay{{Day: "2026-06-14", TotalTokens: tokens, Calls: 1}},
+			Calls:     1, TotalTokens: tokens, StartedAt: at, EndedAt: at,
 		}
 	}
 	first := auxiliaryEnv(t, charge(time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC), 100),
@@ -470,8 +471,9 @@ func TestAChargeStampedAheadIsCountedOnceAfterItAgesOut(t *testing.T) {
 	first := auxiliaryEnv(t, types.AuxiliarySpend{
 		Agent: "Lead", AgentHandle: "lead", RoleName: "Lead",
 		Stage: types.AuxStageReflection, Purpose: types.AuxMemoryFilter,
-		TurnID: "tn-1", Model: "claude-haiku-4-5", ProviderKey: "cheap", Day: "2026-06-14",
-		Calls: 1, TotalTokens: 100, StartedAt: ahead, EndedAt: ahead,
+		TurnID: "tn-1", Model: "claude-haiku-4-5", ProviderKey: "cheap",
+		SpendDays: []types.SpendDay{{Day: "2026-06-14", TotalTokens: 100, Calls: 1}},
+		Calls:     1, TotalTokens: 100, StartedAt: ahead, EndedAt: ahead,
 	}, at(ahead.Format(time.RFC3339Nano)), id("aux-ahead"))
 	s.Apply(first)
 	now = now.Add(livestate.LiveSpendWindow + time.Minute)

@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -11,6 +10,8 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/auxspend"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/research"
 )
 
@@ -153,21 +154,14 @@ func urlFields(v any, out *[]string) {
 	}
 }
 
-// chargeSearch charges the running segment's meter the tokens a web search's
-// run spent, as its answer states them: the search ran on the person's model
-// for this turn, so it is the turn's spend.
-func (t *turn) chargeSearch(ctx context.Context, body []byte) {
-	var answer struct {
-		Tokens int `json:"tokens"`
-	}
+// searchSpend is what a web search the turn asks is recorded and charged under:
+// the search runs the person's model for this turn, so it is the turn's spend,
+// charged to the running segment's meter where the route records it, at the
+// instant its record names ([exec.Request.Spend]).
+func (t *turn) searchSpend() *auxspend.Use {
 	t.mu.Lock()
 	meter := t.meter
 	t.mu.Unlock()
-	if meter == nil || json.Unmarshal(body, &answer) != nil || answer.Tokens <= 0 {
-		return
-	}
-	if _, err := meter.Spend(ctx, answer.Tokens); err != nil {
-		t.svc.log.WarnContext(ctx, "assistant_search_charge_failed", "turn", t.id,
-			"error", err)
-	}
+	return &auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantSearch,
+		TurnID: t.id.String(), Budget: seamBudget(meter)}
 }
