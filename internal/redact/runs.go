@@ -447,6 +447,14 @@ func keyLineForm[T textual](text T, start, sep, lead int, colon bool) runForm {
 	if j := skipSpaces(rest, lead); !colon && j < len(rest) && rest[j] != '\n' && rest[j] != '\\' && rest[j] != '#' {
 		return runNone
 	}
+	return keyLineFormInFull(text, start, sep, lead, colon)
+}
+
+// keyLineFormInFull is [keyLineForm] read in full, every form asked with no
+// byte answered ahead: what the one-byte answer is held to, so a form added
+// here that opens on another byte turns that answer's test red.
+func keyLineFormInFull[T textual](text T, start, sep, lead int, colon bool) runForm {
+	rest := text[sep:]
 	switch {
 	case colon && blockHeader(rest, lead):
 		if tableRowClose(text, start, sep, lead) {
