@@ -571,11 +571,10 @@ type TurnCompleted struct {
 	// one completion that is not a suspension, and absent from every
 	// segment that parked. See [TurnTally].
 	//
-	// ABSENT ON AN END TOO where the turn cannot state itself: one ended by
-	// a build before the tally, and one resumed from a park such a build
-	// made, whose earlier segments nobody measured. Absent is "not stated",
-	// never zero — the usage reader then sums the turn from its records
-	// (internal/store's usage day).
+	// ABSENT ON AN END TOO where the turn cannot state itself: one resumed
+	// from a park a build before the tally made, whose earlier segments
+	// nobody measured. Absent is "not stated", never zero, and a usage day
+	// counts such a turn nowhere (internal/store's usage day).
 	Turn *TurnTally `json:"turn,omitempty"`
 	// ToldThrough is where on the access log the turn was told through: its
 	// own told record, else what it read at dispatch. Absent where unknown (an

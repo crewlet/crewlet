@@ -36,14 +36,12 @@
 // twice, and once the losing copy was deleted the double count would stay in
 // the history of any day nobody derived again. Every count of a day is read
 // off rows inside it — a turn's off the one record that ends it, which states
-// the whole turn (internal/events/types' TurnTally), and only a turn whose end
-// states none (ended by a build before the tally, or resumed from such a
-// build's park) is read off its records, which reach back to wherever the turn
-// started — so settled as kept, a batch's rows count on the days they fall on
-// and on no other, which can be days back; the settle marks the oldest in its
-// own transaction and the [Publisher] derives every day from it again, never
-// one older than the event log is read back ([store.EventHistory]), whose rows
-// may already be swept. A day derived again keeps the instants it was first
+// the whole turn (internal/events/types' TurnTally), and a turn whose end
+// states none counts nowhere — so settled as kept, a batch's rows count on the
+// days they fall on and on no other, which can be days back; the settle marks
+// the oldest in its own transaction and the [Publisher] derives every day from
+// it again, never one older than the event log is read back
+// ([store.EventHistory]), whose rows may already be swept. A day derived again keeps the instants it was first
 // cut on, whatever the company's clock does since, and NO day — today and
 // yesterday included — is ever published below what the fleet already holds
 // of it: what goes out is the derivation joined with the fleet's record, the

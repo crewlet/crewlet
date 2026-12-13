@@ -36,11 +36,10 @@ that ends it, which states the whole turn — its reviews, its send-backs, every
 segment's duration — because its other records reach the data nodes a custody
 batch at a time, kept by whichever node won each claim, and a resumed turn
 leaves its first segment on another node: summed from what each node held,
-the turn was counted short on one node and nowhere on the rest. So a row
-changes only the day it falls on — but for a turn whose end states no tally —
-one a build before that record ended, or one this build ended after resuming a
-park such a build made — which is read off its records as it always was — and
-a batch settled as kept changes the days its rows fall on, however far back;
+the turn was counted short on one node and nowhere on the rest. A turn whose
+end states no tally (one resumed from a park a build before that record made)
+counts nowhere. So a row changes only the day it falls on, and a batch settled
+as kept changes the days its rows fall on, however far back;
 the node derives every such day again, except one older than its event log is
 read back, which keeps the value it was last published at rather than be
 replaced by a derivation of rows partly swept. A day derived again keeps the instants it

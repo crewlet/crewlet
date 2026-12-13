@@ -20,8 +20,7 @@ import (
 // event_id)` (`NOT IN` is checked whole per row: 2.4 s at five thousand rows).
 // It must still READ the custody key once per log step, UNION branches too.
 // Mutation: drop [keptRowSQL] from a statement or branch, write it `NOT IN`,
-// use `event_type IN (…)`, compare a turn id to the bare JSON value in
-// [usageLegacyTurnsSQL], or join the log first in [markUsageRederiveSQL].
+// use `event_type IN (…)`, or join the log first in [markUsageRederiveSQL].
 func TestEveryUsageCountSeeksItsWindow(t *testing.T) {
 	t.Parallel()
 	db, err := OpenNode(t.Context(), filepath.Join(t.TempDir(), "node.db"), Options{})
@@ -52,43 +51,11 @@ func TestEveryUsageCountSeeksItsWindow(t *testing.T) {
 		seeksWindowProbingEachRow(t, s.name, planOf(t, db, query, args))
 	}
 
-	// THE RECORDS OF A TURN WHOSE END STATES NO TALLY are found by the turn
-	// rather than by the day — they can fall on the day before — so that
-	// read seeks the turn index once per turn named, and still probes the
-	// in-flight key from each row it folds.
-	legacy, legacyArgs, err := usageLegacyTurnsSQL(UsageWindow{Start: w.Start, End: w.End,
-		Accepted: "done", SentBack: "self_iterate"}, []string{"t-1", "t-2"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan := planOf(t, db, legacy, legacyArgs)
-	turnSeeks, turnProbes := 0, 0
-	for _, step := range strings.Split(plan, "\n") {
-		switch {
-		case scansLog(step), strings.HasPrefix(step, "SCAN u"),
-			strings.Contains(step, "LIST SUBQUERY"):
-			t.Errorf("an untallied turn's records: the plan is %q — step %q walks what it "+
-				"should seek", plan, step)
-		case strings.HasPrefix(step, "SEARCH e "):
-			turnSeeks++
-			if !strings.Contains(step, "crewlet_events_turn_idx (turn_id=?)") {
-				t.Errorf("an untallied turn's records: the plan is %q — step %q does not "+
-					"seek the turn index", plan, step)
-			}
-		case strings.HasPrefix(step, "SEARCH u "):
-			turnProbes++
-		}
-	}
-	if turnSeeks != 1 || turnProbes != 1 {
-		t.Errorf("an untallied turn's records: the plan is %q — want one seek of the turn "+
-			"index and one probe of the batches in flight", plan)
-	}
-
 	// A REPOSITORY'S NAME is a label read once per repository, off the row of
 	// its newest read — found by that read's INSTANT, a seek of the log's key
 	// rather than of the window — and the row it reads is one this node keeps.
 	name, nameArgs := usageRepoNameSQL("repo-1", EncodeTime(at))
-	plan = planOf(t, db, name, nameArgs)
+	plan := planOf(t, db, name, nameArgs)
 	nameSeeks, nameProbes := 0, 0
 	for _, step := range strings.Split(plan, "\n") {
 		switch {

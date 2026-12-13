@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -72,7 +71,7 @@ import (
 // Never below what the fleet holds. Inside the floor a day only GROWS, so a
 // derivation SMALLER than the fleet's in any figure proves the event log lost
 // rows the record counted (a restore beside a later-copied usage log, an empty
-// start, an untallied turn whose records the sweep removed). Published, it
+// start). Published, it
 // would replace the day on every node with less. So EVERY publish is the
 // derivation JOINED with what the fleet holds ([Applied], [Join]): per figure,
 // the larger. A join cannot recover what was lost, and a figure published TOO
@@ -997,12 +996,9 @@ func (p *Publisher) olderDays(ctx context.Context, from time.Time, yesterday per
 	return out, nil
 }
 
-// usageWindow is a day as the store's reads take it, with the two review
-// decisions a turn whose ending record states no tally is counted in — the
-// turn loop's own words, which the store cannot import.
+// usageWindow is a day as the store's reads take it.
 func usageWindow(day period.Window, live *store.UsageLive) store.UsageWindow {
-	return store.UsageWindow{Start: day.Start, End: day.End, Label: day.Label,
-		Accepted: string(phase.Done), SentBack: string(phase.SelfIterate), Live: live}
+	return store.UsageWindow{Start: day.Start, End: day.End, Label: day.Label, Live: live}
 }
 
 // live is the turn segments this node runs at now, nil for none.
