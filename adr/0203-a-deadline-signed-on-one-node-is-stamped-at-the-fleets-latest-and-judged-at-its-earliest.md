@@ -356,7 +356,9 @@ the wake it sends from one reading of the mint.
 
 **The type is `Started`**: its readers order and age events, and its mint is
 the edge that never ages one early. `Happened` would make every publish wait
-for a measure. P3 retypes `events.Event.Timestamp` to it, with the same JSON.
+for a measure. `events.Event.Timestamp` takes this type, its JSON unchanged
+([#1406](https://github.com/crewlet/crewlet/issues/1406)); until then its
+readers take it as a plain time.
 
 Rejected, **the broker's stamp** (JetStream's message time):
 
