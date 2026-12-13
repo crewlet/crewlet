@@ -221,7 +221,7 @@ func (r inputRequest) check() string {
 	case r.HandBack != HandBack{}:
 		return "a batch carries no hand_back"
 	}
-	if refused := browser.CheckBatch(r.Batch); refused != nil {
+	if refused := browser.CheckBatch(r.Batch, r.Latency); refused != nil {
 		return refused.Error()
 	}
 	return ""

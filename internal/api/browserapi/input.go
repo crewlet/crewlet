@@ -187,7 +187,7 @@ func readInputBody(w http.ResponseWriter, r *http.Request, body *inputBody) bool
 	case body.Epoch < 1:
 		refused.Why = browser.FaultBounds
 	default:
-		if refused = browser.CheckBatch(body.Batch); refused == nil {
+		if refused = browser.CheckBatch(body.Batch, nil); refused == nil {
 			return true
 		}
 	}

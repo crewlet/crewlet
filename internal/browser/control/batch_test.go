@@ -587,9 +587,9 @@ func widestBatch(t *testing.T) browser.Batch {
 			break
 		}
 	}
-	if n := panelLen(t, b); n != browser.MaxBatchBytes || browser.CheckBatch(b) != nil {
+	if n := panelLen(t, b); n != browser.MaxBatchBytes || browser.CheckBatch(b, nil) != nil {
 		t.Fatalf("the widest batch takes %d bytes as a panel writes it, refused %v; want %d, read whole", n,
-			browser.CheckBatch(b), browser.MaxBatchBytes)
+			browser.CheckBatch(b, nil), browser.MaxBatchBytes)
 	}
 	return b
 }
