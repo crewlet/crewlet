@@ -201,8 +201,9 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 }
 
 // DeliveryWindow is how late a Confluence delivery's instant is honoured: a
-// day, the bound the vendors that retry within one share. Confluence documents
-// no retry window (developer.atlassian.com, Confluence "Webhooks").
+// day, as Jira's (its DeliveryWindow says why). Confluence documents no
+// retry policy (developer.atlassian.com, Confluence "Webhooks"), so it is held
+// to Jira's, the same platform's, whose single-attempt mode has no cap.
 const DeliveryWindow = 24 * time.Hour
 
 // route turns one delivery into the copies [Parser.Parse] sequences.
