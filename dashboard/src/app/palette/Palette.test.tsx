@@ -840,7 +840,7 @@ describe("the actions, made as the person", () => {
   });
 
   test("a refusal stays in the palette, in the engine's words", async () => {
-    engine((tool) => json({ error: "budget_exhausted", tool, detail: "no room" }, 409));
+    engine((tool) => json({ error: "conflict", tool, detail: "no room" }, 409));
     const p = mount({ answers: TASKS });
     await p.type("rotate the join timeout");
     await act(async () => {

@@ -242,7 +242,7 @@ func TestARaceIsOnlyARace(t *testing.T) {
 	said := map[string]string{}
 	for _, code := range []string{"conflict", "exists", "label_taken", "source_taken",
 		"folder_name_taken", "already_answered", "reassignment_budget", "inbox_full",
-		"notes_full", "notes_spent", "not_running", "budget_exhausted", "quota_exceeded",
+		"notes_full", "notes_spent", "not_running", "quota_exceeded",
 		"artifact_trashed", "artifact_purging", "labels_full", "folder_limit", "folder_widens",
 		"folder_cycle", "folder_depth", "folder_ambiguous", "carried_object_gone",
 		"upload_missing", "upload_consumed", "still_running", "upload_expired", "not_undoable",

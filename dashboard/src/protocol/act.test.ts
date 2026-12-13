@@ -521,11 +521,6 @@ describe("what a change came to", () => {
       answer({ error: "already_answered", detail: answered }, 409);
       expect(await sentenceOf()).toBe(answered);
 
-      const spent =
-        "The company's token budget for this window is spent, so nothing was sent. It comes back when the window resets, or as soon as the ceiling is raised.";
-      answer({ error: "budget_exhausted", detail: spent }, 409);
-      expect(await sentenceOf()).toBe(spent);
-
       const stuck = "Nothing more can be saved here until an administrator makes room for it.";
       answer(
         {

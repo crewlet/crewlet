@@ -49,7 +49,6 @@ function refused(code: ActErrorCode | "", sentence = "", hint = ""): ActResult {
     grants: [],
     reason: "",
     retryable: false,
-    remedy: null,
   };
 }
 

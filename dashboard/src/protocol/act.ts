@@ -59,7 +59,6 @@ import {
   type Caveat,
   type CaveatAction,
 } from "./writeOutcome.ts";
-import type { Remedy } from "./remedy.ts";
 import { refusedFieldSentence } from "./refusedFields.ts";
 
 /** A change the dashboard may make: a key of `contract/actions.ts`. */
@@ -165,8 +164,6 @@ export type ActResult =
        * press sent again on its own waits.
        */
       retryAfterMs?: number;
-      /** Where the limit that caused it is changed, for a refusal a limit caused (a spent budget, a model at its usage limit). */
-      remedy: Remedy | null;
     };
 
 export interface ActOptions {

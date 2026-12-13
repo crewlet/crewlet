@@ -27,7 +27,6 @@ function refused(): Act<"code_review_change"> {
       retryable: false,
       grants: [],
       reason: "",
-      remedy: null,
     },
     run: vi.fn(async () => null),
     retry: vi.fn(async () => null),
