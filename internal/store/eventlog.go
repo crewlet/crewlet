@@ -223,12 +223,12 @@ type Spend struct {
 // day's label.
 type SpendDay struct {
 	Day              string `json:"day"`
-	InputTokens      int    `json:"input_tokens,omitempty"`
-	OutputTokens     int    `json:"output_tokens,omitempty"`
-	CacheReadTokens  int    `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens int    `json:"cache_write_tokens,omitempty"`
-	TotalTokens      int    `json:"total_tokens,omitempty"`
-	Calls            int    `json:"calls,omitempty"`
+	InputTokens      int    `json:"input_tokens"`
+	OutputTokens     int    `json:"output_tokens"`
+	CacheReadTokens  int    `json:"cache_read_tokens"`
+	CacheWriteTokens int    `json:"cache_write_tokens"`
+	TotalTokens      int    `json:"total_tokens"`
+	Calls            int    `json:"calls"`
 }
 
 // Cursor is an exclusive keyset position: the reader holds this row and wants
