@@ -131,6 +131,9 @@
   - `internal/advisor.TestAnUnconfirmedFindingExpiresNeverEarlyWhenTheLeaseMoves`
   - `internal/advisor/duty.TestEveryPassJudgesTheEffectCheckOnTheFleetsTime`
   - `internal/advisor/duty.TestNoGroupRunsEarlyWhenTheLeaseMovesToANodeAnHourAhead`
+  - `internal/advisor.TestTheAlarmWindowCountsOnTheLogsStampsAndTheTrackersSpan`
+  - `internal/advisor.TestAClearIsQuickByTheSpanItsTrackerMeasured`
+  - `internal/api/queries.TestTheAlarmsHistoryIsReadOverTheFleetsWeek`
   - `internal/api.TestAnAppliedMoveMintsItsEffectCheckOnTheFleetsTime`
 - **Tag-status:** unreleased
 
@@ -213,7 +216,11 @@ every pass on its one pinned reading, `advisor.FleetReading`, so no holder
 finds a fix ineffective early), the Advisor's cadence and a finding no run
 confirms (each run's end a `Started`, aged by the duty's step and every pass
 on that pinned reading, so a lease that moves to a node ahead runs no group
-early and expires no finding early), and an OpenID Connect flight
+early and expires no finding early), the Advisor's alarm window (the week
+its alarm classes read, pinned once per read and set against the log's stamps
+of each raise and clear, so off by at most `WindowClockErr` and the log
+leaders' disagreement, an episode's length the span its own tracker measured),
+and an OpenID Connect flight
 (aged at the earliest, its start refused as not yet
 stamped only past the latest plus `oidc.Skew`, each side's bound capped at a
 quarter of that skew). A check box's

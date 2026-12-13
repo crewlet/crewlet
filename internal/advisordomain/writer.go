@@ -555,6 +555,10 @@ func (w *Writer) ClearAlarm(ctx context.Context, c Call, node, kind, instance st
 	if a.ClearedAt.IsZero() {
 		return statelog.Result{}, invalid("an alarm's clear names when it cleared (cleared_at)")
 	}
+	if a.StoodFor < 0 {
+		return statelog.Result{}, invalid("an alarm's clear stood for %s, and a span is never negative "+
+			"(stood_for)", a.StoodFor)
+	}
 	subject := AlarmSubject(node, kind, instance)
 	return w.write(ctx, c, subject, ScopeSet{Subject: true}, statelog.PatternArbitrated, OpClear, a,
 		func(tx *sql.Tx) (int64, error) {
@@ -589,8 +593,8 @@ func nothingOr(err error) error {
 // ---- retention ---------------------------------------------------------- //
 
 // Expire removes what is past each retention, once a day: day is the UTC day
-// it is recorded for, and a day recorded already answers [ErrExists]. No
-// cutoff may reach inside its retention ([ExpiryFor] gives each).
+// it is recorded for, and a day recorded already answers [ErrExists]. No span
+// is shorter than its retention ([ExpiryFor] gives each).
 func (w *Writer) Expire(ctx context.Context, c Call, day time.Time, e Expiry) (statelog.Result, error) {
 	if err := c.validate(); err != nil {
 		return statelog.Result{}, err
@@ -976,25 +980,22 @@ func series(node, kind, instance string) error {
 }
 
 // validate refuses an expiry for day that is not a UTC day's start, or whose
-// cutoff reaches inside its retention.
+// span is shorter than its retention.
 func (e Expiry) validate(day time.Time) error {
 	if !day.Equal(day.UTC().Truncate(24 * time.Hour)) {
 		return invalid("an expiry names the start of a UTC day, and %s is not one", day)
 	}
-	end := day.UTC().Add(24 * time.Hour)
 	for _, cut := range []struct {
-		field  string
-		at     time.Time
-		retain time.Duration
+		field        string
+		span, retain time.Duration
 	}{
-		{"closed_before", e.ClosedBefore, ClosedRetention},
-		{"runs_before", e.RunsBefore, RunRetention},
-		{"reports_before", e.ReportsBefore, ReportRetention},
-		{"alarms_before", e.AlarmsBefore, AlarmRetention},
+		{"closed_for", e.ClosedFor, ClosedRetention},
+		{"runs_for", e.RunsFor, RunRetention},
+		{"reports_for", e.ReportsFor, ReportRetention},
+		{"alarms_for", e.AlarmsFor, AlarmRetention},
 	} {
-		if cut.at.IsZero() || cut.at.After(end.Add(-cut.retain)) {
-			return invalid("%s is set, and no later than %s before the end of %s", cut.field,
-				cut.retain, Day(day))
+		if cut.span < cut.retain {
+			return invalid("%s is %s, and no shorter than %s", cut.field, cut.span, cut.retain)
 		}
 	}
 	return nil

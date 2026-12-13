@@ -85,6 +85,17 @@ func (e *estate) reader() *advisordomain.Reader {
 	return r
 }
 
+// exec runs one statement on this estate, as a row an older build kept.
+func (e *estate) exec(statement string, args ...any) {
+	e.t.Helper()
+	if err := e.db.Tx(e.t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(e.t.Context(), statement, args...)
+		return err
+	}); err != nil {
+		e.t.Fatalf("exec: %v\n%s", err, statement)
+	}
+}
+
 // count is how many rows a statement counts here.
 func (e *estate) count(statement string, args ...any) int {
 	e.t.Helper()

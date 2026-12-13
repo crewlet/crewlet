@@ -9,11 +9,12 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// episode is one alarm episode on node, raised at raised for stood (zero: it stands).
+// episode is one alarm episode on node, the log taking its raise at raised
+// and its clear stood later, the span its tracker measured (zero: it stands).
 func episode(node, kind string, raised time.Time, stood time.Duration) advisor.AlarmEpisode {
-	e := advisor.AlarmEpisode{Node: node, Kind: kind, Instance: kind, RaisedAt: raised}
+	e := advisor.AlarmEpisode{Node: node, Kind: kind, Instance: kind, RaisedLogged: raised}
 	if stood > 0 {
-		e.ClearedAt = raised.Add(stood)
+		e.ClearedLogged, e.StoodFor = raised.Add(stood), stood
 	}
 	return e
 }
@@ -36,7 +37,7 @@ func TestTheAlarmClassesReadTheTablesKinds(t *testing.T) {
 // node with old waits is raised.
 func TestANodeWhoseCallersQueueForAConnectionIsNamed(t *testing.T) {
 	t.Parallel()
-	ev := advisor.Evidence{Until: monday, Episodes: []advisor.AlarmEpisode{
+	ev := advisor.Evidence{Until: monday, EpisodesUntil: monday, Episodes: []advisor.AlarmEpisode{
 		episode("data-1", advisor.AlarmPoolStarved, monday.Add(-3*time.Hour), time.Minute),
 		episode("data-1", advisor.AlarmPoolStarved, monday.Add(-2*time.Hour), time.Minute),
 		episode("data-1", advisor.AlarmPoolStarved, monday.Add(-time.Hour), 0),
@@ -53,7 +54,7 @@ func TestANodeWhoseCallersQueueForAConnectionIsNamed(t *testing.T) {
 		f.Fix.Kind != advisor.FixExternalStep || f.Fix.Setting != "store.max_open_conns" {
 		t.Errorf("data-1 = %+v", f)
 	}
-	if got := stalls(t, stallShape, advisor.Evidence{Until: monday, Episodes: ev.Episodes, EpisodesUnread: true},
+	if got := stalls(t, stallShape, advisor.Evidence{Until: monday, EpisodesUntil: monday, Episodes: ev.Episodes, EpisodesUnread: true},
 		advisor.ClassPoolWaits); len(got) != 0 {
 		t.Errorf("an unread history raised %+v", got)
 	}
@@ -66,7 +67,7 @@ func TestANodeWhoseCallersQueueForAConnectionIsNamed(t *testing.T) {
 // whose launches never waited, or misses the one whose did.
 func TestANodeWhoseLaunchesWaitForItsBoxLineIsNamed(t *testing.T) {
 	t.Parallel()
-	ev := advisor.Evidence{Until: monday, Episodes: []advisor.AlarmEpisode{
+	ev := advisor.Evidence{Until: monday, EpisodesUntil: monday, Episodes: []advisor.AlarmEpisode{
 		episode("seats-1", advisor.AlarmBoxMemoryHeld, monday.Add(-3*time.Hour), 20*time.Minute),
 		episode("seats-1", advisor.AlarmBoxMemoryHeld, monday.Add(-2*time.Hour), 20*time.Minute),
 		episode("seats-1", advisor.AlarmBoxMemoryHeld, monday.Add(-time.Hour), 0),
@@ -98,9 +99,74 @@ func TestAnObjectiveAlarmThatClearsWithinMinutesIsSaidAsTheEngines(t *testing.T)
 	}
 	eps = append(eps, episode("data-2", advisor.AlarmObjectiveBurn, monday.Add(-10*time.Hour), 0),
 		episode("data-2", advisor.AlarmObjectiveBurn, monday.Add(-11*time.Hour), time.Hour))
-	found := stalls(t, stallShape, advisor.Evidence{Until: monday, Episodes: eps}, advisor.ClassFalseAlarm)
+	found := stalls(t, stallShape, advisor.Evidence{Until: monday, EpisodesUntil: monday, Episodes: eps}, advisor.ClassFalseAlarm)
 	if len(found) != 1 || found[0].Subject.Name != "data-1" || found[0].Actor != advisor.ActorEngine ||
 		found[0].Severity != advisor.SeverityNote || found[0].Fix.Kind != advisor.FixNone {
 		t.Fatalf("raised %+v, want data-1 alone, the engine's note", found)
+	}
+}
+
+// THE ALARM WINDOW IS THE FLEET'S WEEK, CUT ON THE LOG'S STAMPS, and a stretch
+// is the span its tracker measured: one wholly inside counts that span, one
+// across the week's start the overlap of its stamps, and one the log took no
+// stamp of (an older data node's answer) nothing. The day is the fleet's too,
+// where the reading node's clock runs an hour ahead. Mutation: count the
+// stamps' distance inside the window, the span across its edge, a raise with
+// no stamp, or the day back from the node's own clock, and a case goes red.
+func TestTheAlarmWindowCountsOnTheLogsStampsAndTheTrackersSpan(t *testing.T) {
+	t.Parallel()
+	weekAgo := monday.Add(-advisor.Window)
+	late := episode("data-1", advisor.AlarmPoolStarved, monday.Add(-5*time.Hour), 3*time.Hour)
+	late.StoodFor = 61 * time.Minute
+	across := episode("data-2", advisor.AlarmPoolStarved, weekAgo.Add(-30*time.Minute), 100*time.Minute)
+	across.StoodFor = 2 * time.Hour
+	unstamped := advisor.AlarmEpisode{Node: "data-3", Kind: advisor.AlarmPoolStarved, Instance: "pool_starved"}
+	var day []advisor.AlarmEpisode
+	for i := range 3 {
+		day = append(day, episode("data-4", advisor.AlarmPoolStarved,
+			monday.Add(-24*time.Hour+time.Duration(i+1)*10*time.Minute), time.Minute))
+	}
+	ev := advisor.Evidence{Until: monday.Add(time.Hour), EpisodesUntil: monday,
+		Episodes: append([]advisor.AlarmEpisode{late, across, unstamped}, day...)}
+	found := stalls(t, stallShape, ev, advisor.ClassPoolWaits)
+	want := map[string]string{
+		"data-1": "1 wait in the last day, 61 minutes this week",
+		"data-2": "0 waits in the last day, 70 minutes this week",
+		"data-4": "3 waits in the last day, 3 minutes this week",
+	}
+	got := map[string]string{}
+	for _, f := range found {
+		got[f.Subject.Name] = f.Item
+	}
+	if len(got) != len(want) {
+		t.Fatalf("raised %v, want %v", got, want)
+	}
+	for node, item := range want {
+		if got[node] != item {
+			t.Errorf("%s = %q, want %q", node, got[node], item)
+		}
+	}
+}
+
+// A CLEAR IS QUICK BY THE SPAN ITS TRACKER MEASURED, never by the distance
+// between the log's stamps of its raise and its clear, which a write retried
+// or queued stretches; a clear that carried no span is never quick. Mutation:
+// judge on the stamps' distance, or count a clear with no span, and data-1 is
+// missed or data-2 raised.
+func TestAClearIsQuickByTheSpanItsTrackerMeasured(t *testing.T) {
+	t.Parallel()
+	var eps []advisor.AlarmEpisode
+	for i := range 5 {
+		raised := monday.Add(-time.Duration(i+1) * 3 * time.Hour)
+		late := episode("data-1", advisor.AlarmObjectiveBurn, raised, 2*time.Hour)
+		late.StoodFor = 4 * time.Minute
+		unmeasured := episode("data-2", advisor.AlarmObjectiveBurn, raised, 4*time.Minute)
+		unmeasured.StoodFor = 0
+		eps = append(eps, late, unmeasured)
+	}
+	found := stalls(t, stallShape, advisor.Evidence{Until: monday, EpisodesUntil: monday, Episodes: eps},
+		advisor.ClassFalseAlarm)
+	if len(found) != 1 || found[0].Subject.Name != "data-1" {
+		t.Fatalf("raised %+v, want data-1 alone, its clears quick by their spans", found)
 	}
 }

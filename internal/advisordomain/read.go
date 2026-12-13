@@ -874,43 +874,56 @@ func (r *Reader) Tally(ctx context.Context, from, to time.Time, fresh statelog.F
 // ---- alarm episodes ----------------------------------------------------- //
 
 // AlarmEpisodeRow is one episode of an alarm series: raised, and cleared or
-// still open (ClearedAt zero).
+// still open. RaisedLogged and ClearedLogged are the broker instants the log
+// took its raise and its clear at (the clear zero while it stands, both zero
+// in an answer from a build before them), which a window cuts on; StoodFor is
+// how long it stood as its one tracker measured it, zero where none was.
 type AlarmEpisodeRow struct {
-	SeriesID             string
-	Node, Kind, Instance string
-	RaisedAt, ClearedAt  time.Time
+	SeriesID                    string
+	Node, Kind, Instance        string
+	RaisedLogged, ClearedLogged time.Time
+	StoodFor                    time.Duration
 }
 
-// AlarmEpisodes reads every episode open at any instant since since: those
-// still open and those cleared at or after it, oldest raised first, refusing
-// past [MaxAlarmEpisodes].
+// episodeColumns are an [AlarmEpisodeRow]'s, then the raise's instant and
+// position its page's cursor orders by.
+const episodeColumns = `series_id, node, kind, instance, raised_logged_at, cleared_logged_at,
+	stood_for_micros, raised_at, raised_position`
+
+// scanEpisode reads one row of [episodeColumns].
+func scanEpisode(rows *sql.Rows) (e AlarmEpisodeRow, raised, position int64, err error) {
+	var (
+		raisedLogged, clearedLogged int64
+		stood                       sql.NullInt64
+	)
+	err = rows.Scan(&e.SeriesID, &e.Node, &e.Kind, &e.Instance, &raisedLogged, &clearedLogged, &stood,
+		&raised, &position)
+	e.RaisedLogged, e.ClearedLogged = decodeOptional(raisedLogged), decodeOptional(clearedLogged)
+	e.StoodFor = time.Duration(stood.Int64) * time.Microsecond
+	return e, raised, position, err
+}
+
+// AlarmEpisodes reads every episode open at any instant since since, a
+// broker instant: those still open and those the log took a clear of at or
+// after it, oldest raised first, refusing past [MaxAlarmEpisodes].
 func (r *Reader) AlarmEpisodes(ctx context.Context, since time.Time,
 	fresh statelog.Freshness) ([]AlarmEpisodeRow, error) {
 
 	var out []AlarmEpisodeRow
 	_, err := r.log.Read(ctx, fresh.Query(DomainScope(), true), func(tx *sql.Tx) error {
 		out = nil
-		rows, err := tx.QueryContext(ctx, `
-			SELECT series_id, node, kind, instance, raised_at, cleared_at FROM advisor_alarm_episodes
-			WHERE cleared_at IS NULL OR cleared_at >= ?
+		rows, err := tx.QueryContext(ctx, `SELECT `+episodeColumns+` FROM advisor_alarm_episodes
+			WHERE cleared_position IS NULL OR cleared_logged_at >= ?
 			ORDER BY raised_at, series_id, raised_position LIMIT ?`,
 			store.EncodeTime(since), MaxAlarmEpisodes+1)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var (
-				e       AlarmEpisodeRow
-				raised  int64
-				cleared sql.NullInt64
-			)
-			if err := rows.Scan(&e.SeriesID, &e.Node, &e.Kind, &e.Instance, &raised, &cleared); err != nil {
+			e, _, _, err := scanEpisode(rows)
+			if err != nil {
 				_ = rows.Close()
 				return err
-			}
-			e.RaisedAt = store.DecodeTime(raised)
-			if cleared.Valid {
-				e.ClearedAt = store.DecodeTime(cleared.Int64)
 			}
 			out = append(out, e)
 		}
@@ -958,10 +971,8 @@ func (r *Reader) AlarmEpisodesPage(ctx context.Context, since time.Time, cursor 
 	)
 	_, err := r.log.Read(ctx, fresh.Query(DomainScope(), true), func(tx *sql.Tx) error {
 		out, next = nil, ""
-		rows, err := tx.QueryContext(ctx, `
-			SELECT series_id, node, kind, instance, raised_at, cleared_at, raised_position
-			FROM advisor_alarm_episodes
-			WHERE (cleared_at IS NULL OR cleared_at >= ?) AND (? = '' OR
+		rows, err := tx.QueryContext(ctx, `SELECT `+episodeColumns+` FROM advisor_alarm_episodes
+			WHERE (cleared_position IS NULL OR cleared_logged_at >= ?) AND (? = '' OR
 				(raised_at, series_id, raised_position) > (?, ?, ?))
 			ORDER BY raised_at, series_id, raised_position LIMIT ?`,
 			store.EncodeTime(since), cursor, raisedAfter, seriesAfter, posAfter, MaxAlarmEpisodes)
@@ -970,19 +981,10 @@ func (r *Reader) AlarmEpisodesPage(ctx context.Context, since time.Time, cursor 
 		}
 		held, last := statelog.RowsOf(ctx), ""
 		for rows.Next() {
-			var (
-				e               AlarmEpisodeRow
-				raised, raisedP int64
-				cleared         sql.NullInt64
-			)
-			if err := rows.Scan(&e.SeriesID, &e.Node, &e.Kind, &e.Instance, &raised, &cleared,
-				&raisedP); err != nil {
+			e, raised, raisedP, err := scanEpisode(rows)
+			if err != nil {
 				_ = rows.Close()
 				return err
-			}
-			e.RaisedAt = store.DecodeTime(raised)
-			if cleared.Valid {
-				e.ClearedAt = store.DecodeTime(cleared.Int64)
 			}
 			if !held.TakeEncoded(e) {
 				next = last

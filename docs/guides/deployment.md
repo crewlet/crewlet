@@ -404,7 +404,8 @@ replaces another login only when it stands more than twice the window clock
 error (20 seconds) after it. The [Advisor](advisor.md#when-it-runs) checks an
 applied fix's effect the same way, so no server finds it ineffective early,
 and ages each group's last run on the fleet's time, so a takeover by a server
-whose clock runs ahead runs no check early and expires no finding early. The reasoning is
+whose clock runs ahead runs no check early and expires no finding early; its
+alarm classes read the week of the alarms' history on the fleet's time too. The reasoning is
 [ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md).
 
 **Unmeasured, each side reads its own clock**, as before fleet time: the first

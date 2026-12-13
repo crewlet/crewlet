@@ -405,7 +405,7 @@ func TestAnAlarmSeriesHoldsOneOpenEpisode(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openAdvisorLog(t), "data-1")
 	raise := advisordomain.AlarmRaise{Node: "data-1", Kind: "pool_starved", Instance: "replicated", RaisedAt: writerClock}
-	clearAt := advisordomain.AlarmClear{ClearedAt: writerClock.Add(5 * time.Minute)}
+	clearAt := advisordomain.AlarmClear{ClearedAt: writerClock.Add(5 * time.Minute), StoodFor: 5 * time.Minute}
 	step := func(label string, write func() error, records uint64) {
 		t.Helper()
 		before, _ := n.log.End(t.Context())
@@ -426,9 +426,13 @@ func TestAnAlarmSeriesHoldsOneOpenEpisode(t *testing.T) {
 	step("the clear", clearIt, 1)
 	step("a clear while none is open", clearIt, 0)
 	step("the next raise", raiseIt, 1)
-	episodes, err := n.reader().AlarmEpisodes(t.Context(), writerClock, stale)
-	if err != nil || len(episodes) != 2 || episodes[0].ClearedAt.IsZero() || !episodes[1].ClearedAt.IsZero() {
-		t.Errorf("the episodes are %+v (%v), want one cleared and one open", episodes, err)
+	// The log stamps the episodes on the broker's clock, which the writer's
+	// does not set: the read since the epoch's start takes every one.
+	episodes, err := n.reader().AlarmEpisodes(t.Context(), time.Unix(0, 0), stale)
+	if err != nil || len(episodes) != 2 || episodes[0].ClearedLogged.IsZero() || !episodes[1].ClearedLogged.IsZero() ||
+		episodes[0].RaisedLogged.IsZero() || episodes[1].RaisedLogged.IsZero() || episodes[0].StoodFor != 5*time.Minute {
+		t.Errorf("the episodes are %+v (%v), want one cleared, stood five minutes, and one open, both stamped",
+			episodes, err)
 	}
 }
 
@@ -496,9 +500,13 @@ func TestTheWriterRefusesWhatTheLogCannotKeep(t *testing.T) {
 		}
 	}
 	day, expiry := advisordomain.ExpiryFor(writerClock)
-	expiry.ClosedBefore = writerClock.Add(-time.Hour)
+	expiry.ClosedFor = advisordomain.ClosedRetention - time.Hour
 	if _, err := n.writer.Expire(t.Context(), engineCall(), day, expiry); !errors.Is(err, advisordomain.ErrInvalid) {
 		t.Errorf("an expiry reaching inside the retention: %v, want ErrInvalid", err)
+	}
+	if _, err := n.writer.ClearAlarm(t.Context(), engineCall(), "data-1", "pool_starved", "",
+		advisordomain.AlarmClear{ClearedAt: writerClock, StoodFor: -time.Second}); !errors.Is(err, advisordomain.ErrInvalid) {
+		t.Errorf("a clear that stood a negative span: %v, want ErrInvalid", err)
 	}
 	if _, err := n.writer.WriteReport(t.Context(), engineCall(), advisordomain.Report{Week: "2031-W54",
 		From: writerClock, To: writerClock.Add(time.Hour), Body: json.RawMessage(`{}`)}); !errors.Is(err, advisordomain.ErrInvalid) {

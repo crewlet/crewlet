@@ -149,12 +149,12 @@ func (d *advisorDesk) RaiseAlarm(_ context.Context, c advisordomain.Call,
 
 func (d *advisorDesk) ClearAlarm(_ context.Context, c advisordomain.Call, node, kind, instance string,
 	a advisordomain.AlarmClear) (statelog.Result, error) {
-	return d.wrote("clear:"+node+":"+kind+":"+instance+":"+a.ClearedAt.Format(time.RFC3339), c)
+	return d.wrote("clear:"+node+":"+kind+":"+instance+":"+a.ClearedAt.Format(time.RFC3339)+":"+a.StoodFor.String(), c)
 }
 
 func (d *advisorDesk) Expire(_ context.Context, c advisordomain.Call, day time.Time,
 	e advisordomain.Expiry) (statelog.Result, error) {
-	return d.wrote("expire:"+advisordomain.Day(day)+":"+e.ClosedBefore.Format(time.RFC3339), c)
+	return d.wrote("expire:"+advisordomain.Day(day)+":"+e.ClosedFor.String(), c)
 }
 
 // advisorDomainReads answers every read with one row of each shape.
@@ -286,7 +286,7 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 		t.Errorf("move: %v", err)
 	}
 	if _, err := w.ClearAlarm(ctx, engineCall, "data-1", "pool_starved", "replicated",
-		advisordomain.AlarmClear{ClearedAt: until}); err != nil {
+		advisordomain.AlarmClear{ClearedAt: until, StoodFor: 7 * time.Minute}); err != nil {
 		t.Errorf("clear: %v", err)
 	}
 	desk.mu.Lock()
@@ -295,7 +295,7 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 			"|engine|system|" + engineCall.OpID,
 		"move:seats.idle_with_queue:seat:sre:closed:dismissed:dismissed_wont_fix:2160h0m0s:false:costs:5" +
 			"|ana|human|" + ana.OpID,
-		"clear:data-1:pool_starved:replicated:2027-02-16T09:00:00Z|engine|system|" + engineCall.OpID,
+		"clear:data-1:pool_starved:replicated:2027-02-16T09:00:00Z:7m0s|engine|system|" + engineCall.OpID,
 	}
 	if !slices.Equal(desk.calls, want) {
 		t.Errorf("the data node ran %v, want %v", desk.calls, want)

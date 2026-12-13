@@ -224,32 +224,37 @@ type AlarmRaise struct {
 	Node     string    `json:"node"`
 	Kind     string    `json:"kind"`
 	Instance string    `json:"instance"`
-	RaisedAt time.Time `json:"raised_at"`
+	RaisedAt time.Time `json:"raised_at"` //fleettime:local the tracker's own reading; a window cuts on the log's stamp
 }
 
 // AlarmClear closes the series' open episode (op `clear`), else writes nothing.
+// StoodFor is how long the episode stood, measured by the one tracker that saw
+// its raise and its clear; zero where its clock could not measure it, which
+// never reads as a quick clear.
 type AlarmClear struct {
-	ClearedAt time.Time `json:"cleared_at"`
+	ClearedAt time.Time     `json:"cleared_at"` //fleettime:local the tracker's own reading, as RaisedAt
+	StoodFor  time.Duration `json:"stood_for,omitzero"`
 }
 
-// Expiry removes what is past each retention (op `expire`), once a day: closed
-// episodes closed before ClosedBefore, runs ended before RunsBefore, reports
-// written before ReportsBefore and alarm episodes cleared before AlarmsBefore.
+// Expiry removes what is past each retention (op `expire`), once a day, each a
+// span back from the record's broker instant, so the cut is on the log's
+// clock: closed episodes closed, runs recorded, reports written and alarm
+// episodes cleared longer ago than ClosedFor, RunsFor, ReportsFor and
+// AlarmsFor. A zero span removes nothing.
 type Expiry struct {
-	ClosedBefore  time.Time `json:"closed_before"`
-	RunsBefore    time.Time `json:"runs_before"`
-	ReportsBefore time.Time `json:"reports_before"`
-	AlarmsBefore  time.Time `json:"alarms_before"`
+	ClosedFor  time.Duration `json:"closed_for,omitzero"`
+	RunsFor    time.Duration `json:"runs_for,omitzero"`
+	ReportsFor time.Duration `json:"reports_for,omitzero"`
+	AlarmsFor  time.Duration `json:"alarms_for,omitzero"`
 }
 
-// ExpiryFor is the day now falls in and the expiry each retention gives at now.
+// ExpiryFor is the UTC day now falls in, which only names the day's one sweep,
+// and the expiry each retention gives.
 func ExpiryFor(now time.Time) (time.Time, Expiry) {
 	now = now.UTC()
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	return day, Expiry{
-		ClosedBefore: now.Add(-ClosedRetention), RunsBefore: now.Add(-RunRetention),
-		ReportsBefore: now.Add(-ReportRetention), AlarmsBefore: now.Add(-AlarmRetention),
-	}
+	return day, Expiry{ClosedFor: ClosedRetention, RunsFor: RunRetention, ReportsFor: ReportRetention,
+		AlarmsFor: AlarmRetention}
 }
 
 // Eviction is a node's eviction from this log, or its readmission: pinned at

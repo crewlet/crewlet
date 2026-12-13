@@ -70,8 +70,10 @@
 // episodes and their history after [ClosedRetention] (a key's row stays while
 // it has an episode, a standing hold or an ineffective fix), runs after
 // [RunRetention], reports after [ReportRetention] and cleared alarm episodes
-// after [AlarmRetention]. No cutoff may reach inside its retention, and a day
-// is swept once.
+// after [AlarmRetention], each judged on the log's clock: the applier cuts
+// at the expiry record's broker instant less the span it carries, against the
+// broker instant it stamped each row with, and a zero instant or span cuts
+// nothing. No span is shorter than its retention, and a day is swept once.
 //
 // # The applier judges no text
 //
@@ -96,5 +98,5 @@
 // and ineffective fixes; [Reader.Counts] the open ones by severity; the runs
 // ([Reader.LatestRun], [Reader.Run], [Reader.PendingRequests],
 // [Reader.LastRunOfClasses], and [Reader.Unowned], the runs whose holder
-// stopped mid-run); the reports; and the alarm episodes since an instant.
+// stopped mid-run); the reports; and the alarm episodes since a broker instant.
 package advisordomain

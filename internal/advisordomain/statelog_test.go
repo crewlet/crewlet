@@ -281,6 +281,22 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 		return rawRecord(findingOn(run), "suite-node", opID, advisordomain.OpMove, sentinel(),
 			advisordomain.Move{Episode: episode, Event: advisordomain.EventClosed,
 				State: advisordomain.StateDismissed, Reason: reason, Hold: hold})
+	case "Expiry.ClosedFor", "Expiry.RunsFor", "Expiry.ReportsFor", "Expiry.AlarmsFor":
+		spans := map[string]struct {
+			day    int
+			expiry advisordomain.Expiry
+		}{
+			"Expiry.ClosedFor":  {1, advisordomain.Expiry{ClosedFor: advisordomain.ClosedRetention}},
+			"Expiry.RunsFor":    {2, advisordomain.Expiry{RunsFor: advisordomain.RunRetention}},
+			"Expiry.ReportsFor": {3, advisordomain.Expiry{ReportsFor: advisordomain.ReportRetention}},
+			"Expiry.AlarmsFor":  {4, advisordomain.Expiry{AlarmsFor: advisordomain.AlarmRetention}},
+		}
+		day := time.Date(2031, 1, spans[field.Name].day, 0, 0, 0, 0, time.UTC)
+		return rawRecord(advisordomain.RetentionSubject(day), "suite-node", "op-"+field.Name, advisordomain.OpExpire,
+			domain(), spans[field.Name].expiry)
+	case "AlarmClear.StoodFor":
+		return rawRecord(advisordomain.AlarmSubject("node-1", "pool_starved", run), "suite-node", "op-stood-for",
+			advisordomain.OpClear, sentinel(), advisordomain.AlarmClear{ClearedAt: suiteStamped, StoodFor: time.Minute})
 	case "RunStatus interrupted":
 		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-run-interrupted", advisordomain.OpRecord,
 			sentinel(), advisordomain.RunRecord{Run: run, Trigger: advisordomain.TriggerSchedule, StartedAt: fleettime.StoredStarted(suiteStamped),
