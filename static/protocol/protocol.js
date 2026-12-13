@@ -1442,7 +1442,7 @@ var LIMIT_SETTINGS = [
 * A refusal's remedy, read off the wire: where a person changes the limit a
 * refusal was caused by (ADR-0060). The engine sends it beside a budget
 * refusal's words, on a question the assistant refused (`429
-* budget_exhausted`), a turn's error frame, and an act's refusal.
+* budget_exhausted`) and a turn's error frame.
 *
 * READ, NEVER TRUSTED AS TYPED: a setting this build does not know, or a seat
 * remedy naming no seat, reads as no remedy at all, so a refusal from a newer
@@ -5338,7 +5338,7 @@ var ACTIONS = {
 * (`protocol/writeOutcome.ts`, `sentenceOf`): a refusal the engine answered
 * with a `detail`, which it writes only in a person's words (ADR-0060), is
 * shown in that `detail`, as an executor's question somebody already
-* answered names who did and a spent token budget names whose it was; and a
+* answered names who did; and a
 * sentence below that asks for a wait (`unavailable`, `identity_unavailable`)
 * gives way to the engine's own sentence for the code where the answer
 * carries no `Retry-After`, since the engine said waiting won't change it.
@@ -5379,7 +5379,6 @@ var ACT_ERRORS = {
 	notes_full: "The turn already holds as many notes as it can before it reads them. Send this again once it has read them, at its next step.",
 	notes_spent: "The turn has taken as many notes as a turn takes, so sending this again changes nothing. Put the rest on the work item.",
 	not_running: "It is not running any more.",
-	budget_exhausted: "The token budget for this window is spent. Raise it, or wait for the window to reset.",
 	company_held: "This company is on hold, so nothing new was started. It starts again once the hold is lifted.",
 	store_full: "The company’s file store is full, so nothing was saved. Ask an operator to make room; trying again won’t help until then.",
 	unavailable: "This node could not make the change just now. Try again in a moment.",
@@ -5530,7 +5529,6 @@ function writeFailed(err) {
 		reason: err.reason,
 		retryable,
 		...wait === null ? {} : { retryAfterMs: wait },
-		remedy: err.remedy,
 		lookAgain: LOOK_AGAIN.has(code)
 	};
 }
@@ -5565,7 +5563,6 @@ var WORDED_FOR_A_PERSON = /* @__PURE__ */ new Set([
 	"notes_full",
 	"notes_spent",
 	"not_running",
-	"budget_exhausted",
 	"company_held",
 	"unavailable",
 	"internal_error",
