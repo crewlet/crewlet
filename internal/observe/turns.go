@@ -20,11 +20,11 @@ type TurnSink interface {
 // [SandboxReconciler] does the runs panel.
 //
 // The stream resumes where it stopped, so it loses an event only when the
-// broker no longer holds it, and then the seeds are read again; but a turn's
-// end can reach the store after that read (a node without `data` hands its
-// events over in batches), and nothing would read it again. This does, so such
-// an end is drawn within one interval. See [livestate.LiveState.ReconcileTurns]
-// for why a read never puts a turn back.
+// broker no longer holds it or the stream was replaced, and then the seeds are
+// read again; but a turn's end can reach the store after that read (a node
+// without `data` hands its events over in batches), and nothing would read it
+// again. This does, so such an end is drawn within one interval. See
+// [livestate.LiveState.ReconcileTurns] for why a read never puts a turn back.
 type TurnReconciler struct {
 	history      FleetHistory
 	organization func() *org.Organization
