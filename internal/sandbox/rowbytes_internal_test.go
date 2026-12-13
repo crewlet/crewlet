@@ -1090,6 +1090,9 @@ func worstRow(t *testing.T) PendingRun {
 			WorkingFor: workingFor()}.WithQuestion(keptQuestion(markup(1 << 20)))),
 		TraceID: plain(32), SpanID: plain(16), DelegationDepth: math.MaxInt, DelegationChain: handles(32),
 		ExecuteState: json.RawMessage(state), Charged: true, CompanyCharged: true,
+		// The widest labels each period spells.
+		ChargedIn: []BudgetWindow{{Period: period.Day, Label: "2026-09-23"},
+			{Period: period.Week, Label: "2026-W39"}, {Period: period.Month, Label: "2026-09"}},
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
 		PausedAt: worstAt, Deadline: fleettime.StoredDeadline(worstAt), LaunchNode: plain(64),

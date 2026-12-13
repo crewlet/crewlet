@@ -204,7 +204,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		// one, and the record rides the claim from here as a collected
 		// job's does ([Coordinator.completeAdmitted]).
 		run.Collected = true
-		run.Charged, run.CompanyCharged = c.charge(ctx, run, result)
+		run.Charged, run.CompanyCharged, run.ChargedIn = c.charge(ctx, run, result)
 		run.Launch = c.publishCollected(ctx, run, result)
 		if run.asked() {
 			// IT ASKED BEFORE IT WENT: the question was written and its harness
