@@ -307,7 +307,7 @@ func waitAnsweredHandBack(text string, since time.Time, note string) bool {
 // flight: one the node took, and has not answered.
 func inFlight(t *testing.T, n *codingNode, run sandbox.PendingRun, tool string) {
 	t.Helper()
-	runs := sandbox.NewCoordStore(n.engine.Backends().Fleet)
+	runs := sandbox.NewCoordStore(n.engine.Backends().Fleet, n.engine.FleetTime)
 	var logged sandbox.BridgeLog
 	waitFor(t, tool+" in flight on the job's log", func() bool {
 		var err error

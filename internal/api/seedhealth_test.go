@@ -32,8 +32,9 @@ func TestHealthSaysTheSeedIsCompleteOnceALateSeedLands(t *testing.T) {
 		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 	})
 	history := &releasedHistory{release: make(chan struct{})}
-	seeding := observe.StartSeeding(t.Context(), observe.HistorySeed(history,
+	seeding := observe.NewSeeding(observe.HistorySeed(history,
 		func() *org.Organization { return nil }, a.Stream()))
+	seeding.Start(t.Context())
 	t.Cleanup(seeding.Stop)
 
 	// THE READ IS HELD, so the handover's budget passes with it pending

@@ -266,27 +266,30 @@ func TestTerminationLeavesTheSeatToItsPlacement(t *testing.T) {
 	}
 }
 
-func TestAnOlderStateEventCannotClobberNewerState(t *testing.T) {
+// A LATER STATE EVENT APPLIES WHATEVER ITS PUBLISHER'S CLOCK SAYS. Events reach
+// the projection in the stream's order (the package doc's ORDERING), and one
+// seat's events come from whichever node holds it: here the turn's end from a
+// node four minutes behind the one that started its phase. Compared by stamp,
+// the end was dropped and the seat drew a phase that had ended.
+//
+// Mutation: drop a state event stamped before the seat's newest, and the
+// phase stays on screen.
+func TestALaterStateEventAppliesWhateverItsStamp(t *testing.T) {
 	t.Parallel()
-	// The events arrive over a broker that guarantees order only within a
-	// topic, and different event types are different topics — so a
-	// state-affecting event can arrive out of order relative to another.
 	s := livestate.New()
 	s.Apply(env("agent_phase_started", map[string]any{"agent_id": "Lead", "phase": "execute"},
 		at("2026-06-14T12:05:00+00:00")))
 	s.Apply(env("agent_turn_completed", map[string]any{"agent_id": "Lead"},
 		at("2026-06-14T12:01:00+00:00")))
 
-	if got := overlayOf(t, s, "Lead").CurrentPhase; got == nil {
-		t.Error("an older event clobbered newer state: the phase was cleared")
+	if got := overlayOf(t, s, "Lead").CurrentPhase; got != nil {
+		t.Errorf("current phase = %q: a later event was refused on its stamp", *got)
 	}
 }
 
 func TestSameInstantEventsAreBothApplied(t *testing.T) {
 	t.Parallel()
-	// The counterfactual to the reorder guard. Same-instant bursts are
-	// ordinary, and refusing them would drop the second half of every one:
-	// equal timestamps pass, and the later-applied wins.
+	// Same-instant bursts are ordinary, and the later-applied wins.
 	s := livestate.New()
 	ts := at("2026-06-14T12:05:00+00:00")
 	s.Apply(env("agent_phase_started", map[string]any{"agent_id": "Lead", "phase": "execute"}, ts))
@@ -294,22 +297,6 @@ func TestSameInstantEventsAreBothApplied(t *testing.T) {
 
 	if got := overlayOf(t, s, "Lead").CurrentPhase; got != nil {
 		t.Errorf("current phase = %q: a same-instant event was refused as stale", *got)
-	}
-}
-
-func TestTheReorderGuardComparesInstantsNotStrings(t *testing.T) {
-	t.Parallel()
-	// "Z" sorts AFTER "+" as a raw string, so an older event spelled with
-	// a Z reads as newer than a "+00:00" one and walks the state
-	// backwards.
-	s := livestate.New()
-	s.Apply(env("agent_phase_started", map[string]any{"agent_id": "Lead", "phase": "execute"},
-		at("2026-06-14T12:05:00+00:00")))
-	s.Apply(env("agent_turn_completed", map[string]any{"agent_id": "Lead"},
-		at("2026-06-14T12:01:00Z")))
-
-	if got := overlayOf(t, s, "Lead").CurrentPhase; got == nil {
-		t.Error("an older event won on its encoding: the phase was cleared")
 	}
 }
 
@@ -370,17 +357,11 @@ func TestATurnCompletingReturnsTheSeatToIdle(t *testing.T) {
 
 func TestTheEndOfONETurnDoesNotClearTheNEXTOne(t *testing.T) {
 	t.Parallel()
-	// Both events that end a turn arrive asynchronously and neither is
-	// ordered against the next turn's work: reflection runs on its own
-	// consumer seconds later, and the projection reads every type through one
-	// wildcard subscription where cross-topic order is not guaranteed. The
+	// Both events that end a turn arrive asynchronously against the next
+	// turn's work: reflection runs on its own consumer seconds later. The
 	// clear used to be unconditional, so a seat several rounds into its next
 	// turn had the row a reader was watching wiped and its state reported as
 	// idle.
-	//
-	// The timestamp guard does not cover it: applyProgress deliberately never
-	// advances stateTS, so a seat whose only events since the phase boundary
-	// are progress rounds still carries the older stamp.
 	for _, ending := range []string{"agent_turn_completed", "reflection_completed"} {
 		t.Run(ending, func(t *testing.T) {
 			t.Parallel()

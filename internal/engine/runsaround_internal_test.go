@@ -41,7 +41,7 @@ type runsRig struct {
 
 func newRunsRig(t *testing.T) *runsRig {
 	t.Helper()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	steers, _ := steersOver(t, steerRing, store)
 	reads := sandbox.NewFakeRunner("claude-code")
 	reads.TakesNotes = true

@@ -33,7 +33,7 @@ var _ host.Runs = boxRuns{}
 // record a launch's bridge fence reads (Engine.seatFence), so a box's pushes
 // and its run's bridged calls are refused, and let through again, together.
 func (e *Engine) codeBoxRuns(log *slog.Logger) boxRuns {
-	return boxRuns{pending: sandbox.NewCoordStore(e.backends.Fleet), stopped: e.stoppedBy, log: log}
+	return boxRuns{pending: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), stopped: e.stoppedBy, log: log}
 }
 
 // Run is the row of the run whose turn is turnID, as the host judges a box by

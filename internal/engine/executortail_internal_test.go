@@ -35,7 +35,7 @@ func (f failingRuns) Get(context.Context, string) (sandbox.PendingRun, bool, err
 func TestAPeersTailClassesItsOwnBlipAsAWait(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	runs := sandbox.NewCoordStore(coordmem.NewFleet())
+	runs := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	if _, err := runs.BeginLaunch(ctx, sandbox.PendingRun{
 		TurnID: "t1", AgentHandle: "swe", Role: "SWE", Harness: "claude-code",
 		SandboxID: "box-1", Placement: string(sandbox.Direct), CommandID: "cmd-1", LaunchNode: "n2",

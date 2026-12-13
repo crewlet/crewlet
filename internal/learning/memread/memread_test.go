@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -43,7 +44,7 @@ func newNode(t *testing.T, owner string) *node {
 		Skills:     learning.NewSkills(db),
 		Profiles:   learning.NewCounterparties(db),
 		Onboarding: learning.NewOnboarding(db),
-		Now:        func() time.Time { return pinned.Add(time.Hour) },
+		Fleet:      fleettime.New(func() time.Time { return pinned.Add(time.Hour) }, nil),
 	}}
 }
 
@@ -78,7 +79,7 @@ func (n *node) remember(t *testing.T, handle, whose string, count int) {
 		if err := n.stores.Diary.Write(t.Context(), learning.DiaryEntry{
 			ID: whose + "-d-" + strconv.Itoa(i), AgentID: seatID(handle).String(),
 			Kind: learning.DiaryLong, Content: whose + " note " + strconv.Itoa(i),
-			Source: learning.PersistSource, CreatedAt: at,
+			Source: learning.PersistSource, CreatedAt: startedAt(at),
 		}); err != nil {
 			t.Fatalf("diary: %v", err)
 		}
@@ -890,7 +891,7 @@ func TestAMemoryPageIsHeldToItsBytesEachCollectionToItsShare(t *testing.T) {
 		if err := n.stores.Diary.Write(t.Context(), learning.DiaryEntry{
 			ID: "note-" + strconv.Itoa(i), AgentID: seatID("swe").String(),
 			Kind: learning.DiaryLong, Content: strings.Repeat("n", learning.MaxContentChars),
-			Source: learning.PersistSource, CreatedAt: pinned.Add(time.Duration(i) * time.Second),
+			Source: learning.PersistSource, CreatedAt: startedAt(pinned.Add(time.Duration(i) * time.Second)),
 		}); err != nil {
 			t.Fatalf("diary: %v", err)
 		}
@@ -948,4 +949,9 @@ func TestTheCollectionsSharesFitTheReply(t *testing.T) {
 		t.Errorf("a page of %d bytes leaves the reply of %d less than half for its envelope",
 			memread.PageBytes, queue.MaxPayloadBytes)
 	}
+}
+
+// startedAt is a stamp minted at at on an unmeasured clock.
+func startedAt(at time.Time) fleettime.Started {
+	return fleettime.New(func() time.Time { return at }, nil).Started()
 }

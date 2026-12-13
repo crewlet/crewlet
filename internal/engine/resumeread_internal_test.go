@@ -55,7 +55,7 @@ func TestAResumesReadReachesItsRelaunchsOpening(t *testing.T) {
 	ctx := t.Context()
 	const turnID = "run-read-to-opening"
 	e, _ := spendingEngine(t)
-	store := &openingAhead{PendingStore: sandbox.NewCoordStore(e.backends.Fleet)}
+	store := &openingAhead{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)}
 	rig := rigRunsOn(t, e, store, modelPlayer(t, billingRun))
 	res, err := e.runTurn(ctx, Request{
 		Handle: "swe", WorkKey: "wk-read", RunID: turnID, WorkSince: time.Now().UTC(),

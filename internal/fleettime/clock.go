@@ -82,6 +82,13 @@ func (c Clock) DeadlinesPassedBy() time.Time { return c.earliest() }
 // a column of lapses.
 func (c Clock) LapsesPassedBy() time.Time { return c.latest() }
 
+// CalendarAt is the instant a calendar window (a token budget's day, week or
+// month) is cut at, the latest the fleet's time can be: a window rolls on no
+// node later than the fleet's time does. A DOOR (package doc) only a function
+// carrying the `//fleettime:calendar` marker reads; the window's end waits as
+// a [CalendarDeadline].
+func (c Clock) CalendarAt() time.Time { return c.latest() }
+
 // Pinned is c fixed at ONE reading: this node's clock and its measure, read
 // once, here, so every later stamp and judgement of the result is made at that
 // one instant, on the edges it gave. For one decision asked several times, as

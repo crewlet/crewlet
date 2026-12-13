@@ -387,7 +387,9 @@ at most twice the sum of the two bounds. An agent's
 [grant beside its level](../integrations/cloudflare.md#giving-one-agent-one-more-permission)
 goes the same way: its `expires_at` is minted at the earliest and judged at
 the latest, so a grant is honoured at most until that instant on the fleet's
-clock (never late), and leaves the credential a minute before it. So does a spend, public or admin
+clock (never late), and leaves the credential a minute before it. A
+[short note](../concepts/agent-learning.md#2-diary-and-reflect_and_persist-in-flight-personal-memory)
+in a seat's memory goes the same way: no node shows it past its TTL. So does a spend, public or admin
 act held for an administrator, whose ask
 [lapses after a day](../integrations/meta-ads.md): no node lets an allow through past it, and so does
 an Ask Crewlet [proposal](../concepts/assistant.md#approving-a-change)'s 15 minutes: no node approves it,
@@ -399,7 +401,15 @@ ends its reads. A harness login's
 [install record](../concepts/llm-backends.md#the-newest-login-wins) orders two
 logins across nodes: stamped only on a measured clock, at the latest edge, it
 replaces another login only when it stands more than twice the window clock
-error (20 seconds) after it. The reasoning is
+error (20 seconds) after it. The [Advisor](advisor.md#when-it-runs) checks an
+applied fix's effect the same way, so no server finds it ineffective early,
+and ages each group's last run on the fleet's time, so a takeover by a server
+whose clock runs ahead runs no check early and expires no finding early; its
+alarm classes read the week of the alarms' history on the fleet's time too. A token budget's
+[calendar windows](../concepts/coordination.md#token-budgets-are-windows) are cut at the latest edge and a
+hold on one waits for its end at the earliest, so every node has rolled to the next window before a
+parked seat runs again, each at most 20 seconds off; a resume held on one, or on a model's limit, is
+[held the same way](../concepts/code-sandbox.md#mid-run-clarification-ask_and_wait). The reasoning is
 [ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md).
 
 **Unmeasured, each side reads its own clock**, as before fleet time: the first
@@ -407,7 +417,7 @@ beats after a node boots, while it cannot reach the register, or while its
 measure errs by more than an hour (a Slack install link: by more than 3
 minutes 45 seconds; a session, an assistant grant, a machine token, a password
 link, an invitation, an artifact's ticket, an upload's reservation, a scheduled
-turn's cap and a save's count: by more than 10 seconds, so each is honoured at most 40 seconds late,
+turn's cap, a save's count, a token budget's windows and the Advisor's effect checks and cadence: by more than 10 seconds, so each is honoured at most 40 seconds late,
 where a healthy measure errs by about a second; a step-up proof, an agent's
 grant, a held act's lapse and an Ask Crewlet proposal likewise, so each ends at most 40 seconds early
 (a proposal one second more, its expiry held to the second),
@@ -847,10 +857,10 @@ The client does not always read the refusal. A message larger than the socket ta
 
 So a reload that lowers the limit either takes down every node whose next large message reaches it, until the limit is raised again, or leaves them running and refusing every large write.
 
-**No duplicate-window limit below 15 minutes, on any server.** The engine's dead letters, `CREWLET_DLQ`, declare a duplicate window of 15 minutes: it makes a second keep of the same dead letter store nothing (a node handed the record while another's keep was still crossing a slow link) for as long as the longest keep at the slowest link takes. nats-server refuses a stream whose window is above its own `jetstream { limits { duplicate_window } }`, so a server that sets one below 15 minutes refuses the stream when the node first provisions it, and the boot fails. The server answers every invalid stream configuration with the same code, so the refusal names the window as the likely cause beside the server's own words:
+**No duplicate-window limit below 15 minutes, on any server.** The engine's events, `CREWLET_EVENTS`, and its dead letters, `CREWLET_DLQ`, declare a duplicate window of 15 minutes: it makes a retried publish of the same event, and a second keep of the same dead letter (a node handed the record while another's keep was still crossing a slow link), store nothing for as long as the longest send at the slowest link takes. nats-server refuses a stream whose window is above its own `jetstream { limits { duplicate_window } }`, so a server that sets one below 15 minutes refuses the first of them the node provisions, the events, and the boot fails. The server answers every invalid stream configuration with the same code, so the refusal names the window as the likely cause beside the server's own words:
 
 ```text
-engine: stream: ensure stream CREWLET_DLQ: nats: API error: code=500 err_code=10052 description=duplicates window can not be larger then server limit of 10m0s; CREWLET_DLQ declares a duplicate window of 15m0s, and a server whose JetStream limits cap the window below that refuses the stream as an invalid configuration, so the likely cause is jetstream { limits { duplicate_window } } set below 15m0s: raise it to 15m0s or more, or remove it, in the configuration of every server stream.url reaches
+engine: stream: ensure stream CREWLET_EVENTS: nats: API error: code=500 err_code=10052 description=duplicates window can not be larger then server limit of 10m0s; CREWLET_EVENTS declares a duplicate window of 15m0s, and a server whose JetStream limits cap the window below that refuses the stream as an invalid configuration, so the likely cause is jetstream { limits { duplicate_window } } set below 15m0s: raise it to 15m0s or more, or remove it, in the configuration of every server stream.url reaches
 ```
 
 Raise the limit to `15m` or more, or remove it, on every server `stream.url` reaches. A server that sets none carries the window as it is.

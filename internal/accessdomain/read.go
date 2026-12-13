@@ -134,6 +134,10 @@ type Recent struct {
 	// where this node holds a record of the seat it could not decode.
 	Position statelog.Position
 	Complete bool
+
+	// KeyedTo is the identity of the stream every position here is on
+	// ([statelog.KeyedToIn]), zero where unknown, which orders none of them.
+	KeyedTo time.Time
 }
 
 // Recent reads seat handle's baseline and its told records since `since`, in
@@ -147,6 +151,11 @@ func (r *Reader) Recent(ctx context.Context, handle string, since time.Time,
 	var out Recent
 	answer, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), true), func(tx *sql.Tx) error {
 		out = Recent{}
+		keyed, err := statelog.KeyedToIn(ctx, tx, Domain{}.Stream().Name)
+		if err != nil {
+			return err
+		}
+		out.KeyedTo = keyed
 		latest, err := scanTold(tx.QueryRowContext(ctx, `SELECT `+toldColumns+`
 			FROM access_told INDEXED BY access_told_latest_idx
 			WHERE agent_handle = ? AND latest = 1`, handle))

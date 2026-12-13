@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +59,16 @@ type applyContext struct {
 
 // at is the broker instant as it is stored.
 func (c applyContext) at() int64 { return store.EncodeTime(c.brokerAt) }
+
+// holdUntil is h's lapse as `hold_until` stores it: 0 for good, else the span
+// from this record's broker instant, so every node sets it on the log's clock
+// and the writer's Open and the expiry judge it there (ADR-0210).
+func (c applyContext) holdUntil(h Hold) int64 {
+	if h.ForGood {
+		return 0
+	}
+	return store.EncodeTime(c.brokerAt.Add(h.For))
+}
 
 // Apply writes one record's rows, dispatched on the subject kind.
 func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
@@ -276,7 +287,8 @@ func applyMove(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, m Mo
 	case EventApplied:
 		statement = `state = ?, applied_fix = ?, applied_at = ?, applied_by = ?, effect_due_at = ?,
 			snoozed_until = 0`
-		args = []any{string(StateApplied), m.FixDigest, c.at(), c.record.Actor, encodeOptional(m.EffectDueAt)}
+		args = []any{string(StateApplied), m.FixDigest, c.at(), c.record.Actor,
+			encodeOptional(m.EffectDueAt.Shown())}
 	case EventIneffective:
 		statement = `state = ?, ineffective_fix = ?, ineffective_at = ?, effect_due_at = 0`
 		args = []any{string(StateOpen), m.FixDigest, c.at()}
@@ -309,7 +321,7 @@ func applyMove(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, m Mo
 			UPDATE advisor_keys SET current_episode = NULL, hold_until = ?, hold_reason = ?,
 				hold_severity = ?, hold_episode = ?
 			WHERE key_id = ?`,
-			encodeOptional(m.Hold.Until), m.Hold.Reason, string(m.Hold.Severity), m.Episode, keyID)
+			c.holdUntil(*m.Hold), m.Hold.Reason, string(m.Hold.Severity), m.Episode, keyID)
 	case m.Event == EventClosed:
 		res, err = tx.ExecContext(ctx, `UPDATE advisor_keys SET current_episode = NULL WHERE key_id = ?`,
 			keyID)
@@ -388,10 +400,11 @@ func applyRun(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (int
 		n := 0
 		if p.Text != "" {
 			res, err := tx.ExecContext(ctx, `
-				INSERT INTO advisor_run_progress (run_id, at, text, step, failed, detail, why, position)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT (run_id, position) DO NOTHING`, run, store.EncodeTime(p.At), p.Text, string(p.Step),
-				p.Failed, p.Detail, p.Why, c.packed)
+				INSERT INTO advisor_run_progress (run_id, at, logged_at, run_started, text, step, failed,
+					detail, why, position)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (run_id, position) DO NOTHING`, run, store.EncodeTime(p.At), c.at(),
+				encodeOptional(p.Started.Shown()), p.Text, string(p.Step), p.Failed, p.Detail, p.Why, c.packed)
 			if err != nil {
 				return 0, fmt.Errorf("advisordomain: progress of run %s at %s: %w", run, c.position, err)
 			}
@@ -401,11 +414,12 @@ func applyRun(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (int
 			// THE NEWEST CHECKPOINT STANDS, by the log's order: a record
 			// replayed or applied late never puts an older one back.
 			res, err := tx.ExecContext(ctx, `
-				INSERT INTO advisor_run_checkpoint (run_id, at, body, position) VALUES (?, ?, ?, ?)
-				ON CONFLICT (run_id) DO UPDATE SET at = excluded.at, body = excluded.body,
-					position = excluded.position
+				INSERT INTO advisor_run_checkpoint (run_id, at, logged_at, body, position)
+				VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT (run_id) DO UPDATE SET at = excluded.at, logged_at = excluded.logged_at,
+					body = excluded.body, position = excluded.position
 				WHERE excluded.position > advisor_run_checkpoint.position`,
-				run, store.EncodeTime(p.At), string(p.Checkpoint), c.packed)
+				run, store.EncodeTime(p.At), c.at(), string(p.Checkpoint), c.packed)
 			if err != nil {
 				return 0, fmt.Errorf("advisordomain: checkpoint of run %s at %s: %w", run, c.position, err)
 			}
@@ -428,17 +442,18 @@ func applyRecord(ctx context.Context, tx *sql.Tx, c applyContext, run string, r 
 		model = "null"
 	}
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO advisor_runs (run_id, trigger_kind, by_name, started_at, ended_at, status, classes,
-			model, kind, position)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO advisor_runs (run_id, trigger_kind, by_name, started_at, ended_at, recorded_at, status,
+			classes, model, kind, position)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (run_id) DO UPDATE SET trigger_kind = excluded.trigger_kind,
 			by_name = excluded.by_name, started_at = excluded.started_at, ended_at = excluded.ended_at,
-			status = excluded.status, classes = excluded.classes, model = excluded.model,
+			recorded_at = excluded.recorded_at, status = excluded.status, classes = excluded.classes,
+			model = excluded.model,
 			kind = CASE WHEN excluded.kind != '' THEN excluded.kind ELSE advisor_runs.kind END,
 			position = excluded.position
 		WHERE advisor_runs.status = ''`,
-		run, string(r.Trigger), r.By, store.EncodeTime(r.StartedAt), store.EncodeTime(r.EndedAt),
-		string(r.Status), string(r.Classes), model, string(r.RunKind), c.packed)
+		run, string(r.Trigger), r.By, store.EncodeTime(r.StartedAt.Shown()), store.EncodeTime(r.EndedAt.Shown()),
+		c.at(), string(r.Status), string(r.Classes), model, string(r.RunKind), c.packed)
 	if err != nil {
 		return 0, fmt.Errorf("advisordomain: record run %s at %s: %w", run, c.position, err)
 	}
@@ -446,7 +461,7 @@ func applyRecord(ctx context.Context, tx *sql.Tx, c applyContext, run string, r 
 	if written == 0 {
 		return 0, nil
 	}
-	ended := store.EncodeTime(r.EndedAt)
+	ended := store.EncodeTime(r.EndedAt.Shown())
 	for _, l := range lines {
 		if l.Status != ClassDone {
 			continue
@@ -506,17 +521,19 @@ func applyAlarm(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (i
 			return 0, nil
 		}
 		res, err = tx.ExecContext(ctx, `
-			INSERT INTO advisor_alarm_episodes (series_id, raised_position, node, kind, instance, raised_at)
-			VALUES (?, ?, ?, ?, ?, ?)`,
-			series, c.packed, p.Node, p.Kind, p.Instance, store.EncodeTime(p.RaisedAt))
+			INSERT INTO advisor_alarm_episodes (series_id, raised_position, node, kind, instance, raised_at,
+				raised_logged_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			series, c.packed, p.Node, p.Kind, p.Instance, store.EncodeTime(p.RaisedAt), c.at())
 	case AlarmClear:
 		if !open {
 			return 0, nil
 		}
 		res, err = tx.ExecContext(ctx, `
-			UPDATE advisor_alarm_episodes SET cleared_at = ?, cleared_position = ?
+			UPDATE advisor_alarm_episodes SET cleared_at = ?, cleared_logged_at = ?, stood_for_micros = ?,
+				cleared_position = ?
 			WHERE series_id = ? AND cleared_position IS NULL`,
-			store.EncodeTime(p.ClearedAt), c.packed, series)
+			store.EncodeTime(p.ClearedAt), c.at(), stoodFor(p.StoodFor), c.packed, series)
 	default:
 		return 0, fmt.Errorf("advisordomain: the alarm record at %s carries a %T", c.position, payload)
 	}
@@ -526,49 +543,56 @@ func applyAlarm(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (i
 	return affected(res), nil
 }
 
+// stoodFor is a clear's span as its column keeps it, in microseconds as an
+// instant is: NULL where it carried none.
+func stoodFor(d time.Duration) sql.NullInt64 {
+	return sql.NullInt64{Int64: d.Microseconds(), Valid: d.Microseconds() > 0}
+}
+
 // ---- retention ---------------------------------------------------------- //
 
-// expiryStatements are what a day's expiry deletes, each with the cutoff it is
-// held to: closed episodes and their history; a key with nothing left on it
-// (no episode, no hold standing at the expiry's broker instant, no ineffective
-// fix); runs, reports and cleared alarm episodes past theirs; and the record
-// of older expiries.
+// expiryStatements are what a day's expiry deletes, each cutting at the
+// expiry's broker instant less the span it is held to, against the broker
+// instant the applier stamped the row with: closed episodes and their history;
+// a key with nothing left on it (no episode, no hold standing at the expiry's
+// broker instant, no ineffective fix); runs, reports and cleared alarm
+// episodes past theirs; and the record of older expiries. A zero stamp, an
+// open episode's, is never past a cut.
 var expiryStatements = []struct {
 	statement string
-	cutoff    func(e Expiry, brokerAt int64) []any
+	span      func(e Expiry) time.Duration
 }{
 	{`DELETE FROM advisor_finding_history WHERE finding_id IN (SELECT id FROM advisor_findings
 		INDEXED BY advisor_findings_closed_idx WHERE closed_at != 0 AND closed_at < ?)`,
-		func(e Expiry, _ int64) []any { return []any{store.EncodeTime(e.ClosedBefore)} }},
+		func(e Expiry) time.Duration { return e.ClosedFor }},
 	{`DELETE FROM advisor_findings WHERE closed_at != 0 AND closed_at < ?`,
-		func(e Expiry, _ int64) []any { return []any{store.EncodeTime(e.ClosedBefore)} }},
+		func(e Expiry) time.Duration { return e.ClosedFor }},
 	{`DELETE FROM advisor_keys WHERE current_episode IS NULL AND ineffective = '[]'
 		AND (hold_until IS NULL OR (hold_until != 0 AND hold_until <= ?))
 		AND NOT EXISTS (SELECT 1 FROM advisor_findings WHERE advisor_findings.key_id = advisor_keys.key_id)`,
-		func(_ Expiry, at int64) []any { return []any{at} }},
-	{`DELETE FROM advisor_runs WHERE (status != '' AND ended_at < ?) OR (status = '' AND requested_at < ?)`,
-		func(e Expiry, _ int64) []any {
-			return []any{store.EncodeTime(e.RunsBefore), store.EncodeTime(e.RunsBefore)}
-		}},
-	{`DELETE FROM advisor_run_progress WHERE at < ?`,
-		func(e Expiry, _ int64) []any { return []any{store.EncodeTime(e.RunsBefore)} }},
-	{`DELETE FROM advisor_run_checkpoint WHERE at < ?`,
-		func(e Expiry, _ int64) []any { return []any{store.EncodeTime(e.RunsBefore)} }},
-	{`DELETE FROM advisor_reports WHERE written_at < ?`,
-		func(e Expiry, _ int64) []any { return []any{store.EncodeTime(e.ReportsBefore)} }},
-	{`DELETE FROM advisor_alarm_episodes WHERE cleared_at IS NOT NULL AND cleared_at < ?`,
-		func(e Expiry, _ int64) []any { return []any{store.EncodeTime(e.AlarmsBefore)} }},
-	{`DELETE FROM advisor_expiries WHERE at < ?`,
-		func(e Expiry, _ int64) []any { return []any{store.EncodeTime(e.RunsBefore)} }},
+		nil},
+	{`DELETE FROM advisor_runs WHERE (status != '' AND recorded_at != 0 AND recorded_at < ?)
+		OR (status = '' AND requested_at != 0 AND requested_at < ?)`,
+		func(e Expiry) time.Duration { return e.RunsFor }},
+	{`DELETE FROM advisor_run_progress WHERE logged_at != 0 AND logged_at < ?`,
+		func(e Expiry) time.Duration { return e.RunsFor }},
+	{`DELETE FROM advisor_run_checkpoint WHERE logged_at != 0 AND logged_at < ?`,
+		func(e Expiry) time.Duration { return e.RunsFor }},
+	{`DELETE FROM advisor_reports WHERE written_at != 0 AND written_at < ?`,
+		func(e Expiry) time.Duration { return e.ReportsFor }},
+	{`DELETE FROM advisor_alarm_episodes WHERE cleared_logged_at != 0 AND cleared_logged_at < ?`,
+		func(e Expiry) time.Duration { return e.AlarmsFor }},
+	{`DELETE FROM advisor_expiries WHERE at != 0 AND at < ?`,
+		func(e Expiry) time.Duration { return e.RunsFor }},
 }
 
 // applyExpire records the day's expiry once, and removes what is past each
-// retention it names.
+// retention it names: a statement whose span is zero (an expiry an older
+// build wrote, which carried instants) removes nothing.
 func applyExpire(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (int, error) {
 	e, ok := payload.(Expiry)
-	if !ok || e.ClosedBefore.IsZero() || e.RunsBefore.IsZero() || e.ReportsBefore.IsZero() ||
-		e.AlarmsBefore.IsZero() {
-		return 0, fmt.Errorf("advisordomain: the expiry at %s names no cutoff", c.position)
+	if !ok {
+		return 0, fmt.Errorf("advisordomain: the expiry at %s carries a %T", c.position, payload)
 	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO advisor_expiries (day, at, position) VALUES (?, ?, ?)
@@ -582,7 +606,16 @@ func applyExpire(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (
 		return 0, nil
 	}
 	for _, s := range expiryStatements {
-		res, err := tx.ExecContext(ctx, s.statement, s.cutoff(e, c.at())...)
+		cut := c.brokerAt
+		if s.span != nil {
+			span := s.span(e)
+			if span <= 0 {
+				continue
+			}
+			cut = cut.Add(-span)
+		}
+		args := slices.Repeat([]any{store.EncodeTime(cut)}, strings.Count(s.statement, "?"))
+		res, err := tx.ExecContext(ctx, s.statement, args...)
 		if err != nil {
 			return 0, fmt.Errorf("advisordomain: expire at %s: %w", c.position, err)
 		}

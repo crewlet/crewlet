@@ -1681,8 +1681,8 @@ type PendingRun struct {
 	// at once, every retry re-collected the job and reran its review. ONLY WHAT EVERY NODE
 	// READS ALIKE: a model's limit is the resuming node's and is held in its memory
 	// ([Coordinator.keepRefused]), else it would silence the job for every holder.
-	HeldFor   Condition `json:"held_for,omitempty"`
-	HeldUntil time.Time `json:"held_until,omitzero"`
+	HeldFor   Condition          `json:"held_for,omitempty"`
+	HeldUntil fleettime.Deadline `json:"held_until,omitzero"`
 	// Holds counts the holds releases have put on the run, the current one last:
 	// a lift names the hold it read, so one read before a newer hold clears
 	// nothing ([PendingStore.LiftHold]).
@@ -4197,9 +4197,11 @@ func (s EngineSpend) Newest(o EngineSpend) EngineSpend {
 		WorkerInput: max(s.WorkerInput, o.WorkerInput), WorkerOutput: max(s.WorkerOutput, o.WorkerOutput)}
 }
 
-// Held reports whether the row's resume is held back at now ([PendingRun.HeldFor]).
-func (r PendingRun) Held(now time.Time) bool {
-	return r.HeldFor != "" && now.Before(r.HeldUntil)
+// Held reports whether the row's resume is held back on c ([PendingRun.HeldFor]):
+// until HeldUntil passes on the fleet's time at its earliest, so no node lifts
+// it early whatever its own clock reads.
+func (r PendingRun) Held(c fleettime.Clock) bool {
+	return r.HeldFor != "" && !r.HeldUntil.Passed(windowClock(c))
 }
 
 // Handle is the job this row holds now, as every read of its box is handed it:

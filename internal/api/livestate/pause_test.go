@@ -44,16 +44,12 @@ func TestAPausedSeatCarriesWhoPausedIt(t *testing.T) {
 		t.Error("the pause filed an entry under the seat's role name")
 	}
 
-	// An older pause arriving after the resume must not put it back.
+	// A resume published after the pause lifts it, whatever its publisher's
+	// clock: here a node an hour behind the one that paused.
 	s.Apply(env("seat_resumed", map[string]any{"agent_id": "id-cto", "resumed_by": "omar"},
-		at("2026-06-14T12:05:00Z"), id("r1")))
+		at("2026-06-14T10:59:30Z"), id("r1")))
 	if p := overlayOf(t, s, "id-cto").Paused; p != nil {
-		t.Fatalf("paused = %+v after a resume, want none", p)
-	}
-	s.Apply(env("seat_paused", map[string]any{"agent_id": "id-cto", "paused_by": "old"},
-		at("2026-06-14T12:01:00Z"), id("p0")))
-	if p := overlayOf(t, s, "id-cto").Paused; p != nil {
-		t.Errorf("a pause older than the resume put the seat back to paused: %+v", p)
+		t.Fatalf("paused = %+v after a later resume stamped behind the pause, want none", p)
 	}
 
 	rows := s.OverlayRows([]string{"id-cto"})
@@ -69,6 +65,9 @@ func TestAPausedSeatCarriesWhoPausedIt(t *testing.T) {
 // A PAUSE TAKEN BEFORE THIS PROCESS STARTED IS STILL ON THE SEAT: it is seeded
 // from the coordination record, which no event this process will hear
 // mentions. And the stream wins over the seed when it already spoke.
+//
+// Mutation: let the seed overwrite a seat the stream moved, and the CEO's
+// resume is undone.
 func TestAPauseIsSeededFromTheRecord(t *testing.T) {
 	t.Parallel()
 	s := livestate.New()

@@ -165,7 +165,7 @@ func newKeptLaunchOn(t *testing.T, c *Company, seat *org.Role, contextTokens int
 			t.Fatal("the seat has no agent id")
 		}
 		if _, err := fleet.PostCharge(ctx, coord.AgentScope(id.String()), spent,
-			coord.WindowsAt(time.Now(), c.Config.Location())); err != nil {
+			windowsAt(time.Now(), c.Config.Location())); err != nil {
 			t.Fatalf("PostCharge: %v", err)
 		}
 	}
@@ -1048,7 +1048,7 @@ func TestARunTakenOverIsHeldToWhatItsBoxSaysAsItsRecordNamesTheBrief(t *testing.
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			store := sandbox.NewCoordStore(coordmemory.NewFleet())
+			store := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 			run, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe"},
 				sandbox.Fence{})
 			if err != nil {

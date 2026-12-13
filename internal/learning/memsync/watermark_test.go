@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -27,7 +28,7 @@ var appendOnlyRow = map[string]func(t *testing.T, db *store.DB, id string){
 		t.Helper()
 		if err := learning.NewDiary(db).Write(t.Context(), learning.DiaryEntry{
 			ID: id, AgentID: seat.AgentID, Kind: learning.DiaryLong,
-			Content: "note " + id, Source: "reflect", CreatedAt: time.Now().UTC(),
+			Content: "note " + id, Source: "reflect", CreatedAt: startedAt(time.Now().UTC()),
 		}); err != nil {
 			t.Fatalf("write diary %s: %v", id, err)
 		}
@@ -137,22 +138,22 @@ func TestANoteWrittenOrFilledAfterTheNewestWasSweptIsStillCarried(t *testing.T) 
 	}
 	// keep is retrieved, so the trim keeps it; it has no vector yet.
 	write(learning.DiaryEntry{ID: "keep", Kind: learning.DiaryLong,
-		Content: "the release train is thursdays", CreatedAt: now.Add(-time.Hour)})
-	diary.MarkRetrieved(ctx, []string{"keep"}, now)
+		Content: "the release train is thursdays", CreatedAt: startedAt(now.Add(-time.Hour))})
+	diary.MarkRetrieved(ctx, []string{"keep"}, startedAt(now))
 	// expiring is short and past its deadline by the time the expiry runs.
 	write(learning.DiaryEntry{ID: "expiring", Kind: learning.DiaryShort,
-		Content: "deploy freeze until noon", CreatedAt: now.Add(-2 * time.Hour),
-		TTLUntil: now.Add(time.Minute)})
+		Content: "deploy freeze until noon", CreatedAt: startedAt(now.Add(-2 * time.Hour)),
+		TTLUntil: lapseAt(now.Add(time.Minute))})
 	// trimmed is the oldest never-retrieved durable note, written last.
 	write(learning.DiaryEntry{ID: "trimmed", Kind: learning.DiaryLong,
-		Content: "an old fact nobody recalled", CreatedAt: now.Add(-3 * time.Hour)})
+		Content: "an old fact nobody recalled", CreatedAt: startedAt(now.Add(-3 * time.Hour))})
 
 	syncer := syncerOn(t, holder, conn)
 	if _, err := syncer.PublishOwn(ctx, seat.Handle); err != nil {
 		t.Fatalf("first publish: %v", err)
 	}
 
-	if n, err := diary.Expire(ctx, now.Add(2*time.Minute)); err != nil || n != 1 {
+	if n, err := diary.Expire(ctx, fleetAt(now.Add(2*time.Minute))); err != nil || n != 1 {
 		t.Fatalf("Expire = %d, %v; want the one short note", n, err)
 	}
 	if n, err := diary.TrimLong(ctx, 1); err != nil || n != 1 {
@@ -160,7 +161,7 @@ func TestANoteWrittenOrFilledAfterTheNewestWasSweptIsStillCarried(t *testing.T) 
 	}
 
 	write(learning.DiaryEntry{ID: "fresh", Kind: learning.DiaryLong,
-		Content: "reviews want tests first", CreatedAt: now})
+		Content: "reviews want tests first", CreatedAt: startedAt(now)})
 	if filled, err := diary.FillEmbeddings(ctx, []learning.VectorFill{{
 		ID: "keep", Vector: learning.Vector{Values: []float32{0.6, 0.8}, Model: "model-a"},
 	}}); err != nil || filled != 1 {
@@ -388,3 +389,15 @@ func TestRowsWrittenTogetherCarryDistinctWatermarks(t *testing.T) {
 		})
 	}
 }
+
+// fleetAt is the fleet's time read as at, both edges, by a node no measure
+// bounds.
+func fleetAt(at time.Time) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at }, nil)
+}
+
+// startedAt is a start stamped at at.
+func startedAt(at time.Time) fleettime.Started { return fleetAt(at).Started() }
+
+// lapseAt is a lapse at at.
+func lapseAt(at time.Time) fleettime.Lapse { return fleetAt(at).LapseIn(0) }

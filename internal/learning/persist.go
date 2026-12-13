@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -36,7 +37,7 @@ type PersistDecider struct {
 	diary  DiaryStore
 
 	timeout time.Duration
-	now     func() time.Time
+	clock   fleettime.Clock
 	newID   func() string
 }
 
@@ -63,7 +64,7 @@ type Models interface {
 // turn-start digest.
 type DiaryStore interface {
 	Write(ctx context.Context, e DiaryEntry) error
-	Recent(ctx context.Context, agentID string, now time.Time, limit int) ([]DiaryEntry, error)
+	Recent(ctx context.Context, agentID string, fleet fleettime.Clock, limit int) ([]DiaryEntry, error)
 }
 
 // PersistSource is stamped on every row the decider writes, so a row written
@@ -109,15 +110,17 @@ const (
 	DefaultAuxTimeout = 60 * time.Second
 )
 
-// PersistOptions configure a decider. The zero value is the shipped one.
+// PersistOptions configure a decider.
 type PersistOptions struct {
 	// CallTimeout bounds one auxiliary call; zero takes DefaultAuxTimeout.
 	CallTimeout time.Duration
 
-	// Now and NewID are injectable so the suite can pin the clock and the
-	// row id. Nil takes the real ones, so the zero-value path is the one
-	// that ships.
-	Now   func() time.Time
+	// Clock is the fleet's time, required: a note's start and a short
+	// note's lapse are judged on other nodes (ADR-0203).
+	Clock fleettime.Clock
+
+	// NewID is injectable so the suite can pin the row id; nil takes the
+	// real one.
 	NewID func() string
 }
 
@@ -132,15 +135,15 @@ func NewPersistDecider(models Models, d DiaryStore, opts PersistOptions) (*Persi
 		// completed turn to produce a tier it cannot act on.
 		return nil, fmt.Errorf("learning: the persist decider needs a diary to write to")
 	}
+	if opts.Clock.IsZero() {
+		return nil, fmt.Errorf("learning: the persist decider needs the fleet's clock (PersistOptions.Clock)")
+	}
 	p := &PersistDecider{
 		models: models, diary: d,
-		timeout: opts.CallTimeout, now: opts.Now, newID: opts.NewID,
+		timeout: opts.CallTimeout, clock: opts.Clock, newID: opts.NewID,
 	}
 	if p.timeout <= 0 {
 		p.timeout = DefaultAuxTimeout
-	}
-	if p.now == nil {
-		p.now = func() time.Time { return time.Now().UTC() }
 	}
 	if p.newID == nil {
 		p.newID = uuid.NewString
@@ -223,7 +226,7 @@ func (d *PersistDecider) Reflect(ctx context.Context, t Turn) ([]events.Payload,
 		// holding nothing.
 		ev.Scope = types.MemoryScopeAgent
 		if !dec.Entry.TTLUntil.IsZero() {
-			ev.TTLUntil = dec.Entry.TTLUntil.UTC().Format(time.RFC3339)
+			ev.TTLUntil = dec.Entry.TTLUntil.Shown().Format(time.RFC3339)
 		}
 	}
 	return []events.Payload{ev}, err
@@ -242,13 +245,12 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 		return Decision{Tier: types.PersistNOOP}, fmt.Errorf("learning: no auxiliary model: %w", err)
 	}
 
-	now := d.now()
 	// Failure here degrades to a prompt with no dedup block rather than
 	// skipping the turn: running without the block is the behaviour that
 	// shipped before dedup existed, and it writes a possible duplicate
 	// where the alternative silently drops every fact for as long as the
 	// store is unhappy.
-	existing, err := d.diary.Recent(ctx, t.Event.Agent, now, dedupPoolLimit)
+	existing, err := d.diary.Recent(ctx, t.Event.Agent, d.clock, dedupPoolLimit)
 	if err != nil {
 		log.WarnContext(ctx, "persist_decider_dedup_unavailable",
 			"turn_id", t.Event.TurnID, "agent_id", t.Event.Agent, "error", err)
@@ -338,7 +340,7 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 		return Decision{Tier: types.PersistDoc, Directive: dir}, nil
 
 	case types.PersistLong:
-		entry, err := d.write(ctx, t, content, about, DiaryLong, time.Time{}, now)
+		entry, err := d.write(ctx, t, content, about, DiaryLong, fleettime.Lapse{})
 		return Decision{Tier: types.PersistLong, Entry: entry}, err
 
 	case types.PersistShort:
@@ -349,8 +351,8 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 		// "Sarah is OOO until Friday" — into a fact the seat repeats for
 		// ever, and the diary refuses a short row with no deadline
 		// precisely so that mistake cannot be made quietly.
-		ttl := now.Add(time.Duration(CoerceTTLDays(parsed["ttl_days"])) * 24 * time.Hour)
-		entry, err := d.write(ctx, t, content, about, DiaryShort, ttl, now)
+		ttl := d.clock.LapseIn(time.Duration(CoerceTTLDays(parsed["ttl_days"])) * 24 * time.Hour)
+		entry, err := d.write(ctx, t, content, about, DiaryShort, ttl)
 		return Decision{Tier: types.PersistShort, Entry: entry}, err
 	}
 
@@ -364,7 +366,7 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 
 // write records one row and returns what landed, zero on failure.
 func (d *PersistDecider) write(
-	ctx context.Context, t Turn, content string, about About, kind DiaryKind, ttl, now time.Time,
+	ctx context.Context, t Turn, content string, about About, kind DiaryKind, ttl fleettime.Lapse,
 ) (DiaryEntry, error) {
 	entry := DiaryEntry{
 		ID:       d.newID(),
@@ -383,7 +385,10 @@ func (d *PersistDecider) write(
 			"review_outcome": t.Event.ReviewOutcome,
 			"agent_handle":   t.Event.AgentHandle,
 		},
-		CreatedAt: now,
+		CreatedAt: d.clock.Started(),
+		// Where the turn was told through, off its completion: what orders
+		// a capability note against the seat's access changes.
+		ToldThrough: toldThrough(t.Event.ToldThrough),
 	}
 	if len(content) > MaxContentChars {
 		// SKIPPED, and said out loud. The tool path refuses an over-long
@@ -406,7 +411,7 @@ func (d *PersistDecider) write(
 	// an absent field wearing a value.
 	deadline := ""
 	if !ttl.IsZero() {
-		deadline = ttl.UTC().Format(time.RFC3339)
+		deadline = ttl.Shown().Format(time.RFC3339)
 	}
 	log.InfoContext(ctx, "persist_decider_stored", "turn_id", t.Event.TurnID, "doc_id", entry.ID,
 		"kind", string(kind), "agent_handle", t.Event.AgentHandle, "ttl_until", deadline)
@@ -537,7 +542,7 @@ func renderExistingMemories(b provenance.Boundary, memories []DiaryEntry) string
 		// restating.
 		if !m.TTLUntil.IsZero() {
 			out.WriteString(" (until ")
-			out.WriteString(m.TTLUntil.UTC().Format(time.RFC3339))
+			out.WriteString(m.TTLUntil.Shown().Format(time.RFC3339))
 			out.WriteString(")")
 		}
 		n++
@@ -640,4 +645,12 @@ func orElse(s, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+// toldThrough is a completion's told position, zero where it states none.
+func toldThrough(p *types.ToldPosition) types.ToldPosition {
+	if p == nil {
+		return types.ToldPosition{}
+	}
+	return *p
 }

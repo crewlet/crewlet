@@ -22,14 +22,14 @@ func accountant(fleet *coordmem.Fleet, org, seat coord.Caps) sandboxAccountant {
 	return sandboxAccountant{
 		budgets: fleet,
 		basis:   func(string) budgetBasis { return budgetBasis{org: org, seat: seat, zone: time.UTC} },
-		now:     func() time.Time { return collectedAt },
+		clock:   fleetOn(func() time.Time { return collectedAt }),
 	}
 }
 
 // dayUsed is a scope's spend in the day of collectedAt.
 func dayUsed(ctx context.Context, t *testing.T, fleet *coordmem.Fleet, scope string) int {
 	t.Helper()
-	u, err := fleet.Used(ctx, scope, coord.WindowsAt(collectedAt, time.UTC))
+	u, err := fleet.Used(ctx, scope, windowsAt(collectedAt, time.UTC))
 	if err != nil {
 		t.Fatalf("Used(%s): %v", scope, err)
 	}
@@ -46,7 +46,7 @@ func TestACollectedRunIsRecordedEvenPastTheCap(t *testing.T) {
 	fleet := coordmem.NewFleet()
 	scope := coord.AgentScope("a-1")
 	orgCaps, seatCaps := coord.Caps{period.Day: 1000}, coord.Caps{period.Day: 100}
-	windows := coord.WindowsAt(collectedAt, time.UTC)
+	windows := windowsAt(collectedAt, time.UTC)
 	if got, err := fleet.Charge(ctx, coord.ChargeRequest{
 		Seat: scope, Tokens: 90, Windows: windows, OrgCaps: orgCaps, SeatCaps: seatCaps,
 	}); err != nil || !got.OK {
@@ -103,7 +103,7 @@ func TestACollectedRunInsideTheCapIsNotOver(t *testing.T) {
 			t.Parallel()
 			fleet := coordmem.NewFleet()
 			scope := coord.AgentScope("a-1")
-			if _, err := fleet.PostCharge(ctx, scope, tc.prior, coord.WindowsAt(collectedAt, time.UTC)); err != nil {
+			if _, err := fleet.PostCharge(ctx, scope, tc.prior, windowsAt(collectedAt, time.UTC)); err != nil {
 				t.Fatalf("setup: %v", err)
 			}
 			over, err := accountant(fleet, tc.org, tc.seat).Charge(ctx, "a-1", "lead", tc.tokens, false)
@@ -135,12 +135,12 @@ func TestACollectedRunIsCountedInTheCompanysCollectionDay(t *testing.T) {
 	a := sandboxAccountant{
 		budgets: fleet,
 		basis:   func(string) budgetBasis { return budgetBasis{zone: la} },
-		now:     func() time.Time { return collected },
+		clock:   fleetOn(func() time.Time { return collected }),
 	}
 	if _, err := a.Charge(t.Context(), "a-1", "lead", 70, false); err != nil {
 		t.Fatalf("Charge: %v", err)
 	}
-	u, err := fleet.Used(t.Context(), coord.OrgScope, coord.WindowsAt(collected, la))
+	u, err := fleet.Used(t.Context(), coord.OrgScope, windowsAt(collected, la))
 	if err != nil {
 		t.Fatalf("Used: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestTheEnginesAccountantCountsOnTheEnginesClock(t *testing.T) {
 	if _, err := e.sandboxAccountant().Charge(t.Context(), id.String(), "lead", 70, false); err != nil {
 		t.Fatalf("Charge: %v", err)
 	}
-	windows := coord.WindowsAt(collectedAt, time.UTC)
+	windows := windowsAt(collectedAt, time.UTC)
 	for _, scope := range []string{coord.OrgScope, scopeOf(t, c, lead)} {
 		if day := spentIn(t, fleet, scope, windows, period.Day); day != 70 {
 			t.Errorf("%s spent %d on the collection day, want the run's 70", scope, day)
@@ -184,7 +184,7 @@ func TestARunTheCompanyAlreadyHoldsIsChargedToTheSeatAlone(t *testing.T) {
 	ctx := t.Context()
 	fleet := coordmem.NewFleet()
 	scope := coord.AgentScope("a-1")
-	windows := coord.WindowsAt(collectedAt, time.UTC)
+	windows := windowsAt(collectedAt, time.UTC)
 	// The company's share of the run, as the failed attempt left it.
 	if _, err := fleet.PostChargeOrg(ctx, 50, windows); err != nil {
 		t.Fatalf("setup: %v", err)

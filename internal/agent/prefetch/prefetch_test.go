@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/org"
@@ -121,7 +122,8 @@ type diary struct {
 
 // Recall refuses what the real one refuses: a query with no vector, or one
 // that does not say which model the vector came from.
-func (d diary) Recall(_ context.Context, _ string, q learning.RecallQuery, _ time.Time) ([]learning.DiaryHit, error) {
+func (d diary) Recall(_ context.Context, _ string, q learning.RecallQuery,
+	_ fleettime.Clock) ([]learning.DiaryHit, error) {
 	if len(q.Embedding) == 0 || q.Model == "" {
 		return nil, learning.ErrNoEmbedding
 	}
@@ -135,7 +137,7 @@ func (d diary) Recall(_ context.Context, _ string, q learning.RecallQuery, _ tim
 }
 
 // RecentHeldTo leaves out what c holds back, as the real one's query does.
-func (d diary) RecentHeldTo(_ context.Context, _ string, c learning.Currency, _ time.Time,
+func (d diary) RecentHeldTo(_ context.Context, _ string, c learning.Currency, _ fleettime.Clock,
 	_ int) ([]learning.DiaryEntry, error) {
 	var out []learning.DiaryEntry
 	for _, e := range d.recent {
@@ -147,7 +149,8 @@ func (d diary) RecentHeldTo(_ context.Context, _ string, c learning.Currency, _ 
 }
 
 // Hold counts what c holds back among the recent notes.
-func (d diary) Hold(_ context.Context, _ string, c learning.Currency, _ time.Time) (int, error) {
+func (d diary) Hold(_ context.Context, _ string, c learning.Currency, _ fleettime.Clock,
+	_ time.Time) (int, error) {
 	n := 0
 	for _, e := range d.recent {
 		if e.HeldBack(c) {
@@ -160,7 +163,7 @@ func (d diary) Hold(_ context.Context, _ string, c learning.Currency, _ time.Tim
 // MarkRetrieved honours ctx, like the real one: store.ExecContext refuses a
 // dead context, so a fake that recorded regardless would make the detach
 // untestable — the mark would "land" whether or not it was detached.
-func (d diary) MarkRetrieved(ctx context.Context, ids []string, at time.Time) {
+func (d diary) MarkRetrieved(ctx context.Context, ids []string, at fleettime.Started) {
 	if d.marked == nil || ctx.Err() != nil {
 		return
 	}
@@ -173,11 +176,11 @@ func (d diary) MarkRetrieved(ctx context.Context, ids []string, at time.Time) {
 type retrievalLog struct {
 	mu   sync.Mutex
 	ids  []string
-	at   time.Time
+	at   fleettime.Started
 	call int
 }
 
-func (l *retrievalLog) record(ids []string, at time.Time) {
+func (l *retrievalLog) record(ids []string, at fleettime.Started) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.ids = append(l.ids, ids...)
@@ -189,6 +192,12 @@ func (l *retrievalLog) seen() ([]string, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.Clone(l.ids), l.call
+}
+
+func (l *retrievalLog) stamped() fleettime.Started {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.at
 }
 
 type episodes struct {
@@ -332,7 +341,7 @@ func request(t *testing.T) prefetch.Request {
 func memory(id, content string) learning.DiaryEntry {
 	return learning.DiaryEntry{
 		ID: id, AgentID: "agent-1", Kind: learning.DiaryLong, Content: content,
-		CreatedAt: time.Now().Add(-time.Hour),
+		CreatedAt: startedAt(time.Now().Add(-time.Hour)),
 	}
 }
 
@@ -360,7 +369,7 @@ func TestTheZeroSourcesRenderNothingAndDoNotPanic(t *testing.T) {
 
 func TestASeatlessRequestRendersNothing(t *testing.T) {
 	t.Parallel()
-	blocks := fetch(t, prefetch.Sources{Diary: diary{recent: []learning.DiaryEntry{
+	blocks := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil), Diary: diary{recent: []learning.DiaryEntry{
 		memory("m1", "always use semantic commits")}}}, prefetch.Request{})
 	if !blocks.Empty() {
 		t.Fatalf("blocks = %+v, want all empty", blocks)
@@ -371,7 +380,7 @@ func TestASeatlessRequestRendersNothing(t *testing.T) {
 func TestEveryStoreFailureCostsOnlyItsOwnBlock(t *testing.T) {
 	t.Parallel()
 	failing := errors.New("the database is unhappy")
-	blocks := fetch(t, prefetch.Sources{
+	blocks := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:          diary{err: failing},
 		Episodes:       episodes{err: failing},
 		Counterparties: counterparties{err: failing},
@@ -425,7 +434,7 @@ func TestAPanickingSourceCostsOnlyItsOwnBlock(t *testing.T) {
 		sibling func(prefetch.Blocks) string
 	}{{
 		name:    "diary",
-		install: func(s *prefetch.Sources, r *reached) { s.Diary = panickingDiary{r} },
+		install: func(s *prefetch.Sources, r *reached) { s.Diary, s.Fleet = panickingDiary{r}, fleettime.New(nil, nil) },
 		block:   func(b prefetch.Blocks) string { return b.PersonalMemory },
 	}, {
 		name:    "knowledge",
@@ -510,20 +519,22 @@ func (p panicking) Get(context.Context, string, learning.Subject) (learning.Prof
 
 type panickingDiary struct{ *reached }
 
-func (p panickingDiary) Recall(context.Context, string, learning.RecallQuery, time.Time) ([]learning.DiaryHit, error) {
+func (p panickingDiary) Recall(context.Context, string, learning.RecallQuery,
+	fleettime.Clock) ([]learning.DiaryHit, error) {
 	panic(p.mark("a malformed diary row"))
 }
 
-func (p panickingDiary) RecentHeldTo(context.Context, string, learning.Currency, time.Time,
+func (p panickingDiary) RecentHeldTo(context.Context, string, learning.Currency, fleettime.Clock,
 	int) ([]learning.DiaryEntry, error) {
 	panic(p.mark("a malformed diary row"))
 }
 
-func (p panickingDiary) Hold(context.Context, string, learning.Currency, time.Time) (int, error) {
+func (p panickingDiary) Hold(context.Context, string, learning.Currency, fleettime.Clock,
+	time.Time) (int, error) {
 	panic(p.mark("a malformed diary row"))
 }
 
-func (panickingDiary) MarkRetrieved(context.Context, []string, time.Time) {}
+func (panickingDiary) MarkRetrieved(context.Context, []string, fleettime.Started) {}
 
 // panickingSearcher fails where a knowledge backend actually can: the search
 // itself, past the two gates that decide whether to make one.
@@ -558,7 +569,7 @@ func (p panickingSkills) List(context.Context, string, learning.ListOptions) ([]
 func TestTheFilterDecidesWhichMemoriesReachThePrompt(t *testing.T) {
 	t.Parallel()
 	model := &aux{answers: []string{"[1]"}}
-	blocks := fetch(t, prefetch.Sources{
+	blocks := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary: diary{recent: []learning.DiaryEntry{
 			memory("m1", "Sam prefers very short replies"),
 			memory("m2", "always use semantic commit messages"),
@@ -588,7 +599,7 @@ func TestTheFilterDecidesWhichMemoriesReachThePrompt(t *testing.T) {
 func TestTheFilterIsToldWhoTriggeredTheTurn(t *testing.T) {
 	t.Parallel()
 	model := &aux{answers: []string{"[]"}}
-	fetch(t, prefetch.Sources{
+	fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
 		Models: models{provider: model},
 	}, request(t))
@@ -627,7 +638,7 @@ func TestTheFilterNamesASenderAsTheDeciderAttributesThem(t *testing.T) {
 	r := request(t)
 	r.Senders = senders
 	model := &aux{answers: []string{"[]"}}
-	fetch(t, prefetch.Sources{
+	fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
 		Models: models{provider: model},
 	}, r)
@@ -654,12 +665,12 @@ func TestAnUnavailableFilterSurfacesNoMemoryAtAll(t *testing.T) {
 		name string
 		src  prefetch.Sources
 	}{
-		{"no model configured", prefetch.Sources{Diary: stored}},
-		{"the model refused", prefetch.Sources{Diary: stored,
+		{"no model configured", prefetch.Sources{Fleet: fleettime.New(nil, nil), Diary: stored}},
+		{"the model refused", prefetch.Sources{Fleet: fleettime.New(nil, nil), Diary: stored,
 			Models: models{provider: &aux{err: errors.New("503")}}}},
-		{"the model answered nothing", prefetch.Sources{Diary: stored,
+		{"the model answered nothing", prefetch.Sources{Fleet: fleettime.New(nil, nil), Diary: stored,
 			Models: models{provider: &aux{answers: []string{""}}}}},
-		{"the model answered nonsense", prefetch.Sources{Diary: stored,
+		{"the model answered nonsense", prefetch.Sources{Fleet: fleettime.New(nil, nil), Diary: stored,
 			Models: models{provider: &aux{answers: []string{"I think memory 1"}}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -676,7 +687,7 @@ func TestAnUnavailableFilterSurfacesNoMemoryAtAll(t *testing.T) {
 // memories gets nothing, because there is no filter to re-run.
 func TestTheEmptyHintSeparatesNothingSelectedFromNothingStored(t *testing.T) {
 	t.Parallel()
-	selected := fetch(t, prefetch.Sources{
+	selected := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
 		Models: models{provider: &aux{answers: []string{"[]"}}},
 	}, request(t)).PersonalMemory
@@ -684,7 +695,7 @@ func TestTheEmptyHintSeparatesNothingSelectedFromNothingStored(t *testing.T) {
 		t.Fatalf("a seat with memories and none selected got %q", selected)
 	}
 
-	fresh := fetch(t, prefetch.Sources{
+	fresh := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:  diary{},
 		Models: models{provider: &aux{answers: []string{"[]"}}},
 	}, request(t)).PersonalMemory
@@ -697,7 +708,7 @@ func TestTheEmptyHintSeparatesNothingSelectedFromNothingStored(t *testing.T) {
 // unrelated memory or panic, both worse than an empty block.
 func TestAnOutOfRangeSelectionIsRefused(t *testing.T) {
 	t.Parallel()
-	got := fetch(t, prefetch.Sources{
+	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary: diary{recent: []learning.DiaryEntry{
 			memory("m1", "the only memory")}},
 		Models: models{provider: &aux{answers: []string{"[0, 7, -1, 0]"}}},
@@ -715,11 +726,11 @@ func TestAShortLivedMemoryRendersItsExpiry(t *testing.T) {
 	t.Parallel()
 	expiring := learning.DiaryEntry{
 		ID: "m1", AgentID: "agent-1", Kind: learning.DiaryShort,
-		Content: "we are in a deploy freeze", CreatedAt: time.Now(),
-		TTLUntil: time.Now().Add(72 * time.Hour),
+		Content: "we are in a deploy freeze", CreatedAt: startedAt(time.Now()),
+		TTLUntil: lapseAt(time.Now().Add(72 * time.Hour)),
 	}
 	model := &aux{answers: []string{"[0]"}}
-	got := fetch(t, prefetch.Sources{
+	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:  diary{recent: []learning.DiaryEntry{expiring}},
 		Models: models{provider: model},
 	}, request(t)).PersonalMemory
@@ -738,11 +749,11 @@ func TestAnExpiredMemoryIsNeverACandidate(t *testing.T) {
 	t.Parallel()
 	expired := learning.DiaryEntry{
 		ID: "m1", AgentID: "agent-1", Kind: learning.DiaryShort,
-		Content: "last quarter's freeze", CreatedAt: time.Now().Add(-90 * 24 * time.Hour),
-		TTLUntil: time.Now().Add(-24 * time.Hour),
+		Content: "last quarter's freeze", CreatedAt: startedAt(time.Now().Add(-90 * 24 * time.Hour)),
+		TTLUntil: lapseAt(time.Now().Add(-24 * time.Hour)),
 	}
 	model := &aux{answers: []string{"[0]"}}
-	got := fetch(t, prefetch.Sources{
+	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:  diary{recent: []learning.DiaryEntry{expired}},
 		Models: models{provider: model},
 	}, request(t)).PersonalMemory
@@ -768,7 +779,7 @@ func TestTheCandidatePoolUnionsSimilarityWithRecency(t *testing.T) {
 	recentOnly := memory("m2", "always use semantic commit messages")
 
 	model := &aux{answers: []string{"[0, 1, 2]"}}
-	got := fetch(t, prefetch.Sources{
+	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary: diary{
 			hits:   []learning.DiaryHit{{Entry: both}, {Entry: vectorOnly}},
 			recent: []learning.DiaryEntry{both, recentOnly},
@@ -808,7 +819,7 @@ func TestAThinTriggerSkipsTheSearchesAndSaysWhy(t *testing.T) {
 
 	r := request(t)
 	r.RequiresRecon = true
-	blocks := fetch(t, prefetch.Sources{
+	blocks := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:     diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
 		Knowledge: pages,
 		Episodes:  episodes{hits: []learning.Hit{{Episode: learning.Episode{TaskSummary: "a past turn"}}}},
@@ -1287,7 +1298,7 @@ func TestEveryTurnStartCallIsFiledUnderTheTurnAndItsPurpose(t *testing.T) {
 	long := strings.Repeat("the deploy log said ", 1200)
 	model := &aux{answers: []string{"[0]"}}
 	seam := models{provider: model, uses: uses}
-	fetch(t, prefetch.Sources{
+	fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:     diary{recent: []learning.DiaryEntry{memory("m1", "always use semantic commits")}},
 		Knowledge: &searcher{hits: []knowledge.Hit{{Title: "Staging runbook"}}},
 		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{
@@ -1486,7 +1497,7 @@ func TestEverySynthesizedSkillReachesTheMenu(t *testing.T) {
 // honest answer is "this backend returned nothing".
 func TestAProviderThatAnswersNothingAtAllIsHandled(t *testing.T) {
 	t.Parallel()
-	got := fetch(t, prefetch.Sources{
+	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
 		Models: models{provider: nilProvider{}},
 	}, request(t)).PersonalMemory
@@ -1516,7 +1527,7 @@ func TestTheMemoriesTheFilterPickedAreMarkedRetrieved(t *testing.T) {
 	picked := memory("m1", "the release train is Thursdays")
 	passedOver := memory("m2", "the old redirect rule was retired in March")
 
-	got := fetch(t, prefetch.Sources{
+	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:  diary{recent: []learning.DiaryEntry{picked, passedOver}, marked: log},
 		Models: models{provider: &aux{answers: []string{"[0]"}}},
 	}, request(t)).PersonalMemory
@@ -1549,7 +1560,7 @@ func TestARecallIsMarkedEvenWhenTheTurnsContextIsDone(t *testing.T) {
 	t.Parallel()
 	log := &retrievalLog{}
 	ctx, cancel := context.WithCancel(t.Context())
-	src := prefetch.Sources{
+	src := prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}, marked: log},
 		Models: models{provider: &aux{answers: []string{"[0]"}}},
 	}
@@ -1600,4 +1611,38 @@ func TestABuildingIndexIsNotAnEmptyCompany(t *testing.T) {
 	if len(pages.asked()) != 0 {
 		t.Error("a building index was searched anyway")
 	}
+}
+
+// A RECALL IS STAMPED AT THE FLEET'S LATEST EDGE: memsync carries
+// last_retrieved_at to whichever node next trims the seat's notes by it, so it
+// is a start minted on the fleet's time, never this node's raw clock.
+//
+// Mutation: mark the recall at the fetcher's own clock, and this goes red.
+func TestARecallIsStampedOnTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	log := &retrievalLog{}
+	fleetNow := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	fleet := fleettime.New(func() time.Time { return fleetNow },
+		func() (time.Duration, time.Duration, bool) { return 0, time.Minute, true })
+	fetch(t, prefetch.Sources{
+		Fleet:  fleet,
+		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}, marked: log},
+		Models: models{provider: &aux{answers: []string{"[0]"}}},
+	}, request(t))
+	if ids, _ := log.seen(); len(ids) != 1 {
+		t.Fatalf("marked %v, want the one recalled note", ids)
+	}
+	if got := log.stamped(); !got.Equal(fleet.Started()) {
+		t.Errorf("the recall is stamped %v, want the fleet's latest edge %v", got.Shown(), fleetNow.Add(time.Minute))
+	}
+}
+
+// startedAt is a start stamped at at, by a node no measure bounds.
+func startedAt(at time.Time) fleettime.Started {
+	return fleettime.New(func() time.Time { return at }, nil).Started()
+}
+
+// lapseAt is a lapse at at, by a node no measure bounds.
+func lapseAt(at time.Time) fleettime.Lapse {
+	return fleettime.New(func() time.Time { return at }, nil).LapseIn(0)
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/providers/embeddings"
@@ -46,7 +47,7 @@ func TestATurnEmbedsWhatItWasAskedOnceForBothSearches(t *testing.T) {
 	t.Parallel()
 	embedder := &countingEmbed{}
 	model := &aux{answers: []string{"[0]"}}
-	fetch(t, prefetch.Sources{
+	fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:    diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
 		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{TaskSummary: "a past turn"}}}},
 		Models:   models{provider: model},
@@ -69,7 +70,7 @@ func TestATurnEmbedsWhatItWasAskedOnceForBothSearches(t *testing.T) {
 func TestTheAuxiliaryJudgementsReadWhatWasAskedNotTheBrief(t *testing.T) {
 	t.Parallel()
 	model := &aux{answers: []string{"[0]"}}
-	fetch(t, prefetch.Sources{
+	fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:             diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
 		Knowledge:         &searcher{hits: []knowledge.Hit{{Title: "Staging runbook"}}},
 		Episodes:          episodes{hits: []learning.Hit{{Episode: learning.Episode{TaskSummary: "a past turn"}}}},
@@ -102,7 +103,7 @@ func TestAnEmptyAskIsJudgedLikeAThinTrigger(t *testing.T) {
 	pages := &searcher{hits: []knowledge.Hit{{Title: "Staging runbook"}}}
 	r := request(t)
 	r.Ask = prefetch.PlainAsk("  \n ")
-	blocks := fetch(t, prefetch.Sources{
+	blocks := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:     diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
 		Knowledge: pages,
 		Episodes:  episodes{hits: []learning.Hit{{Episode: learning.Episode{TaskSummary: "a past turn"}}}},
@@ -129,7 +130,7 @@ func TestAThinTriggerEmbedsNothing(t *testing.T) {
 	embedder := &countingEmbed{}
 	r := request(t)
 	r.RequiresRecon = true
-	blocks := fetch(t, prefetch.Sources{
+	blocks := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:    diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
 		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{TaskSummary: "a past turn"}}}},
 		Embed:    embedder.embed,
@@ -142,7 +143,7 @@ func TestAThinTriggerEmbedsNothing(t *testing.T) {
 	}
 	// And a thin trigger on a seat with NO memories renders nothing: there is
 	// no filter to re-run and nothing for it to find.
-	none := fetch(t, prefetch.Sources{Diary: diary{}, Embed: embedder.embed}, r)
+	none := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil), Diary: diary{}, Embed: embedder.embed}, r)
 	if none.PersonalMemory != "" {
 		t.Fatalf("a seat with no memories was told to refresh them: %q", none.PersonalMemory)
 	}
@@ -176,7 +177,7 @@ func TestATurnWaitsNoLongerThanItsBudgetForItsVector(t *testing.T) {
 func TestTheMemoryReFilterIsToldWhoIsAsking(t *testing.T) {
 	t.Parallel()
 	model := &aux{answers: []string{"[0]"}}
-	f := prefetch.New(prefetch.Sources{
+	f := prefetch.New(prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "Sam prefers short replies")}},
 		Models: models{provider: model},
 		Embed:  embeds,

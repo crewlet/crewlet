@@ -17,7 +17,7 @@ import (
 // refused it: the window that refuses it ends at until.
 func budgetHeld(until time.Time) error {
 	return &HeldError{
-		Refusal: Refusal{Condition: "budget", Reason: "budget: day window full", Until: until},
+		Refusal: Refusal{Condition: "budget", Reason: "budget: day window full", Until: deadlineAt(until)},
 		Err:     errors.New("an executor run needs at least 65000 tokens"),
 	}
 }
@@ -45,7 +45,7 @@ func TestAResumeTheBudgetRefusedIsHeldUntilItsWindowTurns(t *testing.T) {
 		t.Fatalf("a held resume was NAKed: %v", err)
 	}
 	got := rig.get("t1")
-	if got.Status != StatusRunning || got.HeldFor != "budget" || !got.HeldUntil.Equal(resets) {
+	if got.Status != StatusRunning || got.HeldFor != "budget" || !got.HeldUntil.Equal(deadlineAt(resets)) {
 		t.Fatalf("row = %s held for %q until %v, want running and held until %v",
 			got.Status, got.HeldFor, got.HeldUntil, resets)
 	}
@@ -63,7 +63,7 @@ func TestAResumeTheBudgetRefusedIsHeldUntilItsWindowTurns(t *testing.T) {
 // refused its relaunch below its floor in window w, which ends at until.
 func launchHeldIn(until time.Time, w BudgetWindow) error {
 	return &HeldError{
-		Refusal: Refusal{Condition: "budget", Reason: "budget: day window leaves too little", Until: until,
+		Refusal: Refusal{Condition: "budget", Reason: "budget: day window leaves too little", Until: deadlineAt(until),
 			Window: w},
 		Err: errors.New("an executor run needs at least 29000 tokens"),
 	}
@@ -393,7 +393,7 @@ func limitedAfterClaim(t *testing.T, rig *coordRig, until time.Time) (types.Exec
 	rig.coordinator.countRun("swe", StatusRunning)
 	rig.runner.Finish(Result{Success: true, Text: "fixed the flake"})
 	rig.resumer.failWith(&TurnRefused{Cause: errors.New("llm chain exhausted: usage limit"),
-		Refusal: Refusal{Condition: conditionLimit, Reason: "provider limit: default", Until: until}})
+		Refusal: Refusal{Condition: conditionLimit, Reason: "provider limit: default", Until: deadlineAt(until)}})
 	rig.resumer.failsInTurn = true
 
 	payload, ev := rig.completion("t1")
@@ -433,7 +433,7 @@ func TestACompletionRefusedForALimitIsHeldHereUntilItsInstant(t *testing.T) {
 			err := rig.coordinator.OnCompleted(t.Context(), payload, ev)
 			var refused *TurnRefused
 			if !errors.Is(err, ErrResumeUnavailable) || !errors.As(err, &refused) ||
-				refused.Condition != conditionLimit || !refused.Until.Equal(until) {
+				refused.Condition != conditionLimit || !refused.Until.Equal(deadlineAt(until)) {
 				t.Fatalf("an announcement inside the window = %v, want this node's refusal "+
 					"until %v", err, until)
 			}
@@ -602,7 +602,7 @@ func TestAStopThatLandsWhileAResumeRunsIsNotKeptOutByItsHold(t *testing.T) {
 	rig.runner.Finish(Result{Success: true, Text: "fixed the flake"})
 	rig.resumer.failWith(&TurnRefused{Cause: errors.New("llm chain exhausted: usage limit"),
 		Refusal: Refusal{Condition: conditionLimit, Reason: "provider limit: default",
-			Until: rig.now.Add(time.Hour)}})
+			Until: deadlineAt(rig.now.Add(time.Hour))}})
 	rig.resumer.failsInTurn = true
 	var once sync.Once
 	rig.resumer.during = func(ctx context.Context, _ PendingRun) {
@@ -646,7 +646,7 @@ func TestALimitAResumeMetIsHeldByItsNodeAlone(t *testing.T) {
 	rig := newCoordRig(t)
 	until := rig.now.Add(time.Hour)
 	limitedAfterClaim(t, rig, until)
-	if got := rig.get("t1"); got.Status != StatusRunning || got.HeldFor != "" || got.Held(rig.now) {
+	if got := rig.get("t1"); got.Status != StatusRunning || got.HeldFor != "" || got.Held(clockAt(rig.now)) {
 		t.Fatalf("row = %s held for %q until %v, want it running and unheld: the limit is "+
 			"the resuming node's models'", got.Status, got.HeldFor, got.HeldUntil)
 	}

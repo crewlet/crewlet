@@ -95,7 +95,7 @@ func TestADelegatedRequestReachesPeopleAtItsDeadline(t *testing.T) {
 		{450 * time.Second, "within 450 seconds"},
 	} {
 		heldAt := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
-		store := sandbox.NewCoordStore(memory.NewFleet())
+		store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 		sandboxtest.DelegatedParked(t, store, "t-late", []string{"security-a"}, heldAt)
 		rules, audit := sweepRules{delegates: []string{"security-a"}, live: true}, &sweepAudit{}
 
@@ -138,7 +138,7 @@ func TestADelegatedRequestReachesPeopleAtItsDeadline(t *testing.T) {
 func TestTheSweepTimesACallAnotherNodeHeldOnItsOwnClock(t *testing.T) {
 	t.Parallel()
 	heldAt := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	sandboxtest.DelegatedParked(t, store, "t-ahead", []string{"security-a"}, heldAt)
 	rules, audit := sweepRules{delegates: []string{"security-a"}, live: true}, &sweepAudit{}
 	seen := &heldSightings{clock: "node-b:2"}
@@ -180,7 +180,7 @@ func TestTurningDelegationOffReturnsEveryRequestToPeople(t *testing.T) {
 		{"turned off", sweepRules{live: false}},
 		{"another delegate", sweepRules{delegates: []string{"security-b"}, live: true}},
 	} {
-		store := sandbox.NewCoordStore(memory.NewFleet())
+		store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 		sandboxtest.DelegatedParked(t, store, "t-off", []string{"security-a"}, heldAt)
 		audit := &sweepAudit{}
 		sweepDelegated(t.Context(), store, c.rules, delegated.DefaultDeadline, audit, openHeld(t),
@@ -193,7 +193,7 @@ func TestTurningDelegationOffReturnsEveryRequestToPeople(t *testing.T) {
 	}
 	// APPROVALS WITHHELD move it the same way, in a sentence of their own: the
 	// company turned nothing off. Mutation: say "turned off", and this fails.
-	withheld := sandbox.NewCoordStore(memory.NewFleet())
+	withheld := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	sandboxtest.DelegatedParked(t, withheld, "t-withheld", []string{"security-a"}, heldAt)
 	sweepDelegated(t.Context(), withheld, sweepRules{live: false}, delegated.DefaultDeadline, &sweepAudit{},
 		openHeld(t), holdingSweep(), heldAt.Add(time.Minute), true)
@@ -202,7 +202,7 @@ func TestTurningDelegationOffReturnsEveryRequestToPeople(t *testing.T) {
 		!strings.Contains(e.Engine[0], "plan") || strings.Contains(e.Engine[0], "turned off") {
 		t.Errorf("a request with approvals withheld reads %+v, want it put to people saying the plan", e)
 	}
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	sandboxtest.DelegatedParked(t, store, "t-on", []string{"security-a"}, heldAt)
 	sweepDelegated(t.Context(), store, sweepRules{delegates: []string{"security-a"}, live: true},
 		delegated.DefaultDeadline, &sweepAudit{}, openHeld(t), holdingSweep(), heldAt.Add(time.Minute), false)
@@ -221,7 +221,7 @@ func TestTurningDelegationOffReturnsEveryRequestToPeople(t *testing.T) {
 func TestADelegatesOwnRequestReachesPeopleAtOnce(t *testing.T) {
 	t.Parallel()
 	heldAt := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	// sandboxtest's runs are swe's.
 	sandboxtest.DelegatedParked(t, store, "t-own", []string{"swe", "security-b"}, heldAt)
 	audit := &sweepAudit{}
@@ -321,7 +321,7 @@ func TestAGrowthActLapsesADayAfterItWasHeld(t *testing.T) {
 		t.Errorf("the engine answers as %q, which a growth product records as %s", engineActor, step)
 	}
 	heldAt := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	sandboxtest.GrowthParked(t, store, "t-spend", heldAt)
 	sandboxtest.DelegatedParked(t, store, "t-ssh", []string{"security-a"}, heldAt)
 	var answered []string

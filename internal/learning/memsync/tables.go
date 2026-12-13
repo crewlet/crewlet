@@ -129,6 +129,7 @@ var tables = []table{
 			"id", "agent_id", "kind", "content", "ttl_until", "source",
 			"turn_id", "metadata", "retrieval_count", "last_retrieved_at",
 			"embedding", "embedding_model", "created_at", "provenance", "engine_build",
+			"told_stream", "told_through", "told_keyed_to",
 		},
 		blobs:       []string{"embedding"},
 		fillsVector: true,

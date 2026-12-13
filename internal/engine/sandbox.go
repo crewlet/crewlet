@@ -34,6 +34,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -745,7 +746,9 @@ type sandboxAccountant struct {
 	// are the ones it should be measured against.
 	basis func(agentID string) budgetBasis
 
-	now func() time.Time
+	// clock is the fleet's time a run's windows are cut on,
+	// [Engine.budgetClock].
+	clock func() fleettime.Clock
 }
 
 // postCharger is the slice of the fleet's counters the accountant calls.
@@ -767,7 +770,7 @@ func (a sandboxAccountant) Charge(ctx context.Context, agentID, _ string, tokens
 		return false, nil
 	}
 	basis := a.basis(agentID)
-	scope, windows := coord.AgentScope(agentID), coord.WindowsAt(a.now(), basis.zone)
+	scope, windows := coord.AgentScope(agentID), coord.WindowsAt(a.clock(), basis.zone)
 	if companyCharged {
 		seat, err := a.budgets.PostChargeSeat(ctx, scope, tokens, windows)
 		if err != nil {
@@ -1489,7 +1492,7 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 		// into the same limit until its delivery budget ran out, and an
 		// answer spent its attempts on a wait. (A spent window was held
 		// above, before the abandon.)
-		if refusal, refused := resumeRefusal(err); refused {
+		if refusal, refused := e.resumeRefusal(err); refused {
 			// AND THE SEAT IS PARKED ON IT, as a dispatch that met it
 			// parks it: its one steady condition and its chain's probe,
 			// whose release re-fires this resume (providerpark.go).
@@ -1578,6 +1581,9 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 	// identity, which carries it to every auxiliary call the segment makes
 	// ([turnTelemetry.budget]).
 	tel.budget = e.resumeMeterFor(ctx, company, in.Turn.Handle())
+	// WHERE THE TURN WAS TOLD THROUGH: its own told record, which its first
+	// launch wrote before it parked; this segment tells it nothing.
+	tel.told = e.resumedTold(ctx, in.Turn.Handle(), tel.runID)
 	turnIdentity := tel.runnerTurn(company, in.Run.DelegationDepth,
 		in.Run.DelegationChain, resumeTask(in), resumedReply, e.WithheldContacts())
 	refusedIn := in.Run.Launch.RelaunchRefusedIn
@@ -2418,6 +2424,21 @@ func (e *Engine) launchFence(handle string) (sandbox.Fence, bool) {
 	return sandbox.Fence{Owner: host.Owner(), Epoch: epoch}, true
 }
 
+// seatEpochOf is the epoch of the seat lease this node holds handle under, or
+// zero where it holds none or runs no seat host: the epoch a turn segment
+// stamps on its steps ([types.AgentTurnStarted.SeatEpoch]). Zero claims no
+// tenure, and the live projection lets a step with none through.
+func (e *Engine) seatEpochOf(handle string) int64 {
+	if e.node == nil {
+		return 0
+	}
+	epoch, held := e.node.Host().EpochFor(handle)
+	if !held {
+		return 0
+	}
+	return epoch
+}
+
 // sandboxTurnRef is what a detached run's durable row records about the turn
 // that launched it: the resume, days later in another process, can recover none
 // of it, and copies drift (one put the partition in both conversation fields,
@@ -2828,7 +2849,7 @@ func (e *Engine) buildSandboxRuntime(manager *sandbox.Manager) (*sandboxRuntime,
 		return nil, fmt.Errorf("providers.sandbox needs a coordination store: a detached " +
 			"run's state is a fleet record, and without one a seat handoff orphans every box")
 	}
-	return e.sandboxRuntimeOn(sandbox.NewCoordStore(e.backends.Fleet), manager)
+	return e.sandboxRuntimeOn(sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), manager)
 }
 
 // sandboxRuntimeOn is the machinery [Engine.buildSandboxRuntime] builds, over
@@ -3431,7 +3452,7 @@ func (e *Engine) admitResume(ctx context.Context, handle, conversation string, r
 		// does not find owned, for the same edges.
 		return nil, nil, &sandbox.TurnRefused{Cause: err, Refusal: sandbox.Refusal{
 			Condition: waitOwnership, Reason: err.Error(),
-			Until: e.now().Add(e.node.Host().HeartbeatInterval())}}
+			Until: e.nextRenew()}}
 	default:
 		return nil, nil, err
 	}
@@ -3639,10 +3660,10 @@ func (e *Engine) judgeResumeFailure(ctx context.Context, company *Company, in re
 
 // resumeWaits reports whether err, a resumed segment's failure, is a WAIT
 // rather than a failure: a budget that holds it ([Engine.heldByBudget]) or a
-// limit every model of its chain reported ([resumeRefusal]) — what a resume is
+// limit every model of its chain reported ([Engine.resumeRefusal]) — what a resume is
 // reverted to wait on, and what a person's stop decides instead.
 func (e *Engine) resumeWaits(ctx context.Context, company *Company, handle string, err error) bool {
-	if _, refused := resumeRefusal(err); refused {
+	if _, refused := e.resumeRefusal(err); refused {
 		return true
 	}
 	return e.heldByBudget(ctx, company, handle, err) != nil
@@ -3659,10 +3680,10 @@ func (e *Engine) resumeWaits(ctx context.Context, company *Company, handle strin
 // a full window, and on one too short for the launch every relaunch makes, and
 // whether or not the segment had acted. A spent window reaching this far is
 // one that has turned over since, which an ordinary retry now runs.
-func resumeRefusal(err error) (sandbox.Refusal, bool) {
+func (e *Engine) resumeRefusal(err error) (sandbox.Refusal, bool) {
 	if limit, limited := llmchain.Limited(err); limited {
 		return sandbox.Refusal{Condition: waitProvider, Reason: limitReason(limit.Keys, limit.RetryAt),
-			Until: limit.RetryAt}, true
+			Until: e.atReceipt(limit.RetryAt)}, true
 	}
 	return sandbox.Refusal{}, false
 }
@@ -3684,7 +3705,7 @@ func (e *Engine) mayResumeAnswer(_ context.Context, handle string) (sandbox.Refu
 	switch {
 	case !c.Owned:
 		return sandbox.Refusal{Condition: waitOwnership, Reason: "seat is not owned here",
-			Until: e.now().Add(e.node.Host().HeartbeatInterval())}, true
+			Until: e.nextRenew()}, true
 	case c.PauseUnknown:
 		return sandbox.Refusal{Condition: waitPause,
 			Reason: "this node has not yet read whether the seat is paused"}, true
@@ -3703,6 +3724,13 @@ func (e *Engine) mayResumeAnswer(_ context.Context, handle string) (sandbox.Refu
 		return sandbox.Refusal{Condition: waitPosture, Reason: "config posture refuses new work"}, true
 	}
 	return sandbox.Refusal{}, false
+}
+
+// nextRenew is one heartbeat from now on the fleet's time, held to
+// fleettime.WindowClockErr: when a resume refused on a seat not owned here is
+// asked again, a late renew having had its chance.
+func (e *Engine) nextRenew() fleettime.Deadline {
+	return e.FleetTime().WithinAtMost(fleettime.WindowClockErr).DeadlineIn(e.node.Host().HeartbeatInterval())
 }
 
 // readmitResumes passes on that a condition a resume may be waiting on can have
@@ -3748,9 +3776,9 @@ func (e *Engine) sandboxAccountant() sandbox.Accountant {
 			}
 			return basisOf(c, c.Org.AgentSeatByID(id))
 		},
-		// THE ENGINE'S INSTANT, the one its gate charges a round at, so a
-		// collected run is counted in the window a seat's next round is.
-		now: e.now,
+		// THE ENGINE'S BUDGET CLOCK, the one its gate charges a round on,
+		// so a collected run is counted in the window a seat's next round is.
+		clock: e.budgetClock,
 	}
 }
 
@@ -3896,7 +3924,7 @@ func (e *Engine) prepareSeat(ctx context.Context, seat placement.Seat, epoch int
 	// sandbox step's early return, so on the ordinary node — one whose
 	// company configures no providers.sandbox — no seat was ever announced
 	// and every one of them stayed on whatever its last owner left behind.
-	e.publishSeatLifecycle(ctx, handle, types.AgentSpawned{})
+	e.publishSeatLifecycle(ctx, handle, types.AgentSpawned{SeatEpoch: epoch})
 	return nil
 }
 

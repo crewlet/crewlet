@@ -173,7 +173,8 @@ type ReconcilerOptions struct {
 // rather than replays.
 type Nudger interface {
 	queue.Publisher
-	SubscribeStream(ctx context.Context, topicPattern string, h queue.StreamHandler) (queue.Unsubscribe, error)
+	SubscribeStream(ctx context.Context, topicPattern string, h queue.StreamHandler,
+		opts ...queue.StreamOption) (queue.Unsubscribe, error)
 }
 
 // ErrNoStore reports a reconciler built without somewhere to read revisions.

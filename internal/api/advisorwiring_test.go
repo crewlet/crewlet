@@ -244,3 +244,39 @@ func TestADismissalReopenedIsRaisedAgainAtOnce(t *testing.T) {
 			log.released, len(log.asked))
 	}
 }
+
+// A DISMISSAL CARRIES ITS HOLD AS A SPAN, never an instant this node's clock
+// minted: a quarter for will not fix, a month for already known, and for good
+// for wrong, so the log's stamp alone sets when each lapses (ADR-0210).
+// Mutation: carry a span for a wrong finding, or swap two spans, and the
+// moves differ.
+func TestADismissalCarriesItsHoldAsASpan(t *testing.T) {
+	t.Parallel()
+	f := advisor.Finding{Class: advisor.ClassNoopShare, Severity: advisor.SeverityNote, Actor: advisor.ActorEngine,
+		Source: advisor.SourceEvidence, Subject: advisor.Subject{Kind: advisor.SubjectSeat, Seat: "dev"},
+		Fix: advisor.Fix{Kind: advisor.FixNone, Options: []advisor.Option{}}}
+	body, err := json.Marshal(advisor.Observe(f, advisor.Span{From: time.Now().Add(-time.Hour), To: time.Now()}, "r1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.NewString()
+	log := &memAdvisor{recorded: make(chan struct{}), held: &advisordomain.FindingRow{ID: id, Key: advisor.Key(f),
+		Class: string(f.Class), Severity: advisordomain.SeverityNote, State: advisordomain.StateOpen, Body: body}}
+	a := newApp(t, api.Options{Runtime: advisorNode{
+		fakeRuntime: &fakeRuntime{state: api.RuntimeState{Posture: "serve"}}, log: log}})
+	want := map[string]advisordomain.Hold{
+		"wont_fix": {For: 90 * 24 * time.Hour, Reason: "dismissed_wont_fix", Severity: advisordomain.SeverityNote},
+		"known":    {For: 30 * 24 * time.Hour, Reason: "dismissed_known", Severity: advisordomain.SeverityNote},
+		"wrong":    {ForGood: true, Reason: "dismissed_wrong", Severity: advisordomain.SeverityNote},
+	}
+	for _, reason := range []string{"wont_fix", "known", "wrong"} {
+		if status, answer := writeAs(t, a, "/advisor/findings/"+id+"/decision",
+			`{"decision":"dismiss","reason":"`+reason+`"}`); status != http.StatusOK {
+			t.Fatalf("dismiss %s answered %d %v, want 200", reason, status, answer)
+		}
+		got := log.moved[len(log.moved)-1].Hold
+		if got == nil || *got != want[reason] {
+			t.Errorf("a dismissal as %s holds %+v, want %+v", reason, got, want[reason])
+		}
+	}
+}

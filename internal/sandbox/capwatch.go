@@ -3,6 +3,8 @@ package sandbox
 import (
 	"context"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // # The turn cap's watch
@@ -124,10 +126,11 @@ type capWatch struct {
 }
 
 // watchable reports whether run is one the watch counts: a running job of this
-// node's with a turn cap, its end decided by nothing yet.
-func (w *Waiter) watchable(run PendingRun, now time.Time) bool {
+// node's with a turn cap, its end decided by nothing yet and its resume held
+// back by nothing on fleet, the pass's one reading.
+func (w *Waiter) watchable(run PendingRun, fleet fleettime.Clock) bool {
 	return w.drivesRun(run) && run.Status == StatusRunning && run.SandboxID != "" && run.Ending == nil &&
-		run.Launch.TurnCap > 0 && !run.Launch.EndedAtTurnCap && !run.Held(now)
+		run.Launch.TurnCap > 0 && !run.Launch.EndedAtTurnCap && !run.Held(fleet)
 }
 
 // listing begins a listing of the runs and answers its number, which
@@ -143,12 +146,12 @@ func (w *Waiter) listing() uint64 {
 // listed, numbered gen, and stop counting every other run, but for one watched
 // after that listing began ([Waiter.Watch]), which the listing may predate.
 func (w *Waiter) track(runs []PendingRun, listed time.Time, gen uint64) {
-	now := w.now()
+	fleet := w.fleet().Pinned()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	seen := make(map[string]bool, len(runs))
 	for _, run := range runs {
-		if w.watchable(run, now) {
+		if w.watchable(run, fleet) {
 			seen[run.TurnID] = true
 			w.watchLocked(run, listed)
 		}
@@ -185,7 +188,7 @@ func (w *Waiter) Watch(ctx context.Context, turnID string) {
 		log.DebugContext(ctx, "sandbox_cap_watch_unread", "turn_id", turnID, "error", err.Error())
 		return
 	}
-	if !found || !w.watchable(run, w.now()) {
+	if !found || !w.watchable(run, w.fleet()) {
 		return
 	}
 	w.mu.Lock()

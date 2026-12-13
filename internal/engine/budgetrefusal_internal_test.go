@@ -63,7 +63,7 @@ func TestAWindowsFirstRefusalWakesTheMetersAndOnlyItsFirst(t *testing.T) {
 	// AND A WINDOW THAT IS NO LONGER CURRENT IS FORGOTTEN.
 	l.refused(coord.OrgScope, period.Month, "2026-09")
 	woke(l)
-	l.keep(coord.WindowsAt(time.Date(2026, time.October, 2, 12, 0, 0, 0, time.UTC), time.UTC))
+	l.keep(windowsAt(time.Date(2026, time.October, 2, 12, 0, 0, 0, time.UTC), time.UTC))
 	l.mu.Lock()
 	held := len(l.seen)
 	l.mu.Unlock()
@@ -80,7 +80,7 @@ func TestAWindowsFirstRefusalWakesTheMetersAndOnlyItsFirst(t *testing.T) {
 func TestEveryRefusalTheCounterAnswersReachesTheLatch(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.September, 23, 12, 0, 0, 0, time.UTC)
-	windows := coord.WindowsAt(now, time.UTC)
+	windows := windowsAt(now, time.UTC)
 	seat := coord.AgentScope("x")
 	caps := coord.Caps{period.Day: 100}
 	l := newRefusalLatch()

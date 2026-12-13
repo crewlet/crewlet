@@ -429,7 +429,6 @@ var allowed = []Entry{
 	{File: "internal/engine/budgetpark_internal_test.go", Func: "TestASeatBelowTheExecutorFloorIsParkedUntilItsWindowTurnsOver", ExemptElapsed: 1, Piece: 19},
 	{File: "internal/engine/budgetpark_internal_test.go", Func: "TestASpentSeatIsParkedUntilItsWindowTurnsOver", ExemptElapsed: 1, Piece: 19},
 	{File: "internal/engine/budgetrefusal_internal_test.go", Func: "TestTheMetersPublishAWindowsFirstRefusalAtOnce", NegativeWindow: 1, ExemptWait: 1, Piece: 20},
-	{File: "internal/engine/capability_internal_test.go", Func: "TestATurnHoldsItsNotesAgainstWhatTheSeatWasLastTold", ElapsedBound: 1, Piece: 20},
 	{File: "internal/engine/chartepoch_test.go", Func: "TestTheReconcilerAppliesTheChartAtThePointersInstant", ExemptWait: 1, ExemptElapsed: 1, Piece: 20},
 	{File: "internal/engine/chartepoch_test.go", Func: "eventuallyContainer", ExemptWait: 1, ExemptElapsed: 1, Piece: 20},
 	{File: "internal/engine/chartepoch_test.go", Func: "eventuallyProject", ExemptWait: 1, ExemptElapsed: 1, Piece: 20},

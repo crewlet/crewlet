@@ -243,7 +243,7 @@ func newReposRig(t *testing.T, doc, base string) *reposRig {
 		t.Fatalf("NewManager: %v", err)
 	}
 	q := memory.New()
-	pending := sandbox.NewCoordStore(coordmemory.NewFleet())
+	pending := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	tokens, err := host.NewBoxTokens(runtoken.Material{ActiveID: "k1",
 		Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "the launch rig's run-token key"}}}, fleettime.New(nil, nil))
 	if err != nil {

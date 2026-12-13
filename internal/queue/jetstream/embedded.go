@@ -2,7 +2,6 @@ package jetstream
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,15 +12,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
@@ -1578,7 +1574,13 @@ const ephemeralInactive = time.Minute
 // EVERY stream subscriber receives every matching event: the dashboard's live
 // feed, not a work queue. Best-effort: no ack, a slow consumer misses messages
 // rather than holding them, and anything that matters polls its own source.
-func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler) (queue.Unsubscribe, error) {
+// ONE ORDER, ONE CALL AT A TIME ([queue.StreamHandler]): the client hands a
+// consumer's messages to one callback on one goroutine per subscription, in
+// stream order (nats.go v1.56.0, jetstream/pull.go Consume's subscription and
+// nats.go waitForMsgs). A consumer the broker stops serving is replaced and the
+// gap reported ([feed]).
+func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler,
+	opts ...queue.StreamOption) (queue.Unsubscribe, error) {
 	// Not through streamFor, so it carries its own copy of the check.
 	if q.isClosed() {
 		return nil, ErrClosed
@@ -1590,73 +1592,18 @@ func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.Str
 	if err = q.ensureStream(ctx, spec); err != nil {
 		return nil, q.brokerFailed(ctx, err)
 	}
-	stream := spec.name
-	consCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-
-	q.noteConsumerProposal()
-	// The caller's context bounds the create; consCtx, detached so the feed
-	// outlives the call, bounds only the subscription's life. NAMED HERE, so
-	// the create is asked again while unanswered ([jsprovision.Timing.Write]):
-	// a second ask of one name finds the first's consumer, not a second
-	// (#2482).
-	name := "feed_" + nuid.Next()
-	var cons jetstream.Consumer
-	err = q.provisioning().Write(ctx, func(ctx context.Context) error {
-		var createErr error
-		cons, createErr = q.js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
-			Name:          name,
-			FilterSubject: pattern,
-			// From here on: replaying history on every browser refresh would be
-			// unusable, and the durable half is answered by a query.
-			DeliverPolicy: jetstream.DeliverNewPolicy,
-			// No acks: a dashboard must never be able to hold a message.
-			AckPolicy: jetstream.AckNonePolicy,
-			// Ephemeral: the server cleans it up after the client goes away,
-			// even without an Unsubscribe.
-			InactiveThreshold: ephemeralInactive,
-		})
-		return createErr
-	}, func(int) { q.noteConsumerProposal() })
-	if err != nil {
-		cancel()
-		return nil, fmt.Errorf("create stream consumer on %s: %w", pattern, q.brokerFailed(ctx, err))
+	f := q.newFeed(spec.name, pattern, h, queue.ResolveStream(opts...))
+	// The caller's context bounds the first create; the feed's own, detached
+	// so it outlives the call, bounds the subscription's life.
+	if err = f.begin(ctx, 1); err != nil {
+		f.cancel()
+		return nil, err
 	}
-
-	// stopped gates dispatch beside the consume context: a message already in
-	// the callback path when Unsubscribe lands must not be delivered.
-	var stopped atomic.Bool
-	consumeCtx, err := cons.Consume(func(msg jetstream.Msg) {
-		if stopped.Load() {
-			return
-		}
-		var ev events.Event
-		if decodeErr := json.Unmarshal(msg.Data(), &ev); decodeErr != nil {
-			q.log.Warn("stream_decode_failed", "pattern", pattern, "error", decodeErr.Error())
-			return
-		}
-		q.runStreamHandler(consCtx, h, msg.Subject(), &ev)
-	})
-	if err != nil {
-		cancel()
-		return nil, fmt.Errorf("consume stream %s: %w", pattern, q.brokerFailed(ctx, err))
-	}
-	// Taken now, while consumption runs: it closes after the last callback
-	// returns, while a Closed asked for after the subscription is gone answers
-	// closed at once. For [Queue.StreamSubscriptions].
-	ended := consumeCtx.Closed()
 	q.mu.Lock()
-	q.feeds = append(consumingFeeds(q.feeds), ended)
+	q.feeds = append(consumingFeeds(q.feeds), f.ended)
 	q.mu.Unlock()
-
-	var once sync.Once
-	return func(context.Context) error {
-		once.Do(func() {
-			stopped.Store(true)
-			consumeCtx.Stop()
-			cancel()
-		})
-		return nil
-	}, nil
+	go f.supervise() //nolint:contextcheck // the feed's own scope, detached so it outlives the call (above)
+	return f.unsubscribe, nil
 }
 
 // runStreamHandler isolates a stream handler's failure. A dashboard callback

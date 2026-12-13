@@ -54,28 +54,6 @@ func TestATurnIsWorkingFromItsStartEvent(t *testing.T) {
 	}
 }
 
-func TestAStartThatLandsAfterItsPhaseDoesNotMoveTheStageBack(t *testing.T) {
-	t.Parallel()
-	// Two subjects, so the start can land second. It still states when the
-	// turn began and what it is on, and moves nothing else.
-	s := livestate.New()
-	s.Apply(env("agent_phase_started", turnPayload("tn-1", map[string]any{
-		"phase": "execute",
-	}), at("2026-06-14T12:00:01Z")))
-	s.Apply(env("agent_turn_started", turnPayload("tn-1", map[string]any{
-		"started_at": "2026-06-14T12:00:00Z",
-		"work_item":  map[string]any{"backend": "native", "id": "t-1", "key": "ENG-1"},
-	}), at("2026-06-14T12:00:00Z")))
-
-	turn := soleTurn(t, overlayOf(t, s, "Lead").Turns)
-	if turn == nil || turn.Stage != livestate.StagePhase {
-		t.Fatalf("turn = %+v, want the phase stage kept", turn)
-	}
-	if turn.StartedAt != "2026-06-14T12:00:00Z" || turn.WorkItem == nil {
-		t.Errorf("turn = %+v, want the late start's instant and item", turn)
-	}
-}
-
 func TestAParkedTurnSaysParkedNotIdle(t *testing.T) {
 	t.Parallel()
 	// A turn that launched a detached executor SUSPENDS: its segment
@@ -326,14 +304,19 @@ func TestAFailureDuringATurnIsItsOutcome(t *testing.T) {
 	}
 }
 
+// A STRAGGLER DOES NOT PUT AN ENDED TURN BACK, WHATEVER ITS STAMP: only the
+// turn's own start reopens it.
+//
+// Mutation: let any later event of the turn clear its end mark, and the phase
+// puts the ended turn back on the seat.
 func TestAStragglerDoesNotPutAnEndedTurnBack(t *testing.T) {
 	t.Parallel()
 	s := livestate.New()
 	s.Apply(env("agent_turn_started", turnPayload("tn-1", nil), at("2026-06-14T12:00:00Z")))
 	s.Apply(env("agent_turn_completed", turnPayload("tn-1", nil), at("2026-06-14T12:00:09Z")))
-	// The phase start lost a cross-topic race to its own turn's end.
+	// A phase of the turn arriving after its end, stamped after it too.
 	s.Apply(env("agent_phase_started", turnPayload("tn-1", map[string]any{"phase": "execute"}),
-		at("2026-06-14T12:00:01Z")))
+		at("2026-06-14T12:00:11Z")))
 
 	if turn := soleTurn(t, overlayOf(t, s, "Lead").Turns); turn != nil {
 		t.Errorf("turn = %+v, want the ended turn kept off the seat", turn)
@@ -342,9 +325,9 @@ func TestAStragglerDoesNotPutAnEndedTurnBack(t *testing.T) {
 
 func TestACompletionThatLostARaceToTheNextTurnStillEndsIt(t *testing.T) {
 	t.Parallel()
-	// The state machine drops the completion as older than the next turn's
-	// start; the turn bookkeeping must not, or the seat never has a last
-	// turn and its current one is never the right one.
+	// A turn's completion arriving after the seat's next turn started ends
+	// it and leaves the next one, or the seat never has a last turn and its
+	// current one is never the right one.
 	s := livestate.New()
 	s.Apply(env("agent_turn_started", turnPayload("tn-1", nil), at("2026-06-14T12:00:00Z")))
 	s.Apply(env("agent_turn_started", turnPayload("tn-2", nil), at("2026-06-14T12:00:10Z")))

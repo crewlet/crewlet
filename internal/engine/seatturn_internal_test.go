@@ -35,7 +35,7 @@ func TestAnAnswerArrivingMidTurnIsResumedWhenTheTurnEnds(t *testing.T) {
 		t.Fatalf("the premise: the seat's own conditions refuse a resume (%s)", refusal.Reason)
 	}
 	r.seedRun(t, e, "t1")
-	sandboxtest.Ask(t, sandbox.NewCoordStore(e.backends.Fleet), "t1",
+	sandboxtest.Ask(t, sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), "t1",
 		sandboxtest.Question("which branch?", sandbox.AskToRequester))
 	r.runner.Finish(sandbox.Result{})
 	eventually(t, "the run to park on its question", func() bool {
@@ -61,7 +61,7 @@ func TestAnAnswerArrivingMidTurnIsResumedWhenTheTurnEnds(t *testing.T) {
 			"busy refusal as its cause", err, waitSeatTurns)
 	}
 
-	desk := sandbox.AnswerDesk{Pending: sandbox.NewCoordStore(e.backends.Fleet), Queue: e.backends.Queue}
+	desk := sandbox.AnswerDesk{Pending: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), Queue: e.backends.Queue}
 	if _, err := desk.Deliver(t.Context(), types.ExecutorAnswerGiven{
 		TurnID: "t1", AgentHandle: "swe", Answer: "stack it on gp-4",
 		AnsweredBy: "founder", AnsweredByKind: "human", LaunchID: parked.LaunchID,
@@ -83,7 +83,7 @@ func TestAnAnswerArrivingMidTurnIsResumedWhenTheTurnEnds(t *testing.T) {
 	// in-box runner, so the relaunch is refused and the turn goes no further.
 	release()
 	eventually(t, "the answer's resume to start once the seat's turn ended", func() bool {
-		run, found, err := sandbox.NewCoordStore(e.backends.Fleet).Get(t.Context(), "t1")
+		run, found, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).Get(t.Context(), "t1")
 		return err == nil && (!found || run.UpdatedAt.After(recorded.UpdatedAt))
 	})
 }

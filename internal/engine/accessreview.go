@@ -313,16 +313,27 @@ func (e *Engine) recordReview(ctx context.Context, company *Company, handle stri
 }
 
 // toldTurnEnded reports a told record whose turn has ended: the seat told as it
-// stands, from that turn's told record or a later one, and the turn no longer
-// running anywhere ([Engine.turnEnded]).
+// stands, from that turn's told record or one after it on the access log, and
+// the turn no longer running anywhere ([Engine.turnEnded]). A baseline not on
+// one known stream with the told record is not after it: the told turn's own
+// end still drops the review ([Engine.endReviewOnTurnEnd]).
 func toldTurnEnded(ctx context.Context, seams reviewSeams, handle string, p accessreview.Pending,
 	m accessMeasure, owed, found bool) (bool, error) {
 
-	if owed || !found || p.ToldTurn == "" || m.base == nil || seams.ended == nil ||
-		(m.base.Turn != p.ToldTurn && m.base.At.Before(p.ToldAt)) {
+	if owed || !found || p.ToldTurn == "" || m.base == nil || seams.ended == nil {
+		return false, nil
+	}
+	if m.base.Turn != p.ToldTurn && !atOrPast(toldPosition(m.base.Position, m.keyedTo), p.ToldPosition) {
 		return false, nil
 	}
 	return seams.ended(ctx, handle, p.ToldTurn)
+}
+
+// atOrPast reports a baseline at or past the told record on one known stream;
+// an unordered pair is neither.
+func atOrPast(base, told types.ToldPosition) bool {
+	before, err := base.Before(told)
+	return err == nil && !before
 }
 
 // turnEnded reports that seat handle's turn has ended: this node holds the
@@ -370,7 +381,9 @@ func (e *Engine) askForReview(ctx context.Context, company *Company, handle stri
 
 // accessMeasure is a seat's access now against what it was last told.
 type accessMeasure struct {
-	base                   *accessdomain.ToldRow
+	base *accessdomain.ToldRow
+	// keyedTo is the stream the base's position is on.
+	keyedTo                time.Time
 	digest                 string
 	seatLines, personLines []string
 }
@@ -404,7 +417,7 @@ func measured(snap capability.Snapshot, recent accessdomain.Recent) (accessMeasu
 	if !recent.Complete || base == nil {
 		return accessMeasure{}, false
 	}
-	m := accessMeasure{base: base, digest: snap.Digest()}
+	m := accessMeasure{base: base, keyedTo: recent.KeyedTo, digest: snap.Digest()}
 	if base.Digest == m.digest || bytes.Equal(base.Snapshot, toldWithheld) {
 		return m, false
 	}
@@ -497,8 +510,9 @@ func (e *Engine) PendingAccessReview(ctx context.Context, handle string) (access
 }
 
 // noteReviewTold marks seat handle's pending review as told to turn, once its
-// told record of digest landed: questions raised from then on are not stale.
-func (e *Engine) noteReviewTold(ctx context.Context, handle, turn, digest string) {
+// told record of digest landed at at: questions raised from then on are not
+// stale, and the review ends once the baseline is at or past at.
+func (e *Engine) noteReviewTold(ctx context.Context, handle, turn, digest string, at types.ToldPosition) {
 	store := e.reviewSeams().pending
 	if store == nil {
 		return
@@ -508,7 +522,7 @@ func (e *Engine) noteReviewTold(ctx context.Context, handle, turn, digest string
 			if !found || p.Digest != digest || p.ToldTurn != "" {
 				return p, true, false
 			}
-			p.ToldTurn, p.ToldAt = turn, time.Now().UTC()
+			p.ToldTurn, p.ToldPosition, p.ToldAt = turn, at, time.Now().UTC()
 			return p, false, false
 		}))
 }
@@ -797,7 +811,7 @@ func (e *Engine) withdrawDeps() builtin.WithdrawDeps {
 		out.Resolver = func(actor builtin.Actor) builtin.AskResolver { return halves.as(actor) }
 	}
 	if e.backends != nil && e.backends.Fleet != nil && e.backends.Queue != nil {
-		out.Desk = sandbox.AnswerDesk{Pending: sandbox.NewCoordStore(e.backends.Fleet),
+		out.Desk = sandbox.AnswerDesk{Pending: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime),
 			Queue: e.backends.Queue, Seal: e.AnswerSeal()}
 	}
 	return out

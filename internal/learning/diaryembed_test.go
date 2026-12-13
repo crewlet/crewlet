@@ -37,11 +37,11 @@ func TestAWrittenNoteIsRecalledByMeaning(t *testing.T) {
 	d := learning.NewDiary(db, learning.WithEmbed(fakeEmbed(fake)))
 	mustWrite(t, d, learning.DiaryEntry{
 		ID: "train", AgentID: "a", Kind: learning.DiaryLong,
-		Content: "the release train leaves on thursdays", CreatedAt: base,
+		Content: "the release train leaves on thursdays", CreatedAt: startedAt(base),
 	})
 	mustWrite(t, d, learning.DiaryEntry{
 		ID: "lunch", AgentID: "a", Kind: learning.DiaryLong,
-		Content: "pat prefers digests over pings", CreatedAt: base,
+		Content: "pat prefers digests over pings", CreatedAt: startedAt(base),
 	})
 
 	query, err := fake.Embed(context.Background(), "when does the release train leave")
@@ -50,7 +50,7 @@ func TestAWrittenNoteIsRecalledByMeaning(t *testing.T) {
 	}
 	hits, err := d.Recall(context.Background(), "a", learning.RecallQuery{
 		Embedding: query, Model: fake.Model(),
-	}, base)
+	}, fleetAt(base))
 	if err != nil {
 		t.Fatalf("Recall: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestANoteIsKeptWhenItsVectorCannotBeHad(t *testing.T) {
 			t.Parallel()
 			d := learning.NewDiary(learningStore(t), learning.WithEmbed(tc.embed))
 			mustWrite(t, d, longEntry("n", "a", "a fact worth keeping", base))
-			got, err := d.Recent(context.Background(), "a", base, 10)
+			got, err := d.Recent(context.Background(), "a", fleetAt(base), 10)
 			if err != nil || len(got) != 1 {
 				t.Fatalf("notes = %d, %v; want the note", len(got), err)
 			}
@@ -140,7 +140,7 @@ func TestUnfilledIsWhatRecallCannotReach(t *testing.T) {
 	write(current)
 	write(learning.DiaryEntry{
 		ID: "expired", AgentID: "a", Kind: learning.DiaryShort, Content: "a stale fact",
-		CreatedAt: at(5), TTLUntil: at(6),
+		CreatedAt: startedAt(at(5)), TTLUntil: lapseAt(at(6)),
 	})
 	write(longEntry("theirs", "b", "another seat's note", at(7)))
 	write(longEntry("blank", "a", " \n\t ", at(8)))
@@ -148,7 +148,7 @@ func TestUnfilledIsWhatRecallCannotReach(t *testing.T) {
 	// names: selected, it was read on every tick and never sent.
 	write(longEntry("wide-blank", "a", " 　 \v", at(9)))
 
-	got, err := d.Unfilled(context.Background(), "a", testModel, at(10), learning.FillCursor{}, 10)
+	got, err := d.Unfilled(context.Background(), "a", testModel, fleetAt(at(10)), learning.FillCursor{}, 10)
 	if err != nil {
 		t.Fatalf("Unfilled: %v", err)
 	}
@@ -166,11 +166,11 @@ func TestUnfilledIsWhatRecallCannotReach(t *testing.T) {
 	// THE WALK PAGES PAST WHAT IT READ: a page starts strictly after the
 	// last row of the one before, so a row no fill changes is read once a
 	// pass rather than at the front of every page.
-	first, err := d.Unfilled(context.Background(), "a", testModel, at(10), learning.FillCursor{}, 1)
+	first, err := d.Unfilled(context.Background(), "a", testModel, fleetAt(at(10)), learning.FillCursor{}, 1)
 	if err != nil || len(first) != 1 {
 		t.Fatalf("a page of 1 = %d, %v", len(first), err)
 	}
-	rest, err := d.Unfilled(context.Background(), "a", testModel, at(10), first[0].Cursor, 2)
+	rest, err := d.Unfilled(context.Background(), "a", testModel, fleetAt(at(10)), first[0].Cursor, 2)
 	if err != nil || len(rest) != 1 || rest[0].ID != "bare" {
 		t.Fatalf("the page after %v = %v, %v; want only the note past it", first[0].Cursor, rest, err)
 	}
@@ -191,7 +191,7 @@ func TestAFillStoresTheVectorOnce(t *testing.T) {
 	if err != nil || filled != 1 {
 		t.Fatalf("first fill = %d, %v; want 1", filled, err)
 	}
-	got, _ := d.Recent(context.Background(), "a", base, 10)
+	got, _ := d.Recent(context.Background(), "a", fleetAt(base), 10)
 	if len(got) != 1 || len(got[0].Embedding) != 4 || got[0].EmbeddingModel != testModel {
 		t.Fatalf("note = %+v, want the filled vector in %q", got, testModel)
 	}
@@ -202,7 +202,7 @@ func TestAFillStoresTheVectorOnce(t *testing.T) {
 		Vector: learning.Vector{Values: []float32{0.4, 0.3, 0.2, 0.1}, Model: "next-model"}}}); err != nil || other != 1 {
 		t.Errorf("a fill of another model = %d, %v; want the note re-embedded", other, err)
 	}
-	if left, _ := d.Unfilled(context.Background(), "a", "next-model", base, learning.FillCursor{}, 10); len(left) != 0 {
+	if left, _ := d.Unfilled(context.Background(), "a", "next-model", fleetAt(base), learning.FillCursor{}, 10); len(left) != 0 {
 		t.Errorf("after the fill %d notes are still unembedded", len(left))
 	}
 }
@@ -222,7 +222,7 @@ func TestAFillOfTheWrongWidthFailsWhole(t *testing.T) {
 	if err == nil {
 		t.Fatal("a fill with a vector of the wrong width was accepted")
 	}
-	if left, _ := d.Unfilled(context.Background(), "a", testModel, base, learning.FillCursor{}, 10); len(left) != 2 {
+	if left, _ := d.Unfilled(context.Background(), "a", testModel, fleetAt(base), learning.FillCursor{}, 10); len(left) != 2 {
 		t.Errorf("a failed fill left %d of 2 notes unembedded, want both", len(left))
 	}
 }
@@ -240,7 +240,7 @@ func TestANoteAtAnOldWidthIsUnfilled(t *testing.T) {
 		[]byte{0, 0, 128, 63, 0, 0, 0, 0}, testModel); err != nil {
 		t.Fatalf("store an old-width vector: %v", err)
 	}
-	got, err := d.Unfilled(context.Background(), "a", testModel, base, learning.FillCursor{}, 10)
+	got, err := d.Unfilled(context.Background(), "a", testModel, fleetAt(base), learning.FillCursor{}, 10)
 	if err != nil || len(got) != 1 || got[0].ID != "narrow" {
 		t.Fatalf("unembedded = %v, %v; want the old-width note", got, err)
 	}

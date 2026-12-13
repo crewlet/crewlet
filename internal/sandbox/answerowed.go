@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 )
@@ -105,12 +106,12 @@ type Refusal struct {
 	// Reason is the refusal, for a log line.
 	Reason string
 
-	// Until is the instant the refusal lifts on the clock alone — the end of
-	// the budget window that is refusing, the next lease renew — and zero
-	// when only an event can lift it. An instant at or before the refusal is
-	// one the clock has already passed without lifting it, so it is read as
-	// zero ([Coordinator.waitOwed]).
-	Until time.Time
+	// Until is when the refusal lifts on the fleet's time alone — the end of
+	// the budget window that is refusing, a model's limit converted at its
+	// receipt — and zero when only an event can lift it. A deadline already
+	// passed is one the clock passed without lifting the refusal, so it is
+	// read as zero ([Coordinator.waitOwed]).
+	Until fleettime.Deadline
 
 	// Window is the budget window an executor launch was refused below its
 	// floor in, the one Until is the end of, where the refusal is that
@@ -1760,7 +1761,7 @@ func (c *Coordinator) waitOwed(ctx context.Context, turnID string, refusal Refus
 	seen map[signal]uint64,
 ) {
 	wait := answerWaitBackstop
-	if until := refusal.Until.Sub(c.now()); !refusal.Until.IsZero() && until > 0 {
+	if until := refusal.Until.Until(windowClock(c.fleet())); until > 0 {
 		wait = min(wait, until)
 	}
 	c.mu.Lock()

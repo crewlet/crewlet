@@ -145,9 +145,9 @@ type WaiterOptions struct {
 	// waiting half an hour.
 	Now func() time.Time
 
-	// Fleet is the fleet's time a run's turn cap is judged on
-	// ([PendingRun.Deadline]), read at each judgement: the engine's
-	// FleetTime. Required.
+	// Fleet is the fleet's time a run's turn cap ([PendingRun.Deadline]) and
+	// its row's hold ([PendingRun.Held]) are judged on, read at each
+	// judgement: the engine's FleetTime. Required.
 	Fleet func() fleettime.Clock
 
 	// Refresh is handed every running box this poll reaches, after its
@@ -692,7 +692,7 @@ func (w *Waiter) order(runs []PendingRun, listed time.Time) []task {
 			// refused its claim, a keepalive would keep alive the very box
 			// the ending is reclaiming, and a reap would race the ending's
 			// own reclaim.
-		case run.Status == StatusRunning && run.SandboxID != "" && !run.Held(now):
+		case run.Status == StatusRunning && run.SandboxID != "" && !run.Held(w.fleet()):
 			work = append(work, task{run: run, listed: listed})
 		case pauseExpired(run, now):
 			work = append(work, task{run: run, reap: true})

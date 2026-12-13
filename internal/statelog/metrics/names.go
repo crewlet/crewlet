@@ -274,6 +274,14 @@ const (
 	QueueAnswerWait      = "crewlet.queue.answers.wait"
 )
 
+// QueueFeedGaps and QueueFeedRestarts count the live feeds' gaps and restarts,
+// which internal/queue/jetstream reports and internal/engine records
+// ([jetstream.Queue.OnFeedGap], [jetstream.Queue.OnFeedRestart]).
+const (
+	QueueFeedGaps     = "crewlet.queue.feed.gaps"
+	QueueFeedRestarts = "crewlet.queue.feed.restarts"
+)
+
 // TWO PROCESSES UNDER ONE NODE ID, as an asker meets them: internal/estate's
 // router, internal/engine's fleet broker and internal/assistant/live's stop
 // record these.

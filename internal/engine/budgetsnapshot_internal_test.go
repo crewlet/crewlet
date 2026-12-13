@@ -39,7 +39,7 @@ func scopeOf(t *testing.T, c *Company, seat *org.Role) string {
 // snapshotWindows is the windows every frame here is read in: those of
 // budgetNow, the instant every case here that charges through an engine pins
 // its clock to.
-var snapshotWindows = coord.WindowsAt(budgetNow, time.UTC)
+var snapshotWindows = windowsAt(budgetNow, time.UTC)
 
 // row is one scope's counter at snapshotWindows: spend per period, and the
 // periods refusing since the given instant.
@@ -158,7 +158,7 @@ func TestABudgetFrameStatesTheCompanysClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load Asia/Tokyo: %v", err)
 	}
-	windows := coord.WindowsAt(time.Date(2026, 6, 14, 20, 0, 0, 0, time.UTC), tokyo)
+	windows := windowsAt(time.Date(2026, 6, 14, 20, 0, 0, 0, time.UTC), tokyo)
 	report := budgetSnapshot(c, windows, nil)
 	if report.Timezone != "Asia/Tokyo" {
 		t.Errorf("timezone = %q, want Asia/Tokyo", report.Timezone)

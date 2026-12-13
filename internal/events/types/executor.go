@@ -515,7 +515,12 @@ type ExecutorFailed struct {
 	WorkKey   string `json:"work_key,omitempty"`
 	SandboxID string `json:"sandbox_id"`
 	Harness   string `json:"harness"`
-	Reason    string `json:"reason"`
+	// LaunchID is the job the failure ended — see [ExecutorLaunched.LaunchID]
+	// — so a reader pairs the ending with the start it ends, and a repeat of
+	// it with the ending already seen, rather than with whichever job the
+	// turn ran last.
+	LaunchID string `json:"launch_id,omitempty"`
+	Reason   string `json:"reason"`
 	// Detail is a human sentence naming what to do about it, never a stack
 	// or a raw provider error: it reaches an operator's board.
 	Detail string `json:"detail"`

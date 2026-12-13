@@ -48,11 +48,30 @@
   - `internal/engine.TestANodeThatHearsLateKeepsWhatItOpenedAfterTheAsk`
   - `internal/engine.TestAnAskIsAppliedOnce`
   - `internal/engine.TestARetryHeardOnAnUnreadClockClearsAtTheHearing`
+  - `internal/advisordomain.TestAHoldLapsesAtItsSpanFromTheLogsStampWhateverTheWritersClockReads`
+  - `internal/advisordomain.TestAnUnreadLogClockLiftsNoHold`
+  - `internal/advisordomain.TestTheExpiryKeepsAHeldKeyUntilItsHoldLapsesOnTheLogsClock`
+  - `internal/advisordomain.TestTheRetentionCutsOnTheLogsStampsNeverARecordsInstant`
+  - `internal/advisordomain.TestAZeroStampOrSpanCutsNothing`
+  - `internal/store.TestAnUpgradedEstatesAdvisorRowsCarryTheLogsStamps`
   - `internal/engine.TestASitOutIsJudgedOnTheStatusBucketsClock`
   - `internal/engine.TestTheLatestWindowAcrossNodesIsTheOneWithTheMostLeft`
   - `internal/engine.TestAWaitIsCountedFromTheRowsStampNeverEarly`
   - `internal/engine.TestAWindowThatOnlyRunsDownIsNotRewrittenEachPass`
   - `internal/api/queries.TestAModelsWindowIsJudgedOnTheStatusBucketsClock`
+  - `internal/coord.TestEveryEventOnAModelRowIsAgedFromTheRowsStampOnTheStatusBucketsClock`
+  - `internal/coord.TestARowThisNodeBuiltKeepsItsSpansAsBuilt`
+  - `internal/coord.TestAnAgeIsNeverReadBackLongerNorATimeLeftShorter`
+  - `internal/coord.TestAWindowWithNoTimeLeftWrittenNeverTurnsOverOnItsRow`
+  - `internal/coord.TestARefusalStandsOverAnAnswerNoYoungerThanItATieReadingRefused`
+  - `internal/engine.TestARefusalIsOrderedAgainstAnAnswerByAgeOnTheStatusBucketsClock`
+  - `internal/api/queries.TestAReaderAnHourOffItsWriterIsNeverEarlyOnStaleOrTurnover`
+  - `internal/api/queries.TestTheNewestWindowAcrossNodesIsTheYoungerByAge`
+  - `internal/api/queries.TestARefusalAndAnAnswerOnTwoNodesAreOrderedByAgeOnBothPages`
+  - `internal/api/queries.TestASeatJobsNewestHomeIsTheYoungestByAge`
+  - `internal/api/queries.TestARowWithNoSpansGoesStaleLateAndNeverTurnsOver`
+  - `internal/api/queries.TestAMembersWorkInFlightDatesItsLastServeByItsAge`
+  - `internal/engine.TestAPeersWindowSitsThisNodeOutNeverEarlyWhateverItsWritersClock`
   - `internal/engine.TestARestartEndsWhatBeganBeforeTheAskOnEveryNodesOwnClock`
   - `internal/engine.TestARestartAskIsAppliedOnce`
   - `internal/engine.TestARestartHeardOnAnUnreadClockRestartsAtTheHearing`
@@ -73,10 +92,16 @@ after, so no writer's clock enters it.
 
 **A span a writer knows travels as a span, judged from the stamp.** A model's
 status row carries what its window had left and how long its first parked
-seat had waited when the row was built, and a reader judges both from the
-row's stamp on the node status bucket's clock: built before the stamp, the
-window ends late by at most the write and the wait counts short, never early
-while one leader stamps and judges.
+seat had waited when the row was built, how long ago its last answer, its
+last failure, each limit reading, each fleet home and each piece of work in
+flight were, and what each reading's window had left; a reader judges all of
+them from the row's stamp on the node status bucket's clock: built before the
+stamp, a window ends late by at most the write and a wait or an age counts
+short, never early while one leader stamps and judges. So the newest report,
+a refusal against an answer (a tie reads refused) and a member's last serve
+are ordered by age, alike on the Models page, in the Fleets view and in the
+model alarms, and a node's plan takes a peer's reading restated on its own
+clock from them, once, at its first hearing.
 A person's retry of a model, or restart of an MCP server, is an ask, which each
 node applies once, clearing what it opened, or restarting what it started,
 before the instant it heard the record less the record's age on the register's
@@ -117,6 +142,19 @@ cutoffs, and a write's `UnknownAfter`. A proposal's own expiry stays on the
 fleet's time. Unread, none of those windows has passed: the backstop nominates
 by expiry alone, no write reads unknown, and a claim is refused as
 unavailable, never as late.
+
+A dismissal on the advisor log carries its hold as a span, and the applier
+stores its lapse as the broker's instant of the record plus that span, so
+every node stores the same one. The writer judges it on that log's clock
+(`advisordomain.LogClock`), read only for an opening a dated hold covers;
+unread, the hold stands and the opening is refused as held, never admitted.
+The retention keeps a held key until its lapse, on the expiry record's own
+broker instant, and cuts every other row the same way: the expiry carries each
+retention as a span, and the applier deletes what it stamped longer ago than
+that span before the expiry's own stamp, never by an instant a writer's clock
+put in a record. A zero stamp (nothing stamped yet) or a zero span cuts
+nothing. A span changes what an apply does, so it is the advisor log's record
+version 5, which an older build retains.
 
 ADR-0201 measures every node against the fleet and states the premise this
 rests on: exact while one leader stamps and judges, off by two members'

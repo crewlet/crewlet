@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
@@ -55,7 +56,7 @@ func TestTheRunIsNamedForItsLeadsByItsCreateAndKeptByEveryReset(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	runs := memory.NewFleet()
-	store := NewCoordStore(runs)
+	store := NewCoordStore(runs, fleetOf(time.Now))
 	first, err := store.BeginLaunch(ctx, PendingRun{TurnID: "t1", AgentHandle: "swe", LeadsRun: "a-callers-run",
 		LeadsAppended: 9}, Fence{})
 	if err != nil {
@@ -122,7 +123,7 @@ func TestAResumeReadsEveryLeadItsRowCountsOrSaysItIsNotKept(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runs := memory.NewFleet()
-			store := NewCoordStore(runs)
+			store := NewCoordStore(runs, fleetOf(time.Now))
 			row, err := store.BeginLaunch(t.Context(), PendingRun{TurnID: "t1", AgentHandle: "swe"}, Fence{})
 			if err != nil {
 				t.Fatal(err)
@@ -163,7 +164,7 @@ func TestALeadsPartOfAnotherRunIsReplacedOnlyByTheRunItsRowNames(t *testing.T) {
 	launched := func(t *testing.T, fence Fence) (*CoordStore, coord.SandboxRuns, PendingRun) {
 		t.Helper()
 		runs := memory.NewFleet()
-		store := NewCoordStore(runs)
+		store := NewCoordStore(runs, fleetOf(time.Now))
 		row, err := store.BeginLaunch(ctx, PendingRun{TurnID: "t1", AgentHandle: "swe"}, fence)
 		if err != nil {
 			t.Fatal(err)
@@ -283,7 +284,7 @@ func TestAnAttachMarksLeadsOnlyOnTheJobTheyWereKeptFor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runs := memory.NewFleet()
-			store := NewCoordStore(runs)
+			store := NewCoordStore(runs, fleetOf(time.Now))
 			row, err := store.BeginLaunch(ctx, PendingRun{TurnID: "t1", AgentHandle: "swe"}, Fence{})
 			if err != nil {
 				t.Fatal(err)
@@ -322,7 +323,7 @@ func TestAnAttachMarksTheLeadsItsBriefCouldNotRead(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	runs := memory.NewFleet()
-	store := NewCoordStore(runs)
+	store := NewCoordStore(runs, fleetOf(time.Now))
 	first, err := store.BeginLaunch(ctx, PendingRun{TurnID: "t1", AgentHandle: "swe"}, Fence{})
 	if err != nil {
 		t.Fatal(err)
@@ -383,7 +384,7 @@ func (r leadsRefused) MutateSandboxRunPart(ctx context.Context, turnID string, p
 func TestATakeTheStoreCannotWriteRefusesTheAttach(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := NewCoordStore(leadsRefused{memory.NewFleet()})
+	store := NewCoordStore(leadsRefused{memory.NewFleet()}, fleetOf(time.Now))
 	row, err := store.BeginLaunch(ctx, PendingRun{TurnID: "t1", AgentHandle: "swe"}, Fence{})
 	if err != nil {
 		t.Fatal(err)
@@ -425,7 +426,7 @@ func TestALeadsTakeThatNamesNoRunOrNoJobIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runs := memory.NewFleet()
-			store := NewCoordStore(runs)
+			store := NewCoordStore(runs, fleetOf(time.Now))
 			row, err := store.BeginLaunch(ctx, PendingRun{TurnID: "t1", AgentHandle: "swe"}, Fence{})
 			if err != nil {
 				t.Fatal(err)

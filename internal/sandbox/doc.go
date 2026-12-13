@@ -355,7 +355,8 @@
 // # Holding a refused resume
 //
 // A refusal of this node's models is held in memory, never on the row
-// (ADR-0064); a seat's budget holds on the row, no later than the deadline.
+// (ADR-0064); a seat's budget holds on the row, by the deadline:
+// each a fleet-time deadline (ADR-0203).
 //
 // # Kept completions
 //

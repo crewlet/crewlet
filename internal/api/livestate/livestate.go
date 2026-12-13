@@ -7,8 +7,8 @@
 // last turn it ended, its current phase and iteration, its live token meter,
 // and each turn's IN-FLIGHT LLM call. A seat runs up to its
 // sandbox.max_concurrent_runs turns at once, so nothing here reads one turn's
-// events against another's: each turn, and each turn's call, has its own
-// reorder guard. Beside the seats it keeps the executors in flight,
+// events against another's: each turn, and each turn's call, is moved by its
+// own events alone. Beside the seats it keeps the executors in flight,
 // reconciled against their durable record (sandbox.go). What a seat has SPENT
 // is not held per seat: it is the per-agent row of the spend rollup, folded
 // from the same records by internal/tokens, so the projection holds no second
@@ -35,10 +35,60 @@
 // scan on every /agents request, every snapshot and every WebSocket connect
 // does not scale. Here it is maintained incrementally and read in O(1).
 //
-// ORDERING. The events arrive over a broker that guarantees order only within a
-// topic, and different event types are different topics. Every state transition
-// is therefore gated on the event timestamp: an older event can never clobber
-// newer state. The in-flight call is gated on round progression within a turn.
+// ORDERING. Every event reaches this projection in the engine stream's order,
+// through one ordered consumer (internal/observe's Projector), so events apply
+// in ARRIVAL ORDER: an entity's later event supersedes its earlier one. No guard
+// compares the events' timestamps, which are their publishers' clocks, and one
+// entity's events can come from two nodes (a parked turn resumes on the seat's
+// next holder). A SEED fills only what no live event has set. A turn's END and
+// a phase's FINISH are marks no straggler gets past, cleared only by that same
+// turn's or phase's own start. A GAP in the feed ([LiveState.FeedGap]) drops
+// the other live marks, so the re-seed it asks for wins for whatever the gap
+// hid (FEED GAP, below). A REPEAT of an event is collapsed by the broker
+// inside its window and is a no-op by its entity's key past it. A turn's step
+// stamped with a seat lease epoch below the newest the seat has shown is a
+// superseded holder's, and moves nothing (turn.go).
+// The in-flight call is gated on round progression within a call.
+//
+// LAUNCHES. A turn can launch its executor more than once (a resumed segment
+// launches again), and the sandbox retries an owed ending until it lands, so a
+// run's ending can arrive again at any age, past its end mark's horizon. An
+// ending moves only the launch it names: it takes a run off the panel only if
+// the panel holds that launch, and a failure ends or fails its turn only from
+// the launch the turn is on — the run the panel holds for the turn, or, the
+// panel holding none, any launch of a turn not seen resumed (its launch was
+// not seen: the API came up mid-run) and none of a resumed segment, which has
+// launched nothing the panel saw. So an ending of a launch the turn has left
+// is inert at any age. A parked turn whose failure is not read so (its
+// launch's announcement lost, the publish being best effort, or its run taken
+// off the panel by a reconcile before the failure arrived) ends on the turn
+// list's next read ([LiveState.ReconcileTurns]).
+//
+// FEED GAP: what each entity live at a gap shows after it. Each is read again
+// from its source, the way a boot reads it, unless an event after the gap
+// marked it first:
+//   - a pause, from the coordination record, which a pause or resume writes
+//     before announcing it, so the record is never behind the stream;
+//   - the executor panel, from the run record ([LiveState.ReconcileExecutors]);
+//   - a held turn, from the turn list: one it reads as ended leaves the seat,
+//     one it reads as parked is drawn parked, and one it reads neither way
+//     keeps what the stream drew. The list cannot tell a turn resumed and
+//     running from one parked (its newest completion is the suspension either
+//     way), so a resumed turn is drawn parked until its next event marks it
+//     again, within one model request or tool call: its phase publishes a
+//     progress frame as each request is read and before and after each tool
+//     call. The list holds an end or a park once its publisher wrote it: a
+//     data node inline with the publish, a node without data on its next
+//     custody batch (a second). One published inside that window before the
+//     read is read as neither, and the turn keeps what the stream drew until
+//     the turn list's next read, every [ReconcileInterval]
+//     ([LiveState.ReconcileTurns]), which ends it;
+//   - a turn's end stays marked: an end is final, and a list behind the stream
+//     would draw the ended turn parked again;
+//   - a seat's last turn, from the newest turn the list holds ended whose end
+//     the stream never delivered, read before any turn whose end it did; one
+//     the list holds no row for at all, its start included, is the one case an
+//     older end replaces it, until the seat's next turn ends.
 //
 // CONCURRENCY. A projection like this is often written lock-free on the
 // grounds that a single-threaded scheduler makes every mutation atomic. That
@@ -78,11 +128,12 @@ const (
 	// TestTheDashboardKeepsTheFeedTheEngineKeeps.
 	EventFeedLimit = 400
 
-	// dedupeLimit caps the finished-call guard, whose keys are phase
-	// invocations rather than rows of any structure here, so nothing else
-	// bounds them. The window it needs to cover is the gap between a
-	// phase's last progress round and its completion: seconds, not the
-	// process lifetime.
+	// dedupeLimit caps each set of end marks (ended turns, finished phase
+	// invocations), whose keys are rows of no structure here, so nothing
+	// else bounds them. A mark must outlive the stragglers of its entity: a
+	// superseded holder's late round. 8000 holds hours of a busy company's
+	// phases in a few hundred kilobytes. Ended runs are held by time
+	// instead ([endedRunHorizon]).
 	dedupeLimit = 8000
 
 	// LiveSpendWindow is what the in-memory rollup covers. Deliberately
@@ -190,32 +241,27 @@ type agentLive struct {
 	// leaves it.
 	phaseTurn string
 
-	// stateTS is the instant of the last state-affecting event applied —
-	// the reorder guard. Internal bookkeeping, never re-emitted.
-	stateTS stamp
-
-	// turns are the turns the seat is on, keyed by turn id, each with the
-	// instant of the event that last moved it — that turn's own reorder
-	// guard, apart from stateTS because a turn's events are ordered against
-	// each other and not against a meter report, a failure hold or another
-	// turn's events. See turn.go.
+	// turns are the turns the seat is on, keyed by turn id. See turn.go.
 	turns map[string]*heldTurn
 
-	// lastTurn is the newest turn the seat ended, and lastTurnAt when.
-	lastTurn   *LastTurn
-	lastTurnAt stamp
+	// lastTurn is the newest turn the seat ended, and lastTurnLive whether
+	// a live event set it since the last feed gap, which a seed defers to.
+	lastTurn     *LastTurn
+	lastTurnLive bool
 
-	// paused is the seat's pause, nil when it has none, and pausedAt the
-	// instant of the event that last moved it — its own reorder guard. See
-	// pause.go.
-	paused   *Paused
-	pausedAt stamp
+	// paused is the seat's pause, nil when it has none, and pauseLive
+	// whether a live event set it since the last feed gap. See pause.go.
+	paused    *Paused
+	pauseLive bool
+
+	// epoch is the newest seat lease epoch the seat's steps and spawns have
+	// named: a step below it is a superseded holder's ([agentLive.superseded]).
+	// Kept through a feed gap, since epochs only rise.
+	epoch int64
 
 	// providerLimit is the seat's models at their usage limit, nil when they
-	// are not, and providerLimitAt the instant of the event that last moved
-	// it, its own reorder guard. See provider.go.
-	providerLimit   *ProviderLimit
-	providerLimitAt stamp
+	// are not. See provider.go.
+	providerLimit *ProviderLimit
 
 	// waiting is what waits in the seat's inbox, as the node holding it
 	// last reported, and waitingFrom that reporter: only its own later
@@ -268,18 +314,21 @@ type LiveState struct {
 	// executors are in-flight detached jobs, keyed by kick-off turn id.
 	executors map[string]*heldExecutor
 
-	// endedRuns remembers how each run the events ended did, so a
-	// reconcile that read the durable record before it caught up does not
-	// put the run back. Pruned by every reconcile to the runs the record
-	// still holds; bounded besides, for a process that never reconciles.
-	endedRuns *boundedSet[runEnd]
+	// endedRuns holds each run the events ended, by its turn and launch
+	// ([runKey]), for [endedRunHorizon]: a reconcile that read the durable
+	// record before it caught up does not put that launch back, and a repeat
+	// of the ending is a no-op. Kept across a feed gap: no event reopens a
+	// launch that ended.
+	endedRuns *expiringSet
 
-	// endedTurns maps a turn that ENDED to the instant it did, so a
-	// straggler from it — a phase or a progress round that lost a
-	// cross-topic race to the completion — cannot put it back on its seat.
-	// Bounded like finishedCalls, and for its reason: the window it covers
-	// is seconds.
-	endedTurns *boundedSet[stamp]
+	// endedTurns holds each turn that ENDED, so a straggler of it — a
+	// superseded holder's late round or phase — cannot put it back on its
+	// seat. Only the turn's own start clears it; a feed gap does not. The
+	// count cap ([dedupeLimit]) suffices: a superseded holder's straggler is
+	// refused by its seat epoch whatever the mark, and a turn an evicted mark
+	// let back is ended again by its record's end at the turn list's next
+	// read ([LiveState.ReconcileTurns]), within one [ReconcileInterval].
+	endedTurns *boundedSet
 
 	// feed is a chronological ring of persisted-category events.
 	feed      []FeedRow
@@ -302,19 +351,19 @@ type LiveState struct {
 	// phases and counted each twice.
 	spendIDs map[string]struct{}
 
-	// finishedCalls maps a phase invocation to the instant its completion
-	// landed.
-	//
-	// A phase publishes its last progress round and its completed event on
-	// DIFFERENT topics, and one wildcard subscription gives no cross-topic
-	// order. A round arriving after its own completion would seed a fresh
-	// live call, an in-flight row for a finished phase that nothing clears.
-	//
-	// The timestamp keeps this safe for a phase published under the same
-	// coordinates more than once (a resumed review, see [CallVersions]):
-	// whatever comes later is strictly newer, so only a round at or before
-	// the completion is dropped.
-	finishedCalls *boundedSet[stamp]
+	// spendRetired holds the id of each record that left the window (the
+	// count cap's oldest, or one stamped ahead and aged from its arrival)
+	// until its own stamp ages out, when a repeat of it is refused by age
+	// alone: a producer retry, the same sealed event, counts once. See
+	// [LiveState.retireSpend].
+	spendRetired *expiringIDs
+
+	// finishedCalls holds each phase invocation ([callKey]) that completed,
+	// so a straggler round arriving after it cannot seed a live call for a
+	// finished phase, an in-flight row nothing clears. Only the same
+	// invocation's start clears it (a phase run again under the same
+	// coordinates, see [CallVersions]), or a feed gap.
+	finishedCalls *boundedSet
 
 	// spend holds per-phase RECORDS rather than a folded rollup, so the
 	// aggregation has exactly one implementation instead of the three it
@@ -349,10 +398,6 @@ type LiveState struct {
 	// a run started before this process reads as absent. See posture.go.
 	pausesRead, runsRead bool
 
-	// budgetAt is when the held report was read, the guard against a
-	// delayed report from another node. Internal, never re-emitted.
-	budgetAt stamp
-
 	// reporters is every node incarnation whose inbox counts the projection
 	// holds, with the seats it last listed and when it was last heard. See
 	// waiting.go.
@@ -378,12 +423,13 @@ func New(opts ...Option) *LiveState {
 	s := &LiveState{
 		agents:        map[string]*agentLive{},
 		executors:     map[string]*heldExecutor{},
-		endedRuns:     newBoundedSet[runEnd](dedupeLimit),
-		endedTurns:    newBoundedSet[stamp](dedupeLimit),
+		endedRuns:     newExpiringSet(endedRunHorizon(0)),
+		endedTurns:    newBoundedSet(dedupeLimit),
 		feedLimit:     EventFeedLimit,
 		feedIDs:       map[string]struct{}{},
 		spendIDs:      map[string]struct{}{},
-		finishedCalls: newBoundedSet[stamp](dedupeLimit),
+		spendRetired:  newExpiringIDs(),
+		finishedCalls: newBoundedSet(dedupeLimit),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -401,6 +447,13 @@ func WithFeedLimit(n int) Option {
 			s.feedLimit = n
 		}
 	}
+}
+
+// WithLeaseTTL is the fleet's seat lease TTL in force, which bounds how late
+// a takeover announces a run's ending again ([endedRunHorizon]); zero or less
+// keeps the shipped [seat.SeatLeaseTTL].
+func WithLeaseTTL(ttl time.Duration) Option {
+	return func(s *LiveState) { s.endedRuns = newExpiringSet(endedRunHorizon(ttl)) }
 }
 
 // WithClock pins the clock the spend window is aged and labelled by, the
@@ -578,7 +631,7 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 	// that moves every round, so a copy replayed from history would show
 	// figures the counter left behind long ago as the current ones.
 	if env.Type == "budget_meters" {
-		return s.applyBudget(*env, payload)
+		return s.applyBudget(payload)
 	}
 	// What waits in the seats' inboxes, as each holding node reads it.
 	// Stream-only for the same reason: a report supersedes its reporter's
@@ -593,6 +646,14 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 		if id := s.applyProgress(*env, payload); id != "" {
 			change.agentMoved(id)
 		}
+		return change
+	}
+
+	// AN ENDING ALREADY APPLIED is a repeat (the run's next holder announces it
+	// again, past the broker's window) and a no-op by the run's key, whatever
+	// the run's turn did since: no second feed row, no change. See
+	// [endedRunHorizon] for how long the key is held.
+	if runEnding(env.Type) && s.endedRuns.has(runKey(str(payload, "turn_id"), str(payload, "launch_id")), s.clock()) {
 		return change
 	}
 
@@ -620,9 +681,9 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 		// one that asks a question makes it need somebody, one that ends
 		// returns it to whatever else is true of it.
 		before := s.states()
-		s.applySandbox(*env, payload)
+		end := s.applySandbox(*env, payload)
 		change.Executors = true
-		if env.Type == "executor_failed" && s.endLostRun(*env, payload) {
+		if env.Type == "executor_failed" && s.endLostRun(*env, payload, end) {
 			change.agentMoved(str(payload, "agent_id"))
 		}
 		s.noteMoved(before, &change)
@@ -659,6 +720,12 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 		}
 		agent = s.ensureAgent(id)
 	}
+	// A SUPERSEDED HOLDER'S STEP moves nothing on the seat: see
+	// [agentLive.superseded]. Its spend and its feed row stand above.
+	if agent.superseded(env.Type, payload) {
+		return change
+	}
+	agent.noteEpoch(env.Type, payload)
 	// THE SEAT'S STATE IS A PUSH OF ITS OWN: an event can move it without
 	// moving any field it is derived from that the checks below compare —
 	// a failure hold that lifts, a turn that starts.
@@ -683,9 +750,7 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 		change.agentMoved(id)
 	}
 
-	// THE TURN FIRST, and on its own guards: an event the state machine
-	// below discards as older than the seat's newest (a completion that
-	// lost a race to the next turn's first phase) still ended its turn.
+	// THE TURN FIRST: the state machine below reads the turns it leaves.
 	if s.applyTurnEvent(agent, *env, payload) {
 		change.agentMoved(id)
 	}
@@ -693,6 +758,26 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 		change.agentMoved(id)
 	}
 	return change
+}
+
+// FeedGap is the live feed having possibly missed events: it drops the marks
+// that keep the re-seed off what the gap may have moved (a pause, a seat's last
+// turn, a held turn, a finished call), so the re-seed wins for whatever it hid.
+// Called in the feed's order, before any event after the gap, with the re-seed
+// asked after it: an event before the re-seed lands marks its entity again and
+// the seed defers to it. The END marks stay, a turn's and a run's: an end is
+// final, and the turn list read again may not hold it yet ([LiveState.seedTurns]).
+// What each live entity shows after a gap: the package doc's FEED GAP.
+func (s *LiveState) FeedGap() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.finishedCalls.reset()
+	for _, agent := range s.agents {
+		agent.lastTurnLive, agent.pauseLive = false, false
+		for _, held := range agent.turns {
+			held.live = false
+		}
+	}
 }
 
 // movesSeat reports whether an event of this type can move a seat: the state
@@ -751,14 +836,16 @@ func (s *LiveState) applyTurnEvent(agent *agentLive, env Envelope, payload map[s
 	case "agent_spawned", "agent_terminated":
 		// A NEW INSTANCE, or none: a turn the old one was running died
 		// with it. A PARKED turn outlives both — it is a record in the
-		// coordination store and a box, not a goroutine — and a spawn
-		// older than a turn's newest event is the spawn that turn ran
-		// under. Each turn is judged against its own newest event.
-		at := newStamp(env.Timestamp)
+		// coordination store and a box, not a goroutine — and a turn whose
+		// steps already name the spawn's tenure is the new instance's own,
+		// begun beside the spawn's announcement (a parked turn the seat's
+		// recovery resumed). Keyed by the seat lease epoch, never by time.
+		tenure := epochOf(payload)
 		for id, held := range agent.turns {
-			if held.turn.Stage != StageParked &&
-				(env.Type == "agent_terminated" || held.at.empty() || at.empty() ||
-					!at.before(held.at)) {
+			if held.turn.Stage == StageParked {
+				continue
+			}
+			if env.Type == "agent_terminated" || tenure == 0 || held.epoch < tenure {
 				delete(agent.turns, id)
 			}
 		}
@@ -770,23 +857,11 @@ func (s *LiveState) applyTurnEvent(agent *agentLive, env Envelope, payload map[s
 	return !sameTurnOverlay(before, agent.overlay())
 }
 
-// applyState applies a state-affecting event, gated on the reorder guard, and
-// reports whether the seat moved.
+// applyState applies a state-affecting event in arrival order (the package
+// doc's ORDERING) and reports whether the seat moved.
 func (s *LiveState) applyState(agent *agentLive, env Envelope, payload map[string]any) bool {
 	if _, ok := stateEvents[env.Type]; !ok {
 		return false
-	}
-	ts := newStamp(env.Timestamp)
-
-	// Reorder guard: a strictly-older event must not clobber newer state.
-	// EQUAL timestamps pass — same-instant bursts are ordinary, and the
-	// later-applied wins, which matches the store's own id tiebreak
-	// closely enough for a dashboard.
-	if !ts.empty() && !agent.stateTS.empty() && ts.before(agent.stateTS) {
-		return false
-	}
-	if !ts.empty() {
-		agent.stateTS = ts
 	}
 
 	switch {
@@ -801,12 +876,10 @@ func (s *LiveState) applyState(agent *agentLive, env Envelope, payload map[strin
 			agent.lastError = nil
 			s.clearCalls(agent)
 		}
-		// AND THE CALL OF EVERY TURN THE SPAWN ENDED. A turn was taken off
-		// the seat above (applyTurnEvent) when the spawn is newer than it —
-		// the turn died with the instance that ran it — and a call left
-		// behind is a round nothing will ever finish. A spawn OLDER than a
-		// turn is one that lost a race to it, and that turn and its call
-		// stand.
+		// AND THE CALL OF EVERY TURN THE SPAWN ENDED. A turn the old
+		// instance ran was taken off the seat above (applyTurnEvent), and a
+		// call left behind is a round nothing will ever finish. A turn the
+		// new instance runs, and its call, stand.
 		for id := range agent.calls {
 			if agent.turns[id] == nil {
 				s.clearCall(agent, id)
@@ -821,19 +894,18 @@ func (s *LiveState) applyState(agent *agentLive, env Envelope, payload map[strin
 		agent.currentPhase = str(payload, "phase")
 		agent.currentIteration = num(payload, "iteration")
 		agent.phaseTurn = str(payload, "turn_id")
-		// Only if a round of this same call has not already arrived.
-		// phase_started and agent_turn_progress travel on DIFFERENT
-		// subjects, so the opening round can land first; this assignment
-		// used to be unconditional and replaced a call that already had a
-		// model, a response and tool calls with an empty placeholder. The
-		// reorder guard cannot catch it — applyProgress never advances
-		// stateTS — so the check belongs here.
-		//
-		// A CALL ITS PHASE'S FAILURE FROZE IS NOT THAT CALL: a start the
-		// reorder guard above let through is no older than the failure, so
-		// it is the phase running again and seeds a call of its own — see
-		// [LiveCall.runningAs].
+		// THE PHASE'S OWN START clears the finish a run of it under the
+		// same coordinates left, the one event that may (the package
+		// doc's ORDERING).
 		turnID := str(payload, "turn_id")
+		if turnID != "" {
+			s.finishedCalls.remove(callKey(turnID, str(payload, "phase"), num(payload, "iteration")))
+		}
+		// Only if a round of this same call is not already held: a
+		// placeholder would replace a call that already had a model, a response and
+		// tool calls. A CALL ITS PHASE'S FAILURE FROZE IS NOT THAT CALL:
+		// a start after the failure is the phase running again, and
+		// seeds a call of its own — see [LiveCall.runningAs].
 		if !agent.calls[turnID].runningAs(turnID,
 			str(payload, "phase"), num(payload, "iteration")) {
 			call := beginCall(env, payload)
@@ -846,7 +918,7 @@ func (s *LiveState) applyState(agent *agentLive, env Envelope, payload map[strin
 		if ownFailure(env, payload) {
 			s.recordPhaseFailure(agent, env, payload)
 		}
-		s.finishLiveCall(agent, env, payload)
+		s.finishLiveCall(agent, payload)
 
 	case env.Type == launchType:
 		// THE SEAT'S RUN DID WORK, so whatever failure was held on it is
@@ -902,15 +974,10 @@ func (s *LiveState) applyState(agent *agentLive, env Envelope, payload map[strin
 // endTurn clears what a seat holds for the turn `turnID` when that turn ends.
 //
 // SCOPED TO THAT TURN, because both events that end one arrive asynchronously
-// and unordered against the seat's other work: reflection_completed comes from
-// a separate consumer seconds after the turn returned, the seat may be running
-// other turns beside it, and one wildcard subscription gives no cross-topic
-// order. An unconditional clear wiped the live row and reported a working seat
-// as idle. An end naming no turn is the whole seat's.
-//
-// The timestamp reorder guard does not cover this alone: applyProgress never
-// advances stateTS, so a seat with only progress rounds since the last phase
-// boundary still carries the older stamp and lets a late completion through.
+// against the seat's other work: reflection_completed comes from a separate
+// consumer seconds after the turn returned, and the seat may be running other
+// turns beside it. An unconditional clear wiped the live row and reported a
+// working seat as idle. An end naming no turn is the whole seat's.
 func (s *LiveState) endTurn(agent *agentLive, turnID string) {
 	// The current phase is the turn's that set it: another turn's is the
 	// seat's other work, which this end leaves. Ending the turn that set it

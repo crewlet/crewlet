@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
 
@@ -378,6 +379,11 @@ func (s *Service) Ingest(env livestate.Envelope) {
 	}
 }
 
+// FeedGap is the live feed having possibly missed events
+// ([livestate.LiveState.FeedGap]). It moves nothing a screen draws, so it pushes
+// nothing: the re-seed that follows does.
+func (s *Service) FeedGap() { s.state.FeedGap() }
+
 // ReconcileExecutors lands a read of the durable run record on the projection
 // and pushes the sandbox set when it moved — which is what corrects every open
 // panel when an event that would have was lost.
@@ -392,6 +398,13 @@ func (s *Service) ReconcileExecutors(records []livestate.ExecutorRecord, asOf ti
 		s.hub.Broadcast(Push(KindExecutors, ExecutorRows(s.state.ActiveExecutors()), now))
 	}
 	s.pushAgents(change, now)
+}
+
+// ReconcileTurns lands a read of the turn record on the projection
+// ([livestate.LiveState.ReconcileTurns]) and pushes the seats it moved: what
+// draws a turn ended whose end the stream never delivered.
+func (s *Service) ReconcileTurns(turns []store.Turn) {
+	s.pushAgents(s.state.ReconcileTurns(turns), s.now())
 }
 
 // Seed folds stored history into the projection ([livestate.LiveState.Seed])

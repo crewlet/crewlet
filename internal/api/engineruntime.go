@@ -324,7 +324,7 @@ func (r engineRuntime) MCPApprovals() mcpapi.Approvals {
 	if backends == nil || backends.Fleet == nil || backends.Queue == nil {
 		return nil
 	}
-	return sandbox.AnswerDesk{Pending: sandbox.NewCoordStore(backends.Fleet), Queue: backends.Queue,
+	return sandbox.AnswerDesk{Pending: sandbox.NewCoordStore(backends.Fleet, r.engine.FleetTime), Queue: backends.Queue,
 		Seal: r.engine.AnswerSeal()}
 }
 

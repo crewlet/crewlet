@@ -142,8 +142,8 @@ func TestTheMeterNeverEntersTheActivityFeed(t *testing.T) {
 
 func TestAnOlderReportCannotWalkTheMeterBackwards(t *testing.T) {
 	t.Parallel()
-	// Broker ordering holds only within a topic and the API reads a
-	// broadcast subscription across all of them.
+	// One meter's seq is its own order, immune to a stepped clock: a report
+	// at or below the held seq is a repeat or an older read.
 	s := livestate.New()
 	s.Apply(env("budget_meters", meterReport("m-1", 5, seatMeter("Lead", 300, 400)), streamOnly))
 	s.Apply(env("budget_meters", meterReport("m-1", 2, seatMeter("Lead", 100, 400)), streamOnly))
@@ -587,51 +587,31 @@ func TestTheSeedFillsTheWindowFromWhatTheStoreAlreadyHolds(t *testing.T) {
 	}
 }
 
-func TestADelayedReportFromAnotherNodeCannotWalkTheMeterBackwards(t *testing.T) {
+// ANOTHER METER'S REPORT REPLACES ON ARRIVAL, WHATEVER ITS STAMP.
+//
+// Every node reports the same shared counter under its own meter id, their seqs
+// unrelated, and each report's stamp is its node's clock: compared, a node a
+// minute behind could never replace a faster one's report. The feed's order is
+// the order the reads were published in (the package doc's ORDERING).
+//
+// Mutation: drop a report from another meter stamped before the held one's,
+// and node-b's report, published later on a slower clock, is refused.
+func TestAnotherMetersReportReplacesOnArrivalWhateverItsStamp(t *testing.T) {
 	t.Parallel()
-	// Every node reports the same shared counter under its own meter id,
-	// and their sequence numbers are unrelated. A frame node B read ten
-	// seconds before node A's last one, delivered late, must not replace
-	// A's: it is the same counter, read earlier.
 	s := livestate.New()
 	s.Apply(env("budget_meters", meterReport("node-a", 6, seatMeter("Lead", 300, 400)),
 		streamOnly, at("2026-06-14T12:00:30Z")))
-	change := s.Apply(env("budget_meters", meterReport("node-b", 40, seatMeter("Lead", 250, 400)),
-		streamOnly, at("2026-06-14T12:00:20Z")))
+	change := s.Apply(env("budget_meters", meterReport("node-b", 40, seatMeter("Lead", 320, 400)),
+		streamOnly, at("2026-06-14T11:59:30Z")))
 
-	if change.Moved() {
-		t.Error("an older read from another node moved the projection")
+	if !change.Budget {
+		t.Error("a later report from another node did not move the meter")
 	}
-	if got := usedOf(t, overlayOf(t, s, "Lead").Budget); got != 300 {
-		t.Errorf("used = %d, want the newer read's 300", got)
-	}
-	if got := s.Budget().MeterID; got != "node-a" {
-		t.Errorf("meter id = %q, want node-a's report held", got)
-	}
-
-	// And a LATER read from that node is taken, whatever its seq.
-	s.Apply(env("budget_meters", meterReport("node-b", 41, seatMeter("Lead", 320, 400)),
-		streamOnly, at("2026-06-14T12:00:45Z")))
 	if got := usedOf(t, overlayOf(t, s, "Lead").Budget); got != 320 {
-		t.Errorf("used = %d, want node-b's newer read of 320", got)
+		t.Errorf("used = %d, want node-b's later read of 320", got)
 	}
-}
-
-func TestAnUndatedReportDoesNotEraseTheReorderGuard(t *testing.T) {
-	t.Parallel()
-	// A report with no usable timestamp is applied, as every guard here
-	// lets one through, but the instant the next report is compared
-	// against must survive it.
-	s := livestate.New()
-	s.Apply(env("budget_meters", meterReport("node-a", 1, seatMeter("Lead", 300, 400)),
-		streamOnly, at("2026-06-14T12:00:30Z")))
-	s.Apply(env("budget_meters", meterReport("node-b", 1, seatMeter("Lead", 310, 400)),
-		streamOnly, at("")))
-	s.Apply(env("budget_meters", meterReport("node-c", 1, seatMeter("Lead", 100, 400)),
-		streamOnly, at("2026-06-14T12:00:10Z")))
-
-	if got := usedOf(t, overlayOf(t, s, "Lead").Budget); got != 310 {
-		t.Errorf("used = %d, want 310: a report older than the last dated one was applied", got)
+	if got := s.Budget().MeterID; got != "node-b" {
+		t.Errorf("meter id = %q, want node-b's report held", got)
 	}
 }
 

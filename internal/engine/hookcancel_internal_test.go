@@ -66,7 +66,7 @@ func lostTo(t *testing.T, store sandbox.PendingStore, turnID, id string, why san
 func TestACancelOfAnAnsweredTakeServesItsNoteAtTheNextBoundary(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	held := &lostServeStore{PendingStore: store, held: make(chan struct{})}
 	t.Cleanup(func() { close(held.held) })
 	runs, _ := steersOver(t, steerRing, held)
@@ -99,7 +99,7 @@ func TestACancelOfAnAnsweredTakeServesItsNoteAtTheNextBoundary(t *testing.T) {
 func TestACancelThatOvertakesItsCallServesNothing(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -127,7 +127,7 @@ func TestACancelThatOvertakesItsCallServesNothing(t *testing.T) {
 func TestACallCancelledWhileItsTakeRanIsAnsweredNothing(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	held := newHeldServeStore(store)
 	runs, _ := steersOver(t, steerRing, held)
 	runs.stopped = ctx.Done()
@@ -158,7 +158,7 @@ func TestARequestTheHarnessAbandonedIsACancel(t *testing.T) {
 	t.Parallel()
 	t.Run("its request cancelled", func(t *testing.T) {
 		t.Parallel()
-		store := sandbox.NewCoordStore(coordmem.NewFleet())
+		store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 		held := newHeldServeStore(store)
 		runs, _ := steersOver(t, steerRing, held)
 		runs.stopped = t.Context().Done()
@@ -178,7 +178,7 @@ func TestARequestTheHarnessAbandonedIsACancel(t *testing.T) {
 	})
 	t.Run("its own budget spent", func(t *testing.T) {
 		t.Parallel()
-		store := sandbox.NewCoordStore(coordmem.NewFleet())
+		store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 		held := newHeldServeStore(store)
 		close(held.gate)
 		runs, _ := steersOver(t, steerRing, held)
@@ -206,7 +206,7 @@ func TestARequestTheHarnessAbandonedIsACancel(t *testing.T) {
 func TestACancelOnTheSeatsNextHolderLosesTheServe(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	first, _ := steersOver(t, steerRing, store)
 	next, _ := steersOver(t, steerRing, store)
 	next.stopped = ctx.Done()
@@ -230,7 +230,7 @@ func TestACancelOnTheSeatsNextHolderLosesTheServe(t *testing.T) {
 func TestACancelHeardAsTheOpeningEndsStillLosesTheServe(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	runs.stopped = ctx.Done()
 	launch := workingRun(t, store, runs, "run-1")
@@ -256,7 +256,7 @@ func TestCancelsAskTheStoreOnceARoundAndOnlyForCallsNotRuledOut(t *testing.T) {
 	t.Run("an inbox that served", func(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
-		store := sandbox.NewCoordStore(coordmem.NewFleet())
+		store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 		// HELD, so a loop a cancel started stays in settling to be seen.
 		held := &lostServeStore{PendingStore: store, held: make(chan struct{})}
 		t.Cleanup(func() { close(held.held) })
@@ -279,7 +279,7 @@ func TestCancelsAskTheStoreOnceARoundAndOnlyForCallsNotRuledOut(t *testing.T) {
 	t.Run("a new holder", func(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
-		store := sandbox.NewCoordStore(coordmem.NewFleet())
+		store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 		held := &lostServeStore{PendingStore: store, held: make(chan struct{})}
 		runs, _ := steersOver(t, steerRing, held)
 		runs.stopped = ctx.Done()
@@ -309,7 +309,7 @@ func TestCancelsAskTheStoreOnceARoundAndOnlyForCallsNotRuledOut(t *testing.T) {
 	t.Run("a cancel heard again", func(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
-		store := sandbox.NewCoordStore(coordmem.NewFleet())
+		store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 		held := &lostServeStore{PendingStore: store}
 		runs, _ := steersOver(t, steerRing, held)
 		runs.stopped = ctx.Done()
@@ -352,7 +352,7 @@ func TestCancelsAskTheStoreOnceARoundAndOnlyForCallsNotRuledOut(t *testing.T) {
 func TestACancelledServeIsToldAgainUnderTheHeader(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	runs.stopped = ctx.Done()
 	launch := workingRun(t, store, runs, "run-1")
@@ -385,7 +385,7 @@ func TestACancelledServeIsToldAgainUnderTheHeader(t *testing.T) {
 func TestABoundSpentByAnUnansweredServeIsGivenBack(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	lost := &lostServeStore{PendingStore: store, held: make(chan struct{})}
 	t.Cleanup(func() { close(lost.held) })
 	runs, _ := steersOver(t, steerRing, lost)
@@ -478,7 +478,7 @@ func TestAServeLostToACancelIsSaidWhereItIsLost(t *testing.T) {
 	logs := captureSteerLogs(t)
 	t.Run("by the settle loop", func(t *testing.T) {
 		ctx := t.Context()
-		store := sandbox.NewCoordStore(coordmem.NewFleet())
+		store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 		runs, _ := steersOver(t, steerRing, store)
 		runs.stopped = ctx.Done()
 		launch := workingRun(t, store, runs, "run-lost-1")
@@ -505,7 +505,7 @@ func TestAServeLostToACancelIsSaidWhereItIsLost(t *testing.T) {
 	})
 	t.Run("by a serve's own write", func(t *testing.T) {
 		ctx := t.Context()
-		store := sandbox.NewCoordStore(coordmem.NewFleet())
+		store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 		held := &lostServeStore{PendingStore: store, held: make(chan struct{})}
 		t.Cleanup(func() { close(held.held) })
 		runs, _ := steersOver(t, steerRing, held)

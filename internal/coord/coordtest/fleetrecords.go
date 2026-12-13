@@ -105,7 +105,7 @@ var fleetRecordCases = []fleetCase{
 		_, err = h.f.ClaimCustody(h.ctx, "batch-past", node+"n")
 		h.tooLarge("a custody claim's node", err)
 
-		forged := coord.WindowsAt(at, time.UTC)
+		forged := windowsAt(at, time.UTC)
 		forged[0].Label = strings.Repeat("9", 4096)
 		if _, err := h.f.Charge(h.ctx, coord.ChargeRequest{Seat: "agent:ceo", Tokens: 1,
 			Windows: forged}); err == nil {

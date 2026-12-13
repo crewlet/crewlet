@@ -441,7 +441,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	poison(t, reflect.ValueOf(&session).Elem(), words)
 	kept.replace("agent-cto", session.Turn, &session)
 
-	deps := builtin.Deps{
+	deps := builtin.Deps{Fleet: fleettime.New(nil, nil),
 		A2A: &asker{}, Skills: store, Refinable: store,
 		Episodes: episodes, Diary: &diaryStore{}, Onboarding: &onboardingStore{},
 		Sessions:   kept.deps(),

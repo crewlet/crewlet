@@ -90,7 +90,9 @@
 //
 // # The doors
 //
-// An instant crosses the type boundary only at a door a reader can find:
+// An instant crosses the type boundary only at a door a reader can find, and
+// a door that names a marker only inside a function carrying it (a gate,
+// doors_test.go, refuses any other caller):
 //
 //   - Shown, on each type: the instant for display, a log line, or an encoding
 //     (a signed string's Unix seconds, a row's column). What it answers is
@@ -99,6 +101,14 @@
 //     a decoder read back from its own column, string or token. The
 //     enclosing function carries a `//fleettime:decode` marker, so a rebuilt
 //     stamp is never minted anywhere but where its own encoding is read.
+//   - Clock.CalendarAt and CalendarDeadline: a calendar window (a token
+//     budget's day, week or month, ADR-0019) is cut at the latest edge, and
+//     its end, a boundary every node computes alike from the window's label
+//     and zone and so no clock's reading, waits as a Deadline judged at the
+//     earliest. The latest-edge cut and the earliest-edge deadline bracket
+//     each other, so every node has rolled to the new window before any hold
+//     on the old one lifts. The enclosing function carries a
+//     `//fleettime:calendar` marker.
 //   - JSON: each type marshals and unmarshals byte for byte as time.Time does,
 //     so a record or a wire body keeps its bytes across the retype. A Lapse
 //     does in YAML too, so a company document that holds one keeps its
@@ -122,7 +132,7 @@
 // ([Deadline.Sooner], [Deadline.Later], [Lapse.Sooner], [Lapse.After],
 // [Started.Deadline], [Proved.Lapse], [Started.After], [Started.Before],
 // [Happened.SurelyAfter]), which reads no clock, and a stamp judges only
-// against a [Clock]. A raw time.Time edge is not
-// exported either: a caller that needs one is a judge this package does not
-// yet name, and gets a method here rather than an escape.
+// against a [Clock]. A raw time.Time edge is not exported either, but the
+// calendar's cut behind its marker: a caller that needs one is a judge this
+// package does not yet name, and gets a method here rather than an escape.
 package fleettime

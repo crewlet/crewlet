@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -129,6 +130,7 @@ func fleetPublisherLogging(t *testing.T, own *store.DB, l *fleetLog, c *clock,
 
 	t.Helper()
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(c.now, nil),
 		Store: own, Log: l, Estate: own.Replicated(), NodeID: "node-a", Caught: caught,
 		Generations: seen.get,
 		Zone:        func() *time.Location { return santiago },

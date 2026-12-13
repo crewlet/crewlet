@@ -66,7 +66,8 @@ func TestEveryWriteThatMovesARunToANewOwnerDatesTheTakeover(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := NewCoordStore(memory.NewFleet()).WithClock(func() time.Time { return takeover })
+			clock := func() time.Time { return takeover }
+			s := NewCoordStore(memory.NewFleet(), fleetOf(clock)).WithClock(clock)
 			run, err := s.BeginLaunch(t.Context(), PendingRun{TurnID: "t1", AgentHandle: "swe"}, first)
 			if err != nil {
 				t.Fatal(err)
