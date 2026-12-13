@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
@@ -717,14 +718,11 @@ func (p *Publisher) keepWatermark(ctx context.Context, yesterday period.Window) 
 	return nil
 }
 
-// today is the instant the tick finds today at: the fleet's time at its latest
-// edge, held to fleettime.WindowClockErr, where coord.WindowsAt cuts a budget
-// window, so the day a node publishes as today has begun by the budget's day.
-//
-//fleettime:calendar
-func (p *Publisher) today() time.Time {
-	return p.deps.Fleet.WithinAtMost(fleettime.WindowClockErr).CalendarAt()
-}
+// today is the instant the tick finds today at: the one a budget window is cut
+// at (coord.CutAt), so the day a node publishes as today is the budget's day.
+// An instant, not coord.WindowsAt's day: [Publisher.dayAt] finds the RECORDED
+// cut holding it, which after a zone move need not be that day's label.
+func (p *Publisher) today() time.Time { return coord.CutAt(p.deps.Fleet) }
 
 // window is the two days a tick fingerprints — yesterday and today — each as
 // this node cuts it, today the one holding now.

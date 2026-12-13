@@ -67,6 +67,23 @@ func TestAChargeCrossingMidnightOnFleetTimeCountsInTheNewDay(t *testing.T) {
 	}
 }
 
+// A MEASURE LOOSER THAN THE WINDOW'S ERROR CUTS ON THE NODE'S OWN CLOCK, however
+// the caller's clock is capped: the cap is CutAt's, so no window is cut on a
+// fleet's time known only to within more than fleettime.WindowClockErr. A node
+// 10 s behind whose measure is 30 s loose stays on its own 23:59:55.
+func TestALooseMeasureCutsOnTheNodesOwnClock(t *testing.T) {
+	t.Parallel()
+	raw := time.Date(2026, time.December, 10, 23, 59, 55, 0, time.UTC)
+	loose := fleettime.New(func() time.Time { return raw },
+		func() (time.Duration, time.Duration, bool) { return -10 * time.Second, 30 * time.Second, true })
+	if got := coord.CutAt(loose); !got.Equal(raw) {
+		t.Errorf("a measure 30 s loose cut at %s, want the node's own %s", got, raw)
+	}
+	if got := coord.WindowsAt(loose, time.UTC)[0].Label; got != "2026-12-10" {
+		t.Errorf("a measure 30 s loose cut day %s, want the node's own 2026-12-10", got)
+	}
+}
+
 // A SLOT NEVER ROLLS BACK. A node whose clock trails a peer's across a
 // boundary must count in the window the counter is already on; rolling the
 // slot back would hand that window its whole allowance again on every charge a

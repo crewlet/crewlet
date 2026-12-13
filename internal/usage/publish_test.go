@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
@@ -560,37 +561,62 @@ func TestAFullLogsSkipsReopenOnlyWhenANewSubjectLands(t *testing.T) {
 	}
 }
 
-// THE TICK CUTS TODAY ON THE FLEET'S TIME, at its latest edge, as a budget
-// window is cut: a node whose own clock still reads 23:59:55 when the fleet's
-// is past midnight publishes the new day, which a cut on its own clock would
-// not reach until its clock did.
-func TestTheTickCutsTodayOnTheFleetsLatest(t *testing.T) {
+// THE TICK'S TODAY IS THE BUDGET'S DAY: the tick finds today at the instant
+// coord.WindowsAt cuts a budget day from, on the same clock, so a node never
+// publishes as today a day its meter is not charging. A node whose own clock
+// still reads 23:59:55 when the fleet's is past midnight publishes the new
+// day; one 10 s ahead does not yet; and one whose measure is looser than
+// fleettime.WindowClockErr cuts both on its own clock.
+func TestTheTicksTodayIsTheBudgetsDay(t *testing.T) {
 	t.Parallel()
-	db := openStore(t)
-	raw := time.Date(2026, 9, 23, 23, 59, 55, 0, santiago)
-	(&events{t: t, db: db}).launch(raw.Add(10*time.Second), "seat-1", "t1", 7, 3)
-	behind := fleettime.New(func() time.Time { return raw },
-		func() (time.Duration, time.Duration, bool) { return -10 * time.Second, time.Second, true })
-	p, err := usage.NewPublisher(usage.PublisherDeps{
-		Fleet: behind,
-		Store: db, Log: &loopback{t: t, into: db, node: "node-a"}, Estate: db.Replicated(),
-		NodeID: "node-a", Caught: caught, Generations: unseen,
-		Zone:        func() *time.Location { return santiago },
-		Now:         func() time.Time { return raw },
-		FireHistory: fireHistory,
-	})
-	if err != nil {
-		t.Fatalf("build the publisher: %v", err)
+	before := time.Date(2026, 9, 23, 23, 59, 55, 0, santiago)
+	measured := func(raw time.Time, offset, err time.Duration) fleettime.Clock {
+		return fleettime.New(func() time.Time { return raw },
+			func() (time.Duration, time.Duration, bool) { return offset, err, true })
 	}
-	if err := p.Flush(t.Context()); err != nil {
-		t.Fatalf("flush: %v", err)
-	}
-	rows, err := usage.Spend(t.Context(), db.Replicated(), usage.SpendQuery{From: "2026-09-24", To: "2026-09-24"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) == 0 {
-		t.Error("the fleet's new day, 24 September, was not published while this node's own " +
-			"clock read 23:59:55 on the 23rd: the tick cut today on the node's clock")
+	for _, tc := range []struct {
+		name  string
+		raw   time.Time
+		fleet fleettime.Clock
+		want  string
+	}{
+		{"own clock 10 s behind the fleet's past midnight", before,
+			measured(before, -10*time.Second, time.Second), "2026-09-24"},
+		{"own clock 10 s ahead of the fleet's before midnight", before.Add(10 * time.Second),
+			measured(before.Add(10*time.Second), 10*time.Second, time.Second), "2026-09-23"},
+		{"a measure looser than the window's error", before,
+			measured(before, -10*time.Second, 30*time.Second), "2026-09-23"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := coord.WindowsAt(tc.fleet, santiago)[0].Label; got != tc.want {
+				t.Fatalf("the budget's day is %s, want %s", got, tc.want)
+			}
+			db := openStore(t)
+			(&events{t: t, db: db}).launch(before.Add(15*time.Second), "seat-1", "t1", 7, 3)
+			p, err := usage.NewPublisher(usage.PublisherDeps{
+				Fleet: tc.fleet,
+				Store: db, Log: &loopback{t: t, into: db, node: "node-a"}, Estate: db.Replicated(),
+				NodeID: "node-a", Caught: caught, Generations: unseen,
+				Zone:        func() *time.Location { return santiago },
+				Now:         func() time.Time { return tc.raw },
+				FireHistory: fireHistory,
+			})
+			if err != nil {
+				t.Fatalf("build the publisher: %v", err)
+			}
+			if err := p.Flush(t.Context()); err != nil {
+				t.Fatalf("flush: %v", err)
+			}
+			rows, err := usage.Spend(t.Context(), db.Replicated(),
+				usage.SpendQuery{From: "2026-09-24", To: "2026-09-24"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if published := len(rows) > 0; published != (tc.want == "2026-09-24") {
+				t.Errorf("the tick published 24 September: %v, while the budget's day is %s: "+
+					"the tick cut today at another instant than coord.WindowsAt", published, tc.want)
+			}
+		})
 	}
 }

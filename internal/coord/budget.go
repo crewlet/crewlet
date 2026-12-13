@@ -51,15 +51,23 @@ func PersonScope(person uuid.UUID) string { return "person:" + person.String() }
 // agree on "now" exactly when handed the same Windows.
 type Windows [len(period.Periods)]period.Window
 
-// WindowsAt is the day, the week and the month the fleet's time c reads falls
-// in on the clock loc, cut at its latest edge (internal/fleettime, "The
-// doors"): a window rolls on no node later than the fleet's time reaches its
-// end, and at most c's error both ways before. A caller holds c to
-// fleettime.WindowClockErr (ADR-0019).
+// CutAt is the instant a calendar window is cut at: the fleet's time c reads,
+// at its latest edge (internal/fleettime, "The doors"), held to
+// fleettime.WindowClockErr, so a window rolls on no node later than the
+// fleet's time reaches its end and at most twice that error before; a looser
+// measure cuts on this node's own clock (ADR-0019). The one cut every window
+// and the usage tick's day are taken from, so a meter's day and a published
+// day never disagree on which instant they were cut at.
 //
 //fleettime:calendar
+func CutAt(c fleettime.Clock) time.Time {
+	return c.WithinAtMost(fleettime.WindowClockErr).CalendarAt()
+}
+
+// WindowsAt is the day, the week and the month [CutAt] finds the fleet's time
+// c in, on the clock loc.
 func WindowsAt(c fleettime.Clock, loc *time.Location) Windows {
-	at := c.CalendarAt()
+	at := CutAt(c)
 	var w Windows
 	for i, p := range period.Periods {
 		w[i] = period.At(p, at, loc)

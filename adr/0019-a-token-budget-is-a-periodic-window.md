@@ -35,7 +35,7 @@ counter is shown room the next charge would be refused.
 every charge and every read (`coord.Windows`), as the ceilings do; the store
 holds labels and spend and never reads a clock to decide which window a charge
 belongs to. The caller cuts them at the latest edge of its reading of the
-fleet's time (ADR-0203), held to `fleettime.WindowClockErr` (`coord.WindowsAt`),
+fleet's time (ADR-0203), held to `fleettime.WindowClockErr` (`coord.CutAt`),
 so a window rolls at most twice that early and never late, whatever the
 node's own clock reads. A window's end, which every node computes alike from
 its label and zone, is waited on as a deadline judged at the earliest edge
