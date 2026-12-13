@@ -116,6 +116,18 @@ func (f *fakeExecutor) DeleteSeat(_ context.Context, c executordomain.Call, hand
 // executorClock is the instant the cases' sources judge a lost end on.
 var executorClock = time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
 
+// executorLogNow is the executor log's clock in the cases: an hour behind the
+// node's, so a judge on the wrong one reads another cutoff.
+var executorLogNow = executorClock.Add(-time.Hour)
+
+// logClockAt is a log clock reading at, or failing with err.
+type logClockAt struct {
+	at  time.Time
+	err error
+}
+
+func (c logClockAt) Clock(context.Context) (time.Time, error) { return c.at, c.err }
+
 // sourceOver is the executor's reaper source over fake, with live as the turns
 // whose runs the fleet holds.
 func sourceOver(fake *fakeExecutor, live ...string) executorTrash {
@@ -128,7 +140,7 @@ func sourceOver(fake *fakeExecutor, live ...string) executorTrash {
 			}
 			return out, nil
 		},
-		now: func() time.Time { return executorClock }}
+		now: func() time.Time { return executorClock }, logClock: logClockAt{at: executorLogNow}}
 }
 
 // THE EXECUTOR SOURCE NEVER ENDS OR AGES OUT A LIVE RUN, and nominates a lost
@@ -173,7 +185,7 @@ func TestTheExecutorSourceNeverEndsOrAgesOutALiveRun(t *testing.T) {
 
 // A SEALED BOX PAST THE AGE A BOX IS CONTINUED IN IS RELEASED BY THE REAPER:
 // nominated after the lost ends and before what is past the retention, read
-// at seven days before the source's clock (sandbox.KeptBoxMaxAge), and released
+// at seven days before the log's clock (sandbox.KeptBoxMaxAge), and released
 // as aged naming its object, so a newer box of the turn is never taken off.
 // No next turn restores it: a restore refuses one that old.
 //
@@ -199,9 +211,9 @@ func TestAnAgedSealedBoxIsReleasedByTheReaper(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("the source nominates %v, want %v", got, want)
 	}
-	if !fake.agedBefore.Equal(executorClock.Add(-sandbox.KeptBoxMaxAge)) {
-		t.Errorf("a sealed box was judged on boxes first attached before %s, want seven days before %s",
-			fake.agedBefore, executorClock)
+	if !fake.agedBefore.Equal(executorLogNow.Add(-sandbox.KeptBoxMaxAge)) {
+		t.Errorf("a sealed box was judged on boxes named before %s, want seven days before %s",
+			fake.agedBefore, executorLogNow)
 	}
 	if err := src.PurgeTrashed(t.Context(), box, executorClock, "op-1"); err != nil {
 		t.Fatalf("PurgeTrashed: %v", err)
@@ -209,6 +221,61 @@ func TestAnAgedSealedBoxIsReleasedByTheReaper(t *testing.T) {
 	if want := []string{"ana/" + sealed + "/" + object.String() + "/owner/repo#7/aged"}; !slices.Equal(
 		fake.boxReleases, want) {
 		t.Errorf("the reaper released %v, want %v", fake.boxReleases, want)
+	}
+}
+
+// A SEALED BOX IS AGED ON THE EXECUTOR LOG'S CLOCK WHATEVER THE NODE READS: a
+// node a day ahead of the log, past the bound on its own clock, judges the
+// cutoff at seven days before the log's reading, so it releases no box a next
+// turn may still restore (ADR-0210). The red half of the skewed-node pair
+// (executordomain's TestASealedBoxAgesFromTheLogsStampWhateverItsAttachSays).
+//
+// Mutation: judge on the source's own clock, and this goes red.
+func TestASealedBoxIsAgedOnTheExecutorLogsClockWhateverTheNodeReads(t *testing.T) {
+	t.Parallel()
+	fake := &fakeExecutor{}
+	src := sourceOver(fake)
+	src.now = func() time.Time { return executorLogNow.Add(24 * time.Hour) }
+	if _, err := src.TrashedBefore(t.Context(), executorLogNow.Add(-30*24*time.Hour), 10); err != nil {
+		t.Fatalf("TrashedBefore: %v", err)
+	}
+	if want := executorLogNow.Add(-sandbox.KeptBoxMaxAge); !fake.agedBefore.Equal(want) {
+		t.Errorf("a node a day ahead judged sealed boxes named before %s, want %s on the log's clock",
+			fake.agedBefore, want)
+	}
+}
+
+// A LOG CLOCK THE PASS CANNOT READ AGES NO SEALED BOX, AND STOPS NOTHING ELSE:
+// no other clock stands in for it, a zero reading included, while the lost
+// ends and what is past the retention are nominated as ever.
+//
+// Mutation: fall back to the node's clock, or fail the pass, and this goes red.
+func TestAnUnreadExecutorLogClockAgesNoSealedBox(t *testing.T) {
+	t.Parallel()
+	for name, clock := range map[string]executorLogClock{
+		"an error": logClockAt{err: errors.New("no leader")},
+		"a zero":   logClockAt{},
+		"none":     nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			idle := uuid.NewString()
+			fake := &fakeExecutor{
+				aged: []executorkeep.BoxArchiveRow{{Handle: "ana", Turn: uuid.NewString(),
+					ConversationKey: "chat:a", Object: objstore.Object{Key: objstore.Key(uuid.Must(uuid.NewV7()))}}},
+				expired: []executordomain.Expiry{{Handle: "ana", Turn: idle, ConversationKey: "chat:b"}},
+			}
+			src := sourceOver(fake)
+			src.logClock = clock
+			got, err := src.TrashedBefore(t.Context(), executorClock.Add(-30*24*time.Hour), 10)
+			if err != nil {
+				t.Fatalf("TrashedBefore: %v", err)
+			}
+			if want := []string{"ana/" + idle + "/chat:b"}; !slices.Equal(got, want) || !fake.agedBefore.IsZero() {
+				t.Errorf("the source nominated %v, reading sealed boxes before %v; want %v and none read",
+					got, fake.agedBefore, want)
+			}
+		})
 	}
 }
 

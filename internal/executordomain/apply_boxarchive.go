@@ -23,14 +23,15 @@ const (
 	// archiveMadeIdx is a seat's archives in the order they were named: the
 	// seat's budget, oldest first.
 	archiveMadeIdx = "executor_box_archives_made_idx"
-	// archiveSinceIdx is every archive by its box's first attach: the age
-	// sweep.
-	archiveSinceIdx = "executor_box_archives_since_idx"
+	// archiveAgedIdx is every archive by when the log named it: the age
+	// sweep ([Reader.AgedBoxArchives]).
+	archiveAgedIdx = "executor_box_archives_aged_idx"
 )
 
 const (
 	// insertArchiveStatement names one turn's sealed box, keeping the first
-	// a turn was given: a turn's box is sealed once.
+	// a turn was given, its made_at included: a turn's box is sealed once, and
+	// the age sweep judges the first naming's broker instant.
 	insertArchiveStatement = `
 		INSERT INTO executor_box_archives (agent_handle, turn_id, conversation_key, object, object_hash,
 			object_size, base_kind, base_key, image_id, harness, cell, setup, box_since, made_at, left_out,

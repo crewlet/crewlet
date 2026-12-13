@@ -45,7 +45,7 @@ type ExecutorReader interface {
 	SealedKeys(ctx context.Context) (executordomain.SealedCount, error)
 	BoxArchive(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error)
-	AgedBoxArchives(ctx context.Context, before time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
+	AgedBoxArchives(ctx context.Context, cutoff time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
 }
 
 // ExecutorWriter is the executor log's write side: exactly the domain writer's
@@ -542,11 +542,11 @@ func (x ExecutorReads) BoxArchive(ctx context.Context, handle, turn string,
 		Fresh: fresh})
 }
 
-// AgedBoxArchives answers at most limit sealed boxes first attached at or
-// before before, the oldest first.
-func (x ExecutorReads) AgedBoxArchives(ctx context.Context, before time.Time,
+// AgedBoxArchives answers at most limit sealed boxes the log named strictly
+// before cutoff, an instant on its clock, the oldest first.
+func (x ExecutorReads) AgedBoxArchives(ctx context.Context, cutoff time.Time,
 	limit int) ([]executorkeep.BoxArchiveRow, error) {
-	return call(ctx, x.r, opExecutorAgedBoxArchives, nil, executorListingArgs{At: before, Limit: limit})
+	return call(ctx, x.r, opExecutorAgedBoxArchives, nil, executorListingArgs{At: cutoff, Limit: limit})
 }
 
 // ExecutorWrites is the executor log's writes, answered by a data node whose

@@ -24,11 +24,11 @@ const (
 	boxArchiveStatement = `SELECT ` + archiveColumns + `
 		FROM executor_box_archives INDEXED BY ` + archiveKey + ` WHERE agent_handle = ? AND turn_id = ?`
 
-	// agedBoxArchivesStatement is every archive whose box was first attached
-	// at or before an instant, the oldest first.
+	// agedBoxArchivesStatement is every archive the log named strictly
+	// before an instant on its clock, the oldest first.
 	agedBoxArchivesStatement = `SELECT ` + archiveColumns + `
-		FROM executor_box_archives INDEXED BY ` + archiveSinceIdx + `
-		WHERE box_since <= ? ORDER BY box_since LIMIT ?`
+		FROM executor_box_archives INDEXED BY ` + archiveAgedIdx + `
+		WHERE made_at < ? ORDER BY made_at LIMIT ?`
 )
 
 // scanArchive reads one row of [archiveColumns].
@@ -122,10 +122,17 @@ func (r *Reader) BoxArchive(ctx context.Context, handle, turn string,
 	return out, nil
 }
 
-// AgedBoxArchives is at most limit archives whose box was first attached at or
-// before before, the oldest first: the retention duty's nomination, read
-// stale as its others are, and released past the age a box is continued in.
-func (r *Reader) AgedBoxArchives(ctx context.Context, before time.Time,
+// AgedBoxArchives is at most limit archives the log named strictly before
+// cutoff, an instant on the log's clock, the oldest first: the retention
+// duty's nomination, read stale as its others are.
+//
+// JUDGED ON THE LOG'S STAMP, never the box's first attach: BoxSince is the
+// attaching node's clock, and a node running ahead would release an archive
+// early (ADR-0210). The naming follows the attach, so an archive goes no
+// earlier than its box's age, at most its seal's delay later. STRICTLY BEFORE,
+// in the store's microseconds: floor(s) < floor(cutoff) holds only when
+// s < cutoff, so none is taken early.
+func (r *Reader) AgedBoxArchives(ctx context.Context, cutoff time.Time,
 	limit int) ([]executorkeep.BoxArchiveRow, error) {
 
 	if limit <= 0 {
@@ -133,7 +140,7 @@ func (r *Reader) AgedBoxArchives(ctx context.Context, before time.Time,
 	}
 	var out []executorkeep.BoxArchiveRow
 	_, err := r.log.Read(ctx, stale.Query(DomainScope(), true), func(tx *sql.Tx) (readErr error) {
-		out, readErr = archivesOf(ctx, tx, agedBoxArchivesStatement, store.EncodeTime(before), limit)
+		out, readErr = archivesOf(ctx, tx, agedBoxArchivesStatement, store.EncodeTime(cutoff), limit)
 		return readErr
 	})
 	if err != nil {

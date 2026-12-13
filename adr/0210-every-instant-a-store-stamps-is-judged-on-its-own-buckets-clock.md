@@ -84,6 +84,11 @@
   - `internal/worklet.TestTheRepairIsNeverEarlyOnTheLogsClock`
   - `internal/worklet.TestAnUnreadLogClockRepairsNothing`
   - `internal/worklet.TestEveryNodeKeepsTheEdgesBrokerInstant`
+  - `internal/executordomain.TestASealedBoxAgesFromTheLogsStampWhateverItsAttachSays`
+  - `internal/executordomain.TestASealedBoxIsNeverAgedEarlyOnTheBrokersNanoseconds`
+  - `internal/executordomain.TestASecondNamingKeepsTheFirstNamingsStamp`
+  - `internal/engine.TestASealedBoxIsAgedOnTheExecutorLogsClockWhateverTheNodeReads`
+  - `internal/engine.TestAnUnreadExecutorLogClockAgesNoSealedBox`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -155,6 +160,12 @@ The tracker log's leader stamps a dependency edge's `broker_at`: the
 applier writes the instant of the first record that carried the edge and
 keeps it on every later one. The one-sided repair ages it on that log's clock
 (`worklet.LogClock`), read once a pass. Unread, it repairs nothing.
+
+The executor log's leader stamps a sealed box's `made_at`, the instant of the
+record that first named it, which a second naming keeps. The trash reaper
+releases the box seven days past that stamp on that log's clock, read once a
+pass, never by the box's first attach, which the attaching node's clock dated.
+Unread, it releases none.
 
 A dismissal on the advisor log carries its hold as a span, and the applier
 stores its lapse as the broker's instant of the record plus that span, so

@@ -238,7 +238,7 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a turn's box archive released":   seek(archiveKey, releaseArchiveStatement, seat, turn, "k1"),
 		"a turn's box archive dropped":    seek(archiveKey, turnArchiveStatement, seat, turn),
 		"a seat's box archives by size":   inOrder(archiveMadeIdx, seatArchivesOldestStatement, seat),
-		"the box archives past their age": inOrder(archiveSinceIdx, agedBoxArchivesStatement, 1, 10),
+		"the box archives past their age": inOrder(archiveAgedIdx, agedBoxArchivesStatement, 1, 10),
 
 		// WHETHER A MINTED SESSION IS FRESH: any row naming its id.
 		"whether a session is held": seek(sessionIdx, sessionHeldStatement, "s-1"),

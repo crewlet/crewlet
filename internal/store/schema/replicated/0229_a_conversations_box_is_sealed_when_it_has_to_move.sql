@@ -9,15 +9,17 @@
 -- executor_box_archives: the sealed archive of the box a turn left, one row
 -- beside the turn's executor_sessions row, at most one per turn. It goes with
 -- that row's session (every release of it, the retention and the seat's
--- removal), at a restore, at the seat's archive budget, at its box's seven-day
--- age and at a change of its seat's setup. `object` is the column
+-- removal), at a restore, at the seat's archive budget, seven days after the
+-- log named it and at a change of its seat's setup. `object` is the column
 -- internal/objstore/references declares (executordomain.BoxArchiveReferences,
 -- EXPENDABLE: kept from collection while named, and nothing else).
 -- `base_kind` is `delta` (the box's home less the cached home `base_key`
 -- names) or `whole`; `image_id`, `harness` and `cell` are what a restore must
 -- match; `setup` the digest of the seat's image and setup steps as the
--- revision stated them; `box_since` the box's first attach and `made_at` the
--- archive's apply (`store.EncodeTime`); `left_out` the JSON list of paths its
+-- revision stated them; `box_since` the box's first attach, on the attaching
+-- node's clock, which a restore's age reads, and `made_at` the broker instant
+-- of the record that first named it (`store.EncodeTime`), which the age sweep
+-- reads on the log's clock (ADR-0210); `left_out` the JSON list of paths its
 -- box's credential scan removed (at most 32) and `left_out_more` how many
 -- more, which the restoring turn's lead tells; `taken_by` the next turn that took it,
 -- '' while none has; `version` the record's packed position, as every row of
@@ -45,4 +47,4 @@ CREATE TABLE executor_box_archives (
 );
 CREATE INDEX executor_box_archives_object_idx ON executor_box_archives (object); -- the collector
 CREATE INDEX executor_box_archives_made_idx ON executor_box_archives (agent_handle, made_at, turn_id); -- the seat's budget, oldest first, ties by turn
-CREATE INDEX executor_box_archives_since_idx ON executor_box_archives (box_since); -- the age sweep
+CREATE INDEX executor_box_archives_aged_idx ON executor_box_archives (made_at); -- the age sweep

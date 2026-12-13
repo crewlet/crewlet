@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -135,7 +136,7 @@ func (c *core) openExecutor(sl *stateLog) error {
 	if err != nil {
 		return fmt.Errorf("engine: executor writer: %w", err)
 	}
-	c.executorReader, c.executorWriter = reader, writer
+	c.executorReader, c.executorWriter, c.executorClock = reader, writer, running.log
 	return nil
 }
 
@@ -262,13 +263,23 @@ type executorTrash struct {
 	// hold ([liveTurns]), and now is the clock a lost end is judged on.
 	live func(context.Context) (map[string]bool, error)
 	now  func() time.Time
+
+	// logClock is the executor log's clock, which a sealed box's age is
+	// judged on ([executorTrash.agedArchives]).
+	logClock executorLogClock
+}
+
+// executorLogClock reads the executor log's clock now: its stream leader's,
+// the clock every record's broker instant is stamped on (ADR-0210).
+type executorLogClock interface {
+	Clock(ctx context.Context) (time.Time, error)
 }
 
 // executorRows is the slice of the executor's reader the source reads.
 type executorRows interface {
 	Expired(ctx context.Context, cutoff time.Time, limit int) ([]executordomain.Expiry, error)
 	Unended(ctx context.Context, before time.Time, limit int) ([]executordomain.Expiry, error)
-	AgedBoxArchives(ctx context.Context, before time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
+	AgedBoxArchives(ctx context.Context, cutoff time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
 }
 
 // executorDeletes is the slice of the executor's writer it writes through.
@@ -327,7 +338,7 @@ func (x executorTrash) TrashedBefore(ctx context.Context, cutoff time.Time,
 	if len(out) == limit {
 		return out, nil
 	}
-	aged, err := x.reader.AgedBoxArchives(ctx, x.now().Add(-sandbox.KeptBoxMaxAge), limit-len(out))
+	aged, err := x.agedArchives(ctx, limit-len(out))
 	if err != nil {
 		return nil, err
 	}
@@ -353,6 +364,29 @@ func (x executorTrash) TrashedBefore(ctx context.Context, cutoff time.Time,
 		}
 	}
 	return out, nil
+}
+
+// agedArchives is at most limit sealed boxes the log named [sandbox.KeptBoxMaxAge]
+// before its clock reads now, read ONCE per pass: never this node's clock,
+// which running ahead would release a box a next turn may still restore
+// ([executordomain.Reader.AgedBoxArchives]). A clock it cannot read nominates
+// none and says so; no other clock stands in, and the rest of the pass goes on.
+func (x executorTrash) agedArchives(ctx context.Context, limit int) ([]executorkeep.BoxArchiveRow, error) {
+	if x.logClock == nil {
+		log.WarnContext(ctx, "executor_box_archives_unaged", "detail", "no executor log clock, "+
+			"so no sealed box's age is judged")
+		return nil, nil
+	}
+	now, err := x.logClock.Clock(ctx)
+	if err == nil && now.IsZero() {
+		err = errors.New("it read no instant")
+	}
+	if err != nil {
+		log.WarnContext(ctx, "executor_box_archives_unaged", "error", err.Error(), "detail",
+			"the executor log's clock was not read, so no sealed box's age is judged this pass")
+		return nil, nil
+	}
+	return x.reader.AgedBoxArchives(ctx, now.Add(-sandbox.KeptBoxMaxAge), limit)
 }
 
 // PurgeTrashed ends one lost turn, forgets one removed seat's removal, or
@@ -444,7 +478,7 @@ func (e *Engine) executorSource() (executorTrash, bool) {
 	}
 	return executorTrash{reader: c.executorReader, writer: c.executorWriter,
 		term: e.executorRetention, live: liveTurns(e.backends.Fleet),
-		now: func() time.Time { return time.Now().UTC() }}, true
+		now: func() time.Time { return time.Now().UTC() }, logClock: c.executorClock}, true
 }
 
 // liveTurns reads every turn the fleet's run records hold, off their standing

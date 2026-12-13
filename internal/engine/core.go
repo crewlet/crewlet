@@ -96,6 +96,10 @@ type core struct {
 	executorReader *executordomain.Reader
 	executorWriter *executordomain.Writer
 
+	// executorClock is the executor log's clock, which a sealed box's age is
+	// judged on ([executorTrash.agedArchives]).
+	executorClock executorLogClock
+
 	// accessReader and accessWriter are the access log's two sides, built on
 	// every data node for the same reason ([core.openAccess]).
 	accessReader *accessdomain.Reader
