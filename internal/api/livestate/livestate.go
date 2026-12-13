@@ -323,7 +323,11 @@ type LiveState struct {
 
 	// endedTurns holds each turn that ENDED, so a straggler of it — a
 	// superseded holder's late round or phase — cannot put it back on its
-	// seat. Only the turn's own start clears it; a feed gap does not.
+	// seat. Only the turn's own start clears it; a feed gap does not. The
+	// count cap ([dedupeLimit]) suffices: a superseded holder's straggler is
+	// refused by its seat epoch whatever the mark, and a turn an evicted mark
+	// let back is ended again by its record's end at the turn list's next
+	// read ([LiveState.ReconcileTurns]), within one [ReconcileInterval].
 	endedTurns *boundedSet
 
 	// feed is a chronological ring of persisted-category events.
