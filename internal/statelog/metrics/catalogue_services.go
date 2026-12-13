@@ -619,15 +619,28 @@ func serviceInstruments() []Instrument {
 			Attributes: []string{"cause"},
 			Shows: "A live feed of this node (a broadcast subscription: the " +
 				"dashboard's projection, a seat router's nudge, a config " +
-				"activation's) that may have missed events, by `cause`: " +
-				"`lost`, the broker stopped serving its consumer (reaped after a " +
-				"minute without this node, deleted, or on a member that went " +
-				"away) and a new one began at the stream's end, logged as " +
-				"`jetstream_feed_lost` then `jetstream_feed_resumed`; `missed`, " +
-				"its consumer counted deliveries this node never received, " +
-				"logged as `jetstream_feed_missed`. Each gap re-reads what the " +
-				"feed built (the projection's boot seeds); a steady rise is a " +
-				"node whose connection to the broker keeps dropping.",
+				"activation's) that missed events, by `cause`: `purged`, a " +
+				"restart (`crewlet.queue.feed.restarts`) whose resume point the " +
+				"stream no longer held, its age bound or a purge having removed " +
+				"what the feed had not delivered, logged as " +
+				"`jetstream_feed_purged`. Each gap re-reads what the feed built " +
+				"(the projection's boot seeds); any count is a node whose feed " +
+				"was away longer than the stream keeps events, or a stream " +
+				"purged under it.",
+		},
+		{
+			Name: QueueFeedRestarts, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"cause"},
+			Shows: "A live feed of this node that began a new consumer after the " +
+				"last event it delivered, the stream replaying what it missed, " +
+				"by `cause`: `lost`, the broker stopped serving its consumer " +
+				"(reaped after a minute without this node, deleted, or on a " +
+				"member that went away), logged as `jetstream_feed_lost` then " +
+				"`jetstream_feed_resumed`; `missed`, its consumer counted " +
+				"deliveries this node never received, logged as " +
+				"`jetstream_feed_missed`. A restart loses nothing the stream " +
+				"still holds; a steady rise is a node whose connection to the " +
+				"broker keeps dropping.",
 		},
 
 		// ---- signed requests ----------------------------------------------

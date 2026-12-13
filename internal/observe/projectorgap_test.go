@@ -30,11 +30,11 @@ func (g *gapQueue) SubscribeStream(ctx context.Context, pattern string, h queue.
 // A GAP IN THE LIVE FEED READS THE PROJECTION'S SEEDS AGAIN, AFTER THE
 // PROJECTION FORGOT WHICH OF ITS STATE THE FEED SET.
 //
-// A feed that may have missed events left the projection holding what it was
-// told and nothing of what it was not, for the life of the process; the stores
-// it was seeded from hold the rest, so the boot seeds are read again. Read
-// before the projection forgot, the re-seed would defer to the very state the
-// gap left stale.
+// A feed that missed events the stream no longer holds left the projection
+// holding what it was told and nothing of what it was not, for the life of the
+// process; the stores it was seeded from hold the rest, so the boot seeds are
+// read again. Read before the projection forgot, the re-seed would defer to the
+// very state the gap left stale.
 //
 // Mutations: have the projector's Gap read nothing, and the seeds are read
 // once; have it skip FeedGap, and the second read finds the projection untold.

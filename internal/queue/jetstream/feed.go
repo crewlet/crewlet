@@ -18,23 +18,45 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
-// FeedGap is why a live feed ([Queue.SubscribeStream]) told its subscriber it
-// may have missed events ([queue.OnStreamGap]).
-type FeedGap string
+// FeedRestart is why a live feed ([Queue.SubscribeStream]) began a new
+// consumer where the last one stopped: the events since its last delivery are
+// replayed from the stream, so a restart alone loses nothing.
+type FeedRestart string
 
 const (
 	// FeedLost is a consumer the broker stopped serving (reaped after a
-	// minute's absence, deleted, or on a member that went away), replaced by
-	// one that begins at the stream's end.
-	FeedLost FeedGap = "lost"
+	// minute's absence, deleted, or on a member that went away).
+	FeedLost FeedRestart = "lost"
 	// FeedMissed is a consumer that counted deliveries this client never
 	// received: sent while its connection was away, or dropped by a client
 	// that fell behind.
-	FeedMissed FeedGap = "missed"
+	FeedMissed FeedRestart = "missed"
 )
 
+// Valid reports whether r is a restart this backend reports.
+func (r FeedRestart) Valid() bool { return r == FeedLost || r == FeedMissed }
+
+// FeedGap is why a live feed told its subscriber it missed events
+// ([queue.OnStreamGap]).
+type FeedGap string
+
+// FeedPurged is a restart whose resume point the stream no longer holds: its
+// age bound or a purge removed what the feed had not yet delivered.
+const FeedPurged FeedGap = "purged"
+
 // Valid reports whether g is a gap this backend reports.
-func (g FeedGap) Valid() bool { return g == FeedLost || g == FeedMissed }
+func (g FeedGap) Valid() bool { return g == FeedPurged }
+
+// OnFeedRestart has every live feed of this client report each restart to
+// count, on its supervisor's goroutine before the new consumer is asked for:
+// what the node's metric counts. Safe beside running feeds; nil counts nothing.
+func (q *Queue) OnFeedRestart(count func(FeedRestart)) {
+	if count == nil {
+		q.feedRestarts.Store(nil)
+		return
+	}
+	q.feedRestarts.Store(&count)
+}
 
 // OnFeedGap has every live feed of this client report each gap to count, once
 // a gap, on the goroutine that tells the subscriber: what the node's metric
@@ -62,8 +84,10 @@ func (q *Queue) feeding() watchTiming {
 // feed is one running [Queue.SubscribeStream]: DomainWatch's supervision for a
 // subscription that carries whole events.
 //
-// Its supervisor goroutine replaces a lost consumer at the stream's end, the
-// gap between the two consumers reported before the new one's first event.
+// Its supervisor goroutine replaces a lost consumer with one that begins at the
+// stream sequence after the last one delivered, so the stream replays what the
+// feed missed; a gap is told, before the new consumer's first event, only when
+// the stream no longer holds that sequence ([feed.begin]).
 // Deliveries arrive on the client's goroutine, its reports on another, the
 // supervisor's Gap on a third: every handler and Gap call is made under mu,
 // which makes them one at a time ([queue.StreamHandler]). Unsubscribe takes no
@@ -103,13 +127,20 @@ type feed struct {
 	consumed <-chan struct{}
 	// delivered is the consumer's own count of the last delivery taken.
 	delivered uint64
-	// gapPending is the Gap a loss owes, told before the replacement's first
-	// event or by the supervisor once it began, whichever is first.
+	// resume is the stream sequence of the last delivery taken, or of the
+	// stream's end when generation 1 began: the next generation begins at the
+	// one after it.
+	resume uint64
+	// gapPending is the Gap a resume point the stream no longer holds owes,
+	// told before the replacement's first event or by the supervisor once it
+	// began, whichever is first.
 	gapPending bool
-	// lost is what the client reported when gen stopped serving; closed is
-	// the connection closed for good, which ends the feed.
-	lost   error
-	closed bool
+	// lost is what the client reported when gen stopped serving, and why the
+	// feed restarts; closed is the connection closed for good, which ends the
+	// feed.
+	lost    error
+	restart FeedRestart
+	closed  bool
 }
 
 // newFeed is a feed of pattern on stream, not yet begun.
@@ -123,37 +154,66 @@ func (q *Queue) newFeed(stream, pattern string, h queue.StreamHandler, opts queu
 	}
 }
 
-// config is a generation's consumer: from the stream's end (DeliverNew), since
-// replaying history on every refresh would be unusable and the durable half is
-// a query; acknowledging nothing, so a dashboard never holds a message; reaped
-// by the broker once nothing pulls ([ephemeralInactive]).
-func (f *feed) config(name string) jetstream.ConsumerConfig {
-	return jetstream.ConsumerConfig{
+// config is a generation's consumer: the first from the stream's end
+// (DeliverNew), since replaying history on every refresh would be unusable and
+// the durable half is a query; a later one from start, the sequence after the
+// last delivered, so a lost consumer loses nothing the stream holds.
+// Acknowledging nothing, so a dashboard never holds a message; reaped by the
+// broker once nothing pulls ([ephemeralInactive]).
+func (f *feed) config(name string, start uint64) jetstream.ConsumerConfig {
+	cfg := jetstream.ConsumerConfig{
 		Name:              name,
 		FilterSubject:     f.pattern,
 		DeliverPolicy:     jetstream.DeliverNewPolicy,
 		AckPolicy:         jetstream.AckNonePolicy,
 		InactiveThreshold: ephemeralInactive,
 	}
+	if start > 0 {
+		cfg.DeliverPolicy, cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, start
+	}
+	return cfg
 }
 
 // begin creates generation gen's consumer under ctx and starts its pull. NAMED
 // per generation, so a create asked again while unanswered finds the first's
-// consumer, not a second (#2482).
+// consumer, not a second (#2482); a retry asks the same start, since nothing is
+// taken between attempts.
+//
+// THE GAP IS DECIDED BY THE CREATE ITSELF. Asked to start at a sequence the
+// stream no longer holds, the broker starts the consumer at the stream's first
+// instead, in the step that creates it, and reports where it starts in the
+// create's answer (Delivered.Stream, one before its start). So the answer is
+// past the resume point exactly when what the feed missed is gone, whatever
+// removed it. The first delivered sequence could not say it: a filtered
+// consumer skips the sequences of every other subject.
 func (f *feed) begin(ctx context.Context, gen uint64) error {
 	name := f.prefix + strconv.FormatUint(gen, 10)
+	var start uint64
+	if gen > 1 {
+		f.mu.Lock()
+		start = f.resume + 1
+		f.mu.Unlock()
+	}
 	f.q.noteConsumerProposal()
 	var cons jetstream.Consumer
 	err := f.q.provisioning().Write(ctx, func(ctx context.Context) error {
 		var createErr error
-		cons, createErr = f.q.js.CreateOrUpdateConsumer(ctx, f.stream, f.config(name))
+		cons, createErr = f.q.js.CreateOrUpdateConsumer(ctx, f.stream, f.config(name, start))
 		return createErr
 	}, func(int) { f.q.noteConsumerProposal() })
 	if err != nil {
 		return fmt.Errorf("create stream consumer %s on %s: %w", name, f.pattern, f.q.brokerFailed(ctx, err))
 	}
+	from := cons.CachedInfo().Delivered.Stream
 	f.mu.Lock()
-	f.gen, f.live, f.name, f.delivered = gen, true, name, 0
+	if gen > 1 && from > f.resume {
+		f.q.log.Info("jetstream_feed_purged", "pattern", f.pattern, "consumer", name,
+			"resume_at", start, "stream_from", from+1,
+			"detail", "the stream no longer holds what this live feed missed; its subscriber "+
+				"is told it missed events")
+		f.gapPending = true
+	}
+	f.gen, f.live, f.name, f.delivered, f.resume = gen, true, name, 0, from
 	f.mu.Unlock()
 	cc, err := cons.Consume(func(msg jetstream.Msg) { f.take(gen, msg) },
 		jetstream.PullHeartbeat(f.timing.heartbeat),
@@ -186,16 +246,20 @@ func (f *feed) take(gen uint64, msg jetstream.Msg) {
 	f.flushGap()
 	// THE CONSUMER'S OWN COUNT: it delivers in stream order, so a delivery it
 	// counted and this client never received carried an event before this
-	// one. Unreadable, nothing is known either way.
+	// one. This one is dropped and the feed begins again after the last it
+	// took, which replays both in order. Unreadable, nothing is known either
+	// way, and the resume point stays where it was.
 	if metaErr == nil {
 		if count := meta.Sequence.Consumer; count != f.delivered+1 {
 			f.q.log.Info("jetstream_feed_missed", "pattern", f.pattern, "consumer", f.name,
 				"last_taken", f.delivered, "delivered", count,
 				"detail", "the feed's consumer counted deliveries this node never received; "+
-					"its subscriber is told it may have missed events")
-			f.tellGap(FeedMissed)
+					"it begins again after the last it took")
+			f.loseLocked(gen, errors.New("the consumer counted deliveries this node never received"),
+				false, FeedMissed)
+			return
 		}
-		f.delivered = meta.Sequence.Consumer
+		f.delivered, f.resume = meta.Sequence.Consumer, meta.Sequence.Stream
 	}
 	if decodeErr != nil {
 		f.q.log.Warn("stream_decode_failed", "pattern", f.pattern, "error", decodeErr.Error())
@@ -204,11 +268,11 @@ func (f *feed) take(gen uint64, msg jetstream.Msg) {
 	f.q.runStreamHandler(f.ctx, f.h, msg.Subject(), &ev)
 }
 
-// flushGap tells the Gap a loss owes, once. Under mu.
+// flushGap tells the Gap a purged resume point owes, once. Under mu.
 func (f *feed) flushGap() {
 	if f.gapPending {
 		f.gapPending = false
-		f.tellGap(FeedLost)
+		f.tellGap(FeedPurged)
 	}
 }
 
@@ -240,17 +304,22 @@ func (f *feed) failed(gen uint64, err error) {
 	f.lose(gen, err, closed)
 }
 
-// lose marks generation gen no longer serving, owing a Gap, and wakes the
-// supervisor.
+// lose marks generation gen no longer serving, the broker having stopped
+// serving it, and wakes the supervisor.
 func (f *feed) lose(gen uint64, err error, closed bool) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.loseLocked(gen, err, closed, FeedLost)
+}
+
+// loseLocked is [feed.lose] for a restart of either cause. Under mu; the wake
+// never blocks.
+func (f *feed) loseLocked(gen uint64, err error, closed bool, why FeedRestart) {
 	if !f.live || gen != f.gen {
-		f.mu.Unlock()
 		return
 	}
-	f.live, f.gapPending = false, true
-	f.lost, f.closed = err, closed
-	f.mu.Unlock()
+	f.live = false
+	f.lost, f.restart, f.closed = err, why, closed
 	select {
 	case f.wake <- struct{}{}:
 	default:
@@ -309,16 +378,21 @@ func (f *feed) replace() bool {
 		f.mu.Unlock()
 		return true
 	}
-	gen, name, cause, cc := f.gen, f.name, f.lost, f.consume
+	gen, name, cause, why, resume, cc := f.gen, f.name, f.lost, f.restart, f.resume, f.consume
 	f.consume, f.consumed = nil, nil
 	f.mu.Unlock()
 	if cc != nil {
 		cc.Stop()
 	}
-	f.q.log.Info("jetstream_feed_lost", "pattern", f.pattern, "consumer", name,
-		"error", fmt.Sprint(cause),
-		"detail", "the broker is not serving this live feed's consumer; it begins again "+
-			"at the stream's end, and its subscriber is told it may have missed events")
+	if why == FeedLost {
+		f.q.log.Info("jetstream_feed_lost", "pattern", f.pattern, "consumer", name,
+			"error", fmt.Sprint(cause), "resume_at", resume+1,
+			"detail", "the broker is not serving this live feed's consumer; it begins again "+
+				"after the last event it delivered, which the stream replays")
+	}
+	if count := f.q.feedRestarts.Load(); count != nil {
+		(*count)(why)
+	}
 	for attempt := 1; ; attempt++ {
 		ctx, cancel := context.WithTimeout(f.ctx, f.timing.attempt)
 		err := f.begin(ctx, gen+1)

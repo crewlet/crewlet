@@ -79,8 +79,8 @@ func incomplete(c eventfan.Coverage) error {
 }
 
 // Seeding is the boot seeds, read side by side, each until it lands, and read
-// again from the start whenever the live feed they back may have missed
-// events ([Seeding.Again]).
+// again from the start whenever the live feed they back missed events the
+// stream no longer holds ([Seeding.Again]).
 //
 // SIDE BY SIDE, for [Seed]'s own reason one level up: read one after another
 // under one budget, the history seed on a large store spent the whole budget

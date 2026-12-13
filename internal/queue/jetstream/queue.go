@@ -365,11 +365,13 @@ type Queue struct {
 	// once since.
 	feeds []<-chan struct{}
 
-	// feedGaps counts every gap a live feed reports ([Queue.OnFeedGap]), nil
-	// counting nothing; feedTiming is the feeds' timing, zero for
-	// production's ([Queue.feeding]), set only by this package's tests.
-	feedGaps   atomic.Pointer[func(FeedGap)]
-	feedTiming watchTiming
+	// feedGaps and feedRestarts count every gap and restart a live feed
+	// reports ([Queue.OnFeedGap], [Queue.OnFeedRestart]), nil counting
+	// nothing; feedTiming is the feeds' timing, zero for production's
+	// ([Queue.feeding]), set only by this package's tests.
+	feedGaps     atomic.Pointer[func(FeedGap)]
+	feedRestarts atomic.Pointer[func(FeedRestart)]
+	feedTiming   watchTiming
 
 	// answering is the gate of each [Queue.Serve] registration of this
 	// client still standing, by its subject, for [Queue.Answering]. Made by

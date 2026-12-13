@@ -611,16 +611,17 @@ type StreamOption func(*StreamOptions)
 // StreamOptions is what a backend resolves a subscription's [StreamOption]s
 // into, once, when the subscription is made.
 type StreamOptions struct {
-	// Gap is told that the subscription may have missed events: its
-	// backend lost what it was reading through and began again from the
-	// broker's end, or counted deliveries that never arrived. Called in the
-	// handler's order, before any event delivered after the loss. Nil
-	// hears nothing.
+	// Gap is told that the subscription missed events: its backend lost
+	// what it was reading through, began again where it stopped, and found
+	// the broker no longer holds what it missed (aged out or purged). A
+	// loss the broker still holds the events of is replayed, in order and
+	// once each, and tells nothing. Called in the handler's order, before
+	// any event delivered after the loss. Nil hears nothing.
 	Gap func(ctx context.Context)
 }
 
-// OnStreamGap has a stream subscription tell gap when it may have missed
-// events ([StreamOptions.Gap]). A subscriber that holds state built from the
+// OnStreamGap has a stream subscription tell gap when it missed events
+// ([StreamOptions.Gap]). A subscriber that holds state built from the
 // stream reads its source again there; a backend that cannot lose events
 // never calls it.
 func OnStreamGap(gap func(ctx context.Context)) StreamOption {
@@ -1065,8 +1066,9 @@ type EventQueue interface {
 	// topicPattern supports `*` (one segment) and `>` (trailing
 	// segments). Each subscriber is handed one order, one call at a time
 	// ([StreamHandler]). A subscription the broker stops serving is begun
-	// again from the broker's end, and the subscriber told of the gap
-	// ([OnStreamGap]); it never goes silent while the client runs.
+	// again where it stopped, the broker replaying what it missed, and the
+	// subscriber is told of a gap ([OnStreamGap]) only when the broker no
+	// longer holds that; it never goes silent while the client runs.
 	SubscribeStream(ctx context.Context, topicPattern string, h StreamHandler, opts ...StreamOption) (Unsubscribe, error)
 
 	// AddPublishListener registers a listener called inline on every
