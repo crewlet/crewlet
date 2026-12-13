@@ -281,7 +281,7 @@ func (r *Runner) askAgain(ctx context.Context, heading string, lead sandbox.Lead
 	if task.Reviewed > 0 {
 		reviewed, _ = reviewOf(history, task.Reviewed)
 	}
-	told := heading + "\n\n" + r.turnAsk(ctx, rendered, reviewed).Nested().Text
+	told := heading + "\n\n" + r.turnAsk(rendered, reviewed).Nested().Text
 	answers := earlierAnswers(answersBetween(r.cfg.Resume.Leads, from, lead.Seq), current, rendered, 0, false, b)
 	if answers.section.Text != "" {
 		told += "\n\n" + answers.section.Nested().Text
@@ -308,7 +308,7 @@ func roundsThrough(history []ledger.Iteration, round int) []ledger.Iteration {
 // prior-work block of history, the earlier turns' endings and the seat's access
 // changes. Notes are told again by their own rule ([Runner.toldNotes]), never
 // inside a lead.
-func (r *Runner) turnAsk(ctx context.Context, history []ledger.Iteration, notes string) prompts.Prompt {
+func (r *Runner) turnAsk(history []ledger.Iteration, notes string) prompts.Prompt {
 	return prompts.BuildPhaseUserMessage(prompts.UserMessage{
 		TaskDescription:   r.taskFor(notes),
 		PriorWork:         r.priorWork(history),

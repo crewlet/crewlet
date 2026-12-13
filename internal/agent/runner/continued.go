@@ -166,12 +166,12 @@ func (r *Runner) keptSession(ctx context.Context, basis SessionBasis, round roun
 	if !holds.lacks() {
 		as.point, as.lateOwed = &basis.NoteCursor, basis.LateOwed
 	}
-	called, omitted, readHeld := r.calledAfter(ctx, round, from, owed, history, as, surface, b)
+	called, omitted, readHeld := r.calledAfter(round, from, owed, history, as, surface, b)
 	calls := prompts.CalledAfter(called)
 	unheldCalls, unheldOmitted := calls, omitted
 	if as.point != nil && slices.ContainsFunc(r.tellings(), func(t Telling) bool { return t.Hook }) {
 		as.unheld = true
-		told, left, _ := r.calledAfter(ctx, round, from, owed, history, as, surface, b)
+		told, left, _ := r.calledAfter(round, from, owed, history, as, surface, b)
 		unheldCalls, unheldOmitted = prompts.CalledAfter(told), left
 	}
 	before := slices.Clone(after)
@@ -271,7 +271,7 @@ func (r *Runner) inPlaceAfter(ctx context.Context, carry carried, round roundCal
 	var called prompts.AfterSave
 	if !holds.lacks() {
 		// And every telling on the row, which the copy holds ([heldByTelling]).
-		called, omitted, _ = r.calledAfter(ctx, round, nil, r.cfg.Resume.Owed, history, toldAs{leads: leadHeld,
+		called, omitted, _ = r.calledAfter(round, nil, r.cfg.Resume.Owed, history, toldAs{leads: leadHeld,
 			summed: holds.closedSummarized(), point: new(math.MaxInt), lateOwed: r.cfg.Resume.LateOwed}, surface, b)
 		if calls := prompts.CalledAfter(called); calls != "" {
 			after = []string{calls}
@@ -990,7 +990,7 @@ func (r *Runner) checkoutName() string {
 // late section prints or the calls after the point are told as ones the session
 // may show, never on a run of its own: no other words say a call may be shown
 // twice, and it has no session above.
-func (r *Runner) calledAfter(ctx context.Context, round roundCalls, through *int, owed []int,
+func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 	history []ledger.Iteration, as toldAs, surface *tools.Surface, b provenance.Boundary) (prompts.AfterSave,
 	omittedReads, []BridgedCall) {
 
@@ -1674,7 +1674,7 @@ func (r *Runner) calledInPlace(ctx context.Context, round roundCalls, leadHeld [
 	history []ledger.Iteration, again toldAgain, holds sessionHolds, surface *tools.Surface,
 	b provenance.Boundary) (prompts.AfterSave, omittedReads) {
 
-	called, omitted, _ := r.calledAfter(ctx, round, new(0), nil, history, toldAs{mayShow: true,
+	called, omitted, _ := r.calledAfter(round, new(0), nil, history, toldAs{mayShow: true,
 		leads: withHeld(leadHeld, again), rendered: history[:again.rendered], summed: holds.closedSummarized()},
 		surface, b)
 	return called, omitted

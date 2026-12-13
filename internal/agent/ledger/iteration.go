@@ -160,12 +160,6 @@ func Format(skip, reads []string) FormatOptions {
 	}
 }
 
-// visible is the calls a render of one list shows: everything but the skipped
-// names, and the reads past MaxReadCalls.
-func visible(calls []Call, opts FormatOptions) []Call {
-	return ShownCallGroups([][]Call{calls}, opts)[0]
-}
-
 // ShownIndices is the places in each group of the calls a [FormatCallGroups]
 // render of groups under opts shows, ascending: the walk itself, which
 // [ShownCallGroups] and the render are both built on, so a place is here

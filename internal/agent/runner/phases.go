@@ -883,7 +883,7 @@ func (r *Runner) pickupAnswer(ctx context.Context) types.PickupAnswer {
 func (r *Runner) executorPrompt(ctx context.Context, notes string,
 	history []ledger.Iteration, built *tools.Surface, fresh []steer.Note,
 ) (system, user prompts.Prompt) {
-	return r.executorSystem(built), r.executorBrief(ctx, notes, history, fresh)
+	return r.executorSystem(built), r.executorBrief(notes, history, fresh)
 }
 
 // executorSystem is the executor's system prompt, over the surface it is
@@ -908,7 +908,7 @@ func (r *Runner) executorSystem(built *tools.Surface) prompts.Prompt {
 // executorBrief is the turn's own ask as a run that starts a session of its own
 // reads it — see [Runner.executorPrompt]. It reads no surface, so a launch
 // writes it before its surface is built.
-func (r *Runner) executorBrief(ctx context.Context, notes string, history []ledger.Iteration,
+func (r *Runner) executorBrief(notes string, history []ledger.Iteration,
 	fresh []steer.Note) prompts.Prompt {
 	return prompts.BuildPhaseUserMessage(prompts.UserMessage{
 		TaskDescription: r.taskFor(notes),

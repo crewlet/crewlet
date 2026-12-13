@@ -851,7 +851,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	// that reaches no run's record ([Runner.steerReturn]), and recorded
 	// delivered only once the launch has opened its job ([Runner.steerBriefed]).
 	fresh := r.steerBrief(ctx)
-	user := r.executorBrief(ctx, notes, history, fresh)
+	user := r.executorBrief(notes, history, fresh)
 	// AND THE TURN'S ANSWERS, of a reviewer's send-back, in a segment that
 	// collected the turn's last run ([Runner.turnsAnswers]): a run that starts
 	// a session of its own on this brief holds none of the briefs before it,
@@ -1164,7 +1164,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// the approved call the reseed's lead tells (made after this), nor one an
 	// earlier answer approved. Closed rounds are not listed again: the brief
 	// already renders each as work done.
-	freshTold, freshOmitted, _ := r.calledAfter(ctx, round, new(0), nil, history, toldAs{fresh: true,
+	freshTold, freshOmitted, _ := r.calledAfter(round, new(0), nil, history, toldAs{fresh: true,
 		leads: slices.Concat(leadsHeld(carry, state.Round), answers.held), rendered: history}, built, fence)
 	// THE SEAT'S BUDGET, ASKED BEFORE THE APPROVED CALL AND THE LAUNCH, as
 	// [Runner.Execute] asks it: the run is post-charged at its collection, so

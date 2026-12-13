@@ -295,7 +295,7 @@ func (e *Engine) endSegment(ctx context.Context, tel turnTelemetry, spend runner
 	// FROZEN AT ITS MEASURED END, which its record states, before the card
 	// rewrite and the flush below delay that record (ADR-0202).
 	e.busy.end(tel, charge.ended)
-	ready := e.cardsFor(ctx, charge)
+	ready := e.cardsFor(charge)
 	e.auxSpend.FlushTurn(ctx, tel.runID)
 	e.publishTurnCompleted(ctx, tel, spend, res, err, charge.ended)
 	e.recordTurnSpend(ctx, ready)
@@ -321,7 +321,7 @@ type cardedCharge struct {
 // The writer is [Engine.trackerHalves]' router, as every tool's write is,
 // never a local writer: a node without `data` has none and asks a data node
 // holding the task, or a stateless seat's every charge would be dropped.
-func (e *Engine) cardsFor(ctx context.Context, charge segmentCharge) cardedCharge {
+func (e *Engine) cardsFor(charge segmentCharge) cardedCharge {
 	if !charge.onWorklet() {
 		return cardedCharge{segmentCharge: charge}
 	}
