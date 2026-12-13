@@ -1602,7 +1602,7 @@ func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.Str
 	q.mu.Lock()
 	q.feeds = append(consumingFeeds(q.feeds), f.ended)
 	q.mu.Unlock()
-	go f.supervise()
+	go f.supervise() //nolint:contextcheck // the feed's own scope, detached so it outlives the call (above)
 	return f.unsubscribe, nil
 }
 

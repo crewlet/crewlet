@@ -142,9 +142,10 @@ func (s *Seeding) Start(ctx context.Context) {
 	if s.run != nil || s.stopped {
 		return
 	}
-	s.run, s.cancel = context.WithCancel(ctx)
+	run, cancel := context.WithCancel(ctx)
+	s.run, s.cancel = run, cancel
 	for i := range s.seeds {
-		s.readLocked(i)
+		s.readLocked(run, i)
 	}
 }
 
@@ -166,15 +167,15 @@ func (s *Seeding) Again() {
 			s.again[i] = true
 			continue
 		}
-		s.readLocked(i)
+		s.readLocked(s.run, i)
 	}
 }
 
-// readLocked starts a goroutine reading seed i until it lands, then again for
-// as long as [Seeding.Again] asked meanwhile. Under mu.
-func (s *Seeding) readLocked(i int) {
+// readLocked starts a goroutine reading seed i under run, [Seeding.Start]'s
+// context, until it lands, then again for as long as [Seeding.Again] asked
+// meanwhile. Under mu.
+func (s *Seeding) readLocked(run context.Context, i int) {
 	s.reading[i] = true
-	run := s.run
 	s.wg.Go(func() {
 		for {
 			s.read(run, s.seeds[i])
