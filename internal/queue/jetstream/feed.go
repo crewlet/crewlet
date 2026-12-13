@@ -176,8 +176,8 @@ func (f *feed) config(name string, start uint64) jetstream.ConsumerConfig {
 
 // begin creates generation gen's consumer under ctx and starts its pull. NAMED
 // per generation, so a create asked again while unanswered finds the first's
-// consumer, not a second (#2482); a retry asks the same start, since nothing is
-// taken between attempts.
+// consumer, not a second (#2482); a failed begin changes no feed state, so a
+// retry asks the identical create, the broker refusing a changed start for good.
 //
 // THE GAP IS DECIDED BY THE CREATE ITSELF. Asked to start at a sequence the
 // stream no longer holds, the broker starts the consumer at the stream's first
@@ -188,12 +188,45 @@ func (f *feed) config(name string, start uint64) jetstream.ConsumerConfig {
 // consumer skips the sequences of every other subject.
 func (f *feed) begin(ctx context.Context, gen uint64) error {
 	name := f.prefix + strconv.FormatUint(gen, 10)
-	var start uint64
+	f.mu.Lock()
+	start, resume := uint64(0), f.resume
 	if gen > 1 {
-		f.mu.Lock()
-		start = f.resume + 1
-		f.mu.Unlock()
+		start = resume + 1
 	}
+	f.mu.Unlock()
+	cons, err := f.create(ctx, name, start)
+	if err != nil {
+		return err
+	}
+	from := cons.CachedInfo().Delivered.Stream
+	purged := gen > 1 && from > resume
+	// COMMITTED WITH THE PULL, UNDER mu: its first delivery can come before
+	// Consume returns, and waits here for the generation it is taken under;
+	// a Consume that fails does so before it subscribes, having delivered
+	// nothing, and leaves the feed as it was.
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cc, err := cons.Consume(func(msg jetstream.Msg) { f.take(gen, msg) },
+		jetstream.PullHeartbeat(f.timing.heartbeat),
+		jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, err error) { f.failed(gen, err) }))
+	if err != nil {
+		return fmt.Errorf("consume stream %s: %w", f.pattern, f.q.brokerFailed(ctx, err))
+	}
+	if purged {
+		f.q.log.Info("jetstream_feed_purged", "pattern", f.pattern, "consumer", name,
+			"resume_at", start, "stream_from", from+1,
+			"detail", "the stream no longer holds what this live feed missed; its subscriber "+
+				"is told it missed events")
+		f.gapPending = true
+	}
+	f.gen, f.live, f.name, f.delivered, f.resume = gen, true, name, 0, from
+	f.consume, f.consumed = cc, cc.Closed()
+	return nil
+}
+
+// create asks for consumer name, beginning at stream sequence start (zero: the
+// stream's end).
+func (f *feed) create(ctx context.Context, name string, start uint64) (jetstream.Consumer, error) {
 	f.q.noteConsumerProposal()
 	var cons jetstream.Consumer
 	err := f.q.provisioning().Write(ctx, func(ctx context.Context) error {
@@ -202,34 +235,9 @@ func (f *feed) begin(ctx context.Context, gen uint64) error {
 		return createErr
 	}, func(int) { f.q.noteConsumerProposal() })
 	if err != nil {
-		return fmt.Errorf("create stream consumer %s on %s: %w", name, f.pattern, f.q.brokerFailed(ctx, err))
+		return nil, fmt.Errorf("create stream consumer %s on %s: %w", name, f.pattern, f.q.brokerFailed(ctx, err))
 	}
-	from := cons.CachedInfo().Delivered.Stream
-	f.mu.Lock()
-	if gen > 1 && from > f.resume {
-		f.q.log.Info("jetstream_feed_purged", "pattern", f.pattern, "consumer", name,
-			"resume_at", start, "stream_from", from+1,
-			"detail", "the stream no longer holds what this live feed missed; its subscriber "+
-				"is told it missed events")
-		f.gapPending = true
-	}
-	f.gen, f.live, f.name, f.delivered, f.resume = gen, true, name, 0, from
-	f.mu.Unlock()
-	cc, err := cons.Consume(func(msg jetstream.Msg) { f.take(gen, msg) },
-		jetstream.PullHeartbeat(f.timing.heartbeat),
-		jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, err error) { f.failed(gen, err) }))
-	if err != nil {
-		f.mu.Lock()
-		if f.gen == gen {
-			f.live = false
-		}
-		f.mu.Unlock()
-		return fmt.Errorf("consume stream %s: %w", f.pattern, f.q.brokerFailed(ctx, err))
-	}
-	f.mu.Lock()
-	f.consume, f.consumed = cc, cc.Closed()
-	f.mu.Unlock()
-	return nil
+	return cons, nil
 }
 
 // take hands one delivery of generation gen to the handler, after the Gap
