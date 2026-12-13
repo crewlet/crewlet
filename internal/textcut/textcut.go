@@ -185,17 +185,12 @@ func Size(n int) string {
 // its place saying how much was left out and where the whole is read: the
 // start, up to a quarter of the budget, holds what the text set out to say or
 // was asked, and the end, the rest, where it concluded. Text within budget is
-// returned as it is.
-//
-// WHOLE LINES where the text has them, so no kept line reads as a whole one it
-// is not; within a single line too long for its share, whole words, and runes
-// only for a run with no space at all. The note is outside the budget, which
-// bounds content, and where names where the reader finds the whole ("open the
-// turn"), or is "" where nothing holds it.
-//
-// It is the bound for text a model or a person acts on and no reader can page:
-// a note that says what is missing is honest where a cut, which reads as the
-// whole, is not.
+// returned as it is. It keeps WHOLE LINES where the text has them, so no kept
+// line reads as a whole one it is not; within one line too long for its share,
+// whole words, and runes only for a run with no space at all. The note is
+// outside the budget, which bounds content; where names where the reader finds
+// the whole ("open the turn"), or is "" where nothing holds it. Why a note and
+// never a bare cut: the package doc.
 func Middle(text string, budget int, where string) string {
 	if len(text) <= budget {
 		return text

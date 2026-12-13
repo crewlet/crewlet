@@ -23,10 +23,9 @@ import (
 // question [decision.MaxQuestion] + 64 of diagnostic [events.MaxDiagnosticBytes] +
 // 2 of reasons [MaxFellBackBytes], [boundReason]) × 6 for JSON ≈ 5 MiB, plus
 // a few KiB of identifiers; a new field of box-written text needs a term here.
-// Past it the report keeps whole lines from its start and the failure from
-// both ends, each with a note where the rest was ([wholeLines]); the
-// transcript, read only by a person, keeps whole lines from both ends and the
-// note between them, all within it ([transcriptHeadBytes]).
+// Past it the report keeps whole lines from its start, the failure both ends,
+// each with a note where the rest was ([wholeLines]); the transcript whole
+// lines from both ends, its note within the bound ([transcriptHeadBytes]).
 const MaxRunTextBytes = 256 << 10
 
 // MaxFileBytes is the most one [Sandbox.ReadFile] reads out of a box, bounding

@@ -122,7 +122,6 @@ var allowed = []Entry{
 	{File: "internal/agent/builtin/codewrite_test.go", Func: "TestAHoldIsRecordedWhereALedgerCanVouchForIt", ExemptElapsed: 1, Piece: 6},
 	{File: "internal/agent/builtin/steer_test.go", Func: "TestEveryNoteIsSignedAndBound", ElapsedBound: 1, Piece: 6},
 	{File: "internal/agent/prefetch/ask_test.go", Func: "TestATurnWaitsNoLongerThanItsBudgetForItsVector", ElapsedBound: 1, Piece: 6},
-	{File: "internal/agent/prefetch/prefetch_test.go", Func: "timedAux.Complete", ExemptWait: 1, Piece: 6},
 	{File: "internal/agent/runner/duration_test.go", Func: "refusingProvider.Complete", ExemptWait: 1, Piece: 6},
 	{File: "internal/agent/runner/duration_test.go", Func: "slowJudge.Decide", ExemptWait: 1, Piece: 6},
 	{File: "internal/agent/runner/duration_test.go", Func: "slowProvider.Complete", ExemptWait: 1, Piece: 6},

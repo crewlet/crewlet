@@ -1,9 +1,9 @@
 ---
 paths:
-  - "internal/{providers,agent,toolsession,sandbox,mcprelay,mcp,assistant,compact,learning,tools,engine}/**"
+  - "internal/{providers,agent,toolsession,sandbox,mcprelay,mcp,assistant,learning,tools,engine}/**"
   - "internal/api/mcpbridge/**"
   - "docs/concepts/llm-backends.md"
-  - ".claude/worktrees/*/internal/{providers,agent,toolsession,sandbox,mcprelay,mcp,assistant,compact,learning,tools,engine}/**"
+  - ".claude/worktrees/*/internal/{providers,agent,toolsession,sandbox,mcprelay,mcp,assistant,learning,tools,engine}/**"
   - ".claude/worktrees/*/internal/api/mcpbridge/**"
   - ".claude/worktrees/*/docs/concepts/llm-backends.md"
 ---
