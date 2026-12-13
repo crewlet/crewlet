@@ -92,7 +92,8 @@ func carrier(t *testing.T, n int) (*events.Event, []string) {
 	var ids []string
 	for range n {
 		ev := events.New(types.AgentPhaseStarted{RoleName: "Engineer"}, events.TraceContext{})
-		ev.Node = "seats-1"
+		// AS PUBLISHED on the node that batched it: the queue stamped both.
+		ev.Node, ev.Timestamp = "seats-1", time.Now().UTC()
 		evs = append(evs, ev)
 		ids = append(ids, ev.ID.String())
 	}

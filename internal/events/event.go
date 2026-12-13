@@ -4,7 +4,9 @@
 // Every inter-component message in Crewlet is an Event. The envelope carries
 // identity (id, type, timestamp, source), trace context captured where the
 // event is created, the turn engine's delegation bookkeeping, and the node that
-// first published it — which the queue stamps, not the publisher. Typed
+// first published it — which the queue stamps, not the publisher, as it mints
+// the timestamp of an event that names none on the publishing node's fleet
+// time (ADR-0203, "An event's instant"). Typed
 // per-event fields live in a Payload value registered under the event's type
 // string.
 //
@@ -73,8 +75,11 @@ type PayloadPtr[T any] interface {
 
 // Event is the envelope every message on the queue carries.
 type Event struct {
-	ID        uuid.UUID `json:"id"`
-	Type      string    `json:"type"`
+	ID   uuid.UUID `json:"id"`
+	Type string    `json:"type"`
+	// Timestamp is when the event happened. The queue mints a zero one at
+	// publish on the publishing node's fleet time (queue.Options.Stamp,
+	// ADR-0203's "An event's instant"); a producer that sets one keeps it.
 	Timestamp time.Time `json:"timestamp"`
 	Source    string    `json:"source"`
 
@@ -134,8 +139,10 @@ var envelopeKeys = map[string]struct{}{
 	"node": {},
 }
 
-// New builds an event of the given type carrying data, stamping a fresh id,
-// the current time, and the caller-supplied trace context.
+// New builds an event of the given type carrying data, stamping a fresh id
+// and the caller-supplied trace context. Its Timestamp is left ZERO, for the
+// queue to mint at publish ([Event.Timestamp]): a producer that needs the
+// instant before then, or must publish one value more than once, sets it.
 //
 // The payload is written as a value and stored as a pointer to a copy of it,
 // which is what makes Data's Go type the same here as it is after a decode
@@ -150,7 +157,6 @@ func New[T any, P PayloadPtr[T]](data T, tc TraceContext) *Event {
 	return &Event{
 		ID:           uuid.New(),
 		Type:         p.EventType(),
-		Timestamp:    time.Now().UTC(),
 		TraceID:      tc.TraceID,
 		SpanID:       tc.SpanID,
 		ParentSpanID: tc.ParentSpanID,
@@ -167,7 +173,8 @@ func New[T any, P PayloadPtr[T]](data T, tc TraceContext) *Event {
 // time instead of at compile time: a value payload is boxed into a pointer to
 // a copy of it, so Data's Go type is the same as it would be after a decode
 // either way. Returns nil for a nil payload, since an event with no body is
-// not something a caller can do anything with.
+// not something a caller can do anything with. Its Timestamp is left zero, as
+// [New]'s is.
 func NewFrom(data Payload, tc TraceContext) *Event {
 	if data == nil {
 		return nil
@@ -175,7 +182,6 @@ func NewFrom(data Payload, tc TraceContext) *Event {
 	return &Event{
 		ID:           uuid.New(),
 		Type:         data.EventType(),
-		Timestamp:    time.Now().UTC(),
 		TraceID:      tc.TraceID,
 		SpanID:       tc.SpanID,
 		ParentSpanID: tc.ParentSpanID,
