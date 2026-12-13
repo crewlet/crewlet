@@ -59,7 +59,7 @@ func TestAnAnswerIsChargedToTheOrgWindow(t *testing.T) {
 	if _, err := member.Provider.Complete(ctx, llm.Request{}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
-	windows := coord.WindowsAt(budgetNow, time.UTC)
+	windows := windowsAt(budgetNow, time.UTC)
 	rows, err := fleet.Usage(ctx, windows)
 	if err != nil {
 		t.Fatalf("Usage: %v", err)
@@ -86,7 +86,7 @@ func TestAnAnswerIsRefusedOnlyByASpentCompanyWindow(t *testing.T) {
 	c := meteredCompany(config.TokenBudget{Day: ceiling(100), Month: ceiling(100)}, lead)
 	e, fleet := answerEngine(t, c)
 	budget := AnswerBudget(e)
-	windows := coord.WindowsAt(budgetNow, time.UTC)
+	windows := windowsAt(budgetNow, time.UTC)
 
 	// The seat is out; the company is not.
 	if _, err := fleet.PostCharge(ctx, scopeOf(t, c, lead), 20, windows); err != nil {
@@ -127,7 +127,7 @@ func TestARefusedAnswerIsRecordedAsTheGatesRefusal(t *testing.T) {
 	e, fleet := answerEngine(t, c)
 	logged, refusals := counted(fleet, nil)
 	budget := answerBudget{engine: e, budgets: logged}
-	windows := coord.WindowsAt(budgetNow, time.UTC)
+	windows := windowsAt(budgetNow, time.UTC)
 
 	if _, err := fleet.PostChargeOrg(ctx, 99, windows); err != nil {
 		t.Fatalf("PostChargeOrg: %v", err)
@@ -169,7 +169,7 @@ func TestARefusedAnswerStandsWhenItsRecordFails(t *testing.T) {
 	e, fleet := answerEngine(t, c)
 	logged, refusals := counted(fleet, errors.New("the counter is unreachable"))
 	budget := answerBudget{engine: e, budgets: logged}
-	if _, err := fleet.PostChargeOrg(ctx, 100, coord.WindowsAt(budgetNow, time.UTC)); err != nil {
+	if _, err := fleet.PostChargeOrg(ctx, 100, windowsAt(budgetNow, time.UTC)); err != nil {
 		t.Fatalf("PostChargeOrg: %v", err)
 	}
 	refusal, refusing, err := budget.Refusing(ctx)

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 )
@@ -50,10 +51,11 @@ func (e *Engine) learningShareFor(c *Company) func(*org.Role) *learningShare {
 	}
 }
 
-// room reports whether the seat's learning is under its share of the day at.
+// room reports whether the seat's learning is under its share of the day the
+// fleet's time at is in.
 // A counter that cannot be read is room: a blip must not stop a company
 // learning, and the call is still counted on the way out.
-func (s *learningShare) room(ctx context.Context, at time.Time) bool {
+func (s *learningShare) room(ctx context.Context, at fleettime.Clock) bool {
 	if s == nil {
 		return true
 	}
@@ -76,8 +78,9 @@ func (s *learningShare) room(ctx context.Context, at time.Time) bool {
 	return true
 }
 
-// record counts tokens a learning call spent on the seat's learning counter.
-func (s *learningShare) record(ctx context.Context, tokens int, at time.Time) {
+// record counts tokens a learning call spent on the seat's learning counter, in
+// the windows the fleet's time at cuts.
+func (s *learningShare) record(ctx context.Context, tokens int, at fleettime.Clock) {
 	if s == nil || tokens <= 0 {
 		return
 	}

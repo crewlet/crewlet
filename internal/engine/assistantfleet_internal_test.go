@@ -74,7 +74,7 @@ func TestAPersonsDayBudgetStopsTheirTurns(t *testing.T) {
 		t.Fatalf("the refusal names %s's %s, want the person's own day", refused.Scope,
 			refused.Period)
 	}
-	windows := coord.WindowsAt(budgetNow, time.UTC)
+	windows := windowsAt(budgetNow, time.UTC)
 	if spent := spentIn(t, fleet, coord.PersonScope(grace.ID), windows, period.Day); spent != 500 {
 		t.Errorf("grace's own counter holds %d, want the 500 she spent", spent)
 	}

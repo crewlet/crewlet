@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
@@ -27,15 +29,16 @@ import (
 // model the ordinary way is charged against `token_budget` AND recorded as an
 // event without knowing either is happening, so a caller added later does both.
 
-// countingMeter records what it was asked to record, and when.
+// countingMeter records what it was asked to record, and the fleet's time it
+// was handed to cut its windows on.
 type countingMeter struct {
 	spent int
 	calls int
-	at    []time.Time
+	at    []fleettime.Clock
 	err   error
 }
 
-func (m *countingMeter) Record(_ context.Context, tokens int, at time.Time) error {
+func (m *countingMeter) Record(_ context.Context, tokens int, at fleettime.Clock) error {
 	m.calls++
 	m.at = append(m.at, at)
 	if m.err != nil {
@@ -129,7 +132,8 @@ func newSeamRig(provider llm.Provider, meter spendRecorder) *seamRig {
 	r := &seamRig{pub: pub, ledger: ledger, org: o}
 	r.seam = auxiliarySeam{
 		heads: staticHeads{provider: provider}, org: o, zone: time.UTC, ledger: ledger,
-		now: func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) },
+		now:   func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) },
+		clock: fleetOn(func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) }),
 	}
 	if meter != nil {
 		r.seam.charge = func(*org.Role, types.AuxStage) spendRecorder { return meter }
@@ -380,10 +384,10 @@ func TestACallTheTurnsMeterRefusesIsNotMade(t *testing.T) {
 	}
 }
 
-// THE DAY IS THE CHARGE'S: the instant a call returned is read once, and both
-// the counter's windows and the record's company day are cut from it, so a call
-// just before the company's midnight is never charged to one day and recorded
-// on the next.
+// THE DAY IS THE CHARGE'S: the fleet's time a call returned at is pinned once,
+// and both the counter's windows and the record's company day are cut from it,
+// so a call just before the company's midnight is never charged to one day and
+// recorded on the next, however late the second cut reads the clock.
 func TestTheRecordsDayIsTheDayTheCounterWasCharged(t *testing.T) {
 	t.Parallel()
 	santiago, err := time.LoadLocation("America/Santiago")
@@ -393,19 +397,21 @@ func TestTheRecordsDayIsTheDayTheCounterWasCharged(t *testing.T) {
 	meter := &countingMeter{}
 	r := newSeamRig(&answeringProvider{in: 1, out: 1}, meter)
 	r.seam.zone = santiago
-	// 23:59:59.9 in Santiago on 22 September, which is 02:59 UTC on the 23rd.
+	// 23:59:59.9 in Santiago on 22 September, which is 02:59 UTC on the 23rd;
+	// every read of the clock after the first is past midnight.
 	ended := time.Date(2026, 9, 22, 23, 59, 59, 900_000_000, santiago)
-	ticks := []time.Time{ended.Add(-time.Second), ended}
-	r.seam.now = func() time.Time {
-		next := ticks[0]
-		ticks = ticks[1:]
-		return next
-	}
+	var reads atomic.Int32
+	r.seam.clock = fleetOn(func() time.Time {
+		if reads.Add(1) == 1 {
+			return ended
+		}
+		return ended.Add(time.Second)
+	})
 	if _, err := r.complete(t, dev, turnUse); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
-	if len(meter.at) != 1 || !meter.at[0].Equal(ended) {
-		t.Fatalf("the counter was charged at %v, want the instant the call returned, %v", meter.at, ended)
+	if len(meter.at) != 1 {
+		t.Fatalf("the counter was charged %d times, want once", len(meter.at))
 	}
 	recs := r.flushed(t)
 	if len(recs) != 1 || recs[0].Day != "2026-09-22" {
@@ -449,7 +455,7 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 			t.Fatalf("Complete: %v", err)
 		}
 	}
-	windows := coord.WindowsAt(budgetNow, time.UTC)
+	windows := windowsAt(budgetNow, time.UTC)
 	day := func(scope string) int {
 		u, err := fleet.Used(ctx, scope, windows)
 		if err != nil {
@@ -501,7 +507,7 @@ func TestAnUncappedSeatsAuxiliarySpendIsCounted(t *testing.T) {
 	c := meteredCompany(config.TokenBudget{}, free)
 	e := &Engine{backends: &Backends{Fleet: fleet}, clock: fixedClock(budgetNow)}
 	seam := auxiliarySeam{heads: staticHeads{provider: &answeringProvider{in: 30, out: 12}},
-		org: c.Org, zone: time.UTC, charge: e.auxiliaryCharge(c), now: e.now}
+		org: c.Org, zone: time.UTC, charge: e.auxiliaryCharge(c), now: e.now, clock: e.budgetClock}
 	member, err := seam.Auxiliary(free, turnUse)
 	if err != nil {
 		t.Fatalf("Auxiliary: %v", err)
@@ -509,7 +515,7 @@ func TestAnUncappedSeatsAuxiliarySpendIsCounted(t *testing.T) {
 	if _, err := member.Provider.Complete(ctx, llm.Request{}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
-	windows := coord.WindowsAt(budgetNow, time.UTC)
+	windows := windowsAt(budgetNow, time.UTC)
 	for _, scope := range []string{coord.OrgScope, scopeOf(t, c, free)} {
 		u, err := fleet.Used(ctx, scope, windows)
 		if err != nil || u.In(period.Day).Used != 42 {
@@ -572,7 +578,7 @@ func TestThePrefetchsAuxiliaryCompletionsAreChargedAndRecorded(t *testing.T) {
 		t.Fatalf("the auxiliary model was called %d times, want the one knowledge "+
 			"query — the case exercises nothing otherwise", provider.calls)
 	}
-	windows := coord.WindowsAt(budgetNow, time.UTC)
+	windows := windowsAt(budgetNow, time.UTC)
 	for _, scope := range []string{coord.OrgScope, scopeOf(t, c, seat)} {
 		u, err := fleet.Used(ctx, scope, windows)
 		if err != nil || u.In(period.Day).Used != 325 {

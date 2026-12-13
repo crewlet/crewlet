@@ -377,8 +377,9 @@ type Engine struct {
 	// per change, retried while the broker refuses. See parknotice.go.
 	parkNotices parkNotices
 
-	// clock is the instant every token-budget window is read at; nil is the
-	// wall clock, which every engine [New] builds runs on. See [Engine.now].
+	// clock is this engine's clock, every token-budget window cut on its
+	// fleet time; nil is the wall clock, which every engine [New] builds runs
+	// on. See [Engine.now].
 	clock func() time.Time
 
 	// pauses is this node's watched copy of every seat a person paused, and
@@ -3827,8 +3828,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// turn: the seat stays un-onboarded, since refusing to work would let a
 	// briefly unreachable knowledge base stop the company. Except a budget
 	// refusal, which ends the turn: its refused round is counted, so the window
-	// reads past its ceiling and every later call is certain to be refused on the
-	// pinned clock ([toolloop.BudgetMeter.Refused]), and entering the loop would
+	// reads past its ceiling and every later call is certain to be refused until
+	// its end ([toolloop.BudgetMeter.Refused]), and entering the loop would
 	// pay for nothing and record an executor phase that ran no round. The turn
 	// publishes as budget_exhausted and the dispatch parks the seat until the
 	// window turns.

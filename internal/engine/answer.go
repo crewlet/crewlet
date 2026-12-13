@@ -50,9 +50,9 @@ func AnswerBudget(e *Engine) builtin.AnswerBudget {
 
 // answerBudget reads the company's windows through the [budgetCounter] a
 // [meter] reads them through, so the gate is the very rule the budget park
-// applies, not a copy of it — and cuts them at the engine's instant
-// ([Engine.now]), the gate's, so an answer is judged in the window a seat's
-// next round is charged in, never on a clock of its own.
+// applies, not a copy of it — and cuts them on the engine's budget clock
+// ([Engine.budgetClock]), the gate's, so an answer is judged in the window a
+// seat's next round is charged in, never on a clock of its own.
 type answerBudget struct {
 	engine  *Engine
 	budgets budgetCounter
@@ -68,7 +68,7 @@ func (b answerBudget) basis() budgetBasis { return basisOf(b.engine.Company(), n
 // ([meter.turnAway]): the tool asks this immediately before an answer's first
 // call and refuses on yes, so a yes is the gate turning that call away.
 func (b answerBudget) Refusing(ctx context.Context) (builtin.BudgetRefusal, bool, error) {
-	m := &meter{budgets: b.budgets, basis: b.basis(), now: b.engine.now}
+	m := &meter{budgets: b.budgets, basis: b.basis(), clock: b.engine.budgetClock}
 	r, found, err := m.refusing(ctx)
 	if err != nil || !found {
 		return builtin.BudgetRefusal{}, false, err

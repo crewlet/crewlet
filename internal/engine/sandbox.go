@@ -34,6 +34,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -745,7 +746,9 @@ type sandboxAccountant struct {
 	// are the ones it should be measured against.
 	basis func(agentID string) budgetBasis
 
-	now func() time.Time
+	// clock is the fleet's time a run's windows are cut on,
+	// [Engine.budgetClock].
+	clock func() fleettime.Clock
 }
 
 // postCharger is the slice of the fleet's counters the accountant calls.
@@ -767,7 +770,7 @@ func (a sandboxAccountant) Charge(ctx context.Context, agentID, _ string, tokens
 		return false, nil
 	}
 	basis := a.basis(agentID)
-	scope, windows := coord.AgentScope(agentID), coord.WindowsAt(a.now(), basis.zone)
+	scope, windows := coord.AgentScope(agentID), coord.WindowsAt(a.clock(), basis.zone)
 	if companyCharged {
 		seat, err := a.budgets.PostChargeSeat(ctx, scope, tokens, windows)
 		if err != nil {
@@ -3751,9 +3754,9 @@ func (e *Engine) sandboxAccountant() sandbox.Accountant {
 			}
 			return basisOf(c, c.Org.AgentSeatByID(id))
 		},
-		// THE ENGINE'S INSTANT, the one its gate charges a round at, so a
-		// collected run is counted in the window a seat's next round is.
-		now: e.now,
+		// THE ENGINE'S BUDGET CLOCK, the one its gate charges a round on,
+		// so a collected run is counted in the window a seat's next round is.
+		clock: e.budgetClock,
 	}
 }
 

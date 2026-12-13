@@ -324,6 +324,7 @@ func (s Sources) refusalStops(ctx context.Context, since, to time.Time, fold *st
 			}
 			w = window{}
 			if resets, perr := time.Parse(time.RFC3339, refused.ResetsAt); perr == nil {
+				//fleettime:local a window's end as the refusal named it, bounding what is shown
 				w = window{from: windowStart(resets, refused.Period, zone), resets: resets.UTC()}
 			}
 			known[rec.AgentID] = w

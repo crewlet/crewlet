@@ -139,7 +139,7 @@ func (r *budgetedTurn) seatDay(t *testing.T) int {
 		t.Fatal("the seat has no agent id")
 	}
 	u, err := r.fleet.Used(t.Context(), coord.AgentScope(id.String()),
-		coord.WindowsAt(time.Now(), time.UTC))
+		windowsAt(time.Now(), time.UTC))
 	if err != nil {
 		t.Fatalf("Used: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestADispatchedTurnsLaunchReadsItsOwnDeliverysWait(t *testing.T) {
 				t.Fatal("the seat has no agent id")
 			}
 			if _, err := r.fleet.PostCharge(t.Context(), coord.AgentScope(id.String()), ceiling/2,
-				coord.WindowsAt(time.Now(), time.UTC)); err != nil {
+				windowsAt(time.Now(), time.UTC)); err != nil {
 				t.Fatalf("PostCharge: %v", err)
 			}
 			static := ceiling/2 - aux - 1

@@ -6,6 +6,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -67,9 +68,10 @@ func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 		return out, nil
 	}
 
-	// The windows are cut on the company's own clock at this answer's
-	// instant, which is what the gate cuts a charge on.
-	windows := coord.WindowsAt(s.clock(), company.Location())
+	// The windows are cut on the company's own clock at the fleet's time,
+	// held to the error the gate holds it to, which is what the gate cuts a
+	// charge on.
+	windows := coord.WindowsAt(s.FleetTime.WithinAtMost(fleettime.WindowClockErr), company.Location())
 
 	// The durable half. A counter that cannot be read leaves `durable` false
 	// and every figure absent.

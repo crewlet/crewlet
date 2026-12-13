@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 )
 
@@ -13,7 +14,57 @@ import (
 // no charge through a backend can arrange on demand.
 
 func windowsOn(y int, m time.Month, d int) coord.Windows {
-	return coord.WindowsAt(time.Date(y, m, d, 12, 0, 0, 0, time.UTC), time.UTC)
+	return coord.WindowsAt(fixedAt(time.Date(y, m, d, 12, 0, 0, 0, time.UTC)), time.UTC)
+}
+
+// fixedAt is a clock with no measure that reads at: both edges are at itself.
+func fixedAt(at time.Time) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at }, nil)
+}
+
+// nodeAt is a node whose own clock reads raw while its beat measured it
+// ahead of the fleet's by offset, within err.
+func nodeAt(raw time.Time, offset, err time.Duration) fleettime.Clock {
+	return fleettime.New(func() time.Time { return raw },
+		func() (time.Duration, time.Duration, bool) { return offset, err, true }).
+		WithinAtMost(fleettime.WindowClockErr)
+}
+
+// A CHARGE CROSSING MIDNIGHT ON THE FLEET'S TIME COUNTS IN THE NEW DAY, whatever
+// the charging node's own clock reads: a node 10 s behind, its clock at
+// 23:59:55 when the fleet's is 00:00:05, cuts the new day; a node whose
+// reading is within its error of midnight cuts it already, at the latest
+// edge; and a node 10 s ahead cuts it no sooner than its error allows. The
+// day's end it waits on passes only once the fleet's time is past it on the
+// judge's earliest edge, so no node is still on the old day when a hold lifts.
+func TestAChargeCrossingMidnightOnFleetTimeCountsInTheNewDay(t *testing.T) {
+	t.Parallel()
+	midnight := time.Date(2026, time.December, 11, 0, 0, 0, 0, time.UTC)
+	const err = time.Second
+	behind := nodeAt(midnight.Add(-5*time.Second), -10*time.Second, err)
+	if got := coord.WindowsAt(behind, time.UTC)[0].Label; got != "2026-12-11" {
+		t.Errorf("a node 10 s behind, its clock at 23:59:55 and the fleet's at 00:00:05, "+
+			"cut day %s, want 2026-12-11", got)
+	}
+	edge := nodeAt(midnight.Add(-err/2), 0, err)
+	if got := coord.WindowsAt(edge, time.UTC)[0].Label; got != "2026-12-11" {
+		t.Errorf("a node whose fleet's time is half its error before midnight cut day %s, "+
+			"want 2026-12-11: the window is cut at the latest edge", got)
+	}
+	early := nodeAt(midnight.Add(5*time.Second), 10*time.Second, err)
+	if got := coord.WindowsAt(early, time.UTC)[0].Label; got != "2026-12-10" {
+		t.Errorf("a node 10 s ahead, the fleet's time at 23:59:55, cut day %s more than "+
+			"its error early, want 2026-12-10", got)
+	}
+	today := coord.WindowsAt(fixedAt(midnight.Add(-time.Hour)), time.UTC)[0]
+	end := coord.WindowEnd(today)
+	if end.Passed(nodeAt(midnight.Add(9*time.Second), 10*time.Second, err)) {
+		t.Error("a node 10 s ahead, its clock at 00:00:09, passed the day's end at the " +
+			"fleet's 23:59:59")
+	}
+	if !end.Passed(nodeAt(midnight.Add(-5*time.Second), -10*time.Second, err)) {
+		t.Error("a node 10 s behind still holds the day's end at the fleet's 00:00:05")
+	}
 }
 
 // A SLOT NEVER ROLLS BACK. A node whose clock trails a peer's across a

@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
@@ -237,7 +238,7 @@ func (e *Engine) providerPark(ctx context.Context, handle string, limit chain.Li
 		e.leaveLimitProbe(seat, old.basis)
 	}
 	// NO INSTANT OF ITS OWN: the chain's probe releases it.
-	if err := e.providerParks.take(ctx, e, providerParkSpec, seat, handle, basis, time.Time{},
+	if err := e.providerParks.take(ctx, e, providerParkSpec, seat, handle, basis, fleettime.Deadline{},
 		"its models answered"); err != nil {
 		return "", false, fmt.Errorf("engine: park %s on its models' limit: %w", handle, err)
 	}
@@ -292,7 +293,7 @@ func (e *Engine) fleetEmptyPark(ctx context.Context, handle, fleet string) (stri
 	if old := e.providerParks.parking(seat); old != nil && probeKeyOf(old.basis) != probeKeyOf(basis) {
 		e.leaveLimitProbe(seat, old.basis)
 	}
-	if err := e.providerParks.take(ctx, e, providerParkSpec, seat, handle, basis, time.Time{},
+	if err := e.providerParks.take(ctx, e, providerParkSpec, seat, handle, basis, fleettime.Deadline{},
 		"its fleet has a member"); err != nil {
 		return "", false, fmt.Errorf("engine: hold %s until fleet %s has a member: %w", handle, fleet, err)
 	}

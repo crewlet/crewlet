@@ -691,7 +691,7 @@ var budgetsAt = time.Date(2026, time.March, 14, 15, 0, 0, 0, time.UTC)
 func chargeAt(t *testing.T, f *coordmemory.Fleet, seat string, tokens int, org, seatCaps coord.Caps) coord.Spend {
 	t.Helper()
 	got, err := f.Charge(t.Context(), coord.ChargeRequest{
-		Seat: seat, Tokens: tokens, Windows: coord.WindowsAt(budgetsAt, time.UTC),
+		Seat: seat, Tokens: tokens, Windows: coord.WindowsAt(fleettime.New(func() time.Time { return budgetsAt }, nil), time.UTC),
 		OrgCaps: org, SeatCaps: seatCaps,
 	})
 	if err != nil {
@@ -784,13 +784,13 @@ token_budget: {week: 10000, month: 40000}
 	id, _ := organization.AgentIDFor(ceo)
 	budgets := coordmemory.NewFleet()
 	if _, err := budgets.Charge(t.Context(), coord.ChargeRequest{
-		Seat: coord.AgentScope(id.String()), Tokens: 120, Windows: coord.WindowsAt(budgetsAt, berlin),
+		Seat: coord.AgentScope(id.String()), Tokens: 120, Windows: coord.WindowsAt(fleettime.New(func() time.Time { return budgetsAt }, nil), berlin),
 		OrgCaps: coord.Caps(organization.TokenBudget), SeatCaps: coord.Caps(ceo.TokenBudget),
 	}); err != nil {
 		t.Fatalf("charge: %v", err)
 	}
 
-	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(func() time.Time { return budgetsAt }, nil),
 		State:   livestate.New(),
 		Company: companySource(t, cfg),
 		Budget:  budgets,
@@ -876,7 +876,7 @@ token_budget: {day: 1000}
 	} {
 		budgets := coordmemory.NewFleet()
 		chargeAt(t, budgets, coord.AgentScope(id.String()), tc.spent, coord.Caps{period.Day: 1000}, nil)
-		r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+		r := registryOver(t, queries.Sources{FleetTime: fleettime.New(func() time.Time { return budgetsAt }, nil),
 			State: livestate.New(), Company: companySource(t, cfg),
 			Budget: budgets, Now: func() time.Time { return budgetsAt },
 		})
@@ -923,13 +923,13 @@ token_budget: {day: 1000}
 	budgets := coordmemory.NewFleet()
 	if _, err := budgets.Charge(t.Context(), coord.ChargeRequest{
 		Seat: coord.AgentScope(id.String()), Tokens: 300,
-		Windows: coord.WindowsAt(evening, la), OrgCaps: coord.Caps{period.Day: 1000},
+		Windows: coord.WindowsAt(fleettime.New(func() time.Time { return evening }, nil), la), OrgCaps: coord.Caps{period.Day: 1000},
 	}); err != nil {
 		t.Fatalf("charge: %v", err)
 	}
 	orgDay := func(at time.Time) types.BudgetWindow {
 		t.Helper()
-		r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+		r := registryOver(t, queries.Sources{FleetTime: fleettime.New(func() time.Time { return at }, nil),
 			State: livestate.New(), Company: companySource(t, cfg),
 			Budget: budgets, Now: func() time.Time { return at },
 		})
@@ -1018,7 +1018,7 @@ token_budget: {day: 10000}
 		t.Fatalf("setup: refusal = %+v, want the seat to refuse", refusal)
 	}
 
-	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(func() time.Time { return budgetsAt }, nil),
 		State:   livestate.New(),
 		Company: companySource(t, cfg),
 		Budget:  budgets,
@@ -1430,5 +1430,37 @@ func TestAnAgentAnswerCanLeaveItsCallsOut(t *testing.T) {
 	}
 	if history, _ := ask(t, r, "agent", map[string]any{"id": "ada"})["llm_history"].([]store.EventRecord); len(history) != 2 {
 		t.Errorf("unset, the history is %d rows, want both finished phases", len(history))
+	}
+}
+
+// THE ANSWER CUTS ITS WINDOWS ON THE FLEET'S TIME, where the gate cuts a
+// charge: on a node 10 s behind, its own clock at 23:59:55 when the fleet's is
+// past midnight, the day drawn is the fleet's new day, not the one this node's
+// clock is still in. Mutation: the windows cut on the answer's own clock.
+func TestBudgetsReadTheWindowTheFleetsTimeIsIn(t *testing.T) {
+	t.Parallel()
+	cfg := parsed(t, `
+name: Acme
+turn_engine: {executor_min_budget_tokens: 0}
+providers:
+  sandbox: {fake: true}
+  llm:
+    p: {model: m}
+roles:
+  - name: CEO
+    handle: ceo
+    llm: p
+token_budget: {day: 1000}
+`)
+	raw := time.Date(2026, time.September, 22, 23, 59, 55, 0, time.UTC)
+	r := registryOver(t, queries.Sources{
+		FleetTime: fleettime.New(func() time.Time { return raw },
+			func() (time.Duration, time.Duration, bool) { return -10 * time.Second, time.Second, true }),
+		State: livestate.New(), Company: companySource(t, cfg), Budget: coordmemory.NewFleet(),
+		Now: func() time.Time { return raw },
+	})
+	got, _ := askBudgets(t, r)
+	if w := window(t, got.Org.Windows, period.Day); w.Window != "2026-09-23" {
+		t.Errorf("the day drawn is %+v, want the fleet's 23 September", w)
 	}
 }

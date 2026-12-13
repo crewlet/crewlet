@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/period"
@@ -1544,7 +1545,7 @@ func TestTheDashboardClientCanReadWhatThisServerSends(t *testing.T) {
 	cfoID := seatAgentID(t, n, "cfo")
 	waitFor(t, "the seat's own ceiling to refuse a call", func() bool {
 		got, err := budgets.Used(t.Context(), coord.AgentScope(cfoID),
-			coord.WindowsAt(time.Now(), zone))
+			coord.WindowsAt(fleettime.New(nil, nil), zone))
 		return err == nil && !got.In(period.Day).RefusedAt.IsZero()
 	})
 
@@ -1859,7 +1860,7 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 	// Read against the company's day, on the zone the engine cuts it on: the
 	// day the cap is written for.
 	budgets := n.engine.Backends().Fleet
-	today := func() coord.Windows { return coord.WindowsAt(time.Now(), zone) }
+	today := func() coord.Windows { return coord.WindowsAt(fleettime.New(nil, nil), zone) }
 	waitFor(t, "the company cap to refuse a charge", func() bool {
 		rows, err := budgets.Usage(t.Context(), today())
 		if err != nil {

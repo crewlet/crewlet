@@ -261,7 +261,7 @@ func cappedFloorRig(t *testing.T, seatCaps, companyCaps org.TokenCeilings, spent
 			t.Fatal("the seat has no agent id")
 		}
 		if _, err := fleet.PostCharge(t.Context(), coord.AgentScope(id.String()), spent,
-			coord.WindowsAt(time.Now(), c.Config.Location())); err != nil {
+			windowsAt(time.Now(), c.Config.Location())); err != nil {
 			t.Fatalf("PostCharge: %v", err)
 		}
 	}
@@ -287,7 +287,7 @@ func othersSpent(t *testing.T, e *Engine, tokens int) {
 		return
 	}
 	if _, err := e.backends.Fleet.PostCharge(t.Context(), coord.AgentScope(seatOf("colleague").String()), tokens,
-		coord.WindowsAt(time.Now(), e.Company().Config.Location())); err != nil {
+		windowsAt(time.Now(), e.Company().Config.Location())); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
 }
@@ -512,7 +512,7 @@ func TestAFreshFloorPastTheRoomIsHeldAtTheStaticFloorOrTheRoomBelowIt(t *testing
 			m := e.meterFor(l.company, l.seat.Handle())
 			l.turn.Budget = m.auxiliary()
 			if tc.own > 0 {
-				if err := m.Record(t.Context(), tc.own, time.Now()); err != nil {
+				if err := m.Record(t.Context(), tc.own, fixedAt(time.Now())); err != nil {
 					t.Fatalf("Record: %v", err)
 				}
 			}
@@ -843,14 +843,14 @@ func TestATurnsOwnSpendNeverHoldsItsLaunchForEver(t *testing.T) {
 				// it before the launch, as every dispatched turn charges its
 				// own.
 				m := r.e.meterFor(c, "lead")
-				if err := m.Record(ctx, assembly, r.clock()); err != nil {
+				if err := m.Record(ctx, assembly, fixedAt(r.clock())); err != nil {
 					return turn.Result{}, err
 				}
 				// AND THE OTHER SEATS' SPEND, which reaches the company's
 				// window before this launch reads it, in every window.
 				if tc.others > 0 {
 					if _, err := r.fleet.PostCharge(ctx, colleague, tc.others,
-						coord.WindowsAt(r.clock(), c.Config.Location())); err != nil {
+						windowsAt(r.clock(), c.Config.Location())); err != nil {
 						return turn.Result{}, err
 					}
 				}
@@ -1037,11 +1037,11 @@ func TestAWaitedLaunchsTurnoverIsItsOwnDeliverys(t *testing.T) {
 				// seats' spend in the company's window, before the launch
 				// reads it.
 				m := r.e.meterFor(c, "lead")
-				if err := m.Record(ctx, assembly, r.clock()); err != nil {
+				if err := m.Record(ctx, assembly, fixedAt(r.clock())); err != nil {
 					return turn.Result{}, err
 				}
 				if _, err := r.fleet.PostCharge(ctx, colleague, others,
-					coord.WindowsAt(r.clock(), c.Config.Location())); err != nil {
+					windowsAt(r.clock(), c.Config.Location())); err != nil {
 					return turn.Result{}, err
 				}
 				brief := personBrief
