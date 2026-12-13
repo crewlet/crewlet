@@ -13,6 +13,7 @@
   - `internal/api/assistantapi.TestAQuestionOnAHeldCompanyIsAConflictNamingTheHold`
   - `internal/api/operator.TestAHeldCompanysRefusalIsCompanyHeld`
   - `internal/assistant.TestALiftedHoldKeepsAParkedTurnForItsGrace`
+  - `internal/agent/builtin.TestARunOnAHeldCompanyIsRefusedNamingTheHold`
 - **Tag-status:** unreleased
 
 ## The decision

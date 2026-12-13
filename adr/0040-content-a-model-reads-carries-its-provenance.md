@@ -140,11 +140,10 @@ the standing sentence, because what they write the seat later reads as its
 own — and what they wrote, wherever it is handed back to a seat (a memory, a
 trait, a skill, a past turn's account), is defused under the turn's token,
 since a model that read a fence can echo it. So does every other model call
-that reads somebody else's words on the seat's or a person's behalf: an
-answer written from the company's pages, and the judge that decides whether
-an exhausted onboarding pass gets more rounds, which reads the fences of the
-turn's ask moved onto its own call's token and whose reason reaches the seat
-defused. Every
+that reads somebody else's words on the seat's behalf: the judge that decides
+whether an exhausted onboarding pass gets more rounds, which reads the fences
+of the turn's ask moved onto its own call's token and whose reason reaches the
+seat defused. Every
 function in the tree that builds a model's input, a provider request or the
 launch of a coding CLI's run (every seat's executor), names the test that
 holds its fences, or why it reads nobody's words, and a walk refuses one that
