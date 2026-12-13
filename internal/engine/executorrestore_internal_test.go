@@ -1048,7 +1048,7 @@ func TestARunTakenOverIsHeldToWhatItsBoxSaysAsItsRecordNamesTheBrief(t *testing.
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			store := sandbox.NewCoordStore(coordmemory.NewFleet())
+			store := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 			run, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe"},
 				sandbox.Fence{})
 			if err != nil {

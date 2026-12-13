@@ -51,7 +51,7 @@ func newTailRig(t *testing.T) *tailRig {
 func newTailRigOn(t *testing.T, launchNode string) *tailRig {
 	t.Helper()
 	rig := &tailRig{
-		pending:  NewCoordStore(coordmem.NewFleet()),
+		pending:  NewCoordStore(coordmem.NewFleet(), fleetOf(time.Now)),
 		provider: NewFakeProvider(),
 		runner:   NewFakeRunner("claude-code"),
 		broker:   queuemem.NewBroker(),

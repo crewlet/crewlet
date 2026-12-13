@@ -467,7 +467,7 @@ func operatorSurface(e *engine.Engine, authority authz.Chart,
 		// It reads the chart per call, because an apply replaces it.
 		Authorize: builtin.Decide(authority, e.FleetTime()),
 		Runs: builtin.RunDeps{Desk: sandbox.AnswerDesk{
-			Pending: sandbox.NewCoordStore(e.Backends().Fleet),
+			Pending: sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime),
 			Queue:   e.Backends().Queue,
 			// WHO ANSWERED FIRST is said only by the answer's seal, which
 			// the node's own fleet keyring opens.

@@ -60,7 +60,7 @@ func newBusySeat(t *testing.T, resume func(*busySeat) sandbox.Resumer) *busySeat
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	s := &busySeat{q: q, store: sandbox.NewCoordStore(coordmemory.NewFleet()), manager: manager,
+	s := &busySeat{q: q, store: sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet), manager: manager,
 		runner: runner, retries: &handCranked{}, ordinary: &turns{}}
 	ledger := ledgerstore.NewMemoryCompletions()
 	d := &engine.Dispatcher{

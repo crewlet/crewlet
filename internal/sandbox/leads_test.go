@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -127,7 +128,7 @@ func TestALeadUnderAKeyThisNodeLacksIsKeptForANodeThatHoldsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := NewCoordStore(memory.NewFleet())
+	store := NewCoordStore(memory.NewFleet(), fleetOf(time.Now))
 	attach := func(row PendingRun, own []KeptLead, told []LeadRef) {
 		t.Helper()
 		if err := store.AttachSandbox(ctx, "t1", BoxRef{SandboxID: "box-1", CommandID: "cmd-" + row.LaunchID,

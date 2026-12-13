@@ -456,7 +456,7 @@ func applyOK(t *testing.T, e *Engine, doc string) []string {
 // id, so the job never reports done and every poll tick is a keepalive.
 func seedRunningRun(t *testing.T, e *Engine, turnID, sandboxID string) {
 	t.Helper()
-	store := sandbox.NewCoordStore(e.backends.Fleet)
+	store := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	ctx := t.Context()
 	// The seat's ID, as every launch records it: it names the seat's inbox,
 	// where a reply handed back is published (ADR-0013).

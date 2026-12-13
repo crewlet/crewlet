@@ -44,7 +44,7 @@ func (v *vanishing) MutateSandboxRun(ctx context.Context, turnID string,
 func TestAnAskWhoseRowWentMidWriteIsNotRecorded(t *testing.T) {
 	t.Parallel()
 	fleet := &vanishing{Fleet: memory.NewFleet()}
-	store := sandbox.NewCoordStore(fleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	run, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe",
 		Status: sandbox.StatusLaunching}, sandbox.Fence{})
 	if err != nil {

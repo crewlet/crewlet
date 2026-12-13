@@ -281,7 +281,7 @@ func wireAPI(
 			// THE FLEET'S RUNS, whose held calls the MCP answer lists, and
 			// what those calls would send, opened under this node's
 			// keyring, as cmd/crewlet hands both.
-			Sandbox:    sandbox.NewCoordStore(backends.Fleet),
+			Sandbox:    sandbox.NewCoordStore(backends.Fleet, unmeasuredFleet),
 			RunAnswers: e.AnswerSeal(),
 			HeldCalls:  sandbox.NewCallSeal(e.Cipher()),
 		},
@@ -468,3 +468,7 @@ func feedDeadLetters(e *engine.Engine) api.FeedDeadLetters {
 	}
 	return nil
 }
+
+// unmeasuredFleet is the fleet's time no beat has measured: this node's own
+// clock, which a run store built here judges a row's hold on.
+func unmeasuredFleet() fleettime.Clock { return fleettime.New(time.Now, nil) }

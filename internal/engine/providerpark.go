@@ -413,7 +413,21 @@ func (e *Engine) providerParkRefusal(handle string) (sandbox.Refusal, bool) {
 	if !next.IsZero() {
 		reason = limitReason(parking.basis.keys, next)
 	}
-	return sandbox.Refusal{Condition: waitProvider, Reason: reason, Until: next}, true
+	return sandbox.Refusal{Condition: waitProvider, Reason: reason, Until: e.atReceipt(next)}, true
+}
+
+// atReceipt is t, a model's limit or its probe's next call on this node's own
+// clock, converted at receipt to the deadline a held resume waits on (package
+// fleettime, "Converting at receipt"): what is left of it, d = t − now, minted
+// on the fleet's time read right after, held to fleettime.WindowClockErr. So
+// never early against this node's reading, and at most 4·WindowClockErr late.
+// Zero stays zero: only an event lifts that refusal.
+func (e *Engine) atReceipt(t time.Time) fleettime.Deadline {
+	if t.IsZero() {
+		return fleettime.Deadline{}
+	}
+	left := t.Sub(e.now()) //fleettime:local this node's own instant, read once
+	return e.FleetTime().WithinAtMost(fleettime.WindowClockErr).DeadlineIn(left)
 }
 
 // limitProbeNext is when the probe of the chain basis names makes its next
@@ -742,7 +756,7 @@ func (e *Engine) probeModels(ctx context.Context, c *Company, handle string, key
 // ([firstCallMembers]), which differs where the seat names its own reviewer: a
 // seat whose executor sits out a spent plan while its `llm_review` answers has
 // a run to review, and held on the executor's limit it waited out the vendor's
-// window. A later call meets its own limit mid-turn ([resumeRefusal]). The
+// window. A later call meets its own limit mid-turn ([Engine.resumeRefusal]). The
 // returned [chain.KnownLimit] is what a collected resume parks on
 // ([Engine.collectedRefusal]), keyless where a member refuses otherwise.
 func (e *Engine) providerRefusing(ctx context.Context, c *Company, handle string,
@@ -770,7 +784,7 @@ func (e *Engine) providerRefusing(ctx context.Context, c *Company, handle string
 		return sandbox.Refusal{}, chain.Limit{}, false
 	}
 	limit, _ := chain.KnownLimit(ctx, members)
-	return sandbox.Refusal{Condition: waitProvider, Reason: limitReason(keys, retry), Until: retry},
+	return sandbox.Refusal{Condition: waitProvider, Reason: limitReason(keys, retry), Until: e.atReceipt(retry)},
 		limit, true
 }
 

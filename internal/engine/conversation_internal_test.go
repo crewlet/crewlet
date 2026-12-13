@@ -430,7 +430,7 @@ func newConversingLaunch(t *testing.T, ceiling, spent int) conversingLaunch {
 	_ = bridge.Handler()
 	q := memory.New()
 	fleet := coordmemory.NewFleet()
-	pending := sandbox.NewCoordStore(fleet)
+	pending := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	heads := newHeadLog()
 	e := &Engine{backends: &Backends{Queue: q, Fleet: fleet}, bridge: bridge}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
@@ -1298,3 +1298,7 @@ func TestAnEndingTellsTheNextTurnAnUnkeptCaptureOnlyWhereItIsNewerThanTheRowsPla
 		t.Errorf("the next turn is not told the released turn's newest session was not kept:\n%s", block)
 	}
 }
+
+// unmeasuredFleet is the fleet's time no beat has measured: this node's own
+// clock, which a run store built here judges a row's hold on.
+func unmeasuredFleet() fleettime.Clock { return fleettime.New(time.Now, nil) }

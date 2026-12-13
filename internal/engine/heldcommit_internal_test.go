@@ -109,7 +109,7 @@ func TestALaterAttemptAnswersAHeldCallFromTheMarkItsClaimRead(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			seal := sandbox.NewCallSeal(valueRing(t, "k1"))
-			store := sandbox.NewCoordStore(coordmemory.NewFleet())
+			store := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 			launch := heldParked(t, store, seal, "run-1")
 
 			// THE FIRST ATTEMPT finds the call unmarked, its arguments

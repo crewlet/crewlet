@@ -90,7 +90,7 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// waiting in a seat's held inbox, from being closed under it.
 		if queue := e.backends.Queue; queue != nil {
 			sweeper, err := a2a.NewSweeper(a2a.NewCoordStore(fleet), queue,
-				colleagueOwed{engine: e, runs: sandbox.NewCoordStore(fleet)}, nil)
+				colleagueOwed{engine: e, runs: sandbox.NewCoordStore(fleet, e.FleetTime)}, nil)
 			if err != nil {
 				// Logged rather than fatal, as a2aService is: unswept
 				// channels degrade a company, not down it.
@@ -264,7 +264,7 @@ func (e *Engine) retireSeatRuns(ctx context.Context, seat uuid.UUID, handle, own
 		return maintenance.SeatRunsWaiting{}, fmt.Errorf("engine: this node has no fleet store, so it "+
 			"cannot tell whether retired seat %s left its executor in a box", seat)
 	}
-	runs, err := sandbox.NewCoordStore(e.backends.Fleet).ListActiveForSeatID(ctx, seat)
+	runs, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).ListActiveForSeatID(ctx, seat)
 	if err != nil {
 		return maintenance.SeatRunsWaiting{}, fmt.Errorf("engine: reading the executor records of "+
 			"retired seat %s: %w", seat, err)
@@ -308,7 +308,7 @@ func (e *Engine) rehomeSeatWork(ctx context.Context, seat uuid.UUID, handle stri
 		return fmt.Errorf("engine: this node has no fleet store, so it cannot tell which items "+
 			"retired seat %s's runs are on", seat)
 	}
-	runs, err := sandbox.NewCoordStore(e.backends.Fleet).ListActiveForSeatID(ctx, seat)
+	runs, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).ListActiveForSeatID(ctx, seat)
 	if err != nil {
 		return fmt.Errorf("engine: reading the runs of retired seat %s: %w", seat, err)
 	}

@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -24,7 +26,7 @@ func newStandingRuns(t *testing.T) standingRuns {
 	t.Helper()
 	ctx := t.Context()
 	s := standingRuns{runs: &countedRuns{runStore: memory.NewFleet()}, swe: uuid.New(), qa: uuid.New()}
-	s.store = sandbox.NewCoordStore(s.runs)
+	s.store = sandbox.NewCoordStore(s.runs, unmeasuredFleet)
 	for _, r := range []struct {
 		turn, handle string
 		seat         uuid.UUID
@@ -123,3 +125,7 @@ func turnsOf(runs []sandbox.PendingRun) []string {
 	slices.Sort(out)
 	return out
 }
+
+// unmeasuredFleet is the fleet's time no beat has measured: this node's own
+// clock, which a run store built here judges a row's hold on.
+func unmeasuredFleet() fleettime.Clock { return fleettime.New(time.Now, nil) }

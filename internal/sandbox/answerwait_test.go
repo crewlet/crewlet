@@ -121,13 +121,13 @@ func TestARefusalTheClockLiftsIsRecheckedWhenItLifts(t *testing.T) {
 	rig := newCoordRig(t)
 	conditions := answeredAndOwed(t, rig)
 	conditions.refuse(Refusal{Condition: "budget", Reason: "budget: day window resets soon",
-		Until: rig.now.Add(42 * time.Second)})
+		Until: deadlineAt(rig.now.Add(42 * time.Second))})
 	rig.fireRetries()
 	if got := rig.retries.delays(); !slices.Equal(got, []time.Duration{42 * time.Second}) {
 		t.Fatalf("waits %v, want the 42s to the window's end", got)
 	}
 
-	conditions.refuse(Refusal{Condition: "budget", Until: rig.now.Add(9 * time.Hour)})
+	conditions.refuse(Refusal{Condition: "budget", Until: deadlineAt(rig.now.Add(9 * time.Hour))})
 	rig.fireRetries()
 	if got := rig.retries.delays(); !slices.Equal(got, []time.Duration{answerWaitBackstop}) {
 		t.Fatalf("waits %v, want no longer than the backstop", got)
@@ -153,7 +153,7 @@ func TestARefusalNamingAnInstantAlreadyPastWaitsForItsSignal(t *testing.T) {
 			conditions := answeredAndOwed(t, rig)
 			conditions.refuse(Refusal{Condition: "provider",
 				Reason: "provider limit: default, the seat parked until its models answer",
-				Until:  until(rig.now)})
+				Until:  deadlineAt(until(rig.now))})
 			rig.fireRetries()
 			if got := rig.retries.delays(); !slices.Equal(got, []time.Duration{answerWaitBackstop}) {
 				t.Fatalf("a refusal naming %s waits %v, want the %v backstop", name, got,
@@ -191,7 +191,7 @@ func TestASignalThatRacesTheRefusalIsNotSleptThrough(t *testing.T) {
 		signalled = true
 		rig.coordinator.Readmit(conditionOwnership, "swe")
 		return Refusal{Condition: conditionOwnership, Reason: "the seat is being established",
-			Until: rig.now.Add(15 * time.Second)}, true
+			Until: deadlineAt(rig.now.Add(15 * time.Second))}, true
 	}
 	if rig.fireRetries() != 1 {
 		t.Fatal("the failed resume scheduled no retry")

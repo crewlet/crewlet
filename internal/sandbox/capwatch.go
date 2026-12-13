@@ -127,7 +127,7 @@ type capWatch struct {
 // node's with a turn cap, its end decided by nothing yet.
 func (w *Waiter) watchable(run PendingRun, now time.Time) bool {
 	return w.drivesRun(run) && run.Status == StatusRunning && run.SandboxID != "" && run.Ending == nil &&
-		run.Launch.TurnCap > 0 && !run.Launch.EndedAtTurnCap && !run.Held(now)
+		run.Launch.TurnCap > 0 && !run.Launch.EndedAtTurnCap && !run.Held(w.fleet())
 }
 
 // listing begins a listing of the runs and answers its number, which

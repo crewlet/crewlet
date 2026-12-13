@@ -305,7 +305,7 @@ func TestARunIsToldWhatBecameOfItsAsk(t *testing.T) {
 // stop on a question nobody was asked.
 func TestAnAskThatDidNotLandIsSaidToTheRun(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	run, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-1",
 		AgentHandle: "swe", Status: sandbox.StatusLaunching}, sandbox.Fence{})
 	if err != nil {
@@ -399,7 +399,7 @@ func (g *gatedTool) Call(context.Context, map[string]any) (tools.Result, error) 
 // Mutation: drop the gate's row read, and the asking job's submission lands.
 func TestAJobThatAskedCannotSubmit(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	run, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-1",
 		AgentHandle: "swe", Status: sandbox.StatusLaunching}, sandbox.Fence{})
 	if err != nil {
@@ -457,7 +457,7 @@ func TestAJobThatAskedCannotSubmit(t *testing.T) {
 // person a question it never asked.
 func TestAJobParkedOnItsOwnCallIsToldSoIfItSubmits(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	run, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-1",
 		AgentHandle: "swe", Status: sandbox.StatusLaunching}, sandbox.Fence{})
 	if err != nil {

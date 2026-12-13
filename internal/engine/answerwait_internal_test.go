@@ -183,8 +183,8 @@ func TestMayResumeAnswerNamesWhatEachRefusalWaitsOn(t *testing.T) {
 	if !refused || refusal.Condition != waitOwnership {
 		t.Fatalf("an unheld seat = %+v (%v), want refused on ownership", refusal, refused)
 	}
-	if beat := e.node.Host().HeartbeatInterval(); refusal.Until.Before(before.Add(beat)) ||
-		refusal.Until.After(time.Now().Add(beat)) {
+	if beat := e.node.Host().HeartbeatInterval(); refusal.Until.Shown().Before(before.Add(beat)) ||
+		refusal.Until.Shown().After(time.Now().Add(beat)) {
 		t.Errorf("ownership waits until %v, want one heartbeat (%v) on", refusal.Until, beat)
 	}
 
@@ -256,7 +256,7 @@ func TestABudgetRefusalNamesTheEndOfItsWindow(t *testing.T) {
 			if !held || refusal.Reason == "" || refusal.Condition != waitBudget {
 				t.Fatalf("budgetHold = %+v, %v, want the window holding the resume", refusal, held)
 			}
-			if !refusal.Until.Equal(berlinMidnight) {
+			if !refusal.Until.Equal(deadlineAt(berlinMidnight)) {
 				t.Errorf("the refusal lifts at %v, want the day's end %v", refusal.Until, berlinMidnight)
 			}
 		})
@@ -658,7 +658,7 @@ func TestAResumeRefusedForBudgetIsHeldOnItsWindow(t *testing.T) {
 	refused := executorHeadroom(t.Context(), staticRemaining{left: 40}, launchFloor{static: 50})
 	held := r.e.heldByBudget(t.Context(), r.e.Company(), "lead", refused)
 	if held == nil || !errors.Is(held, sandbox.ErrResumeHeld) ||
-		held.Refusal.Condition != waitBudget || !held.Refusal.Until.Equal(berlinMidnight) {
+		held.Refusal.Condition != waitBudget || !held.Refusal.Until.Equal(deadlineAt(berlinMidnight)) {
 		t.Fatalf("held = %+v, want the resume held on the day that starves it, until %v",
 			held, berlinMidnight)
 	}

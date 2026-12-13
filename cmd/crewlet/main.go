@@ -2115,7 +2115,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// the live panel lacks. The fleet's record, since a run is
 			// recovered by whichever node owns its seat and a per-node read
 			// drew a dashboard disagreeing with itself.
-			Sandbox: sandbox.NewCoordStore(e.Backends().Fleet),
+			Sandbox: sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime),
 			// Each asking agent's pending access review (ADR-0111).
 			Access: e,
 			// Who gave a run's recorded answer, which only the answer's seal
@@ -2133,7 +2133,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// its conversation's next), decided as the launch decides: off the
 			// fleet's run records and the member the node holding the seat
 			// would pick, asked of that node.
-			SessionRuns:     sandbox.NewCoordStore(e.Backends().Fleet),
+			SessionRuns:     sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime),
 			RelaunchTargets: e,
 			// What this node can say about the log's own history: how far each
 			// domain may be trimmed, what stops it, what replacing this node
@@ -2202,7 +2202,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// the operate grant.
 		Operate: api.OperateSources{Document: configSurface, People: e, Node: e,
 			Limits: e.Backends().Fleet, Storage: e.Backends().Fleet, Totals: e.Backends().Fleet,
-			Boxes: e.Backends().Fleet, Runs: sandbox.NewCoordStore(e.Backends().Fleet)},
+			Boxes: e.Backends().Fleet, Runs: sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime)},
 		// Whether this node can answer from the estate at all, for /ready:
 		// the engine's own verdict on keeping its seats, so the two agree.
 		// [engine.Engine.SeatsServiceable] rather than
@@ -2333,7 +2333,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// process hears mentions them; then every interval. Side by side, each
 	// read until it lands ([observe.Seeding]): in sequence a slow history seed
 	// starved the others.
-	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet), app.Stream())
+	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime), app.Stream())
 	seeding := observe.StartSeeding(ctx,
 		observe.HistorySeed(e.History(), func() *org.Organization {
 			_, composed := companyConfig(e)

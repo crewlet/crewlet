@@ -110,7 +110,7 @@ func rigRuns(t *testing.T, e *Engine, play fakePlayer) *runRig {
 	if e.backends == nil || e.backends.Fleet == nil {
 		t.Fatal("rigRuns needs an engine with a coordination store: a run's row is a fleet record")
 	}
-	return rigRunsOn(t, e, sandbox.NewCoordStore(e.backends.Fleet), play)
+	return rigRunsOn(t, e, sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), play)
 }
 
 // rigRunsOn is [rigRuns] over the given run store, for a case about what the

@@ -56,7 +56,7 @@ func TestARefusedContinuedLaunchIsHeldOnItsOwnFloor(t *testing.T) {
 			"saying what its floor is made of", refused)
 	}
 	held := r.e.heldByBudget(t.Context(), r.e.Company(), "lead", refused)
-	if held == nil || held.Refusal.Condition != waitBudget || !held.Refusal.Until.Equal(berlinMidnight) ||
+	if held == nil || held.Refusal.Condition != waitBudget || !held.Refusal.Until.Equal(deadlineAt(berlinMidnight)) ||
 		!strings.Contains(held.Refusal.Reason, "continues its session") {
 		t.Fatalf("held = %+v, want the resume held on the day that cannot carry its continued launch", held)
 	}

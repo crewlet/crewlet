@@ -30,6 +30,9 @@ func fleetOf(now func() time.Time) func() fleettime.Clock {
 // lapseAt is a lapse at at, minted on an unmeasured clock.
 func lapseAt(at time.Time) fleettime.Lapse { return clockAt(at).LapseIn(0) }
 
+// deadlineAt is a deadline at at, minted on an unmeasured clock.
+func deadlineAt(at time.Time) fleettime.Deadline { return clockAt(at).DeadlineIn(0) }
+
 // fleetNode is a node whose clock runs skew from the fleet's true time, its
 // measure of that off by err and known within.
 type fleetNode struct{ skew, err, within time.Duration }

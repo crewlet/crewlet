@@ -12,3 +12,10 @@ import (
 func Fleet(now func() time.Time) func() fleettime.Clock {
 	return func() fleettime.Clock { return fleettime.New(now, nil) }
 }
+
+// fleetAt is the fleet's time read at t, unmeasured.
+func fleetAt(t time.Time) fleettime.Clock { return fleettime.New(func() time.Time { return t }, nil) }
+
+// holdIn is a hold d from now on the wall clock, unmeasured, as the store under
+// test judges one: a negative d is a hold already past.
+func holdIn(d time.Duration) fleettime.Deadline { return Fleet(nil)().DeadlineIn(d) }

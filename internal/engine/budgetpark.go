@@ -303,7 +303,7 @@ func (e *Engine) budgetHold(ctx context.Context, c *Company, handle string, refu
 		return sandbox.Refusal{}, false
 	}
 	if refusing {
-		return sandbox.Refusal{Condition: waitBudget, Reason: refusingReason(r), Until: r.ends().Shown(),
+		return sandbox.Refusal{Condition: waitBudget, Reason: refusingReason(r), Until: r.ends(),
 			Window: launchRefusedIn(refused, r)}, true
 	}
 	r, starved, err := m.starved(ctx, floor.needs())
@@ -311,7 +311,7 @@ func (e *Engine) budgetHold(ctx context.Context, c *Company, handle string, refu
 		return sandbox.Refusal{}, false
 	}
 	return sandbox.Refusal{Condition: waitBudget, Reason: starvedReason(r, floor),
-		Until: r.ends().Shown(), Window: launchRefusedIn(refused, r)}, true
+		Until: r.ends(), Window: launchRefusedIn(refused, r)}, true
 }
 
 // refusingReason is the reason a seat waits on a window r with no room left:
