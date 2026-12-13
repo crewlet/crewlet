@@ -214,19 +214,42 @@ func ensureWebhook(ctx context.Context, opts Options) WebhookResult {
 		out.Blocked = &Unregistered{
 			Kind:    integration.FindingIngressBlocked,
 			Subject: name,
-			Detail: "the webhook named " + name + " at Datadog points at " +
-				current.URL + " rather than " + target + ", so this " +
-				"deployment receives none of the alerts it names",
+			Detail:  drift(current, want),
 		}
 	default:
 		if err := opts.Client.UpdateWebhook(ctx, opts.Creds, want); err != nil {
-			out.Err = fmt.Errorf("move the webhook named %q to %s: %w",
-				name, target, integration.Reject(err, Status(err)))
+			out.Err = fmt.Errorf("rewrite the webhook named %q: %w",
+				name, integration.Reject(err, Status(err)))
 			return out
 		}
 		out.Updated = true
 	}
 	return out
+}
+
+// drift says how a definition at Datadog differs from the one this deployment
+// writes. Named field by field: a check that blamed the address for a changed
+// payload template would send an operator to fix a URL that is right.
+func drift(current, want Webhook) string {
+	if current.URL != want.URL {
+		return "the webhook named " + want.Name + " at Datadog points at " +
+			current.URL + " rather than " + want.URL + ", so this " +
+			"deployment receives none of the alerts it names"
+	}
+	var fields []string
+	if !sameJSONText(current.Payload, want.Payload) {
+		fields = append(fields, "payload template")
+	}
+	if !sameJSONText(current.CustomHeaders, want.CustomHeaders) {
+		fields = append(fields, "token header")
+	}
+	if !strings.EqualFold(current.EncodeAs, want.EncodeAs) {
+		fields = append(fields, "encoding")
+	}
+	return "the webhook named " + want.Name + " at Datadog differs from this " +
+		"deployment's in its " + strings.Join(fields, ", ") + ", so its " +
+		"deliveries may be refused or arrive without what the engine reads " +
+		"until the next pass rewrites it"
 }
 
 // sameWebhook reports whether a definition is already what this deployment

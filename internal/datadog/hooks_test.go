@@ -506,3 +506,38 @@ func TestADisconnectWithNoPublicBaseWithdrawsNothing(t *testing.T) {
 		t.Error("a webhook was deleted by a node that could not name its own address")
 	}
 }
+
+// A CHECK NAMES WHAT DRIFTED: a definition at the right address with another
+// template is reported as its template, never as an address that is right.
+//
+// Mutation: report every drift as a moved address and it goes red.
+func TestACheckNamesTheFieldThatDrifted(t *testing.T) {
+	t.Parallel()
+	reg := newRegion(t)
+	orgOK(reg)
+	noSeats(reg)
+	held := &stored{}
+	serveWebhook(reg, held)
+
+	if _, err := datadog.Reconcile(
+		context.Background(), hookOptions(t, reg, base)); err != nil {
+		t.Fatalf("first pass: %v", err)
+	}
+	held.hook.Payload = `{"id": "$ID", "tags": "$TAGS"}`
+	opts := hookOptions(t, reg, base)
+	opts.ReadOnly = true
+	res, err := datadog.Reconcile(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if held.updates != 0 {
+		t.Error("a read-only pass rewrote the definition")
+	}
+	if res.Webhook == nil || res.Webhook.Blocked == nil {
+		t.Fatalf("result = %+v, want the drift reported", res.Webhook)
+	}
+	detail := res.Webhook.Blocked.Detail
+	if !strings.Contains(detail, "payload template") || strings.Contains(detail, "points at") {
+		t.Errorf("detail = %q, want it to name the payload template, not the address", detail)
+	}
+}
