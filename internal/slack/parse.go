@@ -352,7 +352,8 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, _ *notify.Regist
 const DeliveryWindow = 24*time.Hour + 6*time.Minute
 
 // eventInstant is a message's ts as an instant, or the event's event_ts where
-// it carries no ts of its own.
+// it carries no ts of its own. Only a new message wakes (an edit, a deletion
+// or a reaction is skipped before this, [SkipReason]), so ts is the message's.
 func eventInstant(event map[string]any, ts string) time.Time {
 	if ts == "" {
 		ts = str(event, "event_ts")

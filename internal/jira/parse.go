@@ -132,10 +132,11 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 		notify.Sequenced{At: notify.UnixMilli(w.Body["timestamp"]), Late: DeliveryWindow}), nil
 }
 
-// DeliveryWindow is the latest Jira Cloud delivers a webhook: five retries,
-// each 5 to 15 minutes after the one before (developer.atlassian.com, Jira
-// Cloud "Webhooks", "Retry policy").
-const DeliveryWindow = 5 * 15 * time.Minute
+// DeliveryWindow is how late a Jira delivery's instant is honoured: a day,
+// the bound the vendors that retry within one share. Jira Cloud's own is
+// shorter, five retries each 5 to 15 minutes after the one before
+// (developer.atlassian.com, Jira Cloud "Webhooks", "Retry policy").
+const DeliveryWindow = 24 * time.Hour
 
 // route is the routing rule [Parser.Parse] describes.
 func (p *Parser) route(ctx context.Context, w types.RawWebhook, reg *notify.Registry) []notify.Routed {

@@ -200,11 +200,10 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 		notify.Sequenced{At: notify.UnixMilli(w.Body["timestamp"]), Late: DeliveryWindow}), nil
 }
 
-// DeliveryWindow is the latest a Confluence webhook is taken to arrive.
-// Confluence documents no retry policy, so it is held to the one Atlassian
-// documents for Jira Cloud's webhooks: five retries, each 5 to 15 minutes
-// after the one before (developer.atlassian.com, "Retry policy").
-const DeliveryWindow = 5 * 15 * time.Minute
+// DeliveryWindow is how late a Confluence delivery's instant is honoured: a
+// day, the bound the vendors that retry within one share. Confluence documents
+// no retry window (developer.atlassian.com, Confluence "Webhooks").
+const DeliveryWindow = 24 * time.Hour
 
 // route turns one delivery into the copies [Parser.Parse] sequences.
 func (p *Parser) route(ctx context.Context, w types.RawWebhook, reg *notify.Registry) []notify.Routed {
