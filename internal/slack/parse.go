@@ -345,11 +345,11 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, _ *notify.Regist
 	}}, nil
 }
 
-// DeliveryWindow is the latest Slack delivers an event: three retries within
-// about six minutes, never an event more than two hours late by default, and
-// hourly retries for 24 hours under the Delayed Events setting
+// DeliveryWindow is the latest Slack delivers an event: three retries, the last
+// five minutes after the first, then hourly for 24 hours under the Delayed
+// Events setting; without it no event more than two hours late
 // (docs.slack.dev/apis/events-api, "Retries" and "Delayed events retry").
-const DeliveryWindow = 24 * time.Hour
+const DeliveryWindow = 24*time.Hour + 6*time.Minute
 
 // eventInstant is a message's ts as an instant, or the event's event_ts where
 // it carries no ts of its own.
