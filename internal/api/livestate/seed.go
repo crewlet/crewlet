@@ -79,10 +79,8 @@ func (s *LiveState) SeededFrom() (eventfan.Coverage, bool) {
 }
 
 // seedTurns sets each seat's last turn and parked turn from its stored turns,
-// returning the agent ids of the seats it moved.
-//
-// BY THE TURN'S AGENT ID, the row's only seat identity: two seats may share
-// the role name it ran under.
+// returning the agent ids of the seats it moved. BY THE TURN'S AGENT ID, the
+// row's only seat identity: two seats may share the role name it ran under.
 //
 // A SEED FILLS ONLY WHAT NO LIVE EVENT SET since the last feed gap (package
 // doc's ORDERING): a parked turn the stream has not moved or seen end; the
