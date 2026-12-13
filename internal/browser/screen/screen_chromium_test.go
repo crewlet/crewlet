@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image/jpeg"
 	"io"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -887,13 +889,15 @@ func (o heldJob) Opening(seat uuid.UUID, turn, launch string) (*control.Job, htt
 // incarnation holds the seat and answers the input channel from the bridge's
 // openings, node-a asks it as the route serving the person does, and node-a
 // watches the job, so the box sends the frames a person's points are read
-// from. owner and epoch are the person's tenure, seq their last batch.
+// from. owner and epoch are the person's tenure, seq their last batch, and
+// handOn the panel's figures their next batch carries.
 type acting struct {
 	*crossHolding
 	inputs     *control.Inputs
 	owner      coord.BrowserControlOwner
 	epoch, seq int64
 	watched    int64
+	handOn     []browser.LatencySample
 }
 
 // actOn arms c for a person's input across the channel, watches the job, and
@@ -955,9 +959,9 @@ func (a *acting) frame(t *testing.T) browser.FrameMeta {
 
 // act is the person's next batch of events, its points read from the newest
 // frame, asked of the seat's holder through the channel as their node asks
-// it: their take and the watch renewed first, and the batch asked again
-// unchanged while its outcome is pending or unheard, as the route's retry
-// is, until the box played it within crossWithin.
+// it, with the figures handed on: their take and the watch renewed first, and
+// the batch asked again unchanged while its outcome is pending or unheard, as
+// the route's retry is, until the box played it within crossWithin.
 func (a *acting) act(t *testing.T, events ...browser.Event) control.InputHeard {
 	t.Helper()
 	a.seq++
@@ -977,16 +981,55 @@ func (a *acting) act(t *testing.T, events ...browser.Event) control.InputHeard {
 		}
 		a.watch(t)
 		heard, err := a.inputs.Ask(ctx, control.Input{Seat: a.seat, Turn: "run-1", Launch: a.launch,
-			Owner: a.owner, Epoch: a.epoch, Batch: &b})
+			Owner: a.owner, Epoch: a.epoch, Batch: &b, Latency: a.handOn})
 		switch {
 		case err != nil:
 			t.Fatalf("batch %d was played within no %s", a.seq, crossWithin)
 		case heard.Answered && (heard.Result == control.InputApplied || heard.Result == control.InputRefused):
+			a.handOn = nil
 			return heard
 		case heard.Answered && heard.Result != control.InputPending:
 			t.Fatalf("batch %d was answered %+v, want it played", a.seq, heard)
 		}
 	}
+}
+
+// shown waits for the frame the box sent its hub tagged with the person's
+// batch seq, failing t on none within crossWithin.
+func (a *acting) shown(t *testing.T, seq int64) {
+	t.Helper()
+	a.hub.next(t, fmt.Sprintf("frame tagged with batch %d", seq), 0, func(h heard) bool {
+		return h.verb == "frame" && h.meta.Batch != nil && h.meta.Batch.Epoch == a.epoch && h.meta.Batch.Seq == seq
+	})
+}
+
+// tagged is whether a frame the box sent its hub carried the tag of the
+// person's batch seq.
+func (a *acting) tagged(seq int64) bool {
+	a.hub.mu.Lock()
+	defer a.hub.mu.Unlock()
+	for _, h := range a.hub.all {
+		if b := h.meta.Batch; h.verb == "frame" && b != nil && b.Epoch == a.epoch && b.Seq == seq {
+			return true
+		}
+	}
+	return false
+}
+
+// boxFigures is each box_ms the frames the box sent its hub carried for a
+// batch of the person's tenure, the first frame tagged with each batch.
+func (a *acting) boxFigures() []int64 {
+	a.hub.mu.Lock()
+	defer a.hub.mu.Unlock()
+	seen := map[int64]bool{}
+	var figures []int64
+	for _, h := range a.hub.all {
+		if b := h.meta.Batch; h.verb == "frame" && b != nil && b.Epoch == a.epoch && !seen[b.Seq] {
+			seen[b.Seq] = true
+			figures = append(figures, b.BoxMS)
+		}
+	}
+	return figures
 }
 
 // listed waits for the next state the box sent its hub that found holds.
@@ -1033,17 +1076,17 @@ at('pick').addEventListener('change', () => beacon('pick-' + at('pick').value))
 </script>`
 
 // A PERSON'S CLICKS, TYPING AND ANSWERS LAND IN A REAL BROWSER ACROSS THE
-// WIRE: each batch asked through the input channel of the seat's holder,
-// queued by the job's control under the person's hold, polled by the real
-// relay through the bridge, played by the box helper in a pinned Chromium,
-// its outcome handed back the same way. A click lands, as the page's beacon
-// says; text lands whole in a text field, and a password field refuses it
-// sensitive_field; a confirm() is answered by a dialog event, a popup
-// select's option chosen by a select event, and a copy of a field's text,
-// selected whole, hands it back uncut. Both pins, each its Node.
-//
-// Mutations, each red: drop the guard (the box's); queue no batch for the
-// box; hand back no copied text across the channel.
+// WIRE, each batch asked of the seat's holder through the input channel and
+// played by the box helper in a pinned Chromium as the real relay polls the
+// job's control through the bridge, its outcome handed back the same way: a
+// click lands, as the page's beacon says; text lands whole in a text field,
+// refused sensitive_field in a password field; a confirm() is answered by a
+// dialog event, a select's option chosen by a select event; a copy hands the
+// field's text back uncut; a frame after a batch carries its tag, none the
+// click opening the confirm(); and the hold's trace has the box's figures and
+// the panel's, once a batch. Both pins, each its Node. Mutations, each red:
+// drop the guard (the box's); queue no batch; hand back no copied text, or no
+// figures; hand the control no tag; tell the screen of a batch under a dialog.
 func TestAPersonsClicksTypingAndAnswersLandInARealBrowserAcrossTheWire(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		c := crossHold(t, env, boxhelpertest.Options{})
@@ -1066,10 +1109,17 @@ func TestAPersonsClicksTypingAndAnswersLandInARealBrowserAcrossTheWire(t *testin
 		const words = "Grüße, Jane ✓"
 		played(t, "the text typed in #name", a.act(t, clickAt(170, 95), typedText(words)), 2, "")
 		beaconed("the text typed", "name-"+words)
+		typed := a.seq
+		a.shown(t, typed)
+		a.handOn = []browser.LatencySample{{Seq: typed, KeyToPaintMS: 140}}
 		played(t, "the text typed in the password field", a.act(t, clickAt(170, 155), typedText("1234")), 1,
 			browser.RefusedSensitiveField)
 
+		// A BATCH GIVES EACH MEASURE ONE FIGURE: the panel's second for the
+		// typed batch is dropped.
+		a.handOn = []browser.LatencySample{{Seq: typed, KeyToPaintMS: 9000}, {Seq: a.seq, KeyToPaintMS: 95}}
 		played(t, "the click that asks confirm()", a.act(t, clickAt(170, 215)), 1, "")
+		asking := a.seq
 		var dialog string
 		a.listed(t, "the confirm listed", func(s browser.State) bool {
 			if len(s.Dialogs) != 1 || s.Dialogs[0].Type != browser.DialogConfirm {
@@ -1081,6 +1131,7 @@ func TestAPersonsClicksTypingAndAnswersLandInARealBrowserAcrossTheWire(t *testin
 		played(t, "the confirm's answer", a.act(t, browser.Event{Kind: browser.EventDialog, Dialog: dialog,
 			Action: string(browser.DialogAccept)}), 1, "")
 		beaconed("the confirm's answer", "confirm-true")
+		a.shown(t, a.seq)
 
 		played(t, "the click on the select", a.act(t, clickAt(170, 275)), 1, "")
 		var offer string
@@ -1103,7 +1154,39 @@ func TestAPersonsClicksTypingAndAnswersLandInARealBrowserAcrossTheWire(t *testin
 			t.Errorf("the copy handed back %q, cut %t, want Lovelace whole", copied.Played.Copied,
 				copied.Played.CopiedCut)
 		}
+
+		// THE TRACE'S FIGURES, once the frame showing the last batch came: at
+		// most nineteen samples, so the nearest rank's p95 is the largest.
+		a.shown(t, a.seq)
+		if a.tagged(asking) {
+			t.Errorf("a frame came tagged with batch %d, the click that opened the confirm(), want none", asking)
+		}
+		if _, ended, err := a.leases.EndBrowserControl(t.Context(), a.launch, a.owner, a.epoch,
+			coord.ControlReleased); err != nil || !ended {
+			t.Fatalf("release the control on the twin: %v, %v", ended, err)
+		}
+		l, box := a.traced(t, "once the person let go", a.epoch).Latency, a.boxFigures()
+		if l == nil || l.KeyToPaint == nil || *l.KeyToPaint != (types.LatencyMeasure{Samples: 2, P50MS: 95,
+			P95MS: 140}) || l.Box == nil || l.Box.Samples != len(box) || l.Box.P95MS != slices.Max(box) ||
+			!slices.Contains(box, l.Box.P50MS) || l.Box.P50MS > l.Box.P95MS {
+			t.Errorf("the hold's trace carries the latency %s, want the panel's two figures, 95 and 140, and the "+
+				"box's of the frames tagged, %v", latencyOf(l), box)
+		}
 	})
+}
+
+// latencyOf is l as a failure says it.
+func latencyOf(l *types.HoldLatency) string {
+	if l == nil {
+		return "none"
+	}
+	measure := func(m *types.LatencyMeasure) string {
+		if m == nil {
+			return "none"
+		}
+		return fmt.Sprintf("%+v", *m)
+	}
+	return "key_to_paint " + measure(l.KeyToPaint) + ", box " + measure(l.Box)
 }
 
 // clickAt is a person's left click at x, y, on the frame the batch names.
