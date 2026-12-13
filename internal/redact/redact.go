@@ -1333,7 +1333,7 @@ func awsLines[T textual](text T, start, end int, prior [][2]int) aValue {
 	}
 	head, lead := min(len(prefix), keyHead(text, lo, start)), leadingSpace(text[lo:start])
 	// The first line neither blank nor its gutter alone, within the bound.
-	bound := runBound(text, start)
+	bound := runBound(segmentStart(text, start))
 	p := next
 	var content T
 	lineLead := 0
@@ -2336,6 +2336,10 @@ type valueRead[T textual] struct {
 	none    [3]bool
 	read    [3]bool
 	los     [3]int
+	// seg is where the key's line, real or a string's, begins, once segRead
+	// ([valueRead.segment]).
+	seg     int
+	segRead bool
 	wrapper T
 	pick    int
 	// later is whether the wrapper is the string's first piece's, the key
@@ -2926,7 +2930,7 @@ func (r *valueRead[T]) runOn(content T, at, n, g, k int, rest T, next int) {
 func (r *valueRead[T]) runBelow(sep int, v *aValue) (ok bool, at int) {
 	lineEnd, pos := lineAt(r.whole, sep)
 	crossed := !escapedOnly(lineEnd, pos, len(r.whole))
-	for bound := runBound(r.whole, r.start); pos >= 0 && pos < bound; {
+	for bound := runBound(r.segment()); pos >= 0 && pos < bound; {
 		// Read whole, a line with no blank, `-` or backslash in it is
 		// neither indented nor an item, so it opens no run ([runLine]); with
 		// no quote either and not blank, under a key whose line holds
@@ -2949,7 +2953,7 @@ func (r *valueRead[T]) runBelow(sep int, v *aValue) (ok bool, at int) {
 	}
 	if pos >= 0 && pos < len(r.whole) || r.form != runBlock {
 		// None within the bound, or no line below yet.
-		return false, min(len(r.whole), runBound(r.whole, r.start))
+		return false, min(len(r.whole), runBound(r.segment()))
 	}
 	*v = r.decided(r.end, r.end, len(r.whole), false)
 	return true, 0
@@ -3019,7 +3023,7 @@ func (r *valueRead[T]) runAt(v *aValue, pos, lineEnd, next, bound int, crossed b
 // pos, the next at next ([valueRead.runBelow]), from a `#` value on the key's
 // line where one stands ([hashValue]).
 func (r *valueRead[T]) runFrom(st lineRun, pos, next int) aValue {
-	bound := runBound(r.whole, r.start)
+	bound := runBound(r.segment())
 	_, from := runLine(st, r.whole, pos)
 	to, stop := runOn(st, r.whole, pos, bound)
 	if r.hash > 0 {
@@ -3164,7 +3168,7 @@ func leadingMarkers[T textual](content T) int {
 func (r *valueRead[T]) gutter(crossed bool) T {
 	k := gutterIndex(crossed)
 	if !r.read[k] {
-		lo := segmentStart(r.text, r.start)
+		lo := r.segment()
 		found := lo == 0 || r.text[lo-1] == '\n' || lo >= 2 && tEqual(r.text[lo-2:lo], `\n`)
 		if !crossed && found && (lo == 0 || r.text[lo-1] == '\n') {
 			if open := stringOpening(r.text, lo, r.start, r.prior); open > lo {
@@ -3197,6 +3201,16 @@ func (r *valueRead[T]) gutter(crossed bool) T {
 		r.read[k] = true
 	}
 	return r.gutters[k]
+}
+
+// segment is where the key's line, real or a string's, begins
+// ([segmentStart]), read once for the gutter and the run's bound: both read
+// back from the key, where the text and the whole agree.
+func (r *valueRead[T]) segment() int {
+	if !r.segRead {
+		r.seg, r.segRead = segmentStart(r.text, r.start), true
+	}
+	return r.seg
 }
 
 // flatLineAt is whether the line from pos in s, read whole to its break as
