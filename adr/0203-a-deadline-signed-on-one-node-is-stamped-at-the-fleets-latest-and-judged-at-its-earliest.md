@@ -138,6 +138,15 @@
   - `internal/api/queries.TestTheLatestRunPrefersNewerTruthOverAStaleLiveRun`
   - `internal/advisor/duty.TestALineIsWrittenOnlyWhileThisHoldersOwnClaimStands`
   - `internal/advisordomain.TestAnInterruptedRunBeginsAtItsDeadHoldersFleetStart`
+  - `internal/fleettime.TestStartedMeasuredStampsWhatStartedStampsAndSaysWhetherAMeasureBoundIt`
+  - `internal/queue/memory.TestConformance` and `internal/queue/jetstream.TestConformance`, for queuetest's `publish_mints_a_zero_timestamp_from_the_contracts_mint` and `a_set_timestamp_is_kept`
+  - `internal/engine.TestTheEventMintCountsTheInstantsItStampsOnItsOwnClock`
+  - `internal/engine.TestEveryEventInstantANodeMakesComesFromItsMint`
+  - `internal/engine.TestAHeldParkNoticeCarriesOneInstantThroughEveryAttempt`
+  - `internal/coalesce.TestARecordSealedWithNoInstantCarriesOneInstantThroughEveryAttempt`
+  - `internal/sandbox.TestALaunchsTwoCopiesCarryOneInstant`
+  - `internal/sandbox.TestACompletionsTwoCopiesCarryOneInstant`
+  - `internal/a2a.TestAWakeCarriesTheInstantItsChannelRecorded`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -324,6 +333,40 @@ register, or a measure erring past `objstore.AssumedClockSkew` (or past a
 tighter cap a window asks, `fleettime.Clock.WithinAtMost`). Then a deadline is
 honoured late or refused early by the two raw clocks' difference, and an
 unmeasured signer ahead of the fleet stamps a later expiry than it should.
+
+## An event's instant
+
+**The queue mints an event's instant as it publishes it.** An event whose
+`timestamp` is zero takes the publishing client's mint (`queue.WithMint`,
+applied in `queue.Options.Stamp` before any listener, consumer or broadcast
+sees it); one that names an instant keeps it. The engine's mint is one
+function: `Started`'s latest edge on fleet time held to
+`fleettime.WindowClockErr`, read without waiting
+(`fleettime.Clock.StartedMeasured`). Unmeasured it is the node's own clock,
+and counted (`crewlet.events.instants.unmeasured`). So events two measured
+nodes publish order on the fleet's time within 2·`WindowClockErr`, where raw
+clocks put them as far apart as the nodes' skew.
+
+**A producer that publishes one value more than once seals its instant from
+the same mint as it builds it**: a held park notice, a coalesced record, the
+two copies of an executor's launch and completion announcements. The instant
+is half the store's `(event_time, event_id)` key, so a retry or a second copy
+the queue minted anew would be a second row. a2a stamps a channel's row and
+the wake it sends from one reading of the mint.
+
+**The type is `Started`**: its readers order and age events, and its mint is
+the edge that never ages one early. `Happened` would make every publish wait
+for a measure. P3 retypes `events.Event.Timestamp` to it, with the same JSON.
+
+Rejected, **the broker's stamp** (JetStream's message time):
+
+- the event store's row is written by the publishing node's publish
+  listener (`observe.Writer`), which runs before any acknowledgement and
+  sees no broker stamp;
+- custody reads another stream, whose leader stamps another instant;
+- a live feed hands the handler the event without the message's metadata;
+- each re-publish of one value is stamped anew, and the instant is half the
+  retry identity the store collapses on.
 
 ## Why the obvious alternative is wrong
 

@@ -1289,6 +1289,10 @@ fields kept verbatim in `Extra`, and re-publishes losslessly.
 
 Changes are additive-only: new fields get defaults, existing fields are never removed, and an unknown event type round-trips losslessly rather than being dropped (a rolling upgrade puts unknown types on the wire both ways). Every backend retains each subscription's undelivered backlog until consumed, so a restart resumes cleanly; durable, replayable event history is the [event store](../guides/deployment.md#the-event-store), not the queue. The queue keeps no ledger of everything published (the mailbox semantic): on the work-queue streams an acked message is gone at once. The one stream that keeps history is `CREWLET_EVENTS`, by **age** (`stream.event_retention_hours`, 30 days by default) rather than until someone reads it.
 
+### An event's instant
+
+**The queue stamps an event's `timestamp` as it publishes it**, when the event names none: the publishing node's reading of the [fleet's time](../guides/deployment.md#every-machines-clock), at its latest edge, held to 10 seconds and never waiting for a measure, so events two nodes publish order within 20 seconds of the fleet's time. A node that has not measured stamps its own clock and counts the event on `crewlet.events.instants.unmeasured`. An event that names an instant keeps it: a relayed event keeps its first publisher's, and a producer that publishes one event more than once (a retry through a broker outage, a copy to two topics) fixes its instant as it builds it, so every copy is the one row the event store keys on its instant and id ([ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md#an-events-instant)).
+
 ---
 
 ## Reading the fleet's history
