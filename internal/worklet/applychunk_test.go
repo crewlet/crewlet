@@ -46,7 +46,7 @@ func TestACollectionsRowsSurviveEveryChunkWidth(t *testing.T) {
 	}
 
 	// In rows per statement: 0 degrades to one row, 4 chunks a two-column
-	// collection two rows at a time and a nine-column one at one, 20 puts
+	// collection two rows at a time and a ten-column one at one, 20 puts
 	// six rows of a three-column one in a statement, 200 covers the
 	// fixture, and the probed limit (-1) runs last, as production does.
 	dumps := map[int][]string{}

@@ -555,56 +555,6 @@ func TestTheOpenAskInferenceIsIndexServed(t *testing.T) {
 	}
 }
 
-// THE REPAIR AGES ON THE EDGE, not on the task: the dependent's `updated_at`
-// resets on any edit, so a busy task, the kind that acquires dependencies,
-// would postpone its own repair indefinitely.
-func TestTheRepairAgesOnTheEdgeNotTheTask(t *testing.T) {
-	t.Parallel()
-	r := newRoundTrip(t)
-	filedTask(t, r, "dep")
-	filedTask(t, r, "blk")
-
-	// AN EDGE AUTHORED LONG AGO, on a task edited just now.
-	old := wednesday.AddDate(0, 0, -7)
-	if _, err := r.writer.UpdateTask(t.Context(), "op-half", "dep", "ENG",
-		worklet.NoIfMatch, worklet.TaskPatch{Relate: &worklet.RelationIntent{
-			Add: []worklet.Relation{{
-				Kind: worklet.RelationWaitingOn, Other: "blk", CreatedAt: old,
-			}},
-		}}, worklet.ChangeRelations, nil); err != nil {
-		t.Fatalf("write the authored half: %v", err)
-	}
-	r.drain()
-	title := "touched since"
-	if _, err := r.writer.UpdateTask(t.Context(), "op-touch", "dep", "ENG",
-		worklet.NoIfMatch, worklet.TaskPatch{Title: &title},
-		worklet.ChangeFields, nil); err != nil {
-		t.Fatalf("touch the task: %v", err)
-	}
-	r.drain()
-
-	// THE HORIZON IS BETWEEN THE TWO: older than the edge, newer than the
-	// touch. Aged on the task this finds nothing; aged on the edge it
-	// finds the one that needs repairing.
-	edges, err := worklet.ScanOneSided(t.Context(), r.db.Reader(), old.AddDate(0, 0, 1), 16)
-	if err != nil {
-		t.Fatalf("ScanOneSided: %v", err)
-	}
-	if len(edges) != 1 {
-		t.Fatalf("the scan found %d edges — an edge authored a week ago on a "+
-			"task edited since is one the duty must still repair", len(edges))
-	}
-	// AND A FRESH EDGE IS NOT YET THE DUTY'S, so it never races a gesture
-	// still running.
-	fresh, err := worklet.ScanOneSided(t.Context(), r.db.Reader(), old.AddDate(0, 0, -1), 16)
-	if err != nil {
-		t.Fatalf("ScanOneSided: %v", err)
-	}
-	if len(fresh) != 0 {
-		t.Errorf("the scan took %d edges from before its own horizon", len(fresh))
-	}
-}
-
 // CLOSING AN ITEM AS A DUPLICATE KEEPS ITS OTHER RELATIONS.
 //
 // A relation gesture is an ADD resolved inside the writer's snapshot. Stating

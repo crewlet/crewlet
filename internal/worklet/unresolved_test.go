@@ -188,7 +188,7 @@ func TestTheDutyDoesNotCountAnUnknownClose(t *testing.T) {
 	lossy, lost := r.lossyWriter(t)
 	lost.dropFor("dup")
 	worker, err := maintenance.New(maintenance.Options{
-		Jobs: worklet.Jobs(worklet.DutyDeps{DB: r.db, Writer: lossy, NodeID: "node-a"}),
+		Jobs: worklet.Jobs(worklet.DutyDeps{DB: r.db, Writer: lossy, NodeID: "node-a", LogClock: r.log}),
 		Now:  func() time.Time { return wednesday },
 	})
 	if err != nil {
