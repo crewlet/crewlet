@@ -101,7 +101,8 @@ func TestTheEventMintNeverStepsBackAcrossMeasures(t *testing.T) {
 
 			later := tc.later
 			c.reading.Store(&clockReading{fleet: &later})
-			if edge := wall.Add(-later.offset + later.within); !edge.Before(first) {
+			edge := wall.Add(-later.offset + later.within)
+			if !edge.Before(first) { //fixedwait:stated instants the case's fixed wall clock set
 				t.Fatalf("the later measure's edge %v is not before the first instant %v: "+
 					"the case stages no step back", edge, first)
 			}
@@ -111,7 +112,7 @@ func TestTheEventMintNeverStepsBackAcrossMeasures(t *testing.T) {
 
 			wall = wall.Add(10 * time.Second)
 			want := wall.Add(-later.offset + later.within)
-			if !want.After(first) {
+			if !want.After(first) { //fixedwait:stated instants the case's fixed wall clock set
 				t.Fatalf("the advanced edge %v does not pass %v: the case stages no catch-up", want, first)
 			}
 			if got := mint().Shown(); !got.Equal(want) {
