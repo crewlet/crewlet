@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -18,11 +19,29 @@ import (
 // wall clock, time.Now outside a test.
 func newEventMint(c *fleetClock, rec *metrics.Recorder, now func() time.Time) func() fleettime.Started {
 	clock := c.clock(now).WithinAtMost(fleettime.WindowClockErr)
+	// MONOTONIC ACROSS MEASURES: a measured instant is held at the latest one
+	// minted before it, since a later measure (a shrunk within, a larger
+	// offset) can put the edge earlier, and the queue orders a seat's events
+	// by instant. Bounded: a measured stamp leads the fleet's time by at most
+	// twice the within it was read with, 2*WindowClockErr under the cap
+	// (ADR-0203, "An event's instant").
+	var last atomic.Pointer[fleettime.Started]
 	return func() fleettime.Started {
 		at, measured := clock.StartedMeasured()
-		if !measured && rec != nil {
-			rec.Add(metrics.EventInstantsUnmeasured, 1, nil)
+		if !measured {
+			if rec != nil {
+				rec.Add(metrics.EventInstantsUnmeasured, 1, nil)
+			}
+			return at
 		}
-		return at
+		for {
+			held := last.Load()
+			if held != nil && !at.After(*held) {
+				return *held
+			}
+			if last.CompareAndSwap(held, &at) {
+				return at
+			}
+		}
 	}
 }

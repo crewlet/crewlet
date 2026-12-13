@@ -73,6 +73,55 @@ func TestTheEventMintCountsTheInstantsItStampsOnItsOwnClock(t *testing.T) {
 	}
 }
 
+// A MEASURED INSTANT NEVER STEPS BACK: a later measure that puts the fleet's
+// latest edge earlier, by a shrunk within or a larger offset, mints the
+// instant already minted, and the mint follows its edge again once the clock
+// passes it. The queue orders a seat's events by these instants, so a step
+// back would reorder a thread.
+//
+// Mutation: return the edge unheld, and each case mints an earlier instant;
+// hold every instant at the first, and the clock passing it is not followed.
+func TestTheEventMintNeverStepsBackAcrossMeasures(t *testing.T) {
+	t.Parallel()
+	const ahead = time.Hour
+	for _, tc := range []struct {
+		name  string
+		later fleetMeasure
+	}{
+		{"a shrinking within", fleetMeasure{offset: ahead, within: time.Second}},
+		{"a stepped-back offset", fleetMeasure{offset: ahead + 3*time.Second, within: 5 * time.Second}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := newFleetClock()
+			wall := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+			mint := newEventMint(c, nil, func() time.Time { return wall })
+			c.reading.Store(&clockReading{fleet: &fleetMeasure{offset: ahead, within: 5 * time.Second}})
+			first := mint().Shown()
+
+			later := tc.later
+			c.reading.Store(&clockReading{fleet: &later})
+			if edge := wall.Add(-later.offset + later.within); !edge.Before(first) {
+				t.Fatalf("the later measure's edge %v is not before the first instant %v: "+
+					"the case stages no step back", edge, first)
+			}
+			if held := mint().Shown(); !held.Equal(first) {
+				t.Errorf("a later measure minted %v, before the instant already minted, %v", held, first)
+			}
+
+			wall = wall.Add(10 * time.Second)
+			want := wall.Add(-later.offset + later.within)
+			if !want.After(first) {
+				t.Fatalf("the advanced edge %v does not pass %v: the case stages no catch-up", want, first)
+			}
+			if got := mint().Shown(); !got.Equal(want) {
+				t.Errorf("once the clock passed the held instant the mint stamped %v, want its edge %v",
+					got, want)
+			}
+		})
+	}
+}
+
 // EVERY EVENT INSTANT A NODE MAKES COMES FROM ITS ONE MINT: the queue New
 // opens stamps a publish that names no instant from it, a held park notice
 // seals on it, and so does a coalesced record whose calls or reads name none.
