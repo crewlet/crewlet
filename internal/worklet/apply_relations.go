@@ -22,13 +22,13 @@ const (
 	relationsInsertPrefix = `
 				INSERT INTO tracker_relations
 					(task_id, other_id, kind, derived, one_sided,
-					 one_sided_final, note, created_at, broker_at)
+					 one_sided_final, note, broker_at)
 				VALUES`
 	relationsInsertRow = `(?,?,?,0,
 					CASE WHEN ? = 'waiting_on' AND NOT EXISTS (
 						SELECT 1 FROM tracker_task_dependents d
 						WHERE d.task_id = ? AND d.dependent_id = ?)
-					THEN 1 ELSE 0 END, ?, ?, ?, ?)`
+					THEN 1 ELSE 0 END, ?, ?, ?)`
 	relationsInsertConflict = `ON CONFLICT (task_id, other_id, kind) DO UPDATE SET
 					one_sided = excluded.one_sided,
 					one_sided_final = excluded.one_sided_final,

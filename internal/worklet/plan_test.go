@@ -670,7 +670,7 @@ func taskReads() map[string]indexedRead {
 		"a task's edge instants kept": seek(relationsKey, relationStampsStatement, task),
 		"a task's relations written": seek(mirrorKey, store.InsertStatement(
 			relationsInsertPrefix, relationsInsertRow, relationsInsertConflict, 1),
-			task, other, "waiting_on", "waiting_on", other, task, 0, "", 1, 1),
+			task, other, "waiting_on", "waiting_on", other, task, 0, "", 1),
 		"a task's mirror cleared": seek(mirrorKey,
 			childClearStatement("tracker_task_dependents"), task),
 		"the edges waiting on a blocker re-judged": seek(reverse,

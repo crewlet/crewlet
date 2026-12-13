@@ -661,9 +661,7 @@ func (a *Applier) explodeTask(ctx context.Context, tx *sql.Tx,
 					}
 					return []any{task.ID, r.Other, string(r.Kind),
 						mirrored, r.Other, task.ID,
-						boolInt(r.OneSidedFinal), r.Note,
-						// The authored instant, reported, never judged.
-						store.EncodeTime(r.CreatedAt), edgeAt(r)}
+						boolInt(r.OneSidedFinal), r.Note, edgeAt(r)}
 				})
 		}},
 		{"tracker_task_dependents", func() (int, error) {

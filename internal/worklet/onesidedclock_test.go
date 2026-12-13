@@ -99,8 +99,8 @@ func repairedLate(t *testing.T, r *roundTrip, blocker string) bool {
 // it; on the tracker log, which took the edge, 29 seconds have passed, so the
 // gesture may still be writing its mirror, and a repair now would be a second
 // mirror record and a second wake. Judged on either node's clock the edge is
-// long abandoned. Mutation: scan on created_at, or cut at the duty node's
-// now, and this goes red.
+// long abandoned. Mutation: stamp the edge with the writer's instant, or cut
+// at the duty node's now, and this goes red.
 func TestADutyNodeAheadDoesNotRepairALiveWritersEdge(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)

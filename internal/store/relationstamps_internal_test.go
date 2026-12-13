@@ -52,9 +52,10 @@ func estateBefore(t *testing.T, version string) (*sql.DB, func() error) {
 // migration 0228): each takes the newest broker instant of its dependent's
 // history, which is at or after the instant of the record that wrote it, so
 // the one-sided repair judges an edge kept before the upgrade late, never
-// early; and none is left at zero, which every cutoff would take at once.
-// Mutation: drop the backfill, take the authored instant, or the oldest
-// history row's, and a case goes red.
+// early; none is left at zero, which every cutoff would take at once; and the
+// authored instant, which only the repair read, is gone. Mutation: drop the
+// backfill, take the authored instant or the oldest history row's, or keep
+// the column, and a case goes red.
 func TestAnUpgradedEstatesEdgesCarryTheTrackerLogsInstants(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -96,6 +97,10 @@ func TestAnUpgradedEstatesEdgesCarryTheTrackerLogsInstants(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: %d rows, want %d", c.label, got, c.want)
 		}
+	}
+	// AND THE AUTHORED INSTANT IS GONE: the repair was its one reader.
+	if _, err := pool.ExecContext(ctx, `SELECT created_at FROM tracker_relations`); err == nil {
+		t.Error("tracker_relations still has created_at, which nothing reads")
 	}
 }
 
