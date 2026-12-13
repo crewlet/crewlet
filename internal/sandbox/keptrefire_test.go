@@ -82,7 +82,7 @@ func TestAKeptCompletionIsReFiredWithoutASignal(t *testing.T) {
 					}
 					refusal := Refusal{Condition: tc.cond, Reason: "the seat may not start the turn yet"}
 					if tc.names {
-						refusal.Until = rig.now.Add(lifts.Sub(now))
+						refusal.Until = deadlineAt(rig.now.Add(lifts.Sub(now)))
 					}
 					return refusal, true
 				}}
@@ -793,7 +793,7 @@ func budgetHeldOnRow(t *testing.T, rig *coordRig, until time.Time) {
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the premise: the held resume = %v; want its completion spent", err)
 	}
-	if got := rig.get("t1"); got.Status != StatusRunning || got.HeldFor != "budget" || !got.HeldUntil.Equal(until) {
+	if got := rig.get("t1"); got.Status != StatusRunning || got.HeldFor != "budget" || !got.HeldUntil.Equal(deadlineAt(until)) {
 		t.Fatalf("the premise: the row is %s held for %q until %v; want running, held until %v", got.Status,
 			got.HeldFor, got.HeldUntil, until)
 	}
@@ -1534,7 +1534,7 @@ func TestABudgetHoldOnTheRowLapsesAtItsTurnsDeadline(t *testing.T) {
 		t.Fatalf("the premise: the held resume = %v; want its completion spent", err)
 	}
 	if got := rig.get("t1"); got.Status != StatusRunning || got.HeldFor != "budget" ||
-		!got.HeldUntil.Equal(deadline) {
+		!got.HeldUntil.Equal(deadlineAt(deadline)) {
 		t.Fatalf("the row is %s held for %q until %v; want running, held for the budget until the turn's "+
 			"deadline %v, before the window turns", got.Status, got.HeldFor, got.HeldUntil, deadline)
 	}
@@ -1584,7 +1584,7 @@ func TestAHeldCompletionPastItsDeadlineEndsWithinTheBackstop(t *testing.T) {
 		rig.runner.Finish(Result{Success: true, Text: "checked the monitors"})
 		rig.resumer.failWith(&TurnRefused{Cause: errors.New("llm chain exhausted: usage limit"),
 			Refusal: Refusal{Condition: conditionLimit, Reason: "provider limit: default",
-				Until: time.Now().Add(time.Hour)}})
+				Until: deadlineAt(time.Now().Add(time.Hour))}})
 		rig.resumer.failsInTurn = true
 		payload, ev := rig.completion("t1")
 		var refused *TurnRefused

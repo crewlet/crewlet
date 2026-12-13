@@ -1259,7 +1259,7 @@ func sandboxContinuation(c *runner.Continuation) *sandbox.Continuation {
 // sitting out its spent plan ([harness.Provider.SittingOut]) is handed off like
 // a call's fallback ([chain.Pick]) through onFallback; all sitting out is a
 // [*chain.Error], a chain at its limit ([chain.Limited]): the dispatcher parks
-// the seat and a resume waits ([Dispatcher.Provider], [resumeRefusal];
+// the seat and a resume waits ([Dispatcher.Provider], [Engine.resumeRefusal];
 // ADR-0064). A run that meets its limit midway is not relaunched elsewhere;
 // one that met it before any work is, once ([limitedBeforeWork]).
 func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,

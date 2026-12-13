@@ -81,6 +81,13 @@ func (d *Deadline) UnmarshalJSON(b []byte) error { return unmarshal(b, &d.deadli
 // caller carries the `//fleettime:decode` marker (package doc, "The doors").
 func StoredDeadline(t time.Time) Deadline { return Deadline{deadline: t.UTC()} }
 
+// CalendarDeadline is a calendar window's end as the deadline a holder waits
+// on before the next window: a boundary every node computes alike from the
+// window's label and zone, so no clock's reading, judged at the earliest
+// ([Deadline.Passed]). Its caller carries the `//fleettime:calendar` marker
+// (package doc, "The doors").
+func CalendarDeadline(end time.Time) Deadline { return Deadline{deadline: end.UTC()} }
+
 // Lapse promises its grantor at most the window it was minted for: never
 // honoured late by any node. The zero Lapse has passed.
 type Lapse struct{ lapse time.Time }

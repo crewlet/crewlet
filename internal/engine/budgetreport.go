@@ -221,8 +221,8 @@ func (r *budgetReporter) publish(ctx context.Context) {
 // [budgetReporter.publish] (which stamps the incarnation, sequence and
 // envelope) so it is testable without a broker or a node.
 //
-// CUT AT [Engine.now], the instant the gate charges a round at, so the window
-// a screen draws is the window the gate counts in.
+// CUT ON [Engine.budgetClock], the clock the gate charges a round on, so the
+// window a screen draws is the window the gate counts in.
 //
 // A FAILED READ PUBLISHES NOTHING rather than zeroes: the consumer REPLACES
 // what it holds on every report, and zeroes would show a spending company as
@@ -234,7 +234,7 @@ func (r *budgetReporter) frame(ctx context.Context) (types.BudgetMeters, bool) {
 	if company == nil || company.Org == nil {
 		return types.BudgetMeters{}, false
 	}
-	windows := coord.WindowsAt(e.now(), company.Config.Location())
+	windows := coord.WindowsAt(e.budgetClock(), company.Config.Location())
 	e.refusals.keep(windows)
 	if uncapped := budgetSnapshot(company, windows, nil); !uncapped.Metered() {
 		return uncapped, true

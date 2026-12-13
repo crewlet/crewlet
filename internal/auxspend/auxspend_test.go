@@ -5,10 +5,10 @@ import (
 	"errors"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // AN UNATTRIBUTED CALL IS REFUSED, not filed as "unknown": the zero attribution
@@ -50,8 +50,8 @@ func TestAnUnattributedCallIsRefused(t *testing.T) {
 // openBudget is a turn's meter that holds nothing and records nothing.
 type openBudget struct{}
 
-func (openBudget) Held(context.Context) error                   { return nil }
-func (openBudget) Record(context.Context, int, time.Time) error { return nil }
+func (openBudget) Held(context.Context) error                         { return nil }
+func (openBudget) Record(context.Context, int, fleettime.Clock) error { return nil }
 
 // A TALLY SUMS WHAT IT IS GIVEN, from every goroutine a turn hands it to, and
 // a nil one counts nothing.

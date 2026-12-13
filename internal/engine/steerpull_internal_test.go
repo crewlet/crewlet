@@ -141,7 +141,7 @@ func TestAJobsHarnessAskingForItsNotesIsOnItsRecord(t *testing.T) {
 func TestEveryFilingOnARunsRecordIsAnsweredInItsOwnWords(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	file := func(id string) steer.Status {

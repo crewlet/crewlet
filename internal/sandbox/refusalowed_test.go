@@ -283,7 +283,7 @@ func TestAnAcknowledgedRefusalIsRecordedOnItsJob(t *testing.T) {
 		rig, store, _ := owing(t)
 		payload, ev := rig.completion("t1")
 		rig.coordinator.keepRefused(payload, ev, Refusal{Condition: conditionLimit,
-			Reason: "the review's models are at their limit", Until: rig.now.Add(time.Hour)}, true,
+			Reason: "the review's models are at their limit", Until: deadlineAt(rig.now.Add(time.Hour))}, true,
 			rig.coordinator.signalsSeen())
 		err := rig.coordinator.OnEvent(delivery(t.Context(), ev), ev)
 		if controlResult(err).Outcome != queue.OutcomeAck {

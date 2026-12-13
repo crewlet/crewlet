@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
 )
@@ -78,6 +79,7 @@ func newLiveNode(t *testing.T, node string, own, fleet *store.DB, seq uint64) *l
 	log := &loopback{t: t, into: fleet, node: node}
 	log.seq = seq
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(n.clock.now, nil),
 		Store: own, Log: log, Estate: fleet.Replicated(), NodeID: node, Caught: caught,
 		Generations: unseen, Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory,
 		Now: n.clock.now, Segments: n.segs, Logger: slog.New(slog.NewTextHandler(n.lines, nil)),

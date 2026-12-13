@@ -40,7 +40,7 @@ func TestEveryCallParkedUnderThePromiseIsOnItsJobsRow(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			store := sandbox.NewCoordStore(memory.NewFleet())
+			store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 			job := launchedRun(t, store, "t1")
 			if c.before != nil {
 				if outcome, err := store.RecordAsk(ctx, "t1", job, *c.before); err != nil ||
@@ -83,7 +83,7 @@ func TestEveryCallParkedUnderThePromiseIsOnItsJobsRow(t *testing.T) {
 func TestAJobThatIsNotRunningParksOnNoCall(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	launchedRun(t, store, "t1")
 	call := sandbox.CallWait{Tool: "delegate", Seq: 1}
 	if outcome, err := store.RecordAsk(ctx, "t1", "another-job", sandbox.Ask{Call: &call}); err != nil ||

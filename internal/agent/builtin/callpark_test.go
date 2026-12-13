@@ -3,10 +3,12 @@ package builtin_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -37,7 +39,7 @@ func TestAJobParkedOnItsOwnCallIsToldSoIfItAsks(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			store := sandbox.NewCoordStore(memory.NewFleet())
+			store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 			run, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-1",
 				AgentHandle: "swe", Status: sandbox.StatusLaunching}, sandbox.Fence{})
 			if err != nil {
@@ -64,3 +66,7 @@ func TestAJobParkedOnItsOwnCallIsToldSoIfItAsks(t *testing.T) {
 		})
 	}
 }
+
+// unmeasuredFleet is the fleet's time no beat has measured: this node's own
+// clock, which a run store built here judges a row's hold on.
+func unmeasuredFleet() fleettime.Clock { return fleettime.New(time.Now, nil) }

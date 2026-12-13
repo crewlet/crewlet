@@ -39,7 +39,7 @@ func TestACompletionOnAFullWindowIsChargedThereAndHeldAsleep(t *testing.T) {
 	scope := coord.AgentScope(agentID.String())
 	day := func() coord.WindowUsage {
 		t.Helper()
-		used, err := e.backends.Fleet.Used(t.Context(), scope, coord.WindowsAt(time.Now(), time.UTC))
+		used, err := e.backends.Fleet.Used(t.Context(), scope, windowsAt(time.Now(), time.UTC))
 		if err != nil {
 			t.Fatalf("Used: %v", err)
 		}
@@ -47,7 +47,7 @@ func TestACompletionOnAFullWindowIsChargedThereAndHeldAsleep(t *testing.T) {
 	}
 	// THE WINDOW IS FULL before the run finishes.
 	if _, err := e.backends.Fleet.PostCharge(t.Context(), scope, 1000,
-		coord.WindowsAt(time.Now(), time.UTC)); err != nil {
+		windowsAt(time.Now(), time.UTC)); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
 	r.seedRun(t, e, "t1")

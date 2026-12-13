@@ -127,7 +127,7 @@ func (e *Engine) armBrowserScreens(ctx context.Context) error {
 		}
 		e.browserInputs = inputs
 		if e.backends.Fleet != nil {
-			fleet.Records = sandbox.NewCoordStore(e.backends.Fleet)
+			fleet.Records = sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 			followers, err := screen.NewFollowers(ctx, fleet)
 			if err != nil {
 				return err
@@ -141,7 +141,7 @@ func (e *Engine) armBrowserScreens(ctx context.Context) error {
 	if class, ok := e.backends.Coord.(control.Class); ok {
 		holds := browserHolds{pub: e.backends.Queue}
 		if e.backends.Fleet != nil {
-			holds.records = sandbox.NewCoordStore(e.backends.Fleet)
+			holds.records = sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 		}
 		controls, err := control.NewControls(ctx, class, holds)
 		if err != nil {

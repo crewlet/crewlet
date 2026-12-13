@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -683,7 +684,7 @@ func TestTheFleetStoreSurvivesARestartOnLocalCoordination(t *testing.T) {
 	}
 
 	first := mk()
-	windows := coord.WindowsAt(time.Now(), time.UTC)
+	windows := coord.WindowsAt(fleettime.New(nil, nil), time.UTC)
 	if _, err := first.Fleet.PostCharge(t.Context(), coord.AgentScope("a-1"), 900, windows); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}

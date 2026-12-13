@@ -590,7 +590,7 @@ func TestASuspendedTurnKeepsItsIndicatorOnlyIfItsRunWasRecorded(t *testing.T) {
 			// Under the fixture's depth cap, so the turn reaches its
 			// executor's launch.
 			e.Company().Config.TurnEngine.DelegationDepthLimit = 3
-			rigRunsOn(t, e, tc.pending(sandbox.NewCoordStore(coordmem.NewFleet())), nil)
+			rigRunsOn(t, e, tc.pending(sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)), nil)
 
 			res, err := e.runTurn(t.Context(), Request{
 				Handle: "swe", WorkKey: "wk-code", RunID: "run-code", WorkSince: time.Now().UTC(),

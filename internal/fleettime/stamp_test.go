@@ -595,3 +595,36 @@ func TestAQueryBoundSelectsExactlyTheStampsPassedWould(t *testing.T) {
 		}
 	}
 }
+
+// A CALENDAR WINDOW IS CUT AT THE LATEST AND ITS END PASSES AT THE EARLIEST:
+// a node rolls to the next window no later than the fleet's time reaches the
+// boundary and at most its measure's error both ways before; the end a holder
+// waits on passes never before the boundary and at most the same bound after.
+// So the two bracket each other: wherever any node finds the end passed, every
+// node already cuts the next window.
+func TestACalendarWindowIsCutAtTheLatestAndItsEndPassesAtTheEarliest(t *testing.T) {
+	t.Parallel()
+	boundary := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	end := fleettime.CalendarDeadline(boundary)
+	for _, p := range pairs() {
+		cutter, judge := p.stamp, p.judge
+		for step := -40; step <= 40; step++ {
+			fleet := boundary.Add(time.Duration(step) * 250 * time.Millisecond)
+			rolled := !cutter.at(fleet).CalendarAt().Before(boundary) //fixedwait:stated instants fixed clocks set
+			passed := end.Passed(judge.at(fleet))
+			switch {
+			case !fleet.Before(boundary) && !rolled: //fixedwait:stated instants fixed clocks set
+				t.Errorf("%+v at %s: still cuts the window that ended", cutter, fleet)
+			case fleet.Before(boundary.Add(-2*cutter.within)) && rolled: //fixedwait:stated instants fixed clocks set
+				t.Errorf("%+v at %s: rolled more than its error early", cutter, fleet)
+			case fleet.Before(boundary) && passed: //fixedwait:stated instants fixed clocks set
+				t.Errorf("%+v at %s: the end passed early", judge, fleet)
+			case !fleet.Before(boundary.Add(2*judge.within)) && !passed: //fixedwait:stated instants fixed clocks set
+				t.Errorf("%+v at %s: the end still holds past its error", judge, fleet)
+			case passed && !rolled:
+				t.Errorf("%+v judged the end passed at %s while %+v still cuts the window",
+					judge, fleet, cutter)
+			}
+		}
+	}
+}

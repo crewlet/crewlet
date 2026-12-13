@@ -211,7 +211,7 @@ func (e *Engine) budgetPark(ctx context.Context, handle string, delivery []*even
 	// THE RACE WITH THE RELEASE is closed by ordering, as the no-model
 	// pause closes its own: the hold is taken and recorded under the lock
 	// ([seatParks.take]), and the basis is read again after that.
-	if err := e.budgetParks.take(ctx, e, budgetParkSpec, seat, handle, m.basis, r.Window.End,
+	if err := e.budgetParks.take(ctx, e, budgetParkSpec, seat, handle, m.basis, r.ends(),
 		"the window turned over"); err != nil {
 		return "", false, fmt.Errorf("engine: park %s on its budget: %w", handle, err)
 	}
@@ -303,7 +303,7 @@ func (e *Engine) budgetHold(ctx context.Context, c *Company, handle string, refu
 		return sandbox.Refusal{}, false
 	}
 	if refusing {
-		return sandbox.Refusal{Condition: waitBudget, Reason: refusingReason(r), Until: r.Window.End,
+		return sandbox.Refusal{Condition: waitBudget, Reason: refusingReason(r), Until: r.ends(),
 			Window: launchRefusedIn(refused, r)}, true
 	}
 	r, starved, err := m.starved(ctx, floor.needs())
@@ -311,7 +311,7 @@ func (e *Engine) budgetHold(ctx context.Context, c *Company, handle string, refu
 		return sandbox.Refusal{}, false
 	}
 	return sandbox.Refusal{Condition: waitBudget, Reason: starvedReason(r, floor),
-		Until: r.Window.End, Window: launchRefusedIn(refused, r)}, true
+		Until: r.ends(), Window: launchRefusedIn(refused, r)}, true
 }
 
 // refusingReason is the reason a seat waits on a window r with no room left:

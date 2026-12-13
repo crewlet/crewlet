@@ -407,7 +407,7 @@ func TestANoteUnderAnUnheldKeyIsAnsweredUnverified(t *testing.T) {
 func handingDesk(t *testing.T) (*steerDesk, *sandbox.CoordStore, *pub) {
 	t.Helper()
 	d := mustSteerDesk(t, steerRing)
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	seals, err := newSteerSeals(steerRing)
 	if err != nil {
 		t.Fatal(err)

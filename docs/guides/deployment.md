@@ -405,7 +405,11 @@ error (20 seconds) after it. The [Advisor](advisor.md#when-it-runs) checks an
 applied fix's effect the same way, so no server finds it ineffective early,
 and ages each group's last run on the fleet's time, so a takeover by a server
 whose clock runs ahead runs no check early and expires no finding early; its
-alarm classes read the week of the alarms' history on the fleet's time too. The reasoning is
+alarm classes read the week of the alarms' history on the fleet's time too. A token budget's
+[calendar windows](../concepts/coordination.md#token-budgets-are-windows) are cut at the latest edge and a
+hold on one waits for its end at the earliest, so every node has rolled to the next window before a
+parked seat runs again, each at most 20 seconds off; a resume held on one, or on a model's limit, is
+[held the same way](../concepts/code-sandbox.md#mid-run-clarification-ask_and_wait). The reasoning is
 [ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md).
 
 **Unmeasured, each side reads its own clock**, as before fleet time: the first
@@ -413,7 +417,7 @@ beats after a node boots, while it cannot reach the register, or while its
 measure errs by more than an hour (a Slack install link: by more than 3
 minutes 45 seconds; a session, an assistant grant, a machine token, a password
 link, an invitation, an artifact's ticket, an upload's reservation, a scheduled
-turn's cap, a save's count and the Advisor's effect checks and cadence: by more than 10 seconds, so each is honoured at most 40 seconds late,
+turn's cap, a save's count, a token budget's windows and the Advisor's effect checks and cadence: by more than 10 seconds, so each is honoured at most 40 seconds late,
 where a healthy measure errs by about a second; a step-up proof, an agent's
 grant, a held act's lapse and an Ask Crewlet proposal likewise, so each ends at most 40 seconds early
 (a proposal one second more, its expiry held to the second),

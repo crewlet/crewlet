@@ -17,6 +17,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
@@ -155,7 +156,7 @@ func TestAnEmptyBucketWalksCleanly(t *testing.T) {
 	prefix := fmt.Sprintf("f%d", bucketSeq.Add(1))
 	store := openFleetForTest(t, nc, prefix)
 
-	got, err := store.Usage(context.Background(), coord.WindowsAt(time.Now(), time.UTC))
+	got, err := store.Usage(context.Background(), coord.WindowsAt(fleettime.New(nil, nil), time.UTC))
 	if err != nil {
 		t.Fatalf("listing an empty bucket: %v", err)
 	}
@@ -181,7 +182,7 @@ func TestAnAbandonedWalkLeavesNoConsumer(t *testing.T) {
 	// Past the client lister's 256-entry buffer, so a blocking send would
 	// park rather than merely linger.
 	const keys = 300
-	good, err := encodeTally(coord.Tally{At: time.Now().UTC()}.Roll(coord.WindowsAt(time.Now(), time.UTC)).Add(1, time.Now().UTC()))
+	good, err := encodeTally(coord.Tally{At: time.Now().UTC()}.Roll(coord.WindowsAt(fleettime.New(nil, nil), time.UTC)).Add(1, time.Now().UTC()))
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}

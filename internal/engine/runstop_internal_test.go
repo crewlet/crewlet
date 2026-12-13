@@ -292,7 +292,7 @@ func TestALaunchStoppedBeforeItsParkClosesItsOwnTurnAsStopped(t *testing.T) {
 	t.Parallel()
 	e, served := spendingEngine(t)
 	q := e.backends.Queue.(*memory.Queue)
-	store := &parkStopsFirst{PendingStore: sandbox.NewCoordStore(e.backends.Fleet)}
+	store := &parkStopsFirst{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)}
 	rigRunsOn(t, e, store, halfwayPlay)
 	parkedFirst := false
 	store.before = func() {
@@ -429,7 +429,7 @@ func TestALaunchAStopEndedMidwayIsReportedAsTheStop(t *testing.T) {
 	t.Parallel()
 	e, _ := spendingEngine(t)
 	q := e.backends.Queue.(*memory.Queue)
-	store := &attachStopsFirst{PendingStore: sandbox.NewCoordStore(e.backends.Fleet)}
+	store := &attachStopsFirst{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)}
 	rig := rigRunsOn(t, e, store, halfwayPlay)
 	store.before = func() {
 		pause := janeStops()
@@ -470,7 +470,7 @@ func TestALaunchStoppedBeforeItsParkIsClosedAsStoppedOnceTheSeatIsResumed(t *tes
 	t.Parallel()
 	e, _ := spendingEngine(t)
 	q := e.backends.Queue.(*memory.Queue)
-	store := &parkStopsFirst{PendingStore: sandbox.NewCoordStore(e.backends.Fleet)}
+	store := &parkStopsFirst{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)}
 	rigRunsOn(t, e, store, halfwayPlay)
 	store.before = func() {
 		pause := janeStops()
@@ -505,7 +505,7 @@ func TestALaunchStoppedBeforeItsParkIsClosedAsStoppedOnceTheSeatIsResumed(t *tes
 func TestALaunchAStopEndedMidwayIsTheStopOnceTheSeatIsResumed(t *testing.T) {
 	t.Parallel()
 	e, _ := spendingEngine(t)
-	store := &attachStopsFirst{PendingStore: sandbox.NewCoordStore(e.backends.Fleet)}
+	store := &attachStopsFirst{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)}
 	rigRunsOn(t, e, store, halfwayPlay)
 	store.before = func() {
 		pause := janeStops()

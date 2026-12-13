@@ -107,7 +107,7 @@ func (e *Engine) heldRuns(ctx context.Context) []sandbox.PendingRun {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return nil
 	}
-	runs, err := sandbox.NewCoordStore(e.backends.Fleet).ListActive(ctx)
+	runs, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).ListActive(ctx)
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if err != nil {

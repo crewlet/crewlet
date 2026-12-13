@@ -79,7 +79,7 @@ func gaugesAnswer(t *testing.T, got operateCall) api.OperateGauges {
 func TestTheGaugesCountTurnsRunningOnEveryNode(t *testing.T) {
 	t.Parallel()
 	fleet := coordmemory.NewFleet()
-	launched := sandbox.NewCoordStore(fleet)
+	launched := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	elsewhere := sandbox.Fence{Owner: "another-node", Epoch: 1}
 	for i, status := range []string{sandbox.StatusLaunching, sandbox.StatusRunning, sandbox.StatusAnswered,
 		sandbox.StatusResumed, sandbox.StatusAwaiting, sandbox.StatusReseed} {
@@ -97,7 +97,7 @@ func TestTheGaugesCountTurnsRunningOnEveryNode(t *testing.T) {
 	}
 	for _, node := range []string{"this node", "a third node"} {
 		opts := api.Options{}
-		opts.Operate.Runs = sandbox.NewCoordStore(fleet)
+		opts.Operate.Runs = sandbox.NewCoordStore(fleet, unmeasuredFleet)
 		w := newOperateWorld(t, opts)
 		got := gaugesAnswer(t, do(t, w.app, http.MethodGet, "/operate/v1/gauges", operateCredential))
 		if got.RunningTurns != 4 {

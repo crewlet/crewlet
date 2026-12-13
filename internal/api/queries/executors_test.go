@@ -31,7 +31,7 @@ var runBase = time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
 // contract suite, rather than a stand-in for it.
 func seedRuns(t *testing.T, runs ...sandbox.PendingRun) *sandbox.CoordStore {
 	t.Helper()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	for _, run := range runs {
 		// Through the launch, because that is the only way a row comes to
 		// exist: it opens launching and is moved from there.

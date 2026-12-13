@@ -767,8 +767,9 @@ type CoordinatorOptions struct {
 	Now func() time.Time
 
 	// Fleet is the fleet's time a run's turn cap ([PendingRun.Deadline]), a
-	// held call's lapse ([HeldCall.LapsesAt]) and a seat's save allowance are
-	// judged on, read at each judgement: the engine's FleetTime. Required.
+	// held call's lapse ([HeldCall.LapsesAt]), a seat's save allowance and a
+	// refused resume's hold ([Refusal.Until]) are judged on, read at each
+	// judgement: the engine's FleetTime. Required.
 	Fleet func() fleettime.Clock
 }
 
@@ -1727,7 +1728,7 @@ func (c *Coordinator) OnCompleted(ctx context.Context, ev types.ExecutorFinished
 		}
 		log.DebugContext(ctx, "sandbox_completion_held_here",
 			"turn_id", ev.TurnID, "agent", ev.AgentHandle, "condition", string(refusal.Condition),
-			"until", refusal.Until.UTC().Format(time.RFC3339))
+			"until", refusal.Until.Shown().UTC().Format(time.RFC3339))
 		return fmt.Errorf("%w: %w", ErrResumeUnavailable, &TurnRefused{Refusal: refusal})
 	}
 	// NO CONVERSATION FOR A COMPLETION: its run holds the conversation's one
@@ -1778,7 +1779,7 @@ func (c *Coordinator) OnCompleted(ctx context.Context, ev types.ExecutorFinished
 		if held {
 			log.InfoContext(ctx, "sandbox_completion_held_here",
 				"turn_id", ev.TurnID, "agent", ev.AgentHandle, "condition", string(refusal.Condition),
-				"reason", refusal.Reason, "until", refusal.Until.UTC().Format(time.RFC3339),
+				"reason", refusal.Reason, "until", refusal.Until.Shown().UTC().Format(time.RFC3339),
 				"detail", "the resume met a condition its gate could not see; this node refuses "+
 					"the job's announcements until the condition's instant or its signal, and a "+
 					"restart or the seat's next holder asks its own models")
@@ -4147,22 +4148,16 @@ func (c *Coordinator) unclaim(ctx context.Context, run PendingRun, detail string
 // the package doc, "Holding a refused resume".
 func (c *Coordinator) unclaimHeld(ctx context.Context, run PendingRun, refusal Refusal) (Refusal, error) {
 	if refusal.Until.IsZero() {
-		refusal.Until = c.now().Add(answerWaitBackstop)
+		refusal.Until = windowClock(c.fleet()).DeadlineIn(answerWaitBackstop)
 	}
-	// THE DEADLINE SHOWN AGAINST A RAW HOLD (pending.go's HeldUntil): the hold
-	// lifts on its judge's own clock, so up to that clock's lead on the fleet's
-	// (objstore.AssumedClockSkew at most) plus 2·fleettime.WindowClockErr before
-	// PastDeadline holds, or up to its lag after. Sound because the hold only
-	// times when the completion is asked again: the run is ended only by
-	// PastDeadline, on fleet time, so an early lift costs a refused resume and a
-	// late one holds the run past its cap by up to that lag.
-
-	if deadline := run.Deadline.Shown(); !run.Deadline.IsZero() && deadline.Before(refusal.Until) {
-		refusal.Until = deadline
+	// NO LATER THAN THE TURN'S CAP, both on the fleet's time: the hold lifts
+	// once PastDeadline would end the run, never after.
+	if !run.Deadline.IsZero() {
+		refusal.Until = refusal.Until.Sooner(run.Deadline)
 	}
 	log.InfoContext(ctx, "sandbox_resume_held",
 		"turn_id", run.TurnID, "agent", run.AgentHandle, "condition", string(refusal.Condition),
-		"reason", refusal.Reason, "until", refusal.Until.UTC().Format(time.RFC3339),
+		"reason", refusal.Reason, "until", refusal.Until.Shown().UTC().Format(time.RFC3339),
 		"detail", "the job stays collected in its paused box and its seat held behind it; "+
 			"its completion is announced again when the refusal lifts")
 	return refusal, c.unclaimAt(ctx, run, resumeUnrevertedDetail, failure{}, &refusal, refusal.Window)
@@ -5431,7 +5426,7 @@ func (c *Coordinator) keepHeldRows(ctx context.Context, runs []PendingRun, seen 
 	for _, run := range kept {
 		log.InfoContext(ctx, "sandbox_completion_hold_kept",
 			"turn_id", run.TurnID, "launch_id", run.LaunchID, "agent", run.AgentHandle,
-			"condition", string(run.HeldFor), "until", run.HeldUntil.UTC().Format(time.RFC3339),
+			"condition", string(run.HeldFor), "until", run.HeldUntil.Shown().UTC().Format(time.RFC3339),
 			"detail", "a holder of the seat handed the job's resume back held on its row; this holder keeps "+
 				"its completion for the hold's instant, and lifts the hold and re-fires it on its condition's signal")
 	}

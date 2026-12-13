@@ -11,9 +11,9 @@ import (
 	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -51,10 +51,10 @@ type auxiliaryModels interface {
 }
 
 // spendRecorder records tokens a completion has ALREADY spent, refusing
-// nothing, in the windows current at the instant given (see
-// [coord.Budgets.PostCharge]).
+// nothing, in the windows the fleet's time at, pinned when it returned, cuts
+// (see [coord.Budgets.PostCharge]).
 type spendRecorder interface {
-	Record(ctx context.Context, tokens int, at time.Time) error
+	Record(ctx context.Context, tokens int, at fleettime.Clock) error
 }
 
 // auxiliarySeam is one epoch's auxiliary seam: its registry, its org — for the
@@ -71,6 +71,9 @@ type auxiliarySeam struct {
 	// share is the seat's learning share, or nil where none holds it.
 	share func(role *org.Role) *learningShare
 	now   func() time.Time
+	// clock is the fleet's time a call's windows are cut on,
+	// [Engine.budgetClock].
+	clock func() fleettime.Clock
 }
 
 // Auxiliary resolves the seat's auxiliary chain head, wrapped so every
@@ -144,7 +147,7 @@ func (s auxiliarySeam) recorded(role *org.Role, member chain.Member, use auxspen
 	}
 	member.Provider = recordedProvider{
 		inner: member.Provider, key: member.Key, use: use, seat: s.seatOf(role, use.Stage),
-		meter: meter, ledger: s.ledger, zone: s.zone, now: s.now, share: share,
+		meter: meter, ledger: s.ledger, zone: s.zone, now: s.now, clock: s.clock, share: share,
 	}
 	return member
 }
@@ -185,8 +188,11 @@ type recordedProvider struct {
 	meter  spendRecorder
 	ledger *auxspend.Ledger
 	zone   *time.Location
-	now    func() time.Time
-	share  *learningShare
+	// now stamps the record's start and end, shown and never judged
+	// (//fleettime:local); clock is the fleet's time its windows are cut on.
+	now   func() time.Time
+	clock func() fleettime.Clock
+	share *learningShare
 	// fleet is the LLM fleet's decision record where one picked inner.
 	fleet types.FleetDecision
 	// begin records each call in flight on key ([fleet.Ledger.Begin]), nil
@@ -206,7 +212,7 @@ func (p recordedProvider) Complete(ctx context.Context, req llm.Request) (*llm.C
 		}
 	}
 	started := p.now()
-	if p.use.Purpose.HeldByShare() && !p.share.room(ctx, started) {
+	if p.use.Purpose.HeldByShare() && !p.share.room(ctx, p.clock()) {
 		return nil, fmt.Errorf("engine: auxiliary %s call not made: %w", p.use.Purpose, learning.ErrLearningShare)
 	}
 	end := func() {}
@@ -215,12 +221,12 @@ func (p recordedProvider) Complete(ctx context.Context, req llm.Request) (*llm.C
 	}
 	completion, err := p.inner.Complete(ctx, req)
 	end()
-	ended := p.now()
+	ended, endedOn := p.now(), p.clock().Pinned()
 
 	// What the answer BILLED. A failed call is recorded too, with whatever
-	// tokens it reported: a vendor bills a timed-out request. ended is read
-	// ONCE, so the counter's windows and the record's company day agree
-	// across midnight. The caller gets exactly what the provider returned.
+	// tokens it reported: a vendor bills a timed-out request. The fleet's time
+	// is PINNED once, so the counter's windows and the record's company day
+	// agree across midnight. The caller gets exactly what the provider returned.
 	spent := auxspend.Spent{Calls: 1}
 	model := p.inner.Model()
 	if completion != nil {
@@ -230,11 +236,11 @@ func (p recordedProvider) Complete(ctx context.Context, req llm.Request) (*llm.C
 			model = completion.Model
 		}
 	}
-	p.share.record(context.WithoutCancel(ctx), spent.Tokens(), ended)
+	p.share.record(context.WithoutCancel(ctx), spent.Tokens(), endedOn)
 	if tokens := spent.Tokens(); tokens > 0 && p.meter != nil {
 		// context.WithoutCancel: the tokens are already spent at the vendor,
 		// and a caller's deadline expiring before the write must not hide them.
-		if spendErr := p.meter.Record(context.WithoutCancel(ctx), tokens, ended); spendErr != nil {
+		if spendErr := p.meter.Record(context.WithoutCancel(ctx), tokens, endedOn); spendErr != nil {
 			// Logged, never propagated: the completion succeeded, failing it
 			// turns a coordination blip into a reflection outage, the
 			// pre-flight gates are what stop spending, and the ledger below
@@ -256,7 +262,7 @@ func (p recordedProvider) Complete(ctx context.Context, req llm.Request) (*llm.C
 	p.use.Tally.Add(spent)
 	p.ledger.Add(auxspend.Call{
 		Seat: p.seat, Use: p.use, Model: model, ProviderKey: p.key,
-		Day:     period.At(period.Day, ended, p.zone).Label,
+		Day:     coord.WindowsAt(endedOn, p.zone)[0].Label, // period.Periods leads with the day
 		Started: started, Ended: ended, Failed: err != nil, Spent: spent,
 		Trace: tracing.TraceOf(ctx),
 	})
@@ -273,7 +279,7 @@ type seatSpend struct {
 	zone       *time.Location
 }
 
-func (s seatSpend) Record(ctx context.Context, tokens int, at time.Time) error {
+func (s seatSpend) Record(ctx context.Context, tokens int, at fleettime.Clock) error {
 	if _, err := s.budgets.PostCharge(ctx, s.agentScope, tokens, coord.WindowsAt(at, s.zone)); err != nil {
 		return fmt.Errorf("engine: record auxiliary spend: %w", err)
 	}
@@ -289,7 +295,7 @@ type orgSpend struct {
 	zone *time.Location
 }
 
-func (s orgSpend) Record(ctx context.Context, tokens int, at time.Time) error {
+func (s orgSpend) Record(ctx context.Context, tokens int, at fleettime.Clock) error {
 	if _, err := s.budgets.PostChargeOrg(ctx, tokens, coord.WindowsAt(at, s.zone)); err != nil {
 		return fmt.Errorf("engine: record auxiliary spend on the company: %w", err)
 	}
@@ -348,6 +354,7 @@ func (e *Engine) seamFor(c *Company) (auxiliarySeam, bool) {
 	return auxiliarySeam{
 		heads: c.Models, org: c.Org, zone: basisOf(c, nil).zone, ledger: e.auxSpend,
 		charge: e.auxiliaryCharge(c), share: e.learningShareFor(c), now: e.now,
+		clock: e.budgetClock,
 	}, true
 }
 

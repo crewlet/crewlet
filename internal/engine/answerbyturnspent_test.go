@@ -90,7 +90,7 @@ func newSpentWorld(t *testing.T) *spentWorld {
 		t.Fatalf("NewManager: %v", err)
 	}
 	return &spentWorld{
-		store: sandbox.NewCoordStore(coordmemory.NewFleet()), ledger: ledgerstore.NewMemoryCompletions(),
+		store: sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet), ledger: ledgerstore.NewMemoryCompletions(),
 		board: &answerBoard{}, manager: manager, runner: runner,
 	}
 }

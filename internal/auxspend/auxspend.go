@@ -79,9 +79,9 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -139,10 +139,10 @@ type Budget interface {
 	Held(ctx context.Context) error
 
 	// Record adds tokens a call has ALREADY spent to the turn's counters,
-	// in the windows current at the instant given, refusing nothing — and
-	// keeps every window the counters' answer shows full, so Held reports
-	// it before the turn's next call.
-	Record(ctx context.Context, tokens int, at time.Time) error
+	// in the windows the fleet's time at (pinned when the call returned)
+	// cuts, refusing nothing — and keeps every window the counters' answer
+	// shows full, so Held reports it before the turn's next call.
+	Record(ctx context.Context, tokens int, at fleettime.Clock) error
 }
 
 // For is this attribution with one call's purpose — the shape a caller holding

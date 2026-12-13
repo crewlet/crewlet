@@ -86,7 +86,7 @@ func TestEveryAppendedCallIsNumberedInItsRound(t *testing.T) {
 	t.Run("calls numbered as their updates land", func(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
-		store := NewCoordStore(memory.NewFleet())
+		store := NewCoordStore(memory.NewFleet(), fleetOf(time.Now))
 		opened, err := store.BeginLaunch(ctx, PendingRun{TurnID: "t1", AgentID: sweID, AgentHandle: "swe",
 			Harness: "claude-code", Round: "r1"}, Fence{})
 		if err != nil {
