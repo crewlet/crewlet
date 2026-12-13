@@ -1810,7 +1810,8 @@ func (f *FleetStore) RecordApply(ctx context.Context, status coord.NodeApply) er
 	return nil
 }
 
-// Fleet returns every node's last status, freshest first.
+// Fleet returns every node's last status, each with its entry's stamp, in
+// [coord.FreshestFirst] order.
 func (f *FleetStore) Fleet(ctx context.Context) ([]coord.NodeApply, error) {
 	var out []coord.NodeApply
 	err := f.each(ctx, f.status, func(kve jetstream.KeyValueEntry) error {
@@ -1829,17 +1830,14 @@ func (f *FleetStore) Fleet(ctx context.Context) ([]coord.NodeApply, error) {
 			NodeID: node, Epoch: record.Epoch, RevisionID: record.RevisionID,
 			Applied: record.Applied, Serving: record.Serving, Boots: record.Boots,
 			Status: record.Status, Error: record.Error, UpdatedAt: record.UpdatedAt,
+			StoredAt: stampOf[coord.InApplyStatus](kve),
 		})
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(out, func(a, b coord.NodeApply) int {
-		// NEWEST FIRST, so the negated compare; the node id breaks a tie
-		// ascending so one instant's statuses have a stable order.
-		return cmp.Or(b.UpdatedAt.Compare(a.UpdatedAt), cmp.Compare(a.NodeID, b.NodeID))
-	})
+	slices.SortFunc(out, coord.FreshestFirst)
 	return out, nil
 }
 
