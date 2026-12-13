@@ -123,6 +123,41 @@ func TestTheEventMintNeverStepsBackAcrossMeasures(t *testing.T) {
 	}
 }
 
+// AN UNMEASURED INSTANT PINS NO MEASURED ONE: a node an hour fast stamps its
+// own clock until its first measure and again past the cap, and the measured
+// instant after each is the fleet's edge, never held at the hour-fast stamp.
+// Unmeasured instants carry no order across the boot transition (ADR-0203).
+//
+// Mutation: let an unmeasured instant raise the floor, and the first measured
+// instant after one is pinned an hour ahead of the fleet.
+func TestAnUnmeasuredInstantPinsNoMeasuredOne(t *testing.T) {
+	t.Parallel()
+	const ahead, within = time.Hour, time.Second
+	c := newFleetClock()
+	wall := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	mint := newEventMint(c, nil, func() time.Time { return wall })
+	if at := mint().Shown(); !at.Equal(wall) {
+		t.Fatalf("before any measure the mint stamped %v, want the node's own clock %v", at, wall)
+	}
+
+	measure := &clockReading{fleet: &fleetMeasure{offset: ahead, within: within}}
+	c.reading.Store(measure)
+	if got, want := mint().Shown(), wall.Add(-ahead+within); !got.Equal(want) {
+		t.Errorf("the first measured instant after the boot is %v, want the fleet's edge %v", got, want)
+	}
+
+	wall = wall.Add(time.Second)
+	c.reading.Store(&clockReading{fleet: &fleetMeasure{offset: ahead, within: 11 * time.Second}})
+	if at := mint().Shown(); !at.Equal(wall) {
+		t.Fatalf("past the cap the mint stamped %v, want the node's own clock %v", at, wall)
+	}
+	c.reading.Store(measure)
+	if got, want := mint().Shown(), wall.Add(-ahead+within); !got.Equal(want) {
+		t.Errorf("the measured instant after a lapse past the cap is %v, want the fleet's edge %v",
+			got, want)
+	}
+}
+
 // EVERY EVENT INSTANT A NODE MAKES COMES FROM ITS ONE MINT: the queue New
 // opens stamps a publish that names no instant from it, a held park notice
 // seals on it, and so does a coalesced record whose calls or reads name none.
