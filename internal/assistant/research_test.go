@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/evals"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 )
@@ -82,6 +83,47 @@ func TestATurnSearchesAFewTimesFencedAsTheSites(t *testing.T) {
 	if read != 4 || refused != 1 {
 		t.Errorf("the turn searched %d times fenced as the sites' and was refused %d, want 4 and 1",
 			read, refused)
+	}
+}
+
+// A SEARCH CARRIES ITS TURN'S ATTRIBUTION, and nothing else the turn asks
+// does: the route records and charges the search's run under the turn, so its
+// tokens count in the day the turn's meter charged them.
+//
+// Mutation: send the search without the attribution, and its route records it
+// under nobody.
+func TestASearchCarriesItsTurnsAttribution(t *testing.T) {
+	t.Parallel()
+	f := assistanttest.NewRig(t, evals.RigOptions{Search: true, Handler: page,
+		Rounds: []evals.Round{
+			evals.Call("wa", catalog.SearchWebToolName, map[string]any{"query": "host header override"}),
+			evals.Call("wb", catalog.FetchWebPageToolName, map[string]any{"url": "https://docs.example.com/rules"}),
+			evals.Say("The Pro plan is not enough."),
+		}})
+	accepted, err := f.Ask("web", rulesQuestion, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	searched := 0
+	for _, sent := range f.Dispatcher.Sent() {
+		spend := sent.Request.Spend
+		switch sent.Request.Path {
+		case "/research/search":
+			searched++
+			if spend == nil || spend.Purpose != types.AuxAssistantSearch ||
+				spend.Stage != types.AuxStageOperator || spend.TurnID != accepted.TurnID.String() {
+				t.Errorf("the search carried %+v, want the turn's %s attribution",
+					spend, types.AuxAssistantSearch)
+			}
+		default:
+			if spend != nil {
+				t.Errorf("%s %s carried %+v, want none", sent.Request.Method, sent.Request.Path, spend)
+			}
+		}
+	}
+	if searched != 1 {
+		t.Fatalf("the turn searched %d times, want once", searched)
 	}
 }
 

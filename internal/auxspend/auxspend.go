@@ -156,6 +156,22 @@ func (u Use) For(purpose types.AuxPurpose) Use {
 	return u
 }
 
+// useKey carries a [Use] on a context.
+type useKey struct{}
+
+// WithUse is ctx carrying the attribution a model call made further down on a
+// caller's behalf is recorded and charged under: a route an assistant turn asks
+// in process, which runs on the turn's meter ([UseFrom]).
+func WithUse(ctx context.Context, u Use) context.Context {
+	return context.WithValue(ctx, useKey{}, u)
+}
+
+// UseFrom is the attribution [WithUse] put on ctx, and whether there is one.
+func UseFrom(ctx context.Context) (Use, bool) {
+	u, ok := ctx.Value(useKey{}).(Use)
+	return u, ok
+}
+
 // ErrUnattributed is an auxiliary call whose attribution cannot file its
 // spend.
 var ErrUnattributed = errors.New("auxspend: the auxiliary call states no valid attribution")

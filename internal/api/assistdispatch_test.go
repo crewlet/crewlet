@@ -15,7 +15,9 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -220,6 +222,44 @@ func TestTheDispatcherServesTheAPIsOwnHandler(t *testing.T) {
 	if _, err := api.New(withRequired(api.Options{Bootstrap: &b, Sessions: arm,
 		Delegations: d})); err == nil || !strings.Contains(err.Error(), "already bound") {
 		t.Errorf("api.New bound one App's delegations to a second guard: %v", err)
+	}
+}
+
+// A DISPATCHED REQUEST CARRIES ITS TURN'S ATTRIBUTION TO THE ROUTE, in
+// process: a route that calls a model on the turn's behalf (a web search)
+// records and charges it under the turn and its meter. A request naming none
+// carries none.
+//
+// Mutation: drop the attribution in Do, and the route reads none.
+func TestADispatchedRequestCarriesItsTurnsAttribution(t *testing.T) {
+	t.Parallel()
+	fx := newAssistApp(t, []iam.Grant{iam.GrantWorklet}, nil)
+	g := fx.derive(t, readTurn())
+	type seen struct {
+		use auxspend.Use
+		ok  bool
+	}
+	var got []seen
+	probe := auth.NewDispatcher(fx.d)
+	if err := probe.Bind(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		use, ok := auxspend.UseFrom(r.Context())
+		got = append(got, seen{use, ok})
+	})); err != nil {
+		t.Fatal(err)
+	}
+	search := auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantSearch,
+		TurnID: "t-1"}
+	for _, req := range []exec.Request{
+		{Method: http.MethodGet, Path: "/research/search", Spend: &search},
+		{Method: http.MethodGet, Path: "/agents"},
+	} {
+		if _, err := probe.Do(t.Context(), g, req); err != nil {
+			t.Fatalf("Do %s: %v", req.Path, err)
+		}
+	}
+	if len(got) != 2 || !got[0].ok || got[0].use.Purpose != types.AuxAssistantSearch ||
+		got[0].use.TurnID != "t-1" || got[1].ok {
+		t.Fatalf("the routes read %+v, want the search's attribution and none beside it", got)
 	}
 }
 

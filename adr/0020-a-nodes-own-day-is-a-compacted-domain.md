@@ -65,11 +65,8 @@ either side of midnight counts in both, as its budget did, and a record that
 names no day counts in none. A record names at most the longest budget
 period's days plus one (`toolloop.MaxSpendDays`, 32 today); a phase charged
 over more folds its oldest days into one entry on the newest of them, counted
-by `crewlet.usage.spend_days.folded`, so only their split is lost. Two charges
-are made apart from their record, which names the day the call ended: the
-Dashboard Assistant's title, summary and web-search calls, and a run whose
-harness reports no usage. Their day can differ from the charge's only within
-the instant of midnight.
+by `crewlet.usage.spend_days.folded`, so only their split is lost. A call a
+record names one day for is charged at the instant that day was cut on.
 
 **The horizon is the applier's.** A record for day D deletes every row older
 than D minus 181 days in the transaction that writes D, which is a pure function

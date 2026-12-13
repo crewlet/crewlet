@@ -37,6 +37,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/auxspend"
 )
 
 // Grant is an assistant grant as the orchestrator holds it: an id it can log
@@ -82,6 +84,11 @@ type Request struct {
 	// read a write's preview diffs against. Never more than that, whatever
 	// a caller asks.
 	ReadLimit int
+	// Spend is what a route that calls a model on the turn's behalf (a web
+	// search) records and charges that call under: the turn's attribution
+	// and its meter, so the charge and the record read one instant. In
+	// process only, never sent; nil for a route that calls none.
+	Spend *auxspend.Use
 }
 
 // Bound is how much of r's answer is kept: a step's bound, or the larger one

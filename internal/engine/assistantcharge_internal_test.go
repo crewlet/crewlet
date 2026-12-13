@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 )
 
 // dayBudget is a turn's meter that holds nothing and keeps the day each charge
@@ -134,5 +135,59 @@ func TestAnUnreportedAssistantRunIsRecordedInItsChargesDay(t *testing.T) {
 	if d := rec.SpendDays[0]; d.Day != "2026-09-22" || d.TotalTokens != 330 || d.Calls != 1 {
 		t.Fatalf("the run was recorded as %+v, want its 330 tokens and its call in the "+
 			"day its charge counted in", d)
+	}
+}
+
+// searchingRun is a search-only run that searches through whatever provider it
+// is handed, as a harness's does.
+type searchingRun struct{ *answeringProvider }
+
+func (r searchingRun) Search(ctx context.Context, _ string,
+	through llm.Provider) ([]harness.SearchHit, int, error) {
+
+	if through == nil {
+		through = r
+	}
+	comp, err := through.Complete(ctx, llm.Request{})
+	if err != nil {
+		return nil, 0, err
+	}
+	return []harness.SearchHit{{Title: "Rules", URL: "https://example.com/rules"}},
+		comp.InputTokens + comp.OutputTokens, nil
+}
+
+func (searchingRun) SittingOut() error { return nil }
+
+// A WEB SEARCH IS RECORDED IN THE DAY THE TURN'S METER CHARGED IT: run through
+// the seam under the attribution the asking turn put on the request, it is one
+// `assistant_search` record whose day is the charge's. A search no turn
+// attributed is refused before it runs, since nobody would record its spend.
+//
+// Mutation: run the search on the bare provider, and its tokens are charged
+// nowhere and recorded in no day.
+func TestAWebSearchIsRecordedInTheDayItsMeterCharged(t *testing.T) {
+	t.Parallel()
+	pub := &capturedEvents{}
+	e, budget := midnightEngine(t, pub)
+	run := searchingRun{&answeringProvider{in: 40, out: 2}}
+	e.Company().Searchers = map[string]searchRun{"helper": run}
+
+	if _, err := e.ResearchSearch(t.Context(), "rules"); err == nil || run.calls != 0 {
+		t.Fatalf("an unattributed search = %v after %d run(s), want refused before it ran",
+			err, run.calls)
+	}
+	ctx := iam.WithPrincipal(t.Context(), iam.Principal{Seat: "ada"})
+	ctx = auxspend.WithUse(ctx, auxspend.Use{Stage: types.AuxStageOperator,
+		Purpose: types.AuxAssistantSearch, TurnID: "t-1", Budget: budget})
+	got, err := e.ResearchSearch(ctx, "rules")
+	if err != nil || got.Tokens != 42 {
+		t.Fatalf("ResearchSearch = (%+v, %v), want its 42 tokens", got, err)
+	}
+	e.auxSpend.Flush(t.Context())
+	rec := oneDay(t, pub.records(t))
+	if days := budget.charged(); rec.Purpose != types.AuxAssistantSearch || rec.TurnID != "t-1" ||
+		rec.TotalTokens != 42 || len(days) != 1 || days[0] != rec.SpendDays[0].Day {
+		t.Fatalf("the search was recorded as %+v and charged in %v, want one %s record "+
+			"of its 42 tokens in the day its charge counted in", rec, days, types.AuxAssistantSearch)
 	}
 }

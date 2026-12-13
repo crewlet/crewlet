@@ -116,6 +116,9 @@ const (
 	AuxAssistantTitle AuxPurpose = "assistant_title"
 	// AuxAssistantSummary folds a long conversation's earlier messages into its summary.
 	AuxAssistantSummary AuxPurpose = "assistant_summary"
+	// AuxAssistantSearch is a web search a person's assistant turn made: the
+	// model's search-only run, charged to the turn's meter.
+	AuxAssistantSearch AuxPurpose = "assistant_search"
 	// AuxAssistantBrief is a round of a person's brief turn (a Dashboard
 	// Assistant turn in brief mode): recorded apart from their questions,
 	// so what briefs cost is read on its own, and charged to the company's
@@ -156,7 +159,7 @@ var auxPurposes = []AuxPurpose{
 	AuxPersistDecider, AuxCounterpartyProfiler, AuxSkillSynthesizer, AuxSkillRefiner,
 	AuxEpisodeCompaction, AuxSkillClustering, AuxSkillPromotion, AuxProviderProbe,
 	AuxAnswerKnowledge, AuxAssistantTurn, AuxAssistantTitle,
-	AuxAssistantBrief, AuxAssistantSummary, AuxAdvisorModel, AuxWakeTriage,
+	AuxAssistantBrief, AuxAssistantSummary, AuxAssistantSearch, AuxAdvisorModel, AuxWakeTriage,
 }
 
 // AuxPurposes is every purpose this build publishes, compactions included.
