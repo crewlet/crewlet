@@ -116,6 +116,9 @@ const (
 	AuxAssistantTitle AuxPurpose = "assistant_title"
 	// AuxAssistantSummary folds a long conversation's earlier messages into its summary.
 	AuxAssistantSummary AuxPurpose = "assistant_summary"
+	// AuxAssistantSearch is a web search a person's assistant turn made: the
+	// model's search-only run, charged to the turn's meter.
+	AuxAssistantSearch AuxPurpose = "assistant_search"
 	// AuxAssistantBrief is a round of a person's brief turn (a Dashboard
 	// Assistant turn in brief mode): recorded apart from their questions,
 	// so what briefs cost is read on its own, and charged to the company's
@@ -156,7 +159,7 @@ var auxPurposes = []AuxPurpose{
 	AuxPersistDecider, AuxCounterpartyProfiler, AuxSkillSynthesizer, AuxSkillRefiner,
 	AuxEpisodeCompaction, AuxSkillClustering, AuxSkillPromotion, AuxProviderProbe,
 	AuxAnswerKnowledge, AuxAssistantTurn, AuxAssistantTitle,
-	AuxAssistantBrief, AuxAssistantSummary, AuxAdvisorModel, AuxWakeTriage,
+	AuxAssistantBrief, AuxAssistantSummary, AuxAssistantSearch, AuxAdvisorModel, AuxWakeTriage,
 }
 
 // AuxPurposes is every purpose this build publishes, compactions included.
@@ -233,8 +236,10 @@ type AuxiliarySpend struct {
 	Model       string `json:"model"`
 	ProviderKey string `json:"provider_key"`
 
-	// Day is the company day the calls were charged in (`2026-09-23`).
-	Day string `json:"day"`
+	// SpendDays is the record's spend in the one company day its calls
+	// were charged in ([SpendDay]): a call charged across midnight is
+	// split, each day's share on that day's record.
+	SpendDays []SpendDay `json:"spend_days"`
 
 	// Calls is how many provider calls this record covers, and
 	// FailedCalls how many of them failed. A failed call is still a call:

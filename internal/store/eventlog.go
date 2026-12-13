@@ -211,6 +211,24 @@ type Spend struct {
 	// empty on every other row. schema/0040.
 	Calls int    `json:"calls,omitempty"`
 	Stage string `json:"stage,omitempty"`
+
+	// Days is the record's spend per company day its charges counted in, the
+	// oldest first, its calls summing to Calls ([SpendFor]): what a usage day
+	// counts, into crewlet_spend_days (node/0079). None on a record that names
+	// no day, which no day counts.
+	Days []SpendDay `json:"days,omitempty"`
+}
+
+// SpendDay is a spend record's share charged in one company day, by the
+// day's label.
+type SpendDay struct {
+	Day              string `json:"day"`
+	InputTokens      int    `json:"input_tokens"`
+	OutputTokens     int    `json:"output_tokens"`
+	CacheReadTokens  int    `json:"cache_read_tokens"`
+	CacheWriteTokens int    `json:"cache_write_tokens"`
+	TotalTokens      int    `json:"total_tokens"`
+	Calls            int    `json:"calls"`
 }
 
 // Cursor is an exclusive keyset position: the reader holds this row and wants
@@ -453,7 +471,10 @@ func (l *EventLog) Append(ctx context.Context, rec EventRecord) error {
 		return err
 	}
 	if err := l.db.Tx(ctx, func(tx *sql.Tx) error {
-		return row.insert(ctx, tx)
+		if err := row.insert(ctx, tx); err != nil {
+			return err
+		}
+		return markLateCharge(ctx, tx, row.rec.Time, row.spend.Days)
 	}); err != nil {
 		return fmt.Errorf("store: append event %s: %w", rec.ID, err)
 	}
@@ -633,6 +654,14 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 	}
+	// ITS SPEND PER DAY CHARGED, for the same reason. See node/0079.
+	for _, d := range spend.Days {
+		if _, err := tx.ExecContext(ctx, spendDayInsertSQL, EncodeTime(rec.Time), rec.ID, d.Day,
+			d.InputTokens, d.OutputTokens, d.CacheReadTokens, d.CacheWriteTokens,
+			d.TotalTokens, d.Calls); err != nil {
+			return err
+		}
+	}
 	// WHAT STARTED THE TURN, in the same transaction for the party index's
 	// reason: an index that can miss entries is not one. A record naming no
 	// turn starts nothing a reader could open.
@@ -646,6 +675,14 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 	}
 	return nil
 }
+
+// spendDayInsertSQL records a spend record's share of one day. Idempotent for
+// the event insert's reason.
+const spendDayInsertSQL = `
+INSERT INTO crewlet_spend_days (event_time, event_id, charge_day, input_tokens, output_tokens,
+       cache_read_tokens, cache_write_tokens, total_tokens, calls)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (event_time, event_id, charge_day) DO NOTHING`
 
 const originInsertSQL = `
 INSERT INTO crewlet_turn_origins (origin, turn_id, event_time, event_id) VALUES (?, ?, ?, ?)
@@ -1337,6 +1374,13 @@ func (l *EventLog) Purge(ctx context.Context) (int64, error) {
 		"DELETE FROM crewlet_event_parties WHERE event_time < ?", cutoff,
 	); err != nil {
 		return 0, fmt.Errorf("store: purge event parties: %w", err)
+	}
+	// AND THE SPEND BY DAY, on the same horizon: it indexes this table's
+	// spend records. See node/0079.
+	if _, err := l.db.sql.ExecContext(ctx,
+		"DELETE FROM crewlet_spend_days WHERE event_time < ?", cutoff,
+	); err != nil {
+		return 0, fmt.Errorf("store: purge spend days: %w", err)
 	}
 	// AND THE ORIGIN INDEX, on the same horizon for the same reason: it
 	// indexes this table's turn-start records. See node/0059.

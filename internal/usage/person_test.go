@@ -35,7 +35,9 @@ func (e *events) personAsked(at time.Time, handle, role string, input, output in
 	rec := types.AuxiliarySpend{ActorSeat: handle, ActorRole: role,
 		Stage: types.AuxStageOperator, Purpose: types.AuxAnswerKnowledge,
 		Model: "haiku", ProviderKey: "cheap", Calls: 1,
-		InputTokens: input, OutputTokens: output, TotalTokens: input + output}
+		InputTokens: input, OutputTokens: output, TotalTokens: input + output,
+		SpendDays: []types.SpendDay{{Day: e.day(at), InputTokens: input, OutputTokens: output,
+			TotalTokens: input + output}}}
 	body, err := json.Marshal(rec)
 	if err != nil {
 		e.t.Fatalf("encode a person's record: %v", err)

@@ -144,8 +144,10 @@ type Release struct {
 	Charged bool
 
 	// CompanyCharged is the same for the company's share where the seat's is
-	// not ([PendingRun.CompanyCharged]).
+	// not ([PendingRun.CompanyCharged]), and ChargedIn the windows the charge
+	// counted in ([PendingRun.ChargedIn]).
 	CompanyCharged bool
+	ChargedIn      []BudgetWindow
 
 	// Published is the same for the launch's `executor_collected` record
 	// ([LaunchRecord.Published]).
@@ -480,11 +482,13 @@ type StopCollection struct {
 	CacheWriteTokens int
 	Condensed        AuxTokens
 
-	// Charged, CompanyCharged and Published are [PendingRun.Charged],
-	// [PendingRun.CompanyCharged] and [LaunchRecord.Published], recorded in the
+	// Charged, CompanyCharged, ChargedIn and Published are
+	// [PendingRun.Charged], [PendingRun.CompanyCharged], [PendingRun.ChargedIn]
+	// and [LaunchRecord.Published], recorded in the
 	// same write so a retry after a crash neither charges nor publishes twice.
 	Charged        bool
 	CompanyCharged bool
+	ChargedIn      []BudgetWindow
 	Published      bool
 }
 
@@ -1551,6 +1555,15 @@ type PendingRun struct {
 	//
 	// Written and cleared exactly as Charged is.
 	CompanyCharged bool `json:"company_charged,omitempty"`
+
+	// ChargedIn is the windows the first charge of this launch's tokens to
+	// reach a counter counted in, one per period: the seat's share a retry
+	// records goes into them, never into the windows of the retry's own
+	// instant, and the launch's record names their day. So a charge either
+	// side of midnight counts in one day on both counters and in usage.
+	// Labels, never instants ([BudgetWindow]). Written and cleared exactly
+	// as Charged is.
+	ChargedIn []BudgetWindow `json:"charged_in,omitempty"`
 
 	PauseTTLSeconds float64 `json:"pause_ttl_seconds"`
 

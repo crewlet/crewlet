@@ -1587,36 +1587,42 @@ func (r *Runner) consider(ctx context.Context, ph phase.Phase, iteration, hostRo
 		attribute.Int("crewlet.granted", granted),
 		attribute.Int("crewlet.total_tokens", decision.Tokens()))
 
-	if err := charge(ctx, r.cfg.Budget, decision.Tokens()); err != nil {
+	day, err := charge(ctx, r.cfg.Budget, decision.Tokens())
+	if err != nil {
 		log.WarnContext(ctx, "extension_judge_over_budget", "phase", ph,
 			"iteration", iteration, "tokens", decision.Tokens(), "error", err.Error())
 		granted = 0
 	}
-	r.emitter().judged(ctx, ph, iteration, hostRound, granted, decision, began, judged)
+	r.emitter().judged(ctx, ph, iteration, hostRound, granted, decision, began, judged, day)
 	return granted, decision
 }
 
 // charge meters a model call the tool loop did not make, once made: the meter
-// records it whether or not it fits.
+// records it whether or not it fits, and the day it counted in is answered
+// either way. A call that charged no tokens names the day the meter would
+// charge now ([toolloop.BudgetMeter.Day]), so its record counts it somewhere.
 //
 // An unreachable counter is NOT a refusal (the loop's own three-valued rule),
 // but here both end the same way: the caller declines to extend and says why.
-func charge(ctx context.Context, meter toolloop.BudgetMeter, tokens int) error {
-	if meter == nil || tokens <= 0 {
-		return nil
+func charge(ctx context.Context, meter toolloop.BudgetMeter, tokens int) (string, error) {
+	if meter == nil {
+		return "", nil
+	}
+	if tokens <= 0 {
+		return meter.Day(), nil
 	}
 	outcome, err := meter.Spend(ctx, tokens)
 	if err != nil {
-		return fmt.Errorf("charging the extension judge: %w", err)
+		return outcome.Day, fmt.Errorf("charging the extension judge: %w", err)
 	}
 	if outcome.OK {
-		return nil
+		return outcome.Day, nil
 	}
 	scope := outcome.Scope
 	if scope == "" {
 		scope = "org"
 	}
-	return fmt.Errorf("the %s budget refused %d tokens (%d of %d used)",
+	return outcome.Day, fmt.Errorf("the %s budget refused %d tokens (%d of %d used)",
 		scope, tokens, outcome.Used, outcome.Limit)
 }
 

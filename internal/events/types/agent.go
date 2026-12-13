@@ -580,11 +580,10 @@ type TurnCompleted struct {
 	// one completion that is not a suspension, and absent from every
 	// segment that parked. See [TurnTally].
 	//
-	// ABSENT ON AN END TOO where the turn cannot state itself: one ended by
-	// a build before the tally, and one resumed from a park such a build
-	// made, whose earlier segments nobody measured. Absent is "not stated",
-	// never zero — the usage reader then sums the turn from its records
-	// (internal/store's usage day).
+	// ABSENT ON AN END TOO where the turn cannot state itself: one resumed
+	// from a park a build before the tally made, whose earlier segments
+	// nobody measured. Absent is "not stated", never zero, and a usage day
+	// counts such a turn nowhere (internal/store's usage day).
 	Turn *TurnTally `json:"turn,omitempty"`
 	// ToldThrough is where on the access log the turn was told through: its
 	// own told record, else what it read at dispatch. Absent where unknown (an
@@ -910,10 +909,15 @@ type AgentPhaseCompleted struct {
 	// BREAKDOWN of InputTokens, never an addition to it: TotalTokens is
 	// still input plus output, and the cache's share of the input is
 	// cache_read_tokens / input_tokens.
-	CacheReadTokens  int  `json:"cache_read_tokens"`
-	CacheWriteTokens int  `json:"cache_write_tokens"`
-	RoundsUsed       int  `json:"rounds_used"`
-	ExhaustedRounds  bool `json:"exhausted_rounds"`
+	CacheReadTokens  int `json:"cache_read_tokens"`
+	CacheWriteTokens int `json:"cache_write_tokens"`
+	// SpendDays is the tokens above per budget day they were charged in
+	// ([SpendDay]), the days a meter cut for each round's charge: what
+	// usage counts in each day. At most the runner's bound, the oldest
+	// days past it folded into one (internal/agent/toolloop.FoldDays).
+	SpendDays       []SpendDay `json:"spend_days,omitempty"`
+	RoundsUsed      int        `json:"rounds_used"`
+	ExhaustedRounds bool       `json:"exhausted_rounds"`
 	// MaxRounds is the round cap the phase ENDED under — its base budget
 	// plus every extension the judge granted — and RoundCeiling the most
 	// it could ever have been granted. RoundsUsed against MaxRounds is

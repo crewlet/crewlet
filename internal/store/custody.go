@@ -194,6 +194,10 @@ func releaseCustody(ctx context.Context, tx *sql.Tx, batchID string) error {
 			WHERE event_time = ? AND event_id = ?`, id.Time, id.ID); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM crewlet_spend_days
+			WHERE event_time = ? AND event_id = ?`, id.Time, id.ID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM crewlet_events
 			WHERE event_time = ? AND event_id = ?`, id.Time, id.ID); err != nil {
 			return err

@@ -50,17 +50,10 @@ import (
 // transaction ([DB.UsageRederive]). A batch settled as NOT kept changes no
 // count of any day, at most a fire's label (below).
 
-// THREE EXCEPTIONS to that, each stated where it is read. A turn whose ending record
-// carries NO tally is read off its records by its id ([DB.usageLegacyTurns]),
-// and those reach back to wherever the turn STARTED, days earlier when a park
-// outlasts a person's answer, so a row changes the day the turn ended as well
-// as its own. A kept settle landing only that earlier row marks the earlier
-// day; the publisher derives every day from a mark through the day before
-// yesterday, so an ending day still today or yesterday is not derived until its
-// own fingerprint next moves, a residual that ends with the turns it covers.
-// The event log's sweep can also remove the earliest of those records, so a
-// later derivation reads the turn shorter; the publisher's join with what the
-// fleet holds keeps what the earlier one counted (internal/usage).
+// THREE EXCEPTIONS to that, each stated where it is read. A share of SPEND
+// counts in the day its charge named ([DB.usageTokens]), which can be before
+// the day its record falls on: its label moves that day's fingerprint, and a
+// kept settle, or a record this node writes charged days back, marks it.
 
 // A turn SEGMENT's busy time counts on every day its span falls on, so its
 // record changes the days before it as well: the day before is fingerprinted
@@ -73,24 +66,14 @@ import (
 // later one drops.
 
 // UsageWindow is one company day as the reads here take it: a half-open
-// instant range the caller cut on the company's clock, with the two review
-// decisions a turn's statistics are counted in where its ending record states
-// none ([DB.usageLegacyTurns]).
-//
-// THE DECISIONS ARE ARGUMENTS rather than literals here, because the phase
-// vocabulary belongs to the turn loop and this package must not import it: a
-// spelling written here is the one place a wire value would silently stop
-// matching, which is how [phaseCompleted] and its siblings came to be taken
-// from their payload types rather than typed. [DB.UsageForDay] refuses a
-// window without them, since an empty one counts every review as unaccepted
-// and none as a send-back.
+// instant range the caller cut on the company's clock, and the day's label.
 type UsageWindow struct {
 	Start, End time.Time
 
-	// Accepted is the reviewer decision that ends a turn well, and SentBack
-	// the one that loops it back with a correction. Read only for a turn
-	// whose ending record carries no [types.TurnTally].
-	Accepted, SentBack string
+	// Label is the company day the window cuts, which a day's spend is
+	// counted by: each share of a spend record in the day its charge named
+	// ([DB.usageTokens]), whenever the record was written.
+	Label string
 
 	// Live is the turn segments this node runs as it reads the day, nil for
 	// none. A pointer, so a window stays comparable.
@@ -228,13 +211,11 @@ type UsageTokens struct {
 // nowhere yet and counts nowhere. Every figure below is read off that one
 // record ([types.TurnTally]), never off the turn's other records, which a
 // custody group spreads over the data nodes a second at a time and a resume
-// on another node leaves behind — except for a turn whose ending record
-// states no tally, which is read off its records as it always was
-// ([DB.usageLegacyTurns]).
+// on another node leaves behind. An ending that states no tally counts
+// nowhere ([DB.usageTurns]).
 type UsageTurns struct {
 	// Count is the turns that ended; Failed the ones the record that ended
-	// them states failed ([types.TurnTally].Failed), or — for a turn whose
-	// end states no tally — whose final summary says they failed.
+	// them states failed ([types.TurnTally].Failed).
 	Count, Failed int64
 
 	// Reviewed is the turns a reviewer judged at least once, FirstPass the
@@ -367,14 +348,13 @@ type usageRecord struct {
 // its JSON being read.
 const seatNamedSQL = `e.agent_id != ''`
 
-// usageRecords are the thirteen records a day is derived from, taken from their
+// usageRecords are the twelve records a day is derived from, taken from their
 // payload types for the reason [phaseCompleted] is. Each is listed so the
 // fingerprint moves when it lands: a day whose only change was that row would
 // never be re-derived. That covers the auxiliary record (a flush writes it up to
 // one ledger interval late), a collected launch (spend published when its box is
-// read, not when a phase completes), the summary `agent_turn_completed` (a tally-less
-// turn is read off its records, [DB.usageLegacyTurns]) and the superseded fire
-// ([DB.usageSchedules], filed on the day the seat came back to its fires).
+// read, not when a phase completes) and the superseded fire ([DB.usageSchedules],
+// filed on the day the seat came back to its fires).
 //
 // A CHECK'S ENDINGS ONLY WHERE THEY NAME A SEAT ([seatNamedSQL]): every push
 // ends every check, and fingerprinting each pass would re-derive the day for an
@@ -385,7 +365,6 @@ func usageRecords() []usageRecord {
 		{kind: launchSpendType},
 		{kind: auxiliarySpendType},
 		{kind: turnCompleted},
-		{kind: types.AgentTurnCompleted{}.EventType()},
 		{kind: types.KnowledgeRead{}.EventType()},
 		{kind: types.ScheduledFireSuperseded{}.EventType()},
 		{kind: types.CodeFetched{}.EventType()},
@@ -438,6 +417,14 @@ func usageMarkSQL(w UsageWindow) (string, []any) {
 		   AND `+keptRowSQL)
 		args = append(args, r.kind, EncodeTime(w.Start), EncodeTime(w.End))
 	}
+	// A SHARE OF SPEND CHARGED IN THE DAY, whenever its record was written
+	// ([DB.usageTokens]).
+	branches = append(branches, `SELECT d.event_time
+		  FROM crewlet_spend_days AS d
+		 CROSS JOIN crewlet_events AS e INDEXED BY sqlite_autoindex_crewlet_events_1
+		 WHERE d.charge_day = ? AND e.event_time = d.event_time AND e.event_id = d.event_id
+		   AND `+keptRowSQL)
+	args = append(args, w.Label)
 	// A SEGMENT RECORDED AFTER THE DAY changes its busy and working time too
 	// ([DB.usageBusy]).
 	for _, b := range append(segmentBranches(w), workBranches(w)...) {
@@ -469,13 +456,19 @@ func (d *DB) UsageMark(ctx context.Context, w UsageWindow) (UsageMark, error) {
 	return m, nil
 }
 
-// UsageRederive is what custody settles ask of the usage publisher: derive
-// every day from the one Since falls in again, because rows that count now
-// were not counted when those days were last published.
+// UsageRederive is what custody settles, and records charged in a day older
+// than a tick derives ([markLateCharge]), ask of the usage publisher: derive
+// every day from the one Since falls in, or Label names, again, because rows
+// that count now were not counted when those days were last published.
 type UsageRederive struct {
 	// Since is the oldest instant of a usage row a settle has made count and
 	// the publisher has not cleared.
 	Since time.Time
+
+	// Label is the oldest company day those rows' spend was charged in, ""
+	// for none: a day before Since's when a record was written after
+	// midnight (node/0079).
+	Label string
 
 	// Seq is the newest mark's sequence, which is what lets the publisher
 	// clear exactly the marks it acted on ([DB.ClearUsageRederive]): a settle
@@ -493,15 +486,18 @@ func (d *DB) UsageRederive(ctx context.Context) (UsageRederive, bool, error) {
 	if d == nil || d.sql == nil {
 		return UsageRederive{}, false, ErrNoEstate
 	}
-	var since, seq sql.NullInt64
-	if err := d.sql.QueryRowContext(ctx,
-		`SELECT MIN(since), MAX(seq) FROM usage_rederive`).Scan(&since, &seq); err != nil {
+	var (
+		since, seq sql.NullInt64
+		label      string
+	)
+	if err := d.sql.QueryRowContext(ctx, `SELECT MIN(since), MAX(seq),
+		COALESCE(MIN(NULLIF(label, '')), '') FROM usage_rederive`).Scan(&since, &seq, &label); err != nil {
 		return UsageRederive{}, false, fmt.Errorf("store: read the usage re-derive marks: %w", err)
 	}
 	if !since.Valid || !seq.Valid {
 		return UsageRederive{}, false, nil
 	}
-	return UsageRederive{Since: DecodeTime(since.Int64), Seq: seq.Int64}, true, nil
+	return UsageRederive{Since: DecodeTime(since.Int64), Seq: seq.Int64, Label: label}, true, nil
 }
 
 // ClearUsageRederive clears every mark at or below seq — the newest the caller
@@ -533,21 +529,22 @@ func (d *DB) ClearUsageRederive(ctx context.Context, seq int64) (bool, error) {
 
 // markUsageRederiveSQL is the statement a kept settle reads the oldest usage
 // row of its batch with: the batch's own in-flight identities, each a seek of
-// the log — driven from them by the CROSS JOIN, as [unsettledSQL] is, so a
-// settle never walks the log.
+// the log driven from them by the CROSS JOIN, as [unsettledSQL] is, so a settle
+// never walks the log. Beside the oldest instant it reads THE OLDEST START OF A
+// TURN SEGMENT'S WORKING STRETCH ([DB.usageBusy]) and THE OLDEST DAY ITS SPEND
+// WAS CHARGED IN (node/0079), each of which can fall before the row's own day.
 //
-// AND THE OLDEST START OF A TURN SEGMENT'S WORKING STRETCH among them, whose
-// park and span count on the days before its row too ([DB.usageBusy]).
-//
-// OF A USAGE ROW ONLY: a batch of rows no day is derived from — a
-// notification's outcome, a chat message, a check's ending that names no seat —
-// changes no day ([usageRowsSQL]), and marking it would have the publisher
-// derive every day back to it for nothing.
+// OF A USAGE ROW ONLY: a batch of rows no day is derived from (a notification's
+// outcome, a chat message, a check's ending that names no seat) changes no day
+// ([usageRowsSQL]), and marking it would derive every day back to it for nothing.
 func markUsageRederiveSQL(batchID string) (string, []any) {
 	counted, args := usageRowsSQL()
 	return `SELECT MIN(e.event_time),
-	       MIN(CASE WHEN e.work_ms > 0 THEN e.work_start WHEN e.segment_ms > 0 THEN e.segment_start END)
+	       MIN(CASE WHEN e.work_ms > 0 THEN e.work_start WHEN e.segment_ms > 0 THEN e.segment_start END),
+	       MIN(d.charge_day)
 	  FROM custody_unsettled_rows AS u CROSS JOIN crewlet_events AS e
+	  LEFT JOIN crewlet_spend_days AS d
+	    ON d.event_time = e.event_time AND d.event_id = e.event_id
 	 WHERE u.batch_id = ?
 	   AND e.event_time = u.row_time
 	   AND e.event_id = u.row_id
@@ -569,8 +566,11 @@ const usageMarkDay = int64(24 * time.Hour / time.Microsecond)
 // to be cleared. A row a day bounds the table by the days the log holds.
 func markUsageRederive(ctx context.Context, tx *sql.Tx, batchID string) error {
 	query, args := markUsageRederiveSQL(batchID)
-	var since, started sql.NullInt64
-	if err := tx.QueryRowContext(ctx, query, args...).Scan(&since, &started); err != nil {
+	var (
+		since, started sql.NullInt64
+		label          sql.NullString
+	)
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&since, &started, &label); err != nil {
 		return fmt.Errorf("read its oldest usage row: %w", err)
 	}
 	if !since.Valid {
@@ -579,15 +579,45 @@ func markUsageRederive(ctx context.Context, tx *sql.Tx, batchID string) error {
 	if started.Valid {
 		since.Int64 = min(since.Int64, started.Int64)
 	}
+	return putUsageMark(ctx, tx, since.Int64, label.String)
+}
+
+// putUsageMark marks the days from the one `since` falls on, and from the day
+// `label` names, as owed a derivation, on the caller's transaction: onto the
+// mark of since's UTC day, lowering its instant and its label, and stamped
+// above every mark there is ([markUsageRederive] has why).
+func putUsageMark(ctx context.Context, tx *sql.Tx, since int64, label string) error {
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO usage_rederive (day, since, seq)
-		VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM usage_rederive))
+		INSERT INTO usage_rederive (day, since, seq, label)
+		VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM usage_rederive), ?)
 		ON CONFLICT (day) DO UPDATE SET since = MIN(since, excluded.since),
-		                                seq   = excluded.seq`,
-		floorDiv(since.Int64, usageMarkDay), since.Int64); err != nil {
+		                                seq   = excluded.seq,
+		                                label = CASE WHEN label = '' THEN excluded.label
+		                                             WHEN excluded.label = '' THEN label
+		                                             ELSE MIN(label, excluded.label) END`,
+		floorDiv(since, usageMarkDay), since, label); err != nil {
 		return fmt.Errorf("mark the days it changed: %w", err)
 	}
 	return nil
+}
+
+// zoneAhead is the most a company's clock can run ahead of UTC: +14:00, the
+// Line Islands. A label is a company day, and the store knows no zone.
+const zoneAhead = 14 * time.Hour
+
+// markLateCharge marks the oldest day a record this node writes was charged
+// in, when that day can be older than the two a publisher's tick derives —
+// before the day before the latest company day the record's instant can fall
+// on. A phase charged over days is recorded once, at its end, and nothing else
+// names those days again. A custody batch is marked when it settles instead.
+func markLateCharge(ctx context.Context, tx *sql.Tx, at time.Time, days []SpendDay) error {
+	if len(days) == 0 {
+		return nil
+	}
+	if days[0].Day >= at.UTC().Add(zoneAhead).AddDate(0, 0, -1).Format(time.DateOnly) {
+		return nil
+	}
+	return putUsageMark(ctx, tx, EncodeTime(at), days[0].Day)
 }
 
 // floorDiv is a / b rounded towards minus infinity, so an instant before the
@@ -699,7 +729,7 @@ func (d *DB) UsageDayWindow(ctx context.Context, label string) (UsageWindow, boo
 	case err != nil:
 		return UsageWindow{}, false, fmt.Errorf("store: read the cut of usage day %s: %w", label, err)
 	}
-	return UsageWindow{Start: DecodeTime(start), End: DecodeTime(end)}, true, nil
+	return UsageWindow{Start: DecodeTime(start), End: DecodeTime(end), Label: label}, true, nil
 }
 
 // UsageDayContaining reads the recorded cut an instant falls in — its label
@@ -727,7 +757,7 @@ func (d *DB) UsageDayContaining(ctx context.Context, t time.Time) (string, Usage
 		return "", UsageWindow{}, false, fmt.Errorf("store: read the usage day %s falls in: %w",
 			t.UTC().Format(time.RFC3339), err)
 	}
-	return label, UsageWindow{Start: DecodeTime(start), End: DecodeTime(end)}, true, nil
+	return label, UsageWindow{Start: DecodeTime(start), End: DecodeTime(end), Label: label}, true, nil
 }
 
 // PinUsageDay records the window the company day `label` is cut on, unless
@@ -777,11 +807,10 @@ func (d *DB) UsageForDay(ctx context.Context, w UsageWindow) (UsageDay, error) {
 		return UsageDay{}, fmt.Errorf("store: a usage window must end after it "+
 			"starts, and %s..%s does not", w.Start, w.End)
 	}
-	if w.Accepted == "" || w.SentBack == "" {
-		return UsageDay{}, fmt.Errorf("store: a usage window must name the review " +
-			"decisions a turn's statistics are counted in (Accepted, SentBack) — a " +
-			"turn whose ending record states no tally is counted from its reviews, " +
-			"and with none named every review reads as unaccepted")
+	if w.Label == "" {
+		return UsageDay{}, fmt.Errorf("store: a usage window must name the company day " +
+			"it cuts (Label), which its spend is counted by: a spend record counts in the " +
+			"day its charge named")
 	}
 	if w.Live != nil && w.Live.Now.IsZero() {
 		return UsageDay{}, fmt.Errorf("store: a usage window counting running turn " +
@@ -844,10 +873,10 @@ func (d *DB) UsageForDay(ctx context.Context, w UsageWindow) (UsageDay, error) {
 	return out, nil
 }
 
-// usageTokens folds the window's spend records — the phase completions, the
-// collected launches and the auxiliary records — into (phase, worker, model,
-// provider key) cells per seat, off the columns node/0015, node/0032 and
-// node/0040 promoted, never the payload. A launch's cell is phase `execute`
+// usageTokens folds the day's spend — the phase completions, the collected
+// launches and the auxiliary records, each by its share charged in the day
+// (node/0079) — into (phase, worker, model, provider key) cells per seat, off
+// the columns node/0015, node/0032 and node/0040 promoted, never the payload. A launch's cell is phase `execute`
 // and an auxiliary record's is phase `auxiliary` with its purpose as the
 // worker, so neither takes a cell shape of its own.
 //
@@ -883,30 +912,25 @@ func (d *DB) usageTokens(ctx context.Context, w UsageWindow,
 
 // usageTokensSQL is [DB.usageTokens]'s statement and its arguments.
 //
-// ONE BRANCH PER SPEND TYPE, folded outside, for [usageMarkSQL]'s reason: an
-// `event_type IN (…)` seeks only the type, and every older day the publisher
-// derives again would walk thirty days of spend rows for one day's.
+// SOUGHT BY THE DAY'S LABEL, then each share's record by its key — the
+// CROSS JOIN fixes that order — so a day reads its own shares and never walks
+// the spend rows of the days around it; the cell is the record's, the counts
+// the share's. The key is named (`INDEXED BY`): with no statistics the planner
+// prefers the one-column id index. No type filter: only a spend record has
+// shares ([SpendFor]).
 func usageTokensSQL(w UsageWindow) (string, []any) {
-	kinds := spendTypes()
-	var branches []string
-	var args []any
-	for _, kind := range kinds {
-		branches = append(branches, `SELECT e.agent_id, e.agent_role, e.phase, e.worker,
-		       e.model, e.provider_key, e.input_tokens, e.output_tokens,
-		       e.cache_read_tokens, e.cache_write_tokens, e.total_tokens, e.calls
-		  FROM crewlet_events AS e
-		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
-		   AND e.agent_id != '' AND `+keptRowSQL)
-		args = append(args, kind, EncodeTime(w.Start), EncodeTime(w.End))
-	}
 	return `
-		SELECT agent_id, MAX(agent_role), phase, worker, model, provider_key,
-		       SUM(input_tokens), SUM(output_tokens),
-		       SUM(cache_read_tokens), SUM(cache_write_tokens),
-		       SUM(total_tokens), SUM(calls)
-		  FROM (` + strings.Join(branches, "\n\t\t UNION ALL ") + `)
-		 GROUP BY agent_id, phase, worker, model, provider_key
-		 ORDER BY agent_id, phase, worker, model, provider_key`, args
+		SELECT e.agent_id, MAX(e.agent_role), e.phase, e.worker, e.model, e.provider_key,
+		       SUM(d.input_tokens), SUM(d.output_tokens),
+		       SUM(d.cache_read_tokens), SUM(d.cache_write_tokens),
+		       SUM(d.total_tokens), SUM(d.calls)
+		  FROM crewlet_spend_days AS d CROSS JOIN crewlet_events AS e INDEXED BY sqlite_autoindex_crewlet_events_1
+		 WHERE d.charge_day = ?
+		   AND e.event_time = d.event_time AND e.event_id = d.event_id
+		   AND e.agent_id != '' AND ` + keptRowSQL + `
+		 GROUP BY e.agent_id, e.phase, e.worker, e.model, e.provider_key
+		 ORDER BY e.agent_id, e.phase, e.worker, e.model, e.provider_key`,
+		[]any{w.Label}
 }
 
 // usagePeople folds the window's auxiliary records spent for a PERSON into
@@ -947,20 +971,23 @@ func (d *DB) usagePeople(ctx context.Context, w UsageWindow) ([]UsagePerson, err
 	return out, rows.Err()
 }
 
-// usagePeopleSQL is [DB.usagePeople]'s statement and its arguments.
+// usagePeopleSQL is [DB.usagePeople]'s statement and its arguments, sought as
+// [usageTokensSQL]'s is.
 func usagePeopleSQL(w UsageWindow) (string, []any) {
 	return `
 		SELECT e.actor, MAX(COALESCE(json_extract(e.payload, '$.actor_role'), '')),
 		       e.phase, e.worker, e.model, e.provider_key,
-		       SUM(e.input_tokens), SUM(e.output_tokens),
-		       SUM(e.cache_read_tokens), SUM(e.cache_write_tokens),
-		       SUM(e.total_tokens), SUM(e.calls)
-		  FROM crewlet_events AS e
-		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
+		       SUM(d.input_tokens), SUM(d.output_tokens),
+		       SUM(d.cache_read_tokens), SUM(d.cache_write_tokens),
+		       SUM(d.total_tokens), SUM(d.calls)
+		  FROM crewlet_spend_days AS d CROSS JOIN crewlet_events AS e INDEXED BY sqlite_autoindex_crewlet_events_1
+		 WHERE d.charge_day = ?
+		   AND e.event_time = d.event_time AND e.event_id = d.event_id
+		   AND e.event_type = ?
 		   AND e.agent_id = '' AND e.actor != '' AND ` + keptRowSQL + `
 		 GROUP BY e.actor, e.phase, e.worker, e.model, e.provider_key
 		 ORDER BY e.actor, e.phase, e.worker, e.model, e.provider_key`,
-		[]any{auxiliarySpendType, EncodeTime(w.Start), EncodeTime(w.End)}
+		[]any{w.Label, auxiliarySpendType}
 }
 
 // usageTurns reads the turns that ENDED in the window, each off the one record
@@ -968,12 +995,10 @@ func usagePeopleSQL(w UsageWindow) (string, []any) {
 // reads a tallied turn's other records: custody batches are kept by whichever
 // node won them, so the node holding the end would count short.
 //
-// NO TALLY is not a turn that measured zero: a build before the tally (a peer's
-// in a rolling upgrade) ended it, or a resume of a turn that build parked. It is
-// read off its records by its id ([DB.usageLegacyTurns]), which reach back
-// further than the sweep keeps; the publisher's join with what the fleet holds
-// keeps what an earlier derivation counted (internal/usage). An ending recorded
-// with and without a tally reads the tally.
+// NO TALLY is not a turn that measured zero: an ending that states none was
+// written by a build before the tally, or resumes a park such a build made,
+// and it counts nowhere. An ending recorded with and without a tally reads the
+// tally.
 func (d *DB) usageTurns(ctx context.Context, w UsageWindow,
 	seat func(string) *UsageSeat, name func(*UsageSeat, string, string)) error {
 
@@ -1010,30 +1035,7 @@ func (d *DB) usageTurns(ctx context.Context, w UsageWindow,
 	if err != nil {
 		return err
 	}
-	var untallied []string
-	for _, e := range turns {
-		if e.tallied == 0 {
-			untallied = append(untallied, e.id)
-		}
-	}
-	if len(untallied) > 0 {
-		legacy, err := d.usageLegacyTurns(ctx, w, untallied)
-		if err != nil {
-			return err
-		}
-		for i := range turns {
-			if turns[i].tallied != 0 {
-				continue
-			}
-			// A TURN WITH NO KEPT RECORD of its own beyond the end keeps
-			// the zeros the end's own row reads as — which is what the
-			// build before the tally published for it too.
-			f := legacy[turns[i].id]
-			turns[i].durationMS, turns[i].failed = f.durationMS, f.failed
-			turns[i].reviews, turns[i].sentBack = f.reviews, f.sentBack
-			turns[i].unaccepted = f.unaccepted
-		}
-	}
+	turns = slices.DeleteFunc(turns, func(e ended) bool { return e.tallied == 0 })
 	// IN THE ORDER THEY ENDED, ties broken by id, so the durations list is
 	// the same list on every derivation.
 	slices.SortFunc(turns, func(a, b ended) int {
@@ -1221,87 +1223,6 @@ func usageEndedTurnsSQL(w UsageWindow) (string, []any) {
 		   AND ` + keptRowSQL + `
 		 GROUP BY e.turn_id`,
 		[]any{turnCompleted, EncodeTime(w.Start), EncodeTime(w.End)}
-}
-
-// legacyTurn is one untallied turn's figures, folded from its records.
-type legacyTurn struct {
-	durationMS, failed, reviews, sentBack, unaccepted int64
-}
-
-// usageLegacyTurns folds the records of turns whose ending record states no
-// tally into their statistics, keyed by turn id — the reading every turn had
-// before [types.TurnTally], kept as a permanent reader for that shape (see
-// [DB.usageTurns]).
-//
-// EVERY KEPT RECORD OF EACH TURN, by id and wherever in time it falls: the
-// duration of every segment (each `turn_completed`, the parked ones included),
-// whether its final summary failed, and what its reviews decided. A row of a
-// batch in flight is left out ([keptRowSQL]), as from every count.
-func (d *DB) usageLegacyTurns(ctx context.Context, w UsageWindow, ids []string) (
-	map[string]legacyTurn, error) {
-
-	query, args, err := usageLegacyTurnsSQL(w, ids)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := d.sql.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("store: read the records of the usage day's untallied turns: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	out := make(map[string]legacyTurn, len(ids))
-	for rows.Next() {
-		var id string
-		var f legacyTurn
-		if err := rows.Scan(&id, &f.durationMS, &f.failed, &f.reviews, &f.sentBack,
-			&f.unaccepted); err != nil {
-			return nil, fmt.Errorf("store: scan the records of the usage day's untallied turns: %w", err)
-		}
-		out[id] = f
-	}
-	return out, rows.Err()
-}
-
-// usageLegacyTurnsSQL is [DB.usageLegacyTurns]'s statement and its arguments:
-// the turns named bound as ONE JSON array, so the statement's variables do not
-// grow with them, and each sought by the `(turn_id, …)` index rather than by
-// the window — the records are found by the turn, not by the day. The array's
-// value is CAST to text because the planner seeks the index only for a typed
-// value: compared bare, it walks the whole index once per turn
-// (TestEveryUsageCountSeeksItsWindow).
-func usageLegacyTurnsSQL(w UsageWindow, ids []string) (string, []any, error) {
-	raw, err := json.Marshal(ids)
-	if err != nil {
-		return "", nil, fmt.Errorf("store: encode the untallied turns: %w", err)
-	}
-	review := string(types.PhaseReview)
-	return `
-		SELECT e.turn_id,
-		       SUM(CASE WHEN e.event_type = ?
-		                THEN COALESCE(json_extract(e.payload, '$.duration_ms'), 0)
-		                ELSE 0 END),
-		       MAX(CASE WHEN e.event_type = ?
-		                 AND COALESCE(json_extract(e.payload, '$.suspended'), 0) = 0
-		                 AND COALESCE(json_extract(e.payload, '$.failed'), 0) = 1
-		                THEN 1 ELSE 0 END),
-		       SUM(CASE WHEN e.event_type = ? AND e.phase = ? THEN 1 ELSE 0 END),
-		       SUM(CASE WHEN e.event_type = ? AND e.phase = ?
-		                 AND COALESCE(json_extract(e.payload, '$.decision'), '') = ?
-		                THEN 1 ELSE 0 END),
-		       SUM(CASE WHEN e.event_type = ? AND e.phase = ?
-		                 AND COALESCE(json_extract(e.payload, '$.decision'), '') != ?
-		                THEN 1 ELSE 0 END)
-		  FROM json_each(?) AS j CROSS JOIN crewlet_events AS e
-		 WHERE e.turn_id = CAST(j.value AS TEXT) AND ` + keptRowSQL + `
-		 GROUP BY e.turn_id`,
-		[]any{
-			turnCompleted,
-			types.AgentTurnCompleted{}.EventType(),
-			phaseCompleted, review,
-			phaseCompleted, review, w.SentBack,
-			phaseCompleted, review, w.Accepted,
-			string(raw),
-		}, nil
 }
 
 // usageReads folds the window's knowledge reads into one row per (backend,

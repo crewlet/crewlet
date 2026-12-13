@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -49,7 +48,9 @@ import (
 // ([store.DB.UsageRederive]): each tick derives every day from the oldest
 // marked through the day before yesterday IN FULL, then clears the marks up to
 // the newest it read, so a settle landing mid-pass is stamped above it and
-// derived on the next tick.
+// derived on the next tick. Spend counts in the day its charge named, and a
+// mark carries the oldest such label, from which the pass starts when its cut
+// is older than the instant marked ([Publisher.labelStart]).
 
 // A day owed across a restart. A day this process could not settle, and the
 // day the node stopped in (its tail is in no record), are held as ONE WATERMARK
@@ -72,10 +73,9 @@ import (
 // Never below what the fleet holds. Inside the floor a day only GROWS, so a
 // derivation SMALLER than the fleet's in any figure proves the event log lost
 // rows the record counted (a restore beside a later-copied usage log, an empty
-// start, an untallied turn whose records the sweep removed). Published, it
-// would replace the day on every node with less. So EVERY publish is the
-// derivation JOINED with what the fleet holds ([Applied], [Join]): per figure,
-// the larger. A join cannot recover what was lost, and a figure published TOO
+// start). Published, it would replace the day on every node with less. So
+// EVERY publish is the derivation JOINED with what the fleet holds ([Applied],
+// [Join]): per figure, the larger. A join cannot recover what was lost, and a figure published TOO
 // HIGH is never lowered below it. A short derivation is said once per run as
 // `usage_rederive_short` ([Publisher.noteShort]).
 
@@ -591,6 +591,18 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 		if marked && (from.IsZero() || mark.Since.Before(from)) {
 			from = mark.Since
 		}
+		// AND FROM THE OLDEST DAY THE MARKED ROWS WERE CHARGED IN, which can
+		// be before the day they fall on: a row counts in its charge's day.
+		// Unread, the marks stay for the next tick.
+		if marked && mark.Label != "" {
+			labelled, labelErr := p.labelStart(ctx, mark.Label, loc)
+			if labelErr != nil {
+				failed = append(failed, labelErr)
+				olderSettled = false
+			} else if from.IsZero() || labelled.Before(from) {
+				from = labelled
+			}
+		}
 		if older, err = p.olderDays(ctx, from, window[0], now, loc); err != nil {
 			failed = append(failed, err)
 			olderSettled = false
@@ -904,6 +916,25 @@ func (p *Publisher) forget(now time.Time, window []period.Window, loc *time.Loca
 	}
 }
 
+// labelStart is the first instant of the day `label` names as this node cuts
+// it, or of its natural day where that cut holds no instants: from there
+// [Publisher.olderDays] walks on to the next day that holds some.
+func (p *Publisher) labelStart(ctx context.Context, label string, loc *time.Location) (time.Time, error) {
+	natural, err := period.Parse(period.Day, label, loc)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("usage: a re-derive mark names day %q, which is no "+
+			"company day: %w", label, err)
+	}
+	day, ok, err := p.windowOf(ctx, natural)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !ok {
+		return natural.Start, nil
+	}
+	return day.Start, nil
+}
+
 // lower moves the process's own bound back to t if t is older.
 func (p *Publisher) lower(t time.Time) {
 	if p.since.IsZero() || t.Before(p.since) {
@@ -966,12 +997,9 @@ func (p *Publisher) olderDays(ctx context.Context, from time.Time, yesterday per
 	return out, nil
 }
 
-// usageWindow is a day as the store's reads take it, with the two review
-// decisions a turn whose ending record states no tally is counted in — the
-// turn loop's own words, which the store cannot import.
+// usageWindow is a day as the store's reads take it.
 func usageWindow(day period.Window, live *store.UsageLive) store.UsageWindow {
-	return store.UsageWindow{Start: day.Start, End: day.End,
-		Accepted: string(phase.Done), SentBack: string(phase.SelfIterate), Live: live}
+	return store.UsageWindow{Start: day.Start, End: day.End, Label: day.Label, Live: live}
 }
 
 // live is the turn segments this node runs at now, nil for none.

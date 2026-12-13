@@ -359,7 +359,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		// into the turn's earlier ones ([CoordStore.openLog], [BridgeLog.PriorCalls]).
 		// ITS CHARGE IS NOT THIS JOB'S: carried over, the completion would see
 		// its spend as counted and the company would never be billed.
-		existing.Charged, existing.CompanyCharged = false, false
+		existing.Charged, existing.CompanyCharged, existing.ChargedIn = false, false, nil
 		// THE TURN'S NOTES ARE THE TURN'S: every note, its numbering and the seat
 		// anchor (written only where none) stay. The job's is whether its harness
 		// asked for them ([RunSteer.Pulled]). The brief's notes are read BY THIS
@@ -1048,6 +1048,9 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		run.Status = release.To
 		run.Charged = run.Charged || release.Charged
 		run.CompanyCharged = run.CompanyCharged || release.CompanyCharged
+		if len(run.ChargedIn) == 0 {
+			run.ChargedIn = release.ChargedIn
+		}
 		if run.Answer != nil && run.Answer.Taken() {
 			// A retry gave the claim back, so the answer is the run's again
 			// ([RecordedAnswer.TakenAt]).
@@ -1716,6 +1719,9 @@ func (s *CoordStore) CollectStop(ctx context.Context, turnID string, c StopColle
 		// earlier attempt made stays made.
 		run.Charged = run.Charged || c.Charged
 		run.CompanyCharged = run.CompanyCharged || c.CompanyCharged
+		if len(run.ChargedIn) == 0 {
+			run.ChargedIn = c.ChargedIn
+		}
 		run.Launch.Published = run.Launch.Published || c.Published
 		return true
 	})

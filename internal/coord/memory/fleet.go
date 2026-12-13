@@ -788,8 +788,8 @@ func (f *Fleet) PostCharge(_ context.Context, seat string, tokens int, windows c
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := time.Now().UTC()
-	org := f.budgets[coord.OrgScope].Roll(windows).Add(tokens, now)
-	agent := f.budgets[seat].Roll(windows).Add(tokens, now)
+	org := f.budgets[coord.OrgScope].PostCount(tokens, windows, now)
+	agent := f.budgets[seat].PostCount(tokens, windows, now)
 	f.budgets[coord.OrgScope], f.budgets[seat] = org, agent
 	return coord.Spend{
 		OK: true, Org: org.Usage(coord.OrgScope, windows), Agent: agent.Usage(seat, windows),
@@ -811,7 +811,7 @@ func (f *Fleet) PostChargeSeat(_ context.Context, seat string, tokens int, windo
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	agent := f.budgets[seat].Roll(windows).Add(tokens, time.Now().UTC())
+	agent := f.budgets[seat].PostCount(tokens, windows, time.Now().UTC())
 	f.budgets[seat] = agent
 	return agent.Usage(seat, windows), nil
 }
@@ -828,7 +828,7 @@ func (f *Fleet) PostChargeOrg(_ context.Context, tokens int, windows coord.Windo
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	org := f.budgets[coord.OrgScope].Roll(windows).Add(tokens, time.Now().UTC())
+	org := f.budgets[coord.OrgScope].PostCount(tokens, windows, time.Now().UTC())
 	f.budgets[coord.OrgScope] = org
 	return org.Usage(coord.OrgScope, windows), nil
 }

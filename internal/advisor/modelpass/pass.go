@@ -145,16 +145,27 @@ type ceilingMeter struct {
 var _ toolloop.BudgetMeter = (*ceilingMeter)(nil)
 
 func (m *ceilingMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendOutcome, error) {
+	day := ""
 	if m.inner != nil {
-		if outcome, err := m.inner.Spend(ctx, tokens); err != nil || !outcome.OK {
+		outcome, err := m.inner.Spend(ctx, tokens)
+		if err != nil || !outcome.OK {
 			m.add(tokens)
 			return outcome, err
 		}
+		day = outcome.Day
 	}
 	if spent := m.add(tokens); spent > m.ceiling {
-		return toolloop.SpendOutcome{Scope: CeilingScope, Used: spent, Limit: m.ceiling}, nil
+		return toolloop.SpendOutcome{Scope: CeilingScope, Used: spent, Limit: m.ceiling, Day: day}, nil
 	}
-	return toolloop.SpendOutcome{OK: true}, nil
+	return toolloop.SpendOutcome{OK: true, Day: day}, nil
+}
+
+// Day is the windows' meter's, and none where the pass has only its ceiling.
+func (m *ceilingMeter) Day() string {
+	if m.inner == nil {
+		return ""
+	}
+	return m.inner.Day()
 }
 
 func (m *ceilingMeter) Refused(ctx context.Context) (toolloop.SpendOutcome, bool) {

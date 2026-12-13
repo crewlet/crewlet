@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 // A SPEND ROW COUNTS ITS PROVIDER CALLS: a phase its rounds where it lists
 // them, its rounds_used where it does not, and one where neither says; an
@@ -54,12 +57,38 @@ func TestASpendRowCountsItsProviderCalls(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := SpendFor(tc.eventType, []byte(tc.payload))
-			if got == nil || *got != tc.want {
+			if got == nil || !reflect.DeepEqual(*got, tc.want) {
 				t.Errorf("spend = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
 	if got := SpendFor("turn_completed", []byte(`{"total_tokens":5}`)); got != nil {
 		t.Errorf("a record that is no call has spend %+v", got)
+	}
+}
+
+// A RECORD'S CALLS ARE SHARED ACROSS ITS DAYS, never counted twice or lost:
+// each day takes the charges it names while the record's own count lasts,
+// oldest first, and the newest the rest; the days come out sorted, one entry
+// a day, a day with no name or nothing to count dropped.
+//
+// Mutation: take each day's calls as named, and the days sum to 6 of 3 calls.
+func TestASpendRecordsCallsAreSharedAcrossItsDays(t *testing.T) {
+	t.Parallel()
+	got := SpendFor("agent_phase_completed", []byte(`{"phase":"review","rounds":[{},{},{}],`+
+		`"total_tokens":60,"spend_days":[`+
+		`{"day":"2026-09-24","total_tokens":20,"calls":1},`+
+		`{"day":"2026-09-23","total_tokens":30,"calls":4},`+
+		`{"day":"","total_tokens":99,"calls":9},`+
+		`{"day":"2026-09-23","total_tokens":10,"calls":1},`+
+		`{"day":"2026-09-22"}]}`))
+	want := []SpendDay{{Day: "2026-09-23", TotalTokens: 40, Calls: 3}, {Day: "2026-09-24", TotalTokens: 20}}
+	if got == nil || !reflect.DeepEqual(got.Days, want) {
+		t.Fatalf("days = %+v, want %+v", got, want)
+	}
+	if got := SpendFor("auxiliary_spend", []byte(`{"purpose":"title","total_tokens":5,`+
+		`"spend_days":[{"day":"2026-09-23","total_tokens":5}]}`)); got == nil || got.Calls != 0 ||
+		!reflect.DeepEqual(got.Days, []SpendDay{{Day: "2026-09-23", TotalTokens: 5}}) {
+		t.Errorf("an earlier day's share of an auxiliary call = %+v, want its tokens and no call", got)
 	}
 }

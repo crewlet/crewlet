@@ -237,6 +237,9 @@ func (s *surface) read(ctx context.Context, tool catalog.Tool, args map[string]a
 	route, _ := tool.RouteOf(req)
 	shown, _ := tool.StepRequest(req)
 	step := s.t.stepStart(tool, args, s.cardOptions(ctx), shown, patternOf(route))
+	if tool.Name == catalog.SearchWebToolName {
+		req.Spend = s.t.searchSpend()
+	}
 	resp, err := s.t.svc.dispatcher.Do(ctx, s.t.read, req)
 	if err != nil {
 		return s.unsent(ctx, step, tool, route, err)
@@ -271,9 +274,6 @@ func (s *surface) read(ctx context.Context, tool catalog.Tool, args map[string]a
 			s.t.tainted(shaped.Source, shaped.Trust)
 		}
 		s.t.seeAnswer(tool, resp.Body)
-		if tool.Name == catalog.SearchWebToolName {
-			s.t.chargeSearch(ctx, resp.Body)
-		}
 		s.t.used(appNames(apps))
 	}
 	briefing := s.t.briefing()

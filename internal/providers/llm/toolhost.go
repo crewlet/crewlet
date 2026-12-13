@@ -32,7 +32,10 @@ type ToolHost interface {
 	// goes, and — when the run is over, on EVERY outcome, a failure, a
 	// timeout or a run the host ended included — whatever it spent that was
 	// not already reported. The sum of what one run reports is its cost.
-	Spent(Usage)
+	// It answers the label of the budget day the host charged u in, empty
+	// where it charged it in none, so a record of the run can name the
+	// days its spend counted in.
+	Spent(Usage) (day string)
 
 	// Done is closed when the host needs the run to END — the phase
 	// finished, parked, stopped, ran out of rounds, or is pausing for a

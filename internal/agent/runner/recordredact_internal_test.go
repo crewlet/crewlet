@@ -217,7 +217,7 @@ func TestAPhasesRecordHoldsNoSecretItsWordsCarried(t *testing.T) {
 
 		pub = &collector{}
 		quietEmitter(pub, &mu).judged(context.Background(), phase.Execute, 1, 3, 2, extension.Decision{Extend: true,
-			Reason: said}, time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC), 0)
+			Reason: said}, time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC), 0, "2026-11-20")
 		text, _ = encoded(t, pub)
 		holdsNone(t, p.name+" in a judge's reason", text, p)
 	}

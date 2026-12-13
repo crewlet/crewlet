@@ -183,7 +183,8 @@ func TestAnAuxiliaryCompletionIsChargedAndRecorded(t *testing.T) {
 	if got.Agent != id.String() || got.AgentHandle != dev.Handle() || got.RoleName != "Dev" ||
 		got.Stage != types.AuxStageTurn || got.Purpose != types.AuxMemoryFilter ||
 		got.TurnID != "run-1" || got.WorkKey != "wk-1" || got.Model != "test-model" ||
-		got.ProviderKey != "cheap" || got.Day != "2026-09-23" || got.Calls != 1 ||
+		got.ProviderKey != "cheap" || len(got.SpendDays) != 1 || got.SpendDays[0].Day != "2026-09-23" ||
+		got.SpendDays[0].TotalTokens != 1000 || got.Calls != 1 ||
 		got.FailedCalls != 0 || got.InputTokens != 700 || got.OutputTokens != 300 ||
 		got.TotalTokens != 1000 || got.CacheReadTokens != 200 || got.ActorSeat != "" {
 		t.Errorf("recorded %+v", got)
@@ -414,11 +415,11 @@ func TestTheRecordsDayIsTheDayTheCounterWasCharged(t *testing.T) {
 		t.Fatalf("the counter was charged %d times, want once", len(meter.at))
 	}
 	recs := r.flushed(t)
-	if len(recs) != 1 || recs[0].Day != "2026-09-22" {
+	if len(recs) != 1 || len(recs[0].SpendDays) != 1 || recs[0].SpendDays[0].Day != "2026-09-22" {
 		t.Fatalf("recorded on %+v, want the company day the charge fell in, 2026-09-22", recs)
 	}
-	if day := coord.WindowsAt(meter.at[0], santiago)[0].Label; day != recs[0].Day {
-		t.Fatalf("the counter's day %s and the record's %s disagree", day, recs[0].Day)
+	if day := coord.WindowsAt(meter.at[0], santiago)[0].Label; day != recs[0].SpendDays[0].Day {
+		t.Fatalf("the counter's day %s and the record's %s disagree", day, recs[0].SpendDays[0].Day)
 	}
 }
 
@@ -594,5 +595,69 @@ func TestThePrefetchsAuxiliaryCompletionsAreChargedAndRecorded(t *testing.T) {
 	}
 	if got := tally.Total().Tokens(); got != 325 {
 		t.Fatalf("the turn's tally holds %d, want the 325 its context cost", got)
+	}
+}
+
+// dayHost is a tool host whose charges count in days, one after another, the
+// last standing once they run out: a turn meter's day turning over mid-run. It
+// keeps every charge it was told.
+type dayHost struct {
+	llm.ToolHost
+	days    []string
+	charged []llm.Usage
+}
+
+func (h *dayHost) Spent(u llm.Usage) string {
+	h.charged = append(h.charged, u)
+	day := h.days[0]
+	if len(h.days) > 1 {
+		h.days = h.days[1:]
+	}
+	return day
+}
+
+// chargedRun is a harness run whose requests its host charges one by one, as
+// the assistant's turn meter charges each round.
+type chargedRun struct{ requests []llm.Usage }
+
+func (chargedRun) Model() string { return "test-model" }
+
+func (p chargedRun) Complete(_ context.Context, req llm.Request) (*llm.Completion, error) {
+	var in, out int
+	for _, u := range p.requests {
+		req.Tools.Spent(u)
+		in, out = in+u.Input, out+u.Output
+	}
+	return &llm.Completion{Model: "test-model", InputTokens: in, OutputTokens: out}, nil
+}
+
+// AN ASSISTANT TURN IS COUNTED IN EACH DAY IT WAS CHARGED: a run this seam does
+// not charge, whose rounds the turn's own meter charges one by one, is
+// recorded in the days those charges counted in, never wholly in the day it
+// returned on, so the spend history and the counter agree across midnight.
+//
+// Mutation: record the run on the day it returned, as a call the seam charges
+// itself is, and yesterday's round is counted today.
+func TestAnAssistantTurnIsCountedInEachDayItWasCharged(t *testing.T) {
+	t.Parallel()
+	r := newSeamRig(chargedRun{requests: []llm.Usage{{Input: 100, Output: 10}, {Input: 200, Output: 20}}}, nil)
+	member, err := r.seam.Auxiliary(dev, turnUse)
+	if err != nil {
+		t.Fatalf("Auxiliary: %v", err)
+	}
+	host := &dayHost{days: []string{"2026-09-22", "2026-09-23"}}
+	if _, err := member.Provider.Complete(t.Context(), llm.Request{Tools: host}); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	byDay := map[string]types.AuxiliarySpend{}
+	for _, rec := range r.flushed(t) {
+		if len(rec.SpendDays) != 1 {
+			t.Fatalf("a record carries days %+v, want its one", rec.SpendDays)
+		}
+		byDay[rec.SpendDays[0].Day] = rec
+	}
+	if before, after := byDay["2026-09-22"], byDay["2026-09-23"]; len(byDay) != 2 ||
+		before.TotalTokens != 110 || before.Calls != 0 || after.TotalTokens != 220 || after.Calls != 1 {
+		t.Fatalf("records by day = %+v, want each round's tokens in the day its charge counted in", byDay)
 	}
 }
