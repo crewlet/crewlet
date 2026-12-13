@@ -128,7 +128,7 @@ type seamRig struct {
 func newSeamRig(provider llm.Provider, meter spendRecorder) *seamRig {
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{dev}}
 	pub := &capturedEvents{}
-	ledger := auxspend.NewLedger(pub)
+	ledger := auxspend.NewLedger(pub, nil)
 	r := &seamRig{pub: pub, ledger: ledger, org: o}
 	r.seam = auxiliarySeam{
 		heads: staticHeads{provider: provider}, org: o, zone: time.UTC, ledger: ledger,
@@ -441,7 +441,7 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 	}
 	c.Models = registry
 	pub := &capturedEvents{}
-	e := &Engine{backends: &Backends{Fleet: fleet}, auxSpend: auxspend.NewLedger(pub),
+	e := &Engine{backends: &Backends{Fleet: fleet}, auxSpend: auxspend.NewLedger(pub, nil),
 		clock: fixedClock(budgetNow)}
 	seam := e.auxiliaryFor(c)
 
@@ -564,7 +564,7 @@ func TestThePrefetchsAuxiliaryCompletionsAreChargedAndRecorded(t *testing.T) {
 	}
 	c.Models = models
 	pub := &capturedEvents{}
-	e := &Engine{backends: &Backends{Fleet: fleet}, auxSpend: auxspend.NewLedger(pub),
+	e := &Engine{backends: &Backends{Fleet: fleet}, auxSpend: auxspend.NewLedger(pub, nil),
 		clock: fixedClock(budgetNow)}
 
 	src := e.prefetchSources(c)

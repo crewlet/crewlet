@@ -282,6 +282,12 @@ const (
 	QueueFeedRestarts = "crewlet.queue.feed.restarts"
 )
 
+// EventInstantsUnmeasured counts the event instants internal/engine's one mint
+// stamped on this node's own clock: every event the queue stamps and every
+// instant a producer seals before it publishes (ADR-0203, "An event's
+// instant").
+const EventInstantsUnmeasured = "crewlet.events.instants.unmeasured"
+
 // TWO PROCESSES UNDER ONE NODE ID, as an asker meets them: internal/estate's
 // router, internal/engine's fleet broker and internal/assistant/live's stop
 // record these.
