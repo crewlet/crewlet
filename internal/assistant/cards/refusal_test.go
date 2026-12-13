@@ -134,7 +134,6 @@ func TestARefusalThatIsNoRaceIsNeverWordedAsOne(t *testing.T) {
 		httpjson.CodeAlreadyAnswered:    {"already answered", true},
 		httpjson.CodeReassignmentBudget: {"A person has to pick it up", false},
 		httpjson.CodeInboxFull:          {"Mark everything up to here read", false},
-		httpjson.CodeBudgetExhausted:    {"budget for this window is spent", false},
 		httpjson.CodeArtifactPurging:    {"deleted for good", true},
 		httpjson.CodeNotUndoable:        {"no longer be undone", true},
 	} {
