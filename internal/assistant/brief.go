@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -556,13 +557,13 @@ func urgentIn(kind wire.ResourceKind, body []byte) bool {
 // [BriefMaxTokens], refuses past it. The inner meter is told first, so a
 // round the cap refuses is still recorded where the company counts it.
 type briefMeter struct {
-	inner toolloop.BudgetMeter
+	inner Meter
 
 	mu    sync.Mutex
 	spent int
 }
 
-var _ toolloop.BudgetMeter = (*briefMeter)(nil)
+var _ Meter = (*briefMeter)(nil)
 
 // Spend charges the windows, then the brief's cap.
 func (m *briefMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendOutcome, error) {
@@ -606,6 +607,16 @@ func (m *briefMeter) Refused(ctx context.Context) (toolloop.SpendOutcome, bool) 
 		return m.refusal(spent), true
 	}
 	return toolloop.SpendOutcome{}, false
+}
+
+// Record charges a call the turn made beside its rounds to the windows, and
+// counts it against the brief's cap as a round is.
+func (m *briefMeter) Record(ctx context.Context, tokens int, at fleettime.Clock) error {
+	m.add(tokens)
+	if m.inner == nil {
+		return nil
+	}
+	return m.inner.Record(ctx, tokens, at)
 }
 
 func (m *briefMeter) add(tokens int) int {

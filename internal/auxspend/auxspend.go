@@ -115,11 +115,13 @@ type Use struct {
 	Tally *Tally
 
 	// Budget is the turn's own budget meter ([Budget]), which the seam
-	// charges the call through and asks before making it: set by a turn on
-	// its in-turn calls, beside Tally, and refused on any other stage for
-	// Tally's reason — reflection and a background pass are the seat's
-	// learning, judged by their own gate before they start, and a turn's
-	// meter has no say over spend made once the turn is over.
+	// charges the call through and asks before making it: set by a seat's
+	// turn on its in-turn calls, beside Tally, and by a person's assistant
+	// turn on the calls it makes beside its rounds (the operator stage), so
+	// the charge and the record read one instant. Refused on any other
+	// stage: reflection and a background pass are the seat's learning,
+	// judged by their own gate before they start, and a turn's meter has no
+	// say over spend made once the turn is over.
 	Budget Budget
 }
 
@@ -168,9 +170,9 @@ func (u Use) Validate() error {
 	case u.Tally != nil && u.Stage != types.AuxStageTurn:
 		return fmt.Errorf("%w: a %s call carries a turn's tally, which only the turn "+
 			"stage is charged to the work item through (ADR-0022)", ErrUnattributed, u.Stage)
-	case u.Budget != nil && u.Stage != types.AuxStageTurn:
+	case u.Budget != nil && u.Stage != types.AuxStageTurn && u.Stage != types.AuxStageOperator:
 		return fmt.Errorf("%w: a %s call carries a turn's budget meter, which only the "+
-			"turn stage is charged through", ErrUnattributed, u.Stage)
+			"turn and operator stages are charged through", ErrUnattributed, u.Stage)
 	}
 	return nil
 }

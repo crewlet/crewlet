@@ -73,7 +73,7 @@ type turn struct {
 	seenAddresses map[string]bool
 	// meter is the running segment's budget meter, which a web search's
 	// tokens are charged to.
-	meter toolloop.BudgetMeter
+	meter Meter
 	// steps, cards and messages count what the turn has written across its
 	// segments, so a resumed segment's ids continue its first one's.
 	steps, cards, messages int
@@ -735,7 +735,7 @@ type loopRun struct {
 	images   []llm.Image
 	provider llm.Provider
 	key      string
-	meter    toolloop.BudgetMeter
+	meter    Meter
 	tools    []catalog.Tool
 	steps    int
 	// rounds is the loop's whole round budget where the segment sets its
