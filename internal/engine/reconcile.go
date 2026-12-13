@@ -1166,10 +1166,9 @@ func nudgeRevision(ev *events.Event) string {
 //
 // FRESHNESS IS THE STORE'S, never a node's clock: a row counts until it has
 // stood [configplane.PeerStatusFreshness] on the apply status bucket's clock
-// (ADR-0210). On the writer's UpdatedAt, a peer that far behind never counted,
-// and one ahead kept a scaled-in node's ghost "ok" counting past the bound.
-// An unread clock is an error, as an unread fleet is: no clock, no judgment,
-// and counting every row would count the ghost.
+// (ADR-0210), so a peer's skew neither drops it nor keeps its ghost counting.
+// An unread clock is an error, as an unread fleet is: counting every row would
+// count the ghost.
 func (r *Reconciler) peerHealth(ctx context.Context, epoch int64) (ok, reported int, err error) {
 	rows, err := r.plane.Fleet(ctx)
 	if err != nil {
